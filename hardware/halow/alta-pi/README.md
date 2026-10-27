@@ -174,42 +174,59 @@ long the chip has to see the command) rather than the end.
 
 **Padding A/B result (boot 05:17, `spi_short_read_extra_bytes=64`).**
 
-Reading the log fields correctly: `r=`/`b=` in `spi: cmd53_read ... r=0x... b=0x...`
-are the driver's own `mspi->register_addr_base` / `bulk_addr_base`
-(`spi.c:879-881`), **not** chip reply bytes. The chip's reply byte is only
-visible in the `morse-badr1` dumps, and the *nature* of a failure is in the
-`ret` field: `-71` (EPROTO) means the chip answered with a non-zero status,
-`-61` (ENODATA) means it did not answer at all.
+**Reading the log fields correctly** — three traps here, all of which
+produced wrong conclusions earlier in this session:
+
+- `r=`/`b=` in `spi: cmd53_read ... r=0x... b=0x...` are the driver's own
+  `mspi->register_addr_base` / `bulk_addr_base` (`spi.c:879-881`), **not**
+  chip reply bytes.
+- The `ret` field does **not** identify the failure kind for CMD53 reads:
+  `morse_spi_cmd53_read` funnels a bad R1, a missing data token and a CRC
+  failure all through the same `exit:` and returns `-EPROTO` unconditionally
+  (`morse-spi.c:734-760`). `-61` (`ENODATA`) comes from other call sites
+  (e.g. `set_address_base`), not from CMD53 attempts.
+- `morse-badr1` dumps the whole 64-byte response window, and is only emitted
+  when the **first non-0xff byte is non-zero** — so `0x00` can never be the
+  reply in a dump, and counting `0x00` bytes anywhere in a dump means
+  nothing.
+
+With that reading, the padding-64 boot's 32 `morse-badr1` dumps have their
+first non-0xff byte at offset 3 in 30 of them (offset 1 in 2), and the byte
+is:
+
+| reply byte | count | meaning |
+|---|---|---|
+| `0x04` | 27 | chip answered, status non-zero |
+| `0x08` | 3 | chip answered, status non-zero (other bit) |
+| `0x01` | 2 | chip answered, status non-zero (other bit) |
+
+**No `0x00` and no `0xfe`.** The earlier "14 × 0x00" figure was an artefact
+of grepping a fixed offset in the data window, and the "2 × 0xfe" was the
+same artefact — there is no evidence of a bit-shifted reply in this boot.
+(`0xfe` would have been meaningful: `find_response` returns `-ECOMM` "SPI
+response bit shifted" for it.)
+
+Observed counts, both boots:
 
 | | padding 0 | padding 64 |
 |---|---|---|
-| failed `cmd53_read` attempts on `fn=1 0x6050:4` | 1,750 | **23** |
-| `morse-badr1` dumps, reply byte at offset 3 | mostly `0x04` | 27 × `0x04`, 14 × `0x00`, 3 × `0x08`, 2 × `0xfe` |
-| `ret:-71` (chip answered, wrong status) | ~2,250 | **209** |
-| `ret:-61` (no answer at all) | — | **24,623** |
-| radio | up 293 s, then removed | came up at 20.4 s (associated), **removed at 85.4 s** |
+| failed `cmd53_read` attempts on `fn=1 0x6050:4` | 1,750 | 23 |
+| `morse-badr1` dumps | 8 (saturated limit) | 32 |
+| radio | up 293 s, then removed | up: firmware 11.5 s, params 12.46 s, associated 20.4 s, **removed 85.4 s** |
 
-The honest reading: padding 64 **cut the wrong-but-present replies
-dramatically** (2,250 → 209 `ret:-71`, and the status register's failures
-1,750 → 23), but the card then **died sooner** — 85 s instead of 293 s — and
-after the address-window programming failed, the driver emitted 24,623
-`ret:-61` lines: those are log entries produced *after* the chip stopped
-answering and the address window was never programmed, not 24,623
-independent no-reply events.
-
-So the 1,750 → 23 comparison is **confounded** — the padding-64 boot simply
-had much less time in which to accumulate failures before it died. The one
-thing that is not confounded is the reply-byte mix in the dumps: with padding
-64 the chip produced `0x00` (valid) replies 14 times, which it essentially
-never did with padding 0. That is weak evidence that a longer transaction
-sometimes gets a correct answer, and it is **not** evidence that padding
-fixes the problem.
+**Causation is undetermined.** The 1,750 → 23 comparison is confounded: the
+padding-64 boot lived 85 s instead of 293 s, so it had far less time to
+accumulate failures, and its 24,623 `ret:-61` lines are log entries emitted
+*after* the address-window programming failed, not 24,623 independent
+no-reply events. The `morse-badr1` dump limit (8 in the padding-0 boot) also
+means that boot's reply-byte mix is not comparable.
 
 **What is established:** padding 0 is the better setting on this board — the
-chip keeps answering and the `0x04` errors are recoverable by retry, whereas
-the padding-64 boot died in 85 s with the address window unprogrammed.
-**What is not established:** that padding fixes the `0x04` rejections; the
-cause of the wrong reply remains unproven.
+chip keeps answering and the errors are recoverable by retry, whereas the
+padding-64 boot died sooner with the address window unprogrammed.
+**What is not established:** that padding fixes or causes anything. The reply
+byte is `0x04` in both boots; the chip is answering with a non-zero status to
+a short command, and why remains unproven.
 
 **Also not established:** whether the 1,750 failures are 1,750 independent
 register reads or a smaller number of logical reads multiplied by the retry
