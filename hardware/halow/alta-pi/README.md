@@ -73,7 +73,7 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** (boot 02:54; its first-60 s error count was not measured) |
+| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** — **on 1 of 5 cold boots**; the other 4 wedged within 85–293 s, one of them idle (see Status) |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
 | HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
 | Same upload with the freshly rebuilt modules | — | wedged at 293 s; boot had 21 early failures |
@@ -101,6 +101,37 @@ journalctl -k -b --since "-60s" | grep -c "dm_read failed\|reg32_write failed"
 A dedicated AP-restart test would need a boot whose first 60 s are error-free,
 then restart `hostapd_s1g` on the AP, then run a clean 10-minute upload with
 nothing else changed.
+
+## Status: the card is marginal on this board — read this first
+
+**The 2.11 Mbit/s / 10-minute upload was one lucky boot, not a reliable
+configuration.** Across the session, five cold boots of the same
+configuration (`pad=0`, `gap=0`, `inter=64`, 16 MHz, patched SPI driver):
+
+| boot | what ran | outcome |
+|---|---|---|
+| 02:54 | 10-min upload | **clean: 2.11 Mbit/s, 0 lost reads** |
+| 04:50 | AP restart + upload | removed at ~85 s (card already erroring from 15 s) |
+| 05:06 | upload | removed at 293 s |
+| 05:17 | (padding=64) nothing | removed at 85 s |
+| 05:54 | **nothing — idle** | **removed at 144 s** |
+
+The 05:54 boot is the decisive one: the card associated at 23 s, no test
+traffic was ever sent, and it still failed reads from 14 s, accumulated 1,162
+failed `cmd53_read` attempts, and was removed at 144 s. **It wedges on its
+own, with only the driver's idle status polling on the bus.** The reply byte
+in that boot's dumps: `0x04` × 21, `0x08` × 10, `0x01` × 1.
+
+So the success rate of a cold boot is roughly **1 in 5**, and the failures
+are not caused by traffic, by the AP, or by any parameter tried. The chip's
+SPI host interface answers short commands with a non-zero status on this
+board, intermittently, from the moment it comes up.
+
+**One untested, cheap hypothesis:** every "cold cut" in this session was
+~10 s. If the HAT's 3.3 V rail has enough bulk capacitance, 10 s may not fully
+reset the chip, which would explain why a warm reboot leaves it degraded and
+a short cold cut only *sometimes* clears it. A **60-second** power-off is
+the next thing to try, and it costs nothing but a longer unplug.
 
 ## Boot health gate
 
