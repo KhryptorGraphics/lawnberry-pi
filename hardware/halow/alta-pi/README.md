@@ -198,7 +198,9 @@ read fails. Byte-mode reads are the only failing class on this host (all
 1,812 failures <512 B, zero block-mode). It targets the **download stall**
 (a read-path problem), not upload. Validate under load with `Invalid
 checksum` staying at 0 (any address shift corrupts every page checksum)
-before enabling it in the config.
+before enabling it in the config. The unpatched upstream `spi.c` is kept on the
+board as `~/halow/morse-0.20260728-mm6108/spi.c.pre-tailblk` (and `install.sh`
+writes a dated `spi.c.bak-*` on every run).
 
 ## Boot health gate
 
