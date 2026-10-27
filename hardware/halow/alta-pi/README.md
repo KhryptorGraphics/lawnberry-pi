@@ -73,7 +73,7 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** — **on 1 of 5 cold boots**; the other 4 wedged within 85–293 s, one of them idle (see Status) |
+| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, never removed** — boot 01:06, **with `spi_inter_block_delay_bytes` at its driver default and no bulk-read retry**; every later boot forced `inter=64` and wedged (see Status) |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
 | HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
 | Same upload with the freshly rebuilt modules | — | wedged at 293 s; boot had 21 early failures |
@@ -102,36 +102,54 @@ A dedicated AP-restart test would need a boot whose first 60 s are error-free,
 then restart `hostapd_s1g` on the AP, then run a clean 10-minute upload with
 nothing else changed.
 
-## Status: the card is marginal on this board — read this first
+## Status — read this first
 
-**The 2.11 Mbit/s / 10-minute upload was one lucky boot, not a reliable
-configuration.** Across the session, five cold boots of the same
-configuration (`pad=0`, `gap=0`, `inter=64`, 16 MHz, patched SPI driver):
+**The one clean boot ran a different configuration from every boot that
+wedged.** This was found late, from the surviving journal of the clean boot
+(`journalctl --list-boots`, boot `5a2952fc…`, 01:06–01:35). The per-boot
+record, with settings:
 
-| boot | what ran | outcome |
-|---|---|---|
-| 02:54 | 10-min upload | **clean: 2.11 Mbit/s, 0 lost reads** |
-| 04:50 | AP restart + upload | removed at ~85 s (card already erroring from 15 s) |
-| 05:06 | upload | removed at 293 s |
-| 05:17 | (padding=64) nothing | removed at 85 s |
-| 05:54 | **nothing — idle** | **removed at 144 s** |
+| boot | `inter_block_delay_bytes` | bulk-read retry | padding | what ran | first-60 s failures | outcome |
+|---|---|---|---|---|---|---|
+| **01:06** | **0 (driver default)** | **code absent** | 0 | 10-min upload | **0** | **2.11 Mbit/s, 0 lost reads, never removed** — 9,130 read failures over 29 min, all recovered by retry |
+| 04:50 | 64 | 4 | 0 | AP restart + upload | (erroring from 15 s) | removed ~85 s |
+| 05:06 | 64 | 4 | 0 | upload | 21 | removed 293 s |
+| 05:17 | 64 | 4 | **64** | nothing deliberate | — | removed 85 s |
+| 05:54 | 64 | 4 | 0 | nothing deliberate (association + driver polling only) | 19 | removed 144 s |
 
-The 05:54 boot is the decisive one: the card associated at 23 s, no test
-traffic was ever sent, and it still failed reads from 14 s, accumulated 1,162
-failed `cmd53_read` attempts, and was removed at 144 s. **It wedges on its
-own, with only the driver's idle status polling on the bus.** The reply byte
-in that boot's dumps: `0x04` × 21, `0x08` × 10, `0x01` × 1.
+The earlier statement that "five boots of the same configuration gave 1 in 5"
+was **wrong** on two counts: the clean boot did not have `inter=64`, and the
+05:17 boot had padding 64. There is no like-for-like reliability sample here.
 
-So the success rate of a cold boot is roughly **1 in 5**, and the failures
-are not caused by traffic, by the AP, or by any parameter tried. The chip's
-SPI host interface answers short commands with a non-zero status on this
-board, intermittently, from the moment it comes up.
+**What the record actually shows:** every boot with `spi_inter_block_delay_bytes=64`
+wedged; the only boot without it did not, despite far more read failures.
+`inter=64` was added at 01:47 to try to fix download (it moved 10 MB, then
+wedged) and has been present on every boot since. It changes the write path
+(`cmd53_write` appends that many bytes after every block) and block-mode
+reads. The bulk-read retry was added at the same time. **Neither has ever
+been tested in isolation against the clean boot.** That is the next test,
+and it is a config change only.
 
-**One untested, cheap hypothesis:** every "cold cut" in this session was
-~10 s. If the HAT's 3.3 V rail has enough bulk capacitance, 10 s may not fully
-reset the chip, which would explain why a warm reboot leaves it degraded and
-a short cold cut only *sometimes* clears it. A **60-second** power-off is
-the next thing to try, and it costs nothing but a longer unplug.
+The 05:54 boot wedged with no deliberate load — association, DHCP and the
+driver's own status polling were the only bus activity. That is a boot
+that failed without iperf, not proof the chip fails with zero traffic.
+
+**Staged for the next boot:** the clean boot's configuration — no
+`spi_inter_block_delay_bytes` (driver default), `spi_dm_read_retries=0`
+(one attempt, equivalent to the clean boot's absent code), everything else
+unchanged. Observe idle for 5 min via the monotonic gate before any iperf.
+
+**Other untested leads, in order of cost:**
+- `spi_clock_speed=8000000` — the overlay's own `spi-max-frequency` is 8 MHz
+  (`halow-hc01p.dts`) and every boot ran 16 MHz, 2× that rate. The reply
+  mix includes `0x08` (the CRC-error bit), which is what a mis-sampled
+  command phase would produce. The clean boot also ran 16 MHz, so this is
+  not the cause of the wedge, but it may be the cause of the read errors
+  themselves. One boot, config only.
+- A 60-second power-off instead of ~10 s, in case the HAT's 3.3 V rail does
+  not fully discharge — would explain why a warm reboot leaves the card
+  degraded.
+
 
 ## Boot health gate
 
