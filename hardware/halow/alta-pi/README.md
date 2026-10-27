@@ -63,9 +63,9 @@ no-op and the clock divider is not wiped between messages.
 - pull-ups kept on **GPIOA_1 (RESET_N)** and **GPIOA_6 (SPI_INT)** only.
   GPIOH_6 is the native SS0 pad and must not be claimed as `gpio_periphs`
   (would return -EBUSY on the pin request).
-- The MCP/Halow HAT occupies GPIO4/9/10/11 on this Pi, so the HC-SR04
-  ultrasonic array is disabled in `config/limits.yaml`
-  (`ultrasonic_enabled: false`).
+- (The `ultrasonic_enabled: false` line in `config/limits.yaml` is about the
+  **mower Pi's** HaLow HAT occupying GPIO4/9/10/11 there — commit `c761208` —
+  not the Alta. The Alta runs no ultrasonic array.)
 
 ## Result
 
@@ -104,31 +104,34 @@ nothing else changed.
 
 ## Status — read this first
 
-**The wedge is gone with `spi_inter_block_delay_bytes` back at its driver
-default and the bulk-read retry disabled. Both were introduced during this
-session; the reproduction changed both at once, so `inter=64` is strongly
-implicated but not isolated from the retry.**
+**Resolved: the wedge was caused by forcing `spi_inter_block_delay_bytes=64`,
+a setting added during this session. With it back at the driver default the
+card is stable, reproduced on a second cold boot and with the other changed
+variable isolated live.**
 
 The per-boot record, with settings:
 
 | boot | `inter_block_delay_bytes` | bulk-read retry | padding | what ran | first-60 s failures | outcome |
 |---|---|---|---|---|---|---|
-| 01:06 | 0 (driver default) | code absent | 0 | 10-min upload | 0 | **2.11 Mbit/s, never removed** — 9,130 read failures over 29 min, all recovered |
+| 01:06 | 0 (driver default) | code absent | 0 | 10-min upload | 0 | **2.11 Mbit/s, never removed** — 9,130 read failures over 29 min, every one recovered by the register-read retry (`lost=0`) |
 | 04:50 | 64 | 4 | 0 | AP restart + upload | (erroring from 15 s) | removed ~85 s |
 | 05:06 | 64 | 4 | 0 | upload | 21 | removed 293 s |
 | 05:17 | 64 | 4 | 64 | nothing deliberate | — | removed 85 s |
 | 05:54 | 64 | 4 | 0 | nothing deliberate | 19 | removed 144 s |
 | **06:12** | **0 (driver default)** | **0** | 0 | 5 min idle, then 10-min upload | **0** | **2.08 Mbit/s, 150 MB, never removed; AP counters 164 MB** |
 
-The 06:12 boot is the reproduction. Relative to the wedging boots it changed
-**two** things — `inter` back to its default and `spi_dm_read_retries` 4 → 0
-(the clean 01:06 boot's code predates that retry entirely) — so it matches
-the 01:06 configuration rather than isolating a single variable. It matched
-the 01:06 boot on every measure: gate 0, no removal through 5 min idle
-(105 retried reads, `lost=0`), then a full 10-minute upload at 2.08 Mbit/s
-with the AP's own HaLow byte counter confirming 164 MB received. Under that
-load `lost=698`, `recovered=8176`: most short-read failures recover on retry,
-not all. Separating `inter` from the retry is one more config-only boot.
+The 06:12 boot is the reproduction. It restored the 01:06 configuration —
+`inter` back to its default and `spi_dm_read_retries` 4 → 0 (the 01:06 code
+predates that retry entirely) — and matched the 01:06 boot on every
+measure: gate 0, no removal through 5 min idle (105 retried reads,
+`lost=0`), then a full 10-minute upload at 2.08 Mbit/s with the AP's own
+HaLow byte counter confirming 164 MB received.
+
+**The retry was then isolated on the same card, live:** `spi_dm_read_retries`
+is runtime-writable, so it was set back to 4 on the healthy 06:12 boot and
+left idle for 5 minutes — no removal, `lost` unchanged (699), 113 more reads
+recovered. The bulk-read retry was present in every wedging boot and is
+harmless on its own, which leaves **`inter=64` as the isolated cause.**
 
 `inter=64` was forced at 01:47 to chase the download problem (it moved 10 MB
 and then wedged) and was carried on every boot afterwards. It changes the
@@ -141,21 +144,21 @@ were wrong: they were drawn before the clean boot's configuration had been
 checked, and the 05:17 boot additionally had padding 64. Retracted.
 
 **Still true after the fix:** the chip answers short reads with status
-`0x04` intermittently (105 in 5 min idle, ~8,000 over the 10-min upload, all
-recovered by the register-read retry, `lost=698`). That is why the retry
-matters and why `lost` is not zero under load. The cause of those replies is
-undiagnosed, and it is a separate, lower-priority question now that the
-radio no longer wedges.
+`0x04` intermittently. Over the 06:12 boot's 10-min upload the module
+counters read `recovered=8176`, `lost=698` — most short-read failures
+recover on retry, not all. (`lost` is shared between the register and bulk
+paths, and the 01:06 build had no bulk-retry code, so its `lost=0` is not
+comparable; the comparable numbers are 150 MB / 164 MB AP-side vs 152 MB /
+166 MB, and no removal in either.) The cause of those replies is
+undiagnosed, and it is a lower-priority question now that the radio no
+longer wedges.
 
-**Remaining leads for the read errors, in order of cost:**
-- `spi_clock_speed=8000000` — the overlay's own `spi-max-frequency` is 8 MHz
-  (`halow-hc01p.dts`) and every boot ran 16 MHz, 2× that. The reply mix
-  includes `0x08` (the CRC-error bit), consistent with a mis-sampled command
-  phase. Not the cause of the wedge (the clean boots ran 16 MHz) but may be
-  the cause of the errors. One boot, config only.
-- Download (AP → Alta) is still untested with `inter` at its default; the
-  earlier download failures were all with `inter=64` or worse, so that
-  result needs re-measuring before it is called broken.
+**Remaining lead for the read errors:** `spi_clock_speed=8000000` — the
+overlay's own `spi-max-frequency` is 8 MHz (`halow-hc01p.dts`) and every boot
+ran 16 MHz, 2× that. The reply mix includes `0x08` (the CRC-error bit),
+consistent with a mis-sampled command phase. Not the cause of the wedge (the
+clean boots ran 16 MHz) but may be the cause of the errors. One boot,
+config only.
 
 
 ## Boot health gate
@@ -291,14 +294,19 @@ counters with the register path, so those counters cannot separate the two.
 The address concentration is solid; the "one persistent logical read" reading
 is not yet proven.
 
-## Download: untested with the working configuration
+## Download: stalls at ~130 KB, does not wedge the card
 
-Every download (AP → Alta) measurement in this session was taken with
-`spi_inter_block_delay_bytes=64` or another boot-breaking setting, so the
-results below describe a card that was already on its way to wedging. They
-are kept as a record, but **download must be re-measured with the working
-configuration before it is called broken.** With the radio healthy and
-`inter=64`, it moved 1–10 MB and then stopped receiving.
+Measured three times with `spi_inter_block_delay_bytes` at its driver
+default — boots 01:07 (bg_70), 01:37 (bg_72) and 06:12 — and the result is
+the same each time: **AP → Alta moves ~125–140 KB in the first 20–30 s,
+then nothing**, with the radio staying up and no removal (06:12: 137 KB,
+AP-side counter 215 KB, `wlan0` UP, 0 removals). That is the download
+result under the working configuration.
+
+The results below were taken with `inter=64`, which is now the known-bad
+setting. They are kept as a record: with it, download moved 1–10 MB and then
+wedged the card — more data, then a fatal failure, versus the working
+config's early stall with no fatal failure.
 
 Failure shape depends on the pre-transfer pause (`spi_pre_xfer_delay_us`):
 
@@ -356,7 +364,7 @@ In `morse-spi.c` (Morse Micro driver, version `0-rel-mm6108_2_0_1_2026_Jun_11`):
 | parameter | default | purpose |
 |---|---|---|
 | `spi_reg_read_retries` | 4 | re-issue a failed 32-bit register read |
-| `spi_dm_read_retries` | 4 | re-issue a failed bulk data (page) read |
+| `spi_dm_read_retries` | 4 (**0 in the working config**; shown harmless live) | re-issue a failed bulk data (page) read |
 | `spi_pre_xfer_delay_us` | 0 | sleep before every SPI transaction |
 | `spi_post_write_status_bytes` | 4 | extra status bytes clocked after a CMD53 write |
 
@@ -377,29 +385,28 @@ Recorded because each one was tried and each cost a power cycle or a crash:
 - **Never unbind/rebind `spi1.0` under `morse_spi`.** It caused a kernel
   paging fault (Oops) in the driver's sync path on 2026-10-27; trace saved as
   `~/halow/alta/dmesg-20261027-0445-spi-unbind-oops.log` on the Alta.
+- **Do not force `spi_inter_block_delay_bytes`.** The MM6108 needs 40,000 ns
+  between blocks (`MM6108_SPI_INTER_BLOCK_DELAY_NANO_S`, `mm6108.c:77`); at
+  16 MHz the driver computes that as **80 bytes**. Forcing 64 — *shorter*
+  than the chip's requirement — wedged the card within 85–293 s on every
+  boot it was present, one of them idle. Leave it at the driver default.
 - **Do not add a boot-time delay anywhere in the SPI path.** Every attempt
   (`spi_pre_xfer_delay_us` 50/200, `spi_inter_block_delay_bytes` 128,
   `spi_post_write_status_bytes` 16) broke firmware upload at init.
 
 ## Install
 
+Run `install.sh` as root with `MORSE_SRC` pointing at the Morse Micro source
+tree. It builds and installs the patched SPI driver, the overlay, `morse.ko`
+and `dot11ah.ko`, installs and enables `halow-overlay.service`, installs
+`morse-debug.conf`, and runs `depmod`. A cold power cycle is required after.
+
 ```sh
-# 1. patched SPI controller driver (out-of-tree module)
-make -C /lib/modules/$(uname -r)/build M=$PWD CC=gcc-14 modules
-install -m644 spi-meson-spicc-fast.ko /lib/modules/$(uname -r)/updates/spi/
-depmod -a
-
-# 2. overlay
-dtc -@ -q -I dts -O dtb -o halow-hc01p.dtbo halow-hc01p.dts
-install -m644 halow-hc01p.dtbo /usr/local/lib/halow/halow-hc01p.dtbo
-
-# 3. morse module
-make -j6 CC=gcc-14 KERNEL_SRC=/lib/modules/$(uname -r)/build \
-  CONFIG_WLAN_VENDOR_MORSE=m CONFIG_MORSE_SPI=y CONFIG_MORSE_USER_ACCESS=y \
-  CONFIG_MORSE_VENDOR_COMMAND=y CONFIG_MORSE_COUNTRY=US CONFIG_MORSE_POWERSAVE_MODE=0
-install -m644 morse.ko /lib/modules/$(uname -r)/updates/morse/morse.ko
-depmod -a
+MORSE_SRC=/home/ubuntu/halow/morse-0.20260728-mm6108 sudo -E sh install.sh
 ```
+
+It selects the compiler by the kernel's major gcc version and fails closed if
+none is found; pin `CC=` for a warning-free build against the exact release.
 
 The overlay is applied once per boot by `halow-overlay.service`
 (`DefaultDependencies=no`, `Before=network-pre.target`); udev loads `morse`
