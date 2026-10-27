@@ -74,7 +74,17 @@ if [ -n "$MORSEDIR" ]; then
     CONFIG_MORSE_POWERSAVE_MODE=0
   install -m644 "$MORSEDIR/morse.ko" \
     "/lib/modules/$KVER/updates/morse/morse.ko"
+  # dot11ah is a separate module in the same tree; keep the pair in step.
+  if [ -f "$MORSEDIR/dot11ah/dot11ah.ko" ]; then
+    install -m644 "$MORSEDIR/dot11ah/dot11ah.ko" \
+      "/lib/modules/$KVER/updates/morse/dot11ah.ko"
+  fi
 fi
+
+echo "== boot artifacts"
+install -m644 "$SRC/halow-overlay.service" /etc/systemd/system/halow-overlay.service
+systemctl enable halow-overlay.service
+install -m644 "$SRC/morse-debug.conf" /etc/modprobe.d/morse-debug.conf
 
 depmod -a
 echo "== installed. Cold power cycle required."

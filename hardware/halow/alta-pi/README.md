@@ -73,12 +73,21 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** |
+| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
+| HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
 
 Upload was verified with the AP's own HaLow byte counters
 (`/sys/class/net/wlh0/statistics/rx_bytes` on the AP): 166 MB received over
 10 minutes, matching what the Alta reported sending.
+
+The last row is the one open question: the 10-minute upload was clean **in a
+boot where the AP radio was not restarted**. In the boot where `hostapd_s1g`
+was killed and restarted on the AP, the Alta re-associated fine but the upload
+that followed stalled after 2.29 MB and the radio was removed. That suggests
+the AP-side radio reset leaves the Alta's link in a degraded state, which is
+worth a dedicated test (restart `hostapd_s1g` on the AP, then run a clean
+10-minute upload without any other change).
 
 ## Known limitation: download still fails
 
@@ -109,7 +118,7 @@ The **reads fail first**, then the writes. The `errno=-95` on writes is a
 *consequence*: the driver returns it when it cannot program the chip's address
 window, which fails because the chip stopped answering.
 
-## Reconnect after AP restart: re-association works, sustained traffic does not
+## Reconnect after AP restart: re-association works
 
 Tested 2026-10-27. The AP is a Raspberry Pi Zero 2 W running `hostapd_s1g` on
 the HaLow radio (`wlh0`).
@@ -118,14 +127,16 @@ the HaLow radio (`wlh0`).
 2. The Alta re-associated and was reachable **within 10 s** (`ping` up, RTT
    5.6 ms, still on `giggahalow`).
 3. The Alta kept its DHCP lease (`192.168.1.146`) across the AP restart.
-4. Data resumed briefly: 2.29 MB in the first 20 s, 127 KB in the next 20 s,
-   then **zero** — and the radio was removed again
-   (`No such device (-19)`).
 
-So the **reconnect itself works** (association, lease, ping, first traffic),
-but the radio does not survive sustained traffic afterwards; it fails the same
-way it does without any AP restart. This is the same underlying download-side
-problem, not a reconnect-specific fault.
+**The reconnect itself works** — association, lease and ping all recover
+automatically, with no intervention on the Alta.
+
+The **upload** that followed the restart moved 2.29 MB in the first 20 s and
+127 KB in the next 20 s, then the radio was removed
+(`No such device (-19)`). That is the same upload instability seen without any
+AP restart, so it is **not** a reconnect-specific fault — but it does mean the
+reconnect was not followed by a sustained transfer, and that path is **not**
+verified.
 
 **Do not reload `morse` on the AP to simulate a restart** — that wedges the
 AP's card and can reset the AP. Restart `hostapd_s1g` only.
