@@ -73,7 +73,7 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, never removed** — boot 01:06, **with `spi_inter_block_delay_bytes` at its driver default and no bulk-read retry**; every later boot forced `inter=64` and wedged (see Status) |
+| HaLow upload, 10 min | 89 kbit/s (radio removed at ~2 min) | **2.08–2.11 Mbit/s, radio never removed** — reproduced on two cold boots (01:06, 06:12) with `spi_inter_block_delay_bytes` at its driver default; AP-side counters confirm 164–166 MB |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
 | HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
 | Same upload with the freshly rebuilt modules | — | wedged at 293 s; boot had 21 early failures |
@@ -104,51 +104,58 @@ nothing else changed.
 
 ## Status — read this first
 
-**The one clean boot ran a different configuration from every boot that
-wedged.** This was found late, from the surviving journal of the clean boot
-(`journalctl --list-boots`, boot `5a2952fc…`, 01:06–01:35). The per-boot
-record, with settings:
+**The wedge is gone with `spi_inter_block_delay_bytes` back at its driver
+default and the bulk-read retry disabled. Both were introduced during this
+session; the reproduction changed both at once, so `inter=64` is strongly
+implicated but not isolated from the retry.**
+
+The per-boot record, with settings:
 
 | boot | `inter_block_delay_bytes` | bulk-read retry | padding | what ran | first-60 s failures | outcome |
 |---|---|---|---|---|---|---|
-| **01:06** | **0 (driver default)** | **code absent** | 0 | 10-min upload | **0** | **2.11 Mbit/s, 0 lost reads, never removed** — 9,130 read failures over 29 min, all recovered by retry |
+| 01:06 | 0 (driver default) | code absent | 0 | 10-min upload | 0 | **2.11 Mbit/s, never removed** — 9,130 read failures over 29 min, all recovered |
 | 04:50 | 64 | 4 | 0 | AP restart + upload | (erroring from 15 s) | removed ~85 s |
 | 05:06 | 64 | 4 | 0 | upload | 21 | removed 293 s |
-| 05:17 | 64 | 4 | **64** | nothing deliberate | — | removed 85 s |
-| 05:54 | 64 | 4 | 0 | nothing deliberate (association + driver polling only) | 19 | removed 144 s |
+| 05:17 | 64 | 4 | 64 | nothing deliberate | — | removed 85 s |
+| 05:54 | 64 | 4 | 0 | nothing deliberate | 19 | removed 144 s |
+| **06:12** | **0 (driver default)** | **0** | 0 | 5 min idle, then 10-min upload | **0** | **2.08 Mbit/s, 150 MB, never removed; AP counters 164 MB** |
 
-The earlier statement that "five boots of the same configuration gave 1 in 5"
-was **wrong** on two counts: the clean boot did not have `inter=64`, and the
-05:17 boot had padding 64. There is no like-for-like reliability sample here.
+The 06:12 boot is the reproduction. Relative to the wedging boots it changed
+**two** things — `inter` back to its default and `spi_dm_read_retries` 4 → 0
+(the clean 01:06 boot's code predates that retry entirely) — so it matches
+the 01:06 configuration rather than isolating a single variable. It matched
+the 01:06 boot on every measure: gate 0, no removal through 5 min idle
+(105 retried reads, `lost=0`), then a full 10-minute upload at 2.08 Mbit/s
+with the AP's own HaLow byte counter confirming 164 MB received. Under that
+load `lost=698`, `recovered=8176`: most short-read failures recover on retry,
+not all. Separating `inter` from the retry is one more config-only boot.
 
-**What the record actually shows:** every boot with `spi_inter_block_delay_bytes=64`
-wedged; the only boot without it did not, despite far more read failures.
-`inter=64` was added at 01:47 to try to fix download (it moved 10 MB, then
-wedged) and has been present on every boot since. It changes the write path
-(`cmd53_write` appends that many bytes after every block) and block-mode
-reads. The bulk-read retry was added at the same time. **Neither has ever
-been tested in isolation against the clean boot.** That is the next test,
-and it is a config change only.
+`inter=64` was forced at 01:47 to chase the download problem (it moved 10 MB
+and then wedged) and was carried on every boot afterwards. It changes the
+write path — `cmd53_write` appends that many bytes after every block — and
+block-mode reads. Every boot with it wedged within 85–293 s, including one
+with no deliberate load. **Leave it at the driver default.**
 
-The 05:54 boot wedged with no deliberate load — association, DHCP and the
-driver's own status polling were the only bus activity. That is a boot
-that failed without iperf, not proof the chip fails with zero traffic.
+The earlier conclusions "the card is marginal" and "1 in 5 boots is clean"
+were wrong: they were drawn before the clean boot's configuration had been
+checked, and the 05:17 boot additionally had padding 64. Retracted.
 
-**Staged for the next boot:** the clean boot's configuration — no
-`spi_inter_block_delay_bytes` (driver default), `spi_dm_read_retries=0`
-(one attempt, equivalent to the clean boot's absent code), everything else
-unchanged. Observe idle for 5 min via the monotonic gate before any iperf.
+**Still true after the fix:** the chip answers short reads with status
+`0x04` intermittently (105 in 5 min idle, ~8,000 over the 10-min upload, all
+recovered by the register-read retry, `lost=698`). That is why the retry
+matters and why `lost` is not zero under load. The cause of those replies is
+undiagnosed, and it is a separate, lower-priority question now that the
+radio no longer wedges.
 
-**Other untested leads, in order of cost:**
+**Remaining leads for the read errors, in order of cost:**
 - `spi_clock_speed=8000000` — the overlay's own `spi-max-frequency` is 8 MHz
-  (`halow-hc01p.dts`) and every boot ran 16 MHz, 2× that rate. The reply
-  mix includes `0x08` (the CRC-error bit), which is what a mis-sampled
-  command phase would produce. The clean boot also ran 16 MHz, so this is
-  not the cause of the wedge, but it may be the cause of the read errors
-  themselves. One boot, config only.
-- A 60-second power-off instead of ~10 s, in case the HAT's 3.3 V rail does
-  not fully discharge — would explain why a warm reboot leaves the card
-  degraded.
+  (`halow-hc01p.dts`) and every boot ran 16 MHz, 2× that. The reply mix
+  includes `0x08` (the CRC-error bit), consistent with a mis-sampled command
+  phase. Not the cause of the wedge (the clean boots ran 16 MHz) but may be
+  the cause of the errors. One boot, config only.
+- Download (AP → Alta) is still untested with `inter` at its default; the
+  earlier download failures were all with `inter=64` or worse, so that
+  result needs re-measuring before it is called broken.
 
 
 ## Boot health gate
@@ -284,10 +291,14 @@ counters with the register path, so those counters cannot separate the two.
 The address concentration is solid; the "one persistent logical read" reading
 is not yet proven.
 
-## Known limitation: download still fails
+## Download: untested with the working configuration
 
-AP → Alta (download) fails in every configuration tested. With the radio
-healthy it moves 1–10 MB and then stops receiving.
+Every download (AP → Alta) measurement in this session was taken with
+`spi_inter_block_delay_bytes=64` or another boot-breaking setting, so the
+results below describe a card that was already on its way to wedging. They
+are kept as a record, but **download must be re-measured with the working
+configuration before it is called broken.** With the radio healthy and
+`inter=64`, it moved 1–10 MB and then stopped receiving.
 
 Failure shape depends on the pre-transfer pause (`spi_pre_xfer_delay_us`):
 
@@ -400,7 +411,8 @@ once when the overlay creates `spi1.0`.
 
 ```
 options morse spi_clock_speed=16000000 default_cmd_timeout_ms=3000 spi_dump_init=2 \
-  spi_short_read_extra_bytes=0 spi_inter_block_delay_bytes=64 spi_fail_dumps=32
+  spi_short_read_extra_bytes=0 spi_fail_dumps=32 spi_post_write_status_bytes=4 \
+  spi_pre_xfer_delay_us=0 spi_dm_read_retries=0
 ```
 
 The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so
