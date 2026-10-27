@@ -101,6 +101,31 @@ A dedicated AP-restart test would need a boot whose first 60 s are error-free,
 then restart `hostapd_s1g` on the AP, then run a clean 10-minute upload with
 nothing else changed.
 
+## Boot health gate
+
+**Check the first 60 s of the kernel log before running any traffic.** A boot
+is only usable if it starts error-free.
+
+```sh
+# monotonic timestamps - the wall clock is unreliable early in boot
+journalctl -k -b -o short-monotonic | grep -E "dm_read failed|reg32_write failed" \
+  | sed 's/^\[ *//; s/\].*//' | awk '$1 < 60' | wc -l
+```
+
+Must be 0. Use `--no-pager` and compare against `journalctl -k -b` only —
+`--since "-3min"` spans boot boundaries and mixes in the previous boot's
+failures.
+
+Observed on 2026-10-27 (boot 05:06, `gap=0`, fresh modules): **21 failures in
+the first 60 s**, then 38 / 39 / 34 / 27 in each following minute. The radio
+stayed up for 293 s and was then removed during an upload test
+(`Morse SPI device removed` → `Restarting HW` → CMD63 `-61` on re-probe).
+
+Profile for that boot: 141 `dm_read failed -71`, 3 `reg32_write failed
+(-71)`, 15 `reg32_write failed (-95)`, 1 device removal. **Reads fail
+throughout; writes only at the end**, when the chip had already stopped
+answering.
+
 ## Known limitation: download still fails
 
 AP → Alta (download) fails in every configuration tested. With the radio
