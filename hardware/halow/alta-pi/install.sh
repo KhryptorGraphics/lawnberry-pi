@@ -29,6 +29,10 @@ if [ -z "$CC" ]; then
       sed -n 's/.*version \([0-9]*\).*/\1/p' || true)
   fi
   if [ -n "$KVER_CC" ] && [ -x "/usr/bin/gcc-$KVER_CC" ]; then
+    # Same major version as the kernel build, not necessarily the same patch
+    # release; the build prints a "compiler differs" warning in that case.
+    # The module still loads (vermagic matches), but pin CC= to the exact
+    # compiler if a warning-free build matters.
     CC="/usr/bin/gcc-$KVER_CC"
   else
     echo "ERROR: no /usr/bin/gcc-${KVER_CC:-?} for this kernel's gcc."
@@ -39,6 +43,11 @@ fi
 command -v "$CC" >/dev/null 2>&1 || { echo "ERROR: compiler $CC not found"; exit 1; }
 
 [ -d "$KBUILD" ] || { echo "no kernel build tree for $KVER"; exit 1; }
+
+for f in spi-meson-spicc-fast.c Makefile halow-hc01p.dts \
+         halow-overlay.service morse-debug.conf morse-spi.c; do
+  [ -f "$SRC/$f" ] || { echo "ERROR: missing $SRC/$f"; exit 1; }
+done
 
 echo "== kernel: $KVER  cc: $CC"
 

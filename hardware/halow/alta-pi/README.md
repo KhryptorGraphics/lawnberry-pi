@@ -81,13 +81,25 @@ Upload was verified with the AP's own HaLow byte counters
 (`/sys/class/net/wlh0/statistics/rx_bytes` on the AP): 166 MB received over
 10 minutes, matching what the Alta reported sending.
 
-The last row is the one open question: the 10-minute upload was clean **in a
-boot where the AP radio was not restarted**. In the boot where `hostapd_s1g`
-was killed and restarted on the AP, the Alta re-associated fine but the upload
-that followed stalled after 2.29 MB and the radio was removed. That suggests
-the AP-side radio reset leaves the Alta's link in a degraded state, which is
-worth a dedicated test (restart `hostapd_s1g` on the AP, then run a clean
-10-minute upload without any other change).
+The last row is **not** evidence that an AP restart breaks the link. The card
+in that boot was already failing from the moment it came up: the first
+`morse_spi_dm_read failed -71` was at 04:50:15, ~15 s after boot and **before**
+`hostapd_s1g` was touched, writes became continuous at 04:51:12, and the
+re-probe failed with CMD63 `-61` at 04:51:45. The reconnect was therefore
+exercised on a card that had already begun erroring, and the stall cannot be
+attributed to the AP restart.
+
+The clean 10-minute upload came from a boot with **no errors in the first
+60 s**. That is the real gate on health, and it is the first thing to check
+after a cold power cycle:
+
+```sh
+journalctl -k -b --since "-60s" | grep -c "dm_read failed\|reg32_write failed"
+```
+
+A dedicated AP-restart test would need a boot whose first 60 s are error-free,
+then restart `hostapd_s1g` on the AP, then run a clean 10-minute upload with
+nothing else changed.
 
 ## Known limitation: download still fails
 
@@ -133,10 +145,11 @@ automatically, with no intervention on the Alta.
 
 The **upload** that followed the restart moved 2.29 MB in the first 20 s and
 127 KB in the next 20 s, then the radio was removed
-(`No such device (-19)`). That is the same upload instability seen without any
-AP restart, so it is **not** a reconnect-specific fault — but it does mean the
-reconnect was not followed by a sustained transfer, and that path is **not**
-verified.
+(`No such device (-19)`). **This is not attributable to the AP restart**: that
+card was already failing from 04:50:15, ~15 s after boot and before the AP
+was touched, and the driver re-probe failed with CMD63 `-61` at 04:51:45. The
+reconnect was exercised on a card that had already begun erroring, so what
+this test proves is the re-association, not a sustained transfer afterwards.
 
 **Do not reload `morse` on the AP to simulate a restart** — that wedges the
 AP's card and can reset the AP. Restart `hostapd_s1g` only.
