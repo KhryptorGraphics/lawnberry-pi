@@ -1,0 +1,200 @@
+# Alta (Libre Alta) HaLow radio: SPI performance patch
+
+Status as of 2026-10-27. Target host: Libre Alta, kernel `6.12.73-g6b2d05eda916`
+(Libre `linux-6.12.y-lc`, branch head `6b2d05eda916`).
+
+## Problem
+
+The Mora/Morse MM6108 HaLow radio on the Alta's SPI bus (`ffd15000.spi`, SPI
+function 1) was unusable: association worked, but every SPI transaction cost
+**~4.9 ms** regardless of size (20 B and 605 B transfers both took ~4.9 ms).
+That capped the link at **~89 kbit/s** and made the radio lock up under load.
+
+## Root cause
+
+`drivers/spi/spi-meson-spicc.c` (Libre's version, in `spi-meson-spicc-fast.c`
+here) calls, on **every** transfer:
+
+```c
+clk_set_rate(spicc->clk, xfer->speed_hz);
+meson_spicc_auto_io_delay(spicc, xfer->effective_speed_hz = clk_get_rate(spicc->clk));
+```
+
+The Amlogic clock tree resolves that call through a mux plus two dividers
+(`clk_core_req_round_rate_nolock`), which costs **~4.84 ms** even when the
+requested rate is unchanged — the clock is never actually re-programmed, so no
+`clk_set_rate` tracepoint fires, but the search still runs.
+
+Measured with ftrace entry/exit timestamps (416 transfers, low overhead):
+
+| Step in one transfer | Median |
+|---|---|
+| transfer start → `clk_set_rate` called | 1 µs |
+| inside `clk_set_rate` | **4,842 µs** |
+| clock done → transfer finished (data + IRQ + completion) | 53 µs |
+| whole transfer | 4,893 µs |
+
+## Fix
+
+`spi-meson-spicc-fast.c` is Libre's driver with three changes:
+
+1. **Cache the SPI clock rate.** `clk_set_rate`/`clk_get_rate` are only called
+   when `xfer->speed_hz` actually changes (`cached_req_hz` / `cached_eff_hz`
+   added to `struct meson_spicc_device`).
+2. **Private compatible string** `alta,meson-g12a-spicc-fast` so the built-in
+   `meson-spicc` driver never claims the controller, and the driver name is
+   `meson-spicc-fast`. Built as an out-of-tree module; no kernel image change.
+3. `xfer->effective_speed_hz` is set from the cached rate so the IO-delay
+   programming keeps working.
+
+**The cache is safe** because the Alta's device tree gives the SPI controller no
+`resets` property, so the driver's per-message `device_reset_optional()` is a
+no-op and the clock divider is not wiped between messages.
+
+### Overlay change
+
+`halow-hc01p.dts` (the Heltec HT-HC01P overlay for the Alta header):
+
+- native chip-select: `pinctrl-0 = <&spicc1_pins &spicc1_ss0_pins>`, no
+  `cs-gpios`. The controller's own CS deasserts between the 15-byte bursts,
+  which the kernel's chip-select does not.
+- `compatible = "alta,meson-g12a-spicc-fast"` on the `spicc1` node so only the
+  patched module binds.
+- pull-ups kept on **GPIOA_1 (RESET_N)** and **GPIOA_6 (SPI_INT)** only.
+  GPIOH_6 is the native SS0 pad and must not be claimed as `gpio_periphs`
+  (would return -EBUSY on the pin request).
+- The MCP/Halow HAT occupies GPIO4/9/10/11 on this Pi, so the HC-SR04
+  ultrasonic array is disabled in `config/limits.yaml`
+  (`ultrasonic_enabled: false`).
+
+## Result
+
+| | Before | After |
+|---|---|---|
+| SPI transfer time | 4,870 µs | **30 µs** |
+| Ping RTT to AP | ~200 ms | **13 ms** |
+| HaLow upload, 10 min | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** |
+| Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
+
+Upload was verified with the AP's own HaLow byte counters
+(`/sys/class/net/wlh0/statistics/rx_bytes` on the AP): 166 MB received over
+10 minutes, matching what the Alta reported sending.
+
+## Known limitation: download still fails
+
+AP → Alta (download) fails in every configuration tested. With the radio
+healthy it moves 1–10 MB and then stops receiving.
+
+Failure shape depends on the pre-transfer pause (`spi_pre_xfer_delay_us`):
+
+| pause | outcome |
+|---|---|
+| 0 µs | chip locks up: `reg32_write failed (errno=-95)` → `Morse SPI device removed` |
+| 200 µs | radio **stays present**; iperf stalls after ~2 min; 407 page-read failures, 0 bulk-write failures, 1 register-write failure |
+
+At 200 µs the failure is no longer a lock-up, but no data flows either. The
+download path is a driver-level problem (chip flow control / page handling),
+not a parameter-tuning problem, and is not solved by this patch.
+
+### Observed failure timeline (boot of 2026-10-27 04:50, gap=0)
+
+| time | event |
+|---|---|
+| 04:50:15 | first `morse_spi_dm_read failed -71` (page read) |
+| 04:50:15–04:51:12 | 31 page-read failures, 53 `reg32_write failed (errno=-71)`, 15 `(errno=-95)` |
+| 04:51:12 | write failures become continuous |
+| — | `Morse SPI device removed`, radio gone |
+
+The **reads fail first**, then the writes. The `errno=-95` on writes is a
+*consequence*: the driver returns it when it cannot program the chip's address
+window, which fails because the chip stopped answering.
+
+## Reconnect after AP restart: re-association works, sustained traffic does not
+
+Tested 2026-10-27. The AP is a Raspberry Pi Zero 2 W running `hostapd_s1g` on
+the HaLow radio (`wlh0`).
+
+1. `killall hostapd_s1g` then restart it on the AP.
+2. The Alta re-associated and was reachable **within 10 s** (`ping` up, RTT
+   5.6 ms, still on `giggahalow`).
+3. The Alta kept its DHCP lease (`192.168.1.146`) across the AP restart.
+4. Data resumed briefly: 2.29 MB in the first 20 s, 127 KB in the next 20 s,
+   then **zero** — and the radio was removed again
+   (`No such device (-19)`).
+
+So the **reconnect itself works** (association, lease, ping, first traffic),
+but the radio does not survive sustained traffic afterwards; it fails the same
+way it does without any AP restart. This is the same underlying download-side
+problem, not a reconnect-specific fault.
+
+**Do not reload `morse` on the AP to simulate a restart** — that wedges the
+AP's card and can reset the AP. Restart `hostapd_s1g` only.
+
+
+### Driver tunables added (morse module)
+
+In `morse-spi.c` (Morse Micro driver, version `0-rel-mm6108_2_0_1_2026_Jun_11`):
+
+| parameter | default | purpose |
+|---|---|---|
+| `spi_reg_read_retries` | 4 | re-issue a failed 32-bit register read |
+| `spi_dm_read_retries` | 4 | re-issue a failed bulk data (page) read |
+| `spi_pre_xfer_delay_us` | 0 | sleep before every SPI transaction |
+| `spi_post_write_status_bytes` | 4 | extra status bytes clocked after a CMD53 write |
+
+Counters exposed read-only at
+`/sys/module/morse/parameters/spi_reg_read_{recovered,lost}`.
+
+`spi_pre_xfer_delay_us` **must be 0 at boot**: 50 µs and 200 µs both break the
+radio's initialisation (CMD63 timeout, `ret:-61`). Set it at runtime after
+`wlan0` is up, if at all.
+
+## Do not do these
+
+Recorded because each one was tried and each cost a power cycle or a crash:
+
+- **Never `rmmod morse` / `modprobe morse` / warm-reboot the radio.** It wedges
+  the card and can leave the host unreachable. Same rule as the Orange Pi AP
+  (`docs/CODEMAPS/dependencies.md`).
+- **Never unbind/rebind `spi1.0` under `morse_spi`.** It caused a kernel
+  paging fault (Oops) in the driver's sync path on 2026-10-27; trace saved as
+  `~/halow/alta/dmesg-20261027-0445-spi-unbind-oops.log` on the Alta.
+- **Do not add a boot-time delay anywhere in the SPI path.** Every attempt
+  (`spi_pre_xfer_delay_us` 50/200, `spi_inter_block_delay_bytes` 128,
+  `spi_post_write_status_bytes` 16) broke firmware upload at init.
+
+## Install
+
+```sh
+# 1. patched SPI controller driver (out-of-tree module)
+make -C /lib/modules/$(uname -r)/build M=$PWD CC=gcc-14 modules
+install -m644 spi-meson-spicc-fast.ko /lib/modules/$(uname -r)/updates/spi/
+depmod -a
+
+# 2. overlay
+dtc -@ -q -I dts -O dtb -o halow-hc01p.dtbo halow-hc01p.dts
+install -m644 halow-hc01p.dtbo /usr/local/lib/halow/halow-hc01p.dtbo
+
+# 3. morse module
+make -j6 CC=gcc-14 KERNEL_SRC=/lib/modules/$(uname -r)/build \
+  CONFIG_WLAN_VENDOR_MORSE=m CONFIG_MORSE_SPI=y CONFIG_MORSE_USER_ACCESS=y \
+  CONFIG_MORSE_VENDOR_COMMAND=y CONFIG_MORSE_COUNTRY=US CONFIG_MORSE_POWERSAVE_MODE=0
+install -m644 morse.ko /lib/modules/$(uname -r)/updates/morse/morse.ko
+depmod -a
+```
+
+The overlay is applied once per boot by `halow-overlay.service`
+(`DefaultDependencies=no`, `Before=network-pre.target`); udev loads `morse`
+once when the overlay creates `spi1.0`.
+
+## Working configuration
+
+`/etc/modprobe.d/morse-debug.conf`:
+
+```
+options morse spi_clock_speed=16000000 default_cmd_timeout_ms=3000 spi_dump_init=2 \
+  spi_short_read_extra_bytes=0 spi_inter_block_delay_bytes=64 spi_fail_dumps=32
+```
+
+The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so
+**read the address at runtime** (`ip -4 -o addr show wlan0`), never hard-code it.

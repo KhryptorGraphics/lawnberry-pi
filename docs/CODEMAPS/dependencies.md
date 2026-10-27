@@ -35,6 +35,16 @@ vue, vue-router, pinia, axios, @vueuse/core, leaflet, @vue-leaflet/vue-leaflet, 
 - **Shed Pi 5:** HaLow is its only working link. On the Pi 5, `halow-lan-routes.timer` routes 192.168.1.0/24 via HaLow. Pressing Apply/Rollback in `wifi-halow-admin` (`:1337`) reloads networkd and restarts halow0, briefly cutting the Pi off.
 - **Thor:** reaches 192.168.50.0/24 only through the route `192.168.50.0/24 via 192.168.1.140` in NetworkManager "Wired connection 2". Docker's unused `app-network` (192.168.48.0/20) overlaps it. Other LAN hosts use `ssh -J orangepi@192.168.1.140` or `192.168.1.140:2222` / `:1337`.
 
+## HaLow station on the Libre Alta (192.168.1.x, DHCP — read the address at runtime)
+- **Notes of record and patch sources:** `hardware/halow/alta-pi/README.md` (repo) and `~/halow/alta/` on the board. The `morse` module and the patched `spi-meson-spicc-fast` driver are built from `hardware/halow/alta-pi/`; `install.sh` rebuilds and installs both, then a **cold power cycle** is required.
+- **Why the patch exists:** the Amlogic SPI driver called `clk_set_rate()` on every transfer, and the clock-tree search cost ~4.8 ms per transfer regardless of size — capping the link at ~89 kbit/s. The patch caches the rate. Measured after: 30 µs per transfer, ping RTT 13 ms, **upload 2.11 Mbit/s sustained for 10 minutes with 0 lost reads** (verified against the AP's own HaLow byte counters).
+- **Same radio rules as the AP:** never `rmmod`/`modprobe` the `morse` driver, never warm-reset the radio, never unbind/rebind `spi1.0` under `morse_spi` (that segfaulted the kernel on 2026-10-27). Recovery from a wedge is a **cold power cycle** only.
+- **Boot-time delays break initialisation:** `spi_pre_xfer_delay_us` must be 0 at boot (50 µs and 200 µs both cause a CMD63 timeout); `spi_inter_block_delay_bytes` 128 and `spi_post_write_status_bytes` 16 also break the firmware upload. Apply any such pause at runtime, after `wlan0` is up.
+- **Download (AP → Alta) does not work:** it moves 1–10 MB and then stops; at gap=0 the chip locks up, at a 200 µs runtime pause the radio survives but no data flows. Reads fail first, then writes. This is a driver-level (chip flow control) problem, not a tuning problem.
+- **Reconnect after an AP restart works:** restart `hostapd_s1g` on the AP (not the `morse` module); the Alta re-associates within 10 s and keeps its DHCP lease.
+- **The radio's MAC is random per boot,** so its HaLow address changes every time. Always read it at runtime (`ip -4 -o addr show wlan0`); never hard-code it.
+
+
 ## Offline toolchain (workshop x86 and Thor; docs/autonomy-toolchain-matrix.md is the source of truth)
 - **Isaac Sim:** nvcr.io/nvidia/isaac-sim:6.0.0 on the RTX 3080 Ti (scripts/isaacsim-headless.sh, isaacsim-rdp.sh).
 - **Python env** (`$LB/env`): torch 2.7.1+cu126, transformers 4.57.1 (pinned), and ultralytics for YOLO26 training.

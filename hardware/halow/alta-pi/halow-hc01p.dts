@@ -1,0 +1,82 @@
+// Heltec HT-HC01P (Morse Micro MM6108) Pi-style HAT on the Libre Alta 40-pin header (7J1).
+// Pi pin -> Alta pad (from libretech-wiring-tool aml-a311d-cc/gpio.map):
+//   19 MOSI -> GPIOH_4   21 MISO -> GPIOH_5   23 SCLK -> GPIOH_7   24 CS0 -> GPIOH_6 (GPIO chip-select, gpio 22)
+//   22 IRQ  -> GPIOA_6 (gpio 55)   29 RESET -> GPIOA_1 (gpio 50)   26 BUSY -> GPIOA_9 (gpio 58)
+//   5 WAKE  -> GPIOAO_2 (gpio_ao 2, held high)   7 TRST -> GPIOAO_6 (gpio_ao 6, held low)
+// GPIO chip-select, not native SS0: meson SPICC raises native CS between every 15-byte FIFO burst,
+// which breaks SDIO-over-SPI data transfers. The driver patch handles CS-off training.
+// spicc1 is the controller used by the Libre spi-cc1-1cs overlay. power-gpios are omitted:
+// the driver only uses them for powersave (enable_ps=0); the hogs below drive WAKE and TRST.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "libre-computer,aml-a311d-cc", "libretech,aml-a311d-cc";
+
+	fragment@0 {
+		target-path = "/aliases";
+		__overlay__ {
+			spi1 = "/soc/bus@ffd00000/spi@15000";
+		};
+	};
+
+	fragment@1 {
+		target = <&spicc1>;
+		__overlay__ {
+			compatible = "alta,meson-g12a-spicc-fast";
+			status = "okay";
+			pinctrl-0 = <&spicc1_pins &spicc1_ss0_pins>;
+			pinctrl-names = "default";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mm6108: mm6108@0 {
+				compatible = "morse,mm610x-spi";
+				reg = <0>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&halow_pullups>;
+				spi-max-frequency = <8000000>;
+				reset-gpios = <&gpio 50 0>;
+				spi-irq-gpios = <&gpio 55 0>;
+				status = "okay";
+			};
+		};
+	};
+
+	/*
+	 * These pads default to a 60k pull-DOWN on the Alta. The driver only floats RESET_N
+	 * (input) after a reset pulse, so with the default bias the chip could stay held in
+	 * reset, and the open-drain active-low SPI_INT would read asserted all the time
+	 * (an interrupt storm). Pull RESET_N, SPI_INT and CS up, as the Pi overlay does.
+	 */
+	fragment@3 {
+		target = <&periphs_pinctrl>;
+		__overlay__ {
+			halow_pullups: halow-pullups {
+				mux {
+					groups = "GPIOA_1", "GPIOA_6";
+					function = "gpio_periphs";
+					bias-pull-up;
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&gpio_ao>;
+		__overlay__ {
+			halow_wake_hog {
+				gpio-hog;
+				gpios = <2 0>;
+				output-high;
+				line-name = "halow-wake";
+			};
+			halow_trst_hog {
+				gpio-hog;
+				gpios = <6 0>;
+				output-low;
+				line-name = "halow-trst";
+			};
+		};
+	};
+};
