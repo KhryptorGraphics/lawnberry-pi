@@ -73,7 +73,7 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** (boot 02:54, error-free first 60 s) |
+| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** (boot 02:54; its first-60 s error count was not measured) |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
 | HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
 | Same upload with the freshly rebuilt modules | — | wedged at 293 s; boot had 21 early failures |
@@ -135,9 +135,12 @@ boot (02:54) that *was* error-free for its first 60 s. The fresh modules have
 
 ### Where the failures actually are
 
-Counting the failing reads by address (this boot):
+Counting the failing **CMD53 attempts** by address (this boot). Note the two
+different counters: 1,750 failed *attempts* (each retry logs one line) versus
+141 `morse_spi_dm_read failed` *logical* read failures, and 21 distinct
+`reg32_write`/error lines.
 
-| count | read |
+| failed attempts | read |
 |---|---|
 | **1,750** | `fn=1 0x00006050:4` |
 | 130 | `fn=2 0x000048e0:72` |
@@ -145,19 +148,45 @@ Counting the failing reads by address (this boot):
 | 76 | `fn=2 0x00005a30:1` |
 | 50 | `fn=2 0x000048e0:88` |
 
-`0x100a6050` is `MM6108_REG_INT_BASE` — the **interrupt base register**
-(`mm6108.c:21`, wired as `.irq_base_address` in the register map). The driver
-polls it on every interrupt, so one persistently failing read dominates the
-count. This is a *status* read, polled at ~100 Hz, not data traffic.
+`0x100a6050` is `MM6108_REG_INT_BASE` (`mm6108.c:21`), wired as
+`.irq_base_address` in the register map — the chip's **interrupt base
+register**. The driver reads it at high frequency, so failures concentrate
+there. This is a 4-byte *status* read, not data traffic; the bulk page reads
+(`fn=2`) fail far less often and the write path is nearly clean.
 
-That reframes the problem: the read path fails hardest on the register the
-driver polls most, while the bulk page reads (`fn=2`, the actual data) fail
-far less often and the write path is nearly clean. `spi_short_read_extra_bytes`
-is currently **0** on this board (the driver's own default is 64; it was
-turned off early on). It adds clocked bytes after a short read to give the
-chip time to emit its response, and it has **never been A/B'd on the fast
-driver** — 0 vs 64 is the cheapest remaining test, and it is a config change
-only.
+The captured dumps show the chip's reply byte at a **fixed offset 3** in
+every dump (`ff ff ff 04 ff ff ...`), with one instance of `0x08`. The reply
+arrives, it is not `0x00`, and the driver treats it as a protocol error.
+
+**Every failing read is a short (non-block) CMD53** — lengths 1, 4, 8, 20, 40,
+56, 72, 76, 80, 88, 104, 224 bytes, no 512-byte block reads. `morse_spi_cmd53_read`
+lays the transaction out as: command, then 4 bytes reserved for the R1 reply,
+then the data/token clocking window. The reply is therefore sampled
+**before** any data bytes are clocked.
+
+`spi_short_read_extra_bytes` (currently **0** here; the driver's own default
+is **64**) extends that trailing window. It **cannot** turn an already
+non-zero R1 into a valid one, because R1 is reserved *ahead* of the window it
+extends. So this knob is **not** a fix for the `0x04` reply — it is a
+diagnostic: if the failure rate changes, the chip's reply timing is sensitive
+to the trailing window, which points at the *start* of the transaction (how
+long the chip has to see the command) rather than the end.
+
+**Earlier evidence that pointed the other way.** `spi_short_read_extra_bytes=64`
+was turned off early in the session because failures rose from 561 to 4,082
+with the padding on. That was under the **old** driver, where every transfer
+cost 4.8 ms of fixed overhead and with the GPIO chip-select — a different
+timing regime entirely, in which the padding added bytes to a transfer that
+was already slow. Under the fast driver (30 µs per transfer) the balance
+differs, so that result does not carry over and the A/B is still worth one
+boot.
+
+**What is not established:** whether the 1,750 failures are 1,750 independent
+register reads or a smaller number of logical reads multiplied by the retry
+loop. The bulk-read retry code shares the `spi_reg_read_{recovered,lost}`
+counters with the register path, so those counters cannot separate the two.
+The address concentration is solid; the "one persistent logical read" reading
+is not yet proven.
 
 ## Known limitation: download still fails
 
