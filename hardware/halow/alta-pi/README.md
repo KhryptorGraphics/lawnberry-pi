@@ -143,52 +143,62 @@ The earlier conclusions "the card is marginal" and "1 in 5 boots is clean"
 were wrong: they were drawn before the clean boot's configuration had been
 checked, and the 05:17 boot additionally had padding 64. Retracted.
 
-**Throughput ceiling, root-caused (boot 07:04, 4 MHz channel).** The ~2.1
-Mbit/s upload ceiling is **TX-credit starvation**, not the air and not SPI
-bus time:
+**Throughput ceiling (boot 07:04, 4 MHz channel): TX-credit starvation
+from missing TX statuses. Mitigation measured and shipped; the cause of the
+missing statuses is still open.**
 
-- Rate control is healthy: `mmrc_abridged_table` shows MCS 7 at 96 % MPDU
-  success (104,070 / 108,595). Both CPUs are mostly idle. BBR (1.50) and 10
-  dBm (1.32) both made upload *worse* than cubic / 20 dBm (1.94) — so TCP
-  and TX power are not the limit either.
-- `page_stats` shows the limit: `Stale tx status flushed: 21,095` of
-  `Data Tx: 188,399` (11 %) and `Queue stop: 4,107`. A TX status that never
-  arrives holds its TX credit for `tx_status_lifetime_ms` (Morse default
-  15 s) before being flushed.
-- Why statuses go missing: every status page is a ~300–500 B byte-mode
-  CMD53 read (`morse_spi_mem_read` splits non-512-multiple reads into blocks
-  plus a byte-mode tail). Byte-mode reads are the only class that fails on
-  this host (all 1,812 failures this boot were <512 B; zero block-mode
-  failures). When the read fails after `spi_dm_read_retries`,
-  `morse_pagesets_read_page()` drops the page (`"failed to read page"`,
-  `goto exit`) — the statuses in it are gone. `morse_spi_reg32_read` never
-  exhausted its retries (0 this boot), so the bypass pointer path is clean.
+What is established, all on the same boot:
 
-Verified live on the same boot, AP-side `wlh0` byte counters, 60 s each:
+- Not the air: `mmrc_abridged_table` shows MCS 7 at 96 % MPDU success
+  (104,070 / 108,595). Not CPU (both idle). Not TCP: BBR (1.50) was slower
+  than cubic (1.94), and UDP at 8 Mbit/s offered reaches the same ~3.1
+  Mbit/s as TCP with the mitigation. Not TX power: 10 dBm (1.32) was slower.
+  Not the SPI clock: 8 MHz fails init (CMD63 `0x02`, `probe failed -5`).
+- The limit: `page_stats` `Stale tx status flushed: 21,095` of
+  `Data Tx: 188,399` (11 %), `Queue stop: 4,107`. A frame whose TX status
+  never arrives holds its TX credit for `tx_status_lifetime_ms` (Morse
+  default 15 s). The stale rate is a fixed ~13 % of frames at any packet
+  rate (14/s under TCP, 43/s under UDP).
+- A late status is harmless: after the flush it hits
+  `"No pending pkt match found"` (skbq.c:513) and is skipped, so a short
+  lifetime cannot cause a phantom completion.
 
-| `tx_status_lifetime_ms` | `spi_dm_read_retries` | AP rx |
+Measured live, AP-side `wlh0` byte counters, 60 s each:
+
+| `tx_status_lifetime_ms` | `spi_dm_read_retries` | AP rx (Mbit/s) |
 |---|---|---|
-| 15000 (default) | 0 | 2.38 Mbit/s |
-| 15000 | 4 | 2.25 (lost/min 99 → 31, stale rate unchanged) |
+| 15000 (default) | 0 | 2.38 |
+| 15000 | 4 | 2.25 (lost/min 99 → 31; stale rate unchanged) |
 | 2000 | 4 | 2.70 |
 | 1000 | 4 | 2.91 |
 | 500 | 4 | 2.98 |
 | **250** | **4** | **3.07 (+29 %)** |
 | 500 | 8 | 2.78 |
+| UDP, 8 Mbit/s offered | 4 / 250 ms | 3.08 |
 
-`tx_status_lifetime_ms=250 spi_dm_read_retries=4` is now in
-`morse-debug.conf`. The lifetime knob is a mitigation (it releases the credit
-sooner); the fix is to stop losing the page. `morse-spi.c` now has
-`spi_block_mode_tail` (default **off** until validated): read the byte-mode
-tail as one full 512 B block into a bounce buffer and copy out only the
-requested bytes. Validation on the next boot: toggle it live under load and
-require `Invalid checksum: 0` / `TX status invalid: 0` to stay at zero (any
-address shift would corrupt every page checksum) and `lost` to stop rising.
+`tx_status_lifetime_ms=250 spi_dm_read_retries=4` is in `morse-debug.conf`
+(`tx_status_lifetime_ms` is an upstream `skbq.c` parameter, not one of this
+repo's). It shortens how long a missing status holds credit; it does not
+make statuses arrive.
 
-**Retired lead:** `spi_clock_speed=8000000` — tried on boot 06:58; the
-chip fails init (CMD63 `0x02`, `probe failed (ret:-5)`) at 8 MHz. 16 MHz
-is required on this board.
+**Why statuses go missing — open.** The first hypothesis (status pages lost
+to failed byte-mode CMD53 reads, dropped by `morse_pagesets_read_page()`)
+is **not supported**: retries 0 → 4 cut lost reads 3× without changing the
+stale rate, and Δstale/Δlost ≈ 1.9 — so dropped pages account for under
+10 % of missing statuses. `morse_spi_reg32_read` never exhausts its retries
+(0 this boot), so the bypass-pointer read is clean. Remaining candidates:
+the chip never reports a status for a fixed fraction of frames (firmware),
+or the 4-deep bypass kfifo (`chip_if.h:15`) overflows — its `kfifo_put`
+return is only `WARN_ON`'d; grep dmesg for that warning under load.
 
+`morse-spi.c` has `spi_block_mode_tail` (default **off**, runtime 0644):
+read a page's byte-mode tail as one 512 B block into a bounce buffer and
+copy out only the requested bytes, falling back to byte mode if the block
+read fails. Byte-mode reads are the only failing class on this host (all
+1,812 failures <512 B, zero block-mode). It targets the **download stall**
+(a read-path problem), not upload. Validate under load with `Invalid
+checksum` staying at 0 (any address shift corrupts every page checksum)
+before enabling it in the config.
 
 ## Boot health gate
 
@@ -448,7 +458,7 @@ once when the overlay creates `spi1.0`.
 ```
 options morse spi_clock_speed=16000000 default_cmd_timeout_ms=3000 spi_dump_init=2 \
   spi_short_read_extra_bytes=0 spi_fail_dumps=32 spi_post_write_status_bytes=4 \
-  spi_pre_xfer_delay_us=0 spi_dm_read_retries=0
+  spi_pre_xfer_delay_us=0 spi_dm_read_retries=4 tx_status_lifetime_ms=250
 ```
 
 The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so

@@ -1037,13 +1037,15 @@ static int morse_spi_mem_read(struct morse_spi *mspi, u32 address, u8 *data, u32
 		    next_addr + MMC_SPI_BLOCKSIZE <= 0x10000) {
 			ret = morse_spi_cmd53_read(mspi, func_to_use, next_addr,
 						   mspi->tail_buf, 1, 1);
-			if (ret < 0) {
+			if (ret >= 0)
+				memcpy(dst, mspi->tail_buf, bytes);
+			else
 				spi_log_err(mspi, "cmd53_read(tail-blk)", func_to_use,
 					    next_addr, bytes, ret);
-				goto exit;
-			}
-			memcpy(dst, mspi->tail_buf, bytes);
-		} else {
+		}
+		if (!spi_block_mode_tail || size < MORSE_SPI_BLOCK_TAIL_MIN ||
+		    next_addr + MMC_SPI_BLOCKSIZE > 0x10000 || ret < 0) {
+			/* Byte mode: the default path, and the fallback if the block read failed. */
 			ret = morse_spi_cmd53_read(mspi, func_to_use, next_addr, dst, bytes, 0);
 			if (ret < 0) {
 				spi_log_err(mspi, "cmd53_read", func_to_use, next_addr, bytes, ret);
