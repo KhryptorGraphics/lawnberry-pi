@@ -73,9 +73,10 @@ no-op and the clock divider is not wiped between messages.
 |---|---|---|
 | SPI transfer time | 4,870 µs | **30 µs** |
 | Ping RTT to AP | ~200 ms | **13 ms** |
-| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** |
+| HaLow upload, 10 min (no AP restart) | 89 kbit/s (radio removed at ~2 min) | **2.11 Mbit/s, 0 lost reads, 0 restarts** (boot 02:54, error-free first 60 s) |
 | Reconnect after AP restart | not tested | **< 10 s, keeps its DHCP lease** |
 | HaLow upload *after* an AP restart | — | 2.29 MB, then stall, radio removed |
+| Same upload with the freshly rebuilt modules | — | wedged at 293 s; boot had 21 early failures |
 
 Upload was verified with the AP's own HaLow byte counters
 (`/sys/class/net/wlh0/statistics/rx_bytes` on the AP): 166 MB received over
@@ -125,6 +126,38 @@ Profile for that boot: 141 `dm_read failed -71`, 3 `reg32_write failed
 (-71)`, 15 `reg32_write failed (-95)`, 1 device removal. **Reads fail
 throughout; writes only at the end**, when the chip had already stopped
 answering.
+
+**This boot did not pass the gate**, so the upload it ran is **not** a
+clean-baseline result: the test was launched before the accurate count was
+obtained. The 2.11 Mbit/s / 10-minute figure above comes from the earlier
+boot (02:54) that *was* error-free for its first 60 s. The fresh modules have
+**not** reproduced a 10-minute upload.
+
+### Where the failures actually are
+
+Counting the failing reads by address (this boot):
+
+| count | read |
+|---|---|
+| **1,750** | `fn=1 0x00006050:4` |
+| 130 | `fn=2 0x000048e0:72` |
+| 96 | `fn=2 0x000046e0:1` |
+| 76 | `fn=2 0x00005a30:1` |
+| 50 | `fn=2 0x000048e0:88` |
+
+`0x100a6050` is `MM6108_REG_INT_BASE` — the **interrupt base register**
+(`mm6108.c:21`, wired as `.irq_base_address` in the register map). The driver
+polls it on every interrupt, so one persistently failing read dominates the
+count. This is a *status* read, polled at ~100 Hz, not data traffic.
+
+That reframes the problem: the read path fails hardest on the register the
+driver polls most, while the bulk page reads (`fn=2`, the actual data) fail
+far less often and the write path is nearly clean. `spi_short_read_extra_bytes`
+is currently **0** on this board (the driver's own default is 64; it was
+turned off early on). It adds clocked bytes after a short read to give the
+chip time to emit its response, and it has **never been A/B'd on the fast
+driver** — 0 vs 64 is the cheapest remaining test, and it is a config change
+only.
 
 ## Known limitation: download still fails
 
