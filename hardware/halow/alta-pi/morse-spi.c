@@ -58,6 +58,8 @@ struct morse_spi {
 	u16 inter_block_delay_bytes;
 	/* Maximum number of blks to write per SPI transaction */
 	u8 max_block_count;
+	/* Bounce buffer: one block, for reading byte-mode tails in block mode */
+	u8 tail_buf[512];	/* == MMC_SPI_BLOCKSIZE */
 };
 
 #ifdef CONFIG_MORSE_USER_ACCESS
@@ -200,6 +202,17 @@ static uint spi_reg_read_retries = 4;
 static uint spi_dm_read_retries = 4;
 module_param(spi_dm_read_retries, uint, 0644);
 MODULE_PARM_DESC(spi_dm_read_retries, "Re-issue a failed bulk data (page) read up to N times");
+
+/* Byte-mode CMD53 reads are the failing class on some SPI hosts (every failed read on the
+ * Libre Alta is <512 B; block reads never fail). Read the non-block tail of a page as one
+ * full block into a bounce buffer and copy out only what was asked for. Reads shorter than
+ * MORSE_SPI_BLOCK_TAIL_MIN (register reads) keep byte mode so they never clock past the
+ * register window.
+ */
+#define MORSE_SPI_BLOCK_TAIL_MIN 64
+static bool spi_block_mode_tail;
+module_param(spi_block_mode_tail, bool, 0644);
+MODULE_PARM_DESC(spi_block_mode_tail, "Read page tails (<512 B) as a full block (default N; validated per host)");
 module_param(spi_reg_read_retries, uint, 0644);
 MODULE_PARM_DESC(spi_reg_read_retries, "Re-issue a failed 32-bit register read up to N times");
 static uint spi_reg_read_recovered;
@@ -1017,12 +1030,25 @@ static int morse_spi_mem_read(struct morse_spi *mspi, u32 address, u8 *data, u32
 
 	if (bytes) {
 		u32 next_addr = address + blks_done * MMC_SPI_BLOCKSIZE;
+		u8 *dst = data + blks_done * MMC_SPI_BLOCKSIZE;
 
-		ret = morse_spi_cmd53_read(mspi, func_to_use, next_addr,
-					   data + blks_done * MMC_SPI_BLOCKSIZE, bytes, 0);
-		if (ret < 0) {
-			spi_log_err(mspi, "cmd53_read", func_to_use, next_addr, bytes, ret);
-			goto exit;
+		/* Address here is the 16-bit window offset; a full block must not cross it. */
+		if (spi_block_mode_tail && size >= MORSE_SPI_BLOCK_TAIL_MIN &&
+		    next_addr + MMC_SPI_BLOCKSIZE <= 0x10000) {
+			ret = morse_spi_cmd53_read(mspi, func_to_use, next_addr,
+						   mspi->tail_buf, 1, 1);
+			if (ret < 0) {
+				spi_log_err(mspi, "cmd53_read(tail-blk)", func_to_use,
+					    next_addr, bytes, ret);
+				goto exit;
+			}
+			memcpy(dst, mspi->tail_buf, bytes);
+		} else {
+			ret = morse_spi_cmd53_read(mspi, func_to_use, next_addr, dst, bytes, 0);
+			if (ret < 0) {
+				spi_log_err(mspi, "cmd53_read", func_to_use, next_addr, bytes, ret);
+				goto exit;
+			}
 		}
 	}
 

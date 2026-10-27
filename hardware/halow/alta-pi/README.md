@@ -143,22 +143,51 @@ The earlier conclusions "the card is marginal" and "1 in 5 boots is clean"
 were wrong: they were drawn before the clean boot's configuration had been
 checked, and the 05:17 boot additionally had padding 64. Retracted.
 
-**Still true after the fix:** the chip answers short reads with status
-`0x04` intermittently. Over the 06:12 boot's 10-min upload the module
-counters read `recovered=8176`, `lost=698` — most short-read failures
-recover on retry, not all. (`lost` is shared between the register and bulk
-paths, and the 01:06 build had no bulk-retry code, so its `lost=0` is not
-comparable; the comparable numbers are 150 MB / 164 MB AP-side vs 152 MB /
-166 MB, and no removal in either.) The cause of those replies is
-undiagnosed, and it is a lower-priority question now that the radio no
-longer wedges.
+**Throughput ceiling, root-caused (boot 07:04, 4 MHz channel).** The ~2.1
+Mbit/s upload ceiling is **TX-credit starvation**, not the air and not SPI
+bus time:
 
-**Remaining lead for the read errors:** `spi_clock_speed=8000000` — the
-overlay's own `spi-max-frequency` is 8 MHz (`halow-hc01p.dts`) and every boot
-ran 16 MHz, 2× that. The reply mix includes `0x08` (the CRC-error bit),
-consistent with a mis-sampled command phase. Not the cause of the wedge (the
-clean boots ran 16 MHz) but may be the cause of the errors. One boot,
-config only.
+- Rate control is healthy: `mmrc_abridged_table` shows MCS 7 at 96 % MPDU
+  success (104,070 / 108,595). Both CPUs are mostly idle. BBR (1.50) and 10
+  dBm (1.32) both made upload *worse* than cubic / 20 dBm (1.94) — so TCP
+  and TX power are not the limit either.
+- `page_stats` shows the limit: `Stale tx status flushed: 21,095` of
+  `Data Tx: 188,399` (11 %) and `Queue stop: 4,107`. A TX status that never
+  arrives holds its TX credit for `tx_status_lifetime_ms` (Morse default
+  15 s) before being flushed.
+- Why statuses go missing: every status page is a ~300–500 B byte-mode
+  CMD53 read (`morse_spi_mem_read` splits non-512-multiple reads into blocks
+  plus a byte-mode tail). Byte-mode reads are the only class that fails on
+  this host (all 1,812 failures this boot were <512 B; zero block-mode
+  failures). When the read fails after `spi_dm_read_retries`,
+  `morse_pagesets_read_page()` drops the page (`"failed to read page"`,
+  `goto exit`) — the statuses in it are gone. `morse_spi_reg32_read` never
+  exhausted its retries (0 this boot), so the bypass pointer path is clean.
+
+Verified live on the same boot, AP-side `wlh0` byte counters, 60 s each:
+
+| `tx_status_lifetime_ms` | `spi_dm_read_retries` | AP rx |
+|---|---|---|
+| 15000 (default) | 0 | 2.38 Mbit/s |
+| 15000 | 4 | 2.25 (lost/min 99 → 31, stale rate unchanged) |
+| 2000 | 4 | 2.70 |
+| 1000 | 4 | 2.91 |
+| 500 | 4 | 2.98 |
+| **250** | **4** | **3.07 (+29 %)** |
+| 500 | 8 | 2.78 |
+
+`tx_status_lifetime_ms=250 spi_dm_read_retries=4` is now in
+`morse-debug.conf`. The lifetime knob is a mitigation (it releases the credit
+sooner); the fix is to stop losing the page. `morse-spi.c` now has
+`spi_block_mode_tail` (default **off** until validated): read the byte-mode
+tail as one full 512 B block into a bounce buffer and copy out only the
+requested bytes. Validation on the next boot: toggle it live under load and
+require `Invalid checksum: 0` / `TX status invalid: 0` to stay at zero (any
+address shift would corrupt every page checksum) and `lost` to stop rising.
+
+**Retired lead:** `spi_clock_speed=8000000` — tried on boot 06:58; the
+chip fails init (CMD63 `0x02`, `probe failed (ret:-5)`) at 8 MHz. 16 MHz
+is required on this board.
 
 
 ## Boot health gate
