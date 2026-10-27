@@ -203,16 +203,15 @@ static uint spi_dm_read_retries = 4;
 module_param(spi_dm_read_retries, uint, 0644);
 MODULE_PARM_DESC(spi_dm_read_retries, "Re-issue a failed bulk data (page) read up to N times");
 
-/* Byte-mode CMD53 reads are the failing class on some SPI hosts (every failed read on the
- * Libre Alta is <512 B; block reads never fail). Read the non-block tail of a page as one
- * full block into a bounce buffer and copy out only what was asked for. Reads shorter than
- * MORSE_SPI_BLOCK_TAIL_MIN (register reads) keep byte mode so they never clock past the
- * register window.
+/* Experimental full-block read for a non-block tail. Disabled by default:
+ * page bounds and byte-exact results have not been validated on this host.
+ * A logged CMD53 count may represent bytes or blocks, so it does not establish
+ * which transfer mode caused a failure.
  */
 #define MORSE_SPI_BLOCK_TAIL_MIN 64
 static bool spi_block_mode_tail;
 module_param(spi_block_mode_tail, bool, 0644);
-MODULE_PARM_DESC(spi_block_mode_tail, "Read page tails (<512 B) as a full block (default N; validated per host)");
+MODULE_PARM_DESC(spi_block_mode_tail, "Experimental full-block tail read (default N; unvalidated)");
 module_param(spi_reg_read_retries, uint, 0644);
 MODULE_PARM_DESC(spi_reg_read_retries, "Re-issue a failed 32-bit register read up to N times");
 static uint spi_reg_read_recovered;

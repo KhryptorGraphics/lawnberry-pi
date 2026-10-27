@@ -104,10 +104,84 @@ nothing else changed.
 
 ## Status — read this first
 
-**Resolved: the wedge was caused by forcing `spi_inter_block_delay_bytes=64`,
-a setting added during this session. With it back at the driver default the
-card is stable, reproduced on a second cold boot and with the other changed
-variable isolated live.**
+**Current status: HaLow associates with the replacement card.** After two
+failed boots, the operator reseated the HAT and replaced the Seeed Studio
+HaLow card. The new boot (`f7e18c88-e23c-4011-8546-419df76d2881`) loaded
+the baseline module (`F6FAF26BBF4C459B89618F7`) and associated with the AP.
+Both the card and seating changed, so the cause of the earlier failure
+cannot be isolated.
+
+During the first 60 s, the journal recorded 32 failed low-level CMD53 read
+attempts, but no `morse_spi_dm_read failed` or `morse_spi_reg32_write failed`
+messages. At 170 s, the shared retry counters were `recovered=55`, `lost=0`.
+These are observations, not proof of long-term stability.
+
+The replacement card's 4 MHz S1G width was observed in the Morse rate table.
+Tests used IPv6 link-local addresses scoped to the AP bridge and Alta `wlan0`,
+avoiding the separate 2.4 GHz route:
+
+- AP → Alta: the receiver reported 60 bytes in the first 30 s and zero in
+  the next 90 s; the client was terminated after 135 s. The radio remained
+  associated. The shared `lost` counter increased from 0 to 21.
+- Alta → AP: a 30 s test delivered 8.50 MiB in 32.0 s, or 2.23 Mbit/s,
+  confirmed by both iperf endpoints. The shared `lost` counter increased
+  from 21 to 43 during or around the upload. This is not a 10-minute test.
+
+The kernel journal also recorded bulk-read failures and five register-write
+failures during the later 600–800 s boot interval. Shared counters do not
+identify the failing operation. Neither direction establishes a fix.
+
+**Packet-size and trace evidence (GPIO-CS boot).** The AP captured two
+1024-byte-payload echo requests on `wlh0`; neither appeared on the Alta's
+`wlan0`. Both 768-byte-payload requests appeared and were answered. With a
+`spi_transfer_start`/`spi_transfer_stop` trace on `spi1.0`, the failing
+1024-byte ICMP exchange produced `fn=2`, block mode, two 512-byte blocks.
+On the retried transfers the transfer buffer began with `0x01` at offset 0
+and the same `0x01` at offset 8; the driver samples the first non-`0xff` byte
+and aborts. Earlier retries had `0x00 0x00` at offset 8. A data token,
+`fe aa 00 62 ...`, was visible later in the same 1199-byte transfer.
+
+This supports a response-sampling or receive-path fault, not a missing
+packet. The trace was one exchange on one boot; the exact mechanism is not
+established, and no protocol-parsing change was made.
+
+The two preceding boots, using the experimental module
+(`735B34DF8F6ABD108F19EFD`) and the baseline module respectively, returned
+all-zero SPI responses and failed chip identification (`ret:-5`) before
+firmware loaded. On the baseline failure the controller reported 22 transfers
+without SPI errors or timeouts. The four SPI pins were muxed to the
+controller; RESET_N and SPI_INT read high after the failed probe.
+
+The baseline module is installed and running; the experimental binary is
+saved as `~/halow/alta-pi/morse-tailblk-735B34DF8F6ABD108F19EFD.ko`.
+Running `install.sh` would replace the baseline with the experimental source.
+
+**GPIO chip-select comparison.** The native-CS boot used `spi1_ss0` without
+`cs-gpios`. The upstream
+[Meson SPICC driver](https://github.com/torvalds/linux/blob/v5.15/drivers/spi/spi-meson-spicc.c)
+describes native chip select rising between FIFO bursts. GPIO CS was tested
+as a framing hypothesis, not as a proven cause.
+
+The GPIO-CS boot (`b341a425-3d57-4228-a85b-fe4bc1c19a00`) bound GPIOH_6
+(GPIO 22, active low) as `spi1 CS0` and associated at 4 MHz. Clock,
+controller driver, and Morse module remained unchanged. In the first 60 s,
+41 low-level CMD53 reads failed, versus 32 on the native-CS boot. One bulk
+read exhausted its retries at 187 s during idle.
+
+The same scoped AP → Alta test returned 60 bytes in the first 30 s and zero
+over the next 90 s; the client timed out after 135 s. The shared `lost`
+counter rose from 1 to 21. This one comparison shows no download improvement
+and does not establish the physical chip-select waveform.
+
+GPIO CS remains live until the next power cycle. The native-CS overlay has
+been restored at `/usr/local/lib/halow/halow-hc01p.dtbo` for the next boot.
+The candidate source and binary remain at
+`~/halow/alta-pi/halow-hc01p-gpio-f7e18c88.{dts,dtbo}`; the native backup is
+`~/halow/alta-pi/halow-hc01p-native-b78d4611.dtbo`. Do not reapply an overlay
+or reload `morse` live.
+
+The following boot record describes an earlier wedge. The correlation with
+`spi_inter_block_delay_bytes=64` does not explain the all-zero probe failures.
 
 The per-boot record, with settings:
 
@@ -143,25 +217,22 @@ The earlier conclusions "the card is marginal" and "1 in 5 boots is clean"
 were wrong: they were drawn before the clean boot's configuration had been
 checked, and the 05:17 boot additionally had padding 64. Retracted.
 
-**Throughput ceiling (boot 07:04, 4 MHz channel): TX-credit starvation
-from missing TX statuses. Mitigation measured and shipped; the cause of the
-missing statuses is still open.**
+**Throughput investigation (boot 07:04, 4 MHz channel):** shortening
+`tx_status_lifetime_ms` changed the measured AP receive counter rate.
+The mechanism and the cause of missing TX statuses remain unverified.
 
-What is established, all on the same boot:
+The rate controller reported MCS 7 with 104,070 successes in 108,595 attempts;
+CPU snapshots showed idle capacity. BBR and lower transmit power were slower
+in the recorded runs, and an 8 Mbit/s offered UDP run yielded approximately
+3.08 Mbit/s in the AP receive counter. Those observations alone do not rule
+out air, CPU, SPI, or TCP limits.
 
-- Not the air: `mmrc_abridged_table` shows MCS 7 at 96 % MPDU success
-  (104,070 / 108,595). Not CPU (both idle). Not TCP: BBR (1.50) was slower
-  than cubic (1.94), and UDP at 8 Mbit/s offered reaches the same ~3.1
-  Mbit/s as TCP with the mitigation. Not TX power: 10 dBm (1.32) was slower.
-  Not the SPI clock: 8 MHz fails init (CMD63 `0x02`, `probe failed -5`).
-- The limit: `page_stats` `Stale tx status flushed: 21,095` of
-  `Data Tx: 188,399` (11 %), `Queue stop: 4,107`. A frame whose TX status
-  never arrives holds its TX credit for `tx_status_lifetime_ms` (Morse
-  default 15 s). The stale rate is a fixed ~13 % of frames at any packet
-  rate (14/s under TCP, 43/s under UDP).
-- A late status is harmless: after the flush it hits
-  `"No pending pkt match found"` (skbq.c:513) and is skipped, so a short
-  lifetime cannot cause a phantom completion.
+The cumulative `page_stats` included 21,095 stale TX status flushes,
+188,399 data transmissions, and 4,107 queue stops. These counters suggest
+an area to investigate, not a proven cause for the throughput ceiling.
+A late status with no matching pending packet is skipped in the observed
+code path; this does not establish that the 250 ms timeout is safe for all
+traffic or firmware timing conditions.
 
 Measured live, AP-side `wlh0` byte counters, 60 s each:
 
@@ -176,31 +247,25 @@ Measured live, AP-side `wlh0` byte counters, 60 s each:
 | 500 | 8 | 2.78 |
 | UDP, 8 Mbit/s offered | 4 / 250 ms | 3.08 |
 
-`tx_status_lifetime_ms=250 spi_dm_read_retries=4` is in `morse-debug.conf`
-(`tx_status_lifetime_ms` is an upstream `skbq.c` parameter, not one of this
-repo's). It shortens how long a missing status holds credit; it does not
-make statuses arrive.
+`tx_status_lifetime_ms=250 spi_dm_read_retries=4` remains in the board's
+`morse-debug.conf`. The upstream lifetime default is 15 s; the 250 ms setting
+is an experimental mitigation, not a validated long-term setting. The rates
+above are single 60 s counter measurements rather than repeated,
+receiver-confirmed benchmarks.
 
-**Why statuses go missing — open.** The first hypothesis (status pages lost
-to failed byte-mode CMD53 reads, dropped by `morse_pagesets_read_page()`)
-is **not supported**: retries 0 → 4 cut lost reads 3× without changing the
-stale rate, and Δstale/Δlost ≈ 1.9 — so dropped pages account for under
-10 % of missing statuses. `morse_spi_reg32_read` never exhausts its retries
-(0 this boot), so the bypass-pointer read is clean. Remaining candidates:
-the chip never reports a status for a fixed fraction of frames (firmware),
-or the 4-deep bypass kfifo (`chip_if.h:15`) overflows — its `kfifo_put`
-return is only `WARN_ON`'d; grep dmesg for that warning under load.
+**Why statuses go missing — open.** Increasing bulk retries reduced the
+shared lost-read counter in one comparison, but the stale-status count remained
+high. The counters and measurements do not establish how many stale statuses
+were caused by failed page reads, FIFO handling, firmware, or other causes.
 
-`morse-spi.c` has `spi_block_mode_tail` (default **off**, runtime 0644):
-read a page's byte-mode tail as one 512 B block into a bounce buffer and
-copy out only the requested bytes, falling back to byte mode if the block
-read fails. Byte-mode reads are the only failing class on this host (all
-1,812 failures <512 B, zero block-mode). It targets the **download stall**
-(a read-path problem), not upload. Validate under load with `Invalid
-checksum` staying at 0 (any address shift corrupts every page checksum)
-before enabling it in the config. The unpatched upstream `spi.c` is kept on the
-board as `~/halow/morse-0.20260728-mm6108/spi.c.pre-tailblk` (and `install.sh`
-writes a dated `spi.c.bak-*` on every run).
+The repo's `morse-spi.c` contains an experimental `spi_block_mode_tail`
+parameter, disabled by default. Its full-block read can extend past the
+requested chip page; the fallback only handles reported errors. **Do not
+enable it** until page/window bounds and byte-exact results are verified for
+the affected read paths. A zero checksum-error count alone is not sufficient.
+The known-working locally modified source is saved on the board as
+`~/halow/morse-0.20260728-mm6108/spi.c.pre-tailblk`; `install.sh` also
+creates dated source backups.
 
 ## Boot health gate
 
@@ -258,11 +323,16 @@ The captured dumps show the chip's reply byte at a **fixed offset 3** in
 every dump (`ff ff ff 04 ff ff ...`), with one instance of `0x08`. The reply
 arrives, it is not `0x00`, and the driver treats it as a protocol error.
 
-**Every failing read is a short (non-block) CMD53** — lengths 1, 4, 8, 20, 40,
-56, 72, 76, 80, 88, 104, 224 bytes, no 512-byte block reads. `morse_spi_cmd53_read`
-lays the transaction out as: command, then 4 bytes reserved for the R1 reply,
-then the data/token clocking window. The reply is therefore sampled
-**before** any data bytes are clocked.
+**The logged count does not identify byte or block mode.** The byte-mode
+branch logs a byte count, but the block-mode branch logs a number of 512-byte
+blocks using the same field. Earlier claims that every failure was a short
+byte-mode read, or that block reads never failed, are unsupported. In the
+replacement-card test, a failed 140-byte tail was followed by retries logged
+at an address 1024 bytes earlier with count 2, consistent with two-block
+reads; the log does not explicitly record the mode.
+
+`morse_spi_cmd53_read` lays the transaction out as command, an R1 response
+window, then the data/token window. The reply is sampled before the data.
 
 `spi_short_read_extra_bytes` (currently **0** here; the driver's own default
 is **64**) extends that trailing window. It **cannot** turn an already
@@ -405,7 +475,7 @@ In `morse-spi.c` (Morse Micro driver, version `0-rel-mm6108_2_0_1_2026_Jun_11`):
 | parameter | default | purpose |
 |---|---|---|
 | `spi_reg_read_retries` | 4 | re-issue a failed 32-bit register read |
-| `spi_dm_read_retries` | 4 (**0 in the working config**; shown harmless live) | re-issue a failed bulk data (page) read |
+| `spi_dm_read_retries` | 4 (current config) | re-issue a failed bulk data (page) read |
 | `spi_pre_xfer_delay_us` | 0 | sleep before every SPI transaction |
 | `spi_post_write_status_bytes` | 4 | extra status bytes clocked after a CMD53 write |
 
@@ -453,7 +523,7 @@ The overlay is applied once per boot by `halow-overlay.service`
 (`DefaultDependencies=no`, `Before=network-pre.target`); udev loads `morse`
 once when the overlay creates `spi1.0`.
 
-## Working configuration
+## Last-tested configuration
 
 `/etc/modprobe.d/morse-debug.conf`:
 
