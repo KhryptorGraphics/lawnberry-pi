@@ -172,14 +172,31 @@ diagnostic: if the failure rate changes, the chip's reply timing is sensitive
 to the trailing window, which points at the *start* of the transaction (how
 long the chip has to see the command) rather than the end.
 
-**Earlier evidence that pointed the other way.** `spi_short_read_extra_bytes=64`
-was turned off early in the session because failures rose from 561 to 4,082
-with the padding on. That was under the **old** driver, where every transfer
-cost 4.8 ms of fixed overhead and with the GPIO chip-select — a different
-timing regime entirely, in which the padding added bytes to a transfer that
-was already slow. Under the fast driver (30 µs per transfer) the balance
-differs, so that result does not carry over and the A/B is still worth one
-boot.
+**Padding A/B result (boot 05:17, `spi_short_read_extra_bytes=64`).** The
+failure profile changed completely, and the radio no longer came up:
+
+| | padding 0 | padding 64 |
+|---|---|---|
+| failed attempts on `fn=1 0x6050:4` | 1,750 | **23** |
+| distinct failing addresses | ~12 | ~15, mostly `fn=2` bulk reads |
+| reply bytes seen | `0x100a0002` (chip replying `0x04`) | **24,620 × `0xffffffff`** (chip silent), 209 × `0x100a0002` |
+| radio | up 293 s, then wedged | **never came up** (CMD63 `-61`) |
+
+So the padding **does** largely fix the `0x04` rejections on the status
+register — that part of the hypothesis was right. But the chip then goes
+completely silent (`0xffffffff` = no reply at all), which is a worse failure:
+the driver cannot recover it and the radio never comes up.
+
+This is consistent with the padding making the *transmission* long enough for
+the chip to see the command, but the chip then failing to answer a longer
+transaction — i.e. the problem has moved from "reply arrives wrong" to "no
+reply at all", which points at the chip's own state rather than the framing.
+
+**The practical conclusion: `spi_short_read_extra_bytes=0` is the better
+setting on this board.** It keeps the chip answering (the `0x04` errors are
+recoverable by retry) instead of going silent. The 64-byte padding is
+recorded here because it changed the failure mode, not because it is
+recommended.
 
 **What is not established:** whether the 1,750 failures are 1,750 independent
 register reads or a smaller number of logical reads multiplied by the retry
