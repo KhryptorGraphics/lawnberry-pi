@@ -172,33 +172,46 @@ diagnostic: if the failure rate changes, the chip's reply timing is sensitive
 to the trailing window, which points at the *start* of the transaction (how
 long the chip has to see the command) rather than the end.
 
-**Padding A/B result (boot 05:17, `spi_short_read_extra_bytes=64`).** The
-failure profile changed completely, and the radio no longer came up:
+**Padding A/B result (boot 05:17, `spi_short_read_extra_bytes=64`).**
+
+Reading the log fields correctly: `r=`/`b=` in `spi: cmd53_read ... r=0x... b=0x...`
+are the driver's own `mspi->register_addr_base` / `bulk_addr_base`
+(`spi.c:879-881`), **not** chip reply bytes. The chip's reply byte is only
+visible in the `morse-badr1` dumps, and the *nature* of a failure is in the
+`ret` field: `-71` (EPROTO) means the chip answered with a non-zero status,
+`-61` (ENODATA) means it did not answer at all.
 
 | | padding 0 | padding 64 |
 |---|---|---|
-| failed attempts on `fn=1 0x6050:4` | 1,750 | **23** |
-| distinct failing addresses | ~12 | ~15, mostly `fn=2` bulk reads |
-| reply bytes seen | `0x100a0002` (chip replying `0x04`) | **24,620 × `0xffffffff`** (chip silent), 209 × `0x100a0002` |
-| radio | up 293 s, then wedged | **never came up** (CMD63 `-61`) |
+| failed `cmd53_read` attempts on `fn=1 0x6050:4` | 1,750 | **23** |
+| `morse-badr1` dumps, reply byte at offset 3 | mostly `0x04` | 27 × `0x04`, 14 × `0x00`, 3 × `0x08`, 2 × `0xfe` |
+| `ret:-71` (chip answered, wrong status) | ~2,250 | **209** |
+| `ret:-61` (no answer at all) | — | **24,623** |
+| radio | up 293 s, then removed | came up at 20.4 s (associated), **removed at 85.4 s** |
 
-So the padding **does** largely fix the `0x04` rejections on the status
-register — that part of the hypothesis was right. But the chip then goes
-completely silent (`0xffffffff` = no reply at all), which is a worse failure:
-the driver cannot recover it and the radio never comes up.
+The honest reading: padding 64 **cut the wrong-but-present replies
+dramatically** (2,250 → 209 `ret:-71`, and the status register's failures
+1,750 → 23), but the card then **died sooner** — 85 s instead of 293 s — and
+after the address-window programming failed, the driver emitted 24,623
+`ret:-61` lines: those are log entries produced *after* the chip stopped
+answering and the address window was never programmed, not 24,623
+independent no-reply events.
 
-This is consistent with the padding making the *transmission* long enough for
-the chip to see the command, but the chip then failing to answer a longer
-transaction — i.e. the problem has moved from "reply arrives wrong" to "no
-reply at all", which points at the chip's own state rather than the framing.
+So the 1,750 → 23 comparison is **confounded** — the padding-64 boot simply
+had much less time in which to accumulate failures before it died. The one
+thing that is not confounded is the reply-byte mix in the dumps: with padding
+64 the chip produced `0x00` (valid) replies 14 times, which it essentially
+never did with padding 0. That is weak evidence that a longer transaction
+sometimes gets a correct answer, and it is **not** evidence that padding
+fixes the problem.
 
-**The practical conclusion: `spi_short_read_extra_bytes=0` is the better
-setting on this board.** It keeps the chip answering (the `0x04` errors are
-recoverable by retry) instead of going silent. The 64-byte padding is
-recorded here because it changed the failure mode, not because it is
-recommended.
+**What is established:** padding 0 is the better setting on this board — the
+chip keeps answering and the `0x04` errors are recoverable by retry, whereas
+the padding-64 boot died in 85 s with the address window unprogrammed.
+**What is not established:** that padding fixes the `0x04` rejections; the
+cause of the wrong reply remains unproven.
 
-**What is not established:** whether the 1,750 failures are 1,750 independent
+**Also not established:** whether the 1,750 failures are 1,750 independent
 register reads or a smaller number of logical reads multiplied by the retry
 loop. The bulk-read retry code shares the `spi_reg_read_{recovered,lost}`
 counters with the register path, so those counters cannot separate the two.
