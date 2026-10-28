@@ -612,3 +612,17 @@ seq_printf order: 7=Evidence, 8=Average, 9=Retry, 10/11=last Success/Attempt, 12
 Success/Sent, 14/15=back_mpdu_success/back_mpdu_failure. The gap between 12 and 13 is the
 RETRY ratio, not an MPDU failure rate. (3) Never run overlapping transfers against the AP's
 single-threaded iperf3 server.
+
+HaLow uplink, the BUSY pin is unreadable from Linux (2026-10-29 ~00:20): free measurement
+that changes the GPIOA_9 plan. The DTS maps BUSY to GPIOA_9 (gpio 58) and the debugfs GPIO
+dump lists gpio-567 (mm610x_spi_irq_gpio) - but there is NO gpio-570. Line 58 of the periphs
+bank (base 512) is not exported by any driver, so /sys/class/gpio/gpiochip512/gpio58/value and
+.../direction do not exist, and the pin is absent from the pinmux/pinconf debugfs as GPIOA_9.
+So the "read the BUSY pin before trying the pull-up" test is NOT executable - the pull-up has
+to be tried and the boot watched, or the pin read with a scope. What IS readable already
+points the same way: the DTS comment says these pads default to a 60 kOhm pull-DOWN, the
+overlay's pull-up group covers GPIOA_1 (RESET_N) and GPIOA_6 (SPI_INT) but NOT GPIOA_9
+(BUSY), and gpio-567 still idles LO despite being in the pull-up group - the card is holding
+the open-drain line asserted while its own status registers read 0. That is the storm's
+signature. The goal prompt's step 3 said to read BUSY first; that instruction was impossible
+to execute and has been corrected to say so.

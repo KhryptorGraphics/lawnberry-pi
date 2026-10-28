@@ -1363,6 +1363,25 @@ state, 28 vs 27 dBm, unknown carried row). The 8 MHz operating bandwidth
 would raise the ceiling for **both** directions, but it is blocked on the
 AP's hostapd/driver combination, not on the Alta.
 
+**The BUSY pin's level cannot be read from Linux on this board (measured
+2026-10-28).** The DTS maps BUSY to **GPIOA_9 (gpio 58)**, and the debugfs
+GPIO dump lists `gpio-567` (`mm610x_spi_irq_gpio`) — but **no `gpio-570`**.
+Line 58 of the periphs bank is **not exported by any driver**, so
+`/sys/class/gpio/gpiochip512/gpio58/value` and `.../direction` do not exist,
+and the pin is absent from the pinmux/pinconf debugfs under the name
+`GPIOA_9`. **The "read BUSY before trying the pull-up" test is therefore not
+executable** — the pull-up has to be tried and the boot watched, or the pin
+read with hardware (scope or meter).
+
+What *is* readable already points the same way. The DTS's own comment says
+these pads default to a **60 kΩ pull-down**, and the overlay's pull-up group
+covers **GPIOA_1** (RESET_N) and **GPIOA_6** (SPI_INT) but **not GPIOA_9**
+(BUSY) — so BUSY sits on a pull-down while the card may drive it open-drain.
+And `gpio-567` (SPI_INT) idles **`lo`** despite *being* in the pull-up group:
+the card is holding the open-drain line asserted while its own status
+registers read 0. That is the storm's signature, and it is why the pull-up on
+BUSY is the next candidate — but it must be tried, not assumed.
+
 **The BUSY pin is still biased the wrong way — the likely root of the interrupt
 storm (2026-10-28).** The overlay's own comment already names the mechanism:
 "These pads default to a 60k pull-DOWN on the Alta … the open-drain active-low

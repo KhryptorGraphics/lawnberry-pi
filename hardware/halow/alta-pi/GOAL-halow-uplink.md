@@ -336,9 +336,22 @@ so this is free now and a guess would cost a cycle:
 sudo -n cat /sys/kernel/debug/gpio | grep -E '567|570'   # 567 = SPI_INT, 570 = BUSY
 ```
 
-If BUSY reads **HIGH**, the pull-up would change nothing and the card-status
-path is the cause. If BUSY is stuck **LOW** alongside SPI_INT, the open-drain
-bias is directly confirmed and the pull-up is the right lever.
+**But note: `gpio-570` does not exist on this board.** Measured 2026-10-28: the
+debugfs dump lists `gpio-567` (`mm610x_spi_irq_gpio`) and no `gpio-570`, and
+line 58 of the periphs bank is **not exported by any driver**, so its level
+**cannot be read from Linux at all** — `value` and `direction` do not exist for
+it, and it is absent from the pinmux/pinconf debugfs as `GPIOA_9`. So the
+"read BUSY first, then decide" test is **not executable as written**; the
+pull-up has to be tried and the boot watched, or the pin must be read with
+hardware (a scope or a meter).
+
+What *is* readable and already points the same way: the DTS's own comment
+says these pads default to a **60 kΩ pull-down**, and the overlay's pull-up
+group covers **GPIOA_1** (RESET_N) and **GPIOA_6** (SPI_INT) but **not
+GPIOA_9** (BUSY) — so BUSY sits on a pull-down while the card may drive it
+open-drain. And `gpio-567` (SPI_INT) idles **`lo`** despite being in the
+pull-up group, which is the storm's signature: the card is holding the
+open-drain line asserted while its own status registers read 0.
 
 ### 4. Choose the next lever from what the counters say
 
