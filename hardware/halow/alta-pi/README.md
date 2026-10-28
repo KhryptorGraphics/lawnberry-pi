@@ -598,8 +598,8 @@ comparable with the 5.67 Mbit/s historical downlink.
 |---|---|
 | Uplink (Alta → AP), iperf3, 256 KiB window, 40 s | **3.09 Mbit/s** sender / 3.01 receiver |
 | Downlink (AP → Alta), iperf3, 256 KiB window, 40 s | **3.28 Mbit/s** sender / 3.21 receiver |
-| AP uplink FCS failures during the upload | **1,789 / 12,613 = 14.2 %** |
-| AP `RX signal field error` during the upload | 44 (preamble intact, payload corrupt) |
+| AP uplink FCS failures during the upload | **1,789 / 12,613 = 14.2 %** (see the caveat below - the source of these counters is not currently reproducible) |
+| AP `RX signal field error` during the upload | 44 (preamble intact, payload corrupt) (same caveat) |
 | **Morse IRQ rate, idle** | **16,837 /s** (re-sampled: 16,688 /s) |
 | **Morse IRQ rate, during the upload** | **2,886 /s** |
 | Station carried rate | MCS3 (index 22, `A`, LGI) 1,604/1,867; MCS3 SGI (index 23) 10,330/12,096 |
@@ -607,6 +607,30 @@ comparable with the 5.67 Mbit/s historical downlink.
 | `spi_reg_read_lost` / `spi_reg_read_recovered` | 0 / 0 |
 | `Invalid checksum`, `RX invalid byte count` | 0, 0 |
 | `gpio-567` (SPI_INT) | **lo** (asserted) |
+
+**Caveat on the two AP-side FCS counters.** The `RX MPDUs with FCS fail` and
+`RX signal field error` names do **not** exist in either driver's current
+build, and no command that reads them is recorded anywhere in this
+repository. Checked on 2026-10-28 against the live AP and the live Alta:
+
+| Searched | Result |
+|---|---|
+| AP `iw dev wlh0 station dump` | 30 lines, no FCS fields (only `tx retries`, `tx failed`, `signal`, `rx bitrate`) |
+| AP `wlh0` sysfs `/sys/class/net/wlh0/statistics/` | `rx_crc_errors` = 0, `rx_errors` = 0, `rx_frame_errors` = 0 |
+| AP `strings /lib/modules/6.6.138/mm6108_sdio.ko \| grep -i fcs` | no match |
+| AP `/boot/vmlinuz-6.6.138` (the `morse_spi` driver is built into the AP kernel) | no `MPDUs with FCS fail`, no `signal field error` |
+| AP dmesg, AP `/sys/kernel/debug/ieee80211/phy0/morse/*` (`fw_hostif_log`, `mcs_stats`, `page_stats`, `ap_info`) | no FCS counters; `mcs_stats` is TX-only |
+| AP per-station debugfs `phy0/netdev:wlh0/stations/<mac>/` | 16 entries, no FCS counters |
+| Alta `morse` driver tree (`morse-0.20260728-mm6108/`) | `monitor.c` has `IEEE80211_RADIOTAP_F_BADFCS` handling but no such counter name |
+| Alta dmesg, `/sys/module/morse/parameters/` | no FCS parameters |
+
+So the 14.2 % figure was read from **something that no longer answers on this
+pair**, and the post-cycle run cannot reproduce it as written. Until the
+source is identified, treat the FCS fraction as a **historical reference, not
+a live control**: the honest post-cycle comparison is the 3.09/3.28 Mbit/s
+throughput and the chip-BUSY counters, both of which are reproducible. Do not
+report an FCS percentage for the post-cycle boot unless the reading command
+is recorded alongside it.
 
 **The storm is not traffic-driven, and that is now measured rather than
 assumed.** The IRQ rate is ~16,800/s at **idle** and falls to ~2,900/s **under
@@ -637,11 +661,53 @@ the pre-port module (`srcversion F6FAF26B…`; the installed one is
 **One cold power cycle is all that remains**, then:
 
 ```sh
-sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
+sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
 ```
 
 iperf3 was installed on the AP (`opkg install iperf3`) during the session, so
-the post-cycle measurement uses the same tool as the baseline.
+the post-cycle measurement uses the same tool as the baseline. The AP's
+iperf3 server listens on **5201**; the measure half connects to it and starts
+its own server on the Alta for the downlink arm, so neither arm needs the
+Alta to ssh to the AP (it has no key for it).
+
+### The same-boot A/B (run it in the same window)
+
+`spi_chip_busy_poll_bytes` is a `0644` module parameter and the CMD53 write
+path reads it **on every write** (`if (cp == end && spi_chip_busy_poll_bytes)`),
+so the poll can be turned off live. That gives a clean A/B **on one boot** —
+same RF, same rate-controller state, same warm-up — which removes the
+fresh-vs-soaked confound between the baseline and the post-cycle numbers, and
+needs no second power cycle:
+
+```sh
+# 1. with the poll ON (the ported build):
+sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
+
+# 2. turn the poll OFF at runtime:
+echo 0 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
+
+# 3. warm up the same way, then measure again:
+sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
+
+# 4. turn it back on:
+echo 8 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
+```
+
+Step 2 is the **control**: it is the pre-port behaviour on the *same* boot,
+so any difference between the two measurements is the backport and nothing
+else. The measure half samples the chip-BUSY counters immediately before and
+after the 40 s upload and prints the **delta**, because the absolute counters
+also include the CMD53 writes of the firmware upload at boot.
+
+**Restore path if the cycle produces a bad boot.** The pre-install modules
+are on the board at
+`~/halow/alta-pi/morse-before-busy-poll-20261028-222127.ko` and
+`~/halow/alta-pi/spicc-before-busy-poll-20261028-222127.ko`, and the tree's
+pre-install `spi.c` is at
+`~/halow/morse-0.20260728-mm6108/spi.c.bak-20261028-222151`. Copy them back
+over the installed modules and cold-cycle once more. Note that a
+power-cycled board has taken **hours** to re-associate on this link before,
+so "no radio for 10 minutes" is not yet a failure.
 
 **What this cycle actually tests: one variable.** The chip-BUSY wait
 backport is new to the board. The DMA-tail aliasing fix is **not** — the
@@ -653,10 +719,31 @@ variable; it exists to stop `install.sh` (which unconditionally rebuilds and
 reinstalls `spi-meson-spicc-fast.ko` from `$SRC`) from **regressing** a
 working module, because the fix was missing from this repository's source.
 
+Correction to that reasoning, made after the board came back: the fix was
+absent from **git** but was **never missing from the board**. The board's
+installed `spi-meson-spicc-fast.c` already hashed to `55d0debd…`, identical
+to the corrected file, and the board's own tree copy of `spi.c` was
+byte-identical to the pre-port `morse-spi.c` (the two board copies differed
+only in one comment). So the regression risk was real for a **fresh clone**
+— `install.sh` rebuilds the controller unconditionally from `$SRC` — but it
+did not materialise on this board, whose controller was already correct.
+
 | Change | New to the board? | What to look for |
 |---|---|---|
-| Chip-BUSY wait backport (`morse-spi.c`) | **yes — the only variable** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
-| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of the already-installed fix | The AP-side uplink **FCS-failure fraction should stay at ~14 %** of frames. If it moves, the controller module on the board was not the corrected one, and the measure half's module hashes say so |
+| Chip-BUSY wait backport (`morse-spi.c`) | **yes - the only variable** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
+| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no - rebuild of the already-installed fix | The installed controller's `.ko` hash is recorded, so the build that ran is known. It is **not** a control: the rebuild changes the hash by construction, and a change in the FCS fraction is the backport's own effect, not evidence of a wrong module |
+
+Read the three signals separately, not as one:
+
+- **chip-BUSY `waits` / `polls` / `timeouts`** - did the wait engage at all?
+  Compare the **delta over the 40 s upload**, not the absolute value: the
+  absolute counters also include the CMD53 writes of the firmware upload at
+  boot, so a non-zero absolute `waits` cannot be attributed to the load test.
+- **AP-side FCS fraction** - the busy poll's own effect. It is strongly
+  **TX-power dependent** (0.45 % at 12 dBm versus 14.2 % at 28 dBm), so it is
+  a poor module-identity control and a drop in it is a **success** signal,
+  not a warning.
+- **installed `.ko` hashes** - which module actually ran.
 
 The baseline above sharpens both readings. `waits == 0` falsifies the
 busy-poll hypothesis cleanly. And because the storm is **16,800/s at idle**
@@ -664,9 +751,10 @@ versus **2,900/s under load**, the backport cannot be the storm's mechanism —
 so a null storm result is the expected outcome, not a surprise, and the storm
 needs a different fix (the card-status path or the board's GPIO bias).
 
-The FCS-failure fraction is the control rather than a second signal: the
-DMA-tail aliasing **cannot** explain the uplink corruption, because the
-corrupted frames were observed with the fixed module running.
+The DMA-tail aliasing **cannot** explain the uplink corruption on its own:
+the corrupted frames were observed with the fixed module already running, so
+the fix is not the missing piece. That is a statement about the mechanism,
+not about the FCS fraction being a control.
 
 The aliasing defect itself is `meson_spicc_unpad_data()` copying
 `spicc->words` words when only `spicc->words - spicc->words_remain` had

@@ -115,7 +115,10 @@ say "5. DONE - power-cycle the board, then run: sudo sh $0 measure <AP_IP>"
 part_measure() {
 AP_IP=${2:-}
 [ -n "$AP_IP" ] || die "usage: $0 measure <AP_IP>   (the AP's HaLow address, e.g. 192.168.1.235)"
-ping -c 2 -W 3 "$AP_IP" >/dev/null 2>&1 || die "the AP at $AP_IP does not answer from the Alta - check the link before measuring"
+# NOTE: the AP reachability check is a WARNING, not a gate, and it runs AFTER
+# the state dump below. On a boot where the radio comes up wedged - this
+# board's history - an early 'die' would discard the chip-BUSY counters,
+# which are the whole point of the visit.
 
 say "installed modules (so the numbers below are read against a known build)"
 for m in /lib/modules/$(uname -r)/updates/morse/morse.ko \
@@ -175,15 +178,47 @@ b=$(irq44)
 grep 'Morse SPI IRQ' /proc/interrupts
 echo "IRQ delta over 10 s = $((b - a))  => $(( (b - a) / 10 ))/s"
 
-say "uplink TCP, Alta -> AP (30 s, 256 KiB window)"
+say "warm-up (so the measurement is not taken on a cold rate controller)"
+echo "The pre-port baseline was taken on a board that had been up ~27 min and had"
+echo "already carried traffic (its rate table showed MCS3 carried, 10,330 attempts)."
+echo "A fresh boot carried MCS2 with only 18 packets sent, so a working fix could"
+echo "read as a regression if measured cold. This pushes traffic first."
+WARM=${WARM:-120}
+echo "warming up for ${WARM} s (set WARM=0 to skip)"
+if [ "$WARM" -gt 0 ] && command -v iperf3 >/dev/null 2>&1; then
+	iperf3 -c "$AP_IP" -p "${AP_PORT:-5201}" -w 256K -t "$WARM" >/dev/null 2>&1 \
+	  && echo "warm-up done" || echo "WARNING: the warm-up transfer failed - the AP server may not be running"
+fi
+echo "carried rate now (compare with the baseline's MCS3 index 22):"
+sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table 2>/dev/null | head -6
+
+say "AP reachability (a warning, not a gate - the state above is what matters)"
+if ping -c 2 -W 3 "$AP_IP" >/dev/null 2>&1; then
+	echo "the AP at $AP_IP answers from the Alta"
+else
+	echo "WARNING: the AP at $AP_IP does NOT answer from the Alta."
+	echo "         The radio may be up but not associated, or the link is down."
+	echo "         The counter and state dump above is still valid and is the"
+	echo "         reason to keep this boot. The throughput arms cannot run."
+fi
+
+say "uplink TCP, Alta -> AP (40 s, 256 KiB window)"
 echo "client on the Alta, server on the AP at $AP_IP; the default client->server direction IS the uplink"
 echo "The AP's iperf3 server must already be running there."
 echo "  From a host that can reach the AP:  ssh root@$AP_IP 'iperf3 -s -D -p ${AP_PORT:-5201}'"
 echo "  (the Alta has no SSH key for the AP, so the server cannot be started from here)"
+echo "40 s matches the pre-port baseline window exactly - a shorter window absorbs"
+echo "more slow-start and understates the rate against the 3.09 Mbit/s baseline."
 AP_PORT=${AP_PORT:-5201}
+busy_counters() {
+  for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts; do
+    printf '%s=%s\n' "$p" "$(cat /sys/module/morse/parameters/$p 2>/dev/null || echo 0)"
+  done
+}
+busy_before=$(busy_counters)
 a=$(irq44)
 if command -v iperf3 >/dev/null 2>&1; then
-	iperf3 -c "$AP_IP" -p "$AP_PORT" -w 256K -t 30
+	iperf3 -c "$AP_IP" -p "$AP_PORT" -w 256K -t 40
 	rc=$?
 	echo "iperf3 exit: $rc"
 	[ $rc -eq 0 ] || echo "WARNING: iperf3 failed (rc=$rc). If the server is not running on the AP at $AP_IP:$AP_PORT, this is not a throughput number."
@@ -191,7 +226,7 @@ else
 	echo "NOTE: iperf3 is not installed on the Alta; using iperf 2.1.9."
 	echo "      That number is NOT comparable to the iperf3 baseline - record it separately."
 	if command -v iperf >/dev/null 2>&1; then
-		iperf -c "$AP_IP" -p "$AP_PORT" -w 256K -t 30
+		iperf -c "$AP_IP" -p "$AP_PORT" -w 256K -t 40
 		rc=$?
 		echo "iperf exit: $rc"
 		[ $rc -eq 0 ] || echo "WARNING: iperf failed (rc=$rc)."
@@ -200,7 +235,21 @@ else
 	fi
 fi
 b=$(irq44)
-echo "IRQ delta over the upload = $((b - a))  => $(( (b - a) / 30 ))/s"
+busy_after=$(busy_counters)
+echo "IRQ delta over the upload = $((b - a))  => $(( (b - a) / 40 ))/s"
+echo
+echo "chip-BUSY counters, absolute and DELTA over the 40 s upload:"
+echo "before: $busy_before"
+echo "after:  $busy_after"
+for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts; do
+  bv=$(echo "$busy_before" | grep "^$p=" | cut -d= -f2)
+  av=$(echo "$busy_after"  | grep "^$p=" | cut -d= -f2)
+  echo "  delta $p = $((av - bv))"
+done
+echo "The DELTA is the load-test signal. The absolute values also include the"
+echo "CMD53 writes of the firmware upload at boot, so a nonzero absolute 'waits'"
+echo "cannot be attributed to the 40 s transfer - the same shared-counter"
+echo "ambiguity the README records for spi_reg_read_*."
 
 say "downlink TCP, AP -> Alta"
 # The Alta runs the SERVER and the AP runs the CLIENT: the client sends, so
@@ -238,18 +287,30 @@ echo "These are the matched pre-port numbers taken on boot edadfdb4 with the"
 echo "same tools (iperf3 on both ends, 256 KiB window, 40 s):"
 echo "  uplink   (Alta -> AP):  3.09 Mbit/s"
 echo "  downlink (AP -> Alta):  3.28 Mbit/s"
-echo "  AP uplink FCS failures: 14.2 % (1789/12613)"
 echo "  Morse IRQ idle:        16,837/s   (2,886/s under load)"
 echo "  carried rate:          MCS3 4 MHz LGI (index 22)"
 echo
 echo "Read it as three separate signals, not one:"
 echo "  chip-BUSY waits/polls/timeouts -> did the wait engage at all?"
-echo "  AP uplink FCS fraction       -> the busy poll's own effect (it is"
-echo "                                    TX-power sensitive: 0.45 % at 12 dBm"
-echo "                                    vs 14.2 % at 28 dBm)"
-echo "  installed .ko hashes         -> which module actually ran"
+echo "                                    Compare the DELTA over the upload,"
+echo "                                    not the absolute value (the absolute"
+echo "                                    also counts the boot-time firmware"
+echo "                                    upload's CMD53 writes)."
+echo "  AP-side link counters          -> the RF/link health. Run ON THE AP:"
+echo "      iw dev wlh0 station dump | grep -E 'tx retries|tx failed|signal'"
+echo "      cat /sys/class/net/wlh0/statistics/rx_crc_errors"
+echo "      cat /sys/class/net/wlh0/statistics/rx_errors"
+echo "  installed .ko hashes           -> which module actually ran"
+echo
 echo "The IRQ rate is NOT a success signal: the storm was measured idle-driven"
 echo "(16,837/s with a quiet bus) and the backport cannot be its mechanism."
+echo
+echo "NOTE on the AP-side FCS fraction: the historical 14.2 % (1789/12613) came"
+echo "from counters named 'RX MPDUs with FCS fail' and 'RX signal field"
+echo "error'. Those names do NOT exist in the current AP or Alta driver builds,"
+echo "and no command that reads them is recorded in this repository. That arm"
+echo "is therefore NOT available on this pair - do not report an FCS"
+echo "percentage for this boot. The README documents what was searched."
 }
 
 case "${1:-}" in
