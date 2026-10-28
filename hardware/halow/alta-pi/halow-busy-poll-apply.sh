@@ -117,18 +117,22 @@ AP_IP=${2:-}
 [ -n "$AP_IP" ] || die "usage: $0 measure <AP_IP>   (the AP's HaLow address, e.g. 192.168.1.235)"
 ping -c 2 -W 3 "$AP_IP" >/dev/null 2>&1 || die "the AP at $AP_IP does not answer from the Alta - check the link before measuring"
 
-say "installed modules (baseline for interpreting the numbers below)"
+say "installed modules (so the numbers below are read against a known build)"
 for m in /lib/modules/$(uname -r)/updates/morse/morse.ko \
 	 /lib/modules/$(uname -r)/updates/spi/spi-meson-spicc-fast.ko; do
 	if [ -f "$m" ]; then
 		sha256sum "$m"
+		modinfo "$m" 2>/dev/null | grep -E 'vermagic|srcversion'
 	else
 		echo "MISSING: $m"
 	fi
 done
-echo "the corrected controller module (with the DMA-tail fix) should hash to"
-echo "  5cd737ff9005fdb330f7d05f0d360455e883be99582322368f8ef5f647a48625"
-echo "a different hash means the installed controller is not the corrected one"
+echo
+echo "The pre-port morse.ko was de3e75bf18a5a42151a1b8ef2c634125975e787ffd43a23c0edd07d2e23f1349"
+echo "and the pre-port controller was 5cd737ff9005fdb330f7d05f0d360455e883be99582322368f8ef5f647a48625."
+echo "Both change after the rebuild, by construction - the hashes identify WHICH"
+echo "build ran, not whether it was right. A missing busy-poll parameter below"
+echo "would mean the new module did not load."
 
 say "boot health gate (must be 0 in the first 60 s)"
 journalctl -k -b -o short-monotonic --no-pager \
@@ -141,6 +145,10 @@ journalctl -k -b --no-pager | grep -E 'fn=1 0x00006050|fn=1 0x6050' | head -5
 
 say "chip-BUSY counters (new) and the read counters"
 for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts spi_reg_read_lost spi_reg_read_recovered; do
+  printf '%s=' "$p"; cat "/sys/module/morse/parameters/$p" 2>/dev/null || echo "(absent)"
+done
+echo "-- are the new parameters present at all? (absent = the new module did not load) --"
+for p in spi_chip_busy_poll_bytes spi_chip_busy_max_polls; do
   printf '%s=' "$p"; cat "/sys/module/morse/parameters/$p" 2>/dev/null || echo "(absent)"
 done
 echo "interpretation:"
@@ -230,11 +238,22 @@ for f in /sys/module/morse/parameters/*; do
 done | grep -iE 'busy|clock|retry|lifetime|txq|edge'
 
 say "done - compare against the recorded baselines"
-echo "IRQ 44 idle:        ~16,600/s   (AP reference: ~36/s)"
-echo "uplink TCP:          2.77 Mbit/s at 28 dBm (iperf2 40-62 s)"
-echo "downlink TCP:        5.67 Mbit/s historical (iperf3 30 s)"
-echo "AP uplink FCS fail:  ~15% of received frames"
-echo "station TX pages:    ~250 pages/s, one skb per page"
+echo "These are the matched pre-port numbers taken on boot edadfdb4 with the"
+echo "same tools (iperf3 on both ends, 256 KiB window, 40 s):"
+echo "  uplink   (Alta -> AP):  3.09 Mbit/s"
+echo "  downlink (AP -> Alta):  3.28 Mbit/s"
+echo "  AP uplink FCS failures: 14.2 % (1789/12613)"
+echo "  Morse IRQ idle:        16,837/s   (2,886/s under load)"
+echo "  carried rate:          MCS3 4 MHz LGI (index 22)"
+echo
+echo "Read it as three separate signals, not one:"
+echo "  chip-BUSY waits/polls/timeouts -> did the wait engage at all?"
+echo "  AP uplink FCS fraction       -> the busy poll's own effect (it is"
+echo "                                    TX-power sensitive: 0.45 % at 12 dBm"
+echo "                                    vs 14.2 % at 28 dBm)"
+echo "  installed .ko hashes         -> which module actually ran"
+echo "The IRQ rate is NOT a success signal: the storm was measured idle-driven"
+echo "(16,837/s with a quiet bus) and the backport cannot be its mechanism."
 }
 
 case "${1:-}" in
