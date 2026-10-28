@@ -588,34 +588,37 @@ ones the write path must move regardless: the AP's `RX MPDUs with FCS fail`
 second, and the `spi_transfer_start`/`stop` medians against the recorded
 893 us at 1205 B and 400 us at 522 B.
 
-**What this cycle actually tests.** One change is new: the chip-BUSY wait
-backport. The other, the DMA-tail aliasing fix, is a **rebuild** — the board's
-*installed* controller module already carries it (see the module SHA-256 and
-the saved pre-fix module below), but the fix was missing from this
-repository's source file, so `install.sh` (which unconditionally rebuilds and
-reinstalls `spi-meson-spicc-fast.ko` from `$SRC`) would have **regressed** a
-working controller module. The file must therefore be copied to the board
-before the build, and the script fails if it does not carry the fix.
+**What this cycle actually tests: one variable.** The chip-BUSY wait
+backport is new to the board. The DMA-tail aliasing fix is **not** — the
+board's *installed* controller module already carries it
+(`spi-meson-spicc-fast.ko`, SHA-256 `5cd737ff…`, installed and soaked on boot
+`961e8adf`), and the ~15 % uplink FCS corruption was measured with that fixed
+module already in place. Shipping the source file again therefore adds no new
+variable; it exists to stop `install.sh` (which unconditionally rebuilds and
+reinstalls `spi-meson-spicc-fast.ko` from `$SRC`) from **regressing** a
+working module, because the fix was missing from this repository's source.
 
-| Change | New to the board? | Signature if it is the cause |
+| Change | New to the board? | What to look for |
 |---|---|---|
-| Chip-BUSY wait backport (`morse-spi.c`) | **yes** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
-| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of an already-installed fix | The AP-side uplink **FCS-failure fraction** should **not** change; a change would mean the installed module did not carry the fix |
+| Chip-BUSY wait backport (`morse-spi.c`) | **yes — the only variable** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
+| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of the already-installed fix | The AP-side uplink **FCS-failure fraction should stay where it was** (~15 % of frames). If it moves, the controller module on the board was not the corrected one, and the measure half's module hashes say so |
 
 So `waits == 0` falsifies the busy-poll hypothesis cleanly, and the
-FCS-failure fraction is the control: if it moves when the busy poll does
-not, the controller module on the board was not the corrected one.
+FCS-failure fraction is the control rather than a second signal. Note the
+implication of the fix already being installed: the DMA-tail aliasing
+**cannot** explain the uplink corruption, because the corrupted frames were
+observed with the fixed module running.
 
 The aliasing defect itself is `meson_spicc_unpad_data()` copying
 `spicc->words` words when only `spicc->words - spicc->words_remain` had
 actually been received, so the PIO tail of the shared buffer was handed to the
-chip with stale content. That is a direct mechanism for the observed symptom:
-a corrupted page while the emitted frame stays structurally valid — intact
-preamble, bad payload — so the AP sees FCS failures while the Alta's own
-receive counters stay clean, and it is uplink-specific because it is on the
-host→chip write path. The source-level defect was reproduced in a local
-harness and the corrected module was installed and soaked, but the fix was
-never committed, so the recorded history is not reproducible from this tree.
+chip with stale content. That was a direct mechanism for the symptom it was
+found against, and it remains a latent hazard for any build made from a tree
+without the fix — but it is not the cause of the ~15 % uplink FCS failures
+seen with the corrected module installed. The source-level defect was
+reproduced in a local harness and the corrected module was installed and
+soaked; what had never happened is the fix being *committed*, so the recorded
+history is not reproducible from this tree.
 
 The per-interface `iw dev wlan0 set txpower` probe was not a valid power test:
 interface readback stayed at 12 dBm even after requesting 28 dBm or auto.
