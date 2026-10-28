@@ -321,7 +321,8 @@ static inline void meson_spicc_pad_data(struct meson_spicc_device *spicc,
 static inline void meson_spicc_unpad_data(struct meson_spicc_device *spicc,
 					  const u8 *src, u8 *dst) {
 	unsigned int i;
-	for (i = 0; i < spicc->words; i++)
+	/* The PIO remainder may still be using the same buffer for TX. */
+	for (i = 0; i < spicc->words - spicc->words_remain; i++)
 		memcpy(dst + i * spicc->Bpw, src + i * SPICC_DMA_WIDTH_BYTES, spicc->Bpw);
 }
 
