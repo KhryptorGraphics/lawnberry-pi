@@ -558,3 +558,27 @@ describes the new boot, not the 22:40 outage. The register-level inference stand
 (status 0x8000 = WDIOF_KEEPALIVEPING alone, ACTIVE clear, MAGICCLOSE absent, so the core
 stopped the timer at fd close), and the leading candidate for the outage is the traffic
 wedge after the dry run - which would be a reproduction of the bug under investigation.
+
+HaLow uplink, oscillation and the contention trap (2026-10-28 ~23:55): sampling
+mmrc_abridged_table before/after each 35 s upload showed the carrier OSCILLATING between
+rate rows - idx 17 (MCS2 4MHz SGI), idx 22 (MCS3 4MHz LGI) and idx 23 (MCS3 4MHz SGI) -
+with the guard interval switching LGI/SGI mid-session. Crucially the LOSSY row delivered
+the session's BEST number: idx 23 at 3.10 Mbit/s with a 16.8 % retry gap and
+back_mpdu_fail=6, while the MCS2 rows at 4.5 % never exceeded ~3.1 either. So the causal
+claim "the MCS3 loss causes the throughput dips" is WITHDRAWN - it was a proxy the data
+rejects. What survives: the carrier oscillates, the loss is rate-dependent (MCS2 ~4.5 %,
+MCS3 ~17-22 %), and the link's own spread is 2.67-3.11 Mbit/s on a FIXED configuration -
+wider than any effect being chased.
+
+A measurement trap worth remembering: several iperf3 runs failed with "unable to send
+control message: Connection reset by peer" and "the server is busy running a test". Those
+were iperf3 SERVER CONTENTION on the AP from my own parallel scripts, not a link wedge -
+the link stayed up (connected time rose monotonically, wlan0 Connected, ICMP 0 % loss at
+4-12 ms), the AP's server was listening throughout, and a loopback client against the
+AP's own server ran at 3.41 Gbit/s. A single clean 10 s transfer immediately afterwards
+gave 3.29 Mbit/s sender / 2.87 receiver with 0 retransmits on the same boot. Two of the
+session's A/B campaigns had that contention present, so the busy-poll's effect is reported
+as inconclusive-to-neutral (below the link's own spread), NOT as a clean null. Lesson:
+never run overlapping transfers against the AP's single iperf3 server, and a failed iperf3
+run is not evidence of a wedge - check connected time, the AP's server and an ICMP ping
+before reading anything into it.

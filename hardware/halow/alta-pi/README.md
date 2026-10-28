@@ -713,9 +713,10 @@ mid-session. The whole ladder switched to LGI rows at one point. **Any
 throughput number must therefore be annotated with the carried row and its
 model average**, read at measurement time.
 
-Find the carried row **by definition — the row whose `total_sent` increments
-fastest during traffic** — never by marker. Sampling before and after a 35 s
-upload:
+Find the carried row **from a single snapshot taken during traffic** — the row
+whose `total_sent` is large relative to the others and whose `Last Attempt` is
+moving. **Do not diff two snapshots by index**: that breaks when the carrier
+changes mid-window, which it does. Sampling before and after a 35 s upload:
 
 ```
   3 4 SGI idx17   total_sent +1521  total_success +1475  ok=97.0%  retry_gap= 3.0%
@@ -756,18 +757,44 @@ loses ~20–22 % and does record them.** The loss belongs to the **rate**, not
 to the link. The MPDU-level counters **are** populated — an earlier reading
 that showed them at 0 was taken on rows that were not carrying traffic.
 
-**The carrier moved from MCS3 to MCS2 between windows.** On the carrier the
-controller's view is **accurate**: `Evidence = 100`, `Average = 96` against an
-observed 95.5 %. So "the controller picks a rate it cannot sustain" is **not**
-established — on MCS2 it is satisfied. The open question is narrower and more
-interesting: **why does the controller move off MCS3 (where it loses ~1 frame
-in 5) onto MCS2 (where it loses ~1 in 22) and back again?** If the MCS3 loss
-is what drives the oscillation, then the oscillation is the run-to-run
-throughput spread — 2.67–3.11 Mbit/s on a fixed configuration, a spread wider
-than any effect being chased. Note that the `Evidence`/`Average` of 0 on the
-MCS3 row in that snapshot mean only "no recent evidence" — that row was
-**idle** (marked `L`, 2 attempts in the window) — and must not be read as a
-mismatch between the controller's view and reality.
+**The carrier moved from MCS3 to MCS2 between windows, and the lossy rate is
+not the slow one.** On the MCS2 carrier the controller's view is **accurate**:
+`Evidence = 100`, `Average = 96` against an observed 95.5 %. But the *best*
+throughput of the session was measured on the **MCS3** row with its ~21 % gap:
+sample 5 of the oscillation run carried idx 23 (MCS3 4 MHz SGI) and delivered
+**3.10 Mbit/s** with a 16.8 % retry gap and `back_mpdu_fail = 6`. The MCS2
+rows at 4.5 % never exceeded ~3.1 either.
+
+**So the MCS3 loss does not cause the throughput dips** — that reading is
+**withdrawn**. Throughput ran **~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers
+alike**, so the carrier's loss rate does not explain the throughput. What
+survives is
+that the carrier **oscillates** (idx 17 / 22 / 23 across windows, with the
+guard interval switching LGI↔SGI mid-session) and that the link's own spread
+is **2.67–3.11 Mbit/s on a fixed configuration** — wider than any effect
+being chased, and therefore the first thing to characterise before chasing
+anything else.
+
+**A measurement trap worth recording.** Several iperf3 runs failed with
+`unable to send control message: Connection reset by peer` and
+`the server is busy running a test`. Those were **iperf3 server contention on
+the AP**, not link failures: the link stayed up throughout (`connected time`
+rose monotonically, `wlan0` still `Connected`, ICMP **0 % packet loss** with
+4–12 ms RTT), the AP's server was listening the whole time, and a loopback
+client against the AP's own server ran at 3.41 Gbit/s. The cause was
+overlapping transfers from parallel scripts hitting the single-threaded
+server. **Immediately afterwards a single clean 10 s transfer succeeded at
+3.29 Mbit/s sender / 2.87 receiver** on the same boot with no intervention.
+
+**A failed iperf3 run is not evidence of a wedge.** Check `connected time`,
+the AP's server, and an ICMP ping before reading anything into it. And **do not
+run overlapping transfers against the AP's single iperf3 server** — the
+resulting failures will be mistaken for link degradation. **Two of this
+session's A/B campaigns were run with that contention present, so parts of
+them may have been measuring the contention rather than the poll**; that is
+the reason the A/B is reported as *inconclusive-to-neutral* rather than as a
+clean null, and the reason the poll's effect is described as "below this
+link's own run-to-run spread" rather than as zero.
 
 **Against the model.** The model's averages in `mmrc_table` are **4.32** (4 MHz
 SGI MCS2), **4.72** (4 MHz LGI MCS3), **5.56** (4 MHz SGI MCS3), **4.03** (4 MHz

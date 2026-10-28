@@ -31,13 +31,19 @@ by inference, with every change attributable to a named cause.
 | B | Boot is healthy | `journalctl -k -b -o short-monotonic \| grep -E 'dm_read failed\|reg32_write failed'` filtered to the first 60 s | **0 failures** |
 | C | No interrupt storm | Morse SPI IRQ rate, `/proc/interrupts`, two samples 10 s apart | **tens per second**, not ~16,600/s. The AP's idle rate with the same driver is ~36/s |
 | D | Interrupt line idle level | `cat /sys/kernel/debug/gpio \| grep 567` | **`hi`** (the AP's idles high; the Alta's idles `lo`) |
-| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier **by definition** (the row whose `total_sent` moves fastest during traffic) and read **that row's** model average from `mmrc_table` | **each direction ≥ 85 % of the model's average for the rate actually carried** — not merely symmetric. Model averages: 4 MHz SGI MCS2 **4.32**, 4 MHz LGI MCS2 **4.03**, 4 MHz SGI MCS3 **5.56**, 4 MHz LGI MCS3 **4.72** Mbit/s |
-| F | Frames not lost on the carried rate | the carrier row's retry gap (`total_sent` vs `total_success`, fields 13/12) and its `back_mpdu_failure` (field 15), sampled **during traffic** on the row identified by definition | **≈ 0 %** on the carried rate. Measured today: MCS2 SGI 4.5 % / 0 MPDU failures, MCS3 ~20–22 % / MPDU failures recorded |
+| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier from the table **read within a single snapshot taken during traffic** — the row carrying the traffic is the one whose `total_sent` is large relative to the others and whose `Last Attempt` is moving; read that row's model average from `mmrc_table` | **each direction ≥ 85 % of the model's average for the rate actually carried** — not merely symmetric. Model averages: 4 MHz SGI MCS2 **4.32**, 4 MHz LGI MCS2 **4.03**, 4 MHz SGI MCS3 **5.56**, 4 MHz LGI MCS3 **4.72** Mbit/s |
+| F | Sustained throughput, not a single number | per-transfer Mbit/s **and its variance** across ≥ 5 back-to-back transfers, each annotated with the carried row | **≥ 85 % of the model average for the carried rate**, with the **spread across transfers ≤ 10 %**. Today the link runs ~2.67–3.11 Mbit/s — a 16 % spread — so the variance is as much the problem as the level. The frame-loss counters (retry gap, `back_mpdu_failure`) are **diagnostics**, not the target: throughput ran ~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers alike |
+| H | Reproducible across a cold cycle | repeat the measurement after a physical power cycle | the same carried row, the same throughput and the same spread, within the variance above |
 | G | Every change attributable | each change has one named cause, one measurement, one commit | no bundled changes |
 
-**F and E are the two that were still open when this goal was written.** D and C are the
-storm, which is a defect regardless of its effect on throughput. A and B are
-preconditions — without them nothing else can be measured.
+**C and D are the storm, and both still fail** — the IRQ sits at ~16,500/s (C wants
+tens) and `gpio-567` still idles `lo` (D wants `hi`). The storm is a defect
+regardless of its effect on throughput, and its mechanism is still open. **E, F
+and H are the throughput and reproducibility criteria** — the level against the
+model, the variance across transfers, and whether it survives a cold cycle. A
+and B are preconditions — without them nothing else can be measured. **H never
+got measured at all**: no result from this session has been shown to
+reproduce across a cold cycle.
 
 **Symmetry is not health.** A pre-port boot measured 3.09 Mbit/s up against
 3.28 down — 94 % — and both directions sat at only ~55-58 % of the 5.66 Mbit/s
@@ -173,43 +179,44 @@ IPv4 lease `192.168.1.184` is back.
 **Do not power-cycle the board.** It is working, and the live session's state would
 be lost. **Do not re-run the busy-poll cycle** — it is settled.
 
-**The headline finding: frame loss that belongs to the RATE, not the link.**
-Two rows measured in a **single snapshot during traffic**:
+**The headline finding: the lossier rate is not the slower one.** On the MCS2
+carrier the controller's view is accurate (`Evidence = 100`, `Average = 96`
+against an observed 95.5 %) and the retry gap is **4.5 %** with **0** MPDU
+failures. But the **best** throughput of the session was measured on the
+**MCS3** row with its ~17–21 % gap: **3.10 Mbit/s** with
+`back_mpdu_fail = 6`. The MCS2 rows at 4.5 % never exceeded ~3.1 either. So
+**the MCS3 loss does not cause the throughput dips** — that reading is
+**withdrawn**.
 
-| Row | MCS / BW / Guard | `Evidence` | `Average` | retry gap | MPDU success/fail |
-|---|---|---|---|---|---|
-| **idx 17** (carrier this window) | MCS2 4 MHz SGI | 100 | 96 | 69,257 − 66,134 = **4.5 %** | 13 / **0** |
-| idx 23 (idle this window) | MCS3 4 MHz SGI | 0 | 0 | 264,476 − 211,619 = **19.9 %** (cumulative) | 0 / **1** |
-
-and an earlier snapshot of idx 22 (MCS3 4 MHz **LGI**) read
-42,540 / 53,911 = **21.1 %** retry gap with `back_mpdu_success` 21 /
-`back_mpdu_failure` 6 = **22.2 %** of MPDUs failed.
-
-**So MCS2 loses ~3–4.5 % of attempts and records no MPDU failures, while MCS3
-loses ~20–22 % and does record them.** The loss belongs to the **rate**. The
-MPDU-level counters **are** populated — an earlier reading that showed them at 0
-was taken on rows that were not carrying traffic.
-
-**On the carrier the controller's view matches reality**: `Average = 96` against
-an observed 95.5 %. So "the controller picks a rate it cannot sustain" is
-**not** established — on MCS2 it is satisfied. What is established is that the
-**MCS3 rows lose ~1 frame in 5**, and that the controller reaches for MCS3
-often enough to put the traffic there (it did so in earlier windows, on idx 22
-and 23). Whether that is a stale-evidence problem or the MCS3 failures being
-invisible to the controller is **still open**.
+What survives: the carrier **oscillates** (idx 17 / 22 / 23 across windows,
+with the guard interval switching LGI↔SGI mid-session), the frame loss is
+**rate-dependent** (MCS2 ~4.5 %, MCS3 ~17–22 % with MPDU failures recorded on
+MCS3), and the link's own spread is **2.67–3.11 Mbit/s on a fixed
+configuration** — wider than any effect being chased. **Characterise that
+spread before chasing anything else.**
 
 For context only, **not** as a measurement of today's link: the AP historically
 reported `RX MPDUs with FCS fail` at ~14 %. That counter's reading command is
 **not recorded anywhere in this repo** and the name exists in neither current
 driver build, so it cannot be re-read on this pair — see the README's caveat.
 
-**The carried rate moves between windows.** The `A`/`B`/`L` selection markers are
-not a stable selector, and the traffic appeared on index 22 (MCS3 4 MHz LGI), index
-23 (MCS3 4 MHz SGI) and index 16/17 (MCS2 LGI/SGI) at different times, with the
-guard interval switching mid-session. **Find the carrier by definition — the row
-whose `total_sent` increments fastest during traffic — and annotate every throughput
-number with the carried row and its model average.** Today's 2.67–3.11 Mbit/s is
-**62–72 % of the MCS2 SGI model average (4.32 Mbit/s)**.
+**Two measurement traps, both of which cost real time here:**
+
+- **The `A`/`B`/`L` markers are not a stable selector** for the carried row — the
+  marker was seen on idx 23 while it was `L` and idle, and on idx 17 while it
+  carried. Identify the carrier from a **single snapshot taken during traffic**:
+  the row whose `total_sent` is large relative to the others and whose
+  `Last Attempt` is moving. **Do not diff two snapshots by index** — that
+  breaks when the carrier changes mid-window, which it does. Annotate every
+  throughput number with the carried row and its model average. Today's
+  2.67–3.11 Mbit/s is **62–72 % of the MCS2 SGI model average (4.32 Mbit/s)**.
+- **Never run overlapping transfers against the AP's single iperf3 server.**
+  Failures then read as `Connection reset by peer` or `the server is busy
+  running a test`, and look exactly like a link wedge. Two of this session's
+  A/B campaigns had that contention, so the poll's effect is reported as
+  *inconclusive-to-neutral* (below the link's own spread), not as a clean
+  null. **A failed iperf3 run is not evidence of a wedge** — check
+  `connected time`, the AP's server and an ICMP ping first.
 
 ---
 
@@ -224,16 +231,18 @@ cat /sys/module/morse/srcversion   # 44F8DA60 = the built backport is running
 **Do not power-cycle** and **do not re-run the busy-poll A/B** — both are settled.
 Do not `rmmod`/`modprobe` the radio under any circumstances.
 
-### 1. Characterise the loss and the oscillation — this is now the main task
+### 1. Characterise the oscillation and the spread — this is now the main task
 
-The loss belongs to the **rate**: MCS2 loses ~3–4.5 % of attempts with no MPDU
-failures; MCS3 loses ~20–22 % and does record them. And the carrier
-**oscillates** between the two, with the guard interval switching too. If the
-MCS3 loss is what drives the oscillation, the oscillation *is* the run-to-run
-throughput spread (2.67–3.11 Mbit/s on a fixed configuration) — a spread wider
-than any effect being chased.
+The link's own spread on a **fixed configuration** is **2.67–3.11 Mbit/s** —
+wider than any effect being chased, and the carrier oscillates between rate
+rows (idx 17 / 22 / 23) with the guard interval switching LGI↔SGI. That
+oscillation *is* the spread. The frame loss is rate-dependent (MCS2 ~4.5 %,
+MCS3 ~17–22 %) but throughput ran **~2.2–3.16 Mbit/s on MCS2 and MCS3
+carriers alike**, so the carrier's loss rate does not explain the throughput,
+so the loss is **not** what causes the throughput dips — do not optimise it as
+though it were.
 
-Measure it, per rate row, **during traffic**:
+Measure, per rate row, **during traffic**:
 
 ```sh
 sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
@@ -246,18 +255,23 @@ are settled in the README** (fields 7/8 = Evidence/Average, 12/13 =
 total_success/total_sent, 14/15 = MPDU success/fail) — read them from
 `mmrc_debugfs.c`'s `seq_printf` order, not by eye.
 
-Do this **repeatedly over several minutes**, recording which row carries each
-time. The question to answer is: **does the controller move off MCS3 because
-it observes the MCS3 loss, and does the MCS3 loss correlate with the
-throughput dips?** On MCS2 the controller's view is accurate
-(`Average = 96` vs an observed 95.5 %), so the MCS3 behaviour is the anomaly.
+Do this **repeatedly over several minutes, one transfer at a time**, recording
+which row carries each time alongside the throughput. The questions:
 
-### 2. Test whether the MCS3 loss is in the air or in the card
+- **What moves the carrier between rows** — the `Evidence`/`Average` values on
+  the row it leaves, and the guard interval at the moment it switches?
+- **Does the switch coincide with the throughput dip**, or does the throughput
+  dip first and the switch follow?
+- **Is the guard-interval switch itself the event to explain?** If it is, then
+  the fix is to stop it oscillating, not to change the rate.
 
-The driver records MPDU failures on the MCS3 rows, so the loss is **visible to
-the driver**, not something that happens after its accounting. That narrows the
-suspects to the transmit path: the **one-skb-per-page TX handoff** (the station
-pushes only ~250 TX pages/s), the DMA tail, or the chip's card-status path.
+### 2. Characterise the MCS3 loss anyway — but as a second question
+
+The driver does record MPDU failures on the MCS3 rows, so ~1 MCS3 frame in 5
+is lost even though it is not what caps the throughput. That is worth
+understanding — it is the only corruption-adjacent number the driver exposes,
+and it may matter for the downlink's historical 5.67 Mbit/s. But **it is not
+the uplink's bottleneck**, so it is second priority, not first.
 
 Correlate on the Alta alone:
 - `Data Tx` pages/s and the page-write counters from `page_stats`
@@ -280,9 +294,9 @@ fault is electrical or in the card's status path, not in a failing register read
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| Retry gap high on MCS3, low on MCS2 | the controller is above the link's real capacity | **pin or bias the rate controller** — investigate `fixed_rate` / `enable_fixed_rate`, and why `Average` reads 83 when the truth is 78.9 |
-| Frame loss constant across rates | it is the TX handoff, not the rate | **one-skb-per-page TX path**, then queue tunables |
-| Frame loss tracks the guard interval | the LGI/SGI switch is the trigger | fix the guard-interval oscillation |
+| Carrier switches rows, and the throughput dips at the switch | the oscillation is the ceiling | stop the oscillation — investigate `fixed_rate` / `enable_fixed_rate`, and what moves the guard interval |
+| Carrier steady, throughput steady, both at ~3 Mbit/s | the link's own limit, not a fault | compare against the model's 4.32 Mbit/s for the carried row; the gap is the TX path |
+| MPDU failures recorded on the MCS3 rows | ~1 MCS3 frame in 5 is lost, but it is **not** the uplink's bottleneck | **second priority**: the one-skb-per-page TX handoff — it may matter for the downlink's historical 5.67 Mbit/s |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 
 Apply **one** change per cycle. The whole point of this plan was keeping each effect
