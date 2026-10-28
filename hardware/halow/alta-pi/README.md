@@ -588,6 +588,40 @@ ones the write path must move regardless: the AP's `RX MPDUs with FCS fail`
 second, and the `spi_transfer_start`/`stop` medians against the recorded
 893 us at 1205 B and 400 us at 522 B.
 
+**Matched pre-port baseline (2026-10-28, boot `edadfdb4`, iperf3 on both ends).**
+The board came back up during this session, so the "before" numbers that the
+earlier outage prevented were finally taken. iperf3 was installed on the AP
+(`opkg install iperf3`) because it had only iperf 2.1.9, so these are directly
+comparable with the 5.67 Mbit/s historical downlink.
+
+| Measurement | Value |
+|---|---|
+| Uplink (Alta → AP), iperf3, 256 KiB window, 40 s | **3.09 Mbit/s** sender / 3.01 receiver |
+| Downlink (AP → Alta), iperf3, 256 KiB window, 40 s | **3.28 Mbit/s** sender / 3.21 receiver |
+| AP uplink FCS failures during the upload | **1,789 / 12,613 = 14.2 %** |
+| AP `RX signal field error` during the upload | 44 (preamble intact, payload corrupt) |
+| **Morse IRQ rate, idle** | **16,837 /s** (re-sampled: 16,688 /s) |
+| **Morse IRQ rate, during the upload** | **2,886 /s** |
+| Station carried rate | MCS3 (index 22, `A`, LGI) 1,604/1,867; MCS3 SGI (index 23) 10,330/12,096 |
+| Station `Data Tx` pages | 13,298 |
+| `spi_reg_read_lost` / `spi_reg_read_recovered` | 0 / 0 |
+| `Invalid checksum`, `RX invalid byte count` | 0, 0 |
+| `gpio-567` (SPI_INT) | **lo** (asserted) |
+
+**The storm is not traffic-driven, and that is now measured rather than
+assumed.** The IRQ rate is ~16,800/s at **idle** and falls to ~2,900/s **under
+a saturated upload** — the opposite of what a write-path stall would produce.
+At idle there are no CMD53 writes at all, so no post-write busy state can
+hold the line; the storm exists with the bus quiet. It is therefore **not** the
+chip-BUSY backport's mechanism, and a null result from that backport would not
+be surprising. The one-skb-per-page TX path and the 14.2 % payload corruption
+remain the unexplained uplink symptoms.
+
+Also measured: `spi_reg_read_lost = 0` and `spi_reg_read_recovered = 0`, so
+the status reads are **succeeding** while returning 0 — the line is asserted
+with no pending chip status, and the fault is on the board or in the card's
+card-status path, not in a failing register read.
+
 **What this cycle actually tests: one variable.** The chip-BUSY wait
 backport is new to the board. The DMA-tail aliasing fix is **not** — the
 board's *installed* controller module already carries it
@@ -601,13 +635,17 @@ working module, because the fix was missing from this repository's source.
 | Change | New to the board? | What to look for |
 |---|---|---|
 | Chip-BUSY wait backport (`morse-spi.c`) | **yes — the only variable** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
-| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of the already-installed fix | The AP-side uplink **FCS-failure fraction should stay where it was** (~15 % of frames). If it moves, the controller module on the board was not the corrected one, and the measure half's module hashes say so |
+| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of the already-installed fix | The AP-side uplink **FCS-failure fraction should stay at ~14 %** of frames. If it moves, the controller module on the board was not the corrected one, and the measure half's module hashes say so |
 
-So `waits == 0` falsifies the busy-poll hypothesis cleanly, and the
-FCS-failure fraction is the control rather than a second signal. Note the
-implication of the fix already being installed: the DMA-tail aliasing
-**cannot** explain the uplink corruption, because the corrupted frames were
-observed with the fixed module running.
+The baseline above sharpens both readings. `waits == 0` falsifies the
+busy-poll hypothesis cleanly. And because the storm is **16,800/s at idle**
+versus **2,900/s under load**, the backport cannot be the storm's mechanism —
+so a null storm result is the expected outcome, not a surprise, and the storm
+needs a different fix (the card-status path or the board's GPIO bias).
+
+The FCS-failure fraction is the control rather than a second signal: the
+DMA-tail aliasing **cannot** explain the uplink corruption, because the
+corrupted frames were observed with the fixed module running.
 
 The aliasing defect itself is `meson_spicc_unpad_data()` copying
 `spicc->words` words when only `spicc->words - spicc->words_remain` had
