@@ -622,6 +622,27 @@ the status reads are **succeeding** while returning 0 — the line is asserted
 with no pending chip status, and the fault is on the board or in the card's
 card-status path, not in a failing register read.
 
+**State of the board at the end of 2026-10-28 (2026-10-28 22:30).** The
+Alta came back up on boot `edadfdb4` during the session, so the pre-port
+baseline above was finally measured. The three source files were then installed
+and **built on the board**: `morse.ko` and `spi-meson-spicc-fast.ko` were
+rebuilt against the Alta's own kernel (`6.12.73-g6b2d05eda916`, gcc-14), the
+new `morse.ko` carries all five `spi_chip_busy_*` parameters, and the
+pre-port modules are backed up on the board as
+`morse-before-busy-poll-*.ko` and `spicc-before-busy-poll-*.ko`.
+
+**The backport is installed but not yet loaded.** The board was still running
+the pre-port module (`srcversion F6FAF26B…`; the installed one is
+`44F8DA60…`), because a live module reload is forbidden — it wedges the card.
+**One cold power cycle is all that remains**, then:
+
+```sh
+sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
+```
+
+iperf3 was installed on the AP (`opkg install iperf3`) during the session, so
+the post-cycle measurement uses the same tool as the baseline.
+
 **What this cycle actually tests: one variable.** The chip-BUSY wait
 backport is new to the board. The DMA-tail aliasing fix is **not** — the
 board's *installed* controller module already carries it
