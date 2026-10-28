@@ -646,6 +646,153 @@ the status reads are **succeeding** while returning 0 — the line is asserted
 with no pending chip status, and the fault is on the board or in the card's
 card-status path, not in a failing register read.
 
+**RESULT — the chip-BUSY backport ran, and it is not the cause of anything
+measured (2026-10-28, boot `f74ca13f`).** The board was power-cycled, came
+back on a **new boot id** (`f74ca13f-58f2-4a0b-af2f-c4061f2864bd`), and the
+backport **loaded**: running `srcversion` = installed `srcversion` =
+`44F8DA607456487060B8478`, with all five `spi_chip_busy_*` parameters present.
+
+**On the outage's cause: never adjudicated.** `/sys/class/watchdog/watchdog0/
+bootstatus` read **0** after the power cycle, but a physical power cycle
+removes SoC power and therefore clears the reset-reason latch — that reading
+describes **this** boot, not the 22:40 outage, and it cannot be used to
+adjudicate it. The register-level inference stands instead: `status` read
+`0x8000` (`WDIOF_KEEPALIVEPING` alone — the ACTIVE bit clear, `WDIOF_MAGICCLOSE`
+absent), so the watchdog core stopped the timer when the fd closed and the
+watchdog most likely never fired; and the `1` written to `timeout` was meant
+for `magicclose`, was silently refused, and left the timeout at 30 s. The
+power cycle destroyed the remaining evidence. **The outage's cause is
+therefore recorded as unresolved** — most plausibly the traffic wedge that
+followed the dry run, but not proven.
+
+**The wait code ran, and the chip answered every time.** Over the 40 s upload
+the chip-BUSY **delta** was `waits = 9,317`, `polls = 9,319`, **`timeouts =
+0`**. And in every later reading `polls == waits` **exactly** (65,091 / 90,037
+/ 108,670) — so the chip released MISO on the **first** 8-byte burst, every
+time. The protocol violation was therefore **real** (the chip does assert
+chip-BUSY after a CMD53 write) and the backport **fixes it**, at a cost of
+~0.1 % of the write path — one extra 8-byte burst per write.
+
+**The backport is throughput-neutral: the effect is below this link's own
+run-to-run spread.** Two A/B runs on one boot, each arm after a warm-up,
+40 s iperf3 window, 256 KiB. `connected time` rose monotonically through
+both, so **no arm crossed a re-association**.
+
+| Run | poll **ON** (Mbit/s, receiver) | poll **OFF** (Mbit/s, receiver) |
+|---|---|---|
+| A | 3.08, 2.67, 2.76 | 3.11, 2.72, 3.08 |
+| B | 2.99, 2.97 | 2.58, **1.05** |
+
+**No pooled statistic is reported**, because the arms did not all carry the
+same rate row and the carried row was not measured per arm at the time (see
+below — it moves). **The sign is unstable**: run A has the poll *off*
+nominally higher, run B has it lower, and the magnitudes sit inside the
+link's own spread of **2.67–3.11 Mbit/s on a fixed configuration**. The 1.05
+Mbit/s reading in run B is a single outlier. **Conclusion: the busy-poll
+backport has no measurable throughput effect in either direction.** Keep it —
+it is correct, it is cheap, and it fixes a real protocol violation — but **do
+not spend another cycle on it.**
+
+The earlier **2.72 Mbit/s uplink reading is withdrawn** as a comparison: it
+was taken on a cold controller (`WARM=0`, rate table at index 23 with 93/105
+attempts) against a baseline taken on a board up ~27 min, so it measured the
+warm-up, not the backport.
+
+**The storm is unchanged by the backport**: still **~16,500/s at idle** with
+`gpio-567` still idling **`lo`**, exactly as pre-port. A wait that only runs
+on CMD53 writes cannot sustain an idle storm. **The storm's mechanism is
+still open.**
+
+### The carried rate, and the frame loss on it
+
+**The `A`/`B`/`L` selection markers are not a stable selector**, and the
+carried row **moves between measurement windows** — across runs the traffic
+appeared on index 22 (MCS3 4 MHz LGI), index 23 (MCS3 4 MHz SGI) and index
+16/17 (MCS2 LGI/SGI), and the guard interval switched between LGI and SGI
+mid-session. The whole ladder switched to LGI rows at one point. **Any
+throughput number must therefore be annotated with the carried row and its
+model average**, read at measurement time.
+
+Find the carried row **by definition — the row whose `total_sent` increments
+fastest during traffic** — never by marker. Sampling before and after a 35 s
+upload:
+
+```
+  3 4 SGI idx17   total_sent +1521  total_success +1475  ok=97.0%  retry_gap= 3.0%
+  1 4 SGI idx11   total_sent   +14  total_success   +13  ok=92.9%  retry_gap= 7.1%
+```
+
+and in another window the carrier was index 22, whose raw line reads:
+
+```
+ 1   3  4   LGI      A       22      100      83     6      21      27     42540     53911      21     6
+```
+
+**Column semantics, settled against `mmrc_debugfs.c`** (the `seq_printf`
+order), because they are easy to misread:
+
+| Field | Meaning |
+|---|---|
+| 7 | `Evidence` — the controller's confidence in the rate |
+| 8 | `Average` — the controller's own view of the success rate |
+| 12, 13 | `total_success`, `total_sent` — packet attempts and successes |
+| 14, 15 | `back_mpdu_success`, `back_mpdu_failure` — **MPDU-level** counters |
+
+**The frame loss is rate-dependent, and it is the leading lead.** Two rows
+measured in a **single snapshot during traffic**, with the fields labelled
+against the `seq_printf` order:
+
+| Row | MCS / BW / Guard | `Evidence` | `Average` | retry gap | MPDU success/fail |
+|---|---|---|---|---|---|
+| **idx 17** (carrier this window) | MCS2 4 MHz SGI | 100 | 96 | 69,257 − 66,134 = **4.5 %** | 13 / **0** |
+| idx 23 (idle this window) | MCS3 4 MHz SGI | 0 | 0 | 264,476 − 211,619 = **19.9 %** (cumulative) | 0 / **1** |
+
+and an earlier snapshot of idx 22 (MCS3 4 MHz **LGI**) read
+42,540 / 53,911 = **21.1 %** retry gap with `back_mpdu_success` 21 /
+`back_mpdu_failure` 6 = **22.2 %** of MPDUs failed.
+
+**So: MCS2 loses ~3–4.5 % of attempts and records no MPDU failures; MCS3
+loses ~20–22 % and does record them.** The loss belongs to the **rate**, not
+to the link. The MPDU-level counters **are** populated — an earlier reading
+that showed them at 0 was taken on rows that were not carrying traffic.
+
+**The carrier moved from MCS3 to MCS2 between windows.** On the carrier the
+controller's view is **accurate**: `Evidence = 100`, `Average = 96` against an
+observed 95.5 %. So "the controller picks a rate it cannot sustain" is **not**
+established — on MCS2 it is satisfied. The open question is narrower and more
+interesting: **why does the controller move off MCS3 (where it loses ~1 frame
+in 5) onto MCS2 (where it loses ~1 in 22) and back again?** If the MCS3 loss
+is what drives the oscillation, then the oscillation is the run-to-run
+throughput spread — 2.67–3.11 Mbit/s on a fixed configuration, a spread wider
+than any effect being chased. Note that the `Evidence`/`Average` of 0 on the
+MCS3 row in that snapshot mean only "no recent evidence" — that row was
+**idle** (marked `L`, 2 attempts in the window) — and must not be read as a
+mismatch between the controller's view and reality.
+
+**Against the model.** The model's averages in `mmrc_table` are **4.32** (4 MHz
+SGI MCS2), **4.72** (4 MHz LGI MCS3), **5.56** (4 MHz SGI MCS3), **4.03** (4 MHz
+LGI MCS2). Today's 2.67–3.11 Mbit/s is therefore **62–72 % of the MCS2 SGI
+model average**. **A percentage must never be paired with bytes counted on a
+different row** — which is why the row must be recorded with every number.
+
+For context only, **not** as a measurement of today's link: the AP historically
+reported `RX MPDUs with FCS fail` at ~14 %. That counter's reading command is
+**not recorded anywhere in this repo** and the name exists in neither current
+driver build, so it cannot be re-read on this pair — see the caveat above.
+
+**What this promotes.** The MCS3 frame loss is the leading lead: the retries
+and failed MPDUs consume airtime that would have carried payload, and the
+controller does not back off. Next: read `Evidence`/`Average`/`Retry` on
+whichever row is carrying at the moment, and check whether the probe evidence
+feeding the controller is itself being corrupted. The one-skb-per-page TX path
+remains a suspect for *why* the MCS3 frames fail.
+
+**What this removes.** The chip-BUSY hypothesis as an explanation for the
+uplink ceiling: the wait is real, it is now handled, and throughput did not
+move. Also withdrawn: the "21 % of MPDUs failing on the carried rate" reading
+— the ~20 % belongs to MCS3, and the carrier in that window was MCS2 at
+~4.5 %.
+
 **State of the board at the end of 2026-10-28 (22:30, then updated at 23:05).**
 The Alta came back up on boot `edadfdb4` during the session, so the pre-port
 baseline above was finally measured. The three source files were then installed

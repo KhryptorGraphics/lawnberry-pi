@@ -520,3 +520,41 @@ loads it; the pre-port modules are backed up at
 `halow-busy-poll-apply.sh` is frozen at sha a7e5c3fe and must be re-pushed (repo is now
 e8118dfd) before measuring: the stale copy maps an absent counter to 0 and would report a false
 "waits == 0, hypothesis falsified" on a boot where the module never loaded.
+
+HaLow uplink, post-cycle result (2026-10-28 ~23:40): the board was power-cycled at the
+bench and came back on a new boot id (f74ca13f-58f2-4a0b-af2f-c4061f2864bd) with the
+chip-BUSY backport LOADED (running srcversion 44F8DA60 = installed srcversion, all five
+spi_chip_busy_* parameters present). The measure script on the board was re-pushed and
+hash-verified at 6957fa3e, so repo and board are in sync. The backport RAN for the first
+time: over a 40 s upload the chip-BUSY delta was waits=9,317, polls=9,319, timeouts=0,
+and in every later reading polls == waits exactly - the chip released MISO on the first
+8-byte burst every time. So the protocol violation was real and the backport fixes it at
+~0.1 % of the write path. But it is throughput-NEUTRAL: the A/B sign is unstable across
+runs and the magnitude sits inside the link's own 2.67-3.11 Mbit/s spread on a fixed
+configuration. Keep the patch (correct, cheap), spend no more cycles on it.
+
+The real finding is that frame loss belongs to the RATE, not the link. On the carrier
+(idx 17, MCS2 4 MHz SGI) the retry gap is 4.5 % with 13 MPDU successes and 0 failures,
+and the controller's own Average column reads 96 against an observed 95.5 % - so the
+controller's view is accurate on the rate it carries. MCS3 rows (idx 22 LGI, idx 23 SGI)
+show ~20-22 % unsuccessful attempts and DO record MPDU failures (21/6 on idx 22). The
+carrier oscillates between MCS3 and MCS2 and the guard interval switches LGI/SGI
+mid-session; if the MCS3 loss drives that oscillation then the oscillation IS the
+run-to-run throughput spread. That is the open question.
+
+Methodological notes that cost real time and must not be repeated: the A/B/B/L selection
+markers in mmrc_abridged_table are NOT a stable selector for the carried row - find it by
+DEFINITION, the row whose total_sent increments fastest during traffic. The column map
+must be read from mmrc_debugfs.c's seq_printf order: fields 7/8 = Evidence/Average,
+12/13 = total_success/total_sent, 14/15 = back_mpdu_success/back_mpdu_failure. The gap
+between 12 and 13 is the RETRY ratio, not an MPDU failure rate, and the MPDU counters
+read 0 on rows that are not carrying traffic. And a percentage must never be paired with
+bytes counted on a different row - today's 2.67-3.11 Mbit/s is 62-72 % of the MCS2 SGI
+model average (4.32), not 94 % and not "the radio is at its ceiling".
+
+Also recorded: the outage's cause was never adjudicated. bootstatus read 0 after the
+power cycle, but a physical power cycle clears the reset-reason latch, so that reading
+describes the new boot, not the 22:40 outage. The register-level inference stands
+(status 0x8000 = WDIOF_KEEPALIVEPING alone, ACTIVE clear, MAGICCLOSE absent, so the core
+stopped the timer at fd close), and the leading candidate for the outage is the traffic
+wedge after the dry run - which would be a reproduction of the bug under investigation.

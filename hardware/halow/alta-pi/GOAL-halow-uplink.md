@@ -31,13 +31,20 @@ by inference, with every change attributable to a named cause.
 | B | Boot is healthy | `journalctl -k -b -o short-monotonic \| grep -E 'dm_read failed\|reg32_write failed'` filtered to the first 60 s | **0 failures** |
 | C | No interrupt storm | Morse SPI IRQ rate, `/proc/interrupts`, two samples 10 s apart | **tens per second**, not ~16,600/s. The AP's idle rate with the same driver is ~36/s |
 | D | Interrupt line idle level | `cat /sys/kernel/debug/gpio \| grep 567` | **`hi`** (the AP's idles high; the Alta's idles `lo`) |
-| E | Uplink ≥ downlink | `iperf3 -w 256K -t 40` both directions, same tool, same window | uplink **≥ 90 %** of downlink on the same 4 MHz link |
-| F | Frames not corrupted in flight | AP-side received-frame error counters over a measured window | **≈ 0 %** |
+| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier **by definition** (the row whose `total_sent` moves fastest during traffic) and read **that row's** model average from `mmrc_table` | **each direction ≥ 85 % of the model's average for the rate actually carried** — not merely symmetric. Model averages: 4 MHz SGI MCS2 **4.32**, 4 MHz LGI MCS2 **4.03**, 4 MHz SGI MCS3 **5.56**, 4 MHz LGI MCS3 **4.72** Mbit/s |
+| F | Frames not lost on the carried rate | the carrier row's retry gap (`total_sent` vs `total_success`, fields 13/12) and its `back_mpdu_failure` (field 15), sampled **during traffic** on the row identified by definition | **≈ 0 %** on the carried rate. Measured today: MCS2 SGI 4.5 % / 0 MPDU failures, MCS3 ~20–22 % / MPDU failures recorded |
 | G | Every change attributable | each change has one named cause, one measurement, one commit | no bundled changes |
 
 **F and E are the two that were still open when this goal was written.** D and C are the
 storm, which is a defect regardless of its effect on throughput. A and B are
 preconditions — without them nothing else can be measured.
+
+**Symmetry is not health.** A pre-port boot measured 3.09 Mbit/s up against
+3.28 down — 94 % — and both directions sat at only ~55-58 % of the 5.66 Mbit/s
+the board's own `mmrc_table` gives 4 MHz SGI MCS3, while the historical
+5.67 Mbit/s downlink was ~100 % of it. A link that is uniformly degraded
+satisfies a symmetry test, so E is an **absolute** target against the model,
+re-read from `mmrc_abridged_table` at measurement time.
 
 **A null result counts as success** if it is decisive. "The storm is gone and the
 uplink did not move" is a real answer: it removes the storm from the causal chain and
@@ -70,10 +77,24 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   write-path stall produces. At idle there are no CMD53 writes for a busy state to
   persist from. **So the chip-BUSY backport cannot be the storm's mechanism**, and a
   null storm result from it is the *expected* outcome, not a surprise.
-- **The chip-BUSY backport is already built, installed and unmeasured.** It is on the
-  board's disk (`morse.ko` srcversion `44F8DA60`, all five `spi_chip_busy_*`
-  parameters), the busy-poll options are in the active `morse-debug.conf`, and the
-  pre-port modules are backed up on the board. It has never run.
+- **The chip-BUSY backport HAS NOW RUN, and it changed nothing measurable.**
+  Measured on boot `f74ca13f` (2026-10-28), the module loaded (`srcversion 44F8DA60`),
+  and the wait path was genuinely exercised: over a 40 s upload the chip-BUSY
+  **delta** was `waits = 9,317`, `polls = 9,319`, **`timeouts = 0`**, and in every
+  later reading `polls == waits` **exactly** (65,091 / 90,037 / 108,670) — so the
+  chip released MISO on the **first** 8-byte burst, every time. The protocol
+  violation was **real and the backport fixes it**, at ~0.1 % of the write path.
+  The A/B showed **no throughput effect in either direction**: the sign is
+  unstable across runs and the magnitude sits inside the link's own
+  2.67–3.11 Mbit/s spread. **Keep it (correct and cheap); do not spend another
+  cycle on it.**
+- **The storm is unchanged by the backport**: still ~16,500/s at idle with
+  `gpio-567` idling `lo`, exactly as pre-port. A wait that only runs on CMD53 writes
+  cannot sustain an idle storm. **The storm's mechanism is still open** — the
+  remaining suspects are the card-status path and the GPIOA_9 bias.
+- **The board is reachable again** (SSH over the IPv6 link-local path; IPv4 lease
+  `192.168.1.184` restored). The measure script on the board was re-pushed and
+  hash-verified at `6957fa3e…`.
 - **`spi_reg_read_lost = 0` and `spi_reg_read_recovered = 0`**, so the status reads are
   *succeeding while returning 0* — the line is asserted with no pending chip status.
   The fault is on the board or in the card's card-status path, not in a failing
@@ -139,92 +160,135 @@ radio is `wlan0` — so it cannot run here, by construction. Do not set
 
 ---
 
-## Current state, as of the end of 2026-10-28
+## Current state, as of the end of 2026-10-28 (23:40)
 
-**The board is wedged and unreachable.** The AP's station counters are frozen (rx
-101,538,060 / tx 26,690,035) with `inactive time` climbing, `signal -9 dBm`, no ping,
-and both the IPv6 link-local and IPv4 SSH paths dead. There is **no remote reset
-path**: the Alta's only route in is the HaLow link through the AP, and the reset GPIO
-(`gpio 50`) needs the `spi1.0` unbind that caused a kernel Oops on 2026-10-27.
+**The board is UP and the backport has been measured.** It was power-cycled at the
+bench and came back on a new boot id (`f74ca13f-58f2-4a0b-af2f-c4061f2864bd`) with
+the backport **loaded** (running `srcversion` = installed `srcversion` =
+`44F8DA607456487060B8478`, all five `spi_chip_busy_*` parameters present). The
+measure script on the board was **re-pushed and hash-verified at `6957fa3e…`**, so
+the repo and the board are in sync. SSH works over the IPv6 link-local path; the
+IPv4 lease `192.168.1.184` is back.
 
-**The backport survives the outage** — it is installed on disk and the power cycle
-loads it. **The board's copy of the measure script is stale** (`a7e5c3fe…`) versus the
-repo's (`6957fa3e…`); it must be re-pushed before measuring. The re-push commands and
-the expected sha are in the README's "State of the board" section.
+**Do not power-cycle the board.** It is working, and the live session's state would
+be lost. **Do not re-run the busy-poll cycle** — it is settled.
+
+**The headline finding: frame loss that belongs to the RATE, not the link.**
+Two rows measured in a **single snapshot during traffic**:
+
+| Row | MCS / BW / Guard | `Evidence` | `Average` | retry gap | MPDU success/fail |
+|---|---|---|---|---|---|
+| **idx 17** (carrier this window) | MCS2 4 MHz SGI | 100 | 96 | 69,257 − 66,134 = **4.5 %** | 13 / **0** |
+| idx 23 (idle this window) | MCS3 4 MHz SGI | 0 | 0 | 264,476 − 211,619 = **19.9 %** (cumulative) | 0 / **1** |
+
+and an earlier snapshot of idx 22 (MCS3 4 MHz **LGI**) read
+42,540 / 53,911 = **21.1 %** retry gap with `back_mpdu_success` 21 /
+`back_mpdu_failure` 6 = **22.2 %** of MPDUs failed.
+
+**So MCS2 loses ~3–4.5 % of attempts and records no MPDU failures, while MCS3
+loses ~20–22 % and does record them.** The loss belongs to the **rate**. The
+MPDU-level counters **are** populated — an earlier reading that showed them at 0
+was taken on rows that were not carrying traffic.
+
+**On the carrier the controller's view matches reality**: `Average = 96` against
+an observed 95.5 %. So "the controller picks a rate it cannot sustain" is
+**not** established — on MCS2 it is satisfied. What is established is that the
+**MCS3 rows lose ~1 frame in 5**, and that the controller reaches for MCS3
+often enough to put the traffic there (it did so in earlier windows, on idx 22
+and 23). Whether that is a stale-evidence problem or the MCS3 failures being
+invisible to the controller is **still open**.
+
+For context only, **not** as a measurement of today's link: the AP historically
+reported `RX MPDUs with FCS fail` at ~14 %. That counter's reading command is
+**not recorded anywhere in this repo** and the name exists in neither current
+driver build, so it cannot be re-read on this pair — see the README's caveat.
+
+**The carried rate moves between windows.** The `A`/`B`/`L` selection markers are
+not a stable selector, and the traffic appeared on index 22 (MCS3 4 MHz LGI), index
+23 (MCS3 4 MHz SGI) and index 16/17 (MCS2 LGI/SGI) at different times, with the
+guard interval switching mid-session. **Find the carrier by definition — the row
+whose `total_sent` increments fastest during traffic — and annotate every throughput
+number with the carried row and its model average.** Today's 2.67–3.11 Mbit/s is
+**62–72 % of the MCS2 SGI model average (4.32 Mbit/s)**.
 
 ---
 
 ## Order of work
 
-### 0. Recover the board — physical, with console access
-
-Cold power cycle at the bench. Then, **before anything else**:
+### 0. Confirm the state; do not disturb the board
 
 ```sh
-cat /sys/class/watchdog/watchdog0/bootstatus   # settles whether the watchdog fired
-cat /sys/module/morse/srcversion                # must be 44F8DA60 (the built backport)
-cat /proc/sys/kernel/random/boot_id            # must differ from edadfdb4-…
+cat /sys/module/morse/srcversion   # 44F8DA60 = the built backport is running
 ```
 
-`srcversion` must read `44F8DA60`. If it reads `F6FAF26B`, the new module did not
-load and **nothing measured afterwards is a measurement of the backport**.
+**Do not power-cycle** and **do not re-run the busy-poll A/B** — both are settled.
+Do not `rmmod`/`modprobe` the radio under any circumstances.
 
-**Be at the board with console access.** The next boot runs the busy poll for the first
-time during firmware upload — the phase where every prior timing change broke init. If
-it wedges there, only the console recovers it. The README gives a `sed` line to boot
-once with `spi_chip_busy_poll_bytes=0` and enable it at runtime instead.
+### 1. Characterise the loss and the oscillation — this is now the main task
 
-If the board returns on its own, treat that boot as a **warm reset**, not the sanctioned
-cold cycle; its numbers are not comparable to a clean cold boot and must be labelled.
+The loss belongs to the **rate**: MCS2 loses ~3–4.5 % of attempts with no MPDU
+failures; MCS3 loses ~20–22 % and does record them. And the carrier
+**oscillates** between the two, with the guard interval switching too. If the
+MCS3 loss is what drives the oscillation, the oscillation *is* the run-to-run
+throughput spread (2.67–3.11 Mbit/s on a fixed configuration) — a spread wider
+than any effect being chased.
 
-### 1. Establish the pre-port baseline on this boot
-
-Run the measure half with the poll **off** — this is the control:
+Measure it, per rate row, **during traffic**:
 
 ```sh
-echo 0 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
-sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
+sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
 ```
 
-Check the AP's iperf3 server is listening on 5201 first (`ssh root@192.168.1.235
-'pgrep -af iperf3; netstat -ltn | grep 5201'`) — it was started by hand and does not
-survive an AP reboot.
+Snapshot the table, run a 35 s upload, snapshot again, and report the row whose
+`total_sent` moved most, with its `Evidence`, `Average`, `Retry`, `total_success`,
+`total_sent`, `back_mpdu_success` and `back_mpdu_failure`. **Column semantics
+are settled in the README** (fields 7/8 = Evidence/Average, 12/13 =
+total_success/total_sent, 14/15 = MPDU success/fail) — read them from
+`mmrc_debugfs.c`'s `seq_printf` order, not by eye.
 
-Record: boot-health gate, failed-CMD53 count, chip-BUSY counters, IRQ rate, uplink and
-downlink, carried rate. **This is the control arm.** The chip-BUSY counters there are 0
-*by construction* and carry no information — read the throughput and the IRQ rate.
+Do this **repeatedly over several minutes**, recording which row carries each
+time. The question to answer is: **does the controller move off MCS3 because
+it observes the MCS3 loss, and does the MCS3 loss correlate with the
+throughput dips?** On MCS2 the controller's view is accurate
+(`Average = 96` vs an observed 95.5 %), so the MCS3 behaviour is the anomaly.
 
-### 2. Run the backport
+### 2. Test whether the MCS3 loss is in the air or in the card
 
-```sh
-echo 8 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
-sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
-```
+The driver records MPDU failures on the MCS3 rows, so the loss is **visible to
+the driver**, not something that happens after its accounting. That narrows the
+suspects to the transmit path: the **one-skb-per-page TX handoff** (the station
+pushes only ~250 TX pages/s), the DMA tail, or the chip's card-status path.
 
-Same boot, same RF, same warm-up — so any difference is the backport and nothing else.
-The parameter is read on every CMD53 write, so it takes effect immediately with no
-reload.
+Correlate on the Alta alone:
+- `Data Tx` pages/s and the page-write counters from `page_stats`
+- `spi_transfer_start`/`stop` medians (the README records 893 µs at 1205 B and
+  400 µs at 522 B)
+- the carrier row's retry gap over the same window
 
-**Read the chip-BUSY DELTA, not the absolute value.** The absolutes also count the
-CMD53 writes of the boot-time firmware upload. The script now prints the delta and
-labels the arms, so a `waits == 0` here is a *real* falsification of the busy-poll
-hypothesis — distinct from the absent-counter and disabled-poll cases, which the script
-reports as `UNAVAILABLE` and `CONTROL` rather than as results.
+### 3. Attack the storm separately
 
-### 3. Choose the next lever from what the counters say
+The storm is idle-driven and unchanged by the backport: ~16,500/s at idle with
+`gpio-567` idling `lo`, where the AP idles `hi`. The card's status registers all
+read 0 (`INT1_STS`, `INT2_STS`, `TRGR1_STS`, `TRGR2_STS`) while the line is
+asserted. The remaining candidates are the **card-status path** (the unserviced
+`BIC|ECSI` source) and the **GPIOA_9 bias** — the `halow-hc01p.dts` pull-up
+group, now the next lever since the backport is spent. `spi_reg_read_lost` and
+`_recovered` are both 0, so the status reads succeed while returning 0: the
+fault is electrical or in the card's status path, not in a failing register read.
+
+### 4. Choose the next lever from what the counters say
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| Storm gone (IRQ → tens/s), uplink unchanged | the storm was not the uplink's cause | **one-skb-per-page TX path** — the station pushes ~250 pages/s, one skb per page |
-| Storm persists (IRQ still ~16,600/s) | the storm has another source | **card-status path / GPIOA_9 bias** — the `halow-hc01p.dts` pull-up group, held back until now |
-| Uplink still below downlink with no storm | the TX handoff is the ceiling | the TX page handoff, then queue tunables |
-| FCS failures persist | payload corruption is independent | the transmit path's DMA/handoff |
+| Retry gap high on MCS3, low on MCS2 | the controller is above the link's real capacity | **pin or bias the rate controller** — investigate `fixed_rate` / `enable_fixed_rate`, and why `Average` reads 83 when the truth is 78.9 |
+| Frame loss constant across rates | it is the TX handoff, not the rate | **one-skb-per-page TX path**, then queue tunables |
+| Frame loss tracks the guard interval | the LGI/SGI switch is the trigger | fix the guard-interval oscillation |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 
 Apply **one** change per cycle. The whole point of this plan was keeping each effect
 attributable; bundling changes destroys that.
 
-### 4. Record everything, in the README
+### 5. Record everything, in the README
 
 For each cycle: the boot-health gate, the IRQ rate before and after, the gpio idle
 level, both directions with the tool and window stated (iperf3 vs iperf2 are **not**
@@ -258,7 +322,8 @@ records what was tried and what it cost — including the failures.
 - `hardware/halow/alta-pi/README.md` — the notes of record: baselines, retractions,
   the "Do not do these" list, the state of the board, and the handoff commands.
 - `hardware/halow/alta-pi/halow-busy-poll-apply.sh` — the build and measure driver
-  (`build` then `measure <AP_IP>`); the repo copy is authoritative, the board's is stale.
+  (`build` then `measure <AP_IP>`); the board's copy is hash-verified in sync with the
+  repo at `6957fa3e…`.
 - `hardware/halow/alta-pi/morse-spi.c` — the SPI transport; the chip-BUSY wait lives in
   `morse_spi_wait_chip_ready()` and is read per CMD53 write at the call site.
 - `hardware/halow/alta-pi/morse-debug.conf` — module options; the busy-poll parameters
