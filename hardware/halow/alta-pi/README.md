@@ -699,6 +699,15 @@ associated. The next check must therefore be on the board itself — its kernel
 journal for the boot-health gate, whether `morse` bound to `spi1.0`, and
 whether `wpa_supplicant` started and attempted to associate — not on the AP.
 
+**Still absent 3 h later (2026-10-28 21:43).** The AP's `RX total` moved by
+one frame in that time (1,642,387 → 1,642,388), no station entry exists, and
+the board answers neither its old IPv4 lease nor its IPv6 link-local. Sweeping
+the AP across 24 channel/bandwidth combinations (1 MHz indices 1/9/17/25/33/41
+at operating BW 2/4/8 MHz) produced **no frames at all**, so the board is not
+merely on a different channel or operating class: it is powered off. The AP
+was left exactly as found (4 MHz / 2 MHz / index 1, `s1g_bw=4`, 0 beacon
+failures, `health check: success`, 2.4 GHz uplink at MCS7).
+
 **The board was never changed.** The `spi_clock_speed` edit was never applied
 to it — it still carries 16 MHz — and no BCF, `spi_use_edge_irq`, or module
 change was made. The 16 MHz baseline for comparison is already recorded
