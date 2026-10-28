@@ -6,7 +6,7 @@
 #   Part 1 (before the power cycle):
 #       copy this repo's hardware/halow/alta-pi/morse-spi.c,
 #       morse-debug.conf and spi-meson-spicc-fast.c onto the board,
-#       replacing the files in /home/ubuntu/alta-pi/, then:
+#       replacing the files in /home/ubuntu/halow/alta-pi/, then:
 #       sudo sh ~/halow-busy-poll-apply.sh build
 #
 #   ... power-cycle the board ...
