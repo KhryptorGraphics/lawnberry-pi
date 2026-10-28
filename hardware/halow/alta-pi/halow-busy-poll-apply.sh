@@ -12,7 +12,7 @@
 #   ... power-cycle the board ...
 #
 #   Part 2 (after the power cycle):
-#       sudo sh ~/halow-busy-poll-apply.sh measure
+#       sudo sh ~/halow-busy-poll-apply.sh measure <AP_IP>
 #
 # Part 1 refuses to build unless the board's morse-spi.c is byte-identical to
 # the patched file in this repository, because install.sh copies that file
@@ -40,6 +40,7 @@ say "1. pre-flight"
 [ -d "$TREE" ] || die "Morse tree $TREE missing"
 [ -f "$REPO/morse-spi.c" ] || die "$REPO/morse-spi.c missing"
 [ -f "$REPO/morse-debug.conf" ] || die "$REPO/morse-debug.conf missing"
+[ -f "$REPO/spi-meson-spicc-fast.c" ] || die "$REPO/spi-meson-spicc-fast.c missing"
 command -v dtc >/dev/null || die "dtc missing"
 command -v make >/dev/null || die "make missing"
 echo "kernel: $(uname -r)"
@@ -61,14 +62,17 @@ echo "spi-meson-spicc-fast.c on board  $gots"
 if [ "$gots" != "$EXPECT_SPICC" ]; then
 	# The board's copy is the one that built the installed, working module,
 	# so it need not be byte-identical to the repository copy. What matters
-	# is that it carries the DMA-tail fix.
+	# is that it carries the DMA-tail fix - and that must be fatal, because
+	# install.sh rebuilds this module from $SRC and would otherwise
+	# regress the controller module that is currently installed.
 	echo "NOTE: the hash differs (expected $EXPECT_SPICC)."
-	if grep -q 'words_remain' "$REPO/spi-meson-spicc-fast.c"; then
-		echo "      It does carry the DMA-tail fix (spicc->words - spicc->words_remain): OK."
+	# Match the fix expression, not the field name: "words_remain" also
+	# appears on unrelated lines, so it would pass on a file that still
+	# has the bug.
+	if grep -q 'spicc->words - spicc->words_remain' "$REPO/spi-meson-spicc-fast.c"; then
+		echo "      It does carry the DMA-tail fix: OK."
 	else
-		echo "      WARNING: it does NOT carry the DMA-tail fix. Copy the repository's"
-		echo "      spi-meson-spicc-fast.c onto the board, or the rebuilt controller"
-		echo "      module would silently undo that fix."
+		die "spi-meson-spicc-fast.c on the board does not carry the DMA-tail fix. install.sh rebuilds and reinstalls that module from this file, so continuing would regress the controller module that is currently installed. Copy the repository's spi-meson-spicc-fast.c onto the board and re-run."
 	fi
 fi
 grep -q 'morse_spi_wait_chip_ready' "$REPO/morse-spi.c" || die "morse-spi.c has no chip-BUSY wait"
@@ -105,13 +109,26 @@ fi
 grep -o 'spi_chip_busy_[a-z_]*=[0-9]*' /etc/modprobe.d/morse-debug.conf \
   || die "installed morse-debug.conf lacks the spi_chip_busy_* options"
 
-say "5. DONE - power-cycle the board, then run: sudo sh $0 measure"
+say "5. DONE - power-cycle the board, then run: sudo sh $0 measure <AP_IP>"
 }
 
 part_measure() {
 AP_IP=${2:-}
 [ -n "$AP_IP" ] || die "usage: $0 measure <AP_IP>   (the AP's HaLow address, e.g. 192.168.1.235)"
 ping -c 2 -W 3 "$AP_IP" >/dev/null 2>&1 || die "the AP at $AP_IP does not answer from the Alta - check the link before measuring"
+
+say "installed modules (baseline for interpreting the numbers below)"
+for m in /lib/modules/$(uname -r)/updates/morse/morse.ko \
+	 /lib/modules/$(uname -r)/updates/spi/spi-meson-spicc-fast.ko; do
+	if [ -f "$m" ]; then
+		sha256sum "$m"
+	else
+		echo "MISSING: $m"
+	fi
+done
+echo "the corrected controller module (with the DMA-tail fix) should hash to"
+echo "  5cd737ff9005fdb330f7d05f0d360455e883be99582322368f8ef5f647a48625"
+echo "a different hash means the installed controller is not the corrected one"
 
 say "boot health gate (must be 0 in the first 60 s)"
 journalctl -k -b -o short-monotonic --no-pager \

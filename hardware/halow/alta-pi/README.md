@@ -556,15 +556,20 @@ make -C /lib/modules/$(uname -r)/build M=$PWD CC=gcc \
 
 `spi.o` builds, and the object contains all five new parameters
 (`__param_spi_chip_busy_{poll_bytes,max_polls,polls,waits,timeouts}`). The
-build emits five diagnostics — two warnings (`SPI_CONTROLLER_ENABLE_CS_GPIOD`
-undefined, and missing prototypes for `morse_spi_init`/`morse_spi_exit`) —
-and the **unmodified** upstream file produces the same five, so the backport
-adds none. The two warning classes are pre-existing upstream issues that need
-the tree's own build flags, not defects in this change.
+build emits the same diagnostic sites as the **unmodified** upstream file —
+one `#warning` for the undefined `SPI_CONTROLLER_ENABLE_CS_GPIOD` and two
+missing-prototype warnings for `morse_spi_init`/`morse_spi_exit` — so the
+backport adds none. Both classes are pre-existing upstream issues that need the
+tree's own build flags, not defects in this change.
 
-Caveat: this was built against a 6.8 kernel's headers on the workstation, not
-against the Alta's `6.12.73-g6b2d05eda916`. It is a compile and warning
-check of the new code, not proof that the board's build succeeds.
+Caveats, stated plainly: this was built against a 6.8 kernel's headers on the
+workstation, not the Alta's `6.12.73-g6b2d05eda916`; the tree is upstream's
+public `mm6108-2.0.1` tag, not the board's `morse-0.20260728-mm6108`
+snapshot; and **only the two added hunks were compiled** — the fork's own
+local modifications (the rx bit-shift mechanism, the read retries,
+`spi_pre_xfer_delay_us`, the block-tail read) were not. So this is a sanity
+check on the added lines against real Morse headers, not proof that the board
+builds or that the whole fork file compiles.
 
 **This is still a hypothesis, not a proven fix: it has never been run on the
 board.** It predicts fewer CMD53 failures at `fn=1 0x6050` and a lower AP-side
@@ -583,25 +588,34 @@ ones the write path must move regardless: the AP's `RX MPDUs with FCS fail`
 second, and the `spi_transfer_start`/`stop` medians against the recorded
 893 us at 1205 B and 400 us at 522 B.
 
-**Two changes ship in the same cold cycle, with distinct signatures.** Both
-are in the modules `install.sh` builds, and each targets a different part of
-the same host→chip write path, so a single cycle can still attribute them:
+**What this cycle actually tests.** One change is new: the chip-BUSY wait
+backport. The other, the DMA-tail aliasing fix, is a **rebuild** — the board's
+*installed* controller module already carries it (see the module SHA-256 and
+the saved pre-fix module below), but the fix was missing from this
+repository's source file, so `install.sh` (which unconditionally rebuilds and
+reinstalls `spi-meson-spicc-fast.ko` from `$SRC`) would have **regressed** a
+working controller module. The file must therefore be copied to the board
+before the build, and the script fails if it does not carry the fix.
 
-| Change | File | Signature if it is the cause |
+| Change | New to the board? | Signature if it is the cause |
 |---|---|---|
-| DMA-tail aliasing fix (was documented as shipped but was not in the tree) | `spi-meson-spicc-fast.c` | The AP-side uplink **FCS-failure fraction** falls; the chip-BUSY counters stay at zero |
-| Chip-BUSY wait backport | `morse-spi.c` | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
+| Chip-BUSY wait backport (`morse-spi.c`) | **yes** | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
+| DMA-tail aliasing fix (`spi-meson-spicc-fast.c`) | no — rebuild of an already-installed fix | The AP-side uplink **FCS-failure fraction** should **not** change; a change would mean the installed module did not carry the fix |
 
-The first fix is `meson_spicc_unpad_data()` copying `spicc->words` words when
-only `spicc->words - spicc->words_remain` had actually been received, so the
-PIO tail of the shared buffer was handed to the chip with stale content. That
-is a direct mechanism for the observed symptom: a corrupted page while the
-emitted frame stays structurally valid — intact preamble, bad payload — so the
-AP sees FCS failures while the Alta's own receive counters stay clean, and it
-is uplink-specific because it is on the host→chip write path. The README
-described this fix as one of the driver's shipped changes, but it was not in
-the tree until now, so the earlier soak results are not reproducible from the
-committed source. It has never been compiled or run either.
+So `waits == 0` falsifies the busy-poll hypothesis cleanly, and the
+FCS-failure fraction is the control: if it moves when the busy poll does
+not, the controller module on the board was not the corrected one.
+
+The aliasing defect itself is `meson_spicc_unpad_data()` copying
+`spicc->words` words when only `spicc->words - spicc->words_remain` had
+actually been received, so the PIO tail of the shared buffer was handed to the
+chip with stale content. That is a direct mechanism for the observed symptom:
+a corrupted page while the emitted frame stays structurally valid — intact
+preamble, bad payload — so the AP sees FCS failures while the Alta's own
+receive counters stay clean, and it is uplink-specific because it is on the
+host→chip write path. The source-level defect was reproduced in a local
+harness and the corrected module was installed and soaked, but the fix was
+never committed, so the recorded history is not reproducible from this tree.
 
 The per-interface `iw dev wlan0 set txpower` probe was not a valid power test:
 interface readback stayed at 12 dBm even after requesting 28 dBm or auto.
@@ -728,10 +742,12 @@ measuring again.
 is absent from the AP's station table, its IPv4 and IPv6 are unreachable, the
 AP has no DHCP lease or ARP entry for it, and its HaLow `RX total` advanced by
 only 20 frames in 14 h. It is not on the 2.4 GHz network either. The board
-was therefore powered off, not merely wedged, by the time of that check — the
-deauthentication above was issued some 14 h earlier and the station never
-re-registered. The AP's own log ring had rotated past the association events
-by then, so the 14 h window is not reconstructible from the AP.
+was no longer on the air by then — the deauthentication above was issued some
+14 h earlier and the station never re-registered. A powered-off board, a
+wedged radio and a failed boot are indistinguishable from the AP side, so
+which of the three it was cannot be determined from here. The AP's own log ring
+had rotated past the association events by then, so the 14 h window is not
+reconstructible from the AP.
 
 **After a user power cycle (2026-10-28 18:38–18:45): the station still never
 transmits a frame.** The AP is healthy throughout — beacons advancing
