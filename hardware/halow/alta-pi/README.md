@@ -1343,15 +1343,25 @@ The overlay is applied once per boot by `halow-overlay.service`
 (`DefaultDependencies=no`, `Before=network-pre.target`); udev loads `morse`
 once when the overlay creates `spi1.0`.
 
-## Last-tested configuration
+## Configuration to install
 
-`/etc/modprobe.d/morse-debug.conf`:
+`/etc/modprobe.d/morse-debug.conf` — the current file in this repository
+(`hardware/halow/alta-pi/morse-debug.conf`), copied verbatim:
 
 ```
 options morse spi_clock_speed=16000000 default_cmd_timeout_ms=3000 spi_dump_init=2 \
   spi_short_read_extra_bytes=0 spi_fail_dumps=32 spi_post_write_status_bytes=4 \
-  spi_pre_xfer_delay_us=0 spi_dm_read_retries=4 tx_status_lifetime_ms=250
+  spi_pre_xfer_delay_us=0 spi_dm_read_retries=4 tx_status_lifetime_ms=250 \
+  spi_chip_busy_poll_bytes=8 spi_chip_busy_max_polls=200
 ```
+
+The two `spi_chip_busy_*` options are the chip-BUSY poll added by the
+backport in `morse-spi.c`. **Omitting them disables the poll**, so a boot
+without them measures the pre-port behaviour and not the port. This
+configuration is **untested** — the backport has never been compiled or run —
+so the block above is "what to install", not "what was measured". The last
+*measured* configuration is the same string without the two `spi_chip_busy_*`
+options.
 
 The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so
 **read the address at runtime** (`ip -4 -o addr show wlan0`), never hard-code it.

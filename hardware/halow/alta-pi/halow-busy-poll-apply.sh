@@ -132,25 +132,48 @@ echo "IRQ delta over 10 s = $((b - a))  => $(( (b - a) / 10 ))/s"
 
 say "uplink TCP, Alta -> AP (30 s, 256 KiB window)"
 echo "client on the Alta, server on the AP at $AP_IP; the default client->server direction IS the uplink"
-echo "the AP needs an iperf3 server for this; start one over the ssh hop:"
-echo "    ssh root@$AP_IP 'iperf3 -s -D'"
-a=$(irq44)
-if command -v iperf3 >/dev/null 2>&1; then
-	iperf3 -c "$AP_IP" -w 256K -t 30
-	rc=$?
-	echo "iperf3 exit: $rc"
-	[ $rc -eq 0 ] || echo "WARNING: iperf3 failed (rc=$rc). Is the iperf3 server running on the AP? A failed connection is not a throughput number."
+# Probe the AP for whichever iperf it has and start the matching server.
+AP_SRV=""
+if ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'command -v iperf3' >/dev/null 2>&1; then
+	AP_SRV=iperf3
+elif ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'command -v iperf' >/dev/null 2>&1; then
+	AP_SRV=iperf
 else
-	echo "NOTE: iperf3 is NOT installed on the Alta. Falling back to iperf 2.1.9."
-	echo "      This number is NOT comparable to the iperf3 baselines (5.67 Mbit/s) - record it separately."
-	iperf -c "$AP_IP" -w 256K -t 30
-	rc=$?
-	echo "iperf exit: $rc"
-	[ $rc -eq 0 ] || echo "WARNING: iperf failed (rc=$rc). Is a server running on the AP?"
+	echo "WARNING: no iperf or iperf3 found on the AP at $AP_IP - the throughput arm cannot run."
+	AP_SRV=none
+fi
+echo "server tool on the AP: ${AP_SRV:-none}"
+a=$(irq44)
+if [ "$AP_SRV" = none ]; then
+	echo "skipping the upload measurement"
+elif [ "$AP_SRV" = iperf3 ]; then
+	if command -v iperf3 >/dev/null 2>&1; then
+		ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'iperf3 -s -D' >/dev/null 2>&1
+		iperf3 -c "$AP_IP" -w 256K -t 30
+		rc=$?
+		echo "iperf3 exit: $rc"
+		[ $rc -eq 0 ] || echo "WARNING: iperf3 failed (rc=$rc). A failed connection is not a throughput number."
+	else
+		echo "NOTE: the AP has iperf3 but the Alta does not."
+		echo "      Run the client on the AP instead:  ssh root@$AP_IP 'iperf3 -c <ALTA_IP> -w 256K -t 30'"
+		echo "      and paste the number here."
+	fi
+else
+	echo "NOTE: the AP has iperf 2.1.9 only, so this number is NOT comparable to the"
+	echo "      iperf3 baselines (5.67 Mbit/s). Record it separately."
+	if command -v iperf >/dev/null 2>&1; then
+		ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'iperf -s -D -p 5001' >/dev/null 2>&1
+		iperf -c "$AP_IP" -w 256K -t 30 -p 5001
+		rc=$?
+		echo "iperf exit: $rc"
+		[ $rc -eq 0 ] || echo "WARNING: iperf failed (rc=$rc)."
+	else
+		echo "      The Alta has no iperf either - run the client on the AP instead."
+	fi
 fi
 b=$(irq44)
 echo "IRQ delta over the upload = $((b - a))  => $(( (b - a) / 30 ))/s"
-echo "stop the AP's iperf3 server when done: ssh root@$AP_IP 'pkill -f iperf3'"
+echo "stop the AP's server when done: ssh root@$AP_IP 'pkill -f iperf'"
 
 say "downlink TCP, AP -> Alta (run this on the AP, with the client on the AP)"
 echo "from the AP:  iperf3 -c $(ip -4 -o addr show wlan0 | awk '{print $4}' | cut -d/ -f1) -w 256K -t 30"
