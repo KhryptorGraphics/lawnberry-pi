@@ -672,6 +672,34 @@ reset**, not the sanctioned cold cycle: a warm reload can wedge the card, so
 its numbers are not comparable to a clean cold boot and must be labelled as
 such rather than reported as the planned cycle.
 
+**Be at the board with console access when you power it on.** The next boot
+runs the busy poll **for the first time during the firmware upload**, which
+is exactly the phase where every previous timing change broke init
+(`spi_pre_xfer_delay_us` 50/200, `spi_inter_block_delay_bytes` 128,
+`spi_post_write_status_bytes` 16 — see "Do not do these"). The poll's
+parameters are in the active `/etc/modprobe.d/morse-debug.conf` and the
+source default is also 8, so the poll will be **on at boot either way**. If
+it wedges there, only console access recovers it — and the board's only
+inbound path is the HaLow link, which a wedged radio cannot provide.
+
+If you would rather not risk it, boot once with the poll disabled, confirm
+association, then enable it at runtime for the A/B:
+
+```sh
+# BEFORE powering on: disable the poll for this boot
+sudo sed -i 's/ spi_chip_busy_poll_bytes=8/ spi_chip_busy_poll_bytes=0/' \
+  /etc/modprobe.d/morse-debug.conf
+# ... power cycle, confirm the board associates and is reachable ...
+# then turn the poll on at runtime (the A/B does not need a rebuild)
+echo 8 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
+```
+
+Either way, confirm the option is actually in effect after the boot:
+
+```sh
+grep spi_chip_busy /etc/modprobe.d/morse-debug.conf
+```
+
 **Re-push the script first — the board's copy is stale.** The board went
 unreachable on 2026-10-28 (see "Do not do these" below), so the copy on it
 is frozen at sha `a7e5c3fe…` while the repo's is now
@@ -1639,6 +1667,17 @@ Recorded because each one was tried and each cost a power cycle or a crash:
   counting down, and a watchdog attribute write can fail silently or go to
   the wrong attribute — read it back, and check which attribute you are
   writing.
+
+  **`halow-link-watch` cannot reboot this board.** The repo's
+  `systemd/halow-link-watch.service` reboots a host whose link has been down
+  for 10 min, which on the Alta would be exactly the forbidden warm reset —
+  and the Alta's only route in is the HaLow link, so a reboot it triggered
+  would strand it. It is safe here by construction: the unit carries
+  `ConditionPathExists=/sys/class/net/halow0` and the script's default
+  `HALOW_WATCH_IFACE` is `halow0`, while the Alta's radio is `wlan0` and its
+  AP is `192.168.1.235` (the shed Pi's). It therefore cannot run on the Alta
+  at all. Do not set `HALOW_WATCH_IFACE=wlan0` for it, or it would gain the
+  reboot path it currently lacks.
 - **Never unbind/rebind `spi1.0` under `morse_spi`.** It caused a kernel
   paging fault (Oops) in the driver's sync path on 2026-10-27; trace saved as
   `~/halow/alta/dmesg-20261027-0445-spi-unbind-oops.log` on the Alta.
