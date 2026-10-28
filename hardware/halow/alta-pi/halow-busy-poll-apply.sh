@@ -177,38 +177,21 @@ echo "IRQ delta over 10 s = $((b - a))  => $(( (b - a) / 10 ))/s"
 
 say "uplink TCP, Alta -> AP (30 s, 256 KiB window)"
 echo "client on the Alta, server on the AP at $AP_IP; the default client->server direction IS the uplink"
-# Probe the AP for whichever iperf it has and start the matching server.
-AP_SRV=""
-if ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'command -v iperf3' >/dev/null 2>&1; then
-	AP_SRV=iperf3
-elif ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'command -v iperf' >/dev/null 2>&1; then
-	AP_SRV=iperf
-else
-	echo "WARNING: no iperf or iperf3 found on the AP at $AP_IP - the throughput arm cannot run."
-	AP_SRV=none
-fi
-echo "server tool on the AP: ${AP_SRV:-none}"
+echo "The AP's iperf3 server must already be running there."
+echo "  From a host that can reach the AP:  ssh root@$AP_IP 'iperf3 -s -D -p ${AP_PORT:-5201}'"
+echo "  (the Alta has no SSH key for the AP, so the server cannot be started from here)"
+AP_PORT=${AP_PORT:-5201}
 a=$(irq44)
-if [ "$AP_SRV" = none ]; then
-	echo "skipping the upload measurement"
-elif [ "$AP_SRV" = iperf3 ]; then
-	if command -v iperf3 >/dev/null 2>&1; then
-		ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'iperf3 -s -D' >/dev/null 2>&1
-		iperf3 -c "$AP_IP" -w 256K -t 30
-		rc=$?
-		echo "iperf3 exit: $rc"
-		[ $rc -eq 0 ] || echo "WARNING: iperf3 failed (rc=$rc). A failed connection is not a throughput number."
-	else
-		echo "NOTE: the AP has iperf3 but the Alta does not."
-		echo "      Run the client on the AP instead:  ssh root@$AP_IP 'iperf3 -c <ALTA_IP> -w 256K -t 30'"
-		echo "      and paste the number here."
-	fi
+if command -v iperf3 >/dev/null 2>&1; then
+	iperf3 -c "$AP_IP" -p "$AP_PORT" -w 256K -t 30
+	rc=$?
+	echo "iperf3 exit: $rc"
+	[ $rc -eq 0 ] || echo "WARNING: iperf3 failed (rc=$rc). If the server is not running on the AP at $AP_IP:$AP_PORT, this is not a throughput number."
 else
-	echo "NOTE: the AP has iperf 2.1.9 only, so this number is NOT comparable to the"
-	echo "      iperf3 baselines (5.67 Mbit/s). Record it separately."
+	echo "NOTE: iperf3 is not installed on the Alta; using iperf 2.1.9."
+	echo "      That number is NOT comparable to the iperf3 baseline - record it separately."
 	if command -v iperf >/dev/null 2>&1; then
-		ssh -o ConnectTimeout=8 -o BatchMode=yes root@"$AP_IP" 'iperf -s -D -p 5001' >/dev/null 2>&1
-		iperf -c "$AP_IP" -w 256K -t 30 -p 5001
+		iperf -c "$AP_IP" -p "$AP_PORT" -w 256K -t 30
 		rc=$?
 		echo "iperf exit: $rc"
 		[ $rc -eq 0 ] || echo "WARNING: iperf failed (rc=$rc)."
@@ -218,12 +201,25 @@ else
 fi
 b=$(irq44)
 echo "IRQ delta over the upload = $((b - a))  => $(( (b - a) / 30 ))/s"
-echo "stop the AP's server when done: ssh root@$AP_IP 'pkill -f iperf'"
 
-say "downlink TCP, AP -> Alta (run this on the AP, with the client on the AP)"
-echo "from the AP:  iperf3 -c $(ip -4 -o addr show wlan0 | awk '{print $4}' | cut -d/ -f1) -w 256K -t 30"
-echo "(the client sends, so this is AP -> Alta = downlink; no -R)"
-echo "(run that on the AP, then paste the number here)"
+say "downlink TCP, AP -> Alta"
+# The Alta runs the SERVER and the AP runs the CLIENT: the client sends, so
+# AP -> Alta is the downlink. The Alta can start its own server; it cannot
+# ssh to the AP (no key), so the client command must be run on the AP.
+ALTA_IP4=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+[ -n "$ALTA_IP4" ] || ALTA_IP4=$(hostname -I 2>/dev/null | awk '{print $1}')
+if command -v iperf3 >/dev/null 2>&1; then
+	iperf3 -s -D -p 5201 >/dev/null 2>&1
+	echo "iperf3 server started on the Alta at ${ALTA_IP4:-<its-IP>}:5201"
+	echo "now run this ON THE AP:"
+	echo "  iperf3 -c ${ALTA_IP4:-<ALTA_IP>} -p 5201 -w 256K -t 40"
+	echo "(the client sends, so this is AP -> Alta = downlink; no -R)"
+	echo "the 40 s duration matches the pre-port baseline exactly"
+else
+	echo "NOTE: iperf3 is not on the Alta. Run iperf3 on the AP against the"
+	echo "      Alta with the client on the AP instead:"
+	echo "  iperf3 -c ${ALTA_IP4:-<ALTA_IP>} -p 5201 -w 256K -t 40"
+fi
 
 say "GPIO levels: SPI_INT (gpio-567) and BUSY (gpio-570)"
 cat /sys/kernel/debug/gpio | grep -E '567|570'
