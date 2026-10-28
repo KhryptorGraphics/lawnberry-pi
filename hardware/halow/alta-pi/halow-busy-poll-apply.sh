@@ -136,7 +136,12 @@ run_src=$(cat /sys/module/morse/srcversion 2>/dev/null)
 inst_src=$(modinfo -F srcversion /lib/modules/$(uname -r)/updates/morse/morse.ko 2>/dev/null)
 echo "running   morse srcversion: ${run_src:-(unknown)}"
 echo "installed morse srcversion: ${inst_src:-(unknown)}"
-if [ -n "$run_src" ] && [ "$run_src" = "$inst_src" ]; then
+if [ -z "$run_src" ] || [ -z "$inst_src" ]; then
+	echo "UNKNOWN: could not read one of the two values (the module may not be"
+	echo "         loaded yet, or the .ko is absent). Do NOT discard this boot on"
+	echo "         that basis - decide from whether the spi_chip_busy_* parameters"
+	echo "         exist below."
+elif [ "$run_src" = "$inst_src" ]; then
 	echo "MATCH: the installed build is the one running."
 else
 	echo "MISMATCH: the running module is NOT the installed build."
@@ -170,10 +175,24 @@ for p in spi_chip_busy_poll_bytes spi_chip_busy_max_polls; do
   printf '%s=' "$p"; cat "/sys/module/morse/parameters/$p" 2>/dev/null || echo "(absent)"
 done
 echo "interpretation:"
-echo "  waits == 0                          -> the chip never needed the wait; the busy-poll hypothesis is falsified"
-echo "  waits > 0 and timeouts == 0          -> the chip needed the wait and got it; the protocol violation was real"
-echo "  timeouts > 0                        -> the chip was busy beyond the ceiling; raise spi_chip_busy_max_polls or disable with spi_chip_busy_poll_bytes=0"
-echo "  polls is iterations, not waits       -> divide by waits for the average poll count per waiting write"
+_poll_bytes_here=$(cat /sys/module/morse/parameters/spi_chip_busy_poll_bytes 2>/dev/null)
+if [ -z "$_poll_bytes_here" ]; then
+	echo "  UNKNOWN - spi_chip_busy_poll_bytes could not be read, so whether the"
+	echo "  poll was even enabled is unknown. The counters below cannot be"
+	echo "  interpreted until that is settled."
+elif [ "$_poll_bytes_here" -eq 0 ] 2>/dev/null; then
+	echo "  *** THE POLL IS DISABLED (spi_chip_busy_poll_bytes=0). ***"
+	echo "  *** The wait code never runs, so waits == 0 BY CONSTRUCTION. This is"
+	echo "  *** the CONTROL arm of the A/B - the pre-port behaviour being"
+	echo "  *** measured. It is NOT a falsification of the busy-poll hypothesis"
+	echo "  *** and says nothing about the chip. Read the throughput numbers"
+	echo "  *** and the IRQ rate instead."
+else
+	echo "  waits == 0                          -> the chip never needed the wait; the busy-poll hypothesis is falsified"
+	echo "  waits > 0 and timeouts == 0          -> the chip needed the wait and got it; the protocol violation was real"
+	echo "  timeouts > 0                        -> the chip was busy beyond the ceiling; raise spi_chip_busy_max_polls or disable with spi_chip_busy_poll_bytes=0"
+	echo "  polls is iterations, not waits       -> divide by waits for the average poll count per waiting write"
+fi
 
 say "chip busy timeout log lines"
 journalctl -k -b --no-pager | grep -c 'Chip busy timeout after CMD53 write' || true
@@ -274,6 +293,22 @@ echo "chip-BUSY counters, absolute and DELTA over the 40 s upload:"
 echo "before: $busy_before"
 echo "after:  $busy_after"
 busy_counters_present=yes
+# Is the poll even enabled? If spi_chip_busy_poll_bytes is 0 the wait code
+# never runs, so spi_chip_busy_waits is 0 BY CONSTRUCTION - that is the
+# control arm of the A/B, not a falsification of the hypothesis.
+poll_bytes=$(cat /sys/module/morse/parameters/spi_chip_busy_poll_bytes 2>/dev/null)
+if [ -z "$poll_bytes" ]; then
+	echo "poll state: UNKNOWN (spi_chip_busy_poll_bytes unreadable)"
+elif [ "$poll_bytes" -eq 0 ] 2>/dev/null; then
+	echo "poll state: DISABLED (spi_chip_busy_poll_bytes=0)"
+	echo "  *** THIS IS THE CONTROL ARM. The wait code never runs, so"
+	echo "  *** spi_chip_busy_waits is 0 BY CONSTRUCTION. That is the point"
+	echo "  *** of this arm, and it is NOT a falsification of the busy-poll"
+	echo "  *** hypothesis - it is the pre-port behaviour being measured."
+	busy_counters_present=control
+else
+	echo "poll state: ENABLED (spi_chip_busy_poll_bytes=$poll_bytes)"
+fi
 for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts; do
   bv=$(echo "$busy_before" | grep "^$p=" | cut -d= -f2)
   av=$(echo "$busy_after"  | grep "^$p=" | cut -d= -f2)
@@ -344,10 +379,14 @@ echo "                                    Compare the DELTA over the upload,"
 echo "                                    not the absolute value (the absolute"
 echo "                                    also counts the boot-time firmware"
 echo "                                    upload's CMD53 writes)."
-echo "                                    ONLY if the counters EXIST. If the"
-echo "                                    delta block above said UNAVAILABLE,"
-echo "                                    the module did not load and NOTHING"
-echo "                                    here is a measurement."
+echo "                                    ONLY if the counters EXIST and the"
+echo "                                    poll was ENABLED. If the delta block"
+echo "                                    above said UNAVAILABLE, the module did"
+echo "                                    not load and NOTHING here is a"
+echo "                                    measurement. If the poll was DISABLED"
+echo "                                    (poll_bytes=0), waits is 0 by"
+echo "                                    construction - that is the CONTROL"
+echo "                                    arm, not a falsification."
 echo "  AP-side link counters          -> the RF/link health. Run ON THE AP:"
 echo "      iw dev wlh0 station dump | grep -E 'tx retries|tx failed|signal'"
 echo "      cat /sys/class/net/wlh0/statistics/rx_crc_errors"

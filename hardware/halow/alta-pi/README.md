@@ -703,20 +703,29 @@ grep spi_chip_busy /etc/modprobe.d/morse-debug.conf
 **Re-push the script first — the board's copy is stale.** The board went
 unreachable on 2026-10-28 (see "Do not do these" below), so the copy on it
 is frozen at sha `a7e5c3fe…` while the repo's is now
-`e8118dfd119850b82603a408f541724818ca0c5f8707b5b6323cb8524d5837db`. The
-difference matters: the stale copy maps an **absent** counter to `0`, so on a
-boot where the busy-poll module failed to load it would print
-`delta spi_chip_busy_waits = 0` and the summary would read that as "the wait
-never engaged — hypothesis falsified". That would be a **false conclusion
-manufactured by a module that was never loaded**. The repo's copy prints
-`UNAVAILABLE` and says so loudly instead.
+`6957fa3e8b0ea70f59287d78dfa53ce79ac42cb051de073df41ed216257f119a`. The
+difference matters, twice over:
+
+- The stale copy maps an **absent** counter to `0`, so on a boot where the
+  busy-poll module failed to load it would print
+  `delta spi_chip_busy_waits = 0` and the summary would read that as "the
+  wait never engaged — hypothesis falsified". That is a **false conclusion
+  manufactured by a module that was never loaded**.
+- It also cannot tell the **control arm** of the A/B from a measurement.
+  With `spi_chip_busy_poll_bytes=0` the wait code never runs, so
+  `spi_chip_busy_waits` is 0 **by construction** — the stale copy would
+  call a deliberate control a falsification.
+
+The repo's copy prints `UNAVAILABLE` for an absent counter, and detects
+`poll_bytes == 0` and labels that arm **CONTROL** while suppressing the
+falsification wording.
 
 So, once the board is back:
 
 ```sh
 scp hardware/halow/alta-pi/halow-busy-poll-apply.sh ubuntu@192.168.1.184:~/halow/
 ssh ubuntu@192.168.1.184 'sha256sum ~/halow/halow-busy-poll-apply.sh'
-# expect e8118dfd119850b82603a408f541724818ca0c5f8707b5b6323cb8524d5837db
+# expect 6957fa3e8b0ea70f59287d78dfa53ce79ac42cb051de073df41ed216257f119a
 ```
 
 **And check the AP's iperf3 server before the measurement.** It was started
@@ -770,6 +779,14 @@ fresh-vs-soaked confound between the baseline and the post-cycle numbers, and
 needs no second power cycle:
 
 ```sh
+# 0. MAKE SURE THE POLL IS ON. If you booted via the safe-boot path above
+#    (spi_chip_busy_poll_bytes=0), the poll is currently OFF and step 1
+#    would measure the CONTROL instead of the treatment. The parameter is
+#    read on every CMD53 write, so this takes effect immediately - no
+#    reload, no rebuild.
+echo 8 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
+cat /sys/module/morse/parameters/spi_chip_busy_poll_bytes   # expect 8
+
 # 1. with the poll ON (the ported build):
 sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
 
@@ -788,6 +805,15 @@ so any difference between the two measurements is the backport and nothing
 else. The measure half samples the chip-BUSY counters immediately before and
 after the 40 s upload and prints the **delta**, because the absolute counters
 also include the CMD53 writes of the firmware upload at boot.
+
+**In the control arm the counters are zero by construction.** With
+`spi_chip_busy_poll_bytes=0` the wait code never runs, so
+`spi_chip_busy_waits` is 0 — that is the *point* of the control arm, not a
+falsification. The measure half reads `spi_chip_busy_poll_bytes` and, when it
+is 0, prints **"THE POLL IS DISABLED … the counters are 0 by construction …
+this is the CONTROL arm"** and suppresses the "hypothesis falsified" wording
+entirely. Read the **throughput** and the **IRQ rate** in that arm; the
+chip-BUSY counters there carry no information.
 
 **Restore path if the cycle produces a bad boot.** The pre-install modules
 are on the board at
