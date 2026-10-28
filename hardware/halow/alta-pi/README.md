@@ -1539,6 +1539,30 @@ Recorded because each one was tried and each cost a power cycle or a crash:
 - **Never `rmmod morse` / `modprobe morse` / warm-reboot the radio.** It wedges
   the card and can leave the host unreachable. Same rule as the Orange Pi AP
   (`docs/CODEMAPS/dependencies.md`).
+- **Never reset the board through `/dev/watchdog`.** Tried on 2026-10-28 as a
+  way to get the cold cycle remotely instead of by hand. The board was
+  **armed, then went unreachable** — the AP's station `rx bytes` froze and
+  both the IPv6 link-local and IPv4 SSH paths stopped answering.
+  **Whether the watchdog actually fired is NOT established:** the AP's station
+  entry still carries its original association stamp on every probe
+  afterwards, so the Alta never re-associated, and a reset cannot be
+  confirmed from the AP side. The board's own boot id was unreachable at the
+  time it would have been decisive. Two candidate causes remain:
+  - **The watchdog fired.** The board was still alive 20 s after the fd was
+    opened (`status` = `0x8000`, active) and gone within the next ~40 s,
+    which brackets a 30 s expiry. The timeout attribute silently refused a
+    shorter value (it stayed at 30), so `echo 1 > timeout` did not shorten
+    it.
+  - **The radio wedged under sustained traffic.** The full dry run had just
+    pushed a 40 s upload plus a downlink arm immediately beforehand, and a
+    wedge after sustained traffic is the failure this whole investigation
+    exists to fix — not a side effect of the watchdog.
+
+  Either way the outcome is the same: **the only sanctioned reset is the
+  physical power cycle.** Two traps worth recording: a probe taken 20 s after
+  arming cannot distinguish a stopped timer from one still counting down,
+  and an `echo` into a watchdog attribute can fail silently — read the
+  attribute back.
 - **Never unbind/rebind `spi1.0` under `morse_spi`.** It caused a kernel
   paging fault (Oops) in the driver's sync path on 2026-10-27; trace saved as
   `~/halow/alta/dmesg-20261027-0445-spi-unbind-oops.log` on the Alta.
