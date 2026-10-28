@@ -493,21 +493,30 @@ this board did not have. Both state machines were exercised against stubbed `iw`
 dry-run so nothing rebooted. Installing them is the first thing to do when the link is back.
 
 Alta watchdog incident (2026-10-28 ~22:40 UTC): I tried to obtain the cold power cycle
-remotely by arming `/dev/watchdog` (Meson GXBB Watchdog, 30 s timeout, magic close disabled so
-closing the fd would not stop it). The board was then unreachable: the AP's station `rx bytes`
-froze at 101,538,060, `inactive time` climbed past 99 s, and both the IPv6 link-local and IPv4 SSH
-paths stopped answering. Whether the watchdog actually fired is NOT established - the AP's station
-entry still carries its original association stamp on every probe afterwards, so the Alta never
-re-associated, and the board's own boot id was unreachable when it would have been decisive. Two
-candidates remain: the watchdog fired (the board was alive 20 s after the fd was opened, `status`
-= 0x8000 active, and gone within ~40 s, which brackets a 30 s expiry), or the radio wedged under
-the sustained traffic the dry run had just pushed (a wedge after sustained traffic is the failure
-this investigation exists to fix). Two lessons worth keeping: the `timeout` attribute silently
-refused `echo 5` (it stayed at 30) and `echo 1 > timeout` did not shorten it, so read watchdog
-attributes back after writing them; and a probe taken 20 s after arming cannot distinguish a
-stopped timer from one still counting down. Either way the only sanctioned reset is the physical
-power cycle. The backport is unaffected: it is installed on disk (morse.ko srcversion 44F8DA60,
-the busy-poll parameters are in the active `/etc/modprobe.d/morse-debug.conf`), so the power cycle
-still loads it; the pre-port modules are backed up at
+remotely by arming `/dev/watchdog` (Meson GXBB Watchdog). The board was then unreachable: the
+AP's station `rx bytes` froze at 101,538,060, `inactive time` climbed past 188 s, `ip neigh` went
+STALE on br-lan and FAILED on phy1-sta0, and both the IPv6 link-local and IPv4 SSH paths stopped
+answering. What is established is "armed, then unreachable"; whether the watchdog fired is still
+unconfirmed, but the balance of evidence now points at *not* firing. `status` read 0x8000, which
+is WDIOF_KEEPALIVEPING alone - the WDIOF_ACTIVE bit (0x0001) was clear and WDIOF_MAGICCLOSE
+(0x0100) was absent, so the driver's watchdog_release() stopped the timer when the fd closed. I
+also wrote `1` to the `timeout` attribute intending to disable magic close; `timeout` is the
+timeout, not `magicclose`, so that write would have set a 1 s timeout and was silently refused
+(it stayed at 30). Magic close was never disabled. The AP's station entry kept its original
+association stamp on every probe, so the Alta never re-associated and a reset is not visible from
+the AP side. The leading candidate is therefore the traffic wedge: the full dry run had just
+pushed ~160 s of sustained traffic (120 s warm-up plus a 40 s upload) through the pre-port
+module, and a wedge after sustained traffic is exactly the failure this investigation exists to
+fix - so it would be a reproduction of the bug, not a side effect. The decisive check is
+`cat /sys/class/watchdog/watchdog0/bootstatus` (bit 0x0020 WDIOF_CARDRESET proves a watchdog
+reset, zero disproves it), which must be the first command after the board returns. Regardless
+of cause there is no remote reset path: the Alta's only route in is the HaLow link through the AP.
+Two lessons worth keeping: read watchdog attributes back after writing them, and check *which*
+attribute you are writing. The backport is unaffected - installed on disk (morse.ko srcversion
+44F8DA60, busy-poll params in the active `/etc/modprobe.d/morse-debug.conf`), so the power cycle
+loads it; the pre-port modules are backed up at
 `~/halow/alta-pi/morse-before-busy-poll-20261028-222127.ko` and
-`~/halow/alta-pi/spicc-before-busy-poll-20261028-222127.ko`.
+`~/halow/alta-pi/spicc-before-busy-poll-20261028-222127.ko`. The board's copy of
+`halow-busy-poll-apply.sh` is frozen at sha a7e5c3fe and must be re-pushed (repo is now
+e8118dfd) before measuring: the stale copy maps an absent counter to 0 and would report a false
+"waits == 0, hypothesis falsified" on a boot where the module never loaded.

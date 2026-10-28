@@ -646,8 +646,8 @@ the status reads are **succeeding** while returning 0 — the line is asserted
 with no pending chip status, and the fault is on the board or in the card's
 card-status path, not in a failing register read.
 
-**State of the board at the end of 2026-10-28 (2026-10-28 22:30).** The
-Alta came back up on boot `edadfdb4` during the session, so the pre-port
+**State of the board at the end of 2026-10-28 (22:30, then updated at 23:05).**
+The Alta came back up on boot `edadfdb4` during the session, so the pre-port
 baseline above was finally measured. The three source files were then installed
 and **built on the board**: `morse.ko` and `spi-meson-spicc-fast.ko` were
 rebuilt against the Alta's own kernel (`6.12.73-g6b2d05eda916`, gcc-14), the
@@ -655,14 +655,53 @@ new `morse.ko` carries all five `spi_chip_busy_*` parameters, and the
 pre-port modules are backed up on the board as
 `morse-before-busy-poll-*.ko` and `spicc-before-busy-poll-*.ko`.
 
-**The backport is installed but not yet loaded.** The board was still running
-the pre-port module (`srcversion F6FAF26B…`; the installed one is
-`44F8DA60…`), because a live module reload is forbidden — it wedges the card.
-**One cold power cycle is all that remains**, then:
+**The backport is installed but not yet loaded, and the board is now
+unreachable.** At 22:30 it was still running the pre-port module
+(`srcversion F6FAF26B…`; the installed one is `44F8DA60…`), because a live
+module reload is forbidden — it wedges the card. At ~22:40 the board went
+unreachable after a `/dev/watchdog` attempt (see "Do not do these" below) and
+has not returned. **The same-boot A/B instructions further down are moot
+until the board is back**, and the cycle needs a **physical power cycle**:
 
 ```sh
 sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
 ```
+
+If the board returns on its own before that, treat that boot as a **warm
+reset**, not the sanctioned cold cycle: a warm reload can wedge the card, so
+its numbers are not comparable to a clean cold boot and must be labelled as
+such rather than reported as the planned cycle.
+
+**Re-push the script first — the board's copy is stale.** The board went
+unreachable on 2026-10-28 (see "Do not do these" below), so the copy on it
+is frozen at sha `a7e5c3fe…` while the repo's is now
+`e8118dfd119850b82603a408f541724818ca0c5f8707b5b6323cb8524d5837db`. The
+difference matters: the stale copy maps an **absent** counter to `0`, so on a
+boot where the busy-poll module failed to load it would print
+`delta spi_chip_busy_waits = 0` and the summary would read that as "the wait
+never engaged — hypothesis falsified". That would be a **false conclusion
+manufactured by a module that was never loaded**. The repo's copy prints
+`UNAVAILABLE` and says so loudly instead.
+
+So, once the board is back:
+
+```sh
+scp hardware/halow/alta-pi/halow-busy-poll-apply.sh ubuntu@192.168.1.184:~/halow/
+ssh ubuntu@192.168.1.184 'sha256sum ~/halow/halow-busy-poll-apply.sh'
+# expect e8118dfd119850b82603a408f541724818ca0c5f8707b5b6323cb8524d5837db
+```
+
+**And check the AP's iperf3 server before the measurement.** It was started
+by hand (`iperf3 -s -D`, pid 2195) and will not survive an AP reboot:
+
+```sh
+ssh root@192.168.1.235 'pgrep -af iperf3; netstat -ltn | grep 5201'
+# if 5201 is not listening:
+ssh root@192.168.1.235 'iperf3 -s -D -p 5201'
+```
+
+Otherwise the whole cycle can end with an empty throughput number and no
+explanation.
 
 **Before the measurement, run these two commands.** They settle questions the
 measurement itself cannot:
@@ -1564,28 +1603,42 @@ Recorded because each one was tried and each cost a power cycle or a crash:
   (`docs/CODEMAPS/dependencies.md`).
 - **Never reset the board through `/dev/watchdog`.** Tried on 2026-10-28 as a
   way to get the cold cycle remotely instead of by hand. The board was
-  **armed, then went unreachable** — the AP's station `rx bytes` froze and
-  both the IPv6 link-local and IPv4 SSH paths stopped answering.
-  **Whether the watchdog actually fired is NOT established:** the AP's station
-  entry still carries its original association stamp on every probe
-  afterwards, so the Alta never re-associated, and a reset cannot be
-  confirmed from the AP side. The board's own boot id was unreachable at the
-  time it would have been decisive. Two candidate causes remain:
-  - **The watchdog fired.** The board was still alive 20 s after the fd was
-    opened (`status` = `0x8000`, active) and gone within the next ~40 s,
-    which brackets a 30 s expiry. The timeout attribute silently refused a
-    shorter value (it stayed at 30), so `echo 1 > timeout` did not shorten
-    it.
-  - **The radio wedged under sustained traffic.** The full dry run had just
-    pushed a 40 s upload plus a downlink arm immediately beforehand, and a
-    wedge after sustained traffic is the failure this whole investigation
-    exists to fix — not a side effect of the watchdog.
+  **armed, then went unreachable** — the AP's station `rx bytes` froze at
+  101,538,060, `inactive time` climbed past 188 s, `ip neigh` went STALE on
+  `br-lan` and FAILED on `phy1-sta0`, and both the IPv6 link-local and IPv4
+  SSH paths stopped answering. **Whether the watchdog fired is still
+  unconfirmed**, but the balance of evidence now points at *not* firing:
+  - `status` read `0x8000` — that is `WDIOF_KEEPALIVEPING` **alone**. The
+    active bit `WDIOF_ACTIVE` (0x0001) was **clear**, and
+    `WDIOF_MAGICCLOSE` (0x0100) was **absent**, so the driver's
+    `watchdog_release()` stopped the timer when the fd closed. The timer was
+    therefore cancelled at close, not left running to expiry.
+  - The AP's station entry kept its original association stamp
+    (`associated at: 1793224590367 ms`) on every probe afterwards, so the
+    Alta never re-associated — a reset is not visible from the AP side.
+  - `echo 1 > timeout` was intended to disable magic close, but **`timeout`
+    is the timeout attribute, not `magicclose`** — writing `1` to it would
+    have set a 1 s timeout, and it was silently refused (it stayed at 30).
+    Magic close was never disabled.
 
-  Either way the outcome is the same: **the only sanctioned reset is the
-  physical power cycle.** Two traps worth recording: a probe taken 20 s after
-  arming cannot distinguish a stopped timer from one still counting down,
-  and an `echo` into a watchdog attribute can fail silently — read the
-  attribute back.
+  The **leading candidate is the traffic wedge**: the full dry run had just
+  pushed ~160 s of sustained traffic (120 s warm-up plus a 40 s upload)
+  through the pre-port module immediately beforehand, and a wedge after
+  sustained traffic is precisely the failure this investigation exists to
+  fix. If that is what happened, it is a **reproduction of the bug**, not a
+  side effect of the watchdog.
+
+  **The decisive check is `/sys/class/watchdog/watchdog0/bootstatus`**, read
+  as the first command after the board returns: a non-zero bit
+  `0x0020` (`WDIOF_CARDRESET`) proves a watchdog reset, zero disproves it.
+
+  Regardless of cause: **the only sanctioned reset is the physical power
+  cycle**, and there is **no remote reset path** — the Alta's only route in
+  is the HaLow link through the AP. Two traps worth recording: a probe taken
+  20 s after arming cannot distinguish a stopped timer from one still
+  counting down, and a watchdog attribute write can fail silently or go to
+  the wrong attribute — read it back, and check which attribute you are
+  writing.
 - **Never unbind/rebind `spi1.0` under `morse_spi`.** It caused a kernel
   paging fault (Oops) in the driver's sync path on 2026-10-27; trace saved as
   `~/halow/alta/dmesg-20261027-0445-spi-unbind-oops.log` on the Alta.

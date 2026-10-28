@@ -131,6 +131,21 @@ for m in /lib/modules/$(uname -r)/updates/morse/morse.ko \
 	fi
 done
 echo
+echo "-- RUNNING module, not the one on disk --"
+run_src=$(cat /sys/module/morse/srcversion 2>/dev/null)
+inst_src=$(modinfo -F srcversion /lib/modules/$(uname -r)/updates/morse/morse.ko 2>/dev/null)
+echo "running   morse srcversion: ${run_src:-(unknown)}"
+echo "installed morse srcversion: ${inst_src:-(unknown)}"
+if [ -n "$run_src" ] && [ "$run_src" = "$inst_src" ]; then
+	echo "MATCH: the installed build is the one running."
+else
+	echo "MISMATCH: the running module is NOT the installed build."
+	echo "         The busy-poll counters below do not exist on the running"
+	echo "         module, and nothing below is a measurement of the backport."
+fi
+echo "the busy-poll build is srcversion 44F8DA607456487060B8478"
+echo "the pre-port build is  srcversion F6FAF26BBF4C459B89618F7"
+echo
 echo "The pre-port morse.ko was de3e75bf18a5a42151a1b8ef2c634125975e787ffd43a23c0edd07d2e23f1349"
 echo "and the pre-port controller was 5cd737ff9005fdb330f7d05f0d360455e883be99582322368f8ef5f647a48625."
 echo "Both change after the rebuild, by construction - the hashes identify WHICH"
@@ -190,7 +205,9 @@ if [ "$WARM" -gt 0 ] && command -v iperf3 >/dev/null 2>&1; then
 	  && echo "warm-up done" || echo "WARNING: the warm-up transfer failed - the AP server may not be running"
 fi
 echo "carried rate now (compare with the baseline's MCS3 index 22):"
-sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table 2>/dev/null | head -6
+# head -6 stops after the header rows and shows no rate line at all; the
+# abridged table needs a deeper slice to include the rate rows.
+sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table 2>/dev/null | head -12
 
 say "AP reachability (a warning, not a gate - the state above is what matters)"
 if ping -c 2 -W 3 "$AP_IP" >/dev/null 2>&1; then
@@ -210,9 +227,24 @@ echo "  (the Alta has no SSH key for the AP, so the server cannot be started fro
 echo "40 s matches the pre-port baseline window exactly - a shorter window absorbs"
 echo "more slow-start and understates the rate against the 3.09 Mbit/s baseline."
 AP_PORT=${AP_PORT:-5201}
+echo "-- is the AP's iperf3 server actually listening on $AP_PORT? --"
+if ping -c 1 -W 2 "$AP_IP" >/dev/null 2>&1; then
+	echo "the AP answers; check the server from the AP itself:"
+	echo "  ssh root@$AP_IP 'pgrep -af iperf3; netstat -ltn | grep $AP_PORT'"
+	echo "  # and if it is not listening:"
+	echo "  ssh root@$AP_IP 'iperf3 -s -D -p $AP_PORT'"
+else
+	echo "WARNING: the AP does not answer, so the upload cannot run at all."
+fi
 busy_counters() {
   for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts; do
-    printf '%s=%s\n' "$p" "$(cat /sys/module/morse/parameters/$p 2>/dev/null || echo 0)"
+    # An ABSENT parameter must never read as 0. Mapping absence to 0 would let
+    # a build without the busy-poll counters print "delta = 0" for all three,
+    # which the interpretation would then read as "the wait never engaged" -
+    # a false conclusion manufactured by a module that was never loaded.
+    v=$(cat "/sys/module/morse/parameters/$p" 2>/dev/null)
+    [ -n "$v" ] || v="(absent)"
+    printf '%s=%s\n' "$p" "$v"
   done
 }
 busy_before=$(busy_counters)
@@ -241,11 +273,27 @@ echo
 echo "chip-BUSY counters, absolute and DELTA over the 40 s upload:"
 echo "before: $busy_before"
 echo "after:  $busy_after"
+busy_counters_present=yes
 for p in spi_chip_busy_waits spi_chip_busy_polls spi_chip_busy_timeouts; do
   bv=$(echo "$busy_before" | grep "^$p=" | cut -d= -f2)
   av=$(echo "$busy_after"  | grep "^$p=" | cut -d= -f2)
-  echo "  delta $p = $((av - bv))"
+  case "$bv$av" in
+    *"(absent)"*)
+      echo "  delta $p = UNAVAILABLE (counter absent - the new module is not loaded)"
+      busy_counters_present=no
+      ;;
+    *)
+      echo "  delta $p = $((av - bv))"
+      ;;
+  esac
 done
+if [ "$busy_counters_present" = no ]; then
+  echo
+  echo "*** The chip-BUSY counters DO NOT EXIST on this build. ***"
+  echo "*** Any 'waits == 0' reading is an ARTEFACT of the module not being"
+  echo "*** loaded, NOT a measurement. The busy-poll hypothesis is NOT"
+  echo "*** falsified by this boot. Check /sys/module/morse/srcversion above."
+fi
 echo "The DELTA is the load-test signal. The absolute values also include the"
 echo "CMD53 writes of the firmware upload at boot, so a nonzero absolute 'waits'"
 echo "cannot be attributed to the 40 s transfer - the same shared-counter"
@@ -296,6 +344,10 @@ echo "                                    Compare the DELTA over the upload,"
 echo "                                    not the absolute value (the absolute"
 echo "                                    also counts the boot-time firmware"
 echo "                                    upload's CMD53 writes)."
+echo "                                    ONLY if the counters EXIST. If the"
+echo "                                    delta block above said UNAVAILABLE,"
+echo "                                    the module did not load and NOTHING"
+echo "                                    here is a measurement."
 echo "  AP-side link counters          -> the RF/link health. Run ON THE AP:"
 echo "      iw dev wlh0 station dump | grep -E 'tx retries|tx failed|signal'"
 echo "      cat /sys/class/net/wlh0/statistics/rx_crc_errors"
