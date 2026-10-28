@@ -714,13 +714,19 @@ throughput number must therefore be annotated with the carried row and its
 model average**, read at measurement time.
 
 Find the carried row **from a single snapshot taken during traffic** — the row
-whose `total_sent` is large relative to the others and whose `Last Attempt` is
-moving. **Do not diff two snapshots by index**: that breaks when the carrier
-changes mid-window, which it does. Sampling before and after a 35 s upload:
+whose `Last Attempt` (field 11) is non-zero and moving. **Do not diff two
+snapshots by index**: that breaks when the carrier changes mid-window, which
+it does, and it produced impossible negative deltas in this session.
+**Cumulative `total_sent` must not be used to infer the carrier either** — an
+idle row can hold the largest cumulative count (index 23 read 264,476 while
+carrying nothing).
+
+Two **independent single-snapshot readings**, each read on its own, not diffed
+(the carrier differs between them, which is the finding):
 
 ```
-  3 4 SGI idx17   total_sent +1521  total_success +1475  ok=97.0%  retry_gap= 3.0%
-  1 4 SGI idx11   total_sent   +14  total_success   +13  ok=92.9%  retry_gap= 7.1%
+  3 4 SGI idx17   total_sent  1521  total_success  1475  ok=97.0%  retry_gap= 3.0%
+  1 4 SGI idx11   total_sent    14  total_success    13  ok=92.9%  retry_gap= 7.1%
 ```
 
 and in another window the carrier was index 22, whose raw line reads:
@@ -768,9 +774,9 @@ rows at 4.5 % never exceeded ~3.1 either.
 **So the MCS3 loss does not cause the throughput dips** — that reading is
 **withdrawn**. Throughput ran **~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers
 alike**, so the carrier's loss rate does not explain the throughput. What
-survives is
-that the carrier **oscillates** (idx 17 / 22 / 23 across windows, with the
-guard interval switching LGI↔SGI mid-session) and that the link's own spread
+survives is that the carrier **oscillates** (idx 17 / 22 / 23 across windows,
+with the guard interval switching LGI↔SGI mid-session) and that the link's own
+spread
 is **2.67–3.11 Mbit/s on a fixed configuration** — wider than any effect
 being chased, and therefore the first thing to characterise before chasing
 anything else.
@@ -796,11 +802,29 @@ the reason the A/B is reported as *inconclusive-to-neutral* rather than as a
 clean null, and the reason the poll's effect is described as "below this
 link's own run-to-run spread" rather than as zero.
 
-**Against the model.** The model's averages in `mmrc_table` are **4.32** (4 MHz
-SGI MCS2), **4.72** (4 MHz LGI MCS3), **5.56** (4 MHz SGI MCS3), **4.03** (4 MHz
-LGI MCS2). Today's 2.67–3.11 Mbit/s is therefore **62–72 % of the MCS2 SGI
-model average**. **A percentage must never be paired with bytes counted on a
+**Against the model.** The model's averages, read live from `mmrc_table` (the
+columns are `BW Guard Sel MCS SS Index max avg`, so the average is the **last
+number on the row**): 4 MHz SGI MCS3 (idx 23) **5.98**, 4 MHz LGI MCS3
+(idx 22) **5.39**, 4 MHz SGI MCS2 (idx 17) **4.49**, 4 MHz LGI MCS2 (idx 16)
+**4.04** Mbit/s. Today's 2.67–3.11 Mbit/s is **54–77 % of model**, depending
+entirely on which row was carried — and the carried row was not recorded per
+arm, so **no single percentage may be quoted for those figures**. The only
+like-for-like comparison available is from a window where the carrier *was*
+identified: index 17 (MCS2 SGI, model 4.49) against a throughput measured in
+that same window. **A percentage must never be paired with bytes counted on a
 different row** — which is why the row must be recorded with every number.
+
+**The deficit is shared, not uplink-specific.** Both directions today deliver
+~3.1–3.3 Mbit/s — uplink 3.08–3.16, downlink 3.19–3.28 — each on a different
+rate row, each short of its own model average. **A TX-path-only defect cannot
+explain a downlink that is equally degraded**, which demotes the
+one-skb-per-page TX handoff from "leading suspect" and promotes a shared-path
+cause: the ~16,500/s IRQ storm contends for the same SPI bus mutex the
+host-to-chip TX path needs. Note also that the uplink has **not** changed
+(3.09 pre-port, 3.08–3.16 today) while the downlink is well below its
+historical 5.67 — a downlink-side regression of unknown cause, whose
+historical figure may not be comparable (different AP state, 28 vs 27 dBm,
+unknown carried row).
 
 For context only, **not** as a measurement of today's link: the AP historically
 reported `RX MPDUs with FCS fail` at ~14 %. That counter's reading command is
@@ -1079,14 +1103,19 @@ the variable. The per-peer rate tables give:
 toward this station at 90 % success; the station's carried rate toward the AP
 is **MCS3 (index 23) at 83 %**, with MCS4 (index 29) failing 58 % of attempts.
 
-**The binding constraint is the host TX page path, not airtime.** The Alta's
-own `mmrc_table` lists 4 MHz SGI MCS3 at **5.66 Mbit/s** average, roughly
+**The binding constraint is the host TX page path, not airtime** — *as of that
+session; superseded later, see "The deficit is shared" in the RESULT block
+above.* The Alta's
+own `mmrc_table` lists 4 MHz SGI MCS3 at **5.98 Mbit/s** average (read live:
+the average is the last number on the row), roughly
 2x the 2.88–2.92 Mbit/s the uplink actually delivers, and the 12 dBm arm
 reached the same 2.88 Mbit/s with a clean RF margin (24 FCS failures in 5,329
 received frames). The radio therefore has headroom that is not being used, and
 the station pushes only ~250 TX pages/s with one skb per page
 (`morse_pageset_write`). That page rate — not the airtime, not the RF — is
-what sets the ceiling.
+what sets the ceiling. **Later measurement showed the downlink is equally
+short of its model, so the ceiling is not TX-specific** — see the shared
+deficit.
 
 **The corruption is on the Alta's transmit path.** During an upload the AP
 counted ~1,700 `RX MPDUs with FCS fail` per 40 s while `RX signal field
@@ -1308,24 +1337,31 @@ bandwidth, 1 spatial stream, short guard interval:
 |---|---|---|
 | PHY ceiling at MCS7 (4 MHz, 1SS) | 13.0 Mbit/s | IEEE 802.11ah Table 1 |
 | PHY ceiling at MCS7 (8 MHz, 1SS) | 26.0 Mbit/s | IEEE 802.11ah Table 1 |
-| Board's own model, MCS3 4 MHz SGI | max 8.52 / avg 5.66 Mbit/s | Alta `mmrc_table` |
-| Board's own model, MCS4 4 MHz SGI | max 11.97 / avg 8.93 Mbit/s | Alta `mmrc_table` |
+| Board's own model, MCS3 4 MHz SGI (idx 23) | max 7.32 / avg **5.98** Mbit/s | Alta `mmrc_table`, read live |
+| Board's own model, MCS3 4 MHz LGI (idx 22) | max 6.69 / avg **5.39** Mbit/s | Alta `mmrc_table`, read live |
+| Board's own model, MCS2 4 MHz SGI (idx 17) | max 5.40 / avg **4.49** Mbit/s | Alta `mmrc_table`, read live |
+| Board's own model, MCS2 4 MHz LGI (idx 16) | max 4.86 / avg **4.04** Mbit/s | Alta `mmrc_table`, read live |
 | Historical downlink (iperf3, 30 s) | 5.67 Mbit/s | README status section |
 | Historical uplink (iperf3, 30 s) | 2.65 Mbit/s | README status section |
 | Measured uplink this session (iperf2, 40–62 s) | 2.75–2.92 Mbit/s | this session |
 | Measured downlink this session (iperf2) | 3.09–3.84 Mbit/s | this session |
 
-So the **downlink at 5.67 Mbit/s is already close to the board's own MCS3
-average (5.66 Mbit/s)** and is a legitimate result — the downlink is running
-near the radio's modelled throughput for the rate it selects. The **uplink at
-2.65–2.92 Mbit/s is roughly half that**, which is the asymmetry: both ends
-carry MCS3-class rates but the station only delivers half of what the rate
-model says it can. The remaining uplink gap is therefore *not* a channel or
-configuration limit — it is the host-to-chip TX page path and the transmit-side
-integrity problem documented above. The 8 MHz operating bandwidth would raise
-the ceiling for **both** directions (the downlink's 5.67 Mbit/s would also
-have 2x of PHY headroom), but it is blocked on the AP's hostapd/driver
-combination, not on the Alta.
+**This framing is superseded — the deficit is shared, not uplink-specific.**
+The historical 5.67 Mbit/s downlink was measured on **MCS6–7**, not MCS3, so
+comparing it to the MCS3 model row was never like-for-like. Measured on boot
+`f74ca13f` (2026-10-28), **both directions deliver ~3.1–3.3 Mbit/s** —
+uplink 3.08–3.16, downlink 3.19–3.28 — each on a different rate row, each
+short of that row's own model average (54–77 %, depending on the row, which
+was not recorded per arm). **A TX-path-only defect cannot explain a downlink
+that is equally degraded**, which demotes the host-to-chip TX page path from
+"the binding constraint" and promotes a shared-path cause: the ~16,500/s IRQ
+storm contending for the same SPI bus mutex the TX path needs. Note also that
+the uplink has **not** changed (3.09 pre-port, 3.08–3.16 today) while the
+downlink is well below its historical 5.67 — a downlink-side regression of
+unknown cause, whose historical figure may not be comparable (different AP
+state, 28 vs 27 dBm, unknown carried row). The 8 MHz operating bandwidth
+would raise the ceiling for **both** directions, but it is blocked on the
+AP's hostapd/driver combination, not on the Alta.
 
 **The BUSY pin is still biased the wrong way — the likely root of the interrupt
 storm (2026-10-28).** The overlay's own comment already names the mechanism:

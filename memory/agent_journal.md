@@ -582,3 +582,33 @@ as inconclusive-to-neutral (below the link's own spread), NOT as a clean null. L
 never run overlapping transfers against the AP's single iperf3 server, and a failed iperf3
 run is not evidence of a wedge - check connected time, the AP's server and an ICMP ping
 before reading anything into it.
+
+HaLow uplink, the shared deficit (2026-10-28 ~23:55-00:15): the biggest correction of
+the session, and it came from reading the live mmrc_table rather than from more traffic.
+The table's columns are BW Guard Sel MCS SS Index max avg - so the model AVERAGE IS THE
+LAST NUMBER on the row, not what I had been quoting. Read live: idx 23 (MCS3 4MHz SGI) max
+7.32 avg 5.98; idx 22 (MCS3 LGI) max 6.69 avg 5.39; idx 17 (MCS2 SGI) max 5.40 avg 4.49;
+idx 16 (MCS2 LGI) max 4.86 avg 4.04. The README's older "MCS3 4MHz SGI max 8.52 / avg 5.66"
+does not match the live row and was stale.
+
+With the correct denominators, the decisive point: today BOTH directions deliver ~3.1-3.3
+Mbit/s (uplink 3.08-3.16, downlink 3.19-3.28), each on a different rate row and each short
+of its own model average. The old framing - "the historical 5.67 Mbit/s downlink is already
+at the model's average so the downlink is near-optimal and the uplink is the outlier" - is
+superseded: 5.67 was measured on MCS6-7, not MCS3, so that comparison was never like-for-like.
+The deficit is SHARED, which means a TX-path-only defect (one skb per page) cannot explain a
+downlink that is equally degraded - so the TX page path is DEMOTED and the shared SPI-bus
+cause (the ~16,500/s IRQ storm contending for the same bus mutex the TX path needs) is
+PROMOTED. Also worth noting: the uplink has not changed (3.09 pre-port, 3.08-3.16 today) while
+the downlink is well below its historical 5.67 - a downlink-side regression of unknown cause.
+
+Method notes that cost real time: (1) the mmrc_abridged_table prints only a SUBSET of rows
+and the set changes between reads, so diffing two snapshots by index pairs different rows and
+produces impossible negative deltas - read the table WITHIN a single snapshot instead, and
+identify the carrier by Last Attempt (field 11) being non-zero and moving; cumulative
+total_sent must NOT be used, because an idle row can hold the largest cumulative count (idx
+23 read 264,476 while carrying nothing). (2) The columns, verified against mmrc_debugfs.c's
+seq_printf order: 7=Evidence, 8=Average, 9=Retry, 10/11=last Success/Attempt, 12/13=Total
+Success/Sent, 14/15=back_mpdu_success/back_mpdu_failure. The gap between 12 and 13 is the
+RETRY ratio, not an MPDU failure rate. (3) Never run overlapping transfers against the AP's
+single-threaded iperf3 server.
