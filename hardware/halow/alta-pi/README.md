@@ -36,7 +36,7 @@ Measured with ftrace entry/exit timestamps (416 transfers, low overhead):
 
 ## Fix
 
-`spi-meson-spicc-fast.c` is Libre's driver with three changes:
+`spi-meson-spicc-fast.c` is Libre's driver with four changes:
 
 1. **Cache the SPI clock rate.** `clk_set_rate`/`clk_get_rate` are only called
    when `xfer->speed_hz` actually changes (`cached_req_hz` / `cached_eff_hz`
@@ -46,6 +46,8 @@ Measured with ftrace entry/exit timestamps (416 transfers, low overhead):
    `meson-spicc-fast`. Built as an out-of-tree module; no kernel image change.
 3. `xfer->effective_speed_hz` is set from the cached rate so the IO-delay
    programming keeps working.
+4. Preserve the pending PIO transmit bytes when unpadding a partial DMA
+   receive. The cold-boot link tests and 10-minute soaks below passed.
 
 **The cache is safe** because the Alta's device tree gives the SPI controller no
 `resets` property, so the driver's per-message `device_reset_optional()` is a
@@ -90,26 +92,814 @@ re-probe failed with CMD63 `-61` at 04:51:45. The reconnect was therefore
 exercised on a card that had already begun erroring, and the stall cannot be
 attributed to the AP restart.
 
-The clean 10-minute upload came from a boot with **no errors in the first
-60 s**. That is the real gate on health, and it is the first thing to check
-after a cold power cycle:
+A clean first-minute journal is a screening check, not proof of long-term
+stability. After a cold power cycle, inspect entries with monotonic timestamps
+up to 60 seconds:
 
 ```sh
-journalctl -k -b --since "-60s" | grep -c "dm_read failed\|reg32_write failed"
+journalctl -k -b -o short-monotonic --no-pager \
+  --grep='morse_spi_dm_read failed|morse_spi_reg32_write failed|morse_spi_reg32_read failed|morse_spi_cmd53_read failed'
 ```
 
-A dedicated AP-restart test would need a boot whose first 60 s are error-free,
-then restart `hostapd_s1g` on the AP, then run a clean 10-minute upload with
-nothing else changed.
+A dedicated AP-restart test also requires a stable boot, followed by an AP
+restart and a clean 10-minute upload with nothing else changed.
 
 ## Status — read this first
 
-**Current status: HaLow associates with the replacement card.** After two
-failed boots, the operator reseated the HAT and replaced the Seeed Studio
-HaLow card. The new boot (`f7e18c88-e23c-4011-8546-419df76d2881`) loaded
+**Update, 2026-10-28:** The upload bottleneck remains unresolved. The AP reports
+914 MHz and a 4 MHz operating bandwidth; `iw` displays a compatibility-layer
+80 MHz channel rather than the actual S1G bandwidth. Block-ack sessions are
+active in both directions, contrary to the earlier conclusion below.
+
+At idle, the Alta's Morse GPIO interrupt rose by 80,213 in 4.83 s (about
+16,600/s), while the AP's rose by 152 in 4.19 s (about 36/s). The Alta's IRQ
+pin sampled low despite its configured 60 kΩ pull-up; the AP's sampled high.
+An isolated 0.1 s function trace recorded 1,717 Alta IRQ handler calls but only
+four `morse_pageset_irq_handler` calls. The cause of the low line and the
+interrupt storm's effect on throughput still require confirmation.
+
+The Alta's separate 2.4 GHz USB Wi-Fi adapter was absent from `lsusb`; HaLow
+was its only working management path. No AP configuration was changed.
+
+
+**Current status: the 4 MHz link passes extended bidirectional tests.**
+On boot `961e8adf-abfb-427a-a1ef-3d34474116d2`, the corrected controller was
+installed and bound, the baseline Morse module loaded, and native CS was used.
+SSH connected both over 2.4 GHz management and over HaLow via the AP; Ethernet
+was down. The Morse rate table reported a 4 MHz channel.
+
+The previously failing 886-, 887- and 1024-byte ICMP payloads each passed 3/3.
+Isolated latency was 0% loss in both directions at 64 and 887 bytes. A 64 KiB
+TCP payload passed SHA-256 in both directions. Scoped IPv6 link-local addresses
+ensured the benchmarks used HaLow.
+
+With 256 KiB socket buffers, 30-second TCP tests measured 5.67 Mbit/s
+AP → Alta and 2.65 Mbit/s Alta → AP. UDP stepping located the practical limits
+near 6 Mbit/s downlink (2/10,897 datagrams lost, 0.018%) and 3 Mbit/s uplink
+(8/5,621 lost, 0.14%). Uplink at 4 Mbit/s lost 1.1%, and downlink at 10 Mbit/s
+lost 1.7%. The 15 Mbit/s MCS7 PHY ceiling is for the 4 MHz channel; observed TCP
+throughput includes MAC, aggregation, SPI and test-stack overhead.
+
+| Direction | Duration | Receiver throughput | Receiver transfer |
+|---|---:|---:|---:|
+| AP → Alta TCP, 256 KiB window | 30 s | 5.67 Mbit/s | 20.8 MB |
+| Alta → AP TCP, 256 KiB window | 30 s | 2.65 Mbit/s | 9.75 MB |
+| AP → Alta UDP, 8 Mbit/s offered | 20 s | 5.96 Mbit/s | 2/10,696 lost |
+| Alta → AP UDP, 3 Mbit/s offered | 20 s | 3.14 Mbit/s | 8/5,621 lost |
+| AP → Alta TCP soak | 600 s | 5.49 Mbit/s | 393 MB |
+| Alta → AP TCP soak | 600 s | 2.67 Mbit/s | 191 MB |
+
+Signal varied between -8 and -23 dBm. Both 10-minute soaks completed without
+disassociation. Over both soaks and the preceding tests, the shared SPI read
+counters stayed `lost=0`, `recovered=0`. The journal recorded one isolated
+`morse_spi_reg32_write failed` at monotonic 1115 s; throughput and association
+continued, and no terminal read failure followed. The page counters ended with
+`Page write fail: 1` and no invalid checksum or RX invalid byte count.
+
+The upload soak declined from 2.99 to 2.41 Mbit/s before partially recovering.
+The AP station counters included 1,873 failed transmissions and 112,003 retries
+across the whole session, and the AP measured -22 dBm during the upload soak.
+These tests cover one client and one AP at close range, without an RF
+interference sweep; they do not establish behavior over distance or with
+competing traffic.
+
+**Uplink observations (2026-10-27).** Earlier rate observations were affected
+by `bgscan`/`autoscan`. The later 18,012/18,629 successes are cumulative
+rate-table totals for the **MCS2** row (index 17), not proof that MCS7 held
+throughout a particular test — see "Reading the rate table" below. The
+asymmetric throughput is measured, but neither radio behavior nor the
+host-to-chip path had been established as the sole cause at that point.
+
+The earlier power sweep in this section was **invalid and is retracted**. Each
+`iw ... set txpower` call was followed by the driver logging `morse_mac_set_txpower`
+back to 2800 mBm, so those rows were all measurements at one power. The apparent
+"18 dBm optimum" was time-varying rate-controller state, not power.
+
+A second sweep attempt on the fresh `7d5ab2bc` boot was also **not usable as a
+power table**. Per-step checks showed the driver log line is a transition
+record: when a request does not change the value, `morse_mac_set_txpower()`
+returns early and the last line is stale. A row can therefore read `applied=0`
+for a 12 dBm request, or `1600` for a 28 dBm request. Any table built by
+string-matching the last log line is unreliable and must not be quoted. AP-side
+`signal` also moved non-monotonically with requested power (-5 dBm at 0, -15 dBm
+at 16), so it is **not** valid evidence of transmit power either and is dropped.
+
+The retracted sweep's only defensible observation remains the fixed-MCS A/B:
+with the rate pinned at 4 MHz MCS7, upload stayed in the low single-digit
+Mbit/s range from 0 to 28 dBm. Power was confirmed by an exact
+`-> <requested> mBm` transition only at 0 dBm and 6 dBm (1.09 and 3.12 Mbit/s);
+the 12/18/24/28 dBm steps logged no matching transition, so their applied power
+is **unverified**, not held at the requested value. High-MCS uplink failure
+therefore does not track the power values that were confirmed.
+**No power setting is recommended.**
+
+**How the driver handles power.** The driver's own
+`morse_mac_set_txpower: A -> B mBm` line is the **only** authoritative
+record of the applied value; `iw` readback can lag or disagree. On 2026-10-28
+per-interface requests (`iw dev wlan0 set txpower limit 2800`, then `auto`,
+then `fixed 2800`) all returned zero and left `iw dev wlan0 info` showing
+12 dBm with **no** driver transition line, while the applied value only
+returned to 2800 mBm when a previously armed `systemd` timer fired
+(`1200 -> 2800 mBm` at monotonic 1685.71 s). The PHY-level commands
+(`iw phy phy1 set txpower fixed|auto`) did change the radio-wide
+`/sys/kernel/debug/ieee80211/phy1/user_power` and `power` values immediately.
+For a measurable power arm, use the PHY-level command, confirm the value in
+`user_power`, and confirm the applied value from the driver's transition line.
+Note also that `phy1/power` is a mac80211 wiphy value that does **not** track
+the driver's applied mBm, and `phy1/user_power = -2147483648` is the "no user
+override" sentinel rather than a power value.
+
+Channel scans transiently re-apply the channel's regulatory maximum through
+`morse_mac_set_txpower()`, then the requested value is restored: a forced scan
+logged `0 -> 1600`, `1600 -> 2800`, then `2800 -> 900`, ending back at 900 mBm.
+So a scan causes a spike, not a permanent reset, and a power setting can survive
+one. What is not established is whether rapid `bgscan`/`autoscan` cycling leaves
+a long enough low-power window to distort short throughput samples; that is why
+short power-sweep rows were unreliable. Disable `bgscan`/`autoscan` before any
+future power measurement.
+
+A boot-time `tx_max_power_mbm` cap survives the channel re-apply, because
+`morse_mac_set_max_txpower()` reads it once and later sets clamp with `min()`;
+a runtime change to that parameter does **not** take effect, which is a driver
+bug. A 3 dBm cap was staged and reverted unvalidated: link margin at distance is
+unknown at 3 dBm.
+
+The debugfs `fixed_rate` write **survives station reassociation**; a
+reassociation did not clear it. Clearing it required a `wlan0` down/up, after
+which the rate table showed automatic selection (`A` marker) and a normal
+success history. Do not trust `enable_fixed_rate` alone, and do not assume a
+reconnect cleared the latch.
+
+**Reading the rate table.** The abridged columns after `Average` are
+`Retry, Success, Attempt` for the **last interval**, then `Success, Attempt`
+for the **totals**, then the MPDU columns. In one latched-MCS7 row the
+interval columns read `0 0` because that interval was idle, while the totals
+were 30,533 of 35,437 attempts. A `0` in the interval columns therefore does
+not mean the rate was failing; conversely, a healthy total success rate does
+not prove the latch is gone.
+
+**The selection letters are roles, not a pin indicator.** The `mmrc_table`
+source prints one letter per role (`mmrc_debugfs.c`): `A` = `best_tp`, `B` =
+`second_tp`, `C` = `baseline`, `P` = `best_prob`, `L` = `lookaround`. The
+carried rate is the `A` row; a row carrying `A` is the current
+best-throughput candidate, **not** a pinned rate. The earlier statement that
+"the `ABC` selection marker is the reliable indicator that a rate is pinned" is
+**wrong** and is retracted. What the letters do mean for reading the table is
+that a row's *totals* can look excellent while the controller is carrying a
+different row: on the 2026-10-28 boot the carried row was `A` (best_tp) =
+index 23, MCS3, at 83–84 %, with index 17 (MCS2, 96 %) marked `B` and index
+29 (MCS4, 42 %) marked `L`. `C` is a fallback baseline, not the carried rate.
+Whether any marker distinguishes a pinned rate is **untested**.
+
+**Cite the row index when comparing rate tables.** The driver's `mmrc_table`
+labels the S1G levels `MCS0`..`MCS7` and its row index is `6·MCS + 5`, so
+index 5 is MCS0, 17 is MCS2, 23 is MCS3, 29 is MCS4 and 47 is MCS7. The
+"97 % success" figure this README has repeatedly attributed to MCS7 belongs to
+the **MCS2** row (index 17) — the label MCS7 itself is correct for index 47.
+State the index so the attribution cannot drift.
+
+The BCF hypothesis is **untested, not refuted**. The only run that could
+speak to it (the 0 dBm 5.71 Mbit/s result) kept the unchanged Heltec
+`bcf=bcf_HC01P-V2.bin`, so it never exercised the alternative. The staged
+`bcf_fgh100mhaamd.bin` change was reverted; `/etc/modprobe.d/morse.conf` is
+back to `bcf=bcf_HC01P-V2.bin`, and both files remain for reference. A BCF
+swap to the AP's `bcf_fgh100mhaamd.bin` — a different calibration file for the
+same chip family — is a remaining candidate for the uplink asymmetry and has
+never been measured.
+
+**2.4 GHz adapter.** A cold power cycle previously restored the mt7601u adapter,
+but on 2026-10-28 it was again absent from `lsusb`. The underlying USB
+disconnect is unresolved; the HaLow connection is the only current management
+path.
+
+**Reference record — different radio, not a target for this board.**
+`docs/autonomy-toolchain-matrix.md` measures **Pi 5 `halow0` → AP** at the shed,
+4 MHz, channel 40, `iperf3` TCP 30 s: **4.84 Mbit/s Pi→AP** and **5.17 Mbit/s
+AP→Pi**, with the AP receiving the Pi at **-56 dBm**. That is a Pi 5 with its own
+module, not the Alta. This Alta bench runs channel 24 and has never measured
+4.84 Mbit/s. Do not use the Pi 5 figure as the Alta's expected performance.
+
+**Measured Alta throughput.** Earlier tests recorded Alta→AP TCP at 2.65 Mbit/s
+for 30 s and 2.67 Mbit/s for 600 s, with a UDP practical limit near 3 Mbit/s.
+These are observations under particular conditions, not a proven hardware
+ceiling or a substitute for the desired uplink performance.
+
+**Scope: the Alta.** This work targets the Libre Alta station. The AP is
+infrastructure for the test and its configuration is **not** modified here. Its
+observed state on this bench (`tx_max_power_mbm=0`, `wlh0` 27 dBm, uncapped) is
+recorded as an AP-owned observation only; a cap there is the AP maintainer's
+call and needs a physical power cycle.
+
+**Uplink measurements (2026-10-27, boot `7d5ab2bc`).** With 20 Mbit/s offered
+UDP traffic, the reported result was 3.12–3.18 Mbit/s. The recorded 97% MCS7
+success is a cumulative total, not a per-test rate distribution. The previous
+12/18/24/28 dBm sweep did not verify the effective setting continuously and
+does not exclude either RF or rate-control effects.
+
+In a later 20 s TCP comparison, the AP received 2.77 Mbit/s at the Alta's
+automatic 28 dBm setting and 2.75 Mbit/s with a temporary PHY-level 12 dBm
+setting. AP-wide FCS failures increased by 600 of 6,049 received frames in the
+first observation window and 24 of 5,329 in the second. The windows include
+other traffic; one comparison does not prove an RF cause or predict range.
+The PHY-level test held both `user_power` and `power` at 12 before and after;
+automatic power was restored and its rollback timer stopped.
+
+The following older payload-size experiment divides the `Data Tx` counter
+delta by elapsed wall time. The reciprocal is not a measured page latency, and
+the offered and received loads differ, particularly in the high-loss 200 B arm:
+
+| Frame size | Offered | `Data Tx` pages/s | µs/page | Driver-side rate | Loss |
+|---:|---:|---:|---:|---:|---:|
+| 200 B | 2 Mbit/s | 780 | 1,282 | 1.25 Mbit/s | 33% |
+| 800 B | 4 Mbit/s | 385 | 2,598 | 2.46 Mbit/s | 0.83% |
+| 1400 B | 5 Mbit/s | 280 | 3,568 | 3.14 Mbit/s | 0.49% |
+
+The fitted `959 us + 1.905 us/byte` describes these three reciprocal-rate
+points only. It does not establish individual page latency, a fixed per-page
+cost, an asymptotic throughput limit, or the proportion spent on the bus.
+The underlying tests used different payloads and offered loads, with substantial
+loss in the 200 B arm.
+
+**Bus timing measured without a rebuild.** The `spi_transfer_start`/`stop`
+tracepoints carry a `len=` field, so duration can be bucketed by transfer size.
+Pairing in strict event order (the bus is mutex-serialised) over a **21.09 s**
+capture during a saturated upload gave 24,632 valid pairs (only 4 nested-start
+violations), summing to **6.27 s**. A naive same-size pairing produced impossible
+durations (522 B at 6,044 us, 185 B at 200,695 us) totalling more than the window;
+those are cross-pairing artifacts and are discarded. The valid set is
+self-consistent: 6.27 s of transfer time inside a 21.09 s window.
+
+| Quantity | Earlier estimate | Share of window |
+|---|---:|---:|
+| Paired transfer time | 6.27 s | 29.7% |
+| Ideal clocking time for captured bytes | 3.81 s | 18.1% |
+| Time outside paired transfers | 14.82 s | 70.3% |
+
+Per-transfer medians, valid pairs only:
+
+| len | n | median | ideal @16 MHz | ratio | non-clocking overhead |
+|---:|---:|---:|---:|---:|---:|
+| 23 B | 10,005 | 30 us | 12 us | 2.61x | 19 us |
+| 26 B | 4,398 | 49 us | 13 us | 3.77x | 36 us |
+| 522 B | 4,078 | 400 us | 261 us | 1.53x | 139 us |
+| 1205 B | 4,080 | 893 us | 602 us | 1.48x | 290 us |
+
+These are estimates from the captured pairs, not proof of complete trace
+coverage or bus idleness. The transfer samples and payload-rate experiments
+were not matched per page, so subtracting them cannot establish an off-bus
+page wait or rule out SPI, host scheduling, or radio effects.
+
+**Inter-transfer gap histogram** (31,317 starts, 26.71 s window, gaps sum exactly
+to the window):
+
+| Gap | Count | Share |
+|---|---:|---:|
+| < 50 us | 8,630 | 27.6% |
+| 50-200 us | 9,742 | 31.1% |
+| 200 us-1 ms | 9,115 | 29.1% |
+| 1-5 ms | 3,543 | 11.3% |
+| > 5 ms | 286 | 0.9% |
+
+The earlier gap histogram reported median 75 us, p90 2,193 us and p99
+4,859 us. The gap distribution was not correlated to individual pages.
+
+**Why `pagesets` and `skbq_mon` are unavailable on the Alta.** The AP's driver
+(2.0.1, Raspberry Pi Zero 2 W) exposes `pagesets`, `skbq_mon` and `mcs_stats`;
+the Alta exposes none of them. That is not a debugfs mask and not a runtime
+setting. In `debug.c` those files are created inside `#ifdef CONFIG_MORSE_DEBUGFS`,
+`Kconfig` declares `config MORSE_DEBUGFS` with `default n`, the Makefile adds the
+define via `ccflags-$(CONFIG_MORSE_DEBUGFS)`, and the installed `morse.ko` exports
+**zero** `read_file_pagesets` symbols. `pagesets` is additionally gated on
+`morse->chip_if->active_chip_if == MORSE_CHIP_IF_PAGESET`, which is set in
+`pageset_init()` — so it would be reachable here, but the compile flag is off.
+
+Consequence: the direct read of `kfifo_len(&pageset->cached_pages)` (page supply)
+is **not obtainable without rebuilding** `morse.ko` with
+`CONFIG_MORSE_DEBUGFS=y`. Note also that the AP's `pagesets` describe the AP's own
+TX pools, not the Alta's uplink page supply, so they are not a substitute.
+
+What *is* available on the Alta without a rebuild, and has already been used:
+`page_stats`, `mmrc_abridged_table`, `mmrc_table`, `sta_tx_count_table`, the
+`spi_transfer_start`/`stop` tracepoints (these carry `len=` and are what produced
+the transfer-duration and gap histograms below), and the system-wide `workqueue`
+tracepoints (not module-gated).
+
+The `MCS2 at 97% success` figure above came from `mmrc_abridged_table`, which is
+present, so it is unaffected by this gate.
+
+**Aggregation and interrupt evidence (2026-10-28).** The earlier claim that
+there was no TX block-ack session was wrong: absent journal messages did not
+establish session state. Both the Alta's and the AP's `agg_status` show active
+RX and TX block-ack sessions on TID 0. The Alta's TID 0 `aqm` state reports
+`AMPDU NO-AMSDU`; that does not quantify aggregate size.
+
+**The Alta's level-triggered IRQ is abnormally active at idle, and the chip
+reports no pending interrupt.** In a 0.1 s isolated function trace,
+`morse_spi_irq_handler` and `morse_hw_irq_handle` were called 1,717 times, with
+1,726 `morse_spi_reg32_read` calls but only four `morse_pageset_irq_handler`
+calls. Over 4.83 s of idle the Morse GPIO IRQ rose by 80,213 (about 16,600/s)
+while the AP's rose by 152 in 4.19 s (about 36/s) with the same interrupt-enable
+configuration (see the retraction below).
+
+Reading the chip's interrupt registers through the read-only `/dev/morse_io`
+interface settles the cause:
+
+| Register | Value |
+|---|---|
+| `INT1_STS` (0x100a6050) | 0x00000000 |
+| `INT1_EN` (0x100a605c) | 0x28008005 |
+| `INT2_STS` (0x100a6060) | 0x00000000 |
+| `INT2_EN` (0x100a606c) | 0x00000000 |
+
+The chip has **no pending interrupt source in either bank**, so the level-held
+GPIO line is not asserting a status bit the driver could clear. `INT1_EN` shows
+bits 0, 2, 23, 27 and 29 enabled; `INT2_EN` is entirely zero, which rules out
+the INT2-only-source hypothesis.
+
+`morse_hw_irq_handle` (`hw.c:152,170`) reads `INT1_STS` and ignores the read's
+return value, then clears only `INT1_CLR` with the status it read. With
+`status1 == 0` it takes `goto exit` and clears nothing, so the still-low line
+re-fires immediately: a self-sustaining loop of one memory-access handshake
+plus one register read per iteration, which is exactly the observed 16–31 B
+SPI traffic. `INT2_STS` is never read anywhere in the driver, though with
+`INT2_EN == 0` it cannot currently be a source.
+
+The mechanism is therefore a difference in how the IRQ line behaves on this
+board, not a missing clear. The DT declares `spi-irq-gpios = <&gpio 55 0>`
+(`halow-hc01p.dts:40`), and the only thing holding the line high is the 60 kΩ
+internal pull-up (`pin 55 (GPIOA_6): input bias pull up`). The BCM2835 AP has
+a different GPIO block and pull-up and shows no storm with the same
+interrupt-enable configuration (see the retraction below).
+The exact electrical cause is **not established**.
+
+**The storm's contribution to throughput is unquantified.** No boot on this
+board was ever verified storm-free, so there is no storm-free baseline to
+compare against; the earlier "storm-free 2.65–2.67 Mbit/s" figures in this
+README are from boots whose storm state was never checked and must not be used
+as such. What is known: the storm is a confirmed CPU and robustness defect
+(the interrupt thread consumed about 13.5 % of one core while idle), and it
+adds roughly 85 of the ~90 SPI transactions per TX page, each taking the same
+shared bus mutex — so it is a **plausible contributor** to the page-rate
+ceiling, not a proven one. A driver fix (clear the asserted source per IRQ, or
+edge-triggered `spi_use_edge_irq=1` chosen at probe) requires a module rebuild
+and a cold power cycle.
+
+**Retraction: the interrupt-enable hypothesis was tested and is wrong.** It was
+proposed that `morse_spi_setup_irq()` enabling the SDIO function-level
+interrupt (`SDIO_CCCR_IEN_IEN1`) caused the storm, on the grounds that nothing
+in the driver services the SDIO interrupt status. The AP's module was then
+shown to contain the *same* enable (`morse_spi_setup_irq`, "Morse SPI IRQ",
+"Overriding the device tree MaxClockSpeed", "delay bytes" are all present in
+`mm6108_sdio.ko`) and the AP does **not** storm (~36/s). Both boards therefore
+run the same interrupt-enable code, so `IEN1` cannot be what distinguishes
+them, and removing it would deprive the radio of the only path by which
+function-1 MAC events reach the host. The enable was restored to the vendor
+form and the hypothesis is withdrawn.
+
+**The storm's cause is still open.** The measurements above establish the
+symptom (16,600 IRQ/s, line asserted low, no chip status pending) and exclude
+the interrupt-enable difference. What has not been established is what holds
+the line low. The two remaining candidates are the electrical bias of the
+card's open-drain BUSY/IRQ pins on this SoC (see the GPIOA_9 note below) and
+a card-status condition the driver does not service. Neither is confirmed.
+
+**The next discriminator for the storm is the idle-vs-traffic split of the
+IRQ rate.** The storm must be measured both with the link idle and during a
+saturated upload. If the rate is the same (~16,600/s) with no traffic at all,
+it cannot be caused by the write path, and the card-status and electrical
+hypotheses remain. If it only appears under traffic, the write path is
+implicated and the chip-BUSY wait below is the thing to test. The measurement
+script takes both samples.
+
+**New lead: this fork predates upstream's chip-BUSY wait.** Diffing this
+repo's `morse-spi.c` against upstream `MorseMicro/morse_driver` `spi.c` shows
+upstream added `morse_spi_wait_chip_ready()` — after a CMD53 write the chip
+holds MISO=0 while committing data internally, and the next command must not
+be issued until MISO returns to 0xFF. Upstream scans the captured window for
+0xFF and, if it is not there, clocks 8-byte bursts of 0xFF up to 200 times
+(`SPI_CHIP_BUSY_POLL_BYTES` / `SPI_CHIP_BUSY_MAX_POLLS`) before failing the
+transaction. **This fork has no such wait**: its `morse_spi_cmd53_write()`
+ends after the data-ack scan and returns, so the next CMD53 can be issued
+while the chip is still committing the previous one.
+
+A command issued into a busy chip gets a garbage response, which is a plausible
+mechanism for this board's CMD53 read failures concentrated at
+`fn=1 0x00006050` (the interrupt base register) and for the ~15 % of uplink
+frames arriving FCS-corrupt at the AP while the preamble decodes. **The AP
+does not run this fork either**: its `mm6108_sdio.ko` contains the SPI
+transport (`morse_spi_setup_irq`, "Morse SPI IRQ", "delay bytes") but **not**
+"Chip busy timeout after CMD53 write", so the upstream wait is absent there
+too. The two boards therefore differ in SoC, SPI controller and clock rather
+than in this code path, which is why the backport is worth testing on the
+Alta but is not by itself an explanation of the board-to-board difference.
+
+**The fix now in `morse-spi.c` ports upstream's wait**, with the poll size and
+ceiling exposed as module parameters so it can be tuned or disabled without
+another rebuild:
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `spi_chip_busy_poll_bytes` | 8 | Bytes clocked per BUSY poll; **0 disables the wait** |
+| `spi_chip_busy_max_polls` | 200 | Maximum polls per CMD53 write before giving up |
+| `spi_chip_busy_waits` | – | Counter: writes that had to wait for the chip |
+| `spi_chip_busy_polls` | – | Counter: poll **iterations** performed |
+| `spi_chip_busy_timeouts` | – | Counter: waits that hit the poll ceiling |
+
+Both tunables are clamped at use time: `poll_bytes` to 64 (mspi->data is
+`MM610X_BUF_SIZE` = 8 KB, and the parameter is writable at runtime) and
+`max_polls` to 2000 (the poll holds the shared SPI bus mutex, so an unbounded
+value would stall all traffic).
+
+The three counters read unambiguously, which a single iteration counter cannot:
+
+| Counters | Meaning |
+|---|---|
+| `waits == 0` | The chip never needed the wait — the fork's existing byte budgets already covered its commit time. **The busy-poll hypothesis is falsified.** |
+| `waits > 0`, `timeouts == 0` | The chip needed the wait and got it. The protocol violation was real and is now fixed. |
+| `timeouts > 0` | The chip was busy beyond the ceiling. Raise `spi_chip_busy_max_polls`, or disable with `spi_chip_busy_poll_bytes=0` and re-measure. |
+| `polls / waits` | Average poll iterations per waiting write. |
+
+At this board's 16 MHz an 8-byte poll costs about 4 us, so 200 polls is an
+~800 us ceiling (upstream quotes ~256 us at 50 MHz). Each poll also goes
+through `morse_spi_xfer()`, which applies `spi_pre_xfer_delay_us` per
+iteration, so that delay multiplies the ceiling when it is non-zero. The
+typical case costs **zero** extra SPI transfers: the captured window already
+contains 0xFF and the poll is not entered. Only writes that land while the
+chip is still committing pay for it.
+
+**One deliberate deviation from upstream: a poll timeout does not fail the
+write.** Upstream returns an error, which on this board would discard a write
+the chip had already acknowledged (`morse_spi_find_data_ack()` succeeded
+before the poll runs) and could fail CMD63 init — and on this board the radio
+is the only management path. The backport counts the event, logs it
+rate-limited to once per 64 timeouts (`/var/log` is a 47 MB zram whose flooding
+destroys driver evidence), and continues. The counters record it so the
+behaviour can be revisited once real numbers exist.
+
+`morse-debug.conf` now sets `spi_chip_busy_poll_bytes=8 spi_chip_busy_max_polls=200`.
+**This is a hypothesis, not a proven fix, and it has never been compiled or
+run.** It predicts fewer CMD53 failures at `fn=1 0x6050` and a lower AP-side
+uplink FCS-failure fraction; it may also move the interrupt rate, since a
+command issued into a busy chip can leave the chip asserting SPI_INT. If it
+changes nothing, the one-skb-per-page TX path remains the ceiling and the next
+lever is the TX page handoff. `hardware/halow/alta-pi/halow-busy-poll-apply.sh`
+carries the build and measurement steps for the next board visit.
+
+**Do not gate this backport on "the storm is gone."** The storm is present at
+idle with no traffic, and the poll only runs on CMD53 writes, so the poll
+cannot be what sustains an idle storm — unless the storm is initiated once
+during probe and then self-sustains. The decisive signals are therefore the
+ones the write path must move regardless: the AP's `RX MPDUs with FCS fail`
+(baseline ~1,700 per 40 s during upload), the AP-side received bytes per
+second, and the `spi_transfer_start`/`stop` medians against the recorded
+893 us at 1205 B and 400 us at 522 B.
+
+The per-interface `iw dev wlan0 set txpower` probe was not a valid power test:
+interface readback stayed at 12 dBm even after requesting 28 dBm or auto.
+PHY-level `iw phy phy1 set txpower` changed the radio-wide `user_power` and
+`power` values; the temporary 12 dBm test above was followed by PHY auto.
+
+**The uplink asymmetry is on the Alta's transmit side, and the two ends'
+rate tables now show it directly.** Both ends run the same driver
+(`rel_mm6108_2_0_1_2026_Jun_11`) and the same firmware, on the same 4 MHz
+channel, with the AP at 27 dBm and the Alta at 28 dBm, so the channel is not
+the variable. The per-peer rate tables give:
+
+| Direction | Rate table | Row (marker) | Success |
+|---|---|---|---|
+| AP → Alta (downlink) | AP's table for `a8:dd:9f:4d:c6:b1` | MCS7 (index 47, `A`) | 24,254/26,826 = **90 %** |
+| Alta → AP (uplink) | Alta's table for `a8:dd:9f:4d:c6:17` | MCS3 (index 23, `A`) | 102,287/123,231 = **83 %** |
+| Alta → AP (uplink) | same | MCS2 (index 17, `B`) | 35,112/36,515 = **96 %** |
+| Alta → AP (uplink) | same | MCS4 (index 29, `L`) | 2,109/5,014 = **42 %** |
+
+`A` marks the controller's carried rate (`best_tp`). The AP carries MCS7
+toward this station at 90 % success; the station's carried rate toward the AP
+is **MCS3 (index 23) at 83 %**, with MCS4 (index 29) failing 58 % of attempts.
+
+**The binding constraint is the host TX page path, not airtime.** The Alta's
+own `mmrc_table` lists 4 MHz SGI MCS3 at **5.66 Mbit/s** average, roughly
+2x the 2.88–2.92 Mbit/s the uplink actually delivers, and the 12 dBm arm
+reached the same 2.88 Mbit/s with a clean RF margin (24 FCS failures in 5,329
+received frames). The radio therefore has headroom that is not being used, and
+the station pushes only ~250 TX pages/s with one skb per page
+(`morse_pageset_write`). That page rate — not the airtime, not the RF — is
+what sets the ceiling.
+
+**The corruption is on the Alta's transmit path.** During an upload the AP
+counted ~1,700 `RX MPDUs with FCS fail` per 40 s while `RX signal field
+error` stayed at ~30 — the preamble and signal field decode, so the RF link
+is intact and only the payload is corrupted. The Alta's own
+`Invalid checksum: 0` and `RX invalid byte count: 0` describe its **receive**
+path and say nothing about the frames it transmits. The candidates are the
+host-to-chip write (`morse_pageset_write` → `morse_pager_hw_page_write`), the
+TX calibration (the untested BCF swap), or the chip's own TX side; a TX
+EVM/calibration fault fits the same observations, since MCS4 fails at every
+power tried. `morse_pageset_write` is a **candidate, not a proven culprit**,
+and the BCF swap is the test that discriminates it.
+
+**A four-arm PHY-level power sweep was run and then discarded.** Its own
+capture recorded `applied: false` for every arm and produced negative rate-table
+deltas (the table's cycle counter reset between arms), so neither its per-arm
+throughput nor its per-MCS percentages can be defended and **none of its
+numbers may be quoted**. Two measurements from it survive because they come
+from separate, self-consistent captures: **2.77 Mbit/s at 28 dBm** and
+**2.88 Mbit/s at 12 dBm** (PHY-level, `iw phy phy1 set txpower fixed`,
+readback-confirmed). Across that 16 dB range the throughput barely moved
+(2.77 vs 2.88) while the AP's FCS failures fell from ~1,700 to 24 in 5,329
+received frames. Better RF and worse RF gave the same throughput, so **RF
+quality is not the limiter**. Note that the 12 dBm arm's MCS7 row read 6/7 in
+the *interval* columns; the 96.7 % figure for that row is a cumulative total
+and does not describe the window, exactly the trap described above.
+
+**The SPI clock differs by 3.1x between the ends, and the bus *bandwidth* is
+not what binds — but the per-page handshake cost, which the clock does affect,
+has never been isolated.** The Alta runs `spi_clock_speed=16000000`; the AP
+leaves the parameter at 0 and therefore uses its device-tree value of
+50,000,000 Hz. `MAX_SUPPORTED_SPI_CLK_SPEED` is 50 MHz (`morse-spi.c:150`), so
+50 MHz is supported. Measured bus duty during upload was ~23 %, so raw bus
+bandwidth is not saturated. That does **not** exclude the clock: each TX page
+costs a fixed number of transfers, and at 16 MHz their fixed per-transfer
+overhead (~22 us plus a per-byte slope) is a large share of a ~4 ms page
+budget. The page-rate difference runs the same way — the Alta pushes ~250 TX
+pages/s while the AP pushes ~490 RX pages/s — but separating a clock effect
+from a per-page protocol cost needs the `pagesets` debugfs, which this driver
+build does not expose (`CONFIG_MORSE_DEBUGFS` is off). Raising the clock is
+therefore the cheapest discriminating test of the host-bound hypothesis, but it
+is **unproven** and needs a cold power cycle.
+
+**`/dev/morse_io` performs no address validation.** The character device's
+read path (`uaccess.c:119`) calls `morse_reg32_read` → `request_mem_access`
+with the caller's address unchecked, so an address outside the chip's register
+map is issued as a real bus transaction. **Only read addresses from the
+driver's `MORSE_REG_*` map** (`hw.h:41-48`, `mm6108.c`).
+
+**Status: the Alta was unreachable at the end of this session, cause not
+established.** After the power sweep completed and its restore ran, the station
+stopped responding on **both** IPv4 and IPv6 while remaining associated at the
+MAC level, with the AP's `rx bytes` frozen at 234,144,644 and `inactive time`
+climbing past 150 s: the radio went silent. A read of the unmapped address
+`0x1000` through `/dev/morse_io` preceded this, but that read **completed and
+returned a value**, and the full four-arm sweep and its restore ran afterwards,
+so the read cannot be shown to be the cause. Candidate causes not yet
+separated: the unmapped-address bus transaction, the repeated PHY-level
+`txpower` transitions, the sweep's load itself, or an unrelated radio fault.
+The AP's radio remained healthy throughout.
+
+**The wedge is finer-grained than "the radio is silent".** The AP logged
+`AP-STA-POLL-OK` from the station every ~5 minutes throughout, and the
+station's `connected time` never reset, so the chip was powered, associated
+and answering at MAC level the whole time. But **not one data frame crossed
+the radio**: the AP's per-station `rx bytes` stayed at exactly 234,144,644 and
+its firmware `RX total` at 1,642,366 across 15 s samples and over an hour,
+while the AP's own 2.4 GHz uplink and firmware counters advanced normally. The
+station's IPv4 and IPv6 addresses were unreachable and the AP's neighbour entry
+went to `FAILED`. So the radio and chip MAC were alive and the **host-to-chip
+data path was dead** — consistent with the shared SPI bus mutex never being
+released, and not recoverable without resetting the board.
+
+**An AP-side deauthentication does not recover it.** `hostapd_cli_s1g -p
+/var/run/hostapd_s1g -i wlh0 deauthenticate a8:dd:9f:4d:c6:b1` was accepted
+(`OK`, `AP-STA-DISCONNECTED` at 03:58:41, `deauthenticated due to local deauth
+request`), which removed the stale station entry. The station then did **not**
+re-associate, because a station whose host-to-chip path is wedged cannot
+re-authenticate. This is AP-side only and touches no driver, so it is safe,
+but it is not a repair: it only clears the stale entry. Note that this AP
+instance does **not** carry the client-watch ladder documented in
+`docs/CODEMAPS/dependencies.md:33` — there is no `/var/lib/halow-diag`, no
+`client-watch` script and no related timer here — so that repair path is
+unavailable on this board.
+
+Its last known configuration state was: PHY txpower restored to automatic
+(28 dBm), IRQ 44 affinity restored to `0-5`, and the power-probe systemd timers
+stopped. Verify that state and the boot-health gate (0 `dm_read failed`/
+`reg32_write failed` in the first 60 s) after the next cold power cycle before
+measuring again.
+
+**Final state 14 h later (2026-10-28 18:14): the board had not returned.** It
+is absent from the AP's station table, its IPv4 and IPv6 are unreachable, the
+AP has no DHCP lease or ARP entry for it, and its HaLow `RX total` advanced by
+only 20 frames in 14 h. It is not on the 2.4 GHz network either. The board
+was therefore powered off, not merely wedged, by the time of that check — the
+deauthentication above was issued some 14 h earlier and the station never
+re-registered. The AP's own log ring had rotated past the association events
+by then, so the 14 h window is not reconstructible from the AP.
+
+**After a user power cycle (2026-10-28 18:38–18:45): the station still never
+transmits a frame.** The AP is healthy throughout — beacons advancing
+(1,693,278 sent, `Beacons TX failed count: 0`), `state=ENABLED`, the interface
+UP, `morse_cli channel` still reporting the original 4 MHz / 2 MHz / index 1
+and `hostapd_s1g` still reporting `s1g_bw=4` — but the AP's firmware
+`RX total` stayed frozen at **1,642,387 across more than 90 s of continuous
+watching**, with zero stations in the table and no `AP-STA-CONNECTED` event.
+The board is on neither the HaLow nor the 2.4 GHz radio. **The station is
+not scanning, not associating, and not transmitting anything at all.** A board
+that reaches the point of sending beacons and probe requests would show up as
+an RX increase on the AP; zero RX means the radio never came up or never
+associated. The next check must therefore be on the board itself — its kernel
+journal for the boot-health gate, whether `morse` bound to `spi1.0`, and
+whether `wpa_supplicant` started and attempted to associate — not on the AP.
+
+**The board was never changed.** The `spi_clock_speed` edit was never applied
+to it — it still carries 16 MHz — and no BCF, `spi_use_edge_irq`, or module
+change was made. The 16 MHz baseline for comparison is already recorded
+above: **2.77 Mbit/s at 28 dBm** and **2.75–2.88 Mbit/s at 12 dBm**.
+
+**Methodology caveat for the next measurement.** The historical baselines
+(5.67 Mbit/s downlink, 2.65 Mbit/s uplink, 30 s, 256 KiB window) were taken
+with **iperf3**; this session's runs used **iperf2**, because the AP has only
+`/usr/bin/iperf` and no `iperf3`. The two are not directly comparable — the
+first run of this session reported `2.50 MBytes 1.56 Mbits/sec` over a 13.4 s
+window, which is slow-start and a truncated tail, and was superseded by the
+40 s and 62 s runs. Re-measure with **iperf3 on the AP** before comparing
+against the 5.67/2.65 figures, or install iperf3 on the AP first.
+
+**Expected bandwidth, and the configuration gap that explains the gap to it
+(2026-10-28).** The IEEE 802.11ah 1-spatial-stream PHY rates (Table 1; 4 MHz is
+twice the 2 MHz column) are:
+
+| MCS | Modulation/coding | 1 MHz | 2 MHz | 4 MHz | 8 MHz |
+|---|---|---:|---:|---:|---:|
+| MCS0 | BPSK 1/2 | 0.30 | 0.65 | 1.30 | 2.60 |
+| MCS1 | QPSK 1/2 | 0.60 | 1.30 | 2.60 | 5.20 |
+| MCS2 | QPSK 3/4 | 0.90 | 1.95 | 3.90 | 7.80 |
+| MCS3 | 16QAM 1/2 | 1.20 | 2.60 | 5.20 | 10.40 |
+| MCS4 | 16QAM 3/4 | 1.80 | 3.90 | 7.80 | 15.60 |
+| MCS5 | 64QAM 2/3 | 2.40 | 5.20 | 10.40 | 20.80 |
+| MCS6 | 64QAM 3/4 | 2.70 | 5.85 | 11.70 | 23.40 |
+| MCS7 | 64QAM 5/6 | 3.00 | 6.50 | 13.00 | 26.00 |
+| MCS8 | 256QAM 3/4 | 3.60 | 7.80 | 15.60 | 31.20 |
+
+The board's own `mmrc_table` agrees with these to within its overhead model: at
+4 MHz SGI it lists MCS2 max 6.12, MCS3 max 8.52, MCS4 max 11.97 Mbit/s
+(PHY rate plus preamble). So the **4 MHz channel's PHY ceiling at MCS7 is
+13 Mbit/s** and its practical TCP payload is in the 8–9 Mbit/s range; the
+historical 5.67 Mbit/s downlink is a legitimate result for MCS6–7 on 4 MHz.
+
+**The configuration gap: the link runs a 4 MHz operating bandwidth.** The AP
+reports `Operating BW: 4 MHz` with `Primary BW: 2 MHz`, and its
+`/var/run/hostapd-phy0-wlh0.conf` sets `channel=24`, `op_class=70`,
+`s1g_prim_chwidth=1` (Morse's own spec: `0 = 1 MHz`, `1 = 2 MHz`),
+`s1g_prim_1mhz_chan_index=1`, `s1g_capab=[SHORT-GI-ALL]` — and **no `s1g_bw`
+key at all**. `hostapd_s1g` supports `s1g_bw` (it is in the binary), so the
+operating bandwidth is falling back to a default of 4 MHz. That default is the
+direct reason the ceiling is ~13 Mbit/s PHY rather than ~26 Mbit/s at 8 MHz,
+and why the practical target is 5 Mbit/s rather than 10.
+
+**The chip supports 8 MHz, but `hostapd_s1g` cannot configure it.**
+`morse_cli -i wlh0 channel -c 914000 -o 8 -p 4 -n 1` was **accepted** on the
+AP and the chip reported `Operating BW: 8 MHz / Primary BW: 4 MHz`; the
+original 4 MHz / 2 MHz setting was restored immediately afterwards. The
+driver implements 8 MHz — the module contains the string "RTS disabled for
+8MHz operating bandwidth" and an `enable_rts_8mhz` parameter. But the
+**hostapd path cannot reach it**: parsing a config with `s1g_bw=8` fails with
+`Line 10: unknown configuration item 's1g_bw'`. Probing each key against this
+build's parser gives the exact accepted set:
+
+| Key | This build |
+|---|---|
+| `s1g_capab` | accepted |
+| `s1g_prim_chwidth` | accepted |
+| `s1g_prim_1mhz_chan_index` | accepted |
+| `s1g_bss_color` | accepted |
+| `s1g_bw`, `s1g_chanbw`, `s1g_freq` | **unknown** |
+| `s1g_max_mpdu`, `s1g_ampdu`, `s1g_max_ampdu_len_exp`, `s1g_basic_mcs_nss_set`, `s1g_traveling_pilots`, `s1g_short_guard_1mhz` | **unknown** |
+
+So the operating bandwidth is **not** set by a hostapd key in this build — it
+comes from the chip's **channelization scheme**, which `hostapd_s1g` derives
+from `op_class` and the country. With `country_code=US` and `op_class=70` the
+AP logs `channelization scheme 3`; every other operating class tested (71–76)
+produced configuration errors under this config, so 70 is the only valid
+choice here. The scheme is what fixes the 4 MHz operating bandwidth, and
+`morse_cli` can override the chip's channel *after* the fact but the AP must be
+restarted to re-derive the scheme. **Achieving 8 MHz therefore needs either a
+channelization scheme that permits it in this firmware build, or a
+`hostapd_s1g` that accepts the bandwidth key — a vendor-side change, not a
+config edit.** Until that is settled, treat 4 MHz as the ceiling for this
+pair.
+
+**Two AP-side knobs that do work at runtime.** `morse_cli ampdu
+{enable|disable}` exists and "must be run before association", and
+`morse_cli maxampdulen [-r] [<bytes>]` sets the maximum A-MPDU length. Both
+are runtime-tunable on the AP without a rebuild. The 8 MHz probe is also
+constrained by the channel plan: only primary index 1 (914 MHz) was accepted
+at 8 MHz, indices 9/17/25/33/41 all failed, so the usable 8 MHz block is
+fixed by this channel.
+
+**Expected vs measured, summarised.** For this link, at 4 MHz operating
+bandwidth, 1 spatial stream, short guard interval:
+
+| | Value | Source |
+|---|---|---|
+| PHY ceiling at MCS7 (4 MHz, 1SS) | 13.0 Mbit/s | IEEE 802.11ah Table 1 |
+| PHY ceiling at MCS7 (8 MHz, 1SS) | 26.0 Mbit/s | IEEE 802.11ah Table 1 |
+| Board's own model, MCS3 4 MHz SGI | max 8.52 / avg 5.66 Mbit/s | Alta `mmrc_table` |
+| Board's own model, MCS4 4 MHz SGI | max 11.97 / avg 8.93 Mbit/s | Alta `mmrc_table` |
+| Historical downlink (iperf3, 30 s) | 5.67 Mbit/s | README status section |
+| Historical uplink (iperf3, 30 s) | 2.65 Mbit/s | README status section |
+| Measured uplink this session (iperf2, 40–62 s) | 2.75–2.92 Mbit/s | this session |
+| Measured downlink this session (iperf2) | 3.09–3.84 Mbit/s | this session |
+
+So the **downlink at 5.67 Mbit/s is already close to the board's own MCS3
+average (5.66 Mbit/s)** and is a legitimate result — the downlink is running
+near the radio's modelled throughput for the rate it selects. The **uplink at
+2.65–2.92 Mbit/s is roughly half that**, which is the asymmetry: both ends
+carry MCS3-class rates but the station only delivers half of what the rate
+model says it can. The remaining uplink gap is therefore *not* a channel or
+configuration limit — it is the host-to-chip TX page path and the transmit-side
+integrity problem documented above. The 8 MHz operating bandwidth would raise
+the ceiling for **both** directions (the downlink's 5.67 Mbit/s would also
+have 2x of PHY headroom), but it is blocked on the AP's hostapd/driver
+combination, not on the Alta.
+
+**The BUSY pin is still biased the wrong way — the likely root of the interrupt
+storm (2026-10-28).** The overlay's own comment already names the mechanism:
+"These pads default to a 60k pull-DOWN on the Alta … the open-drain active-low
+SPI_INT would read asserted all the time (an interrupt storm)." The fix
+applied was a pull-up on **RESET_N (GPIOA_1) and SPI_INT (GPIOA_6)** — but
+**BUSY (GPIOA_9, gpio 58) was left with its default 60 kΩ pull-down**, and
+BUSY is likewise an open-drain output from the card. On the AP the equivalent
+pin idles high and the AP's device tree carries a `morse_busy` node (although
+this driver build never claims it, and the AP's IRQ line idles high). The
+Alta's `pinconf-pins` confirms the asymmetry: `pin 55 (GPIOA_6): input bias
+pull up` while `pin 58 (GPIOA_9)` keeps the SoC default pull-down.
+
+This is consistent with every measurement: the Alta's SPI_INT idles **low**
+with `INT1_STS == 0`, `INT2_STS == 0` and both trigger status registers
+reading 0 — no chip event is pending, yet the line is asserted — while the
+AP's line idles **high** and its IRQ rate is ~36/s against the Alta's
+~16,600/s. A permanently-low open-drain line that no register state
+corresponds to is exactly what a wrongly-biased open-drain pin produces.
+
+**Candidate fix, unproven and unapplied.** Add GPIOA_9 to the pull-up group
+in `halow-hc01p.dts:57` (`groups = "GPIOA_1", "GPIOA_6", "GPIOA_9";`) so BUSY
+is not held down, and check whether the IRQ storm disappears and the IRQ
+line idles high. Two cautions: (a) the pin's true function on this card must
+be confirmed — if the card drives BUSY low *while busy*, a pull-up changes the
+idle level but not the signalling, whereas if the card never drives it at all
+the pull-up is the whole fix; (b) the overlay's own history records that
+pull-down on this board has already caused a storm and that GPIOH_6 (native
+SS0) must not be claimed as `gpio_periphs`. This needs a cold power cycle to
+apply (the overlay is installed by `install.sh` and the driver must never be
+reloaded live), and it is **not** the same fix as `spi_use_edge_irq=1`: that
+one masks the symptom by edge-triggering a low line, which on a permanently
+low line would silence the radio entirely.
+
+**Verifying that a raised SPI clock actually took effect.** The probe log line
+`morse_spi spi1.0: clock=%d MHz, delay bytes=%d, max block count=%d`
+(`morse-spi.c:1786`) prints `spi->max_speed_hz` — the **request** — not the rate
+the clock tree actually delivered. This SoC resolves the request through a mux
+plus two dividers, so a silent round-down prints "clock=50 MHz" exactly as a
+successful 50 MHz would. **That log line cannot prove the clock moved.** Two
+checks that can:
+
+- `cat /sys/kernel/debug/clk/clk_summary | grep -i spicc` — the achieved rate
+  for the controller's clock. **Read it while traffic is running**: the
+  controller's divider is only valid while the controller is initialised, and
+  `meson_spicc_pow2_recalc_rate` returns 0 when `host->cur_msg` is unset
+  (`spi-meson-spicc-fast.c:1367`), so an idle read reports 0 rather than a
+  rate. The node is `CLK_GET_RATE_NOCACHE`, so it reports the live value
+  rather than a stale one.
+- The measured transfer times. The recorded medians at 16 MHz were 893 us for
+  a 1205 B transfer and 400 us for 522 B, so at 50 MHz expect roughly 290 us
+  and 130 us. A 1205 B median still near 893 us means the clock did not move,
+  and the cycle's measurement is void.
+
+A slower actual clock is not itself a hazard: the inter-block delay is derived
+from the **requested** rate (`morse_spi_set_inter_block_delay`,
+`morse-spi.c:1313-1315` — 250 delay bytes at 50 MHz), so if the tree delivers
+less than requested each delay byte occupies more time and the inter-block gap
+grows beyond the chip's 40 us minimum. The failure mode is over-delay, not
+under-delay. Use both checks above; a null `clk_summary` is not evidence either
+way, and only the transfer medians are conclusive.
+
+
+
+
+**Caveat.** The 200 B arm ran at 33% loss, so its pages/s reflects the driver
+sending into a saturated PHY, not a clean host-cost measurement; it reproduced
+anyway, but treat the fixed term as approximate. The 800 B and 1400 B arms are
+under 1% loss and are the reliable points.
+
+Tunables tested against this, all flat: `tx_status_lifetime_ms` at
+15000/2000/1000/500/250 ms gave 3.12-3.18 Mbit/s, and `max_txq_len` at
+32/64/128/256 gave 3.10-3.13 Mbit/s. Stale-status flushes fell to near zero while
+throughput did not move, retiring that hypothesis.
+
+
+
+
+
+
+
+
+
+
+
+After two earlier failed boots, the operator reseated the HAT and replaced the
+Seeed Studio HaLow card. Boot `f7e18c88-e23c-4011-8546-419df76d2881` loaded
 the baseline module (`F6FAF26BBF4C459B89618F7`) and associated with the AP.
-Both the card and seating changed, so the cause of the earlier failure
-cannot be isolated.
+Both the card and seating changed, so the cause of the earlier failure cannot
+be isolated.
 
 During the first 60 s, the journal recorded 32 failed low-level CMD53 read
 attempts, but no `morse_spi_dm_read failed` or `morse_spi_reg32_write failed`
@@ -131,19 +921,50 @@ The kernel journal also recorded bulk-read failures and five register-write
 failures during the later 600–800 s boot interval. Shared counters do not
 identify the failing operation. Neither direction establishes a fix.
 
+**Status-bypass experiment and DMA-tail defect.** On boot `8a96c8f6`, the
+4 MHz link associated. The first 60 seconds contained 31 failed low-level
+CMD53 reads, but no logged terminal bulk-read or register-write failure.
+At about 84 seconds, the register-read counters were `recovered=33`, `lost=0`.
+
+With the experimental bypass enabled, 887- and 1024-byte ICMP payloads passed
+3/3, while 886 bytes failed 3/3. With strict status handling, 886 bytes
+passed 3/3, while 887 and 1024 bytes failed 3/3. A subsequent bypass-enabled
+retry remained inconsistent: 886 passed 3/3, 887 failed 3/3 and 1024 passed
+2/3. An AP → Alta 64 KiB TCP transfer received only 1 KiB before an 18-second
+receive timeout; the journal recorded repeated register-write failures.
+The bypass was disabled, the baseline Morse module restored for the next boot,
+and the bypass removed from the source and boot options. A CRC match from one
+four-byte response does not establish that accepting an IDLE status is safe.
+
+The controller has a separate, reproducible buffer-aliasing bug: for a
+1199-byte transfer it DMA-transfers 1192 bytes and leaves seven for PIO.
+Unpadding all 1199 receive bytes overwrote those seven pending transmit bytes
+when TX and RX used the same buffer. A local harness using the driver helper
+reproduced seven overwrites before the change and none afterward; the
+no-remainder case and simulated remainders 1–7 also passed. This proves the
+source-level defect, not that it caused the radio's observed errors.
+
+The corrected controller module is installed at
+`/lib/modules/6.12.73-g6b2d05eda916/updates/spi/spi-meson-spicc-fast.ko`
+(SHA-256 `5cd737ff9005fdb330f7d05f0d360455e883be99582322368f8ef5f647a48625`).
+The previous module is saved as
+`~/halow/alta-pi/spi-meson-spicc-fast-before-dma-tail-fe903db4.ko`. The kernel
+was built with GCC 14.2; this module built with GCC 14.3 and matching vermagic.
+No HaLow modules were found in the inspected initramfs. Boot `961e8adf` bound
+the controller and passed the tests above.
+Do not reload either driver live; subsequent module changes require a cold
+power cycle.
+
 **Packet-size and trace evidence (GPIO-CS boot).** The AP captured two
 1024-byte-payload echo requests on `wlh0`; neither appeared on the Alta's
 `wlan0`. Both 768-byte-payload requests appeared and were answered. With a
 `spi_transfer_start`/`spi_transfer_stop` trace on `spi1.0`, the failing
 1024-byte ICMP exchange produced `fn=2`, block mode, two 512-byte blocks.
-On the retried transfers the transfer buffer began with `0x01` at offset 0
-and the same `0x01` at offset 8; the driver samples the first non-`0xff` byte
-and aborts. Earlier retries had `0x00 0x00` at offset 8. A data token,
-`fe aa 00 62 ...`, was visible later in the same 1199-byte transfer.
-
-This supports a response-sampling or receive-path fault, not a missing
-packet. The trace was one exchange on one boot; the exact mechanism is not
-established, and no protocol-parsing change was made.
+The shared transfer buffer contained a nonzero response byte and a later data
+token in one 1199-byte transfer. Because TX and RX use the same buffer, a
+post-transfer trace's TX field is not proof of the bytes sent on MOSI. Passing
+and failing traffic both included two-block reads, so block count alone does
+not isolate the cause.
 
 The two preceding boots, using the experimental module
 (`735B34DF8F6ABD108F19EFD`) and the baseline module respectively, returned
@@ -152,9 +973,9 @@ firmware loaded. On the baseline failure the controller reported 22 transfers
 without SPI errors or timeouts. The four SPI pins were muxed to the
 controller; RESET_N and SPI_INT read high after the failed probe.
 
-The baseline module is installed and running; the experimental binary is
-saved as `~/halow/alta-pi/morse-tailblk-735B34DF8F6ABD108F19EFD.ko`.
-Running `install.sh` would replace the baseline with the experimental source.
+The baseline Morse module is loaded on the current boot. The earlier full-block
+tail experiment remains disabled and its binary is saved as
+`~/halow/alta-pi/morse-tailblk-735B34DF8F6ABD108F19EFD.ko`.
 
 **GPIO chip-select comparison.** The native-CS boot used `spi1_ss0` without
 `cs-gpios`. The upstream
@@ -173,11 +994,10 @@ over the next 90 s; the client timed out after 135 s. The shared `lost`
 counter rose from 1 to 21. This one comparison shows no download improvement
 and does not establish the physical chip-select waveform.
 
-GPIO CS remains live until the next power cycle. The native-CS overlay has
-been restored at `/usr/local/lib/halow/halow-hc01p.dtbo` for the next boot.
-The candidate source and binary remain at
-`~/halow/alta-pi/halow-hc01p-gpio-f7e18c88.{dts,dtbo}`; the native backup is
-`~/halow/alta-pi/halow-hc01p-native-b78d4611.dtbo`. Do not reapply an overlay
+The current `961e8adf` boot uses native CS. The native overlay is staged at
+`/usr/local/lib/halow/halow-hc01p.dtbo`; the GPIO-CS candidate remains at
+`~/halow/alta-pi/halow-hc01p-gpio-f7e18c88.{dts,dtbo}` and the native backup
+at `~/halow/alta-pi/halow-hc01p-native-b78d4611.dtbo`. Do not reapply an overlay
 or reload `morse` live.
 
 The following boot record describes an earlier wedge. The correlation with

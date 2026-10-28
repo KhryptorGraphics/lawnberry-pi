@@ -772,6 +772,86 @@ exit:
 	return -EPROTO;
 }
 
+#if KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE
+/*
+ * Upstream Morse Micro spi.c polls MISO until the chip has released it after
+ * a CMD53 write (morse_spi_wait_chip_ready). This fork predates that fix, so
+ * the next command is issued while the chip still drives MISO low.
+ *
+ * Upstream's comment quotes a ~256us ceiling at 50MHz (8 bytes = 1.28us per
+ * poll, 200 polls). At this board's 16MHz the same 8-byte poll costs ~4us, so
+ * 200 polls is a ~800us ceiling. Each poll also goes through
+ * morse_spi_xfer(), which applies spi_pre_xfer_delay_us per iteration, so
+ * that delay multiplies the ceiling when it is non-zero.
+ */
+static uint spi_chip_busy_poll_bytes = 8;
+module_param(spi_chip_busy_poll_bytes, uint, 0644);
+MODULE_PARM_DESC(spi_chip_busy_poll_bytes,
+		 "Bytes clocked per chip-BUSY poll (0 disables the poll)");
+
+static uint spi_chip_busy_max_polls = 200;
+module_param(spi_chip_busy_max_polls, uint, 0644);
+MODULE_PARM_DESC(spi_chip_busy_max_polls,
+		 "Maximum chip-BUSY polls per CMD53 write before giving up");
+
+static uint spi_chip_busy_polls;
+module_param(spi_chip_busy_polls, uint, 0444);
+MODULE_PARM_DESC(spi_chip_busy_polls, "Chip-BUSY poll iterations performed (counter)");
+
+static uint spi_chip_busy_waits;
+module_param(spi_chip_busy_waits, uint, 0444);
+MODULE_PARM_DESC(spi_chip_busy_waits, "CMD53 writes that had to wait for the chip (counter)");
+
+static uint spi_chip_busy_timeouts;
+module_param(spi_chip_busy_timeouts, uint, 0444);
+MODULE_PARM_DESC(spi_chip_busy_timeouts, "CMD53 writes whose chip wait hit the poll ceiling (counter)");
+
+/* Bounds on the runtime-tunable poll parameters. mspi->data is MM610X_BUF_SIZE
+ * bytes, so poll_bytes must never exceed it, and max_polls holds the shared
+ * SPI bus mutex, so an unbounded value would stall all traffic.
+ */
+#define SPI_CHIP_BUSY_POLL_BYTES_MAX	64
+#define SPI_CHIP_BUSY_MAX_POLLS_MAX	2000
+
+/**
+ * morse_spi_wait_chip_ready() - Poll MISO until the chip is ready after a CMD53 write.
+ * @mspi: Morse SPI structure containing the shared data buffer and SPI transfer state.
+ *
+ * After a CMD53 write the chip holds MISO=0 while committing received data
+ * internally. The SDIO SPI protocol requires MISO to return to 0xFF before the
+ * next command is issued. Clocks spi_chip_busy_poll_bytes-byte bursts of 0xFF
+ * and scans the received bytes for 0xFF (MISO released). Repeats up to
+ * spi_chip_busy_max_polls times before giving up.
+ *
+ * Both parameters are clamped here because they are writable at runtime.
+ *
+ * @ret: 0 if MISO returned to 0xFF (chip ready), else error code
+ */
+static int morse_spi_wait_chip_ready(struct morse_spi *mspi)
+{
+	unsigned int poll_bytes = min(spi_chip_busy_poll_bytes,
+				      SPI_CHIP_BUSY_POLL_BYTES_MAX);
+	unsigned int max_polls = min(spi_chip_busy_max_polls,
+				    SPI_CHIP_BUSY_MAX_POLLS_MAX);
+	unsigned int i;
+
+	for (i = 0; i < max_polls; i++) {
+		unsigned int j;
+
+		memset(mspi->data, 0xFF, poll_bytes);
+		if (morse_spi_xfer(mspi, poll_bytes))
+			return -EIO;
+
+		spi_chip_busy_polls++;
+		for (j = 0; j < poll_bytes; j++) {
+			if (mspi->data[j] == 0xFF)
+				return 0;
+		}
+	}
+	return -ETIMEDOUT;
+}
+#endif
+
 static int morse_spi_cmd53_write(struct morse_spi *mspi, u8 fn, u32 address, u8 *data, u16 count,
 				 u8 block)
 {
@@ -872,6 +952,45 @@ static int morse_spi_cmd53_write(struct morse_spi *mspi, u8 fn, u32 address, u8 
 		if (!cp)
 			goto exit;
 	}
+
+#if KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE
+	/*
+	 * After the last block's data-response token, the chip holds MISO=0 while
+	 * committing data internally. The next command must not be issued until
+	 * MISO returns to 0xFF. Upstream Morse Micro spi.c waits for this; this
+	 * fork did not, so the next CMD53 can be issued while the chip is still
+	 * committing the previous one. Whether that is what causes this board's
+	 * CMD53 read failures at fn=1 0x6050 is untested, and its effect on the
+	 * interrupt storm is untested too.
+	 */
+	while (cp < end && *cp != 0xFF)
+		cp++;
+
+	if (cp == end && spi_chip_busy_poll_bytes) {
+		/* Chip still busy past the captured window; poll until MISO returns to 0xFF. */
+		spi_chip_busy_waits++;
+		if (morse_spi_wait_chip_ready(mspi)) {
+			spi_chip_busy_timeouts++;
+			/* Report at most once every 64 timeouts: this can fire per
+			 * transaction and would otherwise flood the log.
+			 */
+			if ((spi_chip_busy_timeouts & 0x3f) == 1)
+				dev_err(&mspi->spi->dev,
+					"%s: Chip busy timeout after CMD53 write\n",
+					__func__);
+			/* Deliberately do NOT fail the write. morse_spi_find_data_ack()
+			 * already succeeded, so the chip acknowledged the data and
+			 * only its internal commit is outstanding; the poll has
+			 * already given it the ceiling. Upstream returns an error
+			 * here, which would discard an acknowledged write and
+			 * could fail CMD63 init - and on this board the radio is
+			 * the only management path. This is the one deliberate
+			 * deviation from upstream in this backport; the counters
+			 * record it so it can be revisited.
+			 */
+		}
+	}
+#endif
 
 	return count;
 
