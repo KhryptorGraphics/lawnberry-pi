@@ -537,8 +537,37 @@ destroys driver evidence), and continues. The counters record it so the
 behaviour can be revisited once real numbers exist.
 
 `morse-debug.conf` now sets `spi_chip_busy_poll_bytes=8 spi_chip_busy_max_polls=200`.
-**This is a hypothesis, not a proven fix, and it has never been compiled or
-run.** It predicts fewer CMD53 failures at `fn=1 0x6050` and a lower AP-side
+
+**The backport compiles.** The two added hunks were spliced into upstream
+`MorseMicro/morse_driver` at tag `mm6108-2.0.1` — the exact base this fork
+derives from (`MORSE_VERSION = "0-rel_mm6108_2_0_1_2026_Jun_11"`) — and built
+against real Morse headers and the real tree Makefile:
+
+```sh
+git clone --depth 1 --branch mm6108-2.0.1 https://github.com/MorseMicro/morse_driver.git
+cd morse_driver && git submodule update --init mmrc-submodule
+# splice the two hunks from this repo's morse-spi.c into spi.c, then:
+make -C /lib/modules/$(uname -r)/build M=$PWD CC=gcc \
+  KCFLAGS="-Wno-error=cpp -Wno-error=missing-prototypes" \
+  CONFIG_WLAN_VENDOR_MORSE=m CONFIG_MORSE_SPI=y CONFIG_MORSE_USER_ACCESS=y \
+  CONFIG_MORSE_VENDOR_COMMAND=y CONFIG_MORSE_COUNTRY=US \
+  CONFIG_MORSE_POWERSAVE_MODE=0 spi.o
+```
+
+`spi.o` builds, and the object contains all five new parameters
+(`__param_spi_chip_busy_{poll_bytes,max_polls,polls,waits,timeouts}`). The
+build emits five diagnostics — two warnings (`SPI_CONTROLLER_ENABLE_CS_GPIOD`
+undefined, and missing prototypes for `morse_spi_init`/`morse_spi_exit`) —
+and the **unmodified** upstream file produces the same five, so the backport
+adds none. The two warning classes are pre-existing upstream issues that need
+the tree's own build flags, not defects in this change.
+
+Caveat: this was built against a 6.8 kernel's headers on the workstation, not
+against the Alta's `6.12.73-g6b2d05eda916`. It is a compile and warning
+check of the new code, not proof that the board's build succeeds.
+
+**This is still a hypothesis, not a proven fix: it has never been run on the
+board.** It predicts fewer CMD53 failures at `fn=1 0x6050` and a lower AP-side
 uplink FCS-failure fraction; it may also move the interrupt rate, since a
 command issued into a busy chip can leave the chip asserting SPI_INT. If it
 changes nothing, the one-skb-per-page TX path remains the ceiling and the next
@@ -553,6 +582,26 @@ ones the write path must move regardless: the AP's `RX MPDUs with FCS fail`
 (baseline ~1,700 per 40 s during upload), the AP-side received bytes per
 second, and the `spi_transfer_start`/`stop` medians against the recorded
 893 us at 1205 B and 400 us at 522 B.
+
+**Two changes ship in the same cold cycle, with distinct signatures.** Both
+are in the modules `install.sh` builds, and each targets a different part of
+the same host→chip write path, so a single cycle can still attribute them:
+
+| Change | File | Signature if it is the cause |
+|---|---|---|
+| DMA-tail aliasing fix (was documented as shipped but was not in the tree) | `spi-meson-spicc-fast.c` | The AP-side uplink **FCS-failure fraction** falls; the chip-BUSY counters stay at zero |
+| Chip-BUSY wait backport | `morse-spi.c` | The **failed-CMD53 count at `fn=1 0x6050`** and the three chip-BUSY counters move |
+
+The first fix is `meson_spicc_unpad_data()` copying `spicc->words` words when
+only `spicc->words - spicc->words_remain` had actually been received, so the
+PIO tail of the shared buffer was handed to the chip with stale content. That
+is a direct mechanism for the observed symptom: a corrupted page while the
+emitted frame stays structurally valid — intact preamble, bad payload — so the
+AP sees FCS failures while the Alta's own receive counters stay clean, and it
+is uplink-specific because it is on the host→chip write path. The README
+described this fix as one of the driver's shipped changes, but it was not in
+the tree until now, so the earlier soak results are not reproducible from the
+committed source. It has never been compiled or run either.
 
 The per-interface `iw dev wlan0 set txpower` probe was not a valid power test:
 interface readback stayed at 12 dBm even after requesting 28 dBm or auto.
@@ -703,10 +752,12 @@ whether `wpa_supplicant` started and attempted to associate — not on the AP.
 one frame in that time (1,642,387 → 1,642,388), no station entry exists, and
 the board answers neither its old IPv4 lease nor its IPv6 link-local. Sweeping
 the AP across 24 channel/bandwidth combinations (1 MHz indices 1/9/17/25/33/41
-at operating BW 2/4/8 MHz) produced **no frames at all**, so the board is not
-merely on a different channel or operating class: it is powered off. The AP
-was left exactly as found (4 MHz / 2 MHz / index 1, `s1g_bw=4`, 0 beacon
-failures, `health check: success`, 2.4 GHz uplink at MCS7).
+at operating BW 2/4/8 MHz) produced **no frames at all**. So the board is
+**not on the air in any channel the AP can tune to**; from the AP side a
+powered-off board, a wedged radio and a failed boot are indistinguishable, so
+the next step is to power it on and read its console. The AP was left exactly
+as found (4 MHz / 2 MHz / index 1, `s1g_bw=4`, 0 beacon failures,
+`health check: success`, 2.4 GHz uplink at MCS7).
 
 **The board was never changed.** The `spi_clock_speed` edit was never applied
 to it — it still carries 16 MHz — and no BCF, `spi_use_edge_irq`, or module

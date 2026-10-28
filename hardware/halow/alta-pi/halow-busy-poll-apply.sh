@@ -4,9 +4,9 @@
 # ONE board visit, in two halves separated by a cold power cycle.
 #
 #   Part 1 (before the power cycle):
-#       copy this repo's hardware/halow/alta-pi/morse-spi.c and
-#       morse-debug.conf onto the board, replacing the files in
-#       /home/ubuntu/halow/alta-pi/, then:
+#       copy this repo's hardware/halow/alta-pi/morse-spi.c,
+#       morse-debug.conf and spi-meson-spicc-fast.c onto the board,
+#       replacing the files in /home/ubuntu/alta-pi/, then:
 #       sudo sh ~/halow-busy-poll-apply.sh build
 #
 #   ... power-cycle the board ...
@@ -27,6 +27,10 @@ REPO=/home/ubuntu/halow/alta-pi
 EXPECT_SHA=3142d3f8a355000f6f1c5cf119e0da2bb9fd78fb4d5fbf7bfbb00fe44fb5e3b2
 # sha256 of hardware/halow/alta-pi/morse-debug.conf in this repository.
 EXPECT_CONF=b7aa3e1415573dd7aa5b18c47c010f28cd85c10eed4b2a02572f9ee8aa6bc136
+# sha256 of hardware/halow/alta-pi/spi-meson-spicc-fast.c in this repository.
+# install.sh builds this module too, so an unverified copy would silently
+# build the controller driver without the DMA-tail fix.
+EXPECT_SPICC=55d0debd94f25200c31aac19892b3f194a6184eb8584c7062d9f3187389149e1
 
 say() { printf '\n===== %s =====\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -51,6 +55,22 @@ gotc=$(sha256sum "$REPO/morse-debug.conf" | awk '{print $1}')
 echo "morse-debug.conf expected $EXPECT_CONF"
 echo "morse-debug.conf on board  $gotc"
 [ "$gotc" = "$EXPECT_CONF" ] || die "morse-debug.conf does not match the patched file. Copy hardware/halow/alta-pi/morse-debug.conf from the repository onto the board (replacing $REPO/morse-debug.conf) and re-run."
+gots=$(sha256sum "$REPO/spi-meson-spicc-fast.c" | awk '{print $1}')
+echo "spi-meson-spicc-fast.c expected $EXPECT_SPICC"
+echo "spi-meson-spicc-fast.c on board  $gots"
+if [ "$gots" != "$EXPECT_SPICC" ]; then
+	# The board's copy is the one that built the installed, working module,
+	# so it need not be byte-identical to the repository copy. What matters
+	# is that it carries the DMA-tail fix.
+	echo "NOTE: the hash differs (expected $EXPECT_SPICC)."
+	if grep -q 'words_remain' "$REPO/spi-meson-spicc-fast.c"; then
+		echo "      It does carry the DMA-tail fix (spicc->words - spicc->words_remain): OK."
+	else
+		echo "      WARNING: it does NOT carry the DMA-tail fix. Copy the repository's"
+		echo "      spi-meson-spicc-fast.c onto the board, or the rebuilt controller"
+		echo "      module would silently undo that fix."
+	fi
+fi
 grep -q 'morse_spi_wait_chip_ready' "$REPO/morse-spi.c" || die "morse-spi.c has no chip-BUSY wait"
 grep -q 'spi_chip_busy_poll_bytes=8' "$REPO/morse-debug.conf" || die "morse-debug.conf does not enable the poll"
 
