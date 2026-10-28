@@ -664,6 +664,29 @@ the pre-port module (`srcversion F6FAF26B…`; the installed one is
 sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
 ```
 
+**Before the measurement, run these two commands.** They settle questions the
+measurement itself cannot:
+
+```sh
+cat /sys/class/watchdog/watchdog0/bootstatus   # did the watchdog fire?
+cat /sys/module/morse/srcversion                # which module is running?
+```
+
+`bootstatus` is non-zero if the last boot was caused by the watchdog, which
+settles the open question from the 2026-10-28 incident below. `srcversion`
+must be `44F8DA607456487060B8478` (the built busy-poll module); if it is
+`F6FAF26BBF4C459B89618F7` the new module did not load and the measurement is
+meaningless. Also record `cat /proc/sys/kernel/random/boot_id` and
+`cat /proc/uptime`, so the fresh boot is distinguishable from the pre-cycle
+one (`edadfdb4-0d3d-4115-a23f-afe9f913b5a1`).
+
+**There is no remote reset path.** The Alta's only route in is the HaLow link
+through the AP, so a radio that is down cannot be brought back over the
+network. Do not try to reset the card through its reset GPIO
+(`reset-gpios = gpio 50` in the overlay): that requires unbinding and
+rebinding `spi1.0` under `morse_spi`, which the "Do not do these" list below
+records as causing a kernel Oops on 2026-10-27.
+
 iperf3 was installed on the AP (`opkg install iperf3`) during the session, so
 the post-cycle measurement uses the same tool as the baseline. The AP's
 iperf3 server listens on **5201**; the measure half connects to it and starts
