@@ -1437,10 +1437,13 @@ options morse spi_clock_speed=16000000 default_cmd_timeout_ms=3000 spi_dump_init
 The two `spi_chip_busy_*` options are the chip-BUSY poll added by the
 backport in `morse-spi.c`. **Omitting them disables the poll**, so a boot
 without them measures the pre-port behaviour and not the port. This
-configuration is **untested** — the backport has never been compiled or run —
-so the block above is "what to install", not "what was measured". The last
-*measured* configuration is the same string without the two `spi_chip_busy_*`
-options.
+configuration is **untested**: the *chip-BUSY backport* has never been run on
+the board, and has never been compiled against the board's own tree. (The
+DMA-tail fix in `spi-meson-spicc-fast.c` is a different matter — it was
+compiled, installed and soaked on the board; it was only missing from this
+repository's source.) So the block above is "what to install", not "what was
+measured". The last *measured* configuration is the same string without the
+two `spi_chip_busy_*` options.
 
 The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so
 **read the address at runtime** (`ip -4 -o addr show wlan0`), never hard-code it.
