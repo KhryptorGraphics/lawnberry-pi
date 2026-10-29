@@ -174,6 +174,19 @@ so any change ships to every future install.
 
 **Do not modify the AP's hostapd configuration.** Out of scope.
 
+**Budget the load, and run the decisive measurement first.** The board has now
+wedged **twice under sustained upload** — once after ~160 s, once after ~90
+minutes of near-continuous transfer. So: run the **tracepoint bus-occupancy
+split first**, on a freshly cycled board, before any other experiment; keep
+the transfer load light while doing it; and do not run long campaigns. A
+measurement that needs a live board is worth more than another throughput
+number.
+
+**Never run overlapping transfers against the AP's single iperf3 server.**
+Failures then read as `Connection reset by peer` or `the server is busy
+running a test`, and look exactly like a link wedge. **One client at a time**,
+and verify the server plus an ICMP ping before believing any transfer number.
+
 **`halow-link-watch` cannot be pointed at this board.** Its unit requires
 `/sys/class/net/halow0` and its default interface is `halow0`, while this board's
 radio is `wlan0` — so it cannot run here, by construction. Do not set
@@ -188,12 +201,24 @@ bench earlier and came back on boot `f74ca13f-58f2-4a0b-af2f-c4061f2864bd` with
 the backport **loaded** (running `srcversion` = installed `srcversion` =
 `44F8DA607456487060B8478`, all five `spi_chip_busy_*` parameters present), and
 the measure script was re-pushed and hash-verified at `6957fa3e…`. It then
-**wedged again at ~00:45**, after a continuous 40 s upload.
+**wedged again at ~00:45**, after **~90 minutes of near-continuous** upload
+(repeated 40 s windows at 227 pages/s). The first outage followed ~160 s of
+continuous upload.
 
 **The wedge is a reproducible failure mode (2 of 2).** Both outages followed
-continuous uploads; neither was caused by a reset attempt, neither happened at
-idle, and the poll was ON (8) both times. The AP-side fingerprint — recognise
-it instantly:
+continuous uploads; neither was caused by a reset attempt, and neither happened
+at idle. **The poll setting differed between the two outages** — the first
+ran the **pre-port** build (`srcversion F6FAF26B`, which has no
+`spi_chip_busy_poll_bytes` parameter at all), the second ran the ported build
+with `poll_bytes=8` — so **neither the poll nor the backport is the trigger**.
+Two different driver builds, the same wedge, both after sustained traffic.
+
+The durations differ too, and that matters for budgeting: the **first**
+followed ~160 s of continuous upload, the **second** followed **~90 minutes of
+near-continuous** upload (repeated 40 s windows at 227 pages/s). The second
+outage was therefore not a single burst — it was sustained load.
+
+The AP-side fingerprint — recognise it instantly:
 
 | Signal | Value when wedged |
 |---|---|
@@ -285,7 +310,7 @@ at a time**: the AP's iperf3 serves one client, and overlapping clients produce
 `Connection reset by peer` or `the server is busy running a test`, which look
 exactly like a link wedge.
 
-### 1. Characterise the oscillation and the spread — this is now the main task
+### 1. Characterise the oscillation and the spread (criterion F)
 
 The link's own spread on a **fixed configuration** is **2.67–3.11 Mbit/s** —
 wider than any effect being chased, and the carrier oscillates between rate
@@ -318,7 +343,7 @@ which row carries each time alongside the throughput. The questions:
 - **Is the guard-interval switch itself the event to explain?** If it is, then
   the fix is to stop it oscillating, not to change the rate.
 
-### 2. Move the retry gap on the carried rate — this is now the primary target
+### 2. Decide what occupies the ~84 % — the storm, or airtime
 
 The bus and the page handoff are **both retired as the ceiling, with
 arithmetic** (measured 2026-10-28 over a 40 s upload):
@@ -348,14 +373,19 @@ double-counts level-triggered re-fires). Either way the split is unknown:
 **That split is the next thing to measure — and it needs no AP cooperation and
 no power cycle, but it DOES need a board that stays up.** The wedge has now
 happened twice under sustained upload, so **run this measurement first**, on a
-freshly cycled board, before any other experiment. The tracepoints exist on
-this board: `/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
-`.../spi_transfer_stop` (the kernel's generic SPI provider, so they fire for
-the morse driver's transfers too), with `available_filter_functions` listing
-`spi_transfer_start` for module-level filtering. Pair them, bucket by `len=`,
-and sum the durations over one 40 s upload. Small reads dominate → the storm;
-payload idle gaps dominate → the retry gap. **Until it is measured, do not
-attribute the 84 % to either.**
+freshly cycled board, before any other experiment, and keep the load light.
+
+The tracepoints exist on this board —
+`/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
+`.../spi_transfer_stop`, the kernel's generic SPI provider. The README's
+**earlier transfer-duration histograms** were built from these same
+tracepoints and their `len=` field, so they do fire for this driver — **but
+verify it on the first capture**: the count of **paired transfers must be in
+the thousands**, not zero. A provider that does not fire yields an empty
+histogram, which would be misread as "no bus contention". Pair them, bucket
+by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
+the storm; payload idle gaps dominate → the retry gap. **Until it is
+measured, do not attribute the 84 % to either.**
 
 Either way the quantity to watch is the **retry gap on the carried row**,
 readable on the Alta alone:
@@ -417,8 +447,8 @@ open-drain line asserted while its own status registers read 0.
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the bus and the page handoff are **not** the ceiling; the remaining ~84 % is **unmeasured** | **measure the split** — pair `spi_transfer_start`/`stop` by `len=` over one 40 s upload: small reads dominate → the storm; payload idle gaps dominate → the retry gap |
-| Retry gap high on MCS3, low on MCS2, and the controller climbs to MCS3 anyway | the controller is above the link's real capacity at that rate | **why does it climb** — read `Evidence`/`Average` on the active MCS3 row; is its probe evidence corrupted? |
+| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic; the remaining ~84 % of wall clock is **unmeasured** | **do not re-test** the page handoff or the clock. **Measure the split** — pair `spi_transfer_start`/`stop` by `len=` over one 40 s upload: small reads dominate → the storm; payload idle gaps dominate → the retry gap |
+| Retry gap high on MCS3 (~17–22 %), low on MCS2 (~4.5 %), and the controller climbs to MCS3 anyway | the retry gap **is** the primary target — it is what the Mbit/s measures, and the MCS3/MCS2 difference says the loss is in the **air**, not the host path | **why does it climb** — read `Evidence`/`Average` on the *active* MCS3 row; is its probe evidence corrupted? The bus-occupancy split above decides whether the storm is the shared cause |
 | Carrier switches rows; throughput varies 2.2–3.16 Mbit/s and the dip's timing relative to the switch is **unmeasured** | the oscillation is a candidate, not yet a cause | **measure first**: does the throughput dip coincide with a row switch, or with the guard-interval switch? |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 

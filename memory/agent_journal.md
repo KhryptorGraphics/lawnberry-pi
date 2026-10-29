@@ -673,3 +673,32 @@ bucketed by len= - IS measurable, and it is the measurement that decides whether
 on the air or on the storm. It needs no AP cooperation and no power cycle, but it does need a
 board that stays up, so it must be run FIRST on the next fresh cycle, before any other
 experiment.
+
+Correction to the wedge record (2026-10-29 ~01:05): I had written that "the poll was ON (8) both times" for
+the two outages. That is false and it inverted the strongest evidence. The FIRST outage (2026-10-28
+~22:40) ran the PRE-PORT build - srcversion F6FAF26B - which has no spi_chip_busy_poll_bytes
+parameter at all; the backport was installed on disk but not loaded until the bench power cycle. The
+second outage ran the ported build with poll_bytes=8. So the poll setting DIFFERED between the two
+outages, which is stronger support for the traffic-driven reading, not weaker: two different driver
+builds, the same wedge, both after sustained upload, neither caused by a reset. Corrected in README
+and GOAL.
+
+Also corrected: the durations. The first outage followed ~160 s of continuous upload; the second
+followed ~90 MINUTES of near-continuous upload (repeated 40 s windows at 227 pages/s) - not "a
+continuous 40 s upload" as I wrote. The actionable part of a 2-of-2 failure mode is how much traffic
+it takes, and it tells the next session to budget load and run the decisive measurement FIRST.
+
+Also softened: the tracepoints. Listing events/spi/ shows the kernel's generic SPI provider exposes
+spi_transfer_start/stop; it does NOT by itself show they fire for the morse driver's transfers. The
+evidence that they do is the README's earlier transfer-duration histograms, which were built from
+these same tracepoints and their len= field. Both documents now say that, and add the sanity check
+for the first capture: the count of PAIRED transfers must be in the thousands, not zero - a provider
+that does not fire yields an empty histogram that would be misread as "no bus contention".
+
+Also: the goal prompt's step-2 heading said "Move the retry gap ... primary target" while its body
+said the split must be measured first and the 84 % must not be attributed to either. Retitled to
+"Decide what occupies the ~84 % - the storm, or airtime", with the retry gap and the page handoff
+as the outcomes of that decision rather than the starting assumption. The decision table now has
+the MCS3 retry-gap row back (the retry gap IS the primary target, once the split says the loss is
+in the air), and a row recording that the TX page path and the 16 MHz clock are RULED OUT by
+arithmetic and must not be re-tested.

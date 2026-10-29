@@ -816,9 +816,10 @@ different row** — which is why the row must be recorded with every number.
 
 ### The wedge is reproducible, and it follows sustained traffic
 
-**Second occurrence, 2026-10-29 ~00:45** (the first was 2026-10-28 ~22:40,
-after ~160 s of continuous upload). The AP-side fingerprint, which lets the
-next session recognise it instantly:
+**Second occurrence, 2026-10-29 ~00:45**, after **~90 minutes of
+near-continuous** upload (repeated 40 s windows at 227 pages/s). The first was
+2026-10-28 ~22:40, after **~160 s** of continuous upload. The AP-side
+fingerprint, which lets the next session recognise it instantly:
 
 | Signal | Value in the wedged state |
 |---|---|
@@ -832,10 +833,14 @@ next session recognise it instantly:
 
 **The association survives while the radio stops carrying traffic.** That is
 the documented wedge signature, and it is now a **reproducible failure mode
-(2 of 2)**: both outages followed continuous 40 s uploads, neither was caused
-by a reset attempt, and neither happened at idle. It does **not** follow the
-poll setting (the poll was ON, 8, at the time) and it is **not** the
-`/dev/watchdog` attempt.
+(2 of 2)**: both outages followed sustained upload, neither was caused by a
+reset attempt, and neither happened at idle. **The poll setting differed
+between the two outages** — the first ran the **pre-port** build
+(`srcversion F6FAF26B`, which has no `spi_chip_busy_poll_bytes` parameter at
+all), the second ran the ported build with `poll_bytes=8` — so **neither the
+poll nor the backport is the trigger**. Two different driver builds, the same
+wedge, both after sustained traffic. It is **not** the `/dev/watchdog` attempt
+either.
 
 **Consequence for the plan.** The tracepoint split in step 2 (below) is the
 measurement that distinguishes "the host waits on the air" from "the storm
@@ -845,12 +850,15 @@ the board's traffic load low while doing it.
 
 **The split is measurable: the tracepoints exist.**
 `/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
-`.../spi_transfer_stop` are present on this board (the kernel's generic SPI
-provider, so they fire for the morse driver's transfers as well), with
-`available_filter_functions` listing `spi_transfer_start` for module-level
-filtering. Pair them, bucket by `len=`, and sum the durations over one 40 s
-upload: **small reads dominate → the storm; payload idle gaps dominate → the
-retry gap.**
+`.../spi_transfer_stop` are present on this board — the kernel's generic SPI
+provider. The README's **earlier transfer-duration histograms** (893 µs at
+1205 B, 400 µs at 522 B) were built from these same tracepoints and their
+`len=` field, so they do fire for this driver — but **verify that on the first
+capture**: the count of **paired transfers must be in the thousands**, not
+zero. A provider that does not fire yields an empty histogram, which would be
+misread as "no bus contention". Pair them, bucket by `len=`, and sum the
+durations over one 40 s upload: **small reads dominate → the storm; payload
+idle gaps dominate → the retry gap.**
 
 **The bus is not the ceiling, and the TX queue is not full either (measured
 2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
