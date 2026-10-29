@@ -896,13 +896,41 @@ was index 23 (MCS3, 4 MHz SGI)** — the `A`-marked row, whose counters moved
 | `Data Tx` pages | 12,919; `Queue stop` 241 (**1.9 %**); `Page write fail` **0** |
 | chip-BUSY after | waits 13,008, polls 13,009, **timeouts 0** |
 
-**So the controller believes MCS3-SGI is fully supported (`Evidence = 100`)
-and rates it at `Average = 80`, while the row's true success ratio is
-84.6 %.** That is a 5-point optimism gap, and it is the same kind of
-mismatch seen on the MCS2 row earlier (`Average = 96` against 95.5 % — accurate
-there). **On MCS3 the controller's view is wrong; on MCS2 it is right.** That
-asymmetry is the remaining unexplained piece of "why does the controller climb
-into a rate where one frame in five is retried".
+**What is measured, and nothing more:** the driver's probability estimate
+`prob` for the carried MCS3-SGI row was **80**, while that row's cumulative
+success ratio was **84.6 %** — the estimate sits *below* the observed ratio.
+There is no optimism gap to explain here; the MCS2 comparison (`prob = 96`
+against 95.5 %) was a near-coincidence. What the MCS3 row does show is a
+**21.2 % retry gap on the rate the controller chose**, which is the thing
+still to explain.
+
+> **Column names in this table are misleading — read them from the driver.**
+> `mmrc_debugfs.c` prints the columns as `SS MCS BW Guard Selection Index
+> Evidence Average Retry Success Attempt Success Attempt Success Fail`, and
+> fills them with `evidence`, `prob`, `sent - sent_success`, `sent_success`,
+> `sent`, `total_success`, `total_sent`, `back_mpdu_success`,
+> `back_mpdu_failure` in that order. **The column headed "Average" therefore
+> prints `prob` — the controller's success probability — not a throughput
+> average**, and the one headed "Retry" prints `sent - sent_success`.
+> Cross-checked against `mmrc_table`, where index 22 shows `probability 89`
+> and the abridged table's "Average" column reads 89. **Read the model's own
+> row for the rate actually carried** rather than a remembered constant: MCS3
+> 4 MHz SGI (index 23) is **5.97 Mbit/s** average, MCS3 4 MHz LGI (index 22)
+> is **5.41**.
+
+**The `Selection` letters are a controller decision, not a traffic indicator.**
+From the same source: `A` is written when the row is `tb->best_tp.index` (the
+controller's chosen throughput-optimal rate), `B` is `second_tp`, `C` is
+`baseline`, `L` is `current_lookaround_rate_index` (the look-around probe row).
+So `A` moving means **the controller re-selected**, and `L` marks the row the
+probe is currently using. **And it re-selects on idle probe evidence alone**
+— the sequence above. `L` was index 28 (MCS4 LGI) throughout, gathering only
+~1 attempt per sample, while `A` moved between 23, 29 and 17.
+
+**Consequence for reading the carrier: use the row whose `total_sent` moves
+during a transfer, never the `A` marker.** At idle the marker can sit on a
+row that has carried nothing (index 29 held 336 attempts against index 23's
+11,497), and it moves without any payload being carried.
 
 **The denominator for criterion E is now measured**: the carrier was MCS3
 4 MHz **SGI**, whose model average in `mmrc_table` is **5.98 Mbit/s**. The
@@ -911,10 +939,31 @@ average for the rate carried — and **80 %** of what the *MCS2* row (4.49)
 would have allowed. The storm's cost is the difference between those two
 numbers, and the retry gap accounts for the rest.
 
-**Both rate snapshots show the carrier did not move** across this 25 s
-(index 23 both before and after), so the oscillation is not visible on this
-boot over a short window — the earlier index 17/22/23 variation was across
-*different boots and sessions*, not within one window.
+**The carrier DOES move within a boot, and it needs no traffic to do it.**
+Four rate tables spanning ~2 minutes on this boot, with **no user transfer at
+all** (the idle IRQ held at 16,787/s throughout):
+
+| Time | `A` row (the controller's selection) | that row's totals |
+|---|---|---|
+| 00:51:15 | idx 23 (MCS3 SGI), `prob` 80 | 9,713 / 11,481 |
+| 00:52:15 | idx 29 (MCS4 SGI) | 84 / 336 |
+| 00:52:37 | idx 23 (MCS3 SGI), `prob` 63 | 9,727 / 11,497 |
+| 00:53:23 | **idx 17 (MCS2 SGI)**, `prob` 100 | 1,294 / 1,361 |
+
+So within two idle minutes the selection went **23 → 29 → 23 → 17**, and the
+**carrier's counters followed it** (index 23 froze at 9,727/11,497 while index
+17's rose). Note also that index 23's `prob` **fell 80 → 63** as its retry gap
+grew. **The rate controller re-selects on probe evidence alone, with the link
+idle — and it moves the payload with it.**
+
+**So the run-to-run throughput spread is plausibly a rate-selection effect.**
+The link carries MCS3 at 5.97 Mbit/s of model average (SGI, index 23), MCS3
+LGI at 5.41 (index 22), or MCS2 SGI at 4.49 (index 17) — **read the model's
+own row for the rate actually carried**; the three differ by 25 % in the
+target.
+
+**Criterion E's denominator must be re-read per window**, and every throughput
+number must carry the carried row with it.
 
 ### The bus-occupancy split — measured (2026-10-29, boot `b8bf5207`)
 

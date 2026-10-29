@@ -357,15 +357,18 @@ at a time**: the AP's iperf3 serves one client, and overlapping clients produce
 `Connection reset by peer` or `the server is busy running a test`, which look
 exactly like a link wedge.
 
-### 1. Characterise the oscillation and the spread (criterion F)
+### 1. Characterise the rate selection (criterion F)
 
 The link's own spread on a **fixed configuration** is **2.67–3.11 Mbit/s** —
-wider than any effect being chased, and the carrier oscillates between rate
-rows (idx 17 / 22 / 23) with the guard interval switching LGI↔SGI. That
-oscillation *is* the spread. The frame loss is rate-dependent (MCS2 ~4.5 %,
+wider than any effect being chased. **The cause is now identified: the rate
+controller re-selects.** It moved the carried row **23 → 29 → 23 → 17**
+within two idle minutes, with **no user transfer at all**, and the guard
+interval changed with it (SGI ↔ LGI). Since the three candidate rates model
+5.97 / 5.41 / 4.49 Mbit/s, **a 25 % swing in the target rate is enough to
+produce the observed spread.** The frame loss is rate-dependent (MCS2 ~4.5 %,
 MCS3 ~17–22 %) but throughput ran **~2.2–3.16 Mbit/s on MCS2 and MCS3
-carriers alike**, so the carrier's loss rate does not explain the throughput —
-do not optimise the frame loss as though it were the bottleneck.
+carriers alike**, so the loss rate does not explain the throughput — do not
+optimise the frame loss as though it were the bottleneck.
 
 Measure, per rate row, **during traffic**:
 
@@ -374,11 +377,10 @@ sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
 ```
 
 Snapshot the table, run a 35 s upload, snapshot again, and report the row whose
-`total_sent` moved most, with its `Evidence`, `Average`, `Retry`, `total_success`,
+`total_sent` moved most, with its `Evidence`, `prob`, `Retry`, `total_success`,
 `total_sent`, `back_mpdu_success` and `back_mpdu_failure`. **Column semantics
-are settled in the README** (fields 7/8 = Evidence/Average, 12/13 =
-total_success/total_sent, 14/15 = MPDU success/fail) — read them from
-`mmrc_debugfs.c`'s `seq_printf` order, not by eye.
+are settled in the README** — the column headed "Average" prints `prob`, not a
+throughput average — and **never use the `A` marker to find the carrier**.
 
 Do this **repeatedly over several minutes, one transfer at a time**, recording
 which row carries each time alongside the throughput. The questions:
@@ -396,30 +398,49 @@ which row carries each time alongside the throughput. The questions:
 | | |
 |---|---|
 | carrier | **index 23, MCS3 4 MHz SGI** |
-| `Evidence` / `Average` | **100** / **80** |
+| `Evidence` / `prob` | **100** / **80** |
 | true success ratio | 9,670 / 11,430 = **84.6 %** |
 | MPDU success / fail | 4 / 0 |
 | `Data Tx` pages | 12,919; `Queue stop` **241 (1.9 %)**; `Page write fail` **0** |
-| uplink | **3.00 Mbit/s** = **50 %** of the MCS3-SGI model average (**5.98**) |
+| uplink | **3.00 Mbit/s** = **50 %** of the MCS3-SGI model average (**5.97**) |
 
-**So the controller believes MCS3-SGI is fully supported (`Evidence = 100`)
-and rates it at `Average = 80` against a true 84.6 %** — a 5-point optimism
-gap. The same comparison on the MCS2 row was *accurate* (`Average = 96` vs
-95.5 %), so the mismatch is **specific to MCS3**. That asymmetry is the
-remaining unexplained piece of why the controller climbs into a rate where
-one frame in five is retried.
+> **The column headings lie — read them from the driver.**
+> `mmrc_debugfs.c` prints `SS MCS BW Guard Selection Index Evidence Average
+> Retry Success Attempt Success Attempt Success Fail` and fills them with
+> `evidence`, `prob`, `sent - sent_success`, `sent_success`, `sent`,
+> `total_success`, `total_sent`, `back_mpdu_success`, `back_mpdu_failure`.
+> **The column headed "Average" prints `prob`** (the controller's success
+> probability), and "Retry" prints `sent - sent_success`. The driver's own
+> `mmrc_table` labels the same quantity `probability`. So `prob = 80` against a
+> true 84.6 % means the estimate sits **below** the observed ratio — there is
+> no optimism gap to explain. What the MCS3 row does show is a **21.2 % retry
+> gap on the rate the controller chose**.
 
-**Criterion E's denominator is now known**: the carrier was MCS3-SGI (model
-5.98 Mbit/s) and the uplink reached 50 % of it. Against what an **MCS2**
-carrier (model 4.49) would have allowed, the same traffic would have been
-80 % — **the storm's cost is the difference between those two numbers**, and
-the retry gap accounts for the rest.
+**The rate controller re-selects on probe evidence alone, with the link
+idle.** Four rate tables over ~2 minutes on this boot, **no user transfer**
+(idle IRQ steady at 16,787/s):
 
-**Correction to the oscillation claim:** two snapshots 25 s apart on this
-boot both showed index 23, so the carrier did **not** move within a window.
-The index 17/22/23 variation seen earlier was across **different boots and
-sessions**. Capture two rate tables a minute apart, before any transfer, to
-see whether it moves on one boot at all.
+| Time | `A` row (the controller's selection) | that row's totals |
+|---|---|---|
+| 00:51:15 | idx 23 (MCS3 SGI), `prob` 80 | 9,713 / 11,481 |
+| 00:52:15 | idx 29 (MCS4 SGI) | 84 / 336 |
+| 00:52:37 | idx 23 (MCS3 SGI), `prob` 63 | 9,727 / 11,497 |
+| 00:53:23 | **idx 17 (MCS2 SGI)**, `prob` 100 | 1,294 / 1,361 |
+
+The selection went **23 → 29 → 23 → 17** and the **carrier's counters
+followed it** (index 23 froze at 9,727/11,497 while index 17's rose). Index 23's
+`prob` also **fell 80 → 63** as its retry gap grew. **`A` is
+`best_tp.index` — the controller's choice — and `L` is the look-around probe
+row.** So the run-to-run throughput spread is plausibly a **rate-selection
+effect**: MCS3-SGI models 5.97, MCS3-LGI 5.41, MCS2-SGI 4.49 Mbit/s — a 25 %
+spread in the target.
+
+**Two rules for reading that table.** (1) **Never use the `A` marker to find
+the carrier** — at idle it can sit on a row that carried nothing (index 29 held
+336 attempts against index 23's 11,497). Use the row whose `total_sent` moves
+during a transfer. (2) **Criterion E's denominator must be re-read per
+window** from the model's own row for the rate actually carried, and every
+throughput number must carry that row with it.
 
 ### 2. DONE — the split is measured: it is the storm, and it is contention
 
