@@ -1004,6 +1004,7 @@ If the board returns on its own before you reach it, treat that boot as a
 **warm reset**, not the sanctioned cold cycle: a warm reload can wedge the
 card, so its numbers are not comparable to a clean cold boot and must be
 labelled as such rather than reported as the planned cycle.
+
 **And check the AP's iperf3 server before the measurement.** It was started
 by hand (`iperf3 -s -D`, pid 2195) and will not survive an AP reboot:
 
