@@ -14,14 +14,25 @@ proceed. The durable source of truth for the evidence is
 ## The goal, stated so it can be checked
 
 **Deliver a Libre Alta (Heltec HT-HC01P / MM6108) whose HaLow link is correctly
-configured and performs as expected: the station associates reliably, the link is not
-saturated by its own interrupt traffic, the uplink is no longer materially slower than
-the downlink on the same link, and the AP's received frames are not being corrupted in
-flight.**
+configured and performs as expected:**
 
-The end state is **not** "the number went up". It is a configuration whose behaviour
-matches the driver's own model of the hardware, established by measurement rather than
-by inference, with every change attributable to a named cause.
+- the station **associates reliably** and stays associated under sustained traffic;
+- the **interrupt storm is ended** — the Morse SPI IRQ falls to tens per second
+  and `gpio-567` idles `hi`, not `lo`;
+- **each direction reaches the model rate for the rate it actually carries**,
+  with an absolute floor of **4.5 Mbit/s** per direction;
+- the **spread across ≥ 5 consecutive transfers is ≤ 10 %**;
+- the **frame loss on the carried rate is small**, measured on the station's own
+  counters, not on an instrument that no longer exists;
+- and the whole configuration **reproduces across a cold power cycle**.
+
+The end state is **not** "the number went up", and **not** "the uplink matches the
+downlink". Today's state — both directions at ~3.1–3.3 Mbit/s, which is
+symmetric — satisfies a naive symmetry test while failing the storm, the level
+and the variance criteria. **The criteria below are the test, not this
+paragraph.** It is a configuration whose behaviour matches the driver's own
+model of the hardware, established by measurement rather than by inference, with
+every change attributable to a named cause.
 
 ### Measurable acceptance criteria
 
@@ -37,13 +48,14 @@ by inference, with every change attributable to a named cause.
 | H | Reproducible across a cold cycle | repeat the measurement after a physical power cycle **at the bench with console access** — this is the *only* legitimate reason to power-cycle the board, and it is never done to re-measure the current configuration | the same carried row, the same throughput and the same spread, within the variance above |
 
 **C and D are the storm, and both still fail** — the IRQ sits at ~16,500/s (C wants
-tens) and `gpio-567` still idles `lo` (D wants `hi`). The storm is a defect
-regardless of its effect on throughput, and its mechanism is still open. **E, F
-and H are the throughput and reproducibility criteria** — the level against the
-model, the variance across transfers, and whether it survives a cold cycle. A
-and B are preconditions — without them nothing else can be measured. **H never
-got measured at all**: no result from this session has been shown to
-reproduce across a cold cycle.
+tens) and `gpio-567` still idles `lo` (D wants `hi`). The storm is a defect in
+its own right, and it is **also a candidate cause of the throughput deficit**:
+its small reads contend for the same SPI bus the payload path uses, and step 2
+is the measurement that decides that. **E, F and H are the throughput and
+reproducibility criteria** — the level against the model, the variance across
+transfers, and whether it survives a cold cycle. A and B are preconditions —
+without them nothing else can be measured. **H never got measured at all**: no
+result from this session has been shown to reproduce across a cold cycle.
 
 **Symmetry is not health, and the deficit is shared.** A pre-port boot measured
 3.09 Mbit/s up against 3.28 down — 94 % — and today's numbers are the same
@@ -77,8 +89,11 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   directions deliver ~3.1–3.3 Mbit/s** (uplink 3.08–3.16, downlink 3.19–3.28),
   each on a different rate row — so they are equally short of their own model
   averages, and **a TX-path-only defect cannot explain a downlink that is
-  equally degraded.** A shared-path cause fits: the ~16,600/s IRQ storm
-  contends for the same SPI bus mutex the host-to-chip TX path needs. Note also
+  equally degraded.** A shared-path cause fits, and the candidate is the
+  ~16,600/s IRQ storm contending for the same SPI bus mutex the host-to-chip
+  TX path needs — **but that is a hypothesis, not a measurement**: the bus
+  occupancy is only 15.6 % for the payload pages, and what occupies the rest
+  is unmeasured (step 2). Note also
   that the uplink has **not** changed (3.09 pre-port, 3.08–3.16 today) while
   the downlink is well below its historical 5.67 — a downlink-side regression
   whose cause is unknown, and whose historical figure may not be comparable
@@ -113,20 +128,25 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   `gpio-567` idling `lo`, exactly as pre-port. A wait that only runs on CMD53 writes
   cannot sustain an idle storm. **The storm's mechanism is still open** — the
   remaining suspects are the card-status path and the GPIOA_9 bias.
-- **The board is reachable again** (SSH over the IPv6 link-local path; IPv4 lease
-  `192.168.1.184` restored). The measure script on the board was re-pushed and
-  hash-verified at `6957fa3e…`.
+- **The board is DOWN again** (see "Current state"). When it was up on boot
+  `f74ca13f` the measure script on it was re-pushed and hash-verified at
+  `6957fa3e…`, so repo and board are in sync for the next cycle.
 - **`spi_reg_read_lost = 0` and `spi_reg_read_recovered = 0`**, so the status reads are
   *succeeding while returning 0* — the line is asserted with no pending chip status.
   The fault is on the board or in the card's card-status path, not in a failing
   register read.
 - **The chip's own status registers all read 0** (`INT1_STS`, `INT2_STS`, `TRGR1_STS`,
   `TRGR2_STS`) while SPI_INT idles LOW; the AP's identical code idles HIGH.
-- **The uplink payload is corrupted on the Alta's transmit path.** The AP sees ~15 % of
-  uplink frames FCS-failed with an intact preamble, while the Alta's own
-  `Invalid checksum` and `RX invalid byte count` are 0.
-- **The station pushes only ~250 TX pages/s, one skb per page** — the leading
-  structural suspect for the uplink ceiling.
+- **The frame loss is real and rate-dependent.** The carrier row's retry gap
+  (fields 12/13) is ~4.5 % on MCS2 and ~17–22 % on MCS3, and the MPDU-level
+  counters (14/15) are populated on rows that were active. But **the loss does
+  not explain the throughput**: 2.2–3.16 Mbit/s was seen on MCS2 and MCS3
+  carriers alike, so the carrier's loss rate and the throughput are decoupled.
+- **The TX page path is RULED OUT as the ceiling** (measured 2026-10-28):
+  227 pages/s at 1,360 B per page reproduces the measured 2.47 Mbit/s exactly,
+  bus duty is **15.6 %**, `Queue stop` is **1.61 %** of page writes, and
+  `Page write fail` is **0**. The 16 MHz clock has ~6× headroom. **Do not
+  re-test the page handoff or the clock.**
 - **The SPI clock is NOT the explanation for the downlink regression.** The 5.67 Mbit/s
   historical downlink was taken on this same board at `spi_clock_speed=16000000` with
   23 % bus duty. The clock carried 5.67, so a later 3.28 Mbit/s downlink is a
