@@ -253,7 +253,30 @@ radio is `wlan0` — so it cannot run here, by construction. Do not set
 
 ## Current state, as of 2026-10-29 (01:30)
 
-**The board is UP on a NEW boot.** It was power-cycled at the bench and came
+> ### ⛔ THE BOARD IS DOWN — bench power cycle required
+>
+> **As of the end of the 2026-10-28/29 session the Alta is UNREACHABLE.**
+> This is **wedge occurrence 3 of 3** (see the README's wedge section for the
+> full fingerprint): the AP holds the Alta's station entry associated at
+> −2 dBm but with `inactive time` **302,180 ms**, `iw dev wlh0 link` reports
+> **"Not connected."**, AP→Alta ICMP is **100 % loss**, and SSH times out
+> during banner exchange (3 attempts over ~90 s). It followed a long run of
+> back-to-back **30–45 s uploads**, so it is the same sustained-traffic
+> trigger as the previous two.
+>
+> **No remote recovery was attempted**, per the standing rule: there is no
+> remote reset path (no `rmmod`/`modprobe morse`, no watchdog, no warm
+> reboot) and **a power cycle is only legitimate at the bench with console
+> access**. **The board must be power-cycled physically before anything else
+> can be measured.**
+>
+> **First action on the next session: go to the bench.** The plan is in
+> "THE NEXT EXPERIMENT" below — and it includes a **same-boot baseline**
+> before the pull-up, because there is no comparable before-value on the
+> coming boot (the board wedged after the accounting run).
+
+**The board was UP on a NEW boot at the start of that session.** It was
+power-cycled at the bench and came
 back on boot **`b8bf5207-67be-4159-a2e9-dcf514ec9fe6`** — a new id, which
 is what criterion H needs (no result had been shown to reproduce across a
 cycle until now). Post-boot state, captured before any traffic:
@@ -659,11 +682,20 @@ currently wedged (see the README's wedge section: occurrence 3), so it needs
 a **physical power cycle at the bench** — there is no remote reset path and
 none should be attempted. Use that visit for one change:
 
-1. **Apply the GPIOA_9 pull-up** (`halow-hc01p.dts` pull-up group, which
+1. **Take a SAME-BOOT BASELINE FIRST**, before touching the DTS: on the
+   freshly booted board, run one 30 s upload and record **the carrier (from
+   a `mmrc_table_csv` before/after diff), that row's `max`, and the
+   Mbit/s**. **This step is not optional** — the board wedged after the
+   accounting run, so there is **no comparable before-value on the coming
+   boot**, and falling back to the historical figures would repeat exactly
+   the cold-controller confound this file already records having cost a
+   cycle. **Record the boot id too** — criterion H needs it.
+2. **Apply the GPIOA_9 pull-up** (`halow-hc01p.dts` pull-up group, which
    currently covers GPIOA_1 RESET_N and GPIOA_6 SPI_INT but **not** GPIOA_9
    BUSY). The BUSY pin cannot be read from Linux — `gpio-570` does not exist
    on this board — so this has to be tried and the boot watched.
-2. **Re-measure the same 30 s upload on the same boot** and compare.
+3. **Re-measure the same 30 s upload on the same boot** and compare against
+   step 1's baseline.
 
 **Acceptance is NOT "the IRQ rate fell".** It is: **the residual — measured
 throughput against the carried row's `max` — improves**, measured with the

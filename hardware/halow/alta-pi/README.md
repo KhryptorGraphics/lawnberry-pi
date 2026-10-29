@@ -1373,18 +1373,24 @@ wall time.** The two measure different things and are not additive.
 
 **The split (measured 2026-10-29, see the bus-occupancy section above):**
 
-- **The storm's small/mid reads occupy 24.0 % of the window idle and 41.3 %
-  under load** — exclusively of the payload, and a lower bound (the tracer
+- **The storm's small/mid reads occupy ≥24.0 % of the window idle and ≥41.3 %
+  under load** — exclusively of the payload, and lower bounds (the tracer
   captures ~26 % of reads idle, ~77 % loaded).
 - **~92 % of payload transfer time has storm reads issued inside it** — the
-  two serialise on one controller lock.
+  two serialise on one controller lock. (That figure comes from the same
+  lossy trace, so it is a lower bound too.)
 
-So the ~84 % is **not** idle airtime: it is the storm's reads interleaved with
-the payload's, plus airtime the link never uses. **The storm is the leading
-candidate for the contention — but its share of the throughput residual is NOT
+So the storm's reads are the **dominant identified occupant of the bus**:
+they take **≥41.3 % of the window exclusively under load** (a lower bound —
+the tracer captures ~77 % of the driver's reads loaded) and **~92 % of payload
+transfer time has storm reads issued inside it**, the two serialising on one
+controller lock. **But the CHANNEL was only ~54 % occupied** (success airtime
+16.33 s of a 30.16 s window), so **≈46 % of the window was idle airtime** —
+the storm's contention is real, but it is contention for a bus that was not
+exhausted. **The storm's share of the throughput residual is NOT
 established**, because the residual also contains a ~16.5 % retry rate and
-~46 % unused airtime, and the two figures are lower bounds. **Do not claim
-the storm is the throughput lever**; claim that it is a *confirmed* CPU and
+the unused airtime, and the bus figures are lower bounds. **Do not claim the
+storm is the throughput lever**; claim that it is a *confirmed* CPU and
 robustness defect whose effect on throughput is measured but not apportioned.
 The remaining uncertainty is the residual between the carried row's `max`
 (7.80) and the measured throughput (~3.06) — **~40 % of `max` reached**.
