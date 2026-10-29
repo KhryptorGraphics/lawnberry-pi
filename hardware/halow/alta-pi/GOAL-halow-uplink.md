@@ -654,14 +654,40 @@ open-drain. And `gpio-567` (SPI_INT) idles **`lo`** despite being in the
 pull-up group, which is the storm's signature: the card is holding the
 open-drain line asserted while its own status registers read 0.
 
+**THE NEXT EXPERIMENT — at the bench, with console access.** The board is
+currently wedged (see the README's wedge section: occurrence 3), so it needs
+a **physical power cycle at the bench** — there is no remote reset path and
+none should be attempted. Use that visit for one change:
+
+1. **Apply the GPIOA_9 pull-up** (`halow-hc01p.dts` pull-up group, which
+   currently covers GPIOA_1 RESET_N and GPIOA_6 SPI_INT but **not** GPIOA_9
+   BUSY). The BUSY pin cannot be read from Linux — `gpio-570` does not exist
+   on this board — so this has to be tried and the boot watched.
+2. **Re-measure the same 30 s upload on the same boot** and compare.
+
+**Acceptance is NOT "the IRQ rate fell".** It is: **the residual — measured
+throughput against the carried row's `max` — improves**, measured with the
+same method (a before/after `mmrc_table_csv` diff for the carrier and its
+`max`, the same 30 s iperf3 window, the same boot). **A falling IRQ rate with
+an unchanged residual means the fix did not touch throughput**, and that
+outcome must be reported as such rather than as a win.
+
+**And it must not be claimed in advance.** The storm is a *confirmed* CPU and
+robustness defect (15 % of a core at idle, ~1.00 driver read per interrupt,
+~4,267 register reads/s under load against ~390 payload transfers/s — about
+11 : 1), but its **share of the throughput residual is not apportioned** — the
+retry rate (16.5 %) and the unused airtime (46 %) sit in the same gap. The
+pull-up is justified as a **robustness and CPU fix** first; treat any
+throughput improvement as a measurement to be made, not a prediction.
+
 ### 4. Choose the next lever from what the counters say
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic | **do not re-test** the page handoff or the clock. **The split is DONE** — the storm's reads take 41.3 % of the window exclusively under load (a lower bound) and ~92 % of payload transfer time has storm reads inside it, so the ~84 % of wall clock is the storm, not idle airtime |
-| Retry rate high on MCS3 (**16–19 %**: MCS3 rows at 83–84 % success), lower on MCS2 (**~6 %**: ~94–95 % success); the controller climbs to MCS3 anyway | the retry rate **is** a candidate — it is what the Mbit/s measures | **read it under the storm** — take `mmrc_abridged_table` in a single snapshot during traffic and use the row whose `Last Attempt` is non-zero and moving |
-| Throughput varies 2.19–3.08 Mbit/s with the carrier **unchanged** (index 23 in all four pairing rounds) | **rate selection is RULED OUT** as the cause of the spread | the spread is contention, not rate selection. The ~1 Mbit/s residual is still unexplained |
-| Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
+| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic | **do not re-test** the page handoff or the clock. **The split is DONE** — the storm's reads take 41.3 % of the window exclusively under load (a lower bound) and ~92 % of payload transfer time has storm reads inside it, so the ~84 % of wall clock is **not** idle airtime. **But the storm's share of the throughput residual is NOT apportioned** — the retry rate (16.5 %) and the unused airtime (46 %) sit in the same gap |
+| Retry rate high on MCS3 (**16–19 %**: MCS3 rows at 83–84 % success), lower on MCS2 (**~6 %**: ~94–95 % success); the controller climbs to MCS3 anyway | the retry rate **is** a candidate — it is what the Mbit/s measures | **read it under the storm** — the global rate is already measured (**16.5 %**); what is missing is the *per-row* rate under the storm, from a before/after `mmrc_table_csv` diff |
+| Throughput varies 2.19–3.08 Mbit/s with the carrier **unchanged** (index 23 in all four pairing rounds) | **rate selection is RULED OUT** as the cause of the spread | the spread is contention, not rate selection. **~40 % of the carried row's `max` (7.80) is unreached** and its causes are not apportioned |
+| **Downlink regressed 5.67 → ~3.2** while the uplink's absolute range is unchanged (2.65–3.14 historical, 2.47–3.11 today) | a real, direction-specific regression — the uplink is at its historical norm | **this is the one clear open anomaly**: bisect recent driver/config changes, **not** the SPI clock. Note the iperf tool must be labelled (the AP has had iperf3 since 2026-10-28 06:10) |
 
 Apply **one** change per cycle. The whole point of this plan was keeping each effect
 attributable; bundling changes destroys that.

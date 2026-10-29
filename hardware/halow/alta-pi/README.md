@@ -848,9 +848,10 @@ deficit is **not** a lack of air, and **not** a loss of frames. The
 theoretical rate is the **`Max`** column, **7.80 Mbit/s** at index 23; the
 measured 2.47–3.06 Mbit/s is **32–39 %** of it.
 
-**Where the residual sits.** In one unit — **pages pushed**: the host pushed
-**8,079 pages in 30.16 s (268 pages/s)**, of which **6,455 frames were
-delivered (214 frames/s)** and the rest were retries or still queued. With
+**Where the residual sits.** In three units, so nothing is mixed: the host
+pushed **8,079 pages in 30.16 s (268 pages/s)**, the driver made **7,732
+attempts (256/s)**, and **6,455 succeeded (214/s)** — the difference is the
+347 pages never attempted (still queued) and the 1,277 retries. With
 the air only 54 % occupied and 16.5 % of transmissions retried, the missing
 throughput is **retries (each costing a full airtime) plus airtime the link
 never uses** — not an air limit. **The storm is the leading candidate for the
@@ -1024,11 +1025,12 @@ The measured fingerprint, from the **AP** (the Alta could not be asked):
 | `iw dev wlh0 link` | **"Not connected."** |
 | Station entry for the Alta (`a8:dd:9f:4d:c6:b1`) | **present**, `associated: yes`, `authenticated: yes`, `authorized: yes`, signal **−2 dBm** |
 | `inactive time` | **302,180 ms** (~5 min) — the peer had transmitted nothing for that long |
-| `rx bytes` / `rx packets` | frozen (rx bytes 298,865,962 / rx packets 195,853) |
+| `rx bytes` / `rx packets` | one sample only (rx bytes 298,865,962 / rx packets 195,853) — **frozen-ness not verified** |
 | `tx bytes` / `tx packets` | 6,897,039 / 72,419; `tx retries` 7,623, `tx failed` 243 |
 | ICMP from the AP to 192.168.1.3 | **100 % loss** (3/3) |
 | `ip neigh` on the AP | `STALE` |
 | SSH to the Alta (via the AP hop) | **times out during banner exchange** — 3 consecutive attempts over ~90 s |
+| Station dump, later re-read | **came back empty** — the entry disappeared between the two reads, so the outage progressed from *associated-but-silent* to *no station entry at all* |
 | AP `dmesg` | the last driver error is at AP uptime **197,910 s** — `morse_skbq_mon_adjust: [8a:a2:9e:7d:49:e1 a8:dd:9f:4d:c6:b1] Unexpected ctr 2/0 22415/34008 28/39`. **This is ~3 hours BEFORE the probe** (AP uptime 208,684 s), so it is a *pre-existing* condition, not the trigger. |
 | AP `dmesg`, the `set_channel` errors | 48 in total, all at AP uptime 193,070–193,097 s, and **not repeating** (48 → 48 over a 20 s sample) — a ~3-hour-old condition, not active |
 
@@ -1065,9 +1067,12 @@ fingerprint, which lets the next session recognise it instantly:
 
 **The association survives while the radio stops carrying traffic.** That is
 the documented wedge signature, and it is now a **reproducible failure mode
-(2 of 2)**: both outages followed sustained upload, neither was caused by a
-reset attempt, and neither happened at idle. **The poll setting differed
-between the two outages** — the first ran the **pre-port** build
+(3 of 3)**: all three outages followed sustained upload, none was caused by a
+reset attempt, and none happened at idle. **One element of the fingerprint was
+not recorded for occurrences 1–2** (`iw dev wlh0 link` read "Not connected."
+here), so the third occurrence is the same on every *previously measured*
+element but not provably identical in that one. **The poll setting differed
+between the first two outages** — the first ran the **pre-port** build
 (`srcversion F6FAF26B`, which has no `spi_chip_busy_poll_bytes` parameter at
 all), the second ran the ported build with `poll_bytes=8` — so **neither the
 poll nor the backport is the trigger**. Two different driver builds, the same
