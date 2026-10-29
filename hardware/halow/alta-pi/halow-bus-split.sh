@@ -92,6 +92,12 @@ extract() { awk "$EXTRACT_AWK" "$1"; }
 parse() {
   awk '
     { cpu=$1; ts=$2+0; kind=$3; len=$4+0
+      # The span must be tracked with a LINE counter, not the pair counter:
+      # `n` counts completed pairs, so it is still 0 on the second line and
+      # `first` would keep being overwritten.
+      if (lines == 0 || ts < first) first = ts
+      if (lines == 0 || ts > last)  last  = ts
+      lines++
       if (kind=="S") { top[cpu]++; st[cpu,top[cpu]]=ts; sl[cpu,top[cpu]]=len }
       else if (kind=="E") {
         if (top[cpu] > 0) {
@@ -111,6 +117,10 @@ parse() {
     END {
       printf "PAIRS %d\n", n+0
       printf "UNMATCHED %d\n", un+0
+      # The window comes from the data, not from the requested duration: if
+      # the upload stalls or ends early, dividing by the REQUESTED seconds
+      # understates every percentage and can flip the conclusion.
+      if (n+0 > 0) printf "SPAN %.6f\n", last - first
       for (k in b) printf "BUCKET %s %d %d\n", k, b[k]+0, c[k]+0
     }' "$1"
 }
@@ -189,19 +199,26 @@ EOF
 #
 #      TASK-PID     CPU#  ||||    TIMESTAMP  FUNCTION
 #         |         |     ||||       |         |
-#      1234       [002] .... 3214.567890: spi_transfer_start: len=1360
-#      1234       [002] .... 3214.568000: spi_transfer_stop: len=1360
-#      1234       [003] .... 3214.600000: spi_transfer_start: len=8
-#      1234       [003] .... 3214.600050: spi_transfer_stop: len=8
+      1234       [002] .... 3214.567890: spi_transfer_start: len=1360
+      1234       [002] .... 3214.568000: spi_transfer_stop: len=1360
+      1234       [003] .... 3214.600000: sched_switch: prev_comm=swapper/0
+      1234       [003] .... 3214.600025: spi_transfer_start: len=8
+      1234       [003] .... 3214.600075: spi_transfer_stop: len=8
+
 EOF
   extract /tmp/selftest.raw > /tmp/selftest.extracted
   echo "extracted:"; cat /tmp/selftest.extracted
+  # 4 lines: the two SPI pairs only. The sched_switch and the comment/blank
+  # lines must NOT appear - if they did, every pairing would be corrupted.
   chk extract_lines 4 "$(wc -l < /tmp/selftest.extracted | tr -d ' ')"
   chk extract_pairs 2 "$(parse /tmp/selftest.extracted | awk '/^PAIRS /{print $2}')"
   chk extract_unm    0 "$(parse /tmp/selftest.extracted | awk '/^UNMATCHED /{print $2}')"
-  # A SUB-100 us duration must survive: 3214.600050 - 3214.600000 = 50 us.
+  # A SUB-100 us duration must survive: 3214.600075 - 3214.600025 = 50 us.
   # If the timestamp precision regressed, this would read 0 and fail.
   chk extract_50us  50 "$(parse /tmp/selftest.extracted | awk '$1=="BUCKET" && $2=="small<=32" {print $3}')"
+  # The window must come from the data, spanning EVERY event line:
+  # 3214.600075 - 3214.567890 = 0.032185 s
+  chk extract_span 0.032185 "$(parse /tmp/selftest.extracted | awk '/^SPAN /{printf "%.6f", $2}')"
   rm -f /tmp/selftest.raw /tmp/selftest.extracted
   rm -f /tmp/selftest.trace /tmp/selftest.out
   if [ "$fail" != 0 ]; then
@@ -221,16 +238,38 @@ fi
 
 say "preflight"
 echo "AP: $AP_IP   upload: ${SECS}s"
-ssh -o ConnectTimeout=8 -o BatchMode=yes -o StrictHostKeyChecking=yes \
-    -o UserKnownHostsFile=/tmp/kh_ap root@"$AP_IP" \
+# The Alta has NO ssh key for the AP, so this probe usually fails. It is a
+# warning, never a stall: the transfer below is what matters.
+timeout 10 ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null root@"$AP_IP" \
     'pgrep -af iperf3 | head -2; netstat -ltn 2>/dev/null | grep 5201 || echo "(5201 NOT listening)"' \
-  || echo "WARNING: could not check the AP's iperf3 server"
+  2>/dev/null || echo "NOTE: cannot reach the AP from the Alta (no ssh key) - check the server from the AP itself."
 
 echo 0 > $TR/tracing_on 2>/dev/null
 echo 0 > $EV_START/enable 2>/dev/null
 echo 0 > $EV_STOP/enable 2>/dev/null
-# 16 MB of ring buffer, so a burst of small reads cannot overrun it.
-echo 16384 > $TR/buffer_size_kb 2>/dev/null
+
+# Capture via trace_pipe, NOT the ring buffer. At ~16,500 SPI reads/s a 20 s
+# window is ~330,000 events, ~80 B each - roughly 26 MB. A ring buffer smaller
+# than that OVERRUNS, and the small reads are exactly the population dropped
+# first, which would read as "payload dominates" i.e. the storm looks absent.
+# trace_pipe streams the events out as they happen, so nothing is lost.
+rm -f "$TRACE"
+if [ -p $TR/trace_pipe ]; then
+  echo "capturing via trace_pipe (streamed; nothing lost to a ring buffer)"
+  cat $TR/trace_pipe > "$TRACE" &
+  TPID=$!
+  USE_PIPE=yes
+else
+  echo "NOTE: no trace_pipe - falling back to the ring buffer, which may overrun."
+  echo "16384" > $TR/buffer_size_kb 2>/dev/null
+  echo "buffer_size_kb now: $(cat $TR/buffer_size_kb 2>/dev/null)"
+  USE_PIPE=no
+fi
+
+OVERRUN_BEFORE=0
+[ -r $TR/trace_stat/overrun ] && OVERRUN_BEFORE=$(awk '{t+=$1} END{print t+0}' $TR/trace_stat/overrun)
+
 echo 1 > $EV_START/enable
 echo 1 > $EV_STOP/enable
 echo 1 > $TR/tracing_on
@@ -241,11 +280,28 @@ timeout $((SECS + 15)) iperf3 -c "$AP_IP" -p 5201 -w 256K -t "$SECS" 2>&1 | tail
 echo 0 > $TR/tracing_on
 echo 0 > $EV_START/enable
 echo 0 > $EV_STOP/enable
+if [ "$USE_PIPE" = yes ]; then
+  sleep 1
+  kill $TPID 2>/dev/null
+  wait $TPID 2>/dev/null
+fi
 
 say "capturing the trace"
-cat $TR/trace > "$TRACE" 2>/dev/null
+if [ "$USE_PIPE" != yes ]; then
+  cat $TR/trace > "$TRACE" 2>/dev/null
+fi
 lines=$(wc -l < "$TRACE")
 echo "raw trace lines: $lines"
+
+# Overrun check: a non-zero overrun means events were DROPPED. If the small
+# reads were dropped, "payload dominates" would be an ARTEFACT of the loss,
+# not a measurement.
+OVERRUN=0
+if [ -r $TR/trace_stat/overrun ]; then
+  OVERRUN=$(awk '{t+=$1} END{print t+0}' $TR/trace_stat/overrun)
+fi
+echo "overrun events: $OVERRUN (was $OVERRUN_BEFORE before the capture)"
+
 if [ "$lines" -lt 10 ]; then
   echo "*** THE TRACE IS EMPTY. ***"
   echo "*** The spi tracepoints did not fire for this driver. This is NOT a"
@@ -254,6 +310,15 @@ if [ "$lines" -lt 10 ]; then
   echo "*** Fall back to: the carrier row's retry gap, and the IRQ rate"
   echo "*** under load vs idle (already recorded: ~2,886/s vs ~16,837/s)."
   exit 2
+fi
+if [ "$OVERRUN" -gt "$OVERRUN_BEFORE" ]; then
+  echo
+  echo "*** $((OVERRUN - OVERRUN_BEFORE)) EVENTS WERE DROPPED (ring overrun). ***"
+  echo "*** The small-read population is the one that overflows first, so"
+  echo "*** 'small reads dominate' could be an ARTEFACT of the loss."
+  echo "*** This run is NOT conclusive. Use trace_pipe, a shorter window, or"
+  echo "*** a larger buffer, and re-run."
+  exit 4
 fi
 
 say "extracting cpu / timestamp / len (the SAME extract() the self-test verifies)"
@@ -265,15 +330,19 @@ parse "$PAIRS_RAW" > "$PAIRS"
 cat "$PAIRS"
 
 PAIRS_N=$(awk '/^PAIRS /{print $2}' "$PAIRS")
+SPAN=$(awk '/^SPAN /{print $2}' "$PAIRS")
 echo
-echo "--- bus occupancy over the upload window (${SECS}s) ---"
-awk -v secs="$SECS" '
+echo "--- bus occupancy over the TRACE's own span ---"
+awk -v req="$SECS" '
   /^BUCKET/ { b[$2]=$3; c[$2]=$4 }
+  /^SPAN /  { span = $2 }
   END {
-    win = secs * 1000000
-    total=0
+    if (span == "") { span = req; basis = "requested duration (no span in the trace)" }
+    else            { basis = "measured from the trace" }
+    win = span * 1000000
+    total = 0
     for (k in b) total += b[k]
-    printf "  window            : %.3f s\n", secs
+    printf "  window            : %.3f s  (basis: %s; requested %s s)\n", span, basis, req
     printf "  total bus-busy    : %.3f s  (%.1f%% of the window)\n", total/1e6, 100*total/win
     for (k in b) printf "  %-16s: %8.3f s  %5.1f%% of window   %6d transfers\n", k, b[k]/1e6, 100*b[k]/win, c[k]
   }' "$PAIRS"
