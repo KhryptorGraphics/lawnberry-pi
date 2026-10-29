@@ -23,7 +23,7 @@ configured and performs as expected:**
 - **each direction reaches the model rate for the rate it actually carries**,
   with an absolute floor of **4.5 Mbit/s** per direction;
 - the **spread across ≥ 5 consecutive transfers is ≤ 10 %**;
-- the **frame loss on the carried rate is reported** from the station's own
+- the **retry rate on the carried rate is reported** from the station's own
   counters — it is a diagnostic, not a pass condition;
 - and the whole configuration **reproduces across a cold power cycle**.
 
@@ -41,10 +41,10 @@ every change attributable to a named cause.
 |---|---|---|---|
 | A | Station associates **and the link is usable** | `iw dev wlan0 link` → `Connected to a8:dd:9f:4d:c6:17`; `ping -c3 -W3 <ap>` succeeds; **and a transfer completes** (`iperf3 -c <ap> -t 10` reaches its receiver line) | succeeds, repeatably, across a cold cycle. **The transfer is required**: the association survives the wedge — `connected time` kept climbing past 3,000 s while no data crossed — so association alone can pass while the link is unusable |
 | B | Boot is healthy | `journalctl -k -b -o short-monotonic \| grep -E 'dm_read failed\|reg32_write failed'` filtered to the first 60 s | **0 failures** |
-| C | No interrupt storm | Morse SPI IRQ rate, `/proc/interrupts`, two samples 10 s apart | **tens per second**, not ~16,600/s. The AP's idle rate with the same driver is ~36/s |
+| C | No interrupt storm | Morse SPI IRQ rate, `/proc/interrupts`, two samples 10 s apart | **tens per second**. Measured idle **~17,400/s** (boot `b8bf5207`); traffic suppresses it to a variable **1,100–9,000/s** but never removes it — it is a **continuous spurious-interrupt loop** at ~1.00 driver read per interrupt. The AP's idle rate with the same driver is ~36/s |
 | D | Interrupt line idle level | `cat /sys/kernel/debug/gpio \| grep 567` | **`hi`** (the AP's idles high; the Alta's idles `lo`) |
-| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier from the table **read within a single snapshot taken during traffic** — the row carrying the traffic is the one whose `Last Attempt` is non-zero and moving (cumulative `total_sent` must **not** be used: an idle row can hold the largest cumulative count); read that row's model average from `mmrc_table` — **the columns are `BW Guard Sel MCS SS Index max avg`, so the average is the LAST number on the row** | **Two conditions, both required.** (i) each direction ≥ 85 % of the model average **for the rate actually carried** — but with an **absolute floor** of **≥ 4.5 Mbit/s** per direction, so the link cannot pass by settling on a slow row (85 % of MCS2 LGI's 4.04 is only 3.43, which must not count as success). **The floor deliberately sits above both MCS2 rows (4.49 and 4.04), so an MCS2-only carrier cannot pass at all** — that is intentional: the link must settle on MCS3 or better. (ii) the carrier must be the **highest row the link supports**, not merely the row it happens to sit on. Model averages, read live: 4 MHz SGI MCS3 (idx 23) **5.98**, 4 MHz LGI MCS3 (idx 22) **5.39**, 4 MHz SGI MCS2 (idx 17) **4.49**, 4 MHz LGI MCS2 (idx 16) **4.04** Mbit/s |
-| F | Sustained throughput, not a single number | per-transfer Mbit/s **and its variance** across ≥ 5 back-to-back transfers, each annotated with the carried row | **≥ 85 % of the model average for the carried rate**, with the **spread across transfers ≤ 10 %**. Today the link runs ~2.67–3.11 Mbit/s — a 16 % spread — so the variance is as much the problem as the level. The frame-loss counters (retry gap, `back_mpdu_failure`) are **diagnostics**, not the target: throughput ran ~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers alike |
+| E | Each direction reaches the theoretical rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; **identify the carrier by diffing `mmrc_table_csv`'s per-row `total_attempts`/`total_success` before and after the transfer** — it prints **all 32 rows**, so the index-keyed diff is sound. **Do NOT use the `Last Attempt` column**: it is the *last cycle's* attempt count and reads **0** in most snapshots even while traffic is flowing. **Do NOT use the abridged table for this** — it prints only the 5 *selected* rows, so a row entering or leaving that set mid-window yields impossible deltas. Read the theoretical rate from the **`max`** column of `mmrc_table` — **never the `avg` column, which is a rolling empirical average (`sum_throughput / avg_throughput_counter`) and already contains the retries and host stalls being measured** | **Two conditions, both required.** (i) each direction **≥ 4.5 Mbit/s per direction as the absolute floor**, and **≥ 85 % of the carried row's `max`** as the aspirational ceiling. **The 4.5 Mbit/s floor excludes index 16** (MCS2 LGI, `max` 4.69 → 85 % = 3.99); **index 17 (MCS2 SGI, `max` 5.85 → 85 % = 4.97) is excluded only by the aspirational ratio**, so it would pass the floor alone. **The ratio target is aspirational; the measured gate is the absolute floor.** The link's own history: downlink **5.67 Mbit/s** (AP → Alta, 30 s, 256 KiB, recorded as **MCS6–7**) and **5.49** in a 600 s soak; uplink **2.65–2.67** TCP, **3.14** UDP, and **2.67** in a 600 s soak. **The uplink's absolute range is unchanged** — 2.65–3.14 historically, 2.47–3.11 today — so **the uplink is at its historical norm and is NOT in regression**; the **downlink is** (5.67 → ~3.2) and that is the anomaly to bisect. The historical ratios are **bounded, not exact**: the uplink is **32–40 %** of an MCS3 `max` of 7.80; the historical downlink is **38–75 %** of its carried row's `max` depending on whether the carrier was index 28 (`max` 7.99) or index 47 (`max` 15.0) — **the carrier was not recorded per arm, so no single historical ratio may be quoted.** **Record the historical per-direction best as the regression baseline**: downlink **5.67**, uplink **3.16**. (ii) the carrier must be the **highest row the link supports**, not merely the row it happens to sit on. `max`, read live: 4 MHz SGI MCS3 (idx 23) **7.80**, 4 MHz LGI MCS3 (idx 22) **6.96**, 4 MHz SGI MCS2 (idx 17) **5.85**, 4 MHz LGI MCS2 (idx 16) **4.69** Mbit/s |
+| F | Sustained throughput, not a single number | per-transfer Mbit/s **and its variance** across ≥ 5 back-to-back transfers, each annotated with the carried row | **≥ 85 % of the carried row's `max`**, with the **spread across transfers ≤ 10 %**. This session measured **2.19–3.08 Mbit/s across four pairing rounds — a 29 % spread** with the carrier unchanged on index 23, so the variance is as much the problem as the level. The **retry-rate counters** (retry gap, `back_mpdu_failure`) are **diagnostics**, not the target: throughput ran ~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers alike. **Sustained baseline** (600 s soaks): downlink **5.49**, uplink **2.67** Mbit/s |
 | G | Every change attributable | each change has one named cause, one measurement, one commit | no bundled changes |
 | H | Reproducible across a cold cycle | repeat the measurement after a physical power cycle **at the bench with console access** — this is the *only* legitimate reason to power-cycle the board, and it is never done to re-measure the current configuration | the same carried row, the same throughput and the same spread, within the variance above |
 
@@ -65,7 +65,7 @@ result from this session has been shown to reproduce across a cold cycle.
 **Symmetry is not health, and the deficit is shared.** A pre-port boot measured
 3.09 Mbit/s up against 3.28 down — 94 % — and today's numbers are the same
 shape: ~3.1–3.3 Mbit/s in **both** directions. Each is short of the model
-average for the row it carried (54–77 %, depending on the row), so a link that
+`max` for the row it carried (32–53 %, depending on the row), so a link that
 is uniformly degraded satisfies a symmetry test. **E is therefore an absolute
 target** — against the model, read per measurement, with a **floor of 4.5
 Mbit/s per direction** so the link cannot pass by settling on a slow row.
@@ -83,26 +83,39 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
 
 - **The radio is not the ceiling, but the deficit is SHARED.** 802.11ah at 4 MHz,
   one spatial stream: MCS7 is 13.0 Mbit/s PHY. The board's own `mmrc_table`
-  gives the model averages the carrier row must be read against — **read them
-  live, the table's columns are `BW Guard Sel MCS SS Index max avg`, so the
-  average is the LAST number**: 4 MHz SGI MCS3 (idx 23) **5.98**, 4 MHz LGI
-  MCS3 (idx 22) **5.39**, 4 MHz SGI MCS2 (idx 17) **4.49**, 4 MHz LGI MCS2
-  (idx 16) **4.04** Mbit/s. **The old framing — "the downlink is near-optimal
-  and the uplink is the outlier" — is superseded.** It compared the historical
-  5.67 Mbit/s downlink (measured on **MCS6–7**) against the **MCS3** model row,
-  which is not like-for-like. Measured today, on boot `f74ca13f`, **both
-  directions deliver ~3.1–3.3 Mbit/s** (uplink 3.08–3.16, downlink 3.19–3.28),
-  each on a different rate row — so they are equally short of their own model
-  averages, and **a TX-path-only defect cannot explain a downlink that is
-  equally degraded.** A shared-path cause fits, and the candidate is the
-  ~16,600/s IRQ storm contending for the same SPI bus mutex the host-to-chip
-  TX path needs — **but that is a hypothesis, not a measurement**: the bus
-  occupancy is only 15.6 % for the payload pages, and what occupies the rest
-  is unmeasured (step 2). Note also
-  that the uplink has **not** changed (3.09 pre-port, 3.08–3.16 today) while
-  the downlink is well below its historical 5.67 — a downlink-side regression
-  whose cause is unknown, and whose historical figure may not be comparable
-  (different AP state, 28 vs 27 dBm, unknown carried row).
+  gives the theoretical rates the carrier row must be read against — **read
+  the `max` column live** (the columns are `BW Guard Sel MCS SS Index max avg`;
+  **`max` is the theoretical rate and `avg` is a rolling EMPIRICAL average** —
+  `sum_throughput / avg_throughput_counter` — so **never use `avg` as a
+  denominator**): on boot `b8bf5207`, 4 MHz SGI MCS3 (idx 23) **max 7.80**,
+  4 MHz LGI MCS3 (idx 22) **max 6.96**, 4 MHz SGI MCS2 (idx 17) **max 5.85**,
+  4 MHz LGI MCS2 (idx 16) **max 4.69** Mbit/s. **`max` is a per-boot,
+  per-row value** (index 23 read **7.32** on `f74ca13f`, **7.80** on
+  `b8bf5207`) — read it live in the window being measured. **The old framing —
+  "the downlink is near-optimal and the uplink is the outlier" — is
+  superseded.** It compared the historical 5.67 Mbit/s downlink (measured on
+  **MCS6–7**) against the **MCS3** model row, which is not like-for-like.
+  Measured today, on boot `f74ca13f`, **both directions deliver ~3.1–3.3
+  Mbit/s** (uplink 3.08–3.16, downlink 3.19–3.28), each on a different rate
+  row — so they are equally short of their own `max`, and **a TX-path-only
+  defect cannot explain a downlink that is equally degraded.** A shared-path
+  cause fits, and the candidate is the **~17,400/s IRQ storm contending for
+  the same SPI bus mutex the host-to-chip TX path needs**. **Step 2 is DONE**
+  and the split is measured: the storm's reads take **41.3 % of the window
+  exclusively under load** (a lower bound — the tracer captures ~77 % of
+  reads loaded) and **~92 % of payload transfer time has storm reads inside
+  it**. **But the storm's share of the throughput residual is NOT
+  established** — the storm is a *confirmed robustness and CPU defect*
+  (15 % of a core at idle, ~11 register reads per payload transfer), and the
+  residual also contains a **~16.5 % retry rate** and the air sitting at
+  **54 % occupancy**. Do not claim the storm is the throughput lever.
+  Note also that the uplink has **not** changed (3.09 pre-port, 3.08–3.16
+  today) while the downlink is well below its historical 5.67 — a
+  downlink-side regression whose cause is unknown, and whose historical figure
+  may not be comparable (different AP state, 28 vs 27 dBm, unknown carried
+  row. **The iperf caveat is RESOLVED**: the AP has had **iperf3 3.22** since
+  2026-10-28 06:10, so the historical 5.67/2.65 figures and this session's
+  runs are **directly comparable**.)
 - **The AP cannot be moved to 8 MHz.** It reports `Operating BW: 4 MHz` with
   `Primary BW: 2 MHz`. The chip accepts 8 MHz (`morse_cli -i wlh0 channel -o 8`), but
   `hostapd_s1g` re-derives the channelization scheme on restart and `s1g_bw=8` is not
@@ -129,7 +142,7 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   9,317, Δtimeouts 0, the chip released MISO on the first 8-byte burst every
   time) — it simply had no throughput leverage. Do not read the storm as
   "idle-only": it is present under load at ~4,000 interrupts/s against ~18
-  real page interrupts/s, a ratio of ~224 : 1 spurious to real.
+  payload transfers/s — about 11 register reads per page moved.
 - **The chip-BUSY backport HAS NOW RUN, and it changed nothing measurable.**
   Measured on boot `f74ca13f` (2026-10-28), the module loaded (`srcversion 44F8DA60`),
   and the wait path was genuinely exercised: over a 40 s upload the chip-BUSY
@@ -141,7 +154,7 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   unstable across runs and the magnitude sits inside the link's own
   2.67–3.11 Mbit/s spread. **Keep it (correct and cheap); do not spend another
   cycle on it.**
-- **The storm is unchanged by the backport**: still ~16,500/s at idle with
+- **The storm is unchanged by the backport**: still ~17,400/s at idle with
   `gpio-567` idling `lo`, exactly as pre-port. A wait that only runs on CMD53 writes
   cannot sustain an idle storm. **The storm's mechanism is still open** — the
   remaining suspects are the card-status path and the GPIOA_9 bias.
@@ -154,11 +167,16 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   register read.
 - **The chip's own status registers all read 0** (`INT1_STS`, `INT2_STS`, `TRGR1_STS`,
   `TRGR2_STS`) while SPI_INT idles LOW; the AP's identical code idles HIGH.
-- **The frame loss is real and rate-dependent.** The carrier row's retry gap
-  (fields 12/13) is ~4.5 % on MCS2 and ~17–22 % on MCS3, and the MPDU-level
-  counters (14/15) are populated on rows that were active. But **the loss does
-  not explain the throughput**: 2.2–3.16 Mbit/s was seen on MCS2 and MCS3
-  carriers alike, so the carrier's loss rate and the throughput are decoupled.
+- **The retry rate is real and rate-dependent.** Measured globally over one
+  30.16 s upload (all rows, `mmrc_table_csv`): **+7,732 attempts, +6,455
+  successes = a 16.5 % retry rate**, and it is rate-dependent (MCS3 rows
+  ~83–84 % success against MCS2 ~94–95 %). **This is a RETRY rate, not a
+  loss rate**: the AP's `rx_crc_errors = 0` on every interface, so no
+  *corrupt* frame reached it, and successes are within 1,277 of attempts
+  rather than equal to them — the extra attempts are consistent with
+  retransmissions. **But the retry rate alone does not explain the
+  throughput**: 2.2–3.16 Mbit/s was seen on MCS2 and MCS3 carriers alike, so
+  the carrier's retry rate and the throughput are decoupled.
 - **The TX page path is RULED OUT as the ceiling** (measured 2026-10-28):
   227 pages/s at 1,360 B per page reproduces the measured 2.47 Mbit/s exactly,
   bus duty is **15.6 %**, `Queue stop` is **1.61 %** of page writes, and
@@ -312,7 +330,7 @@ failures. But the **best** throughput of the session was measured on the
 **withdrawn**.
 
 What survives: the carrier **oscillates** (idx 17 / 22 / 23 across windows,
-with the guard interval switching LGI↔SGI mid-session), the frame loss is
+with the guard interval switching LGI↔SGI mid-session), the retry rate is
 **rate-dependent** (MCS2 ~4.5 %, MCS3 ~17–22 % with MPDU failures recorded on
 MCS3), and the link's own spread is **2.67–3.11 Mbit/s on a fixed
 configuration** — wider than any effect being chased. **Characterise that
@@ -327,14 +345,19 @@ driver build, so it cannot be re-read on this pair — see the README's caveat.
 
 - **The `A`/`B`/`L` markers are not a stable selector** for the carried row — the
   marker was seen on idx 23 while it was `L` and idle, and on idx 17 while it
-  carried. Identify the carrier from a **single snapshot taken during traffic**:
-  the row whose `total_sent` is large relative to the others and whose
-  `Last Attempt` is moving. **Do not diff two snapshots by index** — that
-  breaks when the carrier changes mid-window, which it does. Annotate every
-  throughput number with the carried row and its model average. Today's
-  2.67–3.11 Mbit/s is **54–77 % of model** depending on the row carried, and
-  the row was not recorded per arm — so **no single percentage may be quoted
-  for those figures**.
+  carried. Identify the carrier by **diffing `mmrc_table_csv`'s per-row
+  `total_attempts`/`total_success` before and after the transfer** — it prints
+  **all 32 rows**, so the index-keyed diff is sound even when the carrier
+  changes mid-window. **Do not use the `Last Attempt` column** (it is the last
+  *cycle's* attempt count and reads 0 in most snapshots even while traffic is
+  flowing) and **do not diff the abridged table by index** (it prints only the
+  5 *selected* rows, so a row entering or leaving that set mid-window yields
+  impossible negative deltas). Annotate every throughput number with the
+  carried row and **its `max`** (the theoretical rate — **never the `avg`
+  column, which is a rolling empirical average**). Today's 2.67–3.11 Mbit/s is
+  **32–53 % of `max`** depending on the row carried, and the row was not
+  recorded per arm — so **no single percentage may be quoted for those
+  figures**.
 - **Never run overlapping transfers against the AP's single iperf3 server.**
   Failures then read as `Connection reset by peer` or `the server is busy
   running a test`, and look exactly like a link wedge. Two of this session's
@@ -413,7 +436,7 @@ the success ratio yourself from fields 12/13.
 | true success ratio | 9,670 / 11,430 = **84.6 %** |
 | MPDU success / fail | 4 / 0 |
 | `Data Tx` pages | 12,919; `Queue stop` **241 (1.9 %)**; `Page write fail` **0** |
-| uplink | **3.00 Mbit/s** = **50 %** of the MCS3-SGI model average (**5.97**) |
+| uplink | **3.00 Mbit/s** = **38 %** of the MCS3-SGI `max` (**7.80**) — *not* of the `avg` column |
 
 > **The column headings lie — read them from the driver.**
 > `mmrc_debugfs.c` prints `SS MCS BW Guard Selection Index Evidence Average
@@ -500,10 +523,11 @@ must be fixed** — the storm's interrupt-driven `spi_reg_read_*` path must stop
 competing with the payload path. That points at the **card-status path** and
 the **GPIOA_9 bias**.
 
-**But it is not a complete explanation**: with the model's 5.97 Mbit/s for the
-carried MCS3-SGI row against ~3.0 Mbit/s measured, the ~1 Mbit/s residual
-remains unexplained, and the rate-dependent retry gap and the airtime still
-matter.
+**But it is not a complete explanation**: with the carried row's `max` of 7.80 Mbit/s
+for the MCS3-SGI row against ~3.0 Mbit/s measured, **~40 % of `max` is still
+unreached**, and the rate-dependent retry rate (16–19 % on MCS3 rows) and the
+unused airtime (~46 % of the window) both sit inside that gap. **The storm's
+share of it is not apportioned.**
 
 **Caveats that must travel with these numbers:** a traced interval includes
 the *waiting* for the chip, not just the clocking (287 µs against ~16 µs of
@@ -557,7 +581,7 @@ established**.
 
 **The real data path is barely involved.** `morse_pageset_irq_handler` fires
 only **~18/s** during a 2.4 Mbit/s upload against ~390 payload transfers/s
-and ~4,000 spurious interrupts/s — **~224 : 1 spurious to real**. The storm
+and ~4,267 register reads/s — **~11 reads per payload transfer**. The storm
 is essentially all of the interrupt load and it is crowding out the path that
 carries data.
 
@@ -582,7 +606,7 @@ sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
 ```
 
 Read it **within a single snapshot during traffic** and take the row whose
-`Last Attempt` is non-zero and moving. Its retry gap is
+row moves in a before/after `mmrc_table_csv` diff (see criterion E). Its retry gap is
 `1 - (field 12 / field 13)` — `total_success` over `total_sent` — and the
 `back_mpdu_*` fields (14/15) are the MPDU-level view. **Read them on the row
 that is carrying**, not on the row with the largest cumulative count.
@@ -594,7 +618,7 @@ say there?** On the MCS2 carrier its `Average` read 96 against an observed
 
 ### 3. Attack the storm separately
 
-The storm is idle-driven and unchanged by the backport: ~16,500/s at idle with
+The storm is a continuous spurious-interrupt loop, unchanged by the backport: ~17,400/s at idle with
 `gpio-567` idling `lo`, where the AP idles `hi`. The card's status registers all
 read 0 (`INT1_STS`, `INT2_STS`, `TRGR1_STS`, `TRGR2_STS`) while the line is
 asserted. The remaining candidates are the **card-status path** and the
@@ -635,7 +659,7 @@ open-drain line asserted while its own status registers read 0.
 | Observation | Reading | Next lever |
 |---|---|---|
 | SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic | **do not re-test** the page handoff or the clock. **The split is DONE** — the storm's reads take 41.3 % of the window exclusively under load (a lower bound) and ~92 % of payload transfer time has storm reads inside it, so the ~84 % of wall clock is the storm, not idle airtime |
-| Retry gap high on MCS3 (~17–22 %), low on MCS2 (~4.5 %), and the controller climbs to MCS3 anyway | the retry gap **is** a candidate — it is what the Mbit/s measures | **read it under the storm** — take `mmrc_abridged_table` in a single snapshot during traffic and use the row whose `Last Attempt` is non-zero and moving |
+| Retry rate high on MCS3 (**16–19 %**: MCS3 rows at 83–84 % success), lower on MCS2 (**~6 %**: ~94–95 % success); the controller climbs to MCS3 anyway | the retry rate **is** a candidate — it is what the Mbit/s measures | **read it under the storm** — take `mmrc_abridged_table` in a single snapshot during traffic and use the row whose `Last Attempt` is non-zero and moving |
 | Throughput varies 2.19–3.08 Mbit/s with the carrier **unchanged** (index 23 in all four pairing rounds) | **rate selection is RULED OUT** as the cause of the spread | the spread is contention, not rate selection. The ~1 Mbit/s residual is still unexplained |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 
@@ -646,8 +670,10 @@ attributable; bundling changes destroys that.
 
 For each cycle: the boot-health gate, the IRQ rate before and after, the gpio idle
 level, both directions with the tool and window stated (iperf3 vs iperf2 are **not**
-comparable and must be labelled), the chip-BUSY counters and their delta, the AP-side
-link counters with the exact command used, and the carried rate.
+comparable and must be labelled — the AP has had **iperf3 3.22** since 2026-10-28
+06:10, so runs after that are iperf3 and ARE comparable to the historical
+figures), the chip-BUSY counters and their delta, the AP-side link counters with
+the exact command used, and the carried rate.
 
 Add only what the measurements produce. **Do not restate the findings already in the
 README** (the IEEE rate table, the expected-vs-measured comparison, the `hostapd_s1g`
