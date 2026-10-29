@@ -390,6 +390,37 @@ which row carries each time alongside the throughput. The questions:
 - **Is the guard-interval switch itself the event to explain?** If it is, then
   the fix is to stop it oscillating, not to change the rate.
 
+**The carrier row during a transfer is now measured** (2026-10-29, boot
+`b8bf5207`, a 25 s upload):
+
+| | |
+|---|---|
+| carrier | **index 23, MCS3 4 MHz SGI** |
+| `Evidence` / `Average` | **100** / **80** |
+| true success ratio | 9,670 / 11,430 = **84.6 %** |
+| MPDU success / fail | 4 / 0 |
+| `Data Tx` pages | 12,919; `Queue stop` **241 (1.9 %)**; `Page write fail` **0** |
+| uplink | **3.00 Mbit/s** = **50 %** of the MCS3-SGI model average (**5.98**) |
+
+**So the controller believes MCS3-SGI is fully supported (`Evidence = 100`)
+and rates it at `Average = 80` against a true 84.6 %** — a 5-point optimism
+gap. The same comparison on the MCS2 row was *accurate* (`Average = 96` vs
+95.5 %), so the mismatch is **specific to MCS3**. That asymmetry is the
+remaining unexplained piece of why the controller climbs into a rate where
+one frame in five is retried.
+
+**Criterion E's denominator is now known**: the carrier was MCS3-SGI (model
+5.98 Mbit/s) and the uplink reached 50 % of it. Against what an **MCS2**
+carrier (model 4.49) would have allowed, the same traffic would have been
+80 % — **the storm's cost is the difference between those two numbers**, and
+the retry gap accounts for the rest.
+
+**Correction to the oscillation claim:** two snapshots 25 s apart on this
+boot both showed index 23, so the carrier did **not** move within a window.
+The index 17/22/23 variation seen earlier was across **different boots and
+sessions**. Capture two rate tables a minute apart, before any transfer, to
+see whether it moves on one boot at all.
+
 ### 2. DONE — the split is measured: it is the storm, and it is contention
 
 **Measured 2026-10-29 on boot `b8bf5207`, two matched 20 s captures** (one
