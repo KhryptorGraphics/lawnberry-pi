@@ -248,8 +248,11 @@ two different driver builds, the same wedge, both after sustained traffic.
 reset-reason latch.
 
 **The investigation's central question is now answered** (see step 2): the
-storm's register reads saturate the SPI bus under load, and it is contention
-amplification, not a fixed tax.
+storm's register reads occupy **41.3 % of the window exclusively** under load,
+with **~92 % of payload transfer time overlapped by them** — contention
+amplification, not a fixed tax. (A traced interval includes *waiting* for the
+chip, not just clocking, so say "the union of traced in-flight intervals"
+rather than "the bus is saturated".)
 
 **Caveat on the cold cycle:** a new boot id proves a *reset*, not that it was
 a *power* cycle. If the board was power-cycled, the numbers are comparable to
@@ -437,8 +440,8 @@ decomposition — the first script's summed durations are meaningless, they
 exceed 100 % of the window). Both must be copied to the board; run
 `--selftest` first and require `SELF-TEST PASSED`.
 
-Either way the **retry gap on the carried row** remains the quantity to
-watch, readable on the Alta alone:
+**With the serialisation named, the second-order quantity is** the **retry gap
+on the carried row**, readable on the Alta alone:
 
 ```sh
 sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table

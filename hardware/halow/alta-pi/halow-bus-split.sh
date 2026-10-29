@@ -328,9 +328,9 @@ if [ "$lines" -lt 10 ]; then
   echo "*** under load vs idle (already recorded: ~2,886/s vs ~16,837/s)."
   exit 2
 fi
-if [ "$OVERRUN" -gt "$OVERRUN_BEFORE" ]; then
+if [ -n "$OVERRUN_DELTA" ] && [ "$OVERRUN_DELTA" -gt 0 ]; then
   echo
-  echo "*** $((OVERRUN - OVERRUN_BEFORE)) EVENTS WERE DROPPED (ring overrun). ***"
+  echo "*** $OVERRUN_DELTA EVENTS WERE DROPPED (ring overrun). ***"
   echo "*** The small-read population is the one that overflows first, so"
   echo "*** 'small reads dominate' could be an ARTEFACT of the loss."
   echo "*** This run is NOT conclusive. Use trace_pipe, a shorter window, or"
