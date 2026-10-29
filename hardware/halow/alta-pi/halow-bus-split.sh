@@ -325,7 +325,11 @@ if [ "$lines" -lt 10 ]; then
   echo "*** measurement and must NOT be read as 'no bus contention'."
   echo "*** The kernel's generic SPI provider may not cover morse_spi_xfer."
   echo "*** Fall back to: the carrier row's retry gap, and the IRQ rate"
-  echo "*** under load vs idle (already recorded: ~2,886/s vs ~16,837/s)."
+  echo "*** under load vs idle (already recorded: idle is flat at ~17,400/s;"
+  echo "*** under load it falls to a variable 1,100-9,000/s band with no"
+  echo "*** established ordering). NOTE: the spi tracepoints capture only"
+  echo "*** ~26% of the driver's reads at idle and ~77% under load, so every"
+  echo "*** bus percentage from a trace capture is a LOWER BOUND."
   exit 2
 fi
 if [ -n "$OVERRUN_DELTA" ] && [ "$OVERRUN_DELTA" -gt 0 ]; then
@@ -372,7 +376,8 @@ if [ "${PAIRS_N:-0}" -lt 1000 ]; then
   echo
   echo "Fallback (both readable on the Alta, no tracing needed):"
   echo "  - the carrier row's retry gap, from mmrc_abridged_table"
-  echo "  - the IRQ rate under load vs idle (~2,886/s vs ~16,837/s, recorded)"
+  echo "  - the IRQ rate under load vs idle (idle is flat at ~17,400/s; under"
+  echo "    load it falls to a variable 1,100-9,000/s band, no ordering known)"
   exit 3
 fi
 

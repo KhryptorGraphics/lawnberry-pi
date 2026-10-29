@@ -437,12 +437,15 @@ board was ever verified storm-free, so there is no storm-free baseline to
 compare against; the earlier "storm-free 2.65–2.67 Mbit/s" figures in this
 README are from boots whose storm state was never checked and must not be used
 as such. What is known: the storm is a confirmed CPU and robustness defect
-(the interrupt thread consumed about 13.5 % of one core while idle), and it
-adds roughly 85 of the ~90 SPI transactions per TX page, each taking the same
-shared bus mutex — so it is a **plausible contributor** to the page-rate
-ceiling, not a proven one. A driver fix (clear the asserted source per IRQ, or
-edge-triggered `spi_use_edge_irq=1` chosen at probe) requires a module rebuild
-and a cold power cycle.
+(the interrupt thread consumed **15.0–15.3 % of one core while idle** on boot
+`b8bf5207`, measured directly from the `irq/44-Morse SPI IRQ` thread's
+`/proc/<tid>/stat` — 8.6 µs of CPU per interrupt, all system time), and the
+**measured read-to-page ratio under load is ~11 : 1** (~4,267 driver reads/s
+against ~390 payload transfers/s), each read taking the same shared bus
+mutex — so it is a **plausible contributor** to the page-rate ceiling, not a
+proven one. A driver fix (clear the asserted source per IRQ, or edge-triggered
+`spi_use_edge_irq=1` chosen at probe) requires a module rebuild and a cold
+power cycle.
 
 **Retraction: the interrupt-enable hypothesis was tested and is wrong.** It was
 proposed that `morse_spi_setup_irq()` enabling the SDIO function-level
@@ -600,8 +603,8 @@ comparable with the 5.67 Mbit/s historical downlink.
 | Downlink (AP → Alta), iperf3, 256 KiB window, 40 s | **3.28 Mbit/s** sender / 3.21 receiver |
 | AP uplink FCS failures during the upload | **1,789 / 12,613 = 14.2 %** (see the caveat below - the source of these counters is not currently reproducible) |
 | AP `RX signal field error` during the upload | 44 (preamble intact, payload corrupt) (same caveat) |
-| **Morse IRQ rate, idle** | **16,837 /s** (re-sampled: 16,688 /s) |
-| **Morse IRQ rate, during the upload** | **2,886 /s** |
+| **Morse IRQ rate, idle** | **~17,400 /s** (flat across 7 consecutive windows) |
+| **Morse IRQ rate, during the upload** | **1,100 – 9,000 /s** (variable band, no ordering established) |
 | Station carried rate | MCS3 (index 22, `A`, LGI) 1,604/1,867; MCS3 SGI (index 23) 10,330/12,096 |
 | Station `Data Tx` pages | 13,298 |
 | `spi_reg_read_lost` / `spi_reg_read_recovered` | 0 / 0 |
@@ -703,33 +706,69 @@ warm-up, not the backport.
 on CMD53 writes cannot sustain an idle storm. **The storm's mechanism is
 still open.**
 
-### The storm is NOT a fixed idle tax — it ramps with load (2026-10-29)
+### The storm: a continuous spurious-interrupt loop (2026-10-29)
 
-This overturns the premise the whole investigation has rested on. The IRQ rate
-was assumed constant; it is not. Sampling four times across a 45 s upload on
-boot `b8bf5207`:
+This section supersedes two earlier claims in this file, both of which were
+wrong, and settles the mechanism. Measured on boot `b8bf5207`:
 
-| Point in the upload | Morse SPI IRQ rate |
-|---|---|
-| ~4 s | **1,113/s** |
-| ~18 s | **1,511/s** |
-| ~32 s | **6,516/s** |
-| ~44 s | **17,274/s** |
-| idle, 5 s after the upload | **17,367/s** |
+| | IRQ rate (`/proc/interrupts`) | handler calls / 5 s | `reg32_read` | reads/interrupt | IRQ-thread CPU | CPU per interrupt |
+|---|---|---|---|---|---|---|
+| **idle** | **~17,400/s** (flat over 7 windows) | 87,613 | 87,804 | **1.00** | **15.0–15.3 % of one core** | **8.6–8.7 µs** |
+| **under load** | 1,103 – 9,012/s | 20,000 | 21,333 | **1.07** | 3.5–7.0 % of one core | 12–32 µs |
 
-**The storm is strongly time-varying: it climbs through the transfer and
-collapses back to ~17,300/s when traffic stops.** The two earlier load-side
-figures (3,443/s and 978/s) were each just samples of that ramp, which is why
-they disagreed by 3.5×.
+**The driver reads the chip on essentially every interrupt** — 1.00 read per
+interrupt idle, 1.07 loaded — while the chip's `INT1_STS` reads **0**. This
+is a **level-triggered spurious-IRQ loop**: the line asserts ~17,400 times a
+second with no pending work behind it.
 
-**What this changes.** "The storm is idle-driven" was the reason the busy-poll
-backport could not be the storm's mechanism — and it is still true that the
-backport does not touch it. But the storm is **not** a constant background tax
-that merely sits alongside traffic: it is **load-triggered and time-varying**,
-so the question is now **what drives the ramp**, and a fix that works at idle
-may not work at load. It also means the earlier "16,700 IRQs/s with no traffic"
-figure describes the *settled* state, not the storm's behaviour during a
-transfer — and the settled state is where the board sits for most of its life.
+**The interrupt thread's own CPU time confirms the loop independently**:
+15.0–15.3 % of one core at idle (all `stime`), consistent with the earlier
+"13.5 % of one core while idle" measurement. At 8.6 µs of CPU per interrupt,
+**17,400 × 8.6 µs = 15 %** — so the **traced 52 µs wall time is mostly
+*blocked waiting*, not CPU and not proven bus occupancy.** The two numbers
+cannot both be read as "the bus is busy".
+
+**A caution on the traced intervals.** The traced mean interval (52 µs idle,
+287 µs loaded) is **biased high**: it is the mean over *traced* transfers, and
+the tracer loses events (it captures ~26 % of the idle reads and ~77 % of the
+loaded ones). Multiplying the traced mean by the *actual* read count gives an
+occupancy figure that is **legal but not directly usable**:
+17,561 × 52 µs = **91 %** at idle — which is corroborated by the CPU
+measurement (8.6 µs of CPU inside a 52 µs interval means ~43 µs blocked per
+interrupt, i.e. busy-or-blocked ~90 % of the time at 17,400/s) — while
+4,267 × 287 µs = 122 % loaded is impossible, because contended waiters each
+count the same wall time. **So the loaded figure double-counts queueing, and
+the 24.3 % / 41.3 % figures remain lower bounds.** What the CPU measurement
+establishes independently is the *per-interrupt cost*: 8.6 µs idle, 12–32 µs
+loaded — the handler spends most of its time **waiting**, not computing.
+
+**What the traffic does.** Traffic does not remove the storm, it *slows* it:
+the interrupt count falls from ~17,400/s to a **variable band of
+1,100–9,000/s** during a transfer (four separate runs gave 8,012→4,050→1,834,
+2,721→9,012, 1,419–1,993, 1,103→5,834 — **no ordering is established**) and
+is back at ~17,400/s within ~6 s of traffic stopping. **The demand is
+continuous in both states.** The causal direction — whether the reads get
+slower because the bus is busier, or the line asserts fewer times because
+each assertion takes longer — is **not established** by these measurements.
+
+**The real data path is barely involved.** `morse_pageset_irq_handler` fires
+only **~18/s** during a 2.4 Mbit/s upload (89 calls / 5 s) against **390
+payload transfers/s** and against **~4,000 spurious interrupts/s** — a ratio
+of roughly **224 : 1 spurious to real**. The storm is essentially *all* of
+the interrupt load, and it is crowding out the path that actually carries
+data.
+
+**What this changes.**
+
+- The claim "the storm is idle-driven, so it cannot explain the throughput
+  deficit" is **wrong** — the storm is continuous and it is present under
+  load, only slower.
+- The claim "traffic suppresses the storm" is **also wrong** — nothing is
+  suppressed; the per-read cost rises and the count follows it down.
+- **The GPIOA_9 pull-up is a genuine throughput lever**, not just
+  housekeeping: it attacks the mechanism in both states by removing the
+  continuous read demand that is what makes every read slow.
+- The busy-poll backport still does not touch the storm.
 
 ### The spread is NOT rate selection (2026-10-29, boot `b8bf5207`)
 
@@ -1098,38 +1137,27 @@ rate-dependent retry gap and the airtime still matter.
    solid (the extraction is exact and the ratios are 8.4:1 and 418:1), but
    the percentages are lower bounds.
 
-   **But the trace is probably NOT losing most events.** Comparing the
-   **small (≤32 B) read rate** against the IRQ rate, same boot:
+   **But the trace IS lossy, and the loss is state-dependent.** Comparing the
+   **traced small (≤32 B) read rate** against the **actual** read rate from
+   the function trace:
 
-   | | IRQ rate | small reads | ratio |
+   | | actual reads/s | traced small reads/s | capture |
    |---|---|---|---|
-   | idle (two independent samples) | ~16,787/s, ~17,367/s | 4,590/s | **~27 %** |
+   | idle | ~17,561 | 4,590 | **~26 %** |
+   | under load | ~4,267 | 3,278 | **~77 %** |
 
-   So **at idle, roughly three interrupts in four issue no SPI read at all.**
-   The driver's bus behaviour is *load-dependent* — cheap and largely off-bus
-   when idle, expensive when busy.
+   **So the tracer is dropping most events at idle** — most likely reader or
+   ring-buffer overrun, since idle has the higher event rate. Two consequences:
 
-   **The load-side ratio is not established**: two measurements taken during
-   uploads disagree by 3.5× (3,443/s and 978/s), because **the IRQ rate is not
-   constant during a transfer**. Sampling four times across a 45 s upload:
-
-   | Point in the upload | IRQ rate |
-   |---|---|
-   | ~4 s | 1,113/s |
-   | ~18 s | 1,511/s |
-   | ~32 s | 6,516/s |
-   | ~44 s | 17,274/s |
-   | idle, after | 17,367/s |
-
-   **The storm ramps up through the transfer and then collapses back to
-   ~17,300/s.** That is a sharper and more testable storm profile than "16,700
-   interrupts always cost bus time", and it changes what the GPIOA_9 pull-up
-   would be tested against: the ramp is a *load-triggered* storm, not a fixed
-   background one. Whether the handler issues one read per interrupt or
-   several under load is **not established** — a 978/s figure against 3,277
-   small reads/s would mean ~3.4 reads per interrupt, a different and
-   potentially more damaging profile, and the two load-side measurements do
-   not settle it.
+   - **The 24.3 % / 41.3 % occupancy figures are lower bounds**, not
+     approximately right. The traced mean interval is likewise an
+     **upper-biased** estimate of per-read occupancy, since the tracer keeps
+     the events it can see rather than a random sample.
+   - **The 27 % figure is NOT a driver behaviour.** The function trace shows
+     the driver performs **~1.00 read per interrupt** at idle
+     (87,804 reads / 87,613 handler calls), so the driver reads the bus on
+     essentially every interrupt; it is the *tracepoint* that misses most of
+     them.
 
 **What this removes.** The earlier "15.6 % bus duty" figure was not wrong
 about the payload pages — it counted only those, and treated them as the
