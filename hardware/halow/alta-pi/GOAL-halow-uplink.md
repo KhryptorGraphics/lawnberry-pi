@@ -274,6 +274,23 @@ radio is `wlan0` — so it cannot run here, by construction. Do not set
 > "THE NEXT EXPERIMENT" below — and it includes a **same-boot baseline**
 > before the pull-up, because there is no comparable before-value on the
 > coming boot (the board wedged after the accounting run).
+>
+> **The AP's own state at the time was consistent with NORMAL, not with a
+> fault** — an AP with no associated client is *expected* to show `morse0`
+> DOWN, an empty rate-control table and an empty per-peer queue view while
+> continuing to beacon. Its cumulative counters were intact (`Data Tx` frozen
+> at 1,794,256 across three reads while `Beacon Tx`/`Command Tx` kept
+> climbing, so **no driver re-init**), and it **logged nothing** after
+> uptime 197,910 s. **Do not assume the AP is at fault** — but note the one
+> piece of hard evidence: the AP's transmit queue toward the Alta had been
+> **undrained at 48 entries (max 90)**, i.e. all of the AP's unicast HaLow
+> traffic queued toward a peer that was not answering. **Before measuring,
+> check that the AP has a client associated** — one command
+> (`ap_info`'s `Num assoc STAs`, `iw dev wlh0 link`). The AP's usable
+> instruments are its own debugfs (`mmrc_table_csv`, `page_stats`,
+> `skbq_mon`), read **without `sudo`**; its `iw` and netdev counters are
+> useless for the HaLow link, and there is no `/sys/module/morse` there
+> (built into the kernel).
 
 **The board was UP on a NEW boot at the start of that session.** It was
 power-cycled at the bench and came

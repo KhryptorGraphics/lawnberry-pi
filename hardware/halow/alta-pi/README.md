@@ -1058,7 +1058,67 @@ AP's HaLow fragility:**
 read **0/0 even while the link was healthy**, and `phy2-ap0`'s
 `rx_packets` was static at 1022 all session — so the AP's `iw` and netdev
 statistics are **not** a usable view of the HaLow link. The AP's usable
-instruments are **its own `mmrc` table and `page_stats`**.
+instruments are **its own `mmrc` table and `page_stats`**. Note also that the
+AP's debugfs entries must be read **without `sudo`** — it is already a root
+shell, and `sudo -n` returns empty there. And **there is no `/sys/module/morse`
+on the AP**: its driver is built into the kernel, so the module parameters
+that exist on the Alta (`spi_chip_busy_waits`, `srcversion`) are **not
+readable there** — the AP's debugfs is the only window into it.
+
+### The AP's HaLow state at the time of the outage (measured 2026-10-29)
+
+Found while investigating the wedge. **These are the observed facts — and the
+AP's state is consistent with NORMAL, not with a failure.**
+
+| Signal | First read | Later read | Reading |
+|---|---|---|---|
+| `morse0` netdev | — | **state DOWN** | the AP's HaLow netdev is administratively down |
+| `ap_info` | `Num assoc STAs: 0`, `Largest AID: 0`, AID bitmap all zero | unchanged | **no stations associated** |
+| `mmrc_table_csv` | header row only | header row only | no peer entry |
+| `mmrc_abridged_table` | **0 lines** | 0 lines | likewise |
+| `skbq_mon` | index 0: `8a:a2:9e:7d:49:e1 → a8:dd:9f:4d:c6:b1`, **Total 294,876, Q Size 48, Max Size 90**; index 1: `a8:dd:9f:4d:c6:17 → a8:dd:9f:4d:c6:b1`, Total 16; `All Tx 366,346` | **all zero** (`Multicast 0 / All Tx 0`) | the AP's **transmit queue toward the Alta held 48 entries** against an observed max of 90, then emptied |
+| `page_stats` `Data Tx` | 1,794,256 | **1,794,256 (unchanged, over 3 reads)** | **cumulative, NOT reset** |
+| `page_stats` `Beacon Tx` | 2,045,276 | **2,046,676** | **the AP is still beaconing** |
+| `page_stats` `Command Tx` | 22,017 | 22,031 | still incrementing |
+| AP `dmesg`, last morse line | — | **still at uptime 197,910 s** | **the AP logged nothing about the transition** |
+
+**The driver did not re-initialise.** `Data Tx` is byte-identical across
+three reads while `Beacon Tx` and `Command Tx` keep growing, so the
+cumulative counters are intact and no reload or re-init happened. (An
+earlier hypothesis that the AP's morse driver re-initialised is
+**withdrawn** — a re-init would have reset these counters.)
+
+**The AP's empty state is consistent with NORMAL.** **An AP with no
+associated client is expected to show exactly this**: `morse0` DOWN, an empty
+rate-control table, an empty per-peer queue view, and beacons continuing —
+hostapd brings the netdev up only when a client associates. The empty reads
+are **exactly what "the Alta went away" looks like**. **So this is NOT
+evidence that the AP is in a failed state, and the wedge remains an Alta-side
+event on this evidence.** The question of **which end failed first** is
+**open**: the Alta going silent and the AP's peer entry expiring is the
+reading these facts support, but the AP-side behaviour *during* the wedge was
+never observed (see below), so the reverse order is not excluded.
+
+**What it does establish, and it is worth having:**
+
+1. **The AP's transmit queue toward the Alta had been sitting at 48 entries
+   (max 90) with `All Tx 366,346` and `Multicast/Broadcast 71,454`** — i.e.
+   essentially **all** of the AP's unicast HaLow traffic was queued toward
+   the Alta and undrained — and later emptied. That is a **queued backlog
+   that never drained while the Alta was silent**, which is consistent with
+   the AP waiting on an ack that would never come.
+2. **The AP logged nothing** about the transition — its last morse line is
+   still at uptime 197,910 s. So **the AP's silence is not evidence of a
+   clean AP-side exit**, and the AP-side behaviour during the wedge is
+   simply unobserved.
+
+**What to do with it.** **Do not assume the AP is at fault.** Before any
+measurement, **verify the AP has a client associated** (or that hostapd
+brings `morse0` up) — that is a one-command check (`ap_info`'s
+`Num assoc STAs`, `iw dev wlh0 link`), and it distinguishes "the AP is
+down" from "the AP is fine and simply has no client". The AP's empty
+rate-control table is **precisely what no-peer looks like**, so it is not
+evidence of an AP-side fault either way.
 
 **Two readings of the same state, and the honest caveat.** The station entry
 was **still present and associated** with good signal, which matches the
