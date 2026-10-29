@@ -414,10 +414,28 @@ The tracepoints exist on this board —
 tracepoints and their `len=` field, so they do fire for this driver — **but
 verify it on the first capture**: the count of **paired transfers must be in
 the thousands**, not zero. A provider that does not fire yields an empty
-histogram, which would be misread as "no bus contention". Pair them, bucket
-by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
-the storm; payload idle gaps dominate → the retry gap. **Until it is
-measured, do not attribute the 84 % to either.**
+histogram, which would be misread as "no bus contention".
+
+**Use the prepared script** — `hardware/halow/alta-pi/halow-bus-split.sh`,
+copied to `~/halow/halow-bus-split.sh` on the board. It pairs the tracepoints,
+buckets by `len=`, and reports the bus-busy fraction per bucket. Its parser
+and its trace-extraction are each a **single implementation, and its
+self-test exercises both** (including the per-CPU nested-stack pairing and a
+sub-100 µs duration, which is what catches a timestamp-precision
+regression). **Run the self-test first** — it must print `SELF-TEST PASSED`:
+
+```sh
+sh ~/halow/halow-bus-split.sh --selftest        # must print SELF-TEST PASSED
+sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20
+```
+
+It exits **2** if the trace is empty and **3** if fewer than 1,000 transfers
+paired — both mean the tracepoints did not fire, **not** that there is no bus
+contention. It prints the fallbacks in that case: the carrier row's retry
+gap, and the IRQ rate under load vs idle.
+
+Small reads dominate → the storm; payload idle gaps dominate → the retry
+gap. **Until it is measured, do not attribute the 84 % to either.**
 
 Either way the quantity to watch is the **retry gap on the carried row**,
 readable on the Alta alone:

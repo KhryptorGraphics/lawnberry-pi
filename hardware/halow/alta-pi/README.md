@@ -856,9 +856,26 @@ provider. The README's **earlier transfer-duration histograms** (893 µs at
 `len=` field, so they do fire for this driver — but **verify that on the first
 capture**: the count of **paired transfers must be in the thousands**, not
 zero. A provider that does not fire yields an empty histogram, which would be
-misread as "no bus contention". Pair them, bucket by `len=`, and sum the
-durations over one 40 s upload: **small reads dominate → the storm; payload
-idle gaps dominate → the retry gap.**
+misread as "no bus contention".
+
+**The script that does it is prepared and self-tested:**
+`hardware/halow/alta-pi/halow-bus-split.sh`, to be copied to
+`~/halow/halow-bus-split.sh` on the board. Its trace-extraction and its
+per-CPU pairing are each a single implementation, and `--selftest` exercises
+both — including the nested-stack pairing, the unmatched-stop counter, and a
+sub-100 µs duration that catches a timestamp-precision regression (awk's
+default `OFMT` is `%.6g`, which truncates a realistic 3,214 s uptime to
+10 ms resolution and would flatten every duration being measured). **Run the
+self-test first; it must print `SELF-TEST PASSED`:**
+
+```sh
+sh ~/halow/halow-bus-split.sh --selftest          # must print SELF-TEST PASSED
+sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20
+```
+
+It exits **2** on an empty trace and **3** if fewer than 1,000 transfers
+paired — both mean the tracepoints did not fire, **not** that there is no bus
+contention, and it prints the fallbacks in that case.
 
 **The bus is not the ceiling, and the TX queue is not full either (measured
 2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
