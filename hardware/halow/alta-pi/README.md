@@ -909,14 +909,21 @@ still to explain.
 > Evidence Average Retry Success Attempt Success Attempt Success Fail`, and
 > fills them with `evidence`, `prob`, `sent - sent_success`, `sent_success`,
 > `sent`, `total_success`, `total_sent`, `back_mpdu_success`,
-> `back_mpdu_failure` in that order. **The column headed "Average" therefore
-> prints `prob` — the controller's success probability — not a throughput
-> average**, and the one headed "Retry" prints `sent - sent_success`.
-> Cross-checked against `mmrc_table`, where index 22 shows `probability 89`
-> and the abridged table's "Average" column reads 89. **Read the model's own
-> row for the rate actually carried** rather than a remembered constant: MCS3
-> 4 MHz SGI (index 23) is **5.97 Mbit/s** average, MCS3 4 MHz LGI (index 22)
-> is **5.41**.
+> `back_mpdu_failure` in that order. **The column headed "Average" prints
+> `prob`, and the one headed "Retry" prints `sent - sent_success`.**
+>
+> **`prob` is NOT a success estimate.** It reads **100** on rows whose own
+> success ratio is **82.5 %** (index 22: 1,396/1,692) and **84.6 %**
+> (index 23: 9,670/11,430), so it cannot be the fraction of frames that
+> succeed. The driver tracks `tb->best_tp` and `tb->best_prob` as **separate**
+> selections (`mmrc_debugfs.c:172,267,301,381`), so **`prob` is the
+> probability-based ranking metric that `best_prob.index` is chosen on** —
+> not a success estimate. **Compute the success ratio yourself from fields
+> 12/13** (`total_success` over `total_sent`).
+>
+> **Read the model's own row for the rate actually carried** rather than a
+> remembered constant: MCS3 4 MHz SGI (index 23) is **5.97 Mbit/s** average,
+> MCS3 4 MHz LGI (index 22) is **5.41**.
 
 **The `Selection` letters are a controller decision, not a traffic indicator.**
 From the same source: `A` is written when the row is `tb->best_tp.index` (the
@@ -945,16 +952,21 @@ all** (the idle IRQ held at 16,787/s throughout):
 
 | Time | `A` row (the controller's selection) | that row's totals |
 |---|---|---|
-| 00:51:15 | idx 23 (MCS3 SGI), `prob` 80 | 9,713 / 11,481 |
+| 00:51:15 | idx 23 (MCS3 SGI) | 9,713 / 11,481 |
 | 00:52:15 | idx 29 (MCS4 SGI) | 84 / 336 |
-| 00:52:37 | idx 23 (MCS3 SGI), `prob` 63 | 9,727 / 11,497 |
-| 00:53:23 | **idx 17 (MCS2 SGI)**, `prob` 100 | 1,294 / 1,361 |
+| 00:52:37 | idx 23 (MCS3 SGI) | 9,727 / 11,497 |
+| 00:53:23 | **idx 17 (MCS2 SGI)** | 1,294 / 1,361 |
 
 So within two idle minutes the selection went **23 → 29 → 23 → 17**, and the
 **carrier's counters followed it** (index 23 froze at 9,727/11,497 while index
-17's rose). Note also that index 23's `prob` **fell 80 → 63** as its retry gap
-grew. **The rate controller re-selects on probe evidence alone, with the link
-idle — and it moves the payload with it.**
+17's rose). **The rate controller re-selects on probe evidence alone, with the
+link idle.**
+
+**Two further facts from the same sampling.** The **IRQ rate is constant at
+~16,630–16,887/s regardless of which rate is selected** — so **the storm is
+independent of rate selection; it is a fixed cost**, not a consequence of the
+controller's choices. And the **`A` marker can vanish entirely from a table
+or sit on a row with 6 attempts**, so it is unusable as a carrier indicator.
 
 **So the run-to-run throughput spread is plausibly a rate-selection effect.**
 The link carries MCS3 at 5.97 Mbit/s of model average (SGI, index 23), MCS3
