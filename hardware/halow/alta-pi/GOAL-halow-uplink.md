@@ -429,27 +429,33 @@ idle.** Four rate tables over ~2 minutes on this boot, **no user transfer**
 | 00:52:37 | idx 23 (MCS3 SGI) | 9,727 / 11,497 |
 | 00:53:23 | **idx 17 (MCS2 SGI)** | 1,294 / 1,361 |
 
-The selection went **23 → 29 → 23 → 17** and the **carrier's counters
-followed it** (index 23 froze at 9,727/11,497 while index 17's rose). **`A` is
+**The `A` selection went 23 → 29 → 23 → 17 at idle.** **`A` is
 `best_tp.index` — the controller's choice — and `L` is the look-around probe
-row.**
+row.** The carrier's identity **must be re-read per window**: at idle the
+marker can point at a row carrying nothing (index 29 held 336 attempts
+against index 23's 11,497), and index 23's own counters moved only **+0** and
+then **+16** attempts across the whole period while index 29 gained **+103**
+(the probe). So **the carrier did not move at idle** — the marker was
+following the probe row. **Do not conclude the carrier followed the
+selection.**
 
 **Two further facts from the same sampling.** The **IRQ rate is constant at
-~16,630–16,887/s regardless of which rate is selected** — so **the storm is
-independent of rate selection; it is a fixed cost**. And the **`A` marker can
-vanish entirely from a table or sit on a row with 6 attempts**, so it is
-unusable as a carrier indicator.
+~16,630–16,887/s regardless of which rate is selected** — so the storm's
+*interrupt rate* is independent of rate selection. **Its bus cost is not
+fixed**: it rose from 24.0 % of the window idle to 41.3 % under load. And
+the **`A` marker can vanish entirely from a table or sit on a row with 6
+attempts**.
 
-So the run-to-run throughput spread is plausibly a **rate-selection effect**:
-MCS3-SGI models 5.97, MCS3-LGI 5.41, MCS2-SGI 4.49 Mbit/s — a 25 % spread
-in the target.
+**The run-to-run throughput spread is NOT a rate-selection effect** — see the
+pairing measurement in the section above: the carrier stayed on index 23
+across a 2.19–3.08 Mbit/s spread.
 
-**Two rules for reading that table.** (1) **Never use the `A` marker to find
-the carrier** — at idle it can sit on a row that carried nothing (index 29 held
-336 attempts against index 23's 11,497). Use the row whose `total_sent` moves
-during a transfer. (2) **Criterion E's denominator must be re-read per
-window** from the model's own row for the rate actually carried, and every
-throughput number must carry that row with it.
+**Two rules for reading that table.** (1) **Find the carrier by the row whose
+`total_sent` moves during a transfer** — the `A` marker is reliable *while
+traffic flows* (in all four pairing rounds it was on index 23 with index 23's
+counters moving) but not at idle. (2) **Criterion E's denominator must be
+re-read per window** from the model's own row for the rate actually carried,
+and every throughput number must carry that row with it.
 
 ### 2. DONE — the split is measured: it is the storm, and it is contention
 
@@ -493,12 +499,39 @@ actual data at 16 MHz), so say "the union of traced in-flight intervals", not
 "the bus is busy"; and **event loss is unmeasurable on this kernel** (no
 `trace_stat/overrun`, no per-CPU overrun column), so the trace is an
 undercount of unknown size — the counts and ratios are exact, the percentages
-are lower bounds. **And there is positive evidence the trace IS incomplete**:
-at idle the traced transfer rate is **4,590/s against ~16,700 IRQs/s**, only
-**27 %**. If the interrupt handler issues one SPI read per interrupt, the trace
-is dropping ~73 % of them, so **41.3 % is very likely a lower bound** and the
-real contention could be far higher. That makes the storm, not the rate, the
-dominant suspect.
+are lower bounds.
+
+**But the trace is probably not losing most events.** Comparing the **small
+(≤32 B) read rate** against the IRQ rate: at **idle**, 4,590/s against
+~16,787/s and ~17,367/s on two independent samples — **~27 %**. So **at idle
+roughly three interrupts in four issue no SPI read at all**: the driver's bus
+behaviour is load-dependent. **The load-side ratio is not established** — two
+measurements during uploads disagree 3.5× (3,443/s and 978/s) because the IRQ
+rate is not constant during a transfer (see the ramp below).
+
+**THE STORM IS NOT A FIXED IDLE TAX — IT RAMPS WITH LOAD.** Sampling the IRQ
+rate four times across a 45 s upload on boot `b8bf5207`:
+
+| Point in the upload | Morse SPI IRQ rate |
+|---|---|
+| ~4 s | **1,113/s** |
+| ~18 s | **1,511/s** |
+| ~32 s | **6,516/s** |
+| ~44 s | **17,274/s** |
+| idle, 5 s after | **17,367/s** |
+
+**The storm climbs through the transfer and collapses back to ~17,300/s when
+traffic stops.** This overturns the "storm is idle-driven" premise the
+investigation rested on. The busy-poll backport still does not touch the
+storm, but **the storm is load-triggered and time-varying**, so the question
+is **what drives the ramp** — and a fix that works at idle may not work at
+load. It also means the earlier "16,700 IRQs/s with no traffic" figure
+describes the *settled* state, not the storm's behaviour during a transfer.
+
+**Whether the handler issues one read per interrupt or several under load is
+not established.** A 978/s figure against 3,277 small reads/s would mean
+~3.4 reads per interrupt — a different and potentially more damaging profile
+— and the two load-side measurements do not settle it.
 
 **The instruments are ready and self-tested:**
 `halow-bus-split.sh` (capture + pairing) and `halow-bus-union.sh` (the union

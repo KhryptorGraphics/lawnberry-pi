@@ -703,6 +703,34 @@ warm-up, not the backport.
 on CMD53 writes cannot sustain an idle storm. **The storm's mechanism is
 still open.**
 
+### The storm is NOT a fixed idle tax — it ramps with load (2026-10-29)
+
+This overturns the premise the whole investigation has rested on. The IRQ rate
+was assumed constant; it is not. Sampling four times across a 45 s upload on
+boot `b8bf5207`:
+
+| Point in the upload | Morse SPI IRQ rate |
+|---|---|
+| ~4 s | **1,113/s** |
+| ~18 s | **1,511/s** |
+| ~32 s | **6,516/s** |
+| ~44 s | **17,274/s** |
+| idle, 5 s after the upload | **17,367/s** |
+
+**The storm is strongly time-varying: it climbs through the transfer and
+collapses back to ~17,300/s when traffic stops.** The two earlier load-side
+figures (3,443/s and 978/s) were each just samples of that ramp, which is why
+they disagreed by 3.5×.
+
+**What this changes.** "The storm is idle-driven" was the reason the busy-poll
+backport could not be the storm's mechanism — and it is still true that the
+backport does not touch it. But the storm is **not** a constant background tax
+that merely sits alongside traffic: it is **load-triggered and time-varying**,
+so the question is now **what drives the ramp**, and a fix that works at idle
+may not work at load. It also means the earlier "16,700 IRQs/s with no traffic"
+figure describes the *settled* state, not the storm's behaviour during a
+transfer — and the settled state is where the board sits for most of its life.
+
 ### The spread is NOT rate selection (2026-10-29, boot `b8bf5207`)
 
 Four rounds of a 20 s upload with `mmrc_abridged_table` sampled either side of
@@ -1069,12 +1097,39 @@ rate-dependent retry gap and the airtime still matter.
    tracepoint trace is an undercount of unknown size.** The *counts* are
    solid (the extraction is exact and the ratios are 8.4:1 and 418:1), but
    the percentages are lower bounds.
-   **And there is positive evidence the trace is incomplete:** at idle the
-   traced transfer rate is **4,590/s against ~16,700 IRQs/s** — only **27 %**.
-   If the interrupt handler issues one SPI read per interrupt, the trace is
-   **dropping ~73 %** of them. So the 41.3 % exclusive bus demand is very
-   likely a **lower bound**, and the real contention could be far higher.
-   That makes the storm, not the rate, the dominant suspect.
+
+   **But the trace is probably NOT losing most events.** Comparing the
+   **small (≤32 B) read rate** against the IRQ rate, same boot:
+
+   | | IRQ rate | small reads | ratio |
+   |---|---|---|---|
+   | idle (two independent samples) | ~16,787/s, ~17,367/s | 4,590/s | **~27 %** |
+
+   So **at idle, roughly three interrupts in four issue no SPI read at all.**
+   The driver's bus behaviour is *load-dependent* — cheap and largely off-bus
+   when idle, expensive when busy.
+
+   **The load-side ratio is not established**: two measurements taken during
+   uploads disagree by 3.5× (3,443/s and 978/s), because **the IRQ rate is not
+   constant during a transfer**. Sampling four times across a 45 s upload:
+
+   | Point in the upload | IRQ rate |
+   |---|---|
+   | ~4 s | 1,113/s |
+   | ~18 s | 1,511/s |
+   | ~32 s | 6,516/s |
+   | ~44 s | 17,274/s |
+   | idle, after | 17,367/s |
+
+   **The storm ramps up through the transfer and then collapses back to
+   ~17,300/s.** That is a sharper and more testable storm profile than "16,700
+   interrupts always cost bus time", and it changes what the GPIOA_9 pull-up
+   would be tested against: the ramp is a *load-triggered* storm, not a fixed
+   background one. Whether the handler issues one read per interrupt or
+   several under load is **not established** — a 978/s figure against 3,277
+   small reads/s would mean ~3.4 reads per interrupt, a different and
+   potentially more damaging profile, and the two load-side measurements do
+   not settle it.
 
 **What this removes.** The earlier "15.6 % bus duty" figure was not wrong
 about the payload pages — it counted only those, and treated them as the
