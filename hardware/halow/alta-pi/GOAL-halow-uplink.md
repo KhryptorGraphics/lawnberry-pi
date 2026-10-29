@@ -429,10 +429,13 @@ sh ~/halow/halow-bus-split.sh --selftest        # must print SELF-TEST PASSED
 sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20
 ```
 
-It exits **2** if the trace is empty and **3** if fewer than 1,000 transfers
-paired — both mean the tracepoints did not fire, **not** that there is no bus
-contention. It prints the fallbacks in that case: the carrier row's retry
-gap, and the IRQ rate under load vs idle.
+It exits **2** if the trace is empty, **3** if fewer than 1,000 transfers
+paired, and **4** if the ring buffer overran — the first two mean the
+tracepoints did not fire, **not** that there is no bus contention, and the
+third means events were dropped (the small reads drop first, which would make
+the storm look absent). It prints the fallbacks in those cases: the carrier
+row's retry gap, and the IRQ rate under load vs idle. The occupancy
+percentages use the **trace's own span**, not the requested duration.
 
 Small reads dominate → the storm; payload idle gaps dominate → the retry
 gap. **Until it is measured, do not attribute the 84 % to either.**

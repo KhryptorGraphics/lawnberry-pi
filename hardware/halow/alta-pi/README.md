@@ -873,9 +873,13 @@ sh ~/halow/halow-bus-split.sh --selftest          # must print SELF-TEST PASSED
 sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20
 ```
 
-It exits **2** on an empty trace and **3** if fewer than 1,000 transfers
-paired — both mean the tracepoints did not fire, **not** that there is no bus
-contention, and it prints the fallbacks in that case.
+It exits **2** on an empty trace, **3** if fewer than 1,000 transfers paired,
+and **4** if the ring buffer overran — the first two mean the tracepoints did
+not fire, **not** that there is no bus contention, and the third means events
+were dropped (the small reads are dropped first, which would make the storm
+look absent). It prints the fallbacks in those cases. The occupancy
+percentages use the **trace's own span**, not the requested duration, so a
+stalled upload cannot understate them.
 
 **The bus is not the ceiling, and the TX queue is not full either (measured
 2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
@@ -935,12 +939,13 @@ reported `RX MPDUs with FCS fail` at ~14 %. That counter's reading command is
 **not recorded anywhere in this repo** and the name exists in neither current
 driver build, so it cannot be re-read on this pair — see the caveat above.
 
-**What this promotes.** The MCS3 frame loss is the leading lead: the retries
-and failed MPDUs consume airtime that would have carried payload, and the
-controller does not back off. Next: read `Evidence`/`Average`/`Retry` on
-whichever row is carrying at the moment, and check whether the probe evidence
-feeding the controller is itself being corrupted. The one-skb-per-page TX path
-remains a suspect for *why* the MCS3 frames fail.
+**What this promotes.** The question is now one measurement: **does the host
+wait on the air, or on the storm's small reads?** The bus-occupancy split
+above decides it, and the retry gap on the carried row is the lever if the
+answer is "the air". If the answer is "the storm", the GPIOA_9 pull-up and
+the card-status path become the throughput fix as well as the storm fix.
+Whichever way, read `Evidence`/`Average`/`Retry` on whichever row is carrying
+at the moment, to see why the controller climbs into MCS3.
 
 **What this removes.** The chip-BUSY hypothesis as an explanation for the
 uplink ceiling: the wait is real, it is now handled, and throughput did not
@@ -948,88 +953,57 @@ move. Also withdrawn: the "21 % of MPDUs failing on the carried rate" reading
 — the ~20 % belongs to MCS3, and the carrier in that window was MCS2 at
 ~4.5 %.
 
-**State of the board at the end of 2026-10-28 (22:30, then updated at 23:05).**
-The Alta came back up on boot `edadfdb4` during the session, so the pre-port
-baseline above was finally measured. The three source files were then installed
-and **built on the board**: `morse.ko` and `spi-meson-spicc-fast.ko` were
-rebuilt against the Alta's own kernel (`6.12.73-g6b2d05eda916`, gcc-14), the
-new `morse.ko` carries all five `spi_chip_busy_*` parameters, and the
-pre-port modules are backed up on the board as
-`morse-before-busy-poll-*.ko` and `spicc-before-busy-poll-*.ko`.
+**State of the board (2026-10-29, ~01:00).** The board is **wedged for the
+second time** — see "The wedge is reproducible" above for the fingerprint.
+Recovery is a **physical power cycle at the bench**; there is no remote reset
+path, and none should be attempted (see "Do not do these" below).
 
-**The backport is installed but not yet loaded, and the board is now
-unreachable.** At 22:30 it was still running the pre-port module
-(`srcversion F6FAF26B…`; the installed one is `44F8DA60…`), because a live
-module reload is forbidden — it wedges the card. At ~22:40 the board went
-unreachable after a `/dev/watchdog` attempt (see "Do not do these" below) and
-has not returned. **The same-boot A/B instructions further down are moot
-until the board is back**, and the cycle needs a **physical power cycle**:
+What the board holds, and what it does not:
 
-```sh
-sudo sh /home/ubuntu/halow/halow-busy-poll-apply.sh measure 192.168.1.235
-```
+- The backport **was loaded and measured** on boot `f74ca13f`
+  (`srcversion 44F8DA60`, running = installed). It is **throughput-neutral but
+  correct** — keep it, do not re-test it.
+- The measure script on the board was re-pushed and hash-verified at
+  `6957fa3e…`, so **repo and board are in sync**. No re-push is needed for
+  it; the new `halow-bus-split.sh` does need copying (it was written after
+  the board went down).
+- The pre-port modules are backed up on the board as
+  `morse-before-busy-poll-*.ko` and `spicc-before-busy-poll-*.ko`.
 
-If the board returns on its own before that, treat that boot as a **warm
-reset**, not the sanctioned cold cycle: a warm reload can wedge the card, so
-its numbers are not comparable to a clean cold boot and must be labelled as
-such rather than reported as the planned cycle.
-
-**Be at the board with console access when you power it on.** The next boot
-runs the busy poll **for the first time during the firmware upload**, which
-is exactly the phase where every previous timing change broke init
-(`spi_pre_xfer_delay_us` 50/200, `spi_inter_block_delay_bytes` 128,
-`spi_post_write_status_bytes` 16 — see "Do not do these"). The poll's
-parameters are in the active `/etc/modprobe.d/morse-debug.conf` and the
-source default is also 8, so the poll will be **on at boot either way**. If
-it wedges there, only console access recovers it — and the board's only
-inbound path is the HaLow link, which a wedged radio cannot provide.
-
-If you would rather not risk it, boot once with the poll disabled, confirm
-association, then enable it at runtime for the A/B:
+**On the next boot, run these first — they are the whole recovery plan:**
 
 ```sh
-# BEFORE powering on: disable the poll for this boot
-sudo sed -i 's/ spi_chip_busy_poll_bytes=8/ spi_chip_busy_poll_bytes=0/' \
-  /etc/modprobe.d/morse-debug.conf
-# ... power cycle, confirm the board associates and is reachable ...
-# then turn the poll on at runtime (the A/B does not need a rebuild)
-echo 8 | sudo tee /sys/module/morse/parameters/spi_chip_busy_poll_bytes
+cat /sys/module/morse/srcversion                # expect 44F8DA60
+cat /proc/sys/kernel/random/boot_id            # must be NEW: a genuine cold cycle
 ```
 
-Either way, confirm the option is actually in effect after the boot:
+The new boot id is what criterion H needs: no result from this session has
+been shown to reproduce across a cycle.
+
+**Then the bus-occupancy split — first, with light load.** The board wedges
+under sustained upload, and this measurement needs a live board, so it comes
+before any throughput campaign:
 
 ```sh
-grep spi_chip_busy /etc/modprobe.d/morse-debug.conf
+scp hardware/halow/alta-pi/halow-bus-split.sh ubuntu@<board>:~/halow/
+ssh ubuntu@<board> 'sh ~/halow/halow-bus-split.sh --selftest'   # must print SELF-TEST PASSED
+ssh ubuntu@<board> 'sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20'
 ```
 
-**Re-push the script first — the board's copy is stale.** The board went
-unreachable on 2026-10-28 (see "Do not do these" below), so the copy on it
-is frozen at sha `a7e5c3fe…` while the repo's is now
-`6957fa3e8b0ea70f59287d78dfa53ce79ac42cb051de073df41ed216257f119a`. The
-difference matters, twice over:
+Keep the window to ~20 s. The script is verified **only** by its self-test —
+the tracepoints firing for this driver is still unproven on real hardware —
+so **read its exit code**: 2 (empty trace), 3 (fewer than 1,000 paired
+transfers) and 4 (ring overrun) all mean the result is not a measurement, and
+the script prints the fallbacks.
 
-- The stale copy maps an **absent** counter to `0`, so on a boot where the
-  busy-poll module failed to load it would print
-  `delta spi_chip_busy_waits = 0` and the summary would read that as "the
-  wait never engaged — hypothesis falsified". That is a **false conclusion
-  manufactured by a module that was never loaded**.
-- It also cannot tell the **control arm** of the A/B from a measurement.
-  With `spi_chip_busy_poll_bytes=0` the wait code never runs, so
-  `spi_chip_busy_waits` is 0 **by construction** — the stale copy would
-  call a deliberate control a falsification.
+**Be at the board with console access.** If it wedges again during the
+upload, only the console recovers it, and the board's only inbound path is
+the HaLow link.
 
-The repo's copy prints `UNAVAILABLE` for an absent counter, and detects
-`poll_bytes == 0` and labels that arm **CONTROL** while suppressing the
-falsification wording.
-
-So, once the board is back:
-
-```sh
-scp hardware/halow/alta-pi/halow-busy-poll-apply.sh ubuntu@192.168.1.184:~/halow/
-ssh ubuntu@192.168.1.184 'sha256sum ~/halow/halow-busy-poll-apply.sh'
-# expect 6957fa3e8b0ea70f59287d78dfa53ce79ac42cb051de073df41ed216257f119a
-```
-
+If the board returns on its own before you reach it, treat that boot as a
+**warm reset**, not the sanctioned cold cycle: a warm reload can wedge the
+card, so its numbers are not comparable to a clean cold boot and must be
+labelled as such rather than reported as the planned cycle.
 **And check the AP's iperf3 server before the measurement.** It was started
 by hand (`iperf3 -s -D`, pid 2195) and will not survive an AP reboot:
 
