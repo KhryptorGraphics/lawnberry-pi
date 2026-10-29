@@ -1034,6 +1034,32 @@ The measured fingerprint, from the **AP** (the Alta could not be asked):
 | AP `dmesg` | the last driver error is at AP uptime **197,910 s** — `morse_skbq_mon_adjust: [8a:a2:9e:7d:49:e1 a8:dd:9f:4d:c6:b1] Unexpected ctr 2/0 22415/34008 28/39`. **This is ~3 hours BEFORE the probe** (AP uptime 208,684 s), so it is a *pre-existing* condition, not the trigger. |
 | AP `dmesg`, the `set_channel` errors | 48 in total, all at AP uptime 193,070–193,097 s, and **not repeating** (48 → 48 over a 20 s sample) — a ~3-hour-old condition, not active |
 
+**The MAC pairing, so the next session does not re-derive it:** the **Alta is
+`a8:dd:9f:4d:c6:b1`** (as the AP sees it, and as the AP's own
+`morse_skbq_mon_adjust` line names it as the peer) and the **AP is
+`a8:dd:9f:4d:c6:17`** (as the Alta's `mmrc` table reports it as "Peer"). The
+AP's local morse0 MAC is `8a:a2:9e:7d:49:e1`.
+
+**Two AP-side anomalies that are separate from the wedge, and may bear on the
+AP's HaLow fragility:**
+
+1. `morse_skbq_mon_adjust: [8a:a2:9e:7d:49:e1 a8:dd:9f:4d:c6:b1] Unexpected
+   ctr 2/0 22415/34008 28/39` at AP uptime **197,910 s** — the AP's own
+   driver reporting anomalous queue counters for the Alta's station. This is
+   **~10,800 s before the outage**, so it is evidence from *before* the
+   outage, not during it.
+2. The `morse_cmd_vendor_set_channel ... rc -32755 (0x7ff3)` loop — 48
+   occurrences, **stopped** ~15,600 s before the outage (48 → 48 over a 20 s
+   sample at AP uptime 208,684 s). A **separate, already-stopped** AP-side
+   defect: the AP's driver was failing a channel-set command every few
+   seconds for a period, and it is not currently failing.
+
+**A tooling note for the next session:** the AP's `morse0` netdev counters
+read **0/0 even while the link was healthy**, and `phy2-ap0`'s
+`rx_packets` was static at 1022 all session — so the AP's `iw` and netdev
+statistics are **not** a usable view of the HaLow link. The AP's usable
+instruments are **its own `mmrc` table and `page_stats`**.
+
 **Two readings of the same state, and the honest caveat.** The station entry
 was **still present and associated** with good signal, which matches the
 documented wedge signature (association survives, traffic stops). But
