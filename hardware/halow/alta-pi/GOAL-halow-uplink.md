@@ -221,31 +221,43 @@ radio is `wlan0` — so it cannot run here, by construction. Do not set
 
 ---
 
-## Current state, as of the end of 2026-10-29 (00:45)
+## Current state, as of 2026-10-29 (01:30)
 
-**The board is DOWN — wedged for the second time.** It was power-cycled at the
-bench earlier and came back on boot `f74ca13f-58f2-4a0b-af2f-c4061f2864bd` with
-the backport **loaded** (running `srcversion` = installed `srcversion` =
-`44F8DA607456487060B8478`, all five `spi_chip_busy_*` parameters present), and
-the measure script was re-pushed and hash-verified at `6957fa3e…`. It then
-**wedged again at ~00:45**, after **~90 minutes of near-continuous** upload
-(repeated 40 s windows at 227 pages/s). The first outage followed ~160 s of
-continuous upload.
+**The board is UP on a NEW boot.** It was power-cycled at the bench and came
+back on boot **`b8bf5207-67be-4159-a2e9-dcf514ec9fe6`** — a new id, which
+is what criterion H needs (no result had been shown to reproduce across a
+cycle until now). Post-boot state, captured before any traffic:
 
-**The wedge is a reproducible failure mode (2 of 2).** Both outages followed
-continuous uploads; neither was caused by a reset attempt, and neither happened
-at idle. **The poll setting differed between the two outages** — the first
-ran the **pre-port** build (`srcversion F6FAF26B`, which has no
-`spi_chip_busy_poll_bytes` parameter at all), the second ran the ported build
-with `poll_bytes=8` — so **neither the poll nor the backport is the trigger**.
-Two different driver builds, the same wedge, both after sustained traffic.
+| | |
+|---|---|
+| `srcversion` | `44F8DA607456487060B8478` — the busy-poll build **loaded** |
+| `poll_bytes` | 8 |
+| boot-health gate | **0** failures in the first 60 s |
+| chip-BUSY | waits 139 → 173, polls = waits, **timeouts 0** |
+| **idle IRQ** | **16,930/s** then 16,761/s — the storm is unchanged |
+| `gpio-567` | **`lo`** — SPI_INT still asserted |
+| link | Connected, signal −8 dBm |
 
-The durations differ too, and that matters for budgeting: the **first**
-followed ~160 s of continuous upload, the **second** followed **~90 minutes of
-near-continuous** upload (repeated 40 s windows at 227 pages/s). The second
-outage was therefore not a single burst — it was sustained load.
+**The wedge's cause was never adjudicated** and no longer matters for the
+plan: the first outage (2026-10-28 ~22:40) followed ~160 s of continuous
+upload and ran the **pre-port** build; the second (~00:45) followed ~90 minutes
+of near-continuous upload and ran the ported build. **The poll setting
+differed between them, so neither the poll nor the backport is the trigger** —
+two different driver builds, the same wedge, both after sustained traffic.
+`bootstatus` cannot settle it, because a physical power cycle clears the
+reset-reason latch.
 
-The AP-side fingerprint — recognise it instantly:
+**The investigation's central question is now answered** (see step 2): the
+storm's register reads saturate the SPI bus under load, and it is contention
+amplification, not a fixed tax.
+
+**Caveat on the cold cycle:** a new boot id proves a *reset*, not that it was
+a *power* cycle. If the board was power-cycled, the numbers are comparable to
+a clean cold boot; if it came back by itself, treat that boot as a warm reset
+and label its numbers as such.
+
+**The wedge fingerprint, for recognising it next time** (the board is currently
+up, so this is for the next outage):
 
 | Signal | Value when wedged |
 |---|---|
@@ -375,73 +387,58 @@ which row carries each time alongside the throughput. The questions:
 - **Is the guard-interval switch itself the event to explain?** If it is, then
   the fix is to stop it oscillating, not to change the rate.
 
-### 2. Decide what occupies the ~84 % — the storm, or airtime
+### 2. DONE — the split is measured: it is the storm, and it is contention
 
-The bus and the page handoff are **both retired as the ceiling, with
-arithmetic** (measured 2026-10-28 over a 40 s upload):
+**Measured 2026-10-29 on boot `b8bf5207`, two matched 20 s captures** (one
+with traffic, one without), analysed by the **union** of the traced in-flight
+intervals — not their sum, because the intervals overlap and the storm's
+reads are issued *inside* payload transfers:
 
-| Quantity | Value |
-|---|---|
-| `Data Tx` | +9,119 pages / 40.18 s = **227 pages/s**, **1,360 B per page** (one skb per page) |
-| Bus time per page | 1,360 B at 16 MHz = **688 µs**; page interval **4,406 µs** |
-| **SPI bus duty** | **15.6 %** — ~6× headroom; MCS3-SGI's 5.98 Mbit/s would need only **38 %** |
-| `Queue stop` | +147 = **1.61 %** of page writes; `Page write fail` **0** |
+| | **Idle** (19.96 s) | **Under load** (20.55 s) |
+|---|---|---|
+| small reads (≤32 B) | 91,590 → 4,590/s | 67,349 → 3,278/s |
+| payload transfers (>128 B) | 219 → 11/s | 8,004 → 390/s |
+| mean cost per small read | **52 µs** | **287 µs** |
+| union of all in-flight | 24.3 % | **98.4 %** |
+| payload only | 0.2 % | **4.4 %** |
+| small/mid only | 24.0 % | **41.3 %** |
+| both (overlapped) | **0.0 %** | **52.7 %** |
 
-So the **16 MHz clock is not the ceiling and the TX queue is not full** —
-both retired by measurement.
+**The storm's own rate barely changes** (4,590/s idle vs 3,278/s loaded).
+What changes is the **cost of each read: 52 → 287 µs, 5.5×**. And the
+overlap is **0 % at idle, 52.7 % under load** — with no payload, storm reads
+never overlap anything; the overlap appears only when payload is present.
+**That is the contention signature**: payload transfers and the storm's
+register reads serialise on one controller lock, and **~92 % of payload
+transfer time has storm reads issued inside it**.
 
-**But what occupies the remaining ~84 % of the wall clock is UNMEASURED, and
-the two candidates have opposite implications.** The 15.6 % duty counts only
-the payload pages; the storm's ~16,500 IRQ/s drive small reads on the same
-bus, and 16,500 × ~53 µs would be ~87 % — which cannot be added to 15.6 %,
-so at least one of those figures is wrong (most likely the IRQ count
-double-counts level-triggered re-fires). Either way the split is unknown:
+**So the storm is a large standing tax (24 % of the window even at idle),
+which roughly doubles under load (41 %), and it is the serialisation that
+must be fixed** — the storm's interrupt-driven `spi_reg_read_*` path must stop
+competing with the payload path. That points at the **card-status path** and
+the **GPIOA_9 bias**.
 
-- **The payload's idle gaps dominate** → the host waits on the **air**, and the
-  rate-dependent retry gap (MCS2 ~4.5 %, MCS3 ~17–22 %) is the cause.
-- **The small IRQ-driven reads dominate** → the **storm** is starving the
-  payload path, and the storm is the shared cause of both directions.
+**But it is not a complete explanation**: with the model's 4.32 Mbit/s for the
+carried MCS2-SGI row against ~3.1 Mbit/s measured, the ~1 Mbit/s residual
+remains unexplained, and the rate-dependent retry gap and the airtime still
+matter.
 
-**That split is the next thing to measure — and it needs no AP cooperation and
-no power cycle, but it DOES need a board that stays up.** The wedge has now
-happened twice under sustained upload, so **run this measurement first**, on a
-freshly cycled board, before any other experiment, and keep the load light.
+**Caveats that must travel with these numbers:** a traced interval includes
+the *waiting* for the chip, not just the clocking (287 µs against ~16 µs of
+actual data at 16 MHz), so say "the union of traced in-flight intervals", not
+"the bus is busy"; and **event loss is unmeasurable on this kernel** (no
+`trace_stat/overrun`, no per-CPU overrun column), so the trace is an
+undercount of unknown size — the counts and ratios are exact, the percentages
+are lower bounds.
 
-The tracepoints exist on this board —
-`/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
-`.../spi_transfer_stop`, the kernel's generic SPI provider. The README's
-**earlier transfer-duration histograms** were built from these same
-tracepoints and their `len=` field, so they do fire for this driver — **but
-verify it on the first capture**: the count of **paired transfers must be in
-the thousands**, not zero. A provider that does not fire yields an empty
-histogram, which would be misread as "no bus contention".
+**The instruments are ready and self-tested:**
+`halow-bus-split.sh` (capture + pairing) and `halow-bus-union.sh` (the union
+decomposition — the first script's summed durations are meaningless, they
+exceed 100 % of the window). Both must be copied to the board; run
+`--selftest` first and require `SELF-TEST PASSED`.
 
-**Use the prepared script** — `hardware/halow/alta-pi/halow-bus-split.sh`,
-copied to `~/halow/halow-bus-split.sh` on the board. It pairs the tracepoints,
-buckets by `len=`, and reports the bus-busy fraction per bucket. Its parser
-and its trace-extraction are each a **single implementation, and its
-self-test exercises both** (including the per-CPU nested-stack pairing and a
-sub-100 µs duration, which is what catches a timestamp-precision
-regression). **Run the self-test first** — it must print `SELF-TEST PASSED`:
-
-```sh
-sh ~/halow/halow-bus-split.sh --selftest        # must print SELF-TEST PASSED
-sudo sh ~/halow/halow-bus-split.sh 192.168.1.235 20
-```
-
-It exits **2** if the trace is empty, **3** if fewer than 1,000 transfers
-paired, and **4** if the ring buffer overran — the first two mean the
-tracepoints did not fire, **not** that there is no bus contention, and the
-third means events were dropped (the small reads drop first, which would make
-the storm look absent). It prints the fallbacks in those cases: the carrier
-row's retry gap, and the IRQ rate under load vs idle. The occupancy
-percentages use the **trace's own span**, not the requested duration.
-
-Small reads dominate → the storm; payload idle gaps dominate → the retry
-gap. **Until it is measured, do not attribute the 84 % to either.**
-
-Either way the quantity to watch is the **retry gap on the carried row**,
-readable on the Alta alone:
+Either way the **retry gap on the carried row** remains the quantity to
+watch, readable on the Alta alone:
 
 ```sh
 sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
@@ -453,10 +450,10 @@ Read it **within a single snapshot during traffic** and take the row whose
 `back_mpdu_*` fields (14/15) are the MPDU-level view. **Read them on the row
 that is carrying**, not on the row with the largest cumulative count.
 
-The questions to answer: **why does the controller climb into MCS3, where one
-frame in five is retried, and what does its own `Evidence`/`Average` say
-there?** On the MCS2 carrier its `Average` read 96 against an observed 95.5 %
-— accurate. On MCS3 the picture has not been read yet on an active row.
+The open question that remains: **why does the controller climb into MCS3,
+where one frame in five is retried, and what does its own `Evidence`/`Average`
+say there?** On the MCS2 carrier its `Average` read 96 against an observed
+95.5 % — accurate. On MCS3 the picture has not been read yet on an active row.
 
 ### 3. Attack the storm separately
 

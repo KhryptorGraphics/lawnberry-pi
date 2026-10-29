@@ -881,6 +881,75 @@ look absent). It prints the fallbacks in those cases. The occupancy
 percentages use the **trace's own span**, not the requested duration, so a
 stalled upload cannot understate them.
 
+### The bus-occupancy split — measured (2026-10-29, boot `b8bf5207`)
+
+**This is the measurement the investigation was reduced to, and it answers
+it.** Two matched 20 s captures on the same fresh boot, same tracepoints,
+one with traffic and one without, analysed by the **union** of the traced
+in-flight intervals (not their sum — the intervals overlap, and the storm's
+reads are issued *inside* payload transfers):
+
+| | **Idle** (19.96 s) | **Under load** (20.55 s) |
+|---|---|---|
+| small reads (≤32 B) | 91,590 → **4,590/s** | 67,349 → **3,278/s** |
+| payload transfers (>128 B) | 219 → 11/s | 8,004 → **390/s** |
+| **small reads per payload page** | 418 : 1 | **8.4 : 1** |
+| mean cost per small read | **52 µs** | **287 µs** |
+| union of all in-flight intervals | 24.3 % of window | **98.4 %** |
+| payload only | 0.2 % | **4.4 %** |
+| small/mid only | 24.0 % | **41.3 %** |
+| both (overlapped) | 0.0 % | **52.7 %** |
+
+**What this establishes.** The storm's **own rate barely changes** between
+the two windows — 91,590 small reads when idle (4,589/s) and 67,349 under
+load (3,285/s) over the same 20 s. **What changes is the cost of each read:
+52 µs at idle, 287 µs under load — 5.5× more expensive.**
+
+**And the inclusion–exclusion says exactly why.** Under load, of the 20.55 s
+window: the storm's **exclusive** demand is **41.3 %** (8.49 s), payload's
+**exclusive** demand is only **4.4 %** (0.90 s), and they **overlap over
+52.7 %** (10.82 s). So **~92 % of payload transfer time has storm reads
+issued inside it** — the storm's register reads are issued *during* payload
+transfers and delay them. That is the queueing signature, and it is why each
+read inflates 52 → 287 µs while the read *count* stays roughly flat.
+
+**So the storm's exclusive demand is a large standing tax** — 24.0 % of the
+window even at idle, and 41.3 % under load — while payload's exclusive
+demand is only 4.4 %. Note that the **overlap is 0.0 % at idle and 52.7 %
+under load**: with no payload running, storm reads never overlap anything.
+The overlap appears only when payload is present, which is the contention
+story in one number.
+
+**The lever is the serialisation**: the storm's interrupt-driven
+`spi_reg_read_*` path must stop competing with the payload path. That points
+at the **card-status path** (the reads the driver issues on every interrupt,
+which is what the storm is made of) and at the **GPIOA_9 bias** that could
+stop the interrupt asserting in the first place.
+
+**It is a substantial tax but not a complete explanation.** With the model's
+4.32 Mbit/s for the carried MCS2-SGI row against ~3.1 Mbit/s measured, the
+~1 Mbit/s residual is **not fully accounted for** by the storm, and the
+rate-dependent retry gap and the airtime still matter.
+
+**Two caveats that must travel with these numbers.**
+1. **A traced interval includes the WAITING for the chip, not just the
+   clocking.** The mean small-read interval is 287 µs while 32 B at 16 MHz is
+   ~16 µs of actual data, so most of each interval is queueing and latency.
+   The correct phrase is "the union of traced in-flight intervals", not "the
+   bus is busy".
+2. **Event loss is unmeasurable on this kernel.** There is no
+   `trace_stat/overrun` file and no per-CPU `overrun`/`dropped` column, so
+   the earlier "overrun events: 0" was never actually checked. **The
+   tracepoint trace is an undercount of unknown size.** The *counts* are
+   solid (the extraction is exact and the ratios are 8.4:1 and 418:1), but
+   the percentages are lower bounds.
+
+**What this removes.** The earlier "15.6 % bus duty" figure was not wrong
+about the payload pages — it counted only those, and treated them as the
+whole bus load. With the small reads included, the union of traced in-flight
+intervals is 98.4 % under load. And the remainder that was previously
+unmeasured is now measured: it is the storm's register reads.
+
 **The bus is not the ceiling, and the TX queue is not full either (measured
 2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
 either side:

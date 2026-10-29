@@ -248,6 +248,10 @@ timeout 10 ssh -o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=no 
 echo 0 > $TR/tracing_on 2>/dev/null
 echo 0 > $EV_START/enable 2>/dev/null
 echo 0 > $EV_STOP/enable 2>/dev/null
+# CLEAR the ring buffer BEFORE enabling the tracepoints. Without this, a
+# previous capture's tail is still in the buffer and the window is wrong -
+# an idle capture once came out spanning 187 s instead of 20 s.
+echo 1 > $TR/trace 2>/dev/null
 
 # Capture via trace_pipe, NOT the ring buffer. At ~16,500 SPI reads/s a 20 s
 # window is ~330,000 events, ~80 B each - roughly 26 MB. A ring buffer smaller
@@ -267,8 +271,16 @@ else
   USE_PIPE=no
 fi
 
-OVERRUN_BEFORE=0
-[ -r $TR/trace_stat/overrun ] && OVERRUN_BEFORE=$(awk '{t+=$1} END{print t+0}' $TR/trace_stat/overrun)
+# Event loss is UNMEASURABLE on this kernel: there is no trace_stat/overrun
+# and no per-CPU overrun/dropped column. Say so rather than reporting 0,
+# which would imply the trace is complete when nothing verified it.
+OVERRUN_STATE="unknown (no trace_stat/overrun and no per-CPU overrun/dropped counter on this kernel)"
+OVERRUN_BEFORE=""
+if [ -r $TR/trace_stat/overrun ]; then
+  OVERRUN_BEFORE=$(awk '{t+=$1} END{print t+0}' $TR/trace_stat/overrun)
+  OVERRUN_STATE="measurable"
+fi
+echo "event-loss counter: $OVERRUN_STATE"
 
 echo 1 > $EV_START/enable
 echo 1 > $EV_STOP/enable
@@ -295,12 +307,17 @@ echo "raw trace lines: $lines"
 
 # Overrun check: a non-zero overrun means events were DROPPED. If the small
 # reads were dropped, "payload dominates" would be an ARTEFACT of the loss,
-# not a measurement.
-OVERRUN=0
-if [ -r $TR/trace_stat/overrun ]; then
+# not a measurement. If the counter does not exist, the loss is UNKNOWN.
+if [ "$OVERRUN_BEFORE" != "" ]; then
   OVERRUN=$(awk '{t+=$1} END{print t+0}' $TR/trace_stat/overrun)
+  echo "overrun events: $OVERRUN (was $OVERRUN_BEFORE before the capture)"
+  OVERRUN_DELTA=$((OVERRUN - OVERRUN_BEFORE))
+else
+  OVERRUN_DELTA=""
+  echo "overrun events: UNKNOWN - this kernel exposes no loss counter, so the"
+  echo "                trace is an UNDERCOUNT of unknown size. The counts and"
+  echo "                ratios are exact; the percentages are lower bounds."
 fi
-echo "overrun events: $OVERRUN (was $OVERRUN_BEFORE before the capture)"
 
 if [ "$lines" -lt 10 ]; then
   echo "*** THE TRACE IS EMPTY. ***"
