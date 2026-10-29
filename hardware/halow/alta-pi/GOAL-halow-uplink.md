@@ -634,9 +634,9 @@ open-drain line asserted while its own status registers read 0.
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic; the remaining ~84 % of wall clock is **unmeasured** | **do not re-test** the page handoff or the clock. **Measure the split** — pair `spi_transfer_start`/`stop` by `len=` over one 40 s upload: small reads dominate → the storm; payload idle gaps dominate → the retry gap |
-| Retry gap high on MCS3 (~17–22 %), low on MCS2 (~4.5 %), and the controller climbs to MCS3 anyway | the retry gap **is** the primary target — it is what the Mbit/s measures, and the MCS3/MCS2 difference says the loss is in the **air**, not the host path | **why does it climb** — read `Evidence`/`Average` on the *active* MCS3 row; is its probe evidence corrupted? The bus-occupancy split above decides whether the storm is the shared cause |
-| Carrier switches rows; throughput varies 2.2–3.16 Mbit/s and the dip's timing relative to the switch is **unmeasured** | the oscillation is a candidate, not yet a cause | **measure first**: does the throughput dip coincide with a row switch, or with the guard-interval switch? |
+| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the TX page path and the 16 MHz clock are **ruled out** as the ceiling, by arithmetic | **do not re-test** the page handoff or the clock. **The split is DONE** — the storm's reads take 41.3 % of the window exclusively under load (a lower bound) and ~92 % of payload transfer time has storm reads inside it, so the ~84 % of wall clock is the storm, not idle airtime |
+| Retry gap high on MCS3 (~17–22 %), low on MCS2 (~4.5 %), and the controller climbs to MCS3 anyway | the retry gap **is** a candidate — it is what the Mbit/s measures | **read it under the storm** — take `mmrc_abridged_table` in a single snapshot during traffic and use the row whose `Last Attempt` is non-zero and moving |
+| Throughput varies 2.19–3.08 Mbit/s with the carrier **unchanged** (index 23 in all four pairing rounds) | **rate selection is RULED OUT** as the cause of the spread | the spread is contention, not rate selection. The ~1 Mbit/s residual is still unexplained |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 
 Apply **one** change per cycle. The whole point of this plan was keeping each effect

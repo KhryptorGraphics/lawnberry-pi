@@ -1188,23 +1188,33 @@ the binding constraint" claim (the older section above) **with arithmetic
 rather than inference**, and it retires the SPI clock as an explanation for
 the shared deficit.
 
-**But what occupies the remaining ~84 % of the wall clock is UNMEASURED, and
-the two candidates have opposite implications.** The 15.6 % duty counts only
-the payload pages. The storm's ~16,500 IRQ/s drive small reads on the same
-bus, and 16,500 × ~53 µs would be ~87 % — which cannot be added to 15.6 %,
-so at least one of those figures is wrong (most likely the IRQ count
-double-counts level-triggered re-fires). Either way the split is unknown:
+**What occupied the remaining ~84 % of the wall clock is now MEASURED.** (This
+section previously said the split was unknown and suggested the IRQ count
+"double-counts level-triggered re-fires" — **that escape hatch is withdrawn.**
+The interrupts are real: the function trace shows ~1.00 driver read per
+interrupt, and the IRQ thread burns 8.6 µs of CPU on each. The reconciliation
+is simpler than "one figure is wrong": **the 15.6 % counts ~16 µs of
+*clocking* per payload page, while the ~87–91 % figure is *wait-inclusive*
+wall time.** The two measure different things and are not additive.
 
-- **The payload's idle gaps dominate** → the host is waiting on the **air**,
-  and the rate-dependent retry gap (MCS2 ~4.5 %, MCS3 ~17–22 %) is the cause.
-- **The small IRQ-driven reads dominate** → the **storm** is starving the
-  payload path, and the storm is the shared cause of both directions' deficit.
+**The split (measured 2026-10-29, see the bus-occupancy section above):**
 
-**That split is the next thing to measure, and it needs no AP cooperation and
-no power cycle:** pair the `spi_transfer_start`/`stop` tracepoints, bucket them
-by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
-the storm; payload idle gaps dominate → the retry gap. **Until that is
-measured, do not attribute the 84 % to either.**
+- **The storm's small/mid reads occupy 24.0 % of the window idle and 41.3 %
+  under load** — exclusively of the payload, and a lower bound (the tracer
+  captures ~26 % of reads idle, ~77 % loaded).
+- **~92 % of payload transfer time has storm reads issued inside it** — the
+  two serialise on one controller lock.
+
+So the **storm is starving the payload path**: the ~84 % is not idle air
+time, it is the storm's reads interleaved with the payload's. The remaining
+uncertainty is the ~1 Mbit/s residual between the carried row's model average
+and the measured throughput, which is still unaccounted for.
+
+**Still to measure:** the split above is done, but the *retry gap* on the
+carried row under the storm has not been read during traffic. That needs no
+AP cooperation and no power cycle: read `mmrc_abridged_table` within a single
+snapshot during traffic and take the row whose `Last Attempt` is non-zero and
+moving.
 
 **The deficit is shared, not uplink-specific.** Both directions today deliver
 ~3.1–3.3 Mbit/s — uplink 3.08–3.16, downlink 3.19–3.28 — each on a different
@@ -1478,10 +1488,14 @@ the station pushes only ~250 TX pages/s with one skb per page
 **Later measurement shows otherwise:** 227 pages/s at 1,360 B per page is
 **688 µs of a 4,406 µs page interval — 15.6 % SPI bus duty** — and the TX
 queue stops on only **1.6 %** of page writes. Neither the 16 MHz clock nor the
-page handoff is the constraint; the host spends **84 % of the wall clock
-waiting on the chip**, i.e. on airtime. The ceiling is in the air/MAC — rate
-plus retransmissions. See "The bus is not the ceiling" in the RESULT block
-above.
+page handoff is the constraint. **The earlier conclusion here — that the
+host's 84 % of wall clock was "waiting on the chip, i.e. on airtime", with
+the ceiling in the air/MAC — is superseded:** that 84 % is now measured to be
+**the storm's register reads interleaved with the payload's**, not idle
+airtime. The storm's reads occupy 41.3 % of the window exclusively under
+load and ~92 % of payload transfer time has storm reads inside it. See "The
+bus is not the ceiling" in the RESULT block above and the bus-occupancy
+section.
 
 **The corruption is on the Alta's transmit path.** During an upload the AP
 counted ~1,700 `RX MPDUs with FCS fail` per 40 s while `RX signal field
