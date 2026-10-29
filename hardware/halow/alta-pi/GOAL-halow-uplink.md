@@ -16,14 +16,15 @@ proceed. The durable source of truth for the evidence is
 **Deliver a Libre Alta (Heltec HT-HC01P / MM6108) whose HaLow link is correctly
 configured and performs as expected:**
 
-- the station **associates reliably** and stays associated under sustained traffic;
+- the station **associates reliably** and the link stays **usable** — data
+  actually flows — under sustained traffic;
 - the **interrupt storm is ended** — the Morse SPI IRQ falls to tens per second
   and `gpio-567` idles `hi`, not `lo`;
 - **each direction reaches the model rate for the rate it actually carries**,
   with an absolute floor of **4.5 Mbit/s** per direction;
 - the **spread across ≥ 5 consecutive transfers is ≤ 10 %**;
-- the **frame loss on the carried rate is small**, measured on the station's own
-  counters, not on an instrument that no longer exists;
+- the **frame loss on the carried rate is reported** from the station's own
+  counters — it is a diagnostic, not a pass condition;
 - and the whole configuration **reproduces across a cold power cycle**.
 
 The end state is **not** "the number went up", and **not** "the uplink matches the
@@ -38,11 +39,11 @@ every change attributable to a named cause.
 
 | # | Criterion | How it is checked | Target |
 |---|---|---|---|
-| A | Station associates | `iw dev wlan0 link` → `Connected to a8:dd:9f:4d:c6:17`; `ping -c3 -W3 <ap>` succeeds | succeeds, repeatably, across a cold cycle |
+| A | Station associates **and the link is usable** | `iw dev wlan0 link` → `Connected to a8:dd:9f:4d:c6:17`; `ping -c3 -W3 <ap>` succeeds; **and a transfer completes** (`iperf3 -c <ap> -t 10` reaches its receiver line) | succeeds, repeatably, across a cold cycle. **The transfer is required**: the association survives the wedge — `connected time` kept climbing past 3,000 s while no data crossed — so association alone can pass while the link is unusable |
 | B | Boot is healthy | `journalctl -k -b -o short-monotonic \| grep -E 'dm_read failed\|reg32_write failed'` filtered to the first 60 s | **0 failures** |
 | C | No interrupt storm | Morse SPI IRQ rate, `/proc/interrupts`, two samples 10 s apart | **tens per second**, not ~16,600/s. The AP's idle rate with the same driver is ~36/s |
 | D | Interrupt line idle level | `cat /sys/kernel/debug/gpio \| grep 567` | **`hi`** (the AP's idles high; the Alta's idles `lo`) |
-| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier from the table **read within a single snapshot taken during traffic** — the row carrying the traffic is the one whose `Last Attempt` is non-zero and moving (cumulative `total_sent` must **not** be used: an idle row can hold the largest cumulative count); read that row's model average from `mmrc_table` — **the columns are `BW Guard Sel MCS SS Index max avg`, so the average is the LAST number on the row** | **Two conditions, both required.** (i) each direction ≥ 85 % of the model average **for the rate actually carried** — but with an **absolute floor** of **≥ 4.5 Mbit/s** per direction, so the link cannot pass by settling on a slow row (85 % of MCS2 LGI's 4.04 is only 3.43, which must not count as success). (ii) the carrier must be the **highest row the link supports**, not merely the row it happens to sit on. Model averages, read live: 4 MHz SGI MCS3 (idx 23) **5.98**, 4 MHz LGI MCS3 (idx 22) **5.39**, 4 MHz SGI MCS2 (idx 17) **4.49**, 4 MHz LGI MCS2 (idx 16) **4.04** Mbit/s |
+| E | Each direction reaches the model's rate for the rate it carried | `iperf3 -w 256K -t 40` both directions, same tool, same window; identify the carrier from the table **read within a single snapshot taken during traffic** — the row carrying the traffic is the one whose `Last Attempt` is non-zero and moving (cumulative `total_sent` must **not** be used: an idle row can hold the largest cumulative count); read that row's model average from `mmrc_table` — **the columns are `BW Guard Sel MCS SS Index max avg`, so the average is the LAST number on the row** | **Two conditions, both required.** (i) each direction ≥ 85 % of the model average **for the rate actually carried** — but with an **absolute floor** of **≥ 4.5 Mbit/s** per direction, so the link cannot pass by settling on a slow row (85 % of MCS2 LGI's 4.04 is only 3.43, which must not count as success). **The floor deliberately sits above both MCS2 rows (4.49 and 4.04), so an MCS2-only carrier cannot pass at all** — that is intentional: the link must settle on MCS3 or better. (ii) the carrier must be the **highest row the link supports**, not merely the row it happens to sit on. Model averages, read live: 4 MHz SGI MCS3 (idx 23) **5.98**, 4 MHz LGI MCS3 (idx 22) **5.39**, 4 MHz SGI MCS2 (idx 17) **4.49**, 4 MHz LGI MCS2 (idx 16) **4.04** Mbit/s |
 | F | Sustained throughput, not a single number | per-transfer Mbit/s **and its variance** across ≥ 5 back-to-back transfers, each annotated with the carried row | **≥ 85 % of the model average for the carried rate**, with the **spread across transfers ≤ 10 %**. Today the link runs ~2.67–3.11 Mbit/s — a 16 % spread — so the variance is as much the problem as the level. The frame-loss counters (retry gap, `back_mpdu_failure`) are **diagnostics**, not the target: throughput ran ~2.2–3.16 Mbit/s on MCS2 and MCS3 carriers alike |
 | G | Every change attributable | each change has one named cause, one measurement, one commit | no bundled changes |
 | H | Reproducible across a cold cycle | repeat the measurement after a physical power cycle **at the bench with console access** — this is the *only* legitimate reason to power-cycle the board, and it is never done to re-measure the current configuration | the same carried row, the same throughput and the same spread, within the variance above |
@@ -108,11 +109,15 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   (`SDIO_CCCR_IEN_IENM|IEN1` / `BIC|ECSI`) was withdrawn: the AP's `mm6108_sdio` build
   does not storm (~36/s) while sharing that interrupt-enable configuration, so the
   enable is not the cause. **Do not re-apply that change as if it were new.**
-- **The storm is idle-driven, not traffic-driven.** The Morse IRQ runs ~16,600/s at
+- **The storm is idle-driven, not traffic-driven** — and the backport was not a
+  no-op, it simply did not move the number. The Morse IRQ runs ~16,600/s at
   **idle** and falls to ~2,886/s under a saturated upload — the opposite of what a
-  write-path stall produces. At idle there are no CMD53 writes for a busy state to
-  persist from. **So the chip-BUSY backport cannot be the storm's mechanism**, and a
-  null storm result from it is the *expected* outcome, not a surprise.
+  write-path stall produces. At idle there are no CMD53 writes for a busy state
+  to persist from, so the chip-BUSY backport cannot be the storm's mechanism.
+  **But the wait did engage and did fix a real protocol violation** (Δwaits
+  9,317, Δtimeouts 0, the chip released MISO on the first 8-byte burst every
+  time) — it simply had no throughput leverage. Do not read "idle-driven" as
+  meaning the backport did nothing.
 - **The chip-BUSY backport HAS NOW RUN, and it changed nothing measurable.**
   Measured on boot `f74ca13f` (2026-10-28), the module loaded (`srcversion 44F8DA60`),
   and the wait path was genuinely exercised: over a 40 s upload the chip-BUSY
@@ -147,11 +152,13 @@ Quoted from `hardware/halow/alta-pi/README.md`, which carries the evidence.
   bus duty is **15.6 %**, `Queue stop` is **1.61 %** of page writes, and
   `Page write fail` is **0**. The 16 MHz clock has ~6× headroom. **Do not
   re-test the page handoff or the clock.**
-- **The SPI clock is NOT the explanation for the downlink regression.** The 5.67 Mbit/s
-  historical downlink was taken on this same board at `spi_clock_speed=16000000` with
-  23 % bus duty. The clock carried 5.67, so a later 3.28 Mbit/s downlink is a
-  **regression on unchanged hardware** — a recent change or degradation, not the clock.
-  Name the clock only after a matched measurement separates it from the regression.
+- **The SPI clock is ruled out on BOTH sides.** The downlink's historical
+  5.67 Mbit/s was carried on this same board at `spi_clock_speed=16000000`, and
+  today's uplink runs at **15.6 % bus duty** — roughly 6× headroom — on that
+  same 16 MHz clock. What remains unexplained about the downlink is that
+  5.67 → ~3.28 Mbit/s drop on unchanged hardware: a recent change or
+  degradation, **not** the clock — and the historical figure may not even be
+  comparable (different AP state, 28 vs 27 dBm, unknown carried row).
 - **The AP-side FCS counter names are not reproducible on this pair.** `RX MPDUs with
   FCS fail` and `RX signal field error` exist in neither the current AP nor Alta
   driver build, and no command reading them is recorded in the repo. The README
@@ -262,6 +269,11 @@ cat /proc/sys/kernel/random/boot_id            # a NEW id proves a genuine cold 
 
 The new boot id is what criterion H needs — no result this session has been
 shown to reproduce across a cycle.
+
+**Then run the tracepoint bus-occupancy split FIRST — not a throughput
+campaign.** The board wedges under sustained upload, so the measurement that
+needs a live board is worth more than another set of Mbit/s figures, and the
+load must be kept light while doing it (step 2).
 
 **The headline finding: the lossier rate is not the slower one.** On the MCS2
 carrier the controller's view is accurate (`Evidence = 100`, `Average = 96`
