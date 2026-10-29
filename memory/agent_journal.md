@@ -647,3 +647,29 @@ rate-dependent retry gap is the cause; small IRQ-driven reads dominate -> the ST
 starving the payload path and is the shared cause. That measurement is the next task and
 needs no AP cooperation and no power cycle: pair spi_transfer_start/stop, bucket by len=,
 sum durations over one 40 s upload.
+
+HaLow uplink, SECOND wedge (2026-10-29 ~00:45): the most reproducible observation of the
+session. The board went unreachable again after a continuous 40 s upload. AP-side fingerprint:
+station entry STILL PRESENT with connected time CLIMBING (2845 -> 2862 s, so NO
+re-association), rx bytes/rx packets FROZEN at 600,601,158 / 390,801, tx failed frozen at 347,
+inactive time climbing 22 -> 40 s, ICMP 100 % loss, ip neigh STALE on br-lan and FAILED on
+phy1-sta0, SSH failing. Both outages (2026-10-28 ~22:40 and now) followed continuous uploads,
+neither was caused by a reset attempt, neither happened at idle, and the poll was ON (8) both
+times. So the wedge follows SUSTAINED TRAFFIC, not the poll setting, not idle, and not any
+command - it is now a reproducible failure mode (2 of 2). The association survives while the
+radio stops carrying traffic.
+
+One thing NOT to overstate: "TCP connects but the banner never arrives" is not established -
+the ssh ProxyCommand's own failure also surfaces as a banner timeout, so a 15 s timeout cannot
+distinguish "host alive but starved" from "radio path dead". That distinction matters (a
+starved host means the storm is starving userspace, a shared-path cause; a dead path means the
+radio failed), and it needs a test from the board side or the AP's iptables counters.
+
+Good news for the next step: the spi_transfer_start / spi_transfer_stop tracepoints EXIST on
+this board (/sys/kernel/debug/tracing/events/spi/, the kernel's generic SPI provider, so they
+fire for the morse driver's transfers too, with available_filter_functions listing
+spi_transfer_start). So the bus-occupancy split - small IRQ-driven reads vs payload transfers,
+bucketed by len= - IS measurable, and it is the measurement that decides whether the host waits
+on the air or on the storm. It needs no AP cooperation and no power cycle, but it does need a
+board that stays up, so it must be run FIRST on the next fresh cycle, before any other
+experiment.

@@ -814,6 +814,44 @@ identified: index 17 (MCS2 SGI, model 4.49) against a throughput measured in
 that same window. **A percentage must never be paired with bytes counted on a
 different row** — which is why the row must be recorded with every number.
 
+### The wedge is reproducible, and it follows sustained traffic
+
+**Second occurrence, 2026-10-29 ~00:45** (the first was 2026-10-28 ~22:40,
+after ~160 s of continuous upload). The AP-side fingerprint, which lets the
+next session recognise it instantly:
+
+| Signal | Value in the wedged state |
+|---|---|
+| Station entry | **still present** — `connected time` **keeps climbing** (2845 → 2862 s), so there was **no re-association** |
+| `rx bytes` / `rx packets` | **frozen** at 600,601,158 / 390,801 |
+| `tx failed` | frozen at 347 |
+| `inactive time` | climbing (22 s → 40 s) |
+| ICMP to the station | **100 % loss** |
+| `ip neigh` | `STALE` on `br-lan`, `FAILED` on `phy1-sta0` |
+| SSH | fails — but **whether the TCP connection is accepted is not established**: the `ProxyCommand`'s own failure is reported as a banner timeout, so a 15 s timeout cannot distinguish "host alive but starved" from "radio path dead" |
+
+**The association survives while the radio stops carrying traffic.** That is
+the documented wedge signature, and it is now a **reproducible failure mode
+(2 of 2)**: both outages followed continuous 40 s uploads, neither was caused
+by a reset attempt, and neither happened at idle. It does **not** follow the
+poll setting (the poll was ON, 8, at the time) and it is **not** the
+`/dev/watchdog` attempt.
+
+**Consequence for the plan.** The tracepoint split in step 2 (below) is the
+measurement that distinguishes "the host waits on the air" from "the storm
+starves the payload path" — and **it needs a board that stays up**, which the
+wedge now threatens. Run it **early**, not after other experiments, and keep
+the board's traffic load low while doing it.
+
+**The split is measurable: the tracepoints exist.**
+`/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
+`.../spi_transfer_stop` are present on this board (the kernel's generic SPI
+provider, so they fire for the morse driver's transfers as well), with
+`available_filter_functions` listing `spi_transfer_start` for module-level
+filtering. Pair them, bucket by `len=`, and sum the durations over one 40 s
+upload: **small reads dominate → the storm; payload idle gaps dominate → the
+retry gap.**
+
 **The bus is not the ceiling, and the TX queue is not full either (measured
 2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
 either side:

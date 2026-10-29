@@ -181,18 +181,42 @@ radio is `wlan0` — so it cannot run here, by construction. Do not set
 
 ---
 
-## Current state, as of the end of 2026-10-28 (23:40)
+## Current state, as of the end of 2026-10-29 (00:45)
 
-**The board is UP and the backport has been measured.** It was power-cycled at the
-bench and came back on a new boot id (`f74ca13f-58f2-4a0b-af2f-c4061f2864bd`) with
+**The board is DOWN — wedged for the second time.** It was power-cycled at the
+bench earlier and came back on boot `f74ca13f-58f2-4a0b-af2f-c4061f2864bd` with
 the backport **loaded** (running `srcversion` = installed `srcversion` =
-`44F8DA607456487060B8478`, all five `spi_chip_busy_*` parameters present). The
-measure script on the board was **re-pushed and hash-verified at `6957fa3e…`**, so
-the repo and the board are in sync. SSH works over the IPv6 link-local path; the
-IPv4 lease `192.168.1.184` is back.
+`44F8DA607456487060B8478`, all five `spi_chip_busy_*` parameters present), and
+the measure script was re-pushed and hash-verified at `6957fa3e…`. It then
+**wedged again at ~00:45**, after a continuous 40 s upload.
 
-**Do not power-cycle the board.** It is working, and the live session's state would
-be lost. **Do not re-run the busy-poll cycle** — it is settled.
+**The wedge is a reproducible failure mode (2 of 2).** Both outages followed
+continuous uploads; neither was caused by a reset attempt, neither happened at
+idle, and the poll was ON (8) both times. The AP-side fingerprint — recognise
+it instantly:
+
+| Signal | Value when wedged |
+|---|---|
+| Station entry | **present**, `connected time` **still climbing** → no re-association |
+| `rx bytes` / `rx packets` | **frozen** (600,601,158 / 390,801) |
+| `tx failed` | frozen (347) |
+| ICMP to the station | 100 % loss |
+| `ip neigh` | `STALE` on `br-lan`, `FAILED` on `phy1-sta0` |
+| SSH | fails — but whether the TCP connection is *accepted* is **not established**: the `ProxyCommand`'s own failure also surfaces as a banner timeout |
+
+**Recovery is a physical power cycle at the bench.** Do not attempt a watchdog
+reset, an `rmmod`, or a GPIO toggle — the GPIOA_9 path needs the `spi1.0`
+unbind that caused a kernel Oops on 2026-10-27.
+
+**When it returns, the first two commands are:**
+
+```sh
+cat /sys/module/morse/srcversion                # expect 44F8DA60
+cat /proc/sys/kernel/random/boot_id            # a NEW id proves a genuine cold cycle
+```
+
+The new boot id is what criterion H needs — no result this session has been
+shown to reproduce across a cycle.
 
 **The headline finding: the lossier rate is not the slower one.** On the MCS2
 carrier the controller's view is accurate (`Evidence = 100`, `Average = 96`
@@ -321,11 +345,17 @@ double-counts level-triggered re-fires). Either way the split is unknown:
 - **The small IRQ-driven reads dominate** → the **storm** is starving the
   payload path, and the storm is the shared cause of both directions.
 
-**That split is the next thing to measure — it needs no AP cooperation and no
-power cycle.** Pair the `spi_transfer_start`/`stop` tracepoints, bucket them
-by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
-the storm; payload idle gaps dominate → the retry gap. **Until it is
-measured, do not attribute the 84 % to either.**
+**That split is the next thing to measure — and it needs no AP cooperation and
+no power cycle, but it DOES need a board that stays up.** The wedge has now
+happened twice under sustained upload, so **run this measurement first**, on a
+freshly cycled board, before any other experiment. The tracepoints exist on
+this board: `/sys/kernel/debug/tracing/events/spi/spi_transfer_start` and
+`.../spi_transfer_stop` (the kernel's generic SPI provider, so they fire for
+the morse driver's transfers too), with `available_filter_functions` listing
+`spi_transfer_start` for module-level filtering. Pair them, bucket by `len=`,
+and sum the durations over one 40 s upload. Small reads dominate → the storm;
+payload idle gaps dominate → the retry gap. **Until it is measured, do not
+attribute the 84 % to either.**
 
 Either way the quantity to watch is the **retry gap on the carried row**,
 readable on the Alta alone:
