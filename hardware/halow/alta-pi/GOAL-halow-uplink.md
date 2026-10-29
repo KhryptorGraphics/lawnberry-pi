@@ -294,26 +294,56 @@ which row carries each time alongside the throughput. The questions:
 - **Is the guard-interval switch itself the event to explain?** If it is, then
   the fix is to stop it oscillating, not to change the rate.
 
-### 2. Characterise the shared deficit
+### 2. Move the retry gap on the carried rate — this is now the primary target
 
-Both directions sit at ~3.1–3.3 Mbit/s, each short of its own model average.
-**A TX-path-only defect cannot explain a downlink that is equally degraded**,
-so the one-skb-per-page TX handoff is **demoted** from leading suspect. The
-shared-path candidate is the **~16,500/s IRQ storm contending for the same SPI
-bus mutex** the host-to-chip TX path needs — the storm is now the prime suspect
-for the deficit as well as being a defect in its own right.
+The bus and the page handoff are **both retired as the ceiling, with
+arithmetic** (measured 2026-10-28 over a 40 s upload):
 
-Measure the contention directly on the Alta:
-- `Queue stop` against `Data Tx` from `page_stats` — **12,590 / 482,227 = 2.6 %**
-  of page writes hit a queue stop with `Page write fail: 0`, i.e. the TX queue
-  filled and the driver stopped handing pages to the chip
-- `spi_transfer_start`/`stop` medians (the README records 893 µs at 1205 B and
-  400 µs at 522 B)
-- the carrier row's retry gap over the same window
+| Quantity | Value |
+|---|---|
+| `Data Tx` | +9,119 pages / 40.18 s = **227 pages/s**, **1,360 B per page** (one skb per page) |
+| Bus time per page | 1,360 B at 16 MHz = **688 µs**; page interval **4,406 µs** |
+| **SPI bus duty** | **15.6 %** — ~6× headroom; MCS3-SGI's 5.98 Mbit/s would need only **38 %** |
+| `Queue stop` | +147 = **1.61 %** of page writes; `Page write fail` **0** |
 
-The MCS3 frame loss (~1 in 5, with MPDU failures recorded) is real but is
-**not** the uplink's bottleneck — it is second priority, and it may matter for
-the downlink's historical 5.67 Mbit/s.
+So the **16 MHz clock is not the ceiling and the TX queue is not full** —
+both retired by measurement.
+
+**But what occupies the remaining ~84 % of the wall clock is UNMEASURED, and
+the two candidates have opposite implications.** The 15.6 % duty counts only
+the payload pages; the storm's ~16,500 IRQ/s drive small reads on the same
+bus, and 16,500 × ~53 µs would be ~87 % — which cannot be added to 15.6 %,
+so at least one of those figures is wrong (most likely the IRQ count
+double-counts level-triggered re-fires). Either way the split is unknown:
+
+- **The payload's idle gaps dominate** → the host waits on the **air**, and the
+  rate-dependent retry gap (MCS2 ~4.5 %, MCS3 ~17–22 %) is the cause.
+- **The small IRQ-driven reads dominate** → the **storm** is starving the
+  payload path, and the storm is the shared cause of both directions.
+
+**That split is the next thing to measure — it needs no AP cooperation and no
+power cycle.** Pair the `spi_transfer_start`/`stop` tracepoints, bucket them
+by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
+the storm; payload idle gaps dominate → the retry gap. **Until it is
+measured, do not attribute the 84 % to either.**
+
+Either way the quantity to watch is the **retry gap on the carried row**,
+readable on the Alta alone:
+
+```sh
+sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
+```
+
+Read it **within a single snapshot during traffic** and take the row whose
+`Last Attempt` is non-zero and moving. Its retry gap is
+`1 - (field 12 / field 13)` — `total_success` over `total_sent` — and the
+`back_mpdu_*` fields (14/15) are the MPDU-level view. **Read them on the row
+that is carrying**, not on the row with the largest cumulative count.
+
+The questions to answer: **why does the controller climb into MCS3, where one
+frame in five is retried, and what does its own `Evidence`/`Average` say
+there?** On the MCS2 carrier its `Average` read 96 against an observed 95.5 %
+— accurate. On MCS3 the picture has not been read yet on an active row.
 
 ### 3. Attack the storm separately
 
@@ -357,9 +387,9 @@ open-drain line asserted while its own status registers read 0.
 
 | Observation | Reading | Next lever |
 |---|---|---|
-| Both directions at ~3.1–3.3 Mbit/s, equally short of model | the deficit is **shared**, not TX-specific | **the IRQ storm contending for the SPI bus mutex** — measure `Queue stop` vs `Data Tx` and the transfer medians |
+| SPI bus duty **15.6 %**, `Queue stop` **1.61 %**, `Page write fail` 0 | the bus and the page handoff are **not** the ceiling; the remaining ~84 % is **unmeasured** | **measure the split** — pair `spi_transfer_start`/`stop` by `len=` over one 40 s upload: small reads dominate → the storm; payload idle gaps dominate → the retry gap |
+| Retry gap high on MCS3, low on MCS2, and the controller climbs to MCS3 anyway | the controller is above the link's real capacity at that rate | **why does it climb** — read `Evidence`/`Average` on the active MCS3 row; is its probe evidence corrupted? |
 | Carrier switches rows; throughput varies 2.2–3.16 Mbit/s and the dip's timing relative to the switch is **unmeasured** | the oscillation is a candidate, not yet a cause | **measure first**: does the throughput dip coincide with a row switch, or with the guard-interval switch? |
-| MPDU failures recorded on the MCS3 rows | ~1 MCS3 frame in 5 is lost, but it is **not** the uplink's bottleneck | **second priority**: the one-skb-per-page TX handoff — it may matter for the downlink's historical 5.67 Mbit/s |
 | Downlink regressed vs 5.67 with everything else fixed | a recent change or degradation | bisect recent driver/config changes, **not** the SPI clock |
 
 Apply **one** change per cycle. The whole point of this plan was keeping each effect

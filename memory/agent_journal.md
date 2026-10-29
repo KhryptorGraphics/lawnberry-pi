@@ -626,3 +626,24 @@ overlay's pull-up group covers GPIOA_1 (RESET_N) and GPIOA_6 (SPI_INT) but NOT G
 the open-drain line asserted while its own status registers read 0. That is the storm's
 signature. The goal prompt's step 3 said to read BUSY first; that instruction was impossible
 to execute and has been corrected to say so.
+
+HaLow uplink, the bus-duty measurement (2026-10-29 ~00:30): decisive and free. One 40 s
+upload on boot f74ca13f with page_stats sampled either side: Data Tx +9,119 pages over
+40.18 s = 227 pages/s at 1,360 B per page (one skb per page, no aggregation) - the cross
+check is exact, 227 x 1360 x 8 = 2.47 Mbit/s against 2.47 measured. Queue stop +147 =
+1.61 % of page writes, Page write fail 0. Bus time per page is 1,360 B at 16 MHz = 688 us
+against a 4,406 us page interval = 15.6 % SPI bus duty. Reaching MCS3-SGI's 5.98 Mbit/s
+would need 550 pages/s, only 38 % duty. So the 16 MHz clock has ~6x headroom and the TX
+queue is not full - the one-skb-per-page handoff is NOT the binding constraint, retired by
+arithmetic rather than inference, and the older "the TX page path sets the ceiling" claim
+is now superseded in the README.
+
+But the remaining ~84 % of wall clock is UNMEASURED and must not be attributed. The 15.6 %
+counts only payload pages; the storm's ~16,500 IRQ/s drive small reads on the same bus and
+16,500 x ~53 us would be ~87 %, which cannot be added to 15.6 % - so one of those figures is
+wrong (most likely the IRQ count double-counts level-triggered re-fires). The split decides
+the investigation: payload idle gaps dominate -> the host waits on the AIR and the
+rate-dependent retry gap is the cause; small IRQ-driven reads dominate -> the STORM is
+starving the payload path and is the shared cause. That measurement is the next task and
+needs no AP cooperation and no power cycle: pair spi_transfer_start/stop, bucket by len=,
+sum durations over one 40 s upload.

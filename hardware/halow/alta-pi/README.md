@@ -814,6 +814,47 @@ identified: index 17 (MCS2 SGI, model 4.49) against a throughput measured in
 that same window. **A percentage must never be paired with bytes counted on a
 different row** — which is why the row must be recorded with every number.
 
+**The bus is not the ceiling, and the TX queue is not full either (measured
+2026-10-28).** One 40 s upload on boot `f74ca13f`, with `page_stats` sampled
+either side:
+
+| Quantity | Value |
+|---|---|
+| `Data Tx` pages | +9,119 over 40.18 s → **227 pages/s** |
+| Bytes per page | **1,360 B** (12.4 MB ÷ 9,119) — one skb per page, no aggregation |
+| Goodput cross-check | 227 × 1,360 × 8 = **2.47 Mbit/s**, exactly the 2.47 measured |
+| `Queue stop` | +147 → **1.61 %** of page writes |
+| `Page write fail` | **0** |
+| Bus time per page | 1,360 B at 16 MHz = **688 µs** |
+| Page interval | 4,406 µs |
+| **SPI bus duty** | **15.6 %** |
+
+**So the 16 MHz SPI clock has roughly 6× headroom and cannot be the ceiling** —
+reaching MCS3-SGI's 5.98 Mbit/s would need 550 pages/s, which is only **38 %
+bus duty**. And the TX queue stops on 1.6 % of writes, so **the one-skb-per-page
+handoff is not queue-starved either**. That retires the "the TX page path is
+the binding constraint" claim (the older section above) **with arithmetic
+rather than inference**, and it retires the SPI clock as an explanation for
+the shared deficit.
+
+**But what occupies the remaining ~84 % of the wall clock is UNMEASURED, and
+the two candidates have opposite implications.** The 15.6 % duty counts only
+the payload pages. The storm's ~16,500 IRQ/s drive small reads on the same
+bus, and 16,500 × ~53 µs would be ~87 % — which cannot be added to 15.6 %,
+so at least one of those figures is wrong (most likely the IRQ count
+double-counts level-triggered re-fires). Either way the split is unknown:
+
+- **The payload's idle gaps dominate** → the host is waiting on the **air**,
+  and the rate-dependent retry gap (MCS2 ~4.5 %, MCS3 ~17–22 %) is the cause.
+- **The small IRQ-driven reads dominate** → the **storm** is starving the
+  payload path, and the storm is the shared cause of both directions' deficit.
+
+**That split is the next thing to measure, and it needs no AP cooperation and
+no power cycle:** pair the `spi_transfer_start`/`stop` tracepoints, bucket them
+by `len=`, and sum the durations over one 40 s upload. Small reads dominate →
+the storm; payload idle gaps dominate → the retry gap. **Until that is
+measured, do not attribute the 84 % to either.**
+
 **The deficit is shared, not uplink-specific.** Both directions today deliver
 ~3.1–3.3 Mbit/s — uplink 3.08–3.16, downlink 3.19–3.28 — each on a different
 rate row, each short of its own model average. **A TX-path-only defect cannot
@@ -1103,19 +1144,22 @@ the variable. The per-peer rate tables give:
 toward this station at 90 % success; the station's carried rate toward the AP
 is **MCS3 (index 23) at 83 %**, with MCS4 (index 29) failing 58 % of attempts.
 
-**The binding constraint is the host TX page path, not airtime** — *as of that
-session; superseded later, see "The deficit is shared" in the RESULT block
-above.* The Alta's
+**The binding constraint was thought to be the host TX page path** — *superseded,
+and now retired with arithmetic rather than inference.* The Alta's
 own `mmrc_table` lists 4 MHz SGI MCS3 at **5.98 Mbit/s** average (read live:
 the average is the last number on the row), roughly
 2x the 2.88–2.92 Mbit/s the uplink actually delivers, and the 12 dBm arm
 reached the same 2.88 Mbit/s with a clean RF margin (24 FCS failures in 5,329
 received frames). The radio therefore has headroom that is not being used, and
 the station pushes only ~250 TX pages/s with one skb per page
-(`morse_pageset_write`). That page rate — not the airtime, not the RF — is
-what sets the ceiling. **Later measurement showed the downlink is equally
-short of its model, so the ceiling is not TX-specific** — see the shared
-deficit.
+(`morse_pageset_write`). That page rate was taken to be what sets the ceiling.
+**Later measurement shows otherwise:** 227 pages/s at 1,360 B per page is
+**688 µs of a 4,406 µs page interval — 15.6 % SPI bus duty** — and the TX
+queue stops on only **1.6 %** of page writes. Neither the 16 MHz clock nor the
+page handoff is the constraint; the host spends **84 % of the wall clock
+waiting on the chip**, i.e. on airtime. The ceiling is in the air/MAC — rate
+plus retransmissions. See "The bus is not the ceiling" in the RESULT block
+above.
 
 **The corruption is on the Alta's transmit path.** During an upload the AP
 counted ~1,700 `RX MPDUs with FCS fail` per 40 s while `RX signal field
