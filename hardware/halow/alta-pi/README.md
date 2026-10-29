@@ -881,6 +881,41 @@ look absent). It prints the fallbacks in those cases. The occupancy
 percentages use the **trace's own span**, not the requested duration, so a
 stalled upload cannot understate them.
 
+### The carrier row during a transfer (2026-10-29, boot `b8bf5207`)
+
+A 25 s upload with `mmrc_abridged_table` sampled either side. The **carrier
+was index 23 (MCS3, 4 MHz SGI)** — the `A`-marked row, whose counters moved
+(4,093/4,728 → 9,670/11,430):
+
+| Field | Value |
+|---|---|
+| `Evidence` | **100** |
+| `Average` | **80** |
+| true success ratio | 9,670 / 11,430 = **84.6 %** |
+| MPDU success / fail (fields 14/15) | 4 / 0 |
+| `Data Tx` pages | 12,919; `Queue stop` 241 (**1.9 %**); `Page write fail` **0** |
+| chip-BUSY after | waits 13,008, polls 13,009, **timeouts 0** |
+
+**So the controller believes MCS3-SGI is fully supported (`Evidence = 100`)
+and rates it at `Average = 80`, while the row's true success ratio is
+84.6 %.** That is a 5-point optimism gap, and it is the same kind of
+mismatch seen on the MCS2 row earlier (`Average = 96` against 95.5 % — accurate
+there). **On MCS3 the controller's view is wrong; on MCS2 it is right.** That
+asymmetry is the remaining unexplained piece of "why does the controller climb
+into a rate where one frame in five is retried".
+
+**The denominator for criterion E is now measured**: the carrier was MCS3
+4 MHz **SGI**, whose model average in `mmrc_table` is **5.98 Mbit/s**. The
+uplink measured **3.00 Mbit/s** in this window = **50 %** of the model's
+average for the rate carried — and **80 %** of what the *MCS2* row (4.49)
+would have allowed. The storm's cost is the difference between those two
+numbers, and the retry gap accounts for the rest.
+
+**Both rate snapshots show the carrier did not move** across this 25 s
+(index 23 both before and after), so the oscillation is not visible on this
+boot over a short window — the earlier index 17/22/23 variation was across
+*different boots and sessions*, not within one window.
+
 ### The bus-occupancy split — measured (2026-10-29, boot `b8bf5207`)
 
 **This is the measurement the investigation was reduced to, and it answers
