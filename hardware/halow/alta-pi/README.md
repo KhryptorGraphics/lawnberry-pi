@@ -703,6 +703,31 @@ warm-up, not the backport.
 on CMD53 writes cannot sustain an idle storm. **The storm's mechanism is
 still open.**
 
+### The spread is NOT rate selection (2026-10-29, boot `b8bf5207`)
+
+Four rounds of a 20 s upload with `mmrc_abridged_table` sampled either side of
+each, identifying the carrier by the row whose `total_sent` moved:
+
+| Round | Uplink | Carrier | Δ attempts |
+|---|---|---|---|
+| 1 | **3.08 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +5,787 |
+| 2 | **2.40 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +21,443 |
+| 3 | **3.03 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +5,579 |
+| 4 | **2.19 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +3,128 |
+
+**The carrier was index 23 in every round, and the throughput still varied
+2.19–3.08 Mbit/s — a 29 % spread on an unchanged rate row.** So **the
+run-to-run spread is NOT rate selection.** The rate-ladder walk seen at idle
+(the `A` marker moving between rows) is real, but it does not explain the
+spread: under load the carrier stays put and the throughput moves anyway.
+
+**That leaves the contention as the leading explanation** — and it is
+consistent with the bus measurement: the storm's reads occupy 41.3 % of the
+window exclusively under load, and 92 % of payload transfer time has storm
+reads inside it, so the same controller lock that the payload path needs is
+being contested. **The ~1 Mbit/s residual is not a rate-selection artefact
+and remains unexplained.**
+
 ### The carried rate, and the frame loss on it
 
 **The `A`/`B`/`L` selection markers are not a stable selector**, and the
@@ -957,25 +982,30 @@ all** (the idle IRQ held at 16,787/s throughout):
 | 00:52:37 | idx 23 (MCS3 SGI) | 9,727 / 11,497 |
 | 00:53:23 | **idx 17 (MCS2 SGI)** | 1,294 / 1,361 |
 
-So within two idle minutes the selection went **23 → 29 → 23 → 17**, and the
-**carrier's counters followed it** (index 23 froze at 9,727/11,497 while index
-17's rose). **The rate controller re-selects on probe evidence alone, with the
-link idle.**
+So within two idle minutes the **`A` marker** moved 23 → 29 → 23 → 17. But the
+**carrier's counters barely moved**: index 23 gained only **+0** and then **+16**
+attempts across the whole period, while index 29 gained **+103** — the
+look-around probe. **So the `A` marker was following the probe row, and the
+carrier did not move.** The marker is a *selection* (`A` = `tb->best_tp.index`)
+and it can point at a row that carries nothing but probe traffic.
+
+**Under load, though, the marker and the carrier agree** — in all four pairing
+rounds the `A` row was index 23 and index 23's counters were the ones moving.
 
 **Two further facts from the same sampling.** The **IRQ rate is constant at
-~16,630–16,887/s regardless of which rate is selected** — so **the storm is
-independent of rate selection; it is a fixed cost**, not a consequence of the
-controller's choices. And the **`A` marker can vanish entirely from a table
-or sit on a row with 6 attempts**, so it is unusable as a carrier indicator.
+~16,630–16,887/s regardless of which rate is selected** — the storm's *interrupt
+rate* is independent of rate selection. (The storm's *bus* cost is not fixed:
+it rose from 24.0 % of the window idle to 41.3 % under load.) And the **`A`
+marker can vanish entirely from a table or sit on a row with 6 attempts**, so
+it is not a carrier indicator **at idle**.
 
-**So the run-to-run throughput spread is plausibly a rate-selection effect.**
-The link carries MCS3 at 5.97 Mbit/s of model average (SGI, index 23), MCS3
-LGI at 5.41 (index 22), or MCS2 SGI at 4.49 (index 17) — **read the model's
-own row for the rate actually carried**; the three differ by 25 % in the
-target.
+**So the run-to-run throughput spread is NOT a rate-selection effect** — see the
+pairing measurement below: the carrier stayed on index 23 across a 29 % spread.
+The rate-ladder walk at idle is real but does not explain the spread.
 
-**Criterion E's denominator must be re-read per window**, and every throughput
-number must carry the carried row with it.
+**Criterion E's denominator must still be re-read per window** (the carrier
+*can* change between sessions and at idle), and every throughput number must
+carry the carried row with it.
 
 ### The bus-occupancy split — measured (2026-10-29, boot `b8bf5207`)
 
@@ -1039,6 +1069,12 @@ rate-dependent retry gap and the airtime still matter.
    tracepoint trace is an undercount of unknown size.** The *counts* are
    solid (the extraction is exact and the ratios are 8.4:1 and 418:1), but
    the percentages are lower bounds.
+   **And there is positive evidence the trace is incomplete:** at idle the
+   traced transfer rate is **4,590/s against ~16,700 IRQs/s** — only **27 %**.
+   If the interrupt handler issues one SPI read per interrupt, the trace is
+   **dropping ~73 %** of them. So the 41.3 % exclusive bus demand is very
+   likely a **lower bound**, and the real contention could be far higher.
+   That makes the storm, not the rate, the dominant suspect.
 
 **What this removes.** The earlier "15.6 % bus duty" figure was not wrong
 about the payload pages — it counted only those, and treated them as the

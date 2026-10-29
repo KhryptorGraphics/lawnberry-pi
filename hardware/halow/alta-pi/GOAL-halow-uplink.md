@@ -357,40 +357,39 @@ at a time**: the AP's iperf3 serves one client, and overlapping clients produce
 `Connection reset by peer` or `the server is busy running a test`, which look
 exactly like a link wedge.
 
-### 1. Characterise the rate selection (criterion F)
+### 1. DONE — the spread is NOT rate selection; contention is the lead
 
 The link's own spread on a **fixed configuration** is **2.67–3.11 Mbit/s** —
-wider than any effect being chased. **The cause is now identified: the rate
-controller re-selects.** It moved the carried row **23 → 29 → 23 → 17**
-within two idle minutes, with **no user transfer at all**, and the guard
-interval changed with it (SGI ↔ LGI). Since the three candidate rates model
-5.97 / 5.41 / 4.49 Mbit/s, **a 25 % swing in the target rate is enough to
-produce the observed spread.** The frame loss is rate-dependent (MCS2 ~4.5 %,
-MCS3 ~17–22 %) but throughput ran **~2.2–3.16 Mbit/s on MCS2 and MCS3
-carriers alike**, so the loss rate does not explain the throughput — do not
-optimise the frame loss as though it were the bottleneck.
+wider than any effect being chased. **Four rounds of a 20 s upload with the
+rate table sampled either side** (carrier = the row whose `total_sent` moved):
 
-Measure, per rate row, **during traffic**:
+| Round | Uplink | Carrier | Δ attempts |
+|---|---|---|---|
+| 1 | **3.08 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +5,787 |
+| 2 | **2.40 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +21,443 |
+| 3 | **3.03 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +5,579 |
+| 4 | **2.19 Mbit/s** | idx 23 (MCS3 4 MHz SGI) | +3,128 |
 
-```sh
-sudo -n cat /sys/kernel/debug/ieee80211/phy1/morse/mmrc_abridged_table
-```
+**The carrier was index 23 in every round and the throughput still varied
+2.19–3.08 Mbit/s — a 29 % spread on an unchanged rate row. So the spread is
+NOT rate selection.** The idle rate-ladder walk is real, but at idle the `A`
+marker was following the *probe* row (index 23 gained only +0/+16 attempts
+while index 29 gained +103), so the carrier did not move there either.
 
-Snapshot the table, run a 35 s upload, snapshot again, and report the row whose
-`total_sent` moved most, with its `Evidence`, `prob`, `Retry`, `total_success`,
-`total_sent`, `back_mpdu_success` and `back_mpdu_failure`. **Column semantics
-are settled in the README** — the column headed "Average" prints `prob`, not a
-throughput average — and **never use the `A` marker to find the carrier**.
+**Contention is therefore the leading explanation**, consistent with the bus
+measurement (the storm's reads occupy 41.3 % of the window exclusively under
+load; 92 % of payload transfer time has storm reads inside it). **The ~1
+Mbit/s residual is not a rate-selection artefact and remains unexplained.**
 
-Do this **repeatedly over several minutes, one transfer at a time**, recording
-which row carries each time alongside the throughput. The questions:
-
-- **What moves the carrier between rows** — the `Evidence`/`Average` values on
-  the row it leaves, and the guard interval at the moment it switches?
-- **Does the switch coincide with the throughput dip**, or does the throughput
-  dip first and the switch follow?
-- **Is the guard-interval switch itself the event to explain?** If it is, then
-  the fix is to stop it oscillating, not to change the rate.
+**Two rules for reading the rate table.** (1) **The `A` marker is reliable
+while traffic is flowing** — in all four pairing rounds it was on index 23 and
+index 23's counters were the ones moving — **but at idle it tracks
+`best_tp` and can sit on a row carrying only probe traffic, or vanish
+entirely.** Identify the carrier by the row whose `total_sent` moves **during
+a transfer**. (2) **The column headed "Average" prints `prob`,** the driver's
+own probability estimate, **not** a throughput average and **not** a success
+ratio — it reads 100 on rows whose success ratio is 82.5 % and 84.6 %. Compute
+the success ratio yourself from fields 12/13.
 
 **The carrier row during a transfer is now measured** (2026-10-29, boot
 `b8bf5207`, a 25 s upload):
@@ -483,8 +482,8 @@ must be fixed** — the storm's interrupt-driven `spi_reg_read_*` path must stop
 competing with the payload path. That points at the **card-status path** and
 the **GPIOA_9 bias**.
 
-**But it is not a complete explanation**: with the model's 4.32 Mbit/s for the
-carried MCS2-SGI row against ~3.1 Mbit/s measured, the ~1 Mbit/s residual
+**But it is not a complete explanation**: with the model's 5.97 Mbit/s for the
+carried MCS3-SGI row against ~3.0 Mbit/s measured, the ~1 Mbit/s residual
 remains unexplained, and the rate-dependent retry gap and the airtime still
 matter.
 
@@ -494,7 +493,12 @@ actual data at 16 MHz), so say "the union of traced in-flight intervals", not
 "the bus is busy"; and **event loss is unmeasurable on this kernel** (no
 `trace_stat/overrun`, no per-CPU overrun column), so the trace is an
 undercount of unknown size — the counts and ratios are exact, the percentages
-are lower bounds.
+are lower bounds. **And there is positive evidence the trace IS incomplete**:
+at idle the traced transfer rate is **4,590/s against ~16,700 IRQs/s**, only
+**27 %**. If the interrupt handler issues one SPI read per interrupt, the trace
+is dropping ~73 % of them, so **41.3 % is very likely a lower bound** and the
+real contention could be far higher. That makes the storm, not the rate, the
+dominant suspect.
 
 **The instruments are ready and self-tested:**
 `halow-bus-split.sh` (capture + pairing) and `halow-bus-union.sh` (the union
