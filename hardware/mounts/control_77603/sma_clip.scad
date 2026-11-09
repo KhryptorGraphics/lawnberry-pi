@@ -1,4 +1,4 @@
-// SMA service clip: ONE print, no fasteners, riding the compute tower's clamp frame
+// SMA service clip: ONE print, no fasteners, riding the compute tower's cap frame
 // (compute_tower.scad) at its front-right corner. It holds the three tower-side SMA-female D-flat
 // bulkhead jacks face-up (owner decision 2026-11-02): [0] Pi HaLow, [1] GNSS, [2] Alta HaLow
 // (sc_joints, parameters.scad radio section). Each jack is the end of a U.FL -> SMA-F lead that
@@ -20,7 +20,7 @@
 //   Zc+8.4), its I2C lead's envelope (ina_i2c_run) and the finger rooms; the clip stays below
 //   Zc+33.6, under the INA lead's +X run at Zc+35..40 between the Pi and GNSS jacks.
 //
-// Frame: body x/y, z above the clamp frame's top face Zc (sc_at_clamp() places it at any clamp
+// Frame: body x/y, z above the cap frame's top face Zc (sc_at_clamp() places it at any clamp
 // travel). Prints UPSIDE DOWN on its plate top (z = sc_plate_z[1]): the column, web and leaf rise
 // from the plate; the foot and bridges cap them (the south bridge on a 45-degree gusset), the jaws
 // rise from those; the leaf root and the release tab are 45-degree wedges; the lip's catch face
@@ -71,11 +71,16 @@ module sc_body() {
                  [sc_leaf_x[1] - 0.01, sc_tab[1] + 0.8 + sc_tab[0] - sc_leaf_x[1]]]);
     }
 }
+// Jack names engraved 0.6 deep in the plate top (the bed face), off every land, counterbore and
+// washer: which lid plug goes where. [text, centre (body x, y)].
+sc_labels = [["PI", [20, 14]], ["GNSS", [20.9, 27.6]], ["ALTA", [22, 43.5]]];
 // The clip in its frame: jack lands cut into the plate.
 module sma_clip() {
     difference() {
         sc_body();
         for (j = sc_joints) sma_land_cut(j, sc_plate_z[1], sc_plate_z[0] - 1);
+        for (l = sc_labels) translate([l[1][0], l[1][1], sc_plate_z[1] - 0.6]) linear_extrude(height = 1)
+            label_2d(l[0], 3.0);
     }
 }
 // Clip frame -> body at clamp travel `travel`, with the tower moved by (dx, dz).

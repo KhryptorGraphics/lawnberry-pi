@@ -161,16 +161,22 @@ class TestManifest:
         names = set(manifest["parts"])
         for letter in "abcde":
             assert any(n.startswith(f"variant_{letter}_") for n in names), letter
-        # Four print-in-place sets carry the whole rod: no bars, keepers, screws or nuts.
+        # Three print-in-place sets carry the whole rod: no bars, keepers, screws or nuts, and
+        # no detented fine stage (the length is continuous).
         for piece in (
             "rod_segment_lower",
             "rod_segment_middle",
             "rod_capture_assembly",
-            "rod_fork_assembly",
         ):
             assert piece in names, piece
         assert not any(n.startswith(("lock_", "splice_")) for n in names)
         assert not any(n.startswith("rod_fine_") or n == "rod_throttle_body" for n in names)
+        assert "rod_fork_assembly" not in names
+        # No pin + keeper + cap sets remain: every eye shares one clip print.
+        assert not any(
+            n.endswith(("_pin", "_keeper", "_cap")) and n.startswith("variant_") for n in names
+        )
+        assert "eye_snap_clip" in names
 
     def test_stl_and_3mf_exist_for_every_part(self, manifest):
         # Meshes live beside the legacy exports, not beside this manifest. The manifest says

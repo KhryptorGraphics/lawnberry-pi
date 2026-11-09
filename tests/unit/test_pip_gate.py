@@ -21,16 +21,28 @@ from hardware.mounts.pip_gate import (
 def _box_tris(x0, y0, z0, x1, y1, z1):
     """Axis-aligned box as 12 triangles, wound outward."""
     v = [
-        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
-        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
+        (x0, y0, z0),
+        (x1, y0, z0),
+        (x1, y1, z0),
+        (x0, y1, z0),
+        (x0, y0, z1),
+        (x1, y0, z1),
+        (x1, y1, z1),
+        (x0, y1, z1),
     ]
     faces = [
-        (0, 3, 2), (0, 2, 1),  # bottom (normal -Z)
-        (4, 5, 6), (4, 6, 7),  # top
-        (0, 1, 5), (0, 5, 4),  # -Y
-        (1, 2, 6), (1, 6, 5),  # +X
-        (2, 3, 7), (2, 7, 6),  # +Y
-        (3, 0, 4), (3, 4, 7),  # -X
+        (0, 3, 2),
+        (0, 2, 1),  # bottom (normal -Z)
+        (4, 5, 6),
+        (4, 6, 7),  # top
+        (0, 1, 5),
+        (0, 5, 4),  # -Y
+        (1, 2, 6),
+        (1, 6, 5),  # +X
+        (2, 3, 7),
+        (2, 7, 6),  # +Y
+        (3, 0, 4),
+        (3, 4, 7),  # -X
     ]
     tris = np.array([[v[a], v[b], v[c]] for a, b, c in faces], dtype=float)
     return tris

@@ -1,10 +1,10 @@
-// INA3221 holder: a CAPACITY cradle that snaps onto the compute tower's clamp frame
+// INA3221 holder: a CAPACITY cradle that snaps onto the compute tower's cap frame
 // (compute_tower.scad), the board flat with its parts up, directly under the lid: terminal
 // screws and plugs are reached from above with the lid off. The owner's module is not known;
 // one print takes any board 22.0..32.0 across x 30..38.6 along, PCB 1.0..1.6 (parameters.scad,
 // INA3221 section: Adafruit #6062, CJMCU-3221 and 30 x 26 breakouts fall inside).
 //
-//   FRAME (one body): two rails lying on the clamp's long bars, a fixed jaw across their -x
+//   FRAME (one body): two rails lying on the cap's long bars, a fixed jaw across their -x
 //   ends, a cross member near their +x ends. The jaw's ledge and lip take the board's near
 //   long edge (1.2 mm each). Two snap leaves hang outside the long bars at the -x end and click
 //   under their outer edges; a saddle (an inner tab against the front crossbar's -x face, an
@@ -19,7 +19,7 @@
 //   tip), pull the bar back. Remove the cradle: pull both snap leaves outward, lift its -x
 //   end, then lift the saddle off the crossbar. The board touches plastic only, never metal.
 //
-// Frame of this file: body x/y, z above the clamp frame's top face (ina_at_clamp() places it
+// Frame of this file: body x/y, z above the cap frame's top face (ina_at_clamp() places it
 // at any clamp travel). Prints UPSIDE DOWN on its top plane (z = ina_z_top): lips, beam,
 // fingers and rails start on the bed; the leaves and tabs rise from it; the ledges' faces and
 // the snap catch faces are <= 1.6 mm overhangs, every other overhang is 45 degrees.

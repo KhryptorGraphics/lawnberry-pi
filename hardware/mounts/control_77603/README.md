@@ -6,7 +6,29 @@ with real solids.
 
 Everything here lives inside the UNCHANGED legacy enclosure body (`../enclosure_body.scad`:
 interior 169 x 128 x 180, floor top z 4.5, lid ribs down to z 180.5). Body coordinates are used
-throughout. No purchased fastener is added; the four existing box-to-arm-layer M4 bolts are reused.
+throughout. No purchased fastener is added; the four existing box-to-arm-layer M4 bolts and nuts are reused
+(flipped: heads under the arm layer, nuts held in the chassis) and the owner's kit M2.5 standoffs
+anchor the board stack.
+
+## 2026-11-03 simplification (W6)
+
+- `chassis_base` + `chassis` -> ONE `chassis`: the plate lies on the boss tops, clamped by the M4
+  box bolts (3.5 mm as the legacy tray), which are flipped so their nuts sit in crush-rib collars
+  on the plate and the box comes off from below (§ Box removal). Gone: 4 hooks, the base detent finger, the 6 mm slide.
+- `tower_rack` without flexure tabs, ratchet racks or spigots: solid filleted bosses take the
+  kit standoffs' threads, so the stack is anchored at its base and nothing has to press on it.
+- `tower_clamp` -> fixed `tower_cap`: the same ladder frame at the same height (Zc 124.7), resting
+  on the post tops and the back wall, held by four fingers on ONE catch each. No pads, no ratchet,
+  no travel. The INA3221 cradle and the SMA clip ride on it unchanged, so every RF lead, lid cable,
+  joint, spanner room and the Ethernet patch keep their body positions (asserted).
+- Not merged (print orientation): the cap with the SMA clip (frame-down vs plate-down) or with
+  the INA cradle (its PIP bar must print on its top plane). The rack and cap stay two prints
+  because the boards go in from above between the posts.
+- Signal boards in keyed, labelled slots (continuous side rails; the PCA9685 outline corrected to
+  62.5 x 25.4); embossed labels on every slot, bay strip and the tower; panel-foot fillets, plate
+  ribs, boss and post root fillets.
+- Kept for genuine unknowns: the strap bays' and harness cap's ratchets (converter, relay and
+  harness sizes are unpublished) and the INA3221 cradle's jaw (the owner's module is unknown).
 
 ## Files
 
@@ -14,23 +36,22 @@ throughout. No purchased fastener is added; the four existing box-to-arm-layer M
 |---|---|
 | `parameters.scad` | Every dimension (published value + URL, DESIGN value, or ESTIMATE / TO MEASURE), layout tables, strain checks |
 | `cleat_carrier.scad` | Carrier side of the `../electronics_rail.scad` French cleat: hook, key ribs, latch tongue, feet; shared helpers |
-| `chassis.scad` | `chassis_base()` (U-frame under the bolt heads) and `chassis()` (plate, panels, strips, board clips, tower seat) |
-| `compute_tower.scad` | `tower_rack()` and `tower_clamp()` holding the Alta stack under the Pi 5 stack |
-| `ina_holder.scad` | `ina_cradle()`: the INA3221 capacity cradle snapped onto the tower clamp frame (frame + print-in-place ratchet jaw bar) |
-| `sma_clip.scad` | `sma_clip()`: the SMA service clip snapped onto the tower clamp's front corner, holding the three tower-side SMA jacks the lid's plugs screw onto |
+| `chassis.scad` | `chassis()` (plate on the boss tops, ribs, panels, fillets, strips, signal-board slots, tower seat), `chassis_labels()`; `chassis_base()` is an empty shim for `../assemblies.scad` |
+| `compute_tower.scad` | `tower_rack()` (stack anchored on its bosses) and `tower_cap()` (fixed frame), `tower_labels()` |
+| `ina_holder.scad` | `ina_cradle()`: the INA3221 capacity cradle snapped onto the tower cap frame (frame + print-in-place ratchet jaw bar) |
+| `sma_clip.scad` | `sma_clip()`: the SMA service clip snapped onto the tower cap's front corner, holding the three tower-side SMA jacks the lid's plugs screw onto |
 | `board_carriers.scad` | `strap_bay()`, `harness_clamp()`, and the printable dispatch (`carrier_kind`, `carrier_part = "body"`) |
 | `board_refs.scad` | Reference solids of the boards (published outlines, ESTIMATE heights) for scenes and probes |
 | `assemblies.scad` | Scenes: `electronics_packaging`, `electronics_contents`, `electronics_exploded`, `electronics_lid_lifted` (the clip, its jacks and plugs, the tower-side leads and the lid cables included) |
 | `control_checks.scad` | CSG probes (`-D 'check="name"' [-D idx=N]`) |
 
-## Printed pieces (8 designs, 13 prints)
+## Printed pieces (7 designs, 12 prints, 20 bodies; was 8 / 13 / 21)
 
 | Piece | Qty | Bodies | Print pose |
 |---|---|---|---|
-| `chassis_base` | 1 | 1 | flat, hooks up |
-| `chassis` | 1 | 1 | plate on the bed, panels vertical |
+| `chassis` | 1 | 1 | plate on the bed, panels vertical (167 x 124.5 x 154.5) |
 | `tower_rack` | 1 | 1 | shelf on the bed |
-| `tower_clamp` | 1 | 1 | upside down, frame top on the bed |
+| `tower_cap` | 1 | 1 | upside down, frame top on the bed, fingers up |
 | `strap_bay` | 6 | 2 (PIP strap bar) | upright as installed |
 | `harness_clamp` | 1 | 2 (PIP strap bar) | upright as installed |
 | `ina_cradle` | 1 | 2 (PIP jaw bar) | upside down, jaw lips and bar top on the bed |
@@ -43,41 +64,54 @@ standoffs] -> Raspberry Pi 5 + Active Cooler -> AI HAT+ on its supplied 16 mm st
 Waveshare LC29H(DA) on ONE purchased 2x20 extra-tall stacking header (it replaces the LC29H's
 female-only header so GPIO passes up) -> the Pi's HaLow on top (Heltec HT-HC01P mini-PCIe card on
 a Pi-size carrier board, 85 x 56 per the owner, SPI; carrier model TO CONFIRM). The SMA service clip
-snaps onto the clamp's front
-corner (§ RF service joints).
-The owner's kit M-F standoffs screw to each other through every board at the Pi hole pattern; they
-are spacers, never anchors. Spacings are ESTIMATES (`s_*` in `parameters.scad`). Alternative (owner
-decision, NOT the default): move the LC29H off the stack on USB; that changes the GNSS port in software.
+snaps onto the cap's front corner (§ RF service joints).
+The owner's kit M2.5 M-F standoffs screw to each other through every board at the Pi hole pattern
+(the Alta's is the same 58 x 49, published by Libre). The bottom set goes male-end DOWN through
+the Alta's holes and threads into the four rack bosses (Ø2.2 thread-forming pilots, 6 deep;
+4.4 mm engagement with a 6 mm male thread, TO CONFIRM on the kit): the stack is one column
+anchored at its base, as in any Pi case. Spacings are ESTIMATES (`s_*` in `parameters.scad`); the
+fixed cap clears a stack up to 2.5 mm taller (`stack_margin_clear`); a shorter one needs nothing.
+Alternative (owner decision, NOT the default): move the LC29H off the stack on USB; that changes the
+GNSS port in software.
 
-The rack's four bosses sit on flexure tabs (the stack's spring); spigots (2.3 x 1.2, shear only)
-locate the Alta's holes. The clamp is a ladder frame with four pads (3.2 bores take the top standoff
-threads) and four ratchet pawls (two on the front posts, two on the back wall). Push it down onto the
-stack; 1.5 mm ratchet steps; travel 12 mm shorter / 3 mm taller than nominal without a reprint.
+The rack: solid bosses (Ø5.6 face, 45-degree root fillet to Ø8.4), posts and back wall with root
+gussets, one catch tooth per post and per back strip. The cap: the old cap's ladder frame
+without pads or ratchet; its bands rest on the post tops, its back crossbar on the back wall, and
+four fingers (strain 0.36 %) snap under one catch each with 0.3 mm vertical play. The posts bound
+the stack's sway in v (1.2 mm gap).
 
 ## Layout (seated)
 
-- Base: rails x +-54..70, y -58.5..60 plus a +Y crossbar, z 14.5..18 on the boss tops, clamped by the
-  existing bolts (3.5 mm, as the legacy tray). Four hooks at (+-60, -40), (+-60, 20); detent nub at (62, -9).
-- Chassis plate z 18..22; -Y panel (cleat face y -60, to z 160), side panels (faces x +-80.5, y -12.5..56.6).
+- Chassis plate z 14.5..18 on the boss tops (the M4 heads + washers sit on it), ribs z 18..22;
+  -Y panel (cleat face y -60, to z 160), side panels (faces x +-80.5, y -12.5..60.6).
 - Tower: board u -> +X (RJ45/USB face +X, plug room x 42.5..80), v -> +Y (USB-C/HDMI edge at y -6.6,
-  plug room x -42.5..-27, y -37..-7), shelf top z 29, clamp top z 124.7 nominal / 127.7 max.
-- INA3221 cradle: snapped on the tower clamp frame and riding with it; rails on the clamp's long
-  bars, x -32..15.1 (one saddle tab on the -Y rail to x 26.2), y -8.8..52.1, z 117.7..132.7 at
-  nominal clamp travel. Board flat, parts up, x -29.5 + 22..32 across, y 21.65 +- 15..19.3,
+  plug room x -42.5..-27, y -37..-7), shelf top z 29 on 7 mm pedestals, cap top z 124.7 (fixed).
+- INA3221 cradle: snapped on the tower cap frame and riding with it; rails on the cap's long
+  bars, x -32..15.1 (one saddle tab on the -Y rail to x 26.2), y -8.8..52.1, z 117.7..132.7. Board flat, parts up, x -29.5 + 22..32 across, y 21.65 +- 15..19.3,
   PCB underside z 127.7; nothing above it but its own I2C lead and, with the lid on, the lid-borne
   Alta pigtail (z >= 162.2) and its slack (z >= 168.5) (`ina_access_clear`).
-- SMA service clip: on the tower clamp's front crossbar and finger bands, riding with it; x 15.6..42.6,
-  y -12.5..55.6, z 116.3..158.3 nominal (leaf tab to plate top); its three jacks face up at
-  (25, 3.2), (33.2, 27.6), (37, 44.5), mated plugs up to z 180.8 (183.8 at clamp travel +3).
+- SMA service clip: on the tower cap's front crossbar and finger bands, riding with it; x 15.6..42.6,
+  y -12.5..55.6, z 116.3..158.3 (leaf tab to plate top); its three jacks face up at
+  (25, 3.2), (33.2, 27.6), (37, 44.5), mated plugs up to z 180.8; the names PI / GNSS / ALTA are
+  engraved in the plate beside them.
 - -Y panel, tier 1 (seated ledge bottom z 31.03): B1, B2 = HiLetgo 30A relays (capacity 90 / 75 tall).
 - -Y panel, upper bays (each stays under the lid antenna stations, z <= 161.5):
   B3 = steering converter L, ledge bottom z 114.03 over the Pololu, capacity 44;
-  B4 = steering converter R, ledge bottom z 128.03 over the tower clamp's finger band, capacity 47.5;
+  B4 = steering converter R, ledge bottom z 128.03 over the tower cap's finger band, capacity 47.5;
   B5 = battery-to-USB-C (Pi), ledge bottom z 109.53 over B2's relay, capacity 48.5.
 - -X side panel, above the tower's -X end: B6 = battery-to-USB-C (Alta), capacity 47.5 tall.
-- -Y panel, x -83..-43: harness clamp (z 31..67), Pololu #2806 clipped above it (z 85..110).
-- +X side panel (top z 169, under the lid post socket): PCA9685 (Pi) and PCA9685 (Alta) clipped
-  upright, z 102..164, servo plugs facing -X.
+- -Y panel, x -83..-43: harness clamp (z 31..67), Pololu #2806 slot above it (z 85..110).
+- +X side panel (top z 169, under the lid post socket): PCA9685 (Pi) slot y 54.5..29.1 and PCA9685
+  (Alta) slot y 18.7..-6.7, boards upright z 102..164.5, headers facing -X.
+- Signal-board slots: per side a bottom corner pocket (stop, 3 mm standoff, 2 mm lip; 45-degree
+  gusset), a continuous side rail up the edge, and a latch finger (strain 0.99 %) whose hook arm and
+  FLAT ceiling hold the top corner. KEY: the 3 mm standoff takes the 2.0 pin tails, not the 8.5 pins,
+  so a board turned headers-to-panel cannot seat (`slot_key_rejects`). The slot's name is embossed
+  on the panel behind the board (read it at install).
+- Labels (embossed 0.6, Liberation Sans Bold): each bay / harness position on the panel over its
+  carrier (B1 RELAY K-PI, B2 RELAY K-ALTA, B3 STEER CONV L, B4 ^ STEER CONV R, B5 USB-C PI,
+  B6 ^ USB-C ALTA, HARNESS), each slot, the tower's back wall (ALTA + PI 5 STACK, RJ45 END -->,
+  M2.5 KIT STANDOFFS), the cap (engraved CAP: INA3221 0x40) and the SMA clip's jacks.
 - Kept free: floor-gland keep-outs (d 26 to z 30.5), camera-port mouth (x +-15, y 56..64, z 85..135),
   camera-tower M5 nuts (x +-40, y >= 55, z 40/90/140, ESTIMATE), breather nut (+X wall y 28, z 30),
   lid ribs, and under the lid the two antenna stations (30 mm round (+-64.5, -48), z >= 162), the
@@ -124,13 +158,13 @@ service.
 - **GNSS:** the LC29H(DA)'s IPEX socket (`lc_ufl_uv`, ESTIMATE about (11, 37.9, z 96.3)).
 
 **Clip** (one print, 1 body, no fasteners; 27.0 x 68.1 x 42.0 in print pose, plate top on the bed).
-It sits on the clamp frame's front crossbar (x 15.5..24) and on the two post-finger bands
+It sits on the cap frame's front crossbar (x 15.5..24) and on the two post-finger bands
 (x 17.5..22) beyond the long bars: a north foot and column at x 15.6..24, y 38..55.6, a south
 bridge on the -Y band at y -12.5..-6.8 with a web (x 29.6..32.6) up to the plate. Two jaw pairs,
 4.5 mm deep, straddle the bands 0.2 mm off their sides and off the frame's +Y / -Y faces; a snap
 leaf (2.0 thick, 21.4 long, strain 0.92 %) hangs down the crossbar's +X face (x 24.4..26.4,
 y 39..45) and hooks a 1.0 mm lip under the crossbar. The 5 mm plate (x 15.6..42.6, y -2..50,
-z Zc+28.6..33.6; Zc = clamp-frame top, 124.7 nominal, travel -12..+3) carries the three jacks,
+z Zc+28.6..33.6; Zc = cap-frame top, 124.7, fixed) carries the three jacks,
 each in the lid port's D hole (Ø6.5, flat 6.0) on a 3.0 mm land over a Ø14 counterbore for the
 body hex (published SMA-F D-flat bulkhead data: Taoglas CAB.011, Linx CSH-SGFB, MIL-STD-348A;
 maximum panel 3.175 mm).
@@ -142,10 +176,10 @@ maximum panel 3.175 mm).
 | JC Alta HaLow | (37, 44.5) | -X | toward 210° | WM6108 U.FL | from the -X N bulkhead |
 
 Heights above Zc: land top 33.6, jack (mating) face 42.0, plug coupling nut 38.57..46.97 (5/16 in
-hex), plug body to 56.07 (183.8 at travel +3, 0.7 under the lid), cable axis 51.67. Right-angle
+hex), plug body to 56.07 (z 180.8, 3.7 under the lid), cable axis 51.67. Right-angle
 plug envelope: L-com LCCN45958 / Wellshow C01BA31174008A drawings (17.5 nut end to far face,
 13.1 to the cable axis, body 7.92, barrel 10.8). The SMA plug's mating torque (7-10 in-lb, Amphenol
-RF) goes from the jack's D-flat into the clip and from the clip's jaws into the clamp frame; the
+RF) goes from the jack's D-flat into the clip and from the clip's jaws into the cap frame; the
 jaws' play limits the clip's turn to under 1° (`sc_clip_keyed`).
 
 Spanner room per joint (lid lifted 100 mm or off): an 8 mm open-end spanner (heads 19-20.5 wide,
@@ -169,7 +203,7 @@ purchased jacks and plugs rise above Zc+40, as agreed.
 
 **Tower-side leads** (U.FL (IPEX MHF I) plug -> SMA-female D-flat bulkhead, 1.13 mm; tower-borne,
 mated once at stack build; length = closed route + 20 mm dress slack):
-- **Pi:** +X under the clamp crossbar and the INA cradle (z 114..117.4), up outboard of the
+- **Pi:** +X under the cap crossbar and the INA cradle (z 114..117.4), up outboard of the
   crossbar (x 24.5..29.2) to JA. Route **36 mm** (R10); Taoglas CAB.011 (95 mm per its drawing) fits.
 - **GNSS:** +X under the Pi's HaLow carrier (z 95.2..105; the carrier is Pi-size, so it reaches
   x 39), up past its +X edge (x 39.6..45.6), then -X over it (z >= 117.2, above its 9 mm parts
@@ -274,17 +308,17 @@ for 0x41 (`config/tractor.yaml`): check its A0 strap with `i2cdetect` before wir
   through the -X floor gland (-40, -49), up the free slot between bay B1 and the harness clamp
   (x -43..-30, along the -Y panel) to z ~78 above the USB-C plug room, across the pocket in front
   of the Pololu (x -75..-45, y -38..-15) to the box's -X/-Y corner, up the -X alley (x -80..-73,
-  y -12.5..-1: outside the tower's slide-and-lift path, which starts at x -72) to z ~Zc + 9 (Zc = clamp-frame top, 124.7 nominal), then +X over
+  y -12.5..-1: outside the tower's slide-and-lift path, which starts at x -72) to z ~Zc + 9 (Zc = cap-frame top, 124.7), then +X over
   the tower's -X end (y -5..-1, just -Y of bay B6's post) onto the cradle, along the top of the
   fixed jaw and into the terminal blocks from the -X side, over the jaw top (3.35 mm above the PCB
   top; terminal entry window TO MEASURE). Seated, about 245 mm from the gland's inner face to the
   farthest terminal; leave 120 mm more as service slack, coiled flat in the pocket in front of the
   Pololu: cut each lead at least 370 mm long inside the box.
 - I2C lead (VIN, GND, SCL, SDA): a female-female Dupont lead from the board's header, up the
-  column x -12..-6, y 2..41 kept free above the Dupont housing to Zc + 40 (no coax there at any
-  clamp travel), +X over the tower top along y 8..16 at z Zc + 35..40 (over the SMA clip's plate
+  column x -12..-6, y 2..41 kept free above the Dupont housing to Zc + 40 (no coax there),
+  +X over the tower top along y 8..16 at z Zc + 35..40 (over the SMA clip's plate
   between its Pi and GNSS jacks, under their spanner rooms) to x 46, down into the free loft right of
-  the tower (x 46..59, y -10..25: -Y of the GNSS jumper's U) to the Pi PCA9685's free 6-pin chain header (+X panel, y 28.4..50.8; the end
+  the tower (x 46..59, y -10..25: -Y of the GNSS jumper's U) to the Pi PCA9685's free 6-pin chain header (+X panel, y 29.1..54.5; the end
   not wired to the Pi, TO CONFIRM). Seated about 120..225 mm ESTIMATE (which of the PCA9685's two
   header rows is free, and where the I2C pins sit on the board's header row: TO CONFIRM); leave
   150 mm more as slack, coiled in the loft: buy 400 mm leads.
@@ -300,29 +334,38 @@ for 0x41 (`config/tractor.yaml`): check its A0 strap with `i2cdetect` before wir
 
 ## Assembly order
 
-1. Clamp `chassis_base` on the four boss tops under the existing M4 bolt heads + washers.
-2. Lower the chassis 6 mm +Y of its seat (the hooks rise through its windows) and push it -Y until
-   the base detent nub pops into the plate hole at (62, -9).
-3. Clip the two PCA9685 and the Pololu into their pockets (bottom corners first, top clips snap over).
-4. Hang the tier-1 bays (B1, B2) and the harness clamp: drop each hook into its strip's V, press the
-   plate flat until the latch tooth clicks under the catch land. Load the relays; clamp the bundle.
-5. Build the board stack on the kit standoffs, mating each tower-side RF lead's U.FL as its board
-   goes on (they are never unplugged again in service): the Alta lead onto the WM6108 card before
-   the Pi 5 goes on, the GNSS lead onto the LC29H before the Pi's HaLow carrier goes on, the Pi lead
-   onto the HC01P card last. Drop the stack onto the rack spigots; push the clamp on.
-6. SMA clip: push each lead's SMA jack up through its clip hole from below (Pi -> JA, GNSS -> JB,
-   Alta -> JC; the D-flat keys it, the body hex sits in the counterbore), fit the lock washer and
-   nut on the plate top and tighten with an 8 mm spanner (bulkhead nut 15 in-lb, Cinch). Push the
-   clip straight down on the clamp's front corner: the jaws drop over both finger bands, the foot
-   lands on the crossbar and the leaf clicks under it. Coil the GNSS lead's spare in its zone
-   beside the clip.
+1. Box on its arm layer, chassis empty: set the `chassis` in the box (plate on the four boss
+   tops). Drop an M4 hex nut into the plain mouth of each collar (it keys there, over the ribs),
+   push each M4 x 35 bolt + washer up from under the arm layer through layer, floor, boss and
+   plate, and tighten: the bolt draws the nut down past the three crush ribs onto the plate. The nuts stay in their collars from then on (bolt length: § Bolts kept).
+2. Signal boards: seat each board's bottom corners in its slot's pockets (headers facing into the
+   box; a board turned the wrong way cannot seat), press the top toward the panel until both latch
+   hooks click over its top corners. Labels behind each slot: PCA9685 PI 0x41 STEER / PCA9685 ALTA
+   THROTTLE (+X panel), 2806 MUX (-Y panel).
+3. Hang the tier-1 bays (B1, B2) and the harness clamp on their labelled strips: drop each hook into
+   its strip's V, press the plate flat until the latch tooth clicks under the catch land. Load the
+   relays; clamp the bundle.
+4. Build the board stack on the kit standoffs, starting with the four bottom standoffs threaded
+   male-end down through the Alta into the rack's bosses (finger-tight plus a quarter turn: they
+   form their thread in the PETG), and mating each tower-side RF lead's U.FL as its board goes on
+   (never unplugged again in service): the Alta lead onto the WM6108 card before the Pi 5 goes on,
+   the GNSS lead onto the LC29H before the Pi's HaLow carrier goes on, the Pi lead onto the HC01P
+   card last.
+5. Push the `tower_cap` straight down over the posts and the back wall until the four fingers click
+   (bands on the post tops, back crossbar on the back wall).
+6. SMA clip: push each lead's SMA jack up through its clip hole from below (Pi -> JA "PI",
+   GNSS -> JB "GNSS", Alta -> JC "ALTA"; the D-flat keys it, the body hex sits in the counterbore),
+   fit the lock washer and nut on the plate top and tighten with an 8 mm spanner (bulkhead nut
+   15 in-lb, Cinch). Push the clip straight down on the cap's front corner: the jaws drop over both
+   finger bands, the foot lands on the crossbar and the leaf clicks under it. Coil the GNSS lead's
+   spare in its zone beside the clip.
 7. Lower the tower 6 mm -X of its seat (keyhole entries over the two mushroom studs, the toe presses
    the chassis lock finger down), slide it +X until the lock nub springs up behind the toe.
 8. Plug the Ethernet patch (side-angle plugs, slack coiled in the channel at the jacks' -Y side).
 9. INA3221: wire it on the bench (Adafruit #6062: header soldered, terminal-block edge to the jaw),
    lay it in the cradle (near long edge under the jaw lip), hold it level and push the jaw bar on
    until the shoe grips the far edge (ratchet clicks). Push the cradle straight down onto the tower
-   clamp: the saddle drops over the front (+X) crossbar and both snap leaves click under the long
+   cap: the saddle drops over the front (+X) crossbar and both snap leaves click under the long
    bars. Plug the I2C lead on the header and lay it over the clip plate between JA and JB (see
    above); lay both leads' slack in their pockets.
 10. Hang the upper bays (B3..B5) and B6 above the tower, then load them.
@@ -336,24 +379,52 @@ spanner (each jack is keyed in the clip; nothing else is unplugged), set the lid
 Removal is the reverse: open the lid as above; unhook B4 and B6 first (they sit over the tower),
 lift the INA3221 cradle off (pull both snap leaves outward, lift its -X end, lift it off the
 crossbar; it stays on its leads, which lift off the clip plate with it) and lift the Ethernet
-patch's plugs out, press the tower lock nub down and slide the tower -X, lift: the clip and the
-three tower-side leads come out with the tower. To take the clip off, pull its leaf's release tab
-+X about 1.5 mm and lift it.
-To free the board, push both jaw pawl tips toward it (pen tip) and pull the bar back. To release a
-carrier, pull its latch lip 2 mm off the panel and lift.
-Chassis: press the base detent nub through its hole (pen tip), push +Y, lift.
+patch's plugs out, press the tower lock nub down and slide the tower -X, lift: the cap, the clip and
+the three tower-side leads come out with the tower. To take the clip off, pull its leaf's release
+tab +X about 1.5 mm and lift it. To take the cap off, spread the two post fingers and pull the two
+back fingers toward the posts, lift.
+To free the INA3221 board, push both jaw pawl tips toward it (pen tip) and pull the bar back. To
+release a carrier, pull its latch lip 2 mm off the panel and lift. To take a signal board out, unplug
+it, spread both latch fingers, lift it 6 mm out of its pockets, pull it 10 mm off the panel and lift
+(`slot_removal_clear`; unhook B3 first for the Pololu).
+Box off the mower: undo the four M4 bolts from under the arm layer (the same spanner that reached
+the old nuts there; the nuts stay in their chassis collars) and lift the box off. Nothing inside
+is touched: `box_bolts_clear_contents` proves the collars, nuts and the longest bolt end meet no
+carrier, payload, slotted board (leads plugged), the tower, the patch, the INA3221 cradle or the
+SMA clip. Back on: set the box on the layer, push the four bolts up and tighten. If a nut ever
+falls out of its collar (the bolt cannot catch it), raise `ch_nut_crush` and reprint the chassis.
+
+## Box removal: why the bolts are flipped (2026-11-03)
+
+With the old base merged into the chassis, the chassis is what the box bolts clamp, so its
+contents stand over the bolts. With the heads inside the box, taking the box off needed B2, B3,
+B5, B6 and the harness clamp unhooked, the Pololu out and the Pi PCA9685's leads unplugged before
+a 3.5 mm key reached the heads, and no straight tool hole could be opened: the -Y bolt axes run
+8.0 mm off the -Y panel, inside the carriers' 3 mm plates (6.4..9.4 off it) and on their latch
+tongues, a 7 mm socket needs more room than the 3.4 mm radius the bay payloads leave, and the Pi
+PCA9685's plugs stand over the +X +Y axis. Un-merging the base (one more print and a hook +
+detent joint) or re-laying the -Y panel (re-phased latches, a moved Pololu slot, slimmer rails)
+were the alternatives. Flipping the bolts needs neither: the nut moves into the box, where it
+only needs room for itself, and the head goes where the nut was, where a spanner already reached.
 
 ## Bolts kept
 
-Only the four existing box-to-arm-layer M4 bolts (they carry the box). The base replaces the legacy
-3.5 mm tray under their heads, so their grip length is unchanged from HEAD.
+Only the four existing box-to-arm-layer M4 bolts and their nuts (they carry the box), flipped:
+head + washer under the arm layer, plain M4 hex nut (7 AF, the lid nuts' size) in a collar on
+the chassis plate over each boss. The plate replaces the legacy 3.5 mm tray, so the grip is
+unchanged: layer 8 + floor 4.5 + boss 10 + plate 3.5 = 26 mm, + washer 0.8 + nut 3.2 = 30. Use
+M4 x 35 with one washer under the head: its end stands 5 mm above the seated nut, so at the first
+install it reaches through a nut still sitting in the collar mouth and can draw it in (an M4 x 30
+would catch it by one turn). `bolt_tip_max` (6) is the room the probes keep over the nut. The nut bears straight on the PETG plate (about
+26 mm2, no washer): tighten snug, not hard, as the lid nuts.
 
 ## Not established / to measure
 
-- HiLetgo 30A relay outline and height (board-dims §9: about 75 x 42 x 26 ESTIMATE); PCA9685 clone
-  outline (62.2 x 22.4 Adafruit fab print; clones may be 62.5 x 25.4) and pin-tail positions.
+- HiLetgo 30A relay outline and height: not published for the owner's module (board-dims §9: about
+  75 x 42 x 26 ESTIMATE; a generic 30 A module is 72 x 40 x 24, holes 44.5 x 27.5, other seller);
+  PCA9685 clone pin-tail positions.
 - Converter sizes (4 boxes): unknown; the bays state a capacity, not a fit.
-- Alta hole pattern (Pi pattern ASSUMED), heatsink height (9 ESTIMATE), USB-C position (assumed in the
+- Alta hole pattern now published (58 x 49, Libre); hole d, heatsink height (9 ESTIMATE), USB-C position (assumed in the
   same plug room as the Pi's); every stack spacing and PCB thickness; LC29H header gender and standoff.
 - HaLow boards (owner 2026-11-02: Heltec HT-HC01P card on the Pi 5, Seeed Wio-WM6108 card on the
   Alta). Heltec: the Pi carrier is Pi-size per the owner (modelled 85 x 56; Heltec's own HAT is
@@ -373,7 +444,10 @@ Only the four existing box-to-arm-layer M4 bolts (they carry the box). The base 
   final lid's `antenna_lid_keepout()`); the 8 mm spanner's swing in the 56 mm the box gives (by
   trial); the clip's snap and jaws' hold under the plugs' mating torque (unqualified); RJ45
   side-angle plug sizes; LC29H U.FL position ESTIMATE (`lc_ufl_uv`).
-- M4 bolt head + washer envelope (9 x 4.8 ESTIMATE); breather and gland locknut envelopes; camera-tower
+- The box nuts' height (3.2, ISO 4032) and the crush ribs' bite (`ch_nut_crush` 0.2 per rib, a
+  CALIBRATION: raise it if a nut falls out, lower it if the bolt cannot draw the nut in); the M4
+  bolt head + washer under the arm layer (head type TO CONFIRM; a hex head takes the 7 mm spanner
+  the nuts took); breather and gland locknut envelopes; camera-tower
   M5 nut and bolt-tail protrusion inside the +Y wall.
 - INA3221 module owned: its outline (the cradle takes 22..32 x 30..38.6), PCB thickness (1.0..1.6
   accepted), parts on either face within 1.6 mm of the jaw edge or 1.2 mm of the shoe edge (lip
@@ -382,6 +456,15 @@ Only the four existing box-to-arm-layer M4 bolts (they carry the box). The base 
   header-pad diameter (1.7 ESTIMATE); the sense and I2C lead routes and lengths, and which end of
   the Pi PCA9685's chain headers is free.
 - PETG snap strains are computed with the 1.5 % DESIGN limit (no datasheet): cleat latch 1.44 %, bay pawl
-  1.44 %, tower boss flexure 1.49 %, signal clip 0.99 %, base detent 0.91 %, tower lock finger 0.83 %,
-  tower clamp pawl 0.36 %, INA3221 jaw pawl 1.40 %, INA3221 shoe leaf 1.39 %, INA3221 cradle snap
-  1.08 %, SMA clip leaf 0.92 %. Holding force, creep and vibration retention are not qualified.
+  1.44 %, signal-slot latch 0.99 %, tower lock finger 0.83 %, tower cap finger 0.36 %, INA3221 jaw
+  pawl 1.40 %, INA3221 shoe leaf 1.39 %, INA3221 cradle snap 1.08 %, SMA clip leaf 0.92 % (the base
+  detent and the boss flexures are gone). Holding force, creep and vibration retention are not
+  qualified.
+- Stack anchor (W6): the kit standoffs' male thread length (6 mm assumed, 4.4 mm engagement), and
+  the Ø2.2 thread-forming pilot in PETG: TO TRIAL on a coupon before printing the rack (pull-out,
+  stripping torque). The Alta's hole diameter (Pi 2.7 assumed; Libre's STEP file has it).
+- PCA9685 clones: outline taken from Adafruit #815 (62.5 x 25.4); the owner's clone pair TO MEASURE
+  against the slot (25.4 + 2 x 0.3 between the rails). Parts within 2 mm of the board corners
+  (lip reach) TO CHECK.
+- The nut bearing on PETG (no washer) under the mower's vibration: creep and loosening are not
+  qualified; re-check the four bolts' tightness at first service.

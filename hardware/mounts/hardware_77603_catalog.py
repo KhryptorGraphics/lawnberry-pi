@@ -131,11 +131,12 @@ MOUNT_PIECES = (
 
 
 ROD_PIECES = (
-    # Print-in-place throttle pushrod; its probes live in throttle_77603/rod_checks.scad. Four
-    # prints carry nine captive bodies: two sections with joint levers, the capture set
-    # (sleeve, slider, over-centre cam lever) and the fork with its detented thumbwheel. No
-    # bars, keepers, screws or nuts. Clamp/holding force (185 N target) is unqualified: the
-    # two coupons below are the bench test.
+    # Print-in-place throttle pushrod; its probes live in throttle_77603/rod_checks.scad. Three
+    # prints carry seven captive bodies: two sections with joint levers and the capture set
+    # (sliding sleeve with the integral throttle eye, bar, over-centre cam lever). Every lock is
+    # the shared lever + compliant jaw of ../pip_rod_joints.scad; the length is continuous (no
+    # detents). No keepers, screws or nuts. Holding force (185 N target) is unqualified: the
+    # three coupon sets below are the bench test.
     Piece(
         "rod_segment_lower",
         f"{THROTTLE}/throttle_pushrod.scad",
@@ -152,35 +153,28 @@ ROD_PIECES = (
         _rod("segment_middle"),
         orientation="upright, socket mouth down: boss mouth and joint lever on the bed; spigot "
         "at the top",
-        note="34 mm square spigot with tooth pocket into rod_segment_lower; print-in-place "
-        "joint lever on its own boss",
+        note="34 mm square spigot with tooth pocket into rod_segment_lower; bar socket B with "
+        "its print-in-place joint lever",
         bodies=2,
     ),
     Piece(
         "rod_capture_assembly",
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("capture_assembly"),
-        orientation="upright, sleeve tip down: sleeve tip, slider tip and cam lever on the bed",
-        note="sleeve (spigot, tube, cam housing, overtravel lug), slider (ticks, threaded tip), "
-        "over-centre cam lever; holding unqualified (185 N target)",
+        orientation="upright, sleeve mouth down: sleeve mouth, bar end and cam lever on the bed; "
+        "throttle eye up",
+        note="sliding sleeve (cam boss, overtravel lug, integral throttle eye), 21.2 mm square "
+        "bar (5 mm ticks, overtravel groove, joint-B pocket) and over-centre cam lever; "
+        "continuous length, set by fit; holding unqualified (185 N target)",
         bodies=3,
-    ),
-    Piece(
-        "rod_fork_assembly",
-        f"{THROTTLE}/throttle_pushrod.scad",
-        _rod("fork_assembly"),
-        orientation="upright, wheel down; eye plate up",
-        note="throttle-eye fork with captive detented thumbwheel: 0.25 mm per click, 20 mm "
-        "range; screws onto the slider's thread",
-        bodies=2,
     ),
     Piece(
         "rod_cam_coupon",
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("cam_coupon"),
-        orientation="upright, tip down",
-        note="bench coupon: 50 mm of the real cam housing, its lever and a square slider stub; "
-        "pull to 185 N",
+        orientation="upright, sleeve mouth down",
+        note="bench coupon: 72 mm of the real sleeve with its cam boss, jaw and lever, and a "
+        "square bar stub; close the cam and pull to 185 N",
         bodies=3,
     ),
     Piece(
@@ -188,7 +182,7 @@ ROD_PIECES = (
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("joint_coupon"),
         orientation="upright, socket mouth down",
-        note="bench coupon: 50 mm of the servo section's socket boss and its joint lever",
+        note="bench coupon: 60 mm of the servo section's socket boss A and its joint lever",
         bodies=2,
     ),
     Piece(
@@ -199,10 +193,25 @@ ROD_PIECES = (
         note="mating spigot slice with tooth pocket for rod_joint_coupon",
     ),
     Piece(
+        "rod_bar_joint_coupon",
+        f"{THROTTLE}/throttle_pushrod.scad",
+        _rod("bar_joint_coupon"),
+        orientation="upright, socket mouth down",
+        note="bench coupon: 70 mm of the middle section's bar socket B, its jaw and joint lever",
+        bodies=2,
+    ),
+    Piece(
+        "rod_bar_joint_coupon_bar",
+        f"{THROTTLE}/throttle_pushrod.scad",
+        _rod("bar_joint_coupon_bar"),
+        orientation="upright, socket end up",
+        note="mating bar slice (60 mm) with joint B's tooth pocket for rod_bar_joint_coupon",
+    ),
+    Piece(
         "rod_fit_gauge",
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("gauge"),
-        note="slider passes, bore does not: proves the sliding allowance",
+        note="bar passes, bore does not: proves the sliding allowance",
     ),
 )
 
@@ -213,166 +222,119 @@ U_PIECES = (
         f"{THROTTLE}/throttle_u_fitting.scad",
         _u("fitting"),
         orientation="as exported: mouth on the bed, yoke legs on the bed beside it",
-        note="print-in-place: body and pitch yoke leave the bed as two captive bodies; "
-        "no pin or keeper",
+        note="print-in-place: body and pitch yoke leave the bed as two captive bodies; the "
+        "rod's throttle eye drops over the yoke's snap post and the shared eye_snap_clip "
+        "holds it (no cap, pin or keeper)",
         bodies=2,
     ),
     Piece("throttle_u_gauge", f"{THROTTLE}/throttle_u_fitting.scad", _u("gauge")),
-    Piece(
-        "throttle_u_cap",
-        f"{THROTTLE}/throttle_u_fitting.scad",
-        _u("cap"),
-        orientation="flat",
-        note="traps the rod's throttle eye on the yoke's pivot post",
-    ),
 )
 
 VARIANT_PIECES = (
-    # Selector names match throttle_horn_variants.scad's per-variant dispatchers exactly;
-    # every printable part of every kit is listed so the flat export set is complete.
-    # Each part models its lowest point at z = 0 in its own frame (bed-zero export).
+    # Selector names match throttle_horn_variants.scad's dispatcher exactly. Every variant
+    # shares ONE horn cradle (four arm channels, two snap legs under the arms) and every
+    # post-type eye (A-D and the U fitting) shares ONE clip print, so a kit is at most two
+    # prints (E: three, with its replaceable bushing). No pins, keepers or caps. Each part
+    # models its lowest point at z = 0 in its own frame (bed-zero export).
     Piece(
-        "variant_a_post",
+        "variant_a_carrier",
         f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("A", "post"),
-        orientation="upright",
+        _variant("A", "carrier"),
+        orientation="flat, cradle bed down, snap legs and post up",
+        note="horn cradle with the eye's snap post right over arm 0's hole station (r = 18); "
+        "takes one eye_snap_clip",
     ),
-    Piece("variant_a_cap", f"{THROTTLE}/throttle_horn_variants.scad", _variant("A", "cap")),
-    Piece("variant_a_keeper", f"{THROTTLE}/throttle_horn_variants.scad", _variant("A", "keeper")),
-    Piece("variant_b_shell_a", f"{THROTTLE}/throttle_horn_variants.scad", _variant("B", "shell_a")),
-    Piece("variant_b_shell_b", f"{THROTTLE}/throttle_horn_variants.scad", _variant("B", "shell_b")),
     Piece(
-        "variant_b_lug",
+        "variant_b_carrier",
         f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("B", "lug"),
-        orientation="upright",
+        _variant("B", "carrier"),
+        orientation="flat, cradle bed down, snap legs and post up",
+        note="horn cradle with the snap post on a web pad between arms 0 and 3 (joint radius "
+        "21.6); takes one eye_snap_clip",
     ),
-    Piece("variant_b_cap", f"{THROTTLE}/throttle_horn_variants.scad", _variant("B", "cap")),
-    Piece(
-        "variant_b_pin",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("B", "pin"),
-        orientation="upright",
-    ),
-    Piece("variant_b_keeper", f"{THROTTLE}/throttle_horn_variants.scad", _variant("B", "keeper")),
     Piece(
         "variant_c_pip",
         f"{THROTTLE}/throttle_horn_variants.scad",
         _variant("C", "pip", radius_mm=HORN_RADIUS_DEFAULT_MM),
-        orientation="flat, carrier and continuous-radius shoe co-printed at z = 0",
-        note="print-in-place pair: opposing 45-degree dovetail flanks capture the shoe; "
-        "closed rail ends retain it at both travel limits; the shoe's neck carries the "
-        "wedge key's gable-roofed slot; horn contact remains provisional",
-        bodies=2,
+        orientation="flat, cradle bed down; carrier, shoe and cam lever co-printed at z = 0",
+        note="print-in-place set of three: horn cradle with the 45-degree dovetail rail, the "
+        "continuous-radius shoe (12-30 mm, closed rail ends) and the over-centre cam lock on "
+        "its fin; takes one eye_snap_clip; friction hold and slip load unqualified",
+        bodies=3,
     ),
-    Piece(
-        "variant_c_wedge_key",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("C", "wedge_key"),
-        orientation="flat, bearing underside on the bed",
-        note="1:6 through-wedge: bears on the rail seat and the shoe roof and lifts the shoe "
-        "onto the undercut; friction hold, preload retention and wear are unqualified",
-    ),
-    Piece(
-        "variant_c_wedge_keeper",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("C", "wedge_keeper"),
-        note="split ring on the key's tail groove: a backstop with about 2.4 mm slack; "
-        "its 0.2 mm snap is unqualified",
-    ),
-    Piece("variant_c_cap", f"{THROTTLE}/throttle_horn_variants.scad", _variant("C", "cap")),
-    Piece(
-        "variant_c_pin",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("C", "pin"),
-        orientation="upright",
-    ),
-    Piece("variant_c_keeper", f"{THROTTLE}/throttle_horn_variants.scad", _variant("C", "keeper")),
     Piece(
         "variant_d_pip",
         f"{THROTTLE}/throttle_horn_variants.scad",
         _variant("D", "pip"),
-        orientation="upright, carrier and truncated ball co-printed at z = 0",
-        note="print-in-place pair: carrier-integral spherical socket captures the "
-        "truncated ball and its output post",
+        orientation="flat, cradle bed down; carrier and truncated ball co-printed at z = 0",
+        note="print-in-place pair: cradle-integral spherical socket captures the truncated "
+        "ball and its output post; takes one eye_snap_clip",
         bodies=2,
     ),
-    Piece("variant_d_cap", f"{THROTTLE}/throttle_horn_variants.scad", _variant("D", "cap")),
     Piece(
-        "variant_d_pin",
+        "variant_e_carrier",
         f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("D", "pin"),
-        orientation="upright",
+        _variant("E", "carrier"),
+        orientation="flat, cradle bed down, towers up",
+        note="horn cradle with the lower clevis ear (r = 30) and two towers for the pin plate",
     ),
-    Piece("variant_d_keeper", f"{THROTTLE}/throttle_horn_variants.scad", _variant("D", "keeper")),
-    Piece("variant_e_carrier", f"{THROTTLE}/throttle_horn_variants.scad", _variant("E", "carrier")),
-    Piece("variant_e_clevis", f"{THROTTLE}/throttle_horn_variants.scad", _variant("E", "clevis")),
+    Piece(
+        "variant_e_pin_plate",
+        f"{THROTTLE}/throttle_horn_variants.scad",
+        _variant("E", "pin_plate"),
+        orientation="plate down, pin up (legs flex in the bed plane)",
+        note="upper clevis ear: its pin drops through the bushing into the lower ear and two "
+        "snap legs catch under the towers' lips; snap force unqualified",
+    ),
     Piece(
         "variant_e_bushing",
         f"{THROTTLE}/throttle_horn_variants.scad",
         _variant("E", "bushing"),
         orientation="upright",
+        note="replaceable wear bushing in variant E's rod eye",
     ),
     Piece(
-        "variant_e_eye_bushing",
+        "eye_snap_clip",
         f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("E", "eye_bushing"),
-        orientation="upright",
-    ),
-    Piece(
-        "variant_e_pin",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("E", "pin"),
-        orientation="upright",
-    ),
-    Piece("variant_e_keeper", f"{THROTTLE}/throttle_horn_variants.scad", _variant("E", "keeper")),
-    Piece(
-        "variant_e_index_pin",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("E", "index_pin"),
-        orientation="upright",
-    ),
-    Piece(
-        "variant_e_index_keeper",
-        f"{THROTTLE}/throttle_horn_variants.scad",
-        _variant("E", "index_keeper"),
+        _variant("A", "clip"),
+        quantity=5,
+        orientation="flat, legs in the bed plane",
+        note="the ONE rod-eye clip: slides onto the neck of a snap post above the eye; either "
+        "leg holds it alone. One per post: variants A, B, C, D and the U fitting",
     ),
 )
 
 CONTROL_PIECES = (
-    # Everything inside the legacy enclosure body (box and lid unchanged). A removable chassis
-    # is clamped under the box's four existing M4 bolt heads; every carrier hangs on its molded
-    # cleats. No fasteners are added. Probes: control_77603/control_checks.scad.
-    Piece(
-        "chassis_base",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("chassis_base"),
-        orientation="flat, hooks up",
-        note="clamped on the four boss tops under the existing M4 bolt heads; 3.5 mm, as the "
-        "legacy tray, so bolt grip length is unchanged",
-    ),
+    # Everything inside the legacy enclosure body (box and lid unchanged). ONE chassis print
+    # (the old base is merged into its plate) is clamped on the four boss tops by the box's
+    # four existing M4 bolts; every carrier hangs on its molded cleats and every signal board
+    # sits in a keyed, labelled slot. No fasteners are added. Probes:
+    # control_77603/control_checks.scad.
     Piece(
         "chassis",
         f"{CONTROL}/board_carriers.scad",
         _carrier("chassis"),
         orientation="plate on the bed, panels vertical",
-        note="167 x 120.5 x 151 rack with molded cleats; slides 6 mm -Y onto the base hooks "
-        "and snaps a detent nub (press it with a pen tip to release)",
+        note="167 x 124.5 x 154.5 one-piece frame: 3.5 mm plate (the legacy tray under the "
+        "four M4 bolt heads, grip length unchanged), ribbed; -Y/-X/+X panels with molded "
+        "cleat strips, three keyed signal-board slots and embossed labels; tower seat",
     ),
     Piece(
         "tower_rack",
         f"{CONTROL}/board_carriers.scad",
         _carrier("tower_rack"),
         orientation="shelf on the bed",
-        note="Pi 5 stack (Active Cooler, AI HAT+, LC29H, HaLow HAT) below the Alta stack; "
-        "locks on two mushroom studs plus a sprung nub",
+        note="Pi 5 stack (Active Cooler, AI HAT+, LC29H, HaLow HAT) over the Alta stack, "
+        "anchored by the kit M2.5 standoffs into pilots in four filleted bosses; locks on two "
+        "mushroom studs plus the chassis' sprung nub",
     ),
     Piece(
-        "tower_clamp",
+        "tower_cap",
         f"{CONTROL}/board_carriers.scad",
-        _carrier("tower_clamp"),
-        orientation="upside down, frame top on the bed",
-        note="clamp frame pressing the stacks onto the rack; kit standoffs act as spacers only",
+        _carrier("tower_cap"),
+        orientation="upside down, frame top on the bed, fingers up",
+        note="cap frame over both stacks, snapped onto the rack's posts; kit standoffs act as "
+        "spacers only",
     ),
     Piece(
         "strap_bay",
@@ -397,7 +359,7 @@ CONTROL_PIECES = (
         f"{CONTROL}/board_carriers.scad",
         _carrier("ina_cradle"),
         orientation="upside down, jaw lips and bar top on the bed",
-        note="snaps onto the tower clamp frame; print-in-place ratchet jaw holds an INA3221 "
+        note="snaps onto the tower cap frame; print-in-place ratchet jaw holds an INA3221 "
         "board flat (22-32 x 30-38.6, PCB 1.0-1.6: Adafruit #6062, CJMCU-3221, 30 x 26 "
         "breakouts) on 1.2 / 0.8 mm plastic lips kept >= 0.4 mm from its parts; holding "
         "force and vibration retention unqualified",
@@ -408,7 +370,7 @@ CONTROL_PIECES = (
         f"{CONTROL}/board_carriers.scad",
         _carrier("sma_clip"),
         orientation="upside down, plate top on the bed",
-        note="snaps onto the tower clamp's front-right corner (jaws over both finger bands, leaf "
+        note="snaps onto the tower cap's front-right corner (jaws over both finger bands, leaf "
         "under the crossbar); holds the three tower-side SMA-F D-flat bulkhead jacks face-up for "
         "the lid's plugs (8 mm spanner); clamping force, torque capacity and vibration "
         "retention unqualified",
@@ -448,12 +410,7 @@ ANTENNA_PIECES = (
 
 
 PARTS_77603: tuple[Piece, ...] = (
-    MOUNT_PIECES
-    + ROD_PIECES
-    + U_PIECES
-    + VARIANT_PIECES
-    + CONTROL_PIECES
-    + ANTENNA_PIECES
+    MOUNT_PIECES + ROD_PIECES + U_PIECES + VARIANT_PIECES + CONTROL_PIECES + ANTENNA_PIECES
 )
 
 # ---- Scene list ----------------------------------------------------------------------
@@ -536,15 +493,16 @@ VIEWS_77603: tuple[Scene, ...] = (
         "rod_locks",
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("assembly"),
-        "16,0,900,70,0,145,260",
-        note="cam lever and coarse ticks on the capture set",
+        "16,0,693,70,0,145,260",
+        note="the length lock: the cam lever at the sleeve's mouth (692.8 at 1066.8 mm) and "
+        "the bar's 5 mm ticks",
     ),
     Scene(
         "rod_joint",
         f"{THROTTLE}/throttle_pushrod.scad",
         _rod("assembly"),
-        "16,0,585,70,0,145,240",
-        note="middle-to-sleeve joint lever and tooth",
+        "16,0,564.5,70,0,145,240",
+        note="joint B: the bar in the middle section's socket, its lever and tooth",
     ),
     Scene(
         "throttle_u_fitting",
@@ -749,30 +707,83 @@ ANTENNA_PROBES: tuple[Probe, ...] = (
         timeout_s=900,
         source=_ANT,
     ),
-    Probe("gnss_jack_fit", "empty", ({"check": "gnss_jack_fit"},),
-          note="GNSS SMA jack, D body, hex, washer and nut fit the land and D hole", source=_ANT),
-    Probe("gnss_hex_bears", "contact", ({"check": "gnss_hex_bears"},),
-          note="GNSS body hex bears on the 3 mm land in the under-lid counterbore", source=_ANT),
-    Probe("gnss_land_backed", "empty", ({"check": "gnss_land_backed"},),
-          note="the hex top face outside the hole is fully backed by the land", source=_ANT),
-    Probe("gnss_dflat_keys", "contact", ({"check": "gnss_dflat_keys"},),
-          note="turned 10 degrees, the GNSS D body meets the hole's flat (anti-rotation)",
-          source=_ANT),
-    Probe("gnss_seat_contact", "contact", ({"check": "gnss_seat_contact"},),
-          note="GNSS lock washer lands on the lid top", source=_ANT),
-    Probe("gnss_seat_backed", "empty", ({"check": "gnss_seat_backed"},),
-          note="the whole washer annulus is backed by the flat lid top", source=_ANT),
-    Probe("gnss_no_pool", "empty", ({"check": "gnss_no_pool"},),
-          note="nothing printed within 10 mm of the GNSS washer", source=_ANT),
-    Probe("gnss_plug_clear", "empty", ({"check": "gnss_plug_clear"},),
-          note="mated antenna-cable plug clears the panel nut, washer and lid", source=_ANT),
-    Probe("gnss_underlid_clear", "empty", ({"check": "gnss_underlid_clear"},),
-          note="GNSS under-lid envelope clears the lid ribs/skirt and the body", source=_ANT),
-    Probe("gnss_clear_stations", "empty", ({"check": "gnss_clear_stations"},),
-          note="GNSS port clears both N stations, their envelopes and spanner rooms",
-          source=_ANT),
-    Probe("gnss_lid_screw_access", "empty", ({"check": "gnss_lid_screw_access"},),
-          note="all 12 lid-screw driver paths clear the GNSS port room", source=_ANT),
+    Probe(
+        "gnss_jack_fit",
+        "empty",
+        ({"check": "gnss_jack_fit"},),
+        note="GNSS SMA jack, D body, hex, washer and nut fit the land and D hole",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_hex_bears",
+        "contact",
+        ({"check": "gnss_hex_bears"},),
+        note="GNSS body hex bears on the 3 mm land in the under-lid counterbore",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_land_backed",
+        "empty",
+        ({"check": "gnss_land_backed"},),
+        note="the hex top face outside the hole is fully backed by the land",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_dflat_keys",
+        "contact",
+        ({"check": "gnss_dflat_keys"},),
+        note="turned 10 degrees, the GNSS D body meets the hole's flat (anti-rotation)",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_seat_contact",
+        "contact",
+        ({"check": "gnss_seat_contact"},),
+        note="GNSS lock washer lands on the lid top",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_seat_backed",
+        "empty",
+        ({"check": "gnss_seat_backed"},),
+        note="the whole washer annulus is backed by the flat lid top",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_no_pool",
+        "empty",
+        ({"check": "gnss_no_pool"},),
+        note="nothing printed within 10 mm of the GNSS washer",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_plug_clear",
+        "empty",
+        ({"check": "gnss_plug_clear"},),
+        note="mated antenna-cable plug clears the panel nut, washer and lid",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_underlid_clear",
+        "empty",
+        ({"check": "gnss_underlid_clear"},),
+        note="GNSS under-lid envelope clears the lid ribs/skirt and the body",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_clear_stations",
+        "empty",
+        ({"check": "gnss_clear_stations"},),
+        note="GNSS port clears both N stations, their envelopes and spanner rooms",
+        source=_ANT,
+    ),
+    Probe(
+        "gnss_lid_screw_access",
+        "empty",
+        ({"check": "gnss_lid_screw_access"},),
+        note="all 12 lid-screw driver paths clear the GNSS port room",
+        source=_ANT,
+    ),
     Probe(
         "env_vs_tower",
         "empty",
@@ -798,11 +809,10 @@ _SHIFTS = ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1.5], [0, 0, -1.
 _CTL = f"{CONTROL}/control_checks.scad"
 # Single-run checks inside the enclosure: chassis, tower, boards and keep-outs.
 _CTL_EMPTY = (
-    "base_clear_body",
     "chassis_clear_body",
-    "chassis_clear_base",
-    "chassis_lowered_clear",
-    "chassis_clear_bolt_heads",
+    "chassis_clear_bolts",
+    "box_nuts_ribs_only",
+    "box_bolts_clear_contents",
     "contents_clear_keepouts",
     "contents_clear_body",
     "contents_clear_lid",
@@ -821,17 +831,19 @@ _CTL_EMPTY = (
     "ina_access_clear",
     "sc_clip_clear_clamp",
     "sc_clip_clear_tower",
+    "stack_anchor_fits",
+    "stack_margin_clear",
+    "cap_clear_tower",
 )
 _CTL_CONTACT = (
-    "base_seats_on_bosses",
-    "chassis_seats_on_base",
-    "chassis_hooks_hold",
-    "chassis_detent_blocks",
+    "chassis_seats_on_bosses",
+    "box_nuts_seat",
+    "box_nuts_gripped",
     "tower_seats_on_chassis",
     "tower_studs_hold",
     "tower_lock_blocks",
     "stack_on_bosses",
-    "clamp_pads_bear",
+    "cap_seats_on_tower",
     "ina_cradle_seats",
     "ina_hooks_hold",
     "sc_clip_seats",
@@ -839,20 +851,25 @@ _CTL_CONTACT = (
 )
 # (check, expect, number of `idx` stations): carriers 0-6 are the six strap bays and the harness
 # clamp; bays/harness 0-1 are the minimum and maximum box or bundle; boards 0-2 the PCA9685s and
-# the Pololu; headers 0-3 the stack's header joints; patch plugs 0-1 the Pi and Alta RJ45 ends
-# of the Ethernet patch; INA3221 cradle: boards 0-1 the smallest and largest board of its
-# capacity, saddle 0-1 the +x and -x stops, clamp travel 0-2 the -12 / 0 / +3 mm stack range,
-# lift 0-1 the seated and the slid (tower-removal) pose; Adafruit #6062 0-1 the frame (jaw) and
-# the bar (shoe). RF service joints (joint 0 Pi HaLow, 1 GNSS, 2 Alta HaLow): lead/cable reaches
-# 0-5 = 2 x joint + end (0 board or lid end, 1 clip jack or plug barrel); SMA clip keyed 0-5 the
-# +x/-x/+y/-y shifts and +-1 degree turns; jack probes 0-2 the joints; clip travel 0-2 the
-# -12 / 0 / +3 mm range; spanner sweeps 0-2 lid off, 3-5 lid lifted 100 mm; lift 0-1 seated
-# and slid; lid cables lifted 0-2 the cables.
+# the Pololu (slot side probes: 2 x board + side, side 0 -x / 1 +x); headers 0-3 the stack's
+# header joints; stack anchors 0-3 the four kit standoffs' threads in the rack's boss pilots;
+# cap fingers 0-3 the -v post, +v post and the two back strips (each holds on its own); patch
+# plugs 0-1 the Pi and Alta RJ45 ends of the Ethernet patch; INA3221 cradle: boards 0-1 the
+# smallest and largest board of its capacity, saddle 0-1 the +x and -x stops, lift 0-1 the
+# seated and the slid (tower-removal) pose; Adafruit #6062 0-1 the frame (jaw) and the bar
+# (shoe). The cap is FIXED (the old clamp's ratchet and its -12 / 0 / +3 mm travel are gone),
+# so ina_travel_clear and sc_clip_clear each run once, on the seated cap. RF service joints
+# (joint 0 Pi HaLow, 1 GNSS, 2 Alta HaLow): lead/cable reaches 0-5 = 2 x joint + end (0 board
+# or lid end, 1 clip jack or plug barrel); SMA clip keyed 0-5 the +x/-x/+y/-y shifts and +-1
+# degree turns; jack probes 0-2 the joints; spanner sweeps 0-2 lid off, 3-5 lid lifted 100 mm;
+# lift 0-1 seated and slid; lid cables lifted 0-2 the cables.
 _CTL_INDEXED = (
     ("patch_plug_seats", "contact", 2),
     ("lid_cable_reaches", "contact", 6),
     ("tower_lead_reaches", "contact", 6),
     ("header_engages", "contact", 4),
+    ("stack_anchor_engages", "contact", 4),
+    ("cap_retained", "contact", 4),
     ("carrier_hook_seats", "contact", 7),
     ("carrier_latch_under_land", "contact", 7),
     ("carrier_nominal_clear", "empty", 7),
@@ -865,6 +882,11 @@ _CTL_INDEXED = (
     ("bay_box_clear_frame", "empty", 2),
     ("harness_strap_clear", "empty", 2),
     ("signal_board_captured", "contact", 3),
+    ("slot_key_rejects", "contact", 3),
+    ("slot_latch_holds", "contact", 3),
+    ("slot_side_held", "contact", 6),
+    ("slot_pull_held", "contact", 3),
+    ("slot_removal_clear", "empty", 3),
     ("ina_saddle_locates", "contact", 2),
     ("ina_board_clear_frame", "empty", 2),
     ("ina_board_clear_bar", "empty", 2),
@@ -873,7 +895,7 @@ _CTL_INDEXED = (
     ("ina_bar_preloads", "contact", 2),
     ("ina_bar_clear", "empty", 2),
     ("ina_pawls_bear", "contact", 2),
-    ("ina_travel_clear", "empty", 3),
+    ("ina_travel_clear", "empty", 1),
     ("ina_lift_clear", "empty", 2),
     ("ina_adafruit_clear", "empty", 2),
     ("ina_adafruit_held", "contact", 2),
@@ -883,19 +905,35 @@ _CTL_INDEXED = (
     ("sc_dflat_keys", "contact", 3),
     ("sc_seat_contact", "contact", 3),
     ("sc_seat_backed", "empty", 3),
-    ("sc_clip_clear", "empty", 3),
+    ("sc_clip_clear", "empty", 1),
     ("sc_sweep_clear", "empty", 6),
     ("lid_cables_lifted_clear", "empty", 3),
     ("sc_lift_clear", "empty", 2),
 )
 CONTROL_PROBES: tuple[Probe, ...] = (
     *(Probe(c, "empty", ({"check": c},), source=_CTL) for c in _CTL_EMPTY),
+    # The embossed label glyphs against every part in the box: a genuinely slow CGAL run.
+    Probe("labels_clear", "empty", ({"check": "labels_clear"},), timeout_s=900, source=_CTL),
     *(Probe(c, "contact", ({"check": c},), source=_CTL) for c in _CTL_CONTACT),
     *(
         Probe(c, e, tuple({"check": c, "idx": i} for i in range(n)), source=_CTL)
         for c, e, n in _CTL_INDEXED
     ),
 )
+
+# Unit pushes along +-X, +-Y, +-Z (snap-leg captivity probes).
+_UNIT_SHIFTS = ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1])
+# Horn pushes against the cradle: 0.9 mm in plan (inside the 0.2 mm channel gap plus the arm's
+# own play), 1 mm vertically; and the cradle's snap legs as [arm, side].
+_CRADLE_SHIFTS = (
+    [0.9, 0.0, 0],
+    [-0.9, 0.0, 0],
+    [0.0, 0.9, 0],
+    [0.0, -0.9, 0],
+    [0.0, 0.0, 1],
+    [0.0, 0.0, -1],
+)
+_CRADLE_LEGS = ([2, 1], [2, -1], [3, 1], [3, -1])
 
 PROBES_77603: tuple[Probe, ...] = (
     *ANTENNA_PROBES,
@@ -943,9 +981,7 @@ PROBES_77603: tuple[Probe, ...] = (
         "contact",
         tuple(
             {"check": "u_yoke_captive", "u_yoke_shift": shift}
-            for shift in (
-                [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]
-            )
+            for shift in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1])
         ),
         note="pushing the yoke 1 mm along any axis meets the body: it cannot leave",
     ),
@@ -1022,8 +1058,7 @@ PROBES_77603: tuple[Probe, ...] = (
         "keeper_ribs_preload_lugs",
         "contact",
         ({"check": "keeper_ribs_preload_lugs"},),
-        note="seated, the crush ribs overlap the provisional ears (designed 0.4 mm "
-        "interference)",
+        note="seated, the crush ribs overlap the provisional ears (designed 0.4 mm interference)",
     ),
     Probe(
         "keeper_snap_blocks_liftoff",
@@ -1037,20 +1072,184 @@ PROBES_77603: tuple[Probe, ...] = (
         tuple({"check": "keeper_snap_fingers_pass", "keeper_station": s} for s in (0, 1, 2)),
         note="fingers opened 0.7 mm slide down the walls past the ears at three stations",
     ),
-    # Variant E: the clevis keeps material round the hinge pin in each ear.
+    # ---- Shared retention primitive (printed_joints.scad snap legs) ----
+    # Every pin + keeper + cap set is gone. The eye clip (variants A-D and the U fitting), the
+    # horn cradle's two legs and variant E's pin plate each retain with TWO legs, and EACH leg
+    # retains alone (*_one_leg_* probes rebuild the joint with one leg removed). CONTACT proves a
+    # geometric stop only, never snap force, creep or fatigue (coupon items).
+    Probe(
+        "clip_seated_clear",
+        "empty",
+        ({"check": "clip_seated_clear"},),
+        note="the seated clip clears its post, neck head and the eye",
+    ),
+    Probe(
+        "clip_captive",
+        "contact",
+        tuple({"check": "clip_captive", "probe_shift": s} for s in _UNIT_SHIFTS),
+        note="the seated clip pushed 1 mm along any axis meets the post",
+    ),
+    Probe(
+        "clip_one_leg_captive",
+        "contact",
+        tuple(
+            {"check": "clip_one_leg_captive", "probe_shift": s, "probe_legs": [leg]}
+            for leg in (1, -1)
+            for s in _UNIT_SHIFTS
+        ),
+        note="with either leg alone the clip still meets the post in all six directions",
+    ),
+    Probe(
+        "clip_insertion_clear",
+        "empty",
+        tuple({"check": "clip_insertion_clear", "probe_station": i} for i in (0, 1)),
+        note="legs spread to the insertion strain slide past the neck",
+    ),
+    Probe(
+        "clip_hooks_engage",
+        "contact",
+        tuple({"check": "clip_hooks_engage", "probe_station": i} for i in (0, 1)),
+        note="un-spread at the same stations, the hooks meet the neck",
+    ),
+    Probe(
+        "clip_retains_eye",
+        "contact",
+        ({"check": "clip_retains_eye"},),
+        note="the eye lifted off its seat meets the clip",
+    ),
+    Probe(
+        "clip_eye_clear",
+        "empty",
+        ({"check": "clip_eye_clear"},),
+        note="the seated eye clears the clip and post",
+    ),
+    Probe(
+        "variant_clip_clear",
+        "empty",
+        tuple(
+            {"check": "variant_clip_clear", "probe_variant": v, "probe_turn": t}
+            for v in "ABCD"
+            for t in (0, 90, 180, 270)
+        ),
+        note="the clip clears its carrier at every quarter turn of the eye",
+    ),
+    Probe(
+        "u_clip_seated_clear",
+        "empty",
+        ({"check": "u_clip_seated_clear"},),
+        note="the U fitting's clip clears the yoke post and the eye",
+    ),
+    Probe(
+        "u_clip_captive",
+        "contact",
+        tuple({"check": "u_clip_captive", "probe_shift": s} for s in _UNIT_SHIFTS),
+    ),
+    Probe(
+        "u_clip_one_leg_captive",
+        "contact",
+        tuple(
+            {"check": "u_clip_one_leg_captive", "probe_shift": s, "probe_legs": [leg]}
+            for leg in (1, -1)
+            for s in _UNIT_SHIFTS
+        ),
+    ),
+    # The ONE horn cradle shared by all five variants: four closed arm channels, two snap legs.
+    Probe(
+        "cradle_horn_clear",
+        "empty",
+        tuple({"check": "cradle_horn_clear", "probe_variant": v} for v in "ABCDE"),
+        note="the seated horn clears every variant's cradle",
+    ),
+    Probe(
+        "cradle_horn_captive",
+        "contact",
+        tuple(
+            {"check": "cradle_horn_captive", "probe_variant": v, "probe_shift": s}
+            for v in "AC"
+            for s in _CRADLE_SHIFTS
+        ),
+        note="the horn pushed 0.9 mm in plan or 1 mm vertically meets its channels or legs",
+    ),
+    Probe(
+        "cradle_one_leg_captive",
+        "contact",
+        tuple(
+            {"check": "cradle_one_leg_captive", "probe_leg": leg, "probe_shift": s}
+            for leg in _CRADLE_LEGS
+            for s in _CRADLE_SHIFTS
+        ),
+        note="each cradle leg alone holds the horn in all six directions",
+    ),
+    Probe(
+        "cradle_one_leg_tilt",
+        "contact",
+        tuple(
+            {"check": "cradle_one_leg_tilt", "probe_leg": leg, "probe_tilt": t}
+            for leg in _CRADLE_LEGS
+            for t in ([3, 0, 0], [-3, 0, 0], [0, 3, 0], [0, -3, 0])
+        ),
+        note="each cradle leg alone stops a 3-degree tilt of the horn",
+    ),
+    Probe(
+        "cradle_insertion_clear",
+        "empty",
+        tuple(
+            {"check": "cradle_insertion_clear", "probe_variant": "A", "probe_station": i}
+            for i in (0, 1, 2)
+        ),
+        note="legs spread to the insertion strain pass the arms",
+    ),
+    Probe(
+        "cradle_barbs_engage",
+        "contact",
+        tuple(
+            {"check": "cradle_barbs_engage", "probe_variant": "A", "probe_station": i}
+            for i in (0, 1, 2)
+        ),
+    ),
+    # Variant E: double-shear clevis; the pin plate is the upper ear.
     Probe(
         "clevis_double_shear",
         "contact",
         tuple({"check": "clevis_double_shear", "clevis_ear_side": s} for s in (1, -1)),
         note="variant E's clevis has material around the hinge pin in each ear separately",
     ),
+    Probe("e_pin_plate_fit", "empty", ({"check": "e_pin_plate_fit"},)),
+    Probe(
+        "e_pin_plate_captive",
+        "contact",
+        tuple({"check": "e_pin_plate_captive", "probe_shift": s} for s in _UNIT_SHIFTS),
+    ),
+    Probe(
+        "e_one_leg_captive",
+        "contact",
+        tuple(
+            {"check": "e_one_leg_captive", "probe_shift": s, "probe_legs": [leg]}
+            for leg in (1, -1)
+            for s in _UNIT_SHIFTS
+        ),
+    ),
+    Probe(
+        "e_insertion_clear",
+        "empty",
+        tuple({"check": "e_insertion_clear", "probe_station": i} for i in (0, 1)),
+    ),
+    Probe(
+        "e_barbs_engage",
+        "contact",
+        tuple({"check": "e_barbs_engage", "probe_station": i} for i in (0, 1)),
+    ),
     # Variant D: co-printed ball/socket clearance, angular travel and both socket mouths.
     Probe("d_ball_pip_fit", "empty", ({"check": "d_ball_pip_fit"},)),
     Probe(
         "d_ball_range_clear",
         "empty",
-        tuple({"check": "d_ball_range_clear", "d_ball_angle_deg": a} for a in (-10, 10)),
-        note="ball stem clears the carrier-integral socket through +/-10 degrees",
+        tuple(
+            {"check": "d_ball_range_clear", "d_ball_angle_deg": a, "d_ball_axis": axis}
+            for a in (-10, 10)
+            for axis in ([1, 0, 0], [0, 1, 0])
+        ),
+        note="ball stem clears the carrier-integral socket through +/-10 degrees about X and Y",
     ),
     Probe(
         "d_ball_captive",
@@ -1069,8 +1268,19 @@ PROBES_77603: tuple[Probe, ...] = (
         note="the narrowed top and bottom mouths retain the ball against forced "
         "three-millimetre translation",
     ),
-
-    Probe("c_shoe_pip_fit", "empty", ({"check": "c_shoe_pip_fit"},)),
+    # Variant C: continuous-radius shoe in the dovetail, locked by a print-in-place cam.
+    Probe(
+        "c_pip_fit",
+        "empty",
+        ({"check": "c_pip_fit"},),
+        note="carrier, shoe and cam separate as printed",
+    ),
+    Probe(
+        "c_shoe_pip_fit",
+        "empty",
+        ({"check": "c_shoe_pip_fit"},),
+        note="alias of c_pip_fit, kept for continuity",
+    ),
     Probe(
         "c_shoe_range_clear",
         "empty",
@@ -1104,78 +1314,56 @@ PROBES_77603: tuple[Probe, ...] = (
         ),
         note="closed inboard and outboard rail ends block 1 mm travel past both radius limits",
     ),
-    # Pin keepers: every split ring sits in a groove between its pin's end lip and the shaft.
     Probe(
-        "pin_ring_seated_clear",
+        "c_cam_range_clear",
+        "empty",
+        tuple({"check": "c_cam_range_clear", "c_cam_deg": a} for a in (0, 30, 60, 90)),
+        note="the cam lever swings open to closed without meeting its housing",
+    ),
+    Probe(
+        "c_cam_open_clear",
         "empty",
         tuple(
-            {"check": "pin_ring_seated_clear", "pin_ring_kind": k}
-            for k in ("shared", "index", "a_post", "e_hinge")
+            {"check": "c_cam_open_clear", "c_radius_mm": r, "c_cam_deg": 0} for r in (12, 18, 30)
         ),
-        note="each installed keeper ring clears its pin's groove, lip and shoulder",
+        note="open, the cam frees the shoe's fin at every radius",
     ),
     Probe(
-        "pin_ring_held_by_lip",
+        "c_cam_captive",
         "contact",
         tuple(
-            {"check": "pin_ring_held_by_lip", "pin_ring_kind": k}
-            for k in ("shared", "index", "a_post", "e_hinge")
+            {"check": "c_cam_captive", "probe_shift": s}
+            for s in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1.8], [0, 0, -1])
         ),
-        note="pushing each installed ring 1 mm toward its pin's free end meets the end lip",
-    ),
-    # Variant C wedge lock. Interference is modelled as 0.05 mm per bearing face; CSG proves
-    # where the faces bear, never the friction, holding force, wear or creep of the lock.
-    Probe(
-        "c_key_entry_clear",
-        "empty",
-        tuple({"check": "c_key_entry_clear", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="short of first contact the key touches only the rail seat it rests on",
+        note="the cam lever cannot leave its pivot",
     ),
     Probe(
-        "c_key_bears_shoe",
+        "c_cam_stop",
         "contact",
-        tuple({"check": "c_key_bears_shoe", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="driven home, the key's tapered gable bears on the shoe slot's matched roof",
+        ({"check": "c_cam_stop"},),
+        note="the closed lever meets its stop past centre",
     ),
     Probe(
-        "c_key_bears_rail",
+        "c_lock_contact",
         "contact",
-        tuple({"check": "c_key_bears_rail", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="driven home, the key's flat underside bears on the rail seat",
-    ),
-    Probe(
-        "c_shoe_clamped",
-        "contact",
-        tuple({"check": "c_shoe_clamped", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="the key lifts the shoe's ramps onto the rail's 45-degree undercut faces",
-    ),
-    Probe(
-        "c_lock_bearing_only",
-        "empty",
         tuple(
-            {"check": "c_lock_bearing_only", "c_radius_mm": r, "c_lock_stage": stage}
+            {"check": "c_lock_contact", "c_radius_mm": r, "c_cam_deg": a, "c_cam_deflect": d}
             for r in (12, 18, 30)
-            for stage in (0.5, 1)
+            for a, d in ((90, 1.0), (75, 1.25))
         ),
-        note="mid-drive and home, all overlap lies in the seat, roof and undercut zones",
+        note="closed (and at the peak), the cam still bears on the fin after 1.0 / 1.25 mm of "
+        "compliant deflection: the preload",
     ),
     Probe(
-        "c_keeper_clear",
+        "c_lock_clear",
         "empty",
-        tuple({"check": "c_keeper_clear", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="the keeper ring against the rail clears the driven key and lifted shoe",
-    ),
-    Probe(
-        "c_keeper_stops_key",
-        "contact",
-        tuple({"check": "c_keeper_stops_key", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="withdrawing the key past the keeper slack meets the ring",
-    ),
-    Probe(
-        "c_keeper_stops_on_rail",
-        "contact",
-        tuple({"check": "c_keeper_stops_on_rail", "c_radius_mm": r} for r in (12, 18, 30)),
-        note="the ring cannot follow the key through the rail's -Y face",
+        tuple(
+            {"check": "c_lock_clear", "c_radius_mm": r, "c_cam_deg": 90, "c_cam_deflect": d}
+            for r in (12, 18, 30)
+            for d in (1.1, 1.25)
+        ),
+        note="closed, the cam stops short of the fin once its deflection exceeds the design "
+        "preload: a definite, bounded squeeze",
     ),
     # Linkage joints, at each variant's demonstration pose. EMPTY probes prove the placed
     # parts clear; CONTACT probes prove a 1 mm displacement meets the retaining geometry.
@@ -1257,55 +1445,42 @@ PROBES_77603: tuple[Probe, ...] = (
         source=_ROD,
     ),
     Probe(
-        "rod_fork_clears_sleeve",
+        "rod_capture_locked_clear",
         "empty",
-        tuple({"check": "rod_fork_clears_sleeve", "rod_setting": v} for v in _SPANS),
+        tuple({"check": "rod_capture_locked_clear", "rod_setting": v} for v in _SPANS),
+        note="locked, the bar lifted 0.02 mm off the bent jaw pads clears the sleeve: only the "
+        "pads bear",
         source=_ROD,
     ),
-    Probe("rod_wheel_pip_fit", "empty", ({"check": "rod_wheel_pip_fit"},), source=_ROD),
     Probe(
-        "rod_wheel_captive",
+        "rod_sleeve_clears_chain",
+        "empty",
+        tuple({"check": "rod_sleeve_clears_chain", "rod_setting": v} for v in _SPANS),
+        note="the moving end (sleeve, closed cam) clears the middle section and its closed lever",
+        source=_ROD,
+    ),
+    # The shared compliant-jaw lock (../pip_rod_joints.scad) at all three locks: the cam (cam)
+    # and joints A and B (a, b).
+    Probe(
+        "rod_jaw_preload",
         "contact",
-        tuple(
-            {"check": "rod_wheel_captive", "rod_shift": s}
-            for s in ([0, 0, 1], [0, 0, -1], [2, 0, 0], [-2, 0, 0], [0, 2, 0], [0, -2, 0])
-        ),
+        tuple({"check": "rod_jaw_preload", "rod_lock": k} for k in ("cam", "a", "b")),
+        note="closed, the clamped member still overlaps the free (as printed) jaw pads: the "
+        "jaw is bent >= 1.0 mm",
         source=_ROD,
     ),
     Probe(
-        "rod_wheel_detent_click",
-        "contact",
-        tuple({"check": "rod_wheel_detent_click", "rod_phi": a} for a in (11.25, -11.25)),
-        note="half a notch: pawls must flex",
-        source=_ROD,
-    ),
-    Probe(
-        "rod_wheel_detent_seat",
+        "rod_jaw_open_clear",
         "empty",
-        tuple({"check": "rod_wheel_detent_seat", "rod_phi": a} for a in (22.5, -22.5)),
+        tuple({"check": "rod_jaw_open_clear", "rod_lock": k} for k in ("cam", "a", "b")),
+        note="open, the member pushed across its side play clears the free pads: it slides",
         source=_ROD,
     ),
     Probe(
-        "rod_wheel_runs_free",
+        "rod_jaw_tips_clear",
         "empty",
-        tuple({"check": "rod_wheel_runs_free", "rod_fine": f} for f in (0, 10, 20)),
-        source=_ROD,
-    ),
-    Probe(
-        "rod_wheel_drives",
-        "contact",
-        tuple(
-            {"check": "rod_wheel_drives", "rod_fine": f, "rod_shift": s}
-            for f in (0, 20)
-            for s in ([0, 0, 0.8], [0, 0, -0.8])
-        ),
-        note="thread carries the fork at both fine limits",
-        source=_ROD,
-    ),
-    Probe(
-        "rod_fork_clear",
-        "empty",
-        tuple({"check": "rod_fork_clear", "rod_fine": f} for f in (0, 20)),
+        tuple({"check": "rod_jaw_tips_clear", "rod_lock": k} for k in ("cam", "a", "b")),
+        note="both tongues bent closed stay apart: the centre slit stays open",
         source=_ROD,
     ),
     Probe(
@@ -1339,6 +1514,14 @@ PROBES_77603: tuple[Probe, ...] = (
         "empty",
         tuple({"check": "rod_joint_insert_clear", "rod_joint": j} for j in (0, 1)),
         note="spigot passes the open lever",
+        source=_ROD,
+    ),
+    Probe(
+        "rod_joint_locked_clear",
+        "empty",
+        tuple({"check": "rod_joint_locked_clear", "rod_joint": j} for j in (0, 1)),
+        note="locked, the member lifted 0.02 mm off the bent jaw clears its socket: only the pads "
+        "bear",
         source=_ROD,
     ),
     Probe(
@@ -1424,6 +1607,17 @@ PROBES_77603: tuple[Probe, ...] = (
             for s in (-30, 0, 30)
         ),
         timeout_s=900,
+        source=_ROD,
+    ),
+    Probe(
+        "keeper_clears_horn",
+        "empty",
+        tuple(
+            {"check": "keeper_clears_horn", "link_variant": v, "link_sweep_deg": s}
+            for v in "ABCDE"
+            for s in (-30, 0, 30)
+        ),
+        note="the horn interface clears the snap keeper at every sweep",
         source=_ROD,
     ),
     Probe(

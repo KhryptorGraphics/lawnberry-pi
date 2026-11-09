@@ -2,13 +2,20 @@
 
 **PROTOTYPE — FIT / LOAD / ELECTRICAL VALIDATION REQUIRED.**
 **Geometry generated, not physically qualified.** The published STL/3MF files, previews, views,
-drawings and `generated_77603/validation.json` are regenerated from the current sources: all 52
-catalogued pieces pass the mesh and print-envelope gate, and all 447 CSG probe runs (188 named
-checks across the station, rod, electronics and antenna probe files; linkage probes run for each
-variant A-E) match their expected result. A probe proves
-geometric clearance or material presence at the demonstration pose only. Keeper retention,
-joint strength and wear, assembly alignment on a real mower, and the linkage's mechanical
-behaviour over the lever's real arc remain unverified.
+drawings and `generated_77603/validation.json` are regenerated from the current sources: all 32
+catalogued pieces pass the mesh and print-envelope gate (every print-in-place piece also passes
+`pip_gate.py`), and all 620 CSG probe runs (215 named checks across the station, rod, electronics
+and antenna probe files; linkage probes run for each variant A-E) match their expected result. A
+probe proves geometric clearance or material presence at the demonstration pose only. Snap
+retention, lock holding force, joint strength and wear, assembly alignment on a real mower, and
+the linkage's mechanical behaviour over the lever's real arc remain unverified.
+
+**2026-11-03 simplification.** Every printed pin + keeper + cap set is gone: ONE snap-leg
+primitive (`printed_joints.scad`) does all horn and eye retention with two legs that each hold
+alone; every rod lock is ONE lever + compliant-jaw primitive (`../pip_rod_joints.scad`) that
+stores its grip in elastic bend; the rod's length is continuous (the detented thumbwheel is gone).
+The profile had 52 catalogued pieces (28 of them horn-variant pieces); it now has 32 (8 for the
+horn variants); prints and quantities in `../PRINT_LIST_77603.md`.
 
 Nothing in this directory is a measured fit for the Toro 77603. The steering geometry it references
 is the repository's existing first-article datum, inherited from the 77502 baseline and **not**
@@ -18,13 +25,16 @@ verified against a 77603. See `parameters.scad` for every value's evidence class
 
 CAD for the right-hand MG995 throttle station and its electronics sidecar. It changes ONE shared
 steering datum: `servo_station_raise_mm` in `../enclosure_common.scad` raises **both** steering
-servo stations by 101.6 mm (4 in), so the throttle servo fits below the right one. The legacy
+servo stations by 228.6 mm (9 in: 4 in on 2026-11-01, 5 in more on 2026-11-05), so the throttle
+servo fits below the right one. The legacy
 heads keep their joint flange, rib, servo-face land, six slots and rear opening; only the rib's
 height changes. The left and right steering pushrods are rebuilt from the same pin estimates
-(the lap-bar clamp estimate stays at the measured datum, so each rod now falls about 6 degrees
-from servo to lap bar). `hitch_arm_layer.scad`'s head rise reads the raised station; no other
-legacy source is edited. The default (legacy) build therefore regenerates the `arm_*`,
-`pushrod_*` and dependent legacy exports.
+(the lap-bar clamp estimate stays at the measured datum, so each rod now falls about 13.8 degrees
+from servo to lap bar). `hitch_arm_layer.scad`'s head rise reads the raised station. The
+2026-11-03 revision also gave the steering pushrods the shared compliant-jaw lock
+(`../pushrod.scad`, `../pip_rod_joints.scad`; their probes in `../fit_checks.scad`, incl.
+`rod_jaw_preload` and `rod_jaw_open_clear`); they keep their positive rack tooth. The default
+(legacy) build therefore regenerates the `arm_*`, `pushrod_*` and dependent legacy exports.
 
 Legacy `throttle_servo_mount.scad` is a six-hole large-steering-servo fixture and is **not** the
 MG995 interface; it is retained unchanged for that older purpose.
@@ -40,109 +50,144 @@ Never copy a legacy `.scad` in here; that would silently fork the dimensional co
 
 ## Five linkage variants (no winner selected)
 
-| Variant | Mechanism | Printed pieces (catalog selectors) |
+Every variant shares ONE horn cradle and every post-type eye shares ONE clip print, so a kit is at
+most two prints (E: three, its bushing being a wear part). Every pin, keeper ring and press cap of
+the previous revision is gone (27 horn pieces and the U cap became 8 catalog pieces).
+
+| Variant | Mechanism | Prints (catalog piece) |
 | --- | --- | --- |
-| A | Direct pivot post through an existing X-horn arm hole | `post`, `cap`, `keeper` |
-| B | Printed X reinforcement shell spreading reaction over all four horn arms | `shell_a`, `shell_b`, `lug`, `cap`, `pin`, `keeper` |
-| C | Continuous-radius shoe in a captured, 45-degree dovetail track, clamped by a through-wedge that lifts it onto the undercut | `pip` (carrier + shoe), `wedge_key`, `wedge_keeper`, `cap`, `pin`, `keeper` |
-| D | Truncated ball/post captive in a carrier-integral spherical socket | `pip` (carrier socket + ball/post), `cap`, `pin`, `keeper` |
-| E | Double-shear clevis with replaceable bushings and a captive printed pin | `carrier`, `clevis`, `bushing`, `eye_bushing`, `pin`, `keeper`, `index_pin`, `index_keeper` |
+| A | Snap post on arm 0's roof, right over the horn's 18 mm hole station | `variant_a_carrier` + 1 `eye_snap_clip` |
+| B | Snap post on a web pad between arms 0 and 3 (joint radius 21.6 mm), the pad fused into both arm sleeves | `variant_b_carrier` + 1 `eye_snap_clip` |
+| C | Continuous-radius shoe (12-30 mm) in a 45-degree dovetail rail, locked by a print-in-place compliant-finger cam | `variant_c_pip` (3 bodies: carrier, shoe, cam) + 1 `eye_snap_clip` |
+| D | Truncated 10 mm ball and post captive in a cradle-integral spherical socket | `variant_d_pip` (2 bodies) + 1 `eye_snap_clip` |
+| E | Double-shear clevis at r = 30: lower ear on the cradle, upper ear = a pin plate that snaps into two towers; the eye runs on a replaceable bushing | `variant_e_carrier`, `variant_e_pin_plate`, `variant_e_bushing` |
 
-All five share the same mount, the adjustable rod and the throttle-end fitting, so their
-comparison is meaningful. **Do not select one before review.**
+All five share the same mount, rod and throttle-end fitting, so their comparison is meaningful.
+**Do not select one before review.**
 
-## Continuous length adjustment
+**The horn cradle (all five).** It sits OVER the retained MG995 X-horn: four closed channels take
+the four arms (0.2 mm gap, 2.8 mm roof), so the servo's torque goes into the channel walls in
+bearing along each arm instead of shearing index pins. Two snap legs (arms 2 and 3, 1.4 mm thick,
+0.6 mm barb reach) hook under the arms; each holds the horn ALONE (`cradle_one_leg_captive`,
+`cradle_one_leg_tilt`); insertion strain 1.81 % PETG. The cradle prints bed-down with its bed
+1.2 mm under the horn's underside, so legs, barbs and every print-in-place body stand on the bed.
+To fit or remove it the horn comes off the servo: press the horn up into the cradle until both
+legs click, then refit the factory screw through the hub hole.
+
+**The eye clip (A, B, C, D and the U fitting).** Each eye drops over a snap post (6.2 mm spigot
+for the eye's 6.6 mm cut bore, 0.2 mm axial play each side of the 4 mm plate; 4.4 mm neck; flat-
+bottomed head) and the flat U clip slides sideways onto the neck above it. A rigid bight wraps the
+back of the neck and two 10 mm legs carry hooks that close the front; bight + EITHER hook wraps
+more than 180 degrees, so either leg alone holds (`clip_one_leg_captive`, six directions).
+Insertion strain 1.98 % (the 2 % PETG working limit). The catch faces are flat, so a pull-off
+load cannot cam a leg open. Both legs flex in the bed plane: the strain runs along the extrusion
+lines. To remove, spread both hook tips (a fingernail) and slide the clip off.
+
+**Variant C's lock.** The shoe's 1.2 mm fin runs down a throat beside the rail; a cam disc (the
+third print-in-place body) turns on a spindle beside it. Its lobe is a compliant arc finger
+(1.6 mm, rooted 76 degrees behind its contact) that, closed, pushes the fin 0.6 mm onto the rigid
+far wall and is itself bent 1.0 mm: the stored preload, peak strain 1.92 %. The lobe crests
+0.3 mm above its closed radius 15 degrees before closed (an over-centre valley) and the pointer
+meets a stop 5 degrees after. Pointer back along the rail = OPEN, square to it = LOCKED.
+`c_lock_contact` / `c_lock_clear` bound the squeeze (contact at 1.0 mm finger deflection, clear
+at 1.1 and 1.25). Holding is friction; no holding force is claimed.
+
+**Variant E.** The pin plate is the upper clevis ear: its 4.6 mm pin goes down through the
+bushing (6.4 OD in the eye's 6.6 bore, 0.2 mm running clearance on the pin) into the blind bore
+of the lower ear; two snap legs (strain 1.49 %) catch under a lip in each tower, and the
+towers' pocket walls locate the plate, so the pin is held at both ends: double shear. Pin plate
+and bushing are the replaceable wear parts.
+
+## The throttle pushrod: three prints, seven bodies, continuous length
 
 **The rod length is an illustrative assembly span, not a measured mower dimension.** The modelled
-range is **940–1200 mm** with a default of **1066.8 mm**, expressed as the servo-side pin centre
-to the throttle-side pin centre. The owner's 40 in / 44 in separations and the 38–41 in /
-43–46 in adjustment bands have **undefined datums**: they are not a rod length, a straight-line
-stroke or a servo travel. The source rejects lengths outside the declared range.
+range is **940–1200 mm** with a default of **1066.8 mm**, servo-side pin centre to throttle-side
+pin centre. The owner's 40 in / 44 in separations and the 38–41 in / 43–46 in adjustment bands
+have **undefined datums**: they are not a rod length, a straight-line stroke or a servo travel.
+The source rejects lengths outside the declared range.
 
-**No purchased fasteners and no loose parts.** The rod is four prints with nine bodies, every
-moving part printed in place. The lever and thumbwheel are shared primitives in
-`../pip_rod_joints.scad`, also used by the steering pushrods.
+**No purchased fasteners and no loose parts.** Every moving part prints in place; every lock is
+the shared lock of `../pip_rod_joints.scad`, also used by the steering pushrods.
 
 | Print (catalog piece) | Bodies | Height as printed | Contents |
 | --- | --- | --- | --- |
-| `rod_segment_lower` | 2 | 336 mm, socket mouth down | servo eye, 30 mm tube, socket boss, joint lever |
-| `rod_segment_middle` | 2 | 303.8 mm, socket mouth down | spigot, tube, socket boss, joint lever |
-| `rod_capture_assembly` | 3 | 360 mm, sleeve tip down | sleeve (spigot, tube, cam housing, overtravel lug), slider, cam lever |
-| `rod_fork_assembly` | 2 | 48 mm, wheel down | throttle-eye fork, thumbwheel |
+| `rod_segment_lower` | 2 | 336 mm, socket mouth down | servo eye, 30 mm square tube, socket boss A (46 mm), joint lever A |
+| `rod_segment_middle` | 2 | 268.3 mm, socket mouth down | 34 mm square spigot A, tube, bar socket B, joint lever B |
+| `rod_capture_assembly` | 3 | 380 mm, sleeve mouth down | sliding sleeve (cam boss at its mouth, overtravel lug, integral throttle eye at its far end), 21.2 mm square bar (353 mm: ticks, overtravel groove, joint-B pocket), cam lever |
 
-**The lever (used three times).** A rigid lever 12 mm wide turns 90° on two D-section pins
-(Ø6, flat top and bottom, 45° chamfers) that stand inward from two cheeks on the housing, in a
-round Ø6.8 bore through the lever: every gap is 0.4 mm and no overhang lies within 1 mm of the
-other body, so the pair prints apart. As printed the arm sticks out radially and lies on the bed.
-Closing it, the lobe reaches through a window in the housing wall: its corner passes the clamped
-member about 15° before closed, then a flat lands on it. The flat takes up the member's side play
-and the pivot's 0.4 mm radial play and then overlaps the member by **0.3 mm (preload)**; the
-corner reaches **0.3 mm further (the over-centre bump)**, so the closed lever sits in a valley
-with its arm on the housing face and needs force to open. The pins leave the lever about 1 mm of
-play along the rod; the clamp reaction is radial and bears on the pins' round sides.
+Chain, servo pin (z 0) toward the throttle pin: servo eye | tube | socket A (mouth z 330) <-
+middle section's spigot | tube | socket B (mouth z 564.5) <- the BAR, which runs on inside the
+SLEEVE; the sleeve's mouth faces the servo and carries the cam; its far end is the throttle eye.
+The bar is fixed to the chain at B, the sleeve slides on it. The fork and its detented
+thumbwheel of the previous revision are gone (was four prints, nine bodies).
 
-**Coarse lock (friction, continuous).** The cam lever on the sleeve's tip (pivot 3 mm outside
-the 30 mm tube, 8.8 mm behind the tip face; 32 mm arm) clamps the 21.2 mm square slider anywhere
-in its 240 mm travel. Graduations: V ticks 0.4 mm deep on the slider's +X flat every 5 mm of
-setting from 940 to 1180 mm (9 mm long every 10 mm, 14 mm every 50 mm), read at the index notch
-in the sleeve's +X tip face. Open the cam, slide to the tick, close the cam. The slider is 360 mm
-(325 mm square, 35 mm threaded tip) and keeps 84 mm inside the sleeve at 1200 mm. An integral
-45° lug in the slider's closed -X groove is an **overtravel catch only**: about 8 mm of further
-extension at 1200 mm, about 248 mm at 940 mm, and 38 mm of retraction at 940 mm before contact.
+**The lock (used three times: joint A, joint B, the length cam).** A rigid lever 12 mm wide turns
+90 degrees on two D-section pins in a bore 0.4 mm larger; it prints open, arm radial on the bed.
+Closing, the lobe reaches through a window in the near wall: its corner passes the member shortly
+before closed (the over-centre bump, +0.3 mm), then a flat lands and pushes the
+member across its side play onto two PADS on the far wall and on by **1.2 mm**. The far wall is
+cut into two tapered cantilever TONGUES (the jaw), bent outward by that 1.2 mm: the grip is stored
+in elastic bend, so a ±0.2 mm print error moves the clamp force along a spring line (>= 1.0 mm
+always remains) instead of erasing it, as the old 0.3 mm rigid interference could. Tongues and
+pins flex in the layer plane; lever, tooth and pin roots are filleted. Numbers (beam theory,
+PETG E 2.0 GPa assumed, NOT measured):
 
-**Section joints (positive).** Each socket boss (42 mm square, 0.6 mm side play around the 34 mm
-square spigot, 45° seat pyramid) carries a joint lever. Closed, its lobe clamps the spigot and a
-4.5 mm tooth on its arm, an arc on a 20 mm radius about the pivot, drops through an arc window in
-the boss wall into a 2.8 mm pocket in the spigot. The square keys the joint against rotation.
-Because the tooth's flanks and the pocket's walls are arcs about the pivot, the tooth swings in
-without sweeping the pocket, and a withdrawal load is radial to the pivot: it cannot cam the
-lever open. The load path is spigot → tooth → the window's wall in the boss; withdrawal is
-blocked after about 0.85 mm (two 0.4 mm gaps), probed, not friction.
+| Lock | Tongue a × c × t (mm) | Jaw k (N/mm) | Clamp N at 1.0 / 1.2 mm | Strain at 1.2 / peak | Holds by |
+| --- | --- | --- | --- | --- | --- |
+| Joint A (34 spigot in 35.2 socket) | 19 × 24 × 3.4 | 217 | 217 / 260 N | 1.49 / 2.11 % | 4.5 mm arc tooth in a 2.8 mm pocket (positive) |
+| Joint B (21.2 bar in 22 bore) | 19 × 30 × 3.6 | 299 | 299 / 358 N | 1.61 / 2.28 % | arc tooth in the bar's pocket (positive) |
+| Length cam (sleeve on the bar) | 19 × 40 × 3.6 | 367 | 367 / 441 N | 1.64 / 2.33 % | friction only: 2 μ N = 220–310 N at μ 0.3 (TO MEASURE) |
 
-**Fine trim (thumbwheel, detented).** The slider's tip is a 4 mm-pitch, 45°-flank thread (crest
-Ø21.2, 0.65 mm flats). The fork's Ø32 × 12 mm thumbwheel is printed captive between two posts
-whose V ridges run in its rim groove, and screws along that thread carrying the fork and its
-throttle eye. Two flexure pawls on the posts ride in 16 rim notches: **0.25 mm of eye travel per
-click** over the **20 mm fine range (80 clicks)**; a pawl flexes about 0.63 mm per click. The
-slider's thread is phased so that every 0.25 mm of fine extension is a detent seat. With its eye
-on the U post, the fork cannot turn with the wheel.
+"Peak" is passed only while the corner goes over (transient). At the joints the tooth's flanks
+and the pocket's walls are arcs about the pivot, so a pull or push on the rod is radial to the
+pivot and cannot cam the lever open; the load path is member -> tooth -> the arc window's wall.
+
+**Length: continuous, set by fit.** The doc rule asks for continuous, micro-fine, repeatable
+length with no holes, notches, detents or fixed increments; the old 80-click thumbwheel (fixed
+0.25 mm steps) broke it and is retired. With the cam open the sleeve slides freely on the bar
+(0.4 mm side play). Command the servo to its idle pose, hold the throttle lever on its idle stop,
+drop both eyes on their posts and close the cam: the length is then exact to the eyes' 0.4 mm
+pin clearance with no increment at all, and closing the cam cannot drag it (both eyes are on
+their posts). The scale records and repeats a setting to about 0.5 mm by eye: V ticks 0.4 mm deep
+on the bar's +X flat every 5 mm of setting from 940 to 1200 (5 mm long, 9 mm every 10, 14 mm
+every 50), read at the V index notch in the sleeve's mouth. The servo's software endpoints trim
+anything finer. The overtravel lug (sleeve -X wall, 30 mm in from the mouth) runs in a closed
+groove on the bar's -X flat: a positive **anti-separation catch only**, not a length stop (about
+8 mm of further extension at 1200 mm before it catches; 60.5 mm of bar overlap remains there).
 
 **Holding target, unqualified.** Every lock should hold **185 N** axially: twice the ~92 N an
 MG995 stalling at ~1.1 N·m (assignment estimate; datasheet value TO VERIFY) pushes through the
-12 mm minimum horn radius. Nothing has been measured. Bench test before mower use:
+12 mm minimum horn radius. Nothing has been measured. Bench test before mower use (print these
+FIRST, see `../PRINT_LIST_77603.md`):
 
-1. `rod_cam_coupon` (3 bodies: 50 mm of the real cam housing, its lever and a plain square
-   stub): close the cam on the stub and pull the stub with a spring scale to 185 N for 60 s;
-   record slip with calipers. Repeat 10 open/close cycles, then pull to slip.
-2. `rod_joint_coupon` (socket boss + lever) with `rod_joint_coupon_spigot`: insert, close, pull
-   to 185 N and then to failure; record axial play and the failure mode (tooth shear, pocket
-   wall, boss window).
-3. On the full rod: count clicks over a caliper-measured 5 mm of fine travel (expect 20), and
-   check the closed levers stay shut under engine vibration.
+1. `rod_cam_coupon` (3 bodies: 72 mm of the real sleeve with its cam boss, jaw and lever, and a
+   plain square bar stub): close the cam on the stub and pull the stub with a spring scale to
+   185 N for 60 s; record slip with calipers. Repeat 10 open/close cycles, then pull to slip.
+2. `rod_joint_coupon` (socket boss A + lever) with `rod_joint_coupon_spigot`, and
+   `rod_bar_joint_coupon` (bar socket B + lever) with `rod_bar_joint_coupon_bar`: insert, close,
+   pull to 185 N and then to failure; record axial play and the failure mode (tooth shear, pocket
+   wall, window wall).
+3. `rod_fit_gauge`: the bar section must pass, the bore must not.
+4. On the full rod: check the closed levers stay shut under engine vibration.
 
 ### Lock concepts compared
 
-Every earlier lock and fine stage is retired. The current set (2026-11-01) answers the owner's
-request for print-in-place locks with no bolts.
-
 | Concept | Continuous? | Print-in-place? | Loose parts | Holds by | Status |
 | --- | --- | --- | --- | --- | --- |
-| Wedge / over-centre cam + keeper (commit `0cd22aa`) | yes | no | body, wedge, cam, keeper | wedge friction on one slider flat | retired |
-| Collar-tightened split collet (commit `0cd22aa`) | yes | no | body, collar, keeper | slotted shoes under a press-on collar | retired |
-| Printed lead screw + anti-backdrive lip (commit `0cd22aa`) | yes | no | body, screw, nut, lip, jam collar | screw shoe on one slider flat; lip friction | retired |
-| Threaded split collet, `rod_capture_assembly` with captive nut (commit `d542562`) | yes | yes | none for the lock | fingers squeezed by the nut's cone; thread self-locking, no detent | retired 2026-11-01 |
-| Splice bar + keeper at each section joint (commit `d542562`) | n/a | no | 4 bars, 4 keepers | bar through slots, clip keeper | retired 2026-11-01 |
-| Lead-screw fine stage: throttle-end body, fine screw, carriage nut, jam collar, fork (commit `d542562`) | yes | no | 5 parts + bar/keeper | printed screw friction | retired 2026-11-01 |
-| **PIP cam lever** on the sleeve (coarse) | yes | yes | none | over-centre flat on the slider (friction) | **current** |
-| **PIP joint lever + arc tooth** at each joint | n/a | yes | none | tooth in a spigot pocket (positive) + lobe clamp | **current** |
-| **PIP detented thumbwheel** on the fork (fine) | 0.25 mm steps | yes | none | thread + 16-notch pawl detent | **current** |
+| Wedge / cam / collet / lead-screw locks with keepers (commits `0cd22aa`, `d542562`) | yes | no | 3–5 each | friction, keeper | retired |
+| Splice bar + keeper at each section joint (`d542562`) | n/a | no | 4 bars, 4 keepers | bar through slots | retired 2026-11-01 |
+| PIP cam lever, 0.3 mm rigid interference (2026-11-01) | yes | yes | none | rigid overlap | retired 2026-11-03 (print error erased it) |
+| PIP detented thumbwheel on a fork (2026-11-01) | 0.25 mm steps | yes | none | thread + pawl detent | retired 2026-11-03 (fixed increments) |
+| **Lever + compliant jaw, cam on the sleeve** | yes | yes | none | jaw preload (friction) | **current** |
+| **Lever + compliant jaw + arc tooth, joints A and B** | n/a | yes | none | tooth in a pocket (positive) + jaw | **current** |
 
-Both rod ends are horizontal eye plates with vertical 6.6 mm cut bores, 4 mm thick, in the
-rod's x = 0 plane, the tube axis cranked 16 mm above it: the interfaces the horn variants and the
-U fitting were built to. The servo eye is integral to `rod_segment_lower`; variants A–D use a
-printed post and a separate cap, while variant E holds the eye in double shear. The throttle eye
-is integral to the fork in `rod_fork_assembly`. The `linkage_*` probes check clearance and 1 mm
-eye lift/pull at each variant's demonstration pose. The rod's probes live in `rod_checks.scad`.
+Both rod ends are eye plates with 6.6 mm cut bores, 4 mm thick, in the rod's x = 0 plane, the
+tube axis cranked 16 mm above it: the interfaces the horn variants and the U fitting are built
+to. The rod falls to the lever, so each eye is turned back by `rod_pitch_deg` about its bore and
+lies flat, its bore vertical, on its upright pin as installed (revision note, 2026-11-05). The sleeve's tube stops 8 mm short of the throttle eye's bore axis, so
+nothing of the rod reaches within 6 mm of the bore toward the clip. The `linkage_*` probes check
+clearance and 1 mm eye lift/pull at each variant's demonstration pose; the rod's probes live in
+`rod_checks.scad`.
 
 ## Throttle-end fitting
 
@@ -152,17 +197,10 @@ default is a demonstration pose, not a claim that the lever is vertical.
 
 The body and pitch yoke are a two-body print-in-place pair: the yoke legs stand on the bed, and
 its V-profile stub pins run in blind teardrop bores. It pitches through the modelled ±30° CAD
-range (probed, not physically tested). The yaw post, rod eye and cap are assembled separately;
-the cap must be fitted after the eye is placed on the post. The U is a clearance capture, never
-a clamp.
-
-The rod's throttle eye is the plate of the fork in `rod_fork_assembly`. It stands 8 mm plus the
-fine extension ahead of the slider's tip and 42 mm ahead of the thumbwheel's servo face. Nothing
-of the rod reaches above the eye (toward the cap) within 6 mm of the bore: the fork body ends
-7 mm short of the bore's axis. The fork (Ø40.8) is cut flat at the eye plate's underside, so
-nothing of the rod hangs below the eye toward the U. Fit the wheel and fork by screwing the
-wheel onto the slider's thread, drop the eye over the post, fit the cap, then trim with the
-wheel: the post stops the fork turning with it.
+range (probed, not physically tested). The yaw joint is the yoke's snap post: the rod's throttle
+eye drops over it and the shared `eye_snap_clip` slides onto the post's neck above the eye (the
+old press-on cap with its single 0.9 mm lip is gone; either clip leg holds alone,
+`u_clip_one_leg_captive`). The U is a clearance capture, never a clamp.
 
 Print `throttle_u_gauge` first to check the opening. Coupon testing is still required to confirm
 the printed joints release and move.
@@ -183,114 +221,90 @@ qualify ASA. PLA is excluded for engine-bay service. Wall count, infill and laye
 - All PIP parts are single exports with multiple closed bodies. `pip_gate.py` checks body count,
   bed contact, a measured minimum gap and droop-risk overhangs; those mesh checks do not prove a
   particular printer will release the joint.
-- The rod's four sets (`rod_segment_lower` and `rod_segment_middle`, each tube + joint lever;
-  `rod_capture_assembly`, sleeve + slider + over-centre cam lever; `rod_fork_assembly`, fork +
-  detented thumbwheel), C carrier/shoe and D carrier socket/ball are print-in-place sets. Do not
-  split them into separate prints: their moving clearance and retention depend on co-printing.
-  Every rod set prints with its levers or wheel on the bed, and every gap is 0.4 mm. The
-  levers print open; close them by hand.
-- Automated probes check U pitch through +/-30 degrees and six +/-1 mm translations; rod slider
-  clearance at 940, 1066.8 and 1200 mm with overtravel contacts; the cam lever's as-printed
-  clearance, capture in six directions, swing, over-centre valley and clamp at all three
-  settings; the thumbwheel's capture, detent click and seat, free running and thread drive at
-  both fine limits; each section joint's capture, insertion clearance, clamp, tooth engagement,
-  withdrawal and rotation stops, and the tooth bearing on the boss wall rather than the pins; C
-  sliding/capture at 12/18/30 mm radii plus both rail ends; and D articulation at +/-10 degrees
-  with +/-3 mm translations on X, Y and Z. These prove modeled clearance/contact only, not
+- The print-in-place sets: `rod_segment_lower` and `rod_segment_middle` (tube + joint lever each),
+  `rod_capture_assembly` (sleeve + bar + cam lever), `throttle_u_fitting` (body + yoke),
+  `variant_c_pip` (carrier + shoe + cam) and `variant_d_pip` (carrier + ball). Do not split them
+  into separate prints: their moving clearance and retention depend on co-printing. Every rod set
+  prints with its levers open on the bed, every gap is 0.4 mm; close the levers by hand.
+- Orient as catalogued: each snap leg, clip leg, jaw tongue and lever pin flexes or bears in the
+  bed plane, so its strain runs along the layers, never across them.
+- Automated probes check, among others: U pitch through ±30° and six ±1 mm translations; the
+  rod's sleeve clearance at 940, 1066.8 and 1200 mm, the overtravel catch both ways, the cam's
+  as-printed clearance, capture in six directions, swing, over-centre valley and clamp; at all
+  three locks the jaw's preload (still bent ≥ 1.0 mm when closed), its open clearance and its
+  tongues staying apart; each section joint's capture, insertion, locked clearance, clamp, tooth
+  engagement, withdrawal and rotation stops and the tooth bearing on the boss wall; the clip,
+  cradle and E pin plate in six directions with both legs and with each leg alone; C's slide at
+  12/18/30 mm, both rail ends and its cam's range, capture and preload; D articulation at
+  ±10° about X and Y with ±3 mm translations. These prove modelled clearance/contact only, not
   load, clamp force or service life.
-- The printed pins, keepers, wedge slots and as-printed fits still need coupons;
-  `rod_cam_coupon` and `rod_joint_coupon` (+ `rod_joint_coupon_spigot`) are the rod's bench
-  coupons, pulled to its 185 N holding target. PETG/ASA and slicer settings are assumptions, not
-  qualified production tolerances.
-- The printed thread (the slider tip's 4 mm-pitch thread that the thumbwheel drives) is an
-  approximation for continuous trim only. It is not a load-bearing fastener thread or a
-  substitute for a moulded/machined thread.
 - Captive printed surfaces can wear, creep and crack. Service life remains unmeasured.
-- Print orientation per piece is recorded in `hardware/mounts/hardware_77603_catalog.py`.
-  The derivative head prints mating-face down; other pieces follow their catalogued orientation.
+- Print orientation per piece is recorded in `hardware/mounts/hardware_77603_catalog.py` and
+  listed in `../PRINT_LIST_77603.md`. The derivative head prints mating-face down.
 
 ### Joints intentionally assembled after printing
 
-The PIP exports are the U body/yoke, the rod's four sets (two section levers, the capture set,
-the fork and its wheel), C carrier/shoe, and D carrier/socket/ball. The following joints remain separate by design because
-they fit around retained mower/servo parts, require a post-print retainer, or must remain
-adjustable and serviceable:
+The PIP exports are listed above. These joints stay separate by design, because they fit around
+retained mower/servo parts or must come apart for service:
 
-- The U yaw joint: place the rod eye over the yoke post, then fit `throttle_u_cap`. The PIP yoke
-  pivot is independent of this eye retainer.
-- Horn interfaces A–D: place each post or carrier on the retained X horn; fit the catalogued
-  index pins/keepers and rod-eye cap where that variant uses them. C also uses a separate
-  wedge key and keeper to lock the continuous shoe after setting its radius.
-- Variant E: install the carrier and bushings around the horn/rod eye, then insert the hinge pin
-  and keeper. These are separate service parts in the double-shear joint.
-- Rod section joints: push each spigot into the next socket with that socket's lever open, then
-  close the lever. The fork screws onto the slider tip by its captive wheel. No bars, keepers or
-  loose fine-stage parts remain.
-- The MG995 and the one-piece snap keeper are assembled into the cradle walls that print as
-  part of the derivative head; the keeper's four fingers snap into the walls' windows.
-
-These are assembly choices for the current design, not a claim that no alternative PIP geometry
-could exist. Do not merge these separate pieces into the PIP exports.
-
+- Horn cradle on the retained X horn (every variant): horn off the servo, press it up into the
+  cradle until both snap legs click, refit the horn on the shaft with its factory screw.
+- Rod eyes on snap posts (variants A–D, the U fitting): drop the eye over the post, slide one
+  `eye_snap_clip` onto the neck until both hooks click.
+- Variant E: bushing into the rod's eye, eye between the ears, pin plate down into the towers
+  until both legs click.
+- Rod section joints: push each spigot (or the bar) into its socket with that socket's lever
+  open, then close the lever over centre.
+- The MG995 and the one-piece snap keeper go into the cradle walls that print as part of the
+  derivative head; the keeper's four fingers snap into the walls' windows.
 
 ## Assembly order
 
-1. Print the derivative right head (`throttle_arm_head`: shelf, corbel and cradle walls are part
-   of it), the regenerated `arm_head_left` (raised by the same 101.6 mm — a left head printed
-   before this revision sits 4 in lower and must not be used) and the snap keeper. Reprint both
-   steering pushrods from the regenerated exports: they are print-in-place too
-   (`pushrod_servo_end`, `pushrod_sleeve`, `pushrod_inner` per side).
-2. Fit the derivative head in place of `arm_head_right`, keeping the legacy joint, servo land,
-   six slots and rear opening. Do not print both right heads. Tighten the joint's four M6
-   bolts; the shelf leaves socket room above them.
-3. Drop the MG995 into the cradle walls on the shelf and press the snap keeper down over its ears
-   until all four fingers click into the wall windows (pry the finger tails outward to remove
-   it).
-4. Bolt the steering servo to the raised land above it as before. The throttle servo, with its
-   horn removed, and its keeper lift out under the steering servo, so neither servo has to come
-   off to service the other (`servo_lifts_out`, `keeper_lifts_out`).
-5. Choose one horn interface (A–E) and fit the matching carrier/retainers to the retained X horn.
-6. Print the four rod sets in their catalogued orientations. Open each joint lever, push the
-   spigot home and close the lever until its arm lies on the boss. Screw the fork's wheel onto
-   the slider tip.
-7. Fit the U fitting over the retained throttle lever. Place the rod eye over its yaw post and
-   install the separate cap.
-8. Open the cam, slide to the tick at the index notch and close the cam over centre. Trim with
-   the fork's wheel at 0.25 mm per click (the eye on the U post keeps the fork from turning; off
-   the post, hold the fork). Verify return-to-idle by hand before considering powered testing.
+1. Print the coupons and gauges first (`../PRINT_LIST_77603.md`), bench-test the three lock
+   coupon sets and check `throttle_u_gauge`, `rod_fit_gauge` and `mg995_lug_gauge`.
+2. Print the derivative right head (`throttle_arm_head`: shelf, corbel and cradle walls are part
+   of it), the regenerated `arm_head_left` (raised by the same 228.6 mm — a left head printed
+   before 2026-11-05 sits 5 in lower, one printed before 2026-11-01 9 in lower; use neither) and the snap keeper. Reprint both
+   steering pushrods from the regenerated exports (`pushrod_servo_end`, `pushrod_sleeve`,
+   `pushrod_inner` per side): their locks changed to the compliant jaw.
+3. Fit the derivative head in place of `arm_head_right`, keeping the legacy joint, servo land,
+   six slots and rear opening. Do not print both right heads. Tighten the joint's four M6 bolts;
+   the shelf leaves socket room above them.
+4. Drop the MG995 into the cradle walls on the shelf and press the snap keeper down over its ears
+   until all four fingers click into the wall windows (pry the finger tails outward to remove it).
+5. Bolt the steering servo to the raised land above it as before. The throttle servo, horn
+   removed, and its keeper lift out under the steering servo (`servo_lifts_out`,
+   `keeper_lifts_out`).
+6. Choose one horn interface (A–E). Take the horn off the MG995, press it into the variant's
+   cradle until both legs click, refit the horn and its screw. Variant C: set the radius by
+   sliding the shoe, then turn the cam pointer square to the rail (LOCKED).
+7. Rod: open the joint levers, push the middle section's spigot into socket A and the capture
+   set's bar into socket B, close both levers until their arms lie on the bosses.
+8. Fit the U fitting over the retained throttle lever.
+9. Set the length by fit: cam open, servo at idle, throttle lever on its idle stop; drop the
+   servo eye on the horn's post (or into E's clevis) and the throttle eye on the U's post, fit
+   the clips (E: the pin plate), close the cam over centre. Read and note the tick at the index
+   notch. Verify return-to-idle by hand before any powered test.
 
-## What is NOT established
+## What is NOT established (TO MEASURE)
 
-- C's shoe is retained by the dovetail flanks and closed rail ends. The horn arm width, sliding
-  contact and clearance below the carrier remain provisional and need measurement.
-- C's lock is a printed through-wedge (1:6 taper, flat underside, 45-degree gable) driven
-  across the rail through a matched slot in the shoe's neck. What the CSG probes prove at
-  12/18/30 mm, with 0.05 mm modelled interference per face: driven home, the key bears on the
-  rail's top face (`c_key_bears_rail`) and on the shoe slot's roof (`c_key_bears_shoe`), and
-  the lifted shoe's ramps bear on the rail's 45-degree undercut (`c_shoe_clamped`); at mid-drive
-  and home no overlap lies outside those three faces (`c_lock_bearing_only`); short of first
-  contact the key touches only the seat it rests on (`c_key_entry_clear`); the keeper ring
-  stops withdrawal after about 2.4 mm of slack (`c_keeper_*`). What is NOT proven: the wedge
-  only creates normal force, so the radial hold is friction at those faces. Holding force and
-  torque, preload retention under vibration (the 1:6 taper self-locks only if friction exceeds
-  it), the keeper's 0.2 mm snap, and wear or creep of the printed bearing faces are
-  unqualified. The keeper's slack relaxes the clamp before it stops the key.
-- D's ball/socket clearance and ±10° CAD sweep are unqualified. The truncated ball/post is
-  captive geometrically; friction, wear and print release still need a coupon and physical test.
-- Rod groove ends are secondary overtravel catches, not stops at the declared length limits:
-  the current dimensions leave about 8 mm of further extension at the 1200 mm setting, about
-  248 mm of further extension at the 940 mm setting, and about 38 mm of reverse travel at the
-  940 mm setting before the catch. The cam lock must hold length: lever clamp force, joint and
-  cam holding (185 N design target per lock), detent torque and retention under engine
-  vibration are unqualified until the coupons are pulled.
-- The exploded views separate the stack only. The C and D print-in-place pairs are rendered
-  assembled, so their joint fit is evidenced by the CSG probes (`c_shoe_*`, `c_key_*`,
-  `c_lock_*`, `d_ball_*`) and the `pip_gate.py` mesh report — not by the images.
-- No load, creep, fatigue, heat, UV, water or vibration qualification exists.
-- A valid mesh and a clean hand fit prove geometry only.
+- The X horn: arm width (10), tip radius (22), hub clearance (12), thickness (2), hole radius
+  (18) are DESIGN CAPACITIES; the cradle's channels assume four straight 10 mm arms. The
+  horn-to-servo-case clearance under the cradle's 1.2 mm bed is unmeasured.
+- MG995 stall torque (~1.1 N·m assumed, so the 185 N holding target) is an assignment estimate.
+- Every lock's real clamp force and slip load: PETG modulus (2.0 GPa), yield (50 MPa) and
+  PETG-on-PETG friction (μ 0.3) are assumptions; the length cam is friction only. Snap force,
+  creep and fatigue of the clip, cradle and pin-plate legs (1.5–2.0 % insertion strain) and of
+  C's cam finger are coupon items.
+- Lateral throw: the owner's 63.5–114.3 mm band needs ~48.5 mm of horn radius at a 60° sweep;
+  joint radii here are A 18, B 21.6, C 12–30, D 18, E 30. No variant covers it.
+- The throttle lever's pivot, arc, cross-section and lean angle; the rod span itself.
+- D's ball/socket running fit and ±10° sweep, and C's shoe slide, are geometric only.
+- No load, creep, fatigue, heat, UV, water or vibration qualification exists. A valid mesh and a
+  clean hand fit prove geometry only.
 - The printed throttle actuator is a mechanism proposal. Safe service needs the independent
-  engine kill, OEM interlocks and a mechanical return-to-idle path that does not depend on printed
-  linkage integrity. None is established by this CAD.
+  engine kill, OEM interlocks and a mechanical return-to-idle path that does not depend on
+  printed linkage integrity. None is established by this CAD.
 
 ## Regenerating artifacts
 
@@ -316,11 +330,88 @@ hulls); only 72 use nothing beyond primitives, booleans and `linear_extrude`. A 
 127 parts behind a 3.5 GB FreeCAD dependency was not adopted. SCAD is the editable CAD deliverable;
 STL/3MF/PNG/SVG are generated. No STEP will be faked by renaming a tessellated file.
 
+## Revision note: throttle servo cradle resized (2026-11-06)
+
+**Owner direction:** "the servo is 3/4 of an inch thick, 1 3/4 inch long, 1 1/4 in tall to
+screwhole on the 3/4 inch narrow sides."
+
+- **Case.** `mg995_body_width_mm` 12.70 → 19.05, `mg995_body_length_mm` 38.10 → 44.45,
+  `mg995_mount_height_mm` 28.575 → 31.75, the ears' underside, as before. The pocket adds only
+  0.4 mm per side, so a case even slightly larger than these numbers will not drop in. The cradle
+  prints alone as a coupon (`PRINT_LIST_77603.md`, `throttle_arm_head` row); fit the real servo in
+  it before printing the head.
+- **Ears on the narrow ends.** The model used to read the ears as reaching SIDEWAYS past the case
+  onto the side walls. They are now one tab per end, as wide as the case, resting on the END walls.
+  The cradle follows the case: `cradle_len_mm` = 2 × (case half-length + 0.4 + 5) = 55.25, down
+  from 68. The side walls only locate the case. The keeper has one crush rib across each ear,
+  over its end wall. Its fingers sit at ±17.6 mm, just inside the end walls.
+- **Keeper frame 4 → 2.75 mm.** The case is 38.10 mm (1.5 in) tall, confirmed by the owner on
+  2026-11-08. With the
+  ears 3.2 mm higher, a 4 mm frame would stand 0.85 mm into the horn interface's cradle, which
+  reaches 1.2 mm under the horn. `keeper_t_mm` is now the room the case leaves above its ears,
+  less 0.4 mm (at most 4, asserted at least 2.5). The new probe `keeper_clears_horn` (variants
+  A–E at −30/0/+30°) checks it. With the frame lifted to where 4 mm would put it, the probe
+  catches the contact for A, C and E.
+- **Unchanged:** the seat (173), horn base, servo eye, rod pitch and every linkage pose. They hang
+  off the case height and shaft position, not the cradle. The shelf follows the cradle: its
+  outer edge moves out from 79.75 to 82.9 mm head-local, it shortens front-back from 68 to
+  55.25 mm, and the corbel roots 3.2 mm lower.
+- **Measure:** the hole pitch (2.00 in, from the earlier figures) and how far the ears reach past
+  the case. The case height is settled (1.5 in), so the 2.75 mm keeper stands. Whether that thinner
+  frame still drives its ribs 0.4 mm into the ears, rather than bowing, is a bench item.
+
+## Revision note: 9 in raise and the throttle seat (2026-11-05)
+
+**Owner direction:** raise the steering servo station another 5 in, on both heads, then move the
+throttle servo mount as high as possible on the arm head.
+
+- **Steering stations.** `servo_station_raise_mm` is now 228.6 mm (4 in + 5 in), so the
+  steering servo axis stands 378 mm above the arm joint on both heads, and each head prints 403 mm
+  tall. Each steering rod now falls 228.6 mm to the lap-bar estimate (about 13.8°).
+  Its nominal pin length grows only 22 mm, to 963.9 mm, because the rod is mostly fore-aft. The
+  servo end is 22 mm longer (468 mm print) so the rack keeps its 19 settings
+  (855.9–1071.9 mm) and its 96 mm bar overlap.
+- **The lever stays put; the rod falls.** The demonstration lever used to sit level with the servo
+  eye (`u_origin_mm`), so a higher seat lifted the whole level throttle rod with it; that capped the
+  first move at 115. A real lever does not move with the servo. `throttle_eye_local_mm` (137.5 mm
+  head-local, TO MEASURE) now fixes the throttle eye where the level rod had it with the seat at 92:
+  67.2 mm below the right lap-bar clamp pin. The rod falls from the servo eye to it (`rod_place`
+  pitches it), and its pin-to-pin setting is measured along the fall (1060.1–1061.4 mm).
+- **Throttle seat.** `throttle_seat_local_mm` 92 → 115 → **173** (+81 mm in all), on the owner's
+  follow-up: "as far as possible without it interfering with steering servo operation". The limit
+  is the throttle ROD, not the holder. Falling to the lever, it passes under the steering pushrod;
+  with the steering at full reverse and the throttle at either end of its stroke, variant C's rod
+  (the highest eye) touches the pushrod at a seat of about 188. 173 keeps 5 mm for every variant
+  across the throttle stroke. Measured on the exported meshes with an XY raster, cross-checked
+  against the openscad MCP motion sweep (160.6 vs 160.8 mm on the servo stack), with the steering
+  bracket, adapter and pushrod sampled every 7.5° from 0° to 90°, not only at 0/45/90°.
+- **The holder alone** would rise to about 245, where the MG995's lift-out path meets the steering
+  servo's case (the horn and rod servo section at about 253, the servo and keeper at 276). With the
+  lever pin about 34 mm lower than assumed, a seat of 240 keeps 5 mm everywhere, rod included
+  (checked: rod, horn-side linkage and lift-out at that lever height).
+- **That limit rests on a modelled pose.** The probes move the steering pushrod rigidly with its
+  crank pin, so at full reverse the whole pushrod moves 38.9 mm back and drops 16.1 mm. The real
+  clamp end follows the lap bar's arc, and the MyRIDE platform moves it too; neither is measured,
+  so the real pushrod may sit higher there or move further.
+- **Rod eyes built at the pitch.** Both pins stand upright: the horn's post turns with the horn, and
+  the U yoke's hinge runs along U-local Y, within 9° of the rod's run, so the yoke takes the
+  lever's lean, not the rod's pitch (this note's first version wrongly said the U end pitches
+  ±30°). So `rod_segment_lower` and `rod_capture_assembly` now carry both eyes turned back by
+  `rod_pitch_deg` (4.48° at this seat) about their bores, so each lies flat on its pin; printed
+  upright, each eye leans by that angle. An eye rocks freely only ±1.9° on its pin (the 4 mm plate
+  in the 4.4 mm slot), and the five variants' eye heights (45.5–58.5 mm above the seat) use up to
+  0.6° of that. These prints therefore fit a lever pin from 24 mm below to 33 mm above
+  `throttle_eye_local_mm`. Outside that band, enter the measured height: `rod_pitch_deg` follows,
+  and both rod prints change. `rod_place` asserts the band for every variant.
+- **Measure:** the throttle lever pin's height and its fore-aft and lateral position (from the right
+  lap-bar clamp pin), and the lap-bar clamp end's arc. Then re-run the sweeps and the probes.
+
 ## Revision note: where the throttle servo is carried (2026-11-01)
 
 **The throttle MG995 stands BELOW the right steering servo; both steering servos are raised.**
 The earlier revision carried the throttle servo on a column above the right steering servo.
-Now `servo_station_raise_mm` (101.6 mm, `../enclosure_common.scad`) lifts BOTH steering
+Now `servo_station_raise_mm` (228.6 mm since 2026-11-05; 101.6 mm in this note's revision,
+`../enclosure_common.scad`) lifts BOTH steering
 stations by the same amount, and the freed space under the right one holds the throttle stack.
 
 `throttle_arm_head.scad` is the raised legacy right head — joint flange, upright rib, servo-face
@@ -337,9 +428,9 @@ land, six photo-derived slots, rear opening and spigot pocket preserved — plus
 `mg995_throttle_mount.scad` supplies the cradle walls to the head and **one** separately printed
 snap keeper (`servo_keeper`). Its frame bears on the MG995's ears; four 2 mm spring fingers drop
 beside the side walls and their barbs snap into the windows under flat roofs (0.2 mm catch play
-when the frame sits on the ears); two 0.4 mm crush ribs per ear row stand proud of the frame's
-underside, so the keeper has to be pressed past them to engage and then keeps the ears pressed
-onto the wall tops instead of letting the servo rattle in the play. To service it, pry the four
+when the frame sits on the ears); one 0.4 mm crush rib across each end ear stands proud of the
+frame's underside, so the keeper has to be pressed past them to engage and then keeps the ears
+pressed onto the end-wall tops instead of letting the servo rattle in the play. To service it, pry the four
 finger tails outward (a fingernail or small flat blade between tail and wall) and lift it off;
 the MG995 then lifts straight out. It replaces the keeper crossbar, its two transverse printed
 pins and their two split rings (five loose parts, now one). No purchased fastener is added.
@@ -386,9 +477,11 @@ every variant's eye now sits on the same side.
 the corbel, through the derivative head's rib and joint flange, and finally into the mower
 chassis through the legacy arm joint. **None of that path is load-qualified.** The shelf and
 corbel are geometry-driven, not derived from a measured throttle load; no load, fatigue, creep or
-vibration figure exists for the printed head, the snap keeper or the variants' printed pins
-and keepers. Raising the steering servos lengthens the heads' lever arm on the arm joint by
-101.6 mm; that joint's capacity is likewise unqualified. Treat the whole station as a fit
+vibration figure exists for the printed head, the snap keeper or the variants' snap legs and
+clips. Raising the steering servos lengthens the heads' lever arm on the arm joint by
+228.6 mm: the station stands 378 mm above the joint (150 mm at the measured station), so the
+rib root and the joint see about 2.5 times the measured-station bending moment for the same rod
+force (1.5 times the 4 in revision's); that joint's capacity is likewise unqualified. Treat the whole station as a fit
 prototype.
 
 **Unverified by design:** whether the real MG995 horn and the real mower throttle lever can be
@@ -417,9 +510,12 @@ its yoke-to-body fit is covered by the `u_yoke_fit`, `u_yoke_pitch_range` and `u
 probes plus the `pip_gate.py` mesh gap. The rod and linkage probes live in
 `rod_checks.scad` (each catalog `Probe` names its own source file). The collet-era
 `rod_collet_nut_*`, `rod_body_*` and `rod_fine_screw_engages` probes and the splice-bar probes
-went with their parts; the print-in-place rod is covered by `rod_cam_*`, `rod_wheel_*`,
-`rod_joint_*`, `rod_span_*`, `rod_capture_pip_fit`, the `rod_overlap_capture*` pair and the mesh
-gate.
+went with their parts, and on 2026-11-03 so did the thumbwheel's `rod_wheel_*` and the fork's
+`rod_fork_*` probes, the pin keepers' `pin_ring_*` and C's wedge `c_key_*` / `c_keeper_*` /
+`c_shoe_clamped` / `c_lock_bearing_only`. The rod is covered by `rod_cam_*`, `rod_jaw_*` (at the
+cam and both joints), `rod_joint_*`, `rod_capture_*`, `rod_sleeve_clears_chain`, `rod_span_*`,
+the `rod_overlap_capture*` pair and the mesh gate; the horn side by `clip_*`, `cradle_*`, `e_*`,
+`u_clip_*`, `variant_clip_clear`, `c_*` and `d_ball_*`.
 
 Each probe run is capped (300 s in `probe_77603.py`, 600 s in the build) so a hung render fails
 instead of stalling. `rod_vs_steering` and `linkage_vs_steering` are the exceptions: they build

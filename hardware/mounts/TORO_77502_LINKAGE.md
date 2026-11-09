@@ -13,14 +13,14 @@ without lap-bar or hitch coordinates. Measure the lap-bar values below before pr
 |---|---|---|
 | Hitch-hole centre → lap-bar clamp pin, fore-aft | **35 in (889 mm)** | 31–39 in |
 | Lap-bar clamp pin from mower centreline | **14 in (356 mm)** | 13–15.5 in |
-| Clamp pin height | **101.6 mm below** the raised adapter's M6 pin, i.e. level with where that pin sat at the measured station | set by choosing the clamp height on the lever |
-| Rod pin span in the fore-and-aft plane | **939.5 mm (37.0 in)** | ≈ 830–1040 mm |
-| Rod pin-to-pin length | **941.9 mm (37.1 in)** | ≈ 33–41 in |
+| Clamp pin height | **228.6 mm below** the raised adapter's M6 pin, i.e. level with where that pin sat at the measured station | set by choosing the clamp height on the lever |
+| Rod pin span in the fore-and-aft plane | **961.6 mm (37.9 in)** | ≈ 830–1040 mm |
+| Rod pin-to-pin length | **963.9 mm (37.9 in)** | ≈ 33–41 in |
 | Lateral offset carried by the rod | **67.3 mm** outboard at the lap bar | follows the `lapbar_pin_x_mm` estimate; the clamp point is not measured |
-| Built rod skew | **4.10°** | follows the offset |
-| Rod fall, servo to lap bar | **101.6 mm** (≈ 6.2°) | follows `servo_station_raise_mm` |
+| Built rod skew | **4.00°** | follows the offset |
+| Rod fall, servo to lap bar | **228.6 mm** (≈ 13.8°) | follows `servo_station_raise_mm` |
 
-The CAD default uses the estimate. The rod adjusts **216 mm in 12 mm steps** (833.9–1049.9 mm,
+The CAD default uses the estimate. The rod adjusts **216 mm in 12 mm steps** (855.9–1071.9 mm,
 19 pockets on the inner bar's print-in-place rack lock), so the clamp point stays a choice inside
 the estimated band rather than a reading; re-enter measured values only if the band itself turns
 out to be wrong. Between pockets, trim with the servo's software centre offset (at most ±6 mm).
@@ -29,9 +29,9 @@ out to be wrong. Between pockets, trim with the servo's software centre offset (
 
 - **Measured station:** the servo face is 8¼ in (209.55 mm) left/right of the ball-hole centre and
   1 ft 6 in (457.2 mm) above the plate-top datum (`enclosure_common.scad`). Both servo stations
-  are now raised a further `servo_station_raise_mm` = 101.6 mm (2026-11-01) so the throttle
-  servo fits below the right one; the lap-bar clamp estimate stays at the measured height, so
-  each rod falls 101.6 mm toward the lap bar. The adapter's M6 pin is 55 mm above the shaft at
+  are now raised a further `servo_station_raise_mm` = 228.6 mm (4 in on 2026-11-01, 5 in more on
+  2026-11-05) so the throttle servo fits below the right one; the lap-bar clamp estimate stays at
+  the measured height, so each rod falls 228.6 mm toward the lap bar. The adapter's M6 pin is 55 mm above the shaft at
   neutral face45; the rod eye plane is 78.75 mm outboard of the servo face (the bracket
   half-span plus the printed adapter's pin local X).
 - **Toro data:** [model 77502 page](https://www.toro.com/en/product/77502): assembled depth
@@ -78,7 +78,7 @@ about Ø30 mm that the drawing does not dimension, and the **photo-derived six-h
 ## Basis
 
 - **Measured station:** the servo face is 8¼ in (209.55 mm) left/right of the ball-hole centre and
-  1 ft 6 in (457.2 mm) above the plate-top datum (`enclosure_common.scad`), raised 101.6 mm by
+  1 ft 6 in (457.2 mm) above the plate-top datum (`enclosure_common.scad`), raised 228.6 mm by
   `servo_station_raise_mm`. The crank pin is 55 mm above the shaft at neutral; the rod eye plane
   is 71.9 mm outboard of the servo face (the drawing's 61.4 mm axial envelope plus the crank and
   eye stack).
@@ -127,15 +127,15 @@ about Ø30 mm that the drawing does not dimension, and the **photo-derived six-h
 
 | Problem in the 500–650 mm rod | Change |
 |---|---|
-| About 300 mm too short for this machine | 941.9 mm default pin length from the estimate above (936.4 mm before both servo stations were raised 101.6 mm) |
-| Stretched to ~937 mm, the 32 mm tube / 21.1 mm inner bar buckles below the 540 N stall force at a 30 mm horn (margin 0.77) | 40 mm × 5 mm square tube in **two** pieces plus a 29.1 mm inner bar, joined and locked by print-in-place levers with positive teeth (no rod bolts): stepped-section Euler estimate at E = 1.5 GPa **2.18 kN at 941.9 mm, 2.79 kN at 833.9 mm, 1.59 kN at 1049.9 mm**. The bolted four-piece rod it replaces gave 1.85 kN at 941.9 mm and 1.57 kN at 1046.9 mm in the same model (quoted earlier as ≈ 1.96 kN) |
-| Horn pointed along the rod at neutral, so the servo started near dead centre | Printed adapter's clevis holds the M6 pin **up** at neutral face45, within 6.2° of square to the rod (which falls 101.6 mm to the lap bar) |
+| About 300 mm too short for this machine | 963.9 mm default pin length from the estimate above (936.4 mm at the measured station, 941.9 mm with the 4 in raise of 2026-11-01) |
+| Stretched to ~937 mm, the 32 mm tube / 21.1 mm inner bar buckles below the 540 N stall force at a 30 mm horn (margin 0.77) | 40 mm × 5 mm square tube in **two** pieces plus a 29.1 mm inner bar, joined and locked by print-in-place levers with positive teeth (no rod bolts): stepped-section Euler estimate at E = 1.5 GPa **2.18 kN at 941.9 mm, 2.79 kN at 833.9 mm, 1.59 kN at 1049.9 mm** for the 4 in layout; scaled by length to the 9 in layout (servo end 22 mm longer, rack re-centred) about **2.08 kN at 963.9 mm, 2.65 kN at 855.9 mm, 1.52 kN at 1071.9 mm**. The bolted four-piece rod it replaces gave 1.85 kN at 941.9 mm and 1.57 kN at 1046.9 mm in the same model (quoted earlier as ≈ 1.96 kN) |
+| Horn pointed along the rod at neutral, so the servo started near dead centre | Printed adapter's clevis holds the M6 pin **up** at neutral face45, within 13.8° of square to the rod (which falls 228.6 mm to the lap bar) |
 | Servo fork prongs would collide with the disc and the case | Single eye in the printed adapter's 12 mm clevis gap on an M6 pin in **double shear**; `rod_servo_sweep` sweeps the eye against case, disc and adapter over 0–90° face |
 | Planar YZ placement required the lap bar directly in front of the servo | Both pins remain global X; the eye fittings carry a 4.10° built skew |
 
 At the 55 mm **printed adapter design radius**, the stall force is
-16.2 N·m / 0.055 m ≈ **295 N**, giving an Euler margin of about **7.4** at the nominal length
-and **5.4** at the longest rack setting (about 4.0 and 2.9 against 540 N at a 30 mm horn). The
+16.2 N·m / 0.055 m ≈ **295 N**, giving an Euler margin of about **7.1** at the nominal length
+and **5.2** at the longest rack setting (about 3.9 and 2.8 against 540 N at a 30 mm horn). The
 buckling check counts the inner bar inside the sleeve with the tube, treats the spigot socket as the tube alone, and uses a modulus
 assumption; it is not a strength rating. Each lock's holding target is **1080 N** axially in both
 directions (2 × 540 N), UNQUALIFIED until the `pushrod_*_coupon` pairs pass a bench pull/push test.
@@ -147,12 +147,12 @@ shims carry that thrust.
    lever's bolt-adjusted height and tilt first; changing either later invalidates these values.
 2. Choose the clamp point on each lever where a rod from the **adapter's M6 pin** reaches it and the
    clamp clears grip, PARK swing, seat, fender and deck lift. The CAD assumes the clamp pin sits
-   101.6 mm below the raised adapter pin (`servo_station_raise_mm`). Record from the
+   228.6 mm below the raised adapter pin (`servo_station_raise_mm`). Record from the
    **hitch-hole centre**:
    - forward distance to the clamp pin → `lapbar_pin_fwd_mm`
    - distance from the mower centreline → `lapbar_pin_x_mm`
    - height relative to the MEASURED-station crank height (`arm_tip_z` + `servo_crank_r`, i.e.
-     101.6 mm below the raised adapter pin) → `lapbar_pin_dz_mm` (0 = the CAD default)
+     228.6 mm below the raised adapter pin) → `lapbar_pin_dz_mm` (0 = the CAD default)
 3. On the servo's metal arm/holder, measure the pin hole radius from the output shaft →
    `servo_crank_r`; caliper the case and the disc and set `servo_disc_d` (the drawing does not
    dimension it). 55 mm is a placeholder radius. The eye and rod transition must clear the case,

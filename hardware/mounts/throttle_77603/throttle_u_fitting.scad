@@ -17,9 +17,11 @@
 //   * pitch, about Y: a yoke straddles the body. Its two legs run down the body's front and
 //     back faces to the bed, and a stub pin on each leg sits in a blind bore in a hinge boss
 //     on the body's roof. Both bodies stand on the bed, so neither starts in mid-air.
-//   * yaw, about Z: the yoke's bridge carries a vertical pivot post. The rod's throttle eye
-//     drops over it at installation and a separately printed cap retains it; that joint
-//     must come apart to fit the rod, so it is not printed in place.
+//   * yaw, about Z: the yoke's bridge carries a vertical snap post (printed_joints.scad). The
+//     rod's throttle eye drops over it at installation and the shared twin-leg snap clip
+//     (the same clip every horn variant uses) slides onto the post's neck above the eye.
+//     That joint must come apart to fit the rod, so it is not printed in place. The former
+//     press-on cap, held by a single 0.9 mm lip, is gone.
 // Print-in-place rules followed (checked by pip_gate.py on the exported mesh):
 //   * every gap is joint_clearance_mm (0.4) per side;
 //   * the stub pins have a 45-degree V underside and the bores a 45-degree teardrop roof,
@@ -28,6 +30,7 @@
 //     u_bridge_gap_mm, so the yoke pitches through +/-joint_articulation_deg without contact.
 // Fit, wear and how far a given printer keeps the joint free are coupon-test items.
 include <parameters.scad>
+use <printed_joints.scad>
 
 u_depth = throttle_u_inner_depth_mm + fit_clearance_front_mm;  // Y, front-back
 u_width = throttle_u_inner_width_mm + fit_clearance_side_mm;   // X, left-right
@@ -57,7 +60,11 @@ u_leg_y0 = u_body_y + u_gap;               // leg inner face
 u_leg_y1 = u_leg_y0 + u_leg_t;             // leg outer face
 
 // The rod eye's centre on the yoke's pivot post, in the unoriented U frame.
-function u_post_eye_z_mm() = u_bridge_z1 + pivot_flange_t_mm + pivot_spigot_len_mm / 2;
+function u_post_eye_z_mm() = u_bridge_z1 + snap_post_eye_z();
+// The clip's seat (its underside) on the post, unoriented U frame.
+function u_clip_z_mm() = u_bridge_z1 + snap_post_clip_z();
+// The clip's plan rotation: its body points +Y, away from the rod, which arrives from -Y.
+u_clip_turn = -90;
 // The same point after the lean/yaw/pitch transforms of u_oriented().
 function u_post_offset_mm() =
     let(z = u_post_eye_z_mm(),
@@ -140,16 +147,9 @@ module u_yoke() {
         // Bridge across the legs, over the boss.
         translate([-u_boss_half_x, -u_leg_y1, u_bridge_z0])
             cube([2 * u_boss_half_x, 2 * u_leg_y1, u_bridge_t]);
-        // Pivot post: flange, running spigot, cap seat and a lip that traps the cap.
-        translate([0, 0, u_bridge_z1 - 0.5])
-            cylinder(d = pivot_flange_d_mm, h = pivot_flange_t_mm + 0.5);
-        translate([0, 0, u_bridge_z1 + pivot_flange_t_mm])
-            cylinder(d = pivot_spigot_d_mm, h = pivot_spigot_len_mm);
-        translate([0, 0, u_bridge_z1 + pivot_flange_t_mm + pivot_spigot_len_mm])
-            cylinder(d = pivot_cap_seat_d_mm, h = pivot_cap_seat_len_mm);
-        translate([0, 0, u_bridge_z1 + pivot_flange_t_mm + pivot_spigot_len_mm
-                   + pivot_cap_seat_len_mm])
-            cylinder(d = pivot_lip_d_mm, h = pivot_lip_t_mm);
+        // Snap post: a 45-degree root flare into the bridge, the flange, the eye's running
+        // spigot, the clip's neck and the head whose flat underside holds the clip.
+        translate([0, 0, u_bridge_z1 - 0.01]) snap_post();
     }
 }
 
@@ -158,12 +158,9 @@ module u_yoke_pitched(angle) {
     translate([0, 0, u_axis_z]) rotate([0, angle, 0]) translate([0, 0, -u_axis_z]) u_yoke();
 }
 
-// Printed cap: pressed over the lip onto the post's seat, it traps the rod's throttle eye.
-module u_cap() {
-    difference() {
-        cylinder(d = pivot_cap_od_mm, h = pivot_cap_h_mm);
-        translate([0, 0, -0.01]) cylinder(d = pivot_cap_id_mm, h = pivot_cap_h_mm + 0.02);
-    }
+// The shared snap clip, seated on the post's neck (unoriented U frame).
+module u_clip_placed(legs = [1, -1], spread = 0) {
+    translate([0, 0, u_clip_z_mm()]) rotate([0, 0, u_clip_turn]) snap_clip(legs, spread);
 }
 
 // The whole cavity rotates with the lever: orientation is applied to the body, not only to a
@@ -176,7 +173,7 @@ module u_assembly() {
     u_oriented() {
         u_body();
         u_yoke();
-        translate([0, 0, u_bridge_z1 + pivot_flange_t_mm + pivot_spigot_len_mm]) u_cap();
+        u_clip_placed();
     }
 }
 
@@ -195,8 +192,6 @@ module throttle_u_fitting(part = u_part) {
         u_body();
     } else if (part == "yoke") {
         u_yoke();
-    } else if (part == "cap") {
-        u_cap();
     } else if (part == "gauge") {
         // Opening gauge: the void is exactly the specified INSIDE opening, through the full
         // height so the check is a genuine pass/fail slip test.

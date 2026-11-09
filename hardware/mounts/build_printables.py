@@ -190,6 +190,7 @@ CHECKS = [
     "rod_rack_fit",
     "rod_lever_open_clear",
     "rod_lever_closed_clear",
+    "rod_jaw_open_clear",
     "rod_tooth_sweep",
     "rod_clamp_interface",
     "rod_clamp_sweep",
@@ -255,6 +256,8 @@ CONTACT_CHECKS = [
     *(("rod_tooth_engaged", index) for index in range(4)),
     *(("rod_withdraw_blocked", index) for index in range(8)),
     *(("rod_lever_clamp_contact", index) for index in range(2)),
+    # The compliant jaw's preload (0 joint spigot, 1 rack bar at nominal): bent >= 1.0 mm closed.
+    *(("rod_jaw_preload", index) for index in range(2)),
     *(("rod_span_pin_contact", index) for index in range(4)),
     *(("box_mount_boss_land_contact", index) for index in range(4)),
 ]
@@ -416,9 +419,10 @@ def read_stl_triangles(path: Path) -> list[tuple]:
         raise ValueError(f"Malformed or empty binary STL: {path}")
     return [
         tuple(
-            tuple(round(value, 5) for value in struct.unpack_from("<12fH", data, 84 + index * 50)[
-                start : start + 3
-            ])
+            tuple(
+                round(value, 5)
+                for value in struct.unpack_from("<12fH", data, 84 + index * 50)[start : start + 3]
+            )
             for start in (3, 6, 9)
         )
         for index in range(count)
@@ -432,12 +436,8 @@ def canonical_mesh_digest(path: Path) -> str:
     geometric-equivalence proof. A raw STL hash can also vary for identical
     triangles because the export's byte stream is not reliably stable.
     """
-    faces = sorted(
-        tuple(sorted(face)) for face in read_stl_triangles(path)
-    )
-    payload = ";".join(
-        ",".join(f"{x:.4f},{y:.4f},{z:.4f}" for x, y, z in face) for face in faces
-    )
+    faces = sorted(tuple(sorted(face)) for face in read_stl_triangles(path))
+    payload = ";".join(",".join(f"{x:.4f},{y:.4f},{z:.4f}" for x, y, z in face) for face in faces)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -500,7 +500,7 @@ def write_3mf(source: Path, target: Path) -> None:
             '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com'
             '/3dmanufacturing/core/2015/02">'
             f'<metadata name="Title">{name}</metadata>'
-            '<resources>'
+            "<resources>"
             f'<object id="1" type="model" name="{name}"><mesh><vertices>{vertices}</vertices>'
             f"<triangles>{mesh_faces}</triangles></mesh></object>"
             "</resources>"
@@ -578,10 +578,9 @@ def annotate_svg(path: Path, title: str, notes: list[str], watermark: str) -> No
     # White sheet FIRST (behind the geometry). Appending it with the text put it on top and
     # hid the section entirely.
     sheet = (
-        f'\n<rect x="{vx:.2f}" y="{vy:.2f}" width="{vw:.2f}" height="{new_h:.2f}" '
-        'fill="white"/>'
+        f'\n<rect x="{vx:.2f}" y="{vy:.2f}" width="{vw:.2f}" height="{new_h:.2f}" fill="white"/>'
     )
-    text = re.sub(r'(<svg\b[^>]*>)', r'\1' + sheet.replace("\\", "\\\\"), text, count=1)
+    text = re.sub(r"(<svg\b[^>]*>)", r"\1" + sheet.replace("\\", "\\\\"), text, count=1)
 
     base = vy + vh
     rows = [
@@ -593,9 +592,7 @@ def annotate_svg(path: Path, title: str, notes: list[str], watermark: str) -> No
 
     parts = ['<g font-family="Helvetica, Arial, sans-serif" fill="black">']
     for y, label, size, weight in rows:
-        safe = (
-            label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        )
+        safe = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         parts.append(
             f'<text x="{vx + 2:.2f}" y="{y:.2f}" font-size="{size}" '
             f'font-weight="{weight}">{safe}</text>'
@@ -833,6 +830,8 @@ def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
             "control_77603/compute_tower.scad",
             "control_77603/cleat_carrier.scad",
             "control_77603/board_refs.scad",
+            "control_77603/ina_holder.scad",
+            "control_77603/sma_clip.scad",
             "electronics_rail.scad",
             "enclosure_body.scad",
             "enclosure_lid.scad",
@@ -859,9 +858,7 @@ def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
         "profile": "hardware_77603",
         "model": "Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603 (serial unknown)",
         "status": "geometry_generated_not_physically_qualified",
-        "artifact_root": (
-            "hardware/mounts" if output_dir is None else str(publish_root)
-        ),
+        "artifact_root": ("hardware/mounts" if output_dir is None else str(publish_root)),
         "watermark": DRAWING_WATERMARK,
         "tool": run(["openscad", "--version"]).strip(),
         "build_volume_mm": list(BUILD_VOLUME_MM),
@@ -871,8 +868,7 @@ def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
             " meshes hull()/minkowski() (used by common.scad plate()/slot()); no BREP exported"
         ),
         "sources_sha256": {
-            source: hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
-            for source in sources
+            source: hashlib.sha256((ROOT / source).read_bytes()).hexdigest() for source in sources
         },
         "parts": reports,
         "print_files": print_files,
@@ -882,8 +878,7 @@ def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
             for a in artifacts
         ),
         "component_inventory": [
-            {"name": n, "quantity": q, "status": s, "role": r}
-            for n, q, s, r in COMPONENT_INVENTORY
+            {"name": n, "quantity": q, "status": s, "role": r} for n, q, s, r in COMPONENT_INVENTORY
         ],
         "material_assumptions": MATERIAL_ASSUMPTIONS,
     }
@@ -900,8 +895,9 @@ def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
             filename = artifact.split("/", 1)[1]
             shutil.move(str(staging_root / filename), str(out / artifact))
         else:
-            shutil.move(str(staging_root / artifact.removeprefix("view_")),
-                        str(publish_root / artifact))
+            shutil.move(
+                str(staging_root / artifact.removeprefix("view_")), str(publish_root / artifact)
+            )
     removed = _remove_stale_profile_exports(
         previous_names,
         set(reports),

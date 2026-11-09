@@ -507,12 +507,29 @@ else if(check == "rod_end_bores") intersection() {
     }
 }
 // The seated spigot fits its socket. Seated, its shoulder rests on the mouth face and its side
-// on the bore wall, so the probe lifts it 0.02 mm off both (the box_lid convention).
-else if(check == "rod_joint_fit") intersection() { rod_servo_end(); translate([0.02,0.02,0]) rod_sleeve(); }
+// on the jaw's pads, bent by the closed lever (rod_servo_end_locked), so the probe lifts it
+// 0.02 mm off both (the box_lid convention).
+else if(check == "rod_joint_fit") intersection() { rod_servo_end_locked(); translate([0.02,0.02,0]) rod_sleeve(); }
 // The bar slides in the sleeve at every probed setting; at the shortest its tip clears the roof.
-// Locked, the bar rests on the bore wall away from the lever: lifted 0.02 mm off it here.
+// Locked, the bar rests on the bent jaw away from the lever: lifted 0.02 mm off it here.
 else if(check == "rod_rack_fit") union() for(i=fit_rod_settings())
-    intersection() { rod_sleeve(); translate([0,0.02,0]) rod_inner_at(i); }
+    intersection() { rod_sleeve_locked(); translate([0,0.02,0]) rod_inner_at(i); }
+// CONTACT 0-1: the stored preload. The locked member, moved 0.98 mm back toward its lever,
+// still overlaps the FREE (as printed) jaw pads: the closed jaw is bent >= 1.0 mm (0 joint
+// spigot, 1 rack bar at nominal).
+else if(check == "rod_jaw_preload") {
+    back = (rod_jaw_deflection()-0.22)*rod_lever_normal();
+    if(contact_station == 0) intersection() { rod_joint_jaw_pads(); translate(back) rod_sleeve(); }
+    else intersection() { rod_rack_jaw_pads(); translate(back) rod_inner_at(rod_nominal_setting()); }
+}
+// EMPTY: with the lever open the member, pushed only across its side play (jaw_d short of its
+// locked pose), clears the free pads: the slide and the insertion are free.
+else if(check == "rod_jaw_open_clear") union() {
+    back = (rod_jaw_deflection()+0.02)*rod_lever_normal();
+    intersection() { rod_joint_jaw_pads(); translate(back) rod_sleeve(); }
+    for(i=fit_rod_settings())
+        intersection() { rod_rack_jaw_pads(); translate(back) rod_inner_at(i); }
+}
 // Open (as printed), each lever clears its housing and the inserted member, so the member
 // slides in and out with the lever up.
 else if(check == "rod_lever_open_clear") union() {

@@ -165,16 +165,16 @@ verify the actual stack), each with washers and a locking nut. The bolted rod's 
 bolts and two M6 ×55 lock bolts per rod are gone. The 40 mm square tube has 5 mm walls; the 29.1 mm
 inner bar slides with 0.45 mm clearance per side.
 
-**Printing.** `pushrod_servo_end` (446 mm) and `pushrod_sleeve` (406 mm) print upright with the
+**Printing.** `pushrod_servo_end` (468 mm) and `pushrod_sleeve` (406 mm) print upright with the
 lever mouth on the bed; each lever prints open, lying on the bed beside the mouth, captive on two
 cheek pins with 0.4 mm gaps. Use a brim on both tall prints. After printing, work each lever through
 its 90° swing until it moves freely; never cut or drill it free. `pushrod_inner` prints lying flat
 (its rack pockets are slots in a side face).
 
-The default **941.9 mm** pin length is the Toro TimeCutter MAX 50 in MyRIDE estimate in
-`TORO_77502_LINKAGE.md`, not a measurement, with both servo stations raised 101.6 mm (the rod
-falls that far to the lap bar). The rack has **19 settings, 12 mm apart: 833.9 to 1049.9 mm**
-(setting 9 = 941.9 mm), covering the estimate's ±101.6 mm fore-aft uncertainty. The rod length is
+The default **963.9 mm** pin length is the Toro TimeCutter MAX 50 in MyRIDE estimate in
+`TORO_77502_LINKAGE.md`, not a measurement, with both servo stations raised 228.6 mm (the rod
+falls that far to the lap bar). The rack has **19 settings, 12 mm apart: 855.9 to 1071.9 mm**
+(setting 9 = 963.9 mm), covering the estimate's ±101.6 mm fore-aft uncertainty. The rod length is
 set on the bench by choosing a pocket; set the clamp-pin and crank values in `enclosure_common.scad`
 only if the estimated band turns out to be wrong.
 
@@ -194,8 +194,8 @@ silently changes the steering trim.
    never force it.
 3. **Length.** Open the rack lever and slide the inner bar into the sleeve mouth, rack pockets
    toward the lever (turned any other way, the lever cannot close). Count pockets from the eye end:
-   the pocket under the tooth is the setting (first = setting 0, 833.9 mm; tenth = setting 9,
-   941.9 mm; last = setting 18, 1049.9 mm). With the servo at its 45° neutral face and the lap bar
+   the pocket under the tooth is the setting (first = setting 0, 855.9 mm; tenth = setting 9,
+   963.9 mm; last = setting 18, 1071.9 mm). With the servo at its 45° neutral face and the lap bar
    at neutral, choose the pocket that puts the lap-bar eye nearest its clamp pin and close the
    lever flat with the tooth home. Take out the remainder, at most ±6 mm (half a step), with the
    servo's software centre trim, never with a lever left partly closed.
@@ -265,13 +265,17 @@ before committing to a full box or powering steering.
    § HaLow antenna port and mount): fit the two N-to-SMA-right-angle pigtails' bulkheads, the posts
    and the GNSS jumper's SMA bulkhead (body hex under the lid in its counterbore, lock washer + nut
    on the lid top) on the bench (that section's steps 1-2).
-2. Fit the four box-to-arm-layer M4 bolts through the floor bosses, head and washer clamping the
-   `control_77603` `chassis_base` (3.5 mm, the legacy tray's thickness), and seal them; choose bolts
-   long enough for the added 8 mm layer and check nut/thread engagement.
-3. Lower the `control_77603` chassis 6 mm +Y of its seat, push it −Y until the base detent clicks,
-   and load the boards as `control_77603/README.md` describes: the three tower-side RF leads are
-   mated to their boards' U.FLs as the stack is built and their SMA jacks fitted in the printed
-   SMA clip, which snaps onto the tower clamp. No tray, sleds or stack columns remain.
+2. Set the empty one-piece `control_77603` `chassis` in the box (plate on the four boss tops), drop
+   an M4 hex nut into the mouth of each of its four plate collars and fit the four box-to-arm-layer M4 bolts UP
+   from under the 8 mm layer (head and washer there) through layer, floor, bosses and plate:
+   tightening draws each nut into its crush-rib pocket, where it stays. M4 x 35, one washer
+   under the head; seal them
+   and check nut/thread engagement.
+3. Load the boards and carriers as `control_77603/README.md` describes: the three tower-side RF leads
+   are mated to their boards' U.FLs as the stack is built and their SMA jacks fitted in the printed
+   SMA clip, which snaps onto the tower cap. No tray, sleds or stack columns remain. Box removal
+   later: undo the four bolts from under the layer and lift the box off; nothing inside is
+   unhooked (`control_77603/README.md` § Box removal).
 4. Fit the camera-tower wall flange, backing strip and foot. Its M5 foot bolts also pass the layer;
    check their grip length with the extra 8 mm.
 5. Fit the 3 mm seal cord. Hold the lid about 100 mm above the seal line and screw the lid's three
@@ -429,7 +433,7 @@ For the enclosed cameras, use the bottom-loading steps and exploded views in §7
 | Part | Where | Notes |
 |---|---|---|
 | `camera_pi_housing` / `camera_stereo_housing` | Pi at the lower station; stereo above the 12-inch extension | Bottom-loaded tray/cassette/retainer/inserts, gaskets, service screws (§7). CSI for Pi; USB for stereo. |
-| `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: not on this carrier — it sits inside the enclosure in `ina_cradle`, snapped onto the compute tower's clamp frame (`control_77603/README.md`): board flat, parts up, its long edges on printed plastic lips (no drilling, no metal contact), terminals reached from above with the lid off. Adafruit #6062: terminal-block edge on the fixed jaw, header edge under the shoe, I2C through the soldered header with a plugged Dupont lead (its STEMMA QT sockets are blocked in the cradle). Sense leads enter by the −X floor gland and climb the −X box corner to the cradle; the I2C lead goes to the Pi PCA9685's free chain header; both carry enough slack to lift the cradle out over the −Y wall for tower service without unplugging (lengths, routes and disconnect order in `control_77603/README.md`) | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
+| `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: not on this carrier — it sits inside the enclosure in `ina_cradle`, snapped onto the compute tower's cap frame (`control_77603/README.md`): board flat, parts up, its long edges on printed plastic lips (no drilling, no metal contact), terminals reached from above with the lid off. Adafruit #6062: terminal-block edge on the fixed jaw, header edge under the shoe, I2C through the soldered header with a plugged Dupont lead (its STEMMA QT sockets are blocked in the cradle). Sense leads enter by the −X floor gland and climb the −X box corner to the cradle; the I2C lead goes to the Pi PCA9685's free chain header; both carry enough slack to lift the cradle out over the −Y wall for tower service without unplugging (lengths, routes and disconnect order in `control_77603/README.md`) | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
 | `antenna_deck` | Highest practical point with a clear sky view — behind/above the seat or on a mast | Strap the antenna through the edge slots; add a ≥100 mm metal ground plane under a patch antenna. Keep the RTK antenna away from the engine ignition lead |
 
 ## 9. Cables

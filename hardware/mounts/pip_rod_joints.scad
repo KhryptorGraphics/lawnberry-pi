@@ -1,86 +1,117 @@
-// Print-in-place (PIP) rod joint and lock primitives, shared by the throttle pushrod
+// Print-in-place (PIP) rod lock and joint primitives, shared by the throttle pushrod
 // (throttle_77603/throttle_pushrod.scad) and the steering pushrods (pushrod.scad).
 //
 // Self-contained: no include, no top-level variables, no geometry at top level, so callers
 // `use <pip_rod_joints.scad>` (root) or `use <../pip_rod_joints.scad>` (a subdirectory). Every
-// size is passed in; the mating features (socket, spigot, pocket, thread) are sized by the
-// caller through the same spec. Nothing here proves clamp force, holding force, detent
-// torque, wear life or vibration resistance: those are coupon and bench tests.
+// size is passed in through one spec. Nothing here proves clamp force, holding force, friction,
+// creep, wear life or vibration resistance: those are coupon and bench tests (TO MEASURE).
 //
-// Print-in-place rules followed (checked on the exported mesh by pip_gate.py): every gap
-// between two bodies is `gap` (0.4 mm default; 0.45 on helices), every body reaches the bed,
-// and no face of one body that overhangs more than 45 degrees lies within 1 mm above another.
+// PIP rules (checked on the exported mesh by pip_gate.py): every gap between two bodies is
+// `gap` (0.4 mm), every body reaches the bed, and no face of one body that overhangs more than
+// 45 degrees lies within 1 mm above another.
 //
-// -----------------------------------------------------------------------------------------
-// 1. LEVER: one design for a cam friction lock and for a positive joint latch.
-// -----------------------------------------------------------------------------------------
-// A rigid lever turns 90 degrees on two pins that stand inward from two cheeks on the
-// housing. Its lobe reaches through a window in the housing wall onto the clamped member:
-//   * open (as printed): the lobe's open face is `gap` off the member; the arm sticks out
-//     radially and lies on the bed;
-//   * closing: the lobe's corner (radius rmax) passes the member about acos(hf/rmax) before
-//     closed, then a FLAT (distance hf) lands. hf takes up the member's side play, the
-//     pivot's radial play (`gap`) and `preload`; rmax adds `bump` beyond hf. Closed, the lever
-//     sits in that over-centre valley and its arm rests on the housing face;
-//   * optional TOOTH (tooth_lt > 0): an annular sector under the arm, concentric with the
-//     pivot. Closed, it passes through an arc window in the housing wall into a pocket in the
-//     member. Its flanks and the pocket's walls are arcs about the pivot, so it swings in
-//     without sweeping the pocket and an axial load on the member is radial to the pivot:
-//     it cannot cam the lever open. That is a POSITIVE axial lock, not friction. The load
-//     path is member -> tooth -> the arc window's wall in the housing (gap 0.4 each side),
-//     NOT the pins: the D-section pins leave the lever ~1 mm of play along the rod axis.
+// =========================================================================================
+// THE LOCK (one design for every rod lock): rigid over-centre lever + compliant far-wall jaw
+// =========================================================================================
+// Why it changed (2026-11-03). The previous lock stored its grip in 0.3 mm of rigid PETG
+// interference plus a 0.3 mm bump: a +/-0.2 mm print error or a little creep erased it. The
+// grip is now stored in the ELASTIC BEND of two springs, so print error and creep only move
+// the clamp force along a spring line instead of deleting it.
+//
+//   lever side                         far side
+//   cheek+pin -- lever lobe (flat) | MEMBER | pad -- tongue ~~~~~~ root (housing wall)
+//
+// * LEVER (rigid). Turns 90 degrees on two D-section pins standing inward from two cheeks on
+//   the housing. Open (as printed) its arm lies radially on the bed. Closing, the lobe reaches
+//   through a window in the near wall: its corner (radius rmax) passes the member about
+//   `corner_deg` before closed, then the FLAT (distance hf, the wide flat bearing pad on the
+//   lever side) lands. Closed, the arm rests on the housing face. The lobe pushes the member
+//   across its side play onto the jaw's pads and on by `jaw_d` (1.2 mm nominal).
+// * JAW (compliant, part of the housing body: no extra body). The wall opposite the lever is
+//   cut into TWO cantilever TONGUES that run tangentially from roots at the housing's corners
+//   to tips at the centre line, a `jaw_slit` slit between the tips. Each tip carries a PAD
+//   (jaw_pad x tongue height, flush with the bore wall); the rest of each tongue is recessed
+//   `jr` = jaw_d + jaw_m behind the pads' line, and so is the rest of the far wall over the
+//   member's engagement (`jaw_depth`): only the pads ever touch the member. The pads' line is
+//   the old bore line, so the open slide keeps its side play. Closing the lever bends both
+//   tongues outward by jaw_d: that bend is the stored preload.
+//   - Print-friendly by construction: the tongues stand on the bed at the mouth, their slits
+//     are vertical or 45 degrees (V-shaped roof over both tongues), so nothing bridges or
+//     droops; each roof slit ends in a round hole (the root fillet).
+//   - In-plane bending: each tongue is a horizontal beam as printed (it bends in the layer
+//     plane), so its bending stress runs along the layers, never across them.
+//   - Tapered: the 45-degree roof makes each tongue c tall at the tip and c + a at the root,
+//     so the root (highest moment) is the deepest section.
+// * OVER-CENTRE VALLEY: the flat is the bottom of a valley between two corners: to open, the
+//   lobe must lift the member a further `bump` against the jaw; rotating either way from closed
+//   raises the jaw's deflection, so the closed lever is held, not balanced.
+//
+// Mechanics (beam theory, tongue tip load P, length a, tip height c, thickness t, E):
+//   tongue height h(s) = c + s (s from the tip), J = a^2/2 - c a + c^2 ln((c + a)/c)
+//   tip stiffness per tongue  k1 = E t^3 / (12 J);   jaw stiffness k = 2 k1
+//   root bending strain at tip deflection d:  eps = a t d / (2 J (c + a))
+//   clamp force N = k * jaw_d; friction grip (slide only) = 2 mu N (lobe face + pad faces).
+// Assumptions (spec keys, all TO MEASURE on coupons): PETG E = 2000 MPa, yield 50 MPa
+// (2.5 %), working-strain ceiling `eps_max` 2 %, PETG-on-PETG friction mu = 0.3.
+// Tolerance: the closed deflection is jaw_d +/- 0.2 mm (a +/-0.2 mm print error anywhere in the
+// loop); jaw_d = 1.2 keeps >= 1.0 mm at the low end. The corner adds `bump` transiently.
+// pip_lock_summary(s) returns [k, N(jaw_d - 0.2), N(jaw_d), eps(jaw_d), eps(jaw_d + 0.2 + bump),
+// lobe flat area, pad area] for the caller to echo; pip_lever_spec() asserts eps(jaw_d) <= eps_max.
+//
+// The callers' numbers (2026-11-03; beam theory and a rigid-lobe cam model, NOT measured):
+//   lock (a x c x t mm)         k N/mm  N @1.0/1.2  eps @1.2 / peak  close / open at arm tip
+//   throttle cam  19 x 40 x 3.6   367    367 / 441   1.64 / 2.33 %   33 N / 35 N (32 mm arm)
+//   throttle B    19 x 30 x 3.6   299    299 / 358   1.61 / 2.28 %   32 N / 35 N (26 mm arm)
+//   throttle A    19 x 24 x 3.4   217    217 / 260   1.49 / 2.11 %   22 N / 24 N (30 mm arm)
+//   steering x2   18 x 32 x 3.0   209    209 / 251   1.51 / 2.13 %   15 N / 16 N (40 mm arm)
+//   "peak" = jaw_d + 0.2 tolerance + bump, passed only while the corner goes over (transient).
+//   Pins (D-section, cantilevered 3.5 mm into the lever) at the peak corner force: 9-13 MPa
+//   bending, in the layer plane. Lobe flat 56-97 mm^2 and two pads 192-320 mm^2 per lock.
+//   Friction-only lock (throttle cam): grip 2 mu N = 220-310 N at mu 0.3 vs the 185 N target.
+//
+// * TOOTH (optional, tooth_lt > 0): an annular sector under the arm, concentric with the pivot.
+//   Closed, it passes through an arc window in the near wall into a pocket in the member. Its
+//   flanks and the pocket's walls are arcs about the pivot, so it swings in without sweeping
+//   the pocket and an axial load on the member is radial to the pivot: it cannot cam the
+//   lever open. POSITIVE axial lock; load path member -> tooth -> the arc window's wall. The
+//   tooth is sheared across a vertical plane as printed (within the layers).
+// * FILLETS at every fail point: lever root (lobe to arm) and tooth root `fillet` radius, the
+//   arc window relieved to match; pin root flared 45 degrees by `pin_fillet` with a matching
+//   45-degree countersink on both mouths of the lever's bore (the 0.4 mm gap is kept normal to
+//   every face).
 // Pins: round at their sides (the clamp reaction is radial and bears there), flat top and
-// bottom with 45-degree chamfers, in a round bore 0.4 mm larger; that is what keeps every
-// overhang more than 1 mm from the other body as printed.
-// Scale for load with `width`, `pin_r`, `tooth_w`, `tooth_lt`, `pocket_d` and the cheeks.
+// bottom with 45-degree chamfers, in a round bore 0.4 mm larger: every overhang stays more than
+// 1 mm from the other body as printed. Size pin_r for the peak corner force (see the callers).
 //
-// LEVER-LOCAL FRAME (all lever modules): origin on the pivot axis, which is lever-local y.
-// +x is the outward normal of the clamped face (the member lies at -x). +z points toward the
-// housing's MOUTH, which is the face that prints on the bed, so +z is DOWN as printed.
-// rotate([0, phi, 0]) closes the lever: phi = 0 open (as printed), 90 closed.
-// pip_at_lever() maps lever-local geometry onto a housing whose mouth is at z = mouth_z and
-// faces +Z (mouth_dir = 1) or -Z (mouth_dir = -1), on the side at angle side_deg about Z.
+// LEVER-LOCAL FRAME (all lever and jaw modules): origin on the pivot axis, which is lever-local
+// y. +x is the outward normal of the clamped face (the member lies at -x, the bore centre at
+// x = -xp). +z points toward the housing's MOUTH, which prints on the bed, so +z is DOWN as
+// printed and the mouth plane is z = rb. rotate([0, phi, 0]) closes the lever: phi = 0 open
+// (as printed), 90 closed. pip_at_lever() maps lever-local geometry onto a housing whose mouth
+// is at z = mouth_z and faces +Z (mouth_dir = 1) or -Z (mouth_dir = -1), on side side_deg.
 //
-// Spec (key/value list; read with pip_get):
-//   pip_lever_spec(housing_half, bore_half, member_half, ...) returns the spec. Keys:
-//   W B F clr xp ro hf rmax zlo rb arm w gap pin_r pin_bore_r pin_flat pin_x0 pin_len
-//   cheek_t cheek_wall roof tooth_lt tooth_w pocket_d td corner_deg
+// Spec: pip_lever_spec(housing_half, bore_half, member_half, ...) -> key/value list (pip_get).
+//   housing_half: lever-side outer face from the bore centre; far_half: far outer face (default
+//   housing_half); side_half: tangential outer half-width at the jaw (default housing_half).
 // Modules (lever-local unless stated):
-//   pip_lever(s)                 lever body, open pose (tooth included when tooth_lt > 0)
+//   pip_lever(s)                 lever body, open pose (filleted; tooth when tooth_lt > 0)
 //   pip_lever_tooth(s)           the tooth alone (for withdrawal probes)
-//   pip_lever_housing_adds(s)    cheeks + pins: UNION with the housing
+//   pip_lever_housing_adds(s)    cheeks + flared pins: UNION with the housing
 //   pip_lever_housing_cuts(s)    clamp window (+ tooth arc window): SUBTRACT from the housing
+//   pip_jaw_cuts(s)              jaw slits and reliefs: SUBTRACT from the housing
+//   pip_jaw_tongues(s, closed)   both tongues + pads as printed (closed = bent jaw_d, probes)
+//   pip_jaw_tongue(s, side, closed)  one of them (side +1 / -1)
+//   pip_jaw_pads(s)              the two pads alone, as printed (preload probes)
 //   pip_lever_pocket(s)          tooth pocket: SUBTRACT from the member at its SEATED pose
 //   pip_at_lever(s, mouth_z, side_deg = 90, mouth_dir = 1) children
-//   pip_lever_seat(s, side_deg = 90)  translate a member into its seated pose (children)
+//   pip_lever_seat(s, side_deg = 90)  move a centred member to its locked pose (children)
 //
-// -----------------------------------------------------------------------------------------
-// 2. DETENTED THUMBWHEEL on a 45-degree-flank thread.
-// -----------------------------------------------------------------------------------------
-// A wheel prints captive in a cage (two posts whose V ridges run in the wheel's rim groove)
-// and screws along a ridge helix on the caller's screw. Two flexure pawls on the posts drop
-// into `detents` rim notches: pitch / detents per click. The caller's body over the wheel
-// uses pip_wheel_body_profile() (45-degree roof) and must not turn with the wheel.
-// Spec: pip_wheel_spec(crest_r, ...). Keys:
-//   crest root depth pitch flat b c gap hgap wheel_r wheel_h detents notch_d detent_h pawl_h
-//   pawl_t pawl_tooth_deg post_a pawl_a post_r1 ridge_z roof_z0
-// Modules:
-//   pip_thread_ridge(ws, a1)     external ridge helix, first centre at z = 0, to angle a1
-//   pip_wheel(ws)                the wheel as printed (frame: servo face z = 0, axis z)
-//   pip_wheel_cage(ws, top_z)    posts, ridges and pawls from the bed up to top_z
-// Functions:
-//   pip_wheel_body_profile(ws, top_z, bore_r)  (r, z) half-section to rotate_extrude
-//   pip_wheel_seat_turn(ws, dz)  wheel turn (deg from print pose) at the nearest detent, when
-//                                its servo face is dz above the ridge helix's first centre
-//
-// -----------------------------------------------------------------------------------------
-// 3. SQUARE SOCKET / SPIGOT helpers (axis z, mouth facing +Z at z = m).
-// -----------------------------------------------------------------------------------------
-//   pip_square(z0, z1, w), pip_square_frustum(z0, w0, z1, w1)
+// SQUARE SOCKET / SPIGOT helpers (axis z, mouth facing +Z at z = m):
+//   pip_square(z0, z1, w), pip_rect(z0, z1, wx, wy), pip_square_frustum(z0, w0, z1, w1)
 //   pip_socket_boss(m, boss_w, boss_len, tube_w)          outside: boss + 45-degree step
+//   pip_rect_boss(m, wx, wy, boss_len, tube_w)            the same, rectangular
 //   pip_socket_cavity(m, socket_w, straight, bore_w)     inside: socket + 45-degree pyramid
 //   pip_spigot(m, spigot_w, insert, flare, tube_w)       spigot + 45-degree flare to the tube
-//   pip_helical_sweep(profile, pitch, a0, a1, step_deg)  convex [r, z] profile on a helix
 
 // ---- Spec access ----------------------------------------------------------------------
 function pip_get(s, k) =
@@ -88,38 +119,71 @@ function pip_get(s, k) =
     assert(is_num(i), str("pip spec has no key ", k))
     s[i][1];
 
-// ---- Lever spec -----------------------------------------------------------------------
-// housing_half: half-width of the housing's outside at the lever (square section)
-// bore_half:    half-width of its bore at the lever
-// member_half:  half-width of the clamped member, centred (side play = bore - member)
-// pivot_out:    pivot axis beyond the housing face
+// ---- Jaw mechanics ----------------------------------------------------------------------
+function pip_jaw_J(a, c) = a * a / 2 - c * a + c * c * ln((c + a) / c);
+function pip_jaw_k(s) =
+    2 * pip_get(s, "E") * pow(pip_get(s, "jt"), 3) / (12 * pip_jaw_J(pip_get(s, "ja"), pip_get(s, "jc")));
+function pip_jaw_strain(s, d) =
+    let(a = pip_get(s, "ja"), c = pip_get(s, "jc"))
+    a * pip_get(s, "jt") * d / (2 * pip_jaw_J(a, c) * (c + a));
+function pip_lock_summary(s) =
+    let(k = pip_jaw_k(s), d = pip_get(s, "jaw_d"), b = pip_get(s, "bump"))
+    [k, k * (d - 0.2), k * d, pip_jaw_strain(s, d), pip_jaw_strain(s, d + 0.2 + b),
+     2 * sqrt(pow(pip_get(s, "rmax"), 2) - pow(pip_get(s, "hf"), 2)) * pip_get(s, "w"),
+     2 * pip_get(s, "jp") * pip_get(s, "jc")];
+
+// ---- Lock spec --------------------------------------------------------------------------
+// member_half: half-width of the clamped member (side play = bore - member).
+// pivot_out:   pivot axis beyond the lever-side housing face.
 function pip_lever_spec(housing_half, bore_half, member_half, pivot_out = 3, arm = 30,
-                        width = 12, pin_r = 3, gap = 0.4, preload = 0.3, bump = 0.3,
+                        width = 12, pin_r = 4, gap = 0.4, jaw_d = 1.2, bump = 0.3,
                         cheek_t = 4.5, cheek_wall = 2.6, roof = 1.2, pin_len = 3.5,
-                        tooth_lt = 0, tooth_w = 4.5, pocket_d = 2.8, tooth_clear = 0.8) =
+                        tooth_lt = 0, tooth_w = 4.5, pocket_d = 2.8, tooth_clear = 0.8,
+                        far_half = undef, side_half = undef,
+                        jaw_a = 18, jaw_c = 24, jaw_t = 3.2, jaw_m = 0.4, jaw_pad = 4,
+                        jaw_slit = 0.8, jaw_tip = 0.5, jaw_depth = 0, fillet = 1.0,
+                        pin_fillet = 0.8, E = 2000, eps_max = 0.02) =
     let(W = housing_half, B = bore_half, F = member_half, clr = B - F,
+        Wf = is_undef(far_half) ? W : far_half,
+        Wt = is_undef(side_half) ? W : side_half,
+        seat = clr + jaw_d,
+        jaw_r = jaw_d + jaw_m,           // pad stand-out = far-wall relief behind the member
         xp = W + pivot_out,
         ro = xp - F - gap,
-        hf = xp - (F - clr) + gap + preload,
+        hf = xp - F + seat + gap,
         rmax = hf + bump,
         R = pin_r + gap,
         // Pin flats: every bore face overhanging > 45 degrees stays >= 1 mm above the pin,
         // every pin face overhanging > 45 degrees >= 1 mm above the bore's floor.
         pin_flat = R * cos(45) - 1.1,
         pin_x0 = sqrt(R * R - pow(pin_flat + 1.15, 2)) - 0.1,
-        td = W - (F - clr - pocket_d + tooth_clear))
-    assert(B > F && W > B, "pip lever: need housing > bore > member")
-    assert(ro > R + 2, "pip lever: the lobe must wrap its pin bore (raise pivot_out)")
-    assert(pin_flat > 0.5 && pin_x0 > 0.5, "pip lever: pin too small for its gap")
-    assert(tooth_lt == 0 || tooth_lt + tooth_w / 2 < arm - 2, "pip lever: tooth past the arm")
-    assert(tooth_lt == 0 || td > W - B + 1, "pip lever: the tooth must reach the member")
-    [["W", W], ["B", B], ["F", F], ["clr", clr], ["xp", xp], ["ro", ro], ["hf", hf],
-     ["rmax", rmax], ["zlo", W - xp], ["rb", rmax], ["arm", arm], ["w", width],
-     ["gap", gap], ["pin_r", pin_r], ["pin_bore_r", R], ["pin_flat", pin_flat],
-     ["pin_x0", pin_x0], ["pin_len", pin_len], ["cheek_t", cheek_t],
-     ["cheek_wall", cheek_wall], ["roof", roof], ["tooth_lt", tooth_lt],
-     ["tooth_w", tooth_w], ["pocket_d", pocket_d], ["td", td],
-     ["corner_deg", acos(hf / rmax)], ["preload", preload], ["bump", bump]];
+        td = W - (F - seat - pocket_d + tooth_clear),
+        s0 = [["W", W], ["B", B], ["F", F], ["clr", clr], ["seat", seat], ["jaw_d", jaw_d],
+              ["Wf", Wf], ["Wt", Wt], ["xp", xp], ["ro", ro], ["hf", hf], ["rmax", rmax],
+              ["zlo", W - xp], ["rb", rmax], ["arm", arm], ["w", width], ["gap", gap],
+              ["pin_r", pin_r], ["pin_bore_r", R], ["pin_flat", pin_flat], ["pin_x0", pin_x0],
+              ["pin_len", pin_len], ["cheek_t", cheek_t], ["cheek_wall", cheek_wall],
+              ["roof", roof], ["tooth_lt", tooth_lt], ["tooth_w", tooth_w],
+              ["pocket_d", pocket_d], ["td", td], ["corner_deg", acos(hf / rmax)],
+              ["bump", bump], ["ja", jaw_a], ["jc", jaw_c], ["jt", jaw_t], ["jr", jaw_r],
+              ["jp", jaw_pad], ["js", jaw_slit], ["jtip", jaw_tip], ["jdepth", jaw_depth],
+              ["fl", fillet],
+              ["pf", pin_fillet], ["pc", pin_fillet + 0.1], ["E", E], ["eps_max", eps_max]])
+    assert(B > F && W > B && Wf > B, "pip lock: need housing > bore > member")
+    assert(ro > R + 2, "pip lock: the lobe must wrap its pin bore (raise pivot_out)")
+    assert(hf - R - pin_fillet - 0.1 > 3, "pip lock: lobe wall over the bore too thin")
+    assert(pin_flat > 0.5 && pin_x0 > 0.5, "pip lock: pin too small for its gap")
+    assert(tooth_lt == 0 || tooth_lt + tooth_w / 2 < arm - 2, "pip lock: tooth past the arm")
+    assert(tooth_lt == 0 || tooth_lt - tooth_w / 2 - gap - fillet > rmax,
+           "pip lock: tooth too close to the lobe")
+    assert(tooth_lt == 0 || td > W - B + 1, "pip lock: the tooth must reach the member")
+    assert(jaw_tip + jaw_a + 1.5 <= Wt, "pip lock: jaw roots must stay inside the side walls")
+    assert(jaw_tip + jaw_pad <= F - 1, "pip lock: jaw pads must bear on the member's face")
+    assert(B + jaw_r + jaw_t <= Wf, "pip lock: jaw tongue thicker than the far wall")
+    assert(jaw_slit >= 0.6, "pip lock: jaw slits under 0.6 mm can fuse (a dead spring)")
+    assert(jaw_d >= 1.2, "pip lock: closed jaw deflection must stay >= 1.0 mm at -0.2 mm")
+    assert(pip_jaw_strain(s0, jaw_d) <= eps_max, "pip lock: jaw over its working strain")
+    s0;
 
 // ---- Lever: 2D profiles in the lever plane (x, z) ------------------------------------------
 module pip_prism(w) {
@@ -147,6 +211,14 @@ module pip_lever_2d(s) {
         translate([-ro, 0]) square([ro + 0.01, rb]);
     }
 }
+// The whole lever outline, every concave corner (lobe to arm, tooth to arm) filleted.
+module pip_lever_body_2d(s) {
+    f = pip_get(s, "fl");
+    offset(r = -f) offset(delta = f) union() {
+        pip_lever_2d(s);
+        if (pip_get(s, "tooth_lt") > 0) pip_tooth_2d(s);
+    }
+}
 // The lever's bore: round, so its seat on the pin is round in every pose.
 module pip_bore_2d(s) {
     circle(r = pip_get(s, "pin_bore_r"), $fn = 48);
@@ -171,12 +243,14 @@ module pip_tooth_2d(s) {
 
 // ---- Lever: solids (lever-local) ---------------------------------------------------------------
 module pip_lever(s) {
+    w = pip_get(s, "w"); R = pip_get(s, "pin_bore_r"); c = pip_get(s, "pc");
     difference() {
-        union() {
-            pip_prism(pip_get(s, "w")) pip_lever_2d(s);
-            if (pip_get(s, "tooth_lt") > 0) pip_lever_tooth(s);
-        }
-        pip_prism(pip_get(s, "w") + 2) pip_bore_2d(s);
+        pip_prism(w) pip_lever_body_2d(s);
+        pip_prism(w + 2) pip_bore_2d(s);
+        // 45-degree countersinks on both bore mouths: room for the pins' flared roots.
+        for (side = [-1, 1])
+            translate([0, side * (w / 2 - c), 0]) rotate([side > 0 ? -90 : 90, 0, 0])
+                cylinder(r1 = R, r2 = R + c + 0.02, h = c + 0.02, $fn = 48);
     }
 }
 module pip_lever_tooth(s) {
@@ -184,7 +258,7 @@ module pip_lever_tooth(s) {
 }
 module pip_lever_housing_adds(s) {
     w = pip_get(s, "w"); g = pip_get(s, "gap"); ct = pip_get(s, "cheek_t");
-    rb = pip_get(s, "rb");
+    rb = pip_get(s, "rb"); f = pip_get(s, "pf");
     xf = pip_get(s, "W") - pip_get(s, "xp");       // the housing face, lever-local
     y0 = w / 2 + g;
     x0 = xf - 1;
@@ -204,163 +278,137 @@ module pip_lever_housing_adds(s) {
         pin_y0 = w / 2 - pip_get(s, "pin_len");
         translate([0, side * (pin_y0 + pin_y1) / 2, 0])
             pip_prism(pin_y1 - pin_y0) pip_pin_2d(s);
+        // Pin root fillet: the pin's section grown by f at the cheek face, back to nominal
+        // f inside: a 45-degree flare (no horizontal overhang).
+        hull() {
+            translate([0, side * (y0 + 0.25), 0]) pip_prism(0.5) offset(delta = f) pip_pin_2d(s);
+            translate([0, side * (y0 - f + 0.005), 0]) pip_prism(0.01) pip_pin_2d(s);
+        }
     }
 }
 // The tooth's swing shell (an annulus about the pivot, closed side z < 0) widened by the
-// gap, between lever-local x0 and x1.
-module pip_tooth_shell(s, x0, x1) {
+// gap, between lever-local x0 and x1; near the face (x1) widened again for the root fillet.
+module pip_tooth_shell(s, x0, x1, relief = 0) {
     lt = pip_get(s, "tooth_lt"); w = pip_get(s, "tooth_w"); g = pip_get(s, "gap");
     yw = pip_get(s, "w") / 2 + g;
     intersection() {
         pip_prism(2 * yw) pip_annulus_2d(lt - w / 2 - g, lt + w / 2 + g);
         translate([x0, -yw - 1, -(lt + w + 5)]) cube([x1 - x0, 2 * yw + 2, lt + w + 5]);
     }
+    if (relief > 0) intersection() {
+        pip_prism(2 * yw)
+            pip_annulus_2d(lt - w / 2 - g - relief, lt + w / 2 + g + relief);
+        translate([x1 - relief - g, -yw - 1, -(lt + w + 5)])
+            cube([relief + g + 1, 2 * yw + 2, lt + w + 5]);
+    }
 }
 module pip_lever_housing_cuts(s) {
-    g = pip_get(s, "gap"); xp = pip_get(s, "xp");
+    g = pip_get(s, "gap"); xp = pip_get(s, "xp"); f = pip_get(s, "fl");
     yw = pip_get(s, "w") / 2 + g;
     x0 = pip_get(s, "B") - 1 - xp;
     x1 = pip_get(s, "W") + 0.01 - xp;
     ztop = -(pip_get(s, "hf") + pip_get(s, "roof"));
     translate([x0, -yw, ztop]) cube([x1 - x0, 2 * yw, pip_get(s, "rb") + 1 - ztop]);
-    if (pip_get(s, "tooth_lt") > 0) pip_tooth_shell(s, x0, x1);
+    if (pip_get(s, "tooth_lt") > 0) pip_tooth_shell(s, x0, x1, f);
 }
 // The tooth pocket, in lever-local coordinates of the SEATED member.
 module pip_lever_pocket(s) {
-    pip_tooth_shell(s, pip_get(s, "F") - pip_get(s, "clr") - pip_get(s, "pocket_d")
+    pip_tooth_shell(s, pip_get(s, "F") - pip_get(s, "seat") - pip_get(s, "pocket_d")
                        - pip_get(s, "xp"),
                     pip_get(s, "W") - pip_get(s, "xp"));
 }
+
+// ---- Jaw (lever-local; the far wall is at x = -xp - B .. -xp - Wf) ---------------------------
+// (y, z) outline of one tongue (y > 0 side), its tip at y = jtip, 45-degree top rising to the
+// root at y = jtip + ja; runs on 1 mm past the root into the wall and 1 mm past the mouth.
+module pip_tongue_yz(s, y1) {
+    rb = pip_get(s, "rb"); c = pip_get(s, "jc"); t0 = pip_get(s, "jtip");
+    ya = t0 + pip_get(s, "ja");
+    intersection() {
+        polygon([[t0, rb + 1], [ya + 1, rb + 1], [ya + 1, rb - c - (ya + 1 - t0)], [t0, rb - c]]);
+        translate([t0, -500]) square([y1 - t0, 1000]);
+    }
+}
+// Lift a (y, z) outline into lever-local space between x0 and x1.
+module pip_yz_slab(x0, x1) {
+    translate([x0, 0, 0]) rotate([90, 0, 90]) linear_extrude(height = x1 - x0) children();
+}
+// One tongue with its pad (+y side). As a cut it runs 1 mm past the mouth and the root; for
+// the probes (clip) it stops at the mouth plane.
+module pip_jaw_half(s, pads_only = false, clip = false) {
+    xb = -pip_get(s, "xp") - pip_get(s, "B");
+    xi = xb - pip_get(s, "jr");
+    xo = xi - pip_get(s, "jt");
+    big = pip_get(s, "jtip") + pip_get(s, "ja") + 1;
+    intersection() {
+        union() {
+            if (!pads_only) pip_yz_slab(xo, xi + 0.01) pip_tongue_yz(s, big);
+            pip_yz_slab(pads_only ? xi : xi - 0.01, xb)
+                pip_tongue_yz(s, pip_get(s, "jtip") + pip_get(s, "jp"));
+        }
+        if (clip) translate([-500, -500, -1000]) cube([1000, 1000, 1000 + pip_get(s, "rb")]);
+    }
+}
+// One tongue (side +1 or -1). Closed: turned about its root so every pad point has moved
+// >= jaw_d away from the member (a rigid stand-in for the bent tongue, for the probes).
+module pip_jaw_tongue(s, side = 1, closed = false) {
+    ya = pip_get(s, "jtip") + pip_get(s, "ja");
+    xr = -pip_get(s, "xp") - pip_get(s, "B") - pip_get(s, "jr") - pip_get(s, "jt") / 2;
+    ang = closed ? atan(pip_get(s, "jaw_d") / (pip_get(s, "ja") - pip_get(s, "jp"))) : 0;
+    mirror([0, side > 0 ? 0 : 1, 0])
+        translate([xr, ya, 0]) rotate([0, 0, -ang]) translate([-xr, -ya, 0])
+            pip_jaw_half(s, clip = true);
+}
+module pip_jaw_tongues(s, closed = false) {
+    for (side = [-1, 1]) pip_jaw_tongue(s, side, closed);
+}
+module pip_jaw_pads(s) {
+    for (m = [0, 1]) mirror([0, m, 0]) pip_jaw_half(s, pads_only = true, clip = true);
+}
+// What to subtract from the housing: the jaw zone (far wall over |y| <= root, from past the
+// mouth up to a V roof one slit above the tongues) less the tongues and pads; plus a hole
+// ending each roof slit at its root (the root fillet: a diamond, so its roof is 45 degrees).
+module pip_jaw_cuts(s) {
+    rb = pip_get(s, "rb"); c = pip_get(s, "jc"); t0 = pip_get(s, "jtip");
+    ya = t0 + pip_get(s, "ja"); sv = pip_get(s, "js") * sqrt(2);
+    x0 = -pip_get(s, "xp") - pip_get(s, "Wf") - 1;
+    x1 = -pip_get(s, "xp") - pip_get(s, "B") + 0.01;
+    zt = function(y) rb - c - sv - (y - t0);
+    difference() {
+        pip_yz_slab(x0, x1)
+            polygon([[-ya, rb + 1], [ya, rb + 1], [ya, zt(ya)], [0, zt(0)], [-ya, zt(ya)]]);
+        for (m = [0, 1]) mirror([0, m, 0]) pip_jaw_half(s);
+    }
+    for (side = [-1, 1])
+        translate([x0, side * (ya - 0.2), zt(ya) + sv / 2])
+            rotate([0, 90, 0]) rotate([0, 0, 45]) cylinder(r = pip_get(s, "js") * 1.2, h = x1 - x0, $fn = 4);
+    // Far-wall relief over the member's whole engagement (jdepth from the mouth): the rigid
+    // wall stands jr behind the pads' line, so the locked member (jaw_d past that line) bears
+    // on the pads only; its deep end closes at 45 degrees (prints without a ledge).
+    jr = pip_get(s, "jr"); B = pip_get(s, "B"); xb = -pip_get(s, "xp") - B;
+    if (pip_get(s, "jdepth") > 0)
+        hull() {
+            translate([xb - jr, -B, rb - pip_get(s, "jdepth")]) cube([jr + 0.01, 2 * B, pip_get(s, "jdepth") + 1]);
+            translate([xb, -B, rb - pip_get(s, "jdepth") - jr]) cube([0.01, 2 * B, 0.01]);
+        }
+}
+
 module pip_at_lever(s, mouth_z, side_deg = 90, mouth_dir = 1) {
     translate([0, 0, mouth_z]) rotate(mouth_dir > 0 ? [0, 0, 0] : [180, 0, 0])
         rotate([0, 0, side_deg]) translate([pip_get(s, "xp"), 0, -pip_get(s, "rb")])
             children();
 }
-// The closed lever pushes its member across its side play, away from the lever.
+// The closed lever pushes its member across its side play and on by jaw_d into the jaw.
 module pip_lever_seat(s, side_deg = 90) {
-    translate(-pip_get(s, "clr") * [cos(side_deg), sin(side_deg), 0]) children();
-}
-
-// ---- Helix ------------------------------------------------------------------------------------
-// Sweeps a convex [r, z] profile (counter-clockwise in the r-z plane, z about the helix centre)
-// along a right-hand helix of `pitch` from angle a0 to a1 (degrees; the centre rises
-// pitch * a / 360). One polyhedron: every side triangle contains a profile edge, so no facet
-// is steeper than the profile flank it approximates.
-module pip_helical_sweep(profile, pitch, a0, a1, step_deg = 5) {
-    n = max(1, ceil((a1 - a0) / step_deg));
-    m = len(profile);
-    pts = [for (i = [0:n])
-               let(a = a0 + (a1 - a0) * i / n, rise = pitch * a / 360)
-               for (p = profile) [p[0] * cos(a), p[0] * sin(a), p[1] + rise]];
-    sides = [for (i = [0:n - 1]) for (k = [0:m - 1])
-                 let(k1 = (k + 1) % m, A = i * m + k, B = i * m + k1,
-                     C = (i + 1) * m + k1, D = (i + 1) * m + k)
-                 each [[A, B, C], [A, C, D]]];
-    caps = [[for (k = [m - 1:-1:0]) k], [for (k = [0:m - 1]) n * m + k]];
-    polyhedron(points = pts, faces = concat(sides, caps), convexity = 4);
-}
-
-// ---- Thumbwheel spec ---------------------------------------------------------------------------
-// crest_r: the screw thread's crest radius (the screw passes its housing's bore with this).
-function pip_wheel_spec(crest_r, depth = 1.35, pitch = 4, wheel_r = 16, wheel_h = 12,
-                        detents = 16, notch_d = 1.2, detent_h = 4.5, gap = 0.4, hgap = 0.45,
-                        pawl_t = 1.6, pawl_tooth_deg = 56, post_a = [85, 130],
-                        pawl_a = [52, 85.5], cage_wall = 4, ridge_z = 8.5) =
-    let(flat = pitch / 2 - depth, b = (pitch - flat) / 2)
-    assert(flat >= 0.6, "pip wheel: thread flats too thin to print")
-    assert(wheel_h >= 3 * pitch, "pip wheel: engage at least three pitches")
-    assert(wheel_r - notch_d - 1.5 > crest_r + hgap + 2, "pip wheel: rim wall too thin")
-    assert(detents % 2 == 0, "pip wheel: both pawls (180 degrees apart) must seat at once")
-    [["crest", crest_r], ["root", crest_r - depth], ["depth", depth], ["pitch", pitch],
-     ["flat", flat], ["b", b], ["c", b - depth], ["gap", gap], ["hgap", hgap],
-     ["wheel_r", wheel_r], ["wheel_h", wheel_h], ["detents", detents],
-     ["notch_d", notch_d], ["detent_h", detent_h], ["pawl_h", detent_h - 1.2],
-     ["pawl_t", pawl_t], ["pawl_tooth_deg", pawl_tooth_deg], ["post_a", post_a],
-     ["pawl_a", pawl_a], ["post_r1", wheel_r + gap + cage_wall], ["ridge_z", ridge_z],
-     ["roof_z0", wheel_h + gap], ["mm_per_click", pitch / detents]];
-
-function pip_ridge_profile(ws) =
-    let(r0 = pip_get(ws, "root") - 0.1, b = pip_get(ws, "b") + 0.1, c = pip_get(ws, "c"),
-        cr = pip_get(ws, "crest"))
-    [[r0, -b], [cr, -c], [cr, c], [r0, b]];
-// The wheel's groove: the ridge offset by hgap normal to every face (mitred), cut off just
-// inside the wheel's bore so successive turns never overlap.
-function pip_groove_profile(ws) =
-    let(g = pip_get(ws, "hgap"), cr = pip_get(ws, "crest"), c = pip_get(ws, "c"),
-        ri = pip_get(ws, "root") + g - 0.08, rc = cr + g,
-        zc = c + g * (sqrt(2) - 1), zi = c + (cr - ri) + g * sqrt(2))
-    [[ri, -zi], [rc, -zc], [rc, zc], [ri, zi]];
-function pip_wheel_seat_turn(ws, dz) =
-    let(t = 360 * dz / pip_get(ws, "pitch"), step = 360 / pip_get(ws, "detents"))
-    round(t / step) * step;
-// The caller's body over the wheel: bore, 45-degree roof (lowest just outside the rim),
-// outside at post_r1, flat top at top_z.
-function pip_wheel_body_profile(ws, top_z, bore_r) =
-    let(r = pip_get(ws, "wheel_r") + pip_get(ws, "gap"), z0 = pip_get(ws, "roof_z0"),
-        r1 = pip_get(ws, "post_r1"))
-    [[bore_r, z0 + r - bore_r], [r, z0], [r1, z0 + r1 - r], [r1, top_z], [bore_r, top_z]];
-
-module pip_thread_ridge(ws, a1) {
-    pip_helical_sweep(pip_ridge_profile(ws), pip_get(ws, "pitch"), 0, a1);
-}
-module pip_notch_2d(ws) {
-    d = pip_get(ws, "notch_d");
-    polygon([[-d, 0], [1.5, d + 1.5], [1.5, -d - 1.5]]);
-}
-module pip_capture_ridge_2d(ws) {
-    r = pip_get(ws, "wheel_r"); z = pip_get(ws, "ridge_z");
-    polygon([[r - 1.1, z - 0.3], [r + 1.0, z - 2.4], [r + 1.0, z + 2.4], [r - 1.1, z + 0.3]]);
-}
-// The wheel as printed: notches aligned with the pawl teeth.
-module pip_wheel(ws) {
-    r = pip_get(ws, "wheel_r"); h = pip_get(ws, "wheel_h"); dh = pip_get(ws, "detent_h");
-    n = pip_get(ws, "detents"); p = pip_get(ws, "pitch");
-    difference() {
-        union() {
-            linear_extrude(height = dh)
-                difference() {
-                    circle(r = r, $fn = 160);
-                    for (k = [0:n - 1])
-                        rotate([0, 0, pip_get(ws, "pawl_tooth_deg") + k * 360 / n])
-                            translate([r, 0]) pip_notch_2d(ws);
-                }
-            translate([0, 0, dh - 0.01]) cylinder(r = r, h = h - dh + 0.01, $fn = 160);
-        }
-        // 72 facets offset half a helix step: no bore vertex lies on the groove's 5-degree
-        // profile planes (coincident ones leave zero-area triangles).
-        translate([0, 0, -1]) rotate([0, 0, 2.5])
-            cylinder(r = pip_get(ws, "root") + pip_get(ws, "hgap"), h = h + 2, $fn = 72);
-        pip_helical_sweep(pip_groove_profile(ws), p, -360, (h + 4) / p * 360);
-        rotate_extrude($fn = 160) offset(delta = pip_get(ws, "gap")) pip_capture_ridge_2d(ws);
-    }
-}
-module pip_sector(r0, r1, a0, a1, z0, z1) {
-    translate([0, 0, z0]) rotate([0, 0, a0])
-        rotate_extrude(angle = a1 - a0, $fn = 180) translate([r0, 0]) square([r1 - r0, z1 - z0]);
-}
-// Two posts (180 degrees apart) from the bed to top_z, each with a V ridge in the wheel's
-// rim groove and a free flexure pawl whose tooth sits in a notch with the gap all round.
-module pip_wheel_cage(ws, top_z) {
-    r_in = pip_get(ws, "wheel_r") + pip_get(ws, "gap");
-    pa = pip_get(ws, "post_a"); wa = pip_get(ws, "pawl_a");
-    for (s = [0, 180]) rotate([0, 0, s]) {
-        pip_sector(r_in, pip_get(ws, "post_r1") - 0.4, pa[0], pa[1], 0, top_z);
-        rotate([0, 0, pa[0] + 0.5])
-            rotate_extrude(angle = pa[1] - pa[0] - 1, $fn = 180) pip_capture_ridge_2d(ws);
-        pip_sector(r_in, r_in + pip_get(ws, "pawl_t"), wa[0], wa[1], 0, pip_get(ws, "pawl_h"));
-        linear_extrude(height = pip_get(ws, "pawl_h"))
-            intersection() {
-                rotate([0, 0, pip_get(ws, "pawl_tooth_deg")])
-                    translate([pip_get(ws, "wheel_r"), 0])
-                        offset(delta = -pip_get(ws, "gap")) pip_notch_2d(ws);
-                circle(r = r_in + pip_get(ws, "pawl_t") - 0.1, $fn = 160);
-            }
-    }
+    translate(-pip_get(s, "seat") * [cos(side_deg), sin(side_deg), 0]) children();
 }
 
 // ---- Square socket / spigot -------------------------------------------------------------------
 module pip_square(z0, z1, w) {
     translate([-w / 2, -w / 2, z0]) cube([w, w, z1 - z0]);
+}
+module pip_rect(z0, z1, wx, wy) {
+    translate([-wx / 2, -wy / 2, z0]) cube([wx, wy, z1 - z0]);
 }
 module pip_square_frustum(z0, w0, z1, w1) {
     hull() {
@@ -371,8 +419,15 @@ module pip_square_frustum(z0, w0, z1, w1) {
 // Boss outside: boss_w square from m - boss_len to the mouth m, then a 45-degree step down to
 // the tube (self-supporting with the mouth on the bed).
 module pip_socket_boss(m, boss_w, boss_len, tube_w) {
-    pip_square(m - boss_len, m, boss_w);
-    pip_square_frustum(m - boss_len - (boss_w - tube_w) / 2, tube_w, m - boss_len + 0.01, boss_w);
+    pip_rect_boss(m, boss_w, boss_w, boss_len, tube_w);
+}
+module pip_rect_boss(m, wx, wy, boss_len, tube_w) {
+    step = (max(wx, wy) - tube_w) / 2;
+    pip_rect(m - boss_len, m, wx, wy);
+    hull() {
+        pip_rect(m - boss_len, m - boss_len + 0.01, wx, wy);
+        pip_rect(m - boss_len - step, m - boss_len - step + 0.01, tube_w, tube_w);
+    }
 }
 // Socket inside: socket_w square from the mouth to depth `straight`, then a 45-degree pyramid
 // down to the bore (the spigot's end corner seats on it).

@@ -258,17 +258,20 @@ def test_tilted_u_post_datum_matches_the_actual_post(tmp_path, misalignment):
     src.write_text(
         f"include <{MOUNTS / 'throttle_77603/parameters.scad'}>\n"
         f"use <{MOUNTS / 'throttle_77603/throttle_u_fitting.scad'}>\n"
+        # The post is the shared snap post since 2026-11-03: its eye spigot is sized in
+        # printed_joints.scad (use<> does not re-export it through throttle_u_fitting.scad).
+        f"use <{MOUNTS / 'throttle_77603/printed_joints.scad'}>\n"
         "intersection() {\n"
         "  u_oriented() u_yoke();\n"
         "  translate(u_post_offset_mm())\n"
         "    rotate([throttle_pitch_deg, 0, 0])\n"
         "    rotate([0, 0, throttle_yaw_deg])\n"
         "    rotate([0, throttle_lean_right_deg, 0])\n"
-        f"    translate([0, {misalignment}, -pivot_spigot_len_mm / 2 + 0.2])\n"
+        f"    translate([0, {misalignment}, -snap_spigot_len() / 2 + 0.2])\n"
         "      difference() {\n"
-        "        cylinder(d=12, h=pivot_spigot_len_mm - 0.4, $fn=48);\n"
+        "        cylinder(d=12, h=snap_spigot_len() - 0.4, $fn=48);\n"
         "        translate([0, 0, -1])\n"
-        "          cylinder(d=pivot_spigot_d_mm + 0.4, h=pivot_spigot_len_mm + 2, $fn=48);\n"
+        "          cylinder(d=snap_spigot_d() + 0.4, h=snap_spigot_len() + 2, $fn=48);\n"
         "      }\n"
         "}\n"
     )
@@ -298,69 +301,27 @@ def test_tilted_u_post_datum_matches_the_actual_post(tmp_path, misalignment):
         assert result.returncode == 1 and "Current top level object is empty" in output, output
 
 
-@pytest.mark.skipif(shutil.which("openscad") is None, reason="OpenSCAD is not installed")
-@pytest.mark.parametrize(
-    "region,expect_empty",
-    [("band_outer", True), ("band_core", False), ("lip_outer", False), ("shoulder_outer", False)],
-)
-def test_printed_pin_has_captured_keeper_band(tmp_path, region, expect_empty):
-    """The keeper groove has a solid core between a full-diameter end lip and the shaft.
-
-    printed_pin's free end is at z = 0: lip 0..1, groove 1..3.2 (4.4 core), shaft above. The
-    outer annulus (4.7..5.2) must be empty inside the groove but solid in the lip and above the
-    groove's far shoulder, so a ring in the groove is trapped both ways.
-    """
-    src = tmp_path / "keeper_band.scad"
-    outer = "difference() {{ cylinder(d=5.2,h={h},$fn=48); cylinder(d=4.7,h={h},$fn=48); }}"
-    probe, z = {
-        "band_outer": (outer.format(h=1.8), 1.2),
-        "band_core": ("cylinder(d=4,h=1.8,$fn=48);", 1.2),
-        "lip_outer": (outer.format(h=0.8), 0.1),
-        "shoulder_outer": (outer.format(h=1), 3.4),
-    }[region]
-    src.write_text(
-        f"use <{MOUNTS / 'throttle_77603/printed_joints.scad'}>\n"
-        f"intersection() {{ printed_pin(24); translate([0,0,{z}]) "
-        f"{probe} }}\n"
-    )
-    result = subprocess.run(
-        ["openscad", "-o", str(tmp_path / "band.stl"), str(src)],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
-    )
-    output = result.stdout + result.stderr
-    assert "WARNING:" not in output and "ERROR:" not in output, output
-    if expect_empty:
-        assert result.returncode == 1 and "Current top level object is empty" in output, output
-    else:
-        assert result.returncode == 0, output
-
-
 def test_manifest_pip_pairs_meet_mesh_release_gates(manifest):
     """Every co-printed set must publish its captive bodies within the PIP limits."""
-    # Body count per print-in-place export. The rod's capture set is sleeve + slider + cam lever;
-    # its sections carry a joint lever each and the fork a thumbwheel. The electronics strap
-    # bars print captive in their bays, the INA3221 jaw bar in its cradle.
+    # Body count per print-in-place export. The rod's capture set is sleeve + bar + cam lever;
+    # its sections carry a joint lever each. Variant C co-prints carrier, shoe and cam lock. The
+    # electronics strap bars print captive in their bays, the INA3221 jaw bar in its cradle.
     expected = {
         "rod_segment_lower": 2,
         "rod_segment_middle": 2,
         "rod_capture_assembly": 3,
-        "rod_fork_assembly": 2,
         "rod_cam_coupon": 3,
         "rod_joint_coupon": 2,
+        "rod_bar_joint_coupon": 2,
         "throttle_u_fitting": 2,
-        "variant_c_pip": 2,
+        "variant_c_pip": 3,
         "variant_d_pip": 2,
         "strap_bay": 2,
         "harness_clamp": 2,
         "ina_cradle": 2,
     }
     parts = manifest["parts"]
-    actual = {
-        name for name, part in parts.items() if part.get("pip_bodies", 1) > 1
-    }
+    actual = {name for name, part in parts.items() if part.get("pip_bodies", 1) > 1}
     assert actual == set(expected)
 
     for name, bodies in expected.items():
@@ -482,6 +443,4 @@ def test_published_flat_exports_match_both_catalogs(manifest):
     assert set(manifest["parts"]) == profile_names
     assert {path.stem for path in MOUNTS.glob("*.stl")} == expected
     assert {path.stem for path in (MOUNTS / "3mf").glob("*.3mf")} == expected
-    assert {
-        path.stem.removeprefix("prev_") for path in MOUNTS.glob("prev_*.png")
-    } == expected
+    assert {path.stem.removeprefix("prev_") for path in MOUNTS.glob("prev_*.png")} == expected

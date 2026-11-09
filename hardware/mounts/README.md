@@ -15,7 +15,7 @@ There are no replacement drive-motor mounts in this package.
    `lapbar_clamp_insert_0`–`_4` sleeve set, and all three `pushrod_gauge_*` coupons. Try the sleeves on
    the steering tubes, lay `fit_gauge_2` on the stationary rear bracket and `servo_adapter_gauge` on the
    moving crossplate of each purchased servo.
-3. The rods are generated from an **estimate** (`TORO_77502_LINKAGE.md`): 941.9 mm pin-to-pin.
+3. The rods are generated from an **estimate** (`TORO_77502_LINKAGE.md`): 963.9 mm pin-to-pin.
    Measure the lap-bar clamp point and lever travel; set `lapbar_pin_*` in `enclosure_common.scad`
    and rebuild before printing rods.
 4. The printed center layer, arms, clamps and rods are **fit/load-test prototypes**, not qualified
@@ -24,11 +24,14 @@ There are no replacement drive-motor mounts in this package.
    unpowered neutral return are physically verified.
 5. The user-stated printer is 420 × 420 × 500 mm. All separate part variants are built against it;
    inspect real usable bed volume, orientation, material and slicer preview before printing.
+6. Building the 77603 throttle station and electronics box: follow `PRINT_LIST_77603.md` (what to
+   print, quantities, orientation, coupons first), then `throttle_77603/README.md` and
+   `control_77603/README.md`.
 
 The enclosure body prints bed-down at 211 × 285 × 185 mm including its tongue;
 the separate sandwich-layer center panel is 295 × 285 × 8 mm. The longest
 arm members fit a 420 mm bed and the rod pieces the 400 × 400 × 490 mm usable volume (the two
-print-in-place rod pieces stand 446 and 406 mm tall) at the selected print orientations,
+print-in-place rod pieces stand 468 and 406 mm tall) at the selected print orientations,
 but mower clearance and load capacity remain unverified.
 
 ## Dimensional evidence
@@ -38,10 +41,10 @@ but mower clearance and load capacity remain unverified.
 | RDS51150 stationary rear bracket | **Photo-derived, not a factory drawing** (photo aa8b43). The narrow stationary rear bracket carries **six** holes; centres relative to its rear opening (Y across the bracket, Z up) are (±10, 18.5), (±8, 8) and (±8, −7.5) mm (`servo_rear_hole_points_mm()`). Each prints as a Ø2.9 rounded slot with **±0.4 mm** cutter-centre trim in Y and Z (an M2.5 shank centre can reach about ±0.6 mm), which keeps the web beside the opening but does **not** span the full photo uncertainty. The **Ø13.5** rear opening is a capacity for the photo estimate of 12 ± 1.5 mm. Selected M2.5 steel through-bolts with OD6 × 1 washers and AF5 × 2.5 nuts; nothing threads into the print. Verify the purchased RDS51150SG with `fit_gauge_2` before printing heads. |
 | RDS51150 moving crossplate | The U crossplate is the MOVING member; the adapter does not bolt to the disc. By user direction (2026-10-12) the adapter uses the **same six passages, ±0.4 mm slot trim and Ø13.5 opening as the arm heads** (`servo_rear_hole_points_mm()`). On the plate, bracket Y maps to the tangential direction and bracket Z to the shaft axis, the (±10, 18.5) row outboard toward the clevis (`servo_adapter_hole_points_mm()`); that is the only orientation that fits the 52 × 30 mm photo envelope, so it is an **assumption**: check it with `servo_adapter_gauge`, whose arrow marks the 18.5 row. The 25.4 mm plate-seat radius (`servo_moving_face_r_mm`) is a capacity. Plate face **45° = neutral** (levers centred) and **90° = full reverse**, as the user stated. The 0° face is only an analysis bound, not a confirmed forward stop or PWM calibration. |
 | Hitch sandwich + arm layer | The enclosure flange is **211 × 170 mm**; an 8 mm center layer continues to the modeled hitch hole and has 42 mm side ears (STL envelope **295 × 285 × 8 mm**). Hole Ø20.8 and auxiliary M6 centres ±40 mm mirror the unverified enclosure tongue. The **160 × 120 × 8 mm** mower-plate envelope is schematic; measure it. |
-| Splayed servo arm | **MEASURED** station: servo face **209.55 mm** left/right of the ball-hole centre, **457.2 mm** from its plate-top datum, splayed **12.58°** from vertical. Both heads now carry the servo **101.6 mm (4 in) higher** than that datum (`servo_station_raise_mm`, 2026-11-01) so the throttle MG995 fits below the right one; the station X is unchanged. The axis extrapolates to x=±110, while the solid 60 × 70 × 50 mm root seats on the center layer **top** at z=0 and y=123. Four M6 per root enter upward into side-access steel nuts; the hollow 50 × 70 mm column has a through-channel and 6 mm walls/web. Lower arm joint at local t=355 mm; printed head retains a four-M6 flanged/spigoted lap and the lateral six-hole rear-bracket land. Neither fit nor strength on the real mower is established. |
+| Splayed servo arm | **MEASURED** station: servo face **209.55 mm** left/right of the ball-hole centre, **457.2 mm** from its plate-top datum, splayed **12.58°** from vertical. Both heads now carry the servo **228.6 mm (9 in) higher** than that datum (`servo_station_raise_mm`: 4 in on 2026-11-01, 5 in more on 2026-11-05) so the throttle MG995 fits below the right one; the station X is unchanged. The axis extrapolates to x=±110, while the solid 60 × 70 × 50 mm root seats on the center layer **top** at z=0 and y=123. Four M6 per root enter upward into side-access steel nuts; the hollow 50 × 70 mm column has a through-channel and 6 mm walls/web. Lower arm joint at local t=355 mm; printed head retains a four-M6 flanged/spigoted lap and the lateral six-hole rear-bracket land. Neither fit nor strength on the real mower is established. |
 | Arm sway bars | Three handed first-article braces per side land at z=110/190/250 mm. Each left/right half-jaw occupies its own side of the tower; the pair forms a rear-open U with a 0.4 mm centre gap. Fit from **+Y toward the box**, never from -Y or over a flange. Two top-loaded M4 nuts per half retain short screws bearing **outside** the USB-cable tube. Two M5 bores meet each arm pad's side-entry nuts, with 0.2 mm face clearance. These are **not steering-load parts**; test slip, creep, nut pullout and pad damage unpowered. The column arrives drilled **right through** at each station for the collars' M4 screws — one bolt per station passes both walls, so the collar pair and the column are a single bolted joint; the base carries station 0, the shared segment the rest. |
 | Lap-bar connector | Fully printed two-piece split clamp with a **set of interchangeable split sleeves that set the bar size**: the body, bolts, yoke and pin serve every bar in the set, and the size is chosen by *trying the sleeves on the bar* — no calipers. The bore is fixed (`clamp_body_bore_mm`, Ø36.4); the set spans **20–30 mm** (`clamp_bar_od_mm`: 20 / 22.2 / 25.4 / 28.6 / 30), and a bar between entries needs one more sleeve printed, never a new clamp. A sleeve-wall assert refuses an entry too near the bore. Paired clamp yoke ears capture one 32 × 20 × 8 mm rod eye in double shear with an M6 through-pin. Clamp preload, coating, slip and print strength need physical testing. |
-| Pushrods | Toro 77502 **estimate**: 941.9 mm pin-to-pin, 939.5 mm span in the fore-and-aft plane (the rod falls 101.6 mm from the raised servo crank to the lap-bar clamp estimate), lap-bar pin 67.3 mm outboard of the adapter's M6 pin (4.10° built skew). **No purchased fasteners in the rod.** 40 mm square tube, 5 mm walls, in **two** pieces plus a 29.1 mm solid inner bar: three prints per rod. The servo end's mouth is the socket for the sleeve's 29.6 mm square spigot (70 mm deep, keyed by the square); a **print-in-place joint lever** clamps the spigot and drops a tooth into a pocket in it. A second print-in-place lever on the sleeve's mouth drops its tooth into one of **19 pockets on the inner bar: 216 mm of length in 12 mm steps** (833.9–1049.9 mm), so the clamp point stays a constrained choice along the lever instead of a tape reading. Teeth, windows and pockets are arcs about each lever's pivot, so a push or pull cannot open a lever: both locks are **positive** and the lobe's clamp is friction on top, never the lock. Holding ≥ 1080 N each way (2 × the ~540 N stall at a 30 mm horn) is **unqualified** until the `pushrod_*_coupon` pairs pass a bench test. Euler estimate (E = 1.5 GPa, stepped section) 2.2 kN at 941.9 mm, 1.6 kN at the longest setting, at or above the bolted rod at the same lengths. Both ends are 32 × 20 × 8 mm eyes on Ø6.6 bores carried by the mating parts' M6 pins (servo adapter clevis, clamp yoke). The servo-end eye sits in the printed adapter's 12 mm clevis gap, 78.75 mm outboard of the measured servo face; at the 45° neutral face the pin is straight above the shaft. `rod_servo_sweep` and `rod_servo_sweep_band` check the eye and rod transition against the servo body, moving crossplate and adapter over the 0–90° face range. See [`TORO_77502_LINKAGE.md`](TORO_77502_LINKAGE.md). |
+| Pushrods | Toro 77502 **estimate**: 963.9 mm pin-to-pin, 961.6 mm span in the fore-and-aft plane (the rod falls 228.6 mm, about 13.8°, from the raised servo crank to the lap-bar clamp estimate), lap-bar pin 67.3 mm outboard of the adapter's M6 pin (4.00° built skew). **No purchased fasteners in the rod.** 40 mm square tube, 5 mm walls, in **two** pieces plus a 29.1 mm solid inner bar: three prints per rod. The servo end's mouth is the socket for the sleeve's 29.6 mm square spigot (70 mm deep, keyed by the square); a **print-in-place joint lever** clamps the spigot and drops a tooth into a pocket in it. A second print-in-place lever on the sleeve's mouth drops its tooth into one of **19 pockets on the inner bar: 216 mm of length in 12 mm steps** (855.9–1071.9 mm), so the clamp point stays a constrained choice along the lever instead of a tape reading. Teeth, windows and pockets are arcs about each lever's pivot, so a push or pull cannot open a lever: both locks are **positive** and the lobe's clamp is friction on top, never the lock. Holding ≥ 1080 N each way (2 × the ~540 N stall at a 30 mm horn) is **unqualified** until the `pushrod_*_coupon` pairs pass a bench test. Euler estimate (E = 1.5 GPa, stepped section, scaled by length from the 941.9 mm layout) about 2.1 kN at 963.9 mm, 1.5 kN at the longest setting. Both ends are 32 × 20 × 8 mm eyes on Ø6.6 bores carried by the mating parts' M6 pins (servo adapter clevis, clamp yoke). The servo-end eye sits in the printed adapter's 12 mm clevis gap, 78.75 mm outboard of the measured servo face; at the 45° neutral face the pin is straight above the shaft. `rod_servo_sweep` and `rod_servo_sweep_band` check the eye and rod transition against the servo body, moving crossplate and adapter over the 0–90° face range. See [`TORO_77502_LINKAGE.md`](TORO_77502_LINKAGE.md). |
 | E-stop rail U-bolts | Selected BOM 40 mm inside + 8 mm leg = 48 mm centre pitch, printed Ø9. Used only by the E-stop fixture; the 76.2 × 38.1 mm rail remains unverified. |
 | E-stop HB2-ES545 | Listing drawing: Ø22 panel opening, Ø40 mushroom, 42 mm rear projection, 30 × 29 mm contact envelope. Print bore Ø22.5; 3 mm panel is a design choice, not a vendor maximum thickness. No guessed anti-rotation notch. |
 | Pi 5 | Official reference drawing: **85 × 56 mm PCB**, **58 × 49 mm** mounting pitch, 3.5 mm edge offsets, Ø2.7 PCB holes. Held without screws in the `control_77603` compute tower (`tower_rack` + `tower_clamp`; kit standoffs act as spacers only). |
@@ -86,15 +89,15 @@ CAD files. Never print an assembly view as one fused part.
 
 | STL | Qty | Use / hardware |
 |---|---:|---|
-| `arm_layer_center` | 1 | Sandwich panel matching the box flange and tongue, with hitch/auxiliary holes, four M4 box-mount holes (those bolts also clamp the `control_77603` chassis base), three provisional gland passages, camera-tower foot holes and side-arm bolt ears. Measure the actual hitch plate; current dimensions are schematic. |
+| `arm_layer_center` | 1 | Sandwich panel matching the box flange and tongue, with hitch/auxiliary holes, four M4 box-mount holes (those bolts also clamp the one-piece `control_77603` chassis), three provisional gland passages, camera-tower foot holes and side-arm bolt ears. Measure the actual hitch plate; current dimensions are schematic. |
 | `arm_layer_left`, `arm_layer_right` | 1 each | 50 × 70 mm hollow columns with three inboard pads, a 60 × 70 mm solid root with four side-loaded M6 steel nuts, and a flanged/spigoted head joint at local t=355 mm. Print lying flat; inspect nut access. |
-| `arm_head_left`, `arm_head_right` | 1 each | Heads carrying the **lateral** six-hole land for the RDS51150 stationary rear bracket on a rib raised 101.6 mm above the measured station; four-M6 flanged joint. All six photo-derived Ø2.9 slots (±0.4 mm trim) and the Ø13.5 rear opening pass through the **whole** rib and 6 mm land, so each M2.5 through-bolt's washer and nut sit on the exposed flat **inboard X=0 face**. Print mating-face down; keep every slot open. Heads printed before 2026-11-01 sit 4 in lower: do not mix them with the raised ones. |
+| `arm_head_left`, `arm_head_right` | 1 each | Heads carrying the **lateral** six-hole land for the RDS51150 stationary rear bracket on a rib raised 228.6 mm above the measured station (each head prints 403 mm tall, leaning on its 88 mm flange; use a brim); four-M6 flanged joint. All six photo-derived Ø2.9 slots (±0.4 mm trim) and the Ø13.5 rear opening pass through the **whole** rib and 6 mm land, so each M2.5 through-bolt's washer and nut sit on the exposed flat **inboard X=0 face**. Print mating-face down; keep every slot open. Heads printed before 2026-11-05 sit 5 in lower (9 in before 2026-11-01): do not mix them with the raised ones. |
 | `throttle_arm_head` | 1 | **Replaces `arm_head_right` for the throttle build; do not print both.** The raised right arm head — joint flange, upright rib, servo-face land, six photo-derived Ø2.9 slots (±0.4 mm trim), Ø13.5 rear opening and spigot pocket kept — plus a **shelf under the steering servo** carried by a 45° corbel and 45° wings, with the MG995 **cradle walls printed on the shelf**. Print **mating-face down** like the other arm heads, without support, and keep every slot open. The MG995 drops into the cradle and a one-piece snap keeper clips into windows in the cradle walls; **no new purchased fastener** is specified for this mount. Fit, joint strength and the load path into the mower are **not qualified** — treat the throttle station as an unproven fit prototype. Source: `throttle_77603/throttle_arm_head.scad`. |
 | `arm_brace_bar_left_0`–`_2`, `arm_brace_bar_right_0`–`_2` | 1 each | Six handed half-jaw braces at z=110/190/250. Print the labelled left/right variants; do not substitute two identical copies. Fit each pair from +Y after tower assembly. Each half has two top-loaded M4 nuts, outside-bearing screws and two M5 bores for its arm pad. Prints flat; sway only, not a qualified steering load path. |
 | `arm_layer_gauge` | 1 first | Coupon for the enclosure tongue's ball-hole/auxiliary-hole pattern. It is not a Toro hitch gauge. |
 | `lapbar_clamp_anchor`, `lapbar_clamp_cap` | 1 each per side | The size-independent half: its Ø36.4 bore takes any sleeve, so print it once per side whatever the bar measures. Paired yoke ears; four M5 through-bolts per side. The clamp pin passes through both ears and the single rod eye in double shear. |
 | `lapbar_clamp_insert_0`–`_4` | 2 per side of the chosen size | Split sleeve that sets the bar size. The set spans 20 / 22.2 / 25.4 / 28.6 / 30 mm bar OD (`clamp_bar_od_mm`), and each bore is a slip fit over its own bar, so a sleeve doubles as its own coupon: try them on the bar, then print two more per side of whichever fits. One printed half serves both clamp halves (turn it 180° about the bar axis). End flanges trap it against the clamp's end faces; they are retention, not structure. |
-| `pushrod_servo_end`, `pushrod_sleeve`, `pushrod_inner` | 1 each per side (2 sets) | One 941.9 mm nominal rod per side with **216 mm of adjustment in 12 mm rack steps**; the same set serves both sides, turned 180° about its own axis on the left (levers outboard on both). It falls 101.6 mm from the raised servo crank to the lap-bar clamp estimate. `pushrod_servo_end` (446 mm) and `pushrod_sleeve` (406 mm) are **print-in-place, 2 bodies each**: they print upright, lever mouth on the bed, the lever printed open beside it; work each lever free through its 90° swing before assembly. `pushrod_inner` prints lying flat. No bolts in the rod. |
+| `pushrod_servo_end`, `pushrod_sleeve`, `pushrod_inner` | 1 each per side (2 sets) | One 963.9 mm nominal rod per side with **216 mm of adjustment in 12 mm rack steps**; the same set serves both sides, turned 180° about its own axis on the left (levers outboard on both). It falls 228.6 mm from the raised servo crank to the lap-bar clamp estimate. `pushrod_servo_end` (468 mm) and `pushrod_sleeve` (406 mm) are **print-in-place, 2 bodies each**: they print upright, lever mouth on the bed, the lever printed open beside it; work each lever free through its 90° swing before assembly. Both locks are the shared lock of `pip_rod_joints.scad`: an over-centre lever whose tooth drops into a pocket (positive, the rack's 12 mm steps) and whose lobe bends a compliant two-tongue jaw in the far wall 1.2 mm (≥ 1.0 mm after ±0.2 mm print error; about 209 N/mm, 1.5 % PETG strain, beam theory, unmeasured), so the closed rod has no play or rattle. `pushrod_inner` prints lying flat. No bolts in the rod. |
 | `pushrod_gauge_0`–`_2` | 1 each | Sliding-fit coupons (tight/nominal/loose) for the 29.1 mm inner bar in the 40 mm sleeve. |
 | `pushrod_joint_coupon` + `pushrod_joint_coupon_spigot`, `pushrod_rack_coupon` + `pushrod_rack_coupon_bar` | 1 each | Holding-test coupons cut from the rod's own lock geometry, each with a Ø6.6 test-pin bore in a solid grip (test-rig pins only). Lock each pair and load it axially to ≥ 1080 N in tension and compression before trusting a rod on the mower. The two `*_coupon` housings are print-in-place (2 bodies). |
 | `servo_adapter_right`, `servo_adapter_left` | 1 each | Printed adapter from the RDS51150 **moving crossplate** to the rod eye, with the arm heads' **six-hole** M2.5 pattern and Ø13.5 opening. 10 mm pad, two 9 mm full-length ear webs with Ø24 pivot bosses, a clevis floor and an inboard gusset; six M2.5 steel through-bolts, OD6 washers and AF5 nuts on the flat pad top. The 12 mm clevis carries the rod eye on an M6 pin in **double shear**. Printed handed; do not mirror one copy in the slicer. Fit/load-test prototype only. |
@@ -140,10 +143,11 @@ Lid: 219 × 178 × 19.5 in print orientation (the two antenna post-socket bosses
 the box). Closed height: 189.5.
 
 **Inside the box.** The Pi 5 + Libre Alta tower and the interface electronics sit on the removable
-chassis in `control_77603/` (see `control_77603/README.md`). Its one-piece `chassis_base` (3.5 mm,
-the legacy tray's thickness) is clamped onto the four floor-boss tops under the existing
+chassis in `control_77603/` (see `control_77603/README.md`). It is ONE print: its 3.5 mm plate
+(the legacy tray's thickness) lies on the four floor-boss tops under the existing
 box-to-arm-layer M4 bolt heads and washers, exactly where the tray was, so the bolt grip is
-unchanged; the chassis hooks under the base and is held by a detent, with no added fasteners. The
+unchanged; there are no added fasteners. Every board and carrier comes off the chassis without
+touching the bolts; the reverse is not true (step 3). The
 former electronics tray, relay sleds, utility sleds and their M3 stack columns are removed. The
 two HaLow antennas' N-bulkhead ports and grip posts are on the reprinted lid's back (−Y) edge, its
 GNSS SMA port beside the compute tower; the lid's cables meet the boards at three SMA joints on a
@@ -154,23 +158,24 @@ Assembly Z is measured from the enclosure underside:
 | Item | Z |
 |---|---|
 | Floor top | 4.5 |
-| Floor boss top: M4 washer land; chassis base clamped here | 14.5 |
-| Chassis plate underside (on the base) | 18 |
+| Floor boss top: chassis plate underside (clamped here) | 14.5 |
+| Chassis plate top: M4 washer + head land | 18 |
 | Lowest lid ribs | Z180.5 |
 | Hitch tongue | Z0 to 16, +Y side, gussets to Z106; tower foot sits on it at Z16 |
 
 1. Fit PG9 glands and side breather to the body, checking locknuts and seal compression. The 4.5 mm floor
    is not assumed compatible with every gland. Three ports accommodate three round cable jackets/bundles
    only if a suitable gland actually seals them; use proper multi-hole inserts for multiple separate wires.
-2. Fit the four M4 box-to-arm-layer bolts through the floor bosses and center-layer clearance holes, head
-   and washer on each boss inside the box, clamping the `control_77603` `chassis_base` (3.5 mm, the
-   legacy tray's thickness). Add the 8 mm adapter thickness when selecting screw length; seal every
-   exterior penetration and verify full nut engagement.
-3. Lower the `control_77603` chassis 6 mm +Y of its seat, push it −Y until the base detent clicks, and
-   load it as `control_77603/README.md` describes. Leave terminal screw/driver access, connector
-   extraction and cable bend radii; separate high-current loads from logic. To remove it, press the
-   detent nub through the plate hole (x 62, y −9), push the chassis +Y and lift; bolt service means
-   lifting the chassis out, then unbolting the base.
+2. Fit the four M4 box-to-arm-layer bolts UP from under the center layer (head and washer there)
+   through the layer, floor bosses and the `control_77603` chassis plate (3.5 mm, the legacy
+   tray's thickness) into an M4 hex nut set in each chassis collar's mouth, with the chassis empty:
+   tightening draws each nut into its crush-rib pocket, where it stays. M4 x 35, one washer under the head (the
+   8 mm adapter thickness is included); seal every exterior penetration and verify full nut engagement.
+3. Load the chassis as `control_77603/README.md` describes. Leave terminal screw/driver access,
+   connector extraction and cable bend radii; separate high-current loads from logic. **Box
+   removal**: undo the four bolts from under the center layer and lift the box off; the nuts stay
+   in the chassis and nothing inside is unhooked (`box_bolts_clear_contents`;
+   `control_77603/README.md` § Box removal says why the bolts were flipped).
 4. Fit the 3 mm cord to the constant-width 3.8 ×2.4 groove. Nominal compression is 20%, nominal area fill
    about 77.5%; centreline perimeter is about **634 mm**, plus trim allowance. Bond the cord ends properly.
 5. Fit twelve M4 hex nuts from the flange underside and twelve M4 screws with flat washers through the lid
@@ -401,8 +406,8 @@ enclosure flange. Verify washer land on the side ears and clearance from the
 actual mower plate and tower before fastening.
 
 **Only the servo station is measured** — 209.55 mm out, on a 457.2 mm arm, splayed 12.58° from
-vertical; both servos now sit 101.6 mm above it. The adapter pin radius, lap-bar clamp point and
-941.9 mm rod are a Toro 77502 **estimate** (`TORO_77502_LINKAGE.md`); every plate dimension is
+vertical; both servos now sit 228.6 mm above it. The adapter pin radius, lap-bar clamp point and
+963.9 mm rod are a Toro 77502 **estimate** (`TORO_77502_LINKAGE.md`); every plate dimension is
 schematic. None are measured mower coordinates.
 
 The tongue/adapter also has two optional M6 auxiliary holes at x=±40, y=`tongue_bolt_y()`.

@@ -7,8 +7,11 @@
 // and treat any WARNING as a failure (an undefined name renders empty: a false pass).
 //
 // Frames: rod probes work in the rod's TUBE-AXIS frame at installed stations (see
-// throttle_pushrod.scad); the wheel probes in the fork frame (wheel's servo face z = 0) or the
-// slider-tip frame; the linkage probes in the world frame through assemblies.scad.
+// throttle_pushrod.scad); the capture's as-printed probes in the sleeve's own frame (mouth at
+// z = 0); the linkage probes in the world frame through assemblies.scad.
+// Locks: rod_joint 0 = joint A (spigot in socket), 1 = joint B (bar in socket); the cam is the
+// length lock on the sliding sleeve. "Seated" = moved by the closed lever across the side play
+// and on by the jaw's deflection (pip_rod_joints.scad).
 include <parameters.scad>
 use <throttle_pushrod.scad>
 use <../pip_rod_joints.scad>
@@ -21,47 +24,56 @@ link_variant = "E";
 link_sweep_deg = 0;              // horn sweep about the neutral pose, degrees
 rod_setting = rods_nominal_span_mm;  // pin-to-pin setting, mm
 rod_shift = [0, 0, 1];           // forced displacement for captive/drive probes, mm
-rod_joint = 0;                   // 0: servo/middle joint, 1: middle/sleeve joint
+rod_joint = 0;                   // 0: joint A (servo/middle), 1: joint B (middle/bar)
 rod_phi = 45;                    // lever angle: 0 as printed, 90 closed
-rod_fine = 0;                    // fine (thumbwheel) extension, mm
+rod_lock = "cam";                // jaw probes: "cam", "a" or "b"
 
 // Plan unit vector of the rod's run for the selected variant (from the servo eye).
 function rc_run() =
     [cos(run_angle_deg(link_variant)), sin(run_angle_deg(link_variant)), 0];
-// Unit vector of the lever side (rod frame) and the closed lever's outward play.
-function rc_side() = [cos(rod_side_deg()), sin(rod_side_deg()), 0];
 // Under the clamp reaction a closed lever slides outward on its pins by the bore's play.
-function rc_play() = pip_get(rod_cam_spec(), "gap") * rc_side();
-// The seated slider moved a further 0.45 mm away from the cam: past the flat's reach
-// (preload 0.3) but inside the corner's (preload + bump 0.6).
-module rc_slider_far(length_mm) {
-    translate(-0.45 * rc_side()) rod_slider_at(length_mm, seat = true);
+function rc_play() = pip_get(rod_cam_spec(), "gap") * rod_lever_n();
+function rc_spec() = rod_lock == "cam" ? rod_cam_spec() : rod_joint_spec(rod_lock == "a" ? 0 : 1);
+// The sleeve at a setting moved a further `d` mm onto its lever beyond its seated pose (the bar
+// d mm deeper into the jaw).
+module rc_sleeve_far(length_mm, d) {
+    translate(d * rod_lever_n()) rod_sleeve_at(length_mm, seat = true) rod_sleeve(lug = false);
 }
-// Fork and wheel installed at a setting (rod frame), without the slider.
-module rc_fork_installed(length_mm) {
-    translate([0, 0, rod_slider_tip_z(length_mm)])
-        rod_fork_set(rod_fine_extension_mm(length_mm));
-}
+// The cam lever at angle phi on the sleeve at a setting (rod frame).
+module rc_cam_lever_at(length_mm, phi) { rod_sleeve_at(length_mm) rod_cam_lever(phi); }
 // A U-post-sized pin (6.2 mm) through the throttle eye's plane at rod-local z.
 module rc_eye_pin(z) {
     translate([0, 0, z]) rotate([0, 90, 0]) cylinder(d = 6.2, h = 6, center = true, $fn = 48);
 }
+// The member a lock clamps, at its SEATED pose, in its lock's frame (cam: sleeve frame, mouth
+// at 0, the bar moved away from the lever; joints: rod frame).
+module rc_member_seated() {
+    if (rod_lock == "cam") translate(-pip_get(rod_cam_spec(), "seat") * rod_lever_n())
+        translate([0, 0, -rod_bar_station(rod_setting)]) rod_bar();
+    else rod_joint_spigot_seated(rod_lock == "a" ? 0 : 1);
+}
+module rc_jaw(closed) { if (rod_lock == "cam") rod_cam_jaw(closed); else rod_joint_jaw(rod_lock == "a" ? 0 : 1, closed); }
+module rc_jaw_pads() { if (rod_lock == "cam") rod_cam_jaw_pads(); else rod_joint_jaw_pads(rod_lock == "a" ? 0 : 1); }
+module rc_jaw_tongue(side, closed) {
+    if (rod_lock == "cam") rod_cam_frame() pip_jaw_tongue(rod_cam_spec(), side, closed);
+    else rod_joint_frame(rod_lock == "a" ? 0 : 1) pip_jaw_tongue(rc_spec(), side, closed);
+}
 
 // ---- Dispatch ----------------------------------------------------------------------------
 if (check == "rod_capture_pip_fit") {
-    // EMPTY: as printed (tip down) the sleeve and slider are separate bodies, the lug in the
-    // groove and the thread inside the bore with the gap all round.
+    // EMPTY: as printed (sleeve mouth down) the sleeve and bar are separate bodies, the lug in
+    // the groove, the bar's ends clear of the mouth plane and the bore roof, the gap all round.
     intersection() {
         rod_sleeve();
-        rod_slider_print_pose();
+        rod_bar();
     }
 } else if (check == "rod_cam_pip_fit") {
-    // EMPTY: the cam lever as printed clears the sleeve (cheeks, pins, window) and the slider.
+    // EMPTY: the cam lever as printed clears the sleeve (cheeks, pins, window, jaw) and the bar.
     intersection() {
         rod_cam_lever(0);
         union() {
             rod_sleeve();
-            rod_slider_print_pose();
+            rod_bar();
         }
     }
 } else if (check == "rod_cam_captive") {
@@ -79,112 +91,96 @@ if (check == "rod_capture_pip_fit") {
         rod_sleeve();
     }
 } else if (check == "rod_cam_open_clear") {
-    // EMPTY at each setting: the open cam lever clears the slider, so the slide is free.
+    // EMPTY at each setting: the open cam lever clears the bar, so the slide is free.
     intersection() {
-        rod_cam_lever(0);
-        rod_slider_at(rod_setting);
+        rc_cam_lever_at(rod_setting, 0);
+        rod_bar_installed();
     }
 } else if (check == "rod_cam_clamps") {
     // CONTACT at each setting: closed, and pushed outward by its pins' full play, the lever's
-    // flat still overlaps the seated slider by the preload: it clamps across the whole travel.
+    // flat still reaches the bar with the jaw bent 1.02 mm (jaw_d - 0.18): >= 1.0 mm of stored
+    // deflection across the whole travel.
     intersection() {
-        translate(rc_play()) rod_cam_lever(90);
-        rod_slider_at(rod_setting, seat = true);
+        translate(rc_play()) rod_sleeve_at(rod_setting, seat = true) rod_cam_lever(90);
+        translate(0.18 * rod_lever_n()) rod_bar_installed();
     }
 } else if (check == "rod_cam_overcentre") {
-    // CONTACT: at its corner angle (about 15 degrees before closed) the lever reaches a slider
-    // set 0.45 mm beyond seating: the corner passes further than the closed flat (next probe).
+    // CONTACT: at its corner angle (corner_deg before closed) the lever reaches the bar set half
+    // the bump deeper into the jaw than seated: the corner passes further than the flat.
     intersection() {
-        translate(rc_play()) rod_cam_lever(90 - pip_get(rod_cam_spec(), "corner_deg"));
-        rc_slider_far(rod_setting);
+        translate(rc_play()) rod_sleeve_at(rod_setting, seat = true)
+            rod_cam_lever(90 - pip_get(rod_cam_spec(), "corner_deg"));
+        translate(-pip_get(rod_cam_spec(), "bump") / 2 * rod_lever_n()) rod_bar_installed();
     }
 } else if (check == "rod_cam_rest") {
-    // EMPTY: closed, the flat stops short of that same far slider: the closed lever sits in a
-    // valley behind the corner (over-centre), so opening it needs force.
+    // EMPTY: closed, the flat stops short of that same bar: the closed lever sits in a valley
+    // behind the corner (over-centre), so opening it means bending the jaw a further bump.
     intersection() {
-        translate(rc_play()) rod_cam_lever(90);
-        rc_slider_far(rod_setting);
+        translate(rc_play()) rod_sleeve_at(rod_setting, seat = true) rod_cam_lever(90);
+        translate(-pip_get(rod_cam_spec(), "bump") / 2 * rod_lever_n()) rod_bar_installed();
     }
 } else if (check == "rod_capture_range_clear") {
-    // EMPTY at each setting: the sleeve (lug in the groove) clears the slider.
+    // EMPTY at each setting: the sleeve (lug in the groove) clears the centred bar.
     intersection() {
-        rod_sleeve();
-        rod_slider_at(rod_setting);
+        rod_sleeve_at(rod_setting) rod_sleeve();
+        rod_bar_installed();
+    }
+} else if (check == "rod_capture_locked_clear") {
+    // EMPTY at each setting: the sleeve seated by the closed cam, its jaw drawn bent, clears the
+    // bar lifted 0.02 mm off the pads: only the pads (bent) bear; the relieved wall stands off.
+    intersection() {
+        rod_sleeve_at(rod_setting, seat = true) {
+            difference() { rod_sleeve(); rod_cam_jaw(false); }
+            rod_cam_jaw(true);
+        }
+        translate(0.02 * rod_lever_n()) rod_bar_installed();
     }
 } else if (check == "rod_overlap_capture") {
-    // CONTACT at each setting: forced 1 mm past the overtravel catch (the groove's servo end
-    // reaching the lug), the slider meets the sleeve's integral lug.
+    // CONTACT at each setting: the sleeve forced 1 mm past the overtravel catch (the lug's flat
+    // face reaching the groove's far end) meets the bar.
     intersection() {
-        translate([0, 0, rod_lug_station()
-                   - (rod_slider_start_z(rod_setting) + rod_groove_ends()[0]) + 1])
-            rod_slider_at(rod_setting);
-        rod_sleeve();
+        translate([0, 0, rod_groove_ends()[1] - (rod_lug_u_mm() + rod_lug_len_mm()
+                   + rod_bar_station(rod_setting)) + 1])
+            rod_sleeve_at(rod_setting) rod_sleeve();
+        rod_bar_installed();
     }
 } else if (check == "rod_overlap_capture_reverse") {
-    // CONTACT: retracted 1 mm past the reverse catch (the groove's tip end reaching the lug's
-    // top), the slider meets the lug.
+    // CONTACT: retracted 1 mm past its 940 mm clearance, the sleeve's mouth meets socket B's
+    // boss: the reverse stop (the groove's near end is a further catch before assembly).
     intersection() {
-        translate([0, 0, rod_lug_station() + 7
-                   - (rod_slider_start_z(rod_setting) + rod_groove_ends()[1]) - 1])
-            rod_slider_at(rod_setting);
-        rod_sleeve();
+        translate([0, 0, -rod_mouth_clearance() - 1]) rod_sleeve_at(rods_span_min_mm) rod_sleeve();
+        rod_middle_body();
     }
-} else if (check == "rod_fork_clears_sleeve") {
-    // EMPTY at each setting: the fork and wheel clear the sleeve and the closed cam lever.
+} else if (check == "rod_sleeve_clears_chain") {
+    // EMPTY at each setting: the moving end (sleeve and closed cam lever) clears the middle
+    // section and its closed joint lever.
     intersection() {
-        rc_fork_installed(rod_setting);
+        rod_sleeve_at(rod_setting) { rod_sleeve(); rod_cam_lever(90); }
         union() {
-            rod_sleeve();
-            rod_cam_lever(90);
+            rod_middle_body();
+            rod_joint_lever(1, 90);
         }
     }
-} else if (check == "rod_wheel_pip_fit") {
-    // EMPTY: as printed the wheel clears the fork's posts, ridges, pawls and roof.
+} else if (check == "rod_jaw_preload") {
+    // CONTACT, per lock: the seated member moved 0.98 mm back toward its lever still overlaps
+    // the FREE jaw pads: the closed jaw is bent >= 1.0 mm (nominal 1.2).
     intersection() {
-        rod_wheel();
-        rod_fork();
+        rc_jaw_pads();
+        translate((pip_get(rc_spec(), "jaw_d") - 0.22) * rod_lever_n()) rc_member_seated();
     }
-} else if (check == "rod_wheel_captive") {
-    // CONTACT, per direction: pushed rod_shift from its print pose, the wheel meets the posts'
-    // ridges or the pawls: it cannot leave the fork.
+} else if (check == "rod_jaw_open_clear") {
+    // EMPTY, per lock: the member pushed only across its side play (lever open) clears the
+    // free pads: the slide and the insertion are free.
     intersection() {
-        translate(rod_shift) rod_wheel();
-        rod_fork();
+        rc_jaw_pads();
+        translate((pip_get(rc_spec(), "jaw_d") + 0.02) * rod_lever_n()) rc_member_seated();
     }
-} else if (check == "rod_wheel_detent_click") {
-    // CONTACT, both ways: turned half a notch (rod_phi degrees) the wheel's rim lands on the
-    // pawl teeth, so a pawl must flex outward to pass: a click.
+} else if (check == "rod_jaw_tips_clear") {
+    // EMPTY, per lock: the two tongues, both bent closed, stay apart (the centre slit stays
+    // open, so the tongues bend independently).
     intersection() {
-        rod_wheel_turned(rod_phi);
-        rod_fork();
-    }
-} else if (check == "rod_wheel_detent_seat") {
-    // EMPTY, both ways: turned a whole notch (rod_phi degrees) the pawls seat again.
-    intersection() {
-        rod_wheel_turned(rod_phi);
-        rod_fork();
-    }
-} else if (check == "rod_wheel_runs_free") {
-    // EMPTY at each fine extension (slider-tip frame): the wheel at its detent seat on the
-    // slider's thread clears the slider: the threads mesh with their gap all round.
-    intersection() {
-        translate([0, 0, -rod_tip_back() + rod_fine]) rod_wheel_turned(rod_wheel_seat(rod_fine));
-        rod_slider_from_tip();
-    }
-} else if (check == "rod_wheel_drives") {
-    // CONTACT, per extension and direction: pushed 1 mm along the axis without turning, the
-    // seated wheel meets the slider's thread flanks: the thread carries the fork.
-    intersection() {
-        translate([0, 0, -rod_tip_back() + rod_fine] + rod_shift)
-            rod_wheel_turned(rod_wheel_seat(rod_fine));
-        rod_slider_from_tip();
-    }
-} else if (check == "rod_fork_clear") {
-    // EMPTY at each fine extension (slider-tip frame): the fork body, posts and pawls clear
-    // the slider's thread and tip.
-    intersection() {
-        translate([0, 0, -rod_tip_back() + rod_fine]) rod_fork();
-        rod_slider_from_tip();
+        rc_jaw_tongue(1, true);
+        rc_jaw_tongue(-1, true);
     }
 } else if (check == "rod_joint_pip_fit") {
     // EMPTY, per joint: the joint lever as printed clears its socket section.
@@ -207,8 +203,8 @@ if (check == "rod_capture_pip_fit") {
         rod_joint_socket_part(rod_joint);
     }
 } else if (check == "rod_joint_insert_clear") {
-    // EMPTY, per joint: with the lever open the spigot slides fully home past it: the
-    // centred spigot clears the socket section and the open lever.
+    // EMPTY, per joint: with the lever open the member slides fully home past it: the centred
+    // member clears the socket section (jaw pads included) and the open lever.
     intersection() {
         rod_joint_spigot_part(rod_joint);
         union() {
@@ -216,23 +212,30 @@ if (check == "rod_capture_pip_fit") {
             rod_joint_lever(rod_joint, 0);
         }
     }
+} else if (check == "rod_joint_locked_clear") {
+    // EMPTY, per joint: the seated member, lifted 0.02 mm off the bent jaw, clears the socket
+    // section with its jaw drawn bent: only the pads bear; the relieved wall stands off.
+    intersection() {
+        translate(0.02 * rod_lever_n()) rod_joint_spigot_seated(rod_joint);
+        difference() { rod_joint_socket_part(rod_joint); rod_joint_jaw(rod_joint, false); }
+    }
 } else if (check == "rod_joint_clamps") {
     // CONTACT, per joint: closed and pushed outward by its pins' full play, the lever's flat
-    // still overlaps the seated spigot by the preload.
+    // still reaches the member with the jaw bent 1.02 mm (jaw_d - 0.18).
     intersection() {
         translate(rc_play()) rod_joint_lever(rod_joint, 90);
-        rod_joint_spigot_seated(rod_joint);
+        translate(0.18 * rod_lever_n()) rod_joint_spigot_seated(rod_joint);
     }
 } else if (check == "rod_joint_tooth_engages") {
-    // CONTACT, per joint: the closed tooth reaches below the seated spigot's face (into the
-    // spigot's square envelope): it is in the pocket, not merely against the face.
+    // CONTACT, per joint: the closed tooth reaches below the seated member's face (into the
+    // member's square envelope): it is in the pocket, not merely against the face.
     intersection() {
         rod_joint_tooth(rod_joint, 90);
-        pip_lever_seat(rod_joint_spec(), rod_side_deg()) rod_spigot_envelope(rod_joint);
+        rod_seat(rod_joint_spec(rod_joint)) rod_spigot_envelope(rod_joint);
     }
 } else if (check == "rod_joint_tooth_clear") {
-    // EMPTY, per joint: the closed tooth clears the pocket in the seated spigot and the arc
-    // window in the boss wall.
+    // EMPTY, per joint: the closed tooth clears the pocket in the seated member and the arc
+    // window in the socket section.
     intersection() {
         rod_joint_tooth(rod_joint, 90);
         union() {
@@ -242,24 +245,22 @@ if (check == "rod_capture_pip_fit") {
     }
 } else if (check == "rod_joint_blocks_withdrawal") {
     // CONTACT, per joint (and with the lever displaced along the rod, rod_shift): the seated
-    // spigot pulled 1 mm out of its socket meets the closed tooth. The lock is positive.
+    // member pulled 1 mm out of its socket meets the closed tooth. The lock is positive.
     intersection() {
         translate(rod_shift) rod_joint_tooth(rod_joint, 90);
         translate([0, 0, 1]) rod_joint_spigot_seated(rod_joint);
     }
 } else if (check == "rod_joint_blocks_rotation") {
-    // CONTACT, per joint and direction: the spigot turned rod_phi degrees about the rod axis
-    // (its square's corners meet the socket at about 2.1 degrees) meets the socket: the
-    // square keys the joint against rotation.
+    // CONTACT, per joint and direction: the member's envelope turned rod_phi degrees about the
+    // rod axis meets the socket: the square keys the joint against rotation.
     intersection() {
         rotate([0, 0, rod_phi]) rod_spigot_envelope(rod_joint);
         rod_joint_socket_part(rod_joint);
     }
 } else if (check == "rod_joint_tooth_bears_on_boss") {
     // CONTACT, per joint: the closed tooth dragged 1 mm toward the mouth by a withdrawing
-    // spigot meets the inner wall of its arc window in the boss. The withdrawal load therefore
-    // runs spigot -> tooth -> boss wall, not through the lever's pins (which have ~1 mm of
-    // play along the rod, see rod_*_captive).
+    // member meets the inner wall of its arc window in the boss. The withdrawal load therefore
+    // runs member -> tooth -> boss wall, not through the lever's pins.
     intersection() {
         translate([0, 0, 1]) rod_joint_tooth(rod_joint, 90);
         rod_joint_socket_part(rod_joint);
@@ -302,7 +303,7 @@ if (check == "rod_capture_pip_fit") {
         horn_interface(link_variant);
     }
 } else if (check == "linkage_throttle_end_fit") {
-    // EMPTY: the rod's moving end (slider, fork, wheel) clears the U fitting on its post.
+    // EMPTY: the rod's moving end (sleeve, closed cam lever) clears the U fitting on its post.
     intersection() {
         rod_throttle_end_placed(link_variant);
         throttle_end(link_variant);
@@ -325,6 +326,13 @@ if (check == "rod_capture_pip_fit") {
     intersection() {
         throttle_linkage_at(link_variant, link_sweep_deg);
         steering_envelope();
+    }
+} else if (check == "keeper_clears_horn") {
+    // EMPTY, per variant and horn sweep: the horn interface (the X horn and the printed parts
+    // that reach under it) clears the snap keeper bearing on the ears below it.
+    intersection() {
+        horn_interface(link_variant, link_sweep_deg);
+        mg995_throttle_mount("assembly");
     }
 } else if (check == "linkage_vs_head") {
     // EMPTY, per variant and horn sweep: the same linkage clears the head's rib, land, shelf

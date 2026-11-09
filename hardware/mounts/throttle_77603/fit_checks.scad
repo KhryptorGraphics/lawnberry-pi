@@ -8,7 +8,7 @@ include <parameters.scad>
 use <mg995_throttle_mount.scad>
 use <throttle_u_fitting.scad>
 use <throttle_horn_variants.scad>
-use <printed_joints.scad>
+use <printed_joints.scad>   // snap_post_top, snap_clip: the shared retention primitive
 use <../servo_pushrod_adapter.scad>  // the printed steering adapter, for clearance probes
 use <throttle_arm_head.scad>   // the derivative head, for the attachment and clearance probes
 use <../hitch_arm_layer.scad>   // legacy arm head, for the bearing probe
@@ -24,9 +24,18 @@ u_yoke_shift = [0, 0, 1];  // u_yoke_captive: displacement of the yoke, mm
 d_ball_angle_deg = 10;      // d_ball_range_clear: prototype articulation angle
 d_ball_shift_mm = [0, 0, 3]; // d_ball_captive: forced translation of the ball
 c_radius_mm = horn_radius_default_mm;  // c_shoe_*: tested continuous radius
-c_shoe_shift_mm = [0, 0, 1];           // c_shoe_*: forced movement of the shoe
-c_lock_stage = 1;  // c_lock_*/c_key_*: fraction of the dovetail lift the wedge key has driven
-pin_ring_kind = "shared";  // pin_ring_*: shared, index, a_post or e_hinge
+c_shoe_shift_mm = [0, 0, 1];           // c_shoe_*: forced movement of the shoe, C frame [u, v, z]
+// Retention-primitive probes (printed_joints.scad snap legs).
+probe_variant = "A";        // carrier probes: A-E
+probe_shift = [0, 0, 1];    // *_captive: forced displacement, mm
+probe_legs = [1, -1];       // clip / pin plate legs present: [1, -1], [1] or [-1]
+probe_leg = [2, 1];         // cradle_one_leg_*: [arm, side] of the one leg kept
+probe_tilt = [3, 0, 0];     // cradle_one_leg_tilt: horn rotation about the kept barb, degrees
+probe_station = 0;          // *_insertion_*: station index
+probe_turn = 0;             // clip_turns_clear: clip rotation about its post, degrees
+c_cam_deg = 0;              // c_cam_*: cam turned from open (0) toward closed (c_close_deg)
+c_cam_deflect = 0;          // c_lock_*: the cam finger pushed in by this much, mm
+d_ball_axis = [1, 0, 0];    // d_ball_range_clear: pitch axis
 keeper_station = 0;     // keeper_snap_fingers_pass: 0 at the wall top, 1 mid-wall, 2 near home
 // ---- Helpers -----------------------------------------------------------------------
 module at_servo() { translate(throttle_servo_base_mm()) children(); }
@@ -96,19 +105,42 @@ module throttle_linkage_at(letter, sweep) {
     rod_servo_end(letter, sweep);
 }
 
-// ---- Pin keeper pairs (pin_ring_* probes) ------------------------------------------------
-// The shared printed_pin primitive and the real pins that use its lip-and-groove relief, each
-// with its ring as installed. The shared pin is drawn in its own frame. (The servo keeper's
-// cross pins and rings were retired with the one-piece snap keeper.)
-module pin_ring_pin(kind) {
-    if (kind == "shared") printed_pin(24);
-    else keeper_probe_pin(kind);
+// ---- Retention primitive helpers --------------------------------------------------------
+// A bare snap post top with the clip seated on it: the coupon every clip probe uses.
+module clip_coupon_post() { translate([0, 0, -snap_clip_z()]) snap_post_top(); }
+// A rod-eye reference: a 4 mm plate with the 6.6 mm cut bore, seated on the spigot.
+module eye_ref() {
+    translate([0, 0, -snap_clip_z() + 0.2]) difference() {
+        translate([-6, -6, 0]) cube([30, 12, 4]);
+        translate([0, 0, -1]) cylinder(d = 6.6, h = 6, $fn = 64);
+    }
 }
-
-module pin_ring_ring(kind) {
-    if (kind == "shared") translate([0, 0, keeper_ring_seat_z()]) printed_keeper();
-    else keeper_probe_ring(kind);
+// Insertion stations for the clip (shift along -x before seating): its hook tips over the
+// neck's widest point, and the lead-ins half way onto the neck.
+function clip_station(i) = [-(clip_hook_x() + clip_hook_land() / 2),
+                            -(clip_hook_x() + clip_hook_land() + clip_spread() / 2)][i];
+// Every variant's carrier (horn frame), optionally one leg only / spread legs.
+module probe_carrier(v, legs = true, spread = 0, only = undef) {
+    if (v == "A") a_carrier(legs, spread, only);
+    else if (v == "B") b_carrier(legs, spread, only);
+    else if (v == "C") c_carrier(legs, spread, only);
+    else if (v == "D") d_carrier(legs, spread, only);
+    else if (v == "E") e_carrier(legs, spread, only);
 }
+// What else of a variant sits on the horn (moving parts at their installed pose).
+module probe_movers(v) {
+    if (v == "C") { c_shoe(horn_radius_default_mm); c_cam(hv_c_close_deg()); }
+    else if (v == "D") d_ball_stem();
+    else if (v == "E") e_pin_plate();
+}
+// The kept barb's location (horn frame) for the tilt probes.
+function cradle_barb_point(leg) =
+    let(a = 90 * leg[0], x = hv_cr_leg_r1() - hv_cr_barb_len() / 2, y = leg[1] * hv_cr_ch_hw())
+    [x * cos(a) - y * sin(a), x * sin(a) + y * cos(a), 0];
+// Cradle insertion stations: the horn's underside below its seat by these amounts.
+function cradle_station(i) = [0.4, 0.8, 1.1][i];
+// E plate insertion stations: lifted so its barbs sit on / in the lip.
+function e_station(i) = [hv_e_groove_z1() - hv_e_plate_z0() - hv_e_catch_h() + 0.6, hv_e_tw_top() - hv_e_plate_z0() - 0.5][i];
 
 // ---- Snap keeper (keeper_* probes) ---------------------------------------------------------
 // Insertion stations for the keeper, as lifts above its seated pose: barbs at the wall top,
@@ -161,6 +193,15 @@ if (check == "u_lever_passes" || check == "u_lever_passes_nominal") {
         u_body();
         translate(u_yoke_shift) u_yoke();
     }
+} else if (check == "u_clip_seated_clear") {
+    // EMPTY: the shared clip, seated on the yoke's snap post, clears the yoke and the body.
+    intersection() { u_clip_placed(); union() { u_yoke(); u_body(); } }
+} else if (check == "u_clip_captive") {
+    // CONTACT, six directions: pushed 1 mm any way, the seated clip meets the yoke's post.
+    intersection() { u_yoke(); translate(probe_shift) u_clip_placed(); }
+} else if (check == "u_clip_one_leg_captive") {
+    // CONTACT, each leg alone x six directions.
+    intersection() { u_yoke(); translate(probe_shift) u_clip_placed(probe_legs); }
 } else if (check == "shelf_fuses_to_rib") {
     // CONTACT: the shelf really overlaps the legacy head's rib, so head and shelf are one
     // printed piece rather than two solids that happen to touch.
@@ -281,157 +322,158 @@ if (check == "u_lever_passes" || check == "u_lever_passes_nominal") {
             at_servo() mg995_throttle_mount("flange_envelope");
         }
     }
-} else if (check == "clevis_double_shear") {
-    // CONTACT, run once per ear: variant E's own clevis has material in a ring around the
-    // hinge pin's axis inside that ear, so the eye between the ears is in double shear.
-    // Frame: the clevis frame, bore centre at the origin.
-    gap = eye_fork_gap();
-    ear = e_ear_t_mm();
-    z0 = clevis_ear_side > 0 ? gap / 2 + 0.3 : -gap / 2 - ear + 0.3;
+} else if (check == "clip_seated_clear") {
+    // EMPTY: the shared clip, seated on a snap post, clears the post (neck, head, spigot).
+    intersection() { clip_coupon_post(); snap_clip(); }
+} else if (check == "clip_captive") {
+    // CONTACT, six directions: pushed 1 mm any way, the seated clip meets the post.
+    intersection() { clip_coupon_post(); translate(probe_shift) snap_clip(); }
+} else if (check == "clip_one_leg_captive") {
+    // CONTACT, each leg alone x six directions: the bight + ONE hook still hold the clip on.
+    intersection() { clip_coupon_post(); translate(probe_shift) snap_clip(probe_legs); }
+} else if (check == "clip_insertion_clear") {
+    // EMPTY at each station: legs spread clip_spread() (1.8 % strain), the clip passes the neck.
     intersection() {
-        e_clevis();
-        translate([0, 0, z0])
+        clip_coupon_post();
+        translate([clip_station(probe_station), 0, 0]) snap_clip(spread = clip_spread());
+    }
+} else if (check == "clip_hooks_engage") {
+    // CONTACT at each station: unspread, the hooks do meet the neck (they really snap).
+    intersection() { clip_coupon_post(); translate([clip_station(probe_station), 0, 0]) snap_clip(); }
+} else if (check == "clip_retains_eye") {
+    // CONTACT: a rod eye on the spigot, lifted 1 mm, meets the seated clip.
+    intersection() { translate([0, 0, 1]) eye_ref(); snap_clip(); }
+} else if (check == "clip_eye_clear") {
+    // EMPTY: the seated eye clears the seated clip and the post.
+    intersection() { eye_ref(); union() { snap_clip(); clip_coupon_post(); } }
+} else if (check == "variant_clip_clear") {
+    // EMPTY, A-D at four turns: the seated clip, turned about its post, clears the carrier and
+    // whatever moves with the joint (C's shoe and cam, D's ball post).
+    intersection() {
+        translate(concat(variant_post_xy(probe_variant), 0))
+            rotate([0, 0, probe_turn]) translate(-concat(variant_post_xy(probe_variant), 0))
+                variant_clip_placed(probe_variant);
+        union() {
+            probe_carrier(probe_variant);
+            if (probe_variant == "C") difference() {
+                c_shoe(horn_radius_default_mm);
+                translate([horn_radius_default_mm * cos(45), horn_radius_default_mm * sin(45),
+                           hv_c_post_z() - 0.01]) cylinder(d = 20, h = 20);
+            }
+            if (probe_variant == "C") c_cam(hv_c_close_deg());
+        }
+    }
+} else if (check == "cradle_horn_clear") {
+    // EMPTY, every variant: the horn reference sits in the cradle and its moving parts.
+    intersection() { horn_ref(); union() { probe_carrier(probe_variant); probe_movers(probe_variant); } }
+} else if (check == "cradle_horn_captive") {
+    // CONTACT, six directions: pushed 1 mm any way, the horn meets the cradle.
+    intersection() { translate(probe_shift) horn_ref(); probe_carrier(probe_variant); }
+} else if (check == "cradle_one_leg_captive") {
+    // CONTACT, each leg alone x six directions.
+    intersection() { translate(probe_shift) horn_ref(); probe_carrier("A", only = probe_leg); }
+} else if (check == "cradle_one_leg_tilt") {
+    // CONTACT, each leg alone: the horn tipped 3 degrees about the kept barb (either way, about
+    // either horizontal axis) meets the cradle: one barb + the roofs hold the cradle square.
+    intersection() {
+        translate(cradle_barb_point(probe_leg)) rotate(probe_tilt)
+            translate(-cradle_barb_point(probe_leg)) horn_ref();
+        probe_carrier("A", only = probe_leg);
+    }
+} else if (check == "cradle_insertion_clear") {
+    // EMPTY at each station: legs spread hv_cr_spread() (1.5 % strain), the horn passes the barbs.
+    intersection() {
+        translate([0, 0, -cradle_station(probe_station)]) horn_ref();
+        probe_carrier(probe_variant, spread = hv_cr_spread());
+    }
+} else if (check == "cradle_barbs_engage") {
+    // CONTACT at each station: unspread, the barbs do meet the arms.
+    intersection() { translate([0, 0, -cradle_station(probe_station)]) horn_ref(); probe_carrier(probe_variant); }
+} else if (check == "clevis_double_shear") {
+    // CONTACT, once per ear: E's pin has material all round it in the lower ear (the cradle)
+    // and in the upper ear (the pin plate) separately, so the eye between them is in double
+    // shear.
+    intersection() {
+        if (clevis_ear_side > 0) e_pin_plate(); else e_carrier();
+        translate([hv_e_radius(), 0, clevis_ear_side > 0 ? hv_e_plate_z0() + 0.3 : hv_e_lower_top() - 2.3])
             difference() {
-                cylinder(d = bushing_od_mm + 3, h = ear - 0.6);
-                translate([0, 0, -1]) cylinder(d = bushing_od_mm + 0.6, h = ear + 1);
+                cylinder(d = hv_e_pin_d() + 4, h = 2.0, $fn = 48);
+                translate([0, 0, -1]) cylinder(d = hv_e_pin_d() + 1.2, h = 4, $fn = 48);
             }
     }
+} else if (check == "e_pin_plate_fit") {
+    // EMPTY: the installed pin plate clears the carrier; the bushing clears both.
+    union() {
+        intersection() { e_carrier(); e_pin_plate(); }
+        intersection() {
+            translate([hv_e_radius(), 0, hv_e_bore_z() - 2]) e_bushing();
+            union() { e_carrier(); e_pin_plate(); }
+        }
+    }
+} else if (check == "e_pin_plate_captive") {
+    // CONTACT, six directions: pushed 1 mm any way, the installed plate meets the carrier.
+    intersection() { e_carrier(); translate(probe_shift) e_pin_plate(); }
+} else if (check == "e_one_leg_captive") {
+    // CONTACT, each leg alone x six directions.
+    intersection() { e_carrier(); translate(probe_shift) e_pin_plate(probe_legs); }
+} else if (check == "e_insertion_clear") {
+    // EMPTY at each station: legs spread hv_e_spread(), the plate drops past the lips.
+    intersection() { e_carrier(); translate([0, 0, e_station(probe_station)]) e_pin_plate(spread = hv_e_spread()); }
+} else if (check == "e_barbs_engage") {
+    // CONTACT at each station: unspread, the barbs meet the lips.
+    intersection() { e_carrier(); translate([0, 0, e_station(probe_station)]) e_pin_plate(); }
 } else if (check == "d_ball_pip_fit") {
-    // EMPTY: the truncated ball and carrier-integral socket print as separate bodies.
-    intersection() {
-        d_carrier();
-        translate([x_horn_arm_radius_mm, 0, 0]) d_ball_stem();
-    }
+    // EMPTY: the truncated ball and the cradle-integral socket print as separate bodies.
+    intersection() { d_carrier(); d_ball_stem(); }
 } else if (check == "d_ball_range_clear") {
-    // EMPTY: the stem/post clears the carrier-integral socket through the tested angle.
-    intersection() {
-        d_carrier();
-        translate([x_horn_arm_radius_mm, 0, 0]) d_ball_stem_pitched(d_ball_angle_deg);
-    }
+    // EMPTY: the stem and post clear the socket through the tested angle.
+    intersection() { d_carrier(); d_ball_stem_pitched(d_ball_angle_deg, d_ball_axis); }
 } else if (check == "d_ball_captive") {
-    // CONTACT: the socket prevents the ball leaving through either narrowed mouth.
-    intersection() {
-        d_carrier();
-        translate([x_horn_arm_radius_mm, 0, 0])
-            translate(d_ball_shift_mm) d_ball_stem();
-    }
-} else if (check == "c_shoe_pip_fit") {
-    intersection() {
-        c_carrier();
-        c_shoe(c_radius_mm);
+    // CONTACT: the socket stops the ball leaving through either narrowed mouth.
+    intersection() { d_carrier(); translate(d_ball_shift_mm) d_ball_stem(); }
+} else if (check == "c_pip_fit" || check == "c_shoe_pip_fit") {
+    // EMPTY: carrier, shoe and cam print as three separate bodies (print pose).
+    union() {
+        intersection() { c_carrier(); c_shoe(horn_radius_default_mm); }
+        intersection() { c_carrier(); c_cam(0); }
+        intersection() { c_shoe(horn_radius_default_mm); c_cam(0); }
     }
 } else if (check == "c_shoe_range_clear") {
-    // The shoe slides continuously at the requested radius without rail interference.
+    // EMPTY: the captured shoe slides freely at the requested radius.
+    intersection() { c_carrier(); c_shoe(c_radius_mm); }
+} else if (check == "c_shoe_captive" || check == "c_shoe_end_stop") {
+    // CONTACT: c_shoe_shift_mm is in the C frame [u, v, z]: dovetail flanks stop v and z,
+    // the closed track ends stop u past both radius limits.
+    intersection() { c_carrier(); c_frame() translate(c_shoe_shift_mm) c_shoe_c(c_radius_mm); }
+} else if (check == "c_cam_range_clear") {
+    // EMPTY: the cam turns from open to closed without meeting the carrier.
+    intersection() { c_carrier(); c_cam(c_cam_deg); }
+} else if (check == "c_cam_open_clear") {
+    // EMPTY: open, the cam clears the shoe's fin at the requested radius: the shoe slides.
+    intersection() { c_shoe(c_radius_mm); c_cam(c_cam_deg); }
+} else if (check == "c_cam_captive") {
+    // CONTACT, six directions: pushed 1 mm any way the cam meets the carrier, except +z:
+    // the pocket roof stands 1.5 mm over the disc (print-in-place sag margin), so run +z at
+    // 1.8 mm. In service the disc hangs on its collar; lifted, the lobe still faces the fin.
+    intersection() { c_carrier(); translate(probe_shift) c_cam(0); }
+} else if (check == "c_cam_stop") {
+    // CONTACT: turned hv_c_stop_after() past closed, the pointer meets the stop post.
+    intersection() { c_carrier(); c_cam(hv_c_close_deg() + hv_c_stop_after()); }
+} else if (check == "c_lock_contact") {
+    // CONTACT: the shoe held at its real limit (0.6 mm across, fin on the rigid far wall) and
+    // the cam at c_cam_deg with its finger pushed in c_cam_deflect: the finger still meets the
+    // fin. Closed with 1.0 mm: the stored finger deflection is at least 1.0 mm. At the crest
+    // (75 degrees) with 1.25 mm: the crest stands higher.
     intersection() {
-        c_carrier();
-        c_shoe(c_radius_mm);
+        c_cam(c_cam_deg, c_cam_deflect);
+        c_frame() translate([0, hv_c_gap(), 0]) c_shoe_c(c_radius_mm);
     }
-} else if (check == "c_shoe_captive") {
-    // CONTACT: upper/lower dovetail flanks stop vertical and transverse displacement.
+} else if (check == "c_lock_clear") {
+    // EMPTY: the same, closed with 1.1 mm (the deflection is ~1.0, not more) and closed with
+    // 1.25 mm (lower than the crest: the over-centre valley).
     intersection() {
-        c_carrier();
-        translate(c_shoe_shift_mm) c_shoe(c_radius_mm);
-    }
-} else if (check == "c_shoe_end_stop") {
-    // CONTACT: the closed inboard/outboard track ends retain the shoe at the travel limits.
-    intersection() {
-        c_carrier();
-        translate(c_shoe_shift_mm) c_shoe(c_radius_mm);
-    }
-} else if (check == "c_key_entry_clear") {
-    // EMPTY: withdrawn 0.5 mm short of first roof contact, the wedge key resting on the rail's
-    // seat touches nothing else: neither the resting shoe nor the carrier below its seat skin.
-    intersection() {
-        c_key_placed(c_radius_mm, stage = 0, withdraw = 0.5);
-        union() {
-            c_shoe(c_radius_mm);
-            difference() {
-                c_carrier();
-                c_seat_band();
-            }
-        }
-    }
-} else if (check == "c_key_bears_shoe") {
-    // CONTACT: driven home with modelled preload, the key's gable bears on the shoe's roof.
-    intersection() {
-        c_key_placed(c_radius_mm, preload = c_lock_preload());
-        c_shoe_lifted(c_radius_mm, preload = c_lock_preload());
-    }
-} else if (check == "c_key_bears_rail") {
-    // CONTACT: at the same pose the key's flat underside bears on the rail's seat.
-    intersection() {
-        c_key_placed(c_radius_mm, preload = c_lock_preload());
-        c_carrier();
-    }
-} else if (check == "c_shoe_clamped") {
-    // CONTACT: at the same pose the lifted shoe's ramps bear on the rail's 45-degree undercut.
-    intersection() {
-        c_shoe_lifted(c_radius_mm, preload = c_lock_preload());
-        c_carrier();
-    }
-} else if (check == "c_lock_bearing_only") {
-    // EMPTY: at the requested drive stage (with preload) every key/shoe/carrier overlap lies
-    // inside its designed bearing zone: seat skin, slot roof, dovetail undercut.
-    union() {
-        difference() {
-            intersection() {
-                c_key_placed(c_radius_mm, c_lock_stage, c_lock_preload());
-                c_carrier();
-            }
-            c_seat_band(c_lock_preload());
-        }
-        difference() {
-            intersection() {
-                c_key_placed(c_radius_mm, c_lock_stage, c_lock_preload());
-                c_shoe_lifted(c_radius_mm, c_lock_stage, c_lock_preload());
-            }
-            c_roof_band(c_radius_mm, c_lock_stage, c_lock_preload());
-        }
-        difference() {
-            intersection() {
-                c_shoe_lifted(c_radius_mm, c_lock_stage, c_lock_preload());
-                c_carrier();
-            }
-            c_undercut_band(c_lock_preload());
-        }
-    }
-} else if (check == "c_keeper_clear") {
-    // EMPTY: the keeper ring placed against the rail's -Y face clears the preloaded key and
-    // the lifted shoe (its face lands on the rail by construction, so the rail is excluded).
-    intersection() {
-        c_keeper_placed(c_radius_mm);
-        union() {
-            c_key_placed(c_radius_mm, preload = c_lock_preload());
-            c_shoe_lifted(c_radius_mm, preload = c_lock_preload());
-        }
-    }
-} else if (check == "c_keeper_stops_key") {
-    // CONTACT: withdrawing the key 0.5 mm past the keeper's slack drives its groove shoulder
-    // into the ring.
-    intersection() {
-        c_key_placed(c_radius_mm, preload = c_lock_preload(),
-                     withdraw = c_keeper_slack_mm(c_lock_preload()) + 0.5);
-        c_keeper_placed(c_radius_mm);
-    }
-} else if (check == "c_keeper_stops_on_rail") {
-    // CONTACT: the ring dragged 0.5 mm toward +Y meets the rail's -Y face.
-    intersection() {
-        translate([0, 0.5, 0]) c_keeper_placed(c_radius_mm);
-        c_carrier();
-    }
-} else if (check == "pin_ring_seated_clear") {
-    // EMPTY: the keeper ring, installed in its pin's groove, clears the pin (groove, lip and
-    // shaft shoulder).
-    intersection() {
-        pin_ring_pin(pin_ring_kind);
-        pin_ring_ring(pin_ring_kind);
-    }
-} else if (check == "pin_ring_held_by_lip") {
-    // CONTACT: the installed ring pushed 1 mm toward the pin's free end (-Z for every probed
-    // pin) meets the end lip.
-    intersection() {
-        pin_ring_pin(pin_ring_kind);
-        translate([0, 0, -1]) pin_ring_ring(pin_ring_kind);
+        c_cam(c_cam_deg, c_cam_deflect);
+        c_frame() translate([0, hv_c_gap(), 0]) c_shoe_c(c_radius_mm);
     }
 } else {
     assert(false, str("unknown check: ", check));

@@ -36,8 +36,9 @@ exploded_mm = 0;
 
 // ---- Demonstration geometry ----------------------------------------------------------
 // The throttle eye's plan position. X is the owner's idle-pose datum (parameters.scad);
-// Y is DERIVED so the station-to-throttle distance equals rods_nominal_span_mm. The real
-// lever pivot, arc and height are TO MEASURE.
+// Y is DERIVED so the station-to-throttle distance equals rods_nominal_span_mm. Its height is
+// throttle_eye_local_mm, fixed: raising the servo does not raise the lever. The real lever
+// pivot, arc and height are TO MEASURE.
 lever_x_mm = throttle_idle_offset_x_mm;
 function throttle_pin_mm() =
     [lever_x_mm,
@@ -56,13 +57,13 @@ function shaft_axis_mm() =
 function eye_radius_mm(letter) = norm(variant_rod_eye_xy(letter));
 function pin_from_shaft(letter) =
     [throttle_pin_mm()[0] - shaft_axis_mm()[0], throttle_pin_mm()[1] - shaft_axis_mm()[1]];
-// Rod setting (servo eye to throttle eye) with the horn arm perpendicular to the rod.
-function rod_setting_mm(letter) =
+// The rod's PLAN run (servo eye to throttle eye) with the horn arm perpendicular to the rod.
+function rod_plan_mm(letter) =
     sqrt(pow(norm(pin_from_shaft(letter)), 2) - pow(eye_radius_mm(letter), 2));
 // Plan direction of the rod, from the servo eye toward the throttle eye.
 function run_angle_deg(letter) =
     atan2(pin_from_shaft(letter)[1], pin_from_shaft(letter)[0])
-    + atan2(eye_radius_mm(letter), rod_setting_mm(letter));
+    + atan2(eye_radius_mm(letter), rod_plan_mm(letter));
 // Plan direction from the shaft to the servo eye at neutral.
 function eye_angle_deg(letter) = run_angle_deg(letter) - 90;
 // Horn mounting phase that puts the variant's eye at that direction.
@@ -77,10 +78,15 @@ function eye_world_mm(letter, sweep = 0) =
        variant_rod_eye_z(letter)];
 // rotate([0, -90, 0]) sends rod-local +Z to -X, so the yaw adds 180 degrees.
 function rod_yaw_deg(letter) = run_angle_deg(letter) - 180;
-// The U fitting's frame origin, so its post's eye height equals the rod's eye plane.
+// The throttle eye stays where the lever is, whatever the seat does (parameters.scad), so the
+// rod falls from the servo eye to it: its pitch, and its pin-to-pin setting along the fall.
+function throttle_eye_z_mm() = arm_joint_z + throttle_eye_local_mm;
+function rod_fall_mm(letter) = eye_world_mm(letter)[2] - throttle_eye_z_mm();
+function rod_pitch_at_deg(letter) = atan2(rod_fall_mm(letter), rod_plan_mm(letter));
+function rod_setting_mm(letter) = norm([rod_plan_mm(letter), rod_fall_mm(letter)]);
+// The U fitting's frame origin, so its post's eye sits at the throttle eye.
 function u_origin_mm(letter) =
-    [throttle_pin_mm()[0], throttle_pin_mm()[1],
-     eye_world_mm(letter)[2] - u_post_eye_z_mm()];
+    [throttle_pin_mm()[0], throttle_pin_mm()[1], throttle_eye_z_mm() - u_post_eye_z_mm()];
 
 // ---- Reference servo ---------------------------------------------------------------
 module mg995_reference() {
@@ -125,11 +131,19 @@ module horn_interface(letter = "E", sweep = 0) {
         }
 }
 
+// The innermost rotation pitches the rod down toward the throttle eye. The rod's eyes are built
+// at the design pitch, so each lies flat on its upright pin only while this variant's real
+// pitch stays inside the eyes' free tilt.
 module rod_place(letter = "E", sweep = 0) {
+    assert(abs(rod_pitch_at_deg(letter) - rod_pitch_deg) <= rod_eye_free_tilt_deg(),
+           str("variant ", letter, ": the rod's pitch ", rod_pitch_at_deg(letter),
+               " deg is outside the eyes' design pitch ", rod_pitch_deg, " +/- ",
+               rod_eye_free_tilt_deg(), " deg: recompute rod_pitch_deg and reprint both eyes"));
     translate(eye_world_mm(letter, sweep))
         rotate([0, 0, rod_yaw_deg(letter)])
             rotate([0, -90, 0])
-                children();
+                rotate([0, -rod_pitch_at_deg(letter), 0])
+                    children();
 }
 
 module rod_run(letter = "E") {

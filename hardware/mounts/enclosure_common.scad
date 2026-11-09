@@ -40,8 +40,8 @@ lid_screw_points = concat(
 );
 // Floor bosses and the four box-to-arm_layer_center M4 bolts. Legacy tray_* names are kept
 // (hitch_arm_layer.scad and enclosure_body.scad read them); the electronics tray itself is
-// gone. Head and washer sit on each boss top (tray_bottom_z) inside the box, nut under the
-// layer; the control_77603 chassis locates on these bosses and bolt heads.
+// gone. The control_77603 chassis plate lies on these bosses and the bolts are FLIPPED there:
+// head + washer under the layer, nut held in a collar on the plate (control_77603/parameters.scad).
 tray_lift = 10;                    // boss height above the floor top
 tray_bottom_z = box_floor + tray_lift;   // boss top: M4 washer land
 tray_support_d = 12;               // boss diameter
@@ -115,12 +115,12 @@ arm_foot_z = arm_foot_datum_z-arm_foot_h; // extrapolated arm-axis origin
 arm_seat_z = 0;                        // top of the sandwich-layer ear
 arm_tip_z = arm_foot_datum_z+arm_rise_mm;
 // Both steering servo stations stand servo_station_raise_mm ABOVE that measured datum
-// (owner direction 2026-11-01): the right head carries the throttle MG995 BELOW its
-// steering servo, so the steering servo moved up, and the left head is raised by the same
-// amount. The head's rib is upright, so the rise is vertical and the measured station X
+// (owner direction: 4 in on 2026-11-01, a further 5 in on 2026-11-05): the right head carries
+// the throttle MG995 BELOW its steering servo, so the steering servo moved up, and the left
+// head is raised by the same amount. The head's rib is upright, so the rise is vertical and the measured station X
 // is unchanged. arm_tip_z stays the measured datum: the lap-bar estimate is a point on the
 // mower and does not move with the servos.
-servo_station_raise_mm = 101.6;        // 4 in; the throttle stack fits under the case
+servo_station_raise_mm = 228.6;        // 9 in = 4 in (2026-11-01) + 5 in (2026-11-05)
 servo_station_z = arm_tip_z+servo_station_raise_mm;
 assembly_arm_y = 123;                  // entire foot clears box flange (y<=85)
 arm_joint_t = 355;                     // joint clears the upper pad; bed-limited

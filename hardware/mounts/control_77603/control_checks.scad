@@ -1,6 +1,6 @@
-// CSG probes for the control_77603 electronics packaging (chassis, base, compute tower,
-// strap bays, harness clamp, signal-board clips, INA3221 cradle, SMA service clip and the RF
-// leads) inside the unchanged legacy enclosure.
+// CSG probes for the control_77603 electronics packaging (chassis, compute tower rack and cap,
+// strap bays, harness clamp, signal-board slots, INA3221 cradle, SMA service clip, the RF leads
+// and the labels) inside the unchanged legacy enclosure.
 //
 // Each probe intersects REAL built solids. "empty" probes must render
 // "Current top level object is empty" (no interference); "contact" probes must NOT (named
@@ -26,7 +26,6 @@ idx = 0;
 // Every printed part and payload inside the box (seated, assembled; clamp at nominal travel).
 // Payloads include the SMA clip's jacks and the lid cables' mated plugs.
 module all_printed() {
-    chassis_base();
     chassis();
     ec_tower();
     ec_ina();
@@ -42,6 +41,15 @@ module all_payloads() {
     ec_sc_hardware();
 }
 module all_contents() { all_printed(); all_payloads(); }
+
+// Signal board i (PCB + pin field, holder frame) moved by d: its removal path, latches held open.
+module slot_board(i, d = [0, 0, 0]) {
+    b = sig_boards[i];
+    translate(d) rb_plate_board(b[3], b[4], b[5][0], b[5][1], b[6], pca_pin_h, sig_board_back());
+}
+function in_list(x, v) = len([for (e = v) if (e == x) 1]) > 0;
+slot_lift = 6;                         // out of the bottom pockets (their lips stand bz + 5)
+slot_pull = 10;                        // off the panel, into the box
 
 // Carrier i (seated, with its payload), and everything else that could meet it.
 module carrier_with_payload(i) { ec_carrier(i, cr_seat_shift); ec_payload(i, cr_seat_shift); }
@@ -61,7 +69,6 @@ module everything_but(i) {
 // Fixed to the chassis, the body or the closed lid: what clamp-borne parts (INA cradle, SMA clip)
 // must clear at every clamp travel.
 module ec_fixed() {
-    chassis_base();
     chassis();
     for (i = [0 : len(ch_strips) - 1]) carrier_with_payload(i);
     ec_signal_boards();
@@ -82,7 +89,8 @@ module sc_ring(i, r0, r1, z0, dz) {
         translate([0, 0, -1]) cylinder(r = r0, h = dz + 2, $fn = 72);
     }
 }
-function sc_travels() = [-ctw_adjust, 0, ctw_adjust_up];
+// The cap is fixed (no ratchet travel): its parts are checked at the one pose it has.
+function sc_travels() = [0];
 
 // Header pairs [lower level, lower pin height, upper level, upper socket depth].
 hdr_pairs = [
@@ -104,37 +112,37 @@ hc_probe_d = [hc_bundle_d[0], hc_bundle_d[1]];
 function hc_stop(d) = min([for (k = [0 : 15]) let(dk = hc_bundle_d[1] - rt_pitch * k) if (dk >= d) dk]);
 module hc_bundle_local(d) { translate([hc_w / 2, bay_ref_y - d / 2 - 0.05, -bay_drop - 5]) cylinder(d = d, h = 60); }
 
-// ---- Base and chassis on the box ------------------------------------------------------------------
-if (check == "base_seats_on_bosses") {
-    // CONTACT: lowered 0.05, the base's underside meets the four boss tops.
-    intersection() { translate([0, 0, -0.05]) chassis_base(); enclosure_body(); }
-} else if (check == "base_clear_body") {
-    // EMPTY: raised 0.02 off its seat faces (the boss tops), the base meets nothing else.
-    intersection() { translate([0, 0, 0.02]) chassis_base(); enclosure_body(); }
+// ---- Chassis on the box (one print: the old base is merged into it) -----------------------------
+if (check == "chassis_seats_on_bosses") {
+    // CONTACT: lowered 0.05, the plate underside meets the four boss tops.
+    intersection() { chassis(0, -0.05); enclosure_body(); }
 } else if (check == "chassis_clear_body") {
-    intersection() { chassis(); enclosure_body(); }
-} else if (check == "chassis_seats_on_base") {
-    // CONTACT: the plate underside lands on the base top.
-    intersection() { chassis(0, -0.05); chassis_base(false); }
-} else if (check == "chassis_clear_base") {
-    // EMPTY: raised 0.02 off its seat (the base top), the detent nub sits in its hole and
-    // the hook lips stay off the chamfered window edges.
-    intersection() { chassis(0, 0.02); chassis_base(); }
-} else if (check == "chassis_hooks_hold") {
-    // CONTACT: lifted 0.4, the chamfered window edges meet the hook lips (hold-down).
-    intersection() { chassis(0, 0.4); chassis_base(false); }
-} else if (check == "chassis_lowered_clear") {
-    // EMPTY: the chassis lowered 6 mm +Y of its seat clears the box, the base (hooks rise
-    // through its windows; the detent nub is pressed flat) and the bolt heads.
+    // EMPTY: raised 0.02 off its seat faces (the boss tops), the chassis meets nothing of the box.
+    intersection() { chassis(0, 0.02); enclosure_body(); }
+} else if (check == "box_nuts_seat") {
+    // CONTACT: lowered 0.05, the four M4 nuts meet their pocket floors (the plate top).
+    intersection() { chassis(); ec_box_nuts(-0.05); }
+} else if (check == "box_nuts_gripped") {
+    // CONTACT: a 7.00 AF nut, raised 0.02 off its seat, meets the chassis: the crush ribs bite.
+    intersection() { chassis(); ec_box_nuts(0.02); }
+} else if (check == "box_nuts_ribs_only") {
+    // EMPTY: the same nut narrowed by twice the rib bite (+0.02) meets nothing of the chassis, so
+    // the ribs are all that touch it (the pocket walls clear it) and no rib bites more than
+    // ch_nut_crush.
+    intersection() { chassis(); ec_box_nuts(0.02, 2 * ch_nut_crush + 0.02); }
+} else if (check == "chassis_clear_bolts") {
+    // EMPTY: the M4 shanks through floor, boss and plate, and the bolt end up to bolt_tip_max
+    // above the nut, meet nothing of the chassis.
+    intersection() { chassis(); union() { ec_bolt_shanks(); difference() { ec_bolt_tips(); ec_box_nuts(); } } }
+} else if (check == "box_bolts_clear_contents") {
+    // EMPTY: with EVERYTHING in place (every carrier and payload, every slotted board with its
+    // leads plugged, the tower and its boards, the patch, the INA3221 cradle, the SMA clip and
+    // the tower leads), the nut collars, the nuts and the longest bolt end meet none of it: the
+    // box comes off from below with nothing unhooked.
     intersection() {
-        chassis(ch_slide, 0.05);
-        union() { enclosure_body(); chassis_base(false); ec_bolt_heads(); }
+        union() { ch_nut_collars(); ec_box_nuts(); ec_bolt_tips(); }
+        union() { everything_but(-1); ec_patch(); }
     }
-} else if (check == "chassis_detent_blocks") {
-    // CONTACT: pushed 1 mm back toward the lowered pose, the plate meets the detent nub.
-    intersection() { chassis(1, 0.02); chassis_base(true); }
-} else if (check == "chassis_clear_bolt_heads") {
-    intersection() { chassis(0, 0.02); union() { ec_bolt_heads(); chassis_base(); } }
 // ---- Everything inside vs box features, keep-outs and the closed lid ------------------------------------
 } else if (check == "contents_clear_keepouts") {
     // EMPTY: glands (+ cable bend), camera port mouth, camera-tower nuts, vent.
@@ -208,15 +216,15 @@ if (check == "base_seats_on_bosses") {
 } else if (check == "gnss_jack_clear") {
     // EMPTY: the lid GNSS jack's under-lid envelope (AntennaMount: hex, heat-shrink) clears every
     // part, payload and board, the patch, the tower-side leads, the tower + boards at its lowered
-    // pose (6 mm -X), and the INA cradle + largest board and the SMA clip + jacks + plugs at clamp
-    // travel -12 / +3.
+    // pose (6 mm -X), and the INA cradle + largest board and the SMA clip + jacks + plugs on the
+    // fixed cap.
     intersection() {
         ec_lid_gnss_keepout();
         union() {
             all_contents(); ec_patch(); ec_tower_leads();
             ec_tower(-ctw_slide, 0.05);
             translate([-ctw_slide, 0, 0.05]) ec_boards();
-            for (t = [-ctw_adjust, ctw_adjust_up]) {
+            for (t = sc_travels()) {
                 ina_at_clamp(t) ina_cradle("assembly", ina_d_min);
                 ec_ina_board(0, ina_board_probe[1], t);
                 ec_sc_clip(t);
@@ -227,14 +235,14 @@ if (check == "base_seats_on_bosses") {
 // ---- SMA service clip on the tower clamp ------------------------------------------------------------
 } else if (check == "sc_clip_seats") {
     // CONTACT: lowered 0.05, the foot and the south bridge meet the crossbar and finger-band tops.
-    intersection() { ec_sc_clip(0, 0, -0.05); ctw_to_body() tower_clamp(0); }
+    intersection() { ec_sc_clip(0, 0, -0.05); ctw_to_body() tower_cap(); }
 } else if (check == "sc_clip_clear_clamp") {
     // EMPTY: raised 0.02 off its seat, the clip meets nothing else of the clamp: jaws 0.2 off the
     // band sides and the frame's +-Y faces, leaf 0.4 off the crossbar's +X face, lip 0.4 under it.
-    intersection() { ec_sc_clip(0, 0, 0.02); ctw_to_body() tower_clamp(0); }
+    intersection() { ec_sc_clip(0, 0, 0.02); ctw_to_body() tower_cap(); }
 } else if (check == "sc_clip_retained") {
     // CONTACT: lifted 0.45, the snap lip meets the crossbar's underside (hold-down).
-    intersection() { ec_sc_clip(0, 0, 0.45); ctw_to_body() tower_clamp(0); }
+    intersection() { ec_sc_clip(0, 0, 0.45); ctw_to_body() tower_cap(); }
 } else if (check == "sc_clip_keyed") {
     // CONTACT: raised 0.02 off its seat and moved (idx 0..3: +x / -x / +y / -y by 0.25; idx 4..5:
     // turned +1 / -1 degree about the GNSS jack's axis), the clip meets the clamp: the jaws (and the
@@ -245,7 +253,7 @@ if (check == "base_seats_on_bosses") {
         if (idx < 4) translate(m[idx]) ec_sc_clip(0, 0, 0.02);
         else translate([c[0], c[1], 0]) rotate([0, 0, idx == 4 ? 1 : -1]) translate([-c[0], -c[1], 0])
             ec_sc_clip(0, 0, 0.02);
-        ctw_to_body() tower_clamp(0);
+        ctw_to_body() tower_cap();
     }
 } else if (check == "sc_jack_fit") {
     // EMPTY (clip frame, idx = joint): the jack's D body, hex, heat-shrink, washer and nut (top part
@@ -277,9 +285,10 @@ if (check == "base_seats_on_bosses") {
         sma_clip();
     }
 } else if (check == "sc_clip_clear") {
-    // EMPTY: at clamp travel -12 / 0 / +3 (idx 0..2) the clip, its jacks and the mated plugs clear
-    // everything fixed to the chassis, the body or the closed lid: base, chassis, every carrier and
-    // payload, signal boards, keep-outs, port rooms, body, closed lid, under-lid envelopes.
+    // EMPTY: on the fixed cap (idx 0; the old clamp travel -12 / +3 is gone with the ratchet) the
+    // clip, its jacks and the mated plugs clear everything fixed to the chassis, the body or the
+    // closed lid: chassis, every carrier and payload, signal boards, keep-outs, port rooms, body,
+    // closed lid, under-lid envelopes.
     t = sc_travels()[idx];
     intersection() { union() { ec_sc_clip(t); ec_sc_hardware(t); } ec_fixed(); }
 } else if (check == "sc_clip_clear_tower") {
@@ -353,7 +362,6 @@ if (check == "base_seats_on_bosses") {
             if (idx == 1) { ec_sc_clip(0, dx, 0.05); ec_sc_hardware(0, dx, 0.05, false); }
         }
         union() {
-            chassis_base();
             chassis();
             for (i = [0 : len(ch_strips) - 1]) if (idx == 0 || (i != 3 && i != 5)) carrier_with_payload(i);
             ec_signal_boards();
@@ -385,13 +393,60 @@ if (check == "base_seats_on_bosses") {
     // CONTACT: pushed 1 mm back toward its lowered pose, the toe meets the lock nub.
     intersection() { ctw_to_body(-1, 0.02) tower_rack(); chassis(); }
 } else if (check == "boards_clear_tower") {
-    intersection() { ec_boards(); union() { ctw_to_body() tower_rack(); ctw_to_body() tower_clamp(0); } }
+    intersection() { ec_boards(); union() { ctw_to_body() tower_rack(); ctw_to_body() tower_cap(); } }
 } else if (check == "stack_on_bosses") {
     // CONTACT: the Alta pushed down by the nominal stack gap meets the rack bosses.
     intersection() { translate([0, 0, -(ctw_stack_gap_mm() + 0.05)]) ec_board("alta"); ctw_to_body() tower_rack(); }
-} else if (check == "clamp_pads_bear") {
-    // CONTACT: the clamp pushed down by the nominal pad gap meets the top HaLow HAT.
-    intersection() { ctw_to_body(0, -(ctw_pad_gap_mm() + 0.05)) tower_clamp(0); ec_board("hrp"); }
+} else if (check == "stack_anchor_engages") {
+    // CONTACT (idx = hole 0..3): the kit standoff's M2.5 male thread (d 2.5, ctw_thread_engage()
+    // below the Alta's underside) meets the boss pilot's wall: it forms its thread there.
+    h = alta_holes[idx];
+    intersection() {
+        ctw_to_body() ctw_at_board(ctw_level_w("alta")) translate([h[0], h[1], -ctw_thread_engage()])
+            cylinder(d = 2.5, h = ctw_thread_engage(), $fn = 24);
+        ctw_to_body() tower_rack();
+    }
+} else if (check == "stack_anchor_fits") {
+    // EMPTY: the four threads' cores (M2.5 minor d 2.0) fit their pilots to full engagement depth
+    // (+0.3): the pilot is deep enough and the boss leaves the thread room.
+    intersection() {
+        for (h = alta_holes) ctw_to_body() ctw_at_board(ctw_level_w("alta"))
+            translate([h[0], h[1], -ctw_thread_engage() - 0.3]) cylinder(d = 2.0, h = ctw_thread_engage() + 0.3, $fn = 24);
+        ctw_to_body() tower_rack();
+    }
+} else if (check == "stack_margin_clear") {
+    // EMPTY: every board raised ctw_stack_margin (a stack that much taller than the ESTIMATE
+    // spacings) clears the fixed cap, the INA3221 cradle (bar at both ends of its range) and its
+    // largest board, the SMA clip and its jacks.
+    intersection() {
+        ec_boards(ctw_stack_margin);
+        union() {
+            ctw_to_body() tower_cap();
+            ina_at_clamp() ina_cradle("assembly", ina_d_min); ina_at_clamp() ina_cradle("bar", ina_d_print);
+            ec_ina_board(0, ina_board_probe[1]); ec_ina_adafruit();
+            ec_sc_clip(); ec_sc_hardware(0, 0, 0, false);
+        }
+    }
+// ---- Tower cap on the rack (fixed: bands on the post tops, back crossbar on the back wall) -------
+} else if (check == "cap_seats_on_tower") {
+    // CONTACT: lowered 0.05, the cap's finger bands meet the post tops and its back crossbar the
+    // back wall's top.
+    intersection() { ctw_to_body(0, -0.05) tower_cap(); ctw_to_body() tower_rack(); }
+} else if (check == "cap_clear_tower") {
+    // EMPTY: raised 0.02 off its seat, the cap meets nothing else of the rack: the four finger teeth
+    // stay 0.3 under their catches (less 0.02), the fingers 0.4 off the posts and catch strips.
+    intersection() { ctw_to_body(0, 0.02) tower_cap(); ctw_to_body() tower_rack(); }
+} else if (check == "cap_retained") {
+    // CONTACT (idx 0..3: -v post, +v post, back strip 0, back strip 1): lifted 0.35, that
+    // finger's tooth meets its catch (each of the four fingers holds on its own).
+    zone = idx < 2
+        ? [[idx == 0 ? ctw_x0() - 5 : ctw_x1() - ctw_post_t, ctw_u0_y - ctw_post_u[1], -10],
+           [idx == 0 ? ctw_x0() + ctw_post_t : ctw_x1() + 5, ctw_u0_y - ctw_post_u[0], 200]]
+        : [[ctw_back_finger_x[idx - 2][0], cr_plate_front - 8, -10], [ctw_back_finger_x[idx - 2][1], cr_plate_front + 0.5, 200]];
+    intersection() {
+        ctw_to_body(0, 0.35) tower_cap();
+        ctw_to_body() intersection() { tower_rack(); translate(zone[0]) cube(zone[1] - zone[0]); }
+    }
 } else if (check == "header_engages") {
     // CONTACT: the lower board's pins still overlap the upper board's socket with the socket
     // raised by hdr_engage_min, i.e. engagement >= hdr_engage_min at the modelled heights.
@@ -441,30 +496,86 @@ if (check == "base_seats_on_bosses") {
 } else if (check == "harness_pawls_bear") {
     d = hc_probe_d[idx];
     intersection() { harness_clamp("frame"); harness_clamp("bar", hc_stop(d) + 0.05); }
-// ---- Signal boards on the chassis clips (idx = sig_boards index 0..2) -----------------------------------------
+// ---- Signal boards in the chassis slots (idx = sig_boards index 0..2) -----------------------------------------
 } else if (check == "signal_boards_clear") {
     intersection() { ec_signal_boards(); chassis(); }
 } else if (check == "signal_board_captured") {
     // CONTACT: pushed toward the panel by the pocket clearance, the board meets its pocket.
     intersection() { ec_signal_board(idx, [0, sig_cl + 0.05, 0]); chassis(); }
-// ---- INA3221 cradle on the tower clamp (idx = ina_board_probe: 0 smallest, 1 largest board) ------
+} else if (check == "slot_key_rejects") {
+    // CONTACT (idx = board): the board turned headers-to-panel cannot reach its seat: at the seat
+    // its 8.5 mm pin field meets the panel / slot (sig_standoff takes only the 2.0 pin tails).
+    intersection() { ec_signal_board_reversed(idx); chassis(); }
+} else if (check == "slot_latch_holds") {
+    // CONTACT (idx = board): the bare PCB lifted sig_cl + 0.05 meets the latch hook ceilings.
+    intersection() { ec_signal_pcb(idx, [0, 0, sig_cl + 0.05]); chassis(); }
+} else if (check == "slot_side_held") {
+    // CONTACT (idx = 2 board + side): the bare PCB moved sig_cl + 0.05 along the face (side 0: -x,
+    // 1: +x) meets that side's rail / pocket wall.
+    intersection() { ec_signal_pcb(floor(idx / 2), [(idx % 2 == 0 ? -1 : 1) * (sig_cl + 0.05), 0, 0]); chassis(); }
+} else if (check == "slot_pull_held") {
+    // CONTACT (idx = board): the bare PCB pulled sig_cl + 0.05 off the panel meets the corner lips.
+    intersection() { ec_signal_pcb(idx, [0, -(sig_cl + 0.05), 0]); chassis(); }
+} else if (check == "slot_removal_clear") {
+    // EMPTY (idx = board): lid off, leads unplugged, both latch fingers spread: the board (PCB + pin
+    // field) lifted slot_lift out of its bottom pockets, pulled slot_pull into the box and lifted to
+    // the rim sweeps clear of the chassis (less its own slot), the tower and everything on it, the
+    // other signal boards and every carrier and payload except, for the Pololu (idx 2), bay B3,
+    // which hangs over it and is unhooked first.
+    b = sig_boards[idx];
+    intersection() {
+        at_face(b[1], b[2], 0) translate([0, -cr_plate_front, 0]) {
+            hull() { slot_board(idx); slot_board(idx, [0, 0, slot_lift]); }
+            hull() { slot_board(idx, [0, 0, slot_lift]); slot_board(idx, [0, -slot_pull, slot_lift]); }
+            hull() { slot_board(idx, [0, -slot_pull, slot_lift]); slot_board(idx, [0, -slot_pull, box_top - b[4]]); }
+        }
+        union() {
+            chassis_without_slot(idx); ec_tower(); ec_boards(); ec_ina(); ec_ina_board(); ec_sc_clip(); ec_sc_hardware(0, 0, 0, false);
+            for (j = [0 : len(sig_boards) - 1]) if (j != idx) ec_signal_board(j);
+            for (i = [0 : len(ch_strips) - 1]) if (!(idx == 2 && i == 2)) carrier_with_payload(i);
+        }
+    }
+// ---- Labels (embossed on the chassis panels and the tower's back wall) -----------------------------
+} else if (check == "labels_clear") {
+    // EMPTY: the chassis labels clear every carrier and payload, the tower, every board (signal
+    // boards seated in their slots: the slot labels sit in the standoff gap, 0.4 off the pin tails),
+    // the INA3221 cradle, the SMA clip, the patch, the RF leads, keep-outs, port rooms and the body;
+    // the tower labels clear the same and the chassis.
+    intersection() {
+        chassis_labels();
+        union() {
+            for (i = [0 : len(ch_strips) - 1]) carrier_with_payload(i);
+            ec_tower(); ec_boards(); ec_signal_boards(); ec_ina(); ec_ina_board(); ec_sc_clip(); ec_sc_hardware();
+            ec_patch(); ec_tower_leads(); ec_keepouts(); ec_port_room(); enclosure_body();
+        }
+    }
+    intersection() {
+        ctw_to_body() tower_labels();
+        union() {
+            chassis();
+            for (i = [0 : len(ch_strips) - 1]) carrier_with_payload(i);
+            ec_boards(); ec_signal_boards(); ec_ina(); ec_ina_board(); ec_sc_clip(); ec_patch(); ec_tower_leads();
+            ec_keepouts(); ec_port_room(); enclosure_body();
+        }
+    }
+// ---- INA3221 cradle on the tower cap (idx = ina_board_probe: 0 smallest, 1 largest board) ------
 } else if (check == "ina_cradle_seats") {
     // CONTACT: lowered 0.05, the rails and root blocks meet the clamp's long bars.
-    intersection() { ina_at_clamp(0, 0, -0.05) ina_cradle("frame"); ctw_to_body() tower_clamp(0); }
+    intersection() { ina_at_clamp(0, 0, -0.05) ina_cradle("frame"); ctw_to_body() tower_cap(); }
 } else if (check == "ina_cradle_clear_clamp") {
     // EMPTY: raised 0.02 off its seat (the long bars' tops), frame and open bar meet nothing
     // else of the clamp: saddle tabs 0.4 off the crossbar, leaves 0.4 off the bars' outer
     // faces, snap lips 0.4 under the bars.
-    intersection() { ina_at_clamp(0, 0, 0.02) ina_cradle("assembly", ina_d_print); ctw_to_body() tower_clamp(0); }
+    intersection() { ina_at_clamp(0, 0, 0.02) ina_cradle("assembly", ina_d_print); ctw_to_body() tower_cap(); }
 } else if (check == "ina_hooks_hold") {
     // CONTACT: lifted 0.45, both snap lips meet the long bars' undersides (hold-down).
-    intersection() { ina_at_clamp(0, 0, 0.45) ina_cradle("frame"); ctw_to_body() tower_clamp(0); }
+    intersection() { ina_at_clamp(0, 0, 0.45) ina_cradle("frame"); ctw_to_body() tower_cap(); }
 } else if (check == "ina_saddle_locates") {
     // CONTACT: slid 0.45 along x (idx 0: +x, the inner tab; idx 1: -x, the outer tab) the
     // saddle meets the front crossbar.
     intersection() {
         ina_at_clamp(0, idx == 0 ? 0.45 : -0.45, 0.02) ina_cradle("frame");
-        ctw_to_body() tower_clamp(0);
+        ctw_to_body() tower_cap();
     }
 } else if (check == "ina_board_clear_frame") {
     // EMPTY: board idx, resting 0.05 off the jaw face and ledge, clears the frame (jaw lip
@@ -515,7 +626,6 @@ if (check == "base_seats_on_bosses") {
             ec_ina_adafruit();
         }
         union() {
-            chassis_base();
             chassis();
             ctw_to_body() tower_rack();
             for (i = [0 : len(ch_strips) - 1]) carrier_with_payload(i);
@@ -531,11 +641,11 @@ if (check == "base_seats_on_bosses") {
         }
     }
 } else if (check == "ina_travel_clear") {
-    // EMPTY: at clamp travel -12 / 0 / +3 (idx 0..2: shorter or taller stacks) the cradle, the
-    // largest board and the Adafruit's plugged Dupont housing clear everything fixed to the
-    // chassis or the lid: base, chassis, every carrier and payload, signal boards, keep-outs,
-    // body, closed lid, bulkheads, lid cables; and the SMA clip + jacks + plugs at the same travel.
-    t = [-ctw_adjust, 0, ctw_adjust_up][idx];
+    // EMPTY: on the fixed cap (idx 0; the old clamp travel is gone with the ratchet) the cradle,
+    // the largest board and the Adafruit's plugged Dupont housing clear everything fixed to the
+    // chassis or the lid: chassis, every carrier and payload, signal boards, keep-outs, body,
+    // closed lid, bulkheads, lid cables; and the SMA clip + jacks + plugs.
+    t = sc_travels()[idx];
     intersection() {
         union() {
             ina_at_clamp(t) ina_cradle("assembly", ina_d_min);
@@ -544,7 +654,6 @@ if (check == "base_seats_on_bosses") {
             ec_ina_adafruit(0, t);
         }
         union() {
-            chassis_base();
             chassis();
             for (i = [0 : len(ch_strips) - 1]) carrier_with_payload(i);
             ec_signal_boards();
@@ -570,7 +679,6 @@ if (check == "base_seats_on_bosses") {
             cube([b[0] - ina_edge_keep[0] - ina_edge_keep[1], b[1] - 2 * ina_end_keep,
                   box_top - (ctw_shelf_z() + ctw_clamp_top_w(0) + z0)]);
         union() {
-            chassis_base();
             chassis();
             ec_tower();
             ina_at_clamp() ina_cradle("frame");
@@ -605,7 +713,6 @@ if (check == "base_seats_on_bosses") {
             }
         }
         union() {
-            chassis_base();
             chassis();
             for (i = [0 : len(ch_strips) - 1]) if (idx == 0 || (i != 3 && i != 5)) carrier_with_payload(i);
             ec_signal_boards();

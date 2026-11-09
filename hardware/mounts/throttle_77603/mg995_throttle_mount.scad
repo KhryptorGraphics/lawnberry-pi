@@ -11,9 +11,9 @@
 //
 // THE KEEPER IS ONE PART. A frame bears on the MG995's ears from above; four spring fingers
 // drop beside the cradle's side walls, and each finger's barb snaps into a window in the
-// wall's outer face, under the window's flat roof. Two crush ribs per ear row stand 0.4 mm
-// proud of the frame's underside: the keeper must be pressed down past them for the barbs to
-// pass the roofs, so once seated the ribs keep the ears pressed onto the wall tops instead of
+// wall's outer face, under the window's flat roof. One crush rib per ear stands 0.4 mm proud
+// of the frame's underside: the keeper must be pressed down past them for the barbs to pass the
+// roofs, so once seated the ribs keep the ears pressed onto the end-wall tops instead of
 // leaving the servo free to rattle in the catch play. Service: pry the four finger tails
 // outward (fingernail or a small flat blade between tail and wall) and lift the keeper off;
 // then the MG995 lifts straight out (servo_lifts_out). The previous keeper needed a crossbar,
@@ -72,9 +72,9 @@ module cradle_walls(root = 1) {
 }
 
 // ---- The MG995's provisional flange --------------------------------------------------
-// Four ears at the owner's 50.80 mm front-back pitch, reaching mg995_flange_ear_out_mm to
-// each side and resting on the side-wall tops. DESIGN CAPACITY for the keeper probes: the
-// real flange outline is TO MEASURE. Cradle frame.
+// Two ears, one on each narrow end, as wide as the case and centred on the holes at the owner's
+// 50.80 mm front-back pitch, resting on the end-wall tops. DESIGN CAPACITY for the keeper
+// probes: the real flange outline is TO MEASURE. Cradle frame.
 module mg995_flange_envelope() {
     for (sy = [-1, 1])
         translate([-mg995_flange_ear_out_mm, sy * mg995_flange_ear_offset_mm
@@ -101,13 +101,13 @@ module keeper_frame() {
             cube([mg995_body_width_mm + 2 * joint_clearance_mm,
                   mg995_body_length_mm + 2 * joint_clearance_mm, keeper_t_mm + 2]);
     }
-    // Crush ribs over each ear row: a 45-degree ridge rib_h tall along X on each side of the
-    // body, centred on the ear row.
-    for (sx = [-1, 1], sy = [-1, 1])
-        translate([sx > 0 ? keeper_rib_x0_mm : -mg995_flange_ear_out_mm + 0.2,
-                   sy * mg995_flange_ear_offset_mm, cradle_flange_z1_mm + 0.01])
+    // A crush rib across each ear: a 45-degree ridge rib_h tall along X, centred on the ear's
+    // holes, so it presses the ear onto the end wall directly below.
+    for (sy = [-1, 1])
+        translate([-mg995_flange_ear_out_mm + 0.2, sy * mg995_flange_ear_offset_mm,
+                   cradle_flange_z1_mm + 0.01])
             rotate([0, 90, 0])
-                linear_extrude(height = mg995_flange_ear_out_mm - 0.2 - keeper_rib_x0_mm)
+                linear_extrude(height = 2 * mg995_flange_ear_out_mm - 0.4)
                     polygon([[0, -keeper_rib_h_mm], [keeper_rib_h_mm + 0.01, 0],
                              [0, keeper_rib_h_mm]]);
 }

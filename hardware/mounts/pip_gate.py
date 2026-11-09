@@ -88,9 +88,7 @@ def _surface_samples(tris: np.ndarray) -> np.ndarray:
                 continue
             sel = steps == n
             t = (np.arange(1, n) / n)[None, :, None]
-            edge_points = (
-                start[sel][:, None] + t * (end[sel] - start[sel])[:, None]
-            )
+            edge_points = start[sel][:, None] + t * (end[sel] - start[sel])[:, None]
             samples.append(edge_points.reshape(-1, 3))
     return np.unique(np.round(np.concatenate(samples), 4), axis=0)
 

@@ -1,10 +1,10 @@
-// Electronics contract for the Pi 5 + Libre Alta tower and the interface parts, all held
-// bolt-free on a removable CHASSIS inside the unchanged legacy enclosure body
-// (../enclosure_body.scad: interior 169 x 128 x 180, floor top z 4.5, lid ribs down to
-// z 180.5). The chassis seats on the box's four existing floor bosses (tray_fixings) under
-// the heads of the existing box-to-arm-layer M4 bolts: keyhole slots slide under printed
-// studs clamped by those bolts, and a snap detent stops the slide. Nothing is molded into
-// the box walls; the carriers hang on French-cleat strips molded on the chassis panels.
+// Electronics contract for the Pi 5 + Libre Alta tower and the interface parts, all held on
+// ONE printed CHASSIS inside the unchanged legacy enclosure body (../enclosure_body.scad:
+// interior 169 x 128 x 180, floor top z 4.5, lid ribs down to z 180.5). The chassis plate sits
+// directly on the box's four floor-boss tops (tray_fixings), clamped there by the four existing
+// box-to-arm-layer M4 bolts through plain holes (3.5 mm under the heads, as the legacy tray).
+// Nothing is molded into the box walls; the carriers hang on French-cleat strips molded on the
+// chassis panels; the signal boards sit in keyed, labelled slots molded on those panels.
 //
 // Every number below is one of: a published dimension (source URL on the line), a DESIGN
 // value chosen here, or an ESTIMATE / TO MEASURE. No fit, load, thermal, ingress or
@@ -69,7 +69,7 @@ assert(cr_latch_strain() <= 0.015, "Carrier latch strain exceeds the 1.5 % PETG 
 assert(cr_tooth_bottom > cleat_bottom_z(), "Latch tooth must sit beside the strip, not under it");
 
 // =====================================================================================
-// Ratchet (bay strap bars and the tower clamp share the tooth form)
+// Ratchet (bay strap bars and the tower cap share the tooth form)
 // =====================================================================================
 rt_pitch = 1.5;          // DESIGN step
 rt_h = 1.2;              // rack tooth height off its face, 45-degree ramp
@@ -124,6 +124,11 @@ assert(bay_pawl_strain() <= 0.015, "Bay pawl strain exceeds the 1.5 % PETG desig
 bay_box_min = [18, bay_box_d_range[0], 20];
 bay_box_max = [bay_w_in - 0.4, bay_box_d_range[1], 80];
 // HiLetgo 30A relay reference box, board-dims §9: "size the bay for about 75 x 42 x 26" (EST).
+// No outline, holes or height are published for the owner's HiLetgo module (listing
+// https://www.amazon.com/dp/B0CHFJSNP6 gives none; hiletgo.com's 50 x 26 is the 10 A board). A
+// generic 30 A one-channel module from another seller is 72 x 40 x 24 with four d3.1 holes on
+// 44.5 x 27.5 (vendor, NOT confirmed the same board): https://abra-electronics.com/electromechanical/relays/din-rail-mounted-relay-modules/dr-rm-1-5-single-channel-din-rail-mounted-5vdc-relay-module-30a.html
+// So the relays stay in capacity bays (a genuine unknown) and this box stays an ESTIMATE.
 relay_box = [42, 26, 75];
 
 // Harness clamp: the same bay without the ledge, narrower, its bar stops closer to the
@@ -133,33 +138,53 @@ hc_w = hc_w_in + 2 * bay_post;        // 40
 hc_bundle_d = [8, 26];                // DESIGN range of the automotive harness bundle
 
 // =====================================================================================
-// Signal boards: 2x PCA9685 + Pololu #2806, held by clips molded on the chassis signal
-// panel (boards parallel to the panel, no hole positions assumed)
+// Signal boards: 2x PCA9685 + Pololu #2806, each in a keyed, labelled SLOT molded on a chassis
+// panel (board parallel to the panel, parts and headers facing into the box). A slot is: two
+// continuous side rails (x location over the whole edge), a corner pocket at each bottom corner
+// (stop, back standoff, front lip), and a latch finger outside each rail whose hook arm springs
+// over the board's top corner (two independent fingers). Corner lips only, so the parts along
+// the long edges stay free; no hole position is used.
+// KEY: the gap between the board and the panel (sig_standoff) takes the 2.0 pin tails but not
+// the 8.5 header pins, so a board turned headers-to-panel cannot reach its seat.
 // =====================================================================================
-// Adafruit #815 fab print, https://learn.adafruit.com/16-channel-pwm-servo-driver/downloads :
-// 2.45 x 0.88 in = 62.2 x 22.4 (the vendor text says 62.5 x 25.4: clones TO MEASURE).
-pca_pcb = [22.4, 62.2];               // mounted upright: x = short edge, z = long edge
+// Adafruit #815 (generic clones copy its layout: TO MEASURE): 62.5 x 25.4 x 3 overall,
+// https://www.adafruit.com/product/815 ; fab print 2.45 in = 62.2 long, holes 2.20 x 0.75 in =
+// 55.9 x 19.05 c-c, 0.13 in (3.3) in from the edges, d 2.5,
+// https://learn.adafruit.com/16-channel-pwm-servo-driver/downloads (forum caliper check:
+// https://forums.adafruit.com/viewtopic.php?t=32487). The earlier 22.4 short edge was the 0.88 in
+// hole coordinate misread as the board edge; 25.4 is used (the larger outline, so the slot fits it).
+pca_pcb = [25.4, 62.5];               // mounted upright: x = short edge, z = long edge
+pca_holes = [19.05, 55.9];            // c-c (recorded; the slot does not use them)
 pca_t = 1.6;                          // ESTIMATE (not published)
 pca_pin_h = 8.5;                      // ESTIMATE std 0.1 in header above the PCB
 pca_plug_h = 16.5;                    // ESTIMATE servo plug top above the PCB
-// Pololu dimension drawing, https://www.pololu.com/file/0J2021/pololu-4-channel-rc-servo-multiplexer-dimensions.pdf
+// Pololu #2806 dimension drawing, https://www.pololu.com/file/0J2021/pololu-4-channel-rc-servo-multiplexer-dimensions.pdf :
+// 24.6 x 24.6 x 1.02; two d2.18 holes on one edge, 2.8 from it and from each end (19.0 c-c);
+// parts 1.8 above; header pins 8.5 above and 2.0 below, shunt top 9.0.
 pol_pcb = [24.6, 24.6];
 pol_t = 1.02;
+pol_holes = [2.8, 19.0];              // edge offset, c-c (recorded; the slot does not use them)
 pol_pin_h = 8.5;                       // pins above the board top (drawing)
 pol_tail_h = 2.0;                      // pin tails below (drawing)
-sig_standoff = 3;                      // pin tails ~2.0 below the PCB (drawing, Pololu)
+sig_standoff = 3;                      // pin tails 2.0 below the PCB (drawing): 1.0 to spare
 sig_cl = 0.3;                          // board pocket clearance per side
 sig_lip = 2.0;                         // lip reach over a board face at its corners
-// Clip finger: deflects lip + clearance = 2.3 over 25 mm -> eps = 1.5*1.8*2.3/625.
+sig_rail_w = 2.0;                      // side rail between the corner pockets (x location)
+sig_label_h = 4.5;                     // DESIGN label cap height (embossed on the panel face)
+sig_label_t = 0.6;                     // DESIGN emboss height
+// Latch finger: deflects lip + clearance = 2.3 over 25 mm -> eps = 1.5*1.8*2.3/625.
 function sig_clip_strain() = 1.5 * rt_finger_t * (sig_lip + sig_cl) / pow(25, 2);
-assert(sig_clip_strain() <= 0.015, "Signal board clip strain exceeds 1.5 %");
+assert(sig_clip_strain() <= 0.015, "Signal board latch strain exceeds 1.5 %");
+assert(sig_standoff >= pol_tail_h + 0.5 && sig_standoff < pca_pin_h,
+       "Slot standoff must take the pin tails but refuse the header pins (key)");
 
 // =====================================================================================
-// Compute tower: Alta stack under the Pi 5 stack, two prints (rack + ratchet clamp)
+// Compute tower: Alta stack under the Pi 5 stack, two prints (rack + fixed cap), no ratchet
 // =====================================================================================
 // Board frame (u, v, w): u along the 85 edge from the microSD end, v from the USB-C edge,
 // w up from the PCB underside. Pi 5 drawing RP-008347,
-// https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf
+// https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf : 85 x 56,
+// holes 58 x 49 c-c, d 2.7, 3.5 in from the u = 0 edge (v offset 3.5 = (56 - 49) / 2, derived).
 pi5_pcb = [85, 56];
 pi5_holes = [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]];
 pi5_hole_d = 2.7;
@@ -177,10 +202,13 @@ cooler_xy = [63.5, 42.5];
 cooler_h = 13.7;
 cooler_uv0 = [1, 6.5];                 // ESTIMATE placement over the SoC
 // AI HAT+, https://datasheets.raspberrypi.com/ai-hat-plus/raspberry-pi-ai-hat-plus-product-brief.pdf
-// 65 x 56.5, Pi hole pattern, supplied 16 mm stacking header (passes GPIO up).
+// p.4: 65 x 56.5, holes 58 x 49 (3.5 offsets) + a third hole 16 above the bottom-right one;
+// supplied 16 mm stacking header (passes GPIO up). Hole d and PCB thickness not published.
 hatp_pcb = [65, 56.5];
 hailo_xy = [17, 17];
-// LC29H(DA), https://www.waveshare.com/wiki/LC29H(XX)_GPS/RTK_HAT : 65 x 30.5, holes 58 x 23.5.
+// LC29H(DA), https://www.waveshare.com/wiki/LC29H(XX)_GPS/RTK_HAT : 65 x 30.5, holes 58 x 23.5
+// c-c, d 2.75, 3.5 in from the edges (series drawing, which covers the DA:
+// https://www.waveshare.com/img/devkit/accBoard/LC29H-AA-GPS-HAT/LC29H-GPS-RTK-HAT-details-size.jpg).
 // Female-only 2x20 (Waveshare package list). DEFAULT stack: ONE purchased 2x20 extra-tall
 // stacking header replaces it on the LC29H so GPIO passes up to the HaLow HAT on top.
 lc_pcb = [65, 30.5];
@@ -247,9 +275,13 @@ wm_ufl_uv = [8.8, 23.3];               // card U.FL centre (from both CAD files,
 ufl_body = [3, 2.6, 1.25];             // U.FL-R-SMT-1 receptacle, u x v x h (Hirose catalog p.3)
 assert(wm_card_z + wm_card_t + max(wm_module_h, hr_ufl_h) <= hr_top_h,
        "Seeed card + U.FL exceed the HaLow HAT parts envelope");
-// Libre Computer Alta (AML-A311D-CC): 85.6 x 56.5 measured (https://bret.dk/libre-computer-alta-review-big-cottonwood);
-// Pi 3B+ layout and 58 x 49 holes ASSUMED (TO VERIFY).
+// Libre Computer Alta (AML-A311D-CC): Libre's page gives 85 x 56 x 20 and holes 58 x 49 c-c,
+// "Same as Raspberry Pi 3 Model B+" (https://libre.computer/products/aml-a311d-cc/); a review
+// measured 85.6 x 56.5 (https://bret.dk/libre-computer-alta-review-big-cottonwood): the larger
+// outline is modelled. Hole d not stated (Libre's STEP file has it): Pi 2.7 assumed. Its holes
+// now carry the stack (the kit standoffs thread into the rack bosses through them): alta_holes.
 alta_pcb = [85.6, 56.5];
+alta_holes = pi5_holes;                // published 58 x 49 pattern, Pi offsets
 alta_hs_h = 9;                         // ESTIMATE heatsink envelope: must fit under the HaLow HAT
 // GPIO headers (ESTIMATES; the 16 mm stacking header is the AI HAT+'s, per its brief).
 hdr_len = 50.8;                        // 2 x 20 at 2.54
@@ -273,21 +305,33 @@ ctw_u0_y = cr_plate_front - ctw_sd_gap;   // y of the board u = 0 edge
 ctw_v0_x = 4;                          // local x of the board v = 0 edge
 ctw_shelf_t = 4;
 ctw_boss_h = 5;                        // Alta underside clearance (ESTIMATE >= under_h)
-ctw_boss_od = 5.6;                     // inside the ~6 mm hole pad
-ctw_spigot_d = 2.3;                    // into the 2.7 hole
-ctw_spigot_h = 1.2;                    // shorter than the PCB: shear only, no bending pin
+ctw_boss_od = 5.6;                     // contact face inside the ~6 mm hole pad
+ctw_boss_root_d = 8.4;                 // DESIGN 45-degree fillet cone at the boss root (strength)
+// STACK ANCHOR (kit standoffs, no purchased fastener): the owner's M2.5 M-F kit standoffs screw
+// to each other through every board, as before; the bottom set goes male-end DOWN through the
+// Alta's holes and threads into a pilot in each rack boss (thread-forming in PETG). The stack is
+// then one rigid column anchored at its base; the cap above no longer clamps it.
+kit_thread_len = 6;                    // TO CONFIRM: M2.5 M-F standoff male thread (common 6 mm)
+ctw_pilot_d = 2.2;                     // DESIGN M2.5 thread-forming pilot in PETG (TO TRIAL on a coupon)
+ctw_pilot_h = 6;                       // pilot depth below the boss top
+function ctw_thread_engage() = kit_thread_len - board_t;   // 4.4 into the boss
+ctw_boss_wall = (ctw_boss_od - ctw_pilot_d) / 2;            // 1.7 at the top, 3.1 at the root
+assert(ctw_pilot_h >= ctw_thread_engage() + 0.5, "Boss pilot shallower than the standoff thread");
+assert(ctw_pilot_h < ctw_boss_h + ctw_shelf_t - 1, "Boss pilot breaks through the shelf");
 ctw_post_u = [61.5, 70];               // clear of HDMI/audio; x >= 15.5 clears the camera-port mouth
-ctw_post_gap = 1.2;                    // board edge to post; the boss-tab slot runs inside it
+ctw_post_gap = 1.2;                    // board edge to post (the posts bound the stack's sway in v)
 ctw_post_t = 4;
 ctw_shelf_u = [-ctw_sd_gap, 70];
 ctw_root_above_shelf = 0;              // local z origin at the shelf top
-ctw_clamp_t = 5;
-ctw_clamp_clear = hr_top_h + hr_ufl_h + 0.5;   // clamp frame above the top HaLow card + U.FL
+ctw_clamp_t = 5;                       // cap frame thickness (the cap keeps the old cap frame)
+ctw_clamp_clear = hr_top_h + hr_ufl_h + 0.5;   // cap frame above the top HaLow card + U.FL
 ctw_finger_len = 32;
-ctw_finger_tooth = 30;                 // tooth top below the clamp frame underside
-ctw_adjust = 12;                       // clamp travel below nominal (shorter stack)
-ctw_adjust_up = 3;                     // clamp travel above nominal (bay B6 sits above)
-ctw_back_finger_x = [[6, 14], [50.5, 58.5]];   // rack local x of the back ratchet strips
+ctw_finger_tooth = 30;                 // tooth top below the cap frame underside
+ctw_back_finger_x = [[6, 14], [50.5, 58.5]];   // rack local x of the back catch strips
+// The cap is FIXED at the nominal frame height (no travel): its bands rest on the post tops and
+// its back crossbar on the back wall; four fingers snap one catch tooth each. A stack up to
+// ctw_stack_margin taller than the ESTIMATE spacings still clears it (probed).
+ctw_stack_margin = 2.5;
 // Stack heights above the shelf top (functions so the probes use the same chain).
 function ctw_alta_bot() = ctw_boss_h;
 function ctw_hra_bot() = ctw_alta_bot() + board_t + s_alta_hr;
@@ -297,20 +341,22 @@ function ctw_lc_bot() = ctw_ai_bot() + board_t + s_ai_lc;
 function ctw_hrp_bot() = ctw_lc_bot() + board_t + s_lc_hr;
 function ctw_top_board() = ctw_hrp_bot() + board_t;
 function ctw_clamp_bot(dz = 0) = ctw_top_board() + ctw_clamp_clear + dz;
-function ctw_post_top() = ctw_clamp_bot(-ctw_adjust) - 0.4;
+function ctw_post_top() = ctw_clamp_bot(0);       // the cap's bands rest on the post tops
 assert(alta_hs_h <= s_alta_hr - 1, "Alta heatsink envelope does not fit under its HaLow HAT");
 assert(cooler_h <= s_pi_ai - 1, "Active Cooler does not fit under the AI HAT+");
 assert(hr_top_h + hr_ufl_h + under_h <= s_hr_pi, "Alta HaLow card + U.FL and the Pi underside collide");
 function ctw_clamp_strain() = 1.5 * rt_finger_t * rt_pass_deflection() / pow(ctw_finger_tooth, 2);
-assert(ctw_clamp_strain() <= 0.015, "Tower clamp pawl strain exceeds 1.5 %");
+assert(ctw_clamp_strain() <= 0.015, "Tower cap finger strain exceeds 1.5 %");
+assert(ctw_clamp_clear - (hr_top_h + hr_ufl_h) >= 0.5 && ctw_stack_margin <= ctw_clamp_clear - hr_top_h - 0.4,
+       "Stack margin under the fixed cap exceeds the room over the top board's parts");
 
 // Toe: the shelf runs past the back wall to u = ctw_toe_u. Its end face is the tower's lock
 // catch: a chassis plate finger's nub springs up behind it (see chassis.scad).
 ctw_toe_u = -20;
 ctw_toe_v_max = 46;                    // toe notched clear of the (-62, 52) box bolt head
 // Pedestals under the shelf, board (u, v): two mushroom studs (keyhole lock) and two pads,
-// clear of the boss flexure tabs, the airflow window and each other's 6 mm slide.
-ctw_pedestal_h = 3;                    // shelf bottom above the chassis plate top
+// clear of the bosses, the airflow window and each other's 6 mm slide.
+ctw_pedestal_h = 7;                    // shelf bottom above the chassis plate top (plate now z 14.5..18)
 ctw_studs = [[4, 28], [44, 28]];
 ctw_pads = [[29, 2.5], [29, 53.5]];
 ctw_stud_neck_d = 6;
@@ -333,45 +379,55 @@ ctw_window = [[16, 14], [36, 42]];     // shelf airflow / wiring window, board (
 // x +-15, z 85..135; camera-tower M5 bolts through the +Y wall at x +-40, z 40/90/140; lid
 // ribs (lid_rib_w wide) at y = +-52 and x = +-73 hang to z 180.5.
 ch_ceiling = 179;                      // every chassis part and payload stays below this
-// BASE: one printed U-frame (two rails over the bosses + a +Y crossbar) clamped onto the
-// boss tops by the four EXISTING box-to-arm-layer M4 bolts. It is as thick as the legacy
-// tray (3.5 mm at HEAD), so those bolts keep their grip length. Four hooks stand on it.
-cb_t = 3.5;                            // = HEAD's legacy tray_thickness under these bolt heads
-cb_rail_x = [54, 70];                  // |x| span of each rail
-cb_y = [-58.5, 60];
-cb_bar_y = [44, 60];                   // +Y crossbar (the -Y side stays open over the glands)
-cb_hooks = [[-60, -40], [60, -40], [-60, 20], [60, 20]];
-cb_hook_post = [6, 6];
-cb_hook_lip = 3.8;
-cb_hook_top = 3;                       // lip top above the chassis plate top
-// Base detent: a finger in the +X rail, thinned from the top, with a nub that pops up into
-// the chassis plate's detent hole at the seat (release: press the nub through the hole).
-cb_det_xy = [62, -9];
-cb_det_w = 5;
-cb_det_root_y = -36;
-cb_det_t = 2.0;
-cb_det_nub_d = 3.5;
-cb_det_engage = 2.0;                   // nub top above the chassis plate underside
-function cb_det_strain() =
-    1.5 * cb_det_t * (cb_det_engage + 0.2) / pow(cb_det_xy[1] - cb_det_root_y, 2);
-assert(cb_det_strain() <= 0.015, "Base detent strain exceeds 1.5 %");
-bolt_head_d = 9;                       // ESTIMATE M4 washer (DIN 125 OD 9) envelope (TO MEASURE)
-bolt_head_h = 4.8;                     // ESTIMATE washer 0.8 + M4 head 4 (TO MEASURE)
-// CHASSIS plate on the base: lowered 6 mm +Y of its seat (the hooks rise through its
-// windows), slid -Y under the hook lips; the base detent then stops it sliding back.
-ch_seat_z = tray_bottom_z + cb_t;      // 18: plate underside on the base top
-ch_plate_t = 4;
-function ch_top() = ch_seat_z + ch_plate_t;
-ch_slide = 6;
+// CHASSIS (ONE print, base merged): the plate lies directly on the four boss tops and the four
+// EXISTING box-to-arm-layer M4 bolts clamp it there. It is as thick as the legacy tray (3.5 mm
+// at HEAD), so the bolts keep their grip length. Ribs on the plate top stiffen it between the
+// bosses; 45-degree fillets run along each panel foot.
+// BOX BOLTS FLIPPED (2026-11-03): each bolt goes UP from under the arm layer (head + washer
+// there, where the nuts used to be) into a plain M4 hex nut held in a hex collar on the plate
+// over its boss; the nut bears on the plate top. Its pocket is the lid nuts' pocket
+// (enclosure_common lid_nut_pocket_*) with three crush ribs: the bolt draws the nut in once,
+// at the first install with the chassis empty (set in the plain mouth over the ribs, so it
+// cannot spin), and the ribs keep it there with the bolt out.
+// So the box comes off the mower by undoing four bolts from below; nothing inside is unhooked.
+// (With the head inside, every carrier and board over a bolt had to come off first: the tool
+// path cannot be opened through them, see README § Box removal.)
+ch_seat_z = tray_bottom_z;             // 14.5: plate underside on the boss tops
+ch_plate_t = 3.5;                      // = HEAD's legacy tray_thickness under these bolts
+function ch_top() = ch_seat_z + ch_plate_t;   // 18
+ch_bolt_hole_d = tray_fixing_d;        // M4 clearance (the box floor's own bolt hole)
+box_nut_af = 7;                        // ISO 4032 M4 plain hex nut, across flats (= the lid nuts)
+box_nut_h = 3.2;                       // its height (TO MEASURE the nuts used)
+box_nut_pocket_d = lid_nut_pocket_d;   // 8.5 across corners: M4 hex 7 AF + FDM allowance
+function box_nut_pocket_af() = box_nut_pocket_d * cos(30);   // 7.36
+ch_nut_collar_h = lid_nut_pocket_depth;  // 3.6: pocket floor = plate top, nut top 0.4 under the rim
+ch_nut_collar_d = 11;                  // overlaps the rib cut round each bolt (box_mount_access_d 10)
+ch_nut_crush = 0.2;                    // CALIBRATION: crush-rib bite per rib on a 7.00 AF nut. Raise
+                                       // it if a nut falls out with the bolt removed; lower it if
+                                       // the bolt cannot draw the nut in
+ch_nut_rib_w = 1.2;                    // crush-rib width along its flat
+ch_nut_lead = 1.2;                     // plain hex mouth over the ribs: a nut set in it is keyed
+                                       // (7.36 vs 7.00 AF) before the bolt draws it down the ribs
+bolt_tip_max = 6;                      // DESIGN room for the bolt end above the seated nut: M4 x 35
+                                       // with one 0.8 washer under the head stands 5 above it (stack
+                                       // 26 + washer 0.8 + nut 3.2 = 30), 1 spare for tolerance
+ch_rib_h = 4;                          // DESIGN plate ribs, z 18..22 (under the 25 shelf bottom)
+ch_rib_w = 3;
+// Ribs [x0, y0, x1, y1] (body): a +Y edge rib broken round the +Y bolts' nut collars
+// (box_mount_access_d), an x rib between the gland keep-outs and the tower, two y ribs from the
+// -Y panel to it between the glands, and a y rib +X of the tower.
+ch_ribs = [
+    [-80.5, 58.5, -68, 61.5], [-56, 58.5, 56, 61.5], [68, 58.5, 80.5, 61.5],
+    [-80.5, -21, 80.5, -18],
+    [-21.5, -60, -18.5, -21], [18.5, -60, 21.5, -21],
+    [28, -18, 31, 54.5],
+];
+ch_fillet = 2.5;                       // DESIGN 45-degree fillet along each panel's inner foot
 ch_x = [-83.5, 83.5];
-ch_y = [-63, 57.5];
+ch_y = [-63, 61.5];                    // no slide any more: the plate runs to 2.5 off the +Y wall
 ch_corner_r = 5;                       // box inner corners are r 4
-ch_edge_chamfer = 1.5;                 // 45-degree chamfer on each hook window's +Y top edge
-ch_hook_cl = 0.2;
-ch_head_hole_d = bolt_head_d + 0.6;
-ch_det_hole_d = cb_det_nub_d + 0.8;
 // Tower lock finger: cut in the plate under the toe's end, thinned to ch_lock_t from the
-// top, flexing DOWN (the base's -X rail is windowed under it). Its nub stands
+// top, flexing DOWN into the free space under the plate. Its nub stands
 // ch_lock_engage above the shelf bottom, 0.4 behind the toe's end face. The lowered tower's
 // toe presses it down; after the 6 mm slide it springs up behind the toe. Release: press
 // the nub down, slide the tower -X.
@@ -389,12 +445,11 @@ assert(ch_lock_strain() <= 0.015, "Tower lock finger strain exceeds 1.5 %");
 ch_panel_t = 3;
 ch_face_x = 80.5;                      // +-X panels' inner faces
 ch_face_y = -60;                       // -Y panel inner face
-ch_side_y = [-12.5, 56.6];             // side panels' y range (bays B1-B5 end at y -13)
+ch_side_y = [-12.5, 60.6];             // side panels' y range (bays B1-B5 end at y -13)
 ch_my_top = 160;
 ch_mx_top = 160;
 ch_px_top = 169;                       // under the lid post socket (z >= 170)
-ch_vent_cut = [[9, 17], [41, 43]];     // +X panel slot round the breather [y0, z0], [y1, z1]
-ch_vent_plate_x = 76;                  // plate edge under the breather fitting (y 12 .. 38.5)
+ch_vent_cut = [[17, 17], [39, 43]];    // +X panel window round the breather fitting [y0, z0], [y1, z1]
 ch_gland_hole_d = 26;
 ch_gland_notch_z = 31;                 // -Y panel notched over each gland keep-out (to z 30.5)
 // Strips on the chassis panels: [face, root_z, start, len]. Face "-Y": the back panel,
@@ -405,7 +460,7 @@ ch_strips = [
     ["-Y", 50, 28, 50],      // 0 bay B1   seated ledge bottom 31.03 (gland keep-out 30.5)
     ["-Y", 50, 83.5, 50],    // 1 bay B2
     ["-Y", 133, -29, 50],    // 2 bay B3   seated ledge 114.03: over the Pololu, under the -X antenna
-    ["-Y", 147, 27, 50],     // 3 bay B4   seated ledge 128.03: over the tower clamp's finger band
+    ["-Y", 147, 27, 50],     // 3 bay B4   seated ledge 128.03: over the tower cap's finger band
     ["-Y", 128.5, 83, 50],   // 4 bay B5   seated ledge 109.53: over B2's relay, under the +X antenna
     ["-X", 147, 0, 50],      // 5 bay B6   over the tower's -X end
     ["-Y", 50, -43, 40],     // 6 harness clamp (seated feet from z 31.03)
@@ -421,12 +476,16 @@ lay_bays = [
     ["B6", 5, "battery-to-USB-C (Alta)", 47.5],
 ];
 lay_harness = 6;
-// Signal boards: [name, face, start, bx, bz, size, thickness]; holder frame = cleat frame
-// of that face (bx along the face from `start`, bz absolute z).
+// Signal boards: [name, face, start, bx, bz, size, thickness, label lines]; holder frame = cleat
+// frame of that face (bx along the face from `start`, bz absolute z). Each slot spans
+// [bx - sig_slot_margin, bx + w + sig_slot_margin] along its face. The label is embossed on the
+// panel face INSIDE the slot, behind the board (read it with the slot empty, at install), in the
+// board's standoff gap and clear of its pin tails.
+sig_slot_margin = sig_cl + sig_rail_w + 0.6 + rt_finger_t;   // 4.7: rail, gap, latch finger
 sig_boards = [
-    ["PCA9685 (Pi)", "+X", 56, 5.2, 102, pca_pcb, pca_t],
-    ["PCA9685 (Alta)", "+X", 56, 37.5, 102, pca_pcb, pca_t],
-    ["Pololu 2806", "-Y", -43, 7.7, 85, pol_pcb, pol_t],
+    ["PCA9685 (Pi)", "+X", 56, 1.5, 102, pca_pcb, pca_t, ["PCA9685 PI", "0X41 STEER"]],
+    ["PCA9685 (Alta)", "+X", 56, 37.3, 102, pca_pcb, pca_t, ["PCA9685 ALTA", "THROTTLE"]],
+    ["Pololu 2806", "-Y", -43, 7.7, 85, pol_pcb, pol_t, ["2806", "MUX"]],
 ];
 // Tower placement: board u -> body +X, v -> body +Y; u = 0 at x ctw_tx, v = 0 at y ctw_ty.
 ctw_tx = -46;
@@ -465,7 +524,7 @@ assert(patch_channel[1][0] - patch_channel[0][0] >= 2 * patch_bend_r + patch_cab
 // RF service joints (owner decisions 2026-11-01 / 2026-11-02): two HaLow antennas on N
 // bulkheads at the lid's back corners (-X feeds the Alta, +X the Pi 5) and the GNSS SMA jack in
 // the lid (../antenna_mount.scad). The lid separates from the boards at THREE SMA joints on a
-// printed clip riding the tower clamp (sma_clip.scad): to open the lid, lift it ~100 mm and
+// printed clip riding the tower cap (sma_clip.scad): to open the lid, lift it ~100 mm and
 // unscrew the three joints with an 8 mm spanner; the fragile U.FLs stay mated.
 //   TOWER side (tower-borne, mated once at stack build, never unplugged in service): a U.FL
 //   (IPEX MHF I) plug -> SMA-female bulkhead lead per radio, its jack held face-up in the clip.
@@ -493,7 +552,7 @@ sc_joints = [[25, 3.2], [33.2, 27.6], [37, 44.5]];
 sc_names = ["Pi HaLow", "GNSS", "Alta HaLow"];
 sc_barrel_dir = [90, 0, 180];
 sc_sweep_dir = [180, 200, 210];
-// Heights above the clamp frame's top Zc (clamp travel t moves the clip and everything on it).
+// Heights above the cap frame's top Zc (clamp travel t moves the clip and everything on it).
 sc_plate_z = [28.6, 33.6];             // clip plate; each jack's land is its top gn_land_t
 sc_face_z = sc_plate_z[1] - gn_land_t_mm() + gn_thread_len_mm();   // jack (mating) face: 42.0
 function sc_nut0_z() = sc_face_z - gn_plug_overhang_mm();          // plug nut open end: 38.57
@@ -521,7 +580,7 @@ sc_hand_top = 60;                      // descent column top above the box rim (
 assert(sc_sw_slab[0] >= sc_nut0_z() && sc_sw_slab[1] <= sc_nut0_z() + ra_nut_len,
        "Spanner slab leaves the plug's coupling nut");
 assert(sc_sw_slab[1] - sc_sw_slab[0] >= 5.5, "Spanner slab thinner than a 5.5 mm head");
-// Clip (sma_clip.scad; body x/y, z above Zc). It sits on the front crossbar of the clamp frame
+// Clip (sma_clip.scad; body x/y, z above Zc). It sits on the front crossbar of the cap frame
 // (x 15.5..24) and on both finger bands (x 17.5..22) beyond the long bars; jaw pairs straddle
 // the two bands, their inner faces sc_jaw_cl off the band sides and the frame's +-Y faces; a
 // snap leaf on the crossbar's +X face hooks under it.
@@ -729,7 +788,7 @@ assert(gj_u_z() - coax_d / 2 >= gj_u_floor, "GNSS jumper U corridor too shallow 
 // (config/hardware.yaml; the Pi's PCA9685 is strapped to 0x41, config/tractor.yaml); sense
 // leads from the external 30 A/75 mV (solar) and 50 A/75 mV (battery) shunts. The owner's
 // module is NOT known, so the holder is a CAPACITY cradle (ina_holder.scad): one print takes
-// any board inside the ranges below. It snaps onto the tower clamp's ladder frame (board flat,
+// any board inside the ranges below. It snaps onto the tower cap's ladder frame (board flat,
 // parts up, directly under the lid) and rides with the tower.
 // Common outlines (long x short side):
 //   Adafruit #6062: 38.354 x 22.86, EAGLE outline (layer 20) of
@@ -741,6 +800,8 @@ assert(gj_u_z() - coax_d / 2 >= gj_u_floor, "GNSS jumper U corridor too shallow 
 //   Purple / black CJMCU-3221 ("MCU-3221"): 38.3 x 31.7 (vendor; also "PCB size 38*32"),
 //     https://www.jh-electronica.com/mcu-3221-ina3221-three-way-i2c-output-current-power-monitor.shtml
 //     Holes, headers, terminals and thickness: TO MEASURE.
+//     Listings disagree on holes: 38.6 x 31.6 with two M3 (https://www.ebay.com/itm/404689130353,
+//     search snippet), ~38 x 32 with four (https://ifuturetech.org/product/mcu-3221-ina3221-three-way-i2c-output-current-power-monitor/).
 //   yesyes INA3221-R010: 30 x 26, http://www.yesyes.info/index.php/electronics-products/ina3221-rnone/
 //   SwitchDoc Labs Grove/pin INA3221: no outline on the reachable vendor pages (TO MEASURE).
 // Cradle frame of the board: ACROSS = body x (the jaws close on the two LONG edges), ALONG =
@@ -785,11 +846,11 @@ ada_tb_pads_y = [16.2, 18.1];          // ESTIMATE pads under the terminal-block
 assert(ada_hdr[0][1] - ina_shoe_lip >= ina_part_cl, "Shoe lip within 0.4 mm of the Adafruit header");
 assert(ina_board_adafruit[0] - ada_tb_y[1] - ina_lip >= ina_part_cl,
        "Jaw lip within 0.4 mm of the Adafruit terminal blocks");
-// Cradle (body x/y; z above the clamp frame's top face).
-ina_yc = ctw_ty + hatp_pcb[1] / 2;     // 21.65: board centre line = clamp frame centre line
+// Cradle (body x/y; z above the cap frame's top face).
+ina_yc = ctw_ty + hatp_pcb[1] / 2;     // 21.65: board centre line = cap frame centre line
 ina_jaw_x = -29.5;                     // fixed jaw face (board's near long edge); bay B6 ends at x -33.9
 ina_jaw_t = 2.5;
-ina_z_board = 3.0;                     // PCB underside (tails hang into the clamp frame's opening)
+ina_z_board = 3.0;                     // PCB underside (tails hang into the cap frame's opening)
 ina_z_top = 8.0;                       // cradle top plane (it prints upside down on this plane)
 ina_cl = 0.3;                          // lip underside above the modelled PCB top
 ina_ledge_z0 = 1.5;
@@ -840,7 +901,7 @@ assert(ina_pawl_strain() <= 0.015, "INA3221 jaw pawl strain exceeds 1.5 %");
 assert(ina_leaf_strain() <= 0.015, "INA3221 shoe leaf strain exceeds 1.5 %");
 assert(ina_hook_strain() <= 0.015, "INA3221 cradle snap strain exceeds 1.5 %");
 // The INA3221's I2C lead (4-wire Dupont from the plugged header housing to the Pi's I2C bus at the
-// +X panel), envelope agreed with the radio side 2026-11-02 (body x/y, z above the clamp frame's
+// +X panel), envelope agreed with the radio side 2026-11-02 (body x/y, z above the cap frame's
 // top; it rides the clamp): up the column over the header housing, +X between the SMA clip's Pi
 // and GNSS joints, down the loft beside the +X panel. ESTIMATE route; the radio parts keep clear.
 ina_i2c_run = [

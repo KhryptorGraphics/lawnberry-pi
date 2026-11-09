@@ -14,15 +14,15 @@
     "common.scad": "2a0f359d5644435f41328f5b137b85b175e604646dc85bec6dcc45a2b0322648",
     "electronics_rail.scad": "3e136dae020c2bbafd31051c151632bbd2875b0b27fa2fc4bf88a6559355d3b1",
     "enclosure_body.scad": "46e43183eed45114fbe0300311b85611d8dc232990a74224596cb08d39b01be9",
-    "enclosure_common.scad": "021d23a573460d9f38605d5258391016a8866dedf25c305c2e9bc7c0ae3518c4",
+    "enclosure_common.scad": "d7ac801fb7a25e6f26ed115e548fb0a1e28df2fd69284b299931c66219f1454d",
     "enclosure_lid.scad": "373e827ada46a48500076a7f07d0969d1df2d113ab6144c1e008b804d7ce009d",
     "estop_bracket.scad": "ee007ceb2bf31e109cc799e1b025250d833401b048209d2e2d1f259f8ae0b7b2",
     "estop_contact_cover.scad": "1524aa425ecbe415b1f7f2b09144cb3fdf0c8e4519e523a2a258c5a40438c8f3",
-    "fit_checks.scad": "e59fc54208738539e42bbfc3b866d86923714c31edb40083d736c3181b3f223b",
+    "fit_checks.scad": "325ac8850073930073e61271a12992063409ca8761f179a3568d95bda6970074",
     "hitch_arm_layer.scad": "0d456198db11edf8e0615835649db6453d485cbb715d7fbfbcb5e95b615523bf",
     "lapbar_four_bolt_clamp.scad": "15aa537465ca80aa638de890f8c17ac1f04fed0494de64ae01a949660ac8bed8",
-    "pip_rod_joints.scad": "b0a76d4690a0aba4c6e3113653bbf832ffbe8992971c55c6164eb320d143eaf0",
-    "pushrod.scad": "bfad7ae74ae2d20bafff3ea6feea248d33e88fcd680daadfb16ef8121d124361",
+    "pip_rod_joints.scad": "b6e9c4969cba423e6be83c7b8fe9f59116f237fd3ff51523c554d67e54cc92ac",
+    "pushrod.scad": "17703cf7f8e516ce6175040416f92f35fa8aba0566781445cdec75cf751b366e",
     "sensor_carrier.scad": "7ca3da27ecd6e52e6e4166445839d0bf4abc174977433ddaea9bf77993fe4f22",
     "servo_pushrod_adapter.scad": "9c40087f53a80e3d0987d672c254678aee720914ddb1e03a06783ccb3413a334",
     "throttle_servo_mount.scad": "845323450be95a5295516dcd7c301dc282ef37b328d174f4fda1a6018253686d"
@@ -51,7 +51,7 @@
         8.0
       ],
       "volume_mm3": 490977.64,
-      "stl_sha256": "1bb3040e73b962bd929f5a69df35c843d38dbcb03378196fbaf2734746b1d9d4",
+      "stl_sha256": "a0bad6a8065220e4f8a44611b19c00d1165c3bd2056b1761738809680ed15fa1",
       "mesh_sha256": "1504b81b5cc85bedd4f97fce8fe1185be4281c23c2ddb3225910123b53dd9024",
       "source": "hitch_arm_layer.scad",
       "parameters": {
@@ -81,7 +81,7 @@
         88.0
       ],
       "volume_mm3": 890762.133,
-      "stl_sha256": "5fb783e8b1b3caaf10845379c5e03763621f254c80e445afd62b436d43ab1067",
+      "stl_sha256": "fc6324a1984ef5145bb46d4149569a4b99b56e3fda38d0a316a44ee5f26f9219",
       "mesh_sha256": "0a357cde98ea2b78954d1768ad26156578e059975139a07ab85dff7b02e0cf34",
       "source": "hitch_arm_layer.scad",
       "parameters": {
@@ -111,7 +111,7 @@
         88.0
       ],
       "volume_mm3": 890762.144,
-      "stl_sha256": "d7e569ef7c6c7910d320716611ed75080d26478c07caa2a0bea9b836ca30ff52",
+      "stl_sha256": "01af16f47cfd59e247a752ce2869744d7c7a396b98f3d7907d4b7eb71f0d9f0a",
       "mesh_sha256": "16d85e7dd25334056c872638b9ea04e1b0fe507b79e011e358f130dcdba2198c",
       "source": "hitch_arm_layer.scad",
       "parameters": {
@@ -125,24 +125,24 @@
       "consistent_winding": true,
       "bounds_mm": [
         [
-          8.370717097250235e-08,
+          8.370715676164764e-08,
           0.0,
           -3.1016186841092974e-10
         ],
         [
-          105.26025390625,
+          132.91302490234375,
           88.0,
-          279.4429016113281
+          403.39581298828125
         ]
       ],
       "size_mm": [
-        105.26,
+        132.913,
         88.0,
-        279.443
+        403.396
       ],
-      "volume_mm3": 415179.349,
-      "stl_sha256": "b40d9b4d57673241009b19646bfd78edb46dd63badbe17d5452974a7117cc3fd",
-      "mesh_sha256": "c805e27f8b924eddba15e89887c80319c9a4614b0b991d41638889ddb3965074",
+      "volume_mm3": 559667.282,
+      "stl_sha256": "7aa98c5cd60e3e76c6689a3603be268ec3869d58634d3395d534391dede2a452",
+      "mesh_sha256": "578e809e17dd2bba96f08cf738b1061ab5e6e20c6602c09ff59fb47ae9962014",
       "source": "hitch_arm_layer.scad",
       "parameters": {
         "arm_part": "head_left"
@@ -160,19 +160,19 @@
           -3.1016186841092974e-10
         ],
         [
-          105.26025390625,
+          132.91302490234375,
           88.0,
-          279.4429016113281
+          403.39581298828125
         ]
       ],
       "size_mm": [
-        105.26,
+        132.913,
         88.0,
-        279.443
+        403.396
       ],
-      "volume_mm3": 415179.379,
-      "stl_sha256": "d9daf1e758603124c0c5c689afc407f89ba97f6bec65b4d64dde5b7e775a195e",
-      "mesh_sha256": "d9eeac0dc5ec2e61ea58ae2c5ca3b9c90dd704abfc06d32ebd3076d2ed520912",
+      "volume_mm3": 559667.401,
+      "stl_sha256": "bde2f1c4e728be525faea584901b3ffb6b62fceb02b65e6d25e9843c663650d0",
+      "mesh_sha256": "155cd95863f820101e2de3f6044d8b1215b3bcff853787e87c1155ef5ddb1e41",
       "source": "hitch_arm_layer.scad",
       "parameters": {
         "arm_part": "head_right"
@@ -201,7 +201,7 @@
         4.0
       ],
       "volume_mm3": 12730.797,
-      "stl_sha256": "8463be8b74efa92c96845cebb357092997d1c93b160c26f15c22a34d9f95497a",
+      "stl_sha256": "c423dbbd9408867cbcbcf3d3feb184bb4de6a7b1299c9b4f6ddcec4ceb8b6020",
       "mesh_sha256": "799e13a5b9ad3337651d4c42d84f7c3646dc2c39e06991a1ef262d2c0d2fa4ad",
       "source": "hitch_arm_layer.scad",
       "parameters": {
@@ -231,7 +231,7 @@
         60.0
       ],
       "volume_mm3": 41018.514,
-      "stl_sha256": "f01feb6b4c2ddfd0a5bc5977b07bdaeb0de3dda6309e7a38f1a6a73d009ba7e2",
+      "stl_sha256": "05fd9503f9e3c3e2ba8ff77ae68f137ceff3013edadf2c82618340131ace5d32",
       "mesh_sha256": "530ab8898f6b8c09d89c0a9f05e6f143600f098db87610b95ab3d969fb735fc2",
       "source": "arm_support.scad",
       "parameters": {
@@ -262,7 +262,7 @@
         60.0
       ],
       "volume_mm3": 48300.205,
-      "stl_sha256": "22d6f3db1d12cfa56e9ca870c799ba6ef0661cb731b14e67f20f56ebf8b4c8ad",
+      "stl_sha256": "a560ff15bcfb7c2cc8a0d2fb27c247da68309fe235bc4629c231ea89095fe3d3",
       "mesh_sha256": "5cfa1decb7635b89f791e9613b08a20230e37da74138e5fda5c1de719f1daa82",
       "source": "arm_support.scad",
       "parameters": {
@@ -293,7 +293,7 @@
         60.0
       ],
       "volume_mm3": 53761.469,
-      "stl_sha256": "d082bbddbbf1cd7fd9c9ab18bae485a1f8266ef55c07c5f29efb88594cc61fab",
+      "stl_sha256": "9d3b1cabb2117f346f516bc3ca90b71b9dfe73734f760bd05db50bbb4686bcde",
       "mesh_sha256": "cced3d0f72d138fa35a0dc9a96b81e0af499821c7f258639475c59a612a98a73",
       "source": "arm_support.scad",
       "parameters": {
@@ -324,7 +324,7 @@
         60.0
       ],
       "volume_mm3": 41018.513,
-      "stl_sha256": "f64995150a7cf72fba8c038cfd56b29e64ed044a665cb36e09f34b94424470d2",
+      "stl_sha256": "fcded888334e202933aa8bc89be9ab2359014f7d7553856f70012acd6da4ffa0",
       "mesh_sha256": "b7e12e55ed82bae5c2b461d7dfba5158403b6bb77fd1d9a41e833d6b9a88332b",
       "source": "arm_support.scad",
       "parameters": {
@@ -355,7 +355,7 @@
         60.0
       ],
       "volume_mm3": 48300.201,
-      "stl_sha256": "7462b3fd5313391a551c582bea4cc60666791669b840708e2a1e3d7ff87c9eec",
+      "stl_sha256": "f9aa67440f20ac119809d84ca05d55717b30ef8f18f4a8ea4456480fda91e5e5",
       "mesh_sha256": "dd3611127ee1827fc81f65e88f1e13a66e195b85c5eee32bd733dd7960bf90e5",
       "source": "arm_support.scad",
       "parameters": {
@@ -386,7 +386,7 @@
         60.0
       ],
       "volume_mm3": 53761.473,
-      "stl_sha256": "0839929327cb1e3fa46c9f41a9b23abf3b4b48a39190a2fb8006d7147c6c241e",
+      "stl_sha256": "fc0e65c16066e12d122b6e5ded6ba87db68da25cc95d60dc0508191b14ca59fa",
       "mesh_sha256": "34a53203f24a1646e48cc60c6762097ce6d04507bdc274f750cd7c7a0ec89f45",
       "source": "arm_support.scad",
       "parameters": {
@@ -417,7 +417,7 @@
         28.2
       ],
       "volume_mm3": 110949.27,
-      "stl_sha256": "bf074da2ef08fe0caac11fcfb12fee0744341cc8cac69ec387611689f4c889d0",
+      "stl_sha256": "56e6f4eae172618d402eafe33d6613410cd3954dfe9fbd7f97db78f5cc611ee9",
       "mesh_sha256": "fbcfe9936b157d13a54a5b4faea4599524f921dbe56f98170c4f437fdc6fdcf3",
       "source": "lapbar_four_bolt_clamp.scad",
       "parameters": {
@@ -447,7 +447,7 @@
         28.2
       ],
       "volume_mm3": 111611.892,
-      "stl_sha256": "4753e272ef4d1dd8e62015adfed8fea2d9780fa95ab34671e8f6571b0c861b13",
+      "stl_sha256": "778dbad2c587fe15a9aed4e2822c377a0b9685b7e7518a5b8075ab67ee2a447d",
       "mesh_sha256": "dbb10bacd73406d4ae7b79ad5daf703b3d0a23ec28583c9c3f854578dd632ae6",
       "source": "lapbar_four_bolt_clamp.scad",
       "parameters": {
@@ -508,7 +508,7 @@
         20.1
       ],
       "volume_mm3": 17580.856,
-      "stl_sha256": "4f30a2ecf6a8e453d9e2e93219158edd1bbebab50751d4e48ba9d1fd65df6985",
+      "stl_sha256": "d095b9c977ec50e6deb8036bf9bb7f9cdef9f6df0fae38962c5b772bfa7f4bd0",
       "mesh_sha256": "7e908e15b73e5e4bad07f707ecce7830f46cf60b73b1ae1d1fe151496754e697",
       "source": "lapbar_four_bolt_clamp.scad",
       "parameters": {
@@ -570,7 +570,7 @@
         20.1
       ],
       "volume_mm3": 10330.16,
-      "stl_sha256": "3826b8587f56b5f7f4275129f6870ff362add8a8a1cfd9341e907f6a2928a94d",
+      "stl_sha256": "cded8884df14dd4c833141bc459ea86dae72c36b0561ae2ef929697031c3faa8",
       "mesh_sha256": "6fcc132b4ddda35bcc69b93e8c3365fdae27181826e5e70c4f5e657775efa340",
       "source": "lapbar_four_bolt_clamp.scad",
       "parameters": {
@@ -610,7 +610,7 @@
       }
     },
     "pushrod_servo_end": {
-      "triangles": 1140,
+      "triangles": 1936,
       "connected_solids": 2,
       "watertight": true,
       "consistent_winding": true,
@@ -623,17 +623,17 @@
         [
           20.0,
           64.0,
-          446.2449035644531
+          468.240234375
         ]
       ],
       "size_mm": [
         40.0,
         84.0,
-        446.245
+        468.24
       ],
-      "volume_mm3": 322229.906,
-      "stl_sha256": "b98f0f8a48d9b952efb14ce816801b1ee663684f7b6975ffdb02f8578522043a",
-      "mesh_sha256": "95f5049336e55a5fdc1d5cff5473165884a92f9842398a71d19c03fbdeac288e",
+      "volume_mm3": 330500.747,
+      "stl_sha256": "0a25c9e8401acf3ffa6e637742ef5dc003856fc6b7ac37a2c5ac08943aed4a0c",
+      "mesh_sha256": "d6db4007cf8a32c101a0ded02bc2357c26c8cf78bb2500b7ea44d9ee7e487678",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
       "pip_droop_area_mm2": 0.0,
@@ -643,7 +643,7 @@
       }
     },
     "pushrod_sleeve": {
-      "triangles": 892,
+      "triangles": 1704,
       "connected_solids": 2,
       "watertight": true,
       "consistent_winding": true,
@@ -664,9 +664,9 @@
         84.0,
         406.0
       ],
-      "volume_mm3": 323488.26,
-      "stl_sha256": "b49768b57f380e2d9d1f96ae326dd424a69371106637551ba68e7a8f5d9febfe",
-      "mesh_sha256": "53a0bdcbfee7971d45c107cf87bc41b8317eb575abf3a5b4368dd2ec567adb83",
+      "volume_mm3": 304203.031,
+      "stl_sha256": "be2cb42c35ad775818dafea0d9e067e6811dfb62e0dde7ea26c1207a07f58c7a",
+      "mesh_sha256": "81c632c352493522ed3002a971b83dc1b12e42aca301c14c4cc81b690dcfe1af",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
       "pip_droop_area_mm2": 0.0,
@@ -687,19 +687,19 @@
           7.629394644936838e-07
         ],
         [
-          396.2449035644531,
-          17.656612396240234,
+          396.240234375,
+          17.586528778076172,
           29.099998474121094
         ]
       ],
       "size_mm": [
-        396.245,
-        32.207,
+        396.24,
+        32.137,
         29.1
       ],
-      "volume_mm3": 284946.235,
-      "stl_sha256": "b00a0cbd60fb959744151364f594c43dd8a59c7a7892a104f80b8345e5795c28",
-      "mesh_sha256": "141656b5e96f02941b4653d2e8ad267099d6085386d547ecf92fdd1c9e2ee1dd",
+      "volume_mm3": 284944.673,
+      "stl_sha256": "70dd76b33f0d255d92898edfaf8f78afe52c4f94700720ae95d213adde8df841",
+      "mesh_sha256": "80a87811066b7c0c10a855f4cfee95cf9ce98cf65c7d7efc982ca03374356b11",
       "source": "pushrod.scad",
       "parameters": {
         "rod_part": "inner"
@@ -799,7 +799,7 @@
       }
     },
     "pushrod_joint_coupon": {
-      "triangles": 944,
+      "triangles": 1740,
       "connected_solids": 2,
       "watertight": true,
       "consistent_winding": true,
@@ -820,9 +820,9 @@
         84.0,
         115.0
       ],
-      "volume_mm3": 126294.433,
-      "stl_sha256": "230485732c1293f830f1bca7fef9e3bfeaa81f8e66f88b96ed9f58e7789dca0a",
-      "mesh_sha256": "9cd1aa49af0531c45f99618160a6797112b61f1ff94db9784cd361b6991f93ed",
+      "volume_mm3": 119166.837,
+      "stl_sha256": "a985475bef875e604b5daaed40fb54d3ce66d0c950baf765d29db071afb84f8d",
+      "mesh_sha256": "4f41b657e4a02018200033a5a4535248b376e4a3674dd5004dc557c10c25be73",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
       "pip_droop_area_mm2": 0.0,
@@ -854,15 +854,15 @@
         100.0
       ],
       "volume_mm3": 107051.069,
-      "stl_sha256": "c4f3f5bb4acdc0a7fc7c6ed74a5cfc0c78b300c6fb7b19178217d24ee5474f0d",
-      "mesh_sha256": "bf7c3c9999eadc4f7298e0cda4f549f52d4e902fedc9e56fd69c81e6a4ef547f",
+      "stl_sha256": "4d2bfb2b1701e4d5adfb19cad2b65fa85960fe776a73faee43dd75f1d55ae4ad",
+      "mesh_sha256": "8f4f119bcbf92586eb62b361d0b59d2613e999dfe096f4eaca0fcd6041f06233",
       "source": "pushrod.scad",
       "parameters": {
         "rod_part": "joint_coupon_spigot"
       }
     },
     "pushrod_rack_coupon": {
-      "triangles": 932,
+      "triangles": 1876,
       "connected_solids": 2,
       "watertight": true,
       "consistent_winding": true,
@@ -875,17 +875,17 @@
         [
           20.0,
           64.0,
-          139.4499969482422
+          139.14999389648438
         ]
       ],
       "size_mm": [
         40.0,
         84.0,
-        139.45
+        139.15
       ],
-      "volume_mm3": 143932.792,
-      "stl_sha256": "f6cbde58d4db16cd970996566dd9a9331599fa155674ed193b125dc95f66c573",
-      "mesh_sha256": "14c0a0e1faecace47dd268300a741453b13b0e5bc31ba19e23b797cc8fea34ef",
+      "volume_mm3": 133007.353,
+      "stl_sha256": "c218b8076aa4b48b05c16dc9592a495c826ca96d997a814fc484b4f74358d978",
+      "mesh_sha256": "9cff21227678ca5f5d2490235a587d395a2185a83196fd23893a32825a66bcb1",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
       "pip_droop_area_mm2": 0.0,
@@ -901,7 +901,7 @@
       "consistent_winding": true,
       "bounds_mm": [
         [
-          1.2078987765562488e-07,
+          2.5563429062458454e-07,
           -14.549999237060547,
           7.629394644936838e-07
         ],
@@ -917,7 +917,7 @@
         29.1
       ],
       "volume_mm3": 102036.816,
-      "stl_sha256": "ed73de332d987722669bf6818059b60d963e26a8a68b3d8c6d57849877b2be0c",
+      "stl_sha256": "219e44123ecfa885f599e7c12d1c835355faf302e1d795e61eab0d45d40ea839",
       "mesh_sha256": "c3f0c25cd33223c5e9d0ccbf15df6d857f6094ab3289a2d97e201518dcb2ca88",
       "source": "pushrod.scad",
       "parameters": {
@@ -947,7 +947,7 @@
         68.0
       ],
       "volume_mm3": 81287.872,
-      "stl_sha256": "236d0ebcf5b9260ca50c8fccf44efeef307a6f60a11979288dc3663492bd3cfb",
+      "stl_sha256": "b4f95644f409eea83eafd376955bda7ac5199d4a0df3187deb4500fb17c0359f",
       "mesh_sha256": "9a66c78b2ae77aa33265a8c7144ede637670841ec66a9861c483ea223779afdf",
       "source": "throttle_servo_mount.scad",
       "parameters": {}
@@ -975,7 +975,7 @@
         94.0
       ],
       "volume_mm3": 137956.192,
-      "stl_sha256": "3c5290c901085a2a19716220c925923c54d72f2d56bf60ef4739ec5e0d60a393",
+      "stl_sha256": "8e29326f49c47c5c7dd655ed26a9fd2fbc034ef84fa42e1d5bfb6c8945385c32",
       "mesh_sha256": "783b827d5b4f113c128e313c295a0a2765198d8d51f3cbdc48cf5b6621080f8b",
       "source": "estop_bracket.scad",
       "parameters": {}
@@ -1003,7 +1003,7 @@
         51.0
       ],
       "volume_mm3": 42600.296,
-      "stl_sha256": "410fd1c1fd064d4493a3ade2c555b7fba87d7a8d4ec2194df15117335ec89e0b",
+      "stl_sha256": "5906b1d48fc1327409395ddfd6d1915b2622d9716217598c1def5aa36823a99f",
       "mesh_sha256": "379802fad872825883053e751e2759315df7ffcf806fd5f968d99cf3be781017",
       "source": "estop_contact_cover.scad",
       "parameters": {}
@@ -1031,7 +1031,7 @@
         184.5
       ],
       "volume_mm3": 910776.321,
-      "stl_sha256": "9b96f2c18dcb0aab84fe07badac61daa7a760c4db088c4ab84a0ba59492803a7",
+      "stl_sha256": "0825d6510fcc2993054194ed8951fba97bcc918002f1e764ff406f92597f2457",
       "mesh_sha256": "e05a7c2fd26f79e233e862d9535236b42a707a1d2db88e8849ae2d56c273cdec",
       "source": "enclosure_body.scad",
       "parameters": {}
@@ -1059,7 +1059,7 @@
         3.0
       ],
       "volume_mm3": 9693.253,
-      "stl_sha256": "0ed088ad5561ae4d67d8c775e1beaf16932d07a91c65b2e9e82c7d4736aefbb5",
+      "stl_sha256": "db4242dc17ee20c3c0a80f8628c7dc8e0d9fcaf9929db86d00208e15626c8a2a",
       "mesh_sha256": "e63eab249e5d1421ba58a9105d2bfef2ae6f467a4b3be39532bebc998eaf738c",
       "source": "enclosure_body.scad",
       "parameters": {
@@ -1089,7 +1089,7 @@
         83.0
       ],
       "volume_mm3": 346728.381,
-      "stl_sha256": "9bcf8f2ad8fed2e799c2843eb987dbb0601762378bcf9408fb0da6451a48d357",
+      "stl_sha256": "a96a11c289e8ed7eeb1ffc907a456427b3fda9f8107f68fcc64297e7b69a5cf6",
       "mesh_sha256": "9224c4c1da4219a1e142aebc9aff00eab7bacaf6b6313b78990e1a4a73406f4c",
       "source": "camera_tower.scad",
       "parameters": {
@@ -1119,7 +1119,7 @@
         70.0
       ],
       "volume_mm3": 351025.988,
-      "stl_sha256": "de47192465c5d5b2022ef36d09d129b925349395c288e3bb20fbf8778a35b22b",
+      "stl_sha256": "34cb39bf2444628cd89aef85be7e8279627022557d0b26979f2983f9cfcf6f64",
       "mesh_sha256": "c501a6e90e25731d572737ec2c119c72add94dac0ee9492a94bfc58cf332d13d",
       "source": "camera_tower.scad",
       "parameters": {
@@ -1149,7 +1149,7 @@
         70.0
       ],
       "volume_mm3": 310981.128,
-      "stl_sha256": "3b3b1b471bdca639cda99d219f0579772f8997faf5ba5da9ff7bdfc8ee6f8ad2",
+      "stl_sha256": "d5fadfeae35450fda6ecf2701a1be909228b91cdb047059721d202a5e6e0a8ea",
       "mesh_sha256": "499f1a08d50771c0357152f114e396bae36523a8f4553399d887ed30fa86b257",
       "source": "camera_tower.scad",
       "parameters": {
@@ -1179,7 +1179,7 @@
         24.0
       ],
       "volume_mm3": 87275.637,
-      "stl_sha256": "d3c37a7757e79e760c281419b89ec97baf31f1a1af927a26cfae487fbccca9d4",
+      "stl_sha256": "fdbebe59b868b52aca208423891694b470292b60afd00d3402537b8c1a09de5b",
       "mesh_sha256": "502a107297c9a080d2210e3e4ff26098972f3a856677059c820001e2dc591039",
       "source": "camera_tower.scad",
       "parameters": {
@@ -1209,7 +1209,7 @@
         3.0
       ],
       "volume_mm3": 37879.785,
-      "stl_sha256": "e1116a643e17f5499ad05602c5f932a32fe4e0bbc0e50a4127299b1323d68a1c",
+      "stl_sha256": "5262d61b4979428a78ab36b6e7be29842cf30e8095fc7b0a30917a3e7c68f761",
       "mesh_sha256": "71044a9c5d6f744fda17a14b1cb169e93ab0880a6fe3ac006c362ed4faa748d4",
       "source": "camera_tower.scad",
       "parameters": {
@@ -1239,7 +1239,7 @@
         19.5
       ],
       "volume_mm3": 223041.615,
-      "stl_sha256": "4871a59faa1702b3156e52420dec83797a5d6ed2b2adf374cff17edf13e0580e",
+      "stl_sha256": "d973e5ba2dcd988cb2f09dc1df3fdc72bd2ed0f9ca1f1b5562ac0fe46fcbd0df",
       "mesh_sha256": "841fb214676ce031d43cee2c99ec5ad2b8dd1135f7680b8b2fe55ba92786382b",
       "source": "enclosure_lid.scad",
       "parameters": {}
@@ -1267,7 +1267,7 @@
         140.0
       ],
       "volume_mm3": 244800.184,
-      "stl_sha256": "6674260b9c7877fa6d34b5092f33f83b4d05002be889d52f114abe364d1fcb67",
+      "stl_sha256": "21fe1f794ed3e8499e181b620f66489791a27a825bb12b96bbf135a39abba6c4",
       "mesh_sha256": "a3100a478df313e683bf9ec1d995afa7c208d5b73731ac81d5526774389a859e",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1297,7 +1297,7 @@
         81.0
       ],
       "volume_mm3": 47910.106,
-      "stl_sha256": "f9cc59ab3efe5508fd375e5953c97964b99036d4d7ff393b715a2801c3aa5c77",
+      "stl_sha256": "62594c8c66ee1f5140478351fc097741647be3acafafa93b08e1cdf46ae325e7",
       "mesh_sha256": "5a0edf8db7f380ddc2db3f15e59e07df51bde94ef3dfdd6988fdce5eb1d71f3f",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1327,7 +1327,7 @@
         44.4
       ],
       "volume_mm3": 12267.204,
-      "stl_sha256": "beb822b6d80e1cb9a185593618c928864c341ac553418f1095d25b411d816a09",
+      "stl_sha256": "b3469a1239b2bd5c3529e082798309611efd03688b331fa787a8405ddb27cfd6",
       "mesh_sha256": "cbc7ed31fe19936d90617cfc16ab4ba0e54c45d50219a9dd3022c9ab93a68b04",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1357,7 +1357,7 @@
         16.0
       ],
       "volume_mm3": 786.459,
-      "stl_sha256": "cb84778659533fa8caa2b1aaeb385e172466aa702b230ae8f31fe50cebc89945",
+      "stl_sha256": "0fcb91f37f1716624a72014c4c285fb2aee41cd06f7b2b121134e0262222aacf",
       "mesh_sha256": "eb0774d239e8f181dd96d648485c38666b58024483077d1b5d47adc3dd4bec72",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1387,7 +1387,7 @@
         1.6
       ],
       "volume_mm3": 5789.626,
-      "stl_sha256": "db97993dc44a0f70eb08e107b1427cc4dbdc4c5dd9cf1d282a2ecdca877334f2",
+      "stl_sha256": "01866fe0aa572faa21b5dd9412a940cfac1340947bdd370a3908062238a82971",
       "mesh_sha256": "386fc1f2b3688bf03f36736b8ee9e0e2a9c64c385040f78e1a637d4d13d8ec64",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1477,7 +1477,7 @@
         0.4
       ],
       "volume_mm3": 827.948,
-      "stl_sha256": "a1e9f9d030fbc97d959bc726cb09ed0bd6e5832bc99a18fc277dbf5b9c0453b5",
+      "stl_sha256": "f7a5bb20876d720d728f450ffa9cabf664c7c83114b97ba76e47dc706d193f63",
       "mesh_sha256": "8933baec960a4f958fec0a0ca16f8de4f80f905ccf707cb1042fbdf0932a6a89",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1507,7 +1507,7 @@
         0.3
       ],
       "volume_mm3": 7.464,
-      "stl_sha256": "2602013a1ccfca0a20d47ef1f0efbf76516f4eb953e5d99f745348582e7216d1",
+      "stl_sha256": "c62c659148ba1161c00619fa83a29e60017401e56ad256ff7144032230cb3b99",
       "mesh_sha256": "6f597dc9bfbafd00d9cd3d08d42f1db7dc61b89ab98fcb888a2e7a5a2bb225ff",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1537,7 +1537,7 @@
         2.4
       ],
       "volume_mm3": 12476.843,
-      "stl_sha256": "f8ed0ccc98c10102ef0d68bea6ad446ce89febadfde13020267545a0ae41fe5c",
+      "stl_sha256": "6908cb638416d49d30aaf192f03c2a75f2a78866ae4bb45f6804a085af3599e9",
       "mesh_sha256": "87d87ca649aa1abba12fa0a790db330f606806ff6b3dd1893dbd35a784f07490",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1567,7 +1567,7 @@
         1.6
       ],
       "volume_mm3": 207985.187,
-      "stl_sha256": "1903158422aae5eed01f9609f73d834448c6625fcc8037843037deda625ac4ed",
+      "stl_sha256": "594a25c4d5dd397239bb4069dbb98b3f37e27539dac6cd172a331f39ecfa5a34",
       "mesh_sha256": "8348915cf42a0c75ac78827905b801bd88b5470027166953caeca83403a32b43",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1597,7 +1597,7 @@
         2.4
       ],
       "volume_mm3": 469.175,
-      "stl_sha256": "604f79e1cd1ca6655543092130179bfbd7db42851de5f29bce6abc8a74c7a445",
+      "stl_sha256": "60206da6a715db55289ea864d0d26cfa6ac073852c1eb75f0602b81215c5f4c6",
       "mesh_sha256": "3207c7694a38e7d47307fdeb93a9bc9c853475fd1de80d5bcf8fd652ee503221",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1627,7 +1627,7 @@
         140.0
       ],
       "volume_mm3": 314524.173,
-      "stl_sha256": "494615a165ef84b929e3e9754bad57cc858bc1a99c521fb71b73af46972c6117",
+      "stl_sha256": "60b28389ec96a9ab5adb2a5b68723f8d7165d342e7823ee7a3e07d6f9381cc96",
       "mesh_sha256": "36528fa90e7e686cd5e1bbfc05d39eb546b71263bfd9c964e12c9abab57b3385",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1657,7 +1657,7 @@
         81.0
       ],
       "volume_mm3": 91308.16,
-      "stl_sha256": "4c50c27e0c2de046b4fb86209cb8678cde822bd2d9c4ce71a2179ace4eb961c8",
+      "stl_sha256": "8e1d90e56b4bd279162ec7cac4c427e81c645c7e5620a2ed27c7cc727a5a0ce0",
       "mesh_sha256": "150faa061842416e9ec08a3772b62ea54085fce8ba44cb5d2b1340d86f8acd25",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1687,7 +1687,7 @@
         45.2
       ],
       "volume_mm3": 29575.072,
-      "stl_sha256": "dce308388d4ce330df1915719ed562ec696d712e7db53277ebd316a1557ba9c8",
+      "stl_sha256": "639bf77d856f3013b0f642aa516382357955688a1f909d6a5eb5eeed607b6afe",
       "mesh_sha256": "5badc00a29f33a08977c4f5a612a99fed6b23b316ad14590848dd1ae38f20c6c",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1717,7 +1717,7 @@
         6.8
       ],
       "volume_mm3": 293.877,
-      "stl_sha256": "31628d0da8f2bedb0e16a1ee07df03beb6a4240cb87d3185b498f64b163610b9",
+      "stl_sha256": "ccde7e796c6eab1b6051e4f30312dda3ab8d66b9f145cae5ee8b85acce6a35f8",
       "mesh_sha256": "6081829e414de770f7ac38b892f6eb1458eaab36d4391b9184df7c5384ecc28d",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1747,7 +1747,7 @@
         2.0
       ],
       "volume_mm3": 6212.699,
-      "stl_sha256": "16e48b29936e7f01eccc4875f25f2cef0bfb4a4e6c144542c8ed01b837de10e8",
+      "stl_sha256": "a07c4545c54ab2800093d7623656660f3bf230db66826e2b6e68ce33dcd8bb0e",
       "mesh_sha256": "8123a7a485acec09419090a97f37eceb23829c381696447821a1d39e2c4e6c67",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1777,7 +1777,7 @@
         2.0
       ],
       "volume_mm3": 6212.699,
-      "stl_sha256": "e2078ebee85320da8e2aebdb385b6ff8751b96d1d3948fdd526e5e08d071f3ec",
+      "stl_sha256": "5febbba794c3617ea28180f5efc07cdc1cbf62946ca78d9dd0249c2ad68374bf",
       "mesh_sha256": "565d687b68b1b677a69253462b29828023187c01b26e7ac2a09e4507582ac386",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1867,7 +1867,7 @@
         0.4
       ],
       "volume_mm3": 880.747,
-      "stl_sha256": "b80f5f7ef067b739d38a4076c12379946a342462bfa888c17e399177c1db1ba0",
+      "stl_sha256": "7dcff4841b4bace3b16f06df59a47dabbba2c78f15c6116945c021389435b4ad",
       "mesh_sha256": "6783048e0e7aed0c8d90bda10d80591acd8f75624b265fc5a984727b0d224dc9",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1897,7 +1897,7 @@
         0.4
       ],
       "volume_mm3": 880.747,
-      "stl_sha256": "2a62f37f9aaa96d238e8a2d291cd7ff9f30ccddbc06a9657530a0524ee49dc14",
+      "stl_sha256": "903a0f797a8896134f27f9b0d56f95360ab59a126b6a20263a696069c5fba30e",
       "mesh_sha256": "93f579a2d176908a6f04e090f005e6977f4476d2f77830c497d7a315eeff66d2",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1957,7 +1957,7 @@
         0.8
       ],
       "volume_mm3": 68.653,
-      "stl_sha256": "4a25ca491d9046ff0185433eb1e1595f99db30ff4148190e32522c1a7f22b479",
+      "stl_sha256": "cebc351f48a4ef3f49da0776e696c12e0cbf70882b1891ce6dd0f90fbe666ba8",
       "mesh_sha256": "0f2d9873bbe7504c75ebdca6c9511777c5d82368182eb7aa90933ffabe9302ec",
       "source": "camera_mount.scad",
       "parameters": {
@@ -1987,7 +1987,7 @@
         2.4
       ],
       "volume_mm3": 9443.685,
-      "stl_sha256": "ccfcd39ee559df22b26a5a28d93599cb42b15f0443403232f3fb4c70679f611b",
+      "stl_sha256": "fff4d8ae9d8c6264a35e3d6982b26569f9ca62164cff8a55d811338f86711f9f",
       "mesh_sha256": "604e18474d78e1f971ec39157db855e25098aebe3086ac3554f3cf65e4b4e763",
       "source": "camera_mount.scad",
       "parameters": {
@@ -2017,7 +2017,7 @@
         2.0
       ],
       "volume_mm3": 135247.905,
-      "stl_sha256": "3bd905c4ca49a27627079fe4bfed540855ae4bfbb0177f7171a587f983439a00",
+      "stl_sha256": "4bf4e201922fc300b30549c29fffccec46556af7b6e312211af7f9f9fe401c3f",
       "mesh_sha256": "fe477f6b35bfd93691310700f1c18fc9846be30c9477f7813ade623261ce710b",
       "source": "camera_mount.scad",
       "parameters": {
@@ -2047,7 +2047,7 @@
         2.4
       ],
       "volume_mm3": 992.567,
-      "stl_sha256": "962af19d93c57e0f897b6a7ec3b37216d1b430f180ab1135e464e0a4300d509c",
+      "stl_sha256": "2b81eb595290579b6298b0a7b24fa2a24f9d1813665ac69c054891b14c6ae8bd",
       "mesh_sha256": "54077dd2138cf71d0d03ded7938955e44f48307dfde3bcb05b1de5637606f55a",
       "source": "camera_mount.scad",
       "parameters": {
@@ -2077,7 +2077,7 @@
         24.0
       ],
       "volume_mm3": 11197.635,
-      "stl_sha256": "ebb88250c05f18d39699aa79aa0ef7cdfd1cb36a91ad3c691543b5d2eb9d003f",
+      "stl_sha256": "f93b1aaed89220fea099c1ff0067f10c2a883b69e99bc86969e74cec6974bc70",
       "mesh_sha256": "8067258f90093599e453624d2eb889ff7ca51f2216528b050fcc3f998b5b79b5",
       "source": "camera_mount.scad",
       "parameters": {
@@ -2107,7 +2107,7 @@
         25.491
       ],
       "volume_mm3": 53279.252,
-      "stl_sha256": "f310fb39d910a9840ab5ba58d577f3f536c5438f1c41a43a68ac52dc51e24a79",
+      "stl_sha256": "5145d925fd2e453a5bdb9077c3915c7b74feb92f6565cbdbb5630bf837f2c236",
       "mesh_sha256": "38599a4f5e39192e1bc18b9848653f46ca629d482affb4158dbfcdec9d92d7c8",
       "source": "servo_pushrod_adapter.scad",
       "parameters": {
@@ -2137,7 +2137,7 @@
         25.491
       ],
       "volume_mm3": 53279.252,
-      "stl_sha256": "92e823ee8f20288052b94045935e44a2644230ad84865850a5cc59050f3bbd5a",
+      "stl_sha256": "2b98425f8f4f43859402ef066e174a7fa5a42a6f66bac532f41751ba11b6e533",
       "mesh_sha256": "57bf6a52f680e8a30e87925ace0753df284a3407006c628b688ece68a4a62121",
       "source": "servo_pushrod_adapter.scad",
       "parameters": {
@@ -2167,7 +2167,7 @@
         3.0
       ],
       "volume_mm3": 7795.33,
-      "stl_sha256": "3aea4cc9136d31a5fd5893d8701477d4f56278a8158ce712f9e814d619747c2c",
+      "stl_sha256": "e33220f75064b708bea1a81363cb666acd850525ee4b42896782fbac2f5c0e04",
       "mesh_sha256": "dc468c44491864529f2f9b7f29ed8def27fb68fe647925622072a4873b5271d0",
       "source": "servo_pushrod_adapter.scad",
       "parameters": {
@@ -2197,7 +2197,7 @@
         4.0
       ],
       "volume_mm3": 17716.213,
-      "stl_sha256": "519b3fbd9bd9b30ed3f8fa8414b094a193335f0c0ff37e5d75ec385ace1d7ae0",
+      "stl_sha256": "d5e41be25fa8b84a3dccfafe67e01f783e7a3cdfc548febc063168ca9209fe50",
       "mesh_sha256": "2ade2ffb17680f72e1f3a0c6af1d1eada4308a10d1233c6e1121ca460035fdd3",
       "source": "actuation_fit_gauge.scad",
       "parameters": {
@@ -2227,7 +2227,7 @@
         3.0
       ],
       "volume_mm3": 6174.217,
-      "stl_sha256": "62cd8647d0c18b323213764e46e62fef4687a907e9d6b426ef003e3c48adea5b",
+      "stl_sha256": "48b3cc1de3a0ebed422ed835e7ca44e81ba34b42afad30564f20ef84d7949960",
       "mesh_sha256": "d05f302d205014f5aba705a7441a405ac623a258cf4bffe2801310fa1e19b380",
       "source": "actuation_fit_gauge.scad",
       "parameters": {
@@ -2257,7 +2257,7 @@
         16.0
       ],
       "volume_mm3": 10500.039,
-      "stl_sha256": "171515474b35c9e93a4b662a8e41c6fba40dc2e4030f57763fd2d715c74beb57",
+      "stl_sha256": "1d6e7f7a4fea316e4fcd90b5cd77b1f5d3d6e02828c5b01715bad56565065d26",
       "mesh_sha256": "86ee75bcfe154ed5045170e0aefaddd4d6807176637d0730c6d911b5125c81fa",
       "source": "sensor_carrier.scad",
       "parameters": {}
@@ -2285,7 +2285,7 @@
         9.0
       ],
       "volume_mm3": 4667.347,
-      "stl_sha256": "2fd1206348a45e77b86d81e8a2497156260ffc75b3bd05e97bfb00f2c8cb3cda",
+      "stl_sha256": "529fc580ed9a924d304935414a0ba0ef28d5af9da12f829c5bc26f80c28ab8cc",
       "mesh_sha256": "027d02aeb340cd22ed712ebac22a581f1ba2e86f9743a3eaf6ec95059fe71d08",
       "source": "accessory_mounts.scad",
       "parameters": {
@@ -2315,7 +2315,7 @@
         9.0
       ],
       "volume_mm3": 22824.852,
-      "stl_sha256": "a8ccb17f515e5303909c5737e1aaa7cf966addae07fd1f5797b444edd223fd4a",
+      "stl_sha256": "f1d75e3eb822145536fb67097c2041462e06630d7eb64c7a21a798321b0e10e7",
       "mesh_sha256": "fd9e7321e4adf83ef1e8d694f84f966b144853503d96c4a38175331e90353def",
       "source": "accessory_mounts.scad",
       "parameters": {
@@ -2345,7 +2345,7 @@
         4.0
       ],
       "volume_mm3": 54906.08,
-      "stl_sha256": "67dd6a72a8054ca648e590def51fbe5d3888371bb0b5c11087d990c0a607bc6f",
+      "stl_sha256": "b116c3cb27794bda2b2f885f945f86ac2745c9259126e39a2c86eb7e5d9b2a89",
       "mesh_sha256": "1b14a95010cf3839b1864944a6f9fb27815c2f3c0ad90172b7cfbe015cb06809",
       "source": "accessory_mounts.scad",
       "parameters": {
@@ -2356,67 +2356,67 @@
   "print_files": {
     "antenna_deck": {
       "path": "3mf/antenna_deck.3mf",
-      "sha256": "e91b72e4711f8de1051756b7239a01876af8025a60fdd839b0789154a168e80c"
+      "sha256": "fabcdab57bf6bee0292d616dab270154d7f7f49d31870344d75eb55e1da6a8bc"
     },
     "arm_brace_bar_left_0": {
       "path": "3mf/arm_brace_bar_left_0.3mf",
-      "sha256": "2d5a1f8be60cf3f841e05d8500523fb2cd745ff1c119cbff453295edf3e8007a"
+      "sha256": "e1e516227e5addd46f9af223e26698921e943ac7eed541522b739df4f464ae54"
     },
     "arm_brace_bar_left_1": {
       "path": "3mf/arm_brace_bar_left_1.3mf",
-      "sha256": "079aed40203a6fc1bb7a3fcdc28cb81e240b98e1de1ef8cd955c8d2976c4b757"
+      "sha256": "05d1a64c76f574a2e3cd9595c2bbd02d8508f2603b762969690f0b5fad801ee5"
     },
     "arm_brace_bar_left_2": {
       "path": "3mf/arm_brace_bar_left_2.3mf",
-      "sha256": "fcf04138a56dd91b078b81bb4943cdebf2a62311f3b600cba046d1d404afc57f"
+      "sha256": "02abd51bb87d0eaa1f915186047729e4d6b3aa8a59b42e63636cf432ee00c41c"
     },
     "arm_brace_bar_right_0": {
       "path": "3mf/arm_brace_bar_right_0.3mf",
-      "sha256": "668c04db4d72544f1f341528316dfa66e89adeb5c1cf21854d1d530538307d30"
+      "sha256": "dc6ddc2fa75aecd3cf84d5e9145d7454951fec38e3a266a1618833ca3ebf4688"
     },
     "arm_brace_bar_right_1": {
       "path": "3mf/arm_brace_bar_right_1.3mf",
-      "sha256": "c9f8ac50cb3c4136aee3c6d643ba065bfe10ccb206ad88f14c3e2cdab620ebe7"
+      "sha256": "7395f899827af01fa4453212e1151a300f29dab3eb2f016f003e92aa9fc1084a"
     },
     "arm_brace_bar_right_2": {
       "path": "3mf/arm_brace_bar_right_2.3mf",
-      "sha256": "fdc604b6a9ce0cb92561f66da9184a69572c152f2a37332a039b18b6e85b07a9"
+      "sha256": "d87c3df3d638ce4ce801775f4fa70f1380a6035fc5063be1fc30d9cd5d347470"
     },
     "arm_head_left": {
       "path": "3mf/arm_head_left.3mf",
-      "sha256": "e790ed2e5c9d4c8b7a831dfe6cc8652a21bd2c1f63a2ff0ee0c1b41a04e32ec0"
+      "sha256": "10950aecea4a7dc8048c026e8e9c3734340eea2cb7aa617c62c6fe9fb1f0693f"
     },
     "arm_head_right": {
       "path": "3mf/arm_head_right.3mf",
-      "sha256": "59e50500fd17a8613e4d7c61476768dde12800d5715a9eb8a57e91dc01430d50"
+      "sha256": "b560ab335752fbb07e890bf6e31ffb004fbded90ea0582670b052d5afbec4fd5"
     },
     "arm_layer_center": {
       "path": "3mf/arm_layer_center.3mf",
-      "sha256": "89035bee9e8c4923c2ceac3892e3455615b6636fbb24816e1b788373209c3d6d"
+      "sha256": "d4b3d3c2d8f798cbc8208e51674f5efbd7407886ee4a5e6793315d058a4a35de"
     },
     "arm_layer_gauge": {
       "path": "3mf/arm_layer_gauge.3mf",
-      "sha256": "d0a18d2458c3c1e89dd78d1e7e808d20de14915ac409f023097d0b9a9292a99f"
+      "sha256": "4f437590b4f2c57a700f0919c894b6b5ddd3ba9d4a56d47f8d4ec0ad8222b220"
     },
     "arm_layer_left": {
       "path": "3mf/arm_layer_left.3mf",
-      "sha256": "2587a3ccd31750a5772c620e2300b09d6c7480062c1059ce7e7179ed5f18c828"
+      "sha256": "8312eb069ac761b4376740e310d704c729b50709f905f26350ee1c2d3e4bc8fb"
     },
     "arm_layer_right": {
       "path": "3mf/arm_layer_right.3mf",
-      "sha256": "506942e36997c564334e551ced516c2e71843bd7b1ccc5e67b924c47c81cb0b0"
+      "sha256": "bdf3a6df36fee45cba08be372277e211db1723861a0f2b2a12335ea2021ff3fa"
     },
     "camera_foot": {
       "path": "3mf/camera_foot.3mf",
-      "sha256": "5d4b177c2f77abc087f33951465877cd4385bc562c7237df38379c90d58639a1"
+      "sha256": "318cc072fc1cfe0f2d3b2411b8a017caf8e09f3e8574cf8644004d340e60f5f6"
     },
     "camera_pi_bottom": {
       "path": "3mf/camera_pi_bottom.3mf",
-      "sha256": "be7ac25e09af31b0d93e5f29fa753e596c862fe18a05dfd9ed0d876901d3ab04"
+      "sha256": "bb3809d38dbec81f2c74f138d1b4a08ce12b829d1c35b057c01c3050c6ddcfba"
     },
     "camera_pi_carrier": {
       "path": "3mf/camera_pi_carrier.3mf",
-      "sha256": "b95f62fa0006a941a1037247af0b8e8b7efa53bd897b59d67c28867a4d9231aa"
+      "sha256": "e28f065d945825f6f6fa3ae6b3ade2bc398b44827568c041c9cb1dedc8f9e00e"
     },
     "camera_pi_face_gasket": {
       "path": "3mf/camera_pi_face_gasket.3mf",
@@ -2428,43 +2428,43 @@
     },
     "camera_pi_groove_pad_kit": {
       "path": "3mf/camera_pi_groove_pad_kit.3mf",
-      "sha256": "afcb1e55fb421d8cb4ea419c1270220df2bbd84df3394a475b2cc1b6fc354b9b"
+      "sha256": "1f8b66f4b7ab7bd0b869d7026deca391a93125c59d0d7a2f022eb900b589e8fe"
     },
     "camera_pi_housing": {
       "path": "3mf/camera_pi_housing.3mf",
-      "sha256": "3482b3b7a0986fca168126bf8bf73f48b2897a4d0381439aad698f36c0eedb1b"
+      "sha256": "81b553f1481f25c138f506fea17fcf5fc172f9fd8dd282d7865b7be04e297763"
     },
     "camera_pi_insert_gasket": {
       "path": "3mf/camera_pi_insert_gasket.3mf",
-      "sha256": "510ae012d6b48ff5559026044ddfd6d3f50815567cd1d85ee6253b897f6689ac"
+      "sha256": "5fdb69b4fec3ec01adb5fe895520b1e766560638e2bc52109f83f3ad11f9361d"
     },
     "camera_pi_lens_gauge": {
       "path": "3mf/camera_pi_lens_gauge.3mf",
-      "sha256": "29eb699f599458dc1dd5698ebb0dba4e0f09d63598ca83b9e3a7c8b0a8fa55ea"
+      "sha256": "abd21edd6e68d2e19e31040c954c48cc5138858a5d2109d1396bd1e265adc02f"
     },
     "camera_pi_lens_insert": {
       "path": "3mf/camera_pi_lens_insert.3mf",
-      "sha256": "48d420bd2ba7e37eaa3a47e416a63e231c648f67dd81d1355ac579d151b41eac"
+      "sha256": "2638782df2ecc8057fd32f0b1884e464ae1a699892a40ec0bb49bd4e3187319a"
     },
     "camera_pi_retainer": {
       "path": "3mf/camera_pi_retainer.3mf",
-      "sha256": "21b87c6e12339f5e6542a10feb286a5cb0b6ea315a7d765302e47592599cc4ea"
+      "sha256": "075fa8b29e4625242d554b5f094d464b075b4a11fb0a32e7131833faa1971b38"
     },
     "camera_pi_rim_gasket": {
       "path": "3mf/camera_pi_rim_gasket.3mf",
-      "sha256": "9e48864ac30fbc215dcc4ae2d031dcf50a95b814689c3ffb3c76b4c71e5dab83"
+      "sha256": "c74860c282f7f3f4ee92ca6bf05b06fd67721d2f42d770af4628d2fe36cfb47b"
     },
     "camera_pi_tile_fit_kit": {
       "path": "3mf/camera_pi_tile_fit_kit.3mf",
-      "sha256": "c90875232a431a167c8961f79d17a102a3587ca7d669f95c9bcaefbdd9e43eed"
+      "sha256": "9d92f095b5b256318154ceaaec47357074185128551e7aafd1644433ead81c36"
     },
     "camera_stereo_bottom": {
       "path": "3mf/camera_stereo_bottom.3mf",
-      "sha256": "55482a955305fafe240dac0d27d5305ab0553a9f9029c5d08a73fe3520a249a0"
+      "sha256": "8adcd06e9b08c52c100e55aefa57dc8ed357fc2b684ff468898daf5db5a67bac"
     },
     "camera_stereo_carrier": {
       "path": "3mf/camera_stereo_carrier.3mf",
-      "sha256": "35a63b5a254ba37dfeb9c47200a422374997a2f45ce1c4eaff7cb717b624556e"
+      "sha256": "1dd456d16d472ac274b23379349df2cba80adccdb0d27a83f9e88db1321642e6"
     },
     "camera_stereo_face_gasket": {
       "path": "3mf/camera_stereo_face_gasket.3mf",
@@ -2476,35 +2476,35 @@
     },
     "camera_stereo_groove_pad_kit": {
       "path": "3mf/camera_stereo_groove_pad_kit.3mf",
-      "sha256": "e59a60ca4415788a5322500e015f8ff12aa82a233aa73b1abc0d0be56ac6cfae"
+      "sha256": "13517c5ea97c8cd8b8fbd4a96fd1b061b578fb4c90eb6539c316eb5f1f4886b2"
     },
     "camera_stereo_housing": {
       "path": "3mf/camera_stereo_housing.3mf",
-      "sha256": "724cd3cfa206050dd0ba95bdf21d64d06d9d508009ad5b9f0686043146c6652d"
+      "sha256": "9eb0b5b4c0ab9e4774a7cd5a38d45501664ef8bdd4b4a8daaab2002b8bfad59e"
     },
     "camera_stereo_insert_gasket_left": {
       "path": "3mf/camera_stereo_insert_gasket_left.3mf",
-      "sha256": "c3f1f2d00d696816e32080789e15a1b18efef46b259eb5c8220308cb8f2bffef"
+      "sha256": "398732ad87df09edb29e05390781981696a53798f4ffe67a7a0775f58b3049fb"
     },
     "camera_stereo_insert_gasket_right": {
       "path": "3mf/camera_stereo_insert_gasket_right.3mf",
-      "sha256": "4ed657f1f30e922b8d0bef5e868d60d0f5f6db9f2974b0ee2c99abeb0647dade"
+      "sha256": "05a08e37bac9d0cfb7996261274174854692fe16c5c5344f42cd10d74c406887"
     },
     "camera_stereo_lens_gauge": {
       "path": "3mf/camera_stereo_lens_gauge.3mf",
-      "sha256": "ca1364e59d5162c705547f1ba9aa8b78b4442d21c824e23bb77c97e4281983e5"
+      "sha256": "39d662e7d527aa7cc4764954bd0a295afe6b2fc171c9b47a57a13e482ddbfbd2"
     },
     "camera_stereo_lens_insert_left": {
       "path": "3mf/camera_stereo_lens_insert_left.3mf",
-      "sha256": "403a4650ce28e5f2269d0150211ec1c353fc677b59b74dd4e928192b6ac6c3d5"
+      "sha256": "6e0b8f8b4fac094837921850a78cd22ebf3d99db859e74ba90141c653cdd2474"
     },
     "camera_stereo_lens_insert_right": {
       "path": "3mf/camera_stereo_lens_insert_right.3mf",
-      "sha256": "963d3e390c1e41e96e18e4bcc07737866b60d38368836e12cabfaf444e739482"
+      "sha256": "5233acd45fe8dad0db9164b26b51314bda385685bc8826b34668bf2f18478b32"
     },
     "camera_stereo_retainer": {
       "path": "3mf/camera_stereo_retainer.3mf",
-      "sha256": "1a84b0339cc8167e1e7c3c782c2a43338742d5281bfc2242cc497a85f69cc869"
+      "sha256": "386837c0330997a26602e7f37ab451a738f7d72114a0acd9232848cc7bcc5d2f"
     },
     "camera_stereo_rim_gasket_left": {
       "path": "3mf/camera_stereo_rim_gasket_left.3mf",
@@ -2512,75 +2512,75 @@
     },
     "camera_stereo_rim_gasket_right": {
       "path": "3mf/camera_stereo_rim_gasket_right.3mf",
-      "sha256": "7dc12e17f6a5d99d214580398819a6b2319b5558dc7877f70b4a42d0d5dfef84"
+      "sha256": "3f6ba62a78602ed9c6f7be1f8c6d0cdb49c6abe11a6e62efe097ffbba8af6487"
     },
     "camera_stereo_tile_fit_kit": {
       "path": "3mf/camera_stereo_tile_fit_kit.3mf",
-      "sha256": "0f7c8b18e443b5bc7ccf1358058d6a392e0d2f9835c59268675a1d72d9a5ba4f"
+      "sha256": "fb322e4a7f5a8044616f4a7f209dd7cf06789bcad1a7961e68cb90140e83224e"
     },
     "camera_tower_backing": {
       "path": "3mf/camera_tower_backing.3mf",
-      "sha256": "2e044c5d76d352780a45d85e86bb9748c1517d7ec80a685b4a3e2a825dd7475a"
+      "sha256": "ce73542c0cb25ca746fea60c4e2e802099d18cfaed85af6f4abf68e394548f53"
     },
     "camera_tower_base": {
       "path": "3mf/camera_tower_base.3mf",
-      "sha256": "754e538daaec13bcbf3bb44280667e55dec28bcefaa955987e1ee026d9062359"
+      "sha256": "00cff1f9e3c1ff476fd4c2b4b482a0318889c2984d7f6da39f6572a9e810d844"
     },
     "camera_tower_cap": {
       "path": "3mf/camera_tower_cap.3mf",
-      "sha256": "d3fad293dab16e996cdd7c6acf7a9d59b41cbfaa555f9399c35a3bd86e544b1d"
+      "sha256": "e5f60d27b8b01b1815cdc5a69a74836a12833068687a90a1d58bf371fe9c0cae"
     },
     "camera_tower_extension": {
       "path": "3mf/camera_tower_extension.3mf",
-      "sha256": "6cda6655df7178a64fc778ec383ddf6126387b00d3766ead864269ddbf1a3165"
+      "sha256": "aad28ef3380ffb90dc9e11777a320d4888af4323095e60fdd55e5663c5c7a63b"
     },
     "camera_tower_segment": {
       "path": "3mf/camera_tower_segment.3mf",
-      "sha256": "183d076a5c6c814e398d3387396b9669eb0e0eb95d8659be67a5a6d4dc0fad78"
+      "sha256": "dccec1c9c400f026655df426aa4309c341347e121a8b5d9856a6b3ad85cf159e"
     },
     "enclosure_body": {
       "path": "3mf/enclosure_body.3mf",
-      "sha256": "c7006170afaccaf3c0346e67ac422d6abff7031a59a059c48d9fe60ce2e25f2b"
+      "sha256": "f9476cdf934cd85ca65ed466badf5e5208983a895fe3bd6d2bcc3f1c3b7c1688"
     },
     "enclosure_lid": {
       "path": "3mf/enclosure_lid.3mf",
-      "sha256": "aaa78869b751056658ae8212bae8ee9c0e146a15aedc7f7a27ce8257de069e94"
+      "sha256": "6afd5da89aa6be3ea449d61a41c1fb9de18da20e359ef2202437c36ba5f6660b"
     },
     "equipment_saddle": {
       "path": "3mf/equipment_saddle.3mf",
-      "sha256": "e3dcd395aaf90032efe8fb7e0070e2a971b3ee857c28197b8db51b6d9026cace"
+      "sha256": "49ad33e1c62458bffd8d3cb71672b81944f18ed626b52640a2d6c5a6df102b12"
     },
     "estop_bracket": {
       "path": "3mf/estop_bracket.3mf",
-      "sha256": "ed1a5bd4050d0c9cbc39417f614feac4d6ef636f41c0a97ea69e81859d95fdbe"
+      "sha256": "1617546e1809a3ffef293cbc8aa8ad88a31e2171d5d8af4b9d24459b40133b79"
     },
     "estop_contact_cover": {
       "path": "3mf/estop_contact_cover.3mf",
-      "sha256": "5590013364918bd7558c225e202651e63634bd04555f87f6f34da4d59e523952"
+      "sha256": "7de7ea34f41e268ad63a05bcd448b90d0d3832a6efe247e90602c1ec8c5daa66"
     },
     "fit_gauge_1": {
       "path": "3mf/fit_gauge_1.3mf",
-      "sha256": "4b8d81375e780a0f29f1416db96df9ecee5c5f564dd802883d9dc7f0296b1e13"
+      "sha256": "0d0a3518b587f3113ec7a439c1ae86dca88c603add842d2d66f28fc49081eb04"
     },
     "fit_gauge_2": {
       "path": "3mf/fit_gauge_2.3mf",
-      "sha256": "dff48b6133d0b489cfd89ba8ce8afafd8b29812de6d1a10e73715a6102c12ca2"
+      "sha256": "eee55a2b036cd0843e485f2c84ab08aaf623b9757c9e66856351ca9d5a06c93e"
     },
     "harness_saddle": {
       "path": "3mf/harness_saddle.3mf",
-      "sha256": "a3898c12d72fd93d6abd7d615c82203b992ec0451392f95164267e16408f4d23"
+      "sha256": "df75e5c11a391375a85695c3022cea45d37aa84a477a9bd6864df88c2e9b970e"
     },
     "hitch_gauge": {
       "path": "3mf/hitch_gauge.3mf",
-      "sha256": "233e2a71f082b8f115adde40a0af5497aa646c3a14ff30672506dad21f7a34fc"
+      "sha256": "167fc21b7d7b88142c9733eb7e470bff446478df0b32b339c7cb40c49907f806"
     },
     "lapbar_clamp_anchor": {
       "path": "3mf/lapbar_clamp_anchor.3mf",
-      "sha256": "11efb0ecabbbbadad1f8095c2b0393791800b3f274e132a14f50bfeb1c7b1046"
+      "sha256": "3ee8fd704daddabb35fa664d0173b39489d1096844f576738c71be05d751073d"
     },
     "lapbar_clamp_cap": {
       "path": "3mf/lapbar_clamp_cap.3mf",
-      "sha256": "a49d2737a2909c09b4574f6bbbb12db5c83f209c8244bb629327f6a2e8f2d7e6"
+      "sha256": "b30d680451de44ee4c157dcddb9716c951492937cfb4238cc02990ee773148f0"
     },
     "lapbar_clamp_insert_0": {
       "path": "3mf/lapbar_clamp_insert_0.3mf",
@@ -2588,7 +2588,7 @@
     },
     "lapbar_clamp_insert_1": {
       "path": "3mf/lapbar_clamp_insert_1.3mf",
-      "sha256": "ab737158a8ca2e98a5a4688db877f329f848f39cb0ed1a1c977043cd7b19e769"
+      "sha256": "1f9ed1c55441cc2a6532489bf9516f42223767e893f89e4f8263320fae38162d"
     },
     "lapbar_clamp_insert_2": {
       "path": "3mf/lapbar_clamp_insert_2.3mf",
@@ -2596,7 +2596,7 @@
     },
     "lapbar_clamp_insert_3": {
       "path": "3mf/lapbar_clamp_insert_3.3mf",
-      "sha256": "805cfeffd9f89c1d273a5cdcb8861501f597a9981827b1cccbfca9bdbd04fcbb"
+      "sha256": "9a77be5ab002235ee436cf135132211b018e4090bbad1bbaa2651efafe80ffc2"
     },
     "lapbar_clamp_insert_4": {
       "path": "3mf/lapbar_clamp_insert_4.3mf",
@@ -2616,51 +2616,51 @@
     },
     "pushrod_inner": {
       "path": "3mf/pushrod_inner.3mf",
-      "sha256": "7b29773d46f295a512a6ba074106e5262756594e8c5f9231611823ed812efc9a"
+      "sha256": "030c812e66cca0aad735386b12d89a6ff2b8edf81d1d1fe1232033a18981b42d"
     },
     "pushrod_joint_coupon": {
       "path": "3mf/pushrod_joint_coupon.3mf",
-      "sha256": "32845c91c091fe904b18d8d036126bffeb0b2e37e263fc6d1b6f69e0b813e100"
+      "sha256": "27c0cd5e7691b99ee658b533d86544d83415ca76b14ec188f98fab5045c0cb5d"
     },
     "pushrod_joint_coupon_spigot": {
       "path": "3mf/pushrod_joint_coupon_spigot.3mf",
-      "sha256": "d662e9683a64e0f8a0754c203dacd34ef6ec70ee22baa3df59c87b2ed780cc0b"
+      "sha256": "a25b9bf86c774158e22dfee56a04e3bdfbfc3de516cc71956aedf0e19e7be356"
     },
     "pushrod_rack_coupon": {
       "path": "3mf/pushrod_rack_coupon.3mf",
-      "sha256": "624b4ed2462efcc7a33e017b49a8fe333a0344bcf77378eb75883709ffd8d3c0"
+      "sha256": "6ede8735354216827aa74a8d59b0ef1a5f1b520fc519e434a5310d1f0d5e44b4"
     },
     "pushrod_rack_coupon_bar": {
       "path": "3mf/pushrod_rack_coupon_bar.3mf",
-      "sha256": "1c5d802a50fd4883c44a2d85d91f928727a70efccd23fe89af1e37adb04481e0"
+      "sha256": "bacd8a8d0e28f0a5d5b06b440327d552dcd9fe8c3e105878add91a6f9fac2534"
     },
     "pushrod_servo_end": {
       "path": "3mf/pushrod_servo_end.3mf",
-      "sha256": "c998942e55e39f9cfb47e7ea1f7af98d24ee7d2f3be3b42dd0ebf7b3c3b5018b"
+      "sha256": "e441ef00fe420140f56200ce4d260d26549dc84a5242ba0e5222f42aba52cebe"
     },
     "pushrod_sleeve": {
       "path": "3mf/pushrod_sleeve.3mf",
-      "sha256": "e9f45b1b351137bb28af0cca6c4586bffdb228316b124537a82ab621012c92f9"
+      "sha256": "6ca6291f79acf2d37988ebff28bd8eb9aced338eb6d42f01fcc80bf0805b3c25"
     },
     "sensor_carrier": {
       "path": "3mf/sensor_carrier.3mf",
-      "sha256": "1cbee157fdf5492a0cff257d0db4612c03f0e3bebb3125f2b33759b83030fd1b"
+      "sha256": "6907355120e7487eb208cb641caf81fe1e606d62678fb930108ab91b5621329b"
     },
     "servo_adapter_gauge": {
       "path": "3mf/servo_adapter_gauge.3mf",
-      "sha256": "546fa2c99e3e633678f64f64498d6a8a4d0954fb6190cf594ea00cc022bd8226"
+      "sha256": "506234c2f62c7a8add4eb7059cd53d7f5a655fc1cd7359280a1874a59559d303"
     },
     "servo_adapter_left": {
       "path": "3mf/servo_adapter_left.3mf",
-      "sha256": "ee7b3ccefa467876072d9a0b77c718d46c8dce327a520c480738ae519312f78b"
+      "sha256": "9510c78c969b9556d5b5f31e30a4369f55d82c32a2ae75656943bd40042b3065"
     },
     "servo_adapter_right": {
       "path": "3mf/servo_adapter_right.3mf",
-      "sha256": "0025a259f2c6416d0fb0963ab949cae1bd689fc81facd1fd599e282942a7a8a4"
+      "sha256": "cfd5236820f61360f8616f2e1587daa97610ef185b0bee0099c47c6312aec231"
     },
     "throttle_servo_mount": {
       "path": "3mf/throttle_servo_mount.3mf",
-      "sha256": "7b0aa5d9fec858fe96a9eaf3cd79af971d89660769d0c73acc3032997a2a3617"
+      "sha256": "0ee67ae8c411d7c2af6219e2d552b9ea9b45eb7b3821464c330215f839a14416"
     }
   },
   "print_projects": [],
@@ -2697,6 +2697,7 @@
     "rod_rack_fit",
     "rod_lever_open_clear",
     "rod_lever_closed_clear",
+    "rod_jaw_open_clear",
     "rod_tooth_sweep",
     "rod_clamp_interface",
     "rod_clamp_sweep",
@@ -2848,6 +2849,8 @@
     "rod_withdraw_blocked_7",
     "rod_lever_clamp_contact_0",
     "rod_lever_clamp_contact_1",
+    "rod_jaw_preload_0",
+    "rod_jaw_preload_1",
     "rod_span_pin_contact_0",
     "rod_span_pin_contact_1",
     "rod_span_pin_contact_2",

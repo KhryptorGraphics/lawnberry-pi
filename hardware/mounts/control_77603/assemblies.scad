@@ -66,7 +66,7 @@ module ec_carriers(explode = 0, except = -1) {
 // ---- Compute tower ------------------------------------------------------------------------------
 module ec_tower(dx = 0, dz = 0) {
     color([0.85, 0.55, 0.15]) ctw_to_body(dx, dz) tower_rack();
-    color([0.95, 0.70, 0.30]) ctw_to_body(dx, dz) tower_clamp(0);
+    color([0.95, 0.70, 0.30]) ctw_to_body(dx, dz) tower_cap();
 }
 module ec_board(level) {
     ctw_to_body() ctw_at_board(ctw_level_w(level)) {
@@ -90,12 +90,37 @@ module ec_signal_board(i, off = [0, 0, 0]) {
 module ec_signal_boards(explode = 0) {
     for (i = [0 : len(sig_boards) - 1]) ec_signal_board(i, [0, -explode, 0]);
 }
+// The bare PCB of signal board i (slot probes: only the board edge meets the slot).
+module ec_signal_pcb(i, off = [0, 0, 0]) {
+    b = sig_boards[i];
+    at_face(b[1], b[2], 0) translate([0, -cr_plate_front, 0] + off)
+        translate([b[3], sig_board_back() - b[6], b[4]]) cube([b[5][0], b[6], b[5][1]]);
+}
+// Board i turned headers-to-panel at its seat (key probe): its 8.5 mm pin field faces the panel.
+module ec_signal_board_reversed(i) {
+    b = sig_boards[i];
+    ym = sig_board_back() - b[6] / 2;
+    at_face(b[1], b[2], 0) translate([0, -cr_plate_front, 0])
+        translate([0, ym, 0]) mirror([0, 1, 0]) translate([0, -ym, 0])
+            rb_plate_board(b[3], b[4], b[5][0], b[5][1], b[6], pca_pin_h, sig_board_back());
+}
 
 // ---- Keep-outs ------------------------------------------------------------------------------------
 module ec_box(b) { translate(b[0]) cube(b[1] - b[0]); }
-module ec_bolt_heads() {
-    for (p = tray_fixings) translate([p[0], p[1], tray_bottom_z + cb_t - 0.01])
-        cylinder(d = bolt_head_d, h = bolt_head_h + 0.01);
+// The four box bolts (flipped: head + washer under the arm layer). Nut in its chassis collar,
+// on the plate top; dz lifts the nut (seat probes), shrink narrows it across flats.
+module ec_box_nuts(dz = 0, shrink = 0) {
+    for (p = tray_fixings) translate([p[0], p[1], ch_top() + dz])
+        cylinder(d = (box_nut_af - shrink) / cos(30), h = box_nut_h, $fn = 6);
+}
+// M4 shank (d 4.0) up through floor, boss and plate; tip = the bolt end above the nut top, up to
+// bolt_tip_max (the longest bolt the box takes).
+module ec_bolt_shanks() {
+    for (p = tray_fixings) translate([p[0], p[1], box_floor - 0.01]) cylinder(d = 4.0, h = ch_top() - box_floor + 0.02, $fn = 24);
+}
+module ec_bolt_tips() {
+    for (p = tray_fixings) translate([p[0], p[1], ch_top() - 0.01])
+        cylinder(d = 4.0, h = box_nut_h + bolt_tip_max + 0.01, $fn = 24);
 }
 module ec_keepouts() {
     for (p = gland_centres) translate([p[0], p[1], box_floor - 0.01])
@@ -244,8 +269,10 @@ module ec_ina_adafruit(dz = 0, travel = 0, dx = 0, grow = 0) {
 // 0.4 e off their panels, and the tower (with its boards) rises 2.6 e, clear of all of it.
 module electronics_contents(exploded_mm = 0) {
     e = exploded_mm;
-    color([0.40, 0.40, 0.42]) chassis_base();
     color([0.16, 0.55, 0.60]) chassis(0, e);
+    color([0.10, 0.10, 0.10]) translate([0, 0, e]) chassis_labels();
+    color([0.10, 0.10, 0.10]) ctw_to_body(0, 2.6 * e) tower_labels();
+    color([0.55, 0.55, 0.58]) { ec_box_nuts(); ec_bolt_shanks(); ec_bolt_tips(); }
     ec_tower(0, 2.6 * e);
     ec_boards(2.6 * e);
     translate([0, 0, 2.6 * e]) ec_patch();

@@ -18,6 +18,31 @@ include <parameters.scad>
 
 module box3(p0, p1) { translate(p0) cube(p1 - p0); }
 
+// Label text (2D), centred on the origin, capitals and digits only. Set glyph by glyph in
+// Liberation Mono Bold (advance 0.81 x size, cap height 0.915 x size, measured), each glyph's
+// baseline 0.011 mm above the last one's, its corners rounded 0.06 mm and its feet and tops shaved
+// 0.1 mm by two R30 arcs. Whole-line text leaves collinear outline points (shared baselines, the
+// two feet of an A or K) that the export triangulates into zero-area triangles, which the
+// builder's mesh gate rejects; these changes are far below print resolution.
+label_adv = 0.81;
+label_cap = 0.915;
+module label_glyph(c, size) {
+    r = 30;
+    intersection() {
+        offset(r = 0.06, $fn = 6) offset(delta = -0.06)
+            text(c, size = size, font = "Liberation Mono:style=Bold", halign = "center", valign = "baseline");
+        intersection() {
+            translate([0, 0.1 + r]) circle(r = r, $fn = 1440);
+            translate([0, label_cap * size - 0.1 - r]) circle(r = r, $fn = 1440);
+        }
+    }
+}
+module label_2d(s, size) {
+    n = len(s);
+    for (i = [0 : n - 1]) if (s[i] != " ")
+        translate([(i - (n - 1) / 2) * size * label_adv, 0.011 * i - label_cap * size / 2]) label_glyph(s[i], size);
+}
+
 // A (y, z) profile extruded along x from x0 to x1.
 module yz_prism(x0, x1) {
     translate([x0, 0, 0]) rotate([90, 0, 90]) linear_extrude(height = x1 - x0) children();

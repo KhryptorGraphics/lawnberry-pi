@@ -133,8 +133,8 @@ function hc_d_max() = hc_bundle_d[1];
 function hc_steps() = 15;
 
 // ---- Printable dispatch ------------------------------------------------------------------
-// carrier_kind: strap_bay | harness_clamp | chassis | chassis_base | tower_rack | tower_clamp
-//               | ina_cradle | sma_clip
+// carrier_kind: strap_bay | harness_clamp | chassis | tower_rack | tower_cap | ina_cradle
+//               | sma_clip   (chassis_base is merged into chassis; tower_clamp became tower_cap)
 carrier_kind = "strap_bay";
 carrier_part = "body";
 
@@ -142,9 +142,8 @@ module control_carrier_print(kind = carrier_kind) {
     if (kind == "strap_bay") translate([0, 0, bay_drop]) strap_bay("assembly");
     else if (kind == "harness_clamp") translate([0, 0, bay_drop]) harness_clamp("assembly");
     else if (kind == "chassis") chassis_print();
-    else if (kind == "chassis_base") chassis_base_print();
     else if (kind == "tower_rack") tower_rack_print();
-    else if (kind == "tower_clamp") tower_clamp_print();
+    else if (kind == "tower_cap") tower_cap_print();
     else if (kind == "ina_cradle") ina_cradle_print();
     else if (kind == "sma_clip") sma_clip_print();
     else assert(false, str("unknown carrier kind: ", kind));

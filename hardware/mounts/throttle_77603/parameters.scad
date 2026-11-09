@@ -18,34 +18,32 @@ geometry_evidence_verified = false;
 prototype_watermark = "PROTOTYPE - FIT / LOAD / ELECTRICAL VALIDATION REQUIRED";
 
 // ---- MG995 envelope: owner provisional (inches converted to mm) ----------------------
-mg995_body_height_mm = 38.10;      // 1.50 in, vertical body height
-mg995_body_width_mm = 12.70;       // 0.50 in, left-right thickness
-mg995_body_length_mm = 38.10;      // 1.50 in, front-back length
+// Owner, 2026-11-06: "3/4 of an inch thick, 1 3/4 inch long, 1 1/4 in tall to screwhole on the
+// 3/4 inch narrow sides". The pocket adds only joint_clearance_mm per side to these, so a case
+// even slightly wider or longer than them will not drop in: confirm with calipers (or print the
+// cradle_walls coupon) before printing the head.
+mg995_body_height_mm = 38.10;      // 1.50 in, vertical body height (owner-confirmed 2026-11-08)
+mg995_body_width_mm = 19.05;       // 0.75 in, left-right thickness
+mg995_body_length_mm = 44.45;      // 1.75 in, front-back length
 mg995_shaft_projection_mm = 12.70; // ~0.50 in above housing; approximate
-mg995_mount_pitch_fb_mm = 50.80;   // 2.00 in front-back hole centres
-mg995_mount_height_mm = 28.575;    // 1.125 in above body base
+mg995_mount_pitch_fb_mm = 50.80;   // 2.00 in front-back hole centres (earlier figure, TO MEASURE)
+mg995_mount_height_mm = 31.75;     // 1.25 in above body base: the ears' underside
 // TO MEASURE: shaft position, lug thickness, hole diameter, horn radius and horn holes.
 mg995_shaft_xy_mm = [0, 9.525];    // DEMONSTRATION: centred laterally, 3/8 in back
 mg995_lug_thickness_mm = 2.0;      // design capacity
 mg995_mount_hole_d_mm = 2.7;       // design capacity
 
 // ---- MG995 mounting flange -----------------------------------------------------------
-// The owner gave the mounting holes as FRONT-BACK hole centres, 2.00 in (50.80 mm) apart,
-// 1.125 in (28.575 mm) above the body base. That is the standard MG995 arrangement: the case
-// carries a flange with an EAR on each side at the front and back, so the two holes on one
-// side are 50.80 mm apart in Y and the ear reaches SIDEWAYS out past the case.
-//
-// The first revision of the cradle read the owner's pitch as a LEFT-RIGHT span and cut a
-// 50.80 mm slot along X through both side walls at the shaft's own Y. That slot ran through
-// material the servo never occupies: it retained nothing, it blocked the drop-in, and the
-// keeper that was supposed to bear on the ears had no ears to bear on.
+// The screw holes are on the 3/4 in NARROW ENDS (owner, 2026-11-06): each end carries an ear
+// (tab) as wide as the case, reaching past the case's end, and the two ears' holes are 50.80 mm
+// apart in Y. The ears rest on the cradle's END walls, whose inner faces stand at the case's
+// ends. Until 2026-11-06 the model read the ears as reaching SIDEWAYS past the case onto the
+// side walls.
 //
 // The values below are DESIGN CAPACITIES on the owner's numbers. They are NOT measurements.
 mg995_flange_ear_offset_mm = mg995_mount_pitch_fb_mm / 2;  // 25.4: the ear rows' Y
-mg995_flange_ear_w_mm = 8;        // the ear's front-back width (TO MEASURE)
-mg995_flange_ear_out_mm = 11.0;   // the flange's outer edge in X. It must stay INSIDE the
-                                  // cradle's outer side-wall face, so the keeper's legs can
-                                  // drop beside the walls without fouling the flange (TO MEASURE)
+mg995_flange_ear_w_mm = 8;        // the ear's front-back width, centred on its holes (TO MEASURE)
+mg995_flange_ear_out_mm = mg995_body_width_mm / 2;   // the ear's edge in X: as wide as the case
 mg995_shaft_d_mm = 6;             // shaft diameter, for the reference body only (TO MEASURE)
 
 // ---- Existing X-horn interface: capacities, not measurements ------------------------
@@ -83,33 +81,16 @@ rods_bore_mm = rods_w_mm - 2 * rods_wall_mm;      // 22
 rods_slider_mm = rods_bore_mm - 2 * sliding_clearance_mm; // 21.2
 // Illustrative only: the owner's endpoint-distance datums and the actual lever arc are unknown.
 rods_min_overlap_mm = 60;
-rods_coarse_travel_mm = 240;      // continuous slide, held by the print-in-place cam lever
-rods_fine_travel_mm = 20;         // print-in-place thumbwheel trim on the throttle fork
+// The whole 940-1200 mm range is one continuous cam-locked slide (no fine stage, no detents);
+// the lock sizes (lever, jaw) live in throttle_pushrod.scad and ../pip_rod_joints.scad.
 rods_nominal_span_mm = 1066.8;
 rods_span_min_mm = 940;
 rods_span_max_mm = 1200;
 
-// Print-in-place locks (design capacities, NOT qualified values). One lever design serves
-// the coarse cam lock and both section joints: its flat lands rod_lock_preload_mm past
-// seating the clamped member, and its corner reaches rod_lock_bump_mm further (the
-// over-centre bump that keeps it shut).
-rod_lock_preload_mm = 0.3;
-rod_lock_bump_mm = 0.3;
 // Axial holding each lock should reach: 2 x the MG995 stall force at the 12 mm minimum horn
 // radius (assignment estimate ~1.1 N*m at 6 V -> ~92 N; datasheet value TO VERIFY).
 // DESIGN TARGET ONLY: unqualified until the bench coupons are pulled.
 rod_holding_target_n = 185;
-// Thumbwheel fine trim: a 45-degree-flank thread on the slider's tip; the wheel clicks
-// rod_thread_pitch_mm / rod_wheel_detents = 0.25 mm per detent.
-rod_thread_pitch_mm = 4;
-rod_wheel_detents = 16;
-rod_helix_gap_mm = 0.45;           // 0.4 nominal + 0.05 for facet chords on helices
-
-// printed_joints.scad's thread primitives read these defaults; the rod no longer uses them.
-fine_screw_d_mm = 16;
-fine_screw_pitch_mm = 2;
-fine_nut_height_mm = 10;
-fine_nut_window_mm = 8;           // the printed nut's four relief windows
 
 // ---- Printed-joint capacities ------------------------------------------------------
 pin_d_mm = 5;                      // captive printed hinge pin
@@ -117,23 +98,8 @@ pin_head_d_mm = 8;
 bushing_od_mm = 9;
 bushing_id_mm = 5.4;               // running clearance on pin_d
 bushing_len_mm = 8;
-keeper_t_mm = 4;                   // secondary printed retainer
 ball_d_mm = 10;
 joint_articulation_deg = 30;       // declared capacity, NOT a measured mower requirement
-// Pivot post shared by horn variants A-D and the U fitting's upper joint. The rod eye's
-// 6.6 mm cut bore runs on the 6.2 mm spigot, and the 4.4 mm spigot gives the 4 mm eye
-// 0.2 mm axial play per side. These are as-printed fits and require coupons.
-pivot_flange_d_mm = 7;
-pivot_flange_t_mm = 1.5;
-pivot_spigot_d_mm = 6.2;
-pivot_spigot_len_mm = 4.4;
-pivot_cap_seat_d_mm = 7.6;
-pivot_cap_seat_len_mm = 4;
-pivot_lip_d_mm = 8.6;
-pivot_lip_t_mm = 1.5;
-pivot_cap_od_mm = 10;
-pivot_cap_id_mm = 7.7;
-pivot_cap_h_mm = 4;
 
 // ---- Variant C continuous radius ---------------------------------------------------
 horn_radius_min_mm = 12;
@@ -188,9 +154,28 @@ assert(horn_radius_min_mm < horn_radius_default_mm
 // every rod's servo section, clears the rib's outboard face (probed, not assumed).
 throttle_seat_x_local_mm = 66;
 throttle_seat_y_local_mm = 0;   // centred under the steering servo's shaft
-// The servo's base plane, head-local Z: the lowest seat whose 45-degree corbel still roots
-// on the rib above the joint flange. The steering stations were raised to clear the stack.
-throttle_seat_local_mm = 92;
+// The servo's base plane, head-local Z: as HIGH as the steering servo's operation allows
+// (owner, 2026-11-05). The limit is the throttle ROD, not the holder. Falling to the lever it
+// passes under the steering pushrod, and with the steering at full reverse and the throttle at
+// either end of its stroke, variant C's rod (the highest eye) touches the pushrod at a seat of
+// about 188; 173 keeps 5 mm for every variant. Steering bracket, adapter and pushrod sampled
+// every 7.5 degrees; XY raster of the meshes, cross-checked by the MCP motion sweep. The holder
+// alone would rise to about 245 (the MG995's lift-out path against the steering servo's case);
+// with the lever pin about 34 mm lower than throttle_eye_local_mm, 240 keeps 5 mm everywhere.
+throttle_seat_local_mm = 173;
+// The throttle eye (the U post's eye centre, where the rod meets the mower's throttle lever),
+// head-local Z. TO MEASURE. The lever stays where it is on the mower whatever the seat does, so
+// the rod FALLS from the servo eye to it. 137.5 is where the level-rod demonstration had it with
+// the seat at 92 (before 2026-11-05): 67.2 mm below the right lap-bar clamp pin. Each 10 mm of
+// error here changes the rod's pitch by about 0.5 degrees.
+throttle_eye_local_mm = 137.5;
+// The servo eye stands 45.5-58.5 mm above the seat, per horn variant; 48 is the design value.
+rod_servo_eye_above_seat_mm = 48;
+// The rod's design pitch. Both its eyes are built at it (throttle_pushrod.scad) so each lies flat
+// on its upright pin while the rod falls; assemblies.scad asserts that every variant's real
+// pitch stays inside the eyes' free tilt.
+rod_pitch_deg = atan((throttle_seat_local_mm + rod_servo_eye_above_seat_mm - throttle_eye_local_mm)
+                     / rods_nominal_span_mm);
 shelf_t_mm = 4;                 // the shelf slab, at its outboard edge
 shelf_margin_mm = 2;            // shelf beyond the cradle's outboard wall
 // The corbel's root is narrower than the shelf, so the joint's two outboard M6 bolts (at
@@ -200,15 +185,15 @@ corbel_half_w_mm = 14;
 // (2) The cradle: walls on the shelf, which is its floor ----------------------------------
 cradle_wall_mm = 5;
 cradle_w_mm = mg995_body_width_mm + 2 * joint_clearance_mm + 2 * cradle_wall_mm;
-// The walls stop at the provisional flange UNDERSIDE; the keeper bears on the provisional
-// lugs from above. Whether the real lugs also bear on the wall tops depends on their
-// unmeasured width.
-cradle_wall_h_mm = mg995_mount_height_mm;                          // 28.575
-cradle_end_y0_mm = mg995_body_length_mm / 2 + joint_clearance_mm; // 19.45: the case's end
-cradle_len_mm = 68;           // capacity around the 50.80 mm MG995 lug pitch; TO MEASURE
+// The walls stop at the flange UNDERSIDE. The side walls only locate the case; the ears rest on
+// the END walls, and the keeper presses them down from above.
+cradle_wall_h_mm = mg995_mount_height_mm;                          // 31.75
+cradle_end_y0_mm = mg995_body_length_mm / 2 + joint_clearance_mm; // 22.625: the case's end
+// The cradle follows the case: each end wall is one wall thick and stands under its ear.
+cradle_len_mm = 2 * (cradle_end_y0_mm + cradle_wall_mm);          // 55.25
 // The MG995's flange in the cradle frame.
-cradle_flange_z0_mm = mg995_mount_height_mm;                        // 28.575: underside
-cradle_flange_z1_mm = cradle_flange_z0_mm + mg995_lug_thickness_mm; // 30.575: top face
+cradle_flange_z0_mm = mg995_mount_height_mm;                        // 31.75: underside
+cradle_flange_z1_mm = cradle_flange_z0_mm + mg995_lug_thickness_mm; // 33.75: top face
 
 // (3) The snap keeper -------------------------------------------------------------------
 // ONE printed keeper, no pin, ring or purchased fastener: a frame bears on the MG995's ears
@@ -218,10 +203,15 @@ cradle_flange_z1_mm = cradle_flange_z0_mm + mg995_lug_thickness_mm; // 30.575: t
 // wall tops instead of rattling. Prying the four finger tails outward releases it.
 // DESIGN CAPACITIES on the provisional ear geometry: fit, snap force, rib crush, hold-down
 // against vibration and fatigue are bench/coupon items, not established.
+// The frame's thickness is the room the case leaves above its ears: the horn interface reaches
+// 1.2 mm under the horn's underside (cr_under, throttle_horn_variants.scad) and the frame keeps
+// 0.4 mm below that (probe keeper_clears_horn). A taller case gives the frame more.
+keeper_horn_room_mm = 1.2 + 0.4;
+keeper_t_mm = min(4, mg995_body_height_mm - cradle_flange_z1_mm - keeper_horn_room_mm);  // 2.75
 keeper_finger_t_mm = 2;       // finger thickness, in X, beside the side wall
 keeper_finger_w_mm = 10;      // finger width, in Y
-// Finger centres: inside the end walls, over the ear rows (25.4 mm), so the pull is local.
-keeper_finger_y_mm = cradle_len_mm / 2 - cradle_wall_mm - keeper_finger_w_mm / 2;   // 24
+// Finger centres: just inside the end walls, as near the ears as the side walls allow.
+keeper_finger_y_mm = cradle_len_mm / 2 - cradle_wall_mm - keeper_finger_w_mm / 2;   // 17.625
 keeper_finger_x_mm = cradle_w_mm / 2 + joint_clearance_mm;   // finger inner face: 12.15
 keeper_barb_d_mm = 1.0;       // barb protrusion past the finger's inner face
 keeper_barb_land_mm = 0.5;   // flat land under the catch face
@@ -230,16 +220,12 @@ keeper_window_depth_mm = 1.2; // window depth into the wall's outer face
 keeper_window_roof_mm = 10;   // cradle frame: the window's flat roof
 keeper_finger_tail_mm = 2.5; // finger below the barb, to pry it free
 keeper_rib_h_mm = 0.4;        // crush ribs: designed interference with the ear tops
-keeper_rib_x0_mm = mg995_body_width_mm / 2 + joint_clearance_mm + 0.6; // clear of the body
 // Probe pose: each finger opened this far at its barb, so the barb tip stands 0.1 mm
 // outside the wall's outer face.
 keeper_snap_spread_mm = keeper_barb_d_mm - joint_clearance_mm + 0.1;
 // Cradle frame heights of the barb: the catch face (seated) and the barb's lowest point.
 keeper_catch_z_mm = keeper_window_roof_mm - keeper_catch_play_mm;
 keeper_barb_z0_mm = keeper_catch_z_mm - keeper_barb_land_mm - keeper_barb_d_mm;
-// The horn variants use these provisional index-pin diameters (unchanged by the snap keeper).
-keeper_post_pin_d_mm = 2.4;
-keeper_post_pin_bore_d_mm = 2.8;
 
 // (4) The shelf and its corbel, sized from the cradle --------------------------------------
 // The shelf reaches back 1 mm into the RIB (x 0..rib face): that is where it fuses with the
@@ -272,6 +258,11 @@ assert(cradle_w_mm > mg995_body_width_mm + 2 * cradle_wall_mm,
        "the cradle must be wider than the servo by a printable wall each side");
 assert(mg995_flange_ear_out_mm < cradle_w_mm / 2,
        "the MG995 flange must stay inside the cradle's outer wall faces");
+assert(mg995_flange_ear_offset_mm > cradle_end_y0_mm
+       && mg995_flange_ear_offset_mm < cradle_len_mm / 2,
+       "the MG995's ear holes must stand over the cradle's end walls");
+assert(keeper_t_mm >= 2.5,
+       "the case leaves too little room above its ears for the keeper's frame");
 assert(throttle_seat_local_mm + mg995_body_height_mm < servo_station_z - arm_joint_z
        - servo_case_axis_offset_z_mm - servo_case_l / 2,
        "the throttle servo must stand below the steering servo's case");

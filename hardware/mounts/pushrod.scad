@@ -13,50 +13,55 @@
 // stays on the rod axis (no eccentric bending). The skew is built in: the same prints
 // serve both sides, the left rod turned 180 degrees about its own axis.
 //
-// NO PURCHASED FASTENERS IN THE ROD. Per side: three prints, five bodies.
+// NO PURCHASED FASTENERS IN THE ROD. Per side: three prints, five bodies (unchanged).
 //   pushrod_servo_end  servo eye, 70 mm stub, 40 mm square tube whose mouth is the joint
-//                      socket, with a print-in-place (PIP) joint lever             2 bodies
+//                      socket, with a print-in-place (PIP) joint lock                2 bodies
 //   pushrod_sleeve     29.6 mm square spigot, 40 mm sleeve whose mouth carries the PIP rack
-//                      lever                                                        2 bodies
+//                      lock                                                          2 bodies
 //   pushrod_inner      29.1 mm solid bar, lap-bar eye, 19-pocket rack on its +Y face  1 body
 // The only steel left at the rod is the two mating pins: the M6 pin in the servo adapter's
 // clevis and the M6 pin through the lap-bar clamp's yoke ears, both in double shear.
-// Section: 40 mm square tube, 5 mm walls, and the 29.1 mm inner bar (the old 32 mm tube /
-// 21.1 mm bar stretched to this span buckles below the servo stall force).
+// Section: 40 mm square tube, 5 mm walls, and the 29.1 mm inner bar.
 //
-// LOCKS: the shared lever of pip_rod_joints.scad, scaled up for this rod.
+// LOCKS: the shared lock of pip_rod_joints.scad (rigid over-centre lever + compliant far-wall
+// jaw; mechanics and numbers in that file's header), scaled for this rod. Both locks are
+// POSITIVE (tooth); the jaw only removes play and rattle, so the tooth never hammers.
 // * SECTION JOINT. The sleeve's square spigot seats rod_spigot_insert deep in the servo end's
 //   bore until its shoulder meets the mouth; the square keys rotation. Closing the joint lever
-//   clamps the spigot (lobe flat, over-centre) AND swings a tooth through an arc window in the
-//   tube wall into a pocket in the spigot. Tooth flanks, window and pocket walls are arcs about
-//   the lever pivot, so pull or push on the rod passes through the pivot and cannot cam the
-//   lever open; the load path is spigot -> tooth -> the window's wall (rod_withdraw_blocked).
-//   Withdrawal, push and rotation are blocked POSITIVELY, not by friction.
-// * ADJUSTABLE PORTION. The same lever on the sleeve's mouth drops its tooth into one of
+//   presses the spigot onto the two jaw pads in the far wall (the jaw tongues bend
+//   rod_jaw_d = 1.2 mm) AND swings a tooth through an arc window in the tube wall into a pocket
+//   in the spigot. Tooth flanks, window and pocket walls are arcs about the lever pivot, so
+//   pull or push on the rod passes through the pivot and cannot cam the lever open; the load
+//   path is spigot -> tooth -> the window's wall (rod_withdraw_blocked).
+// * ADJUSTABLE PORTION. The same lock on the sleeve's mouth drops its tooth into one of
 //   rod_index_count pockets on the bar's +Y face, rod_index_step apart: one setting per pocket.
-//   The lobe adds clamp friction, but the tooth is MANDATORY: friction alone near the ~540 N
-//   stall is unqualified, and a slipping rod silently changes the steering trim. There is no
-//   setting between pockets; finer trim is the servo's software centre offset.
-// * Each bore is offset toward its lever by its member's side play, so a locked member,
-//   pressed off the lever by the lobe, sits exactly on the rod axis and the end pins stay
-//   coaxial with the pieces.
+//   The tooth is MANDATORY: friction alone near the ~540 N stall is unqualified, and a slipping
+//   rod silently changes the steering trim. Finer trim is the servo's software centre offset.
+// * Each bore is offset toward its lever by its member's side play PLUS the jaw's deflection,
+//   so a locked member, pressed into the jaw, sits exactly on the rod axis and the end pins
+//   stay coaxial with the pieces. The far wall is correspondingly thicker; inside the jaw zone
+//   its outside is cut back to the tongue (rod_*_locked() model the housing with the jaw bent).
 // * Holding target, UNQUALIFIED: each positive lock must hold rod_hold_target_n axially in
 //   both directions before the rod steers the mower. Bench-test the coupons (rod_part
 //   joint_coupon + joint_coupon_spigot, rack_coupon + rack_coupon_bar), which carry the same
-//   modules as the rod pieces plus a Ø6.6 test-pin bore in a solid grip.
+//   modules as the rod pieces (lever, tooth AND jaw) plus a 6.6 mm test-pin bore in a grip.
 //
 // PRINTING. The two PIP pieces print UPRIGHT with their lever mouth on the bed: the lever
-// prints open beside the mouth, arm radial on the bed, and every body touches the bed. The
-// servo end stands 446 mm with its eye on top; the sleeve stands 406 mm with its spigot on
-// top. The inner bar prints lying flat (rod +Z up) as before, so its rack pockets are slots in a
-// vertical side face and the webs between them shear across the layers, not along one.
+// prints open beside the mouth, arm radial on the bed, every body touches the bed, and the
+// jaw tongues stand on the bed with only vertical or 45-degree slits. The servo end stands
+// 468 mm with its eye on top; the sleeve stands 406 mm with its spigot on top. The inner bar
+// prints lying flat (rod +Z up) as before, so its rack pockets are slots in a vertical side face
+// and the webs between them shear across the layers, not along one.
 // The levers sit on the rod's +Y face, which rod_between_points() turns OUTBOARD on both sides.
 //
 // Public interface (use <pushrod.scad>):
 //   rod_assembly(index, phi), rod_between_points(p1, p2, index), rod_gauge(index)
 //   rod_pin_length(index), rod_last_setting(), rod_nominal_setting(), rod_skew()
 //   rod_eye_fitting(), rod_servo_end(), rod_sleeve(), rod_inner(), rod_outer(phi)
+//   rod_servo_end_locked(), rod_sleeve_locked()  (jaw drawn bent: fit probes)
+//   rod_joint_jaw_pads(), rod_rack_jaw_pads()     (free pads: preload probes)
 //   rod_joint_lever(phi), rod_rack_lever(phi), rod_joint_tooth(phi), rod_rack_tooth(phi)
+//   rod_lever_normal(), rod_jaw_deflection()
 //   (phi: 0 open as printed, 90 closed); probe helpers listed beside their definitions.
 // CLI: -D rod_part="servo_end"|"sleeve"|"inner"|"gauge"|"joint_coupon"|"joint_coupon_spigot"
 //      |"rack_coupon"|"rack_coupon_bar"; -D rod_gauge_index=0|1|2.
@@ -82,8 +87,8 @@ rod_nominal_index = 9;
 rod_fwd_tolerance_mm = 101.6;       // +/- 4 in on the fore-aft estimate (TORO_77502_LINKAGE.md)
 rod_legacy_span_mm = 210;           // the bolted rod's 210 mm adjustment, kept as a floor
 // Layout along the rod, servo pin at x = 0 (print-plan values, not mower measurements).
-rod_joint_x = 430;                  // servo end's socket mouth = the sleeve's shoulder
-rod_sleeve_x = 766;                 // sleeve mouth: the rack lever
+rod_joint_x = 452;                  // servo end's socket mouth = the sleeve's shoulder
+rod_sleeve_x = 788;                 // sleeve mouth: the rack lever (both +22 mm with the 9 in raise)
 rod_spigot_insert = 70;             // spigot depth in the socket
 rod_spigot_lead = 1.5;              // 45-degree lead chamfer on the spigot and bar tips
 rod_plug = 5;                       // solid between the spigot and the sleeve's bore roof
@@ -107,9 +112,15 @@ rod_tooth_lt = 30;                  // tooth centre radius about the pivot (= 2.
 rod_tooth_w = 7;                    // tooth thickness along the rod, closed
 rod_pocket_d = 4.5;
 rod_lever_gap = 0.4;                // PIP gap (pip_lever_spec default)
-// Bore offsets toward the lever: the member's side play.
-rod_joint_dz = (rod_bore_w-rod_spigot_w)/2;
-rod_rack_dz = rod_slide_clr;
+// Jaw (pip_rod_joints.scad): closed deflection and tongue size. Two tongues 18 mm long, 32 mm
+// tall at the tip (50 at the root), 3.0 mm thick: k ~ 209 N/mm, 1.51 % root strain at 1.2 mm.
+rod_jaw_d = 1.2;
+rod_jaw_a = 18;
+rod_jaw_c = 32;
+rod_jaw_t = 3.0;
+// Bore offsets toward the lever: the member's side play plus the jaw's deflection.
+rod_joint_dz = (rod_bore_w-rod_spigot_w)/2+rod_jaw_d;
+rod_rack_dz = rod_slide_clr+rod_jaw_d;
 rod_coupon_grip = 27;               // solid test-pin grip on each coupon
 rod_coupon_spigot_stub = 30;
 
@@ -132,16 +143,16 @@ rod_nominal_len = norm(rod_neutral);
 rod_skew_deg = asin(rod_lateral_offset/rod_nominal_len);
 rod_trim_shift = rod_index_step*sin(rod_skew_deg);  // eye-plane change per index step
 
-function rod_joint_spec() =
-    pip_lever_spec(rod_w/2-rod_joint_dz, rod_bore_w/2, rod_spigot_w/2,
+// depth: the member's engagement from the mouth (the far wall is relieved behind the pads).
+function rod_lock_spec(dz, member_w, depth) =
+    pip_lever_spec(rod_w/2-dz, rod_bore_w/2, member_w/2,
                    pivot_out=rod_lever_pivot_out, arm=rod_lever_arm, width=rod_lever_w,
-                   pin_r=rod_lever_pin_r, gap=rod_lever_gap, tooth_lt=rod_tooth_lt,
-                   tooth_w=rod_tooth_w, pocket_d=rod_pocket_d);
-function rod_rack_spec() =
-    pip_lever_spec(rod_w/2-rod_rack_dz, rod_bore_w/2, rod_inner_w/2,
-                   pivot_out=rod_lever_pivot_out, arm=rod_lever_arm, width=rod_lever_w,
-                   pin_r=rod_lever_pin_r, gap=rod_lever_gap, tooth_lt=rod_tooth_lt,
-                   tooth_w=rod_tooth_w, pocket_d=rod_pocket_d);
+                   pin_r=rod_lever_pin_r, gap=rod_lever_gap, jaw_d=rod_jaw_d,
+                   tooth_lt=rod_tooth_lt, tooth_w=rod_tooth_w, pocket_d=rod_pocket_d,
+                   far_half=rod_w/2+dz, side_half=rod_w/2, jaw_a=rod_jaw_a, jaw_c=rod_jaw_c,
+                   jaw_t=rod_jaw_t, jaw_depth=depth);
+function rod_joint_spec() = rod_lock_spec(rod_joint_dz, rod_spigot_w, rod_spigot_insert+1);
+function rod_rack_spec() = rod_lock_spec(rod_rack_dz, rod_inner_w, rod_sleeve_x-rod_joint_x-rod_plug-rod_roof);
 function rod_pin_length(index) = rod_nominal_len+(index-rod_nominal_index)*rod_index_step;
 function rod_last_setting() = rod_index_count-1;
 rod_min_len = rod_pin_length(0);
@@ -157,6 +168,8 @@ rod_pocket_half = rod_tooth_w/2+rod_lever_gap;
 // `use <pushrod.scad>` imports functions, not variables: public values go through these.
 function rod_nominal_setting() = rod_nominal_index;
 function rod_skew() = rod_skew_deg;
+function rod_lever_normal() = rod_lever_n;
+function rod_jaw_deflection() = rod_jaw_d;
 
 assert(rod_part == "servo_end" || rod_part == "sleeve" || rod_part == "inner"
        || rod_part == "gauge" || rod_part == "joint_coupon" || rod_part == "joint_coupon_spigot"
@@ -254,10 +267,15 @@ module rod_lever_frame(s, mouth, dz) {
     translate(dz*rod_lever_n) multmatrix([[0,0,1,0],[1,0,0,0],[0,1,0,0],[0,0,0,1]])
         pip_at_lever(s,mouth,rod_lever_side) children();
 }
-module rod_joint_cuts() { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) pip_lever_housing_cuts(rod_joint_spec()); }
+module rod_joint_cuts() { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) { pip_lever_housing_cuts(rod_joint_spec()); pip_jaw_cuts(rod_joint_spec()); } }
 module rod_joint_adds() { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) pip_lever_housing_adds(rod_joint_spec()); }
-module rod_rack_cuts() { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) pip_lever_housing_cuts(rod_rack_spec()); }
+module rod_rack_cuts() { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) { pip_lever_housing_cuts(rod_rack_spec()); pip_jaw_cuts(rod_rack_spec()); } }
 module rod_rack_adds() { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) pip_lever_housing_adds(rod_rack_spec()); }
+// Jaw tongues: free (as printed) or bent by the closed lever.
+module rod_joint_jaw(closed) { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) pip_jaw_tongues(rod_joint_spec(),closed); }
+module rod_rack_jaw(closed) { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) pip_jaw_tongues(rod_rack_spec(),closed); }
+module rod_joint_jaw_pads() { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) pip_jaw_pads(rod_joint_spec()); }
+module rod_rack_jaw_pads() { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) pip_jaw_pads(rod_rack_spec()); }
 // Pockets, in the frame of a member that sits on the rod axis (its locked pose).
 module rod_joint_pocket() { rod_lever_frame(rod_joint_spec(),rod_joint_x,rod_joint_dz) pip_lever_pocket(rod_joint_spec()); }
 module rod_rack_pocket() { rod_lever_frame(rod_rack_spec(),rod_sleeve_x,rod_rack_dz) pip_lever_pocket(rod_rack_spec()); }
@@ -289,6 +307,15 @@ module rod_servo_end() {
         rod_joint_cuts();
     }
     rod_joint_adds();
+}
+// The housings with their jaw drawn bent (as with the lever closed): the fit probes' model.
+module rod_servo_end_locked() {
+    difference() { rod_servo_end(); rod_joint_jaw(false); }
+    intersection() { rod_joint_jaw(true); rod_square(rod_tube_start,rod_joint_x,rod_w+2*rod_joint_dz+4); }
+}
+module rod_sleeve_locked() {
+    difference() { rod_sleeve(); rod_rack_jaw(false); }
+    intersection() { rod_rack_jaw(true); rod_square(rod_joint_x,rod_sleeve_x,rod_w+2*rod_rack_dz+4); }
 }
 // The sleeve's spigot (rod frame, on the rod axis), with the joint pocket and a lead chamfer.
 module rod_spigot() {
@@ -444,6 +471,10 @@ echo(str("pushrod Toro 77502 estimate: planar_span_mm=",rod_planar_span,
          rod_sleeve_x-rod_joint_x+rod_spigot_insert," inner_flat=",rod_inner_reach+rod_pin_edge,
          " overlap_at_max_mm=",rod_sleeve_x-rod_inner_tip(rod_last_setting()),
          " hold_target_n=",rod_hold_target_n,"; fit/load testing only"));
+// [k N/mm, N at jaw_d-0.2, N at jaw_d, root strain at jaw_d, at jaw_d+0.2+bump, lobe flat mm^2,
+//  pad mm^2] for each lock (pip_lock_summary); the clamp only removes play, the tooth holds.
+echo(str("pushrod locks: joint=",pip_lock_summary(rod_joint_spec())," rack=",
+         pip_lock_summary(rod_rack_spec())," corner_deg=",pip_get(rod_rack_spec(),"corner_deg")));
 
 // Upright pieces: rod +X turned to -Z, mouth on the bed, lever open (as printed).
 module rod_upright(mouth) { translate([0,0,mouth]) rotate([0,90,0]) children(); }
