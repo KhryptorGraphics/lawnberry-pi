@@ -1,8 +1,9 @@
 #!/bin/bash
 # halow-link-watch.sh - recover the shed Pi's only working link.
 #
-# The Pi's halow0 is a station on the Orange Pi AP. A drop is silent here: the address and
-# routes stay, but nothing reaches the AP, so SSH and telemetry just stop. The escalation
+# The Pi's halow0 is a station on AP1 (OpenWrt with relayd since 2026-11-07; its HaLow side is
+# 10.41.254.1; the Orange Pi AP at 192.168.50.1 before that). A drop is silent here: the address
+# and routes stay, but nothing reaches the AP, so SSH and telemetry just stop. The escalation
 # ladder is deliberate:
 #   3 min down   -> restart wpa_supplicant@halow0 (rebinds the station; keeps DHCP and routes)
 #   10 min down  -> reboot, at most once per REBOOT_COOLDOWN seconds
@@ -11,7 +12,7 @@
 # if the card is wedged past that, the mower needs hands on it.
 set -u
 IFACE=${HALOW_WATCH_IFACE:-halow0}
-AP=${HALOW_WATCH_AP:-192.168.50.1}
+AP=${HALOW_WATCH_AP:-10.41.254.1}
 STATE=/var/lib/halow-link-watch
 LOG=$STATE/link-watch.log
 RELOAD_AFTER=${HALOW_WATCH_RELOAD_AFTER:-3}     # consecutive 60 s checks before restarting wpa_supplicant

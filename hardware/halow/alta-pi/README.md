@@ -106,6 +106,33 @@ restart and a clean 10-minute upload with nothing else changed.
 
 ## Status — read this first
 
+**Station settings, both stations (2026-11-08):** `/etc/modprobe.d/mac80211-halow.conf`, from `mac80211-halow.conf`,
+sets `mac80211`'s `max_nullfunc_tries=10` and `probe_wait_ms=5000` (defaults 2 and 500). The values are also written
+live to `/sys/module/mac80211/parameters/`, since the module is never reloaded.
+- **Why:** the morse driver reports beacon loss after about 3 s of silence. `mac80211` then waits for the null
+  frame's acknowledgement, and with the defaults it disconnected during the ~5 s stalls. Re-associating took about
+  14 s, and getting a new lease up to minutes.
+- **Trade-off:** a station now keeps its association through such a stall. A truly lost AP is declared lost after
+  about 8 s instead of 3 s. With a single AP there is nothing else to roam to, so reconnecting is no slower.
+
+**Lease restart, both stations (2026-11-08):** `halow-lan-routes.service` runs `halow-dhcp-kick.sh` (from
+`scripts/halow_dhcp_kick.sh`) first, every 5 s. A station that is associated but has had no DHCP lease for two runs
+gets `networkctl reconfigure`, so its lease comes back in about 12 s instead of the minutes the DHCP client's backoff
+took after some re-associations.
+
+**Scan pinned to AP1's channel, both stations (2026-11-08):** the network block in each station's
+`wpa_supplicant` config (`/etc/wpa_supplicant/wpa_supplicant-halow0.conf` on the Pi 5,
+`wpa_supplicant-wlan0.conf` on the Alta) has `scan_freq=5520`. The originals are kept as `.bak-20261108-scanfreq`.
+- **Why:** a HaLow scan of all 48 channels takes 9.3 s; one channel takes 0.4 s. After a failed attempt,
+  `wpa_supplicant` rescans before trying again. With a fresh scan, rejoining now takes 0.17–0.42 s
+  (8 of 8 runs; unpinned it took 2.5–2.7 s, and 10.3 s after the failed attempt at 17:53Z).
+- **Coupling:** if AP1's channel ever changes, change `scan_freq` on both stations at the same time, or they will
+  never find AP1. `halow-dhcp-kick.sh` logs "not associated for … s: does scan_freq still match AP1's channel?"
+  after 2 min without association.
+- **Watch out:** on the Pi 5, wificommand rewrites this file when Apply is used, which drops the pin.
+- **Not tunable:** `wpa_supplicant`'s wait between failed attempts is hard-coded (100 ms, 0.5 s, 1 s, 5 s, then
+  10 s, by failure count).
+
 **Update, 2026-10-28:** The upload bottleneck remains unresolved. The AP reports
 914 MHz and a 4 MHz operating bandwidth; `iw` displays a compatibility-layer
 80 MHz channel rather than the actual S1G bandwidth. Block-ack sessions are

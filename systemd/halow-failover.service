@@ -1,0 +1,17 @@
+# Moves the WiFi's routes behind the HaLow lease's while the WiFi is associated but passes
+# nothing, and back once it recovers. See scripts/halow_wifi_failover.sh. Interfaces default to
+# wlan0 / halow0 (Pi 5); override them in /etc/default/halow-routing.
+[Unit]
+Description=Prefer HaLow when WiFi is associated but dead
+After=network-online.target systemd-networkd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/halow-routing
+ExecStart=/usr/local/sbin/halow-wifi-failover.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

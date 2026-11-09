@@ -1,0 +1,4 @@
+# /etc/default/halow-routing on the Alta (source: hardware/halow/alta-pi/halow-routing.alta).
+# Read by halow-lan-routes.service (scripts/halow_lan_routes.sh): the Alta's HaLow interface is
+# wlan0, not the Pi 5's halow0, so replies from its HaLow lease leave by wlan0.
+HALOW_IF=wlan0

@@ -1,8 +1,7 @@
+#!/bin/bash
 # LawnBerry Pi v2 Systemd Services Installation Script
 # This script installs and enables the LawnBerry Pi systemd services
 # Run as root: sudo bash install_services.sh
-
-#!/bin/bash
 
 set -e
 
@@ -31,20 +30,26 @@ cp "$SCRIPT_DIR/lawnberry-cert-renewal.service" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/lawnberry-cert-renewal.timer" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/lawnberry-backup.service" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/lawnberry-backup.timer" "$SYSTEMD_DIR/"
-# HaLow link recovery (the shed Pi's only link) and the hardware watchdog
-cp "$SCRIPT_DIR/halow-link-watch.service" "$SYSTEMD_DIR/"
-cp "$SCRIPT_DIR/halow-link-watch.timer" "$SYSTEMD_DIR/"
-install -m 755 "$SCRIPT_DIR/../scripts/halow_link_watch.sh" /usr/local/sbin/halow-link-watch.sh
-install -d /etc/systemd/system.conf.d
-cp "$SCRIPT_DIR/10-watchdog.conf" /etc/systemd/system.conf.d/10-watchdog.conf
+# NOT installed (owner rule, 2026-11-08): halow-link-watch.{service,timer} and
+# scripts/halow_link_watch.sh, whose last step warm-reboots the Pi 5, and 10-watchdog.conf, which
+# arms the hardware watchdog (/dev/watchdog). A HaLow board is recovered by a cold power cycle only.
+# The files stay in the repo; install them by hand only if that rule changes.
+# HaLow routing: replies from the HaLow lease stay on HaLow; a dead WiFi moves behind HaLow; a
+# station associated without a lease restarts DHCP (halow_dhcp_kick.sh, run by halow-lan-routes).
+cp "$SCRIPT_DIR/halow-lan-routes.service" "$SYSTEMD_DIR/"
+cp "$SCRIPT_DIR/halow-lan-routes.timer" "$SYSTEMD_DIR/"
+cp "$SCRIPT_DIR/halow-failover.service" "$SYSTEMD_DIR/"
+install -m 755 "$SCRIPT_DIR/../scripts/halow_lan_routes.sh" /usr/local/sbin/halow-lan-routes.sh
+install -m 755 "$SCRIPT_DIR/../scripts/halow_dhcp_kick.sh" /usr/local/sbin/halow-dhcp-kick.sh
+install -m 755 "$SCRIPT_DIR/../scripts/halow_wifi_failover.sh" /usr/local/sbin/halow-wifi-failover.sh
 
 # Set correct permissions
 chmod 644 "$SYSTEMD_DIR/lawnberry-"*.service
 chmod 644 "$SYSTEMD_DIR/lawnberry-"*.timer
 chown root:root "$SYSTEMD_DIR/lawnberry-"*.service
 chown root:root "$SYSTEMD_DIR/lawnberry-"*.timer
-chmod 644 "$SYSTEMD_DIR/halow-link-watch."{service,timer}
-chown root:root "$SYSTEMD_DIR/halow-link-watch."{service,timer}
+chmod 644 "$SYSTEMD_DIR/halow-lan-routes."{service,timer} "$SYSTEMD_DIR/halow-failover.service"
+chown root:root "$SYSTEMD_DIR/halow-lan-routes."{service,timer} "$SYSTEMD_DIR/halow-failover.service"
 
 # Reload systemd daemon
 echo "Reloading systemd daemon..."
@@ -63,7 +68,8 @@ systemctl enable lawnberry-cert-renewal.service
 systemctl enable lawnberry-cert-renewal.timer
 systemctl enable lawnberry-backup.service
 systemctl enable lawnberry-backup.timer
-systemctl enable halow-link-watch.timer
+systemctl enable halow-lan-routes.timer
+systemctl enable halow-failover.service
 
 # If legacy ACME units exist, explicitly disable them to avoid conflicts
 if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.timer'; then
