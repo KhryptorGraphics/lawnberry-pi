@@ -41,6 +41,7 @@ cp "$SCRIPT_DIR/halow-lan-routes.timer" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/halow-failover.service" "$SYSTEMD_DIR/"
 install -m 755 "$SCRIPT_DIR/../scripts/halow_lan_routes.sh" /usr/local/sbin/halow-lan-routes.sh
 install -m 755 "$SCRIPT_DIR/../scripts/halow_dhcp_kick.sh" /usr/local/sbin/halow-dhcp-kick.sh
+install -m 755 "$SCRIPT_DIR/../scripts/halow_station_check.sh" /usr/local/sbin/halow-station-check.sh
 install -m 755 "$SCRIPT_DIR/../scripts/halow_wifi_failover.sh" /usr/local/sbin/halow-wifi-failover.sh
 
 # Set correct permissions

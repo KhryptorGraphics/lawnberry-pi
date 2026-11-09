@@ -133,6 +133,23 @@ took after some re-associations.
 - **Not tunable:** `wpa_supplicant`'s wait between failed attempts is hard-coded (100 ms, 0.5 s, 1 s, 5 s, then
   10 s, by failure count).
 
+**Check a station** after a cold power cycle, a reflash or wificommand's Apply: `sudo halow-station-check.sh`
+(from `scripts/halow_station_check.sh`) prints one PASS/FAIL line per setting above and exits 1 if any fails. Set
+`HALOW_SCAN_FREQ` if AP1's channel has moved. AP1's part: `ps w | grep 'relayd.*-p 20'`.
+
+**Channel trial, on site only.** A move off AP1's channel may avoid the 900 MHz interference behind the
+stalls (`RESULTS-track-a.md`, 2026-11-08). Do it only with someone at AP1: if its radio wedges, a cold power
+cycle is the only fix.
+1. On both stations, scan the old and the new channel: `scan_freq=5520 <new>`, then
+   `wpa_cli -i <if> reconfigure`. Each scan then takes about 0.8 s.
+2. Change the channel in AP1's `/etc/config/wireless` and reload its radio. Confirm both stations rejoin:
+   `iw dev <if> link` shows the new frequency.
+3. Re-apply the TX power cap last. A channel change resets it ("The cap must be re-applied after every boot AND
+   every channel change", `RESULTS-track-a.md`); `/etc/init.d/halow-txcap` does it.
+4. Capture stalls (LAN → both leases, and a station → AP1 over HaLow) for at least an hour. Alternate old and
+   new channel in the same hours: the stall rate changes through the day.
+5. Keep the better channel, and set `scan_freq` to it alone on both stations.
+
 **Update, 2026-10-28:** The upload bottleneck remains unresolved. The AP reports
 914 MHz and a 4 MHz operating bandwidth; `iw` displays a compatibility-layer
 80 MHz channel rather than the actual S1G bandwidth. Block-ack sessions are
