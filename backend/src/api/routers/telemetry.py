@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from ...core.persistence import persistence
+from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
 from ...services.websocket_hub import websocket_hub
 from .auth import _authorize_websocket, _extract_bearer_token
 
@@ -358,7 +359,7 @@ async def export_telemetry_diagnostic(
                     "value": str(stream.get("value")),
                     "status": stream.get("status"),
                     "latency_ms": stream.get("latency_ms"),
-                    "battery_channel": "ina3221_ch1",
+                    "battery_channel": f"ina3221_ch{BATTERY_CHANNEL}",
                 }
             )
 

@@ -10,7 +10,7 @@ import logging  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Awaitable, Callable  # noqa: E402
 
-from .estop_handler import EstopHandler  # noqa: E402
+from .estop_handler import EstopHandler, estop_active, latch_estop  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +35,13 @@ class Watchdog:
         self._timeout_ms = max(1, int(timeout_ms))
         self._on_timeout = on_timeout
         self._last_heartbeat = time.perf_counter()
+        self._fired = False
         self._task: asyncio.Task | None = None
         self._stop_evt = asyncio.Event()
 
     def heartbeat(self) -> None:
         self._last_heartbeat = time.perf_counter()
+        self._fired = False  # a fresh heartbeat re-arms the watchdog
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -56,14 +58,19 @@ class Watchdog:
             while not self._stop_evt.is_set():
                 await asyncio.sleep(0.01)
                 elapsed_ms = (time.perf_counter() - self._last_heartbeat) * 1000.0
-                if elapsed_ms > self._timeout_ms:
-                    self._estop.trigger_estop("watchdog_timeout")
-                    if self._on_timeout is not None:
-                        try:
-                            await self._on_timeout()
-                        except Exception:
-                            logger.exception("Watchdog on_timeout callback failed")
-                    # After triggering, prevent repeated triggers and exit
-                    break
+                if elapsed_ms <= self._timeout_ms:
+                    continue
+                # Fire once per stale period, and again if the latch was cleared
+                # while the heartbeat is still missing: a clear never disarms it.
+                if self._fired and estop_active():
+                    continue
+                self._fired = True
+                latch_estop("watchdog_timeout")  # the one shared latch
+                self._estop.trigger_estop("watchdog_timeout")
+                if self._on_timeout is not None:
+                    try:
+                        await self._on_timeout()
+                    except Exception:
+                        logger.exception("Watchdog on_timeout callback failed")
         finally:
             pass

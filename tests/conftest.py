@@ -103,14 +103,30 @@ def setup_test_environment():
     pass
 
 
-@pytest.fixture(autouse=True)
-def _reset_estop_latch():
-    """The E-stop latch is process-global and persistent; never leak it between tests."""
-    from backend.src.safety.estop_handler import unlatch_estop
+@pytest.fixture(scope="session")
+def _estop_latch_store(tmp_path_factory):
+    """A throwaway database for the persisted latch, so tests never touch data/."""
+    from backend.src.core.persistence import PersistenceLayer
 
-    unlatch_estop()
+    return PersistenceLayer(str(tmp_path_factory.mktemp("estop") / "latch.db"))
+
+
+@pytest.fixture(autouse=True)
+def _reset_estop_latch(_estop_latch_store):
+    """The E-stop latch is process-global and persistent; never leak it between tests."""
+    from backend.src.safety import estop_handler
+    from backend.src.safety.safety_triggers import get_safety_trigger_manager
+
+    def _reset():
+        estop_handler.unlatch_estop()
+        triggers = get_safety_trigger_manager()
+        triggers._active.clear()
+        triggers._sync_robot_state()  # RobotState.active_interlocks is process-global too
+
+    estop_handler._latch_store = _estop_latch_store
+    _reset()
     yield
-    unlatch_estop()
+    _reset()
 
 
 @pytest_asyncio.fixture

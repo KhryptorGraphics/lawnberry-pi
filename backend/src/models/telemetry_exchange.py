@@ -118,7 +118,7 @@ class MotorData(BaseModel):
 class PowerData(BaseModel):
     """Power system data from INA3221"""
 
-    # Battery (Channel 1)
+    # Battery (Channel 3)
     battery_voltage: float = 0.0
     battery_current: float = 0.0
     battery_power: float = 0.0

@@ -133,11 +133,12 @@ def register_global_rate_limiter(app: FastAPI) -> None:
             except Exception:
                 continue
 
-    # Ensure manual control endpoints are permissive enough for continuous joystick inputs.
+    # Ensure the E-stop and the starter hold are never starved by the default bucket.
     manual_overrides = [
-        ("/api/v2/control/drive", 30.0, 90),
-        ("/api/v2/control/blade", 8.0, 20),
         ("/api/v2/control/emergency", 5.0, 12),
+        # Starter hold keepalive arrives every ~250 ms; the default 2 req/s bucket
+        # would starve it and the deadman would cut every crank short.
+        ("/api/v2/tractor/starter", 10.0, 30),
     ]
     for prefix, rate_override, burst_override in manual_overrides:
         if not any(existing_prefix == prefix for existing_prefix, *_ in overrides):

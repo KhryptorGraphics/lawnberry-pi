@@ -28,13 +28,6 @@ class GpsModeConfig(StrEnum):
     NEO8M_UART = "neo8m_uart"  # u-blox Neo-8M via UART
 
 
-class DriveControllerConfig(StrEnum):
-    """Drive controller configuration"""
-
-    ROBOHAT_MDDRC10 = "robohat_mddrc10"  # RoboHAT + Cytron MDDRC10
-    L298N_ALT = "l298n_alt"  # L298N H-Bridge fallback
-
-
 class AIRunnerPreference(StrEnum):
     """AI acceleration preference order"""
 
@@ -226,7 +219,6 @@ class SystemConfiguration(BaseModel):
 
     # Hardware configuration
     gps_mode: GpsModeConfig = GpsModeConfig.NEO8M_UART
-    drive_controller: DriveControllerConfig = DriveControllerConfig.L298N_ALT
     ai_runner_preference: AIRunnerPreference = AIRunnerPreference.CPU_ONLY
 
     # Calibration data

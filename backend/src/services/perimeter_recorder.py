@@ -6,7 +6,6 @@ datasets for autonomous mowing AI. Captures synchronized data from:
 - Pi Camera RGB
 - GPS/RTK position
 - IMU orientation
-- Ultrasonic sensors
 - ToF blade height sensors
 - Motor/control state
 - Power system state
@@ -31,18 +30,14 @@ import numpy as np
 
 from ..models.mower_data_frame import (
     HAS_MSGPACK,
-    ActionSource,
-    ControlAction,
     GPSData,
     IMUData,
-    MotorState,
     MowerDataFrame,
     MowerState,
     PowerState,
     RecordingSession,
     RTKFixType,
     ToFData,
-    UltrasonicData,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,7 +82,7 @@ class PerimeterRecordingService:
     Sessions are stored as MessagePack files for efficient upload to Thor.
 
     Example usage:
-        recorder = PerimeterRecordingService(sensor_manager, robohat_service)
+        recorder = PerimeterRecordingService(sensor_manager)
         await recorder.initialize()
 
         session = await recorder.start_recording("lawn_perimeter_001")
@@ -101,7 +96,6 @@ class PerimeterRecordingService:
     def __init__(
         self,
         sensor_manager: Any = None,
-        robohat_service: Any = None,
         camera_service: Any = None,
         config: RecordingConfig | None = None,
     ):
@@ -109,12 +103,10 @@ class PerimeterRecordingService:
 
         Args:
             sensor_manager: SensorManager instance for sensor data.
-            robohat_service: RoboHAT service for motor/control state.
             camera_service: Camera stream service for Pi Camera.
             config: Recording configuration.
         """
         self._sensor_manager = sensor_manager
-        self._robohat_service = robohat_service
         self._camera_service = camera_service
         self.config = config or RecordingConfig()
 
@@ -346,9 +338,6 @@ class PerimeterRecordingService:
         if self._sensor_manager and hasattr(self._sensor_manager, "read_all_sensors"):
             tasks.append(self._capture_sensor_data(frame))
 
-        if self._robohat_service:
-            tasks.append(self._capture_motor_state(frame))
-
         if self.config.capture_stereo and self._sensor_manager:
             tasks.append(self._capture_stereo_images(frame))
 
@@ -373,7 +362,7 @@ class PerimeterRecordingService:
         return await self._capture_frame()
 
     async def _capture_sensor_data(self, frame: MowerDataFrame) -> None:
-        """Capture GPS, IMU, ultrasonic, ToF, and power data."""
+        """Capture GPS, IMU, ToF, and power data."""
         try:
             sensor_data = await self._sensor_manager.read_all_sensors()
 
@@ -407,34 +396,6 @@ class PerimeterRecordingService:
                     calibration_status=imu.calibration_status or "unknown",
                 )
 
-            # Ultrasonic - get from sensor manager's ultrasonic interface
-            if hasattr(self._sensor_manager, "ultrasonic"):
-                ultrasonic_readings = await self._sensor_manager.ultrasonic.read_ultrasonic()
-                if ultrasonic_readings:
-                    distances = [
-                        r.get("distance_cm", 0.0)
-                        for r in ultrasonic_readings
-                        if r.get("valid", False)
-                    ]
-                    frame.ultrasonic = UltrasonicData(
-                        front_left_cm=(
-                            ultrasonic_readings[0].get("distance_cm", 0.0)
-                            if len(ultrasonic_readings) > 0
-                            else 0.0
-                        ),
-                        front_center_cm=(
-                            ultrasonic_readings[1].get("distance_cm", 0.0)
-                            if len(ultrasonic_readings) > 1
-                            else 0.0
-                        ),
-                        front_right_cm=(
-                            ultrasonic_readings[2].get("distance_cm", 0.0)
-                            if len(ultrasonic_readings) > 2
-                            else 0.0
-                        ),
-                        min_distance_cm=min(distances) if distances else 0.0,
-                    )
-
             # ToF
             if sensor_data.tof_left or sensor_data.tof_right:
                 frame.tof = ToFData(
@@ -457,32 +418,6 @@ class PerimeterRecordingService:
 
         except Exception as e:
             logger.warning(f"Sensor data capture error: {e}")
-
-    async def _capture_motor_state(self, frame: MowerDataFrame) -> None:
-        """Capture motor and control state from RoboHAT."""
-        try:
-            if hasattr(self._robohat_service, "get_motor_state"):
-                motor_state = await self._robohat_service.get_motor_state()
-                if motor_state:
-                    frame.motor = MotorState(
-                        wheel_speed_left=motor_state.get("left_speed", 0.0),
-                        wheel_speed_right=motor_state.get("right_speed", 0.0),
-                        blade_speed=motor_state.get("blade_speed", 0.0),
-                        blade_enabled=motor_state.get("blade_enabled", False),
-                    )
-
-            if hasattr(self._robohat_service, "get_control_state"):
-                control_state = await self._robohat_service.get_control_state()
-                if control_state:
-                    frame.action = ControlAction(
-                        steering=control_state.get("steering", 0.0),
-                        throttle=control_state.get("throttle", 0.0),
-                        blade_command=control_state.get("blade_command", False),
-                        source=ActionSource.MANUAL,  # Perimeter recording is manual
-                    )
-
-        except Exception as e:
-            logger.warning(f"Motor state capture error: {e}")
 
     async def _capture_stereo_images(self, frame: MowerDataFrame) -> None:
         """Capture stereo camera images."""

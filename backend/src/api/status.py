@@ -13,9 +13,10 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from .rest import websocket_hub
 from ..core.robot_state_manager import get_robot_state_manager
+from ..models.safety_interlock import InterlockState
 from ..safety.estop_handler import estop_active
+from ..services.websocket_hub import _motor_status, websocket_hub
 
 
 router = APIRouter()
@@ -26,20 +27,27 @@ async def get_status_v2():
     """Return current robot state in a simplified schema for contract tests."""
     mgr = get_robot_state_manager()
     st = mgr.get_state()
+    active = {
+        i.interlock_type.value
+        for i in st.active_interlocks
+        if getattr(i, "state", None) == InterlockState.ACTIVE
+    }
+    latched = estop_active()
     return {
         "battery_percentage": st.battery.percentage,
         "navigation_state": str(st.navigation_mode),
         "safety_status": {
-            "emergency_stop_active": estop_active(),
-            "tilt_detected": False,
-            "obstacle_detected": False,
-            "blade_safety_ok": True,
+            "emergency_stop_active": latched,
+            "tilt_detected": "tilt_detected" in active,
+            "obstacle_detected": "obstacle_detected" in active,
+            # True when nothing in the safety chain forbids engaging the blade.
+            "blade_safety_ok": not latched and not active,
             "safety_interlocks": [
                 (i.interlock_type.value if hasattr(i, "interlock_type") else str(i))
                 for i in st.active_interlocks
             ],
         },
-        "motor_status": "idle",
+        "motor_status": _motor_status(),
         "last_updated": st.last_updated.isoformat(),
     }
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.src.drivers.actuators import RelayActuator, ServoActuator, ServoCalibration
+from backend.src.drivers.actuators import ServoActuator, ServoCalibration
 from backend.src.models.tractor_control import EngineState, TractorCommand
 from backend.src.services.tractor_service import TractorControlService
 
@@ -29,14 +29,6 @@ def test_servo_unidirectional_mapping():
     assert t.microseconds(0.5) == 1500
 
 
-@pytest.mark.asyncio
-async def test_relay_pulse_returns_off():
-    r = RelayActuator("starter", gpio=5)
-    assert r.state is False
-    await r.pulse(1)
-    assert r.state is False  # momentary: off after the pulse
-
-
 # ----------------------------- interlocks -------------------------------
 
 
@@ -44,13 +36,22 @@ def _svc() -> TractorControlService:
     return TractorControlService(config={})  # defaults; safe initial state
 
 
+async def _crank(s: TractorControlService) -> dict:
+    """Hold the starter and release it (a completed start), skipping the rest time."""
+    r = await s.start_crank()
+    if r["status"] == "ok":
+        r = s.stop_crank()
+        s._crank_ended_at = None
+    return r
+
+
 @pytest.mark.asyncio
 async def test_start_requires_authorization():
     s = _svc()
-    r = await s.start_engine()
+    r = await _crank(s)
     assert r["status"] == "rejected" and "authorized" in r["reason"]
     s.authorize()
-    r = await s.start_engine()
+    r = await _crank(s)
     assert r["status"] == "ok"
     assert s.state.engine == EngineState.RUNNING
 
@@ -60,7 +61,7 @@ async def test_start_rejected_when_levers_not_neutral():
     s = _svc()
     s.authorize()
     await s.set_left_lever(0.5)
-    r = await s.start_engine()
+    r = await _crank(s)
     assert r["status"] == "rejected" and "neutral" in r["reason"]
 
 
@@ -68,9 +69,9 @@ async def test_start_rejected_when_levers_not_neutral():
 async def test_start_rejected_when_blade_on():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.engage_blade(True)
-    r = await s.start_engine()  # re-crank attempt: blade is now on
+    r = await _crank(s)  # re-crank attempt: blade is now on
     assert r["status"] == "rejected" and "blade" in r["reason"]
 
 
@@ -79,7 +80,7 @@ async def test_blade_requires_engine_running():
     s = _svc()
     s.authorize()
     assert (await s.engage_blade(True))["status"] == "rejected"
-    await s.start_engine()
+    await _crank(s)
     r = await s.engage_blade(True)
     assert r["status"] == "ok" and s.state.blade_engaged is True
 
@@ -88,7 +89,7 @@ async def test_blade_requires_engine_running():
 async def test_reverse_disengages_blade_ros():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.engage_blade(True)
     assert s.state.blade_engaged is True
     await s.set_levers(-0.5, -0.5)  # both levers back = reverse
@@ -106,7 +107,7 @@ async def test_one_lever_pivot_does_not_disengage_blade():
     """
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.engage_blade(True)
     await s.set_levers(-0.5, 0.5)  # pivot turn, not reverse
     assert s.state.reversing is False
@@ -117,7 +118,7 @@ async def test_one_lever_pivot_does_not_disengage_blade():
 async def test_blade_rejected_in_reverse():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.set_levers(-0.5, -0.5)
     r = await s.engage_blade(True)
     assert r["status"] == "rejected" and "reverse" in r["reason"]
@@ -127,7 +128,7 @@ async def test_blade_rejected_in_reverse():
 async def test_emergency_stop_disengages_but_engine_runs():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.set_levers(0.8, 0.6)
     await s.set_throttle(0.9)
     await s.engage_blade(True)
@@ -152,7 +153,7 @@ async def test_emergency_stop_disengages_but_engine_runs():
 async def test_apply_full_command_moving():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     cmd = TractorCommand(left_lever=0.5, right_lever=0.5, throttle=0.7, blade_engaged=True)
     res = await s.apply(cmd)
     assert res["status"] == "applied"
@@ -227,7 +228,7 @@ async def test_send_pwm_propagates_driver_write_failure():
 async def test_emergency_stop_survives_one_bad_channel():
     s = _svc()
     s.authorize()
-    await s.start_engine()
+    await _crank(s)
     await s.set_levers(0.8, 0.6)
     await s.set_throttle(0.9)
     await s.engage_blade(True)

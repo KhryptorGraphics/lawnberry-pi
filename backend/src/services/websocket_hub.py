@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
 
+from ..core.system_metrics import performance_payload, uptime_seconds, wireless_signal
 from ..models.hardware_config import GPSType
 from ..models.sensor_data import GpsMode
 from ..services.ntrip_client import NtripForwarder
@@ -124,7 +125,6 @@ class WebSocketHub:
         # Extract typed ToF configuration from app.state.hardware_config
         tof_cfg: dict | None = None
         power_cfg: dict | None = None
-        ultrasonic_enabled: bool | None = None
         if self._app_state and getattr(self._app_state, "hardware_config", None):
             try:
                 hwc = self._app_state.hardware_config
@@ -138,19 +138,14 @@ class WebSocketHub:
                     power_cfg["ina3221"] = pc.model_dump(exclude_none=True)
                 if not power_cfg:
                     power_cfg = None
-                limits = getattr(self._app_state, "safety_limits", None)
-                if limits is not None:
-                    ultrasonic_enabled = bool(getattr(limits, "ultrasonic_enabled", True))
             except Exception:
                 tof_cfg = None
                 power_cfg = None
-                ultrasonic_enabled = None
 
         self._sensor_manager = SensorManager(
             gps_mode=gps_mode,
             tof_config=tof_cfg,
             power_config=power_cfg,
-            ultrasonic_enabled=ultrasonic_enabled,
         )
         await self._sensor_manager.initialize()
         if ntrip_enabled:
@@ -461,15 +456,6 @@ class WebSocketHub:
                 {"tof": telemetry_data["tof"], "source": telemetry_data.get("source", "unknown")},
             )
 
-        if "ultrasonic" in telemetry_data:
-            await self.broadcast_to_topic(
-                "telemetry.ultrasonic",
-                {
-                    "ultrasonic": telemetry_data["ultrasonic"],
-                    "source": telemetry_data.get("source", "unknown"),
-                },
-            )
-
         if "stereo_camera" in telemetry_data:
             await self.broadcast_to_topic(
                 "telemetry.stereo_camera",
@@ -505,8 +491,6 @@ class WebSocketHub:
 
     async def _broadcast_additional_topics(self, telemetry_data: dict | None = None):
         """Broadcast supplemental topics, preferring hardware readings when present."""
-        import random
-
         weather_data: dict[str, Any] | None = None
         env = (telemetry_data or {}).get("environmental") if telemetry_data else None
 
@@ -617,15 +601,8 @@ class WebSocketHub:
             tractor_data = {"tractor": None, "source": "unavailable"}
         await self.broadcast_to_topic("telemetry.tractor", tractor_data)
 
-        # System performance
-        perf_data = {
-            "cpu_usage_percent": round(random.uniform(10, 60), 1),
-            "memory_usage_percent": round(random.uniform(20, 70), 1),
-            "disk_usage_percent": round(random.uniform(30, 80), 1),
-            "temperature_c": round(random.uniform(35, 65), 1),
-            "source": "simulated",
-        }
-        await self.broadcast_to_topic("system.performance", perf_data)
+        # System performance: real host readings, null where one cannot be read.
+        await self.broadcast_to_topic("system.performance", performance_payload())
 
         # Connectivity status. Load the remote-access settings from disk on
         # demand so the hub stays decoupled from request-scoped globals.
@@ -655,16 +632,21 @@ class WebSocketHub:
                 active=False,
                 message="unavailable",
             )
+        wifi_iface, wifi_dbm = wireless_signal()
         conn_data = {
-            "wifi_signal_strength": random.randint(-80, -30),
-            "internet_connected": random.choice([True, False]),
-            "mqtt_connected": random.choice([True, False]),
+            # dBm of the first wireless interface the kernel reports, else null.
+            "wifi_interface": wifi_iface,
+            "wifi_signal_strength": wifi_dbm,
+            # Nothing in the backend measures these: null means "not measured".
+            "internet_connected": None,
+            "mqtt_connected": None,
             "remote_access_active": ra_status.active,
             "remote_access_provider": ra_status.provider,
             "remote_access_url": ra_status.url,
             "remote_access_health": ra_status.health,
             "remote_access_message": ra_status.message,
-            "source": "live" if ra_status.last_checked else "simulated",
+            "source": "host",
+            "simulated": False,
         }
         await self.broadcast_to_topic("system.connectivity", conn_data)
 
@@ -783,13 +765,13 @@ class WebSocketHub:
                         "linear": {"x": speed_mps, "y": None, "z": None},
                         "angular": {"x": None, "y": None, "z": getattr(imu, "gyro_z", None)},
                     },
-                    "motor_status": "idle",
+                    "motor_status": _motor_status(),
                     "safety_state": (
                         "emergency_stop"
                         if _safety_state.get("emergency_stop_active", False)
                         else "nominal"
                     ),
-                    "uptime_seconds": time.time(),
+                    "uptime_seconds": uptime_seconds(),
                 }
 
                 power = getattr(data, "power", None)
@@ -862,34 +844,6 @@ class WebSocketHub:
                         },
                     }
 
-                # Ultrasonic sensors (HC-SR04 array)
-                ultrasonic_iface = getattr(manager, "ultrasonic", None)
-                if ultrasonic_iface is not None:
-                    try:
-                        us_readings = await ultrasonic_iface.read_ultrasonic()
-                        min_dist = ultrasonic_iface.get_minimum_distance()
-                        telemetry["ultrasonic"] = {
-                            "readings": us_readings,
-                            "minimum_distance_cm": min_dist,
-                            "sensor_count": len(us_readings),
-                            "status": str(getattr(ultrasonic_iface, "status", "unknown")),
-                        }
-                    except Exception as exc:
-                        logger.debug("Ultrasonic read failed: %s", exc)
-                        telemetry["ultrasonic"] = {
-                            "readings": [],
-                            "minimum_distance_cm": None,
-                            "sensor_count": 0,
-                            "status": "error",
-                        }
-                else:
-                    telemetry["ultrasonic"] = {
-                        "readings": [],
-                        "minimum_distance_cm": None,
-                        "sensor_count": 0,
-                        "status": "offline",
-                    }
-
                 # Stereo camera metadata (BEAD-051)
                 stereo_iface = getattr(manager, "stereo_camera", None)
                 if stereo_iface is not None:
@@ -948,9 +902,11 @@ class WebSocketHub:
 
                 return telemetry
 
-        # Simulated data
+        # No sensor manager. In SIM_MODE this is the synthetic feed (flagged);
+        # on hardware the synthetic values are blanked further down.
         telemetry = {
             "source": "simulated",
+            "simulated": True,
             "battery": {"percentage": None, "voltage": None},
             "position": {
                 "latitude": None,
@@ -971,11 +927,11 @@ class WebSocketHub:
                 "linear": {"x": None, "y": None, "z": None},
                 "angular": {"x": None, "y": None, "z": None},
             },
-            "motor_status": "idle",
+            "motor_status": _motor_status(),
             "safety_state": (
                 "emergency_stop" if _safety_state.get("emergency_stop_active", False) else "nominal"
             ),
-            "uptime_seconds": time.time(),
+            "uptime_seconds": uptime_seconds(),
         }
         telemetry["environmental"] = {
             "temperature_c": None,
@@ -1006,24 +962,6 @@ class WebSocketHub:
                 "range_status": right_status,
                 "signal_strength": 1350 + 90 * math.cos(cycle / 4.0),
             },
-        }
-
-        # Simulated ultrasonic data (HC-SR04 array)
-        us_left = 80 + 30 * math.sin(cycle / 8.0)
-        us_center = 120 + 40 * math.cos(cycle / 7.0)
-        us_right = 90 + 25 * math.sin((cycle + 2) / 9.0)
-        # Occasional obstacle simulation
-        if cycle % 50 == 25:
-            us_center = 15.0  # Obstacle detected
-        telemetry["ultrasonic"] = {
-            "readings": [
-                {"sensor_id": "front_left", "distance_cm": round(us_left, 1), "valid": True},
-                {"sensor_id": "front_center", "distance_cm": round(us_center, 1), "valid": True},
-                {"sensor_id": "front_right", "distance_cm": round(us_right, 1), "valid": True},
-            ],
-            "minimum_distance_cm": round(min(us_left, us_center, us_right), 1),
-            "sensor_count": 3,
-            "status": "online",
         }
 
         # Simulated stereo camera data
@@ -1060,7 +998,32 @@ class WebSocketHub:
         except Exception:
             telemetry["camera"] = {"active": False, "mode": "error"}
 
+        if not sim_mode:
+            # Sensors unavailable on hardware: never present synthetic readings as live.
+            blank = {"distance_mm": None, "range_status": None, "signal_strength": None}
+            telemetry.update(
+                source="unavailable",
+                simulated=False,
+                tof={"left": dict(blank), "right": dict(blank)},
+                stereo_camera={
+                    "active": False,
+                    "frame_count": None,
+                    "width": None,
+                    "height": None,
+                    "status": "offline",
+                },
+            )
         return telemetry
+
+
+def _motor_status() -> str:
+    """Drive status from the tractor's last commanded state (there is no feedback sensor)."""
+    try:
+        from .tractor_service import get_tractor_service
+
+        return "moving" if get_tractor_service().state.moving else "idle"
+    except Exception:
+        return "unknown"
 
 
 # Global WebSocket hub instance

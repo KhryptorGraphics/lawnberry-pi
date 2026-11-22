@@ -1,4 +1,4 @@
-"""Safety triggers (T051): tilt, obstacle, low battery, high temp.
+"""Safety triggers (T051): tilt, obstacle (ToF), low battery, high temp.
 
 Centralizes safety interlock activation based on sensor thresholds. Updates the
 canonical RobotState via RobotStateManager and exposes helpers to
@@ -7,6 +7,8 @@ trigger/clear interlocks. SIM_MODE-safe and lightweight.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 import uuid
 
@@ -17,7 +19,43 @@ from ..models.safety_interlock import (
     SafetyInterlock,
 )
 
+logger = logging.getLogger(__name__)
+
 _event_handler: callable | None = None
+
+# Interlocks that mean "stop the machine": firing one latches the shared E-stop.
+# LOW_BATTERY and HIGH_TEMPERATURE are advisory (no production caller raises them
+# and neither is a reason to drop the levers mid-pass); they are recorded only.
+STOP_CLASS_INTERLOCKS = frozenset(
+    {
+        InterlockType.TILT_DETECTED,
+        InterlockType.OBSTACLE_DETECTED,
+    }
+)
+
+
+def _latch_for_interlock(itype: InterlockType) -> None:
+    """Latch the one E-stop for a stop-class interlock, then safe the actuators.
+
+    The latch is synchronous (so it holds before this call returns); the
+    actuator safing is async and is scheduled on the running loop, or run to
+    completion when there is none.
+    """
+    from .estop_handler import latch_estop, trigger_emergency_stop
+
+    reason = f"interlock:{itype.value}"
+    latch_estop(reason)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(trigger_emergency_stop(reason))
+        return
+    task = loop.create_task(trigger_emergency_stop(reason))
+    _safing_tasks.add(task)
+    task.add_done_callback(_safing_tasks.discard)
+
+
+_safing_tasks: set[asyncio.Task] = set()
 
 
 def set_safety_event_handler(handler: callable | None) -> None:
@@ -47,6 +85,11 @@ class SafetyTriggerManager:
             description=description,
         )
         self._active[itype] = interlock
+        if itype in STOP_CLASS_INTERLOCKS:
+            try:
+                _latch_for_interlock(itype)
+            except Exception:
+                logger.exception("Interlock %s: could not latch the E-stop", itype)
         self._sync_robot_state()
         # Notify event bridge
         try:
@@ -118,33 +161,16 @@ class SafetyTriggerManager:
     def clear_high_temp(self) -> None:
         self._clear(InterlockType.HIGH_TEMPERATURE)
 
-    def trigger_ultrasonic_obstacle(
-        self, distance_cm: float, threshold_cm: float, sensor_id: str = "unknown"
-    ) -> bool:
-        """Trigger ultrasonic obstacle interlock.
-
-        Args:
-            distance_cm: Detected distance in centimeters
-            threshold_cm: Minimum safe distance threshold
-            sensor_id: Which sensor triggered (front_left/center/right)
-
-        Returns:
-            True if interlock was activated
-        """
-        if distance_cm <= threshold_cm:
-            self._activate(
-                InterlockType.ULTRASONIC_OBSTACLE,
-                f"Ultrasonic obstacle detected by {sensor_id}",
-                distance_cm,
-            )
-            return True
-        return False
-
-    def clear_ultrasonic_obstacle(self) -> None:
-        self._clear(InterlockType.ULTRASONIC_OBSTACLE)
-
     def list_active(self) -> list[SafetyInterlock]:
         return list(self._active.values())
+
+    def active_stop_interlocks(self) -> list[str]:
+        """Stop-class interlocks still ACTIVE; the E-stop cannot be cleared under them."""
+        return [
+            itype.value
+            for itype, il in self._active.items()
+            if itype in STOP_CLASS_INTERLOCKS and il.state == InterlockState.ACTIVE
+        ]
 
 
 _manager: SafetyTriggerManager | None = None

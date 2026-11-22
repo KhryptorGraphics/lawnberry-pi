@@ -48,11 +48,10 @@ def probe_once(client, base_url: str) -> dict:
         pass
 
     try:
-        r = client.get(f"{base_url}/api/v2/hardware/robohat", timeout=2.0)
+        r = client.get(f"{base_url}/api/v2/tractor/state", timeout=2.0)
         if r.status_code < 400:
-            rp = r.json() or {}
-            row["safety_state"] = rp.get("safety_state")
-            row["watchdog_ms"] = rp.get("watchdog_heartbeat_ms")
+            latched = bool((r.json() or {}).get("emergency_stop_active"))
+            row["safety_state"] = "emergency_stop" if latched else "nominal"
     except Exception:
         pass
 

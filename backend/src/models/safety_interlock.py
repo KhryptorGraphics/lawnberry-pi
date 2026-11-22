@@ -13,7 +13,6 @@ class InterlockType(StrEnum):
     WATCHDOG_TIMEOUT = "watchdog_timeout"
     HIGH_TEMPERATURE = "high_temperature"
     OBSTACLE_DETECTED = "obstacle_detected"  # ToF sensors
-    ULTRASONIC_OBSTACLE = "ultrasonic_obstacle"  # HC-SR04 sensors
 
 
 class InterlockState(StrEnum):

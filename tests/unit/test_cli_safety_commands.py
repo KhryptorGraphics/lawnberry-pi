@@ -1,7 +1,7 @@
 import pytest
 
-from backend.src.api.rest import _safety_state
 from backend.src.cli import safety_commands
+from backend.src.core.globals import _safety_state
 from backend.src.main import app as fastapi_app
 
 

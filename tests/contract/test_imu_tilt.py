@@ -31,10 +31,11 @@ async def test_imu_tilt_stops_blade_within_200ms():
             "/api/v2/debug/sensors/inject-tilt",
             json={"roll_deg": 35.0, "pitch_deg": 0.0},
         )
-        assert resp.status_code in {200, 404}
-        # When implemented, query blade status
-        status = await client.get("/api/v2/hardware/robohat")
-        assert status.status_code == 200
-        # Placeholder: cannot assert blade state yet without endpoint; ensure latency budget tracked
+        assert resp.status_code == 200 and resp.json()["over_threshold"] is True
+        # A tilt latches the one E-stop: blade off, levers neutral, until cleared.
+        state = (await client.get("/api/v2/tractor/state")).json()
         latency_ms = (time.perf_counter() - start) * 1000.0
+        assert state["emergency_stop_active"] is True
+        assert state["blade_engaged"] is False
+        assert state["left_lever"] == 0.0 and state["right_lever"] == 0.0
         assert latency_ms < 1000.0, "Implementation must target <200ms when wired"

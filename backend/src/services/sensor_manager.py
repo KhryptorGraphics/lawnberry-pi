@@ -512,77 +512,6 @@ class PowerSensorInterface:
         )
 
 
-class UltrasonicSensorInterface:
-    """HC-SR04 Ultrasonic sensor array interface (BEAD-050)."""
-
-    def __init__(self, coordinator: SensorCoordinator):
-        self.coordinator = coordinator
-        self.last_readings: list[Any] = []
-        self.status = SensorStatus.OFFLINE
-        try:
-            from ..drivers.sensors.ultrasonic_driver import UltrasonicDriver
-
-            self._driver = UltrasonicDriver()
-        except Exception:  # pragma: no cover
-            self._driver = None
-
-    async def initialize(self) -> bool:
-        """Initialize ultrasonic sensors."""
-        try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                if _sim():
-                    detected = True
-                else:
-                    # HC-SR04 has no bus identity: presence = a valid echo.
-                    try:
-                        readings = await self._driver.read_all()
-                        detected = any(getattr(r, "valid", False) for r in readings)
-                    except Exception:
-                        detected = False
-            else:
-                detected = _sim()
-            self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
-            return detected
-        except Exception as e:
-            logger.error(f"Failed to initialize ultrasonic sensors: {e}")
-            self.status = SensorStatus.ERROR
-            return False
-
-    async def read_ultrasonic(self) -> list[dict[str, Any]]:
-        """Read all ultrasonic sensors."""
-        if self.status != SensorStatus.ONLINE:
-            return []
-
-        try:
-            if self._driver is not None:
-                readings = await self._driver.read_all()
-                self.last_readings = [
-                    {
-                        "sensor_id": r.sensor_id,
-                        "distance_cm": r.distance_cm,
-                        "valid": r.valid,
-                        "timestamp": r.timestamp.isoformat()
-                        if hasattr(r.timestamp, "isoformat")
-                        else str(r.timestamp),
-                    }
-                    for r in readings
-                ]
-            return self.last_readings
-        except Exception as e:
-            logger.error(f"Ultrasonic reading failed: {e}")
-            self.status = SensorStatus.ERROR
-            return []
-
-    def get_minimum_distance(self) -> float | None:
-        """Return minimum distance from any sensor."""
-        if self._driver is not None:
-            return self._driver.get_minimum_distance()
-        valid = [r["distance_cm"] for r in self.last_readings if r.get("valid")]
-        return min(valid) if valid else None
-
-
 class StereoCameraSensorInterface:
     """ELP USB Stereo Camera interface (BEAD-050)."""
 
@@ -650,7 +579,6 @@ class SensorManager:
         tof_config: dict | None = None,
         power_config: dict | None = None,
         stereo_config: dict | None = None,
-        ultrasonic_enabled: bool | None = None,
     ):
         self.coordinator = SensorCoordinator()
 
@@ -660,25 +588,7 @@ class SensorManager:
         self.tof = ToFSensorInterface(self.coordinator, tof_config=tof_config)
         self.environmental = EnvironmentalSensorInterface(self.coordinator)
         self.power = PowerSensorInterface(self.coordinator, driver_config=power_config)
-        self.ultrasonic = UltrasonicSensorInterface(self.coordinator)
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
-
-        if ultrasonic_enabled is None:
-            try:
-                from ..core.config_loader import ConfigLoader
-
-                loader = ConfigLoader(config_dir=os.environ.get("LAWNBERRY_CONFIG_DIR") or None)
-                ultrasonic_enabled = bool(loader.get()[1].ultrasonic_enabled)
-            except Exception as exc:
-                # Fail closed. On this robot GPIO4/9/10/11 carry the HaLow HAT (the Pi's only
-                # link from the shed); driving them as HC-SR04 TRIG/ECHO lines glitches the
-                # radio and has taken it down on a backend restart. An unreadable config must
-                # leave the array off, never on.
-                logger.warning(
-                    "ultrasonic_enabled unreadable (%s); keeping the ultrasonic array off", exc
-                )
-                ultrasonic_enabled = False
-        self.ultrasonic_enabled = ultrasonic_enabled
 
         self.initialized = False
         self.validation_enabled = True
@@ -693,7 +603,6 @@ class SensorManager:
             self.tof.initialize(),
             self.environmental.initialize(),
             self.power.initialize(),
-            self.ultrasonic.initialize() if self.ultrasonic_enabled else self._skip_ultrasonic(),
             self.stereo_camera.initialize(),
             return_exceptions=True,
         )
@@ -710,11 +619,6 @@ class SensorManager:
         # re-initialize (re-opening the camera) on every call → timeouts.
         self.initialized = True
         return self.initialized
-
-    async def _skip_ultrasonic(self) -> bool:
-        self.ultrasonic.status = SensorStatus.OFFLINE
-        logger.info("Ultrasonic sensors disabled by safety limits configuration")
-        return False
 
     async def read_all_sensors(self) -> SensorData:
         """Read data from all sensors"""
@@ -747,7 +651,6 @@ class SensorManager:
             SensorType.TOF_RIGHT: self.tof.status,
             SensorType.ENVIRONMENTAL: self.environmental.status,
             SensorType.POWER: self.power.status,
-            SensorType.ULTRASONIC: self.ultrasonic.status,
             SensorType.STEREO_CAMERA: self.stereo_camera.status,
         }
 
@@ -802,7 +705,6 @@ class SensorManager:
             "tof_status": self.tof.status,
             "environmental_status": self.environmental.status,
             "power_status": self.power.status,
-            "ultrasonic_status": self.ultrasonic.status,
             "stereo_camera_status": self.stereo_camera.status,
             "active_sensors": list(self.coordinator._active_sensors),
             "validation_enabled": self.validation_enabled,

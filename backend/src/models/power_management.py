@@ -82,10 +82,10 @@ class BatteryStatus(BaseModel):
 class INA3221Reading(BaseModel):
     """INA3221 triple power monitor reading"""
 
-    # Channel 1: Battery
-    channel1_voltage: float = 0.0  # V
-    channel1_current: float = 0.0  # A
-    channel1_power: float = 0.0  # W
+    # Channel 3: Battery (channel 1 is unused)
+    channel3_voltage: float = 0.0  # V
+    channel3_current: float = 0.0  # A
+    channel3_power: float = 0.0  # W
 
     # Channel 2: Unused (reserved)
     channel2_voltage: float = 0.0  # V

@@ -27,18 +27,11 @@ class GpsModuleType(StrEnum):
     NEO8M_UART = "neo8m_uart"  # u-blox Neo-8M via UART (alternative)
 
 
-class DriveControllerType(StrEnum):
-    """Drive controller options"""
-
-    ROBOHAT_CYTRON = "robohat_cytron"  # RoboHAT + Cytron MDDRC10 (preferred)
-    L298N = "l298n"  # L298N Dual H-Bridge (alternative)
-
-
 class AIAcceleratorType(StrEnum):
     """AI acceleration hardware"""
 
     CORAL_USB = "coral_usb"  # Google Coral USB Accelerator
-    HAILO_HAT = "hailo_hat"  # Hailo-8 AI Hat (optional, conflicts with RoboHAT)
+    HAILO_HAT = "hailo_hat"  # Hailo-8 AI Hat (optional)
     CPU_ONLY = "cpu_only"  # CPU-only inference
 
 
@@ -141,8 +134,9 @@ class PowerSpecification(BaseModel):
     # Power monitoring (INA3221 channels)
     ina3221_channels: dict[str, str] = Field(
         default_factory=lambda: {
-            "channel_1": "Battery",
+            "channel_1": "Unused",
             "channel_2": "Unused",
+            "channel_3": "Battery",
         }
     )
 
@@ -161,7 +155,6 @@ class HardwareBaseline(BaseModel):
 
     # Core hardware selection
     gps_module: GpsModuleType = GpsModuleType.NEO8M_UART
-    drive_controller: DriveControllerType = DriveControllerType.L298N
     ai_accelerator: AIAcceleratorType = AIAcceleratorType.CPU_ONLY
 
     # Hardware components
@@ -229,13 +222,6 @@ class HardwareBaseline(BaseModel):
             if uart.uart_id in used_uart_ports:
                 issues.append(f"UART {uart.uart_id} assigned multiple times")
             used_uart_ports.add(uart.uart_id)
-
-        # Check hardware combinations
-        if (
-            self.ai_accelerator == AIAcceleratorType.HAILO_HAT
-            and self.drive_controller == DriveControllerType.ROBOHAT_CYTRON
-        ):
-            issues.append("Hailo HAT conflicts with RoboHAT - requires HAT splitter")
 
         return issues
 

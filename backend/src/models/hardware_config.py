@@ -33,16 +33,6 @@ class IMUType(StrEnum):
     BNO085_UART = "bno085-uart"
 
 
-class MotorControllerType(StrEnum):
-    ROBOHAT_RP2040 = "robohat-rp2040"
-    L298N = "l298n"
-
-
-class BladeControllerType(StrEnum):
-    ROBOHAT_RP2040 = "robohat-rp2040"
-    IBT_4 = "ibt-4"
-
-
 class HardwareConfig(BaseModel):
     """Declares physical hardware modules present in the system.
 
@@ -57,8 +47,6 @@ class HardwareConfig(BaseModel):
     )
     env_sensor: bool = Field(default=False, description="BME280 present")
     power_monitor: bool = Field(default=False, description="INA3221 present")
-    motor_controller: MotorControllerType | None = Field(default=None)
-    blade_controller: BladeControllerType | None = Field(default=None)
     camera_enabled: bool = Field(default=False)
     # Optional typed ToF configuration (sensors.tof_config in hardware.yaml)
     tof_config: ToFConfig | None = Field(default=None)
@@ -73,12 +61,6 @@ class HardwareConfig(BaseModel):
             rtk_capable = {GPSType.ZED_F9P_USB, GPSType.ZED_F9P_UART, GPSType.LC29H_DA}
             if gps_type not in rtk_capable:
                 raise ValueError("NTRIP corrections require RTK-capable GPS (ZED-F9P or LC29H-DA)")
-        return v
-
-    @field_validator("motor_controller")
-    @classmethod
-    def motor_controller_required(cls, v: MotorControllerType | None):
-        # System requires a motor controller for motion; allow None for SIM_MODE setups.
         return v
 
 

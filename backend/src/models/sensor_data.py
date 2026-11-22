@@ -20,7 +20,6 @@ class SensorType(StrEnum):
     ENVIRONMENTAL = "environmental"
     POWER = "power"
     CAMERA = "camera"
-    ULTRASONIC = "ultrasonic"
     STEREO_CAMERA = "stereo_camera"
 
 

@@ -30,7 +30,10 @@ class AutonomyService:
         waypoints = waypoints_from_map_config(zone_ids)
         mission_service = self._mission_service()
         mission = await mission_service.create_mission(name="autonomous-mow", waypoints=waypoints)
-        await mission_service.start_mission(mission.id)
+        try:
+            await mission_service.start_mission(mission.id)
+        except ValueError as exc:  # refused, e.g. E-stop latched
+            return {"status": "rejected", "mode": "idle", "mission_id": None, "detail": str(exc)}
         self._mission_id = mission.id
         return {
             "status": "started",
@@ -65,8 +68,14 @@ class AutonomyService:
             return {"status": "idle", "mode": "idle", "mission_id": None}
         try:
             await self._mission_service().resume_mission(self._mission_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            # Never report "running" for a resume that was refused (e.g. E-stop latched).
+            return {
+                "status": "rejected",
+                "mode": "paused",
+                "mission_id": self._mission_id,
+                "detail": str(exc),
+            }
         return {"status": "running", "mode": "autonomous", "mission_id": self._mission_id}
 
     async def return_to_base(self) -> dict[str, Any]:

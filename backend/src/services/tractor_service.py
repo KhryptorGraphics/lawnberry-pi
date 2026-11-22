@@ -4,8 +4,12 @@ Coordinates the mower's actuators through a PCA9685 I2C PWM driver (left/right
 drive-lever + throttle servos) and GPIO relays (starter, blade PTO), enforcing
 the standard interlocks:
 
-- **Start sequence**: engine cranks only when authorized, both drive levers
-  neutral, and the blade/PTO off.
+- **Start sequence**: the starter is press-and-hold. It cranks only when
+  authorized, both drive levers neutral, and the blade/PTO off, and only while
+  the operator keeps re-asserting the hold: the relay drops on release, when
+  the keepalive stops arriving (link loss, closed tab), at the maximum crank
+  time, on an E-stop, or when an interlock stops holding. A rest time is
+  enforced between cranks.
 - **Blade/PTO**: engages only with the engine running and not in reverse;
   commanding both levers back into reverse auto-disengages the blade (Reverse
   Operation System). Reverse is deliberately both levers back together -- a
@@ -21,8 +25,11 @@ is present, and relays only touch GPIO on real hardware.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -99,7 +106,17 @@ class TractorControlService:
             int(blade_cfg.get("gpio", 26)),
             bool(blade_cfg.get("active_high", True)),
         )
-        self.starter_pulse_ms = int(starter_cfg.get("pulse_ms", 800))
+        # Press-and-hold starter limits (seconds). Tune on the machine.
+        self.crank_max_s = float(starter_cfg.get("max_crank_s", 5.0))
+        self.crank_keepalive_timeout_s = float(starter_cfg.get("keepalive_timeout_s", 0.6))
+        self.crank_rest_s = float(starter_cfg.get("rest_s", 10.0))
+        self._clock: Callable[[], float] = time.monotonic  # injectable for tests
+        self._crank_started_at: float | None = None
+        self._crank_keepalive_at: float = 0.0
+        self._crank_ended_at: float | None = None
+        self._crank_engine_before = EngineState.OFF
+        self._crank_task: asyncio.Task | None = None
+        self._crank_backstop: threading.Timer | None = None
 
         il = cfg.get("interlocks", {}) or {}
         self.require_levers_neutral_to_start = bool(il.get("require_levers_neutral_to_start", True))
@@ -120,6 +137,11 @@ class TractorControlService:
     def state(self) -> TractorState:
         """Live state; ``emergency_stop_active`` is a view of the shared latch."""
         self._state.emergency_stop_active = estop_active()
+        self._state.crank_elapsed_s = (
+            round(self._clock() - self._crank_started_at, 3)
+            if self._crank_started_at is not None
+            else 0.0
+        )
         return self._state
 
     def _notify(self, kind: str, source: str, **values: Any) -> None:
@@ -151,6 +173,7 @@ class TractorControlService:
 
     def revoke(self) -> None:
         self.state.authorized = False
+        self._end_crank("interlock")
 
     def _reject(self, reason: str) -> dict[str, Any]:
         self.state.interlock_reason = reason
@@ -248,32 +271,135 @@ class TractorControlService:
         self._notify("blade", source, blade=self.state.blade_engaged)
         return self._ok(blade_engaged=self.state.blade_engaged)
 
-    async def start_engine(self) -> dict[str, Any]:
+    # ------------------------- press-and-hold starter -------------------------
+
+    def _crank_blocker(self) -> tuple[str, str] | None:
+        """(end reason, message) for the first interlock that forbids cranking."""
         if self.state.emergency_stop_active:
-            return self._reject("emergency stop active")
+            return "emergency_stop", "emergency stop active"
         if not self.state.authorized:
-            return self._reject("motors not authorized")
+            return "interlock", "motors not authorized"
         if self.require_blade_off_to_start and self.state.blade_engaged:
-            return self._reject("blade/PTO must be disengaged to start")
+            return "interlock", "blade/PTO must be disengaged to start"
         if self.require_levers_neutral_to_start and (
             abs(self.state.left_lever) > LEVER_NEUTRAL_EPS
             or abs(self.state.right_lever) > LEVER_NEUTRAL_EPS
         ):
-            return self._reject("drive levers must be neutral to start")
+            return "interlock", "drive levers must be neutral to start"
+        return None
 
-        previous = self.state.engine
-        self.state.engine = EngineState.STARTING
-        await self.starter.pulse(self.starter_pulse_ms)
-        if self.state.emergency_stop_active:
-            # E-stop dropped the starter relay mid-crank; do not claim a start.
-            self.state.engine = previous
-            return self._reject("emergency stop active")
-        # No engine-run sensor on the conversion: assume a successful crank.
-        self.state.engine = EngineState.RUNNING
-        return self._ok(engine=self.state.engine.value)
+    def _crank_reply(self) -> dict[str, Any]:
+        st = self.state
+        return {
+            "cranking": st.cranking,
+            "crank_id": st.crank_id,
+            "crank_elapsed_s": st.crank_elapsed_s,
+            "crank_end_reason": st.crank_end_reason,
+            "engine": st.engine.value,
+            "max_crank_s": self.crank_max_s,
+            "keepalive_timeout_s": self.crank_keepalive_timeout_s,
+        }
+
+    async def start_crank(self, source: str = "operator") -> dict[str, Any]:
+        """Energize the starter relay. The ONLY call that can turn it on.
+
+        While already cranking this is a keepalive: it never restarts the
+        maximum-crank clock, so holding the button cannot crank past the limit.
+        """
+        if self._crank_started_at is not None:
+            return self.keepalive_crank(self.state.crank_id)
+        blocker = self._crank_blocker()
+        if blocker is not None:
+            return self._reject(blocker[1])
+        now = self._clock()
+        if self._crank_ended_at is not None:
+            rest_left = self.crank_rest_s - (now - self._crank_ended_at)
+            if rest_left > 0:
+                return self._reject(f"starter resting ({rest_left:.1f} s left)")
+
+        self._crank_engine_before = self.state.engine
+        self._crank_started_at = now
+        self._crank_keepalive_at = now
+        self._state.crank_id += 1
+        self._state.cranking = True
+        self._state.crank_end_reason = None
+        self._state.engine = EngineState.STARTING
+        self.starter.set(True)
+        # Backstop that does not need the event loop: if the loop stalls, the
+        # relay still drops shortly after the maximum crank time.
+        self._crank_backstop = threading.Timer(
+            self.crank_max_s + self.crank_keepalive_timeout_s, self.starter.set, [False]
+        )
+        self._crank_backstop.daemon = True
+        self._crank_backstop.start()
+        try:
+            self._crank_task = asyncio.get_running_loop().create_task(self._crank_watch())
+        except RuntimeError:  # no loop (sync caller): crank_tick() must be driven by hand
+            self._crank_task = None
+        self._notify("starter", source, cranking=True)
+        return self._ok(**self._crank_reply())
+
+    def keepalive_crank(self, crank_id: int | None = None) -> dict[str, Any]:
+        """Re-assert the hold. Extends the deadman only; never energizes the relay."""
+        self.crank_tick()
+        if self._crank_started_at is None or (
+            crank_id is not None and crank_id != self.state.crank_id
+        ):
+            return {"status": "rejected", "reason": "not cranking", **self._crank_reply()}
+        self._crank_keepalive_at = self._clock()
+        return {"status": "ok", **self._crank_reply()}
+
+    def stop_crank(self, reason: str = "released") -> dict[str, Any]:
+        """Release the starter. Safe direction: always accepted."""
+        self._end_crank(reason)
+        self.starter.set(False)
+        return {"status": "ok", **self._crank_reply()}
+
+    def crank_tick(self) -> None:
+        """Enforce the crank limits now. Cheap; called by the watch task and on keepalive."""
+        if self._crank_started_at is None:
+            return
+        now = self._clock()
+        blocker = self._crank_blocker()
+        if blocker is not None:
+            self._end_crank(blocker[0])
+        elif now - self._crank_started_at >= self.crank_max_s:
+            self._end_crank("max_time")
+        elif now - self._crank_keepalive_at >= self.crank_keepalive_timeout_s:
+            self._end_crank("keepalive_timeout")
+
+    async def _crank_watch(self) -> None:
+        while self._crank_started_at is not None:
+            self.crank_tick()
+            await asyncio.sleep(0.02)
+
+    def _end_crank(self, reason: str) -> None:
+        """Drop the starter relay and record why. Idempotent; the first reason wins."""
+        if self._crank_started_at is None:
+            return
+        self.starter.set(False)  # first: nothing below may delay the relay
+        elapsed = self._clock() - self._crank_started_at
+        self._crank_started_at = None
+        self._crank_ended_at = self._clock()
+        if self._crank_backstop is not None:
+            self._crank_backstop.cancel()
+            self._crank_backstop = None
+        self._state.cranking = False
+        self._state.crank_end_reason = reason
+        self._state.last_crank_s = round(elapsed, 3)
+        # No engine-run sensor: an operator at the mower releases the button when
+        # the engine catches, so "released" is taken as a start. Every other
+        # ending leaves the engine state as it was before the crank.
+        self._state.engine = (
+            EngineState.RUNNING if reason == "released" else self._crank_engine_before
+        )
+        self._state.last_updated = datetime.now(UTC)
+        self._notify("starter", "starter", cranking=False, reason=reason, crank_s=elapsed)
+        logger.info("Starter released after %.2f s (%s)", elapsed, reason)
 
     async def stop_engine(self) -> dict[str, Any]:
-        # Disengage blade first, then mark engine off.
+        # Starter off and blade disengaged first, then mark engine off.
+        self._end_crank("stop_engine")
         await self.engage_blade(False)
         self.state.engine = EngineState.OFF
         return self._ok(engine=self.state.engine.value)
@@ -291,10 +417,11 @@ class TractorControlService:
         """
         latch_estop(source)  # before the first await
         self.state.last_updated = datetime.now(UTC)
-        self.revoke()
+        self._end_crank("emergency_stop")
+        self.starter.set(False)  # unconditional, also when no crank was recorded
         self.blade_pto.set(False)
         self.state.blade_engaged = False
-        self.starter.set(False)
+        self.revoke()
 
         try:
             await self._apply_servo(self.left_lever, 0.0, "left_lever")

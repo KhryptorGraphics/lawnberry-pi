@@ -9,7 +9,6 @@ from .api.fusion import router as fusion_router
 from .api.health import router as health_router
 from .api.metrics import router as metrics_router
 from .api.mission import router as mission_router
-from .api.motors import router as motors_router
 from .api.navigation import router as navigation_router
 from .api.rest import legacy_router as rest_legacy_router
 from .api.rest import router as rest_router
@@ -39,7 +38,7 @@ from .middleware.rate_limiting import register_global_rate_limiter
 from .middleware.sanitization import register_sanitization_middleware
 from .middleware.security import register_security_middleware
 from .nav.gps_degradation import GPSDegradationMonitor
-from .safety.estop_handler import EstopHandler
+from .safety.estop_handler import EstopHandler, restore_latch
 from .safety.motor_authorization import MotorAuthorization
 from .safety.safety_monitor import get_safety_monitor
 from .safety.safety_triggers import set_safety_event_handler
@@ -47,7 +46,6 @@ from .safety.safety_validator import validate_on_start
 from .safety.tractor_safety_monitor import TractorSafetyMonitor
 from .safety.watchdog import Watchdog
 from .services.camera_stream_service import camera_service
-from .services.robohat_service import initialize_robohat_service, shutdown_robohat_service
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -74,6 +72,9 @@ async def lifespan(app: FastAPI):
     app.state.hardware_config = hardware_cfg
     app.state.safety_limits = safety_limits
     websocket_hub.bind_app_state(app.state)
+    # A restart must not silently drop an E-stop: come up latched if we went down latched.
+    if restore_latch():
+        _log.warning("E-stop latch restored from the previous run; an operator clear is required")
 
     # Small boot hook: ensure dual VL53L0X are addressed uniquely via XSHUT (left 0x29, right default 0x30)  # noqa: E501
     try:
@@ -138,10 +139,6 @@ async def lifespan(app: FastAPI):
     set_safety_event_handler(_handler)
     # Initialize hardware services (best-effort; keep SIM-safe)
     try:
-        await initialize_robohat_service()
-    except Exception:
-        pass
-    try:
         tractor = get_tractor_service()
         if tractor.enabled:
             await tractor.initialize()
@@ -195,10 +192,6 @@ async def lifespan(app: FastAPI):
             await camera_service.shutdown()
         except Exception:
             pass
-    try:
-        await shutdown_robohat_service()
-    except Exception:
-        pass
 
 
 app = FastAPI(
@@ -244,7 +237,6 @@ app.include_router(rest_legacy_router)
 app.include_router(metrics_router)
 app.include_router(status_router)
 app.include_router(navigation_router)
-app.include_router(motors_router, prefix="/api/v2")
 app.include_router(safety_router, prefix="/api/v2")
 app.include_router(fusion_router)
 app.include_router(dashboard_router)

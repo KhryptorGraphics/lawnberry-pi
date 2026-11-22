@@ -58,11 +58,6 @@ power_monitor:
   type: INA3221
   channels:
     battery: 3
-motor_controller:
-  type: RoboHAT_RP2040
-blade_controller:
-  # Blade uses IBT-4 H-Bridge (GPIO 24 -> IN1, GPIO 25 -> IN2)
-  type: IBT_4
 camera:
   enabled: false
 YAML

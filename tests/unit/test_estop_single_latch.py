@@ -1,8 +1,6 @@
 """One shared E-stop latch: every entry point stops the tractor, blocks commands
 until an explicit clear, and every view of the state agrees. SIM only."""
 
-import asyncio
-
 import httpx
 import pytest
 
@@ -36,7 +34,8 @@ async def client():
 async def _get_moving(svc: TractorControlService) -> None:
     """Engine running, blade on, levers forward, throttle up, starter relay energized."""
     svc.authorize()
-    assert (await svc.start_engine())["status"] == "ok"
+    assert (await svc.start_crank())["status"] == "ok"
+    assert svc.stop_crank()["engine"] == "running"
     assert (await svc.engage_blade(True))["status"] == "ok"
     assert (await svc.set_throttle(0.8))["status"] == "ok"
     assert (await svc.set_levers(0.6, 0.6))["status"] == "ok"
@@ -61,8 +60,6 @@ async def _assert_views(client, latched: bool) -> None:
     assert (status["navigation_state"] == "EMERGENCY_STOP") is latched
     mode = get_robot_state_manager().get_state().navigation_mode
     assert (str(mode) == "EMERGENCY_STOP") is latched
-    robohat = (await client.get("/api/v2/hardware/robohat")).json()
-    assert robohat["safety_state"] == ("emergency_stop" if latched else "nominal")
 
 
 async def _assert_commands_refused(client, svc: TractorControlService) -> None:
@@ -71,9 +68,9 @@ async def _assert_commands_refused(client, svc: TractorControlService) -> None:
         ("/api/v2/tractor/right-lever", {"value": 0.5}),
         ("/api/v2/tractor/throttle", {"value": 0.5}),
         ("/api/v2/tractor/blade", {"engaged": True}),
-        ("/api/v2/tractor/starter", None),
+        ("/api/v2/tractor/starter/start", None),
     ]:
-        if path.endswith("starter"):
+        if path.endswith("starter/start"):
             await client.post("/api/v2/tractor/authorize")
         resp = await client.post(path, json=body)
         assert resp.json() == {"status": "rejected", "reason": "emergency stop active"}, path
@@ -113,13 +110,6 @@ async def test_every_entry_point_stops_and_blocks_until_cleared(entry, tractor, 
     _assert_stopped(tractor)
     await _assert_views(client, latched=True)
     await _assert_commands_refused(client, tractor)
-    # (d) legacy drive is refused for as long as the latch is set, in both dialects
-    for body in ({"throttle": 0.5, "turn": 0.0}, {"session_id": "x", "vector": {}}):
-        assert (await client.post("/api/v2/control/drive", json=body)).status_code == 403
-    assert (await client.post("/api/v2/control/blade", json={"active": True})).status_code == 403
-    assert (
-        await client.post("/api/v2/control/blade", json={"action": "enable"})
-    ).status_code == 423
     # leaving the EMERGENCY_STOP label requires clearing the latch
     assert (await client.post("/api/v2/nav/mode", json={"mode": "MANUAL"})).status_code == 409
 
@@ -151,18 +141,6 @@ async def test_clear_restores_operation_and_all_views_agree(clear_path, body, tr
     assert (await client.post("/api/v2/tractor/blade", json={"engaged": True})).json()[
         "status"
     ] == "ok"
-    # /control/emergency also arms a legacy 0.2-0.3 s debounce that a clear does not lift
-    await asyncio.sleep(0.35)
-    drive = await client.post("/api/v2/control/drive", json={"throttle": 0.5, "turn": 0.0})
-    assert drive.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_legacy_drive_stays_refused_after_the_old_ttl(tractor, client):
-    await _via_post(client, "/api/v2/control/emergency-stop")
-    await asyncio.sleep(0.4)  # the old block expired after 0.2-0.3 s
-    drive = await client.post("/api/v2/control/drive", json={"throttle": 0.5, "turn": 0.0})
-    assert drive.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -187,13 +165,12 @@ async def test_estop_landing_mid_lever_write_wins(tractor):
 @pytest.mark.asyncio
 async def test_estop_during_crank_does_not_report_running(tractor):
     tractor.authorize()
-
-    async def pulse_then_estop(ms):
-        await tractor.emergency_stop()
-
-    tractor.starter.pulse = pulse_then_estop
-    assert (await tractor.start_engine())["status"] == "rejected"
-    assert tractor.get_state().engine == EngineState.OFF
+    assert (await tractor.start_crank())["status"] == "ok"
+    assert tractor.starter.state is True
+    await tractor.emergency_stop()
+    assert tractor.starter.state is False
+    st = tractor.get_state()
+    assert st.engine == EngineState.OFF and st.crank_end_reason == "emergency_stop"
 
 
 @pytest.mark.asyncio
@@ -209,14 +186,12 @@ async def test_disabled_tractor_refuses_commands_but_accepts_estop_and_status(mo
         ("/api/v2/tractor/right-lever", {"value": 0.5}),
         ("/api/v2/tractor/throttle", {"value": 0.5}),
         ("/api/v2/tractor/blade", {"engaged": True}),
-        ("/api/v2/tractor/starter", None),
-        ("/api/v2/tractor/stop-engine", None),
+        ("/api/v2/tractor/starter/start", None),
         (
             "/api/v2/tractor/command",
             {"left_lever": 0.5, "right_lever": 0.5, "throttle": 0.5, "blade_engaged": False},
         ),
         ("/api/v2/tractor/authorize", None),
-        ("/api/v2/tractor/revoke", None),
         ("/api/v2/tractor/clear-emergency", None),
     ]:
         resp = await client.post(path, json=body)

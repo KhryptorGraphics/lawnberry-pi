@@ -37,8 +37,6 @@ class _FakeTractor:
         self.levers_calls: list[tuple[float, float]] = []
         self.blade_calls: list[bool] = []
         self.emergency_stop_calls = 0
-        self.start_engine_calls = 0
-        self.start_engine_result = {"status": "ok", "engine": "running"}
 
     async def apply(self, cmd):
         self.applied.append(cmd)
@@ -51,12 +49,6 @@ class _FakeTractor:
     async def engage_blade(self, on: bool):
         self.blade_calls.append(bool(on))
         return {"status": "ok", "blade_engaged": bool(on)}
-
-    async def start_engine(self):
-        self.start_engine_calls += 1
-        if self.start_engine_result.get("status") == "ok":
-            self.state.engine_running = True
-        return self.start_engine_result
 
     async def emergency_stop(self):
         self.emergency_stop_calls += 1
@@ -179,22 +171,24 @@ async def test_go_to_waypoint_apply_failure_triggers_hard_stop(monkeypatch):
 # --------------------------- engine auto-start gating ---------------------------
 
 
-async def test_execute_mission_auto_starts_engine_when_not_running(monkeypatch):
+async def test_execute_mission_refuses_when_engine_not_running(monkeypatch):
+    """The starter is press-and-hold with a person at the mower: a mission never cranks."""
     nav = NavigationService()
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True, engine_running=False)
     _patch_tractor(monkeypatch, tractor)
     mission = SimpleNamespace(id="m1", name="Mission 1", waypoints=[])
 
-    await nav.execute_mission(mission)
+    with pytest.raises(RuntimeError, match="engine is not running"):
+        await nav.execute_mission(mission)
 
-    assert tractor.start_engine_calls == 1
-    assert tractor.state.engine_running is True
-    # Mission proceeded past the engine check (no waypoints -> completes idle).
+    # Failed before any state mutation; the fake has no starter method at all,
+    # so any attempt to crank would raise AttributeError instead.
     assert nav.navigation_state.navigation_mode == NavigationMode.IDLE
+    assert tractor.applied == [] and tractor.levers_calls == []
 
 
-async def test_execute_mission_skips_auto_start_when_engine_already_running(monkeypatch):
+async def test_execute_mission_runs_when_engine_already_running(monkeypatch):
     nav = NavigationService()
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True, engine_running=True)
@@ -203,24 +197,6 @@ async def test_execute_mission_skips_auto_start_when_engine_already_running(monk
 
     await nav.execute_mission(mission)
 
-    # Guarded on "not already running" so resume_mission()'s re-invocation
-    # never re-cranks a running engine.
-    assert tractor.start_engine_calls == 0
-
-
-async def test_execute_mission_raises_clearly_when_engine_start_rejected(monkeypatch):
-    nav = NavigationService()
-    _patch_empty_mission_service(monkeypatch)
-    tractor = _FakeTractor(enabled=True, engine_running=False)
-    tractor.start_engine_result = {"status": "rejected", "reason": "motors not authorized"}
-    _patch_tractor(monkeypatch, tractor)
-    mission = SimpleNamespace(id="m3", name="Mission 3", waypoints=[])
-
-    with pytest.raises(RuntimeError, match="motors not authorized"):
-        await nav.execute_mission(mission)
-
-    # Failed before any state mutation, and never auto-authorized on the
-    # operator's behalf (the fake has no authorize() -- would AttributeError).
     assert nav.navigation_state.navigation_mode == NavigationMode.IDLE
 
 
@@ -250,16 +226,8 @@ async def test_emergency_stop_safes_tractor_even_when_disabled(monkeypatch):
 # ------------------------- blade-command path audit -------------------------
 
 
-async def test_go_to_waypoint_skips_robohat_blade_command_when_tractor_enabled(monkeypatch):
-    """Regression guard for the audited bug: the RoboHAT blade command used to
-    run unconditionally (SIM_MODE=0) regardless of platform. On a tractor
-    deployment the blade is driven exclusively through tractor.apply()'s
-    blade_engaged field; get_robohat_service() must not even be called.
-
-    The spy records instead of raising: the production blade block wraps the
-    call in a broad ``except Exception``, which would silently swallow a
-    raise-based spy and let the test pass even if the gate regressed.
-    """
+async def test_go_to_waypoint_drives_the_blade_through_the_tractor_command(monkeypatch):
+    """The blade/PTO has exactly one path: tractor.apply()'s blade_engaged field."""
     monkeypatch.setenv("SIM_MODE", "0")
     nav = NavigationService()
     nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
@@ -277,15 +245,8 @@ async def test_go_to_waypoint_skips_robohat_blade_command_when_tractor_enabled(m
     tractor.apply = _apply_then_arrive
     _patch_tractor(monkeypatch, tractor)
 
-    robohat_calls: list[int] = []
-    monkeypatch.setattr(
-        "backend.src.services.navigation_service.get_robohat_service",
-        lambda: robohat_calls.append(1),
-    )
-
     await nav.go_to_waypoint(waypoint)
 
-    assert robohat_calls == []
     assert len(tractor.applied) == 1
     assert tractor.applied[0].blade_engaged is True
 

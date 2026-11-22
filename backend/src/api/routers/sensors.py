@@ -469,11 +469,16 @@ async def inject_tof(req: InjectToFRequest):
 
         limits = ConfigLoader().get()[1]
         safety = get_safety_trigger_manager()
-        if safety.trigger_obstacle(req.distance_m, limits.tof_obstacle_distance_meters):
-            safety_hint = {
-                "interlock": "obstacle_detected",
-                "threshold_m": limits.tof_obstacle_distance_meters,
-            }
+        threshold = limits.tof_obstacle_distance_meters
+        if safety.trigger_obstacle(req.distance_m, threshold):
+            safety_hint = {"interlock": "obstacle_detected", "threshold_m": threshold}
+        elif all(
+            _debug_overrides.get(f"tof_{side}_distance_m", threshold + 1.0) > threshold
+            for side in ("left", "right")
+        ):
+            # Both injected readings are back in range: the interlock ends (the
+            # E-stop it latched stays until an operator clears it).
+            safety.clear_obstacle()
     except Exception:
         pass
 
@@ -508,6 +513,8 @@ async def inject_tilt(req: InjectTiltRequest):
         roll = abs(_debug_overrides.get("imu_roll_deg", 0.0))
         pitch = abs(_debug_overrides.get("imu_pitch_deg", 0.0))
         over_threshold = safety.trigger_tilt(roll, pitch, limits.tilt_threshold_degrees)
+        if not over_threshold:
+            safety.clear_tilt()  # back in range; the latched E-stop still needs a clear
     except Exception:
         pass
 

@@ -3,8 +3,9 @@
 Operate the mower's actuators (left/right drive lever, throttle, blade PTO,
 starter) with the standard safety interlocks enforced by
 ``TractorControlService``. Writes require operator auth and are refused with
-503 while ``enabled: false`` in config/tractor.yaml; the emergency stop and
-state read are always available.
+503 while ``enabled: false`` in config/tractor.yaml. The safe-direction
+commands (emergency stop, revoke, stop-engine, starter stop) and the state
+read are always accepted.
 """
 
 from __future__ import annotations
@@ -15,7 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...models.tractor_control import TractorCommand
-from ...safety.estop_handler import clear_emergency_stop, trigger_emergency_stop
+from ...safety.estop_handler import (
+    EstopClearRefused,
+    clear_emergency_stop,
+    trigger_emergency_stop,
+)
 from ...services.tractor_service import get_tractor_service
 from ..deps import require_operator_auth
 
@@ -31,7 +36,7 @@ def require_tractor_enabled() -> None:
         )
 
 
-# Every state-changing route except the E-stop.
+# Every state-changing route except the safe-direction ones.
 _COMMAND = [Depends(require_tractor_enabled), Depends(require_operator_auth)]
 
 
@@ -41,6 +46,10 @@ class ValueBody(BaseModel):
 
 class BladeBody(BaseModel):
     engaged: bool
+
+
+class CrankBody(BaseModel):
+    crank_id: int | None = None
 
 
 @router.get("/tractor/state")
@@ -68,14 +77,28 @@ async def tractor_blade(body: BladeBody) -> dict[str, Any]:
     return await get_tractor_service().engage_blade(body.engaged)
 
 
-@router.post("/tractor/starter", dependencies=_COMMAND)
-async def tractor_starter() -> dict[str, Any]:
-    """Run the engine-start sequence (interlock-gated)."""
-    return await get_tractor_service().start_engine()
+@router.post("/tractor/starter/start", dependencies=_COMMAND)
+async def tractor_starter_start() -> dict[str, Any]:
+    """Begin cranking (interlock-gated). The relay stays on only while
+    ``/tractor/starter/keepalive`` keeps arriving, up to the maximum crank time."""
+    return await get_tractor_service().start_crank()
 
 
-@router.post("/tractor/stop-engine", dependencies=_COMMAND)
+@router.post("/tractor/starter/keepalive", dependencies=_COMMAND)
+async def tractor_starter_keepalive(body: CrankBody | None = None) -> dict[str, Any]:
+    """Re-assert the hold (send about every 250 ms). Never energizes the relay."""
+    return get_tractor_service().keepalive_crank(body.crank_id if body else None)
+
+
+@router.post("/tractor/starter/stop")
+async def tractor_starter_stop() -> dict[str, Any]:
+    """Release the starter. Safe direction: always accepted."""
+    return get_tractor_service().stop_crank()
+
+
+@router.post("/tractor/stop-engine")
 async def tractor_stop_engine() -> dict[str, Any]:
+    """Safe direction: always accepted, also on a disabled platform."""
     return await get_tractor_service().stop_engine()
 
 
@@ -91,8 +114,9 @@ async def tractor_authorize() -> dict[str, Any]:
     return {"status": "authorized"}
 
 
-@router.post("/tractor/revoke", dependencies=_COMMAND)
+@router.post("/tractor/revoke")
 async def tractor_revoke() -> dict[str, Any]:
+    """Safe direction: always accepted, also on a disabled platform."""
     get_tractor_service().revoke()
     return {"status": "revoked"}
 
@@ -109,5 +133,10 @@ async def tractor_emergency_stop() -> dict[str, Any]:
 
 @router.post("/tractor/clear-emergency", dependencies=_COMMAND)
 async def tractor_clear_emergency() -> dict[str, Any]:
-    await clear_emergency_stop()
+    try:
+        await clear_emergency_stop()
+    except EstopClearRefused as exc:
+        raise HTTPException(
+            status_code=409, detail=f"Cannot clear: interlock still active ({exc})"
+        ) from exc
     return {"status": "ok"}

@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 
 class HardwareSettings(BaseModel):
     sim_mode: bool = False
-    robohat_port: str | None = None
 
 
 class NetworkSettings(BaseModel):

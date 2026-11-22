@@ -134,8 +134,6 @@ class ConfigLoader:
             "tof_sensors",
             "env_sensor",
             "power_monitor",
-            "motor_controller",
-            "blade_controller",
             "camera_enabled",
         ):
             if key in cfg:
@@ -205,16 +203,6 @@ class ConfigLoader:
 
         if "ina3221" in cfg and isinstance(cfg["ina3221"], dict):
             mapped["ina3221_config"] = cfg["ina3221"]
-
-        motor = cfg.get("motor_controller") or {}
-        if isinstance(motor, dict) and "type" in motor and "motor_controller" not in mapped:
-            t = str(motor.get("type")).strip().lower()
-            if "robohat" in t:
-                mapped["motor_controller"] = "robohat-rp2040"
-            elif "l298n" in t:
-                mapped["motor_controller"] = "l298n"
-            else:
-                mapped["motor_controller"] = motor.get("type")
 
         return mapped
 

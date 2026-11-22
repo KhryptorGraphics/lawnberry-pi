@@ -49,7 +49,7 @@ PrivateTmp=true
 ProtectHome=false
 ProtectSystem=strict
 # App root must be writable: lgpio creates its .lgd-nfy-* notification FIFO in the
-# process CWD; with only subdirs writable, ultrasonic GPIO init fails (ENOENT).
+# process CWD; with only subdirs writable, GPIO init fails (ENOENT).
 ReadWritePaths=/apps/lawnberry-pi
 ProtectKernelTunables=true
 ProtectKernelModules=true

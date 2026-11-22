@@ -33,13 +33,6 @@ GPS_SERIAL_CONFIGS = [
     {"device": "/dev/ttyACM0", "baudrate": 115200},  # ZED-F9P USB
 ]
 
-# Ultrasonic GPIO pins (HC-SR04 array)
-ULTRASONIC_GPIO_PINS = {
-    "front_left": {"trig": 4, "echo": 17},
-    "front_center": {"trig": 27, "echo": 10},
-    "front_right": {"trig": 11, "echo": 9},
-}
-
 # Camera device candidates
 CAMERA_DEVICES = {
     "stereo": ["/dev/video0", "/dev/video2"],  # ELP USB stereo camera
@@ -189,72 +182,6 @@ def gps_probe() -> dict[str, Any]:
     return report
 
 
-def ultrasonic_probe() -> dict[str, Any]:
-    """Test ultrasonic GPIO pin accessibility (does not require actual sensors)."""
-    report: dict[str, Any] = {
-        "available": False,
-        "gpio_accessible": False,
-        "sensors": {},
-        "error": None,
-    }
-
-    # Check if GPIO is accessible
-    gpio_paths = ["/dev/gpiochip0", "/dev/gpiochip4"]  # Pi 5 uses gpiochip4
-    gpio_found = any(os.path.exists(p) for p in gpio_paths)
-    if not gpio_found:
-        report["error"] = "No GPIO chip found"
-        return report
-
-    report["gpio_accessible"] = True
-
-    # Try to import lgpio for Pi 5
-    try:
-        import lgpio  # type: ignore
-
-        chip = lgpio.gpiochip_open(4)  # Pi 5 uses chip 4
-        report["available"] = True
-
-        for sensor_name, pins in ULTRASONIC_GPIO_PINS.items():
-            try:
-                # Just claim and release to test accessibility
-                lgpio.gpio_claim_output(chip, pins["trig"])
-                lgpio.gpio_claim_input(chip, pins["echo"])
-                lgpio.gpio_write(chip, pins["trig"], 0)
-                lgpio.gpio_free(chip, pins["trig"])
-                lgpio.gpio_free(chip, pins["echo"])
-                report["sensors"][sensor_name] = {
-                    "trig": pins["trig"],
-                    "echo": pins["echo"],
-                    "accessible": True,
-                }
-            except Exception:
-                report["sensors"][sensor_name] = {
-                    "trig": pins["trig"],
-                    "echo": pins["echo"],
-                    "accessible": False,
-                }
-
-        lgpio.gpiochip_close(chip)
-    except Exception as e:
-        # Fallback: check if gpiozero works
-        try:
-            from gpiozero import Device  # type: ignore
-            from gpiozero.pins.lgpio import LGPIOFactory  # type: ignore
-
-            Device.pin_factory = LGPIOFactory()
-            report["available"] = True
-            for sensor_name, pins in ULTRASONIC_GPIO_PINS.items():
-                report["sensors"][sensor_name] = {
-                    "trig": pins["trig"],
-                    "echo": pins["echo"],
-                    "accessible": "gpiozero",
-                }
-        except Exception as e2:
-            report["error"] = f"lgpio: {e}, gpiozero: {e2}"
-
-    return report
-
-
 def stereo_camera_probe() -> dict[str, Any]:
     """Probe for ELP USB stereo camera."""
     report: dict[str, Any] = {
@@ -346,7 +273,6 @@ def run_selftest() -> dict[str, Any]:
     i2c = i2c_probe(bus_num=1)
     serial = serial_probe()
     gps = gps_probe()
-    ultrasonic = ultrasonic_probe()
     stereo = stereo_camera_probe()
     picamera = picamera_probe()
 
@@ -365,9 +291,6 @@ def run_selftest() -> dict[str, Any]:
         "gps_device": gps.get("device"),
         "gps_nmea_received": gps.get("nmea_received", False),
         "gps_fix_quality": gps.get("fix_quality"),
-        # Ultrasonic (HC-SR04 array)
-        "ultrasonic_gpio_accessible": ultrasonic.get("gpio_accessible", False),
-        "ultrasonic_sensors_ok": ultrasonic.get("available", False),
         # Cameras
         "stereo_camera_present": stereo.get("available", False),
         "stereo_camera_device": stereo.get("device"),
@@ -399,7 +322,6 @@ def run_selftest() -> dict[str, Any]:
         "i2c": i2c,
         "serial": serial,
         "gps": gps,
-        "ultrasonic": ultrasonic,
         "stereo_camera": stereo,
         "picamera": picamera,
         "summary": {

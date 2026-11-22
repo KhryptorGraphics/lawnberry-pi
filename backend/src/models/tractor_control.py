@@ -1,4 +1,4 @@
-"""Actuation model for a 50" Toro TimeCutter zero-turn mower conversion.
+"""Actuation model for the Toro TimeCutter 77603 (60 in) zero-turn mower conversion.
 
 The mower's gas engine and hydrostatic transaxles are kept completely
 intact; two high-torque servos physically push/pull the existing twin drive
@@ -8,7 +8,8 @@ levers instead of an Ackermann steering rack. The actuation model is:
   (full forward), 0 = neutral detent
 - **throttle**    — continuous, 0 (idle) .. 1 (full engine RPM)
 - **blade** (PTO) — on/off power take-off clutch
-- **starter**     — momentary engine-crank relay (an action, not a sustained state)
+- **starter**     — press-and-hold engine-crank relay: on only while the operator
+  holds, bounded by a keepalive deadman and a maximum crank time
 
 Positional actuators (levers, throttle) are driven as PCA9685 I2C PWM
 channels; starter and blade PTO are GPIO relays. See
@@ -61,6 +62,14 @@ class TractorState(BaseModel):
     emergency_stop_active: bool = False
     authorized: bool = False
     interlock_reason: str | None = None
+
+    # Press-and-hold starter. ``crank_end_reason`` is one of: released,
+    # keepalive_timeout, max_time, emergency_stop, interlock, stop_engine.
+    cranking: bool = False
+    crank_id: int = 0  # increments on every crank start
+    crank_elapsed_s: float = 0.0  # live while cranking, else 0
+    last_crank_s: float | None = None  # duration of the crank that last ended
+    crank_end_reason: str | None = None
 
     last_updated: datetime = Field(default_factory=lambda: datetime.now(UTC))
 

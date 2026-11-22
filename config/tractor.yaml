@@ -1,4 +1,4 @@
-# 50" Toro TimeCutter zero-turn mower actuation config.
+# Toro TimeCutter 77603 (60 in) zero-turn mower actuation config.
 #
 # The mower's gas engine and hydrostatic transaxles are untouched: two
 # high-torque servos physically push/pull the existing twin drive levers.
@@ -27,8 +27,17 @@ actuators:
   right_lever: { channel: 2, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }
 
 relays:
-  # Momentary starter solenoid (crank for pulse_ms, then release).
-  starter:    { gpio: 5, active_high: true, pulse_ms: 800 }
+  # Starter solenoid, press-and-hold. The relay is on only while the operator
+  # holds the start control: the client re-asserts every ~250 ms and the relay
+  # drops if no keepalive arrives within keepalive_timeout_s (link loss, closed
+  # tab), after max_crank_s in any case, on an E-stop, or when an interlock
+  # stops holding. rest_s must pass before the next crank.
+  starter:
+    gpio: 5
+    active_high: true
+    max_crank_s: 5.0
+    keepalive_timeout_s: 0.6
+    rest_s: 10.0
   # Electric PTO clutch (blade engage/disengage), latching on/off.
   # GPIO 6 (the old default) collides with spec/hardware.yaml's ToF Left
   # Interrupt. Reassigned to GPIO 26, which is not in spec/hardware.yaml's

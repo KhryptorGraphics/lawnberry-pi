@@ -5,6 +5,7 @@ from fastapi import Depends
 
 from ..models import NavigationMode
 from ..models.mission import Mission, MissionStatus, MissionWaypoint
+from ..safety.estop_handler import estop_active
 from ..services.navigation_service import NavigationService
 
 
@@ -34,6 +35,9 @@ class MissionService:
         if mission_id not in self.missions:
             raise ValueError("Mission not found.")
 
+        if estop_active():
+            raise ValueError("Emergency stop active - clear it before starting a mission.")
+
         mission = self.missions[mission_id]
         self.mission_statuses[mission_id] = MissionStatus(
             mission_id=mission.id, status="running", current_waypoint_index=0
@@ -53,12 +57,16 @@ class MissionService:
                     self.mission_statuses[mid].status = "completed"
                     self.mission_statuses[mid].completion_percentage = 100
             except asyncio.CancelledError:
-                self.mission_statuses[mid].status = "aborted"
+                # An E-stop cancels the task but parks the mission as "paused".
+                if self.mission_statuses[mid].status == "running":
+                    self.mission_statuses[mid].status = "aborted"
             except Exception as e:
                 self.mission_statuses[mid].status = "failed"
                 print(f"Mission {mid} failed: {e}")
             finally:
-                del self.mission_tasks[mid]
+                # Only drop our own entry: a resume may already have replaced it.
+                if self.mission_tasks.get(mid) is task:
+                    del self.mission_tasks[mid]
 
         return callback
 
@@ -79,6 +87,8 @@ class MissionService:
             or self.mission_statuses[mission_id].status != "paused"
         ):
             raise ValueError("Mission is not paused or does not exist.")
+        if estop_active():
+            raise ValueError("Emergency stop active - clear it before resuming a mission.")
         self.mission_statuses[mission_id].status = "running"
 
         # The navigation service's execute_mission loop will continue
@@ -90,6 +100,23 @@ class MissionService:
         task = asyncio.create_task(self.nav_service.execute_mission(mission))
         self.mission_tasks[mission_id] = task
         task.add_done_callback(self._mission_completed_callback(mission_id))
+
+    def halt_for_estop(self) -> None:
+        """Park every running mission; called synchronously from the E-stop latch.
+
+        The mission becomes ``paused`` and its task is cancelled, so nothing
+        commands the levers again when the latch is cleared. Only an explicit
+        ``resume_mission`` / ``start_mission`` (refused while latched) restarts it.
+        """
+        for mission_id, status in self.mission_statuses.items():
+            if status.status != "running":
+                continue
+            status.status = "paused"
+            task = self.mission_tasks.get(mission_id)
+            if task is not None and not task.done():
+                task.cancel()
+        if any(s.status == "paused" for s in self.mission_statuses.values()):
+            self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
 
     async def abort_mission(self, mission_id: str):
         if mission_id not in self.mission_statuses:

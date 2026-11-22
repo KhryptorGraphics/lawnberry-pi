@@ -20,9 +20,77 @@ from .motor_authorization import MotorAuthorization  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
+# Persistence store for the latch. None = the process-wide ``core.persistence``
+# layer (resolved lazily); tests point this at a temporary database.
+_latch_store = None
+
+
+class EstopClearRefused(RuntimeError):
+    """The latch may not be cleared while a stop-class interlock is still active."""
+
+
 def estop_active() -> bool:
     """True while the shared E-stop latch is set."""
     return bool(_safety_state.get("emergency_stop_active", False))
+
+
+def _store():
+    if _latch_store is not None:
+        return _latch_store
+    from ..core.persistence import persistence
+
+    return persistence
+
+
+def _persist_latch(active: bool, reason: str | None) -> None:
+    """Write the latch so a backend restart comes up in the same state.
+
+    Called only on a state change, after the in-memory latch is already set:
+    a database error is logged and must never stop a stop.
+    """
+    try:
+        _store().save_estop_latch(active, reason)
+    except Exception:
+        logger.exception("E-stop: could not persist the latch (active=%s)", active)
+
+
+def restore_latch() -> bool:
+    """Re-latch at startup if the previous process ended latched."""
+    try:
+        saved = _store().load_estop_latch()
+    except Exception:
+        logger.exception("E-stop: could not read the persisted latch; starting clear")
+        return False
+    if saved and saved.get("active"):
+        _safety_state["emergency_stop_active"] = False  # force the edge below
+        latch_estop(f"restored after restart ({saved.get('reason') or 'unknown'})")
+        return True
+    return False
+
+
+def _halt_autonomy() -> None:
+    """Stop every loop that would command motion again once the latch clears.
+
+    Synchronous on purpose (runs inside ``latch_estop``): a running mission is
+    parked as ``paused`` and its task cancelled, the AI drive loop is cancelled.
+    Neither restarts by itself; the operator must resume or start explicitly.
+    """
+    try:
+        from ..services.mission_service import current_mission_service
+
+        missions = current_mission_service()
+        if missions is not None:
+            missions.halt_for_estop()
+    except Exception:
+        logger.exception("E-stop: could not halt the running mission")
+    try:
+        from ..services.navigation_service import NavigationService
+
+        nav = NavigationService._instance
+        if nav is not None:
+            nav.halt_for_estop()
+    except Exception:
+        logger.exception("E-stop: could not halt AI navigation")
 
 
 def latch_estop(reason: str = "unknown") -> None:
@@ -33,8 +101,10 @@ def latch_estop(reason: str = "unknown") -> None:
     """
     was_active = estop_active()
     _safety_state["emergency_stop_active"] = True  # first: nothing may precede the latch
+    _halt_autonomy()
     if not was_active:
         logger.warning("EMERGENCY STOP latched (reason=%s)", reason)
+        _persist_latch(True, reason)
     try:  # the label is cosmetic; it must never abort the caller's safing sequence
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -45,8 +115,15 @@ def latch_estop(reason: str = "unknown") -> None:
 
 
 def unlatch_estop() -> None:
-    """Clear the latch; the RobotState label drops back to IDLE."""
+    """Clear the latch; the RobotState label drops back to IDLE.
+
+    Unconditional. Operator-facing clears go through ``clear_emergency_stop``,
+    which refuses while a stop-class interlock is still active.
+    """
+    was_active = estop_active()
     _safety_state["emergency_stop_active"] = False
+    if was_active:
+        _persist_latch(False, None)
     try:
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -59,7 +136,7 @@ def unlatch_estop() -> None:
 
 
 async def trigger_emergency_stop(reason: str = "operator") -> None:
-    """Latch, then safe every platform. Each step is isolated from the others."""
+    """Latch, then safe the tractor actuators."""
     latch_estop(reason)
     try:
         from ..services.tractor_service import get_tractor_service
@@ -68,18 +145,28 @@ async def trigger_emergency_stop(reason: str = "operator") -> None:
         await get_tractor_service().emergency_stop()
     except Exception:
         logger.exception("E-stop: tractor safing failed")
-    try:
-        from ..services.robohat_service import get_robohat_service
 
-        robohat = get_robohat_service()
-        if robohat and robohat.status.serial_connected:
-            await robohat.emergency_stop()
+
+def clear_blockers() -> list[str]:
+    """Stop-class interlocks that are still active (the clear is refused while any is)."""
+    try:
+        from .safety_triggers import get_safety_trigger_manager
+
+        return get_safety_trigger_manager().active_stop_interlocks()
     except Exception:
-        logger.exception("E-stop: RoboHAT stop failed")
+        logger.exception("E-stop clear: could not read the interlocks; refusing the clear")
+        return ["interlock_state_unavailable"]
 
 
 async def clear_emergency_stop() -> None:
-    """Explicit operator clear of the one latch (tractor stays de-authorized)."""
+    """Explicit operator clear of the one latch (tractor stays de-authorized).
+
+    Raises ``EstopClearRefused`` while a stop-class interlock is still active:
+    its trigger is edge-based, so clearing under it would never re-latch.
+    """
+    blockers = clear_blockers()
+    if blockers:
+        raise EstopClearRefused(", ".join(blockers))
     unlatch_estop()
     try:
         from ..services.tractor_service import get_tractor_service
@@ -87,14 +174,6 @@ async def clear_emergency_stop() -> None:
         await get_tractor_service().clear_emergency()
     except Exception:
         logger.exception("E-stop clear: tractor clear failed")
-    try:
-        from ..services.robohat_service import get_robohat_service
-
-        robohat = get_robohat_service()
-        if robohat and robohat.status.serial_connected:
-            await robohat.clear_emergency()
-    except Exception:
-        logger.exception("E-stop clear: RoboHAT clear failed")
 
 
 class EstopHandler:

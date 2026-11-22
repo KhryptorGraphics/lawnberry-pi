@@ -12,7 +12,6 @@ only touches GPIO on real hardware (lazy import) and otherwise tracks state.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -78,7 +77,7 @@ class ServoActuator:
 
 
 class RelayActuator:
-    """A GPIO relay (latching on/off, with a momentary pulse for the starter).
+    """A GPIO relay (on/off). The starter hold logic lives in ``TractorControlService``.
 
     SIM-safe: on real hardware it drives the GPIO via ``gpiozero``; off-device it
     only tracks state so the rest of the stack stays importable and testable.
@@ -113,14 +112,6 @@ class RelayActuator:
         dev = self._ensure_device()
         if dev is not None:
             dev.on() if self._on else dev.off()
-
-    async def pulse(self, ms: int) -> None:
-        """Momentarily energize the relay (e.g. crank the starter)."""
-        self.set(True)
-        try:
-            await asyncio.sleep(max(0, ms) / 1000.0)
-        finally:
-            self.set(False)
 
     @property
     def state(self) -> bool:

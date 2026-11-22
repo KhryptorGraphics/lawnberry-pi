@@ -20,6 +20,11 @@ from typing import Any
 from ...core.simulation import is_simulation_mode
 from ..base import HardwareDriver
 
+# The battery is wired to INA3221 channel 3; channels 1 and 2 are unused.
+# Models and exports that name the battery channel must agree with this
+# (tests/unit/test_ina3221_battery_channel.py).
+BATTERY_CHANNEL = 3
+
 
 @dataclass(slots=True)
 class _Ina3221Config:
@@ -184,8 +189,9 @@ class INA3221Driver(HardwareDriver):
                         return raw * 0.00004  # 40 µV per bit
 
                     # Battery is channel 3 (bus register 0x06, shunt register 0x05)
-                    battery_voltage = _decode_bus(_read_word(self._REG_BUS_VOLTAGES[2]))
-                    shunt_voltage = _decode_shunt(_read_word(self._REG_SHUNT_VOLTAGES[2]))
+                    ch = BATTERY_CHANNEL - 1
+                    battery_voltage = _decode_bus(_read_word(self._REG_BUS_VOLTAGES[ch]))
+                    shunt_voltage = _decode_shunt(_read_word(self._REG_SHUNT_VOLTAGES[ch]))
 
                 shunt = self._cfg.shunt_ohms_ch3
                 battery_current = shunt_voltage / shunt if shunt > 0.0 else None

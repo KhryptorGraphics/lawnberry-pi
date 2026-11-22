@@ -22,7 +22,6 @@ from ..models import (
 )
 from ..nav.location_features import CoverageMap
 from ..nav.path_planner import PathPlanner
-from .robohat_service import get_robohat_service
 
 logger = logging.getLogger(__name__)
 
@@ -179,20 +178,15 @@ class NavigationService:
 
         mission_service = get_mission_service()
 
-        # Tractor: auto-start the engine before any state mutation, so a failed
-        # crank aborts the mission cleanly instead of driving an unpowered
-        # vehicle. Guarded on "not already running" so resume_mission()'s
-        # re-invocation of execute_mission() doesn't try to re-crank a running
-        # engine. Never auto-authorizes — an operator must have called
-        # tractor.authorize() already, or this fails loudly with that reason.
+        # Tractor: the starter is press-and-hold with a person at the mower
+        # (owner decision D6), so a mission never cranks the engine. Refuse
+        # before any state mutation when it is not already running.
         tractor = get_tractor_service()
         if tractor.enabled and not tractor.state.engine_running:
-            result = await tractor.start_engine()
-            if result.get("status") != "ok":
-                reason = result.get("reason", "unknown reason")
-                raise RuntimeError(
-                    f"Cannot start mission: tractor engine failed to start ({reason})"
-                )
+            raise RuntimeError(
+                "Cannot start mission: the engine is not running "
+                "(crank it with the press-and-hold starter first)"
+            )
 
         logger.info(f"Starting mission execution: {mission.id} - {mission.name}")
         self.navigation_state.navigation_mode = NavigationMode.AUTO
@@ -249,19 +243,8 @@ class NavigationService:
         target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
         logger.info(f"Navigating to waypoint: {target_pos.latitude}, {target_pos.longitude}")
 
-        # Engage/disengage blade for this leg when hardware is available.
-        # Gated off for the tractor platform: its blade/PTO is driven per-tick
-        # below through tractor.apply()'s blade_engaged field, so running both
-        # paths at once would have them fighting over the same blade state.
-        try:
-            if os.getenv("SIM_MODE", "0") == "0" and not tractor.enabled:
-                robohat = get_robohat_service()
-                if robohat is not None and robohat.running and robohat.status.serial_connected:
-                    await robohat.send_blade_command(bool(waypoint.blade_on))
-        except Exception:
-            # Blade command failures should not abort navigation
-            logger.warning("Blade command failed or unavailable; continuing movement")
-
+        # The blade/PTO is driven per tick below through tractor.apply()'s
+        # blade_engaged field; there is no other blade actuator.
         while True:
             if not self.navigation_state.current_position:
                 await asyncio.sleep(0.5)
@@ -385,11 +368,15 @@ class NavigationService:
             await asyncio.sleep(0.2)  # Control loop at 5Hz
 
     async def set_speed(self, left_speed: float, right_speed: float) -> None:
-        """Drive command helper integrating with the RoboHAT controller.
+        """Drive helper: left/right ground speeds onto the tractor's twin drive levers.
 
-        - Accepts normalized wheel speeds in m/s-like units scaled to [-1, 1].
-        - In SIM_MODE, updates state without touching hardware.
+        The tractor is the only drive platform. With it disabled
+        (``config/tractor.yaml`` ``enabled: false``) there is no drive output:
+        in SIM_MODE the commanded speed is tracked for the UI, on hardware the
+        call raises instead of pretending to move.
         """
+        from .tractor_service import get_tractor_service
+
         # Clamp inputs for safety
         ls = max(-self.max_speed, min(self.max_speed, float(left_speed)))
         rs = max(-self.max_speed, min(self.max_speed, float(right_speed)))
@@ -400,7 +387,21 @@ class NavigationService:
         except Exception:
             self.navigation_state.target_velocity = None
 
-        # SIM_MODE: don't touch hardware
+        tractor = get_tractor_service()
+        if tractor.enabled:
+
+            def _normalize(v: float) -> float:
+                if self.max_speed <= 0:
+                    return 0.0
+                return max(-1.0, min(1.0, v / self.max_speed))
+
+            result = await tractor.set_levers(_normalize(ls), _normalize(rs))
+            # A refused stop is fine (an E-stop already holds the levers neutral);
+            # a refused motion command is an error the caller must see.
+            if result.get("status") != "ok" and (ls or rs):
+                raise RuntimeError(f"Lever command not accepted: {result.get('reason')}")
+            return
+
         if os.getenv("SIM_MODE", "0") == "1":
             # Roughly reflect commanded speed in reported velocity for UI
             try:
@@ -409,19 +410,7 @@ class NavigationService:
                 pass
             return
 
-        robohat = get_robohat_service()
-        if robohat is None or not robohat.running or not robohat.status.serial_connected:
-            raise RuntimeError("RoboHAT controller unavailable")
-
-        # Normalize to [-1, 1] before mixing to PWM on RoboHAT layer
-        def _normalize(v: float) -> float:
-            if self.max_speed <= 0:
-                return 0.0
-            return max(-1.0, min(1.0, v / self.max_speed))
-
-        accepted = await robohat.send_motor_command(_normalize(ls), _normalize(rs))
-        if not accepted:
-            raise RuntimeError("Motor command not accepted by controller")
+        raise RuntimeError("No drive platform enabled (config/tractor.yaml enabled: false)")
 
     async def _stop_platform(self) -> None:
         """Soft stop: zero ground speed without revoking tractor authorization.
@@ -665,7 +654,12 @@ class NavigationService:
         Returns:
             True if AI mode started successfully.
         """
+        from ..safety.estop_handler import estop_active
         from .ai_inference_service import get_ai_inference_service
+
+        if estop_active():
+            logger.error("Refusing AI navigation: emergency stop active")
+            return False
 
         ai_service = get_ai_inference_service()
 
@@ -774,6 +768,19 @@ class NavigationService:
             except Exception:
                 pass
 
+    def halt_for_estop(self) -> None:
+        """Cancel the AI drive loop; called synchronously from the E-stop latch.
+
+        Without this the loop keeps calling ``apply_ai_prediction`` (rejected
+        while latched) and would move the levers again the moment the latch is
+        cleared. AI navigation must be started again explicitly.
+        """
+        if self.navigation_state.navigation_mode in (NavigationMode.AI, NavigationMode.AI_ASSISTED):
+            self.navigation_state.navigation_mode = NavigationMode.MANUAL
+            self.navigation_state.target_velocity = 0.0
+        if self._ai_task is not None and not self._ai_task.done():
+            self._ai_task.cancel()
+
     async def stop_ai_navigation(self) -> bool:
         """Stop AI-controlled navigation and return to manual.
 
@@ -845,10 +852,7 @@ class NavigationService:
         # Check for safety override
         if prediction.safety_override:
             logger.warning("AI prediction has safety override - stopping")
-            if tractor.enabled:
-                await tractor.emergency_stop()
-            else:
-                await self.set_speed(0.0, 0.0)
+            await tractor.emergency_stop()
             return True
 
         if tractor.enabled:
@@ -879,7 +883,7 @@ class NavigationService:
         self.navigation_state.target_velocity = 0.0
         self.navigation_state.path_status = PathStatus.INTERRUPTED
 
-        # Latch the one shared E-stop; it safes the tractor and the RoboHAT.
+        # Latch the one shared E-stop; it safes the tractor.
         from ..safety.estop_handler import trigger_emergency_stop
 
         await trigger_emergency_stop("navigation")
