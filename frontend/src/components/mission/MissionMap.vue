@@ -16,6 +16,12 @@
         :attribution="tileLayerConfig.attribution"
         :subdomains="tileLayerConfig.subdomains"
         :max-zoom="tileLayerConfig.maxZoom"
+        :options="{ maxNativeZoom: tileLayerConfig.maxNativeZoom }"
+      />
+      <LocalAerialTiles
+        v-if="tileLayerConfig?.overlay?.local"
+        :key="`overlay-${tileLayerKey}`"
+        :layer="tileLayerConfig.overlay"
       />
       <LLayerGroup ref="overlayGroupRef">
         <!-- Waypoints and Path -->
@@ -70,6 +76,7 @@ import 'leaflet/dist/leaflet.css';
 // as a side effect onto the same L instance leaflet's own bundle exposes via window.L.
 import 'leaflet.gridlayer.googlemutant/dist/Leaflet.GoogleMutant.js';
 
+import LocalAerialTiles from '@/components/map/LocalAerialTiles.vue';
 import { useMapStore } from '@/stores/map';
 import { getOsmTileLayer, shouldUseGoogleProvider } from '@/utils/mapProviders';
 import type { TileLayerConfig } from '@/utils/mapProviders';
@@ -175,12 +182,12 @@ async function initializeBaseLayer() {
     } catch (error) {
       console.warn('Failed to load Google Maps, falling back to OSM.', error);
       providerBadge.value = 'OSM (fallback)';
-      const style = settings.style || 'standard';
+      const style = settings.style || 'satellite';
       tileLayerConfig.value = getOsmTileLayer(style);
     }
   } else {
-    providerBadge.value = 'OpenStreetMap';
-    const style = settings.style || 'standard';
+    const style = settings.style || 'satellite';
+    providerBadge.value = style === 'standard' ? 'OpenStreetMap' : style === 'terrain' ? 'OpenTopoMap' : 'USGS / NAIP aerial';
     tileLayerConfig.value = getOsmTileLayer(style);
   }
   tileLayerKey.value++;
@@ -202,16 +209,16 @@ async function loadMapsSettings(): Promise<{ provider: 'google'|'osm'|'none'; st
     if (res && res.ok) {
       const data = await res.json();
       const provider = (data?.provider === 'google' || data?.provider === 'osm') ? data.provider : 'osm';
-      const style = (['standard','satellite','hybrid','terrain'].includes(String(data?.style))) ? data.style : 'standard';
+      const style = (['standard','satellite','hybrid','terrain'].includes(String(data?.style))) ? data.style : 'satellite';
       // The backend's key is `api_key`; `google_api_key` is what older saves hold.
       const saved = data?.api_key ?? data?.google_api_key;
       const key = typeof saved === 'string' ? saved : '';
       return { provider, style, google_api_key: key } as any;
     }
   } catch (e) {
-    console.warn('Failed to load /api/v2/settings/maps; defaulting to OSM standard', e);
+    console.warn('Failed to load /api/v2/settings/maps; defaulting to open aerial imagery', e);
   }
-  return { provider: 'osm', style: 'standard', google_api_key: '' };
+  return { provider: 'osm', style: 'satellite', google_api_key: '' };
 }
 
 // --- Event Handlers ---

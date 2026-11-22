@@ -1,6 +1,13 @@
 import type { Page, Request, Route } from '@playwright/test'
 import { TractorSim } from './tractor-sim'
 import { controllersExample, powerExamples } from '../../unit/helpers/controllersFixtures'
+import type { MockFeature } from './mock-feature'
+import { mergeSystem, settingsRejection } from './mock-settings-extra'
+import { MockSchedules } from './mock-schedules'
+import { MockHistory } from './mock-history'
+import { MockCoverage } from './mock-coverage'
+import { MockSettingsExtra } from './mock-settings-extra'
+import { MockDiagnostics } from './mock-diagnostics'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -24,6 +31,16 @@ const jsonHeaders = {
 export class MockBackend {
   private requestLog: MockRequestLogEntry[] = []
 
+  /** Feature mocks (schedules, history, coverage, diagnostics ...), asked before the 404. */
+  private features: MockFeature[] = []
+
+  /** Register a feature mock; returns it so a spec can keep the handle. */
+  public use<T extends MockFeature>(feature: T): T {
+    // Newest first: a feature a spec registers answers before the defaults below.
+    this.features.unshift(feature)
+    return feature
+  }
+
   private wsScript: WebSocketScriptEntry[] = []
 
   // Every fixture below has the shape the real backend answered in SIM_MODE=1 on
@@ -31,6 +48,11 @@ export class MockBackend {
 
   /** GET/PUT /map/configuration: the backend keeps the envelope the client wrote, as an opaque blob. */
   private mapEnvelope: any = { zones: [], provider: 'google-maps', updated_by: 'system' }
+
+  /** The saved map envelope, live (feature mocks read it; a spec may push zones before launch). */
+  public get savedMap(): any {
+    return this.mapEnvelope
+  }
 
   /** GET /dashboard/telemetry. Environment and speed are NOT in it: they come on the WebSocket topics. */
   private telemetryState: any = {
@@ -94,6 +116,29 @@ export class MockBackend {
     altitude_m: null,
   }
 
+  /** The snapshot as WeatherService.annotate() serves it (SIM backend: a BME280 reading is simulated). */
+  private weatherNow() {
+    const w: Record<string, any> = { ...this.weatherSnapshot, timestamp: new Date().toISOString() }
+    const available = w.source !== 'unavailable'
+    return {
+      ...w,
+      available,
+      reason: available
+        ? null
+        : 'No temperature, humidity or pressure reading is available: the BME280 sensor is not initialised or is offline, and no external weather source is configured.',
+      simulated: available && w.source === 'bme280',
+      provides: {
+        temperature: w.temperature_c != null,
+        humidity: w.humidity_percent != null,
+        pressure: w.pressure_hpa != null,
+        rain: false,
+        wind: false,
+        forecast: false,
+      },
+      provides_note: 'No rain, wind or forecast source is configured.',
+    }
+  }
+
   // The settings routes are key-value stores: PUT merges whatever the client
   // sends and GET returns the merged bag. The backend's own default keys come
   // first; the rest are the keys the Settings page writes.
@@ -132,8 +177,209 @@ export class MockBackend {
       api_key: null as string | null,
       google_api_key: '',
       google_billing_warnings: true,
-      style: 'standard',
+      style: 'satellite',
     },
+  }
+
+  // --- Locally hosted aerial imagery (backend/src/api/routers/map_imagery.py) ---
+  // The same rules as the backend: zoom 19, blocks of 4 x 4 tiles aligned to the
+  // block grid, at most 64 blocks per download, one job at a time.
+  private imageryRegions: any[] = []
+
+  private imageryJob: any = {
+    state: 'idle',
+    blocks_total: 0,
+    blocks_done: 0,
+    tiles_written: 0,
+    error: null,
+    started_at: null,
+    finished_at: null,
+    bbox: null,
+  }
+
+  /** When set, the next imagery download ends as failed with this sentence. */
+  public imageryFailure: string | null = null
+
+  /** Every tile URL a page asked for, by kind: nothing may reach the internet in a test. */
+  public readonly tileRequests: { usgs: string[]; local: string[]; other: string[] } = {
+    usgs: [],
+    local: [],
+    other: [],
+  }
+
+  private static tileXY(lon: number, lat: number): [number, number] {
+    const n = 2 ** 19
+    const x = Math.floor(((lon + 180) / 360) * n)
+    const y = Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n)
+    return [x, y]
+  }
+
+  private static tileLonLat(x: number, y: number): [number, number] {
+    const n = 2 ** 19
+    return [
+      (x / n) * 360 - 180,
+      (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI,
+    ]
+  }
+
+  private imageryStatus() {
+    return {
+      source: {
+        id: 'usgs-naip',
+        name: 'USDA NAIP aerial imagery (USGS National Map)',
+        attribution: 'USDA NAIP, USGS The National Map',
+        licence: 'Public domain (US Government work)',
+        host: 'imagery.nationalmap.gov',
+        coverage: 'United States',
+        ground_sample_m: '0.3 to 0.6',
+        ground_sample_note: 'varies by state and year',
+      },
+      tile_url_template: '/map-tiles/naip/{z}/{x}/{y}.jpg',
+      zoom: 19,
+      regions: this.imageryRegions,
+      cache_bytes: this.imageryRegions.reduce((sum, r) => sum + r.bytes, 0),
+      job: this.imageryJob,
+      limits: { max_blocks: 64, max_tiles: 1024, max_cache_bytes: 500 * 1024 * 1024 },
+      note: 'Imagery is fetched from the USGS server only when a download is asked for, then served from this mower.',
+    }
+  }
+
+  /** POST /map/imagery/download: [status, body], by the backend's own rules. */
+  private startImageryDownload(body: any): [number, any] {
+    const refuse = (
+      status: number,
+      detail: string,
+      field: string | null = 'bbox'
+    ): [number, any] => [status, { detail, errors: [{ field, message: detail }] }]
+    const box = body?.bbox
+    if (
+      !Array.isArray(box) ||
+      box.length !== 4 ||
+      !box.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))
+    ) {
+      return refuse(422, 'bbox must be four finite numbers: west, south, east, north.')
+    }
+    const [west, south, east, north] = box as number[]
+    if (
+      !(west >= -180 && west < east && east <= 180 && south >= -85 && south < north && north <= 85)
+    ) {
+      return refuse(422, 'bbox is not a valid west < east, south < north box.')
+    }
+    const [x0, y0] = MockBackend.tileXY(west, north)
+    const [x1, y1] = MockBackend.tileXY(east, south)
+    const bx0 = Math.floor(x0 / 4),
+      by0 = Math.floor(y0 / 4),
+      bx1 = Math.floor(x1 / 4),
+      by1 = Math.floor(y1 / 4)
+    const blocks = (bx1 - bx0 + 1) * (by1 - by0 + 1)
+    if (blocks > 64) {
+      return refuse(
+        422,
+        `The area is too large: ${blocks} blocks, the limit is 64 (about a 1.5 km square). Download a smaller area.`
+      )
+    }
+    if (this.imageryJob.state === 'running')
+      return refuse(409, 'An imagery download is already running.', null)
+    this.imageryJob = {
+      state: 'running',
+      blocks_total: blocks,
+      blocks_done: 0,
+      tiles_written: 0,
+      error: null,
+      started_at: new Date().toISOString(),
+      finished_at: null,
+      bbox: box,
+    }
+    // The job finishes on the status poll after next (see advanceImagery).
+    this.imageryPending = { bx0, by0, bx1, by1, blocks, bbox: box }
+    return [202, { job: this.imageryJob }]
+  }
+
+  private imageryPending: any = null
+
+  /** One step of the running download per status read, as a poll would see it. */
+  private advanceImagery() {
+    const pending = this.imageryPending
+    if (!pending || this.imageryJob.state !== 'running') return
+    if (this.imageryJob.blocks_done < pending.blocks && !this.imageryFailure) {
+      this.imageryJob = {
+        ...this.imageryJob,
+        blocks_done: pending.blocks,
+        tiles_written: pending.blocks * 16,
+      }
+      return
+    }
+    this.imageryPending = null
+    const finished_at = new Date().toISOString()
+    if (this.imageryFailure) {
+      this.imageryJob = {
+        ...this.imageryJob,
+        state: 'failed',
+        error: this.imageryFailure,
+        finished_at,
+      }
+      this.imageryFailure = null
+      return
+    }
+    const [west, north] = MockBackend.tileLonLat(pending.bx0 * 4, pending.by0 * 4)
+    const [east, south] = MockBackend.tileLonLat((pending.bx1 + 1) * 4, (pending.by1 + 1) * 4)
+    this.imageryRegions.push({
+      id: `region-${this.imageryRegions.length + 1}`,
+      bbox: [west, south, east, north],
+      requested_bbox: pending.bbox,
+      zoom: 19,
+      tiles: pending.blocks * 16,
+      bytes: pending.blocks * 16 * 14_000,
+      downloaded_at: finished_at,
+      source: 'usgs-naip',
+    })
+    this.imageryJob = { ...this.imageryJob, state: 'done', finished_at }
+  }
+
+  /** Tiles: USGS and the other open sources answer a blank tile; local tiles exist only inside a region. */
+  private async routeTiles(page: Page) {
+    // 1 x 1 transparent PNG: enough for Leaflet to count the tile as loaded.
+    const blank = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+      'base64'
+    )
+    const tile = (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: blank })
+    await page.route('https://basemap.nationalmap.gov/**', (route, request) => {
+      this.tileRequests.usgs.push(request.url())
+      return tile(route)
+    })
+    await page.route(
+      /^https:\/\/[a-c]\.tile\.(openstreetmap|opentopomap)\.org\//,
+      (route, request) => {
+        this.tileRequests.other.push(request.url())
+        return tile(route)
+      }
+    )
+    await page.route('**/map-tiles/**', (route, request) => {
+      this.tileRequests.local.push(request.url())
+      const m = /\/map-tiles\/naip\/19\/(\d+)\/(\d+)\.jpg$/.exec(new URL(request.url()).pathname)
+      if (!m) return route.fulfill({ status: 404 })
+      const [lon, lat] = MockBackend.tileLonLat(Number(m[1]) + 0.5, Number(m[2]) + 0.5)
+      const held = this.imageryRegions.some(
+        (r) => lon >= r.bbox[0] && lon <= r.bbox[2] && lat >= r.bbox[1] && lat <= r.bbox[3]
+      )
+      return held ? tile(route) : route.fulfill({ status: 404 })
+    })
+  }
+
+  /** Seed a region as if it had been downloaded earlier. */
+  public seedImageryRegion(bbox: [number, number, number, number]) {
+    this.imageryRegions.push({
+      id: `region-${this.imageryRegions.length + 1}`,
+      bbox,
+      requested_bbox: bbox,
+      zoom: 19,
+      tiles: 64,
+      bytes: 64 * 14_000,
+      downloaded_at: '2026-11-22T10:00:00+00:00',
+      source: 'usgs-naip',
+    })
   }
 
   /** When set, POST /tractor/emergency-stop fails with this HTTP status. */
@@ -149,6 +395,26 @@ export class MockBackend {
     this.clearCalls,
     () => this.emergencyStopFailure
   )
+
+  /** /schedules/* (mock-schedules.ts): answers every page's due-reminder poll. */
+  public readonly schedules = this.use(
+    new MockSchedules(
+      () => this.tractor.jobs,
+      () => ({ ...this.weatherSnapshot, timestamp: '' })
+    )
+  )
+
+  /** /history/jobs (mock-history.ts). */
+  public readonly history = this.use(new MockHistory())
+
+  /** Coverage patterns and the read-only plan preview, computed from the saved map. */
+  public readonly coverage = this.use(new MockCoverage(() => this.savedMap))
+
+  /** GPS policy and the settings schema. */
+  public readonly settingsExtra = this.use(new MockSettingsExtra())
+
+  /** Diagnostics summary and the log viewer (fixed file ids only). */
+  public readonly diagnostics = this.use(new MockDiagnostics())
 
   // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
   // The payloads are the document's own examples; a test patches them or swaps the situation.
@@ -324,6 +590,7 @@ export class MockBackend {
     )
 
     await page.route('**/api/**', (route, request) => this.handleRequest(route, request))
+    await this.routeTiles(page)
     this.startTractorTicker(page)
     this.startControllersTicker(page)
   }
@@ -637,7 +904,7 @@ export class MockBackend {
     }
 
     if (method === 'GET' && pathname === '/api/v2/weather/current') {
-      return respond(200, { ...this.weatherSnapshot, timestamp: new Date().toISOString() })
+      return respond(200, this.weatherNow())
     }
 
     // Settings API
@@ -646,7 +913,9 @@ export class MockBackend {
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/system') {
-      this.settingsState.system = { ...this.settingsState.system, ...body }
+      const refused = settingsRejection('system', body)
+      if (refused) return respond(422, refused)
+      this.settingsState.system = mergeSystem(this.settingsState.system, body) as any
       return respond(200, this.settingsState.system)
     }
 
@@ -655,6 +924,8 @@ export class MockBackend {
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/security') {
+      const refused = settingsRejection('security', body)
+      if (refused) return respond(422, refused)
       this.settingsState.security = { ...this.settingsState.security, ...body }
       return respond(200, this.settingsState.security)
     }
@@ -664,8 +935,19 @@ export class MockBackend {
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/remote-access') {
+      const refused = settingsRejection('remote_access', body)
+      if (refused) return respond(422, refused)
       this.settingsState.remote = { ...this.settingsState.remote, ...body }
       return respond(200, this.settingsState.remote)
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/map/imagery') {
+      this.advanceImagery()
+      return respond(200, this.imageryStatus())
+    }
+    if (method === 'POST' && pathname === '/api/v2/map/imagery/download') {
+      const [status, payload] = this.startImageryDownload(body)
+      return respond(status, payload)
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/maps') {
@@ -673,9 +955,8 @@ export class MockBackend {
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/maps') {
-      if (body?.provider != null && !['google', 'osm'].includes(body.provider)) {
-        return respond(422, { detail: `Unsupported map provider: ${body.provider}` })
-      }
+      const refused = settingsRejection('maps', body)
+      if (refused) return respond(422, refused)
       this.settingsState.maps = { ...this.settingsState.maps, ...body }
       return respond(200, this.settingsState.maps)
     }
@@ -805,13 +1086,27 @@ export class MockBackend {
       return respond(200, { timezone: 'UTC', source: 'default' })
     }
     if (method === 'GET' && pathname === '/api/v2/weather/planning-advice') {
-      return respond(200, { advice: 'proceed', reasons: [] })
+      const w = this.weatherNow()
+      const advice =
+        w.temperature_c == null || w.humidity_percent == null
+          ? { advice: 'insufficient-data', reasons: ['no-sensor-data'] }
+          : { advice: 'proceed', reasons: [] }
+      return respond(200, { ...advice, available: w.available, simulated: w.simulated })
     }
     if (method === 'GET' && pathname === '/api/v2/maintenance/imu/calibrate') {
       return respond(200, { in_progress: false, last_result: null })
     }
     if (method === 'GET' && pathname === '/api/v2/docs/list') {
       return respond(200, [])
+    }
+
+    for (const feature of this.features) {
+      const answer = feature.handle(method, pathname, body, new URL(request.url()).searchParams)
+      if (answer) {
+        return answer.status === 204
+          ? route.fulfill({ status: 204 })
+          : respond(answer.status, answer.payload)
+      }
     }
 
     // Anything else is not modelled here. Most such paths do not exist on the backend

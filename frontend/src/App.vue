@@ -55,6 +55,8 @@
       </nav>
     </header>
 
+    <DueBanner />
+
     <main id="main-content" class="app-main">
       <router-view />
     </main>
@@ -99,6 +101,8 @@ import CommandPalette from './components/CommandPalette.vue'
 import TopProgress from './components/TopProgress.vue'
 import StatusBar from './components/shell/StatusBar.vue'
 import EStopControl from './components/shell/EStopControl.vue'
+import DueBanner from './components/shell/DueBanner.vue'
+import { useSchedulesStore } from './stores/schedules'
 import { NAV_ITEMS } from './router/nav'
 import { telemetryFreshness } from './utils/freshness'
 import logoUrl from '@/assets/logo.webp'
@@ -108,6 +112,8 @@ const systemStore = useSystemStore()
 const tractorStore = useTractorStore()
 const controllersStore = useControllersStore()
 const preferencesStore = usePreferencesStore()
+// Polls GET /schedules/due for the "due" banner. Reads only; it starts nothing.
+const schedulesStore = useSchedulesStore()
 const navOpen = ref(false)
 
 // Overlays stop above the dock (see --dock-height users); its height changes
@@ -177,6 +183,7 @@ onMounted(async () => {
   // First paint of the controller-link pill; the store's telemetry.controllers
   // subscription keeps it current afterwards.
   void controllersStore.fetchStatus()
+  schedulesStore.start()
   await preferencesStore.syncWithServer()
 
   // Validate user session on app start
@@ -187,6 +194,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
+  schedulesStore.stop()
   dockObserver?.disconnect()
   activityEvents.forEach((event) => document.removeEventListener(event, handleActivity))
 })
@@ -367,9 +375,12 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  justify-content: center;
   color: var(--text-signal);
   text-decoration: none;
-  padding: 0 0.9rem;
+  /* Twelve destinations fit one row at 1280 px with this padding. */
+  padding: 0 0.6rem;
   border: 1px solid transparent;
   transition:
     color var(--dur-fast) ease,
@@ -505,7 +516,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-/* Two rows below the width where ten links plus the brand fit on one. */
+/* Two rows below the width where twelve links plus the brand fit on one. */
 @media (max-width: 1399px) {
   .navbar {
     grid-template-columns: minmax(0, 1fr) auto;

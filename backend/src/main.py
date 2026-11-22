@@ -20,10 +20,15 @@ from .api.routers import autonomy as autonomy_router
 from .api.routers import camera as camera_router
 from .api.routers import capture as capture_router
 from .api.routers import controllers as controllers_router
+from .api.routers import coverage as coverage_router
+from .api.routers import diagnostics as diagnostics_router
+from .api.routers import history as history_router
 from .api.routers import maintenance as maintenance_router
+from .api.routers import map_imagery as map_imagery_router
 from .api.routers import maps as maps_router
 from .api.routers import planning as planning_router
 from .api.routers import recording as recording_router
+from .api.routers import schedules as schedules_router
 from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
 from .api.routers import telemetry as telemetry_router
@@ -47,6 +52,8 @@ from .safety.safety_triggers import set_safety_event_handler
 from .safety.safety_validator import validate_on_start
 from .safety.tractor_safety_monitor import TractorSafetyMonitor
 from .safety.watchdog import Watchdog
+from .scheduler.history_recorder import get_history_recorder
+from .scheduler.schedule_runner import get_schedule_runner
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
 from .services.navigation_service import NavigationService
@@ -217,6 +224,16 @@ async def lifespan(app: FastAPI):
             await camera_service.start_streaming()
         except Exception:
             pass
+    # Schedules only raise reminders and the recorder only reads mission state:
+    # neither starts, resumes or drives anything.
+    try:
+        await get_schedule_runner().start()
+    except Exception:
+        _log.exception("Schedule runner start failed")
+    try:
+        await get_history_recorder().start()
+    except Exception:
+        _log.exception("Job history recorder start failed")
     await websocket_hub.start_telemetry_loop()
     yield
     # Shutdown. Park first, while the watchdog is still being fed: stopping the
@@ -230,6 +247,14 @@ async def lifespan(app: FastAPI):
         await app.state.tractor_watchdog.stop()
     if getattr(app.state, "tractor_safety_monitor", None):
         await app.state.tractor_safety_monitor.stop()
+    try:
+        await get_schedule_runner().stop()
+    except Exception:
+        _log.exception("Schedule runner stop failed")
+    try:
+        await get_history_recorder().stop()
+    except Exception:
+        _log.exception("Job history recorder stop failed")
     await websocket_hub.stop_telemetry_loop()
     try:
         await get_controller_link_service().stop()
@@ -275,6 +300,7 @@ app.include_router(recording_router.router, prefix="/api/v2/recording", tags=["r
 app.include_router(camera_router.router, prefix="/api/v2/camera", tags=["camera"])
 app.include_router(ai_control_router.router, prefix="/api/v2/ai", tags=["ai"])
 app.include_router(maps_router.router, prefix="/api/v2", tags=["maps"])
+app.include_router(map_imagery_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])
 app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
 app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
@@ -282,6 +308,10 @@ app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])
 app.include_router(planning_router.router, prefix="/api/v2", tags=["planning"])
+app.include_router(schedules_router.router, prefix="/api/v2", tags=["schedules"])
+app.include_router(history_router.router, prefix="/api/v2", tags=["history"])
+app.include_router(coverage_router.router, prefix="/api/v2", tags=["coverage"])
+app.include_router(diagnostics_router.router, prefix="/api/v2", tags=["diagnostics"])
 app.include_router(rest_legacy_router)
 app.include_router(metrics_router)
 app.include_router(status_router)

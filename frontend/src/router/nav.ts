@@ -13,13 +13,22 @@ export interface NavItem {
 export const NAV_ITEMS: readonly NavItem[] = [
   { name: 'Dashboard', path: '/' },
   { name: 'Control', path: '/tractor', keywords: 'manual tractor drive levers blade engine' },
-  { name: 'Controllers', path: '/controllers', keywords: 'dual controller pi alta backup heartbeat failover halow power relay mux' },
+  {
+    name: 'Controllers',
+    path: '/controllers',
+    keywords: 'dual controller pi alta backup heartbeat failover halow power relay mux',
+  },
   { name: 'Maps', path: '/maps', keywords: 'boundary zones pins' },
   { name: 'Planning', path: '/planning', keywords: 'jobs schedule' },
   { name: 'Mission Planner', path: '/mission-planner', keywords: 'waypoints' },
   { name: 'AI', path: '/ai', keywords: 'model inference hailo' },
   { name: 'Telemetry', path: '/telemetry', keywords: 'streams latency' },
   { name: 'RTK', path: '/rtk', keywords: 'gps ntrip diagnostics' },
+  {
+    name: 'Diagnostics',
+    path: '/diagnostics',
+    keywords: 'logs services safety events version uptime',
+  },
   { name: 'Docs', path: '/docs', keywords: 'documentation help' },
   { name: 'Settings', path: '/settings' },
 ]

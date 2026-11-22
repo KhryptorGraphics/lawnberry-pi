@@ -29,6 +29,23 @@ app.get('/LawnBerryPi_Pin.png', (_req, res) => {
   res.sendFile(path.join(brandingDir, 'LawnBerryPi_Pin.png'))
 })
 
+// Locally hosted aerial imagery (USDA NAIP, public domain). The backend writes
+// the tiles under <data dir>/map_tiles when the operator downloads an area;
+// they are served from here so tile traffic never reaches the backend process
+// that also answers the E-stop. A tile that is not on disk is a plain 404.
+const dataDir = process.env.LAWNBERRY_DATA_DIR || path.resolve(__dirname, '../data')
+app.use(
+  '/map-tiles',
+  express.static(path.join(dataDir, 'map_tiles'), {
+    maxAge: '30d',
+    fallthrough: false,
+    index: false,
+    dotfiles: 'deny',
+  }),
+  // express.static with fallthrough:false hands a missing file to the error handler
+  (err, _req, res, _next) => res.status(err.status || 500).end()
+)
+
 // IMPORTANT: Register more specific proxies BEFORE generic ones to avoid mismatches
 
 // Proxy WebSocket for /api/v2/ws/telemetry as-is (frontend connects here by default)

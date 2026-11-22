@@ -82,6 +82,8 @@ This is a single-operator instrument panel, not a marketed product surface (`PRO
 | Controllers (`/controllers`) | Neon Field Terminal (its own primitives in `assets/terminal.css`: panels, alerts, label/value rows; see "The Controllers page") |
 | Telemetry (`/telemetry`) | Neon Field Terminal (anchors on `MetricWidget.vue`, 9 instances) — embeds the Ready Room-styled `RtkDiagnosticsPanel`, a known residual seam, see above |
 | Manual Control (`/tractor`; `/control` redirects here), Settings, Maps, Planning, Mission Planner | Ready Room |
+| Diagnostics (`/diagnostics`) | Terminal panels (`assets/terminal.css`: `t-panel`, `t-kv`, `t-alert`, `t-btn`), the same vocabulary as Controllers |
+| Panels added 2026-11-22 inside Ready Room routes: aerial imagery and coverage preview (Maps), schedules, due reminders, history, patterns and weather (Planning), GPS policy (Settings) | Terminal panels. These sit beside older Ready Room cards on the same page: a visible dialect seam, accepted for now so every new status-and-form panel shares one vocabulary. Not yet decided whether the older cards move to it. |
 | RTK Diagnostics (`/rtk`) | Ready Room (`RtkDiagnosticsPanel` runs on `var(--secondary-dark)`/`var(--primary-light)`/`var(--accent-green)`, small radius, no chamfer — despite an unrelated `theme.css` backfill comment that might read otherwise) |
 | Docs Hub (`/docs`) | Ready Room (its accent is `#00ff92`, `--accent-green`'s exact value; borders stay its own `#2c3e50` slate, not Signal Cyan — a Read-mode surface, not an instrument panel, so it doesn't take the Terminal's chrome-level cyan borders even though its accent matches the Ready Room's green) |
 

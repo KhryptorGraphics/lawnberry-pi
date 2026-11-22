@@ -2,35 +2,66 @@
   <div class="settings-view">
     <div class="page-header">
       <h1>Settings</h1>
-      <p class="text-muted">System configuration and preferences</p>
-    </div>
-    
-    <!-- A failed load stays on screen until it succeeds: a toast that fades is not a state. -->
-    <div v-if="loadError" class="notice notice--fault" role="alert" data-testid="settings-load-error">
-      <strong>{{ loadError }}</strong>
-      The fields below show defaults, not what is saved on the mower, so do not save from this page until it loads.
-      <button type="button" class="btn btn-secondary" data-testid="settings-retry" @click="loadAllSettings">Retry</button>
+      <p class="text-muted">
+        What the backend stores, and when each change takes effect. Backend version, services, safety events and
+        logs are on the <router-link to="/diagnostics">Diagnostics page</router-link>.
+      </p>
     </div>
 
-    <!-- Settings Tabs -->
-    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
-      <button 
-        v-for="(tab, idx) in tabs" 
-        :id="tab.id"
-        :key="tab.id"
-        :class="{ active: activeTab === tab.id }"
-        class="tab-button"
-        role="tab"
-        :aria-selected="activeTab === tab.id"
-        :tabindex="activeTab === tab.id ? 0 : -1"
-        :aria-controls="`panel-${tab.id}`"
-        @click="activeTab = tab.id"
-        @keydown="(e) => onTabKeydown(e, idx)"
+    <!-- A failed load stays on screen until it succeeds: a toast that fades is not a state. -->
+    <div
+      v-if="loadError"
+      class="notice notice--fault"
+      role="alert"
+      data-testid="settings-load-error"
+    >
+      <strong>{{ loadError }}</strong>
+      The fields below show defaults, not what is saved on the mower, so do not save from this page until it loads.
+      <button
+        type="button"
+        class="btn btn-secondary"
+        data-testid="settings-retry"
+        @click="loadAllSettings"
       >
-        {{ tab.label }}
+        Retry
       </button>
     </div>
-    
+
+    <p
+      v-if="schemaState === 'failed'"
+      class="notice notice--warn"
+      role="status"
+      data-testid="settings-schema-error"
+    >
+      <strong>{{ schemaError }}</strong>
+      Saving still works, but this page cannot say when each change takes effect.
+      <button type="button" class="btn btn-secondary" @click="loadSchema">Retry</button>
+    </p>
+
+    <!-- Settings Tabs; the Diagnostics link sits outside the tablist: it is a page, not a tab. -->
+    <div class="tabs-row">
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button
+          v-for="(tab, idx) in tabs"
+          :id="tab.id"
+          :key="tab.id"
+          :class="{ active: activeTab === tab.id }"
+          class="tab-button"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
+          :tabindex="activeTab === tab.id ? 0 : -1"
+          :aria-controls="`panel-${tab.id}`"
+          @click="activeTab = tab.id"
+          @keydown="(e) => onTabKeydown(e, idx)"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+      <router-link to="/diagnostics" class="tab-button tab-link" data-testid="settings-diagnostics-link">
+        Diagnostics
+      </router-link>
+    </div>
+
     <!-- System Settings -->
     <div
       v-if="activeTab === 'system'"
@@ -45,60 +76,60 @@
         </div>
         <div class="card-body">
           <div class="form-group">
-            <label for="device-name">Device Name</label>
-            <input 
-              id="device-name" 
-              v-model="systemSettings.device_name" 
-              type="text"
-              class="form-control"
-              placeholder="LawnBerry Pi"
-            >
-          </div>
-          
-          <div class="form-group">
-            <label for="timezone">Timezone</label>
-            <select id="timezone" v-model="systemSettings.timezone" class="form-control">
-              <option v-for="tz in timezoneOptions" :key="tz" :value="tz">
-                {{ formatTimezoneLabel(tz) }}
-              </option>
-            </select>
-            <small v-if="detectedTimezoneNote" class="form-text text-muted">
-              {{ detectedTimezoneNote }}
-            </small>
-          </div>
-
-          <div class="form-group">
             <label for="unit-system">Measurement Units</label>
-            <select id="unit-system" v-model="systemSettings.ui.unit_system" class="form-control">
+            <select
+              id="unit-system"
+              v-model="systemSettings.ui.unit_system"
+              class="form-control"
+              :aria-invalid="!!fieldError('system', 'ui.unit_system')"
+              :aria-describedby="describedBy('system', 'ui.unit_system', 'unit-system')"
+            >
               <option value="metric">Metric (°C, m/s, meters)</option>
               <option value="imperial">Imperial (°F, mph, feet)</option>
             </select>
-            <small class="form-text text-muted">
+            <small id="unit-system-help" class="form-text text-muted">
               Controls how telemetry is displayed across the dashboard.
             </small>
+            <p
+              v-if="fieldError('system', 'ui.unit_system')"
+              id="unit-system-error"
+              class="field-error"
+              data-testid="error-ui.unit_system"
+            >
+              {{ fieldError('system', 'ui.unit_system') }}
+            </p>
+            <AppliesNote id="unit-system-applies" :field="spec('system', 'ui.unit_system')" :schema-state="schemaState" />
           </div>
-          
-          <div class="form-group">
-            <label>
-              <input 
-                id="debug-mode-toggle" 
-                v-model="systemSettings.debug_mode"
-                type="checkbox"
-                class="form-check-input"
-                name="debug-mode"
-              > 
-              Enable Debug Mode
-            </label>
-          </div>
-          
+
+          <p class="hint" data-testid="system-removed">
+            Device name, timezone and debug mode are not on this page any more: the backend stored them, but nothing
+            on the mower read them.
+          </p>
+
           <button
             class="btn btn-primary"
-            :disabled="saving"
+            :disabled="saving !== null"
             aria-label="Save system settings"
             @click="saveSystemSettings"
           >
-            {{ saving ? 'Saving...' : 'Save System Settings' }}
+            {{ saving === 'system' ? 'Saving...' : 'Save System Settings' }}
           </button>
+          <p
+            v-if="saveState.system?.error"
+            class="notice notice--fault save-state"
+            role="alert"
+            data-testid="save-error-system"
+          >
+            {{ saveState.system?.error }}
+          </p>
+          <p
+            v-else-if="saveState.system?.ok"
+            class="save-state save-state--ok"
+            role="status"
+            data-testid="save-ok-system"
+          >
+            {{ saveState.system?.ok }}
+          </p>
         </div>
       </div>
 
@@ -108,35 +139,33 @@
           <h3>Backend profile (read only)</h3>
         </div>
         <div class="card-body">
-          <p v-if="profileError" class="notice notice--fault" role="alert" data-testid="profile-error">
+          <p
+            v-if="profileError"
+            class="notice notice--fault"
+            role="alert"
+            data-testid="profile-error"
+          >
             <strong>Could not read the backend profile ({{ profileError }}).</strong>
             <button type="button" class="btn btn-secondary" @click="loadProfile">Retry</button>
           </p>
           <p v-else-if="!profile" class="text-muted" role="status">Reading the backend profile…</p>
           <dl v-else class="profile">
-            <dt>Profile version</dt><dd>{{ profile.profile_version ?? 'not reported' }}</dd>
-            <dt>Platform</dt><dd>{{ profile.hardware?.platform ?? 'not reported' }}</dd>
-            <dt>AI accelerator</dt><dd>{{ profile.hardware?.ai_accelerator ?? profile.ai_acceleration ?? 'not reported' }}</dd>
-            <dt>Hostname</dt><dd>{{ profile.network?.hostname ?? 'not reported' }}</dd>
-            <dt>Backend port</dt><dd>{{ profile.network?.backend_port ?? 'not reported' }}</dd>
-            <dt>Telemetry rate</dt><dd>{{ profile.telemetry?.cadence_hz !== undefined ? `${profile.telemetry.cadence_hz} Hz` : 'not reported' }}</dd>
-            <dt>Latency targets</dt>
-            <dd>
-              <template v-if="profile.telemetry?.latency_targets">
-                Pi 5 {{ profile.telemetry.latency_targets.pi5_ms }} ms, Pi 4B {{ profile.telemetry.latency_targets.pi4b_ms }} ms
-              </template>
-              <template v-else>not reported</template>
-            </dd>
-            <dt>Simulation mode</dt>
-            <dd data-testid="profile-sim">{{ profile.simulation_mode === undefined ? 'not reported' : profile.simulation_mode ? 'ON: data is simulated' : 'off: real hardware' }}</dd>
+            <template v-for="row in profileRows" :key="row.key">
+              <dt>{{ row.label }}</dt>
+              <dd :data-testid="row.testid">
+                <span>{{ row.value }}</span>
+                <AppliesNote :id="`profile-${row.key}-applies`" :field="spec('system', row.key)" :schema-state="schemaState" />
+              </dd>
+            </template>
           </dl>
           <p class="hint">
-            These come from the backend's settings profile and are set on the mower, not from this page.
+            These come from the backend's settings profile and are set on the mower, not from this page. Whether
+            the backend runs simulated right now is on the <router-link to="/diagnostics">Diagnostics page</router-link>.
           </p>
         </div>
       </div>
     </div>
-    
+
     <!-- Security Settings -->
     <div
       v-if="activeTab === 'security'"
@@ -151,75 +180,69 @@
         </div>
         <div class="card-body">
           <p class="notice notice--warn" data-testid="security-unapplied">
-            <strong>Saved, but not applied.</strong>
-            Authentication is off for this deployment by owner decision, so the level below (saved under the
-            backend's <code>level</code> key) is not enforced. The sign-in code uses its own built-in
-            session settings (60-minute sessions) and does not load the timeout, HTTPS or auto-lock fields from the
-            saved file.
+            <strong>Not enforced: authentication is off.</strong>
+            The backend reads this level each time someone signs in, so a change counts from the next sign-in. This
+            deployment has authentication off by owner decision, so nobody signs in and the level is not enforced.
           </p>
           <div class="form-group">
             <label for="auth-level">Authentication Level</label>
-            <select id="auth-level" v-model="securitySettings.level" class="form-control">
+            <select
+              id="auth-level"
+              v-model="securitySettings.level"
+              class="form-control"
+              :aria-invalid="!!fieldError('security', 'level')"
+              :aria-describedby="describedBy('security', 'level', 'auth-level')"
+            >
               <option value="password_only">Password Only</option>
               <option value="password_totp">Password + TOTP</option>
               <option value="google_auth">Google Authentication</option>
               <option value="cloudflare_tunnel_auth">Cloudflare Tunnel Auth</option>
             </select>
-            <small class="form-text text-muted">
-              Higher levels provide better security for remote access
-            </small>
-          </div>
-          
-          <div class="form-group">
-            <label for="session-timeout">Session Timeout (minutes)</label>
-            <input 
-              id="session-timeout" 
-              v-model.number="securitySettings.session_timeout_minutes" 
-              type="number"
-              class="form-control"
-              min="5" 
-              max="1440"
+            <p
+              v-if="fieldError('security', 'level')"
+              id="auth-level-error"
+              class="field-error"
+              data-testid="error-level"
             >
+              {{ fieldError('security', 'level') }}
+            </p>
+            <AppliesNote id="auth-level-applies" :field="spec('security', 'level')" :schema-state="schemaState" />
           </div>
-          
-          <div class="form-group">
-            <label>
-              <input 
-                id="require-https-toggle" 
-                v-model="securitySettings.require_https"
-                type="checkbox"
-                class="form-check-input"
-                name="require-https"
-              > 
-              Require HTTPS
-            </label>
-          </div>
-          
-          <div class="form-group">
-            <label>
-              <input 
-                id="auto-lock-control-toggle" 
-                v-model="securitySettings.auto_lock_manual_control"
-                type="checkbox"
-                class="form-check-input"
-                name="auto-lock-control"
-              > 
-              Auto-lock Manual Control
-            </label>
-          </div>
-          
+
+          <p class="hint" data-testid="security-removed">
+            Session timeout, require HTTPS and auto-lock are not on this page any more. The backend keeps them if
+            an older page saved them, but nothing validates or reads them; the sign-in code uses its own built-in
+            60-minute sessions.
+          </p>
+
           <button
             class="btn btn-primary"
-            :disabled="saving"
+            :disabled="saving !== null"
             aria-label="Save security settings"
             @click="saveSecuritySettings"
           >
-            {{ saving ? 'Saving...' : 'Save Security Settings' }}
+            {{ saving === 'security' ? 'Saving...' : 'Save Security Settings' }}
           </button>
+          <p
+            v-if="saveState.security?.error"
+            class="notice notice--fault save-state"
+            role="alert"
+            data-testid="save-error-security"
+          >
+            {{ saveState.security?.error }}
+          </p>
+          <p
+            v-else-if="saveState.security?.ok"
+            class="save-state save-state--ok"
+            role="status"
+            data-testid="save-ok-security"
+          >
+            {{ saveState.security?.ok }}
+          </p>
         </div>
       </div>
     </div>
-    
+
     <!-- Remote Access Settings -->
     <div
       v-if="activeTab === 'remote'"
@@ -241,92 +264,87 @@
           </p>
           <div class="form-group">
             <label for="remote-method">Remote Access Method</label>
-            <select id="remote-method" v-model="remoteSettings.provider" class="form-control">
+            <select
+              id="remote-method"
+              v-model="remoteSettings.provider"
+              class="form-control"
+              :aria-invalid="!!fieldError('remote', 'provider')"
+              :aria-describedby="describedBy('remote', 'provider', 'remote-method')"
+            >
               <option value="disabled">Disabled</option>
               <option value="cloudflare">Cloudflare Tunnel</option>
               <option value="ngrok">Ngrok</option>
               <option value="custom">Custom Domain</option>
             </select>
+            <p
+              v-if="fieldError('remote', 'provider')"
+              id="remote-method-error"
+              class="field-error"
+              data-testid="error-provider"
+            >
+              {{ fieldError('remote', 'provider') }}
+            </p>
+            <AppliesNote id="remote-method-applies" :field="spec('remote', 'provider')" :schema-state="schemaState" />
           </div>
-          
-          <div v-if="remoteSettings.provider === 'cloudflare'" class="remote-config">
-            <div class="form-group">
-              <label for="cloudflare-token">Cloudflare Tunnel Token</label>
-              <input 
-                id="cloudflare-token" 
-                v-model="remoteSettings.cloudflare_token" 
-                type="password"
-                class="form-control"
-                placeholder="Enter tunnel token"
-              >
-            </div>
-          </div>
-          
-          <div v-if="remoteSettings.provider === 'ngrok'" class="remote-config">
-            <div class="form-group">
-              <label for="ngrok-token">Ngrok Auth Token</label>
-              <input 
-                id="ngrok-token" 
-                v-model="remoteSettings.ngrok_token" 
-                type="password"
-                class="form-control"
-                placeholder="Enter ngrok token"
-              >
-            </div>
-          </div>
-          
-          <div v-if="remoteSettings.provider === 'custom'" class="remote-config">
-            <div class="form-group">
-              <label for="custom-domain">Custom Domain</label>
-              <input 
-                id="custom-domain" 
-                v-model="remoteSettings.custom_domain" 
-                type="text"
-                class="form-control"
-                placeholder="example.com"
-              >
-            </div>
-            
-            <div class="form-group">
-              <label>
-                <input 
-                  id="auto-tls-toggle" 
-                  v-model="remoteSettings.auto_tls"
-                  type="checkbox"
-                  class="form-check-input"
-                  name="auto-tls"
-                > 
-                Automatic TLS (Let's Encrypt)
-              </label>
-            </div>
-          </div>
-          
+
           <div class="form-group">
             <label>
-              <input 
-                id="remote-access-toggle" 
+              <input
+                id="remote-access-toggle"
                 v-model="remoteSettings.enabled"
                 type="checkbox"
                 class="form-check-input"
                 name="remote-access"
-              > 
+                :aria-invalid="!!fieldError('remote', 'enabled')"
+                :aria-describedby="describedBy('remote', 'enabled', 'remote-access-toggle')"
+              >
               Enable Remote Access
             </label>
+            <p
+              v-if="fieldError('remote', 'enabled')"
+              id="remote-access-toggle-error"
+              class="field-error"
+              data-testid="error-enabled"
+            >
+              {{ fieldError('remote', 'enabled') }}
+            </p>
+            <AppliesNote id="remote-access-toggle-applies" :field="spec('remote', 'enabled')" :schema-state="schemaState" />
           </div>
-          
+
+          <p class="hint" data-testid="remote-removed">
+            Tunnel tokens, a custom domain and automatic TLS are not on this page any more. The backend keeps them
+            if an older page saved them, but nothing validates or reads them.
+          </p>
+
           <button
             class="btn btn-primary"
-            :disabled="saving"
+            :disabled="saving !== null"
             aria-label="Save remote access settings"
             @click="saveRemoteSettings"
           >
-            {{ saving ? 'Saving...' : 'Save Remote Access Settings' }}
+            {{ saving === 'remote' ? 'Saving...' : 'Save Remote Access Settings' }}
           </button>
+          <p
+            v-if="saveState.remote?.error"
+            class="notice notice--fault save-state"
+            role="alert"
+            data-testid="save-error-remote"
+          >
+            {{ saveState.remote?.error }}
+          </p>
+          <p
+            v-else-if="saveState.remote?.ok"
+            class="save-state save-state--ok"
+            role="status"
+            data-testid="save-ok-remote"
+          >
+            {{ saveState.remote?.ok }}
+          </p>
         </div>
       </div>
     </div>
-    
-    <!-- Maps Settings -->
+
+    <!-- Maps Settings: free and open imagery only (owner decision). -->
     <div
       v-if="activeTab === 'maps'"
       :id="'panel-maps'"
@@ -339,67 +357,72 @@
           <h3>Maps Settings</h3>
         </div>
         <div class="card-body">
-          <div class="form-group">
-            <label for="maps-provider">Maps Provider</label>
-            <select id="maps-provider" v-model="mapsSettings.provider" class="form-control">
-              <option value="osm">OpenStreetMap (Free)</option>
-              <option value="google">Google Maps</option>
-            </select>
-          </div>
-          
-          <div v-if="mapsSettings.provider === 'google'" class="maps-config">
-            <div class="form-group">
-              <label for="google-api-key">Google Maps API Key</label>
-              <input 
-                id="google-api-key" 
-                v-model="mapsSettings.api_key" 
-                type="password"
-                class="form-control"
-                placeholder="Enter your Google Maps API key"
-              >
-              <small class="form-text text-muted">
-                Required for Google Maps features. Get your key at 
-                <a href="https://developers.google.com/maps" target="_blank">Google Cloud Console</a>
-              </small>
-            </div>
-            
-            <div class="form-group">
-              <label>
-                <input 
-                  id="google-billing-warnings" 
-                  v-model="mapsSettings.google_billing_warnings"
-                  type="checkbox"
-                  class="form-check-input"
-                  name="google-billing-warnings"
-                > 
-                Show billing warnings
-              </label>
-            </div>
-          </div>
-          
+          <p class="form-text" data-testid="maps-open-only">
+            Maps use free and open imagery only: USGS and USDA NAIP aerial pictures (public domain), OpenStreetMap
+            and OpenTopoMap. No API key is needed.
+          </p>
+          <p v-if="mapsSettings.provider === 'google'" class="notice notice--warn" data-testid="maps-google-unused">
+            <strong>The saved provider is Google Maps, and it is not used.</strong>
+            The dashboard loads only the open imagery below. Saving here changes the style and leaves the saved
+            provider as it is.
+          </p>
+
           <div class="form-group">
             <label for="map-style">Map Style</label>
-            <select id="map-style" v-model="mapsSettings.style" class="form-control">
-              <option value="standard">Standard</option>
-              <option value="satellite">Satellite</option>
-              <option value="hybrid">Hybrid</option>
-              <option value="terrain">Terrain</option>
+            <select
+              id="map-style"
+              v-model="mapsSettings.style"
+              class="form-control"
+              :aria-invalid="!!fieldError('maps', 'style')"
+              :aria-describedby="describedBy('maps', 'style', 'map-style')"
+            >
+              <option v-for="s in MAP_STYLES" :key="s.value" :value="s.value">{{ s.label }}</option>
             </select>
+            <small id="map-style-help" class="form-text text-muted">
+              Maps open on this style. A sharp picture of the area you mow is downloaded on the
+              <router-link to="/maps">Maps page</router-link>; until then the aerial styles show the USGS national
+              picture, about 2 m per pixel.
+            </small>
+            <p
+              v-if="fieldError('maps', 'style')"
+              id="map-style-error"
+              class="field-error"
+              data-testid="error-style"
+            >
+              {{ fieldError('maps', 'style') }}
+            </p>
+            <AppliesNote id="map-style-applies" :field="spec('maps', 'style')" :schema-state="schemaState" />
           </div>
-          
+
           <button
             class="btn btn-primary"
-            :disabled="saving"
+            :disabled="saving !== null"
             aria-label="Save maps settings"
             @click="saveMapsSettings"
           >
-            {{ saving ? 'Saving...' : 'Save Maps Settings' }}
+            {{ saving === 'maps' ? 'Saving...' : 'Save Maps Settings' }}
           </button>
+          <p
+            v-if="saveState.maps?.error"
+            class="notice notice--fault save-state"
+            role="alert"
+            data-testid="save-error-maps"
+          >
+            {{ saveState.maps?.error }}
+          </p>
+          <p
+            v-else-if="saveState.maps?.ok"
+            class="save-state save-state--ok"
+            role="status"
+            data-testid="save-ok-maps"
+          >
+            {{ saveState.maps?.ok }}
+          </p>
         </div>
       </div>
     </div>
-    
-    <!-- GPS Policy Settings -->
+
+    <!-- GPS-loss policy (GET/PUT /api/v2/settings/gps-policy) -->
     <div
       v-if="activeTab === 'gps'"
       :id="'panel-gps'"
@@ -407,48 +430,7 @@
       role="tabpanel"
       aria-labelledby="gps"
     >
-      <div class="card">
-        <div class="card-header">
-          <h3>GPS Policy Settings</h3>
-        </div>
-        <div class="card-body">
-          <p data-testid="gps-policy-unavailable">
-            Not available. The backend has no GPS-loss policy setting (no <code>/api/v2/settings/gps-policy</code>
-            route), so there is nothing to show or save here. Earlier versions of this page showed default values
-            and reported a failed save.
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Diagnostics Tab -->
-    <div
-      v-if="activeTab === 'diagnostics'"
-      :id="'panel-diagnostics'"
-      class="settings-section"
-      role="tabpanel"
-      aria-labelledby="diagnostics"
-    >
-      <div class="card">
-        <div class="card-header">
-          <h3>Runtime Diagnostics</h3>
-        </div>
-        <div class="card-body">
-          <p class="form-text">NTRIP and GPS RTK visibility. For full-page view, <router-link to="/rtk">open RTK Diagnostics</router-link>.</p>
-          <RtkDiagnosticsPanel />
-        </div>
-      </div>
-    </div>
-
-    <!-- Status indicator -->
-    <div
-      v-if="saveMessage"
-      class="alert"
-      :class="saveSuccess ? 'alert-success' : 'alert-danger'"
-      role="status"
-      aria-live="polite"
-    >
-      {{ saveMessage }}
+      <GpsPolicyPanel :fields="schema?.groups?.gps_policy?.fields ?? []" :schema-state="schemaState" />
     </div>
   </div>
 </template>
@@ -458,20 +440,92 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
 import { usePreferencesStore } from '@/stores/preferences'
-import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
 import { failureMessage } from '@/utils/apiError'
+import AppliesNote from '@/components/settings/AppliesNote.vue'
+import GpsPolicyPanel from '@/components/settings/GpsPolicyPanel.vue'
+import {
+  rejection,
+  schemaField,
+  type FieldErrors,
+  type SchemaField,
+  type SchemaState,
+  type SettingsSchema,
+} from '@/components/settings/settingsSchema'
 
 const api = useApiService()
 const toast = useToastStore()
 const preferences = usePreferencesStore()
 preferences.ensureInitialized()
 
+type Group = 'system' | 'security' | 'remote' | 'maps'
+
+// Keys and values below are the backend's own (backend/src/api/routers/settings.py). Every
+// PUT is built from this list, never from the GET answer: the backend stores unknown keys
+// as sent, so stale keys saved by older pages would otherwise be sent back forever.
+const ENDPOINT: Record<Group, string> = {
+  system: '/api/v2/settings/system',
+  security: '/api/v2/settings/security',
+  remote: '/api/v2/settings/remote-access',
+  maps: '/api/v2/settings/maps',
+}
+const SCHEMA_GROUP: Record<Group, string> = {
+  system: 'system',
+  security: 'security',
+  remote: 'remote_access',
+  maps: 'maps',
+}
+const SHOWN: Record<Group, string[]> = {
+  system: ['ui.unit_system', 'ui'],
+  security: ['level'],
+  remote: ['provider', 'enabled'],
+  maps: ['style'],
+}
+
+const MAP_STYLES = [
+  { value: 'satellite', label: 'Aerial (USGS / NAIP, public domain)' },
+  { value: 'hybrid', label: 'Aerial with labels (USGS)' },
+  { value: 'standard', label: 'Street map (OpenStreetMap)' },
+  { value: 'terrain', label: 'Terrain (OpenTopoMap)' },
+]
+
 // State
 const activeTab = ref('system')
-const saving = ref(false)
-const saveMessage = ref('')
-const saveSuccess = ref(false)
+const saving = ref<Group | null>(null)
 const loadError = ref<string | null>(null)
+const saveState = ref<Partial<Record<Group, { ok?: string; error?: string | null }>>>({})
+const fieldErrors = ref<Partial<Record<Group, FieldErrors>>>({})
+
+// GET /api/v2/settings/schema: when each key applies, never guessed.
+const schema = ref<SettingsSchema | null>(null)
+const schemaState = ref<SchemaState>('loading')
+const schemaError = ref('')
+async function loadSchema() {
+  schemaState.value = 'loading'
+  try {
+    const body = (await api.get('/api/v2/settings/schema')).data
+    if (!body || typeof body !== 'object' || !body.groups) throw new Error('not a schema')
+    schema.value = body
+    schemaState.value = 'ready'
+  } catch (e) {
+    schemaError.value =
+      e instanceof Error && e.message === 'not a schema'
+        ? 'The mower answered, but not with the settings schema.'
+        : failureMessage(e, 'Could not read the settings schema')
+    schemaState.value = 'failed'
+  }
+}
+
+function spec(group: Group, key: string): SchemaField | null {
+  return schemaField(schema.value, SCHEMA_GROUP[group], key)
+}
+function fieldError(group: Group, key: string): string | null {
+  const byField = fieldErrors.value[group]?.byField ?? {}
+  return byField[key] ?? (key.startsWith('ui.') ? byField.ui : undefined) ?? null
+}
+function describedBy(group: Group, key: string, id: string) {
+  const help = group === 'system' || (group === 'maps' && key === 'style') ? `${id}-help` : null
+  return [help, fieldError(group, key) ? `${id}-error` : null, `${id}-applies`].filter(Boolean).join(' ')
+}
 
 // GET /api/v2/settings: the backend's own profile, read-only here.
 interface BackendProfile {
@@ -495,6 +549,45 @@ async function loadProfile() {
   }
 }
 
+const NR = 'not reported'
+const profileRows = computed(() => {
+  const p = profile.value ?? {}
+  const t = p.telemetry ?? {}
+  const unit = (v: number | undefined, u: string) => (v === undefined ? NR : `${v} ${u}`)
+  return [
+    { key: 'profile_version', label: 'Profile version', value: p.profile_version ?? NR },
+    { key: 'hardware.platform', label: 'Platform', value: p.hardware?.platform ?? NR },
+    {
+      key: 'hardware.ai_accelerator',
+      label: 'AI accelerator',
+      value: p.hardware?.ai_accelerator ?? p.ai_acceleration ?? NR,
+    },
+    { key: 'network.hostname', label: 'Hostname', value: p.network?.hostname ?? NR },
+    { key: 'network.backend_port', label: 'Backend port', value: p.network?.backend_port ?? NR },
+    { key: 'telemetry.cadence_hz', label: 'Telemetry rate', value: unit(t.cadence_hz, 'Hz') },
+    {
+      key: 'telemetry.latency_targets.pi5_ms',
+      label: 'Latency target, Pi 5',
+      value: unit(t.latency_targets?.pi5_ms, 'ms'),
+    },
+    {
+      key: 'telemetry.latency_targets.pi4b_ms',
+      label: 'Latency target, Pi 4B',
+      value: unit(t.latency_targets?.pi4b_ms, 'ms'),
+    },
+    {
+      key: 'simulation_mode',
+      label: 'Simulation mode (saved)',
+      testid: 'profile-sim',
+      // The schema: this only echoes SIM_MODE as it was when the profile was first written.
+      value:
+        p.simulation_mode === undefined
+          ? NR
+          : `${p.simulation_mode ? 'on' : 'off'}, as saved when the profile was created; not the live mode`,
+    },
+  ]
+})
+
 // Tabs configuration
 const tabs = [
   { id: 'system', label: 'System' },
@@ -502,121 +595,41 @@ const tabs = [
   { id: 'remote', label: 'Remote Access' },
   { id: 'maps', label: 'Maps' },
   { id: 'gps', label: 'GPS Policy' },
-  { id: 'diagnostics', label: 'Diagnostics' }
 ]
 
-// Settings objects
-const systemSettings = ref({
-  device_name: 'LawnBerry Pi',
-  timezone: 'UTC',
-  debug_mode: false,
-  ui: {
-    unit_system: 'metric',
-    theme: 'retro-amber',
-    auto_refresh: true,
-    map_provider: 'google'
-  }
-})
+// Settings objects: only the keys the backend has.
+const systemSettings = ref<{ ui: { unit_system: 'metric' | 'imperial' } }>({ ui: { unit_system: 'metric' } })
+const securitySettings = ref({ level: 'password_only' })
+const remoteSettings = ref({ provider: 'disabled', enabled: false })
+// `provider` is shown (a saved "google" is not used), never sent; `api_key` is never read or sent.
+const mapsSettings = ref({ provider: 'osm', style: 'satellite' })
 
-const timezoneOptions = ref<string[]>([
-  'UTC',
-  'Etc/GMT',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'Europe/London',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Asia/Tokyo',
-  'Australia/Sydney'
-])
-
-const detectedTimezoneSource = ref<string | null>(null)
-const timezoneAppliedAutomatically = ref(false)
-let suppressTimezoneWatch = false
-
-function ensureTimezoneOption(tz: string | null | undefined) {
-  if (!tz) {
-    return
-  }
-  const normalized = String(tz).trim()
-  if (!normalized) {
-    return
-  }
-  if (!timezoneOptions.value.includes(normalized)) {
-    const unique = new Set(timezoneOptions.value)
-    unique.add(normalized)
-    timezoneOptions.value = Array.from(unique).sort((a, b) => {
-      if (a === 'UTC') return -1
-      if (b === 'UTC') return 1
-      return a.localeCompare(b)
-    })
-  }
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object'
+const APPLY: Record<Group, (d: unknown) => void> = {
+  system(d) {
+    const u = isObj(d) && isObj(d.ui) ? d.ui.unit_system : undefined
+    if (u === 'metric' || u === 'imperial') systemSettings.value.ui.unit_system = u
+  },
+  security(d) {
+    if (isObj(d) && typeof d.level === 'string') securitySettings.value.level = d.level
+  },
+  remote(d) {
+    if (!isObj(d)) return
+    if (typeof d.provider === 'string') remoteSettings.value.provider = d.provider
+    if (typeof d.enabled === 'boolean') remoteSettings.value.enabled = d.enabled
+  },
+  maps(d) {
+    if (!isObj(d)) return
+    if (typeof d.provider === 'string') mapsSettings.value.provider = d.provider
+    if (typeof d.style === 'string') mapsSettings.value.style = d.style
+  },
 }
-
-function formatTimezoneLabel(tz: string): string {
-  return tz.replace(/_/g, ' ')
+const PAYLOAD: Record<Group, () => Record<string, unknown>> = {
+  system: () => ({ ui: { unit_system: systemSettings.value.ui.unit_system } }),
+  security: () => ({ level: securitySettings.value.level }),
+  remote: () => ({ provider: remoteSettings.value.provider, enabled: remoteSettings.value.enabled }),
+  maps: () => ({ style: mapsSettings.value.style }),
 }
-
-const detectedTimezoneNote = computed(() => {
-  if (!timezoneAppliedAutomatically.value || !detectedTimezoneSource.value) {
-    return ''
-  }
-  switch (detectedTimezoneSource.value) {
-    case 'gps':
-      return 'Detected automatically from mower GPS fix.'
-    case 'system':
-      return 'Detected from mower operating system timezone.'
-    default:
-      return 'Detected automatically.'
-  }
-})
-
-const browserTimezone = (() => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
-  } catch {
-    return undefined
-  }
-})()
-
-if (browserTimezone) {
-  ensureTimezoneOption(browserTimezone)
-}
-
-function applyDetectedTimezone(tz: string, source?: string) {
-  suppressTimezoneWatch = true
-  timezoneAppliedAutomatically.value = true
-  detectedTimezoneSource.value = source ?? null
-  systemSettings.value.timezone = tz
-  ensureTimezoneOption(tz)
-}
-
-// Keys and values below are the backend's own (backend/src/api/routers/settings.py):
-// security `level`, remote-access `provider`, maps `provider` + `api_key`.
-const securitySettings = ref({
-  level: 'password_only',
-  session_timeout_minutes: 60,
-  require_https: false,
-  auto_lock_manual_control: true
-})
-
-const remoteSettings = ref({
-  provider: 'disabled',
-  enabled: false,
-  cloudflare_token: '',
-  ngrok_token: '',
-  custom_domain: '',
-  auto_tls: true
-})
-
-const mapsSettings = ref({
-  provider: 'osm',
-  api_key: '' as string | null,
-  google_billing_warnings: true,
-  style: 'standard'
-})
 
 watch(
   () => systemSettings.value.ui.unit_system,
@@ -628,59 +641,12 @@ watch(
   { immediate: true }
 )
 
-watch(
-  () => systemSettings.value.timezone,
-  (value, oldValue) => {
-    ensureTimezoneOption(value)
-    if (suppressTimezoneWatch) {
-      suppressTimezoneWatch = false
-      return
-    }
-    if (oldValue !== undefined && value !== oldValue) {
-      timezoneAppliedAutomatically.value = false
-    }
-  },
-  { immediate: true }
-)
-
 // Load settings
 async function loadAllSettings() {
   try {
-    const [system, security, remote, maps] = await Promise.all([
-      api.get('/api/v2/settings/system'),
-      api.get('/api/v2/settings/security'),
-      api.get('/api/v2/settings/remote-access'),
-      api.get('/api/v2/settings/maps')
-    ])
-    
-    const systemData = system.data || {}
-    const timezoneFromApi = typeof systemData.timezone === 'string' ? systemData.timezone : undefined
-    const timezoneSourceFromApi = typeof systemData.timezone_source === 'string' ? systemData.timezone_source : undefined
-
-    systemSettings.value = {
-      ...systemSettings.value,
-      ...systemData,
-      ui: {
-        ...systemSettings.value.ui,
-        ...(systemData.ui || {})
-      }
-    }
-    ensureTimezoneOption(systemSettings.value.timezone)
-
-    if (timezoneFromApi && timezoneSourceFromApi && timezoneSourceFromApi !== 'manual' && timezoneSourceFromApi !== 'default') {
-      applyDetectedTimezone(timezoneFromApi, timezoneSourceFromApi)
-    } else if (timezoneSourceFromApi === 'manual') {
-      detectedTimezoneSource.value = null
-      timezoneAppliedAutomatically.value = false
-    }
-    securitySettings.value = { ...securitySettings.value, ...security.data }
-    remoteSettings.value = { ...remoteSettings.value, ...remote.data }
-    mapsSettings.value = { ...mapsSettings.value, ...maps.data }
-    // Auto-detect timezone from mower if unset or left at default
-    const needsAutoDetect = (!systemSettings.value.timezone || systemSettings.value.timezone.toUpperCase() === 'UTC') && (!timezoneSourceFromApi || timezoneSourceFromApi === 'default')
-    if (needsAutoDetect) {
-      await maybeApplyDetectedTimezone()
-    }
+    const groups: Group[] = ['system', 'security', 'remote', 'maps']
+    const answers = await Promise.all(groups.map((g) => api.get(ENDPOINT[g])))
+    groups.forEach((g, i) => APPLY[g](answers[i]?.data))
     loadError.value = null
     toast.show('Settings loaded', 'info', 2000)
   } catch (error) {
@@ -690,70 +656,40 @@ async function loadAllSettings() {
   }
 }
 
-async function maybeApplyDetectedTimezone() {
+/** PUT the group's own keys, then show what the backend now holds (a fresh GET). */
+async function saveGroup(group: Group) {
+  saving.value = group
+  saveState.value = { ...saveState.value, [group]: undefined }
+  fieldErrors.value = { ...fieldErrors.value, [group]: undefined }
   try {
-    const currentTz = String(systemSettings.value.timezone || '').trim()
-    if (currentTz) {
-      ensureTimezoneOption(currentTz)
-    }
-    // Treat 'UTC' and empty as needing detection
-    if (!currentTz || currentTz.toUpperCase() === 'UTC') {
-      const resp = await api.get('/api/v2/system/timezone')
-      const tz: string | undefined = resp?.data?.timezone
-      const source: string | undefined = resp?.data?.source
-      if (tz && typeof tz === 'string' && tz.includes('/')) {
-        applyDetectedTimezone(tz, source)
-        return
-      }
-    }
-  } catch {
-    // Non-fatal: keep default
-  }
-}
-
-// Save functions
-async function saveSystemSettings() {
-  await saveSettings('/api/v2/settings/system', systemSettings.value)
-}
-
-async function saveSecuritySettings() {
-  await saveSettings('/api/v2/settings/security', securitySettings.value)
-}
-
-async function saveRemoteSettings() {
-  await saveSettings('/api/v2/settings/remote-access', remoteSettings.value)
-}
-
-async function saveMapsSettings() {
-  await saveSettings('/api/v2/settings/maps', mapsSettings.value)
-}
-
-async function saveSettings(endpoint: string, data: any) {
-  saving.value = true
-  try {
-    await api.put(endpoint, data)
-    showMessage('Settings saved successfully!', true)
-    toast.show('Settings saved', 'success', 2500)
+    await api.put(ENDPOINT[group], PAYLOAD[group]())
   } catch (error) {
-    console.error('Failed to save settings:', error)
-    // The backend's own reason (for example "Unsupported map provider: none"), not a bare "failed".
-    const why = failureMessage(error, 'Settings not saved')
-    showMessage(why, false)
-    toast.show(why, 'error', 6000)
+    const r = rejection(error, 'Not saved', SHOWN[group])
+    fieldErrors.value = { ...fieldErrors.value, [group]: r }
+    saveState.value = { ...saveState.value, [group]: { error: r.general } }
+    saving.value = null
+    return
+  }
+  try {
+    APPLY[group]((await api.get(ENDPOINT[group])).data)
+    saveState.value = { ...saveState.value, [group]: { ok: 'Saved. The fields show what the backend now holds.' } }
+  } catch (error) {
+    saveState.value = {
+      ...saveState.value,
+      [group]: { error: failureMessage(error, 'Saved, but it could not be read back') },
+    }
   } finally {
-    saving.value = false
+    saving.value = null
   }
 }
 
-function showMessage(message: string, success: boolean) {
-  saveMessage.value = message
-  saveSuccess.value = success
-  setTimeout(() => {
-    saveMessage.value = ''
-  }, 3000)
-}
+const saveSystemSettings = () => saveGroup('system')
+const saveSecuritySettings = () => saveGroup('security')
+const saveRemoteSettings = () => saveGroup('remote')
+const saveMapsSettings = () => saveGroup('maps')
 
 onMounted(async () => {
+  void loadSchema()
   await loadAllSettings()
   await loadProfile()
 })
@@ -784,11 +720,17 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
   margin-bottom: 0.5rem;
 }
 
-.settings-tabs {
+.tabs-row {
   display: flex;
+  flex-wrap: wrap;
   border-bottom: 2px solid var(--primary-dark);
   margin-bottom: 2rem;
+}
+
+.settings-tabs {
+  display: flex;
   overflow-x: auto;
+  min-width: 0;
 }
 
 .tab-button {
@@ -801,6 +743,20 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
   border-bottom: 3px solid transparent;
   transition: all 0.3s ease;
   white-space: nowrap;
+}
+
+/* The tabs and the Diagnostics link share one type, so the row reads as one control strip. */
+.tab-button,
+.tab-link {
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+}
+
+.tab-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .tab-button:focus-visible {
@@ -894,8 +850,8 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
   box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
-.form-control::placeholder {
-  color: var(--text-muted);
+.form-control[aria-invalid='true'] {
+  border-color: var(--danger);
 }
 
 .form-check-input {
@@ -907,6 +863,12 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
   font-size: 0.875rem;
   color: var(--text-muted);
   margin-top: 0.25rem;
+}
+
+.field-error {
+  margin: 0.25rem 0 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 .btn {
@@ -938,51 +900,24 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
   cursor: not-allowed;
 }
 
-.remote-config,
-.maps-config,
-.gps-config {
-  margin-left: 1rem;
-  padding-left: 1rem;
-  border-left: 3px solid var(--accent-green);
+.save-state {
+  margin: 1rem 0 0;
+  overflow-wrap: anywhere;
 }
-
-.alert {
-  padding: 1rem;
-  border-radius: 4px;
-  margin-top: 1rem;
-}
-
-.alert-success {
-  background: rgb(var(--mint-rgb) / 0.1);
-  border: 1px solid var(--accent-green);
+.save-state--ok {
   color: var(--accent-green);
 }
 
-.alert-danger {
-  background: rgb(var(--danger-rgb) / 0.1);
-  border: 1px solid var(--danger);
-  color: var(--danger);
-}
-
 @media (max-width: 768px) {
+  .tabs-row,
   .settings-tabs {
     flex-direction: column;
+    width: 100%;
   }
-  
+
   .tab-button {
     padding: 0.75rem 1rem;
     text-align: left;
-  }
-  
-  .remote-config,
-  .maps-config,
-  .gps-config {
-    margin-left: 0;
-    padding-left: 0;
-    border-left: none;
-    border-top: 3px solid var(--accent-green);
-    padding-top: 1rem;
-    margin-top: 1rem;
   }
 }
 
@@ -1000,10 +935,10 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
 .notice code { font-family: var(--font-mono); }
 .profile { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0 0 1rem; }
 .profile dt { color: var(--text-muted); }
-.profile dd { margin: 0; overflow-wrap: anywhere; }
+.profile dd { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
 .hint { color: var(--text-muted); font-size: var(--text-label); }
 @media (max-width: 480px) {
   .profile { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .profile dd { margin-bottom: 0.5rem; }
+  .profile dd { margin-bottom: 0.75rem; }
 }
 </style>

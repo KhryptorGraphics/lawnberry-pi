@@ -5,22 +5,21 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_google_maps_default_provider():
-    """Test that Google Maps is the default map provider."""
+async def test_open_aerial_imagery_is_the_default_provider(tmp_path, monkeypatch):
+    """Maps are free and open source by default: OSM provider, aerial (satellite) style."""
     from backend.src.main import app
 
+    # An empty data directory, so the answer is the backend's default, not a saved choice.
+    monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # Check system settings for map provider
-        response = await client.get("/api/v2/settings/system")
+        response = await client.get("/api/v2/settings/maps")
         assert response.status_code == 200
 
-        settings = response.json()
-        ui_settings = settings.get("ui", {})
-
-        # Default should be Google Maps
-        map_provider = ui_settings.get("map_provider", "google")
-        assert map_provider == "google", "Google Maps should be default provider"
+        maps = response.json()
+        assert maps["provider"] == "osm", "Open imagery should be the default provider"
+        assert maps["style"] == "satellite", "Maps should open on aerial imagery"
+        assert maps["api_key"] is None and maps["bypass_external"] is False
 
 
 @pytest.mark.asyncio

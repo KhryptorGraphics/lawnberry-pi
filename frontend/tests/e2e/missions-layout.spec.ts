@@ -131,13 +131,15 @@ for (const size of SIZES) {
       await launchApp(page, backend, '/planning')
 
       await expect(page.getByTestId('jobs-empty')).toBeVisible()
-      await expect(page.getByTestId('history-unavailable')).toBeVisible()
       await noHorizontalScroll(page)
       await shot(page, 'planning', size.name)
       await page.getByRole('tab', { name: 'Patterns' }).click()
-      await expect(page.getByTestId('patterns-unavailable')).toBeVisible()
+      await expect(page.getByTestId('pattern-serpentine')).toBeVisible()
+      await expect(page.getByTestId('patterns-recorded')).toContainText('not available yet')
       await page.getByRole('tab', { name: 'Scheduling' }).click()
-      await expect(page.getByTestId('schedules-unavailable')).toBeVisible()
+      await expect(page.getByTestId('schedules-empty')).toBeVisible()
+      await page.getByRole('tab', { name: 'History' }).click()
+      await expect(page.getByTestId('history-empty')).toBeVisible()
       await noHorizontalScroll(page)
       await shot(page, 'planning-scheduling', size.name)
     })
@@ -151,11 +153,11 @@ for (const size of SIZES) {
       await shot(page, 'planning-refused', size.name)
     })
 
-    test('Settings: the GPS Policy tab says it is not available instead of showing a form that cannot save', async ({ page }) => {
+    test('Settings: the GPS Policy tab shows the real policy panel', async ({ page }) => {
       const backend = new MockBackend()
       await launchApp(page, backend, '/settings')
       await page.getByRole('tab', { name: 'GPS Policy' }).click()
-      await expect(page.getByTestId('gps-policy-unavailable')).toContainText('Not available')
+      await expect(page.getByTestId('gps-policy')).toBeVisible()
       await noHorizontalScroll(page)
       await shot(page, 'settings-gps', size.name)
     })

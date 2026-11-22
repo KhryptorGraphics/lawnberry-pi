@@ -128,18 +128,6 @@
         <p v-if="resumeRefusal && jobs.some((j) => j.status === 'paused')" id="jobs-resume-why" class="reason">{{ resumeRefusal }}</p>
       </div>
     </div>
-
-    <!-- Job History: the backend keeps none -->
-    <div class="card">
-      <div class="card-header">
-        <h3>Recent Job History</h3>
-      </div>
-      <div class="card-body">
-        <p class="history-empty" data-testid="history-unavailable">
-          Not available. The backend does not record finished jobs, so there is no history to show.
-        </p>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -418,7 +406,6 @@ const canStart = (job: MowJob) =>
 }
 .note--fault { border-color: var(--danger); background: rgb(var(--danger-rgb) / 0.12); }
 .reason { margin: 0.5rem 0 0; color: var(--text-muted); font-size: 0.875rem; }
-.history-empty { color: var(--text-muted); margin: 0; }
 
 @media (max-width: 768px) {
   .job-header {

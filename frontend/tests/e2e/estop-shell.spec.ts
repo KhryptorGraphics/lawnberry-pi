@@ -5,7 +5,7 @@ import { launchApp } from './utils/test-setup'
 // Every real route. /control is the old push-mower URL and must land on /tractor.
 const ROUTES = [
   '/', '/tractor', '/maps', '/planning', '/mission-planner', '/ai',
-  '/telemetry', '/rtk', '/docs', '/settings', '/login', '/control', '/controllers',
+  '/telemetry', '/rtk', '/docs', '/settings', '/login', '/control', '/controllers', '/diagnostics',
 ]
 const VIEWPORTS = [
   { name: 'phone', width: 360, height: 740 },

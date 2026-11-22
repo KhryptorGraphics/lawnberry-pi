@@ -10,10 +10,12 @@ No heavy geometry deps; uses horizontal line intersection against polygon
 edges and interval subtraction to avoid holes.
 """
 
+import importlib.util  # noqa: E402
 import math  # noqa: E402
 from collections.abc import Iterable  # noqa: E402
+from typing import Any  # noqa: E402
 
-from .geoutils import haversine_m  # noqa: E402
+from .geoutils import haversine_m, point_in_polygon  # noqa: E402
 
 LatLng = tuple[float, float]
 Interval = tuple[float, float]
@@ -203,3 +205,117 @@ def plan_coverage(
         y += dy
 
     return (path, row_idx, length_m)
+
+
+# --- Pattern registry and geometry helpers (read by api/routers/coverage.py) ----------------
+# Additive: nothing above this line reads these names.
+
+# What nav/zone_coverage.py uses for the mission pipeline. zone_coverage imports this module, so
+# it cannot be imported here; tests/unit/test_coverage_preview.py fails if these drift.
+DEFAULT_SWATH_M = 0.6
+DEFAULT_OVERLAP = 0.1
+MAX_ROWS = 2000  # plan_coverage's default max_rows: rows past it are silently not planned
+
+
+def _param(name: str, lo: float, hi: float, default: float, unit: str, description: str) -> dict:
+    return {
+        "name": name,
+        "min": lo,
+        "max": hi,
+        "default": default,
+        "unit": unit,
+        "description": description,
+    }
+
+
+PATTERN_REGISTRY: dict[str, dict[str, Any]] = {
+    "serpentine": {
+        "name": "Parallel passes (serpentine)",
+        "used_by_missions": True,
+        "previewable": True,
+        "requires": None,
+        "parameters": [
+            _param(
+                "spacing_m",
+                0.1,
+                5.0,
+                round(DEFAULT_SWATH_M * (1.0 - DEFAULT_OVERLAP), 3),
+                "m",
+                "Distance between passes. When omitted it is swath_m x (1 - overlap).",
+            ),
+            _param(
+                "angle_deg",
+                -180.0,
+                180.0,
+                0.0,
+                "deg",
+                "Pass direction; 0 runs east-west. The mission pipeline always uses 0.",
+            ),
+            _param(
+                "overlap",
+                0.0,
+                0.5,
+                DEFAULT_OVERLAP,
+                "fraction",
+                "Fraction of the swath each pass overlaps the last. Ignored if spacing_m is set.",
+            ),
+        ],
+    },
+    "boustrophedon_shapely": {
+        "name": "Parallel passes (shapely clipping)",
+        "used_by_missions": False,
+        "previewable": False,
+        "requires": "shapely",
+        "parameters": [
+            _param("swath_width_m", 0.1, 2.0, 0.4, "m", "Cutting width (CoverageConfig default)."),
+            _param("overlap", 0.0, 0.9, 0.1, "fraction", "Overlap between passes."),
+            _param("heading_deg", -180.0, 180.0, 0.0, "deg", "Pass direction."),
+        ],
+    },
+}
+
+UNSUPPORTED_PARAMETERS: list[dict[str, str]] = [
+    {"name": "headland_passes", "reason": "The planner has no headland pass."},
+    {
+        "name": "turn_radius",
+        "reason": "Passes are straight lines joined by straight moves; turns are not modelled.",
+    },
+]
+
+
+def module_available(name: str) -> bool:
+    """True when ``name`` can be imported on this host (probed, never imported)."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def pattern_availability(pattern_id: str) -> tuple[bool, str | None]:
+    """(available, reason) for a registry pattern, probed at call time."""
+    entry = PATTERN_REGISTRY[pattern_id]
+    need = entry.get("requires")
+    if need and not module_available(need):
+        return False, f"The '{need}' package is not installed on this host."
+    return True, None
+
+
+def polygon_area_m2(ring: list[LatLng]) -> float:
+    """Area of a (lat, lng) ring: local equirectangular projection, then the shoelace formula."""
+    if len(ring) < 3:
+        return 0.0
+    lat0, lng0 = ring[0]
+    ky = 111320.0
+    kx = ky * math.cos(math.radians(lat0))
+    pts = [((lng - lng0) * kx, (lat - lat0) * ky) for lat, lng in ring]
+    twice = sum(
+        pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+        for i in range(len(pts))
+    )
+    return abs(twice) / 2.0
+
+
+def ring_touches(ring: list[LatLng], boundary: list[LatLng]) -> tuple[bool, bool]:
+    """(any vertex of ring inside boundary, every vertex inside boundary)."""
+    inside = [point_in_polygon(lat, lng, boundary) for lat, lng in ring]
+    return any(inside), all(inside)

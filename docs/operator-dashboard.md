@@ -23,13 +23,14 @@ from one list, `frontend/src/router/nav.ts`.
 | `/tractor` | `TractorControlView` | The only manual-control page (nav label "Control", page title "Manual Control"). See "Tractor page". |
 | `/control` | redirect | Redirects to `/tractor`. The push-mower page that was here is deleted. |
 | `/controllers` | `ControllersView` | The Pi 5 and the Libre Alta, the heartbeat between them, failover state, steering source, relays, HaLow and INA3221 channels. See "Controllers page". |
-| `/maps` | `MapsView` | Polygon editor (`BoundaryEditor`): boundary, exclusion zones, mowing zones, pins. |
-| `/planning` | `PlanningView` | Jobs and zones from the backend. The schedules and patterns cards say "Not available" (see below). |
+| `/maps` | `MapsView` | Polygon editor (`BoundaryEditor`): boundary, exclusion zones, mowing zones, pins. Aerial imagery panel (download the sharp picture for an area) and the read-only coverage plan preview. See "Maps". |
+| `/planning` | `PlanningView` | Jobs, zones, schedules (reminders), finished-run history, the planner's patterns and a weather card. See "Planning". |
 | `/mission-planner` | `MissionPlannerView` | Draw waypoints, save them as a mission, start, pause, resume, abort. See "Missions". |
 | `/ai` | `AIView` | Enable/disable AI, deployed model, inference metrics, datasets (`/api/v2/ai/*`). |
 | `/telemetry` | `TelemetryView` | RTK/GPS diagnostics, IMU calibration, hardware streams; carries the tilt banner. |
 | `/rtk` | `RtkDiagnosticsView` | NTRIP and GPS fix diagnostics (`RtkDiagnosticsPanel`). |
-| `/settings` | `SettingsView` | System, security, remote access and maps settings; the GPS policy tab says "Not available". |
+| `/settings` | `SettingsView` | Units, security level, remote-access choice, map style and the GPS policy. Each field says whether it applies immediately or is stored only, taken from `GET /api/v2/settings/schema`. Fields no backend code reads were removed. |
+| `/diagnostics` | `DiagnosticsView` | Read only: backend version, commit, uptime, SIM flag, service states, the E-stop latch, recent safety events and the backend's log (level filter, search, load older, follow). |
 | `/docs` | `DocsHubView` | In-app documentation browser. |
 | `/login` | `LoginView` | Still routed and linked as "Sign In"; no route requires it. |
 
@@ -134,6 +135,36 @@ Missions live in the backend's memory; a backend restart clears them.
 - A paused or failed mission shows the backend's reason when it sends one.
 - A mission does not crank the engine.
 
+## Maps (`/maps`, and the map on `/mission-planner`)
+
+- Every map source is free and open (owner decision 2026-11-22): USGS National Map orthoimagery
+  and USDA NAIP (public domain), OpenStreetMap and OpenTopoMap. Google Maps and Esri imagery are
+  not loaded, even when a Google key is saved. The maps open on aerial imagery; a failed tile is
+  reported and the map does not switch itself to a road map.
+- **Aerial imagery panel.** The live USGS tiles are about 2 m per pixel. "Download around the
+  boundary" or "Download this area" fetches the 0.3 to 0.6 m NAIP picture once
+  (`POST /api/v2/map/imagery/download`); it is then served from the mower at `/map-tiles`, with or
+  without internet. Limits: one download at a time, about a 1.5 km square, 500 MB in total.
+  The picture is a planning aid; the boundary of record is the one from the mower's RTK position.
+- **Coverage plan preview.** Read only. Pattern and parameters come from
+  `GET /api/v2/coverage/patterns`; `POST /api/v2/coverage/preview` plans the map saved on the
+  backend (not unsaved edits) and the path is drawn dashed on the editor. It shows passes, length
+  and time for the passes only (moves between passes are shown separately), the area, and whether
+  the plan is what a mission would drive. It creates no mission and starts nothing.
+
+## Planning (`/planning`)
+
+- **Schedules remind; they never start the mower.** A schedule is days, a local time, a named
+  timezone and a job. When one comes due the backend raises a reminder; a banner under the header
+  shows it on every page with Open in Planning, Acknowledge and Skip. The operator starts the job
+  with the normal Start button and its normal gates and refusal reasons. A reminder expires after
+  the due window (default 60 minutes). A schedule that came due while the backend was down is
+  recorded as missed and is not raised late. A time lost to the spring clock change fires an hour
+  later; a time repeated in autumn fires once.
+- **History** lists finished, aborted and failed runs (`GET /api/v2/history/jobs`), recorded by
+  polling mission state every 2 s, so a run shorter than that can be missed.
+- **Patterns** lists what the planner really has. **Weather** shows only what the backend reports.
+
 ## Not available yet
 
 These are shown in the dashboard as unavailable, not configured, not wired or not active. Each is a
@@ -149,11 +180,15 @@ missing backend or hardware capability, not a display fault.
 | "Tilt protection is not active" | `/tractor`, `/controllers`, `/telemetry` | Off simulation the BNO085 driver does not read the sensor and returns no reading, so the tilt cutoff cannot trip. The interlock row reads inactive. |
 | Steering source "Not wired" | `/controllers`, steering source panel | The servo multiplexer's select line cannot be read; its supply and the Alta's I2C bus and address are open decisions. In simulation the value is a simulated one and is labelled so. |
 | Relay contact "No read-back"; engine-stop relay "Not wired" | `/controllers`, controller cards | No relay has a contact read-back. Only the blade state this controller last commanded is known; the peer's is unknown, and no engine-stop output exists. |
-| "Not available" on the Recurring Schedules card | `/planning` | The backend has no schedule route and nothing starts a job on a timetable. |
-| "Not available" on the GPS Policy tab | `/settings` | The backend has no GPS-loss policy route. |
-| "Coverage preview is not available" | `/maps`, boundary editor | The backend has no coverage-plan route. |
-| "Not available" on the Mowing Patterns card | `/planning` | The backend exposes no list of patterns. |
-| "Not available" for job history | `/planning`, jobs card | The backend does not record finished jobs. |
+| Skip-if-raining and skip-if-windy are disabled, with the reason | `/planning`, Scheduling, schedule form | The weather service reports temperature, humidity and pressure only. There is no rain, wind or forecast source, and OpenWeather is never called. |
+| "Weather not available" | `/planning`, Scheduling, weather card | No environmental sensor reading. A simulated reading is marked "Simulated". |
+| "A pattern recorded from a manual drive is not available yet" | `/planning`, Patterns card | The backend cannot turn a recorded RTK drive into a boundary or a path a mission replays. The coverage planner only generates parallel passes. |
+| Pattern "not recorded", distance "not reported" | `/planning`, History | A mission does not store a pattern, and navigation has no per-run distance figure. |
+| No "E-stop cleared" events; few "E-stop triggered" events | `/diagnostics`, safety events | Only two of the stop routes write an audit row, without a reason. Clears are not persisted. Interlock events are held in memory and lost on a restart. |
+| Services "Not available" | `/diagnostics`, services | The page reads what the backend already holds and never initialises hardware, so a service that was not started reads unknown. |
+| GPS policy "does not stop a mission" wording | `/settings`, GPS Policy | The monitor only relabels a navigation mode that missions do not read, and only when that mode was set through `POST /api/v2/nav/mode`, which the dashboard never calls. The setting is saved and re-read every second, but it has no effect on a normal mow. |
+| Sharp aerial imagery missing until downloaded; missing in `vite dev` | `/maps`, `/mission-planner` | The USGS live tiles stop at about 2 m per pixel. The 0.3 to 0.6 m NAIP picture is downloaded per area from the Maps page and served by `frontend/server.mjs` only. |
+| Second detection model (Libre Alta NPU) not shown | `/ai` | The backend knows one accelerator (Hailo-8L). The two-model design is an owner requirement that is not built. |
 
 Blade on/off is offered as a control and drives the `blade_pto` relay output, but no contact that
 engages the PTO is designed on the mower (conflict C1 in `tractor-platform.md`). Whether that
@@ -178,6 +213,16 @@ On E-stop the engine keeps running (levers neutral, blade off, throttle idle).
   `GET /api/v2/navigation/status`, `POST /api/v2/control/mode`.
 - Planning: `GET/POST /api/v2/planning/jobs`, `DELETE /api/v2/planning/jobs/{id}`,
   `POST /api/v2/planning/jobs/{id}/{action}`.
+- Schedules: `GET/POST /api/v2/schedules`, `GET/PUT/PATCH/DELETE /api/v2/schedules/{id}`,
+  `GET /api/v2/schedules/options`, `PUT /api/v2/schedules/settings`, `GET /api/v2/schedules/due`,
+  `POST /api/v2/schedules/due/{id}/{acknowledge,skip,started}`. None of them starts a job.
+- History: `GET /api/v2/history/jobs`, `GET /api/v2/history/jobs/{id}`.
+- Coverage: `GET /api/v2/coverage/patterns`, `POST /api/v2/coverage/preview` (read only).
+- Map imagery: `GET /api/v2/map/imagery`, `POST /api/v2/map/imagery/download`.
+- Settings: `GET/PUT /api/v2/settings/{system,security,remote-access,maps,gps-policy}`,
+  `GET /api/v2/settings/schema`.
+- Diagnostics: `GET /api/v2/diagnostics/summary`, `GET /api/v2/diagnostics/logs` (fixed file ids
+  only; secrets are redacted by the backend).
 - AI/model: `GET /api/v2/ai/{status,metrics,health,datasets}`,
   `POST /api/v2/ai/{enable,disable,model,metrics/reset}`.
 - Zones: `GET/PUT /api/v2/map/configuration` (the Maps view is the editor of record; Planning

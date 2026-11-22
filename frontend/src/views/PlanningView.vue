@@ -52,6 +52,14 @@
       role="tabpanel"
       aria-labelledby="tab-current"
     >
+      <DueCard
+        :busy="busy"
+        :start-refusal="startRefusal"
+        :jobs="jobs"
+        :zones="zones"
+        :focus-id="focusDueId"
+        @start="startDue"
+      />
       <JobsCard
         :jobs="jobs"
         :busy="busy"
@@ -79,13 +87,18 @@
       role="tabpanel"
       aria-labelledby="tab-schedule"
     >
-      <SchedulesCard
-        :weather="currentWeather"
-        :advice="advice"
-        :weather-error="weatherError"
-        :temperature-unit="temperatureUnit"
-        :weather-temperature-display="weatherTemperatureDisplay"
-      />
+      <SchedulesCard :jobs="rawJobs" :zones="zones" />
+      <WeatherCard />
+    </div>
+
+    <!-- Job history -->
+    <div
+      v-if="activeTab === 'history'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-history"
+    >
+      <HistoryCard :zones="zones" />
     </div>
 
     <!-- Zone Management -->
@@ -126,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useApiService, startAutonomous, getNavigationStatus } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
@@ -146,9 +159,13 @@ import {
   resumeConfirmMessage,
 } from '@/utils/missionText'
 import type { AutonomyResult } from '@/types/control'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useSchedulesStore, type DueItem } from '@/stores/schedules'
 import JobsCard from '@/components/planning/JobsCard.vue'
+import DueCard from '@/components/planning/DueCard.vue'
 import SchedulesCard from '@/components/planning/SchedulesCard.vue'
+import WeatherCard from '@/components/planning/WeatherCard.vue'
+import HistoryCard from '@/components/planning/HistoryCard.vue'
 import ZonesCard from '@/components/planning/ZonesCard.vue'
 import PatternsCard from '@/components/planning/PatternsCard.vue'
 
@@ -183,6 +200,8 @@ interface ZoneCard {
 
 const api = useApiService()
 const router = useRouter()
+const route = useRoute()
+const schedules = useSchedulesStore()
 const mapStore = useMapStore()
 const confirmStore = useConfirmStore()
 const toast = useToastStore()
@@ -205,6 +224,7 @@ const busy = ref(false)
 const tabs = [
   { id: 'current', label: 'Current Jobs' },
   { id: 'schedule', label: 'Scheduling' },
+  { id: 'history', label: 'History' },
   { id: 'zones', label: 'Zones' },
   { id: 'patterns', label: 'Patterns' },
 ]
@@ -281,24 +301,6 @@ const zones = computed<ZoneCard[]>(() => {
   return []
 })
 
-
-const currentWeather = ref<{ temperature_c: number | null; humidity_percent: number | null } | null>(null)
-const advice = ref<{ advice: string; reasons: string[] } | null>(null)
-const weatherError = ref<string | null>(null)
-
-const temperatureUnit = computed(() => (unitSystem.value === 'imperial' ? '°F' : '°C'))
-const weatherTemperatureDisplay = computed(() => {
-  const raw = Number(currentWeather.value?.temperature_c)
-  if (currentWeather.value?.temperature_c == null || !Number.isFinite(raw)) {
-    return '--'
-  }
-  const converted = unitSystem.value === 'imperial' ? (raw * 9) / 5 + 32 : raw
-  const formatter = new Intl.NumberFormat(undefined, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })
-  return formatter.format(converted)
-})
 
 const areaUnit = computed(() => (unitSystem.value === 'imperial' ? 'ft²' : 'm²'))
 const cuttingHeightUnit = computed(() => (unitSystem.value === 'imperial' ? 'in' : 'mm'))
@@ -423,30 +425,18 @@ async function refreshJobs() {
   await refreshNav()
 }
 
-async function refreshWeather() {
-  weatherError.value = null
-  try {
-    const [current, planning] = await Promise.all([
-      api.get<{ temperature_c?: number | null; humidity_percent?: number | null }>('/api/v2/weather/current'),
-      api.get<{ advice: string; reasons?: string[] }>('/api/v2/weather/planning-advice'),
-    ])
-    currentWeather.value = {
-      temperature_c: current.data?.temperature_c ?? null,
-      humidity_percent: current.data?.humidity_percent ?? null,
-    }
-    advice.value = planning.data?.advice
-      ? { advice: planning.data.advice, reasons: planning.data.reasons ?? [] }
-      : null
-  } catch (error) {
-    weatherError.value = failureMessage(error, 'Weather not available')
-  }
+/** A start the backend accepted (autonomy not 'rejected'): what /schedules/due/{id}/started records. */
+interface AcceptedStart {
+  jobId: string
+  missionId: string | null
 }
 
-async function startJob(job: MowJob) {
-  if (busy.value) return
+/** Only ever called from the operator's Start press (JobsCard, DueCard). Returns the accepted start, or null. */
+async function startJob(job: MowJob): Promise<AcceptedStart | null> {
+  if (busy.value) return null
   if (startRefusal.value) {
     toast.show(startRefusal.value, 'error', 6000)
-    return
+    return null
   }
   busy.value = true
   try {
@@ -457,17 +447,42 @@ async function startJob(job: MowJob) {
     if (refused) {
       toast.show(`Job not started: ${refused}`, 'error', 6000)
       await refreshJobs() // the backend wrote "running" even though it refused
-      return
+      return null
     }
     const run = await confirmRunning()
     if (run.ok) toast.show('Job is running', 'success')
     else toast.show(`Job not running: ${run.reason}`, 'error', 7000)
     await refreshJobs()
+    return { jobId: job.id, missionId: response.data?.autonomy?.mission_id ?? null }
   } catch (error) {
     toast.show(failureMessage(error, 'Job not started'), 'error', 6000)
+    return null
   } finally {
     busy.value = false
   }
+}
+
+/**
+ * The operator pressed Start on a due reminder: start its job through the same
+ * route and checks as any Start, then record it on the reminder. Nothing else
+ * calls this; a reminder by itself never starts anything.
+ */
+async function startDue(item: DueItem) {
+  const id = item.job.planning_job_id
+  const job = id ? jobs.value.find((j) => j.id === id) : null
+  if (id && !job) {
+    toast.show(`Not started: the planning job ${id} is no longer on the mower.`, 'error', 6000)
+    return
+  }
+  // Running or paused already: Start would bypass Resume's confirmation. Its own controls do this.
+  if (job?.status === 'running' || job?.status === 'paused') {
+    toast.show(`Not started: the job is already ${job.status}. Use its controls in the list.`, 'error', 6000)
+    return
+  }
+  const accepted = job ? await startJob(job) : await createAndStart(item.schedule_name, item.job.zones, item.schedule_name)
+  if (!accepted) return
+  const error = await schedules.markStarted(item.id, accepted.jobId, accepted.missionId)
+  if (error) toast.show(error, 'error', 7000)
 }
 
 async function pauseJob(job: MowJob) {
@@ -561,33 +576,43 @@ function selectZone(zone: ZoneCard) {
   selectedZone.value = selectedZone.value?.id === zone.id ? null : zone
 }
 
-async function mowZone(zone: ZoneCard) {
-  if (busy.value) return
+function mowZone(zone: ZoneCard) {
+  return createAndStart(`${zone.name} - Quick Mow`, [zone.id], zone.name)
+}
+
+/**
+ * Create a planning job for `zones`, then start it through the one lifecycle
+ * route (Mow on a zone, or Start on a reminder that names zones). Operator
+ * presses only. Returns the accepted start, or null.
+ */
+async function createAndStart(name: string, zoneIds: string[], label: string): Promise<AcceptedStart | null> {
+  if (busy.value) return null
   if (startRefusal.value) {
     toast.show(startRefusal.value, 'error', 6000)
-    return
+    return null
   }
   busy.value = true
   try {
     // Create the job on the backend, then start it through the one lifecycle route.
-    const created = await api.post<MowJob>('/api/v2/planning/jobs', {
-      name: `${zone.name} - Quick Mow`,
-      zones: [zone.id],
-    })
+    const created = await api.post<MowJob>('/api/v2/planning/jobs', { name, zones: zoneIds })
     const response = await api.post<{ job?: MowJob; autonomy?: AutonomyResult }>(
       `/api/v2/planning/jobs/${created.data.id}/start`
     )
     const refused = refusalOf(response.data)
+    let accepted: AcceptedStart | null = null
     if (refused) {
-      toast.show(`${zone.name} not started: ${refused}`, 'error', 6000)
+      toast.show(`${label} not started: ${refused}`, 'error', 6000)
     } else {
+      accepted = { jobId: created.data.id, missionId: response.data?.autonomy?.mission_id ?? null }
       const run = await confirmRunning()
-      if (run.ok) toast.show(`Mowing ${zone.name}`, 'success')
-      else toast.show(`${zone.name} is not running: ${run.reason}`, 'error', 7000)
+      if (run.ok) toast.show(`Mowing ${label}`, 'success')
+      else toast.show(`${label} is not running: ${run.reason}`, 'error', 7000)
     }
     await refreshJobs()
+    return accepted
   } catch (error) {
-    toast.show(failureMessage(error, `${zone.name} not started`), 'error', 6000)
+    toast.show(failureMessage(error, `${label} not started`), 'error', 6000)
+    return null
   } finally {
     busy.value = false
   }
@@ -657,6 +682,32 @@ function formatRelativeTime(dateString: string | null | undefined): string {
 
 let unsubscribers: Array<() => void> = []
 
+// ?due=<id> (the banner's "Open in Planning"): show that reminder. It only moves focus; it starts nothing.
+const focusDueId = computed(() => (typeof route?.query?.due === 'string' ? route.query.due : null))
+let focusedFor: string | null = null
+watch(
+  focusDueId,
+  (id) => {
+    focusedFor = null
+    if (id) activeTab.value = 'current'
+  },
+  { immediate: true }
+)
+// Once per link: the reminder may arrive with the next poll, so wait for it, then focus it once.
+watch(
+  [focusDueId, () => schedules.due.length, activeTab],
+  async ([id]) => {
+    if (!id || focusedFor === id) return
+    await nextTick()
+    const el = document.getElementById(`due-item-${id}`)
+    if (!el) return
+    focusedFor = id
+    el.scrollIntoView?.({ block: 'center' })
+    el.focus({ preventScroll: true })
+  },
+  { immediate: true }
+)
+
 onMounted(async () => {
   await connect()
 
@@ -675,16 +726,11 @@ onMounted(async () => {
         ...progress.value,
         [data.current_job]: { progress: data.progress_percent, remaining: data.remaining_time_min || null },
       }
-    }),
-    subscribe('telemetry.weather', (data) => {
-      currentWeather.value = {
-        temperature_c: data.temperature_c ?? currentWeather.value?.temperature_c ?? null,
-        humidity_percent: data.humidity_percent ?? currentWeather.value?.humidity_percent ?? null,
-      }
     })
   )
 
-  await Promise.all([refreshJobs(), refreshWeather()])
+  void schedules.poll() // a fresh read of the reminders on arrival; the shell keeps polling
+  await refreshJobs()
   // An E-stop parks a running mission as paused; the page learns it from here, not from the job record.
   navPoll = setInterval(() => void refreshNav(), 3000)
 })
@@ -737,6 +783,12 @@ onBeforeUnmount(() => {
   background: rgb(var(--amber-rgb) / 0.12);
   font-size: var(--text-label);
   overflow-wrap: anywhere;
+}
+
+.tab-content {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
 }
 
 .planning-tabs {

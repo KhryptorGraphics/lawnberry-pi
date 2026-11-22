@@ -1,0 +1,197 @@
+"""Job history: one record per mission run, kept in ``job_history_v2.json``.
+
+``MissionService`` keeps missions in memory only and nothing stores a finished
+run, so this recorder polls it every 2 s through ``current_mission_service()``
+and its public attributes, read only. It never calls into the mission service
+beyond reading, and never commands anything.
+
+A mission is tracked from the first poll that sees it ``running`` or
+``paused`` (a pause and resume is still one run). It is recorded once, when it
+reaches ``completed``/``aborted``/``failed``, or as ``unknown`` if it
+disappears while tracked. Consequences of polling:
+
+* A start the mission service refuses removes the mission at once, so the
+  recorder may never see it. That is correct: it did not run.
+* A run that starts and ends between two polls is not seen either, and
+  ``ended_at_utc`` is the poll that saw the end (up to 2 s late). A completion
+  callback in MissionService would close both gaps.
+* ``waypoints_reached`` is the highest index seen: the status's
+  ``current_waypoint_index``, or the navigation state's while that mission is
+  the one driving (the status copy is only refreshed when someone asks for it).
+
+Distance is stored as null: navigation exposes only a process-lifetime GPS
+odometer, not a per-run figure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from .schedule_runner import StoreError, iso, load_json, parse_utc, save_json
+
+logger = logging.getLogger(__name__)
+
+HISTORY_FILE = "job_history_v2.json"
+HISTORY_MAX = 500
+POLL_S = 2.0
+ACTIVE = frozenset({"running", "paused"})
+FINISHED = frozenset({"completed", "aborted", "failed"})
+VANISHED_DETAIL = "The mission was removed before it finished."
+
+
+def _current_mission_service() -> Any:
+    from ..services.mission_service import current_mission_service
+
+    return current_mission_service()
+
+
+def _planning_job_for(mission_id: str) -> dict[str, Any] | None:
+    try:
+        from ..api.routers.planning import _load_jobs
+
+        jobs = _load_jobs()
+    except Exception:
+        return None
+    return next((j for j in jobs.values() if j.get("mission_id") == mission_id), None)
+
+
+def _value(reason: Any) -> str | None:
+    return None if reason is None else str(getattr(reason, "value", reason))
+
+
+def load_history() -> list[dict[str, Any]]:
+    return load_json(HISTORY_FILE, [])
+
+
+class HistoryRecorder:
+    def __init__(
+        self, interval_s: float = POLL_S, service_getter: Callable[[], Any] | None = None
+    ) -> None:
+        self.interval_s = interval_s
+        self._getter = service_getter or _current_mission_service
+        self._active: dict[str, dict[str, Any]] = {}
+        self._pending: list[dict[str, Any]] = []  # finished, not yet saved
+        self._task: asyncio.Task | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self) -> None:
+        if not self.running:
+            self._task = asyncio.create_task(self._run(), name="history-recorder")
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                self.poll(datetime.now(UTC))
+            except Exception:
+                logger.exception("Job history poll failed")
+            await asyncio.sleep(self.interval_s)
+
+    def poll(self, now_utc: datetime) -> list[dict[str, Any]]:
+        """Track active missions and return the records finished at this poll."""
+        now = now_utc.astimezone(UTC)
+        service = self._getter()
+        finished = []
+        if service is not None:
+            statuses = dict(service.mission_statuses)
+            for mission_id, status in statuses.items():
+                track = self._active.get(mission_id)
+                if status.status in ACTIVE:
+                    if track is None:
+                        track = self._active[mission_id] = self._begin(service, mission_id, now)
+                    seen = self._index(service, mission_id, status)
+                    track["waypoints_reached"] = max(track["waypoints_reached"], seen)
+                elif track is not None and status.status in FINISHED:
+                    del self._active[mission_id]
+                    finished.append(self._finish(track, now, status.status, status))
+            for mission_id in [m for m in self._active if m not in statuses]:
+                finished.append(self._finish(self._active.pop(mission_id), now, "unknown", None))
+        self._pending += finished
+        if self._pending:
+            try:
+                history = load_history() + self._pending
+                save_json(HISTORY_FILE, history[-HISTORY_MAX:])
+                self._pending = []
+            except StoreError:
+                logger.exception("Job history not saved; retrying at the next poll")
+        return finished
+
+    @staticmethod
+    def _index(service: Any, mission_id: str, status: Any) -> int:
+        index = status.current_waypoint_index or 0
+        if status.status == "running":
+            with contextlib.suppress(Exception):
+                if service.driver() == mission_id:
+                    live = service.nav_service.navigation_state.current_waypoint_index
+                    index = max(index, int(live))
+        return index
+
+    @staticmethod
+    def _begin(service: Any, mission_id: str, now: datetime) -> dict[str, Any]:
+        mission = service.missions.get(mission_id)
+        return {
+            "mission_id": mission_id,
+            "mission_name": getattr(mission, "name", None),
+            "waypoints_total": len(getattr(mission, "waypoints", None) or []),
+            "waypoints_reached": 0,
+            "started_at_utc": iso(now),
+            "planning_job": _planning_job_for(mission_id),
+        }
+
+    @staticmethod
+    def _finish(track: dict[str, Any], now: datetime, outcome: str, status: Any) -> dict[str, Any]:
+        job = track["planning_job"] or _planning_job_for(track["mission_id"])
+        total = track["waypoints_total"]
+        reached = total if outcome == "completed" else min(track["waypoints_reached"], total)
+        started = parse_utc(track["started_at_utc"]) or now
+        if status is None:
+            reason, detail = None, VANISHED_DETAIL
+        else:
+            raw = status.failure_reason if outcome == "failed" else status.pause_reason
+            reason, detail = _value(raw), status.reason_detail
+        return {
+            "id": str(uuid.uuid4()),
+            "mission_id": track["mission_id"],
+            "mission_name": track["mission_name"],
+            "planning_job_id": job.get("id") if job else None,
+            "planning_job_name": job.get("name") if job else None,
+            "zones": list(job.get("zones") or []) if job else None,
+            "pattern": None,
+            "pattern_note": "not recorded",
+            "started_at_utc": track["started_at_utc"],
+            "ended_at_utc": iso(now),
+            "duration_s": round((now - started).total_seconds(), 1),
+            "outcome": outcome,
+            "reason": reason,
+            "reason_detail": detail,
+            "waypoints_total": total,
+            "waypoints_reached": reached,
+            "completion_percentage": round(100.0 * reached / total, 1) if total else 0.0,
+            "distance_m": None,
+            "distance_note": "not reported by navigation",
+        }
+
+
+_recorder: HistoryRecorder | None = None
+
+
+def get_history_recorder() -> HistoryRecorder:
+    global _recorder
+    if _recorder is None:
+        _recorder = HistoryRecorder()
+    return _recorder

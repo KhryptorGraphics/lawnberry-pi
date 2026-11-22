@@ -7,21 +7,28 @@
 
     <!-- Provider configuration and preview moved to Settings; retained settings load to drive editor tiles. -->
 
-    <!-- Boundary & Zone Editor -->
-    <div v-if="settings.provider !== 'none'" class="card">
-      <div class="card-header">
-        <h3>Boundary & Zone Editor</h3>
+    <ImageryPanel :boundary="mapStore.configuration?.boundary_zone?.polygon ?? []" />
+
+    <div class="editor-layout">
+      <!-- Boundary & Zone Editor -->
+      <div v-if="settings.provider !== 'none'" class="card">
+        <div class="card-header">
+          <h3>Boundary & Zone Editor</h3>
+        </div>
+        <div class="card-body" style="height: 1080px;">
+          <BoundaryEditor
+            ref="editorRef"
+            :map-provider="settings.provider === 'google' ? 'google' : (settings.provider === 'osm' ? 'osm' : 'none')"
+            :map-style="settings.style === 'satellite' ? 'satellite' : settings.style === 'hybrid' ? 'hybrid' : settings.style === 'terrain' ? 'terrain' : 'standard'"
+            :google-api-key="settings.google_api_key"
+            :pick-for-pin="pickForPin"
+            :planned-path="plannedPath"
+            @pin-picked="onPinPicked"
+          />
+        </div>
       </div>
-      <div class="card-body" style="height: 1080px;">
-        <BoundaryEditor
-          ref="editorRef"
-          :map-provider="settings.provider === 'google' ? 'google' : (settings.provider === 'osm' ? 'osm' : 'none')"
-          :map-style="settings.style === 'satellite' ? 'satellite' : settings.style === 'hybrid' ? 'hybrid' : settings.style === 'terrain' ? 'terrain' : 'standard'"
-          :google-api-key="settings.google_api_key"
-          :pick-for-pin="pickForPin"
-          @pin-picked="onPinPicked"
-        />
-      </div>
+
+      <CoveragePreviewPanel :unsaved="unsavedEdits" @path="plannedPath = $event" />
     </div>
 
     <!-- Pin & Zone Asset Management -->
@@ -312,6 +319,8 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useApiService } from '@/services/api'
 import BoundaryEditor from '@/components/map/BoundaryEditor.vue'
+import ImageryPanel from '@/components/map/ImageryPanel.vue'
+import CoveragePreviewPanel from '@/components/map/CoveragePreviewPanel.vue'
 import { useMapStore } from '@/stores/map'
 import { useToastStore } from '@/stores/toast'
 import { useConfirmStore } from '@/stores/confirm'
@@ -323,6 +332,9 @@ const mapStore = useMapStore()
 const toast = useToastStore()
 const confirmStore = useConfirmStore()
 const editorRef = ref<InstanceType<typeof BoundaryEditor> | null>(null)
+// The coverage preview is computed from the saved map; say so while anything is unsaved.
+const plannedPath = ref<Array<[number, number]>>([])
+const unsavedEdits = computed(() => Boolean(editorRef.value?.hasUnsavedChanges) || mapStore.hasUnsavedChanges)
 const isE2ETestMode = computed(() => typeof window !== 'undefined' && (window.location.search.includes('e2e=1') || window.location.search.includes('e2e=true')))
 
 // State
@@ -330,7 +342,8 @@ const settings = ref({
   provider: 'osm',
   google_api_key: '',
   google_billing_warnings: true,
-  style: 'standard'
+  // Aerial by default (owner decision): a picture of the ground, not a road map.
+  style: 'satellite'
 })
 
 type ScheduleForm = {
@@ -777,6 +790,26 @@ function editBoundaryOnMap() {
 
 .page-header {
   margin-bottom: 2rem;
+}
+
+/* The preview sits beside the map where there is room, so a changed spacing is seen on the map. */
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 2rem;
+}
+.editor-layout > .card {
+  margin-bottom: var(--space-md);
+}
+@media (min-width: 1200px) {
+  .editor-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 24rem);
+    gap: var(--space-md);
+    align-items: start;
+  }
+  .editor-layout > .card {
+    margin-bottom: 0;
+  }
 }
 
 .page-header h1 {
