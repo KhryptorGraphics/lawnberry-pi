@@ -6,6 +6,12 @@ import httpx
 import pytest
 
 from backend.src.main import app
+from backend.src.models import Position
+from backend.src.services import mission_service as mission_module
+from backend.src.services import tractor_service as tractor_module
+from backend.src.services.autonomy_service import get_autonomy_service
+from backend.src.services.navigation_service import NavigationService
+from backend.src.services.tractor_service import TractorControlService
 
 BASE_URL = "http://test"
 
@@ -38,10 +44,20 @@ def _write_boundary_config(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _data_dir(tmp_path, monkeypatch):
+async def _data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     _write_boundary_config(tmp_path)
-    yield
+    # A start is refused unless the path can be checked against the saved
+    # boundary, which needs a position: the mower is inside the yard.
+    nav = NavigationService()
+    nav.navigation_state.current_position = Position(latitude=0.00015, longitude=0.00015)
+    monkeypatch.setattr(NavigationService, "_instance", nav)
+    monkeypatch.setattr(mission_module, "_mission_service_instance", None)
+    monkeypatch.setattr(get_autonomy_service(), "_mission_id", None)
+    yield nav
+    missions = mission_module._mission_service_instance
+    for task in list(missions.mission_tasks.values()) if missions else []:
+        task.cancel()
 
 
 async def _client():
@@ -106,3 +122,60 @@ async def test_planning_job_lifecycle():
 
         missing = await client.post("/api/v2/planning/jobs/nope/start")
         assert missing.status_code == 404
+
+
+async def _new_job(client) -> str:
+    created = await client.post(
+        "/api/v2/planning/jobs", json={"name": "mow", "zones": ["yard"], "enabled": True}
+    )
+    return created.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_job_start_is_not_recorded_as_running(_data_dir):
+    _data_dir.navigation_state.current_position = None  # the path cannot be checked
+    async with await _client() as client:
+        job_id = await _new_job(client)
+        started = await client.post(f"/api/v2/planning/jobs/{job_id}/start")
+        assert started.status_code == 200
+        body = started.json()
+        assert body["autonomy"]["status"] == "rejected"
+        assert body["autonomy"]["reason"] == "geofence"
+        job = body["job"]
+        assert job["status"] == "idle" and job["mission_id"] is None
+        assert job["last_action"]["action"] == "start"
+        assert job["last_action"]["accepted"] is False
+        assert "position is unknown" in job["last_action"]["detail"]
+
+        listed = (await client.get("/api/v2/planning/jobs")).json()
+        assert [j["status"] for j in listed if j["id"] == job_id] == ["idle"]
+
+
+@pytest.mark.asyncio
+async def test_a_job_start_with_the_engine_off_is_refused(monkeypatch):
+    tractor = TractorControlService(config={"enabled": True})  # engine mark: off
+    monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
+    async with await _client() as client:
+        job_id = await _new_job(client)
+        body = (await client.post(f"/api/v2/planning/jobs/{job_id}/start")).json()
+        assert body["autonomy"]["reason"] == "engine_not_running"
+        assert body["job"]["status"] == "idle"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_job_resume_and_pause_keep_the_recorded_status():
+    async with await _client() as client:
+        job_id = await _new_job(client)
+        # Nothing is running: neither a pause nor a resume happened.
+        paused = (await client.post(f"/api/v2/planning/jobs/{job_id}/pause")).json()
+        assert paused["job"]["status"] == "idle"
+        assert paused["job"]["last_action"]["accepted"] is False
+        resumed = (await client.post(f"/api/v2/planning/jobs/{job_id}/resume")).json()
+        assert resumed["job"]["status"] == "idle"
+
+        assert (await client.post(f"/api/v2/planning/jobs/{job_id}/start")).json()["job"][
+            "status"
+        ] == "running"
+        paused = (await client.post(f"/api/v2/planning/jobs/{job_id}/pause")).json()
+        assert paused["job"]["status"] == "paused"
+        assert paused["job"]["last_action"]["accepted"] is True

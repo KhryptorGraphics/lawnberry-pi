@@ -35,6 +35,51 @@ class EngineState(StrEnum):
     RUNNING = "running"
 
 
+class EngineMark(StrEnum):
+    """What the software believes about the engine. There is no engine-run sensor."""
+
+    OFF = "off"
+    CRANKING = "cranking"
+    ASSUMED_RUNNING = "assumed_running"
+
+
+class GateState(StrEnum):
+    """``inactive``: the protection is not working or is switched off, so it gates nothing."""
+
+    MET = "met"
+    UNMET = "unmet"
+    INACTIVE = "inactive"
+
+
+class TractorInterlock(BaseModel):
+    """One gate, evaluated by the same code that refuses the commands in ``blocks``."""
+
+    id: str
+    label: str
+    state: GateState
+    met: bool  # state == "met"; false for both unmet and inactive
+    blocks: list[str]  # commands refused while unmet; empty while inactive
+    detail: str
+
+
+class TiltSource(StrEnum):
+    REAL = "real"
+    SIMULATED = "simulated"
+    UNAVAILABLE = "unavailable"
+
+
+class TiltStatus(BaseModel):
+    """Roll/pitch as the tilt cutoff sees them. Values are null unless a reading is fresh."""
+
+    source: TiltSource = TiltSource.UNAVAILABLE
+    roll_deg: float | None = None
+    pitch_deg: float | None = None
+    limit_deg: float | None = None  # config/limits.yaml tilt_threshold_degrees
+    age_s: float | None = None
+    tilt_protection_active: bool = False
+    detail: str | None = None
+
+
 class TractorCommand(BaseModel):
     """A complete desired actuation state for the mower.
 
@@ -64,12 +109,27 @@ class TractorState(BaseModel):
     interlock_reason: str | None = None
 
     # Press-and-hold starter. ``crank_end_reason`` is one of: released,
-    # keepalive_timeout, max_time, emergency_stop, interlock, stop_engine.
+    # too_short, keepalive_timeout, max_time, emergency_stop, interlock,
+    # revoked, shutdown, stop_engine. Only ``released`` marks the engine running.
     cranking: bool = False
     crank_id: int = 0  # increments on every crank start
     crank_elapsed_s: float = 0.0  # live while cranking, else 0
     last_crank_s: float | None = None  # duration of the crank that last ended
     crank_end_reason: str | None = None
+    min_crank_s: float = 0.0  # a release sooner than this is ``too_short``
+    max_crank_s: float = 0.0
+    keepalive_timeout_s: float = 0.0
+    rest_s: float = 0.0
+    rest_remaining_s: float = 0.0
+
+    # Honesty flags: constants until the hardware exists.
+    engine_run_sensor: bool = False  # nothing measures whether the engine runs
+    engine_kill_output: bool = False  # nothing can stop the engine from software
+
+    tilt: TiltStatus = Field(default_factory=TiltStatus)
+    tilt_protection_active: bool = False  # same value as tilt.tilt_protection_active
+    # Filled by TractorControlService.get_state(); empty on a bare model.
+    interlocks: list[TractorInterlock] = Field(default_factory=list)
 
     last_updated: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -77,6 +137,16 @@ class TractorState(BaseModel):
     @property
     def engine_running(self) -> bool:
         return self.engine == EngineState.RUNNING
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def engine_state(self) -> EngineMark:
+        """``engine`` without the claim: "running" is only ever assumed."""
+        return {
+            EngineState.OFF: EngineMark.OFF,
+            EngineState.STARTING: EngineMark.CRANKING,
+            EngineState.RUNNING: EngineMark.ASSUMED_RUNNING,
+        }[self.engine]
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -101,7 +171,12 @@ class TractorState(BaseModel):
 
 __all__ = [
     "LEVER_NEUTRAL_EPS",
+    "EngineMark",
     "EngineState",
+    "GateState",
+    "TiltSource",
+    "TiltStatus",
     "TractorCommand",
+    "TractorInterlock",
     "TractorState",
 ]

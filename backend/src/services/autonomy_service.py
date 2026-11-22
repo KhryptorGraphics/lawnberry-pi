@@ -33,7 +33,13 @@ class AutonomyService:
         try:
             await mission_service.start_mission(mission.id)
         except ValueError as exc:  # refused, e.g. E-stop latched
-            return {"status": "rejected", "mode": "idle", "mission_id": None, "detail": str(exc)}
+            return {
+                "status": "rejected",
+                "mode": "idle",
+                "mission_id": None,
+                "detail": str(exc),
+                "reason": getattr(exc, "reason", None),
+            }
         self._mission_id = mission.id
         return {
             "status": "started",
@@ -59,8 +65,15 @@ class AutonomyService:
             return {"status": "idle", "mode": "idle", "mission_id": None}
         try:
             await self._mission_service().pause_mission(self._mission_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            # Never report "paused" for a pause that did not happen.
+            return {
+                "status": "rejected",
+                "mode": (await self.status())["mode"],
+                "mission_id": self._mission_id,
+                "detail": str(exc),
+                "reason": getattr(exc, "reason", None),
+            }
         return {"status": "paused", "mode": "paused", "mission_id": self._mission_id}
 
     async def resume(self) -> dict[str, Any]:
@@ -75,6 +88,7 @@ class AutonomyService:
                 "mode": "paused",
                 "mission_id": self._mission_id,
                 "detail": str(exc),
+                "reason": getattr(exc, "reason", None),
             }
         return {"status": "running", "mode": "autonomous", "mission_id": self._mission_id}
 

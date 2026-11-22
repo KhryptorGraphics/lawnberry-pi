@@ -177,7 +177,7 @@ async def test_interlock_lost_during_a_crank_drops_the_relay():
     svc2, _ = _svc()
     await svc2.start_crank()
     svc2.revoke()  # immediate, no tick needed
-    assert svc2.starter.state is False and svc2.get_state().crank_end_reason == "interlock"
+    assert svc2.starter.state is False and svc2.get_state().crank_end_reason == "revoked"
 
 
 async def test_stop_engine_during_a_crank_drops_the_relay():
@@ -190,8 +190,9 @@ async def test_stop_engine_during_a_crank_drops_the_relay():
 
 
 async def test_first_end_reason_wins():
-    svc, _ = _svc()
+    svc, clock = _svc()
     await svc.start_crank()
+    clock.advance(1.0)
     svc.stop_crank()
     await svc.emergency_stop()
     assert svc.get_state().crank_end_reason == "released"
@@ -252,11 +253,12 @@ async def test_starter_routes(monkeypatch, client):
     assert state["cranking"] is True and state["crank_elapsed_s"] == 0.25
     assert state["engine"] == "starting"
 
+    clock.advance(0.5)  # 0.75 s in all: past min_crank_s, so the release counts
     stop = (await client.post("/api/v2/tractor/starter/stop")).json()
     assert stop["cranking"] is False and stop["crank_end_reason"] == "released"
     state = (await client.get("/api/v2/tractor/state")).json()
     assert state["cranking"] is False and state["engine_running"] is True
-    assert state["last_crank_s"] == 0.25
+    assert state["last_crank_s"] == 0.75
 
     assert (await client.post("/api/v2/tractor/starter")).status_code in (404, 405)  # pulse gone
 

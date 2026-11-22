@@ -1,6 +1,19 @@
 import uuid
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
+
+
+class MissionReason(StrEnum):
+    """Why a mission was refused, paused or failed."""
+
+    ESTOP = "estop"
+    OPERATOR = "operator"
+    ENGINE_NOT_RUNNING = "engine_not_running"
+    GEOFENCE = "geofence"  # boundary/exclusion check, or a geofence breach
+    RESUME_REFUSED = "resume_refused"
+    INVALID_STATE = "invalid_state"  # refusals only: wrong state for the action
+    ERROR = "error"
 
 
 class MissionWaypoint(BaseModel):
@@ -38,3 +51,7 @@ class MissionStatus(BaseModel):
     status: str  # e.g., "running", "paused", "completed", "aborted"
     current_waypoint_index: int | None = None
     completion_percentage: float = 0.0
+    # Set while paused / failed; ``reason_detail`` is the sentence for the operator.
+    pause_reason: MissionReason | None = None
+    failure_reason: MissionReason | None = None
+    reason_detail: str | None = None

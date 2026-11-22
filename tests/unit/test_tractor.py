@@ -40,6 +40,7 @@ async def _crank(s: TractorControlService) -> dict:
     """Hold the starter and release it (a completed start), skipping the rest time."""
     r = await s.start_crank()
     if r["status"] == "ok":
+        s._crank_started_at -= 1.0  # a 1 s crank: a tap would not count as a start
         r = s.stop_crank()
         s._crank_ended_at = None
     return r

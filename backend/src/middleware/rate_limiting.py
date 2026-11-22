@@ -7,7 +7,8 @@ code changes.
 
 Safe-direction routes (E-stop, stop-engine, revoke, starter release) are never
 rate limited, whatever the configuration: there is no physical E-stop on this
-machine, so a 429 on one of them is a stop that did not happen.
+machine, so a 429 on one of them is a stop that did not happen. The same holds
+for ``POST /api/v2/nav/mode`` when its body asks for ``EMERGENCY_STOP``.
 
 Each path override has its OWN bucket per client, so driving (lever writes,
 the starter keepalive) can neither be starved by, nor starve, the rest of the
@@ -21,6 +22,7 @@ Notes:
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from collections.abc import Sequence
@@ -42,6 +44,24 @@ SAFE_DIRECTION_PATHS = frozenset(
         "/api/v2/tractor/starter/stop",
     }
 )
+
+
+# One route is a stop only by its body: POST /api/v2/nav/mode with this mode.
+# The other modes it sets stay rate limited.
+STOP_BY_BODY_PATH = "/api/v2/nav/mode"
+STOP_MODE = "EMERGENCY_STOP"
+
+
+async def _is_stop_by_body(request: Request) -> bool:
+    """True for a nav-mode request that asks for the emergency stop. Never raises."""
+    if request.url.path.rstrip("/") != STOP_BY_BODY_PATH or request.method != "POST":
+        return False
+    try:
+        # Starlette replays a body read here to the route.
+        body = json.loads(await request.body())
+        return isinstance(body, dict) and body.get("mode") == STOP_MODE
+    except Exception:
+        return False
 
 
 @dataclass
@@ -83,7 +103,7 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
             client_key = f"{client_key}|{prefix}"
 
         allowed, retry_after = await self._consume_token(client_key, rate, burst)
-        if not allowed:
+        if not allowed and not await _is_stop_by_body(request):
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Too many requests"},

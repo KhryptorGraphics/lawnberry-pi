@@ -10,7 +10,7 @@ from ..core.robot_state_manager import get_robot_state_manager
 from ..models.geofence import Geofence, LatLng
 from ..models.robot_state import NavigationMode
 from ..nav.geoutils import haversine_m, point_in_polygon
-from ..safety.estop_handler import estop_active, trigger_emergency_stop
+from ..safety.estop_handler import estop_active, stop_failure_detail, trigger_emergency_stop
 
 
 router = APIRouter()
@@ -98,7 +98,13 @@ async def set_mode(m: ModeIn):
     st = mgr.get_state()
     # The EMERGENCY_STOP label is derived from the shared latch, never set alone.
     if m.mode == NavigationMode.EMERGENCY_STOP:
-        await trigger_emergency_stop("nav_mode")
+        # Same contract as the other stop routes: never rate limited (see
+        # middleware/rate_limiting.py) and never a 2xx for a partial stop.
+        detail = stop_failure_detail(await trigger_emergency_stop("nav_mode"))
+        st.touch()
+        if detail:
+            raise HTTPException(status_code=500, detail=detail)
+        return {"ok": True, "mode": str(st.navigation_mode), "status": "emergency_stop"}
     elif estop_active():
         raise HTTPException(
             status_code=409, detail="Emergency stop active - clear it before changing mode"

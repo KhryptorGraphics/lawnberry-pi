@@ -213,7 +213,7 @@ class IMUSensorInterface:
                 else:
                     reading = self.last_reading
             else:
-                reading = ImuReading(roll=0.0, pitch=0.0, yaw=0.0, calibration_status="unknown")
+                reading = None  # no driver: no reading, never a made-up level 0.0
 
             if reading is not None:
                 self.last_reading = reading

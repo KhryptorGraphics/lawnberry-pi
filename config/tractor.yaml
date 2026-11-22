@@ -35,6 +35,9 @@ relays:
   starter:
     gpio: 5
     active_high: true
+    # A release sooner than this is a tap ("too_short"): the engine is not
+    # marked running. There is no engine-run sensor; tune on the machine.
+    min_crank_s: 0.5
     max_crank_s: 5.0
     keepalive_timeout_s: 0.6
     rest_s: 10.0

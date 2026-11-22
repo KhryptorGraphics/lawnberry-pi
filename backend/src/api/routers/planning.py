@@ -86,7 +86,13 @@ async def delete_planning_job(job_id: str) -> Response:
 
 
 # Job lifecycle: a planning job is an autonomous mowing run over its zones.
-_JOB_ACTIONS = {"start", "pause", "resume", "cancel"}
+# action -> (autonomy result status that means it happened, job status to record)
+_JOB_ACTIONS = {
+    "start": ("started", "running"),
+    "pause": ("paused", "paused"),
+    "resume": ("running", "running"),
+    "cancel": ("stopped", "cancelled"),
+}
 
 
 @router.post("/planning/jobs/{job_id}/{action}", dependencies=[Depends(require_operator_auth)])
@@ -104,17 +110,27 @@ async def planning_job_action(job_id: str, action: str) -> JSONResponse:
 
     if action == "start":
         result = await autonomy.start(job.get("zones") or None)
-        job["status"] = "running"
         job["mission_id"] = result.get("mission_id")
     elif action == "pause":
         result = await autonomy.pause()
-        job["status"] = "paused"
     elif action == "resume":
         result = await autonomy.resume()
-        job["status"] = "running"
     else:  # cancel
         result = await autonomy.stop()
-        job["status"] = "cancelled"
+
+    # Record what happened, not what was asked: a refused action leaves the
+    # job's status as it was.
+    happened, recorded = _JOB_ACTIONS[action]
+    accepted = result.get("status") == happened
+    job["status"] = recorded if accepted else job.get("status", "idle")
+    job["last_action"] = {
+        "action": action,
+        "accepted": accepted,
+        "result": result.get("status"),
+        "reason": result.get("reason"),
+        "detail": result.get("detail"),
+        "at": datetime.now(UTC).isoformat(),
+    }
 
     jobs[job_id] = job
     _save_jobs(jobs)

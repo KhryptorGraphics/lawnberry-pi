@@ -138,11 +138,14 @@ class NavigationState(BaseModel):
         return None
 
     def advance_waypoint(self) -> bool:
-        """Advance to next waypoint, returns True if successful"""
-        if self.current_waypoint_index < len(self.planned_path) - 1:
+        """Move past the current waypoint; True when there is a next one.
+
+        After the final waypoint the index equals ``len(planned_path)`` (path
+        finished, no current waypoint), so a path can complete.
+        """
+        if self.current_waypoint_index < len(self.planned_path):
             self.current_waypoint_index += 1
-            return True
-        return False
+        return self.current_waypoint_index < len(self.planned_path)
 
     def calculate_distance_to_target(self) -> float | None:
         """Calculate distance to current waypoint in meters"""

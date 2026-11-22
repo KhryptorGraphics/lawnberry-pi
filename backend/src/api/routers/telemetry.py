@@ -411,6 +411,16 @@ async def telemetry_ping(request: TelemetryPingRequest):
     }
 
 
+def _battery_trust(battery: dict[str, Any] | None) -> dict[str, Any]:
+    """The hub's freshness keys for a battery block (see websocket_hub._battery_freshness)."""
+    battery = battery if isinstance(battery, dict) else {}
+    return {
+        "percent_source": battery.get("percent_source", "voltage_estimate"),
+        "stale": battery.get("stale"),
+        "age_s": battery.get("age_s"),
+    }
+
+
 @router.get("/dashboard/telemetry")
 async def dashboard_telemetry():
     """Get real-time telemetry from hardware sensors with RTK/IMU orientation states"""
@@ -501,6 +511,7 @@ async def dashboard_telemetry():
             "battery": {
                 "percentage": battery_data.get("percentage", 0.0),
                 "voltage": battery_data.get("voltage", None),
+                **_battery_trust(battery_data),
             },
             "power": power_payload,
             "temperatures": {
@@ -559,6 +570,7 @@ async def dashboard_telemetry():
             "battery": {
                 "percentage": telemetry_data.get("battery", {}).get("percentage", 85.2),
                 "voltage": telemetry_data.get("battery", {}).get("voltage", 12.6),
+                **_battery_trust(fallback_battery),
             },
             "power": power_payload,
             "temperatures": {

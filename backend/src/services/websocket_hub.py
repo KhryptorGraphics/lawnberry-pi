@@ -767,7 +767,11 @@ class WebSocketHub:
                 telemetry: dict[str, Any] = {
                     "source": "hardware",
                     "simulated": bool(sim_mode),
-                    "battery": {"percentage": battery_pct, "voltage": batt_v},
+                    "battery": {
+                        "percentage": battery_pct,
+                        "voltage": batt_v,
+                        **_battery_freshness(getattr(data, "power", None)),
+                    },
                     "position": {
                         "latitude": getattr(pos, "latitude", None),
                         "longitude": getattr(pos, "longitude", None),
@@ -809,6 +813,7 @@ class WebSocketHub:
                         "timestamp": getattr(power, "timestamp", None),
                         # true = the INA3221 read failed; these are the last good values
                         "stale": bool(getattr(power, "stale", False)),
+                        "age_s": telemetry["battery"]["age_s"],
                     }
                     if (
                         telemetry["battery"].get("voltage") is None
@@ -935,7 +940,7 @@ class WebSocketHub:
         telemetry = {
             "source": "simulated",
             "simulated": True,
-            "battery": {"percentage": None, "voltage": None},
+            "battery": {"percentage": None, "voltage": None, **_battery_freshness(None)},
             "position": {
                 "latitude": None,
                 "longitude": None,
@@ -1042,6 +1047,23 @@ class WebSocketHub:
                 },
             )
         return telemetry
+
+
+def _battery_freshness(power: Any | None) -> dict[str, Any]:
+    """How far to trust the battery block: the same keys with or without a reading.
+
+    ``percent_source`` is always ``voltage_estimate``: there is no coulomb
+    counter, the percentage is read off the pack voltage. ``stale`` and
+    ``age_s`` are null when there is no reading at all.
+    """
+    stamp = getattr(power, "timestamp", None)
+    return {
+        "percent_source": "voltage_estimate",
+        "stale": bool(getattr(power, "stale", False)) if power is not None else None,
+        "age_s": round(max(0.0, (datetime.now(UTC) - stamp).total_seconds()), 3)
+        if isinstance(stamp, datetime)
+        else None,
+    }
 
 
 def _motor_status() -> str:

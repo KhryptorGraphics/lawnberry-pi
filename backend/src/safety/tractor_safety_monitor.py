@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from ..core.simulation import is_simulation_mode
+from ..models.tractor_control import TiltSource, TiltStatus
 from .safety_triggers import SafetyTriggerManager, get_safety_trigger_manager
 from .watchdog import Watchdog
 
@@ -68,6 +71,31 @@ class TractorSafetyMonitor:
         self._task: asyncio.Task | None = None
         self._stop_evt = asyncio.Event()
         self._tilted = False
+        # Last good reading and when; a reading older than this is not trusted.
+        self._reading: tuple[float, float] | None = None
+        self._reading_at = 0.0
+        self._stale_after_s = max(1.0, 5 * poll_interval_s)
+        self._clock: Callable[[], float] = time.monotonic
+        self._warned_no_tilt = False
+        tractor.tilt_limit_deg = self._threshold
+        tractor.tilt_provider = self.tilt_status
+
+    def tilt_status(self) -> TiltStatus:
+        """Roll/pitch with their source; unavailable (null) unless a reading is fresh."""
+        age = self._clock() - self._reading_at
+        if self._reading is None or age > self._stale_after_s:
+            return TiltStatus(
+                limit_deg=self._threshold,
+                detail="tilt sensor not reading — tilt protection inactive",
+            )
+        return TiltStatus(
+            source=TiltSource.SIMULATED if is_simulation_mode() else TiltSource.REAL,
+            roll_deg=self._reading[0],
+            pitch_deg=self._reading[1],
+            limit_deg=self._threshold,
+            age_s=round(age, 3),
+            tilt_protection_active=True,
+        )
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -97,8 +125,15 @@ class TractorSafetyMonitor:
     async def _check_tilt(self) -> None:
         reading = await self._imu_reader()
         if reading is None:
+            if not self._warned_no_tilt:
+                self._warned_no_tilt = True
+                logger.warning(
+                    "Tilt sensor is not reading: tilt protection is INACTIVE. "
+                    "The blade will not be dropped on a rollover."
+                )
             return
         roll_deg, pitch_deg = reading
+        self._reading, self._reading_at = (roll_deg, pitch_deg), self._clock()
         triggered = self._triggers.trigger_tilt(roll_deg, pitch_deg, self._threshold)
         if triggered and not self._tilted:
             self._tilted = True

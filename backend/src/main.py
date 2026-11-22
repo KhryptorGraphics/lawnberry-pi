@@ -172,6 +172,7 @@ async def lifespan(app: FastAPI):
     # Initialize hardware services (best-effort; keep SIM-safe)
     try:
         tractor = get_tractor_service()
+        tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
         if tractor.enabled:
             await tractor.initialize()
             # Constitution Principle VI follow-up (Sync Impact Report, v3.0.0):

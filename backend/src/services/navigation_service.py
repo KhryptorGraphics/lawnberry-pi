@@ -127,6 +127,10 @@ class DeadReckoningSystem:
         return self.estimated_position
 
 
+class EngineNotRunning(RuntimeError):
+    """A mission was asked to drive while the engine is not marked running."""
+
+
 class NavigationService:
     """Main navigation service with sensor fusion and path planning"""
 
@@ -156,6 +160,9 @@ class NavigationService:
         self._coverage: CoverageMap | None = None
         self._ai_datum: tuple[float, float] | None = None
         self._ai_loop_hz = 5.0  # inference cadence (Hz)
+        # True while execute_mission owns the waypoint index, so the sensor-fed
+        # _update_path_execution does not advance it a second time.
+        self._mission_driving = False
 
     _instance: Optional["NavigationService"] = None
 
@@ -171,15 +178,31 @@ class NavigationService:
         self.navigation_state.navigation_mode = NavigationMode.IDLE
         return True
 
-    def resume_transit_blocker(self, mission: "Mission", index: int) -> str | None:  # noqa: F821
-        """Why a paused mission may not drive back to waypoint ``index``; None when it may.
+    def engine_blocker(self) -> str | None:
+        """Why a mission may not drive now because of the engine; None when it may.
 
-        The mower can be anywhere when a mission is resumed (it was stopped,
-        perhaps moved by hand), so the straight leg from where it is now to the
-        saved waypoint is checked against the operator's saved boundary and
-        exclusion zones before anything moves. Anything that prevents the check
-        is itself a reason to refuse: never drive unchecked.
+        The starter is press-and-hold with a person at the mower (owner
+        decision D6), so a mission never cranks the engine.
         """
+        from .tractor_service import get_tractor_service
+
+        tractor = get_tractor_service()
+        if tractor.enabled and not tractor.state.engine_running:
+            return "the engine is not running (crank it with the press-and-hold starter first)"
+        return None
+
+    def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
+        """Why a mission may not be driven from waypoint ``index`` on; None when it may.
+
+        Used for a start (index 0) and a resume (the saved index). The mower
+        can be anywhere (it was stopped, perhaps moved by hand), so the straight
+        leg from where it is now to waypoint ``index``, and every leg after it,
+        is checked against the operator's saved boundary and exclusion zones
+        before anything moves. Anything that prevents the check is itself a
+        reason to refuse: never drive unchecked.
+        """
+        if not mission.waypoints:
+            return None  # nothing to drive
         if not 0 <= index < len(mission.waypoints):
             return "the saved waypoint index is outside the mission"
         here = self.navigation_state.current_position
@@ -198,15 +221,24 @@ class NavigationService:
                 return (
                     "no mowing boundary is saved, so the transit back to the path cannot be checked"
                 )
-            target = mission.waypoints[index]
-            return transit_blocker(
-                boundaries,
-                exclusions,
-                LatLng(latitude=here.latitude, longitude=here.longitude),
-                LatLng(latitude=target.lat, longitude=target.lon),
-            )
+            # ponytail: transit_blocker rebuilds the zone polygons per leg; build
+            # them once if a mission's waypoint count ever makes a start slow.
+            points = [LatLng(latitude=here.latitude, longitude=here.longitude)] + [
+                LatLng(latitude=wp.lat, longitude=wp.lon) for wp in mission.waypoints[index:]
+            ]
+            for leg, (start, end) in enumerate(zip(points, points[1:], strict=False)):
+                blocker = transit_blocker(boundaries, exclusions, start, end)
+                if blocker is None:
+                    continue
+                if leg == 0:
+                    return blocker
+                return blocker.replace(
+                    "the transit to the saved waypoint",
+                    f"the leg from waypoint {index + leg} to {index + leg + 1}",
+                )
+            return None
         except Exception as exc:
-            logger.exception("Resume transit check failed")
+            logger.exception("Mission boundary check failed")
             return f"the boundary check could not be run ({exc})"
 
     async def execute_mission(
@@ -222,19 +254,14 @@ class NavigationService:
         the mower back to that waypoint; from there on the waypoints decide.
         """
         from .mission_service import get_mission_service
-        from .tractor_service import get_tractor_service
 
         mission_service = get_mission_service()
 
-        # Tractor: the starter is press-and-hold with a person at the mower
-        # (owner decision D6), so a mission never cranks the engine. Refuse
-        # before any state mutation when it is not already running.
-        tractor = get_tractor_service()
-        if tractor.enabled and not tractor.state.engine_running:
-            raise RuntimeError(
-                "Cannot start mission: the engine is not running "
-                "(crank it with the press-and-hold starter first)"
-            )
+        # Refuse before any state mutation. The mission service makes the same
+        # check before it answers the operator; this one covers direct callers.
+        engine = self.engine_blocker()
+        if engine:
+            raise EngineNotRunning(f"Cannot start mission: {engine}")
 
         logger.info(f"Starting mission execution: {mission.id} - {mission.name}")
         self.navigation_state.navigation_mode = NavigationMode.AUTO
@@ -253,6 +280,22 @@ class NavigationService:
         self.navigation_state.current_waypoint_index = start_index
         self.navigation_state.operation_start_time = datetime.now(UTC)
 
+        self._mission_driving = True
+        try:
+            await self._drive_waypoints(
+                mission, mission_service, start_index, blade_off_until_start
+            )
+        finally:
+            self._mission_driving = False
+
+    async def _drive_waypoints(
+        self,
+        mission: "Mission",  # noqa: F821
+        mission_service: Any,
+        start_index: int,
+        blade_off_until_start: bool,
+    ) -> None:
+        """The waypoint loop of ``execute_mission``; this loop owns the waypoint index."""
         while self.navigation_state.current_waypoint_index < len(
             self.navigation_state.planned_path
         ):
@@ -561,6 +604,9 @@ class NavigationService:
         """Update path execution for autonomous navigation"""
         if not self.navigation_state.planned_path:
             return
+
+        if self._mission_driving:
+            return  # execute_mission advances the index; twice would skip a waypoint
 
         current_waypoint = self.navigation_state.get_current_waypoint()
         if not current_waypoint or not self.navigation_state.current_position:

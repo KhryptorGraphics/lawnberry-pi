@@ -126,3 +126,25 @@ def test_driving_routes_are_still_limited(monkeypatch):
     client = _tractor_app(monkeypatch, clock)
     codes = {client.post(DRIVE_PATHS[0]).status_code for _ in range(500)}
     assert 429 in codes  # an allowance, not an exemption
+
+
+# --- /api/v2/nav/mode is a stop route only when it carries EMERGENCY_STOP ---
+
+NAV_MODE = "/api/v2/nav/mode"
+
+
+def test_nav_mode_emergency_stop_is_never_rate_limited_other_modes_are(monkeypatch):
+    clock = [1000.0]
+    client = _tractor_app(monkeypatch, clock)
+
+    @client.app.post(NAV_MODE)
+    async def mode(body: dict):
+        return body  # the route still receives the body the limiter looked at
+
+    _exhaust(client)
+    for _ in range(60):
+        stop = client.post(NAV_MODE, json={"mode": "EMERGENCY_STOP"})
+        assert stop.status_code == 200 and stop.json() == {"mode": "EMERGENCY_STOP"}
+    assert client.post(NAV_MODE, json={"mode": "AUTO"}).status_code == 429
+    assert client.post(NAV_MODE, content=b"not json").status_code == 429
+    assert client.post(NAV_MODE, json=["EMERGENCY_STOP"]).status_code == 429

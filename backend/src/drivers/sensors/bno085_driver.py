@@ -1,5 +1,12 @@
 """BNO085 IMU driver (T046) - simulation stub.
 
+Off SIM ``read_orientation`` returns None (no reading): the real SH-2 read does
+not exist yet. It needs the SH-2/SHTP transport on I2C 0x4A/0x4B (for example
+``adafruit_bno08x``, imported lazily), the rotation-vector report enabled at
+20 Hz or faster, quaternion -> roll/pitch/yaw, the report's accuracy bits as
+``calibration_status``, a timestamp per sample so a stalled sensor reads as
+stale, and the mounting orientation of the board on the mower.
+
 Provides minimal async lifecycle and a `read_orientation` method returning
 roll/pitch/yaw plus calibration data. SIM_MODE yields stable baseline with
 occasional tilt excursions (>30°) to support contract test scaffolding.
@@ -66,16 +73,10 @@ class BNO085Driver(HardwareDriver):
             }
             self._last_read_ts = time.time()
             return self._last_orientation
-        # Real hardware: read quaternion → convert to Euler
-        if self._last_orientation is None:
-            self._last_orientation = {
-                "roll": 0.0,
-                "pitch": 0.0,
-                "yaw": 0.0,
-                "calibration_status": "unknown",
-            }
-        self._last_read_ts = time.time()
-        return self._last_orientation
+        # Real hardware: the SH-2 read is not implemented, so there is no
+        # reading. Never a made-up level 0.0: the tilt cutoff and the heading
+        # would both trust it.
+        return None
 
 
 __all__ = ["BNO085Driver"]

@@ -35,6 +35,7 @@ async def _get_moving(svc: TractorControlService) -> None:
     """Engine running, blade on, levers forward, throttle up, starter relay energized."""
     svc.authorize()
     assert (await svc.start_crank())["status"] == "ok"
+    svc._crank_started_at -= 1.0  # a 1 s crank: a tap would not count as a start
     assert svc.stop_crank()["engine"] == "running"
     assert (await svc.engage_blade(True))["status"] == "ok"
     assert (await svc.set_throttle(0.8))["status"] == "ok"

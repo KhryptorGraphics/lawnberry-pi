@@ -30,11 +30,9 @@ router = APIRouter()
 
 def require_tractor_enabled() -> None:
     """Refuse commands while the platform is disabled in config/tractor.yaml."""
-    if not get_tractor_service().enabled:
-        raise HTTPException(
-            status_code=503,
-            detail="Tractor platform is disabled in config/tractor.yaml (enabled: false)",
-        )
+    refusal = get_tractor_service().platform_blocker()  # the "platform_enabled" interlock
+    if refusal:
+        raise HTTPException(status_code=503, detail=refusal)
 
 
 # Every state-changing route except the safe-direction ones.
@@ -99,7 +97,11 @@ async def tractor_starter_stop() -> dict[str, Any]:
 
 @router.post("/tractor/stop-engine")
 async def tractor_stop_engine() -> dict[str, Any]:
-    """Safe direction: always accepted, also on a disabled platform."""
+    """Safe direction: always accepted, also on a disabled platform.
+
+    There is no engine-kill output: this drops the starter and the blade and
+    sets the software engine mark to off (``engine_kill_output: false``).
+    """
     return await get_tractor_service().stop_engine()
 
 

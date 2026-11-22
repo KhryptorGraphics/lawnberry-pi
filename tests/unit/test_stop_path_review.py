@@ -208,6 +208,9 @@ async def test_partial_stop_is_not_a_2xx(tractor):
             assert resp.status_code == 500, path
             detail = resp.json()["detail"]
             assert isinstance(detail, str) and "right_lever" in detail  # the dashboard shows it
+        # The navigation-mode stop is the same stop: never a 2xx when partial.
+        resp = await client.post("/api/v2/nav/mode", json={"mode": "EMERGENCY_STOP"})
+        assert resp.status_code == 500 and "right_lever" in resp.json()["detail"]
     assert estop_active()  # the latch holds whatever the actuators did
 
 
