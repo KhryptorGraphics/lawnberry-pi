@@ -2,9 +2,9 @@
 
 **PROTOTYPE — FIT / LOAD / ELECTRICAL VALIDATION REQUIRED.**
 **Geometry generated, not physically qualified.** The published STL/3MF files, previews, views,
-drawings and `generated_77603/validation.json` are regenerated from the current sources: all 32
+drawings and `generated_77603/validation.json` are regenerated from the current sources: all 28
 catalogued pieces pass the mesh and print-envelope gate (every print-in-place piece also passes
-`pip_gate.py`), and all 620 CSG probe runs (215 named checks across the station, rod, electronics
+`pip_gate.py`), and all 437 CSG probe runs (132 named checks across the station, rod, electronics
 and antenna probe files; linkage probes run for each variant A-E) match their expected result. A
 probe proves geometric clearance or material presence at the demonstration pose only. Snap
 retention, lock holding force, joint strength and wear, assembly alignment on a real mower, and

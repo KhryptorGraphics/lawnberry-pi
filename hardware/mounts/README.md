@@ -7,6 +7,10 @@ There are no replacement drive-motor mounts in this package.
 
 **Where things go on the machine, with rendered views: [`INSTALL.md`](INSTALL.md).**
 
+> **2026-11-21:** the electronics chassis, tower, strap bays, INA3221 cradle and SMA clip described below were
+> replaced by ONE fold-flat carrier, `carrier_77603/` (see its README). The box, lid, antenna stations, the stack's
+> position and the three SMA jacks' positions are unchanged; the jacks now sit in a shelf on the carrier's +X wing.
+
 ## Start here
 
 1. The target is the **Toro TimeCutter MAX 50 in MyRIDE, model 77502**. Confirm the serial plate and
@@ -26,7 +30,7 @@ There are no replacement drive-motor mounts in this package.
    inspect real usable bed volume, orientation, material and slicer preview before printing.
 6. Building the 77603 throttle station and electronics box: follow `PRINT_LIST_77603.md` (what to
    print, quantities, orientation, coupons first), then `throttle_77603/README.md` and
-   `control_77603/README.md`.
+   `carrier_77603/README.md`.
 
 The enclosure body prints bed-down at 211 × 285 × 185 mm including its tongue;
 the separate sandwich-layer center panel is 295 × 285 × 8 mm. The longest
@@ -47,11 +51,11 @@ but mower clearance and load capacity remain unverified.
 | Pushrods | Toro 77502 **estimate**: 963.9 mm pin-to-pin, 961.6 mm span in the fore-and-aft plane (the rod falls 228.6 mm, about 13.8°, from the raised servo crank to the lap-bar clamp estimate), lap-bar pin 67.3 mm outboard of the adapter's M6 pin (4.00° built skew). **No purchased fasteners in the rod.** 40 mm square tube, 5 mm walls, in **two** pieces plus a 29.1 mm solid inner bar: three prints per rod. The servo end's mouth is the socket for the sleeve's 29.6 mm square spigot (70 mm deep, keyed by the square); a **print-in-place joint lever** clamps the spigot and drops a tooth into a pocket in it. A second print-in-place lever on the sleeve's mouth drops its tooth into one of **19 pockets on the inner bar: 216 mm of length in 12 mm steps** (855.9–1071.9 mm), so the clamp point stays a constrained choice along the lever instead of a tape reading. Teeth, windows and pockets are arcs about each lever's pivot, so a push or pull cannot open a lever: both locks are **positive** and the lobe's clamp is friction on top, never the lock. Holding ≥ 1080 N each way (2 × the ~540 N stall at a 30 mm horn) is **unqualified** until the `pushrod_*_coupon` pairs pass a bench test. Euler estimate (E = 1.5 GPa, stepped section, scaled by length from the 941.9 mm layout) about 2.1 kN at 963.9 mm, 1.5 kN at the longest setting. Both ends are 32 × 20 × 8 mm eyes on Ø6.6 bores carried by the mating parts' M6 pins (servo adapter clevis, clamp yoke). The servo-end eye sits in the printed adapter's 12 mm clevis gap, 78.75 mm outboard of the measured servo face; at the 45° neutral face the pin is straight above the shaft. `rod_servo_sweep` and `rod_servo_sweep_band` check the eye and rod transition against the servo body, moving crossplate and adapter over the 0–90° face range. See [`TORO_77502_LINKAGE.md`](TORO_77502_LINKAGE.md). |
 | E-stop rail U-bolts | Selected BOM 40 mm inside + 8 mm leg = 48 mm centre pitch, printed Ø9. Used only by the E-stop fixture; the 76.2 × 38.1 mm rail remains unverified. |
 | E-stop HB2-ES545 | Listing drawing: Ø22 panel opening, Ø40 mushroom, 42 mm rear projection, 30 × 29 mm contact envelope. Print bore Ø22.5; 3 mm panel is a design choice, not a vendor maximum thickness. No guessed anti-rotation notch. |
-| Pi 5 | Official reference drawing: **85 × 56 mm PCB**, **58 × 49 mm** mounting pitch, 3.5 mm edge offsets, Ø2.7 PCB holes. Held without screws in the `control_77603` compute tower (`tower_rack` + `tower_clamp`; kit standoffs act as spacers only). |
+| Pi 5 | Official reference drawing: **85 × 56 mm PCB**, **58 × 49 mm** mounting pitch, 3.5 mm edge offsets, Ø2.7 PCB holes. Held without screws in the `carrier_77603` compute tower (`tower_rack` + `tower_clamp`; kit standoffs act as spacers only). |
 | Camera Module v2.1 | Official drawing: **23.862 × 25 mm** PCB with R2 corners, Ø2.2 holes at (2,2), (14.5,2), (2,23), (14.5,23), **8.5 mm square** lens housing. The PCB is held by its edges in a groove cassette, not by those holes; the open right (CSI) edge is never bent over a lip. PCB thickness, barrel diameter and lens projection are **unknown**: the cassette carries 0.6–3.0 mm PCB-thickness and 2.2–24 mm projection **capacities**, not measurements. |
 | SVPRO stereo board | Dimensional listing image: **80 × 16.5 mm** PCB, two **14 × 13 mm** lens bases and a 9 mm USB-C connector width. Its 16 mm height has an ambiguous datum; barrel diameter, PCB thickness, projection and lens baseline are **unknown**. Each lens has its own independently trimmed insert, so no stereo baseline is assumed. |
-| Opto relays | The linked product images show **one relay/channel per PCB**. The owner confirmed **two** HiLetgo 5 V 30 A single-channel modules on hand (`docs/2026-10-30-user-confirmed-owned-hardware.md`); `control_77603` holds them in strap bays B1/B2. Board outline/hole pitch remains unverified, so the bays grip any box within their range. |
-| Other electronics/sensors | Carrier SKU, outline, terminals and mounting patterns are not established for the bought PCA9685, buck, ZED-F9P, BNO085, VL53L0X/BME280 carriers or antenna. Sensor blanks are explicitly drill-to-fit; the enclosure internals are the bolt-free `control_77603` chassis and carriers (`control_77603/README.md`). The INA3221 module is also unknown, so it has a capacity holder there, `ina_cradle` on the compute tower's clamp: any board 22–32 × 30–38.6 mm (Adafruit #6062 38.354 × 22.86 from its board file, CJMCU-3221 38.3 × 31.7 vendor listing, 30 × 26 breakouts), PCB 1.0–1.6 mm, held flat by plastic lips on its long edges (1.2 mm on the fixed jaw, 0.8 mm under the shoe), each kept ≥ 0.4 mm from the board's parts; the Adafruit fits with its terminal-block edge on the jaw and its header (soldered, Dupont plugged) under the shoe. |
+| Opto relays | The linked product images show **one relay/channel per PCB**. The owner confirmed **two** HiLetgo 5 V 30 A single-channel modules on hand (`docs/2026-10-30-user-confirmed-owned-hardware.md`); `carrier_77603` holds them in strap bays B1/B2. Board outline/hole pitch remains unverified, so the bays grip any box within their range. |
+| Other electronics/sensors | Carrier SKU, outline, terminals and mounting patterns are not established for the bought PCA9685, buck, ZED-F9P, BNO085, VL53L0X/BME280 carriers or antenna. Sensor blanks are explicitly drill-to-fit; the enclosure internals are the bolt-free `carrier_77603` carrier and carriers (`carrier_77603/README.md`). The INA3221 module is also unknown, so it has a capacity holder there, `ina_cradle` on the compute tower's clamp: any board 22–32 × 30–38.6 mm (Adafruit #6062 38.354 × 22.86 from its board file, CJMCU-3221 38.3 × 31.7 vendor listing, 30 × 26 breakouts), PCB 1.0–1.6 mm, held flat by plastic lips on its long edges (1.2 mm on the fixed jaw, 0.8 mm under the shoe), each kept ≥ 0.4 mm from the board's parts; the Adafruit fits with its terminal-block edge on the jaw and its header (soldered, Dupont plugged) under the shoe. |
 | Glands, vent, nuts | Ø15.5 PG9 and Ø12.5 M12 cutouts are provisional clearances. Verify actual thread diameter, shoulder, panel-thickness range and locknut access. M4 nut pockets are accessible hex pockets; no unknown heat-set insert geometry. |
 
 Vendor drawings lack manufacturing tolerances. The 0.2–0.5 mm diametral allowances are FDM starting
@@ -89,7 +93,7 @@ CAD files. Never print an assembly view as one fused part.
 
 | STL | Qty | Use / hardware |
 |---|---:|---|
-| `arm_layer_center` | 1 | Sandwich panel matching the box flange and tongue, with hitch/auxiliary holes, four M4 box-mount holes (those bolts also clamp the one-piece `control_77603` chassis), three provisional gland passages, camera-tower foot holes and side-arm bolt ears. Measure the actual hitch plate; current dimensions are schematic. |
+| `arm_layer_center` | 1 | Sandwich panel matching the box flange and tongue, with hitch/auxiliary holes, four M4 box-mount holes (those bolts also clamp the one-piece `carrier_77603` carrier), three provisional gland passages, camera-tower foot holes and side-arm bolt ears. Measure the actual hitch plate; current dimensions are schematic. |
 | `arm_layer_left`, `arm_layer_right` | 1 each | 50 × 70 mm hollow columns with three inboard pads, a 60 × 70 mm solid root with four side-loaded M6 steel nuts, and a flanged/spigoted head joint at local t=355 mm. Print lying flat; inspect nut access. |
 | `arm_head_left`, `arm_head_right` | 1 each | Heads carrying the **lateral** six-hole land for the RDS51150 stationary rear bracket on a rib raised 228.6 mm above the measured station (each head prints 403 mm tall, leaning on its 88 mm flange; use a brim); four-M6 flanged joint. All six photo-derived Ø2.9 slots (±0.4 mm trim) and the Ø13.5 rear opening pass through the **whole** rib and 6 mm land, so each M2.5 through-bolt's washer and nut sit on the exposed flat **inboard X=0 face**. Print mating-face down; keep every slot open. Heads printed before 2026-11-05 sit 5 in lower (9 in before 2026-11-01): do not mix them with the raised ones. |
 | `throttle_arm_head` | 1 | **Replaces `arm_head_right` for the throttle build; do not print both.** The raised right arm head — joint flange, upright rib, servo-face land, six photo-derived Ø2.9 slots (±0.4 mm trim), Ø13.5 rear opening and spigot pocket kept — plus a **shelf under the steering servo** carried by a 45° corbel and 45° wings, with the MG995 **cradle walls printed on the shelf**. Print **mating-face down** like the other arm heads, without support, and keep every slot open. The MG995 drops into the cradle and a one-piece snap keeper clips into windows in the cradle walls; **no new purchased fastener** is specified for this mount. Fit, joint strength and the load path into the mower are **not qualified** — treat the throttle station as an unproven fit prototype. Source: `throttle_77603/throttle_arm_head.scad`. |
@@ -105,7 +109,7 @@ CAD files. Never print an assembly view as one fused part.
 | `throttle_servo_mount` | 0 or 1 | Optional stationary-side fixture; four M6 base slots at nominal 76 × 40 pitch with ±4 mm X travel, and the same six-slot photo-derived rear-bracket pattern and Ø13.5 opening as the arm heads, with OD6 washers/AF5 nuts on its free back face. Installer-selected support, not a Toro panel pattern. |
 | `estop_bracket` | 1 | Ø22 mushroom panel with external gussets and two square U-bolts. |
 | `estop_contact_cover` | 1 | Removable rear guard; four M3 ×12 screws/nuts/washers; downward wire opening and tie slots. Not a sealed switch housing. |
-| `enclosure_body`, `enclosure_lid` | 1 each | Tall serviceable electronics box with an integral rear hitch tongue; common dimensions in `enclosure_common.scad`. The body is unchanged; the lid is reprinted with the two HaLow antenna stations and the GNSS SMA port (§ HaLow antenna port and mount). The electronics inside sit on the removable `control_77603` chassis. |
+| `enclosure_body`, `enclosure_lid` | 1 each | Tall serviceable electronics box with an integral rear hitch tongue; common dimensions in `enclosure_common.scad`. The body is unchanged; the lid is reprinted with the two HaLow antenna stations and the GNSS SMA port (§ HaLow antenna port and mount). The electronics inside sit on the removable `carrier_77603` carrier. |
 | `hitch_gauge` | 1 first | Small coupon for the enclosure tongue's hitch hole. The 20 mm hole in that tongue remains unverified; measure before printing the body. |
 | `camera_tower_base`, `camera_tower_segment`, `camera_tower_backing` | 1 base, N segments, 1 backing | Hollow column below the lower camera; N and length derive from the lower lens datum `tower_height`. Backing is a drilling template for a metal strip. |
 | `camera_tower_extension`, `camera_tower_cap` | 1 each | Exact 304.8 mm flange-to-flange tube above the Pi housing; closed terminal cap above the stereo housing. No cap cable slit or camera-foot mount. |
@@ -143,7 +147,7 @@ Lid: 219 × 178 × 19.5 in print orientation (the two antenna post-socket bosses
 the box). Closed height: 189.5.
 
 **Inside the box.** The Pi 5 + Libre Alta tower and the interface electronics sit on the removable
-chassis in `control_77603/` (see `control_77603/README.md`). It is ONE print: its 3.5 mm plate
+chassis in `carrier_77603/` (see `carrier_77603/README.md`). It is ONE print: its 3.5 mm plate
 (the legacy tray's thickness) lies on the four floor-boss tops under the existing
 box-to-arm-layer M4 bolt heads and washers, exactly where the tray was, so the bolt grip is
 unchanged; there are no added fasteners. Every board and carrier comes off the chassis without
@@ -167,15 +171,15 @@ Assembly Z is measured from the enclosure underside:
    is not assumed compatible with every gland. Three ports accommodate three round cable jackets/bundles
    only if a suitable gland actually seals them; use proper multi-hole inserts for multiple separate wires.
 2. Fit the four M4 box-to-arm-layer bolts UP from under the center layer (head and washer there)
-   through the layer, floor bosses and the `control_77603` chassis plate (3.5 mm, the legacy
+   through the layer, floor bosses and the `carrier_77603` carrier plate (3.5 mm, the legacy
    tray's thickness) into an M4 hex nut set in each chassis collar's mouth, with the chassis empty:
    tightening draws each nut into its crush-rib pocket, where it stays. M4 x 35, one washer under the head (the
    8 mm adapter thickness is included); seal every exterior penetration and verify full nut engagement.
-3. Load the chassis as `control_77603/README.md` describes. Leave terminal screw/driver access,
+3. Load the chassis as `carrier_77603/README.md` describes. Leave terminal screw/driver access,
    connector extraction and cable bend radii; separate high-current loads from logic. **Box
    removal**: undo the four bolts from under the center layer and lift the box off; the nuts stay
    in the chassis and nothing inside is unhooked (`box_bolts_clear_contents`;
-   `control_77603/README.md` § Box removal says why the bolts were flipped).
+   `carrier_77603/README.md` § Box removal says why the bolts were flipped).
 4. Fit the 3 mm cord to the constant-width 3.8 ×2.4 groove. Nominal compression is 20%, nominal area fill
    about 77.5%; centreline perimeter is about **634 mm**, plus trim allowance. Bond the cord ends properly.
 5. Fit twelve M4 hex nuts from the flange underside and twelve M4 screws with flat washers through the lid
@@ -278,7 +282,7 @@ clip uses too) holds it; `enclosure_body.scad` is unchanged.
   printed stands within 10 mm of it, so no water ring forms; tape the SMA joint with self-fusing
   tape as the N joints. The body hex bears on the land inside the counterbore; under the lid a
   Ø16 column to z 160 (hex + heat-shrink) is kept free: it is in `antenna_lid_keepout()`, which the
-  `control_77603` probes use. It stands 0.4 mm off the lid's y 52 rib and the Pi PCA9685's servo
+  `carrier_77603` probes use. It stands 0.4 mm off the lid's y 52 rib and the Pi PCA9685's servo
   plugs.
 - **Why there.** The jumper leaves the bulkhead straight down (heat-shrink end z 161.1), below the
   clip's plug barrels (z ~176), so it must U-turn (R7; 6.8 mm published minimum for 1.13 mm cable)
@@ -287,7 +291,7 @@ clip uses too) holds it; `enclosure_body.scad` is unchanged.
 
 ### SMA service clip (lid separation, owner decision 2026-11-02)
 
-A printed clip (`control_77603/sma_clip.scad`, piece `sma_clip`, one print, no fasteners) snaps onto
+A printed clip (`carrier_77603/carrier_inset.scad`, the jack shelf, one print, no fasteners) snaps onto
 the compute tower's clamp at its front-right corner and rides with it. It holds three SMA-female
 D-flat bulkhead jacks face-up on 3.0 mm lands (the GNSS port's hole, land and data): **JA (25, 3.2)
 Pi HaLow, JB (33.2, 27.6) GNSS, JC (37, 44.5) Alta HaLow**. Each is the end of a short U.FL →
@@ -298,7 +302,7 @@ crossbar key it; the jacks' D-flats key them in the clip, so the plugs' mating t
 (7-10 in-lb, Amphenol RF) never turns a U.FL. Each joint has an 8 mm open-end spanner's swing room
 (±15° within 56 mm, from above) with the lid off, or lifted 100 mm with every lid cable left as
 dressed (no cable enters a room). Details, cable routes and the
-purchase list: `control_77603/README.md` § RF service joints.
+purchase list: `carrier_77603/README.md` § RF service joints.
 
 ### Installing, opening and service
 
@@ -313,7 +317,7 @@ is on the box:
    GNSS: from under the lid, push the jumper's SMA bulkhead thread up through the GNSS D-hole until
    its body hex sits in the counterbore on the land, flat keyed; fit the lock washer and nut on the
    lid top and tighten with an 8 mm spanner.
-3. With the boards loaded and the SMA clip on the tower (INSTALL step 3, `control_77603/README.md`
+3. With the boards loaded and the SMA clip on the tower (INSTALL step 3, `carrier_77603/README.md`
    assembly steps 5-6), hold the lid top up about 100 mm above the seal line. Screw the three
    plugs onto the clip by hand, then snug them with an 8 mm spanner: the +X pigtail onto JA, the GNSS
    jumper onto JB, the −X pigtail onto JC. `antenna_lid_keepout()` is the under-lid envelope. Lay
@@ -381,7 +385,7 @@ mid-height.
 
 **To confirm (owner).** The Heltec carrier's model on the Pi 5 and its SPI chip-select pin
 (GPIO4/9/10/11 per `config/limits.yaml`; the ultrasonics are already disabled for it); whether the
-Waveshare kit's IPEX-to-SMA cable has the D-flat and thread the clip needs (`control_77603/README.md`).
+Waveshare kit's IPEX-to-SMA cable has the D-flat and thread the clip needs (`carrier_77603/README.md`).
 
 ## Hitch sandwich layer and drive arms
 

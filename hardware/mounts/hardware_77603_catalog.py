@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 THROTTLE = "throttle_77603"
-CONTROL = "control_77603"
+CARRIER = "carrier_77603"
 
 HORN_RADIUS_MIN_MM = 12.0  # mirrors horn_radius_min_mm in parameters.scad
 HORN_RADIUS_DEFAULT_MM = 18.0  # mirrors horn_radius_default_mm in parameters.scad
@@ -304,76 +304,34 @@ VARIANT_PIECES = (
     ),
 )
 
-CONTROL_PIECES = (
-    # Everything inside the legacy enclosure body (box and lid unchanged). ONE chassis print
-    # (the old base is merged into its plate) is clamped on the four boss tops by the box's
-    # four existing M4 bolts; every carrier hangs on its molded cleats and every signal board
-    # sits in a keyed, labelled slot. No fasteners are added. Probes:
-    # control_77603/control_checks.scad.
+CARRIER_PIECES = (
+    # Everything inside the legacy enclosure body (box and lid unchanged): ONE print-in-place
+    # carrier that prints flat and folds up (base, back panel, two wings on cone-pin hinges),
+    # locked with eight M3 screws; every board on risers or slotted rails. Its checks are
+    # carrier_77603/probe_carrier.py (fold sweep with the boards on, CSG probes in the box).
     Piece(
-        "chassis",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("chassis"),
-        orientation="plate on the bed, panels vertical",
-        note="167 x 124.5 x 154.5 one-piece frame: 3.5 mm plate (the legacy tray under the "
-        "four M4 bolt heads, grip length unchanged), ribbed; -Y/-X/+X panels with molded "
-        "cleat strips, three keyed signal-board slots and embossed labels; tower seat",
+        "carrier_inset_print",
+        f"{CARRIER}/carrier_inset.scad",
+        {"part": "print"},
+        orientation="flat as exported, every riser up; print the two tall posts slowly",
+        note="one job, four hinged bodies; free the hinges, mount every board flat, fold the "
+        "wings then the back panel, lock with eight M3 x 10; hinge release, pilots, slot "
+        "threads and vibration retention unqualified: print carrier_coupon first",
+        bodies=4,
     ),
     Piece(
-        "tower_rack",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("tower_rack"),
-        orientation="shelf on the bed",
-        note="Pi 5 stack (Active Cooler, AI HAT+, LC29H, HaLow HAT) over the Alta stack, "
-        "anchored by the kit M2.5 standoffs into pilots in four filleted bosses; locks on two "
-        "mushroom studs plus the chassis' sprung nub",
-    ),
-    Piece(
-        "tower_cap",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("tower_cap"),
-        orientation="upside down, frame top on the bed, fingers up",
-        note="cap frame over both stacks, snapped onto the rack's posts; kit standoffs act as "
-        "spacers only",
-    ),
-    Piece(
-        "strap_bay",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("strap_bay"),
-        quantity=6,
-        orientation="upright as installed",
-        note="print-in-place strap bar for the converters and relays (sizes unknown): box "
-        "18-43.6 wide x 16.5-26.5 deep; strap and pawl holding unqualified",
+        "carrier_coupon",
+        f"{CARRIER}/carrier_inset.scad",
+        {"part": "coupon"},
+        note="bench coupon: one hinge with its stop and lock block, three risers, a slotted "
+        "rail and a nut collar",
         bodies=2,
     ),
     Piece(
-        "harness_clamp",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("harness_clamp"),
-        orientation="upright as installed",
-        note="print-in-place strap bar for the automotive harness bundle, 8-26 mm",
-        bodies=2,
-    ),
-    Piece(
-        "ina_cradle",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("ina_cradle"),
-        orientation="upside down, jaw lips and bar top on the bed",
-        note="snaps onto the tower cap frame; print-in-place ratchet jaw holds an INA3221 "
-        "board flat (22-32 x 30-38.6, PCB 1.0-1.6: Adafruit #6062, CJMCU-3221, 30 x 26 "
-        "breakouts) on 1.2 / 0.8 mm plastic lips kept >= 0.4 mm from its parts; holding "
-        "force and vibration retention unqualified",
-        bodies=2,
-    ),
-    Piece(
-        "sma_clip",
-        f"{CONTROL}/board_carriers.scad",
-        _carrier("sma_clip"),
-        orientation="upside down, plate top on the bed",
-        note="snaps onto the tower cap's front-right corner (jaws over both finger bands, leaf "
-        "under the crossbar); holds the three tower-side SMA-F D-flat bulkhead jacks face-up for "
-        "the lid's plugs (8 mm spanner); clamping force, torque capacity and vibration "
-        "retention unqualified",
+        "carrier_fit_plate",
+        f"{CARRIER}/carrier_inset.scad",
+        {"part": "fit_plate"},
+        note="hole-pattern plate for the Pi 5 / Alta, a PCA9685 and the Pololu #2806",
     ),
 )
 
@@ -410,7 +368,7 @@ ANTENNA_PIECES = (
 
 
 PARTS_77603: tuple[Piece, ...] = (
-    MOUNT_PIECES + ROD_PIECES + U_PIECES + VARIANT_PIECES + CONTROL_PIECES + ANTENNA_PIECES
+    MOUNT_PIECES + ROD_PIECES + U_PIECES + VARIANT_PIECES + CARRIER_PIECES + ANTENNA_PIECES
 )
 
 # ---- Scene list ----------------------------------------------------------------------
@@ -509,30 +467,6 @@ VIEWS_77603: tuple[Scene, ...] = (
         f"{THROTTLE}/throttle_u_fitting.scad",
         _u("assembly"),
         "0,0,31,55,0,25,200",
-    ),
-    Scene(
-        "electronics_packaging",
-        f"{CONTROL}/assemblies.scad",
-        {"assembly": "electronics_packaging"},
-        "0,0,95,58,0,35,560",
-    ),
-    Scene(
-        "electronics_contents",
-        f"{CONTROL}/assemblies.scad",
-        {"assembly": "electronics_contents"},
-        "0,0,95,60,0,215,560",
-    ),
-    Scene(
-        "electronics_exploded",
-        f"{CONTROL}/assemblies.scad",
-        {"assembly": "electronics_exploded"},
-        "0,0,170,65,0,215,900",
-    ),
-    Scene(
-        "electronics_lid_lifted",
-        f"{CONTROL}/assemblies.scad",
-        {"assembly": "electronics_lid_lifted"},
-        "0,0,185,58,0,35,1080",
     ),
     Scene(
         "lid_antennas",
@@ -806,121 +740,6 @@ _ROD = f"{THROTTLE}/rod_checks.scad"
 _SPANS = (940, 1066.8, 1200)
 _SHIFTS = ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1.5], [0, 0, -1.5])
 
-_CTL = f"{CONTROL}/control_checks.scad"
-# Single-run checks inside the enclosure: chassis, tower, boards and keep-outs.
-_CTL_EMPTY = (
-    "chassis_clear_body",
-    "chassis_clear_bolts",
-    "box_nuts_ribs_only",
-    "box_bolts_clear_contents",
-    "contents_clear_keepouts",
-    "contents_clear_body",
-    "contents_clear_lid",
-    "patch_clear",
-    "pigtails_clear",
-    "lid_bulkheads_clear",
-    "tower_leads_clear",
-    "gnss_jack_clear",
-    "port_room_clear",
-    "tower_clear_chassis",
-    "tower_lowered_clear",
-    "boards_clear_tower",
-    "signal_boards_clear",
-    "ina_cradle_clear_clamp",
-    "ina_clear_others",
-    "ina_access_clear",
-    "sc_clip_clear_clamp",
-    "sc_clip_clear_tower",
-    "stack_anchor_fits",
-    "stack_margin_clear",
-    "cap_clear_tower",
-)
-_CTL_CONTACT = (
-    "chassis_seats_on_bosses",
-    "box_nuts_seat",
-    "box_nuts_gripped",
-    "tower_seats_on_chassis",
-    "tower_studs_hold",
-    "tower_lock_blocks",
-    "stack_on_bosses",
-    "cap_seats_on_tower",
-    "ina_cradle_seats",
-    "ina_hooks_hold",
-    "sc_clip_seats",
-    "sc_clip_retained",
-)
-# (check, expect, number of `idx` stations): carriers 0-6 are the six strap bays and the harness
-# clamp; bays/harness 0-1 are the minimum and maximum box or bundle; boards 0-2 the PCA9685s and
-# the Pololu (slot side probes: 2 x board + side, side 0 -x / 1 +x); headers 0-3 the stack's
-# header joints; stack anchors 0-3 the four kit standoffs' threads in the rack's boss pilots;
-# cap fingers 0-3 the -v post, +v post and the two back strips (each holds on its own); patch
-# plugs 0-1 the Pi and Alta RJ45 ends of the Ethernet patch; INA3221 cradle: boards 0-1 the
-# smallest and largest board of its capacity, saddle 0-1 the +x and -x stops, lift 0-1 the
-# seated and the slid (tower-removal) pose; Adafruit #6062 0-1 the frame (jaw) and the bar
-# (shoe). The cap is FIXED (the old clamp's ratchet and its -12 / 0 / +3 mm travel are gone),
-# so ina_travel_clear and sc_clip_clear each run once, on the seated cap. RF service joints
-# (joint 0 Pi HaLow, 1 GNSS, 2 Alta HaLow): lead/cable reaches 0-5 = 2 x joint + end (0 board
-# or lid end, 1 clip jack or plug barrel); SMA clip keyed 0-5 the +x/-x/+y/-y shifts and +-1
-# degree turns; jack probes 0-2 the joints; spanner sweeps 0-2 lid off, 3-5 lid lifted 100 mm;
-# lift 0-1 seated and slid; lid cables lifted 0-2 the cables.
-_CTL_INDEXED = (
-    ("patch_plug_seats", "contact", 2),
-    ("lid_cable_reaches", "contact", 6),
-    ("tower_lead_reaches", "contact", 6),
-    ("header_engages", "contact", 4),
-    ("stack_anchor_engages", "contact", 4),
-    ("cap_retained", "contact", 4),
-    ("carrier_hook_seats", "contact", 7),
-    ("carrier_latch_under_land", "contact", 7),
-    ("carrier_nominal_clear", "empty", 7),
-    ("carrier_clear_others", "empty", 7),
-    ("bay_holds_box", "contact", 2),
-    ("bay_pawls_bear", "contact", 2),
-    ("harness_holds_bundle", "contact", 2),
-    ("harness_pawls_bear", "contact", 2),
-    ("bay_strap_clear", "empty", 2),
-    ("bay_box_clear_frame", "empty", 2),
-    ("harness_strap_clear", "empty", 2),
-    ("signal_board_captured", "contact", 3),
-    ("slot_key_rejects", "contact", 3),
-    ("slot_latch_holds", "contact", 3),
-    ("slot_side_held", "contact", 6),
-    ("slot_pull_held", "contact", 3),
-    ("slot_removal_clear", "empty", 3),
-    ("ina_saddle_locates", "contact", 2),
-    ("ina_board_clear_frame", "empty", 2),
-    ("ina_board_clear_bar", "empty", 2),
-    ("ina_jaw_holds", "contact", 2),
-    ("ina_shoe_holds", "contact", 2),
-    ("ina_bar_preloads", "contact", 2),
-    ("ina_bar_clear", "empty", 2),
-    ("ina_pawls_bear", "contact", 2),
-    ("ina_travel_clear", "empty", 1),
-    ("ina_lift_clear", "empty", 2),
-    ("ina_adafruit_clear", "empty", 2),
-    ("ina_adafruit_held", "contact", 2),
-    ("sc_clip_keyed", "contact", 6),
-    ("sc_jack_fit", "empty", 3),
-    ("sc_hex_bears", "contact", 3),
-    ("sc_dflat_keys", "contact", 3),
-    ("sc_seat_contact", "contact", 3),
-    ("sc_seat_backed", "empty", 3),
-    ("sc_clip_clear", "empty", 1),
-    ("sc_sweep_clear", "empty", 6),
-    ("lid_cables_lifted_clear", "empty", 3),
-    ("sc_lift_clear", "empty", 2),
-)
-CONTROL_PROBES: tuple[Probe, ...] = (
-    *(Probe(c, "empty", ({"check": c},), source=_CTL) for c in _CTL_EMPTY),
-    # The embossed label glyphs against every part in the box: a genuinely slow CGAL run.
-    Probe("labels_clear", "empty", ({"check": "labels_clear"},), timeout_s=900, source=_CTL),
-    *(Probe(c, "contact", ({"check": c},), source=_CTL) for c in _CTL_CONTACT),
-    *(
-        Probe(c, e, tuple({"check": c, "idx": i} for i in range(n)), source=_CTL)
-        for c, e, n in _CTL_INDEXED
-    ),
-)
-
 # Unit pushes along +-X, +-Y, +-Z (snap-leg captivity probes).
 _UNIT_SHIFTS = ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1])
 # Horn pushes against the cradle: 0.9 mm in plan (inside the 0.2 mm channel gap plus the arm's
@@ -937,7 +756,6 @@ _CRADLE_LEGS = ([2, 1], [2, -1], [3, 1], [3, -1])
 
 PROBES_77603: tuple[Probe, ...] = (
     *ANTENNA_PROBES,
-    *CONTROL_PROBES,
     # Each entry names a branch that ACTUALLY EXISTS in throttle_77603/fit_checks.scad.
     # A label that matches no branch renders nothing, so the expectation would be tested
     # against an empty scene -- a false pass. Keep this list in lockstep with the file.

@@ -71,13 +71,9 @@ carrier is the step-1 coupon. A kit is the carrier (or PIP) + one clip; E is car
 
 | Piece | Qty | Orientation | Notes |
 |---|---:|---|---|
-| `chassis` | 1 | plate on the bed, panels vertical | 167 × 124.5 × 154.5; the largest print; one piece (the old base is merged into it); the four collars on its plate hold the box nuts |
-| `tower_rack` | 1 | shelf on the bed | the Alta + Pi 5 stack anchors on its four bosses with the kit standoffs |
-| `tower_cap` | 1 | upside down, frame top on the bed, fingers up | snaps onto the rack's posts and back wall |
-| `strap_bay` | 6 | upright as installed (PIP 2) | B1–B6: two relays and four converters; print ONE first and try the largest converter in it |
-| `harness_clamp` | 1 | upright as installed (PIP 2) | the automotive harness bundle, 8–26 mm |
-| `ina_cradle` | 1 | upside down, jaw lips and bar top on the bed (PIP 2) | INA3221 board 22–32 × 30–38.6 mm |
-| `sma_clip` | 1 | upside down, plate top on the bed | the three tower-side SMA jacks |
+| `carrier_coupon` | 1 | flat as exported (PIP 2) | print FIRST: one hinge with its stop and lock block, three risers, a slotted rail and a nut collar; try every screw in it |
+| `carrier_fit_plate` | 1 | flat | lay the Pi 5 / Alta, a PCA9685 and the Pololu on their outlines and look through the holes |
+| `carrier_inset_print` | 1 | flat as exported, every riser up (PIP 4) | 387 × 258 × 141; the whole carrier in one job: base, back panel and two wings on printed hinges; mount every board flat, fold, lock with eight M3 × 10 (`carrier_77603/README.md`) |
 
 ## 6. Lid antennas (reprinted lid)
 
@@ -99,6 +95,6 @@ Printable inventory.
 ## Box bolts (changed 2026-11-03)
 
 The four M4 box bolts are flipped: head + washer under the arm layer, nut in a crush-rib collar on
-the `chassis` plate. Fit the nuts once with the chassis empty (drop each into its collar's mouth; its bolt draws it in); after
+the carrier's base plate. Fit the nuts once with the carrier empty (drop each into its collar's mouth; its bolt draws it in); after
 that the box comes off by undoing the four bolts from below, with nothing inside unhooked. M4 x 35,
-one washer under the head (`control_77603/README.md` § Bolts kept).
+one washer under the head (`carrier_77603/README.md`).

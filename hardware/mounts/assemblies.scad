@@ -5,7 +5,7 @@ include <enclosure_common.scad>
 use <enclosure_body.scad>
 use <enclosure_lid.scad>
 use <antenna_mount.scad>
-use <control_77603/chassis.scad>
+use <carrier_77603/carrier_inset.scad>
 use <hitch_arm_layer.scad>
 use <lapbar_four_bolt_clamp.scad>
 use <pushrod.scad>
@@ -263,13 +263,11 @@ else if (assembly == "tower_base") {
 else if (assembly == "overview") enclosure_mounted();
 else if (assembly == "lid_antennas") lid_antennas();
 else if (assembly == "enclosure") {
-    // -Y half cut away: the control_77603 chassis base clamped on the floor bosses by the
-    // box-to-arm-layer M4 bolts, the removable chassis seated on it, and the lid lifted 45 mm.
-    // The boards and carriers are drawn by control_77603/assemblies.scad.
+    // -Y half cut away: the folded carrier_77603 carrier inset clamped on the floor bosses by
+    // the box-to-arm-layer M4 bolts, and the lid lifted 45 mm.
     color(c_frame) difference() { enclosure_body(); translate([-150,-150,box_floor+0.1]) cube([300,150,box_top+10]); }
     for(p=tray_fixings) color(c_steel) translate([p[0],p[1],-layer_t-2]) cylinder(d=4,h=tray_bottom_z+layer_t+6);
-    color(c_blue) chassis_base();
-    color(c_print) chassis();
+    color(c_print) carrier();
     color(c_frame) translate([0,0,45]) enclosure_lid_closed();
 }
 else if (assembly == "estop") { color(c_print) estop_bracket(); color(c_blue) estop_cover_placed(); }
