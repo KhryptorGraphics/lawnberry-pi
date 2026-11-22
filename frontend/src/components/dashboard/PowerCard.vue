@@ -56,9 +56,9 @@ defineProps<{
  * DashboardView.vue if either changes.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -69,8 +69,8 @@ defineProps<{
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -81,9 +81,10 @@ defineProps<{
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #666;
+  background: var(--status-unknown);
   box-shadow: 0 0 15px currentColor;
   animation: pulse 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes pulse {
@@ -92,18 +93,18 @@ defineProps<{
 }
 
 .status-indicator.active, .power-indicator.active {
-  background: #00ff00;
-  color: #00ff00;
+  background: var(--status-ok);
+  color: var(--status-ok);
 }
 
 .metric-value {
   font-size: 2rem;
   font-weight: 900;
-  color: #00ffff;
-  font-family: 'Orbitron', 'Courier New', monospace;
+  color: var(--signal-cyan);
+  font-family: var(--font-display);
   text-shadow:
-    0 0 20px rgba(0, 255, 255, 0.8),
-    0 0 40px rgba(0, 255, 255, 0.4),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha))),
+    0 0 40px rgb(var(--cyan-rgb) / calc(0.4 * var(--glow-alpha))),
     0 2px 4px rgba(0, 0, 0, 0.8);
   margin-bottom: 0.8rem;
   letter-spacing: 3px;
@@ -118,9 +119,10 @@ defineProps<{
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   opacity: 0.6;
   animation: metricUnderline 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes metricUnderline {
@@ -130,7 +132,7 @@ defineProps<{
 
 .metric-value .unit {
   font-size: 1.5rem;
-  color: #ffff00;
+  color: var(--status-warn);
 }
 
 /* Power-card-specific rules (moved verbatim from DashboardView.vue). */
@@ -145,13 +147,13 @@ defineProps<{
   position: relative;
   width: 160px;
   height: 70px;
-  border: 2px solid rgba(0, 255, 255, 0.6);
+  border: 2px solid rgb(var(--cyan-rgb) / 0.6);
   border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: rgba(0, 20, 40, 0.6);
-  box-shadow: inset 0 0 20px rgba(0, 255, 255, 0.2);
+  box-shadow: inset 0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .battery-shell {
@@ -162,7 +164,7 @@ defineProps<{
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  background: linear-gradient(135deg, rgba(0, 255, 255, 0.1), rgba(0, 100, 150, 0.3));
+  background: linear-gradient(135deg, rgb(var(--cyan-rgb) / 0.1), rgba(0, 100, 150, 0.3));
 }
 
 .battery-shell::after {
@@ -170,16 +172,16 @@ defineProps<{
   position: absolute;
   inset: 6px;
   border-radius: 4px;
-  background: rgba(0, 255, 255, 0.08);
+  background: rgb(var(--cyan-rgb) / 0.08);
 }
 
 .battery-percentage {
   position: relative;
   font-size: 1.8rem;
   font-weight: 700;
-  color: #00ffff;
+  color: var(--signal-cyan);
   z-index: 1;
-  text-shadow: 0 0 12px rgba(0, 255, 255, 0.7);
+  text-shadow: 0 0 12px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .battery-terminal {
@@ -189,9 +191,9 @@ defineProps<{
   transform: translateY(-50%);
   width: 12px;
   height: 24px;
-  background: rgba(0, 255, 255, 0.6);
+  background: rgb(var(--cyan-rgb) / 0.6);
   border-radius: 3px;
-  box-shadow: 0 0 12px rgba(0, 255, 255, 0.5);
+  box-shadow: 0 0 12px rgb(var(--cyan-rgb) / calc(0.5 * var(--glow-alpha)));
 }
 
 .power-metrics {
@@ -210,12 +212,12 @@ defineProps<{
 }
 
 .power-metrics .metric-label {
-  color: rgba(0, 255, 255, 0.7);
+  color: rgb(var(--cyan-rgb) / 0.7);
   text-transform: uppercase;
 }
 
 .power-metrics .metric-value {
-  color: #ffff00;
+  color: var(--status-warn);
   font-weight: 600;
   font-size: 1.25rem;
 }

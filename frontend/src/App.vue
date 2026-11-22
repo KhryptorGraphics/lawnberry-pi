@@ -1,18 +1,23 @@
 <template>
-  <div id="app" class="retro-app">
-    <div class="retro-grid-bg" />
+  <div class="retro-app" :data-telemetry="freshness.state" :data-mode="systemStore.dataMode">
+    <div class="retro-grid-bg" aria-hidden="true" />
     <TopProgress />
     <header class="app-header">
       <a class="skip-link" href="#main-content">Skip to content</a>
-      <nav class="navbar">
+      <nav class="navbar" aria-label="Primary">
         <div class="nav-brand">
-          <img :src="logoUrl" alt="LawnBerry Pi" class="logo">
-          <h1 class="retro-title">LawnBerry Pi v2</h1>
+          <img :src="logoUrl"
+               alt=""
+               class="logo"
+               width="40"
+               height="40"
+          >
+          <span class="retro-title">LawnBerry Pi</span>
         </div>
         <button
           class="nav-hamburger"
           type="button"
-          aria-label="Toggle navigation menu"
+          aria-label="Menu"
           :aria-expanded="navOpen"
           aria-controls="primary-nav-links"
           @click="navOpen = !navOpen"
@@ -25,117 +30,163 @@
           :class="{ open: navOpen }"
           @click="navOpen = false"
         >
-          <router-link to="/" class="nav-link">Dashboard</router-link>
-          <router-link v-if="platform !== 'tractor'" to="/control" class="nav-link">Control</router-link>
-          <router-link v-if="platform !== 'mower'" to="/tractor" class="nav-link">Tractor</router-link>
-          <router-link to="/maps" class="nav-link">Maps</router-link>
-          <router-link to="/planning" class="nav-link">Planning</router-link>
-          <router-link to="/mission-planner" class="nav-link">Mission Planner</router-link>
-          <router-link to="/ai" class="nav-link">AI</router-link>
-          <router-link to="/telemetry" class="nav-link">Telemetry</router-link>
-          <router-link to="/rtk" class="nav-link">RTK</router-link>
-          <router-link to="/docs" class="nav-link">📚 Docs</router-link>
-          <router-link to="/settings" class="nav-link">Settings</router-link>
+          <router-link
+            v-for="item in NAV_ITEMS"
+            :key="item.path"
+            :to="item.path"
+            class="nav-link"
+          >
+            {{ item.name }}
+          </router-link>
         </div>
-        <div class="nav-user">
-          <button class="theme-toggle" :title="`Theme: ${theme}`" @click="toggleTheme">
-            {{ theme === 'pro' ? '🌗 Pro' : '💾 Retro' }}
+        <div class="nav-user" :class="{ open: navOpen }">
+          <button
+            class="theme-toggle"
+            type="button"
+            :aria-pressed="theme === 'pro'"
+            title="High-contrast display for bright sunlight"
+            @click="toggleTheme"
+          >
+            Sunlight
           </button>
           <UserMenu v-if="user" />
           <router-link v-else to="/login" class="login-link">Sign In</router-link>
         </div>
       </nav>
     </header>
-    
+
     <main id="main-content" class="app-main">
-      <ToastHost />
-      <ConfirmDialog />
-      <CommandPalette />
       <router-view />
     </main>
-    
-    <footer class="app-footer">
-      <div class="status-bar">
-        <div class="system-status" :class="systemStatus">
-          <span class="status-indicator" />
-          System: {{ systemStatus }}
-        </div>
-        <div class="connection-status" :class="connectionStatus">
-          <span class="status-indicator" />
-          Connection: {{ connectionStatus }}
-        </div>
+
+    <ToastHost />
+    <ConfirmDialog />
+    <CommandPalette />
+
+    <!--
+      The dock is sticky to the bottom of the viewport on every route and sits
+      above every menu and modal (--z-dock), so the E-stop is never covered.
+    -->
+    <footer
+      ref="dockRef"
+      class="app-dock"
+    >
+      <div class="dock-inner">
+        <StatusBar
+          :connection="systemStore.connectionStatus"
+          :data-mode="systemStore.dataMode"
+          :estop-latched="tractorStore.estopLatched"
+          :freshness="freshness"
+        />
+        <EStopControl />
       </div>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAuthStore } from './stores/auth'
 import { useSystemStore } from './stores/system'
+import { useTractorStore } from './stores/tractor'
 import { usePreferencesStore } from './stores/preferences'
 import UserMenu from './components/UserMenu.vue'
 import ToastHost from './components/ToastHost.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import TopProgress from './components/TopProgress.vue'
-import logoUrl from '@/assets/logo.png'
+import StatusBar from './components/shell/StatusBar.vue'
+import EStopControl from './components/shell/EStopControl.vue'
+import { NAV_ITEMS } from './router/nav'
+import { telemetryFreshness } from './utils/freshness'
+import logoUrl from '@/assets/logo.webp'
 
 const authStore = useAuthStore()
 const systemStore = useSystemStore()
+const tractorStore = useTractorStore()
 const preferencesStore = usePreferencesStore()
 const navOpen = ref(false)
+
+// Overlays stop above the dock (see --dock-height users); its height changes
+// with the viewport and with the E-stop banner, so it is measured, not assumed.
+const dockRef = ref<HTMLElement | null>(null)
+let dockObserver: ResizeObserver | null = null
 
 preferencesStore.ensureInitialized()
 
 const user = computed(() => authStore.user)
-const systemStatus = computed(() => systemStore.status)
-const connectionStatus = computed(() => systemStore.connectionStatus)
-// Fail open: while 'unknown' (boot fetch in flight, or it failed), both
-// /control and /tractor render — see useSystemStore.fetchPlatform().
-const platform = computed(() => systemStore.platform)
 
-const theme = computed({
-  get: () => (document.documentElement.getAttribute('data-theme') || 'retro'),
-  set: (val: string) => document.documentElement.setAttribute('data-theme', val)
-}) as any
+// Telemetry freshness: a clock that ticks even when no message arrives, so a
+// stalled feed visibly ages instead of freezing on its last "live" reading.
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval> | null = null
+const freshness = computed(() =>
+  telemetryFreshness(systemStore.lastTelemetryAt, now.value, systemStore.wsConnected)
+)
+
+// 'retro' is the Neon Field Terminal; 'pro' is the Sunlight variant. Both are
+// token sets in assets/theme.css. Read before first paint to avoid a flash.
+function readTheme(): 'retro' | 'pro' {
+  try {
+    return localStorage.getItem('lb_theme') === 'pro' ? 'pro' : 'retro'
+  } catch {
+    return 'retro' // localStorage may be unavailable (private mode)
+  }
+}
+const theme = ref<'retro' | 'pro'>(readTheme())
+document.documentElement.setAttribute('data-theme', theme.value)
+
 function toggleTheme() {
-  const next = theme.value === 'pro' ? 'retro' : 'pro'
-  theme.value = next
-  try { localStorage.setItem('lb_theme', next) } catch {
+  theme.value = theme.value === 'pro' ? 'retro' : 'pro'
+  document.documentElement.setAttribute('data-theme', theme.value)
+  try {
+    localStorage.setItem('lb_theme', theme.value)
+  } catch {
     // ignore: localStorage may be unavailable (private mode, quota)
   }
 }
 
+const activityEvents = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart']
+const handleActivity = () => authStore.updateActivity()
+
 onMounted(async () => {
-  // Initialize system store
+  clock = setInterval(() => {
+    now.value = Date.now()
+  }, 500)
+
+  // Track user activity for session management
+  activityEvents.forEach((event) => {
+    document.addEventListener(event, handleActivity, { passive: true })
+  })
+
+  if (dockRef.value && typeof ResizeObserver !== 'undefined') {
+    dockObserver = new ResizeObserver(([entry]) => {
+      const height = Math.ceil(entry.target.getBoundingClientRect().height)
+      document.documentElement.style.setProperty('--dock-height', `${height}px`)
+    })
+    dockObserver.observe(dockRef.value)
+  }
+
   systemStore.initialize()
+  // First paint of the E-stop latch; the store's telemetry.tractor subscription
+  // keeps it current afterwards.
+  tractorStore.fetchState().catch(() => undefined)
   await preferencesStore.syncWithServer()
-  
+
   // Validate user session on app start
   if (authStore.token) {
     await authStore.validateSession()
   }
-  
-  // Track user activity for session management
-  const activityEvents = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart']
-  
-  const handleActivity = () => {
-    authStore.updateActivity()
-  }
-  
-  activityEvents.forEach(event => {
-    document.addEventListener(event, handleActivity, { passive: true })
-  })
-  // Restore theme
-  try { const saved = localStorage.getItem('lb_theme'); if (saved) theme.value = saved } catch {
-    // ignore: localStorage may be unavailable (private mode, quota)
-  }
+})
+
+onBeforeUnmount(() => {
+  if (clock) clearInterval(clock)
+  dockObserver?.disconnect()
+  activityEvents.forEach((event) => document.removeEventListener(event, handleActivity))
 })
 </script>
 
 <style scoped>
-/* Skip link accessibility */
 .skip-link {
   position: absolute;
   left: -9999px;
@@ -148,35 +199,40 @@ onMounted(async () => {
   position: static;
   width: auto;
   height: auto;
-  padding: .5rem 1rem;
-  background: #00ffff;
-  color: #000;
-  border-radius: 6px;
+  padding: 0.5rem 1rem;
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
+  border-radius: var(--radius-md);
 }
-/* 1980s Techno Theme */
+
+/* Neon Field Terminal chrome */
 .retro-app {
-  background: #0a0a0a;
-  color: #00ffff;
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
-  font-family: 'Courier New', 'Consolas', monospace;
+  min-height: 100dvh;
+  background: var(--surface-0);
+  color: var(--text-signal);
+  font-family: var(--font-mono);
   position: relative;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden would turn this into the scroll container and
+     break the sticky dock. */
+  overflow-x: clip;
 }
 
 .retro-grid-bg {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-image: 
-    linear-gradient(rgba(0, 255, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 255, 255, 0.08) 1px, transparent 1px),
-    radial-gradient(circle at 25% 25%, rgba(255, 0, 255, 0.05) 0%, transparent 50%),
-    radial-gradient(circle at 75% 75%, rgba(0, 255, 255, 0.05) 0%, transparent 50%);
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(var(--cyan-rgb) / 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.08) 1px, transparent 1px),
+    radial-gradient(circle at 25% 25%, rgb(var(--magenta-rgb) / calc(0.05 * var(--glow-alpha))) 0%, transparent 50%),
+    radial-gradient(circle at 75% 75%, rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha))) 0%, transparent 50%);
   background-size: 40px 40px, 40px 40px, 200px 200px, 300px 300px;
-  z-index: -1;
+  z-index: 0;
+  pointer-events: none;
   animation: gridPulse 6s ease-in-out infinite, gridShift 20s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes gridShift {
@@ -190,12 +246,12 @@ onMounted(async () => {
 }
 
 .app-header {
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d1b69 50%, #0d0d0d 100%);
-  color: #00ffff;
-  padding: 0;
-  box-shadow: 0 4px 20px rgba(0, 255, 255, 0.3);
-  border-bottom: 2px solid #00ffff;
+  background: var(--surface-chrome);
+  color: var(--text-signal);
+  box-shadow: 0 4px 20px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha)));
+  border-bottom: 2px solid var(--border-signal);
   position: relative;
+  z-index: var(--z-nav);
 }
 
 .app-header::before {
@@ -205,8 +261,16 @@ onMounted(async () => {
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, #00ffff, #ff00ff, #00ffff, transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--signal-cyan),
+    rgb(var(--magenta-rgb) / var(--glow-alpha)),
+    var(--signal-cyan),
+    transparent
+  );
   animation: neonSweep 3s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes neonSweep {
@@ -216,47 +280,45 @@ onMounted(async () => {
 
 .navbar {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'brand links user';
   align-items: center;
-  padding: 0.5rem 1rem; /* tighter padding to fit more links */
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   max-width: 1400px;
   margin: 0 auto;
-  position: relative;
-  /* Ensure navbar content stays above dropdown overlays from user menu */
-  z-index: 1200;
-  gap: 0.75rem; /* reduce gaps between columns */
 }
 
 .nav-brand {
+  grid-area: brand;
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.75rem;
+  min-width: 0;
 }
 
 .logo {
-  height: 40px; /* smaller logo */
-  width: auto;
-  filter: drop-shadow(0 0 10px #00ffff);
-  animation: logoGlow 2s ease-in-out infinite alternate;
-}
-
-@keyframes logoGlow {
-  from { filter: drop-shadow(0 0 10px #00ffff); }
-  to { filter: drop-shadow(0 0 20px #00ffff) drop-shadow(0 0 30px #ff00ff); }
+  height: 40px;
+  width: 40px;
+  border-radius: var(--radius-sm);
+  filter: drop-shadow(0 0 10px rgb(var(--cyan-rgb) / var(--glow-alpha)));
 }
 
 .retro-title {
   margin: 0;
-  font-size: 1.4rem; /* reduce title size */
+  font-size: var(--text-title);
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 2px; /* tighter */
-  background: linear-gradient(45deg, #00ffff, #ff00ff, #00ffff);
+  letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
+  /* The brand title's cyan–magenta gradient is a documented signature (DESIGN.md). */
+  background: linear-gradient(45deg, var(--signal-cyan), var(--reactor-magenta), var(--signal-cyan));
   background-size: 200% 200%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   animation: textGlow 3s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes textGlow {
@@ -265,129 +327,122 @@ onMounted(async () => {
 }
 
 .nav-links {
+  grid-area: links;
   display: flex;
-  gap: 0.25rem; /* smaller gap between links */
+  flex-wrap: wrap;
+  gap: 0.25rem;
   justify-content: center;
   min-width: 0;
-  /* Allow nav links to render above overlapping dropdowns */
-  position: relative;
-  z-index: 1300;
-  /* Prevent overlap with the user column by constraining the center area */
-  overflow: hidden;
 }
 
 .nav-hamburger {
+  grid-area: toggle;
   display: none;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
+  width: var(--touch-min);
+  height: var(--touch-min);
   background: transparent;
-  border: 1px solid rgba(0, 255, 255, 0.4);
-  padding: 0.5rem 0.6rem;
+  border: 1px solid rgb(var(--cyan-rgb) / 0.4);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .nav-hamburger span {
   display: block;
-  width: 20px;
+  width: 22px;
   height: 2px;
-  background: #00ffff;
+  background: var(--signal-cyan);
 }
 
 .nav-link {
-  color: #00ffff;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  color: var(--text-signal);
   text-decoration: none;
-  padding: 0.45rem 0.9rem; /* tighter padding */
+  padding: 0 0.9rem;
   border: 1px solid transparent;
-  border-radius: 0;
-  transition: all 0.3s ease;
+  transition:
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
   text-transform: uppercase;
   font-weight: 600;
-  font-size: 0.9rem; /* smaller font */
-  letter-spacing: 0.7px; /* tighter tracking */
-  position: relative;
-  white-space: nowrap; /* prevent wrapping inside a link */
-  background: rgba(0, 255, 255, 0.05);
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); /* subtler tilt */
-}
-
-.nav-link::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(45deg, transparent, rgba(0, 255, 255, 0.1), transparent);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.nav-link:hover::before,
-.nav-link.router-link-active::before {
-  opacity: 1;
+  font-size: var(--text-label);
+  letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+  background: rgb(var(--cyan-rgb) / 0.05);
+  clip-path: var(--chamfer);
 }
 
 .nav-link:hover,
-.nav-link.router-link-active,
-.nav-link:focus-visible {
-  color: #ffffff;
-  border-color: #00ffff;
-  box-shadow: 0 0 15px rgba(0, 255, 255, 0.5);
-  text-shadow: 0 0 10px #00ffff;
+.nav-link.router-link-active {
+  color: var(--text);
+  border-color: var(--border-signal);
+  background: rgb(var(--cyan-rgb) / 0.14);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / var(--glow-alpha));
 }
 
-.nav-link:focus-visible {
-  outline: none;
+/* clip-path would cut an outset focus ring off, so the ring goes inside. */
+.nav-link:focus-visible,
+.login-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -4px;
 }
 
 .nav-user {
+  grid-area: user;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
   position: relative;
-  margin-left: 0.5rem;
-  /* Keep user dropdown below the main nav links to avoid covering Settings */
-  z-index: 1100;
 }
 
 .theme-toggle {
-  margin-right: .25rem; /* reduce spacing */
-  color: #00ffff;
-  background: rgba(0,255,255,0.08);
-  border: 1px solid rgba(0,255,255,0.3);
-  padding: .4rem .6rem; /* smaller button */
+  min-height: var(--touch-min);
+  padding: 0 0.8rem;
+  color: var(--text-signal);
+  background: rgb(var(--cyan-rgb) / 0.08);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.4);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
   cursor: pointer;
-  font-size: 0.9rem;
 }
 
-.theme-toggle:focus-visible {
-  outline: none;
-  border-color: #00ffff;
-  box-shadow: 0 0 15px rgba(0, 255, 255, 0.5);
+.theme-toggle[aria-pressed='true'] {
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
+  border-color: var(--signal-cyan);
 }
 
 .login-link {
-  color: #00ffff;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  color: var(--text-signal);
   text-decoration: none;
-  padding: 0.5rem 0.9rem; /* tighter */
-  border: 2px solid #00ffff;
-  background: rgba(0, 255, 255, 0.1);
-  transition: all 0.3s ease;
+  padding: 0 0.9rem;
+  border: 2px solid var(--border-signal);
+  background: rgb(var(--cyan-rgb) / 0.1);
+  transition: background-color var(--dur-fast) ease;
   text-transform: uppercase;
   font-weight: 600;
-  font-size: 0.9rem;
-  letter-spacing: 0.7px;
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  font-size: var(--text-label);
+  letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+  clip-path: var(--chamfer);
 }
 
-.login-link:hover,
-.login-link:focus-visible {
-  background: rgba(0, 255, 255, 0.2);
-  box-shadow: 0 0 20px rgba(0, 255, 255, 0.6);
-  text-shadow: 0 0 5px #00ffff;
-  text-decoration: none;
-}
-
-.login-link:focus-visible {
-  outline: none;
+.login-link:hover {
+  background: rgb(var(--cyan-rgb) / 0.2);
+  text-shadow: 0 0 5px rgb(var(--cyan-rgb) / var(--glow-alpha));
 }
 
 .app-main {
@@ -396,145 +451,143 @@ onMounted(async () => {
   max-width: 1400px;
   margin: 0 auto;
   width: 100%;
-  box-sizing: border-box;
+  min-width: 0;
   position: relative;
   z-index: 1;
+  transition: opacity var(--dur-base) ease;
 }
 
-.app-footer {
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d1b69 50%, #0d0d0d 100%);
-  color: #00ffff;
-  padding: 0;
-  border-top: 2px solid #00ffff;
-  box-shadow: 0 -4px 20px rgba(0, 255, 255, 0.2);
+/* Stale data must look stale: every readout dims until telemetry is live again. */
+.retro-app[data-telemetry='stale'] .app-main {
+  opacity: 0.6;
 }
 
-.status-bar {
-  display: flex;
-  justify-content: space-between;
+.app-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-dock);
+  background: var(--surface-chrome);
+  color: var(--text-signal);
+  border-top: 2px solid var(--border-signal);
+  box-shadow: 0 -4px 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha)));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* SIM: a hatched magenta edge on the dock, on every route, as well as the pill. */
+.retro-app[data-mode='sim'] .app-dock {
+  border-top: 6px solid transparent;
+  border-image: repeating-linear-gradient(
+      135deg,
+      var(--status-sim) 0 10px,
+      var(--surface-0) 10px 20px
+    )
+    6;
+}
+
+.dock-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'banner banner'
+    'status estop';
   align-items: center;
-  padding: 1rem 2rem;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
   max-width: 1400px;
   margin: 0 auto;
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1px;
 }
 
-.system-status,
-.connection-status {
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-  padding: 0.5rem 1rem;
-  background: rgba(0, 255, 255, 0.05);
-  border: 1px solid rgba(0, 255, 255, 0.3);
-  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+/* Two rows below the width where ten links plus the brand fit on one. */
+@media (max-width: 1399px) {
+  .navbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand user'
+      'links links';
+  }
+
+  .nav-links {
+    justify-content: flex-start;
+  }
 }
 
-.status-indicator {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #666;
-  box-shadow: 0 0 10px currentColor;
-  animation: statusPulse 2s ease-in-out infinite;
-}
-
-@keyframes statusPulse {
-  0%, 100% { transform: scale(1); opacity: 0.8; }
-  50% { transform: scale(1.2); opacity: 1; }
-}
-
-.online .status-indicator,
-.active .status-indicator {
-  background: #00ff00;
-  color: #00ff00;
-}
-
-.offline .status-indicator,
-.error .status-indicator {
-  background: #ff0040;
-  color: #ff0040;
-}
-
-.warning .status-indicator {
-  background: #ffff00;
-  color: #ffff00;
-}
-
+/* Phones and small tablets: the links collapse behind the menu button. */
 @media (max-width: 768px) {
   .navbar {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    padding: 0.75rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand toggle'
+      'links links'
+      'user user';
   }
 
   .nav-hamburger {
     display: flex;
-    align-self: flex-end;
   }
 
-  .nav-links {
+  .nav-links,
+  .nav-user {
     display: none;
-    flex-direction: column;
-    gap: 0.35rem;
-    width: 100%;
   }
 
   .nav-links.open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-sm);
+  }
+
+  .nav-user.open {
     display: flex;
+    flex-wrap: wrap;
   }
 
   .nav-link {
-    padding: 0.45rem 0.8rem;
-    font-size: 0.85rem;
+    clip-path: none;
+    border-color: rgb(var(--cyan-rgb) / 0.3);
+    border-radius: var(--radius-sm);
   }
-  
+
   .app-main {
     padding: 1rem;
   }
-  
-  .status-bar {
-    flex-direction: column;
-    gap: 1rem;
-    text-align: center;
-  }
-  
+
   .retro-title {
-    font-size: 1.2rem;
+    font-size: 1.15rem;
     letter-spacing: 1.5px;
   }
-}
 
-/* Slightly tighten sizes on medium screens where overflow happens */
-@media (max-width: 1200px) and (min-width: 769px) {
-  .nav-link {
-    padding: 0.4rem 0.75rem;
-    font-size: 0.9rem;
+  .dock-inner {
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
   }
-  .nav-links { gap: 0.25rem; }
-  .retro-title { font-size: 1.3rem; letter-spacing: 2px; }
-  .logo { height: 36px; }
 }
 
-/* Global retro scrollbar */
+@media (prefers-reduced-motion: reduce) {
+  .retro-grid-bg,
+  .app-header::before,
+  .retro-title {
+    animation: none;
+  }
+}
+
+/* Themed browser surfaces */
 :global(::-webkit-scrollbar) {
   width: 8px;
+  height: 8px;
 }
 
 :global(::-webkit-scrollbar-track) {
-  background: #1a1a1a;
+  background: var(--surface-2);
 }
 
 :global(::-webkit-scrollbar-thumb) {
-  background: #00ffff;
-  border-radius: 4px;
+  background: var(--signal-cyan);
+  border-radius: var(--radius-sm);
 }
 
 :global(::-webkit-scrollbar-thumb:hover) {
-  background: #ff00ff;
+  background: var(--text);
 }
 </style>

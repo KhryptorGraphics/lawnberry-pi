@@ -1,52 +1,3 @@
-// Control API methods
-export async function sendControlCommand(
-  command: 'drive' | 'emergency',
-  payload?: Record<string, unknown>
-): Promise<ControlResponseV2>
-export async function sendControlCommand(
-  command: 'blade',
-  payload?: Record<string, unknown>
-): Promise<BladeCommandResponse>
-export async function sendControlCommand(
-  command: string,
-  payload?: Record<string, unknown>
-): Promise<ControlResponseV2 | BladeCommandResponse>
-export async function sendControlCommand(command: string, payload: Record<string, unknown> = {}) {
-  // Map command to endpoint
-  let url = ''
-  switch (command) {
-    case 'drive':
-      url = '/api/v2/control/drive'
-      break
-    case 'blade':
-      url = '/api/v2/control/blade'
-      break
-    case 'emergency':
-      url = '/api/v2/control/emergency'
-      break
-    default:
-      throw new Error(`Unknown control command: ${command}`)
-  }
-  const response = await apiService.post(url, payload)
-  return response.data
-}
-
-export async function getRoboHATStatus(): Promise<RoboHATStatus> {
-  const response = await apiService.get<RoboHATStatus>('/api/v2/hardware/robohat')
-  return response.data
-}
-
-// Map API methods
-export async function getMapConfiguration(configId: string = 'default') {
-  const response = await apiService.get(`/api/v2/map/configuration?config_id=${configId}`)
-  return response.data
-}
-
-export async function saveMapConfiguration(configId: string, config: any) {
-  const response = await apiService.put(`/api/v2/map/configuration?config_id=${configId}`, config)
-  return response.data
-}
-
 // Autonomous navigation control
 export async function startAutonomous(zones?: string[]): Promise<AutonomyStartResult> {
   const response = await apiService.post<AutonomyStartResult>(
@@ -56,51 +7,26 @@ export async function startAutonomous(zones?: string[]): Promise<AutonomyStartRe
   return response.data
 }
 
-export async function stopAutonomous(): Promise<AutonomyStopResult> {
-  const response = await apiService.post<AutonomyStopResult>('/api/v2/navigation/stop', {})
-  return response.data
+// --- Emergency stop: the ONE place the endpoints are named -----------------
+// Every E-stop control in the UI (app-shell button, Tractor page, stores) goes
+// through these two functions, so the endpoint can be changed here only.
+export const EMERGENCY_STOP_ENDPOINT = '/api/v2/tractor/emergency-stop'
+export const EMERGENCY_CLEAR_ENDPOINT = '/api/v2/tractor/clear-emergency'
+
+/** Latch the shared E-stop. Always available on the backend (no auth, no platform gate). */
+export async function emergencyStop(): Promise<TractorActuatorResponse> {
+  // Short timeout: an operator must learn quickly that the stop was NOT confirmed.
+  return (
+    await apiService.post<TractorActuatorResponse>(EMERGENCY_STOP_ENDPOINT, {}, { timeout: 4000 })
+  ).data
 }
 
-export async function pauseAutonomous(): Promise<AutonomyPauseResult> {
-  const response = await apiService.post<AutonomyPauseResult>('/api/v2/navigation/pause', {})
-  return response.data
+/** Clear the latched E-stop. Backend refuses with 503 while the platform is disabled. */
+export async function clearEmergencyStop(): Promise<TractorActuatorResponse> {
+  return (await apiService.post<TractorActuatorResponse>(EMERGENCY_CLEAR_ENDPOINT, {})).data
 }
 
-export async function resumeAutonomous(): Promise<AutonomyResumeResult> {
-  const response = await apiService.post<AutonomyResumeResult>('/api/v2/navigation/resume', {})
-  return response.data
-}
-
-export async function returnToBase(): Promise<AutonomyReturnResult> {
-  const response = await apiService.post<AutonomyReturnResult>('/api/v2/navigation/return', {})
-  return response.data
-}
-
-export async function getNavigationStatus(): Promise<AutonomyStatusResult> {
-  const response = await apiService.get<AutonomyStatusResult>('/api/v2/navigation/status')
-  return response.data
-}
-
-export async function setControlMode(
-  mode: 'manual' | 'autonomous' | 'idle',
-  zones?: string[]
-): Promise<ControlModeResult> {
-  const payload: Record<string, unknown> = { mode }
-  if (zones) payload.zones = zones
-  const response = await apiService.post<ControlModeResult>('/api/v2/control/mode', payload)
-  return response.data
-}
-
-// Planning job lifecycle
-export async function planningJobAction(
-  jobId: string,
-  action: 'start' | 'pause' | 'resume' | 'cancel'
-) {
-  const response = await apiService.post(`/api/v2/planning/jobs/${jobId}/${action}`, {})
-  return response.data
-}
-
-// --- 50" zero-turn mower: twin-lever hydrostatic drive actuation ---
+// --- Zero-turn mower: twin-lever hydrostatic drive actuation ---
 
 export async function getTractorState(): Promise<TractorState> {
   return (await apiService.get<TractorState>('/api/v2/tractor/state')).data
@@ -123,12 +49,6 @@ export async function tractorStart(): Promise<TractorActuatorResponse> {
 export async function tractorStopEngine(): Promise<TractorActuatorResponse> {
   return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/stop-engine', {})).data
 }
-export async function tractorEmergencyStop(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/emergency-stop', {})).data
-}
-export async function tractorClearEmergency(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/clear-emergency', {})).data
-}
 export async function tractorAuthorize(authorized: boolean): Promise<TractorAuthResult> {
   const path = authorized ? '/api/v2/tractor/authorize' : '/api/v2/tractor/revoke'
   return (await apiService.post<TractorAuthResult>(path, {})).data
@@ -139,17 +59,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { AuthResponse, RefreshResponse, LoginCredentials, User } from '@/types/auth'
 import type { MowerStatus } from '@/types/system'
 import type {
-  ControlResponseV2,
-  BladeCommandResponse,
-  EmergencyStopResult,
-  RoboHATStatus,
   AutonomyStartResult,
-  AutonomyStopResult,
-  AutonomyPauseResult,
-  AutonomyResumeResult,
-  AutonomyReturnResult,
-  AutonomyStatusResult,
-  ControlModeResult,
   TractorState,
   TractorActuatorResponse,
   TractorAuthResult,
@@ -294,13 +204,6 @@ class ApiService {
       responseType: 'blob'
     })
   }
-
-  async pingTelemetry(data: {
-    component_id: string
-    sample_count?: number
-  }) {
-    return this.post('/api/v2/telemetry/ping', data)
-  }
 }
 
 // Singleton instance
@@ -322,12 +225,6 @@ export const authApi = {
 export const systemApi = {
   getStatus: async (): Promise<MowerStatus> =>
     (await apiService.get<MowerStatus>('/api/v2/dashboard/status')).data,
-}
-
-// General mower emergency stop (distinct from /tractor/emergency-stop, the ride-on platform's own E-stop)
-export const controlApi = {
-  emergencyStop: async (): Promise<EmergencyStopResult> =>
-    (await apiService.post<EmergencyStopResult>('/api/v2/control/emergency-stop')).data,
 }
 
 export const settingsApi = {

@@ -138,7 +138,7 @@ describe('Tractor Store', () => {
       vi.mocked(api.getTractorState).mockResolvedValueOnce(baseline)
       await store.fetchState()
 
-      vi.mocked(api.tractorEmergencyStop).mockResolvedValue({
+      vi.mocked(api.emergencyStop).mockResolvedValue({
         status: 'emergency_stop',
         engine: 'running',
       } as any)
@@ -201,6 +201,68 @@ describe('Tractor Store', () => {
       store.cleanup()
 
       expect(unsubscribeSpy).toHaveBeenCalled()
+    })
+  })
+
+  describe('emergency stop state ownership', () => {
+    it('never shows a latch the backend did not confirm when the stop POST fails', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValue(makeState({ authorized: true }))
+      await store.fetchState()
+      vi.mocked(api.emergencyStop).mockRejectedValue(new Error('timeout'))
+
+      await expect(store.emergencyStop()).rejects.toThrow('timeout')
+
+      expect(store.estopRequest).toBe('failed')
+      expect(store.estopLatched).toBe(false)
+      expect(store.state?.emergency_stop_active).toBe(false)
+    })
+
+    it('two overlapping failed presses still leave no unconfirmed latch', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValue(makeState({ authorized: true }))
+      await store.fetchState()
+      const rejecters: Array<(e: Error) => void> = []
+      vi.mocked(api.emergencyStop).mockImplementation(
+        () => new Promise((_, reject) => rejecters.push(reject)) as any
+      )
+
+      const first = store.emergencyStop().catch(() => undefined)
+      const second = store.emergencyStop().catch(() => undefined) // pressed again while pending
+      rejecters[0](new Error('timeout'))
+      rejecters[1](new Error('timeout'))
+      await Promise.all([first, second])
+
+      expect(store.estopRequest).toBe('failed')
+      expect(store.estopLatched).toBe(false)
+      expect(store.state?.authorized).toBe(true)
+    })
+
+    it('trusts the backend when the stop landed but its answer was lost', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValueOnce(makeState({ authorized: true }))
+      await store.fetchState()
+      vi.mocked(api.emergencyStop).mockRejectedValue(new Error('timeout'))
+      vi.mocked(api.getTractorState).mockResolvedValue(
+        makeState({ emergency_stop_active: true, last_updated: new Date(2026, 0, 1, 12, 0, 9).toISOString() })
+      )
+
+      await store.emergencyStop().catch(() => undefined)
+
+      expect(store.estopLatched).toBe(true)
+      expect(store.estopRequest).toBe('idle')
+    })
+
+    it('reports the latch from the POST answer when no state could be loaded', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockRejectedValue(new Error('down'))
+      vi.mocked(api.emergencyStop).mockResolvedValue({ status: 'emergency_stop' } as any)
+
+      expect(store.estopLatched).toBeNull() // unknown is not "clear"
+      await store.emergencyStop()
+
+      expect(store.estopRequest).toBe('idle')
+      expect(store.estopLatched).toBe(true)
     })
   })
 })

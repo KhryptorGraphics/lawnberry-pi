@@ -281,14 +281,14 @@ defineExpose({ recenter });
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #00ffff;
-  color: #001018;
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
   font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 8px rgba(0, 255, 255, 0.6);
-  border: 2px solid #001018;
+  box-shadow: 0 0 8px rgb(var(--cyan-rgb) / calc(0.6 * var(--glow-alpha)));
+  border: 2px solid var(--surface-0);
 }
 .wp-pin span {
   font-size: 12px;

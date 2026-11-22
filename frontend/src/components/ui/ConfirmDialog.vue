@@ -45,9 +45,10 @@ useFocusTrap(dialogRef, isOpen, () => confirmStore.cancel())
 <style scoped>
 .confirm-overlay {
   position: fixed;
-  inset: 0;
+  /* Stop above the E-stop dock so the dialog's buttons are never behind it. */
+  inset: 0 0 var(--dock-height) 0;
   background: rgba(0, 0, 0, 0.55);
-  z-index: 2600;
+  z-index: calc(var(--z-modal) + 100);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -55,10 +56,10 @@ useFocusTrap(dialogRef, isOpen, () => confirmStore.cancel())
 }
 .confirm-dialog {
   width: min(420px, 100%);
-  background: #121212;
-  color: #e0e0e0;
+  background: var(--surface-1);
+  color: var(--text);
   border-radius: 12px;
-  border: 1px solid rgba(0, 255, 255, 0.25);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.25);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
   padding: 1.25rem;
 }
@@ -83,12 +84,12 @@ useFocusTrap(dialogRef, isOpen, () => confirmStore.cancel())
   cursor: pointer;
 }
 .btn-primary {
-  border-color: rgba(0, 255, 255, 0.5);
-  background: rgba(0, 200, 255, 0.15);
+  border-color: rgb(var(--cyan-rgb) / 0.5);
+  background: rgb(var(--cyan-rgb) / 0.15);
 }
 .btn-danger {
-  border-color: rgba(255, 67, 67, 0.6);
-  background: rgba(255, 67, 67, 0.15);
-  color: #ff6b6b;
+  border-color: rgb(var(--danger-rgb) / 0.6);
+  background: rgb(var(--danger-rgb) / 0.15);
+  color: var(--danger);
 }
 </style>

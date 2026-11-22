@@ -229,12 +229,12 @@ defineEmits<{
 
 .btn-warning {
   background: var(--warning);
-  color: #000;
+  color: var(--text-on-accent);
 }
 
 .btn-danger {
   background: var(--danger);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -302,25 +302,25 @@ defineEmits<{
 }
 
 .status-scheduled {
-  background: rgba(0, 123, 255, 0.2);
+  background: rgb(var(--teal-rgb) / 0.2);
   color: var(--info);
   border: 1px solid var(--info);
 }
 
 .status-running {
-  background: rgba(0, 255, 146, 0.2);
+  background: rgb(var(--mint-rgb) / 0.2);
   color: var(--accent-green);
   border: 1px solid var(--accent-green);
 }
 
 .status-paused {
-  background: rgba(255, 193, 7, 0.2);
+  background: rgb(var(--amber-rgb) / 0.2);
   color: var(--warning);
   border: 1px solid var(--warning);
 }
 
 .status-completed {
-  background: rgba(0, 255, 146, 0.2);
+  background: rgb(var(--mint-rgb) / 0.2);
   color: var(--accent-green);
   border: 1px solid var(--accent-green);
 }

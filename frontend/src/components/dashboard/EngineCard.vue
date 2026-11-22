@@ -42,9 +42,9 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
  * because this component's root element also carries that parent scope-id.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -55,8 +55,8 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -77,12 +77,12 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
 }
 
 .metric-label {
-  color: rgba(0, 255, 255, 0.7);
+  color: rgb(var(--cyan-rgb) / 0.7);
   text-transform: uppercase;
 }
 
 .metric-value {
-  color: #ffff00;
+  color: var(--status-warn);
   font-weight: 600;
   font-size: 1.25rem;
   text-transform: capitalize;
@@ -97,17 +97,17 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
 }
 
 .badge-on {
-  background: #d1f7e0;
-  color: #0c7a43;
+  background: rgb(var(--green-rgb) / 0.15);
+  color: var(--status-ok);
 }
 
 .badge-off {
-  background: #eceff1;
-  color: #4c646f;
+  background: rgb(var(--ink-rgb) / 0.15);
+  color: var(--text-muted);
 }
 
 .badge-estop {
-  background: #fde2e1;
-  color: #b42318;
+  background: rgb(var(--red-rgb) / 0.15);
+  color: var(--status-fault-text);
 }
 </style>

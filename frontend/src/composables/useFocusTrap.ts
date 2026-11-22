@@ -18,7 +18,11 @@ export function useFocusTrap(
   function getFocusable(): HTMLElement[] {
     const el = containerRef.value
     if (!el) return []
-    return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    const inside = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    // Safety exception to the trap: the app-shell E-stop stays in the Tab cycle
+    // of every dialog, so a modal never locks the keyboard out of it.
+    const estop = document.querySelector<HTMLElement>('[data-estop]')
+    return estop && !el.contains(estop) ? [...inside, estop] : inside
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -30,15 +34,13 @@ export function useFocusTrap(
     if (e.key !== 'Tab') return
     const focusable = getFocusable()
     if (!focusable.length) return
-    const first = focusable[0]
-    const last = focusable[focusable.length - 1]
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
-    }
+    // Move focus ourselves: the E-stop is outside the dialog in DOM order, so
+    // the browser's own Tab would not reach it from the last dialog control.
+    e.preventDefault()
+    const index = focusable.indexOf(document.activeElement as HTMLElement)
+    const step = e.shiftKey ? -1 : 1
+    const next = index === -1 ? 0 : (index + step + focusable.length) % focusable.length
+    focusable[next].focus()
   }
 
   watch(

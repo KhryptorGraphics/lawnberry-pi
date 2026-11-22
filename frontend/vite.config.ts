@@ -14,10 +14,11 @@ export default defineConfig(({ mode }) => ({
     host: '0.0.0.0',
     port: 3000,
     proxy: {
+      // Same backend port as production (server.mjs, systemd: 8081).
       '/api': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.BACKEND_URL || 'http://127.0.0.1:8081',
         changeOrigin: true,
-        ws: true // Enable WebSocket proxying
+        ws: true, // WebSocket proxying for /api/v2/ws/*
       },
     },
   },
@@ -30,7 +31,7 @@ export default defineConfig(({ mode }) => ({
       output: {
         manualChunks: {
           vendor: ['vue', 'vue-router', 'pinia'],
-          utils: ['axios', '@vueuse/core'],
+          utils: ['axios'],
         },
       },
     },

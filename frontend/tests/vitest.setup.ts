@@ -1,4 +1,5 @@
 import { beforeEach, vi } from 'vitest'
+import { ref } from 'vue'
 
 // The real plugin is a bare-global IIFE that assumes `window === globalThis`
 // (true in a real browser, false under Vitest's jsdom environment, where
@@ -45,10 +46,6 @@ const apiClient = {
   patch: vi.fn(),
 }
 
-const sendControlCommand = vi.fn()
-const getRoboHATStatus = vi.fn()
-const getMapConfiguration = vi.fn()
-const saveMapConfiguration = vi.fn()
 
 // Twin-lever zero-turn mower actuation — see frontend/src/stores/tractor.ts
 // and frontend/src/views/TractorControlView.vue. Any test mounting either
@@ -60,18 +57,16 @@ const tractorThrottle = vi.fn()
 const tractorBlade = vi.fn()
 const tractorStart = vi.fn()
 const tractorStopEngine = vi.fn()
-const tractorEmergencyStop = vi.fn()
-const tractorClearEmergency = vi.fn()
+// The one E-stop function and its clear counterpart (services/api.ts).
+const emergencyStop = vi.fn()
+const clearEmergencyStop = vi.fn()
+const telemetryApi = { getCurrent: vi.fn() }
 const tractorAuthorize = vi.fn()
 
 vi.mock('@/services/api', () => ({
   __esModule: true,
   default: apiClient,
   useApiService: () => apiClient,
-  sendControlCommand,
-  getRoboHATStatus,
-  getMapConfiguration,
-  saveMapConfiguration,
   getTractorState,
   tractorLeftLever,
   tractorRightLever,
@@ -79,8 +74,9 @@ vi.mock('@/services/api', () => ({
   tractorBlade,
   tractorStart,
   tractorStopEngine,
-  tractorEmergencyStop,
-  tractorClearEmergency,
+  emergencyStop,
+  clearEmergencyStop,
+  telemetryApi,
   tractorAuthorize,
 }))
 
@@ -100,8 +96,9 @@ const useWebSocketMock = vi.fn((type: 'telemetry' | 'control' = 'telemetry', han
   const topicCallbacks = new Map<string, TopicCallbackEntry[]>()
 
   const instance = {
-    connected: { value: false },
-    connecting: { value: false },
+    connected: ref(false),
+    connecting: ref(false),
+    lastMessageAt: ref(0),
     connect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn(),
     subscribe: vi.fn((topic: string, callback: (data: any) => void) => {
@@ -177,10 +174,6 @@ beforeEach(() => {
   apiClient.put.mockReset()
   apiClient.delete.mockReset()
   apiClient.patch.mockReset()
-  sendControlCommand.mockReset()
-  getRoboHATStatus.mockReset()
-  getMapConfiguration.mockReset()
-  saveMapConfiguration.mockReset()
   getTractorState.mockReset()
   tractorLeftLever.mockReset()
   tractorRightLever.mockReset()
@@ -188,8 +181,9 @@ beforeEach(() => {
   tractorBlade.mockReset()
   tractorStart.mockReset()
   tractorStopEngine.mockReset()
-  tractorEmergencyStop.mockReset()
-  tractorClearEmergency.mockReset()
+  emergencyStop.mockReset()
+  clearEmergencyStop.mockReset()
+  telemetryApi.getCurrent.mockReset()
   tractorAuthorize.mockReset()
   useWebSocketMock.mockClear()
   localStorage.clear()

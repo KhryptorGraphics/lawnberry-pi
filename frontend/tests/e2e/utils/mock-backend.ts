@@ -15,17 +15,6 @@ interface MockRequestLogEntry {
   body?: any
 }
 
-interface ManualUnlockState {
-  sessionId: string
-  expiresAt: string
-}
-
-export interface DriveCommandResult {
-  result: 'ok' | 'blocked' | 'error'
-  status_reason?: string
-  remediation_link?: string
-}
-
 const jsonHeaders = {
   'content-type': 'application/json; charset=utf-8',
 }
@@ -33,13 +22,7 @@ const jsonHeaders = {
 export class MockBackend {
   private requestLog: MockRequestLogEntry[] = []
 
-  private manualUnlockSession: ManualUnlockState | null = null
-
   private wsScript: WebSocketScriptEntry[] = []
-
-  private driveResult: DriveCommandResult = { result: 'ok' }
-
-  private manualUnlockFailure: { status: number; body?: unknown } | null = null
 
   private mapConfiguration: any = {
     config_id: 'default',
@@ -140,14 +123,25 @@ export class MockBackend {
     },
   }
 
-  private hardwareSnapshot: any = {
-    telemetry_source: 'hardware',
-    safety_state: 'nominal',
-    battery: { percentage: 87.5, voltage: 12.6 },
-    position: { latitude: 37.7749, longitude: -122.4194 },
-    velocity: { linear: { x: 0.45 } },
-    camera: { active: true, mode: 'rtsp', fps: 20, client_count: 1 },
+  /** State behind /api/v2/tractor/*: the shared E-stop latch and authorisation. */
+  private tractorState: any = {
+    left_lever: 0,
+    right_lever: 0,
+    throttle: 0,
+    blade_engaged: false,
+    engine: 'off',
+    enabled: true,
+    emergency_stop_active: false,
+    authorized: false,
+    interlock_reason: null,
+    last_updated: new Date().toISOString(),
+    engine_running: false,
+    moving: false,
+    reversing: false,
   }
+
+  /** When set, POST /tractor/emergency-stop fails with this HTTP status. */
+  private emergencyStopFailure: number | null = null
 
   private trainingDataset = {
     totals: {
@@ -164,7 +158,7 @@ export class MockBackend {
 
   public readonly emergencyCalls: any[] = []
 
-  public readonly driveCommands: any[] = []
+  public readonly clearCalls: any[] = []
 
   public lastSavedConfiguration: any = null
 
@@ -245,17 +239,12 @@ export class MockBackend {
     this.dashboardStatus = { ...this.dashboardStatus, ...status }
   }
 
-  setDriveResult(result: DriveCommandResult) {
-    this.driveResult = result
+  setTractorState(partial: Record<string, unknown>) {
+    this.tractorState = { ...this.tractorState, ...partial }
   }
 
-  /** Force the next manual-unlock POST to fail, to exercise the fail-closed path. */
-  setManualUnlockFailure(status: number, body: unknown = { detail: 'Unlock failed' }) {
-    this.manualUnlockFailure = { status, body }
-  }
-
-  setHardwareSnapshot(snapshot: any) {
-    this.hardwareSnapshot = { ...this.hardwareSnapshot, ...snapshot }
+  setEmergencyStopFailure(status: number | null) {
+    this.emergencyStopFailure = status
   }
 
   setMapConfiguration(partial: Partial<typeof this.mapConfiguration>) {
@@ -291,7 +280,9 @@ export class MockBackend {
             ;(window as any).__FAKE_WEBSOCKETS__ = registry
             setTimeout(() => {
               this.readyState = 1
-              this.onopen?.({ target: this })
+              // Queue topic messages BEFORE onopen: the app subscribes inside
+              // onopen, and send() releases what is queued for that topic.
+              const immediate: Array<{ payload: string; delay: number }> = []
               for (const entry of script.messages) {
                 const payload = JSON.stringify(entry.message)
                 const delay = entry.delayMs ?? 0
@@ -302,11 +293,13 @@ export class MockBackend {
                   event === 'connection.established' ||
                   event === 'subscription.confirmed'
                 ) {
-                  this.dispatch(payload, delay)
+                  immediate.push({ payload, delay })
                 } else {
                   this.pendingMessages.push({ topic, payload, delay })
                 }
               }
+              this.onopen?.({ target: this })
+              for (const entry of immediate) this.dispatch(entry.payload, entry.delay)
             }, script.handshakeDelayMs)
           }
 
@@ -352,6 +345,7 @@ export class MockBackend {
           }
         }
 
+        (FakeWebSocket as any).OPEN = 1
         ;(window as any).WebSocket = FakeWebSocket
       },
       { messages: this.wsScript, handshakeDelayMs: 25 }
@@ -457,51 +451,38 @@ export class MockBackend {
       return respond(200, { ok: true })
     }
 
-    // Manual control security config reuses settings/security response
-    if (method === 'POST' && pathname === '/api/v2/control/manual-unlock') {
-      if (this.manualUnlockFailure) {
-        const { status, body: failureBody } = this.manualUnlockFailure
-        return respond(status, failureBody)
-      }
-      this.manualUnlockSession = {
-        sessionId: `session-${Date.now()}`,
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-      }
-      return respond(200, {
-        session_id: this.manualUnlockSession.sessionId,
-        expires_at: this.manualUnlockSession.expiresAt,
-      })
+    // Zero-turn manual control. The E-stop latch is shared state, as on the backend.
+    if (method === 'GET' && pathname === '/api/v2/tractor/state') {
+      return respond(200, this.tractorState)
     }
 
-    if (method === 'GET' && pathname === '/api/v2/control/manual-unlock/status') {
-      return respond(200, {
-        authorized: Boolean(this.manualUnlockSession),
-        session_id: this.manualUnlockSession?.sessionId ?? null,
-        expires_at: this.manualUnlockSession?.expiresAt ?? null,
-      })
-    }
-
-    if (method === 'POST' && pathname === '/api/v2/control/emergency') {
+    if (method === 'POST' && pathname === '/api/v2/tractor/emergency-stop') {
       this.emergencyCalls.push({ at: Date.now(), body })
-      return respond(200, { result: 'ok' })
+      if (this.emergencyStopFailure) {
+        return respond(this.emergencyStopFailure, { detail: 'mock failure' })
+      }
+      this.setTractorState({
+        emergency_stop_active: true,
+        authorized: false,
+        last_updated: new Date().toISOString(),
+      })
+      return respond(200, { status: 'emergency_stop', engine: this.tractorState.engine })
     }
 
-    if (method === 'POST' && pathname === '/api/v2/control/drive') {
-      this.driveCommands.push(body)
-      return respond(200, this.driveResult)
+    if (method === 'POST' && pathname === '/api/v2/tractor/clear-emergency') {
+      this.clearCalls.push({ at: Date.now(), body })
+      this.setTractorState({ emergency_stop_active: false, last_updated: new Date().toISOString() })
+      return respond(200, { status: 'ok' })
     }
 
-    if (method === 'POST' && pathname === '/api/v2/control/blade') {
-      return respond(200, { result: 'ok' })
+    if (method === 'POST' && pathname === '/api/v2/tractor/authorize') {
+      this.setTractorState({ authorized: true, last_updated: new Date().toISOString() })
+      return respond(200, { status: 'authorized' })
     }
 
-    if (method === 'POST' && pathname === '/api/v2/control/emergency-stop') {
-      this.emergencyCalls.push({ at: Date.now(), body, type: 'legacy' })
-      return respond(200, { result: 'ok' })
-    }
-
-    if (method === 'GET' && pathname === '/api/v2/hardware/robohat') {
-      return respond(200, this.hardwareSnapshot)
+    if (method === 'POST' && pathname === '/api/v2/tractor/revoke') {
+      this.setTractorState({ authorized: false, last_updated: new Date().toISOString() })
+      return respond(200, { status: 'revoked' })
     }
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {

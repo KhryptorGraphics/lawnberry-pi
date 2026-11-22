@@ -13,18 +13,20 @@
         v-model="query"
         type="text"
         class="cmd-input"
-        placeholder="Type a command or route… (e.g. 'maps', 'settings')"
+        aria-label="Go to page"
+        placeholder="Go to a page, e.g. maps or settings"
         @keydown.esc.prevent="close"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
         @keydown.enter.prevent="selectActive()"
       >
-      <ul class="cmd-list" role="listbox">
+      <ul class="cmd-list" role="listbox" aria-label="Pages">
         <li
           v-for="(item, idx) in filtered"
           :key="item.path"
           :class="{active: idx === activeIndex}"
           role="option"
+          :aria-selected="idx === activeIndex"
           @click="go(item.path)"
           @mouseenter="activeIndex = idx"
         >
@@ -42,6 +44,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFocusTrap } from '@/composables/useFocusTrap'
+import { NAV_ITEMS } from '@/router/nav'
 
 const router = useRouter()
 const open = ref(false)
@@ -50,22 +53,15 @@ const activeIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
 const modalRef = ref<HTMLDivElement | null>(null)
 
-const routes = computed(() => [
-  { name: 'Dashboard', path: '/' },
-  { name: 'Control', path: '/control' },
-  { name: 'Maps', path: '/maps' },
-  { name: 'Planning', path: '/planning' },
-  { name: 'Mission Planner', path: '/mission-planner' },
-  { name: 'Settings', path: '/settings' },
-  { name: 'AI', path: '/ai' },
-  { name: 'Telemetry', path: '/telemetry' },
-  { name: 'Docs', path: '/docs' },
-])
-
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return routes.value
-  return routes.value.filter(r => r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q))
+  if (!q) return NAV_ITEMS
+  return NAV_ITEMS.filter(
+    (r) =>
+      r.name.toLowerCase().includes(q) ||
+      r.path.toLowerCase().includes(q) ||
+      (r.keywords ?? '').includes(q)
+  )
 })
 
 function openPalette() {
@@ -120,20 +116,19 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.visually-hidden { position: absolute; left: -9999px; }
 .cmd-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 2500;
+  position: fixed; inset: 0 0 var(--dock-height) 0; background: rgba(0,0,0,0.5); z-index: var(--z-modal);
   display: flex; align-items: flex-start; justify-content: center; padding-top: 10vh;
 }
 .cmd-modal {
-  width: min(720px, 92vw); background: #121212; color: #e0e0e0; border-radius: 12px;
-  border: 1px solid rgba(0,255,255,0.25); box-shadow: 0 30px 80px rgba(0,0,0,0.5);
+  width: min(720px, 92vw); background: var(--surface-1); color: var(--text); border-radius: 12px;
+  border: 1px solid rgb(var(--cyan-rgb) / 0.25); box-shadow: 0 30px 80px rgba(0,0,0,0.5);
 }
-.cmd-input { width: 100%; padding: 14px 16px; border: none; border-bottom: 1px solid rgba(0,255,255,0.2); background: transparent; color: inherit; font-size: 1rem; outline: none; }
-.cmd-input:focus-visible { box-shadow: 0 0 0 2px rgba(0,255,255,0.5); }
+.cmd-input { width: 100%; padding: 14px 16px; border: none; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.2); background: transparent; color: inherit; font-size: 1rem; }
+.cmd-input:focus-visible { outline-offset: -2px; }
 .cmd-list { list-style: none; margin: 0; padding: 8px; max-height: 50vh; overflow: auto; }
-.cmd-list li { padding: 10px 12px; border-radius: 8px; display: flex; justify-content: space-between; }
-.cmd-list li.active, .cmd-list li:hover { background: rgba(0,255,255,0.08); cursor: pointer; }
+.cmd-list li { min-height: var(--touch-min); align-items: center; padding: 10px 12px; border-radius: 8px; display: flex; justify-content: space-between; }
+.cmd-list li.active, .cmd-list li:hover { background: rgb(var(--cyan-rgb) / 0.08); cursor: pointer; }
 .cmd-name { font-weight: 700; }
 .cmd-path { opacity: 0.6; }
 .cmd-hints { font-size: 0.85rem; opacity: 0.7; padding: 10px 12px; border-top: 1px solid rgba(255,255,255,0.1); }

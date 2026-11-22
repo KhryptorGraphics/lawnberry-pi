@@ -1,0 +1,24 @@
+/**
+ * The one list of operator destinations. The header nav and the command
+ * palette both render from it, so a route cannot be in one and missing from
+ * the other. `/login` is reached from the header's Sign In link instead.
+ */
+export interface NavItem {
+  name: string
+  path: string
+  /** Extra words the command palette matches on. */
+  keywords?: string
+}
+
+export const NAV_ITEMS: readonly NavItem[] = [
+  { name: 'Dashboard', path: '/' },
+  { name: 'Control', path: '/tractor', keywords: 'manual tractor drive levers blade engine' },
+  { name: 'Maps', path: '/maps', keywords: 'boundary zones pins' },
+  { name: 'Planning', path: '/planning', keywords: 'jobs schedule' },
+  { name: 'Mission Planner', path: '/mission-planner', keywords: 'waypoints' },
+  { name: 'AI', path: '/ai', keywords: 'model inference hailo' },
+  { name: 'Telemetry', path: '/telemetry', keywords: 'streams latency' },
+  { name: 'RTK', path: '/rtk', keywords: 'gps ntrip diagnostics' },
+  { name: 'Docs', path: '/docs', keywords: 'documentation help' },
+  { name: 'Settings', path: '/settings' },
+]

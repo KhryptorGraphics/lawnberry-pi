@@ -251,10 +251,6 @@
             <div class="form-group">
               <label>Triggers</label>
               <label class="form-check-inline">
-                <input v-model="pinForm.schedule.triggers.needs_charge" type="checkbox">
-                Needs charge
-              </label>
-              <label class="form-check-inline">
                 <input v-model="pinForm.schedule.triggers.precipitation" type="checkbox">
                 Dry weather
               </label>
@@ -268,7 +264,6 @@
           <div class="form-group">
             <label>Description</label>
             <textarea v-model="pinForm.description" class="form-control" rows="3" />
-            <small v-if="platform === 'tractor'" class="form-text text-muted">Note: This tractor runs on a gas engine; no charging dock applies.</small>
           </div>
         </div>
         <div class="modal-footer">
@@ -320,7 +315,6 @@ import BoundaryEditor from '@/components/map/BoundaryEditor.vue'
 import { useMapStore } from '@/stores/map'
 import { useToastStore } from '@/stores/toast'
 import { useConfirmStore } from '@/stores/confirm'
-import { useSystemStore } from '@/stores/system'
 import { useFocusTrap } from '@/composables/useFocusTrap'
 import type { MarkerSchedule, MapMarker, Zone } from '@/stores/map'
 
@@ -328,8 +322,6 @@ const api = useApiService()
 const mapStore = useMapStore()
 const toast = useToastStore()
 const confirmStore = useConfirmStore()
-const systemStore = useSystemStore()
-const platform = computed(() => systemStore.platform)
 const editorRef = ref<InstanceType<typeof BoundaryEditor> | null>(null)
 const isE2ETestMode = computed(() => typeof window !== 'undefined' && (window.location.search.includes('e2e=1') || window.location.search.includes('e2e=true')))
 
@@ -345,7 +337,6 @@ type ScheduleForm = {
   windows: Array<{ start: string; end: string }>
   days: number[]
   triggers: {
-    needs_charge: boolean
     precipitation: boolean
     manual_override: boolean
   }
@@ -355,7 +346,6 @@ const defaultScheduleForm = (): ScheduleForm => ({
   windows: [{ start: '08:00', end: '10:00' }],
   days: [],
   triggers: {
-    needs_charge: false,
     precipitation: false,
     manual_override: false
   }
@@ -404,11 +394,10 @@ function toMarkerSchedule(form: ScheduleForm): MarkerSchedule | null {
     .map(w => ({ start: w.start, end: w.end }))
   const days = Array.from(new Set(form.days)).filter(d => d >= 0 && d <= 6).sort((a, b) => a - b)
   const triggers = {
-    needs_charge: Boolean(form.triggers.needs_charge),
     precipitation: Boolean(form.triggers.precipitation),
     manual_override: Boolean(form.triggers.manual_override)
   }
-  if (!windows.length && !days.length && !triggers.needs_charge && !triggers.precipitation && !triggers.manual_override) {
+  if (!windows.length && !days.length && !triggers.precipitation && !triggers.manual_override) {
     return null
   }
   return {
@@ -428,7 +417,6 @@ function scheduleFormFromMarker(marker: MapMarker): ScheduleForm {
     : [{ start: '08:00', end: '10:00' }]
   const days = Array.isArray(schedule.days_of_week) ? [...schedule.days_of_week] : []
   const triggers = {
-    needs_charge: Boolean(schedule.triggers?.needs_charge),
     precipitation: Boolean(schedule.triggers?.precipitation),
     manual_override: Boolean(schedule.triggers?.manual_override)
   }
@@ -485,7 +473,6 @@ function summarizeSchedule(marker: MapMarker): string | null {
     if (winLbl) parts.push(winLbl)
   }
   const triggerParts: string[] = []
-  if (schedule.triggers?.needs_charge) triggerParts.push('needs charge')
   if (schedule.triggers?.precipitation) triggerParts.push('dry weather')
   if (schedule.triggers?.manual_override) triggerParts.push('manual')
   if (triggerParts.length) parts.push(triggerParts.join(', '))
@@ -862,7 +849,7 @@ function editBoundaryOnMap() {
 .form-control:focus, .form-control-sm:focus {
   outline: none;
   border-color: var(--accent-green);
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .form-text {
@@ -892,12 +879,12 @@ function editBoundaryOnMap() {
 
 .btn-info {
   background: var(--info);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn-danger {
   background: var(--danger);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -971,7 +958,7 @@ function editBoundaryOnMap() {
 }
 
 .pin-item.active {
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
   border: 1px solid var(--accent-green);
 }
 
@@ -1001,7 +988,7 @@ function editBoundaryOnMap() {
   padding: 0.1rem 0.4rem;
   margin-left: 0.5rem;
   border-radius: 999px;
-  background: rgba(0, 255, 146, 0.15);
+  background: rgb(var(--mint-rgb) / 0.15);
   color: var(--accent-green);
   font-size: 0.75rem;
   font-weight: 600;
@@ -1036,7 +1023,7 @@ function editBoundaryOnMap() {
   top: 0;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--dock-height); /* stop above the E-stop dock */
   background: rgba(0, 0, 0, 0.7);
   display: flex;
   align-items: center;
@@ -1108,7 +1095,7 @@ function editBoundaryOnMap() {
 }
 
 .day-toggle.active {
-  background: rgba(0, 255, 146, 0.15);
+  background: rgb(var(--mint-rgb) / 0.15);
   border-color: var(--accent-green);
   color: var(--accent-green);
 }
@@ -1173,7 +1160,7 @@ function editBoundaryOnMap() {
 
 .icon-button.active {
   border-color: var(--accent-green);
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
 }
 
 @media (max-width: 768px) {

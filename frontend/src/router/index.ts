@@ -13,11 +13,9 @@ const router = createRouter({
       name: 'RtkDiagnostics',
       component: () => import('@/views/RtkDiagnosticsView.vue')
     },
-    {
-      path: '/control',
-      name: 'Control',
-      component: () => import('@/views/ControlView.vue')
-    },
+    // The push-mower control page is gone (owner decision D4); /tractor is the
+    // one manual-control page. Old bookmarks keep working.
+    { path: '/control', redirect: '/tractor' },
     {
       path: '/tractor',
       name: 'Tractor',

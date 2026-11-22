@@ -1,7 +1,7 @@
 <template>
   <div class="tractor-view">
     <div class="page-header">
-      <h1>Tractor Control</h1>
+      <h1>Manual Control</h1>
       <p class="text-muted">Manual actuation of the zero-turn mower</p>
     </div>
 
@@ -20,7 +20,7 @@
             <div class="row"><span>Blade (PTO)</span><strong>{{ state?.blade_engaged ? 'engaged' : 'off' }}</strong></div>
             <div class="row"><span>Moving</span><strong>{{ state?.moving ? 'yes' : 'no' }}</strong></div>
             <div class="row"><span>Authorized</span><strong>{{ state?.authorized ? 'yes' : 'no' }}</strong></div>
-            <div v-if="state?.interlock_reason" class="row warn"><span>Interlock</span><strong>{{ state.interlock_reason }}</strong></div>
+            <div v-if="state?.interlock_reason" class="row warn" role="alert"><span>Interlock</span><strong>{{ state.interlock_reason }}</strong></div>
           </div>
           <div class="actions">
             <button
@@ -35,16 +35,21 @@
             <button class="btn btn-secondary" :disabled="busy || state?.engine !== 'running'" @click="stopEngine">Stop engine</button>
           </div>
           <div class="estop-row">
-            <button class="btn btn-emergency" :disabled="busy" @click="emergencyStop">🛑 EMERGENCY STOP</button>
-            <button
-              v-if="state?.emergency_stop_active"
-              class="btn btn-warning"
-              :disabled="busy"
-              @click="clearEmergency"
+            <!-- Same function as the E-stop in the bottom bar. Never disabled. -->
+            <button type="button"
+                    class="btn btn-emergency"
+                    aria-label="Emergency stop"
+                    @click="emergencyStop"
             >
-              Clear E-stop
+              EMERGENCY STOP
             </button>
           </div>
+          <p v-if="state?.emergency_stop_active" class="hint" role="status">
+            E-stop is latched. Clear it from the bar at the bottom of the screen.
+          </p>
+          <p v-else-if="state && !state.authorized" class="hint" role="status">
+            Not authorised. Press Authorize to enable the drive, throttle and blade controls.
+          </p>
         </div>
       </div>
 
@@ -52,28 +57,36 @@
       <div class="card">
         <div class="card-header"><h3>Drivetrain</h3></div>
         <div class="card-body">
-          <label class="ctl">Left Lever <span>{{ leftLever.toFixed(2) }} · {{ leverLabel(leftLever) }}</span></label>
+          <label class="ctl" for="tractor-left-lever">Left Lever <span>{{ leftLever.toFixed(2) }} · {{ leverLabel(leftLever) }}</span></label>
           <input
+            id="tractor-left-lever"
             v-model.number="leftLever"
+            :aria-valuetext="`${leftLever.toFixed(2)}, ${leverLabel(leftLever)}`"
             type="range"
             min="-1"
             max="1"
             step="0.05"
             data-testid="left-lever-slider"
             :disabled="locked"
+            @input="editing = 'left'"
+            @blur="releaseSlider('left')"
             @change="onLeftLever"
           >
           <div class="ctl-ends"><span>reverse</span><span>forward</span></div>
 
-          <label class="ctl">Right Lever <span>{{ rightLever.toFixed(2) }} · {{ leverLabel(rightLever) }}</span></label>
+          <label class="ctl" for="tractor-right-lever">Right Lever <span>{{ rightLever.toFixed(2) }} · {{ leverLabel(rightLever) }}</span></label>
           <input
+            id="tractor-right-lever"
             v-model.number="rightLever"
+            :aria-valuetext="`${rightLever.toFixed(2)}, ${leverLabel(rightLever)}`"
             type="range"
             min="-1"
             max="1"
             step="0.05"
             data-testid="right-lever-slider"
             :disabled="locked"
+            @input="editing = 'right'"
+            @blur="releaseSlider('right')"
             @change="onRightLever"
           >
           <div class="ctl-ends"><span>reverse</span><span>forward</span></div>
@@ -88,21 +101,27 @@
       <div class="card">
         <div class="card-header"><h3>Engine &amp; Implement</h3></div>
         <div class="card-body">
-          <label class="ctl">Throttle (engine RPM) <span>{{ throttle.toFixed(2) }}</span></label>
+          <label class="ctl" for="tractor-throttle">Throttle (engine RPM) <span>{{ throttle.toFixed(2) }}</span></label>
           <input
+            id="tractor-throttle"
             v-model.number="throttle"
+            :aria-valuetext="`${Math.round(throttle * 100)} percent`"
             type="range"
             min="0"
             max="1"
             step="0.05"
+            data-testid="throttle-slider"
             :disabled="locked"
+            @input="editing = 'throttle'"
+            @blur="releaseSlider('throttle')"
             @change="onThrottle"
           >
           <div class="ctl-ends"><span>idle</span><span>full</span></div>
 
-          <label class="ctl">Blade (PTO)</label>
+          <span id="tractor-blade-label" class="ctl">Blade (PTO)</span>
           <button
             class="btn blade-btn"
+            aria-describedby="tractor-blade-label"
             :class="state?.blade_engaged ? 'btn-danger' : 'btn-success'"
             :disabled="locked"
             @click="toggleBlade"
@@ -147,7 +166,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useTractorStore } from '@/stores/tractor'
 import { useCameraFeed } from '@/composables/useCameraFeed'
 import { useWebSocket } from '@/services/websocket'
@@ -164,7 +183,16 @@ const rightLever = ref(0)
 const throttle = ref(0)
 const busy = ref(false)
 
-const locked = computed(() => busy.value || !!state.value?.emergency_stop_active)
+// Drive, throttle and blade controls are locked unless the backend says the
+// operator is authorised and the E-stop is clear. Unknown state (null) locks too.
+const locked = computed(
+  () => busy.value || !state.value?.authorized || !!state.value?.emergency_stop_active
+)
+
+// Which slider the operator is moving right now, if any. A slider follows the
+// server continuously EXCEPT while its own thumb is being dragged or its
+// command is in flight, so telemetry never yanks the thumb from under a finger.
+const editing = ref<'left' | 'right' | 'throttle' | null>(null)
 
 // Per-lever Forward/Neutral/Reverse label — matches the backend's 0.05 deadband
 // for `moving` (a lever isn't "moving" until it clears +/-0.05). Note this is
@@ -182,10 +210,17 @@ function notify(msg: string, good = true) {
 function syncFromState() {
   const s = state.value
   if (!s) return
-  leftLever.value = s.left_lever
-  rightLever.value = s.right_lever
-  throttle.value = s.throttle
+  if (editing.value !== 'left') leftLever.value = s.left_lever
+  if (editing.value !== 'right') rightLever.value = s.right_lever
+  if (editing.value !== 'throttle') throttle.value = s.throttle
 }
+
+// Follow the server continuously (REST fetches and telemetry.tractor ticks),
+// not only on mount.
+watch(
+  () => [state.value?.left_lever, state.value?.right_lever, state.value?.throttle],
+  () => syncFromState()
+)
 
 function handle(result: { status?: string; reason?: string }, label: string) {
   if (result?.status === 'rejected') notify(`${label}: ${result.reason}`, false)
@@ -203,14 +238,29 @@ async function call(fn: () => Promise<any>, label: string) {
   }
 }
 
-const onLeftLever = () => call(() => tractor.setLeftLever(leftLever.value), 'Left lever')
-const onRightLever = () => call(() => tractor.setRightLever(rightLever.value), 'Right lever')
-const onThrottle = () => call(() => tractor.setThrottle(throttle.value), 'Throttle')
+// An abandoned drag (focus left without a change event) hands the slider back
+// to the server value instead of freezing it.
+function releaseSlider(which: 'left' | 'right' | 'throttle') {
+  if (editing.value === which && !busy.value) {
+    editing.value = null
+    syncFromState()
+  }
+}
+
+async function commit(fn: () => Promise<any>, label: string) {
+  await call(fn, label)
+  editing.value = null
+  syncFromState() // show what the backend actually accepted
+}
+const onLeftLever = () => commit(() => tractor.setLeftLever(leftLever.value), 'Left lever')
+const onRightLever = () => commit(() => tractor.setRightLever(rightLever.value), 'Right lever')
+const onThrottle = () => commit(() => tractor.setThrottle(throttle.value), 'Throttle')
 const toggleBlade = () => call(() => tractor.setBlade(!state.value?.blade_engaged), 'Blade')
 const startEngine = () => call(() => tractor.startEngine(), 'Start engine')
 const stopEngine = () => call(() => tractor.stopEngine(), 'Stop engine')
-const emergencyStop = () => call(() => tractor.emergencyStop(), 'Emergency stop')
-const clearEmergency = () => call(() => tractor.clearEmergency(), 'Clear E-stop')
+// Not routed through call(): the E-stop must never wait on, or be blocked by,
+// the busy flag. A failed stop is reported by the app-shell E-stop control.
+const emergencyStop = () => tractor.emergencyStop().catch(() => undefined)
 const toggleAuthorize = () =>
   call(() => (state.value?.authorized ? tractor.revoke() : tractor.authorize()), 'Authorize')
 
@@ -317,90 +367,84 @@ onUnmounted(() => {
 .card-body { padding: 1.25rem; }
 .status-rows { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; }
 .status-rows .row { display: flex; justify-content: space-between; }
-.status-rows .row span { color: var(--text-muted, #6c757d); }
+.status-rows .row span { color: var(--text-muted); }
 .status-rows .row.warn strong { color: var(--danger); }
 .text-muted { color: var(--text-muted); }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
 .estop-row { display: flex; gap: 0.5rem; align-items: center; }
 .btn-emergency {
-  background: linear-gradient(135deg, #2a0a12, #1a0a0a, #0f0505);
-  border: 2px solid #ff0040;
-  color: #ff0040;
-  font-family: 'Orbitron', 'Courier New', monospace;
-  font-weight: 700;
-  font-size: 1.1rem;
+  flex: 1;
+  background: var(--status-fault);
+  border: 2px solid var(--text-on-accent);
+  outline: 2px solid var(--status-fault);
+  color: var(--text-on-accent);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.05rem;
   letter-spacing: 2px;
   text-transform: uppercase;
-  text-shadow: 0 0 10px rgba(255, 0, 64, 0.7);
   padding: 1rem 1.5rem;
-  flex: 1;
-  border-radius: 6px;
-  backdrop-filter: blur(10px);
-  transition: background 0.2s ease, color 0.2s ease;
-  animation: emergencyFlash 1.5s ease-in-out infinite;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 20px rgb(var(--red-rgb) / calc(0.6 * var(--glow-alpha)));
 }
-.btn-emergency:hover:not(:disabled),
-.btn-emergency:focus-visible:not(:disabled) {
-  background: linear-gradient(135deg, #ff0040, #0a0a0a);
-  color: #000;
-  text-shadow: none;
-  animation-duration: 0.5s;
-}
-.btn-emergency:disabled { animation: none; box-shadow: none; }
-@keyframes emergencyFlash {
-  0%, 100% { box-shadow: 0 0 20px rgba(255, 0, 64, 0.5); }
-  50% { box-shadow: 0 0 40px rgba(255, 0, 64, 0.9); }
-}
-.ctl { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--text-muted, #6c757d); margin: 0.75rem 0 0.25rem; font-weight: 600; }
-.ctl-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted, #6c757d); }
+.btn-emergency:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+.ctl { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--text-muted); margin: 0.75rem 0 0.25rem; font-weight: 600; }
+.ctl-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); }
+/* Sliders: 44px hit area and a 28px thumb for a thumb on a phone outdoors. */
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 24px;
+  height: var(--touch-min);
   background: transparent;
+  touch-action: pan-y; /* a horizontal drag moves the lever, a vertical one scrolls the page */
 }
-input[type="range"]::-webkit-slider-runnable-track,
+/* One rule per engine: a selector list with an unknown pseudo-element is dropped whole. */
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  background: var(--border-strong);
+  border-radius: 3px;
+}
 input[type="range"]::-moz-range-track {
-  height: 4px;
-  background: var(--primary-light);
-  border-radius: 2px;
+  height: 6px;
+  background: var(--border-strong);
+  border-radius: 3px;
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--accent-green);
   cursor: pointer;
-  margin-top: -6px;
+  margin-top: -11px;
 }
 input[type="range"]::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--accent-green);
   cursor: pointer;
   border: none;
 }
-input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb,
-input[type="range"]:hover:not(:disabled)::-moz-range-thumb { background: var(--accent-green-hover); }
-input[type="range"]:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-input[type="range"]:disabled { opacity: 0.5; }
+input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
+input[type="range"]:disabled::-webkit-slider-thumb { background: var(--status-unknown); cursor: not-allowed; }
+input[type="range"]:disabled::-moz-range-thumb { background: var(--status-unknown); cursor: not-allowed; }
 .blade-btn { width: 100%; }
 .neutral-btn { width: 100%; margin-top: 0.75rem; }
-.hint { margin-top: 0.5rem; font-size: 0.85rem; color: var(--text-muted, #6c757d); }
+.hint { margin-top: 0.5rem; font-size: 0.85rem; color: var(--text-muted); }
 .badge { padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
-.badge-on { background: rgba(0,255,146,0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
+.badge-on { background: rgb(var(--mint-rgb) / 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
 .badge-off { background: rgba(45,55,72,0.4); color: var(--text-muted); border: 1px solid var(--primary-light); }
-.badge-estop { background: rgba(255,67,67,0.2); color: var(--danger); border: 1px solid var(--danger); }
+.badge-estop { background: rgb(var(--danger-rgb) / 0.2); color: var(--danger); border: 1px solid var(--danger); }
 .btn { padding: 0.75rem 1.5rem; border: none; border-radius: 4px; font-weight: 500; cursor: pointer; transition: all 0.3s ease; }
 .btn-primary { background: var(--accent-green); color: var(--primary-dark); }
 .btn-secondary { background: var(--primary-light); color: var(--text-color); }
 .btn-success { background: var(--accent-green); color: var(--primary-dark); }
-.btn-warning { background: var(--warning); color: #000; }
-.btn-danger { background: var(--danger); color: white; }
+.btn-warning { background: var(--warning); color: var(--text-on-accent); }
+.btn-danger { background: var(--danger); color: var(--text-on-accent); }
 .btn:hover:not(:disabled) { transform: translateY(-2px); }
+.btn-emergency { min-height: var(--touch-estop); width: 100%; }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </style>

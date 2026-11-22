@@ -138,13 +138,15 @@ function formatNmea(obj: Record<string, string> | null) {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--primary-light);
   background: var(--primary-dark);
 }
 .panel-header h2 { margin: 0; color: var(--accent-green); }
 .actions { display: flex; align-items: center; gap: .75rem; }
-.btn { background: var(--accent-green); color: #0a0a0a; border: none; padding: .5rem .9rem; cursor: pointer; border-radius: 4px; }
+.btn { background: var(--accent-green); color: var(--text-on-accent); border: none; padding: .5rem .9rem; cursor: pointer; border-radius: 4px; }
 .btn:hover { filter: brightness(1.1); }
 .poll-label { font-size: .9rem; color: var(--text-muted); }
 
@@ -152,9 +154,9 @@ function formatNmea(obj: Record<string, string> | null) {
 .card { border: 1px solid var(--primary-light); border-radius: 6px; padding: .75rem 1rem; background: rgba(0,0,0,0.25); }
 .card-title { color: var(--primary-light); font-weight: 600; margin-bottom: .5rem; text-transform: uppercase; letter-spacing: .5px; }
 .kv { display: flex; align-items: center; justify-content: space-between; padding: .25rem 0; gap: 1rem; }
-.kv code { color: var(--accent-cyan, #00ffff); }
-.ok { color: #00ff88; }
-.warn { color: #ffdd55; }
+.kv code { color: var(--accent-cyan); }
+.ok { color: var(--accent-green); }
+.warn { color: var(--warning); }
 .nmea pre { white-space: pre-wrap; background: rgba(0,0,0,0.3); padding: .5rem; border-radius: 4px; border: 1px solid var(--primary-light); }
 .hw { padding: 0 1rem 1rem; color: var(--text-muted); }
 </style>

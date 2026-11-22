@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useSystemStore } from '@/stores/system'
 import * as api from '@/services/api'
@@ -59,24 +60,60 @@ describe('System Store', () => {
     })
   })
 
-  describe('updateSystemStatus', () => {
-    it('applies a system_status message', () => {
+  describe('live link state', () => {
+    it('follows the socket: connected, then down again when it drops', async () => {
       const store = useSystemStore()
+      const wsEntry = getSystemWsEntry()
+      wsEntry.instance.connected.value = true
+      await store.initialize()
+      expect(store.connectionStatus).toBe('connected')
 
-      store.updateSystemStatus({ type: 'system_status', status: 'active' })
+      wsEntry.instance.connected.value = false
+      await nextTick()
+      expect(store.connectionStatus).toBe('disconnected')
 
-      expect(store.status).toBe('active')
+      wsEntry.instance.connected.value = true
+      await nextTick()
+      expect(store.connectionStatus).toBe('connected')
     })
 
-    it('derives status from telemetry health flags', () => {
+    it('records receipt time and safety state from telemetry.system', async () => {
       const store = useSystemStore()
+      const wsEntry = getSystemWsEntry()
+      await store.initialize()
+      expect(store.lastTelemetryAt).toBeNull()
+      expect(store.safetyState).toBe('unknown')
 
-      store.updateSystemStatus({ type: 'telemetry', sensors: { health: true } })
-      expect(store.status).toBe('active')
-      expect(store.telemetryData).toMatchObject({ type: 'telemetry' })
+      wsEntry.instance.__emit('telemetry.system', { safety_state: 'emergency_stop', source: 'hardware' })
 
-      store.updateSystemStatus({ type: 'telemetry', sensors: { health: false }, motors: { health: false }, navigation: { health: false } })
-      expect(store.status).toBe('warning')
+      expect(store.lastTelemetryAt).toBeTypeOf('number')
+      expect(store.safetyState).toBe('emergency_stop')
+    })
+
+    it('says "real" only when the backend states simulated: false', async () => {
+      const store = useSystemStore()
+      const wsEntry = getSystemWsEntry()
+      expect(store.dataMode).toBe('unknown')
+
+      // source "hardware" alone proves nothing: the hub sends it under SIM_MODE=1 too.
+      await store.initialize()
+      wsEntry.instance.__emit('telemetry.system', { safety_state: 'nominal', source: 'hardware' })
+      expect(store.dataMode).toBe('unknown')
+
+      vi.mocked(api.telemetryApi.getCurrent).mockResolvedValue({ source: 'hardware', simulated: false })
+      await store.fetchDataMode()
+      expect(store.dataMode).toBe('real')
+
+      vi.mocked(api.telemetryApi.getCurrent).mockResolvedValue({ source: 'hardware', simulated: true })
+      await store.fetchDataMode()
+      expect(store.dataMode).toBe('sim')
+    })
+
+    it('stays unknown when the mode cannot be fetched', async () => {
+      const store = useSystemStore()
+      vi.mocked(api.telemetryApi.getCurrent).mockRejectedValue(new Error('down'))
+      await store.fetchDataMode()
+      expect(store.dataMode).toBe('unknown')
     })
   })
 

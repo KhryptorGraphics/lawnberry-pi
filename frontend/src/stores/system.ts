@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { SystemStatus, ConnectionStatus } from '@/types/system'
 import type {
   HardwareTelemetryStream,
@@ -9,9 +9,12 @@ import type {
   PowerMetrics,
 } from '@/types/telemetry'
 import { useWebSocket } from '@/services/websocket'
-import apiService, { getTractorState } from '@/services/api'
+import apiService, { getTractorState, telemetryApi } from '@/services/api'
 
 export type Platform = 'unknown' | 'mower' | 'tractor'
+/** 'unknown' must never be shown as real hardware. */
+export type DataMode = 'unknown' | 'sim' | 'real'
+export type SafetyState = 'unknown' | 'nominal' | 'emergency_stop'
 
 export const useSystemStore = defineStore('system', () => {
   const status = ref<SystemStatus>('unknown')
@@ -34,10 +37,53 @@ export const useSystemStore = defineStore('system', () => {
   const powerMetrics = ref<PowerMetrics | null>(null)
   const hardwareStreams = ref<HardwareTelemetryStream[]>([])
 
-  const { connect, disconnect, connected } = useWebSocket()
+  const { connect, disconnect, connected, subscribe } = useWebSocket()
+
+  // --- Live link state for the app shell ---------------------------------
+  // Client-clock time the last telemetry.system message arrived (null: none yet).
+  const lastTelemetryAt = ref<number | null>(null)
+  const safetyState = ref<SafetyState>('unknown')
+  // SIM vs real hardware. Only GET /dashboard/telemetry's `simulated` boolean can
+  // say "real": the telemetry.system topic forwards `source` alone, and the hub
+  // can send source "hardware" while SIM_MODE=1. A `source` of "simulated" is
+  // still enough to say "sim".
+  const dataMode = ref<DataMode>('unknown')
+  let unsubscribeSystem: (() => void) | null = null
 
   const isOnline = computed(() => connectionStatus.value === 'connected')
   const isSystemHealthy = computed(() => status.value === 'active')
+
+  const fetchDataMode = async () => {
+    try {
+      const snapshot = await telemetryApi.getCurrent()
+      if (typeof snapshot?.simulated === 'boolean') {
+        dataMode.value = snapshot.simulated ? 'sim' : 'real'
+      } else if (snapshot?.source === 'simulated') {
+        dataMode.value = 'sim'
+      }
+    } catch {
+      // Leave the last known mode; 'unknown' stays unknown.
+    }
+  }
+
+  const onSystemTelemetry = (data: { safety_state?: string; source?: string } | null) => {
+    lastTelemetryAt.value = Date.now()
+    const reported = data?.safety_state
+    safetyState.value =
+      reported === 'emergency_stop' || reported === 'nominal' ? reported : 'unknown'
+    if (data?.source === 'simulated') dataMode.value = 'sim'
+    status.value = reported === 'emergency_stop' ? 'error' : reported === 'nominal' ? 'active' : 'unknown'
+  }
+
+  // The footer follows the socket for real: every open, close and retry.
+  watch(connected, (isConnected) => {
+    if (isConnected) {
+      connectionStatus.value = 'connected'
+      void fetchDataMode() // a backend restart may have changed SIM_MODE
+    } else if (connectionStatus.value === 'connected') {
+      connectionStatus.value = 'disconnected'
+    }
+  })
 
   const initialize = async () => {
     try {
@@ -47,8 +93,10 @@ export const useSystemStore = defineStore('system', () => {
       // Independent of the WS connect below: never let a slow/failed platform
       // fetch block or fail overall initialization.
       void fetchPlatform()
+      void fetchDataMode()
 
-      // Connect to WebSocket for real-time updates
+      if (!unsubscribeSystem) unsubscribeSystem = subscribe('telemetry.system', onSystemTelemetry)
+      connectionStatus.value = 'connecting'
       await connect()
       connectionStatus.value = connected.value ? 'connected' : 'disconnected'
     } catch (err: any) {
@@ -69,21 +117,13 @@ export const useSystemStore = defineStore('system', () => {
     }
   }
 
-  const updateSystemStatus = (data: any) => {
-    if (data.type === 'system_status') {
-      status.value = data.status
-    } else if (data.type === 'telemetry') {
-      telemetryData.value = data
-      // Update system status based on telemetry health
-      const isHealthy = data.sensors?.health || data.motors?.health || data.navigation?.health
-      status.value = isHealthy ? 'active' : 'warning'
-    }
-  }
-
   const shutdown = async () => {
+    unsubscribeSystem = null
     await disconnect()
     connectionStatus.value = 'disconnected'
     status.value = 'unknown'
+    safetyState.value = 'unknown'
+    lastTelemetryAt.value = null
   }
 
   const loadTelemetryStream = async (params?: {
@@ -174,19 +214,6 @@ export const useSystemStore = defineStore('system', () => {
     }
   }
 
-  const pingTelemetry = async (componentId: string, sampleCount: number = 20) => {
-    try {
-      const response = await apiService.pingTelemetry({
-        component_id: componentId,
-        sample_count: sampleCount,
-      })
-      return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Telemetry ping failed'
-      throw err
-    }
-  }
-
   return {
     status,
     connectionStatus,
@@ -198,7 +225,11 @@ export const useSystemStore = defineStore('system', () => {
     platform,
     fetchPlatform,
     initialize,
-    updateSystemStatus,
+    fetchDataMode,
+    wsConnected: connected,
+    lastTelemetryAt,
+    safetyState,
+    dataMode,
     shutdown,
     // Telemetry state
     latencyBadge,
@@ -209,6 +240,5 @@ export const useSystemStore = defineStore('system', () => {
     // Telemetry methods
     loadTelemetryStream,
     exportTelemetryDiagnostic,
-    pingTelemetry,
   }
 })

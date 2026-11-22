@@ -32,7 +32,7 @@ const iconFor = (t?: string) => t === 'success' ? '✅' : t === 'error' ? '❌' 
 .toast-host {
   position: fixed;
   right: 1rem;
-  top: 1rem;
+  top: 4.75rem; /* below the header, clear of the menu button */
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -48,7 +48,7 @@ const iconFor = (t?: string) => t === 'success' ? '✅' : t === 'error' ? '❌' 
   box-shadow: 0 6px 24px rgba(0,0,0,0.2);
   border: 1px solid rgba(255,255,255,0.15);
   background: rgba(20,20,20,0.8);
-  color: #fff;
+  color: var(--text);
   min-width: 280px;
   animation: slideIn .25s ease, fadeOut .3s ease 4s forwards;
 }
@@ -70,10 +70,10 @@ const iconFor = (t?: string) => t === 'success' ? '✅' : t === 'error' ? '❌' 
   align-items: center;
   justify-content: center;
 }
-.toast.success { border-color: rgba(0,255,146,0.6); color: #00ff92; }
-.toast.error { border-color: rgba(255,67,67,0.6); color: #ff6b6b; }
-.toast.warning { border-color: rgba(255,200,0,0.6); color: #ffd166; }
-.toast.info { border-color: rgba(0,200,255,0.6); color: #66d9ff; }
+.toast.success { border-color: rgb(var(--mint-rgb) / 0.6); color: var(--accent-green); }
+.toast.error { border-color: rgb(var(--danger-rgb) / 0.6); color: var(--danger); }
+.toast.warning { border-color: rgb(var(--amber-rgb) / 0.6); color: var(--warning); }
+.toast.info { border-color: rgb(var(--cyan-rgb) / 0.6); color: var(--signal-cyan); }
 
 @keyframes slideIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 @keyframes fadeOut { to { opacity: 0; transform: translateY(-10px); } }

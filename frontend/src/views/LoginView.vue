@@ -3,7 +3,7 @@
     <div class="login-card">
       <div class="login-header">
         <img :src="iconUrl" alt="LawnBerry Pi" class="login-logo">
-        <h1>LawnBerry Pi v2</h1>
+        <h1>LawnBerry Pi</h1>
         <p>Autonomous Lawn Care System</p>
       </div>
       
@@ -60,7 +60,9 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import type { LoginCredentials } from '@/types/auth'
 
-const iconUrl = '/branding/LawnBerryPi_icon2.png'
+// Bundled icon (public/): the login page must not depend on the 1.1 MB
+// /branding file that only the production proxy serves.
+const iconUrl = '/icon-192.png'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -125,21 +127,21 @@ const handleLogin = async () => {
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  font-family: 'Courier New', 'Consolas', monospace;
+  font-family: var(--font-mono);
 }
 
 .login-card {
-  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 30%, #16213e 70%, #0a0a0a 100%);
-  border: 2px solid #00ffff;
+  background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
+  border: 2px solid var(--signal-cyan);
   border-radius: 8px;
   position: relative;
   overflow: hidden;
   backdrop-filter: blur(10px);
   box-shadow:
-    0 8px 32px rgba(0, 255, 255, 0.3),
-    0 0 20px rgba(0, 255, 255, 0.2),
+    0 8px 32px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 0 30px rgba(0, 255, 255, 0.05);
+    inset 0 0 30px rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha)));
   padding: 2rem;
   width: 100%;
   max-width: 400px;
@@ -152,8 +154,9 @@ const handleLogin = async () => {
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   animation: borderScan 3s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes borderScan {
@@ -170,21 +173,21 @@ const handleLogin = async () => {
   height: 64px;
   width: auto;
   margin-bottom: 1rem;
-  filter: drop-shadow(0 0 10px #00ffff);
+  filter: drop-shadow(0 0 10px rgb(var(--cyan-rgb) / var(--glow-alpha)));
 }
 
 .login-header h1 {
   margin-bottom: 0.5rem;
-  color: #00ffff;
+  color: var(--signal-cyan);
   font-size: 1.4rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 2px;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .login-header p {
-  color: rgba(0, 255, 255, 0.6);
+  color: rgb(var(--cyan-rgb) / 0.6);
   margin-bottom: 0;
   font-size: 0.8rem;
   text-transform: uppercase;
@@ -196,7 +199,7 @@ const handleLogin = async () => {
 }
 
 .login-form .form-label {
-  color: #00ffff;
+  color: var(--signal-cyan);
   font-family: inherit;
   font-weight: 700;
   font-size: 0.8rem;
@@ -205,40 +208,40 @@ const handleLogin = async () => {
 }
 
 .login-form .form-control {
-  background: #0a0a0a;
-  border: 1px solid #2d3748;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6f0ff;
+  color: var(--text);
   font-family: inherit;
   min-height: 44px;
 }
 
 .login-form .form-control::placeholder {
-  color: #9db0c6;
+  color: var(--text-muted);
 }
 
 .login-form .form-control:focus {
-  border-color: #00ff92;
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
+  border-color: var(--accent-green);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .login-form .form-control.error {
-  border-color: #ff0040;
+  border-color: var(--status-fault);
 }
 
 .login-form .form-control.error:focus {
-  box-shadow: 0 0 0 2px rgba(255, 0, 64, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--red-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .login-form .form-error {
-  color: #ff0040;
+  color: var(--status-fault);
   font-family: inherit;
 }
 
 .login-form .btn-primary {
-  background: linear-gradient(135deg, #1a1a2e, #16213e, #0f0f23);
-  border: 2px solid #00ffff;
-  color: #00ffff;
+  background: linear-gradient(135deg, var(--panel-navy-hi), var(--panel-navy), var(--panel-navy-lo));
+  border: 2px solid var(--signal-cyan);
+  color: var(--signal-cyan);
   font-family: inherit;
   font-weight: 700;
   font-size: 0.9rem;
@@ -246,24 +249,24 @@ const handleLogin = async () => {
   letter-spacing: 2px;
   border-radius: 6px;
   backdrop-filter: blur(10px);
-  box-shadow: 0 4px 15px rgba(0, 255, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: 0 4px 15px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .login-form .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #00ffff, #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 20px rgba(0, 255, 255, 0.8);
+  background: linear-gradient(135deg, var(--signal-cyan), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha)));
 }
 
 .login-form .btn-primary:focus-visible {
-  outline: 2px solid #00ff92;
+  outline: 2px solid var(--accent-green);
   outline-offset: 2px;
 }
 
 .login-form .spinner {
-  border: 2px solid rgba(0, 255, 255, 0.2);
-  border-top-color: #00ffff;
+  border: 2px solid rgb(var(--cyan-rgb) / 0.2);
+  border-top-color: var(--signal-cyan);
 }
 
 @media (max-width: 480px) {

@@ -1439,7 +1439,7 @@ function retryOriginalTiles() {
 
 .btn-warning {
   background: var(--warning);
-  color: #000;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -1483,7 +1483,7 @@ function retryOriginalTiles() {
   bottom: 1rem;
   left: 1rem;
   background: rgba(0, 0, 0, 0.65);
-  color: #fff;
+  color: var(--text);
   padding: 0.4rem 0.75rem;
   border-radius: 4px;
   font-size: 0.78rem;
@@ -1523,7 +1523,7 @@ function retryOriginalTiles() {
 
 .mini-btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--text);
 }
 
 .cursor-crosshair { cursor: crosshair; }
@@ -1575,8 +1575,8 @@ function retryOriginalTiles() {
   gap: .25rem;
   padding: .25rem .5rem;
   border-radius: 999px;
-  background: rgba(255,200,0,0.15);
-  color: #ffd166;
+  background: rgb(var(--amber-rgb) / 0.15);
+  color: var(--warning);
   font-weight: 700;
   margin-left: .5rem;
 }
@@ -1589,12 +1589,12 @@ function retryOriginalTiles() {
   border-radius: 50%;
   background: rgba(0,0,0,0.7);
   border: 2px solid rgba(255,255,255,0.8);
-  color: #fff;
+  color: var(--text);
   font-size: 16px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.4);
 }
-:deep(.lb-marker.home) { border-color: #00ff92; }
-:deep(.lb-marker.custom) { border-color: #66d9ff; }
+:deep(.lb-marker.home) { border-color: var(--accent-green); }
+:deep(.lb-marker.custom) { border-color: var(--signal-cyan); }
 
 .alert {
   padding: 0.75rem 1rem;
@@ -1603,13 +1603,13 @@ function retryOriginalTiles() {
 }
 
 .alert-success {
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
   border: 1px solid var(--accent-green);
   color: var(--accent-green);
 }
 
 .alert-danger {
-  background: rgba(255, 67, 67, 0.1);
+  background: rgb(var(--danger-rgb) / 0.1);
   border: 1px solid var(--danger);
   color: var(--danger);
 }
@@ -1631,7 +1631,7 @@ function retryOriginalTiles() {
   font-size: 0.875rem;
   backdrop-filter: blur(6px);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(0, 255, 146, 0.2);
+  border: 1px solid rgb(var(--mint-rgb) / 0.2);
   animation: fadeIn 0.3s ease-out;
 }
 
@@ -1677,8 +1677,8 @@ function retryOriginalTiles() {
   bottom: 4rem;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(255, 67, 67, 0.9);
-  color: white;
+  background: rgb(var(--danger-rgb) / 0.9);
+  color: var(--text);
   padding: 0.75rem 1rem;
   border-radius: 6px;
   z-index: 220;
@@ -1700,7 +1700,7 @@ function retryOriginalTiles() {
 .retry-btn {
   background: rgba(255, 255, 255, 0.2);
   border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
+  color: var(--text);
   padding: 0.25rem 0.5rem;
   min-height: 44px;
   min-width: 44px;

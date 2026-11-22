@@ -255,7 +255,7 @@ const abortMission = async () => {
 .map-container {
   height: 500px;
   width: 100%;
-  background: #1a1a1a; /* Dark background for loading state */
+  background: var(--surface-2); /* Dark background for loading state */
 }
 .mission-controls {
   display: flex;

@@ -5,6 +5,9 @@ import { launchApp } from './utils/test-setup'
 test.describe('Dashboard telemetry', () => {
   test('streams live updates via mocked WebSocket', async ({ page }) => {
     const backend = new MockBackend()
+    // The battery card (PowerCard) only renders while the platform is not
+    // reported as the zero-turn; it is still in the code pending the F2 power panel.
+    backend.setTractorState({ enabled: false })
 
     await launchApp(page, backend)
 
@@ -107,13 +110,7 @@ test.describe('Dashboard telemetry', () => {
 
   test('renders hardware sensor snapshots for diagnostics', async ({ page }) => {
     const backend = new MockBackend()
-    backend.setHardwareSnapshot({
-      telemetry_source: 'hardware',
-      battery: { percentage: 78.8, voltage: 12.3 },
-      position: { latitude: 37.7751, longitude: -122.4192 },
-      velocity: { linear: { x: 0.82 } },
-      safety_state: 'nominal',
-    })
+    backend.setTractorState({ enabled: false }) // battery card: see the first test
     backend.setTelemetry({
       battery: { percentage: 78.8, voltage: 12.3 },
       position: { latitude: 37.7751, longitude: -122.4192, speed: 0.82 },

@@ -952,7 +952,7 @@ onMounted(async () => {
 
 .btn-info {
   background: var(--info);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -974,7 +974,7 @@ onMounted(async () => {
   top: 0;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--dock-height); /* stop above the E-stop dock */
   background: rgba(0, 0, 0, 0.7);
   display: flex;
   align-items: center;
@@ -1041,7 +1041,7 @@ onMounted(async () => {
 .form-control:focus {
   outline: none;
   border-color: var(--accent-green);
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .zone-checkboxes {

@@ -199,12 +199,12 @@ defineEmits<{
 
 .btn-warning {
   background: var(--warning);
-  color: #000;
+  color: var(--text-on-accent);
 }
 
 .btn-danger {
   background: var(--danger);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {

@@ -880,7 +880,7 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
 .form-control:focus {
   outline: none;
   border-color: var(--accent-green);
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .form-control::placeholder {
@@ -942,13 +942,13 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
 }
 
 .alert-success {
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
   border: 1px solid var(--accent-green);
   color: var(--accent-green);
 }
 
 .alert-danger {
-  background: rgba(255, 67, 67, 0.1);
+  background: rgb(var(--danger-rgb) / 0.1);
   border: 1px solid var(--danger);
   color: var(--danger);
 }

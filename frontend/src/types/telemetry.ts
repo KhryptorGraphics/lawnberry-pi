@@ -254,11 +254,6 @@ export interface TelemetryTofMessage {
   source: string
 }
 
-export interface TelemetryMotorsMessage {
-  motor_status: string
-  source: string
-}
-
 export interface TelemetrySystemMessage {
   safety_state: string
   uptime_seconds: number
@@ -316,7 +311,6 @@ export interface TelemetryTopicPayloadMap {
   'telemetry.sensors': TelemetrySensorsMessage
   'telemetry.environmental': TelemetryEnvironmentalMessage
   'telemetry.tof': TelemetryTofMessage
-  'telemetry.motors': TelemetryMotorsMessage
   'telemetry.system': TelemetrySystemMessage
   'telemetry.weather': TelemetryWeatherMessage
   'jobs.progress': JobsProgressMessage

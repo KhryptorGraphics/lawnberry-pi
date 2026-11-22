@@ -1,4 +1,4 @@
-import { ref, onUnmounted } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, type Ref } from 'vue'
 import type { TelemetryTopicPayloadMap } from '@/types/telemetry'
 
 export interface WebSocketMessage {
@@ -9,41 +9,63 @@ export interface WebSocketMessage {
   client_id?: string
 }
 
+type Listener = (data: any) => void
+export type SocketChannel = 'telemetry' | 'control'
+
+const RECONNECT_BASE_MS = 1000
+const RECONNECT_MAX_MS = 15_000
+const HEARTBEAT_MS = 25_000
+const PONG_TIMEOUT_MS = 60_000
+const DEFAULT_CADENCE_HZ = 5
+const WS_OPEN = 1 // WebSocket.OPEN, by value: test doubles do not always carry the static
+
+/** Delay before reconnect attempt `attempt` (1-based): 1 s, 2 s, 4 s … capped at 15 s. */
+export function reconnectDelayMs(attempt: number): number {
+  return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.max(0, attempt - 1))
+}
+
 let lastWsErrorLogAt = 0
 
+/**
+ * One connection per channel, shared by every `useWebSocket()` caller.
+ * Topics are reference-counted: the first listener sends `subscribe`, the last
+ * one to leave sends `unsubscribe`. The socket reconnects forever with capped
+ * exponential backoff and re-subscribes on every open.
+ */
 export class WebSocketService {
+  /** True only while the socket is open. Driven by onopen/onclose, never assumed. */
+  readonly connected = ref(false)
+  readonly connecting = ref(false)
+  /** Client-clock time (ms) of the last message of any kind; 0 before the first. */
+  readonly lastMessageAt = ref(0)
+
   private ws: WebSocket | null = null
+  private listeners = new Map<string, Listener[]>()
   private reconnectAttempts = 0
-  private maxReconnectAttempts = 5
-  private reconnectDelay = 1000
-  private subscriptions = new Set<string>()
-  private listeners = new Map<string, Array<(data: any) => void>>()
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private lastPongAt = 0
+  private wanted = false
+  private openWaiters: Array<() => void> = []
+  private cadenceHz = DEFAULT_CADENCE_HZ
 
   private urlCandidates: string[]
   private urlIndex = 0
 
-  constructor(private url: string) {
-    // Build fallback candidates:
-    // - primary (e.g., /api/v2/ws/telemetry)
-    // - legacy without /api/v2 prefix but preserving channel (e.g., /ws/telemetry)
+  constructor(url: string) {
+    // Candidates: the primary path, then the legacy one without the /api/v2 prefix.
     try {
       const u = new URL(url)
       const path = u.pathname
-      let altPath = path
-      // Replace only the "/api/v2/ws/" prefix while preserving trailing channel
-      if (path.startsWith('/api/v2/ws/')) {
-        altPath = path.replace(/^\/api\/v2\/ws\//, '/ws/')
-      } else if (path === '/api/v2/ws') {
-        altPath = '/ws'
-      }
+      const altPath = path.startsWith('/api/v2/ws/')
+        ? path.replace(/^\/api\/v2\/ws\//, '/ws/')
+        : path === '/api/v2/ws'
+          ? '/ws'
+          : path
       const primary = `${u.protocol}//${u.host}${path}`
       const alt = `${u.protocol}//${u.host}${altPath}`
-      this.urlCandidates = [primary]
-      if (alt !== primary) this.urlCandidates.push(alt)
+      this.urlCandidates = alt === primary ? [primary] : [primary, alt]
     } catch {
-      // Fallback if URL parsing fails
       this.urlCandidates = [url]
     }
   }
@@ -58,97 +80,111 @@ export class WebSocketService {
       token = ''
     }
     if (!token) return url
-    const sep = url.includes('?') ? '&' : '?'
-    return `${url}${sep}access_token=${encodeURIComponent(token)}`
+    return `${url}${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`
   }
 
+  /**
+   * Open the shared connection if it is not already open or opening.
+   * Resolves on open, or once the first attempt has failed and a retry is
+   * scheduled; it never rejects. Read `connected` for the real state.
+   */
   connect(): Promise<void> {
-    return new Promise((resolve, _reject) => {
-      const tryConnect = () => {
-        const base = this.urlCandidates[this.urlIndex] || this.urlCandidates[0]
-        const target = this.appendToken(base)
-        try {
-          this.ws = new WebSocket(target)
-        
-          this.ws.onopen = () => {
-            this.reconnectAttempts = 0
-            // Remember working endpoint and stick to it across reconnects
-            const goodIndex = this.urlCandidates.indexOf(base)
-            if (goodIndex >= 0) this.urlIndex = goodIndex
-          
-          // Re-subscribe to topics after reconnection
-          this.subscriptions.forEach(topic => {
-            this.subscribe(topic)
-          })
-            // Optional: set default cadence
-            this.setCadence(5)
+    this.wanted = true
+    if (this.connected.value) return Promise.resolve()
+    // Known down and waiting to retry: don't make callers wait out the backoff.
+    if (this.reconnectTimer) return Promise.resolve()
+    const waiter = new Promise<void>((resolve) => this.openWaiters.push(resolve))
+    if (!this.ws) this.open()
+    return waiter
+  }
 
-            // Start heartbeat to keep proxies/tunnels alive (Cloudflare, etc.)
-            this.startHeartbeat()
-          
-          resolve()
-          }
-        
-          this.ws.onmessage = (event) => {
-          try {
-            const message: WebSocketMessage = JSON.parse(event.data)
-            this.handleMessage(message)
-          } catch (error) {
-            console.error('Failed to parse WebSocket message:', error)
-          }
-          }
-        
-          this.ws.onclose = () => {
-            this.stopHeartbeat()
-            this.handleReconnect()
-          }
-        
-          this.ws.onerror = (error) => {
-            // Reduce console noise by rate-limiting error logs
-            const now = Date.now()
-            if (now - lastWsErrorLogAt > 15000) {
-              console.error('WebSocket error:', error)
-              lastWsErrorLogAt = now
-            }
-            this.stopHeartbeat()
-            // Try alternate candidate once before giving up initial connect
-            if (this.urlCandidates.length > 1 && this.urlIndex < this.urlCandidates.length - 1) {
-              this.urlIndex++
-              tryConnect()
-            } else {
-              // Allow reconnect loop to proceed
-              this.handleReconnect()
-              // Resolve after scheduling reconnect to avoid unhandled rejections in callers
-              resolve()
-            }
-          }
-        } catch (error) {
-          // Try alternate or schedule reconnect
-          if (this.urlCandidates.length > 1 && this.urlIndex < this.urlCandidates.length - 1) {
-            this.urlIndex++
-            tryConnect()
-          } else {
-            this.handleReconnect()
-            resolve()
-          }
-        }
+  private settleWaiters() {
+    const waiters = this.openWaiters
+    this.openWaiters = []
+    waiters.forEach((resolve) => resolve())
+  }
+
+  private open() {
+    this.connecting.value = true
+    const base = this.urlCandidates[this.urlIndex] ?? this.urlCandidates[0]
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(this.appendToken(base))
+    } catch {
+      this.handleClosed(null, false)
+      return
+    }
+    this.ws = socket
+    let opened = false
+
+    socket.onopen = () => {
+      opened = true
+      this.reconnectAttempts = 0
+      this.connecting.value = false
+      this.connected.value = true
+      for (const topic of this.listeners.keys()) this.send({ type: 'subscribe', topic })
+      this.send({ type: 'set_cadence', cadence_hz: this.cadenceHz })
+      this.startHeartbeat()
+      this.settleWaiters()
+    }
+
+    socket.onmessage = (event) => {
+      try {
+        this.handleMessage(JSON.parse(event.data))
+      } catch (error) {
+        console.error('Failed to parse WebSocket message:', error)
       }
+    }
 
-      tryConnect()
-    })
+    socket.onerror = (error) => {
+      const now = Date.now()
+      if (now - lastWsErrorLogAt > 15_000) {
+        console.error('WebSocket error:', error)
+        lastWsErrorLogAt = now
+      }
+    }
+
+    // onclose always follows onerror, so reconnect is scheduled here only:
+    // one place, one timer.
+    socket.onclose = () => this.handleClosed(socket, opened)
+  }
+
+  private handleClosed(socket: WebSocket | null, wasOpen: boolean) {
+    if (socket && this.ws !== socket) return // a stale socket we already replaced
+    this.ws = null
+    this.stopHeartbeat()
+    this.connected.value = false
+    this.connecting.value = false
+    this.settleWaiters()
+    if (!this.wanted) return
+    // A path that never opened may be the wrong one (old proxy): try the other next.
+    if (!wasOpen && this.urlCandidates.length > 1) {
+      this.urlIndex = (this.urlIndex + 1) % this.urlCandidates.length
+    }
+    this.scheduleReconnect()
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnectTimer) return
+    this.reconnectAttempts++
+    const delay = reconnectDelayMs(this.reconnectAttempts) + Math.floor(Math.random() * 250)
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      if (this.wanted) this.open()
+    }, delay)
+  }
+
+  private send(payload: Record<string, unknown>) {
+    if (this.ws && this.ws.readyState === WS_OPEN) {
+      this.ws.send(JSON.stringify(payload))
+    }
   }
 
   private handleMessage(message: WebSocketMessage) {
-    // Handle different message types
+    this.lastMessageAt.value = Date.now()
     switch (message.event) {
       case 'telemetry.data':
-        if (message.topic) {
-          this.emitToListeners(message.topic, message.data)
-        }
-        break
-      case 'connection.established':
-        break
-      case 'subscription.confirmed':
+        if (message.topic) this.emitToListeners(message.topic, message.data)
         break
       case 'subscription.error':
         console.error('Subscription error:', message)
@@ -157,166 +193,94 @@ export class WebSocketService {
         this.lastPongAt = Date.now()
         break
       default:
-        // Unrecognized event type — nothing to do
+        // connection.established, subscription.confirmed, unknown: nothing to do
         break
     }
   }
 
   private emitToListeners(topic: string, data: any) {
-    const topicListeners = this.listeners.get(topic)
-    if (topicListeners) {
-      topicListeners.forEach((callback) => {
-        try {
-          callback(data)
-        } catch (err) {
-          console.error(`WebSocket listener for topic "${topic}" failed:`, err)
-        }
-      })
+    // Copy: a listener may unsubscribe itself while we iterate.
+    for (const callback of [...(this.listeners.get(topic) ?? [])]) {
+      try {
+        callback(data)
+      } catch (err) {
+        console.error(`WebSocket listener for topic "${topic}" failed:`, err)
+      }
     }
   }
 
-  private handleReconnect() {
-    if (this.maxReconnectAttempts >= 0 && this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.warn('Max reconnection attempts reached — switching to fallback polling only')
+  onTopic(topic: string, callback: Listener) {
+    const existing = this.listeners.get(topic)
+    if (existing) {
+      existing.push(callback)
       return
     }
-    if (this.maxReconnectAttempts < 0 || this.reconnectAttempts < this.maxReconnectAttempts) {
-      this.reconnectAttempts++
-      const backoff = this.reconnectDelay * this.reconnectAttempts
-      const jitter = Math.floor(Math.random() * 250)
-      // Only rotate if previous attempt failed immediately (onerror). If connection existed, keep same index.
-
-      setTimeout(() => {
-        this.connect().catch(() => {/* handled inside connect */})
-      }, backoff + jitter)
-    }
+    this.listeners.set(topic, [callback])
+    this.send({ type: 'subscribe', topic })
   }
 
-  subscribe(topic: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'subscribe',
-        topic: topic
-      }))
-      this.subscriptions.add(topic)
-    }
-  }
-
-  unsubscribe(topic: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'unsubscribe',
-        topic: topic
-      }))
-      this.subscriptions.delete(topic)
-    }
-  }
-
-  onTopic<K extends keyof TelemetryTopicPayloadMap>(
-    topic: K,
-    callback: (data: TelemetryTopicPayloadMap[K]) => void
-  ): void
-  onTopic(topic: string, callback: (data: unknown) => void): void
-  onTopic(topic: string, callback: (data: any) => void) {
-    if (!this.listeners.has(topic)) {
-      this.listeners.set(topic, [])
-    }
-    this.listeners.get(topic)!.push(callback)
-
-    // Track desired subscription regardless of current socket state so we can
-    // resubscribe on reconnect or initial open.
-    const firstTime = !this.subscriptions.has(topic)
-    this.subscriptions.add(topic)
-    // If connected now, send subscribe frame immediately.
-    if (firstTime && this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.subscribe(topic)
-    }
-  }
-
-  offTopic<K extends keyof TelemetryTopicPayloadMap>(
-    topic: K,
-    callback?: (data: TelemetryTopicPayloadMap[K]) => void
-  ): void
-  offTopic(topic: string, callback?: (data: unknown) => void): void
-  offTopic(topic: string, callback?: (data: any) => void) {
-    if (callback) {
-      const topicListeners = this.listeners.get(topic)
-      if (topicListeners) {
-        const index = topicListeners.indexOf(callback)
-        if (index > -1) {
-          topicListeners.splice(index, 1)
-        }
-        if (topicListeners.length === 0) {
-          this.listeners.delete(topic)
-          this.unsubscribe(topic)
-        }
-      }
-    } else {
-      // Remove all listeners for topic
+  offTopic(topic: string, callback: Listener) {
+    const existing = this.listeners.get(topic)
+    if (!existing) return
+    const index = existing.indexOf(callback)
+    if (index === -1) return
+    existing.splice(index, 1)
+    if (existing.length === 0) {
       this.listeners.delete(topic)
-      this.unsubscribe(topic)
+      this.send({ type: 'unsubscribe', topic })
     }
+  }
+
+  listenerCount(topic: string): number {
+    return this.listeners.get(topic)?.length ?? 0
   }
 
   setCadence(cadenceHz: number) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'set_cadence',
-        cadence_hz: cadenceHz
-      }))
-    }
+    this.cadenceHz = cadenceHz
+    this.send({ type: 'set_cadence', cadence_hz: cadenceHz })
   }
 
   ping() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'ping'
-      }))
-    }
+    this.send({ type: 'ping' })
   }
 
   listTopics() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'list_topics'
-      }))
-    }
+    this.send({ type: 'list_topics' })
   }
 
-  disconnect() {
-    if (this.ws) {
-      this.ws.close()
-      this.ws = null
+  /** Close for good: no reconnect, all listeners dropped. Used by tests and full shutdown. */
+  close() {
+    this.wanted = false
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
     }
     this.stopHeartbeat()
-    this.subscriptions.clear()
+    const socket = this.ws
+    this.ws = null
+    socket?.close()
     this.listeners.clear()
     this.reconnectAttempts = 0
+    this.connected.value = false
+    this.connecting.value = false
+    this.settleWaiters()
   }
 
   get isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN
+    return this.ws?.readyState === WS_OPEN
   }
 
   private startHeartbeat() {
     this.lastPongAt = Date.now()
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer)
-      this.heartbeatTimer = null
-    }
-    // Send an application-level ping every 25s
+    this.stopHeartbeat()
+    // Application-level ping keeps proxies and tunnels from idling the socket out.
     this.heartbeatTimer = setInterval(() => {
-      try {
-        this.ping()
-        // If we haven't seen a pong in 60s, force a reconnect
-        if (Date.now() - this.lastPongAt > 60_000) {
-          console.warn('WebSocket heartbeat stale; forcing reconnect')
-          this.ws?.close()
-        }
-      } catch {
-        /* ignore */
+      this.ping()
+      if (Date.now() - this.lastPongAt > PONG_TIMEOUT_MS) {
+        console.warn('WebSocket heartbeat stale; forcing reconnect')
+        this.ws?.close()
       }
-    }, 25_000)
+    }, HEARTBEAT_MS)
   }
 
   private stopHeartbeat() {
@@ -331,90 +295,99 @@ export class WebSocketService {
   }
 }
 
-// Factory for telemetry or control WebSocket
-export function useWebSocket(type: 'telemetry' | 'control' = 'telemetry') {
-  let wsUrl: string
-  // If behind a reverse proxy, honor X-Forwarded-Proto via location.protocol
+const sharedServices = new Map<SocketChannel, WebSocketService>()
+
+function channelUrl(type: SocketChannel): string {
+  // Behind a reverse proxy, location.protocol already reflects X-Forwarded-Proto.
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = window.location.host
-  if (type === 'telemetry') {
-    wsUrl = `${protocol}//${host}/api/v2/ws/telemetry`
-  } else {
-    wsUrl = `${protocol}//${host}/api/v2/ws/control`
-  }
-  // Attach access token for authenticated websocket upgrade when required by server
-  try {
-    const token = localStorage.getItem('auth_token')
-    if (token) {
-      const url = new URL(wsUrl)
-      url.searchParams.set('access_token', token)
-      wsUrl = url.toString()
-    }
-  } catch {
-    // ignore
-  }
-  const wsService = new WebSocketService(wsUrl)
+  return `${protocol}//${window.location.host}/api/v2/ws/${type}`
+}
 
-  const connected = ref(false)
-  const connecting = ref(false)
-
-  const connect = async () => {
-    if (!wsService.isConnected && !connecting.value) {
-      connecting.value = true
-      try {
-        await wsService.connect()
-        connected.value = true
-      } catch (error) {
-        console.error('Failed to connect to WebSocket:', error)
-        connected.value = false
-      } finally {
-        connecting.value = false
-      }
-    }
+/** The single shared service for a channel, created on first use. */
+export function getSharedSocket(type: SocketChannel = 'telemetry'): WebSocketService {
+  let service = sharedServices.get(type)
+  if (!service) {
+    service = new WebSocketService(channelUrl(type))
+    sharedServices.set(type, service)
   }
+  return service
+}
 
-  const disconnect = () => {
-    wsService.disconnect()
-    connected.value = false
-  }
+/** Test hook: close and forget every shared connection. */
+export function resetSharedSocketsForTests() {
+  sharedServices.forEach((service) => service.close())
+  sharedServices.clear()
+}
 
-  type SubscribeFn = {
+export interface SocketHandle {
+  connected: Ref<boolean>
+  connecting: Ref<boolean>
+  lastMessageAt: Ref<number>
+  connect: () => Promise<void>
+  disconnect: () => void
+  subscribe: {
     <K extends keyof TelemetryTopicPayloadMap>(
       topic: K,
       callback: (data: TelemetryTopicPayloadMap[K]) => void
     ): () => void
     (topic: string, callback: (data: unknown) => void): () => void
   }
-  const subscribe: SubscribeFn = (topic: any, callback: any) => {
-    wsService.onTopic(topic, callback)
-    return () => wsService.offTopic(topic, callback)
-  }
-
-  type UnsubscribeFn = {
+  unsubscribe: {
     <K extends keyof TelemetryTopicPayloadMap>(
       topic: K,
       callback?: (data: TelemetryTopicPayloadMap[K]) => void
     ): void
     (topic: string, callback?: (data: unknown) => void): void
   }
-  const unsubscribe: UnsubscribeFn = (topic: any, callback?: any) => {
-    wsService.offTopic(topic, callback)
+  setCadence: (hz: number) => void
+  ping: () => void
+  listTopics: () => void
+  dispatchTestMessage: (message: WebSocketMessage) => void
+}
+
+/**
+ * A handle on the shared connection. Each caller gets its own handle, and a
+ * handle only ever removes the listeners it added: `unsubscribe(topic)` with no
+ * callback and `disconnect()` leave every other consumer's subscriptions alone.
+ */
+export function useWebSocket(type: SocketChannel = 'telemetry'): SocketHandle {
+  const service = getSharedSocket(type)
+  const own: Array<{ topic: string; callback: Listener }> = []
+
+  const release = (match: (entry: { topic: string; callback: Listener }) => boolean) => {
+    for (let i = own.length - 1; i >= 0; i--) {
+      if (!match(own[i])) continue
+      service.offTopic(own[i].topic, own[i].callback)
+      own.splice(i, 1)
+    }
   }
 
-  onUnmounted(() => {
-    // No disconnect here; service may be shared
-  })
+  // A component's (or store's) listeners go when its scope goes, so a view that
+  // never unsubscribes cannot leak one listener per visit onto the shared socket.
+  if (getCurrentScope()) onScopeDispose(() => release(() => true))
+
+  const subscribe = ((topic: string, callback: Listener) => {
+    own.push({ topic, callback })
+    service.onTopic(topic, callback)
+    return () => release((e) => e.topic === topic && e.callback === callback)
+  }) as SocketHandle['subscribe']
+
+  const unsubscribe = ((topic: string, callback?: Listener) => {
+    release((e) => e.topic === topic && (!callback || e.callback === callback))
+  }) as SocketHandle['unsubscribe']
 
   return {
-    connected,
-    connecting,
-    connect,
-    disconnect,
+    connected: service.connected,
+    connecting: service.connecting,
+    lastMessageAt: service.lastMessageAt,
+    connect: () => service.connect(),
+    // Releases this handle's subscriptions only; the shared socket stays up.
+    disconnect: () => release(() => true),
     subscribe,
     unsubscribe,
-    setCadence: (hz: number) => wsService.setCadence(hz),
-    ping: () => wsService.ping(),
-    listTopics: () => wsService.listTopics(),
-    dispatchTestMessage: (message: WebSocketMessage) => wsService.dispatchTestMessage(message)
+    setCadence: (hz: number) => service.setCadence(hz),
+    ping: () => service.ping(),
+    listTopics: () => service.listTopics(),
+    dispatchTestMessage: (message: WebSocketMessage) => service.dispatchTestMessage(message),
   }
 }

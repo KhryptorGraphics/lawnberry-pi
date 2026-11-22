@@ -6,7 +6,6 @@ import './assets/main.css'
 import './assets/theme.css'
 import { useAuthStore } from './stores/auth'
 import { useMapStore } from './stores/map'
-import { useControlStore } from './stores/control'
 import { usePreferencesStore } from './stores/preferences'
 import { useToastStore } from './stores/toast'
 
@@ -48,16 +47,12 @@ if (typeof window !== 'undefined') {
 			get mapStore() {
 				return useMapStore()
 			},
-			get controlStore() {
-				return useControlStore()
-			},
 			get preferencesStore() {
 				return usePreferencesStore()
 			},
 			reset() {
 				useAuthStore().$reset()
 				useMapStore().$reset()
-				useControlStore().$reset()
 				usePreferencesStore().$reset?.()
 				window.localStorage.clear()
 				window.sessionStorage?.clear?.()

@@ -113,7 +113,7 @@ defineEmits<{
 
 .pattern-card.selected {
   border-color: var(--accent-green);
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
 }
 
 .pattern-card:focus-visible {

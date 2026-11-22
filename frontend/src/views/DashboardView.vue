@@ -630,13 +630,6 @@ watch(unitSystem, () => {
   }
 })
 
-// NOTE: Dashboard previously had local start/pause/stop/e-stop mow controls
-// here. They were repointed to useAutonomyStore in 203c174, but no template
-// button has ever called them in this file's git history (Dashboard's only
-// <button> is the IMU calibration control) - mow control lives in
-// ControlView.vue. Removed as dead code (Tier 3.10). Do not confuse with
-// ControlView.vue's live, template-wired emergencyStop (the real E-stop path).
-
 // Utility methods
 const formatTime = (timestamp: Date) => {
   return timestamp.toLocaleTimeString('en-US', { hour12: false })
@@ -903,13 +896,6 @@ function registerTelemetrySubscriptions() {
     }
   })
 
-  subscribe('telemetry.motors', (data) => {
-    if (data.motor_status) {
-      currentMode.value = data.motor_status.toUpperCase()
-      addLogEntry(`Motor status: ${data.motor_status}`, 'info')
-    }
-  })
-
   subscribe('telemetry.system', (data) => {
     if (data.uptime_seconds) {
       const uptimeSeconds = data.uptime_seconds
@@ -1074,7 +1060,6 @@ onMounted(async () => {
     stopCalibrationPolling()
     unsubscribe('telemetry.power')
     unsubscribe('telemetry.navigation')
-    unsubscribe('telemetry.motors')
     unsubscribe('telemetry.system')
     unsubscribe('telemetry.weather')
     unsubscribe('telemetry.environmental')
@@ -1097,20 +1082,20 @@ onMounted(async () => {
 /* 1980s Retro Dashboard Styling */
 .retro-dashboard {
   padding: 0;
-  background: #0a0a0a;
-  color: #00ffff;
-  font-family: 'Courier New', 'Consolas', monospace;
+  background: var(--surface-0);
+  color: var(--signal-cyan);
+  font-family: var(--font-mono);
   min-height: 100vh;
 }
 
 /* Retro Header */
 .retro-header {
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d1b69 30%, #8b0057 70%, #0d0d0d 100%);
+  background: linear-gradient(135deg, var(--surface-2) 0%, var(--void-violet) 30%, color-mix(in srgb, var(--reactor-magenta) 55%, var(--void-black)) 70%, var(--surface-0) 100%);
   padding: 2rem;
   margin-bottom: 2rem;
-  border: 2px solid #00ffff;
-  border-left: 5px solid #ff00ff;
-  border-right: 5px solid #ffff00;
+  border: 2px solid var(--signal-cyan);
+  border-left: 5px solid var(--reactor-magenta);
+  border-right: 5px solid var(--status-warn);
   position: relative;
   overflow: hidden;
 }
@@ -1121,8 +1106,9 @@ onMounted(async () => {
   left: -100%;
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(0, 255, 255, 0.3), rgba(255, 0, 255, 0.3), transparent);
+  background: linear-gradient(90deg, transparent, rgb(var(--cyan-rgb) / 0.3), rgb(var(--magenta-rgb) / 0.3), transparent);
   animation: scanline 4s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes scanline {
@@ -1137,14 +1123,15 @@ onMounted(async () => {
   text-transform: uppercase;
   letter-spacing: 8px;
   margin: 0 0 0.5rem 0;
-  font-family: 'Orbitron', 'Courier New', monospace;
-  background: linear-gradient(45deg, #00ffff, #ff00ff, #ffff00, #00ffff);
+  font-family: var(--font-display);
+  background: linear-gradient(45deg, var(--signal-cyan), var(--reactor-magenta), var(--status-warn), var(--signal-cyan));
   background-size: 400% 400%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   animation: titleGlow 4s ease-in-out infinite;
-  text-shadow: 0 0 30px rgba(0, 255, 255, 0.8), 0 0 60px rgba(255, 0, 255, 0.4);
+  animation-play-state: var(--ambient-motion);
+  text-shadow: 0 0 30px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 60px rgb(var(--magenta-rgb) / calc(0.4 * var(--glow-alpha)));
   position: relative;
 }
 
@@ -1154,11 +1141,12 @@ onMounted(async () => {
   top: 2px;
   left: 2px;
   z-index: -1;
-  background: linear-gradient(45deg, #ff00ff, #00ffff);
+  background: linear-gradient(45deg, var(--reactor-magenta), var(--signal-cyan));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   opacity: 0.3;
   animation: glitchShadow 5s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes glitchShadow {
@@ -1179,10 +1167,10 @@ onMounted(async () => {
   font-size: 1.1rem;
   font-weight: 600;
   letter-spacing: 4px;
-  color: #ffff00;
+  color: var(--status-warn);
   margin: 0 0 1.5rem 0;
-  font-family: 'Orbitron', 'Courier New', monospace;
-  text-shadow: 0 0 15px rgba(255, 255, 0, 0.8), 0 0 30px rgba(255, 255, 0, 0.4);
+  font-family: var(--font-display);
+  text-shadow: 0 0 15px rgb(var(--yellow-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 30px rgb(var(--yellow-rgb) / calc(0.4 * var(--glow-alpha)));
   text-transform: uppercase;
   position: relative;
 }
@@ -1195,8 +1183,9 @@ onMounted(async () => {
   transform: translateX(-50%);
   width: 200px;
   height: 2px;
-  background: linear-gradient(90deg, transparent, #ffff00, transparent);
+  background: linear-gradient(90deg, transparent, var(--status-warn), transparent);
   animation: subtitleLine 3s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes subtitleLine {
@@ -1207,16 +1196,17 @@ onMounted(async () => {
 .data-stream {
   font-size: 0.95rem;
   text-align: center;
-  color: #00ff00;
-  font-family: 'Courier New', monospace;
+  color: var(--status-ok);
+  font-family: var(--font-mono);
   font-weight: 600;
   letter-spacing: 2px;
   text-transform: uppercase;
   animation: dataStream 3s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
   position: relative;
-  background: rgba(0, 255, 0, 0.05);
+  background: rgb(var(--green-rgb) / 0.05);
   padding: 0.5rem 1rem;
-  border: 1px solid rgba(0, 255, 0, 0.3);
+  border: 1px solid rgb(var(--green-rgb) / 0.3);
   border-radius: 4px;
   backdrop-filter: blur(5px);
 }
@@ -1234,11 +1224,11 @@ onMounted(async () => {
 @keyframes dataStream {
   0%, 100% { 
     opacity: 0.8; 
-    text-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+    text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.5 * var(--glow-alpha)));
   }
   50% { 
     opacity: 1; 
-    text-shadow: 0 0 20px rgba(0, 255, 0, 0.8), 0 0 30px rgba(0, 255, 0, 0.4);
+    text-shadow: 0 0 20px rgb(var(--green-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 30px rgb(var(--green-rgb) / calc(0.4 * var(--glow-alpha)));
   }
 }
 
@@ -1257,28 +1247,28 @@ onMounted(async () => {
 
 /* Retro Cards */
 .retro-card {
-  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 30%, #16213e 70%, #0a0a0a 100%);
-  border: 2px solid #00ffff;
+  background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
+  border: 2px solid var(--signal-cyan);
   border-radius: 8px;
   position: relative;
   overflow: hidden;
   backdrop-filter: blur(10px);
   box-shadow: 
-    0 8px 32px rgba(0, 255, 255, 0.3),
-    0 0 20px rgba(0, 255, 255, 0.2),
+    0 8px 32px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 0 30px rgba(0, 255, 255, 0.05);
+    inset 0 0 30px rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha)));
   transition: all 0.3s ease;
 }
 
 .retro-card:hover {
   transform: translateY(-4px);
   box-shadow: 
-    0 12px 40px rgba(0, 255, 255, 0.4),
-    0 0 30px rgba(0, 255, 255, 0.3),
+    0 12px 40px rgb(var(--cyan-rgb) / calc(0.4 * var(--glow-alpha))),
+    0 0 30px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 0 40px rgba(0, 255, 255, 0.1);
-  border-color: #00ffff;
+    inset 0 0 40px rgb(var(--cyan-rgb) / calc(0.1 * var(--glow-alpha)));
+  border-color: var(--signal-cyan);
 }
 
 .retro-card::before {
@@ -1288,8 +1278,9 @@ onMounted(async () => {
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   animation: borderScan 3s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes borderScan {

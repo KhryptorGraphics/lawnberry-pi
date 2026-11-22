@@ -17,7 +17,6 @@ export interface MarkerTimeWindow {
 }
 
 export interface MarkerTriggers {
-  needs_charge: boolean;
   precipitation: boolean;
   manual_override: boolean;
 }
@@ -160,7 +159,6 @@ function cloneSchedule(schedule: MarkerSchedule | null | undefined): MarkerSched
     time_windows: (schedule.time_windows || []).map(w => ({ start: w.start, end: w.end })),
     days_of_week: [...(schedule.days_of_week || [])],
     triggers: {
-      needs_charge: Boolean(schedule.triggers?.needs_charge),
       precipitation: Boolean(schedule.triggers?.precipitation),
       manual_override: Boolean(schedule.triggers?.manual_override),
     },
@@ -180,7 +178,6 @@ function normalizeSchedule(schedule: MarkerSchedule | null | undefined): MarkerS
   )).sort((a, b) => a - b);
 
   cloned.triggers = {
-    needs_charge: Boolean(cloned.triggers?.needs_charge),
     precipitation: Boolean(cloned.triggers?.precipitation),
     manual_override: Boolean(cloned.triggers?.manual_override),
   };
@@ -188,7 +185,6 @@ function normalizeSchedule(schedule: MarkerSchedule | null | undefined): MarkerS
   if (
     !cloned.time_windows.length &&
     !cloned.days_of_week.length &&
-    !cloned.triggers.needs_charge &&
     !cloned.triggers.precipitation &&
     !cloned.triggers.manual_override
   ) {
@@ -207,11 +203,9 @@ interface RawSchedulePayload {
   days_of_week?: number[];
   days?: number[];
   triggers?: {
-    needs_charge?: boolean;
     precipitation?: boolean;
     manual_override?: boolean;
   };
-  needs_charge?: boolean;
   precipitation?: boolean;
   manual_override?: boolean;
 }
@@ -235,7 +229,8 @@ function scheduleFromPayload(raw: RawSchedulePayload | null | undefined): Marker
         ? raw.days
         : [],
     triggers: {
-      needs_charge: Boolean(raw.triggers?.needs_charge || raw.needs_charge),
+      // needs_charge (battery push-mower trigger) is dropped on load: the machine is a
+      // gas zero-turn, so a stored value from an old config is not carried forward.
       precipitation: Boolean(raw.triggers?.precipitation || raw.precipitation),
       manual_override: Boolean(raw.triggers?.manual_override || raw.manual_override),
     },

@@ -132,7 +132,7 @@ defineEmits<{
   align-items: center;
   justify-content: center;
   min-height: 240px;
-  background: #000;
+  background: var(--surface-0);
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid var(--primary-light);
@@ -168,7 +168,7 @@ defineEmits<{
   top: 0.75rem;
   left: 0.75rem;
   background: rgba(0, 0, 0, 0.65);
-  color: #fff;
+  color: var(--text);
   padding: 0.3rem 0.75rem;
   border-radius: 4px;
   font-size: 0.75rem;

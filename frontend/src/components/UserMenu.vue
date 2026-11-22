@@ -136,7 +136,7 @@ onUnmounted(() => {
   gap: 0.75rem;
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  color: white;
+  color: var(--text);
   padding: 0.5rem 1rem;
   border-radius: 6px;
   cursor: pointer;
@@ -160,7 +160,7 @@ onUnmounted(() => {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: #3498db;
+  background: var(--info);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -209,13 +209,13 @@ onUnmounted(() => {
   top: 100%;
   right: 0;
   margin-top: 0.5rem;
-  background: white;
-  border: 1px solid #e9ecef;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   min-width: 280px;
   z-index: 1000;
-  color: #2c3e50;
+  color: var(--text);
 }
 
 .dropdown-header {
@@ -229,30 +229,30 @@ onUnmounted(() => {
 }
 
 .user-details small {
-  color: #6c757d;
+  color: var(--text-muted);
   font-size: 0.875rem;
 }
 
 .session-info {
   margin-top: 0.75rem;
   padding-top: 0.75rem;
-  border-top: 1px solid #f1f3f4;
+  border-top: 1px solid var(--border-strong);
 }
 
 .session-info small {
   display: block;
   font-size: 0.75rem;
-  color: #6c757d;
+  color: var(--text-muted);
 }
 
 .session-info .text-warning {
-  color: #f39c12 !important;
+  color: var(--warning) !important;
   font-weight: 500;
 }
 
 .dropdown-divider {
   height: 1px;
-  background: #e9ecef;
+  background: var(--surface-2);
   margin: 0;
 }
 
@@ -268,7 +268,7 @@ onUnmounted(() => {
   padding: 0.75rem 1rem;
   border: none;
   background: none;
-  color: #2c3e50;
+  color: var(--text);
   font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
@@ -276,12 +276,12 @@ onUnmounted(() => {
 }
 
 .dropdown-item:hover {
-  background-color: #f8f9fa;
+  background-color: var(--surface-2);
 }
 
 .dropdown-item:focus-visible {
-  background-color: #f8f9fa;
-  outline: 2px solid #f8f9fa;
+  background-color: var(--surface-2);
+  outline: 2px solid var(--surface-2);
   outline-offset: 2px;
 }
 
@@ -291,11 +291,11 @@ onUnmounted(() => {
 }
 
 .logout-item {
-  color: #e74c3c;
+  color: var(--danger);
 }
 
 .logout-item:hover {
-  background-color: #fee;
+  background-color: rgb(var(--danger-rgb) / 0.15);
 }
 
 .item-icon {

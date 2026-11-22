@@ -89,7 +89,7 @@ describe('TractorControlView', () => {
 
   it('emergency stop instantly reflects emergency_stop_active through the real store', async () => {
     const wrapper = await mountView(baseState({ authorized: true }))
-    vi.mocked(api.tractorEmergencyStop).mockResolvedValue({ status: 'emergency_stop', engine: 'running' } as any)
+    vi.mocked(api.emergencyStop).mockResolvedValue({ status: 'emergency_stop', engine: 'running' } as any)
     vi.mocked(api.getTractorState).mockResolvedValue(
       baseState({ emergency_stop_active: true, authorized: false })
     )
@@ -102,7 +102,7 @@ describe('TractorControlView', () => {
   })
 
   it('surfaces a toast (does not throw) when an actuator command is rejected', async () => {
-    const wrapper = await mountView(baseState({ left_lever: 0 }))
+    const wrapper = await mountView(baseState({ left_lever: 0, authorized: true }))
     vi.mocked(api.tractorLeftLever).mockResolvedValue({
       status: 'rejected',
       reason: 'emergency stop active',
@@ -132,4 +132,73 @@ describe('TractorControlView', () => {
 
     expect(wrapper.text()).toContain('40.123456')
   })
+
+  describe('slider gating and server follow (F1 quick fixes)', () => {
+    const sliders = ['left-lever-slider', 'right-lever-slider', 'throttle-slider']
+    const disabledStates = (wrapper: any) =>
+      sliders.map((id) => (wrapper.find(`[data-testid="${id}"]`).element as HTMLInputElement).disabled)
+
+    it('disables every slider while the operator is not authorised', async () => {
+      const wrapper = await mountView(baseState({ authorized: false }))
+      expect(disabledStates(wrapper)).toEqual([true, true, true])
+    })
+
+    it('disables every slider while the E-stop is latched, even if authorised', async () => {
+      const wrapper = await mountView(baseState({ authorized: true, emergency_stop_active: true }))
+      expect(disabledStates(wrapper)).toEqual([true, true, true])
+    })
+
+    it('enables the sliders when authorised and the E-stop is clear', async () => {
+      const wrapper = await mountView(baseState({ authorized: true }))
+      expect(disabledStates(wrapper)).toEqual([false, false, false])
+    })
+
+    it('gives each slider an accessible name through its label', async () => {
+      const wrapper = await mountView(baseState({ authorized: true }))
+      for (const id of sliders) {
+        const input = wrapper.find(`[data-testid="${id}"]`)
+        const label = wrapper.find(`label[for="${input.attributes('id')}"]`)
+        expect(label.exists()).toBe(true)
+        expect(label.text().length).toBeGreaterThan(0)
+        expect(input.attributes('aria-valuetext')).toBeTruthy()
+      }
+    })
+
+    it('follows server state after mount, from a telemetry.tractor tick', async () => {
+      const wrapper = await mountView(baseState({ authorized: true, left_lever: 0 }))
+      const callbacks = getTractorWsEntryFor('telemetry.tractor')
+      callbacks.forEach((entry) =>
+        entry.callback({
+          tractor: baseState({
+            authorized: true,
+            left_lever: 0.75,
+            last_updated: new Date(2026, 0, 1, 12, 0, 5).toISOString(),
+          }),
+          source: 'hardware',
+        })
+      )
+      await flushPromises()
+
+      const left = wrapper.find('[data-testid="left-lever-slider"]').element as HTMLInputElement
+      expect(Number(left.value)).toBeCloseTo(0.75)
+    })
+
+    it('keeps the E-stop button enabled while another command is in flight', async () => {
+      const wrapper = await mountView(baseState({ authorized: true }))
+      vi.mocked(api.tractorLeftLever).mockReturnValue(new Promise(() => undefined) as any)
+      const leftInput = wrapper.find('[data-testid="left-lever-slider"]')
+      await leftInput.setValue(0.5)
+      await leftInput.trigger('change')
+
+      const estop = wrapper.find('button[aria-label="Emergency stop"]')
+      expect((estop.element as HTMLButtonElement).disabled).toBe(false)
+    })
+  })
 })
+
+// Every mocked useWebSocket() handle that has a listener on `topic` (the store
+// and the view each hold their own handle on the shared connection).
+function getTractorWsEntryFor(topic: string): Array<{ callback: (data: any) => void }> {
+  const instances = (globalThis as any).__wsMockInstances as Array<{ topicCallbacks: Map<string, any[]> }>
+  return instances.flatMap((entry) => entry.topicCallbacks.get(topic) ?? [])
+}

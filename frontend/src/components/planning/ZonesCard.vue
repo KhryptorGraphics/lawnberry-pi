@@ -190,7 +190,7 @@ defineEmits<{
   background: none;
   border: none;
   padding: 0;
-  color: var(--primary-color, #2563eb);
+  color: var(--primary-color);
   cursor: pointer;
   text-decoration: underline;
   font: inherit;
@@ -218,7 +218,7 @@ defineEmits<{
 
 .zone-card.active {
   border-color: var(--accent-green);
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
 }
 
 .zone-header {
@@ -241,17 +241,17 @@ defineEmits<{
 }
 
 .priority-high {
-  background: rgba(255, 67, 67, 0.2);
+  background: rgb(var(--danger-rgb) / 0.2);
   color: var(--danger);
 }
 
 .priority-medium {
-  background: rgba(255, 193, 7, 0.2);
+  background: rgb(var(--amber-rgb) / 0.2);
   color: var(--warning);
 }
 
 .priority-low {
-  background: rgba(0, 255, 146, 0.2);
+  background: rgb(var(--mint-rgb) / 0.2);
   color: var(--accent-green);
 }
 
