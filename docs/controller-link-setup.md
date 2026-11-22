@@ -1,0 +1,231 @@
+# Controller link setup: Pi 5 (primary) and Libre Alta (backup)
+
+**Status: nothing here is deployed, and nothing has been run between the two real machines.**
+The Pi side lives in the backend (`backend/src/services/controller_link_service.py`). The Alta side
+is the standalone program in `controller_agent/`. Both are **observe-only**: they exchange a
+heartbeat, classify the peer, run the failover state machine and report it. Neither stops the
+engine, opens a PTO contact, moves a servo or drives a relay.
+
+## What the link is
+
+| Item | Value | Source |
+| --- | --- | --- |
+| Heartbeat period | 200 ms each way | failover design, line 98 |
+| Peer lost | three missed, 600 ms | failover design, line 100 |
+| Peer shown "late" | 400 ms (display only, not in the design) | `controller_peer.py` lines 34-36 |
+| Packet | 52 bytes: 20-byte body + HMAC-SHA256 | `plan/2026-11-22-alignment/05-controller-api.md` |
+| Freshness | the receiver's own monotonic clock; no timestamp is sent | failover design, line 99 |
+| Fault latch | held until a deliberate human re-arm on that controller | failover design, lines 110-112 |
+
+"Failover design" is `docs/2026-10-30-software-only-dual-controller-failover-design.md`.
+
+The backup never drives. It monitors, and on a fault it is meant to shut down, not take over
+(`docs/2026-10-30-primary-backup-software-control.md` line 13;
+`docs/2026-10-30-dual-controller-electrical-model.md` line 25).
+
+## Decisions the owner must make first
+
+1. **Transport.** The design allows HaLow or a direct Ethernet cable between the controllers
+   (failover design, section 3). Neither is usable for this today:
+   - the Alta's wired port `eth0` has no carrier (checked 2026-11-22);
+   - the Alta shows no HaLow network interface, although its `halow-link` service is active;
+   - the Alta is reachable only through its USB WiFi stick, `192.168.1.65`. The Pi is
+     `192.168.1.32`, also on WiFi.
+
+   **Running the heartbeat over that WiFi is a bench test, not the designed link.** It shares the
+   house access point, so an access-point restart looks like a controller failure to both sides.
+   It proves the two programs talk; it proves nothing about the mower's link.
+2. **Addresses** of both controllers on the chosen link.
+3. **UDP port**, the same on both. None is decided. The examples use `47800` only as a placeholder.
+4. **Whether peer loss should act at all** (stop the engine, open the PTO permission). That needs
+   the open electrical decisions in `docs/tractor-platform.md` "Open decisions" items 2, 3, 5, 6
+   and 8. Until then both sides only report.
+
+## The shared key
+
+One secret, identical on both machines. It is never written to a config file or to git.
+
+Generate it once, on either machine:
+
+```bash
+python3 -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Use the 64 hexadecimal characters exactly as printed (no quotes, no spaces). Both programs use the
+text of the variable byte for byte, so a stray space or quote on one side makes every packet fail
+authentication, and each side then counts the other's packets as rejected.
+
+## Install on the Alta
+
+The Alta has no copy of the repository. It needs only the `controller_agent/` directory and
+Python 3.10 or newer; nothing is installed with pip. Measured on the Alta 2026-11-22: Python
+3.10.12, no `lawnberry-agent` user, no `/etc/lawnberry`, no `/opt/lawnberry`.
+
+From the workstation, in the repository:
+
+```bash
+scp -r controller_agent ubuntu@192.168.1.65:/tmp/controller_agent
+scp systemd/lawnberry-controller-agent.service ubuntu@192.168.1.65:/tmp/
+```
+
+On the Alta:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin lawnberry-agent
+sudo mkdir -p /opt/lawnberry /etc/lawnberry
+sudo rm -rf /opt/lawnberry/controller_agent
+sudo mv /tmp/controller_agent /opt/lawnberry/controller_agent
+sudo chown -R root:root /opt/lawnberry
+sudo mv /tmp/lawnberry-controller-agent.service /etc/systemd/system/
+```
+
+Config, `/etc/lawnberry/controller-agent.json`, created with `sudo nano` and left world-readable
+(it holds no secret). It is JSON because PyYAML is not part of Python:
+
+```json
+{
+  "local": { "role": "backup", "name": "Libre Alta", "address": "192.168.1.65" },
+  "peer": { "name": "Pi 5", "address": "192.168.1.32" },
+  "heartbeat": {
+    "transport": "wifi-bench",
+    "port": 47800,
+    "period_ms": 200,
+    "lost_after_missed": 3,
+    "late_after_missed": 2
+  }
+}
+```
+
+- `transport` is `ethernet`, `halow` or `wifi-bench`. It is a label; the socket binds to
+  `local.address` whatever the label says. Use `wifi-bench` for the WiFi stick so the status and
+  the log say what it is.
+- The three timing values are optional and default to the documented ones. **They are not
+  negotiated: they must match the Pi's `config/controllers.yaml`.**
+- Unknown keys are an error. A key named `key` is an error: the secret does not go in this file.
+
+Key, `/etc/lawnberry/controller-agent.env`:
+
+```bash
+sudo install -m 0600 -o root -g root /dev/null /etc/lawnberry/controller-agent.env
+sudo nano /etc/lawnberry/controller-agent.env
+# one line:  LAWNBERRY_CONTROLLER_LINK_KEY=<the 64 hex characters>
+```
+
+Check, then start:
+
+```bash
+cd /opt/lawnberry
+sudo sh -c 'set -a; . /etc/lawnberry/controller-agent.env; python3 -m controller_agent --check'
+sudo systemctl daemon-reload
+sudo systemctl enable --now lawnberry-controller-agent
+python3 -m controller_agent --status
+journalctl -u lawnberry-controller-agent -f
+```
+
+`--check` prints one `OK:` line, or one plain line saying what is wrong, and exits non-zero. The
+service does not restart on a configuration error (exit status 2); fix it and start it again.
+
+The unit runs as an unprivileged user with `PrivateDevices=yes`, so the process cannot open a
+GPIO, I2C or serial device. It does not touch the HaLow services.
+
+## Configure the Pi
+
+`config/controllers.yaml`:
+
+```yaml
+controllers:
+  local:
+    role: primary
+    name: "Pi 5"
+    address: 192.168.1.32
+  peer:
+    name: "Libre Alta"
+    address: 192.168.1.65
+  heartbeat:
+    transport: ethernet   # see the note below
+    port: 47800
+    period_ms: 200
+    lost_after_missed: 3
+    late_after_missed: 2
+```
+
+**Known gap:** the Pi side accepts only `halow` or `ethernet` for `transport`, and stays
+`not_configured` with anything else. A WiFi bench run therefore has to be labelled with one of
+those on the Pi, and the dashboard will show that label. It is wrong for a WiFi run. Treat the
+dashboard's transport field as untrue during a bench run until the Pi side has a bench value.
+
+Key: add the same line to `/apps/lawnberry-pi/.env` (git-ignored; the backend unit reads it):
+
+```
+LAWNBERRY_CONTROLLER_LINK_KEY=<the same 64 hex characters>
+```
+
+Then `sudo systemctl restart lawnberry-backend`. With `SIM_MODE=1` the backend never opens the
+socket and shows a simulated peer instead.
+
+## Verify
+
+On the dashboard, open **Controllers** (`/controllers`; API `GET /api/v2/controllers`):
+
+| Field | Expected when the link works |
+| --- | --- |
+| `simulated` | `false` |
+| `heartbeat.state` | `running` (`not_configured` lists what is missing in `heartbeat.missing`) |
+| `peer.status` | `ok` |
+| `peer.hears_us` | `true` |
+| `peer.rejected` | not rising. Rising means a wrong key or a wrong peer address |
+| `peer.reported_state` | `peer_validated` |
+| `failover.state` | `peer_validated` |
+
+On the Alta, `python3 -m controller_agent --status` shows the same view from the other end
+(`peer.status`, `peer.hears_us`, `failover.state`), with `"authority": "observe"`.
+
+What the Pi can learn about the Alta comes only from the packet: session id (`boot_id`), sequence,
+failover state and the fault-bits byte. The packet carries no uptime, hostname or version, so the
+dashboard cannot show those for the peer. No fault bit has a defined meaning yet; both sides send 0.
+
+## What happens on a fault, and how to re-arm
+
+Stop the agent (`sudo systemctl stop lawnberry-controller-agent`) and within about 600 ms the Pi
+shows `peer.status: lost` and `failover.state: fault_latched`, reason `peer_timeout`. Start it
+again: the peer returns to `ok`, **the latch stays**, and the restarted agent latches too
+(`peer_reported_fault`), because the Pi tells it so. A recovered link never re-arms anything
+(failover design, line 112).
+
+Each controller clears only its own latch, and refuses while it cannot hear the other:
+
+- **Pi:** the Re-arm button on the Controllers page
+  (`POST /api/v2/controllers/rearm` with `{"operator_confirmed": true}`).
+- **Alta:** as root or as the agent's user:
+
+  ```bash
+  cd /opt/lawnberry && sudo python3 -m controller_agent --rearm
+  ```
+
+  It prints `rearmed: ...`, `not_latched: ...` or `refused: ...` (for example "the peer is still
+  lost"), and exits 0, 0 or 1. The running agent makes the decision, not the command.
+
+Do both. Either order works.
+
+When the agent latches it writes five `would_do` log lines and lists them in `--status` under
+`failover.would_do`, each with `"performed": false`: revoke permissions, PTO off, engine off,
+throttle idle, steering neutral (reported as `NEUTRAL_NOT_COMMANDABLE`). That is the documented
+response (failover design, lines 121-123). None of it is carried out.
+
+## What remains observe-only, and why
+
+- **No output exists on either controller for a peer fault.** The agent has no GPIO, I2C, relay or
+  PCA9685 code. The one place to add outputs later is `controller_agent/outputs.py`
+  (`fault_response`).
+- Blocked by `docs/tractor-platform.md` "Open decisions": the engine-kill contact form (2), the
+  relay coil supply (3), the relay GPIO pins (5), the Alta's I2C bus and address (6), a PTO
+  contact for each controller (8).
+- **The latch is held in memory.** A restart of either program clears that program's latch. On an
+  agent crash the Pi still latches, because systemd waits 1 s before restarting and the Pi's
+  timeout is 600 ms; the reverse is not guaranteed for a fast backend restart.
+- `run_authorized` is never entered by either side.
+- A controller that has never heard its peer stays `boot_disarmed` and does not latch. The design
+  pseudocode (failover design, line 139) would latch there; both programs follow the Pi-side
+  behaviour.
+- Timing is unmeasured: 600 ms is the design's first candidate, not a measured stopping time
+  (failover design, line 100).
