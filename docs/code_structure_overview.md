@@ -1,5 +1,7 @@
 # Lawnberry code structure overview
 
+> **Note 2026-11-21:** this generated overview describes the code as it was on 2025-11-03. The push-mower modules it lists (`robohat_service`, `motor_service`, `blade_service`, the ultrasonic driver, and the `/control` page and endpoints) are legacy, belong to hardware removed from the design (owner decision D4), and are scheduled for deletion; they are not features of the mower.
+
 Generated on 2025-11-03. This document summarizes code files, their purpose, subsystem category, and callable interfaces (public functions and exported APIs). Grouped by subsystem for quick orientation.
 
 Tip: Use your editor’s outline and the section links below to jump to an area of interest.

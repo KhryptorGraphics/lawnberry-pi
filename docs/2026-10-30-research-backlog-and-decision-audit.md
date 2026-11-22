@@ -1,5 +1,7 @@
 # October 30 research status and design-decision audit — Lawnberry Pi
 
+> **Superseded 2026-11-21 on one point:** the open question of PTO intent (permit-only or autonomous engagement) is decided: software engages and disengages the blades. No engaging contact is designed yet (conflict C1). See `docs/tractor-platform.md` ("Open decisions").
+
 **Date:** 2026-10-30  
 **Scope:** Review of project research, documentation and decisions through the Pi 5 ↔ Libre Alta Ethernet alternative.  
 **Status:** Document/source audit only. No claim that hardware was inspected, energized, software deployed, or manufacturer-specific connector pinouts verified.

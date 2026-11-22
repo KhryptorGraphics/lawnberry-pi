@@ -1,13 +1,28 @@
 rpi:
   supported_models: ["Raspberry Pi 5 (4-16GB)", "Raspberry Pi 4B (4–8GB)"]
-  os: "Raspberry Pi OS Bookworm (64-bit)"
+  os: "Ubuntu 24.04 (64-bit), as deployed on the Raspberry Pi 5"
   python: "3.11.x"
+
+# Two controllers (Constitution Principle VI, 6.0.0). Failsafe is software-only: the controllers
+# monitor each other by heartbeat; there is no external hardware watchdog and no added physical
+# E-stop. Nothing here has been validated on the mower.
+controllers:
+  primary:
+    name: "Raspberry Pi 5"
+    halow_link: "own HaLow link to an access point"
+  backup:
+    name: "Libre Alta"
+    halow_link: "own HaLow link to an access point"
+    # The Alta's PCA9685 (throttle, channel 1; multiplexer select) has no I2C bus or address yet.
+    # Open decision: docs/tractor-platform.md, "Open decisions". Register the address in
+    # pins.i2c_addresses below once decided so the conflict check covers it.
+  halow_access_points: "Both controllers are on the Pi Zero access point today; a second access point on a different channel is planned so each has its own."
 
 navigation:
   gps:
     preferred:
-      name: "SparkFun GPS-RTK-SMA (u-blox ZED-F9P)"
-      interface: "USB"
+      name: "Quectel LC29H-DA"
+      interface: "UART"
       rtk: true
       corrections: "NTRIP"
     alternative:
@@ -36,7 +51,6 @@ ai_acceleration:
   hailo:
     type: "Hailo-8 AI Hat"
     optional: true
-    conflict_note: "Cannot be used concurrently with RoboHAT without splitter; not officially supported."
   cpu:
     runtimes: ["tflite", "opencv-dnn"]
 
@@ -46,11 +60,10 @@ vision:
 
 power:
   battery:
-    chemistry: "LiFePO4"
-    voltage: 12.8
-    max_voltage: 14.6
+    # The mower's own 12 V nominal starting battery, with charging and cranking transients.
+    # Chemistry and capacity are not recorded here.
+    voltage: 12.0
     min_voltage: 10.0
-    capacity_ah: 30
   monitoring:
     ina3221:
       bus: "I2C"
@@ -70,64 +83,52 @@ power:
           attached_to: "Battery"
           shunt: "50A/75mV (0.0015 ohm)"
 
-drive_system:
-  preferred:
-    controller: "RoboHAT RP2040 → Cytron MDDRC10"
-    features: ["PWM control", "encoder feedback", "safety IO"]
-  alternative:
-    controller: "L298N Dual H-Bridge"
-    features: ["PWM control", "basic directional control"]
-  encoders: { type: "Hall effect", magnets_per_wheel: 4 }
-
-cutting_system:
-  blade_motor: { type: "997 DC Motor" }
-  blade_driver:
-    model: "IBT-4 H-Bridge"
-    gpio_in1: 24
-    gpio_in2: 25
-  safety: { tilt_cutoff: true, estop: true }
-
 comms:
   wifi: { enabled: true }
   bluetooth: { version: "5.0", optional: true }
   ethernet: { bench_only: true }   # Not for mower runtime
 
 tractor:
-  # 50" Toro TimeCutter zero-turn mower conversion (gas engine, twin-lever hydrostatic
-  # drive) — a second constitutionally-recognized platform alongside the differential-drive
-  # mower above (Constitution Principle V). Stock engine and hydrostatic transaxles are
-  # unmodified; two servos push/pull the existing drive levers over PCA9685 PWM. See
-  # docs/tractor-platform.md for the actuator table and docs/tractor-acceptance-criteria.md
-  # for the safety sign-off checklist.
+  # Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever
+  # hydrostatic drive) — the single constitutionally-recognized platform (Constitution
+  # Principle V, 6.0.0). Stock engine and hydrostatic transaxles are unmodified; two servos
+  # push/pull the existing drive levers over PCA9685 PWM. See docs/tractor-platform.md for the
+  # actuator table and its "Open decisions" section. Acceptance criteria are not yet written.
   #
   # This section documents STRUCTURE AND CONSTRAINTS only. Final channel/pin/address
   # numbers are owned by config/tractor.yaml (actuation workstream) and are cross-checked
   # against this registry by scripts/check_hardware_pin_conflicts.py — that script, not this
   # comment, is the source of truth for "does the current tractor config conflict with the
-  # mower's pins/addresses above". Per Constitution Principle V, `config/tractor.yaml`'s
+  # pins/addresses registered below". Per Constitution Principle V, `config/tractor.yaml`'s
   # `enabled: true` is valid only while that script reports zero conflicts.
   config_file: "config/tractor.yaml"
   actuators:
     positional:
       # Driven over PCA9685 PWM channels; channel numbers live in config/tractor.yaml,
       # not here — this list is the fixed actuator set only. Direction is intrinsic to
-      # each lever's own position on a hydrostatic drive — there is no separate
-      # steering, gas-pedal, clutch, or gear actuator. Reverse is defined as BOTH
-      # levers negative; one lever negative with the other at/above neutral is a
-      # zero-radius pivot turn, not reverse.
+      # each lever's own position — there is no separate steering, gas-pedal, clutch, or
+      # gear actuator. Reverse is defined as BOTH levers negative; one lever negative with
+      # the other at/above neutral is a zero-radius pivot turn, not reverse.
+      # left_lever and right_lever: the Pi's PCA9685 (channels 0 and 2), through the servo
+      # multiplexer. throttle: the Alta's PCA9685, channel 1 (the Pi's channel 1 is unused).
       - left_lever
       - throttle
       - right_lever
     relay:
-      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio.
+      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio and are still an open
+      # decision for the dual-controller wiring.
+      # starter: press-and-hold with a maximum crank time (stops on release or link loss).
+      # blade_pto: software on/off is the owner's requirement, but the carrier wires two
+      # permission contacts in series and no engaging contact is designed (conflict C1,
+      # docs/tractor-platform.md).
       - starter
       - blade_pto
   pca9685:
     bus: "I2C"
-    address: 0x41  # Set by the actuation workstream; 0x40 (the board default) collides
-                    # with INA3221 in i2c_addresses below, so the A0 jumper must be bridged
-                    # to reach 0x41. Verified conflict-free by
-                    # scripts/check_hardware_pin_conflicts.py against config/tractor.yaml.
+    address: 0x41  # The Pi's board. 0x40 (the board default) collides with INA3221 in
+                    # i2c_addresses below, so the A0 jumper must be bridged to reach 0x41.
+                    # Verified conflict-free by scripts/check_hardware_pin_conflicts.py
+                    # against config/tractor.yaml.
   constraints:
     - "config/tractor.yaml relays.*.gpio MUST NOT collide with any pins.gpio_used[].gpio entry below."
     - "config/tractor.yaml pca9685.address (once set) MUST NOT collide with any key in i2c_addresses below, and MUST NOT be 0x40."
@@ -137,12 +138,16 @@ pins:
   gpio_used:
     - { pin: 15, gpio: 22, role: "ToF Left Shutdown" }
     - { pin: 16, gpio: 23, role: "ToF Right Shutdown" }
-    - { pin: 18, gpio: 24, role: "Blade IN1" }
-    - { pin: 22, gpio: 25, role: "Blade IN2" }
     - { pin: 31, gpio: 6,  role: "ToF Left Interrupt" }
     - { pin: 32, gpio: 12, role: "ToF Right Interrupt" }
     - { pin: 33, rxd: 4,  role: "BNO085 RX", rpi4_alt_pin: 21 }
     - { pin: 32, txd: 4,  role: "BNO085 TX", rpi4_alt_pin: 24 }
+    # Tractor relays. The GPIO numbers are owned by config/tractor.yaml (relays.*.gpio), which
+    # scripts/check_hardware_pin_conflicts.py already merges into this registry. They are
+    # recorded here under `tractor_relay_gpio`, not `gpio`, so the same claim is not counted
+    # twice and reported as a conflict with itself.
+    - { pin: 29, tractor_relay_gpio: 5,  role: "Tractor starter relay (press-and-hold crank)" }
+    - { pin: 37, tractor_relay_gpio: 26, role: "Tractor blade PTO relay" }
 
   i2c_addresses:
     "0x29": "VL53L0X Left"
@@ -153,10 +158,8 @@ pins:
 
   serial_uart_used:
     - { uart: "UART0", role: "GPS", preferred_baud: 115200 }
-    - { uart: "UART1", role: "RoboHAT", preferred_baud: 38400 }
     - { uart: "UART4", role: "BNO085", preferred_baud: 3000000 }
 
   usb_used:
-    - { role: "GPS", notes: "u-blox ZED-F9P via SparkFun GPS-RTK-SMA" }
     - { role: "Coral TPU", notes: "Google Coral USB Accelerator" }
     - { role: "High Gain WiFi Adapter", notes: "preferred" }

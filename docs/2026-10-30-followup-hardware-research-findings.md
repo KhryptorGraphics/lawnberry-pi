@@ -1,4 +1,7 @@
 # Lawnberry Pi — continued hardware research and practical findings
+
+> **Superseded 2026-11-21 on one point:** the four-JSN-SR04T ultrasonic section below is withdrawn, because the ultrasonic sensors are removed from the design. See `docs/tractor-platform.md`.
+
 Date: 2026-10-30. Research-only update. No purchased hardware was opened, installed, measured or tested.
 
 ## P0: 77603 factory PTO/start/ignition facts

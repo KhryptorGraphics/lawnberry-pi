@@ -1,5 +1,7 @@
 # LawnBerry Pi v2 – Hallucination Audit (Hardware/Features)
 
+> **Note 2026-11-21:** this audit is a snapshot of the repository before the alignment pass. Its findings about RoboHAT, Cytron, IBT-4, ultrasonic sensors and the ZED-F9P describe `spec/hardware.yaml` as it then stood; those items are removed from the spec (owner decisions D1-D7, constitution 6.0.0) and the audit's recommendations to keep them are withdrawn.
+
 This audit lists hardware and feature mentions introduced in this repository that are not present in the canonical hardware baseline and integration docs. Source of truth used for grounding:
 - spec/hardware.yaml (canonical hardware baseline)
 - docs/hardware-integration.md

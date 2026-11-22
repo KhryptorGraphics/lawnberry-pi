@@ -1,5 +1,7 @@
 # GPS RTK with NTRIP Configuration Guide
 
+> **Superseded 2026-11-21 on one point:** this guide was written for the u-blox ZED-F9P (USB, configured with u-center). The mower's receiver is the **Quectel LC29H-DA** on UART (`/dev/ttyAMA0`, 115200 baud). The u-center steps and the ZED-F9P device paths do not apply to the LC29H-DA; the Pi-forwarded NTRIP settings (`.env`, `config/hardware.yaml`) and the verification steps are the parts in use.
+
 This guide provides complete instructions for configuring the u-blox ZED-F9P GPS receiver with NTRIP corrections for centimeter-level RTK positioning on LawnBerry Pi v2.
 
 ## Table of Contents

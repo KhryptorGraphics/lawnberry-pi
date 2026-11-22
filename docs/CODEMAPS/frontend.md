@@ -4,8 +4,8 @@
 ## Page tree (src/router)
 ```
 /                 DashboardView
-/control          ControlView (1446 L; manual drive, camera feed, E-stop)
-/tractor          TractorControlView (zero-turn levers/throttle/PTO; platform-gated)
+/control          ControlView (1446 L; legacy push-mower page, scheduled for deletion; planned to redirect to /tractor)
+/tractor          TractorControlView (zero-turn levers/throttle/PTO/starter; platform-gated today, the only manual-control page after the upgrade)
 /maps             MapsView (1201 L; Leaflet/Google, zones, perimeter)
 /mission-planner  MissionPlannerView
 /planning         PlanningView (zones, schedules, jobs cards)

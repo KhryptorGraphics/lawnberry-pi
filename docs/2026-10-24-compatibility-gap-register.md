@@ -1,5 +1,7 @@
 # LawnBerry-pi compatibility and implementation gap register — 2026-10-24
 
+> **Superseded 2026-11-21 on three points:** the 50-inch / model 77502 target is now the 60 in model 77603; the independent hardwired stop (H-08) is not provided, because failsafe is software-only (constitution 6.0.0 change log); the four-ultrasonic requirement (H-10, H-19) is withdrawn with the ultrasonic sensors. See `docs/tractor-platform.md`.
+
 This register separates **observed documentation/configuration contradictions** from **implementation not yet verified**. Findings are based on inspected repository files; they are not a claim of exhaustive source-code testing or live-hardware verification.
 
 | ID | Priority | Finding and evidence | Resolution / verification | Status |

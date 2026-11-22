@@ -2,7 +2,7 @@
 
 **Professional Autonomous Mowing System with AI-Powered Navigation**
 
-An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI accelerator, featuring Vision-Language-Action (VLA) model inference, RTK GPS positioning, multi-sensor fusion, and a professional web dashboard.
+An autonomous lawn mower: a Toro TimeCutter 77603 (60 in) zero-turn conversion controlled by a Raspberry Pi 5 with Hailo 8L AI accelerator (primary) and a Libre Alta (backup), featuring Vision-Language-Action (VLA) model inference, RTK GPS positioning, multi-sensor fusion, and a professional web dashboard. The mower platform is dormant pending physical bring-up; nothing has been validated on the mower.
 
 ---
 
@@ -11,7 +11,7 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 ### AI-Powered Autonomous Navigation
 - **Vision-Language-Action (VLA) Model**: 37M parameter neural network with ResNet50 visual encoder and 4-layer Transformer
 - **Hailo 8L Acceleration**: 13 TOPS INT8 inference at 10+ FPS for real-time control
-- **Multi-Modal Sensor Fusion**: Stereo depth, RGB vision, GPS, IMU, ultrasonic inputs
+- **Multi-Modal Sensor Fusion**: Stereo depth, RGB vision, GPS, IMU, ToF inputs
 - **Model-Based Reinforcement Learning**: DreamerV3-style imagination training with world model
 
 ### Precision Positioning
@@ -21,8 +21,8 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 - **Geofencing**: Virtual boundary enforcement with configurable zones
 
 ### Safety Systems
-- **Multi-Layer Obstacle Detection**: Ultrasonic (HC-SR04 array), ToF (VL53L0X), stereo vision
-- **Emergency Stop**: Hardware and software E-STOP with watchdog timer
+- **Multi-Layer Obstacle Detection**: ToF (VL53L0X), stereo vision
+- **Emergency Stop**: Software E-STOP with watchdog timer and a Pi 5 / Libre Alta peer heartbeat. There is no external hardware watchdog and no added physical E-stop (constitution 6.0.0), so the software stop path is the only stop path. On E-stop the engine keeps running; it is shut off only on a controller fault.
 - **Tilt Protection**: BNO085 IMU monitors orientation for rollover prevention
 - **Safety Interlocks**: Motor authorization, blade guards, perimeter enforcement
 
@@ -63,14 +63,14 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 │                      EDGE INFERENCE (Raspberry Pi 5)                         │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │  ┌───────────────┐  ┌───────────────┐  ┌───────────────┐  ┌──────────────┐ │
-│  │   Hailo 8L    │  │    Stereo     │  │     GPS       │  │  Ultrasonic  │ │
-│  │   (13 TOPS)   │──│    Camera     │──│   LC29H-DA    │──│    Array     │ │
-│  │   INT8 Model  │  │  ELP-960P     │  │   RTK/GNSS    │  │   HC-SR04    │ │
+│  │   Hailo 8L    │  │    Stereo     │  │     GPS       │  │  ToF Sensors │ │
+│  │   (13 TOPS)   │──│    Camera     │──│   LC29H-DA    │──│  VL53L0X x2  │ │
+│  │   INT8 Model  │  │  ELP-960P     │  │   RTK/GNSS    │  │  I2C 0x29/30 │ │
 │  └───────────────┘  └───────────────┘  └───────────────┘  └──────────────┘ │
 │                              │                                               │
 │                    LawnBerry Pi Backend (FastAPI)                            │
 │                              │                                               │
-│                    Motor Control (RoboHAT MM1)                               │
+│                    Mower actuation (PCA9685, relays)                         │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -85,7 +85,9 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 | AI Accelerator | Hailo 8L M.2 (13 TOPS INT8) |
 | Memory | 8-16GB LPDDR4X |
 | Storage | 128GB microSD + USB SSD |
-| OS | Raspberry Pi OS Lite Bookworm (64-bit) |
+| OS | Ubuntu 24.04 (64-bit), as deployed |
+| Backup controller | Libre Alta (peer heartbeat; hosts the throttle servo's PCA9685) |
+| HaLow | Each controller has its own HaLow link to an access point |
 
 ### Sensors
 | Sensor | Model | Interface | Purpose |
@@ -93,17 +95,21 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 | Stereo Camera | ELP-USB960P2CAM-V90 | USB 2.0 | Depth perception |
 | Pi Camera | Raspberry Pi Camera 2 | CSI | High-res analysis |
 | GPS/RTK | LC29H(DA) HAT | UART | Centimeter positioning |
-| Ultrasonic | HC-SR04 x3 | GPIO | Close-range detection |
 | IMU | BNO085 | UART | Orientation sensing |
 | ToF | VL53L0X x2 | I2C | Blade height sensing |
 
-### Motor Control
+### Mower Actuation (Toro TimeCutter 77603, 60 in zero-turn)
 | Component | Model | Interface |
 |-----------|-------|-----------|
-| Motor Controller | RoboHAT MM1 | I2C/UART |
-| Drive Motors | 24V DC brushless | PWM |
-| Blade Motor | 24V DC brushless | PWM |
-| Battery | Victron 25.6V LiFePO4 | INA3221 monitoring (I2C) |
+| Drive levers | Two lever servos (owner-reported 150 kg class; make and ratings to be inspected) | Pi 5 PCA9685 (I2C PWM) via a servo multiplexer |
+| Throttle | MG995 servo | Libre Alta PCA9685, channel 1 |
+| Starter | Relay, press-and-hold with a maximum crank time | GPIO (pin undecided) |
+| Blade (PTO) | Software on/off is required; no engaging contact is designed yet | Relay (open design item, conflict C1) |
+| Battery | The mower's own 12V starting battery | INA3221 monitoring (I2C), channel 3 |
+
+Open hardware decisions (seat circuit, engine-kill contact, relay and multiplexer supplies, relay
+pins, the Alta's I2C address, converter models, the PTO engaging contact) are listed once in
+[docs/tractor-platform.md](docs/tractor-platform.md) under "Open decisions".
 
 ### Training Server (Optional)
 | Component | Specification |
@@ -120,7 +126,7 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 
 ### Prerequisites
 - Raspberry Pi 5 (8GB+ recommended)
-- Raspberry Pi OS Lite Bookworm 64-bit
+- Ubuntu 24.04 64-bit (as deployed)
 - Python 3.11.x
 - Node.js 18+ (for frontend)
 
@@ -230,8 +236,8 @@ lawnberry-pi/
 │       ├── core/             # Configuration and startup
 │       ├── drivers/          # Hardware abstraction
 │       │   ├── ai/           # Hailo inference driver
-│       │   ├── blade/        # Blade motor control
-│       │   ├── motor/        # Drive motor control
+│       │   ├── blade/        # Legacy push-mower blade driver (scheduled for deletion)
+│       │   ├── motor/        # Legacy push-mower drive driver (scheduled for deletion)
 │       │   └── sensors/      # Sensor drivers
 │       ├── fusion/           # Sensor fusion algorithms
 │       ├── models/           # Pydantic data models
@@ -254,7 +260,8 @@ lawnberry-pi/
 │       └── services/         # API clients
 ├── config/                   # Configuration files
 │   ├── hardware.yaml
-│   └── safety.yaml
+│   ├── limits.yaml           # Safety limits
+│   └── tractor.yaml          # Mower actuation
 ├── docs/                     # Documentation
 ├── tests/                    # Test suites
 │   ├── unit/
@@ -275,7 +282,7 @@ lawnberry-pi/
 | `ai_inference_service` | Hailo 8L VLA model inference |
 | `navigation_service` | Path planning and waypoint following |
 | `sensor_manager` | Multi-sensor data aggregation |
-| `motor_service` | Drive and blade motor control |
+| `tractor_service` | Mower actuation: levers, throttle, starter, blade |
 | `safety_monitor` | Real-time safety enforcement |
 
 ### Communication Services
@@ -315,7 +322,7 @@ lawnberry-pi/
 | Pi Camera | 720x1280x3 | ResNet50 features |
 | GPS | 4 (lat, lon, alt, accuracy) | Linear projection |
 | IMU | 9 (accel, gyro, mag) | Linear projection |
-| Ultrasonic | 3 (front, left, right) | Linear projection |
+| Ultrasonic | 3 (front, left, right) | Legacy input; the ultrasonic sensors are removed from the mower |
 
 ### Output Actions
 | Output | Range | Description |
@@ -359,8 +366,8 @@ pytest tests/hil/ -v            # Hardware-in-loop tests
 ```yaml
 sensors:
   gps:
-    port: /dev/ttyAMA3
-    baud: 115200
+    uart_device: /dev/ttyAMA0   # Quectel LC29H-DA
+    baudrate: 115200
   imu:
     port: /dev/ttyAMA4
     baud: 115200
@@ -380,20 +387,18 @@ ntrip:
   mountpoint: NEAREST
 ```
 
-### Safety Configuration (`config/safety.yaml`)
+### Safety Limits (`config/limits.yaml`)
 ```yaml
-estop:
-  gpio_pin: 17
-  active_low: true
-
-watchdog:
-  timeout_ms: 500
-
-interlocks:
-  tilt_max_degrees: 25
-  obstacle_min_distance_cm: 30
-  boundary_margin_m: 0.5
+estop_latency_ms: 100
+tilt_threshold_degrees: 30.0
+tilt_cutoff_latency_ms: 200
+watchdog_timeout_ms: 1000
+geofence_buffer_meters: 0.5
+tof_obstacle_distance_meters: 0.2
 ```
+
+There is no GPIO E-stop pin: no physical E-stop is added (constitution 6.0.0). The E-stop is the
+software path.
 
 ---
 

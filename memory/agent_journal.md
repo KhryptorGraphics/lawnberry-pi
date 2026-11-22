@@ -751,3 +751,42 @@ PTO contact and both engine-stop contacts conditional. No physical testing was p
   conflict was this journal (both sides kept).
 - Not verified: battery current sign on the mower, the browser end-to-end tests.
 
+
+## 2026-11-22 - Documentation and governance alignment (documents only)
+
+Applied the owner's decisions D1-D7 to the living documents. Only `docs/`, `spec/`,
+`.specify/memory/`, `README.md`, `PRODUCT.md` and this journal were edited; no code, config, CI or
+test file was touched. Nothing here was validated on the mower.
+
+- **Constitution 5.0.0 -> 6.0.0 (major).** The NON-NEGOTIABLE independent bus-fault failsafe is
+  removed and replaced by a software-only failsafe (Pi 5 and Libre Alta monitor each other by
+  heartbeat; no external hardware watchdog, no added physical E-stop). The residual risk is stated
+  in Principle VI and in the change log: the software stop path is the only stop path, a hung
+  controller is caught only by its peer, and a surviving controller cannot neutralize a peer's
+  frozen PCA9685. Same amendment: one recognized platform (Toro 77603, 60 in), the push-mower
+  platform and RoboHAT/Cytron/L298N removed, GNSS = LC29H-DA, OS as deployed (Ubuntu 24.04,
+  Python 3.11), E-stop leaves the engine running, press-and-hold starter with a person present,
+  "return-to-charging-station" removed. `docs/constitution.md` (a 7-line bootstrap pointer that
+  still said Bookworm and carried no version) was aligned to it.
+- **`docs/tractor-platform.md`** rewritten: 77603, controllers and per-controller HaLow, throttle
+  on the Alta's PCA9685 ch 1, conflict C1 (the carrier wires two permission contacts in series and
+  no engaging contact is designed, so software blade engagement has no electrical path), D5/D6
+  behaviour, and ONE "Open decisions" section that other documents point to. The citations of
+  `docs/tractor-acceptance-criteria.md` (the file does not exist) were replaced by a plain
+  statement that acceptance criteria are not written.
+- **`spec/hardware.yaml`**: removed the RoboHAT/Cytron/L298N drive, IBT-4 blade driver, ZED-F9P USB
+  GPS, LiFePO4 battery and the UART1 RoboHAT entry; added a `controllers:` block; GPIO 24/25 are
+  no longer registered. `scripts/check_hardware_pin_conflicts.py` still passes. **This breaks
+  `.github/workflows/hardware-guard.yml` lines 22, 23, 30, 31, 32** (greps for GPS-RTK-SMA, ZED-F9P,
+  IBT-4, MDDRC10, RoboHAT) until another phase updates them.
+- Operator dashboard doc describes the intended routes (`/control` redirects to `/tractor`, a
+  persistent E-stop and status bar, and six panels) marked "planned in this upgrade".
+- Hardware overview / integration / feature matrix, README, PRODUCT.md, CODEMAPS and the install,
+  deploy, operations, testing and field-validation guides were corrected; push-mower hardware is
+  shown as removed or legacy, not as features. Dated design records got "Superseded 2026-11-21"
+  notes only where a decision overrides them. The README's invented `config/safety.yaml` sample
+  (a GPIO E-stop pin) was replaced with the real `config/limits.yaml` values.
+- Left alone because not ruled: Principle II's Coral-first hierarchy, the blade-versus-drive
+  interlock sentence, the 5 Hz versus 1 Hz telemetry wording, the Neo-8M alternative, Python 3.11
+  versus the 3.12.3 recorded as deployed, the journal path (`.specify/memory/AGENT_JOURNAL.md` in the
+  constitution, `memory/agent_journal.md` in CI), and the RTK base-station receiver.

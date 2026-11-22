@@ -1,4 +1,7 @@
 # Claude Code — executable hardware CAD and dual-controller PTO design prompt
+
+> **Superseded 2026-11-21 on one point:** the owner decided that software engages and disengages the blades (PTO); the permit-only reading below (two series permission contacts that cannot engage the PTO) is the earlier design. No engaging contact is designed yet; that is conflict C1, an open electrical-design item. See `docs/tractor-platform.md` ("Blade (PTO) wiring: conflict C1" and "Open decisions").
+
 **Project:** Lawnberry Pi, 2026-10-30. **Status:** Paste-ready implementation task for Claude Code, not work already executed by an agent.
 
 Copy the text below into Claude Code after opening the local repository. It is written to generate actual, editable geometry and a reviewable, provisional electrical design.

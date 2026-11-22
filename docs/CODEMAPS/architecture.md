@@ -1,7 +1,7 @@
 <!-- Generated: 2026-10-06 | Files scanned: 474 | Token estimate: ~750 -->
 # Architecture
 
-LawnBerry Pi v3 is an autonomous mower. Three hosts are involved, and only the Pi is on the runtime safety path.
+LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn). The Raspberry Pi 5 is the primary controller and the Libre Alta the backup controller; each has its own HaLow link to an access point. The two are meant to monitor each other by heartbeat (software-only failsafe, constitution 6.0.0; a design, not yet implemented). The Thor and the workshop machine are off the runtime safety path.
 
 ```
  operator browser ──HTTP/WS──► nginx / frontend/server.mjs (Express static + proxy)
@@ -24,8 +24,8 @@ LawnBerry Pi v3 is an autonomous mower. Three hosts are involved, and only the P
 ```
 
 ## Platforms
-- **mower** (default): RoboHAT RP2040 drive + IBT-4 blade.
-- **tractor** (dormant, `config/tractor.yaml enabled:false`): Toro 77502 zero-turn. Two lever servos plus throttle on a PCA9685, with starter/PTO relays.
+- **mower** (the only platform; dormant, `config/tractor.yaml enabled:false`): Toro 77603 zero-turn. Two lever servos on the Pi's PCA9685, the throttle servo on the Alta's PCA9685 (ch 1), and starter/PTO relays.
+- The push-mower platform (RoboHAT RP2040 drive, IBT-4 blade, ultrasonic sensors) is removed from the design. Code that still refers to it (`motor_service`, `robohat_*`, `blade_service`, ultrasonic) is legacy, scheduled for deletion, and not a feature.
 
 ## Data flow (telemetry)
 ```
@@ -36,16 +36,16 @@ drivers/sensors/* → sensor_manager → telemetry_hub / websocket_hub
 
 ## Control flow (drive command)
 ```
-ControlView / teleop.py → POST /api/v2/control/drive | /tractor/* → middleware chain
-  → motor_service | tractor_service → safety interlock / authorization check
-  → robohat_rp2040 (serial) | pca9685_driver (I2C) ; watchdog + safety_monitor can E-stop
+TractorControlView / teleop.py → POST /tractor/* (legacy: ControlView → /api/v2/control/drive) → middleware chain
+  → tractor_service (legacy: motor_service) → safety interlock / authorization check
+  → pca9685_driver (I2C) (legacy: robohat_rp2040 serial) ; watchdog + safety_monitor can E-stop
 ```
 
 ## Boot (lifespan, backend/src/main.py)
 1. Load the config into `app.state`: hardware.yaml and limits.yaml via core/config_loader.
 2. Start the GPS degradation monitor.
 3. Run the safety-limits validation.
-4. Start the RoboHAT service.
+4. Start the RoboHAT service (legacy; scheduled for deletion).
 5. If enabled, start the tractor service, the tractor watchdog and the tractor safety monitor.
 
 ## Constraints (see docs/constitution.md)

@@ -1,5 +1,7 @@
 # Which HAT pins carry the drive-servo signals
 
+> **Superseded 2026-11-21:** the push-mower platform (RoboHAT RP2040 drive controller, Cytron MDDRC10, IBT-4 blade driver, joystick differential drive) is removed from the design (owner decision D4). Sections 1-6 describe hardware that is no longer part of the mower and are kept only until the code that still refers to it is deleted. The Toro lever servos are driven by the PCA9685 (see `tractor-platform.md`).
+
 Planning note, 2026-10-23. Nothing here has been measured on the mower; the Pi 5 is offline, so every
 claim is either from this repo, from a datasheet, or explicitly marked as needing a bench check.
 

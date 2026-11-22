@@ -19,17 +19,17 @@ jobs:
       - name: Ensure required hardware appears in spec/hardware.yaml
         run: |
           f=spec/hardware.yaml
-          grep -qi "GPS-RTK-SMA" "$f"
-          grep -qi "ZED-\?F9P" "$f" || grep -qi "ZEDF9P" "$f"
+          grep -qi "LC29H" "$f"
           grep -qi "Neo-8M" "$f"
           grep -qi "BNO085" "$f"
           grep -qi "VL53L0X" "$f"
           grep -qi "BME280" "$f"
           grep -qi "SSD1306" "$f"
           grep -qi "INA3221" "$f"
-          grep -qi "IBT-4" "$f"
-          grep -qi "MDDRC10" "$f"
-          grep -qi "RoboHAT" "$f"
+          grep -qi "PCA9685" "$f"
+          grep -qi "Libre Alta" "$f"
+          grep -qi "HaLow" "$f"
+          grep -qi "77603" "$f"
           grep -qi "Pi Camera v2" "$f"
           grep -qi "Hailo" "$f"
 
@@ -42,6 +42,11 @@ jobs:
           ! grep -qi "weather station" spec/hardware.yaml
           ! grep -qi "jetson" spec/hardware.yaml
           ! grep -qi "movidius" spec/hardware.yaml
+
+      - name: Block removed hardware as current parts (constitution 6.0.0)
+        run: |
+          ! grep -qi "victron" spec/hardware.yaml
+          ! grep -qi "MDDRC10" spec/hardware.yaml
 
       - name: Confirm I2C addresses listed (sanity)
         run: |

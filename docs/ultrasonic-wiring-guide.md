@@ -1,5 +1,7 @@
 # JSN-SR04T — Four-Sensor Ultrasonic Wiring Research (supersedes outdated three-HC-SR04 guide)
 
+> **Superseded 2026-11-21:** ultrasonic obstacle sensors are removed from the design (owner decision D4). This research note is kept as history; do not wire the sensors it describes. The four-JSN-SR04T target recorded here is withdrawn.
+
 **Status:** Updated 2026-10-30. **Target is four waterproof JSN-SR04T modules**. Hardware revision numbers and actual GPIO assignments are not yet verified. Previous instructions for **three HC-SR04** are superseded. **Important correction:** Raspberry Pi **physical header pin 17 is 3.3 V, NOT 5 V**; using the prior table to power a 5 V sensor from pin 17 is wrong. Manufacturer reference: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html .
 
 ## Required electrical behavior

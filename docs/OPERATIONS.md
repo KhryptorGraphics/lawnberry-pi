@@ -1,6 +1,6 @@
 # LawnBerry Pi v2 - Operations Guide
 
-This document summarizes common operational procedures and API references relevant to day-to-day use on Raspberry Pi OS (64-bit, Bookworm). All examples target Raspberry Pi 5 primarily, with Pi 4B compatibility noted where relevant.
+This document summarizes common operational procedures and API references relevant to day-to-day use on the deployed Ubuntu 24.04 (64-bit). All examples target Raspberry Pi 5 primarily, with Pi 4B compatibility noted where relevant.
 
 ## Services
 - Backend API (FastAPI/Uvicorn): port 8081
@@ -54,13 +54,13 @@ Environment variables (set in `.env`):
 - GET/POST/DELETE http://127.0.0.1:8081/api/v2/planning/jobs
 
 ## Control
-- POST http://127.0.0.1:8081/api/v2/control/drive
-- POST http://127.0.0.1:8081/api/v2/control/blade
+- POST http://127.0.0.1:8081/api/v2/tractor/* → mower actuation (levers, throttle, blade, starter, authorize/revoke, emergency-stop/clear-emergency); see `tractor-platform.md`
+- POST http://127.0.0.1:8081/api/v2/control/drive and `/control/blade` → legacy push-mower routes, scheduled for deletion
 - POST http://127.0.0.1:8081/api/v2/control/emergency-stop
 - POST http://127.0.0.1:8081/api/v2/control/emergency_clear → clear E-stop with confirmation
-- GET http://127.0.0.1:8081/api/v2/hardware/robohat → RoboHAT status
+- GET http://127.0.0.1:8081/api/v2/hardware/robohat → RoboHAT status (legacy push-mower route; scheduled for deletion)
 
-The Web UI now exposes a virtual joystick for manual drive control. Drag in any direction to stream drive vectors (linear/forward on the Y axis, angular/turn rate on the X axis). The slider underneath scales max velocity (10–100%). Releasing the joystick or pressing **Stop Motors** immediately sends a zero-vector command and clears the motion queue; the backend rate limiter has dedicated bursts for these endpoints to prevent inadvertent HTTP 429 responses during manual driving sessions.
+Legacy (push-mower, scheduled for deletion): the `/control` page's virtual joystick for manual drive is removed with the push-mower platform; `/control` is to redirect to `/tractor` (`operator-dashboard.md`). The text that followed described that joystick.
 
 ## AI
 - GET http://127.0.0.1:8081/api/v2/ai/datasets
@@ -120,7 +120,7 @@ python scripts/generate_docs_bundle.py
 ## Emergency Stop Recovery
 When an emergency stop is active, all motion is locked out. To clear it:
 
-1) Ensure the physical E-stop button is released and area is safe
+1) Ensure the area is safe (there is no physical E-stop button; the E-stop is the software path)
 2) Clear via API with explicit confirmation flag:
 
 ```bash
@@ -141,7 +141,7 @@ For best orientation accuracy, calibrate the IMU after installation:
 - In simulation (SIM_MODE=1), calibration is bypassed; in hardware mode, verify orientation health in /api/v2/dashboard/telemetry
 
 ## GPS Setup
-- Preferred: ZED-F9P via USB; alternative: Neo-8M via UART
+- Receiver: Quectel LC29H-DA via UART; optional non-RTK alternative: Neo-8M via UART
 - NTRIP corrections:
   - If the rover already receives corrections directly (configured in u-center), no further changes are needed on the Pi.
   - When letting the Pi forward RTCM data, ensure `gps_ntrip_enabled: true` in `config/hardware.yaml` and update the `.env` file with the required `NTRIP_*` caster settings (host, mountpoint, credentials, serial device).
@@ -379,7 +379,7 @@ If CI is blocking a critical hotfix:
 - Test failures in affected code paths
 
 ## Notes
-- All commands and scripts are designed for ARM64 (Raspberry Pi OS Bookworm).
+- All commands and scripts are designed for ARM64 (Ubuntu 24.04, as deployed).
 - Avoid adding platform-specific dependencies.
 - All V2 API endpoints follow constitutional audit logging requirements.
 - Settings profiles use versioning to prevent concurrent modification conflicts.

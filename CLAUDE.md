@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11) runs on a Raspberry Pi 5 + Hailo 8L, driving real hardware (RTK GPS, stereo/Pi cameras, ultrasonic/ToF sensors, IMU, RoboHAT RP2040 motor controller, IBT-4 blade driver). A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
+LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11) runs on a Raspberry Pi 5 + Hailo 8L, driving real hardware on a Toro TimeCutter 77603 zero-turn (RTK GPS, stereo/Pi cameras, ToF sensors, IMU, PCA9685 lever and throttle servos, PTO and starter relays), with a Libre Alta as backup controller. A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
 
 ## Commands
 

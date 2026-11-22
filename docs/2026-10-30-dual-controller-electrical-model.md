@@ -1,5 +1,7 @@
 # Dual-controller electrical model — conditional, not installation wiring
 
+> **Superseded 2026-11-21 on one point:** the owner decided that software engages and disengages the blades (PTO); the permit-only reading below (two series permission contacts that cannot engage the PTO) is the earlier design. No engaging contact is designed yet; that is conflict C1, an open electrical-design item. See `docs/tractor-platform.md` ("Blade (PTO) wiring: conflict C1" and "Open decisions").
+
 **Date:** 2026-10-30 · **Target:** Toro TimeCutter MAX Havoc MyRIDE 60 in, model **77603**, serial
 **unknown** · **Status:** functional model + evidence register. **Nothing here is verified
 installation wiring, and no Toro connector pin, wire colour, fuse rating or contact rating is

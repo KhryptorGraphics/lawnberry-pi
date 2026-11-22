@@ -13,12 +13,12 @@ This guide covers deploying and running the LawnBerry Pi autonomous mowing syste
 | Stereo Camera | ELP-USB960P2CAM-V90 | Depth perception |
 | Pi Camera 2 | IMX219 | RGB vision |
 | GPS Module | LC29H(DA) | RTK positioning |
-| Ultrasonic | HC-SR04 x3 | Obstacle detection |
+| ToF | VL53L0X x2 | Obstacle detection |
 | IMU | BNO085 | Orientation sensing |
 
 ### Software Requirements
 
-- Raspberry Pi OS Bookworm (64-bit)
+- Ubuntu 24.04 (64-bit), as deployed on the Pi 5
 - Python 3.11+
 - HailoRT 4.20.0+ (matching kernel driver version)
 
@@ -322,7 +322,7 @@ Before autonomous operation:
 ### Safety Interlocks
 
 The system automatically stops if:
-- Ultrasonic detects obstacle < 30cm
+- ToF detects an obstacle inside the configured distance (`tof_obstacle_distance_meters`)
 - IMU detects excessive tilt (> 25°)
 - GPS fix lost for > 30 seconds
 - AI confidence drops below threshold
@@ -331,10 +331,11 @@ The system automatically stops if:
 ### Emergency Stop
 
 Methods to stop the mower:
-1. Physical e-stop button
-2. Web interface "Stop" button
-3. API call: `POST /api/v2/control/emergency_stop`
-4. Loss of network connection (failsafe)
+1. Web interface "Stop" button
+2. API call: `POST /api/v2/control/emergency_stop`
+3. Loss of network connection (failsafe)
+
+There is no physical e-stop button (owner decision, constitution 6.0.0). On an E-stop the engine keeps running; it is shut off only on a controller fault.
 
 ## Updating the System
 

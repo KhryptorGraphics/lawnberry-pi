@@ -16,13 +16,13 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 
 ### Primary Platform
 - **Raspberry Pi 5** (4GB/8GB/16GB)
-- **Raspberry Pi OS Bookworm 64-bit** (only supported)
+- **Ubuntu 24.04 64-bit** (as deployed on the Pi 5)
 - **MicroSD Card**: 32GB minimum, Class 10 or better
 - **Power Supply**: Official Pi 5 27W USB-C power adapter
 
 ### Compatible Platform
 - **Raspberry Pi 4B** (4GB or 8GB RAM)
-- **Raspberry Pi OS Bookworm 64-bit**
+- **64-bit Ubuntu**
 - **MicroSD Card**: 32GB minimum, Class 10 or better
 - **Power Supply**: Official Pi 4 15W USB-C power adapter
 
@@ -30,7 +30,7 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 
 #### Navigation & Positioning
 - **GPS Module**: USB GPS receiver or GPIO-connected module
-   - Baseline: SparkFun GPS-RTK-SMA (u-blox ZED-F9P) via USB
+   - Baseline: Quectel LC29H-DA via UART (`/dev/ttyAMA0`, 115200 baud)
    - Alternative: u-blox NEO-8M via UART
    - Recommendation: u-blox NEO-9M (doc-only; not in baseline)
   - Alternative: USB GPS dongles (BU-353S4, etc.)
@@ -42,24 +42,21 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 - **Camera Cable**: 15-pin to 22-pin adapter if needed
 
 #### Proximity & Safety
-- **Safety Switch**: Emergency stop button
+- No physical E-stop is added (owner decision, constitution 6.0.0): the E-stop is the software path
 
 #### Motor & Power
-- **Motor Controllers**: Dual H-bridge motor drivers
-   - Drive: Cytron MDDRC10 via RoboHAT RP2040 (preferred), or L298N dual H-Bridge (fallback)
-   - Blade: IBT-4 H-Bridge
-- **Motors**: DC geared motors with encoders
-- **Battery**: 12V LiFePO4 or Lead-Acid battery
-- **Power Management Board**: 12V to 5V converter with monitoring
+- **Mower actuation**: PCA9685 servo drivers and relays on a Toro TimeCutter 77603 zero-turn conversion; see `tractor-platform.md` (the earlier RoboHAT / Cytron / L298N / IBT-4 push-mower hardware is removed)
+- **Battery**: the mower's own 12V starting battery
+- **Power**: battery-to-USB-C converters for the controllers; makes and models are an open decision (`tractor-platform.md`, "Open decisions")
 
 ## Initial Setup
 
-### 1. Prepare Raspberry Pi OS (64-bit Bookworm)
+### 1. Prepare the operating system (64-bit Ubuntu 24.04 as deployed)
 
 1. **Download and Flash OS**
    ```bash
    # Download Raspberry Pi Imager
-   # Flash Raspberry Pi OS Bookworm 64-bit to SD card
+   # Flash 64-bit Ubuntu 24.04 to SD card
    # Enable SSH and set user credentials during flash
    ```
 

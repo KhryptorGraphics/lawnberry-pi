@@ -1,4 +1,7 @@
 # LawnBerry-pi — physical integration and wiring reconciliation
+
+> **Superseded 2026-11-21 on four points:** the target is the 60 in model 77603, not the 50-inch 77502; the hardwired E-stop and independent watchdog are not provided, because failsafe is software-only (constitution 6.0.0 change log); the ultrasonic sensors are withdrawn; the throttle servo is on the Alta's PCA9685 channel 1, not the Pi's. See `docs/tractor-platform.md`.
+
 Date: 2026-10-24. Status: **engineering design / NOT an as-built wiring diagram**. Target: Toro TimeCutter MAX MyRIDE 50-inch model 77502 (verify actual serial plate).
 
 ## Evidence and precedence

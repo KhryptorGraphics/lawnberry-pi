@@ -1,32 +1,49 @@
 # Ride-on Zero-Turn Mower Platform (Toro TimeCutter conversion)
 
-The tractor platform is a converted 50" Toro TimeCutter zero-turn mower
-(ZTR) — a gas-engine vehicle with twin-lever hydrostatic drive — not a
-differential-drive robot and not an Ackermann-steered tractor. There is no
-steering wheel, gas pedal, clutch, or gear selector: each of the two drive
-levers independently commands its own side's ground speed and direction, and
-the mower's own hydrostatic transaxles turn that into motion (push a lever
-forward to drive that side forward, pull it back to reverse it, center it to
-stop that side). The engine and both hydrostatic transaxles are kept stock;
-The current mechanical BOM in `hardware.md` selects ANNIMOS/DSSERVO RDS51150SG
-12 V units; the printable stationary-side interface uses a **photo-derived six-hole
-rear bracket** (photo aa8b43) with **six M2.5 through-bolts** and OD6 washers/AF5
-nuts on the inboard face, not the listing's 24 × 24 mm drawing pattern. The moving
-member is the U crossplate, carrying a printed adapter with the **same six-hole pattern
-as the arm heads**, in double shear on an M6 pin at 55 mm radius; face 45° = neutral, face 90°
-= full reverse. This still requires a purchased-revision fit check.
-The older ASMC-04B **24 V** power design in other platform documents is not
-The platform exposes the five discrete actuators below.
+The platform is a converted **Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower
+(ZTR), model 77603** — a gas-engine vehicle with twin-lever hydrostatic drive — not a
+differential-drive robot. There is no steering wheel, gas pedal, clutch, or gear selector: each
+of the two drive levers independently commands its own side's ground speed and direction, and
+the mower's own hydrostatic transaxles turn that into motion (push a lever forward to drive
+that side forward, pull it back to reverse it, center it to stop that side). The engine and
+both hydrostatic transaxles are kept stock; servos push and pull the existing drive levers.
+
+**Nothing in this document has been validated on the mower.** Where it says "decided" it means
+the owner or the constitution has ruled; it does not mean built, wired or bench-tested.
+
+The older ASMC-04B **24 V** servo power design is superseded. The mower's 12 V starting battery
+feeds each steering servo through its own owned converter, and the owner-reported "150 kg-class"
+servos' make, rated voltage and current are still to be inspected
+(`2026-10-30-integrated-hardware-and-control-decisions.md`). `hardware.md` and
+`hardware/mounts/TORO_77502_LINKAGE.md` were written for the earlier model 77502 (50 in) and are
+sourcing and estimate references only, not an order sheet or a fit for the 77603.
+
+The platform exposes the five discrete actuators below, driven by two controllers.
+
+## Controllers and links
+
+- **Raspberry Pi 5 — primary controller.** Runs the backend, the dashboard and normal motion.
+- **Libre Alta — backup controller.** A running second controller that watches the Pi and holds
+  the throttle servo and the multiplexer select line. It never takes over mowing; it only stops.
+- **Failsafe is software-only (owner decision, constitution 6.0.0).** The two controllers monitor
+  each other by heartbeat. There is no external hardware watchdog and no added physical E-stop.
+  The design is in `2026-10-30-primary-backup-software-control.md` and
+  `2026-10-30-software-only-dual-controller-failover-design.md`; it is **not implemented and not
+  validated**.
+- **HaLow links are per controller.** The Pi 5 and the Alta each have their own HaLow link to an
+  access point. Today both are on the Pi Zero access point; a second access point on a different
+  channel is planned so each controller has its own. Which transport carries the Pi-to-Alta
+  heartbeat (HaLow or a direct Ethernet cable) is not selected.
 
 ## Actuators
 
 | Actuator | Type | Drive | Range / semantics |
 |----------|------|-------|-------------------|
-| left_lever | positional | PCA9685 I2C PWM (ch 0) | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| throttle | positional | PCA9685 I2C PWM (ch 1) | 0 (engine idle) .. 1 (full RPM) |
-| right_lever | positional | PCA9685 I2C PWM (ch 2) | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| starter | momentary relay | GPIO | engine crank pulse |
-| blade_pto | latching relay | GPIO | engage / disengage |
+| left_lever | positional | Pi PCA9685 (I2C PWM, ch 0), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
+| throttle | positional | **Alta** PCA9685, ch 1 (the Pi's ch 1 is unused) | 0 (engine idle) .. 1 (full RPM) |
+| right_lever | positional | Pi PCA9685 (I2C PWM, ch 2), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
+| starter | momentary relay | GPIO (pin open) | **press-and-hold** crank with a maximum crank time; stops on release or link loss |
+| blade (PTO) | software on/off | **No engaging contact is designed** (conflict C1 below) | engage / disengage by software is the owner's requirement, not a working function |
 
 Direction is intrinsic to each lever's own position — there is no separate
 steering, gas-pedal, clutch, or gear actuator. **Reverse is defined as BOTH
@@ -35,27 +52,37 @@ is a routine zero-radius pivot turn made while otherwise mowing forward, not
 reverse — this distinction matters directly for the Reverse Operation System
 interlock below.
 
-Positional actuators are PCA9685 I2C PWM channels (0-indexed, `config/tractor.yaml`'s
-`pca9685:` block sets the I2C address/bus/frequency — moved off the PCA9685's 0x40
-power-on default, which collides with the INA3221 power monitor, to 0x41). The
-blade-PTO relay's GPIO was moved off pin 6 (collides with the ToF Left Interrupt)
-to GPIO 26. Both are verified conflict-free by `scripts/check_hardware_pin_conflicts.py`
-(wired into `.github/workflows/hardware-guard.yml`). Calibrate each channel's
-`us_min/us_center/us_max` on the bench.
+Positional actuators are PCA9685 I2C PWM channels (0-indexed; `config/tractor.yaml`'s
+`pca9685:` block sets the Pi board's I2C address/bus/frequency — moved off the PCA9685's 0x40
+power-on default, which collides with the INA3221 power monitor, to 0x41). The Alta's board, bus
+and address are not decided (see "Open decisions"). The address and GPIO assignments are
+cross-checked by `scripts/check_hardware_pin_conflicts.py` (wired into
+`.github/workflows/hardware-guard.yml`). Calibrate each channel's `us_min/us_center/us_max` on the
+bench.
 
-A PCA9685 board holds its last commanded pulse if the I2C bus or host is lost —
-it does not fail safe on its own. `PCA9685Driver` propagates any write failure
-that occurs after hardware was confirmed present (as opposed to a tolerated
-no-op when no board is wired up at all) so a real transport fault is visible to
-callers, but a physical bus-fault failsafe (e.g. a watchdog driving the board's
-`OE` pin) is a separate, not-yet-built hardware-phase requirement — see
-the current [software-control decision](2026-10-30-primary-backup-software-control.md) for the owner-selected architecture (the former acceptance checklist was retired).
+### Blade (PTO) wiring: conflict C1 (open electrical-design item)
+
+The owner decided that **software engages and disengages the blades** (PTO). The wiring on
+record does not do that. The computer-box carrier (`hardware/mounts/carrier_77603`) mounts two
+relay modules, K-PI and K-ALTA, as **two permission contacts in series** in the OEM-authorized
+clutch feed (`2026-10-30-dual-controller-electrical-model.md` section 4). That arrangement can
+only **withdraw** permission; it cannot engage the PTO when the OEM rocker is OFF. A design in
+which software engages the PTO needs a contact that switches the PTO clutch circuit itself, and
+**that contact is not designed**. Until an owner-approved electrical design exists, the dashboard's
+blade control is a requirement, the hardware cannot be described as able to engage the PTO, and
+the carrier's wiring sheets are superseded on this point. On the machine as it stands, the OEM PTO
+switch (the rectangular rocker, Toro 139-6368 in the applicable serial range; the switch type is
+still to be verified) is what engages the blade.
 
 ## Safety interlocks (standard lawn-tractor, ANSI/OPEI-style)
 
 - **Engine start** only when *authorized + both levers neutral + blade off*.
   A hydrostatic ZTR has no clutch pedal, so there is no separate
-  clutch-pressed condition to check.
+  clutch-pressed condition to check. Starting is **press-and-hold with a maximum crank time**; it
+  stops on release or on loss of the link, and there is no software-latched start. Starting needs
+  **a person at the mower**: the OEM interlock requires the levers in PARK (see "Physical
+  integration decisions", item 3). There is no autonomous start. (See "Configuration"
+  for the state of `config/tractor.yaml`.)
 - **Blade/PTO** engages only with the *engine running* and *not in reverse*;
   entering reverse (both levers negative — see the actuator table above)
   **auto-disengages the blade** (Reverse Operation System). A one-lever pivot
@@ -66,16 +93,33 @@ the current [software-control decision](2026-10-30-primary-backup-software-contr
   the current [software-control decision](2026-10-30-primary-backup-software-control.md) for the latest ownership model.
 - **Emergency stop** has three effects: disengages the blade/PTO, returns
   both drive levers to neutral, and idles the throttle — **the engine keeps
-  running** (configurable); authorization is revoked and further commands are
-  blocked until cleared. Unlike the superseded Craftsman-class design, there
-  is no clutch/brake actuator for `emergency_stop()` to press — levers-to-neutral
-  gives only the hydrostatic transaxles' own self-braking, not a positive
-  parking brake (see "Physical integration decisions" below).
+  running and idles**; authorization is revoked and further commands are
+  blocked until cleared. The engine is shut off **only on a controller fault** (a controller
+  detecting that its peer's heartbeat has stopped). There is no clutch/brake actuator for
+  `emergency_stop()` to press — levers-to-neutral gives only the hydrostatic transaxles'
+  own self-braking, not a positive parking brake (see "Physical integration decisions" below).
+
+### What the software-only failsafe does and does not cover
+
+A PCA9685 board holds its last commanded pulse if the I2C bus or host is lost —
+it does not fail safe on its own. `PCA9685Driver` propagates any write failure
+that occurs after hardware was confirmed present (as opposed to a tolerated
+no-op when no board is wired up at all) so a real transport fault is visible to
+callers. The earlier plan for a physical bus-fault failsafe (a watchdog driving the board's `OE`
+pin) was **removed** by the constitution's 6.0.0 amendment; the owner's decision is a
+software-only peer heartbeat.
+
+Residual risk, in plain words: the software stop path is the only stop path. A controller that
+hangs but stays powered is caught only by its peer. A surviving controller cannot neutralize a
+peer's frozen PCA9685 outputs, and engine-off or PTO-off does not return the levers to neutral.
+Loss of both controllers, shared power loss, a stuck relay and a jammed linkage are not covered.
+Acceptance criteria that would test any of this are **not yet written** (see "Open decisions").
 
 ## Physical integration decisions
 
-Sourced from the Toro operator's manual (**TimeCutter Max 50 in, form
-3465-589**) plus items still open at bench time. The manual settled several
+Sourced from the Toro operator's manuals (the earlier **TimeCutter Max 50 in, form
+3465-589**, and, for the 77603, manual **3473-450C** cited by the 2026-10-30 research) plus items
+still open at bench time. The manual settled several
 questions that were previously guesses — those are marked **confirmed**.
 
 1. **Lever kinematics — two axes (confirmed).** The motion-control levers
@@ -106,30 +150,30 @@ questions that were previously guesses — those are marked **confirmed**.
    centre, then hands over to autonomous control.**
 4. **Seat / operator-presence switch (confirmed behaviour, decision open).**
    The manual specifies the engine shuts off **within 1 second** whenever the
-   levers are out of PARK and the operator rises from the seat. Empty-seat
+   levers are out of PARK and the operator rises from the seat. The owner
+   reports that the seat input on this mower always reads occupied. Empty-seat
    autonomy therefore cannot work until this circuit is deliberately
    addressed. Whichever way it is resolved — satisfy vs. bypass — MUST be
    documented here once decided, and MUST be explicitly paired with the
    Constitution's operator-attestation gate (Principle VI) as the
    compensating control: bypassing a physical presence switch is only
    acceptable alongside a logged, enforced software attestation that stands
-   in for it. **Status: undecided — open item.** For supervised bring-up the
+   in for it. **Status: undecided — open item** (see "Open decisions"). For supervised bring-up the
    simplest and safest answer is to ride along, leaving the interlock intact.
 5. **Manual choke (confirmed).** The machine has a separate, manual choke
-   control. No actuator drives it; **cold starting is a human action in every
-   phase** of this build.
-6. **Lever self-centring — UNVERIFIED, and it gates the failsafe design.**
-   The bus-fault failsafe assumes that cutting servo power lets the levers'
-   own return springs pull them to neutral (the Constitution's "spring-return
-   actuator hardware" option). The manual does not state whether these levers
+   control (the round knob above the ignition; it is not the PTO). No actuator drives it; **cold
+   starting is a human action in every phase** of this build.
+6. **Lever self-centring — UNVERIFIED, and it still matters for the failsafe.**
+   The earlier bus-fault failsafe design assumed that cutting servo power lets the levers'
+   own return springs pull them to neutral. The manual does not state whether these levers
    self-centre. **If they do not, cutting servo power leaves the levers where
-   they sat — a runaway, not a failsafe** — and the failsafe must be
-   redesigned. Check this by hand before building anything that depends on
-   it. **Status: open, highest-priority bench check.**
+   they sat — a runaway, not a stop.** With the failsafe now software-only, this decides what
+   the steering-servo power relay can and cannot be credited with. Check this by hand before
+   building anything that depends on it. **Status: open, highest-priority bench check.**
 
 ### Machine data from the manual
 
-| Value | Figure |
+| Value | Figure (earlier 50 in model, form 3465-589) |
 |---|---|
 | Weight | 292 kg (644 lb) |
 | Maximum rated slope | 15° |
@@ -137,23 +181,32 @@ questions that were previously guesses — those are marked **confirmed**.
 | Throttle | continuous-variable lever, SLOW–FAST |
 | Bypass levers | both sides of the engine; disengage hydro drive for pushing |
 
-**Model**: the deployment target is the **Toro 50 in TimeCutter MAX MyRIDE, model 77502**. Its
-current operator's manual is **3483-555**, which covers both the TimeCutter MAX and MyRIDE variants
-and repeats the confirmed lever, PARK and interlock behaviour above; form 3465-589 is the earlier
-TimeCutter MAX manual. Toro publishes no lap-bar coordinates, so the printed pushrods use the
-photo-and-specification estimate in `hardware/mounts/TORO_77502_LINKAGE.md`; measure the serial
-plate and linkage before fabricating.
+These figures are from the 50 in manual and **have not been replaced with the 77603's**: its
+weight, rated slope and 60 in cutting width are not recorded here. Do not treat the 15° as the
+77603's limit.
+
+**Model**: the deployment target is the **Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603**
+(owner ruling, 2026-11-21). Earlier work targeted the 50 in model 77502; its pushrod estimate
+(`hardware/mounts/TORO_77502_LINKAGE.md`) is that earlier model's estimate and is kept as a path
+only. Toro publishes no lap-bar coordinates, so measure the serial plate and linkage on the
+77603 before fabricating.
 
 ## Configuration
 
 `config/tractor.yaml` maps actuators to PWM channels / GPIO relays and sets the
 interlock flags. Set `enabled: true` on the converted mower. When enabled, the
-autonomous AI loop drives the tractor via `ActionPrediction.to_tractor_command()`
-(mapped into left/right lever + throttle + blade PTO) instead of differential
-motors. The AI model's own action-prediction output space still describes a
+autonomous AI loop drives the mower via `ActionPrediction.to_tractor_command()`
+(mapped into left/right lever + throttle + blade PTO). The AI model's own action-prediction
+output space still describes a
 single differential-style steering axis (see `docs/ai-architecture.md`); owning
 the steering-to-twin-lever mixing inside `to_tractor_command()` is an open item
 for the actuation/navigation workstream, not yet resolved here.
+
+**State of `config/tractor.yaml` at the time of this alignment pass** (another phase is editing
+it, so re-check it before relying on this): the model is 77603 and the starter is press-and-hold
+(`max_crank_s`, `keepalive_timeout_s`, `rest_s`); the throttle is still on the Pi's PCA9685 channel 1
+instead of the Alta's; the blade is still a single latching GPIO relay (conflict C1); the relay GPIO
+numbers (5 and 26) are earlier placeholders, not decided assignments.
 
 ## API & UI
 
@@ -161,7 +214,8 @@ for the actuation/navigation workstream, not yet resolved here.
   lever, throttle), blade, starter, authorize/revoke, emergency-stop/clear.
   Exact route names are owned by the actuation workstream's implementation,
   not fixed by this document.
-- UI: the **Tractor** dashboard view (`/tractor`).
+- UI: the **Tractor** dashboard view (`/tractor`). The intended route set and the panels planned
+  in this upgrade are in `docs/operator-dashboard.md`.
 
 ## Pi ↔ Thor link (autonomy W7)
 
@@ -174,8 +228,8 @@ downlink carries waypoint windows (at most 16 per datagram, indexed by
 slow loop. It is separate from `TractorSafetyMonitor` and the watchdog, and never
 feeds them. When no valid downlink arrives within 0.5 s, or on `pause`, it enters
 **safe hold**: blade off, then both levers neutral through the interlocked
-`TractorControlService` methods, without revoking authorization (the
-acceptance-criteria soft stop). It re-asserts neutral if anything moves the mower
+`TractorControlService` methods, without revoking authorization (a soft stop; acceptance
+criteria for it are not yet written). It re-asserts neutral if anything moves the mower
 while held, and resumes only on a fresh plan.
 
 On the Thor, `backend/src/nav/thor_strategist.py` answers each uplink with the next
@@ -189,6 +243,35 @@ policy or Isaac Sim runs (W3/W4 blocked).
 **Not yet wired into `main.py`.** It stays unwired until rung 1 (bench) of the
 test ladder, so two unproven subsystems never go live together. Toolchain status
 per host is in `docs/autonomy-toolchain-matrix.md`.
+
+## Open decisions
+
+This is the single list of items the owner has not decided or that are not yet known. Other
+documents point here and do not restate guesses. Nothing below is built or verified.
+
+| # | Item | What is known | Blocks |
+|---|------|---------------|--------|
+| 1 | Seat / operator-presence circuit: satisfy or bypass | OEM shuts the engine off within 1 s when the operator rises with levers out of PARK; the owner reports the input always reads occupied. Must be paired with the constitution's attestation gate if bypassed. | Unattended or empty-seat operation |
+| 2 | Engine-kill contact form, and the mower's serial number / engine suffix | The candidate is two parallel normally-closed, energize-to-run contacts (ground-to-kill); the form and engine interface are blocked on inspection. The serial selects the OEM wiring revision. | Any engine-off control |
+| 3 | Relay coil supply | The 5 V relay modules need a regulated 5 V; the source is undecided. | All relays |
+| 4 | Servo multiplexer supply | Pololu #2806; losing its supply gives no signal, not neutral; no supply branch is chosen. | Steering through the multiplexer |
+| 5 | Relay GPIO pins | None decided for the dual-controller wiring; the values in `config/tractor.yaml` are earlier placeholders. | Starter, PTO and kill contacts |
+| 6 | The Alta's I2C bus and address | Its PCA9685 carries the throttle (ch 1) and the multiplexer select line; the address is "to verify" and must not collide with the Pi's. | Throttle, steering source select |
+| 7 | Converter makes and models | Two steering converters and two battery-to-USB-C converters are owned; their models and ratings are not on record, which is why the carrier uses slotted pads. | Power budget, mounting |
+| 8 | The PTO engaging contact (conflict C1) | The carrier has two permission contacts in series; none engages the PTO. | Blade on/off from software |
+
+Also unresolved, noted during the alignment (not owner rulings):
+
+- **Acceptance criteria are not yet written.** The file `docs/tractor-acceptance-criteria.md`
+  was cited by several documents and does not exist; no criteria exist to test the E-stop,
+  starter, failsafe or latency requirements against.
+- The 77603's own weight, rated slope and cutting width (above).
+- The starter's crank and rest times. The engine manufacturer's limit is a 5 s crank and a 15 s rest
+  after a failed start; the owner asked for 5 s between attempts
+  (`2026-10-30-integrated-hardware-and-control-decisions.md`); `config/tractor.yaml` currently sets
+  its own values. No ruling fixes them.
+- Lever self-centring (above, item 6) and the choice of transport for the Pi-to-Alta heartbeat.
+- Which code owns the steering-to-twin-lever mixing in `to_tractor_command()`.
 
 ## Code
 

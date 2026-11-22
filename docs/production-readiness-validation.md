@@ -36,12 +36,15 @@ are the things that can only be confirmed on-device.
 
 ## 4. Hardware control paths (genuinely unvalidated off-device)
 
-- [ ] **RoboHAT serial**: a manual drive command (`POST /api/v2/control/drive` with a valid
-      session) actually moves the wheels; `MotorService.send_drive_command` reaches the
-      `RoboHATService` serial bridge (check logs for the `pwm,...` line, not the
-      "no serial bridge" debug message).
-- [ ] **Blade**: blade engage/disengage works and respects the safety lockout (423 path).
-- [ ] **E-stop**: `POST /api/v2/control/emergency-stop` halts motors + blade immediately.
+- [ ] **Mower actuation**: a lever command through `POST /api/v2/tractor/*` moves the lever servos
+      on the mower and is rejected unless authorized (see `tractor-platform.md`; acceptance criteria
+      are not yet written, and nothing has been validated on the mower).
+- [ ] **Blade**: software blade on/off is the owner's requirement, but no engaging contact is
+      designed (conflict C1, `tractor-platform.md`); there is nothing to validate until it is.
+- [ ] **E-stop**: `POST /api/v2/tractor/emergency-stop` disengages the blade, returns both levers to
+      neutral and idles the throttle with the engine left running.
+- [ ] The earlier push-mower paths (RoboHAT serial, `POST /api/v2/control/drive|blade`) are legacy and
+      scheduled for deletion; they are not validated.
 
 ## 5. Sensors → fusion (EKF)
 

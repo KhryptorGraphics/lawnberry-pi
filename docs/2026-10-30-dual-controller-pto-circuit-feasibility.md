@@ -1,5 +1,7 @@
 # Toro 77603 — dual-computer PTO OFF feasibility, relay allocation and verification gate
 
+> **Superseded 2026-11-21 on one point:** the owner decided that software engages and disengages the blades (PTO); the permit-only reading below (two series permission contacts that cannot engage the PTO) is the earlier design. No engaging contact is designed yet; that is conflict C1, an open electrical-design item. See `docs/tractor-platform.md` ("Blade (PTO) wiring: conflict C1" and "Open decisions").
+
 **Research date:** 2026-10-30.  
 **Scope:** Pi 5 primary / Libre Alta backup, using existing purchased hardware wherever electrically verified.  
 **Status:** **Conditional functional design only; no mower-specific relay pin assignments or installed circuit verified.** The mower serial number, clutch current and OEM connector pinout remain unknown.

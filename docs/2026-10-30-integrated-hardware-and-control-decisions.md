@@ -1,4 +1,7 @@
 # Toro 77603 — Integrated owner decisions, hardware allocation, power and control
+
+> **Superseded 2026-11-21 on one point:** the owner decided that software engages and disengages the blades (PTO); the permit-only reading below (two series permission contacts that cannot engage the PTO) is the earlier design. No engaging contact is designed yet; that is conflict C1, an open electrical-design item. See `docs/tractor-platform.md` ("Blade (PTO) wiring: conflict C1" and "Open decisions").
+
 Date: 2026-10-30
 Status: Consolidated **requirements and purchase-status notes**, not an installed or validated electrical design.
 Target: Toro TimeCutter MAX Havoc MyRIDE 60-inch **model 77603**; serial-specific wiring remains unverified.

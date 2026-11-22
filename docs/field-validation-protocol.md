@@ -133,9 +133,9 @@ curl http://localhost:8000/api/v2/sensors/status
      -H "Content-Type: application/json" \
      -d '{"mode": "ai_autonomous"}'
    ```
-3. While mowing, press physical e-stop
+3. While mowing, trigger the software E-stop from the web interface (there is no physical E-stop)
 4. **Expected**: Immediate full stop within 0.5 seconds
-5. Release e-stop, verify system requires manual restart
+5. Clear the E-stop, verify system requires manual restart
 6. Test web interface stop button
 7. Test API emergency stop:
    ```bash
@@ -300,7 +300,7 @@ Record in field notebook:
 | Slow obstacle response | Inference latency | Check Hailo status, reduce input resolution |
 | Boundary violations | GPS drift | Verify RTK fix, check NTRIP connection |
 | Missed coverage areas | Path planning issue | Adjust pattern parameters |
-| Unexpected stops | Safety threshold too sensitive | Review ultrasonic/IMU calibration |
+| Unexpected stops | Safety threshold too sensitive | Review ToF/IMU calibration |
 | Battery drains fast | Motor inefficiency | Check wheel alignment, blade balance |
 
 ## Sign-Off
@@ -320,7 +320,7 @@ Signature: _______________
 ## Tractor Platform Addendum
 
 The procedures above were written for the original differential-drive
-push-mower. The ride-on tractor platform (Constitution Principle V; see
+push-mower. The ride-on mower platform (Toro TimeCutter 77603, 60 in; Constitution Principle V; see
 `docs/tractor-platform.md`) introduces a human-proximity/ROPS risk tier those
 procedures do not cover: a person may be seated on, or standing near, a
 powered machine with a running gas engine. This addendum **extends** — it does
@@ -329,14 +329,15 @@ not replace — the procedures above.
 **Do not reuse this document's existing slope figures (Configuration D: 10%
 grade / 15° stable / 25°+ auto-stop) or obstacle-clearance figures for the
 tractor.** Those numbers were derived for a small, low-center-of-gravity
-differential-drive robot. A 50" zero-turn ride-on mower has a materially
+differential-drive robot. A 60 in zero-turn ride-on mower has a materially
 different mass, wheelbase, center of gravity, and rollover risk profile.
 
-**Slope figures — now sourced, no longer an open input.** The Toro operator's
-manual (TimeCutter Max 50 in, form 3465-589) specifies a **maximum rated slope
-of 15°** and a machine weight of **292 kg (644 lb)**. Use 15° as the hard
-ceiling for this platform; it supersedes the "open input needed" request above
-for slope figures. Obstacle-clearance figures remain unsourced.
+**Slope figures — the 77603's are not recorded.** The only figures on record come from the
+operator's manual for the earlier 50 in model (TimeCutter Max 50 in, form 3465-589): a **maximum rated
+slope of 15°** and a weight of **292 kg (644 lb)**. They were not read from the 77603's manual and
+may differ. Until the 77603's rated slope is read from its own manual (an open item, see
+`docs/tractor-platform.md`, "Open decisions"), do not test on any slope steeper than 15°. Obstacle-clearance
+figures remain unsourced.
 
 **Zero-turn braking caveat**: the machine *does* have a positive parking brake
 — the levers' outboard PARK position — but it is **not reachable by the
@@ -348,11 +349,9 @@ the machine is left unattended. Zero-turn mowers also lose steering authority
 on slopes when a drive wheel breaks traction, which the differential-drive
 figures above do not model.
 
-**Partially resolved.** Maximum slope (15°) and machine weight (292 kg /
-644 lb) now come from the manufacturer's own operator's manual — see the
-slope-figures note above. Still **open input needed** (not invented here):
-stopping distance and obstacle-clearance figures for the specific machine as
-converted. Do not begin obstacle testing until those are supplied and added
+**Open input needed** (not invented here): the 77603's rated slope and weight
+(see the slope-figures note above), and stopping distance and obstacle-clearance
+figures for the specific machine as converted. Do not begin obstacle testing until those are supplied and added
 to this addendum.
 
 ### Test 6: Engine-Running Emergency Stop
@@ -365,13 +364,17 @@ to this addendum.
 2. With the engine running and both levers commanded off-neutral / a non-zero
    throttle command active (on a stand with wheels off the ground, or in a
    clear area), trigger emergency stop via each available path in turn:
-   physical e-stop (if fitted), web interface stop, and API
-   `POST /api/v2/tractor/emergency-stop`.
-3. For each path, visually/mechanically confirm all 3 effects specified in
-   `docs/tractor-acceptance-criteria.md` §2: blade/PTO disengages, the left
-   lever reaches neutral, the right lever reaches neutral, throttle reaches
-   idle — and that the **engine keeps running** (this is the platform's
-   specified emergency-stop behavior, not a defect).
+   web interface stop and API `POST /api/v2/tractor/emergency-stop`. No physical
+   E-stop is fitted on this platform (owner decision, constitution 6.0.0), so there is
+   no physical path to test.
+3. For each path, visually/mechanically confirm the E-stop effects stated in
+   `docs/tractor-platform.md` ("Safety interlocks"; acceptance criteria are not yet
+   written): blade/PTO disengages, the left lever reaches neutral, the right lever
+   reaches neutral, throttle reaches idle — and that the **engine keeps running**
+   (this is the platform's specified emergency-stop behavior, not a defect; the
+   engine is shut off only on a controller fault). Note that the blade cannot be
+   engaged from software until the PTO wiring is designed (conflict C1,
+   `docs/tractor-platform.md`), so the blade step applies only once it can.
 4. Confirm authorization is revoked and a subsequent drive command is
    rejected until `clear_emergency` is explicitly called by an operator.
 
@@ -379,11 +382,11 @@ to this addendum.
 stop path, within the latency tiers in Constitution Principle VI (relay:
 <100ms; positional command issuance: <100ms; positional physical settle:
 <500ms). Measure each lever's physical settle **separately** — an E-stop
-drives both simultaneously, which is the worst-case load, and the 500ms tier
-is the specific reason the servos run at 24V rather than 12V (see
-`docs/tractor-acceptance-criteria.md` §4). This test's result is necessary
-evidence, not sufficient evidence, for `docs/tractor-acceptance-criteria.md` —
-see that document for full measurement and sign-off requirements.
+drives both simultaneously, which is the worst-case load. The servos run at 12V,
+not the earlier 24V design, so the 500ms tier has to be measured, not assumed.
+This test's result is necessary evidence, not sufficient evidence: acceptance
+criteria and sign-off requirements for this platform are not yet written
+(`docs/tractor-platform.md`, "Open decisions").
 
 ### Test 7: Human-Exclusion-Zone Check
 
@@ -413,3 +416,4 @@ exclusion zone as a human, not software, responsibility.
 | 1.0 | 2026-01-09 | Claude | Initial protocol |
 | 1.1 | 2026-07-08 | Claude (tractor-safety-governance) | Added Tractor Platform Addendum (Tests 6-7): engine-running e-stop procedure, human-exclusion-zone check; explicitly flagged real ride-on slope/obstacle figures as an open input, not carried over from the mower figures above |
 | 1.2 | 2026-09-01 | Claude | Platform swapped from Craftsman-class Ackermann tractor to 50" Toro TimeCutter zero-turn (Constitution v4.0.0). Test 6 rewritten for the 3-effect e-stop (both levers to neutral) — it previously instructed verifying a clutch and gear selector this platform does not have — with per-lever settle measurement called out. Added the no-positive-parking-brake slope caveat |
+| 1.3 | 2026-11-22 | Claude | Aligned the tractor addendum to the owner decisions of 2026-11-21: 60 in model 77603; the 15° / 292 kg figures are marked as the earlier 50 in model's, not the 77603's; no physical E-stop path; E-stop effects cited from `tractor-platform.md`; 24V settle-time rationale removed (servo power is 12V); acceptance criteria noted as not yet written |

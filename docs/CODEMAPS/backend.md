@@ -8,7 +8,7 @@ global rate limit → input_validation → security → api_key_auth → correla
 ## Router mounts (main.py)
 | Prefix | Module | Main routes |
 |---|---|---|
-| /api/v2 | api/rest.py (891 L, legacy) | control/{drive,blade,emergency,emergency-stop}, map/{zones,locations}, hardware/robohat, docs/* |
+| /api/v2 | api/rest.py (891 L, legacy) | control/{drive,blade,emergency,emergency-stop}, map/{zones,locations}, hardware/robohat, docs/* (drive, blade and hardware/robohat are legacy push-mower routes, scheduled for deletion) |
 | /api/v2 | routers/auth.py | auth/{login,logout,refresh,profile}, control/manual-unlock |
 | /api/v2 | routers/telemetry.py | telemetry/{stream,export,ping}, dashboard/telemetry, **WS** ws/{telemetry,control,notifications,settings} |
 | /api/v2 | routers/sensors.py | sensors/{gps,imu,tof,power,environmental,health}, dashboard/status, debug/sensors |
@@ -19,18 +19,18 @@ global rate limit → input_validation → security → api_key_auth → correla
 | /api/v2 | routers/{maps,autonomy,planning,settings,weather} | map/configuration, navigation/{start,stop,pause,resume,return,status}, control/mode, planning/jobs, settings/*, weather/* |
 | /api/v2 | routers/tractor.py | tractor/{state,authorize,revoke,command,left-lever,right-lever,throttle,blade,starter,stop-engine,emergency-stop,clear-emergency} |
 | /api/v2 | routers/capture.py | capture/{start,stop,status} (W1 teleop logger) |
-| /api/v2 | api/{motors,safety}.py | motors/drive, control/emergency_clear |
+| /api/v2 | api/{motors,safety}.py | motors/drive (legacy), control/emergency_clear |
 | own paths | api/{metrics,status,navigation,fusion,dashboard,health,mission}.py | /metrics, /health, /healthz, /api/v2/{mission,navigation,status,...} |
 | /api/v1 | api/rest_v1.py | auth/login, status, maps/zones, mow/jobs (compat) |
 
 ## Services (`services/`, one long-lived object each, reached through `get_<x>_service()`)
 | Service | Lines | Drives |
 |---|---|---|
-| sensor_manager | 1195 | drivers/sensors/{gps,bno085,vl53l0x,ultrasonic,ina3221,bme280,stereo_camera} |
+| sensor_manager | 1195 | drivers/sensors/{gps,bno085,vl53l0x,ina3221,bme280,stereo_camera} (a legacy ultrasonic driver is still in the tree; scheduled for deletion) |
 | websocket_hub / telemetry_hub | 1126 / – | WS topic fan-out |
-| navigation_service | 967 | nav/*, robohat; waypoint following, mission execution |
-| robohat_service / motor_service | 733 / – | drivers/motor/robohat_rp2040 (UART) |
-| blade_service | – | drivers/blade/ibt4_gpio |
+| navigation_service | 967 | nav/*, robohat (legacy); waypoint following, mission execution |
+| robohat_service / motor_service (legacy, scheduled for deletion) | 733 / – | drivers/motor/robohat_rp2040 (UART) |
+| blade_service (legacy, scheduled for deletion) | – | drivers/blade/ibt4_gpio |
 | tractor_service | 318 | drivers/actuators/pca9685_driver (+ on_change hook → capture) |
 | camera_stream_service | 1250 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload) |
 | ai_inference_service | – | drivers/ai/hailo_driver (HailoRT 4.24, hailo8l HEFs) |

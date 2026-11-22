@@ -1,58 +1,66 @@
 <!--
 Sync Impact Report:
-Version: 4.0.0 → 5.0.0 (Major: removed the solar charging capability from the constitution.
-  Principle V no longer assigns an INA3221 channel to a solar input, and Principle IX no
-  longer requires solar charge management or a return-to-solar-waypoint behavior. Text that
-  was constitutionally binding under 4.0.0 is deleted, not extended; per this document's own
-  3.0.0/4.0.0 precedent (adding a recognized capability was major, replacing one was major),
-  removing one is major too. The same amendment corrects Principle V's battery channel from
-  Channel 1 to Channel 3 so the text matches the deployed wiring and the driver. Safety
-  principles (VI), navigation (VIII) and the recognized-platforms paragraph are NOT modified.)
+Version: 5.0.0 → 6.0.0 (Major: the NON-NEGOTIABLE independent bus-fault failsafe is removed
+  and replaced by a software-only failsafe, per the owner's decision. Text that was
+  constitutionally binding under 5.0.0 (a failsafe independent of the controllers' own software,
+  for example a hardware watchdog or spring-return actuator hardware; "hard" safety failsafes as
+  a precondition of motion) is deleted or rewritten, not extended. By this document's own
+  3.0.0/4.0.0/5.0.0 precedent, removing a mandatory capability is major. The same amendment
+  records the other owner decisions of the 2026-11-21 alignment: the differential-drive push-mower
+  platform is removed (one recognized platform remains), the mower model is the Toro 77603 (60 in),
+  E-stop leaves the engine running, starting the engine is press-and-hold with a person present,
+  and the "return-to-charging-station" wording is removed because the mower is petrol.)
 Modified principles:
-  - Principle V: INA3221 fixed channel assignments rewritten from "Channel 1 (Battery),
-    Channel 2 (Unused), Channel 3 (Solar Input)" to "Channel 1 (Unused), Channel 2 (Unused),
-    Channel 3 (Battery)". Battery shunt is 50 A / 75 mV (0.0015 ohm, `shunt_ohms_ch3`).
-  - Principle IX: removed the sentence "Solar charge management integrates with scheduling
-    to optimize energy availability."; the mandatory "return-to-solar-waypoint" behavior
-    became "return-to-charging-station".
+  - Principle I: "Raspberry Pi OS Bookworm exclusively" replaced by the operating system as
+    deployed (Ubuntu 24.04 on the Raspberry Pi 5, Python 3.11); the Libre Alta is named as the
+    backup controller.
+  - Principle V: GNSS is the Quectel LC29H-DA (not ZED-F9P); the RoboHAT RP2040 / Cytron MDDRC10 /
+    L298N drive and the HAT-stacking sentence are removed; "Recognized platforms" now lists one
+    platform, the Toro TimeCutter 77603 (60 in); the `enabled` gate is unchanged.
+  - Principle VI: "hard and soft safety failsafes" rewritten to the software safety chain; the
+    NON-NEGOTIABLE bus-fault failsafe paragraph rewritten as a software-only failsafe with its
+    residual risk stated; new paragraphs for the E-stop effect on the engine and for starting the
+    engine; the open-gaps paragraph and the Acceptance Criteria bullets updated to match.
+  - Principle VII / IX: "charge management" and "return-to-charging-station" removed;
+    return-to-home remains.
+  - Development Workflow: the "Raspberry Pi OS Bookworm" terminal assumption replaced by the
+    deployed OS.
 Added sections: None
-Removed sections: None
+Removed sections: None (the references to docs/tractor-acceptance-criteria.md are removed; that
+  file does not exist and no acceptance criteria are written yet)
 Templates requiring updates:
-  - spec/hardware.yaml `power.monitoring.ina3221.channels` ✅ channel_3 = Battery,
-    channel_1 / channel_2 = Unused
-  - docs/hardware-overview.md, docs/hardware-integration.md,
-    docs/hardware-feature-matrix.md, scripts/setup.sh ✅ battery on channel 3
-  - docs/CODEMAPS/backend.md ✅ deleted Victron driver entry removed
-  - docs/constitution.md — no change needed (a 7-line bootstrap pointer to this file, not a
-    copy)
-  - backend/src/models/hardware_baseline.py (`ina3221_channels` default),
-    backend/src/models/power_management.py (`channel1_*` battery fields),
-    backend/src/models/telemetry_exchange.py (comment), backend/src/api/routers/telemetry.py
-    (`"battery_channel": "ina3221_ch1"`) — ⚠️ NOT updated in this pass (documentation-only
-    session); still label the battery as channel 1.
-  - .github/workflows/hardware-guard.yml — ⚠️ NOT updated; its "fixed channel mapping" step
-    only checks that the strings `channel_1`, `channel_2`, "Battery" and "Unused" occur
-    somewhere in spec/hardware.yaml, so it passes but does not verify channel 3 = Battery.
+  - spec/hardware.yaml ✅ aligned in this pass (OS, GNSS, push-mower sections removed, model 77603)
+  - docs/constitution.md ✅ bootstrap pointer aligned to this version
+  - docs/tractor-platform.md ✅ "Open decisions" section added; PTO conflict C1 recorded
+  - .github/workflows/hardware-guard.yml — ⚠️ NOT updated (outside this documentation phase): its
+    greps for GPS-RTK-SMA, ZED-F9P, IBT-4, MDDRC10 and RoboHAT in spec/hardware.yaml will fail
+    now that those entries are removed; its INA3221 step still only checks that "channel_1",
+    "channel_2", "Battery" and "Unused" occur somewhere in the file.
+  - scripts/check_constitution.sh — ⚠️ NOT updated: its header comment still says Bookworm.
+  - config/tractor.yaml — ⚠️ outside this documentation pass (another phase is editing it): it
+    must be checked against docs/tractor-platform.md — throttle on the Alta's PCA9685 channel 1,
+    the blade relay per conflict C1, relay GPIO pins still an open decision.
+  - backend/src/models/hardware_baseline.py, backend/src/models/power_management.py,
+    backend/src/models/telemetry_exchange.py, backend/src/api/routers/telemetry.py — ⚠️ NOT
+    updated in a documentation pass; carried forward from 5.0.0, they may still label the battery
+    as channel 1.
 Follow-up TODOs:
-  - Open implementation gap (carried forward, unchanged by this amendment): IMU tilt-cutoff
-    (200ms, Principle VI) is not wired to `backend/src/services/tractor_service.py`.
-  - Open implementation gap (carried forward, unchanged by this amendment): motor-watchdog
-    heartbeat (Principle VI) is not wired to `backend/src/services/tractor_service.py`.
-  - Open implementation gap (carried forward, unchanged by this amendment): bus-fault failsafe for
-    the PCA9685 hold-last-value hazard (Principle VI) has no hardware/software design yet. Tracked
-    in docs/tractor-acceptance-criteria.md as the top acceptance item.
-  - Carried forward from 4.0.0 (not verified closed in this pass):
-    `docs/field-validation-protocol.md`'s Tractor Platform Addendum (Test 6) needs updating for
-    the 3-effect E-stop contract before it is used as a real bench procedure.
-  - Carried forward from 4.0.0 (not verified closed in this pass): `docs/RELEASE_NOTES.md` needs a
-    new entry for this platform swap (the existing `d2cb1ae` entry is a retroactive historical
-    record of what actually shipped then and should not be rewritten).
-  - Carried forward from 4.0.0 (not verified closed in this pass): the AI action-prediction model
-    (`docs/ai-architecture.md`) still outputs a single differential-style "steering" axis;
-    ownership of the steering→twin-lever mixing inside `to_tractor_command()` needs to be assigned
-    among the actuation/navigation agents.
-  - New: rename or re-document the code paths listed above that still call the battery "channel
-    1", and tighten hardware-guard.yml to assert `channel_3` = Battery.
+  - Carried forward and NOT re-verified in this documentation-only pass: IMU tilt-cutoff (200ms)
+    and the motor-watchdog heartbeat (Principle VI) were not wired to
+    `backend/src/services/tractor_service.py` as of 5.0.0. Backend work is in progress in another
+    phase; this pass did not read the code.
+  - New: the software-only failsafe (peer heartbeat, Pi 5 and Libre Alta) is a design decision
+    only. It is not implemented and has not been validated on the mower.
+  - New: acceptance criteria for the tractor platform are not written. They are an open item in
+    `docs/tractor-platform.md` ("Open decisions").
+  - New: electrical design for engaging the blades from software (conflict C1) is open: the
+    carrier mounts two permission contacts in series; no engaging contact is designed.
+  - `docs/field-validation-protocol.md`: the tractor addendum was revised in this pass (rev 1.3:
+    77603, no physical E-stop path, E-stop effects cited from `docs/tractor-platform.md`); it
+    still has no written acceptance criteria to test against.
+  - Carried forward: `docs/RELEASE_NOTES.md` entry for the platform swap, and ownership of the
+    steering-to-twin-lever mixing in `to_tractor_command()` (the AI model still outputs one
+    steering axis).
 -->
 
 # LawnBerry Pi Constitution
@@ -60,7 +68,7 @@ Follow-up TODOs:
 ## Core Principles
 
 ### I. Platform Exclusivity
-The LawnBerry Pi system MUST operate exclusively on Raspberry Pi OS Bookworm (64-bit) with Python 3.11.x runtime on Raspberry Pi 5 (primary) or Pi 4B (compatible). No cross-platform dependencies, alternate interpreters, or non-ARM64 Linux distributions are permitted. All development, testing, and deployment MUST assume this target platform exclusively.
+The LawnBerry Pi system MUST operate on 64-bit ARM Linux as deployed: Ubuntu 24.04 on the Raspberry Pi 5 (primary controller; Pi 4B compatible) with the Python 3.11 runtime. The Libre Alta is the backup controller (Principle VI). No cross-platform dependencies, alternate interpreters, or non-ARM64 Linux distributions are permitted. All development, testing, and deployment MUST assume this target platform exclusively.
 
 ### II. Package Isolation (NON-NEGOTIABLE)
 AI acceleration dependencies MUST maintain strict isolation: `pycoral`/`edgetpu` are BANNED from the main environment and MUST use dedicated venv-coral. Coral USB acceleration operates in complete isolation from the main system. Hardware acceleration follows constitutional hierarchy: Coral USB (isolated venv-coral) → Hailo HAT (optional) → CPU fallback (TFLite/OpenCV). Package management via uv with committed lock files ensures reproducible builds.
@@ -72,34 +80,40 @@ TDD methodology is mandatory: Tests written → User approved → Tests fail →
 Hardware interfaces are single-owner resources requiring explicit coordination. Camera access is brokered exclusively through `camera-stream.service`; other services MUST subscribe to feeds via IPC and NEVER open the device directly. Sensors, motor controllers, and communication buses require coordination mechanisms (locks, IPC queues, or dedicated daemons) to prevent concurrent access conflicts. Resource ownership must be clearly defined and enforced. Motor control commands MUST pass through safety interlock validation before hardware execution. Emergency stop (E-stop) signals override all other commands with <100ms latency requirement (see Principle VI for per-actuator-class latency tiers).
 
 ### V. Constitutional Hardware Compliance
-Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Unused), Channel 2 (Unused), Channel 3 (Battery). GPS supports either ZED-F9P USB with NTRIP corrections OR Neo-8M UART (mutually exclusive). Motor control via RoboHAT RP2040→Cytron MDDRC10 (preferred) or L298N fallback. HAT stacking conflicts (RoboHAT + Hailo HAT) are prohibited without constitutional amendment.
+Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Unused), Channel 2 (Unused), Channel 3 (Battery). GPS is the Quectel LC29H-DA on UART with NTRIP corrections, as configured in `config/hardware.yaml`. Actuation is the five-actuator set of the recognized platform below (PCA9685 PWM boards and GPIO relays). The earlier push-mower hardware — the RoboHAT RP2040 drive controller with Cytron MDDRC10 or L298N, the IBT-4 blade driver, and ultrasonic obstacle sensors — is removed from the platform and is not recognized hardware; code that still refers to it is scheduled for deletion. The u-blox Neo-8M (UART, non-RTK) remains an optional alternative GPS in `spec/hardware.yaml`.
 
-**Recognized platforms**: The system MAY be deployed as either (a) the original differential-drive autonomous push-mower, or (b) a 50" Toro TimeCutter zero-turn mower conversion (gas engine, twin-lever hydrostatic drive, five discrete actuators — see `docs/tractor-platform.md`). Both are constitutionally valid platforms; a given deployment operates exactly one, never both concurrently. `config/tractor.yaml`'s `enabled: true` flag is constitutionally meaningful, not a cosmetic toggle: it is valid only when `spec/hardware.yaml` carries a complete `tractor:` section for the deployed hardware AND `scripts/check_hardware_pin_conflicts.py` passes with zero conflicts across the merged mower+tractor pin/address registry. A deployment running `enabled: true` while that check fails is a constitutional violation, not merely a failing CI job.
+**Recognized platform**: The system is deployed as a conversion of the Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever hydrostatic drive, five discrete actuators, a Raspberry Pi 5 primary controller and a Libre Alta backup controller — see `docs/tractor-platform.md`). The differential-drive push-mower platform recognized by 3.0.0 through 5.0.0 is removed by 6.0.0; exactly one platform is recognized. `config/tractor.yaml`'s `enabled: true` flag is constitutionally meaningful, not a cosmetic toggle: it is valid only when `spec/hardware.yaml` carries a complete `tractor:` section for the deployed hardware AND `scripts/check_hardware_pin_conflicts.py` passes with zero conflicts across the merged pin/address registry. A deployment running `enabled: true` while that check fails is a constitutional violation, not merely a failing CI job.
 
 ### VI. Safety-First Engineering (NON-NEGOTIABLE)
-Safety is the paramount concern in all system operations. Motion MUST only occur when hard and soft safety failsafes are operational and verified. System MUST default to OFF state on startup; motion requires explicit operator authorization. Safety interlocks MUST prevent blade operation when drive motors are active. All safety violations MUST be logged with timestamps and require operator acknowledgement for recovery.
+Safety is the paramount concern in all system operations. Motion MUST only occur when the software safety chain (E-stop path, watchdog, and the peer-controller heartbeat described below) is operational and verified. System MUST default to OFF state on startup; motion requires explicit operator authorization. Safety interlocks MUST prevent blade operation when drive motors are active. All safety violations MUST be logged with timestamps and require operator acknowledgement for recovery.
 
-**Human-proximity / ROPS risk tier**: The ride-on tractor platform (Principle V) introduces a risk class the original small autonomous push-mower never contemplated — a person may be seated on, or standing near, a powered machine with a running gas engine. Software cannot physically verify a human is clear of the machine or its blade. The system MUST therefore require an explicit **operator-attestation gate** — a deliberate, logged operator action affirming the seat/area is clear — before (a) blade/PTO engagement and (b) the start of any autonomous motion, in addition to (never in place of) the existing authorization and interlock requirements. This is a policy control, not a substitute for a sensor that does not exist.
+**Human-proximity / ROPS risk tier**: The ride-on zero-turn mower platform (Principle V) is a risk class a small autonomous push-mower is not — a person may be seated on, or standing near, a powered machine with a running gas engine. Software cannot physically verify a human is clear of the machine or its blade. The system MUST therefore require an explicit **operator-attestation gate** — a deliberate, logged operator action affirming the seat/area is clear — before (a) blade/PTO engagement and (b) the start of any autonomous motion, in addition to (never in place of) the existing authorization and interlock requirements. This is a policy control, not a substitute for a sensor that does not exist.
 
 **Tiered emergency-stop latency (replaces the prior blanket "100ms for all motors" rule)**: one latency number is dishonest across actuator classes with materially different physics. E-stop latency is defined per actuator class:
 - **GPIO relay actuators** (e.g., blade PTO, starter): MUST de-energize within 100ms of the E-stop signal. This is the original mower-era requirement and is unchanged for this actuator class.
 - **Positional actuators — command issuance** (e.g., left drive lever, right drive lever, throttle, over PCA9685 or equivalent PWM transport): the commanded safe value (idle throttle, both drive levers at neutral) MUST be *issued* within 100ms of the E-stop signal.
-- **Positional actuators — physical settle**: the actuator MUST *physically reach* its commanded safe position within 500ms of the E-stop signal, accounting for real mechanical travel time. This is an observed, measured outcome, not an inferred one — a passing `state.field == value` unit test does not, by itself, satisfy this requirement (see `docs/tractor-acceptance-criteria.md`).
+- **Positional actuators — physical settle**: the actuator MUST *physically reach* its commanded safe position within 500ms of the E-stop signal, accounting for real mechanical travel time. This is an observed, measured outcome, not an inferred one — a passing `state.field == value` unit test does not, by itself, satisfy this requirement. The acceptance criteria that would define the measurement are not yet written (`docs/tractor-platform.md`, "Open decisions").
+
+**Effect of E-stop on the engine (6.0.0)**: an E-stop disengages the blades (PTO), returns both drive levers to neutral and idles the throttle. The engine keeps running at idle. The engine is shut off only on a controller fault (loss of the peer controller's heartbeat, below). Levers at neutral give hydrostatic braking only; the parking brake (levers outboard to PARK) is a manual action.
+
+**Engine start (6.0.0)**: starting is press-and-hold with a maximum crank time; cranking stops on release of the control or on loss of the operator link. Starting needs a person at the mower, because the OEM interlock requires the levers in PARK, which the drive linkage cannot reach. There is no autonomous start.
 
 IMU tilt detection MUST trigger blade cutoff within 200ms. Watchdog timer enforcement is mandatory for all control loops; software watchdog heartbeat MUST be enforced for all motor control operations with automatic emergency stop on timeout.
 
-**Bus-fault failsafe (NON-NEGOTIABLE)**: any actuation transport that can silently hold its last commanded value on communication loss (e.g., a PCA9685 PWM driver, which does not fail safe on its own on I2C/host loss) MUST be paired with an independent failsafe that drives affected actuators to a safe state on bus/host fault — for example, a hardware watchdog holding the driver's output-enable line low, or spring-return actuator hardware — and that failsafe MUST be verified by fault injection, not assumed (see `docs/tractor-acceptance-criteria.md`). Replacing a "does nothing on fault" transport with a "freezes at last value with the engine running" transport, without an accompanying failsafe, is a constitutional violation regardless of how the rest of the interlock chain behaves.
+**Failsafe is software-only (6.0.0; replaces the NON-NEGOTIABLE independent bus-fault failsafe)**: the Raspberry Pi 5 and the Libre Alta monitor each other by heartbeat, and the surviving controller revokes authorization and commands its own outputs to stop. There is no external hardware watchdog and no added physical E-stop. **Residual risk**: the software stop path is the only stop path. A controller that hangs but stays powered is caught only by its peer. A PCA9685 holds its last pulse if its host or the I2C bus fails, and a surviving controller cannot neutralize a peer's frozen outputs; engine-off and PTO-off do not by themselves return the levers to neutral. Loss of both controllers, shared power loss, stuck relays and a jammed linkage are not covered and MUST NOT be reported as handled.
 
-**Closed gaps (named explicitly, not left implicit)**: as of this amendment, the IMU tilt-cutoff (200ms) and motor-watchdog requirements above already existed in this Principle but are **not yet wired to `backend/src/services/tractor_service.py`** — the ride-on tractor's actuator control currently ships without either. This is a tracked, open implementation gap (see the Sync Impact Report's Follow-up TODOs), not a silent one going forward: no tractor deployment may be represented as constitutionally compliant while this gap remains open.
+Peer-failure detection and the stop it triggers MUST be verified by fault injection, with the physical outcome observed on the mower rather than credited from a software command. That verifies the software path only; it is not a hardware failsafe, and no deployment may be described as fail-safe.
+
+**Open gaps (named explicitly, not left implicit)**: the IMU tilt-cutoff (200ms) and motor-watchdog requirements above already existed in this Principle but, as of 5.0.0, were **not wired to `backend/src/services/tractor_service.py`**, so the mower's actuator control shipped without either. 6.0.0 is documentation-only and did not re-verify this. The software-only failsafe above is a design decision, not an implemented or validated function. Software engagement of the blades has no designed electrical path: the carrier mounts two permission contacts in series and no engaging contact (conflict C1, `docs/tractor-platform.md`). No deployment may be represented as constitutionally compliant while these gaps remain open.
 
 ### VII. Modular Architecture
-System architecture follows strict modular boundaries aligned with Engineering Plan phases. Core modules include: `drivers/` (hardware shims for motors, blade, IMU, ToF, environmental sensors, power, GPS), `safety/` (interlocks, triggers, watchdog, E-stop coordination), `fusion/` (sensor fusion and state estimation), `nav/` (geofencing, path planner, controller), `api/` (REST + WebSocket), `ui/` (retro-neon frontend), `scheduler/` (calendar, weather integration, charge management), and `tools/` (CLIs, analyzers, calibration utilities). Each module exposes defined contracts and MUST NOT bypass interfaces to access implementation internals. Drivers MUST be hardware-agnostic with clean adapter interfaces to enable simulation, testing, and future hardware substitution.
+System architecture follows strict modular boundaries aligned with Engineering Plan phases. Core modules include: `drivers/` (hardware shims for motors, blade, IMU, ToF, environmental sensors, power, GPS), `safety/` (interlocks, triggers, watchdog, E-stop coordination), `fusion/` (sensor fusion and state estimation), `nav/` (geofencing, path planner, controller), `api/` (REST + WebSocket), `ui/` (retro-neon frontend), `scheduler/` (calendar, weather integration), and `tools/` (CLIs, analyzers, calibration utilities). Each module exposes defined contracts and MUST NOT bypass interfaces to access implementation internals. Drivers MUST be hardware-agnostic with clean adapter interfaces to enable simulation, testing, and future hardware substitution.
 
 ### VIII. Navigation & Geofencing (MANDATORY)
 Autonomous navigation MUST respect geofence boundaries with zero tolerance for incursions. GPS localization with optional RTK corrections provides primary positioning; odometry provides secondary dead-reckoning between GPS updates. Geofence violations MUST trigger immediate motor stop and operator notification. Waypoint navigation follows parallel-line coverage patterns with configurable overlap. Navigation mode manager coordinates state transitions between MANUAL, AUTONOMOUS, EMERGENCY_STOP, CALIBRATION, and IDLE modes. Missing or degraded GPS MUST NOT compromise safety; system reverts to MANUAL mode with restricted operation. All navigation commands are subject to safety interlock validation before motor execution.
 
 ### IX. Scheduling & Autonomy
-Autonomous mowing operations execute via calendar-based scheduling with weather-aware postponement logic. Jobs MUST NOT start during rain, high wind, or low battery conditions. Mowing schedules respect user-defined operating windows and geofence boundaries. Job execution state machine tracks IDLE → SCHEDULED → RUNNING → PAUSED → COMPLETED → FAILED transitions with audit logging. Autonomous operations MUST verify all safety systems operational before commencing; any safety fault aborts the job and requires operator intervention. Return-to-home and return-to-charging-station behaviors are mandatory for charge management and safe parking.
+Autonomous mowing operations execute via calendar-based scheduling with weather-aware postponement logic. Jobs MUST NOT start during rain, high wind, or low battery conditions. Mowing schedules respect user-defined operating windows and geofence boundaries. Job execution state machine tracks IDLE → SCHEDULED → RUNNING → PAUSED → COMPLETED → FAILED transitions with audit logging. Autonomous operations MUST verify all safety systems operational before commencing; any safety fault aborts the job and requires operator intervention. The return-to-home behavior is mandatory for safe parking. The mower is petrol-engined; there is no charging station.
 
 ### X. Observability & Debuggability
 System MUST maintain comprehensive structured logging (JSON format) with configurable log levels and rotating file management. All safety events, motor commands, navigation decisions, and operator interactions are logged with microsecond-precision timestamps. Real-time telemetry streaming via WebSocket provides live system state visibility at 5Hz minimum. Diagnostic CLI tools enable live sensor testing, motor calibration, and fault analysis without UI dependency. Fault injection capabilities support reliability testing and operator training. Log bundles aggregate system state, sensor data, and audit trails for incident analysis. Metrics exposure via `/metrics` endpoint (Prometheus format) is recommended for production deployments. Dashboard visualizations present key performance indicators including battery state, coverage progress, safety system status, and environmental conditions.
@@ -118,7 +132,7 @@ After completing assigned tasks for a session, the responsible agent MUST execut
 
 Agent execution rules (MANDATORY):
 - Apply code changes directly in the repository.
-- If tests or linting are needed, run them in the terminal on Linux/ARM64 (Raspberry Pi OS Bookworm). Do NOT add Windows/macOS-only dependencies or instructions.
+- If tests or linting are needed, run them in the terminal on Linux/ARM64 (Ubuntu 24.04, as deployed). Do NOT add Windows/macOS-only dependencies or instructions.
 - If any dependency is not available on ARM64, STOP and propose a Pi-compatible alternative in `AGENT_JOURNAL.md` (and PR description, if applicable) before proceeding.
 - When done, summarize the changes and update `.specify/memory/AGENT_JOURNAL.md` with outcomes, rationale, and next steps.
   
@@ -141,19 +155,87 @@ This constitution supersedes all other development practices and requirements. C
 - Emergency stop latency — relay actuators: <100ms from signal to de-energize
 - Emergency stop latency — positional actuators, command issuance: <100ms from signal to safe-value command
 - Emergency stop latency — positional actuators, physical settle: <500ms from signal to physically-observed safe position
-- Bus-fault failsafe: any hold-last-value actuation transport (e.g., PCA9685) MUST reach a safe state on I2C/host loss, independent of software E-stop, verified by fault injection
+- Software-only peer failsafe: the Pi 5 and the Libre Alta each detect loss of the other's heartbeat and command their own outputs to stop; verified by fault injection with the physical outcome observed. No hardware watchdog or physical E-stop is provided, so a hold-last-value transport (e.g., PCA9685) is NOT made safe by this criterion (Principle VI, 6.0.0)
+- E-stop effect on the engine: blades off, levers neutral, throttle idle; the engine keeps running and is shut off only on a controller fault
+- Engine start: press-and-hold with a maximum crank time, stopping on release or link loss; a person at the mower; no autonomous start
 - Operator-attestation gate: required before blade/PTO engagement and before autonomous-motion start on human-proximity/ROPS-tier platforms
 - IMU tilt cutoff latency: <200ms from threshold breach to blade stop
 - UI telemetry update rate: ≤1s (1Hz minimum, 5Hz target)
 - Navigation geofence incursions: 0 tolerance (immediate stop)
 - Graceful degradation: Missing GPS → Manual mode remains safe
-- Watchdog timeout enforcement: Mandatory for all motor operations (tractor platform: open implementation gap since Constitutional Change Log 3.0.0, still open in 4.0.0 and 5.0.0)
+- Watchdog timeout enforcement: Mandatory for all motor operations (mower platform: open implementation gap since Constitutional Change Log 3.0.0, open in 4.0.0 and 5.0.0, not re-verified in 6.0.0)
 
-**Version**: 5.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-11-22
+**Version**: 6.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-11-22
 
 ---
 
 ## Constitutional Change Log
+
+### 6.0.0 (2026-11-22) - Major: Failsafe Becomes Software-Only; Platform Aligned to the Owner's Decisions
+**Removed**:
+- Principle VI, "Bus-fault failsafe (NON-NEGOTIABLE)": the requirement that any actuation
+  transport that holds its last commanded value on bus or host loss (the PCA9685) be paired with
+  an independent failsafe — a hardware watchdog on the driver's output-enable line, or
+  spring-return actuator hardware — verified by fault injection. The opening precondition that
+  motion needs "hard and soft safety failsafes" and the Acceptance Criteria wording "independent
+  of software E-stop" go with it.
+- Principle V: the differential-drive push-mower as a second recognized platform; the RoboHAT
+  RP2040 / Cytron MDDRC10 / L298N drive; the "HAT stacking (RoboHAT + Hailo HAT)" prohibition;
+  ZED-F9P as the GPS (replaced by the LC29H-DA, as configured).
+- Principles VII and IX: "charge management" and "return-to-charging-station" (the mower is
+  petrol; there is no charging station). Return-to-home remains.
+- Principles I and Development Workflow: "Raspberry Pi OS Bookworm exclusively"; the deployed
+  Ubuntu 24.04 with Python 3.11 is the target.
+- The citations of `docs/tractor-acceptance-criteria.md`. That file does not exist; acceptance
+  criteria are not yet written and are an open item in `docs/tractor-platform.md`.
+
+**Modified / Added**:
+- Principle VI: the failsafe is software-only (the Pi 5 and the Libre Alta monitor each other by
+  heartbeat). Added: effect of E-stop on the engine (engine keeps running; shut off only on a
+  controller fault) and engine start (press-and-hold, maximum crank time, stops on release or link
+  loss, a person at the mower, no autonomous start). The tilt-cutoff and watchdog gaps are
+  carried forward under "Open gaps".
+- Principle V: one recognized platform, the Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603
+  (was 50 in, model 77502).
+- Principle VI: the human-proximity paragraph is reworded only because the push-mower platform is
+  removed; the operator-attestation requirement is unchanged. The physical-settle bullet loses its
+  citation of the missing acceptance-criteria file. Two Acceptance Criteria bullets are added (the
+  E-stop effect on the engine and engine start) and the peer-failsafe bullet replaces the
+  bus-fault bullet.
+- Principle VI, retained from 5.0.0 and retargeted (not part of the owner's decision text): the
+  requirement that the failsafe be verified by fault injection and not assumed now applies to
+  peer-failure detection; the statement that no deployment may be called fail-safe is new
+  wording that records the residual risk.
+
+**Owner decision**: failsafe is software-only. As recorded for this amendment: the Pi and
+the Alta monitor each other by heartbeat; no external hardware watchdog and no added physical
+E-stop. The request was first recorded on 2026-10-30
+(`docs/2026-10-30-integrated-hardware-and-control-decisions.md`) and ruled final in the alignment
+of 2026-11-21 (decision D3, `plan/2026-11-22-alignment/00-decisions.md`). The same ruling set
+the other changes above (D1, D2, D4, D5, D6, D7).
+
+**Residual risk, in plain words**: the software stop path is the only stop path. A controller that
+hangs but stays powered is caught only by its peer. A PCA9685 holds its last pulse if its host or
+the I2C bus fails, and the surviving controller cannot neutralize a peer's frozen outputs. Engine-off
+and PTO-off do not return the levers to neutral. If both controllers fail, if power is shared and
+lost, if a relay sticks or if a linkage jams, nothing in this design stops the mower. None of this
+has been validated on the mower.
+
+**Rationale**: the 5.0.0 text required an independent hardware failsafe; the owner's decision
+provides none. Leaving the NON-NEGOTIABLE paragraph in place would make every
+deployment a standing violation, so the requirement is removed and its absence is stated as a
+risk rather than hidden. This is major by the logic of 3.0.0, 4.0.0 and 5.0.0: a mandatory
+capability is removed, so a deployment that was compliant under 5.0.0's text is described
+differently under 6.0.0's. Approval: the owner decisions quoted above.
+
+**Migration plan**: documents are aligned in the same pass (`docs/constitution.md`,
+`spec/hardware.yaml`, `spec/agent_rules.md`, `docs/tractor-platform.md` and the hardware
+documents). Work for other phases, not done here: `.github/workflows/hardware-guard.yml` must stop
+requiring the removed entries in `spec/hardware.yaml`; `config/tractor.yaml` (throttle host,
+blade relay, relay pins) must match `docs/tractor-platform.md`; the heartbeat,
+tilt-cutoff and watchdog are to be implemented and fault-injected on the mower; the electrical
+design for engaging the PTO from software (conflict C1) is open. Until then no deployment may be
+called constitutionally compliant.
 
 ### 5.0.0 (2026-11-22) - Major: Solar Charging Capability Removed
 **Modified Principles**:
