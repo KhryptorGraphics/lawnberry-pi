@@ -1,151 +1,315 @@
 <template>
   <div class="tractor-view">
-    <div class="page-header">
+    <header class="page-header">
       <h1>Manual Control</h1>
-      <p class="text-muted">Manual actuation of the zero-turn mower</p>
+      <p class="text-muted">Drive levers, throttle, blade and starter of the zero-turn mower.</p>
+    </header>
+
+    <!-- What is wrong comes first, in words. Each banner is one fact the operator needs now. -->
+    <div
+      v-if="configDisabled"
+      class="banner banner--fault"
+      role="alert"
+      data-testid="banner-disabled"
+    >
+      <strong>Tractor disabled in config.</strong>
+      config/tractor.yaml has <code>enabled: false</code>, so the backend refuses drive, throttle, blade,
+      authorise and start commands. Stop, release and the E-stop still work. Set
+      <code>enabled: true</code> and restart the backend to use the mower.
+    </div>
+    <div
+      v-if="state?.emergency_stop_active"
+      class="banner banner--fault"
+      role="alert"
+      data-testid="banner-estop"
+    >
+      <strong>E-stop latched.</strong>
+      Drive, throttle, blade and start are locked. Clear the E-stop from the bar at the bottom of the screen;
+      the mower then stays unauthorised until you authorise it again.
+    </div>
+    <div
+      v-if="state && linkStale"
+      class="banner banner--warn"
+      role="alert"
+      data-testid="banner-stale"
+    >
+      <strong>Telemetry is stale ({{ linkAgeText }}).</strong>
+      This screen may not show what the mower is doing, so drive, throttle, blade and start are locked until it
+      reports again. Neutral, blade off and the E-stop still work.
+    </div>
+    <div
+      v-if="!state"
+      class="banner banner--warn"
+      role="status"
+      data-testid="banner-unknown"
+    >
+      <strong>{{ tractor.error ? 'The mower did not answer.' : 'Waiting for the mower.' }}</strong>
+      State is unknown, so nothing is shown as safe and the controls that can cause motion are locked.
     </div>
 
     <div class="tractor-grid">
-      <!-- Status + engine/authorization -->
-      <div class="card">
-        <div class="card-header">
-          <h3>Status</h3>
-          <span class="badge" :class="state?.emergency_stop_active ? 'badge-estop' : (state?.engine === 'running' ? 'badge-on' : 'badge-off')">
-            {{ state?.emergency_stop_active ? 'E-STOP' : String(state?.engine || 'off').toUpperCase() }}
+      <!-- One picture of the machine -->
+      <section class="card machine" aria-labelledby="machine-title">
+        <div class="card-header head">
+          <h3 id="machine-title">Machine</h3>
+          <span class="badge" :class="statusBadge.cls" data-testid="machine-badge">{{ statusBadge.text }}</span>
+        </div>
+        <div class="card-body">
+          <dl class="facts facts--grid" data-testid="machine-facts">
+            <div class="fact">
+              <dt>Left lever</dt>
+              <dd data-testid="fact-left">{{ leverFact(state?.left_lever) }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Right lever</dt>
+              <dd data-testid="fact-right">{{ leverFact(state?.right_lever) }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Throttle</dt>
+              <dd data-testid="fact-throttle">{{ state ? `${Math.round(state.throttle * 100)} %` : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Blade (PTO)</dt>
+              <dd data-testid="fact-blade">{{ state ? (state.blade_engaged ? 'ENGAGED' : 'off') : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Engine</dt>
+              <dd data-testid="fact-engine">{{ engineText }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Motion</dt>
+              <dd data-testid="fact-moving">{{ state ? (state.moving ? 'moving' : 'not moving') : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Authorisation</dt>
+              <dd data-testid="fact-authorised">{{ state ? (state.authorized ? 'authorised' : 'not authorised') : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>E-stop</dt>
+              <dd data-testid="fact-estop">{{ state ? (state.emergency_stop_active ? 'LATCHED' : 'clear') : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Platform</dt>
+              <dd data-testid="fact-enabled">{{ state ? (state.enabled ? 'enabled in config' : 'DISABLED in config') : 'unknown' }}</dd>
+            </div>
+            <div class="fact">
+              <dt>Link</dt>
+              <dd data-testid="fact-link">{{ linkText }}</dd>
+            </div>
+          </dl>
+          <p v-if="state?.engine === 'running'" class="hint" data-testid="engine-assumed">
+            There is no engine-run sensor. "Running" is assumed from releasing the starter; it is not measured.
+          </p>
+          <p v-if="state?.interlock_reason" class="last-refusal" data-testid="last-refusal">
+            Last refusal by the mower: {{ state.interlock_reason }}
+          </p>
+
+          <div class="auth">
+            <button
+              type="button"
+              class="btn"
+              :class="state?.authorized ? 'btn-secondary' : 'btn-success'"
+              :disabled="authDisabled !== null || busyKey === 'auth'"
+              :aria-describedby="authDescribedBy"
+              data-testid="authorise-toggle"
+              @click="toggleAuthorise"
+            >
+              {{ state?.authorized ? 'Revoke authorisation' : 'Authorise' }}
+            </button>
+            <p id="auth-why" class="hint">
+              {{ authDisabled ?? 'Authorising allows drive, throttle, blade and starting. An E-stop or Revoke removes it.' }}
+            </p>
+            <p
+              v-if="refusal.auth"
+              id="auth-refusal"
+              class="refusal"
+              role="alert"
+              data-testid="refusal-auth"
+            >
+              {{ refusal.auth }}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <StarterHold
+        :state="state"
+        :lock-reason="starterLock"
+        :start-blockers="startBlockers"
+        :engine-off-busy="busyKey === 'engineOff'"
+        :engine-off-message="refusal.engineOff"
+        @engine-off="markEngineOff"
+      />
+
+      <!-- Drive -->
+      <section class="card" aria-labelledby="drive-title">
+        <div class="card-header head"><h3 id="drive-title">Drive levers</h3></div>
+        <div class="card-body">
+          <LeverSlider
+            :model-value="cmd.left"
+            label="Left lever"
+            testid="left-lever-slider"
+            :confirmed="state?.left_lever ?? null"
+            :disabled="!!driveLock"
+            :disabled-reason="driveLock"
+            :refusal="refusal.left"
+            @update:model-value="(v: number) => onMove('left', v)"
+            @release="onRelease('left')"
+            @neutral="onNeutral(['left'])"
+          />
+          <LeverSlider
+            :model-value="cmd.right"
+            label="Right lever"
+            testid="right-lever-slider"
+            :confirmed="state?.right_lever ?? null"
+            :disabled="!!driveLock"
+            :disabled-reason="driveLock"
+            :refusal="refusal.right"
+            @update:model-value="(v: number) => onMove('right', v)"
+            @release="onRelease('right')"
+            @neutral="onNeutral(['right'])"
+          />
+
+          <label class="spring">
+            <input v-model="spring" type="checkbox" data-testid="spring-toggle">
+            <span>
+              <strong>Spring to neutral on release.</strong>
+              A lever returns to neutral when you let go of it (touch or mouse) or leave it (keyboard). Escape
+              sends the focused lever to neutral.
+            </span>
+          </label>
+
+          <button
+            type="button"
+            class="btn btn-warning neutral"
+            :disabled="!!neutralLock"
+            :aria-describedby="neutralLock ? 'neutral-why' : undefined"
+            data-testid="neutral-both"
+            @click="onNeutral(['left', 'right'], true)"
+          >
+            Both levers to neutral
+          </button>
+          <p v-if="neutralLock" id="neutral-why" class="hint">{{ neutralLock }}</p>
+          <p
+            v-if="refusal.neutral"
+            class="refusal"
+            role="alert"
+            data-testid="refusal-neutral"
+          >
+            {{ refusal.neutral }}
+          </p>
+          <p class="hint">
+            Commands are sent at most every {{ SEND_INTERVAL_S }} s, latest value only. Neutral goes out at once.
+          </p>
+        </div>
+      </section>
+
+      <!-- Throttle and blade -->
+      <section class="card" aria-labelledby="engine-title">
+        <div class="card-header head"><h3 id="engine-title">Throttle and blade</h3></div>
+        <div class="card-body">
+          <LeverSlider
+            :model-value="cmd.throttle"
+            label="Throttle"
+            kind="throttle"
+            testid="throttle-slider"
+            :confirmed="state?.throttle ?? null"
+            :disabled="!!driveLock"
+            :disabled-reason="driveLock"
+            :refusal="refusal.throttle"
+            @update:model-value="(v: number) => onMove('throttle', v)"
+            @release="onRelease('throttle')"
+          />
+
+          <div class="blade">
+            <div class="blade-row">
+              <span class="blade-label">Blade (PTO)</span>
+              <span class="badge" :class="state?.blade_engaged ? 'badge-estop' : 'badge-off'" data-testid="blade-state">
+                {{ state ? (state.blade_engaged ? 'ENGAGED' : 'OFF') : 'UNKNOWN' }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="btn"
+              :class="state?.blade_engaged ? 'btn-secondary' : 'btn-danger'"
+              :disabled="bladeLock !== null || busyKey === 'blade'"
+              :aria-describedby="bladeDescribedBy"
+              data-testid="blade-toggle"
+              @click="onBladeClick"
+            >
+              {{ state?.blade_engaged ? 'Disengage blade' : 'Engage blade…' }}
+            </button>
+            <p
+              v-if="bladeLock"
+              id="blade-why"
+              class="hint"
+              data-testid="blade-lock"
+            >
+              {{ bladeLock }}
+            </p>
+            <p v-else-if="!state?.blade_engaged" id="blade-why" class="hint">
+              Engaging asks you to confirm that people, pets and obstacles are clear. Disengaging does not.
+            </p>
+            <ul v-if="bladeBlockers.length && !state?.blade_engaged" class="why-list" data-testid="blade-blockers">
+              <li v-for="row in bladeBlockers" :key="row.id">{{ row.short }}</li>
+            </ul>
+            <p
+              v-if="refusal.blade"
+              id="blade-refusal"
+              class="refusal"
+              role="alert"
+              data-testid="refusal-blade"
+            >
+              {{ refusal.blade }}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Interlocks and tilt -->
+      <section class="card" aria-labelledby="interlocks-title">
+        <div class="card-header head">
+          <h3 id="interlocks-title">Interlocks</h3>
+          <span class="badge" :class="unmetCount ? 'badge-estop' : 'badge-on'" data-testid="interlock-count">
+            {{ unmetCount ? `${unmetCount} NOT MET` : 'ALL MET' }}
           </span>
         </div>
         <div class="card-body">
-          <div class="status-rows">
-            <div class="row"><span>Engine</span><strong>{{ state?.engine ?? '—' }}</strong></div>
-            <div class="row"><span>Blade (PTO)</span><strong>{{ state?.blade_engaged ? 'engaged' : 'off' }}</strong></div>
-            <div class="row"><span>Moving</span><strong>{{ state?.moving ? 'yes' : 'no' }}</strong></div>
-            <div class="row"><span>Authorized</span><strong>{{ state?.authorized ? 'yes' : 'no' }}</strong></div>
-            <div v-if="state?.interlock_reason" class="row warn" role="alert"><span>Interlock</span><strong>{{ state.interlock_reason }}</strong></div>
-          </div>
-          <div class="actions">
-            <button
-              class="btn"
-              :class="state?.authorized ? 'btn-secondary' : 'btn-success'"
-              :disabled="busy"
-              @click="toggleAuthorize"
-            >
-              {{ state?.authorized ? 'Revoke' : 'Authorize' }}
-            </button>
-            <button class="btn btn-primary" :disabled="busy || state?.engine === 'running'" @click="startEngine">Start engine</button>
-            <button class="btn btn-secondary" :disabled="busy || state?.engine !== 'running'" @click="stopEngine">Stop engine</button>
-          </div>
-          <div class="estop-row">
-            <!-- Same function as the E-stop in the bottom bar. Never disabled. -->
-            <button type="button"
-                    class="btn btn-emergency"
-                    aria-label="Emergency stop"
-                    @click="emergencyStop"
-            >
-              EMERGENCY STOP
-            </button>
-          </div>
-          <p v-if="state?.emergency_stop_active" class="hint" role="status">
-            E-stop is latched. Clear it from the bar at the bottom of the screen.
+          <InterlockList :rows="rows" />
+          <p class="hint">
+            The mower reports only its last refusal. This list is worked out here from the mower's state with the
+            same rules, so every unmet interlock shows, not just the first.
           </p>
-          <p v-else-if="state && !state.authorized" class="hint" role="status">
-            Not authorised. Press Authorize to enable the drive, throttle and blade controls.
-          </p>
+          <div class="tilt" data-testid="tilt">
+            <h4>Tilt</h4>
+            <dl class="facts">
+              <div class="fact"><dt>Roll</dt><dd data-testid="tilt-roll">{{ degrees(safety.roll.value) }}</dd></div>
+              <div class="fact"><dt>Pitch</dt><dd data-testid="tilt-pitch">{{ degrees(safety.pitch.value) }}</dd></div>
+              <div class="fact"><dt>Limit</dt><dd data-testid="tilt-limit">not reported by the backend</dd></div>
+            </dl>
+            <p v-if="tiltAllZero" class="hint" data-testid="tilt-zero">
+              Roll and pitch are both exactly 0.0. A working IMU rarely reads that; the driver may be reporting
+              zeros, in which case the tilt cutoff cannot trip. Do not read this as "level".
+            </p>
+            <p v-if="safety.error.value" class="hint">{{ safety.error.value }}</p>
+          </div>
         </div>
-      </div>
-
-      <!-- Drivetrain: twin-lever hydrostatic drive, one servo per lever -->
-      <div class="card">
-        <div class="card-header"><h3>Drivetrain</h3></div>
-        <div class="card-body">
-          <label class="ctl" for="tractor-left-lever">Left Lever <span>{{ leftLever.toFixed(2) }} · {{ leverLabel(leftLever) }}</span></label>
-          <input
-            id="tractor-left-lever"
-            v-model.number="leftLever"
-            :aria-valuetext="`${leftLever.toFixed(2)}, ${leverLabel(leftLever)}`"
-            type="range"
-            min="-1"
-            max="1"
-            step="0.05"
-            data-testid="left-lever-slider"
-            :disabled="locked"
-            @input="editing = 'left'"
-            @blur="releaseSlider('left')"
-            @change="onLeftLever"
-          >
-          <div class="ctl-ends"><span>reverse</span><span>forward</span></div>
-
-          <label class="ctl" for="tractor-right-lever">Right Lever <span>{{ rightLever.toFixed(2) }} · {{ leverLabel(rightLever) }}</span></label>
-          <input
-            id="tractor-right-lever"
-            v-model.number="rightLever"
-            :aria-valuetext="`${rightLever.toFixed(2)}, ${leverLabel(rightLever)}`"
-            type="range"
-            min="-1"
-            max="1"
-            step="0.05"
-            data-testid="right-lever-slider"
-            :disabled="locked"
-            @input="editing = 'right'"
-            @blur="releaseSlider('right')"
-            @change="onRightLever"
-          >
-          <div class="ctl-ends"><span>reverse</span><span>forward</span></div>
-
-          <button class="btn btn-secondary neutral-btn" :disabled="locked" @click="bothToNeutral">
-            Both levers to neutral
-          </button>
-        </div>
-      </div>
-
-      <!-- Engine + implement -->
-      <div class="card">
-        <div class="card-header"><h3>Engine &amp; Implement</h3></div>
-        <div class="card-body">
-          <label class="ctl" for="tractor-throttle">Throttle (engine RPM) <span>{{ throttle.toFixed(2) }}</span></label>
-          <input
-            id="tractor-throttle"
-            v-model.number="throttle"
-            :aria-valuetext="`${Math.round(throttle * 100)} percent`"
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-            data-testid="throttle-slider"
-            :disabled="locked"
-            @input="editing = 'throttle'"
-            @blur="releaseSlider('throttle')"
-            @change="onThrottle"
-          >
-          <div class="ctl-ends"><span>idle</span><span>full</span></div>
-
-          <span id="tractor-blade-label" class="ctl">Blade (PTO)</span>
-          <button
-            class="btn blade-btn"
-            aria-describedby="tractor-blade-label"
-            :class="state?.blade_engaged ? 'btn-danger' : 'btn-success'"
-            :disabled="locked"
-            @click="toggleBlade"
-          >
-            {{ state?.blade_engaged ? 'Disengage blade' : 'Engage blade' }}
-          </button>
-          <p class="hint">Blade engages only with the engine running and not reversing (both levers pulled back — a single lever back is just a pivot turn).</p>
-        </div>
-      </div>
+      </section>
 
       <!-- GPS -->
-      <div class="card">
-        <div class="card-header"><h3>GPS</h3></div>
+      <section class="card" aria-labelledby="gps-title">
+        <div class="card-header head"><h3 id="gps-title">GPS</h3></div>
         <div class="card-body">
-          <div class="status-rows">
-            <div class="row"><span>Status</span><strong>{{ gpsAccuracySummary }}</strong></div>
-            <div class="row"><span>Latitude</span><strong>{{ gpsLatitude ?? '—' }}</strong></div>
-            <div class="row"><span>Longitude</span><strong>{{ gpsLongitude ?? '—' }}</strong></div>
-            <div class="row"><span>Satellites</span><strong>{{ gpsSatellitesDisplay }}</strong></div>
-            <div class="row"><span>HDOP</span><strong>{{ gpsHdopDisplay }}</strong></div>
-            <div class="row"><span>RTK</span><strong>{{ gpsRtkStatus ?? '—' }}</strong></div>
-          </div>
+          <dl class="facts">
+            <div class="fact"><dt>Status</dt><dd>{{ gpsAccuracySummary }}</dd></div>
+            <div class="fact"><dt>Latitude</dt><dd>{{ gpsLatitude ?? '—' }}</dd></div>
+            <div class="fact"><dt>Longitude</dt><dd>{{ gpsLongitude ?? '—' }}</dd></div>
+            <div class="fact"><dt>Satellites</dt><dd>{{ gpsSatellitesDisplay }}</dd></div>
+            <div class="fact"><dt>HDOP</dt><dd>{{ gpsHdopDisplay }}</dd></div>
+            <div class="fact"><dt>RTK</dt><dd>{{ gpsRtkStatus ?? '—' }}</dd></div>
+          </dl>
         </div>
-      </div>
+      </section>
 
       <!-- Live Camera Feed -->
       <CameraFeedCard
@@ -166,121 +330,287 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useTractorStore } from '@/stores/tractor'
+import { useConfirmStore } from '@/stores/confirm'
 import { useCameraFeed } from '@/composables/useCameraFeed'
+import { createCommandSender, type Channel } from '@/composables/useCommandSender'
+import { useSafetyChain } from '@/composables/useSafetyChain'
 import { useWebSocket } from '@/services/websocket'
-import { useToastStore } from '@/stores/toast'
+import { STALE_AFTER_MS, formatAge } from '@/utils/freshness'
+import { failureMessage, failureText } from '@/utils/apiError'
+import { deriveInterlocks, unmet } from '@/utils/tractorInterlocks'
 import CameraFeedCard from '@/components/control/CameraFeedCard.vue'
+import StarterHold from '@/components/tractor/StarterHold.vue'
+import LeverSlider from '@/components/tractor/LeverSlider.vue'
+import InterlockList from '@/components/tractor/InterlockList.vue'
 
 const tractor = useTractorStore()
-const toast = useToastStore()
+const confirm = useConfirmStore()
+const safety = useSafetyChain()
 
 const state = computed(() => tractor.state)
 
-const leftLever = ref(0)
-const rightLever = ref(0)
-const throttle = ref(0)
-const busy = ref(false)
-
-// Drive, throttle and blade controls are locked unless the backend says the
-// operator is authorised and the E-stop is clear. Unknown state (null) locks too.
-const locked = computed(
-  () => busy.value || !state.value?.authorized || !!state.value?.emergency_stop_active
+// --- link ------------------------------------------------------------------
+// Fresh means a tractor state (a WS tick or a REST read) arrived within 2 s.
+// A dropped socket stops the ticks, so age alone covers it.
+const nowMs = ref(Date.now())
+const clock = setInterval(() => (nowMs.value = Date.now()), 500)
+const linkAgeMs = computed(() => (tractor.lastSeenAt === null ? null : nowMs.value - tractor.lastSeenAt))
+const linkStale = computed(() => linkAgeMs.value === null || linkAgeMs.value > STALE_AFTER_MS)
+const linkAgeText = computed(() => (linkAgeMs.value === null ? 'no data yet' : `${formatAge(linkAgeMs.value)} old`))
+const linkText = computed(() =>
+  linkAgeMs.value === null ? 'no data' : linkStale.value ? `STALE, ${linkAgeText.value}` : `live, ${formatAge(linkAgeMs.value)}`
 )
 
-// Which slider the operator is moving right now, if any. A slider follows the
-// server continuously EXCEPT while its own thumb is being dragged or its
-// command is in flight, so telemetry never yanks the thumb from under a finger.
-const editing = ref<'left' | 'right' | 'throttle' | null>(null)
+// --- what each control may do ---------------------------------------------
+const configDisabled = computed(() => state.value?.enabled === false)
+const rows = computed(() =>
+  deriveInterlocks(state.value, { tilt: safety.tilt.value, obstacle: safety.obstacle.value })
+)
+const unmetCount = computed(() => rows.value.filter((r) => r.ok === false).length)
+const startBlockers = computed(() => unmet(rows.value, 'start'))
+const bladeBlockers = computed(() => unmet(rows.value, 'blade'))
 
-// Per-lever Forward/Neutral/Reverse label — matches the backend's 0.05 deadband
-// for `moving` (a lever isn't "moving" until it clears +/-0.05). Note this is
-// distinct from state.reversing, which requires BOTH levers negative.
-function leverLabel(value: number): string {
-  if (value > 0.05) return 'Forward'
-  if (value < -0.05) return 'Reverse'
-  return 'Neutral'
+/** Locks on anything that can cause motion: drive, throttle, blade on. null: free. */
+const driveLock = computed<string | null>(() => {
+  if (!state.value) return 'No state from the mower yet.'
+  if (configDisabled.value) return 'Disabled in config.'
+  if (linkStale.value) return 'Telemetry is stale.'
+  if (state.value.emergency_stop_active) return 'E-stop latched.'
+  if (!state.value.authorized) return 'Not authorised: press Authorise.'
+  return null
+})
+
+/** Safe-direction commands are refused by the backend only when the platform is disabled. */
+const neutralLock = computed<string | null>(() =>
+  configDisabled.value ? 'Disabled in config/tractor.yaml. The backend refuses lever commands.' : null
+)
+
+/** Hard locks for the starter that are not interlock rows (the rows cover config, E-stop, authorisation). */
+const starterLock = computed<string | null>(() => {
+  if (!state.value) return 'No state from the mower yet.'
+  if (linkStale.value && !startBlockers.value.length) return 'Telemetry is stale.'
+  return null
+})
+
+const bladeLock = computed<string | null>(() => {
+  if (!state.value) return 'No state from the mower yet.'
+  if (configDisabled.value) return 'Disabled in config.'
+  if (state.value.blade_engaged) return null // disengaging is always allowed
+  return driveLock.value ?? (bladeBlockers.value[0] ? 'Blade cannot engage yet. See what is in the way below.' : null)
+})
+
+const authDisabled = computed<string | null>(() => {
+  if (!state.value) return 'No state from the mower yet.'
+  if (state.value.authorized) return null // revoking is always accepted
+  if (configDisabled.value) return 'Disabled in config/tractor.yaml. The backend refuses to authorise.'
+  return null
+})
+
+const authDescribedBy = computed(() => ['auth-why', refusal.auth ? 'auth-refusal' : null].filter(Boolean).join(' '))
+const bladeDescribedBy = computed(() =>
+  [bladeLock.value || !state.value?.blade_engaged ? 'blade-why' : null, refusal.blade ? 'blade-refusal' : null]
+    .filter(Boolean)
+    .join(' ') || undefined
+)
+
+// --- refusals, shown next to the control that caused them ------------------
+type RefusalKey = 'auth' | 'left' | 'right' | 'throttle' | 'neutral' | 'blade' | 'engineOff'
+const refusal = reactive<Record<RefusalKey, string | null>>({
+  auth: null,
+  left: null,
+  right: null,
+  throttle: null,
+  neutral: null,
+  blade: null,
+  engineOff: null,
+})
+const busyKey = ref<RefusalKey | null>(null)
+
+async function run(key: RefusalKey, label: string, fn: () => Promise<unknown>) {
+  refusal[key] = null
+  busyKey.value = key
+  try {
+    const result = (await fn()) as { status?: string; reason?: string } | undefined
+    if (result?.status === 'rejected') refusal[key] = `${label} refused by the mower: ${result.reason}`
+  } catch (error) {
+    refusal[key] = failureMessage(error, label)
+  } finally {
+    busyKey.value = null
+  }
 }
 
-function notify(msg: string, good = true) {
-  toast.show(msg, good ? 'success' : 'error')
+const toggleAuthorise = () =>
+  state.value?.authorized
+    ? run('auth', 'Revoke', () => tractor.revoke())
+    : run('auth', 'Authorise', () => tractor.authorize())
+
+const markEngineOff = () => run('engineOff', 'Mark engine off', () => tractor.stopEngine())
+
+async function onBladeClick() {
+  if (state.value?.blade_engaged) return run('blade', 'Disengage blade', () => tractor.setBlade(false))
+  const ok = await confirm.ask({
+    title: 'Engage the blade?',
+    message:
+      'The blade will spin. Confirm that people, pets and obstacles are clear of the mower and the deck. You can disengage it at any time without a prompt.',
+    confirmLabel: 'Engage blade',
+    cancelLabel: 'Keep blade off',
+    danger: true,
+  })
+  if (!ok) return
+  return run('blade', 'Engage blade', () => tractor.setBlade(true))
 }
 
-function syncFromState() {
+// --- levers and throttle ---------------------------------------------------
+// The sliders show what the operator commanded. Values go out through ONE
+// queue (see useCommandSender): coalesced under the backend's 2 requests/s
+// limit, serial so two lever writes never cross, neutral first and at once.
+const SEND_INTERVAL_MS = 650
+const SEND_INTERVAL_S = (SEND_INTERVAL_MS / 1000).toFixed(2)
+
+const cmd = reactive({ left: 0, right: 0, throttle: 0 })
+const editing = reactive({ left: false, right: false, throttle: false })
+const sending = ref(false)
+let neutralAction = false
+
+const SPRING_KEY = 'lb_lever_spring'
+function readSpring(): boolean {
+  try {
+    return localStorage.getItem(SPRING_KEY) !== '0' // defaults ON
+  } catch {
+    return true
+  }
+}
+const spring = ref(readSpring())
+watch(spring, (on) => {
+  try {
+    localStorage.setItem(SPRING_KEY, on ? '1' : '0')
+  } catch {
+    /* storage unavailable: the choice lasts for this visit */
+  }
+})
+
+function syncFromState(force = false) {
   const s = state.value
   if (!s) return
-  if (editing.value !== 'left') leftLever.value = s.left_lever
-  if (editing.value !== 'right') rightLever.value = s.right_lever
-  if (editing.value !== 'throttle') throttle.value = s.throttle
+  if (force || !editing.left) cmd.left = s.left_lever
+  if (force || !editing.right) cmd.right = s.right_lever
+  if (force || !editing.throttle) cmd.throttle = s.throttle
 }
 
-// Follow the server continuously (REST fetches and telemetry.tractor ticks),
-// not only on mount.
+function report(channel: Channel, message: string) {
+  refusal[channel] = message
+  if (neutralAction) refusal.neutral = message
+}
+
+const sender = createCommandSender({
+  minIntervalMs: SEND_INTERVAL_MS,
+  send: (channel, value) =>
+    channel === 'left'
+      ? tractor.setLeftLever(value)
+      : channel === 'right'
+        ? tractor.setRightLever(value)
+        : tractor.setThrottle(value),
+  onAccepted: (channel) => {
+    refusal[channel] = null
+  },
+  onRejected: (channel, reason) => {
+    report(channel, `Refused by the mower: ${reason}`)
+    syncFromState(true) // show what the mower actually holds
+  },
+  onFailure: (channel, failure, willRetry) => {
+    const label = channel === 'throttle' ? 'Throttle' : channel === 'left' ? 'Left lever' : 'Right lever'
+    report(channel, failureText(failure, label) + (willRetry ? ' Retrying.' : ''))
+    if (!willRetry) syncFromState(true)
+  },
+  onIdle: () => {
+    sending.value = false
+    neutralAction = false
+    syncFromState()
+  },
+})
+
+function onMove(channel: Channel, value: number) {
+  cmd[channel] = value
+  editing[channel] = true
+  refusal[channel] = null
+  if (channel !== 'throttle') refusal.neutral = null
+  sending.value = true
+  sender.set(channel, value)
+}
+
+function onRelease(channel: Channel) {
+  editing[channel] = false
+  if (channel !== 'throttle' && spring.value) return onNeutral([channel])
+  syncFromState()
+}
+
+function onNeutral(channels: Array<'left' | 'right'>, fromButton = false) {
+  for (const ch of channels) {
+    cmd[ch] = 0
+    editing[ch] = false
+    refusal[ch] = null
+  }
+  if (fromButton) refusal.neutral = null
+  neutralAction = fromButton
+  sending.value = true
+  sender.neutral(channels)
+}
+
+// An E-stop (here or from the dock) already centres the levers and idles the
+// throttle: forget anything still queued and show what the mower holds.
 watch(
-  () => [state.value?.left_lever, state.value?.right_lever, state.value?.throttle],
-  () => syncFromState()
+  () => state.value?.emergency_stop_active,
+  (latched) => {
+    if (!latched) return
+    sender.dropPending()
+    editing.left = editing.right = editing.throttle = false
+    syncFromState(true)
+  }
 )
 
-function handle(result: { status?: string; reason?: string }, label: string) {
-  if (result?.status === 'rejected') notify(`${label}: ${result.reason}`, false)
-}
-
-async function call(fn: () => Promise<any>, label: string) {
-  busy.value = true
-  try {
-    handle(await fn(), label)
-  } catch (e: unknown) {
-    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    notify(detail || `${label} failed`, false)
-  } finally {
-    busy.value = false
+// Follow the mower while the operator is not holding a slider.
+watch(
+  () => [state.value?.left_lever, state.value?.right_lever, state.value?.throttle],
+  () => {
+    if (!sending.value) syncFromState()
   }
+)
+
+// --- display helpers ---------------------------------------------------------
+function leverFact(v: number | undefined): string {
+  if (v === undefined) return 'unknown'
+  if (v > 0.05) return `forward ${v.toFixed(2)}`
+  if (v < -0.05) return `reverse ${Math.abs(v).toFixed(2)}`
+  return 'neutral'
 }
 
-// An abandoned drag (focus left without a change event) hands the slider back
-// to the server value instead of freezing it.
-function releaseSlider(which: 'left' | 'right' | 'throttle') {
-  if (editing.value === which && !busy.value) {
-    editing.value = null
-    syncFromState()
-  }
-}
+const degrees = (v: number | null) => (v === null ? 'no reading' : `${v.toFixed(1)}°`)
+const tiltAllZero = computed(() => safety.roll.value === 0 && safety.pitch.value === 0)
 
-async function commit(fn: () => Promise<any>, label: string) {
-  await call(fn, label)
-  editing.value = null
-  syncFromState() // show what the backend actually accepted
-}
-const onLeftLever = () => commit(() => tractor.setLeftLever(leftLever.value), 'Left lever')
-const onRightLever = () => commit(() => tractor.setRightLever(rightLever.value), 'Right lever')
-const onThrottle = () => commit(() => tractor.setThrottle(throttle.value), 'Throttle')
-const toggleBlade = () => call(() => tractor.setBlade(!state.value?.blade_engaged), 'Blade')
-const startEngine = () => call(() => tractor.startEngine(), 'Start engine')
-const stopEngine = () => call(() => tractor.stopEngine(), 'Stop engine')
-// Not routed through call(): the E-stop must never wait on, or be blocked by,
-// the busy flag. A failed stop is reported by the app-shell E-stop control.
-const emergencyStop = () => tractor.emergencyStop().catch(() => undefined)
-const toggleAuthorize = () =>
-  call(() => (state.value?.authorized ? tractor.revoke() : tractor.authorize()), 'Authorize')
+const engineText = computed(() => {
+  const s = state.value
+  if (!s) return 'unknown'
+  if (s.cranking || s.engine === 'starting') return 'cranking'
+  if (s.engine === 'running') return 'running (assumed, no sensor)'
+  return 'off'
+})
 
-// Convenience: snap both drive levers to neutral in one click. Instant local
-// feedback (matches slider-drag UX) then a single busy-flag cycle covering
-// both requests; surfaces whichever leg is rejected, if either is.
-const bothToNeutral = () => {
-  leftLever.value = 0
-  rightLever.value = 0
-  return call(async () => {
-    const [left, right] = await Promise.all([tractor.setLeftLever(0), tractor.setRightLever(0)])
-    return left.status === 'rejected' ? left : right
-  }, 'Neutral')
-}
+const statusBadge = computed<{ text: string; cls: string }>(() => {
+  const s = state.value
+  if (!s) return { text: 'UNKNOWN', cls: 'badge-off' }
+  if (s.enabled === false) return { text: 'DISABLED', cls: 'badge-estop' }
+  if (s.emergency_stop_active) return { text: 'E-STOP', cls: 'badge-estop' }
+  if (s.engine === 'running' || s.cranking) return { text: s.authorized ? 'AUTHORISED' : 'ENGINE ON', cls: 'badge-on' }
+  return { text: 'ENGINE OFF', cls: 'badge-off' }
+})
 
-// GPS display — telemetry.navigation is generic Pi-GPS telemetry, already
-// flowing regardless of drivetrain. ponytail: same ~25-line glue as
-// DashboardView.vue's gpsHdopDisplay/gpsSatellitesDisplay/gpsAccuracySummary,
-// duplicated directly here rather than extracted; extract if a third
-// consumer appears.
+// --- GPS ---------------------------------------------------------------------
+// telemetry.navigation is generic Pi-GPS telemetry, already flowing regardless
+// of drivetrain. ponytail: the same ~25 lines as DashboardView's
+// gpsHdopDisplay/gpsSatellitesDisplay/gpsAccuracySummary, duplicated here;
+// extract if a third consumer appears.
 const gpsLatitude = ref<string | null>(null)
 const gpsLongitude = ref<string | null>(null)
 const gpsAccuracy = ref<number | null>(null)
@@ -339,10 +669,10 @@ const {
 } = useCameraFeed()
 
 onMounted(async () => {
-  // One-time initial REST fetch for fast first paint; the store's WS
-  // subscription (wired eagerly at store creation) drives everything after.
-  await tractor.fetchState()
-  syncFromState()
+  // One REST read for a fast first paint; the store's WS subscription (wired at
+  // store creation) drives everything after.
+  await tractor.fetchState().catch(() => undefined)
+  syncFromState(true)
 
   await connect()
   subscribe('telemetry.navigation', applyNavigation)
@@ -350,101 +680,88 @@ onMounted(async () => {
     /* errors surfaced via cameraError */
   })
 })
-onUnmounted(() => {
+
+onBeforeUnmount(() => {
+  // Ordinary writes stop here. A slider the operator was still holding emits its
+  // own `release` as it unmounts, and with spring-to-neutral on that sends neutral
+  // (the sender still takes neutral after dispose). Nothing is commanded from
+  // here otherwise: `cmd` mirrors the mower, so leaving the page while a mission
+  // drives the levers must not send them anywhere.
+  sender.dispose()
+  clearInterval(clock)
   unsubscribe('telemetry.navigation')
   stopCameraFeed()
 })
 </script>
 
 <style scoped>
-.tractor-view { padding: 0; }
-.page-header { margin-bottom: 1.5rem; }
-.page-header h1 { margin-bottom: 0.25rem; }
-.tractor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
-.card { background: var(--secondary-dark); border: 1px solid var(--primary-light); border-radius: 8px; }
-.card-header { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; background: var(--primary-dark); border-bottom: 1px solid var(--primary-light); border-radius: 8px 8px 0 0; }
-.card-header h3 { margin: 0; font-size: 1.05rem; color: var(--accent-green); }
-.card-body { padding: 1.25rem; }
-.status-rows { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; }
-.status-rows .row { display: flex; justify-content: space-between; }
-.status-rows .row span { color: var(--text-muted); }
-.status-rows .row.warn strong { color: var(--danger); }
-.text-muted { color: var(--text-muted); }
-.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
-.estop-row { display: flex; gap: 0.5rem; align-items: center; }
-.btn-emergency {
-  flex: 1;
-  background: var(--status-fault);
-  border: 2px solid var(--text-on-accent);
-  outline: 2px solid var(--status-fault);
-  color: var(--text-on-accent);
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: 1.05rem;
-  letter-spacing: 2px;
-  text-transform: uppercase;
-  padding: 1rem 1.5rem;
+.tractor-view { padding: 0; min-width: 0; }
+.page-header { margin-bottom: var(--space-md); }
+.page-header h1 { margin-bottom: var(--space-xs); }
+.page-header p { margin: 0; }
+.tractor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-md);
+  align-items: start;
+}
+.tractor-grid > * { margin-bottom: 0; min-width: 0; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; }
+.head h3 { margin: 0; font-size: var(--text-heading); color: var(--accent-green); }
+
+.banner {
+  margin-bottom: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: 0 0 20px rgb(var(--red-rgb) / calc(0.6 * var(--glow-alpha)));
+  background: var(--surface-1);
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
-.btn-emergency:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
-.ctl { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--text-muted); margin: 0.75rem 0 0.25rem; font-weight: 600; }
-.ctl-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); }
-/* Sliders: 44px hit area and a 28px thumb for a thumb on a phone outdoors. */
-input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: var(--touch-min);
-  background: transparent;
-  touch-action: pan-y; /* a horizontal drag moves the lever, a vertical one scrolls the page */
-}
-/* One rule per engine: a selector list with an unknown pseudo-element is dropped whole. */
-input[type="range"]::-webkit-slider-runnable-track {
-  height: 6px;
-  background: var(--border-strong);
-  border-radius: 3px;
-}
-input[type="range"]::-moz-range-track {
-  height: 6px;
-  background: var(--border-strong);
-  border-radius: 3px;
-}
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--accent-green);
-  cursor: pointer;
-  margin-top: -11px;
-}
-input[type="range"]::-moz-range-thumb {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--accent-green);
-  cursor: pointer;
-  border: none;
-}
-input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
-input[type="range"]:disabled::-webkit-slider-thumb { background: var(--status-unknown); cursor: not-allowed; }
-input[type="range"]:disabled::-moz-range-thumb { background: var(--status-unknown); cursor: not-allowed; }
-.blade-btn { width: 100%; }
-.neutral-btn { width: 100%; margin-top: 0.75rem; }
-.hint { margin-top: 0.5rem; font-size: 0.85rem; color: var(--text-muted); }
-.badge { padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+.banner--fault { border-color: var(--danger); background: rgb(var(--danger-rgb) / 0.12); }
+.banner--warn { border-color: var(--warning); background: rgb(var(--amber-rgb) / 0.12); }
+.banner code { font-family: var(--font-mono); font-size: 0.9em; }
+
+.facts { display: flex; flex-direction: column; gap: var(--space-xs); margin: 0 0 var(--space-md); }
+/* The machine picture is read at a glance: label over value, two to a row. */
+.facts--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm) var(--space-md); }
+.facts--grid .fact { flex-direction: column; align-items: flex-start; gap: 0; }
+.facts--grid .fact dd { text-align: left; }
+.facts--grid .fact dt { font-size: var(--text-small); }
+.fact { display: flex; justify-content: space-between; gap: var(--space-md); align-items: baseline; }
+.fact dt { color: var(--text-muted); }
+.fact dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.hint { color: var(--text-muted); font-size: var(--text-label); margin: var(--space-sm) 0; }
+.last-refusal { margin: var(--space-sm) 0; padding: var(--space-sm) var(--space-md); border: 1px solid var(--warning); border-radius: var(--radius-sm); font-size: var(--text-label); overflow-wrap: anywhere; }
+.refusal { margin: var(--space-sm) 0; padding: var(--space-sm) var(--space-md); border: 1px solid var(--danger); border-radius: var(--radius-sm); background: rgb(var(--danger-rgb) / 0.12); font-size: var(--text-label); overflow-wrap: anywhere; }
+.why-list { margin: var(--space-sm) 0 0; padding-left: var(--space-lg); color: var(--text); font-size: var(--text-label); }
+
+.badge { padding: 0.25rem 0.6rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
 .badge-on { background: rgb(var(--mint-rgb) / 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
-.badge-off { background: rgba(45,55,72,0.4); color: var(--text-muted); border: 1px solid var(--primary-light); }
-.badge-estop { background: rgb(var(--danger-rgb) / 0.2); color: var(--danger); border: 1px solid var(--danger); }
-.btn { padding: 0.75rem 1.5rem; border: none; border-radius: 4px; font-weight: 500; cursor: pointer; transition: all 0.3s ease; }
-.btn-primary { background: var(--accent-green); color: var(--primary-dark); }
-.btn-secondary { background: var(--primary-light); color: var(--text-color); }
-.btn-success { background: var(--accent-green); color: var(--primary-dark); }
-.btn-warning { background: var(--warning); color: var(--text-on-accent); }
-.btn-danger { background: var(--danger); color: var(--text-on-accent); }
-.btn:hover:not(:disabled) { transform: translateY(-2px); }
-.btn-emergency { min-height: var(--touch-estop); width: 100%; }
-.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.badge-off { background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border-strong); }
+.badge-estop { background: rgb(var(--danger-rgb) / 0.2); color: var(--status-fault-text); border: 1px solid var(--danger); }
+
+.auth { padding-top: var(--space-sm); border-top: 1px solid var(--border-strong); }
+.auth .btn { width: 100%; }
+.spring {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: flex-start;
+  margin: var(--space-md) 0;
+  font-size: var(--text-label);
+  color: var(--text);
+  min-height: var(--touch-min);
+}
+.spring input { width: 24px; height: 24px; margin-top: 2px; flex: none; accent-color: var(--accent-green); }
+.neutral { width: 100%; min-height: 56px; font-weight: 700; }
+.blade { margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--border-strong); }
+.blade-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.blade-label { font-weight: 600; }
+.blade .btn { width: 100%; }
+.tilt { margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--border-strong); }
+.tilt h4 { font-size: var(--text-body); margin-bottom: var(--space-sm); }
+@media (max-width: 480px) {
+  .banner { padding: var(--space-sm) var(--space-md); }
+  .auth .btn, .neutral, .blade .btn { margin-bottom: 0; }
+}
 </style>

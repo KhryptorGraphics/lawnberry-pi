@@ -359,72 +359,15 @@
           <h3>GPS Policy Settings</h3>
         </div>
         <div class="card-body">
-          <div class="form-group">
-            <label for="gps-loss-policy">GPS Loss Policy</label>
-            <select id="gps-loss-policy" v-model="gpsSettings.gps_loss_policy" class="form-control">
-              <option value="stop">Stop Immediately</option>
-              <option value="return_home">Return to Base</option>
-              <option value="dead_reckoning">Continue with Dead Reckoning</option>
-            </select>
-          </div>
-          
-          <div v-if="gpsSettings.gps_loss_policy === 'dead_reckoning'" class="gps-config">
-            <div class="form-group">
-              <label for="dead-reckoning-duration">Dead Reckoning Duration (minutes)</label>
-              <input 
-                id="dead-reckoning-duration" 
-                v-model.number="gpsSettings.dead_reckoning_duration_minutes" 
-                type="number"
-                class="form-control"
-                min="1" 
-                max="10"
-              >
-              <small class="form-text text-muted">
-                Maximum time to continue without GPS (recommended: ≤2 minutes)
-              </small>
-            </div>
-            
-            <div class="form-group">
-              <label for="reduced-speed-factor">Reduced Speed Factor</label>
-              <input 
-                id="reduced-speed-factor" 
-                v-model.number="gpsSettings.reduced_speed_factor" 
-                type="number"
-                class="form-control"
-                min="0.1" 
-                max="1.0" 
-                step="0.1"
-              >
-              <small class="form-text text-muted">
-                Speed multiplier during dead reckoning (0.1 = 10% speed)
-              </small>
-            </div>
-          </div>
-          
-          <div class="form-group">
-            <label for="accuracy-threshold">GPS Accuracy Threshold (meters)</label>
-            <input 
-              id="accuracy-threshold" 
-              v-model.number="gpsSettings.accuracy_threshold_meters" 
-              type="number"
-              class="form-control"
-              min="1" 
-              max="10"
-            >
-          </div>
-          
-          <button
-            class="btn btn-primary"
-            :disabled="saving"
-            aria-label="Save GPS policy settings"
-            @click="saveGpsSettings"
-          >
-            {{ saving ? 'Saving...' : 'Save GPS Settings' }}
-          </button>
+          <p data-testid="gps-policy-unavailable">
+            Not available. The backend has no GPS-loss policy setting (no <code>/api/v2/settings/gps-policy</code>
+            route), so there is nothing to show or save here. Earlier versions of this page showed default values
+            and reported a failed save.
+          </p>
         </div>
       </div>
     </div>
-    
+
     <!-- Diagnostics Tab -->
     <div
       v-if="activeTab === 'diagnostics'"
@@ -596,13 +539,6 @@ const mapsSettings = ref({
   style: 'standard'
 })
 
-const gpsSettings = ref({
-  gps_loss_policy: 'dead_reckoning',
-  dead_reckoning_duration_minutes: 2,
-  reduced_speed_factor: 0.5,
-  accuracy_threshold_meters: 3
-})
-
 watch(
   () => systemSettings.value.ui.unit_system,
   (value) => {
@@ -631,14 +567,11 @@ watch(
 // Load settings
 async function loadAllSettings() {
   try {
-    const [system, security, remote, maps, gps] = await Promise.all([
+    const [system, security, remote, maps] = await Promise.all([
       api.get('/api/v2/settings/system'),
       api.get('/api/v2/settings/security'),
       api.get('/api/v2/settings/remote-access'),
-      api.get('/api/v2/settings/maps'),
-      // gps-policy has no backend endpoint yet; tolerate its absence so the
-      // contract-valid settings sections above still load.
-      api.get('/api/v2/settings/gps-policy').catch(() => ({ data: {} }))
+      api.get('/api/v2/settings/maps')
     ])
     
     const systemData = system.data || {}
@@ -664,7 +597,6 @@ async function loadAllSettings() {
     securitySettings.value = { ...securitySettings.value, ...security.data }
     remoteSettings.value = { ...remoteSettings.value, ...remote.data }
     mapsSettings.value = { ...mapsSettings.value, ...maps.data }
-    gpsSettings.value = { ...gpsSettings.value, ...gps.data }
     // Auto-detect timezone from mower if unset or left at default
     const needsAutoDetect = (!systemSettings.value.timezone || systemSettings.value.timezone.toUpperCase() === 'UTC') && (!timezoneSourceFromApi || timezoneSourceFromApi === 'default')
     if (needsAutoDetect) {
@@ -714,10 +646,6 @@ async function saveRemoteSettings() {
 
 async function saveMapsSettings() {
   await saveSettings('/api/v2/settings/maps', mapsSettings.value)
-}
-
-async function saveGpsSettings() {
-  await saveSettings('/api/v2/settings/gps-policy', gpsSettings.value)
 }
 
 async function saveSettings(endpoint: string, data: any) {

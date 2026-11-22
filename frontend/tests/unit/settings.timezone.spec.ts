@@ -47,7 +47,7 @@ describe('SettingsView timezone auto-detect', () => {
     const vm: any = wrapper.vm as any
     expect(vm.systemSettings.timezone).toBe('America/Denver')
     expect(vm.timezoneAppliedAutomatically).toBe(true)
-    expect(getMock).toHaveBeenCalledTimes(5)
+    expect(getMock).toHaveBeenCalledTimes(4) // system, security, remote-access, maps; gps-policy has no route
   })
 
   it('falls back to detection endpoint when backend lacks timezone', async () => {
@@ -56,7 +56,6 @@ describe('SettingsView timezone auto-detect', () => {
       expect(url).toBe('/api/v2/settings/system')
       return { data: { ui: { unit_system: 'metric' }, timezone: 'UTC' } }
     })
-    getMock.mockImplementationOnce(async () => ({ data: {} }))
     getMock.mockImplementationOnce(async () => ({ data: {} }))
     getMock.mockImplementationOnce(async () => ({ data: {} }))
     getMock.mockImplementationOnce(async () => ({ data: {} }))
@@ -77,6 +76,6 @@ describe('SettingsView timezone auto-detect', () => {
 
     const vm: any = wrapper.vm as any
     expect(vm.systemSettings.timezone).toBe('Europe/Paris')
-    expect(getMock).toHaveBeenCalledTimes(6)
+    expect(getMock).toHaveBeenCalledTimes(5)
   })
 })

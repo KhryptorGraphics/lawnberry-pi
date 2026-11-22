@@ -16,8 +16,35 @@
           class="search-input"
           @input="performSearch"
         >
-        <button class="search-button" aria-label="Search" @click="searchInputRef?.focus()">🔍</button>
+        <button class="search-button" type="button" @click="searchInputRef?.focus()">Search</button>
       </div>
+
+      <!-- Results sit right under the search bar at every width. In the sidebar they
+           ended up below the whole page on a phone, out of sight of the box that made them. -->
+      <div
+        v-if="searchQuery.trim()"
+        class="search-results"
+        role="region"
+        aria-label="Search results"
+        data-testid="docs-search-results"
+      >
+        <h3 id="search-results-title">
+          Search results<span v-if="searchResults.length" class="result-count"> ({{ searchResults.length }})</span>
+        </h3>
+        <div v-if="searchResults.length > 0" class="result-list">
+          <button
+            v-for="result in searchResults"
+            :key="result.id"
+            class="search-result"
+            @click="selectDoc(result)"
+          >
+            <div class="result-title">{{ result.title }}</div>
+            <div class="result-excerpt">{{ result.excerpt }}</div>
+          </button>
+        </div>
+        <p v-else class="result-excerpt" role="status">No results for "{{ searchQuery }}"</p>
+      </div>
+
       <div class="quick-actions">
         <button class="btn btn-primary" @click="showQuickStart">⚡ Quick Start</button>
         <button class="btn btn-secondary" @click="showTroubleshooting">🔧 Troubleshooting</button>
@@ -59,26 +86,6 @@
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- Search Results -->
-        <div v-if="searchResults.length > 0" class="search-results">
-          <h3>🔍 Search Results</h3>
-          <div class="result-list">
-            <button
-              v-for="result in searchResults"
-              :key="result.id"
-              class="search-result"
-              @click="selectDoc(result)"
-            >
-              <div class="result-title">{{ result.title }}</div>
-              <div class="result-excerpt">{{ result.excerpt }}</div>
-            </button>
-          </div>
-        </div>
-        <div v-else-if="searchQuery.trim()" class="search-results">
-          <h3>🔍 Search Results</h3>
-          <p class="result-excerpt">No results for "{{ searchQuery }}"</p>
         </div>
       </div>
 
@@ -578,7 +585,12 @@ function performSearch() {
 }
 
 function extractExcerpt(doc: DocInfo, query: string): string {
-  const content = doc.content || doc.description || ''
+  // A one-line plain-text snippet: no heading marks, emphasis or code fences in a result row.
+  const content = (doc.content || doc.description || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*`>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   const queryIndex = content.toLowerCase().indexOf(query.toLowerCase())
   if (queryIndex === -1) return content.substring(0, 150) + '...'
   
@@ -935,7 +947,10 @@ watch(searchQuery, (newQuery) => {
 
 .search-input {
   flex: 1;
+  min-width: 0;
+  min-height: var(--touch-min);
   padding: 0.75rem 1rem;
+  font-size: 16px; /* below 16px iOS zooms the page on focus */
   background: transparent;
   border: none;
   color: var(--text);
@@ -948,12 +963,14 @@ watch(searchQuery, (newQuery) => {
 }
 
 .search-button {
+  min-height: var(--touch-min);
   padding: 0.75rem 1rem;
   background: var(--accent-green);
   border: none;
   color: var(--text-on-accent);
   cursor: pointer;
   font-size: 1rem;
+  font-weight: 600;
 }
 
 .quick-actions {
@@ -974,10 +991,13 @@ watch(searchQuery, (newQuery) => {
 @media (max-width: 1024px) {
   .docs-layout {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
-  
+
+  /* The document comes first on a narrow screen; the section list follows it. */
   .sidebar {
     order: 2;
+    position: static;
   }
 }
 
@@ -1067,26 +1087,39 @@ watch(searchQuery, (newQuery) => {
   border-left: 3px solid var(--accent-green);
 }
 
-/* Search Results */
+/* Search Results: directly under the search bar, scrolling inside themselves so the
+   page below stays reachable on a phone. */
 .search-results {
-  margin-top: 2rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-strong);
+  max-width: 600px;
+  margin: 0 auto 1rem;
+  padding: 1rem;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  text-align: left;
 }
 
 .search-results h3 {
   color: var(--accent-green);
-  margin-bottom: 1rem;
+  margin-bottom: 0.75rem;
   font-size: 1.1rem;
 }
 
+.result-count {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .result-list {
-  space-y: 0.5rem;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .search-result {
   display: block;
   width: 100%;
+  min-height: var(--touch-min);
   padding: 0.75rem;
   background: transparent;
   border: 1px solid var(--border-strong);

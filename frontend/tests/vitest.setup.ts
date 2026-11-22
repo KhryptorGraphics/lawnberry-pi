@@ -49,13 +49,19 @@ const apiClient = {
 
 // Twin-lever zero-turn mower actuation — see frontend/src/stores/tractor.ts
 // and frontend/src/views/TractorControlView.vue. Any test mounting either
-// without these would crash on an undefined import.
+// without these would crash on an undefined import. The starter functions
+// are the press-and-hold API (start / keepalive / stop).
 const getTractorState = vi.fn()
 const tractorLeftLever = vi.fn()
 const tractorRightLever = vi.fn()
 const tractorThrottle = vi.fn()
 const tractorBlade = vi.fn()
-const tractorStart = vi.fn()
+const tractorStarterStart = vi.fn()
+const tractorStarterKeepalive = vi.fn()
+const tractorStarterStop = vi.fn()
+const getSafetyStatus = vi.fn()
+const getNavigationStatus = vi.fn()
+const startAutonomous = vi.fn()
 const tractorStopEngine = vi.fn()
 // The one E-stop function and its clear counterpart (services/api.ts).
 const emergencyStop = vi.fn()
@@ -72,7 +78,12 @@ vi.mock('@/services/api', () => ({
   tractorRightLever,
   tractorThrottle,
   tractorBlade,
-  tractorStart,
+  tractorStarterStart,
+  tractorStarterKeepalive,
+  tractorStarterStop,
+  getSafetyStatus,
+  getNavigationStatus,
+  startAutonomous,
   tractorStopEngine,
   emergencyStop,
   clearEmergencyStop,
@@ -179,7 +190,12 @@ beforeEach(() => {
   tractorRightLever.mockReset()
   tractorThrottle.mockReset()
   tractorBlade.mockReset()
-  tractorStart.mockReset()
+  tractorStarterStart.mockReset()
+  tractorStarterKeepalive.mockReset()
+  tractorStarterStop.mockReset()
+  getSafetyStatus.mockReset()
+  getNavigationStatus.mockReset()
+  startAutonomous.mockReset()
   tractorStopEngine.mockReset()
   emergencyStop.mockReset()
   clearEmergencyStop.mockReset()

@@ -30,6 +30,37 @@
       >
         {{ clearing ? 'Clearing…' : 'Clear E-stop' }}
       </button>
+      <div
+        v-if="tractor.estopPartial"
+        class="estop-problem"
+        role="alert"
+        data-testid="estop-partial"
+      >
+        <p class="estop-problem-title"><strong>Stop not fully confirmed.</strong></p>
+        <p>{{ tractor.estopPartial }}</p>
+      </div>
+      <!-- Why the clear was refused and what to do. Stays until dismissed, cleared or retried. -->
+      <div v-if="problem" class="estop-problem" data-testid="estop-clear-problem">
+        <div class="estop-problem-head">
+          <p class="estop-problem-title"><strong>{{ problem.title }}</strong></p>
+          <button
+            type="button"
+            class="estop-dismiss"
+            data-testid="estop-clear-dismiss"
+            @click="problem = null"
+          >
+            Dismiss
+          </button>
+        </div>
+        <ul v-if="problem.steps.length" class="estop-problem-steps">
+          <li v-for="step in problem.steps" :key="step">{{ step }}</li>
+        </ul>
+        <details v-if="problem.extra.length || problem.detail" class="estop-problem-more">
+          <summary>More detail</summary>
+          <p v-for="line in problem.extra" :key="line">{{ line }}</p>
+          <p v-if="problem.detail" class="estop-problem-detail">The mower said: “{{ problem.detail }}”</p>
+        </details>
+      </div>
     </div>
     <div v-else-if="phase === 'sending'" class="estop-banner" role="status">
       <span class="estop-banner-text">Sending stop…</span>
@@ -45,21 +76,24 @@
       :aria-describedby="phase === 'idle' ? undefined : 'estop-state'"
       @click="trigger"
     >
-      <svg class="estop-icon"
-           viewBox="0 0 24 24"
-           aria-hidden="true"
-           focusable="false"
+      <svg
+        class="estop-icon"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        focusable="false"
       >
-        <path d="M8.3 2h7.4L22 8.3v7.4L15.7 22H8.3L2 15.7V8.3z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linejoin="round"
+        <path
+          d="M8.3 2h7.4L22 8.3v7.4L15.7 22H8.3L2 15.7V8.3z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
         />
-        <path d="M7.5 12h9"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
+        <path
+          d="M7.5 12h9"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
         />
       </svg>
       <span class="estop-label">E-STOP</span>
@@ -73,6 +107,8 @@ import { computed, ref } from 'vue'
 import { useTractorStore } from '@/stores/tractor'
 import { useConfirmStore } from '@/stores/confirm'
 import { useToastStore } from '@/stores/toast'
+import { describeApiFailure } from '@/utils/apiError'
+import { CLEAR_BLOCKER_WORDS } from '@/utils/tractorInterlocks'
 
 const tractor = useTractorStore()
 const confirm = useConfirmStore()
@@ -103,25 +139,94 @@ async function trigger() {
   }
 }
 
+/**
+ * Why a clear was refused, in the operator's terms. The backend answers 503
+ * while the tractor is disabled in config and 409 while a tilt or obstacle
+ * interlock is still active; both carry a `detail` that is shown verbatim too.
+ */
+interface ClearProblem {
+  title: string
+  /** What to do, short enough to stay on screen in the dock. */
+  steps: string[]
+  /** The rest of the explanation, folded away. */
+  extra: string[]
+  detail: string | null
+}
+const problem = ref<ClearProblem | null>(null)
+
+function explainRefusal(error: unknown): ClearProblem {
+  const f = describeApiFailure(error)
+  if (f.kind === 'no-answer') {
+    return {
+      title: 'E-stop not cleared: no answer from the mower.',
+      steps: ['The latch is still set. Check the link, then try Clear E-stop again.'],
+      extra: [],
+      detail: null,
+    }
+  }
+  if (f.kind === 'rate-limited') {
+    return {
+      title: 'E-stop not cleared: too many requests.',
+      steps: [`Wait ${f.retryAfterS} s, then try Clear E-stop again.`],
+      extra: [],
+      detail: f.detail,
+    }
+  }
+  if (f.status === 503) {
+    return {
+      title: 'E-stop not cleared: the tractor is disabled in config.',
+      steps: [
+        'Set enabled: true in config/tractor.yaml and restart the backend, then clear again. The latch is kept across a restart.',
+      ],
+      extra: ['The backend will not clear the latch while config/tractor.yaml has enabled: false.'],
+      detail: f.detail,
+    }
+  }
+  if (f.status === 409) {
+    // "Cannot clear: interlock still active (tilt_detected, obstacle_detected)"
+    const names = /\(([^)]*)\)/.exec(f.detail ?? '')?.[1]?.split(',').map((n) => n.trim()).filter(Boolean) ?? []
+    return {
+      title: 'E-stop not cleared: an interlock is still active.',
+      steps: names.map((n) => `Still active: ${CLEAR_BLOCKER_WORDS[n] ?? n}.`),
+      extra: [
+        'Make the machine safe, then try Clear E-stop again. The latch cannot be cleared under an active interlock.',
+      ],
+      detail: f.detail,
+    }
+  }
+  return {
+    title: `E-stop not cleared${f.detail ? '' : `: refused (HTTP ${f.status})`}.`,
+    steps: [],
+    extra: [],
+    detail: f.detail,
+  }
+}
+
 async function requestClear() {
   const ok = await confirm.ask({
     title: 'Clear the emergency stop?',
     message:
-      'Check that people, pets and obstacles are clear of the mower. Clearing releases the latch; the mower stays unauthorised until you authorise it again.',
+      'Check that people, pets and obstacles are clear of the mower. Clearing releases the latch; the mower stays unauthorised until you authorise it again, and a paused mission stays paused until you resume it.',
     confirmLabel: 'Clear E-stop',
     cancelLabel: 'Keep latched',
     danger: true,
   })
   if (!ok) return
+  problem.value = null
   clearing.value = true
   try {
     const result = await tractor.clearEmergency()
     if (result?.status === 'rejected') {
-      toast.show(`E-stop not cleared: ${result.reason}`, 'error', 6000)
+      problem.value = { title: 'E-stop not cleared.', steps: [], extra: [], detail: result.reason }
+    } else {
+      toast.show(
+        'E-stop cleared. The mower is not authorised: authorise it on Manual Control. A paused mission needs an explicit resume.',
+        'success',
+        7000
+      )
     }
   } catch (e: unknown) {
-    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    toast.show(detail ? `E-stop not cleared: ${detail}` : 'E-stop not cleared: no answer from the mower.', 'error', 6000)
+    problem.value = explainRefusal(e)
   } finally {
     clearing.value = false
   }
@@ -236,6 +341,47 @@ async function requestClear() {
 .estop-clear:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+.estop-problem {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  /* The dock must never take over a phone screen: scroll inside it instead. */
+  max-height: 30vh;
+  overflow-y: auto;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--text);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  font-family: var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.estop-problem p { margin: 0; }
+.estop-problem-steps { margin: 0; padding-left: var(--space-lg); }
+.estop-problem-detail { color: var(--text-muted); font-size: var(--text-small); }
+.estop-problem-more summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.estop-problem-more p { margin: 0 0 var(--space-xs); }
+.estop-problem-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-sm); }
+.estop-problem-head .estop-problem-title { flex: 1; min-width: 0; }
+.estop-dismiss {
+  flex: none;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-md);
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 @media (max-width: 480px) {

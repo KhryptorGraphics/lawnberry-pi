@@ -219,7 +219,8 @@ The Ready Room dialect doesn't use chamfer at all — every card, button, badge,
 
 ### E-stop dock
 - **E-stop button (`components/shell/EStopControl.vue`):** solid Emergency Red, dark Orbitron label, 56px minimum height, never disabled. It calls the one `emergencyStop()` in `services/api.ts`.
-- **States:** idle; sending (`role="status"`); latched (`role="alert"`, with a "Clear E-stop" button that asks for confirmation); stop not confirmed (`role="alert"` — shown instead of a latch when the request fails).
+- **States:** idle; sending (`role="status"`); latched (`role="alert"`, with a "Clear E-stop" button that asks for confirmation); stop not confirmed (`role="alert"` — shown instead of a latch when the request fails). A latch the backend set without confirming every actuator safe (HTTP 500 with a `detail`) shows "Stop not fully confirmed" beside the latch, never plain "latched".
+- **Refused clear:** the reason stays in the dock until dismissed, retried or cleared, as an `alert` inside the latched banner: 503 "disabled in config" (set `enabled: true`, restart), 409 "interlock still active" (each interlock named in words), or no answer ("the latch is still set"). It is compact (one line of cause, the action, the backend's own words folded under "More detail", capped at 30vh and scrolling inside itself) so it can never take a phone screen from the page behind it.
 - **Status pills (`components/shell/StatusBar.vue`):** chamfered, mono, uppercase; border and value take the status role colour. Stale telemetry gets a dashed border and its age, and the main content dims until data is live again.
 
 ### Signature Component: the ambient grid backdrop
@@ -233,6 +234,17 @@ The second dialect (Control, Settings, Maps, Planning, Mission Planner). Tokens 
 - **Cards (`.card`, `.job-item`, `.zone-card`, etc.):** `var(--primary-dark)` background, `1px solid var(--primary-light)` border, 8px radius. Hover/active swaps the border to `var(--accent-green)` — no shadow, no lift beyond an occasional `translateY(-2px)` on directly-clickable cards.
 - **Status badges/pills (`.status-*`, `.priority-*`, `.condition-*`, `.level-*`):** a translucent tint of the status color as background (`rgba(r,g,b,0.2)`) with a matching solid border and text color, keyed to `var(--accent-green)`/`var(--danger)`/`var(--warning)`/`var(--info)`. Small radius (4px), never chamfered.
 - **Inputs:** same flat-panel/small-radius language as the Neon Field Terminal's Field Input, but in the system sans-serif rather than monospace, and focus rings key to `var(--accent-green)` rather than Focus Mint (the Ready Room doesn't distinguish a separate "editing" green from its "success" green the way the Terminal does).
+
+### Control surfaces (Manual Control)
+
+`/tractor` is a Ready Room page that moves a real machine. Its conventions, for any control that can cause motion:
+
+- **A control names what it does and why it is unavailable.** A locked control stays visible, is disabled, and carries its reason in words beside it (short: "E-stop latched.", "Not authorised: press Authorise."); the long explanation lives once, in a banner above. Safe-direction controls (neutral, blade off, revoke, mark engine off) are locked only by what the backend itself refuses (disabled in config).
+- **A refusal is shown next to the control that caused it, in the backend's words** (`role="alert"`, danger tint, border plus text, never colour alone). A command with no answer says "not confirmed", never "done".
+- **Press-and-hold starter** (`components/tractor/StarterHold.vue`): one 84 px button, `touch-action: none`, no long-press callout. It shows cranking time against the maximum and the live reason a crank ended; the rest countdown after a refusal; the interlocks that block it, in words; and that starting needs a person at the mower with both levers in park. Every way the hold can end (release, pointer cancel, sliding off, blur, page hidden, route change, link loss, E-stop) stops the starter at once.
+- **Levers** (`LeverSlider.vue`): a 44 px track with a 32 px thumb, a fixed neutral detent mark, "commanded" and "mower reports" shown separately when they differ, `aria-valuetext` in words, Escape to neutral. "Spring to neutral on release" is a labelled option that defaults on. "Both levers to neutral" is a full-width 56 px control.
+- **The machine picture** is a two-column label-over-value grid. Engine state says "assumed" because there is no engine-run sensor. Interlocks list what is not met first and with its consequence; the met ones fold into one line.
+- **No data is not zero.** A panel the backend has nothing for says "Not available" and why (Planning: job history, schedules, patterns; the tilt limit). It never shows a seeded or invented value, and a value that was never read shows as unknown, never as ok.
 
 ## Do's and Don'ts
 

@@ -3,6 +3,9 @@ import { createPinia, setActivePinia } from 'pinia';
 import MissionPlannerView from '@/views/MissionPlannerView.vue';
 import { useMissionStore } from '@/stores/mission';
 import { useMapStore } from '@/stores/map';
+import { useConfirmStore } from '@/stores/confirm';
+import { useTractorStore } from '@/stores/tractor';
+import { makeTractorState } from './helpers/tractorFixtures';
 import apiService from '@/services/api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -141,5 +144,93 @@ describe('MissionPlannerView.vue', () => {
     await createButton.trigger('click')
 
     expect(createMissionSpy).toHaveBeenCalledWith('Test Mission')
+  })
+
+  describe('with a mission on the mower', () => {
+    const waypoints = [{ id: 'a', lat: 1, lon: 1, blade_on: false, speed: 50 }]
+    async function mountWithMission(opts: { status: string; tractor?: Parameters<typeof makeTractorState>[0] }) {
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/api/v2/missions/list') {
+          return Promise.resolve({ data: [{ id: 'm1', name: 'Front lawn', waypoints, created_at: 'x' }] })
+        }
+        if (url === '/api/v2/missions/m1/status') {
+          return Promise.resolve({ data: { mission_id: 'm1', status: opts.status, completion_percentage: 40, current_waypoint_index: 0 } })
+        }
+        return Promise.resolve({ data: { provider: 'osm' } })
+      })
+      vi.spyOn(useTractorStore(), 'fetchState').mockResolvedValue(undefined as any)
+      useTractorStore().state = makeTractorState({ authorized: true, engine: 'running', engine_running: true, ...opts.tractor })
+      const wrapper = mount(MissionPlannerView)
+      await flushPromises()
+      return wrapper
+    }
+    const btn = (w: ReturnType<typeof mount>, id: string) => w.get(`[data-testid="${id}"]`)
+
+    it('adopts the paused mission after a reload and shows real status', async () => {
+      const wrapper = await mountWithMission({ status: 'paused' })
+      expect(btn(wrapper, 'mission-status-badge').text()).toBe('Paused')
+      expect(btn(wrapper, 'mission-progress').text()).toContain('40%')
+      expect(wrapper.get('[data-testid="mission-list"]').text()).toContain('Front lawn')
+    })
+
+    it('says "Paused by E-stop" and that clearing does not restart it', async () => {
+      const wrapper = await mountWithMission({ status: 'paused', tractor: { emergency_stop_active: true, authorized: false } })
+      const note = btn(wrapper, 'paused-by-estop').text()
+      expect(note).toContain('Paused by E-stop')
+      expect(note).toContain('drives back to the waypoint it stopped at')
+      expect(note).toContain('does not record the cause')
+    })
+
+    it('blocks Resume while the E-stop is latched and says why', async () => {
+      const wrapper = await mountWithMission({ status: 'paused', tractor: { emergency_stop_active: true } })
+      expect((btn(wrapper, 'mission-resume').element as HTMLButtonElement).disabled).toBe(true)
+      expect(btn(wrapper, 'resume-why').text()).toContain('Emergency stop active')
+    })
+
+    it('Resume asks first, naming the waypoint it stopped at, and posts only after the operator agrees', async () => {
+      const wrapper = await mountWithMission({ status: 'paused' })
+      const confirm = useConfirmStore()
+      mockedApi.post.mockClear()
+
+      await btn(wrapper, 'mission-resume').trigger('click')
+      await flushPromises()
+      expect(confirm.pending?.title).toBe('Resume from where it stopped?')
+      expect(confirm.pending?.message).toContain('drive in a straight line back to waypoint 1, with the blade off')
+      expect(confirm.pending?.confirmLabel).toBe('Resume')
+      expect(mockedApi.post).not.toHaveBeenCalled()
+
+      confirm.confirm()
+      await flushPromises()
+      expect(mockedApi.post).toHaveBeenCalledWith('/api/v2/missions/m1/resume', {})
+    })
+
+    it('does not resume when the operator declines', async () => {
+      const wrapper = await mountWithMission({ status: 'paused' })
+      const confirm = useConfirmStore()
+      mockedApi.post.mockClear()
+      await btn(wrapper, 'mission-resume').trigger('click')
+      await flushPromises()
+      confirm.cancel()
+      await flushPromises()
+      expect(mockedApi.post).not.toHaveBeenCalled()
+    })
+
+    it('refuses Start while the engine is not running and shows the backend\'s words', async () => {
+      const wrapper = await mountWithMission({
+        status: 'idle',
+        tractor: { engine: 'off', engine_running: false },
+      })
+      await wrapper.get('.mission-item').trigger('click') // an idle mission is selected by tapping it
+      expect((btn(wrapper, 'mission-start').element as HTMLButtonElement).disabled).toBe(true)
+      expect(btn(wrapper, 'start-why').text()).toBe(
+        'Cannot start mission: the engine is not running (crank it with the press-and-hold starter first)'
+      )
+    })
+
+    it('enables Start when the engine is marked running and nothing else is in the way', async () => {
+      const wrapper = await mountWithMission({ status: 'idle' })
+      await wrapper.get('.mission-item').trigger('click')
+      expect((btn(wrapper, 'mission-start').element as HTMLButtonElement).disabled).toBe(false)
+    })
   })
 })

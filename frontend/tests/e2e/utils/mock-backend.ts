@@ -1,4 +1,5 @@
 import type { Page, Request, Route } from '@playwright/test'
+import { TractorSim } from './tractor-sim'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -123,23 +124,6 @@ export class MockBackend {
     },
   }
 
-  /** State behind /api/v2/tractor/*: the shared E-stop latch and authorisation. */
-  private tractorState: any = {
-    left_lever: 0,
-    right_lever: 0,
-    throttle: 0,
-    blade_engaged: false,
-    engine: 'off',
-    enabled: true,
-    emergency_stop_active: false,
-    authorized: false,
-    interlock_reason: null,
-    last_updated: new Date().toISOString(),
-    engine_running: false,
-    moving: false,
-    reversing: false,
-  }
-
   /** When set, POST /tractor/emergency-stop fails with this HTTP status. */
   private emergencyStopFailure: number | null = null
 
@@ -159,6 +143,9 @@ export class MockBackend {
   public readonly emergencyCalls: any[] = []
 
   public readonly clearCalls: any[] = []
+
+  /** The zero-turn mower behind /api/v2/tractor/*, /status and the mission routes. */
+  public readonly tractor = new TractorSim(this.emergencyCalls, this.clearCalls, () => this.emergencyStopFailure)
 
   public lastSavedConfiguration: any = null
 
@@ -240,7 +227,7 @@ export class MockBackend {
   }
 
   setTractorState(partial: Record<string, unknown>) {
-    this.tractorState = { ...this.tractorState, ...partial }
+    this.tractor.set(partial)
   }
 
   setEmergencyStopFailure(status: number | null) {
@@ -352,6 +339,39 @@ export class MockBackend {
     )
 
     await page.route('**/api/**', (route, request) => this.handleRequest(route, request))
+    this.startTractorTicker(page)
+  }
+
+  /**
+   * The backend broadcasts telemetry.tractor at telemetry cadence, and the page
+   * treats a silent feed as a stale link. The fake socket only replays a script
+   * once, so push the live simulated state into the page every 400 ms.
+   */
+  private startTractorTicker(page: Page) {
+    const timer = setInterval(() => {
+      const frame = JSON.stringify({
+        event: 'telemetry.data',
+        topic: 'telemetry.tractor',
+        timestamp: new Date().toISOString(),
+        data: { tractor: this.tractor.snapshot(), source: 'hardware' },
+      })
+      page
+        .evaluate((payload) => {
+          for (const ws of (window as any).__FAKE_WEBSOCKETS__ ?? []) {
+            if (ws.readyState === 1) ws.onmessage?.({ data: payload })
+          }
+        }, frame)
+        .catch(() => undefined)
+    }, 400)
+    page.on('close', () => clearInterval(timer))
+  }
+
+  /** Stop the simulated feed: the page then sees a stale link. */
+  silenceTractorFeed(page: Page) {
+    return page.evaluate(() => {
+      const w = window as any
+      w.__FAKE_WEBSOCKETS__ = []
+    })
   }
 
   getRequests(): MockRequestLogEntry[] {
@@ -451,39 +471,9 @@ export class MockBackend {
       return respond(200, { ok: true })
     }
 
-    // Zero-turn manual control. The E-stop latch is shared state, as on the backend.
-    if (method === 'GET' && pathname === '/api/v2/tractor/state') {
-      return respond(200, this.tractorState)
-    }
-
-    if (method === 'POST' && pathname === '/api/v2/tractor/emergency-stop') {
-      this.emergencyCalls.push({ at: Date.now(), body })
-      if (this.emergencyStopFailure) {
-        return respond(this.emergencyStopFailure, { detail: 'mock failure' })
-      }
-      this.setTractorState({
-        emergency_stop_active: true,
-        authorized: false,
-        last_updated: new Date().toISOString(),
-      })
-      return respond(200, { status: 'emergency_stop', engine: this.tractorState.engine })
-    }
-
-    if (method === 'POST' && pathname === '/api/v2/tractor/clear-emergency') {
-      this.clearCalls.push({ at: Date.now(), body })
-      this.setTractorState({ emergency_stop_active: false, last_updated: new Date().toISOString() })
-      return respond(200, { status: 'ok' })
-    }
-
-    if (method === 'POST' && pathname === '/api/v2/tractor/authorize') {
-      this.setTractorState({ authorized: true, last_updated: new Date().toISOString() })
-      return respond(200, { status: 'authorized' })
-    }
-
-    if (method === 'POST' && pathname === '/api/v2/tractor/revoke') {
-      this.setTractorState({ authorized: false, last_updated: new Date().toISOString() })
-      return respond(200, { status: 'revoked' })
-    }
+    // Zero-turn mower, safety status and missions: see tractor-sim.ts.
+    const sim = this.tractor.handle(method, pathname, body)
+    if (sim) return respond(sim.status, sim.payload)
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {
       return respond(200, { started: true })

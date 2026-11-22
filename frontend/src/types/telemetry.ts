@@ -270,8 +270,9 @@ export interface TelemetryWeatherMessage {
   source: string
 }
 
-// jobs.progress is currently a stub on the backend (random values, hardcoded job name),
-// not real mission telemetry. Typed as it's actually sent today.
+// jobs.progress comes from the live MissionService (mission_service.build_jobs_progress_payload):
+// the running (else paused) mission's name and completion, or an idle payload.
+// `current_job` is the mission name; it is not a Planning job id.
 export interface JobsProgressMessage {
   current_job: string
   progress_percent: number

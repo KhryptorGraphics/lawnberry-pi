@@ -121,4 +121,110 @@ describe('EStopControl', () => {
     expect(api.clearEmergencyStop).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="estop-latched"]').exists()).toBe(false)
   })
+
+  describe('a refused clear tells the operator why, and what to do', () => {
+    async function attemptClear(wrapper: Awaited<ReturnType<typeof mountControl>>, error: unknown) {
+      vi.mocked(api.clearEmergencyStop).mockRejectedValue(error)
+      await wrapper.find('[data-testid="estop-clear"]').trigger('click')
+      await flushPromises()
+      useConfirmStore().confirm()
+      await flushPromises()
+      return wrapper.find('[data-testid="estop-clear-problem"]')
+    }
+    const latched = () => tractorState({ emergency_stop_active: true, authorized: false })
+
+    it('503: the tractor is disabled in config, with the exact backend detail and the way out', async () => {
+      const wrapper = await mountControl(latched())
+      const detail = 'Tractor platform is disabled in config/tractor.yaml (enabled: false)'
+      const box = await attemptClear(wrapper, { response: { status: 503, data: { detail } } })
+
+      expect(box.exists()).toBe(true)
+      expect(box.text()).toContain('E-stop not cleared: the tractor is disabled in config.')
+      expect(box.text()).toContain('Set enabled: true in config/tractor.yaml and restart the backend')
+      expect(box.text()).toContain('The latch is kept across a restart')
+      expect(box.text()).toContain(detail)
+      // Still latched: the refusal never shows a clear.
+      expect(wrapper.find('[data-testid="estop-latched"]').exists()).toBe(true)
+    })
+
+    it('409: names each interlock that is still active, in words', async () => {
+      const wrapper = await mountControl(latched())
+      const detail = 'Cannot clear: interlock still active (tilt_detected, obstacle_detected)'
+      const box = await attemptClear(wrapper, { response: { status: 409, data: { detail } } })
+
+      expect(box.text()).toContain('an interlock is still active')
+      expect(box.text()).toContain('the tilt limit is exceeded (bring the machine level)')
+      expect(box.text()).toContain('an obstacle is detected (move it clear)')
+      expect(box.text()).toContain(detail)
+    })
+
+    it('409 with a name the UI does not know shows the raw name rather than hiding it', async () => {
+      const wrapper = await mountControl(latched())
+      const box = await attemptClear(wrapper, {
+        response: { status: 409, data: { detail: 'Cannot clear: interlock still active (mystery_interlock)' } },
+      })
+      expect(box.text()).toContain('Still active: mystery_interlock.')
+    })
+
+    it('no answer: says the latch is still set, not that anything was cleared', async () => {
+      const wrapper = await mountControl(latched())
+      const box = await attemptClear(wrapper, new Error('Network Error'))
+      expect(box.text()).toContain('no answer from the mower')
+      expect(box.text()).toContain('The latch is still set')
+    })
+
+    it('a "rejected" answer shows the backend reason', async () => {
+      const wrapper = await mountControl(latched())
+      vi.mocked(api.clearEmergencyStop).mockResolvedValue({ status: 'rejected', reason: 'some reason' } as any)
+      await wrapper.find('[data-testid="estop-clear"]').trigger('click')
+      await flushPromises()
+      useConfirmStore().confirm()
+      await flushPromises()
+      expect(wrapper.find('[data-testid="estop-clear-problem"]').text()).toContain('some reason')
+    })
+
+    it('is an alert that stays on screen (not a toast) until dismissed', async () => {
+      const wrapper = await mountControl(latched())
+      const box = await attemptClear(wrapper, { response: { status: 503, data: { detail: 'disabled' } } })
+      expect(wrapper.find('[data-testid="estop-latched"]').attributes('role')).toBe('alert')
+      expect(box.exists()).toBe(true)
+
+      await new Promise((r) => setTimeout(r, 50))
+      expect(wrapper.find('[data-testid="estop-clear-problem"]').exists()).toBe(true)
+
+      await wrapper.find('[data-testid="estop-clear-dismiss"]').trigger('click')
+      expect(wrapper.find('[data-testid="estop-clear-problem"]').exists()).toBe(false)
+    })
+
+    it('is cleared by the next attempt', async () => {
+      const wrapper = await mountControl(latched())
+      await attemptClear(wrapper, { response: { status: 409, data: { detail: 'Cannot clear: interlock still active (tilt_detected)' } } })
+
+      vi.mocked(api.clearEmergencyStop).mockResolvedValue({ status: 'ok' } as any)
+      vi.mocked(api.getTractorState).mockResolvedValue(tractorState({ emergency_stop_active: false, authorized: false }))
+      await wrapper.find('[data-testid="estop-clear"]').trigger('click')
+      await flushPromises()
+      useConfirmStore().confirm()
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="estop-clear-problem"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="estop-latched"]').exists()).toBe(false)
+    })
+  })
+
+  it('latched but not fully confirmed: the backend\'s 500 detail is shown, never plain "latched"', async () => {
+    const wrapper = await mountControl()
+    const detail = 'Emergency stop latched, but not confirmed for: blade_pto. Treat the mower as still live and stop it at the machine.'
+    vi.mocked(api.emergencyStop).mockRejectedValue({ response: { status: 500, data: { detail } } })
+    vi.mocked(api.getTractorState).mockResolvedValue(tractorState({ emergency_stop_active: true, authorized: false }))
+
+    await button(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="estop-latched"]').exists()).toBe(true)
+    const partial = wrapper.find('[data-testid="estop-partial"]')
+    expect(partial.exists()).toBe(true)
+    expect(partial.text()).toContain('Stop not fully confirmed')
+    expect(partial.text()).toContain('not confirmed for: blade_pto')
+  })
 })

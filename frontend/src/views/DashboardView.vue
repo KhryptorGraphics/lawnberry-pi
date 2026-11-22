@@ -423,64 +423,21 @@ const estimateBatteryFromVoltage = (voltage: unknown): number | null => {
   return Number.isFinite(pct) ? Number(pct.toFixed(1)) : null
 }
 
+// The two shapes the backend sends, nothing else (websocket_hub.py
+// `telemetry.power`, api/dashboard.py `/dashboard/telemetry`):
+//   battery: { percentage, voltage, current, power, charging_state }
+//   power:   { battery_voltage, battery_current, battery_power, timestamp }
+// The INA3221 reads the battery on channel 3; no other channel, and no solar or
+// charger figure, is reported.
 const applyBatteryMetrics = (payload: any) => {
-  if (payload === null || payload === undefined) return
-  if (typeof payload === 'number') {
-    const estimated = estimateBatteryFromVoltage(payload)
-    if (estimated !== null) {
-      batteryLevel.value = Math.max(0, Math.min(100, estimated))
-    }
-    batteryVoltage.value = payload
-    return
-  }
-  if (typeof payload === 'string') {
-    const numeric = coerceFiniteNumber(payload)
-    if (numeric !== undefined) {
-      const estimated = estimateBatteryFromVoltage(numeric)
-      if (estimated !== null) {
-        batteryLevel.value = Math.max(0, Math.min(100, estimated))
-      }
-      batteryVoltage.value = numeric
-    }
-    return
-  }
-  if (typeof payload !== 'object') return
-  const battery = payload?.battery ?? payload?.power?.battery ?? payload
-  const percentCandidates = [
-    battery?.percentage,
-    battery?.soc,
-    battery?.soc_percent,
-    battery?.percent,
-    battery?.charge_percent,
-    battery?.level,
-    payload?.battery_percentage,
-    payload?.battery_soc_percent,
-    payload?.power?.battery_percentage,
-    payload?.power?.battery_soc_percent,
-  ]
-  const voltageCandidates = [
-    battery?.voltage,
-    battery?.battery_voltage,
-    battery?.pack_voltage,
-    payload?.battery_voltage,
-    payload?.power?.battery_voltage,
-  ]
-  const currentCandidates = [
-    battery?.current,
-    payload?.battery_current,
-    payload?.power?.battery_current,
-  ]
-  const powerCandidates = [
-    battery?.power,
-    payload?.battery_power,
-    payload?.power?.battery_power,
-  ]
-  const chargeStateCandidates = [
-    battery?.charging_state,
-    battery?.state,
-    payload?.battery_charging_state,
-    payload?.power?.battery_charging_state,
-  ]
+  if (payload === null || typeof payload !== 'object') return
+  const battery = payload.battery
+  const power = payload.power
+  const percentCandidates = [battery?.percentage]
+  const voltageCandidates = [battery?.voltage, power?.battery_voltage]
+  const currentCandidates = [battery?.current, power?.battery_current]
+  const powerCandidates = [battery?.power, power?.battery_power]
+  const chargeStateCandidates = [battery?.charging_state]
 
   let percent = percentCandidates
     .map((value) => coerceFiniteNumber(value))

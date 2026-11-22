@@ -27,3 +27,21 @@ export interface MowerStatus {
   blade_active: boolean
   last_updated: string
 }
+
+// GET /api/v2/status (backend/src/api/status.py). `tilt_detected` and
+// `obstacle_detected` are true only while that interlock is ACTIVE. The
+// `safety_interlocks` list also carries cleared-pending-acknowledgement
+// entries, so a name in it does not mean the interlock is still tripping.
+export interface StatusV2 {
+  battery_percentage: number
+  navigation_state: string
+  safety_status: {
+    emergency_stop_active: boolean
+    tilt_detected: boolean
+    obstacle_detected: boolean
+    blade_safety_ok: boolean
+    safety_interlocks: string[]
+  }
+  motor_status: string
+  last_updated: string
+}

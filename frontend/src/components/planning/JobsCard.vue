@@ -5,39 +5,56 @@
       <div class="card-header">
         <h3>Current &amp; Queued Jobs</h3>
         <button class="btn btn-sm btn-secondary" @click="$emit('refresh')">
-          🔄 Refresh
+          Refresh
         </button>
       </div>
       <div class="card-body">
-        <div v-if="jobs.length === 0" class="empty-state">
-          <p>No active or queued jobs</p>
-          <button class="btn btn-primary" @click="$emit('schedule')">
-            Schedule First Job
-          </button>
+        <p
+          v-if="stateNote"
+          class="note"
+          role="status"
+          data-testid="jobs-state-note"
+        >
+          {{ stateNote }}
+        </p>
+        <p v-if="!loaded && !error" class="empty-state" role="status">Loading jobs from the mower…</p>
+        <div
+          v-else-if="error"
+          class="note note--fault"
+          role="alert"
+          data-testid="jobs-error"
+        >
+          {{ error }}
+        </div>
+        <div v-else-if="jobs.length === 0" class="empty-state" data-testid="jobs-empty">
+          <p>The mower holds no jobs.</p>
+          <p class="reason">Start one from the Zones tab, or use Quick Mow. Jobs are kept in the backend's data folder.</p>
         </div>
 
-        <div v-else class="jobs-list">
+        <div v-if="jobs.length" class="jobs-list">
           <div
             v-for="job in jobs"
             :key="job.id"
             class="job-item"
-            :class="`status-${job.status}`"
+            :class="`status-${job.status ?? 'scheduled'}`"
+            :data-testid="`job-${job.id}`"
           >
             <div class="job-header">
               <div class="job-title">
                 <h4>{{ job.name }}</h4>
-                <span class="status-badge" :class="`status-${job.status}`">
+                <span class="status-badge" :class="`status-${job.status ?? 'scheduled'}`">
                   {{ formatJobStatus(job.status) }}
                 </span>
               </div>
               <div class="job-actions">
                 <button
-                  v-if="job.status === 'scheduled'"
+                  v-if="canStart(job)"
                   class="btn btn-xs btn-success"
-                  :disabled="busy"
+                  :disabled="busy || !!startRefusal"
+                  :aria-describedby="startRefusal ? 'jobs-start-why' : undefined"
                   @click="$emit('start', job)"
                 >
-                  ▶️ Start
+                  Start
                 </button>
                 <button
                   v-if="job.status === 'running'"
@@ -45,38 +62,54 @@
                   :disabled="busy"
                   @click="$emit('pause', job)"
                 >
-                  ⏸️ Pause
+                  Pause
                 </button>
                 <button
                   v-if="job.status === 'paused'"
                   class="btn btn-xs btn-success"
-                  :disabled="busy"
+                  :disabled="busy || !!resumeRefusal"
+                  :aria-describedby="resumeRefusal ? 'jobs-resume-why' : undefined"
+                  :aria-label="RESUME_BUTTON_ARIA"
                   @click="$emit('resume', job)"
                 >
-                  ▶️ Resume
+                  {{ RESUME_BUTTON_LABEL }}
                 </button>
                 <button
+                  v-if="job.status === 'running' || job.status === 'paused'"
                   class="btn btn-xs btn-danger"
-                  :disabled="busy || job.status === 'completed'"
-                  @click="$emit('cancel', job)"
+                  :disabled="busy"
+                  @click="$emit('stop', job)"
                 >
-                  ❌ Cancel
+                  Stop job
+                </button>
+                <button
+                  v-else
+                  class="btn btn-xs btn-secondary"
+                  :disabled="busy"
+                  @click="$emit('delete', job)"
+                >
+                  Delete
                 </button>
               </div>
             </div>
 
             <div class="job-details">
               <div class="job-info">
-                <span>Zones: {{ job.zones.join(', ') }}</span>
-                <span>Pattern: {{ job.pattern }}</span>
+                <span>Zones: {{ job.zones.length ? job.zones.join(', ') : 'all boundary zones' }}</span>
                 <span v-if="job.scheduled_start">Start: {{ formatDateTime(job.scheduled_start) }}</span>
               </div>
+
+              <p v-if="job.status === 'paused'" class="note" :data-testid="`job-${job.id}-paused`">
+                <template v-if="estopLatched === true"><strong>Paused by E-stop.</strong> The E-stop is latched. </template>
+                <template v-else><strong>Paused.</strong> </template>
+                The backend does not record why a job paused. {{ RESUME_NOTE }}
+              </p>
 
               <div v-if="job.status === 'running'" class="job-progress">
                 <div class="progress-bar">
                   <div class="progress-fill" :style="{ transform: `scaleX(${(job.progress ?? 0) / 100})` }" />
                 </div>
-                <span class="progress-text">{{ job.progress }}% complete</span>
+                <span class="progress-text">{{ job.progress ?? 0 }}% complete</span>
                 <span v-if="job.estimated_remaining" class="time-remaining">
                   ~{{ job.estimated_remaining }} min remaining
                 </span>
@@ -84,82 +117,79 @@
             </div>
           </div>
         </div>
+        <p
+          v-if="startRefusal && jobs.some(canStart)"
+          id="jobs-start-why"
+          class="reason"
+          data-testid="jobs-start-why"
+        >
+          {{ startRefusal }}
+        </p>
+        <p v-if="resumeRefusal && jobs.some((j) => j.status === 'paused')" id="jobs-resume-why" class="reason">{{ resumeRefusal }}</p>
       </div>
     </div>
 
-    <!-- Job History -->
+    <!-- Job History: the backend keeps none -->
     <div class="card">
       <div class="card-header">
         <h3>Recent Job History</h3>
       </div>
       <div class="card-body">
-        <div v-if="completedJobs.length === 0" class="empty-state">
-          <p>No completed jobs yet</p>
-        </div>
-        <div v-else class="history-list">
-          <div
-            v-for="job in completedJobs"
-            :key="job.id"
-            class="history-item"
-          >
-            <div class="history-header">
-              <span class="job-name">{{ job.name }}</span>
-              <span class="completion-time">{{ formatDateTime(job.completed_at) }}</span>
-            </div>
-            <div class="history-details">
-              <span>Duration: {{ job.actual_duration }} min</span>
-              <span>Area: {{ formatArea(job.area_covered) }} {{ areaUnit }}</span>
-              <span class="success-indicator">✅ Completed</span>
-            </div>
-          </div>
-        </div>
+        <p class="history-empty" data-testid="history-unavailable">
+          Not available. The backend does not record finished jobs, so there is no history to show.
+        </p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { RESUME_BUTTON_ARIA, RESUME_BUTTON_LABEL, RESUME_NOTE } from '@/utils/missionText'
+
 // Presentational card for the "Current Jobs" tab. All state/logic lives in
-// PlanningView.vue — this only renders props and emits lifecycle actions up.
-// Interfaces mirror the props contract (structural match with PlanningView's
-// richly-commented MowJob/CompletedJob); the parent stays authoritative.
+// PlanningView.vue; this renders props and emits lifecycle actions up.
 interface MowJob {
   id: string
   name: string
   zones: string[]
-  status?: 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'
-  pattern?: string
+  /** 'idle': the job record says running or paused but the mower holds no such mission. */
+  status?: 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed' | 'idle'
   scheduled_start?: string
   progress?: number
   estimated_remaining?: number | null
 }
 
-interface CompletedJob {
-  id: number
-  name: string
-  completed_at: string
-  actual_duration: number
-  area_covered: number
-}
-
 defineProps<{
   jobs: MowJob[]
-  completedJobs: CompletedJob[]
-  areaUnit: string
   busy: boolean
+  /** The first read of the job list has finished (successfully or not). */
+  loaded: boolean
+  error: string | null
+  /** Something about the live state could not be read; the status shown may be the stored one. */
+  stateNote: string | null
+  /** Why a job cannot be started now, in the backend's words. null: nothing in the way. */
+  startRefusal: string | null
+  resumeRefusal: string | null
+  estopLatched: boolean | null
   formatJobStatus: (status: string | undefined) => string
   formatDateTime: (dateString: string) => string
-  formatArea: (value: unknown) => string
 }>()
 
 defineEmits<{
   refresh: []
-  schedule: []
   start: [job: MowJob]
   pause: [job: MowJob]
   resume: [job: MowJob]
-  cancel: [job: MowJob]
+  /** Running or paused: stops the mower's run (POST .../cancel). */
+  stop: [job: MowJob]
+  /** Not running: removes the record (DELETE). Never stops a run. */
+  delete: [job: MowJob]
 }>()
+
+// The backend gives a new job no status at all; "scheduled" is what that means.
+// A cancelled or failed job can be started again.
+const canStart = (job: MowJob) =>
+  !job.status || ['scheduled', 'idle', 'cancelled', 'failed'].includes(job.status)
 </script>
 
 <style scoped>
@@ -174,7 +204,7 @@ defineEmits<{
   background: var(--secondary-dark);
   border: 1px solid var(--primary-light);
   border-radius: 8px;
-  margin-bottom: 2rem;
+  margin-bottom: 1rem;
 }
 
 .card-header {
@@ -199,7 +229,7 @@ defineEmits<{
 
 .empty-state {
   text-align: center;
-  padding: 3rem 1rem;
+  padding: 1.5rem 0.5rem;
   color: var(--text-muted);
 }
 
@@ -319,6 +349,12 @@ defineEmits<{
   border: 1px solid var(--warning);
 }
 
+.status-idle {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+}
+
 .status-completed {
   background: rgb(var(--mint-rgb) / 0.2);
   color: var(--accent-green);
@@ -370,47 +406,19 @@ defineEmits<{
   margin-right: 1rem;
 }
 
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.history-item {
-  background: var(--primary-dark);
-  padding: 0.75rem;
+.note {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--warning);
   border-radius: 4px;
-  border-left: 3px solid var(--accent-green);
-}
-
-.history-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
-.job-name {
-  font-weight: 500;
-  color: var(--text-color);
-}
-
-.completion-time {
+  background: rgb(var(--amber-rgb) / 0.12);
+  color: var(--text);
   font-size: 0.875rem;
-  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
-
-.history-details {
-  display: flex;
-  gap: 1rem;
-  font-size: 0.875rem;
-  color: var(--text-muted);
-  flex-wrap: wrap;
-}
-
-.success-indicator {
-  color: var(--accent-green);
-}
+.note--fault { border-color: var(--danger); background: rgb(var(--danger-rgb) / 0.12); }
+.reason { margin: 0.5rem 0 0; color: var(--text-muted); font-size: 0.875rem; }
+.history-empty { color: var(--text-muted); margin: 0; }
 
 @media (max-width: 768px) {
   .job-header {
@@ -418,6 +426,8 @@ defineEmits<{
     gap: 1rem;
     align-items: stretch;
   }
+
+  .job-actions .btn { flex: 1 1 auto; }
 
   .job-info {
     flex-direction: column;

@@ -66,6 +66,12 @@
         <input v-model="showCoveragePlan" type="checkbox" @change="toggleCoveragePlan">
         Preview Coverage
       </label>
+      <span
+        v-if="coverageNote"
+        class="coverage-note"
+        role="status"
+        data-testid="coverage-unavailable"
+      >{{ coverageNote }}</span>
       <label class="follow-toggle" title="Snap new/dragged vertices to boundary">
         <input v-model="snapToBoundary" type="checkbox">
         Snap to Boundary
@@ -524,6 +530,7 @@ const followMower = ref(false);
 const gpsAccuracyMeters = ref<number | null>(null);
 const accuracyCircleLatLngs = ref<Array<[number, number]>>([]);
 const showCoveragePlan = ref(false);
+const coverageNote = ref('');
 const coverageLatLngs = ref<Array<[number, number]>>([]);
 const restPollTimer = ref<number | null>(null);
 const snapToBoundary = ref(false);
@@ -1246,6 +1253,7 @@ function recenterToMower() {
 }
 
 async function toggleCoveragePlan() {
+  coverageNote.value = '';
   if (!showCoveragePlan.value) {
     coverageLatLngs.value = [];
     return;
@@ -1257,9 +1265,10 @@ async function toggleCoveragePlan() {
     const coords: [number, number][] = (data?.plan?.geometry?.coordinates || []).map((c: number[]) => [c[1], c[0]]);
     coverageLatLngs.value = coords;
   } catch (e) {
-    // silent fail; UI remains unchanged
+    // The backend has no coverage-plan route, so say so instead of unticking silently.
     coverageLatLngs.value = [];
     showCoveragePlan.value = false;
+    coverageNote.value = 'Coverage preview is not available: the backend has no coverage-plan endpoint.';
   }
 }
 
@@ -1386,6 +1395,8 @@ function retryOriginalTiles() {
 <style>
 /* Include Leaflet base styles */
 @import url('leaflet/dist/leaflet.css');
+
+.coverage-note { color: var(--text-muted); font-size: 0.85rem; align-self: center; }
 </style>
 
 <style scoped>
