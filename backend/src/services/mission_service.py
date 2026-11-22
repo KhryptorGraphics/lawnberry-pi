@@ -70,6 +70,9 @@ class MissionService:
                 else "Mission is already running."
             )
             return MissionRefused(MissionReason.INVALID_STATE, detail)
+        unauthorized = self.nav_service.authorization_blocker()
+        if unauthorized:
+            return MissionRefused(MissionReason.NOT_AUTHORIZED, f"Cannot {verb}: {unauthorized}.")
         engine = self.nav_service.engine_blocker()
         if engine:
             return MissionRefused(MissionReason.ENGINE_NOT_RUNNING, f"Cannot {verb}: {engine}.")
@@ -135,11 +138,24 @@ class MissionService:
             raise MissionRefused(
                 MissionReason.INVALID_STATE, f"Mission is not running (it is {status.status})."
             )
+        self._pause(status, MissionReason.OPERATOR, "Paused by the operator.")
+
+    def pause_unauthorized(self, mission_id: str) -> None:
+        """Park a running mission whose tractor lost its authorisation (drive loop)."""
+        status = self.mission_statuses.get(mission_id)
+        if status is not None and status.status == "running":
+            self._pause(
+                status,
+                MissionReason.NOT_AUTHORIZED,
+                "Paused: the tractor's authorisation was revoked. Authorise it, then resume.",
+            )
+
+    def _pause(self, status: MissionStatus, reason: MissionReason, detail: str) -> None:
         status.status = "paused"
-        status.pause_reason = MissionReason.OPERATOR
-        status.reason_detail = "Paused by the operator."
+        status.pause_reason = reason
+        status.reason_detail = detail
         self._save_waypoint(status)
-        if mission_id in self.mission_tasks:
+        if status.mission_id in self.mission_tasks:
             # Pausing is handled by the navigation service by changing the mode
             self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
 

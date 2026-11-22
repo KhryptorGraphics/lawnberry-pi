@@ -132,13 +132,17 @@ async def test_clear_restores_operation_and_all_views_agree(clear_path, body, tr
 
     await _assert_views(client, latched=False)
     assert tractor.get_state().authorized is False  # clearing never re-authorizes
+    # ...so nothing moves until the operator authorises again.
+    for path in ("/api/v2/tractor/left-lever", "/api/v2/tractor/throttle"):
+        refused = (await client.post(path, json={"value": 0.4})).json()
+        assert refused == {"status": "rejected", "reason": "motors not authorized"}
+    await client.post("/api/v2/tractor/authorize")
     assert (await client.post("/api/v2/tractor/left-lever", json={"value": 0.4})).json()[
         "status"
     ] == "ok"
     assert (await client.post("/api/v2/tractor/throttle", json={"value": 0.4})).json()[
         "status"
     ] == "ok"
-    await client.post("/api/v2/tractor/authorize")
     assert (await client.post("/api/v2/tractor/blade", json={"engaged": True})).json()[
         "status"
     ] == "ok"
@@ -158,8 +162,9 @@ async def test_estop_landing_mid_lever_write_wins(tractor):
             await tractor.emergency_stop()
 
     tractor._send_pwm = send_then_estop
+    tractor.authorize()  # else the command is refused before any write
     result = await tractor.set_levers(0.7, 0.7)
-    assert result["status"] == "rejected"
+    assert result == {"status": "rejected", "reason": "emergency stop active"}
     assert tractor.left_lever.value == 0.0 and tractor.right_lever.value == 0.0
 
 

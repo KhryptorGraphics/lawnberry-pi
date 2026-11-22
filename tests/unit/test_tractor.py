@@ -144,9 +144,12 @@ async def test_emergency_stop_disengages_but_engine_runs():
     assert s.state.engine == EngineState.RUNNING  # engine keeps running
     assert s.state.authorized is False
 
-    # commands are rejected until the emergency is cleared
-    assert (await s.set_left_lever(0.5))["status"] == "rejected"
+    # commands are rejected until the emergency is cleared AND the operator
+    # authorises again: clearing the stop does not restore authorisation
+    assert (await s.set_left_lever(0.5))["reason"] == "emergency stop active"
     await s.clear_emergency()
+    assert (await s.set_left_lever(0.5))["reason"] == "motors not authorized"
+    s.authorize()
     assert (await s.set_left_lever(0.5))["status"] == "ok"
 
 

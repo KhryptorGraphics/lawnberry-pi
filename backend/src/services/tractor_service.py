@@ -10,6 +10,12 @@ the standard interlocks:
   the keepalive stops arriving (link loss, closed tab), at the maximum crank
   time, on an E-stop, or when an interlock stops holding. A rest time is
   enforced between cranks.
+- **Authorisation gates motion**: a lever command off neutral, a throttle
+  command above idle, blade-on and the starter are refused until the operator
+  authorises. The safe direction (levers to neutral, throttle to idle, blade
+  off, starter release, revoke, E-stop) never needs it. An E-stop revokes it and
+  clearing the stop does not restore it; ``revoke_and_stop`` also neutralises
+  the levers.
 - **Blade/PTO**: engages only with the engine running and not in reverse;
   commanding both levers back into reverse auto-disengages the blade (Reverse
   Operation System). Reverse is deliberately both levers back together -- a
@@ -64,6 +70,7 @@ logger = logging.getLogger(__name__)
 # Command names used in TractorInterlock.blocks.
 ALL_COMMANDS = ["levers", "throttle", "blade_on", "starter", "authorize", "clear_emergency"]
 PLATFORM_DISABLED = "Tractor platform is disabled in config/tractor.yaml (enabled: false)"
+NOT_AUTHORIZED = "motors not authorized"
 TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
 
 
@@ -269,9 +276,11 @@ class TractorControlService:
                 "authorized",
                 "Authorised",
                 st.authorized,
-                ["blade_on", "starter"],
-                "authorised (the levers and throttle are not gated by this)",
-                "motors not authorized",
+                # Motion only: levers to neutral and throttle to idle are the
+                # safe direction and are never refused by this gate (_blocker).
+                ["levers", "throttle", "blade_on", "starter"],
+                "authorised: levers, throttle, blade-on and the starter are allowed",
+                NOT_AUTHORIZED,
             ),
             gate(
                 "blade_off",
@@ -334,10 +343,16 @@ class TractorControlService:
             ),
         ]
 
-    def _blocker(self, command: str) -> tuple[TractorInterlock, str] | None:
-        """The first unmet gate that blocks ``command`` at this service, with its refusal."""
+    def _blocker(self, command: str, *, safe: bool = False) -> tuple[TractorInterlock, str] | None:
+        """The first unmet gate that blocks ``command`` at this service, with its refusal.
+
+        ``safe`` marks a command in the safe direction (levers to neutral,
+        throttle to idle): authorisation gates motion, so it does not block those.
+        """
         for item, refusal in self._gates():
             if item.id == "platform_enabled":  # route-level; see _gates
+                continue
+            if safe and item.id == "authorized":
                 continue
             if item.state is GateState.UNMET and command in item.blocks:
                 return item, refusal
@@ -382,6 +397,20 @@ class TractorControlService:
         self._touch()
         self._end_crank("revoked")
 
+    async def revoke_and_stop(self, source: str = "operator") -> list[str]:
+        """Revoke, then both levers to neutral; returns the levers not confirmed.
+
+        Authorisation gates motion, so a mower that loses it must not keep
+        driving on the last lever command. Throttle and blade are left alone.
+        """
+        self.revoke()
+        failed = await self._run_to_completion(self._servos_neutral(("left_lever", "right_lever")))
+        self._touch()
+        self._notify("levers", source, left=self.state.left_lever, right=self.state.right_lever)
+        if failed:
+            logger.error("Tractor revoke: neutral NOT CONFIRMED for: %s", ", ".join(failed))
+        return failed
+
     def _reject(self, reason: str) -> dict[str, Any]:
         self.state.interlock_reason = reason
         self.state.last_updated = datetime.now(UTC)
@@ -422,7 +451,8 @@ class TractorControlService:
         e-stop guard and the reverse-entry blade auto-disengage exist in
         exactly one place instead of being duplicated per entry point.
         """
-        blocker = self._blocker("levers")
+        neutral = abs(left) <= LEVER_NEUTRAL_EPS and abs(right) <= LEVER_NEUTRAL_EPS
+        blocker = self._blocker("levers", safe=neutral)
         if blocker is not None:
             return self._reject(blocker[1])
         # Reverse Operation System: if this command would put both levers back
@@ -441,6 +471,10 @@ class TractorControlService:
             await self._apply_servo(self.left_lever, 0.0, "left_lever")
             await self._apply_servo(self.right_lever, 0.0, "right_lever")
             return self._reject("emergency stop active")
+        if not neutral and not self.state.authorized:  # revoked mid-write: neutral wins
+            await self._apply_servo(self.left_lever, 0.0, "left_lever")
+            await self._apply_servo(self.right_lever, 0.0, "right_lever")
+            return self._reject(NOT_AUTHORIZED)
         self._notify("levers", source, left=self.state.left_lever, right=self.state.right_lever)
         return self._ok(
             left_lever=self.state.left_lever,
@@ -455,13 +489,17 @@ class TractorControlService:
         return await self.set_levers(self.state.left_lever, value, source=source)
 
     async def set_throttle(self, value: float, source: str = "operator") -> dict[str, Any]:
-        blocker = self._blocker("throttle")
+        idle = value <= 0.0
+        blocker = self._blocker("throttle", safe=idle)
         if blocker is not None:
             return self._reject(blocker[1])
         await self._apply_servo(self.throttle, value, "throttle")
         if self.state.emergency_stop_active:  # E-stop landed mid-write: idle wins
             await self._apply_servo(self.throttle, 0.0, "throttle")
             return self._reject("emergency stop active")
+        if not idle and not self.state.authorized:  # revoked mid-write: idle wins
+            await self._apply_servo(self.throttle, 0.0, "throttle")
+            return self._reject(NOT_AUTHORIZED)
         self._notify("throttle", source, throttle=self.state.throttle)
         return self._ok(throttle=self.state.throttle)
 
@@ -645,18 +683,17 @@ class TractorControlService:
             self.state.blade_engaged = False
         return failed
 
-    async def _servos_neutral(self) -> list[str]:
+    async def _servos_neutral(
+        self, names: tuple[str, ...] = ("left_lever", "right_lever", "throttle")
+    ) -> list[str]:
         """Both levers to neutral and the throttle to idle; returns the ones that failed.
 
         Writes straight to the bus (not through ``set_levers``, which refuses
         while latched). Each write has its own timeout and one retry.
         """
         failed: list[str] = []
-        for name, actuator in (
-            ("left_lever", self.left_lever),
-            ("right_lever", self.right_lever),
-            ("throttle", self.throttle),
-        ):
+        for name in names:
+            actuator: ServoActuator = getattr(self, name)
             for attempt in (1, 2):
                 try:
                     await asyncio.wait_for(

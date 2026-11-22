@@ -66,8 +66,8 @@ def test_interlock_list_names_what_the_service_enforces():
     for item in items.values():
         assert item.label and item.detail
         assert item.met is (item.state == "met")
-    # Authorization gates the blade and the starter only; the levers are not gated by it.
-    assert items["authorized"].blocks == ["blade_on", "starter"]
+    # Authorisation gates motion too (a lever off neutral, throttle above idle).
+    assert items["authorized"].blocks == ["levers", "throttle", "blade_on", "starter"]
     assert "levers" in items["estop_clear"].blocks and "throttle" in items["estop_clear"].blocks
 
 

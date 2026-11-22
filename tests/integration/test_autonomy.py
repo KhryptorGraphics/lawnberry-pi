@@ -154,6 +154,7 @@ async def test_a_refused_job_start_is_not_recorded_as_running(_data_dir):
 @pytest.mark.asyncio
 async def test_a_job_start_with_the_engine_off_is_refused(monkeypatch):
     tractor = TractorControlService(config={"enabled": True})  # engine mark: off
+    tractor.authorize()  # so the engine, not the authorisation, is the refusal
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     async with await _client() as client:
         job_id = await _new_job(client)

@@ -119,8 +119,19 @@ async def tractor_authorize() -> dict[str, Any]:
 
 @router.post("/tractor/revoke")
 async def tractor_revoke() -> dict[str, Any]:
-    """Safe direction: always accepted, also on a disabled platform."""
-    get_tractor_service().revoke()
+    """Safe direction: always accepted, also on a disabled platform.
+
+    Also brings both drive levers to neutral: authorisation gates motion.
+    Answers 500 (authorisation is revoked all the same) when a lever write
+    could not be confirmed.
+    """
+    failed = await get_tractor_service().revoke_and_stop()
+    if failed:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Authorisation revoked, but neutral not confirmed for: {', '.join(failed)}. "
+            "Treat the mower as still moving and stop it at the machine.",
+        )
     return {"status": "revoked"}
 
 

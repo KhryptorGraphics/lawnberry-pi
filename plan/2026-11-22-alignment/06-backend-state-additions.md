@@ -56,7 +56,7 @@ Representation chosen for a protection that is not working: **`state: "inactive"
 |---|---|---|---|
 | `platform_enabled` | all six | `enabled: true` in `config/tractor.yaml` | Enforced by the routes (HTTP 503), not by the service. |
 | `estop_clear` | `levers`, `throttle`, `blade_on`, `starter` | the shared E-stop latch is clear | |
-| `authorized` | `blade_on`, `starter` | `authorized` is true | The levers and throttle are NOT gated by authorisation. That is what the code does. |
+| `authorized` | `levers`, `throttle`, `blade_on`, `starter` | `authorized` is true | Gates motion: a lever command off neutral (beyond ±0.05) and a throttle command above idle (> 0) are refused with `"motors not authorized"`. Levers to neutral and throttle to idle are the safe direction and are never refused by this gate. `POST /tractor/revoke` also writes both levers to neutral (500 if a write is not confirmed). An E-stop revokes authorisation and clearing it does not restore it, so nothing moves after a clear until the operator authorises again. |
 | `blade_off` | `starter` | blade/PTO off | `inactive` if `require_blade_off_to_start: false`. |
 | `levers_neutral` | `starter` | both levers within ±0.05 | `inactive` if `require_levers_neutral_to_start: false`. |
 | `crank_rest` | `starter` | `rest_remaining_s == 0` | |
@@ -156,10 +156,12 @@ The backend logs one WARNING at startup when that is the case.
       "state": "met",
       "met": true,
       "blocks": [
+        "levers",
+        "throttle",
         "blade_on",
         "starter"
       ],
-      "detail": "authorised (the levers and throttle are not gated by this)"
+      "detail": "authorised: levers, throttle, blade-on and the starter are allowed"
     },
     {
       "id": "blade_off",
@@ -400,11 +402,11 @@ The relaxed stale-guard in the frontend can be tightened again.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `pause_reason` | `MissionReason \| null` | Why it is paused: `operator`, `estop`, `geofence` (a geofence-breach stop), or `resume_refused` (the last resume was refused; the mission is still paused). Null when not paused. |
+| `pause_reason` | `MissionReason \| null` | Why it is paused: `operator`, `estop`, `geofence` (a geofence-breach stop), `not_authorized` (the tractor's authorisation was revoked while it drove; the levers were brought to neutral), or `resume_refused` (the last resume was refused; the mission is still paused). Null when not paused. |
 | `failure_reason` | `MissionReason \| null` | Why it failed: `engine_not_running` or `error`. |
 | `reason_detail` | `string \| null` | The sentence for the operator. |
 
-`MissionReason`: `estop`, `operator`, `engine_not_running`, `geofence`, `resume_refused`,
+`MissionReason`: `estop`, `operator`, `engine_not_running`, `not_authorized`, `geofence`, `resume_refused`,
 `invalid_state`, `error`. `invalid_state` only appears in a 409 body (wrong state for the action:
 pause of a mission that is not running, a second start, a resume while the loop is still stopping).
 
@@ -423,6 +425,8 @@ Before, every error was a 404. `detail` is still a string.
 `start` and `resume` now refuse synchronously (409), before any state changes, when:
 
 - the E-stop is latched (`estop`);
+- an enabled tractor is not authorised (`not_authorized`). Autonomy never authorises by itself;
+  the AI drive loop refuses to start, and halts, on the same condition;
 - the engine is not marked running on an enabled tractor (`engine_not_running`). Before, `start`
   answered 200 and the mission failed a moment later inside its task;
 - the path cannot be shown to be inside the saved zones (`geofence`): no boundary saved, the map

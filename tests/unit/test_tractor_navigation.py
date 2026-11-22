@@ -19,6 +19,7 @@ from backend.src.services.navigation_service import NavigationService
 class _FakeTractorState:
     def __init__(self, engine_running: bool):
         self.engine_running = engine_running
+        self.authorized = True  # these tests are about the drive math, not the gate
 
 
 class _FakeTractor:

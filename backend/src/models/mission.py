@@ -10,6 +10,7 @@ class MissionReason(StrEnum):
     ESTOP = "estop"
     OPERATOR = "operator"
     ENGINE_NOT_RUNNING = "engine_not_running"
+    NOT_AUTHORIZED = "not_authorized"  # the tractor is not authorised (or was revoked)
     GEOFENCE = "geofence"  # boundary/exclusion check, or a geofence breach
     RESUME_REFUSED = "resume_refused"
     INVALID_STATE = "invalid_state"  # refusals only: wrong state for the action

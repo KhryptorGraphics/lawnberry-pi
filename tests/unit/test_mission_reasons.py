@@ -15,7 +15,8 @@ import pytest
 
 from backend.src.main import app
 from backend.src.models import NavigationMode, Position
-from backend.src.models.mission import MissionWaypoint
+from backend.src.models.action_prediction import ActionPrediction
+from backend.src.models.mission import MissionReason, MissionWaypoint
 from backend.src.models.navigation_state import NavigationState, Waypoint
 from backend.src.safety.estop_handler import latch_estop, unlatch_estop
 from backend.src.services import mission_service as mission_module
@@ -351,3 +352,72 @@ async def test_routes_answer_409_with_the_reason_for_a_refusal(client, rig):
     assert (await client.post(f"/api/v2/missions/{mission.id}/pause")).status_code == 200
     status = (await client.get(f"/api/v2/missions/{mission.id}/status")).json()
     assert status["status"] == "paused" and status["pause_reason"] == "operator"
+
+
+# ---------------------- authorisation gates autonomy ----------------------
+
+
+async def test_mission_start_is_refused_when_not_authorised(rig, client):
+    missions, _nav, tractor = rig
+    tractor.revoke()
+    mission = await missions.create_mission("m", _wps(INSIDE))
+
+    with pytest.raises(MissionRefused) as info:
+        await missions.start_mission(mission.id)
+    assert info.value.reason == MissionReason.NOT_AUTHORIZED
+    assert missions.mission_statuses[mission.id].status == "idle"
+    assert tractor.state.authorized is False  # never auto-authorises
+
+    resp = await client.post(f"/api/v2/missions/{mission.id}/start")
+    assert resp.status_code == 409 and "not authorised" in resp.text
+
+
+async def test_revoke_mid_mission_pauses_it_with_a_reason(started):
+    missions, mission, _nav, tractor = started
+    await asyncio.sleep(0.05)
+    assert tractor.state.left_lever != 0.0  # it is driving
+
+    await tractor.revoke_and_stop()
+    await _loop_exit(missions, mission)
+
+    status = missions.mission_statuses[mission.id]
+    assert status.status == "paused"
+    assert status.pause_reason == MissionReason.NOT_AUTHORIZED and status.reason_detail
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+
+    with pytest.raises(MissionRefused) as info:
+        await missions.resume_mission(mission.id)
+    assert info.value.reason == MissionReason.NOT_AUTHORIZED
+    assert missions.mission_statuses[mission.id].status == "paused"
+
+    tractor.authorize()
+    await missions.resume_mission(mission.id)
+    assert missions.mission_statuses[mission.id].status == "running"
+
+
+async def test_operator_pause_stops_the_levers_without_authorisation(started):
+    """The soft stop is a neutral command: it must not need authorisation."""
+    missions, mission, nav, tractor = started
+    await asyncio.sleep(0.05)
+    tractor.revoke()  # flag only: the levers are still where the mission put them
+    await nav._stop_platform()
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+
+
+# ------------------------------- AI drive -------------------------------
+
+
+async def test_ai_drive_needs_authorisation(rig):
+    _missions, nav, tractor = rig
+    tractor.revoke()
+    assert await nav.start_ai_navigation() is False
+    assert nav.navigation_state.navigation_mode != NavigationMode.AI
+
+    # Revoked while the loop is live: nothing is applied and AI mode ends, so
+    # authorising again cannot restart the motion by itself.
+    nav.navigation_state.navigation_mode = NavigationMode.AI
+    nav.navigation_state.target_velocity = 1.0
+    prediction = ActionPrediction(steering=0.0, throttle=0.5, blade=False, confidence=0.1)
+    assert await nav.apply_ai_prediction(prediction) is False
+    assert nav.navigation_state.navigation_mode == NavigationMode.MANUAL
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)

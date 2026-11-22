@@ -96,9 +96,9 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
   Disengaging never asks.
 - **Locks on the page**. Levers, throttle and blade-on are disabled when there is no state, the
   platform is disabled, telemetry is stale, the E-stop is latched, or the mower is not authorised.
-  The last of these is a dashboard rule only: the backend does not require authorisation for lever
-  or throttle commands (it requires it for blade-on and the starter). See `tractor-platform.md`
-  "Open decisions".
+  The backend enforces the last of these too: without authorisation it refuses a lever command
+  off neutral, a throttle command above idle, blade-on and the starter. See `tractor-platform.md`
+  "Open decisions", item 15.
 - **Mark engine off** releases the starter, drops the blade and sets the software engine mark to
   off. It does not stop the engine.
 

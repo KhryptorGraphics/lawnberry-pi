@@ -213,6 +213,7 @@ async def test_real_tractor_hook_feeds_capture(tmp_path: Path) -> None:
         command_interval=0.005,
     )
     await svc.start_session("s4")
+    tractor.authorize()  # levers and throttle are refused without it
     await tractor.apply(
         TractorCommand(left_lever=0.3, right_lever=0.5, throttle=0.2), source="teleop"
     )

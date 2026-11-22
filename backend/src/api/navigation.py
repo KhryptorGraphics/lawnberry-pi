@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..core.robot_state_manager import get_robot_state_manager
+from ..core.simulation import is_simulation_mode
 from ..models.geofence import Geofence, LatLng
 from ..models.robot_state import NavigationMode
 from ..nav.geoutils import haversine_m, point_in_polygon
@@ -24,6 +25,12 @@ _waypoint_reached: bool | None = None
 _current_waypoint_id: str | None = None
 
 
+def _require_simulation() -> None:
+    """The debug routes fake the position and the geofence: SIM_MODE only."""
+    if not is_simulation_mode():
+        raise HTTPException(status_code=404, detail="Not found")
+
+
 class GPSInject(BaseModel):
     latitude: float
     longitude: float
@@ -33,6 +40,7 @@ class GPSInject(BaseModel):
 @router.post("/api/v2/debug/gps/inject")
 async def debug_gps_inject(pos: GPSInject):
     global _debug_position
+    _require_simulation()
     _debug_position = {
         "latitude": pos.latitude,
         "longitude": pos.longitude,
@@ -58,6 +66,7 @@ class GeofenceIn(BaseModel):
 @router.post("/api/v2/debug/geofence")
 async def debug_geofence_set(f: GeofenceIn):
     global _active_geofence
+    _require_simulation()
     _active_geofence = Geofence(
         geofence_id=f.geofence_id,
         boundary=f.boundary,

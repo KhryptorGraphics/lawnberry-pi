@@ -2,7 +2,7 @@
  * Is tilt protection actually able to act? The safety chain trips the E-stop on
  * a tilt reading, so a reading that is missing or a constant zero means the
  * cutoff can never fire. The IMU driver does not read the sensor yet
- * (01-requirements-register.md IMU-01: a stub that returns constant 0/0/0), so
+ * (01-requirements-register.md IMU-01: it returns no reading, not zeros), so
  * this is the normal state on today's hardware, and it must be said out loud.
  *
  * roll/pitch come from the `telemetry.sensors` topic (useSafetyChain).

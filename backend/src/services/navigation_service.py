@@ -191,6 +191,18 @@ class NavigationService:
             return "the engine is not running (crank it with the press-and-hold starter first)"
         return None
 
+    def authorization_blocker(self) -> str | None:
+        """Why autonomy may not drive now for lack of authorisation; None when it may.
+
+        Authorisation is the operator's act: autonomy checks it and never sets it.
+        """
+        from .tractor_service import get_tractor_service
+
+        tractor = get_tractor_service()
+        if tractor.enabled and not tractor.state.authorized:
+            return "the tractor is not authorised (authorise it on the Tractor page first)"
+        return None
+
     def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
         """Why a mission may not be driven from waypoint ``index`` on; None when it may.
 
@@ -347,10 +359,6 @@ class NavigationService:
         # The blade/PTO is driven per tick below through tractor.apply()'s
         # blade_engaged field; there is no other blade actuator.
         while True:
-            if not self.navigation_state.current_position:
-                await asyncio.sleep(0.5)
-                continue
-
             # Check for interruptions (pause/abort)
             mission_id = next(
                 (
@@ -366,6 +374,19 @@ class NavigationService:
                     logger.info("Waypoint navigation interrupted.")
                     await self._stop_platform()
                     return
+
+            if self.authorization_blocker():
+                # Revoked mid-mission: neutral levers, and the mission is paused
+                # so that authorising again does not restart the motion.
+                logger.warning("Tractor authorisation lost; pausing waypoint navigation.")
+                await self._stop_platform()
+                if mission_id:
+                    mission_service.pause_unauthorized(mission_id)
+                return
+
+            if not self.navigation_state.current_position:
+                await asyncio.sleep(0.5)
+                continue
 
             distance_to_target = self.path_planner.calculate_distance(
                 self.navigation_state.current_position, target_pos
@@ -764,6 +785,10 @@ class NavigationService:
         if estop_active():
             logger.error("Refusing AI navigation: emergency stop active")
             return False
+        unauthorized = self.authorization_blocker()
+        if unauthorized:
+            logger.error("Refusing AI navigation: %s", unauthorized)
+            return False
 
         ai_service = get_ai_inference_service()
 
@@ -837,6 +862,10 @@ class NavigationService:
             while self.navigation_state.navigation_mode == NavigationMode.AI:
                 loop_start = time.perf_counter()
                 try:
+                    if self.authorization_blocker():  # also on ticks with no frame
+                        await self._stop_platform()
+                        self.halt_for_estop()
+                        continue
                     frame = await recorder.capture_frame()
                     if frame is not None:
                         snapshot = self._coverage.snapshot() if self._coverage is not None else None
@@ -942,6 +971,14 @@ class NavigationService:
             NavigationMode.AI,
             NavigationMode.AI_ASSISTED,
         ):
+            return False
+
+        if self.authorization_blocker():
+            # Revoked while the loop is live: neutral levers and leave AI mode,
+            # so that authorising again does not restart the motion.
+            logger.warning("Tractor authorisation lost - stopping AI navigation")
+            await self._stop_platform()
+            self.halt_for_estop()
             return False
 
         # Check confidence threshold

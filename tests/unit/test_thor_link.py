@@ -129,7 +129,8 @@ async def test_held_mower_moved_elsewhere_is_reneutralised():
     link, tractor = _svc(clock)
     tractor.state.engine = EngineState.RUNNING
     await link.tick()
-    await tractor.set_levers(0.4, 0.4)
+    tractor.authorize()
+    assert (await tractor.set_levers(0.4, 0.4))["status"] == "ok"
     await link.tick()
     assert tractor.state.left_lever == 0.0 and tractor.state.right_lever == 0.0
 
