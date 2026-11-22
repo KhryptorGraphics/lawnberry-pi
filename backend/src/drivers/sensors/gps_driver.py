@@ -31,6 +31,18 @@ from ..base import HardwareDriver
 logger = logging.getLogger(__name__)
 
 
+def is_port_url(dev: str | None) -> bool:
+    """True for a pyserial URL such as ``socket://host:port`` rather than a device node."""
+    return bool(dev) and "://" in dev
+
+
+def open_port(serial_mod: Any, dev: str, baud: int) -> Any:
+    """Open a device node, or a pyserial URL (baud does not apply to a network feed)."""
+    if is_port_url(dev):
+        return serial_mod.serial_for_url(dev, timeout=0.25)
+    return serial_mod.Serial(dev, baud, timeout=0.25)
+
+
 @dataclass
 class GPSDriverConfig:
     mode: GpsMode = GpsMode.NEO8M_UART
@@ -212,13 +224,18 @@ class GPSDriver(HardwareDriver):
                     for p in glob.glob(pat):
                         if p not in candidates:
                             candidates.append(p)
+                # A network feed (e.g. socket://127.0.0.1:5015 from a str2str bridge) means another
+                # process owns the receiver's serial port. Never fall back to the raw port then:
+                # a second reader steals bytes and corrupts every reader's NMEA.
+                if is_port_url(env_dev):
+                    candidates = [env_dev]
 
                 last_open_error: Exception | None = None
                 opened_but_no_nmea = False
                 for dev in candidates:
                     for baud in self._baud_candidates:
                         try:
-                            ser = serial.Serial(dev, baud, timeout=0.25)  # type: ignore
+                            ser = open_port(serial, dev, baud)
                             # Try a few reads to confirm NMEA stream presence
                             has_nmea = False
                             for _ in range(3):

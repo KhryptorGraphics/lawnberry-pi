@@ -72,3 +72,27 @@ def test_gps_driver_fix_quality_mapping_handles_unknown():
     assert drv._map_fix_quality(5) == "RTK_FLOAT"
     # Unknown codes should return None
     assert drv._map_fix_quality(42) is None
+
+
+class _FakeSerialModule:
+    def __init__(self):
+        self.calls = []
+
+    def Serial(self, dev, baud, timeout):  # noqa: N802 - mirrors pyserial
+        self.calls.append(("serial", dev, baud))
+        return "tty"
+
+    def serial_for_url(self, url, timeout):
+        self.calls.append(("url", url))
+        return "net"
+
+
+def test_a_network_feed_is_opened_by_url_and_a_device_node_by_serial():
+    from backend.src.drivers.sensors.gps_driver import is_port_url, open_port
+
+    fake = _FakeSerialModule()
+    assert open_port(fake, "socket://127.0.0.1:5015", 115200) == "net"
+    assert open_port(fake, "/dev/ttyAMA0", 115200) == "tty"
+    assert fake.calls == [("url", "socket://127.0.0.1:5015"), ("serial", "/dev/ttyAMA0", 115200)]
+    assert is_port_url("socket://127.0.0.1:5015") and not is_port_url("/dev/ttyAMA0")
+    assert not is_port_url(None)
