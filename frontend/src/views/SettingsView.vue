@@ -5,6 +5,13 @@
       <p class="text-muted">System configuration and preferences</p>
     </div>
     
+    <!-- A failed load stays on screen until it succeeds: a toast that fades is not a state. -->
+    <div v-if="loadError" class="notice notice--fault" role="alert" data-testid="settings-load-error">
+      <strong>{{ loadError }}</strong>
+      The fields below show defaults, not what is saved on the mower, so do not save from this page until it loads.
+      <button type="button" class="btn btn-secondary" data-testid="settings-retry" @click="loadAllSettings">Retry</button>
+    </div>
+
     <!-- Settings Tabs -->
     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
       <button 
@@ -94,6 +101,40 @@
           </button>
         </div>
       </div>
+
+      <!-- The backend's own profile (GET /api/v2/settings). Read here, not edited here. -->
+      <div class="card" data-testid="backend-profile">
+        <div class="card-header">
+          <h3>Backend profile (read only)</h3>
+        </div>
+        <div class="card-body">
+          <p v-if="profileError" class="notice notice--fault" role="alert" data-testid="profile-error">
+            <strong>Could not read the backend profile ({{ profileError }}).</strong>
+            <button type="button" class="btn btn-secondary" @click="loadProfile">Retry</button>
+          </p>
+          <p v-else-if="!profile" class="text-muted" role="status">Reading the backend profile…</p>
+          <dl v-else class="profile">
+            <dt>Profile version</dt><dd>{{ profile.profile_version ?? 'not reported' }}</dd>
+            <dt>Platform</dt><dd>{{ profile.hardware?.platform ?? 'not reported' }}</dd>
+            <dt>AI accelerator</dt><dd>{{ profile.hardware?.ai_accelerator ?? profile.ai_acceleration ?? 'not reported' }}</dd>
+            <dt>Hostname</dt><dd>{{ profile.network?.hostname ?? 'not reported' }}</dd>
+            <dt>Backend port</dt><dd>{{ profile.network?.backend_port ?? 'not reported' }}</dd>
+            <dt>Telemetry rate</dt><dd>{{ profile.telemetry?.cadence_hz !== undefined ? `${profile.telemetry.cadence_hz} Hz` : 'not reported' }}</dd>
+            <dt>Latency targets</dt>
+            <dd>
+              <template v-if="profile.telemetry?.latency_targets">
+                Pi 5 {{ profile.telemetry.latency_targets.pi5_ms }} ms, Pi 4B {{ profile.telemetry.latency_targets.pi4b_ms }} ms
+              </template>
+              <template v-else>not reported</template>
+            </dd>
+            <dt>Simulation mode</dt>
+            <dd data-testid="profile-sim">{{ profile.simulation_mode === undefined ? 'not reported' : profile.simulation_mode ? 'ON: data is simulated' : 'off: real hardware' }}</dd>
+          </dl>
+          <p class="hint">
+            These come from the backend's settings profile and are set on the mower, not from this page.
+          </p>
+        </div>
+      </div>
     </div>
     
     <!-- Security Settings -->
@@ -109,6 +150,14 @@
           <h3>Security Settings</h3>
         </div>
         <div class="card-body">
+          <p class="notice notice--warn" data-testid="security-unapplied">
+            <strong>Saved, but not applied.</strong>
+            Authentication is off for this deployment by owner decision. The backend reads the sign-in level
+            from a key named <code>level</code> (password_only, password_totp, ...), and this page writes
+            <code>auth_level</code>, so the level below changes nothing. The sign-in code uses its own built-in
+            session settings (60-minute sessions) and does not load the timeout, HTTPS or auto-lock fields from the
+            saved file.
+          </p>
           <div class="form-group">
             <label for="auth-level">Authentication Level</label>
             <select id="auth-level" v-model="securitySettings.auth_level" class="form-control">
@@ -185,6 +234,12 @@
           <h3>Remote Access Settings</h3>
         </div>
         <div class="card-body">
+          <p class="notice notice--warn" data-testid="remote-unapplied">
+            <strong>Saved, but it does not start or stop anything.</strong>
+            The backend keeps these in its settings file under a key named <code>provider</code>, and this page
+            writes <code>method</code>. Remote access itself runs from <code>config/remote_access.json</code> on the
+            mower, so changing this page does not open or close a tunnel.
+          </p>
           <div class="form-group">
             <label for="remote-method">Remote Access Method</label>
             <select id="remote-method" v-model="remoteSettings.method" class="form-control">
@@ -406,6 +461,7 @@ import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
 import { usePreferencesStore } from '@/stores/preferences'
 import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
+import { failureMessage } from '@/utils/apiError'
 
 const api = useApiService()
 const toast = useToastStore()
@@ -417,6 +473,29 @@ const activeTab = ref('system')
 const saving = ref(false)
 const saveMessage = ref('')
 const saveSuccess = ref(false)
+const loadError = ref<string | null>(null)
+
+// GET /api/v2/settings: the backend's own profile, read-only here.
+interface BackendProfile {
+  profile_version?: string
+  hardware?: { platform?: string; ai_accelerator?: string }
+  network?: { hostname?: string; backend_port?: number }
+  telemetry?: { cadence_hz?: number; latency_targets?: { pi5_ms?: number; pi4b_ms?: number } }
+  simulation_mode?: boolean
+  ai_acceleration?: string
+}
+const profile = ref<BackendProfile | null>(null)
+const profileError = ref<string | null>(null)
+async function loadProfile() {
+  try {
+    const body = (await api.get('/api/v2/settings')).data
+    if (!body || typeof body !== 'object') throw new Error('not a settings profile')
+    profile.value = body
+    profileError.value = null
+  } catch (e) {
+    profileError.value = failureMessage(e, 'Backend profile').replace(/^Backend profile: /, '')
+  }
+}
 
 // Tabs configuration
 const tabs = [
@@ -602,10 +681,11 @@ async function loadAllSettings() {
     if (needsAutoDetect) {
       await maybeApplyDetectedTimezone()
     }
+    loadError.value = null
     toast.show('Settings loaded', 'info', 2000)
   } catch (error) {
     console.error('Failed to load settings:', error)
-    showMessage('Failed to load settings', false)
+    loadError.value = failureMessage(error, 'Could not load the saved settings')
     toast.show('Failed to load settings', 'error', 4000)
   }
 }
@@ -656,8 +736,10 @@ async function saveSettings(endpoint: string, data: any) {
     toast.show('Settings saved', 'success', 2500)
   } catch (error) {
     console.error('Failed to save settings:', error)
-    showMessage('Failed to save settings', false)
-    toast.show('Failed to save settings', 'error', 4000)
+    // The backend's own reason (for example "Unsupported map provider: none"), not a bare "failed".
+    const why = failureMessage(error, 'Settings not saved')
+    showMessage(why, false)
+    toast.show(why, 'error', 6000)
   } finally {
     saving.value = false
   }
@@ -671,8 +753,9 @@ function showMessage(message: string, success: boolean) {
   }, 3000)
 }
 
-onMounted(() => {
-  loadAllSettings()
+onMounted(async () => {
+  await loadAllSettings()
+  await loadProfile()
 })
 
 function onTabKeydown(e: KeyboardEvent, idx: number) {
@@ -901,5 +984,26 @@ function onTabKeydown(e: KeyboardEvent, idx: number) {
     padding-top: 1rem;
     margin-top: 1rem;
   }
+}
+
+.notice {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.notice--fault { border-color: var(--danger); background: rgb(var(--danger-rgb) / 0.12); }
+.notice--warn { border-color: var(--warning); background: rgb(var(--amber-rgb) / 0.12); }
+.notice .btn { margin-left: 0.75rem; }
+.notice code { font-family: var(--font-mono); }
+.profile { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0 0 1rem; }
+.profile dt { color: var(--text-muted); }
+.profile dd { margin: 0; overflow-wrap: anywhere; }
+.hint { color: var(--text-muted); font-size: var(--text-label); }
+@media (max-width: 480px) {
+  .profile { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .profile dd { margin-bottom: 0.5rem; }
 }
 </style>

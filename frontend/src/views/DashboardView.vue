@@ -31,8 +31,7 @@
       />
       <PowerCard
         v-else
-        :battery-icon-class="batteryIconClass"
-        :battery-bar-class="batteryBarClass"
+        :reading="batteryReading"
         :battery-level-display="batteryLevelDisplay"
         :battery-voltage-display="batteryVoltageDisplay"
         :battery-current-display="batteryCurrentDisplay"
@@ -110,7 +109,9 @@ import { systemApi, telemetryApi, weatherApi, maintenanceApi } from '@/services/
 import { useWebSocket } from '@/services/websocket'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useSystemStore } from '@/stores/system'
-import PowerCard from '@/components/dashboard/PowerCard.vue'
+import { usePowerStore } from '@/stores/power'
+import { powerChannelView } from '@/utils/controllerView'
+import PowerCard, { type BatteryReading } from '@/components/dashboard/PowerCard.vue'
 import EngineCard from '@/components/dashboard/EngineCard.vue'
 import StatusCard from '@/components/dashboard/StatusCard.vue'
 import SpeedCard from '@/components/dashboard/SpeedCard.vue'
@@ -170,8 +171,13 @@ const gpsHdop = ref<number | null>(null)
 const gpsSatellites = ref<number | null>(null)
 const gpsRtkStatus = ref<string | null>(null)
 
-const batteryLevel = ref(0)
-const batteryVoltage = ref(0)
+// null is "no reading", never 0: the backend reports 0.0 V and 0.0 % when it has none.
+const batteryLevel = ref<number | null>(null)
+const batteryVoltage = ref<number | null>(null)
+// telemetry.power says the last INA3221 read failed and these are the last good numbers
+// (06-backend-state-additions.md section 7). null: not said.
+const batteryHeld = ref<boolean | null>(null)
+const batteryHeldAgeS = ref<number | null>(null)
 const batteryCurrent = ref<number | null>(null)
 const batteryPower = ref<number | null>(null)
 const batteryChargeState = ref<string | null>(null)
@@ -255,20 +261,8 @@ const gpsAccuracySummary = computed(() => {
   return `Accuracy ±${gpsAccuracyDisplay.value} ${gpsAccuracyUnit.value}`
 })
 
-const batteryIconClass = computed(() => {
-  if (batteryLevel.value > 50) return 'battery-high'
-  if (batteryLevel.value > 20) return 'battery-medium'
-  return 'battery-low'
-})
-
-const batteryBarClass = computed(() => {
-  if (batteryLevel.value > 50) return 'battery-good'
-  if (batteryLevel.value > 20) return 'battery-warning'
-  return 'battery-critical'
-})
-
-const batteryLevelDisplay = computed(() => batteryLevel.value.toFixed(1))
-const batteryVoltageDisplay = computed(() => batteryVoltage.value.toFixed(1))
+const batteryLevelDisplay = computed(() => (batteryLevel.value === null ? '--' : batteryLevel.value.toFixed(1)))
+const batteryVoltageDisplay = computed(() => (batteryVoltage.value === null ? '--' : batteryVoltage.value.toFixed(1)))
 const batteryCurrentDisplay = computed(() => {
   if (batteryCurrent.value === null || Number.isNaN(batteryCurrent.value)) return '--'
   const val = batteryCurrent.value
@@ -280,6 +274,80 @@ const batteryPowerDisplay = computed(() => {
   return Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(1)
 })
 const batteryChargeStateDisplay = computed(() => batteryChargeState.value ? batteryChargeState.value.toUpperCase() : 'UNKNOWN')
+
+// --- what the battery card may claim about its own reading ---------------------
+// GET /power/channels says whether channel 3 is measured, simulated or unavailable,
+// and how old the last read is. The numbers still come from the telemetry feeds.
+const power = usePowerStore()
+const batteryReading = computed<BatteryReading>(() => {
+  const channel = power.battery
+  const haveNumbers = batteryVoltage.value !== null
+  if (channel?.state === 'unavailable') {
+    return {
+      available: false,
+      tone: 'unknown',
+      text: 'Unavailable',
+      held: false,
+      detail: channel.detail ?? 'The power sensor reported no reading and gave no reason.',
+    }
+  }
+  if (channel && (channel.state === 'real' || channel.state === 'simulated')) {
+    if (!haveNumbers) {
+      return {
+        available: false,
+        tone: 'unknown',
+        text: 'No data',
+        held: false,
+        detail: 'The power sensor reports a reading, but none has reached this page yet.',
+      }
+    }
+    const view = powerChannelView(channel, power.receivedAgeS ?? 0, power.data?.simulated === true)
+    const held = view.stale || batteryHeld.value === true
+    const age = batteryHeldAgeS.value ?? view.ageS
+    return {
+      available: true,
+      tone: held && view.tone === 'ok' ? 'warn' : view.tone,
+      text: held && view.tone === 'ok' ? 'Held' : view.text,
+      held,
+      detail: held ? `Held last reading, ${age === null ? 'age unknown' : `${age.toFixed(0)} s old`}. The last power read failed or stopped; it is not live.` : null,
+    }
+  }
+  // Channel status not known: not loaded yet, or the request failed.
+  if (!haveNumbers) {
+    return {
+      available: false,
+      tone: 'unknown',
+      text: 'No data',
+      held: false,
+      detail: power.error ? power.error.text : 'Waiting for the first power reading.',
+    }
+  }
+  return {
+    available: true,
+    tone: 'unknown',
+    text: 'Status unknown',
+    held: false,
+    detail: power.error ? `Could not confirm this reading is live. ${power.error.text}` : 'Not yet confirmed as live.',
+  }
+})
+
+// The battery card is not shown on the tractor platform; do not poll for it there.
+let stopPowerWatch: (() => void) | null = null
+watch(
+  () => platform.value !== 'tractor',
+  (needed) => {
+    if (needed && !stopPowerWatch) stopPowerWatch = power.watch()
+    if (!needed && stopPowerWatch) {
+      stopPowerWatch()
+      stopPowerWatch = null
+    }
+  },
+  { immediate: true }
+)
+onUnmounted(() => {
+  stopPowerWatch?.()
+  stopPowerWatch = null
+})
 
 const speedTrendClass = computed(() => (speedTrend.value > 0 ? 'trend-up' : speedTrend.value < 0 ? 'trend-down' : 'trend-stable'))
 
@@ -442,9 +510,11 @@ const applyBatteryMetrics = (payload: any) => {
   let percent = percentCandidates
     .map((value) => coerceFiniteNumber(value))
     .find((value) => value !== undefined)
+  // The INA3221 sits on the battery, so a bus voltage of 0 V (or less) is "no reading",
+  // which the backend writes as 0.0 when the sensor has not answered. Not a flat battery.
   const voltage = voltageCandidates
     .map((value) => coerceFiniteNumber(value))
-    .find((value) => value !== undefined)
+    .find((value) => value !== undefined && value > 0)
   const cur = currentCandidates
     .map((value) => coerceFiniteNumber(value))
     .find((value) => value !== undefined)
@@ -454,6 +524,10 @@ const applyBatteryMetrics = (payload: any) => {
   const chg = chargeStateCandidates
     .map((v) => (typeof v === 'string' ? v : null))
     .find((v) => v !== undefined && v !== null) as string | undefined
+  if (typeof battery?.stale === 'boolean') batteryHeld.value = battery.stale
+  const heldAge = coerceFiniteNumber(battery?.age_s ?? power?.age_s)
+  if (heldAge !== undefined) batteryHeldAgeS.value = heldAge
+  if (voltage === undefined) percent = undefined // a percentage with no voltage behind it is the zero fill
   if ((percent === undefined || percent === null) && voltage !== undefined) {
     const estimated = estimateBatteryFromVoltage(voltage)
     if (estimated !== null) {
@@ -817,7 +891,10 @@ function registerTelemetrySubscriptions() {
 
   subscribe('telemetry.power', (data) => {
     applyBatteryMetrics(data)
-    dataStreamText.value = `>>> POWER: ${batteryLevelDisplay.value}% | ${batteryVoltageDisplay.value}V`
+    dataStreamText.value =
+      batteryVoltage.value === null
+        ? '>>> POWER: NO READING'
+        : `>>> POWER: ${batteryVoltageDisplay.value}V | EST. ${batteryLevelDisplay.value}%`
   })
 
   subscribe('telemetry.navigation', (data) => {

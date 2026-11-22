@@ -10,31 +10,39 @@
       <div class="card">
         <div class="card-header">
           <h3>Autonomous AI Control</h3>
-          <span class="badge" :class="status ? (status.enabled ? 'badge-on' : 'badge-off') : 'badge-off'">
-            {{ status ? (status.enabled ? 'ENABLED' : 'DISABLED') : 'LOADING…' }}
-          </span>
+          <span class="badge" :class="statusBadge.cls" data-testid="ai-status-badge">{{ statusBadge.text }}</span>
         </div>
         <div class="card-body">
+          <!-- A failed read is said out loud: no "LOADING…" forever, no default that looks like an answer. -->
+          <p v-if="statusError" class="health-warn" role="alert" data-testid="ai-status-error">
+            Could not read the AI status ({{ statusError }}).
+            <span v-if="status">What is shown is the last reading, {{ statusAgeText }} old.</span>
+            <button class="link-btn" type="button" data-testid="ai-status-retry" @click="refreshAll">Retry</button>
+          </p>
           <div class="status-rows">
-            <div class="row"><span>Mode</span><strong>{{ status?.mode ?? '—' }}</strong></div>
-            <div class="row"><span>Model loaded</span><strong>{{ yn(status?.model_loaded) }}</strong></div>
+            <div class="row"><span>Mode</span><strong>{{ status?.mode ?? 'not reported' }}</strong></div>
+            <div class="row"><span>Model loaded</span><strong data-testid="ai-model-loaded">{{ yn(status?.model_loaded) }}</strong></div>
             <div class="row">
               <span>Hailo accelerator</span>
-              <strong>{{ yn(status?.hailo_available) }}<template v-if="status?.using_hardware"> (active)</template></strong>
+              <strong data-testid="ai-hailo">{{ hailoText }}</strong>
             </div>
             <div v-if="status?.hailo_temperature != null" class="row">
               <span>Hailo temp</span><strong>{{ status?.hailo_temperature?.toFixed(1) }} °C</strong>
             </div>
+            <div class="row">
+              <span>Inference</span>
+              <strong data-testid="ai-inference">{{ inferenceText }}</strong>
+            </div>
             <div class="row" :class="{ warn: status?.safety_engaged }">
               <span>Safety</span>
-              <strong>{{ status?.safety_engaged ? (status?.safety_reason || 'engaged') : 'clear' }}</strong>
+              <strong>{{ safetyText }}</strong>
             </div>
           </div>
           <div class="actions">
             <button class="btn btn-success" :disabled="busy || !status || status.enabled" @click="enableAI">Enable AI</button>
             <button class="btn btn-secondary" :disabled="busy || !status || !status.enabled" @click="disableAI">Disable AI</button>
           </div>
-          <p v-if="!status?.model_loaded" class="hint">
+          <p v-if="status && !status.model_loaded" class="hint">
             No model is loaded — deploy a <code>.hef</code> below before autonomous mowing.
           </p>
           <p v-if="health && !health.healthy" class="health-warn">⚠️ {{ health.message }}</p>
@@ -46,11 +54,11 @@
         <div class="card-header"><h3>Deployed Model</h3></div>
         <div class="card-body">
           <div class="status-rows">
-            <div class="row"><span>Name</span><strong>{{ metrics?.model_name ?? '—' }}</strong></div>
-            <div class="row"><span>Version</span><strong>{{ metrics?.model_version ?? '—' }}</strong></div>
+            <div class="row"><span>Name</span><strong>{{ metrics?.model_name ?? 'not reported' }}</strong></div>
+            <div class="row"><span>Version</span><strong>{{ metrics?.model_version ?? 'not reported' }}</strong></div>
             <div class="row">
               <span>Acceleration</span>
-              <strong>{{ metrics?.hardware_accelerated ? 'Hailo INT8' : 'CPU / simulation' }}</strong>
+              <strong>{{ metrics ? (metrics.hardware_accelerated ? 'Hailo INT8' : 'CPU / simulation') : 'not reported' }}</strong>
             </div>
           </div>
           <div class="load-model">
@@ -74,8 +82,13 @@
           <button class="btn btn-xs btn-secondary" :disabled="busy" @click="resetMetrics">Reset</button>
         </div>
         <div class="card-body">
+          <p v-if="metricsError" class="health-warn" role="alert" data-testid="ai-metrics-error">
+            Could not read the inference metrics ({{ metricsError }}).
+            <span v-if="metrics">These are the last ones read.</span>
+            <button class="link-btn" type="button" @click="loadMetrics">Retry</button>
+          </p>
           <div class="metric-grid">
-            <MetricWidget label="Inferences" :value="metrics?.total_inferences ?? 0" icon="🔁" />
+            <MetricWidget label="Inferences" :value="metrics?.total_inferences ?? '—'" icon="🔁" />
             <MetricWidget
               label="Success rate"
               :value="pct(metrics?.success_rate)"
@@ -104,7 +117,7 @@
             />
             <MetricWidget
               label="Safety overrides"
-              :value="metrics?.safety_overrides ?? 0"
+              :value="metrics?.safety_overrides ?? '—'"
               icon="🛡️"
               :variant="(metrics?.safety_overrides ?? 0) > 0 ? 'warning' : 'info'"
             />
@@ -141,6 +154,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
+import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
 
 interface AIStatus {
@@ -205,6 +219,33 @@ function detail(e: unknown): string {
   return (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || ''
 }
 
+// What the card says about each reported fact. Nothing here is a default: a fact that was not
+// read is "not reported", and "inference running" is derived only from enabled, model_loaded and current_fps.
+const statusBadge = computed<{ text: string; cls: string }>(() => {
+  if (statusError.value && !status.value) return { text: 'UNAVAILABLE', cls: 'badge-unknown' }
+  if (!status.value) return { text: 'LOADING…', cls: 'badge-unknown' }
+  if (statusError.value) return { text: status.value.enabled ? 'ENABLED (STALE)' : 'DISABLED (STALE)', cls: 'badge-unknown' }
+  return status.value.enabled ? { text: 'ENABLED', cls: 'badge-on' } : { text: 'DISABLED', cls: 'badge-off' }
+})
+const hailoText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  if (!s.hailo_available) return 'Not present'
+  return s.using_hardware ? 'Present, in use' : 'Present, not in use'
+})
+const inferenceText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  if (!s.enabled) return 'Not running: AI is disabled'
+  if (!s.model_loaded) return 'Not running: no model loaded'
+  return s.current_fps > 0 ? `Running, ${s.current_fps.toFixed(1)} per second` : 'Enabled, model loaded, no inferences yet'
+})
+const safetyText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  return s.safety_engaged ? s.safety_reason || 'engaged' : 'clear'
+})
+
 const rateVariant = computed(() => {
   const r = metrics.value?.success_rate
   if (r == null) return 'info'
@@ -216,18 +257,42 @@ const latVariant = computed(() => {
   return l <= 100 ? 'success' : l <= 200 ? 'warning' : 'danger'
 })
 
+// A failed read keeps the last good one on screen, marked, and says so.
+const statusError = ref<string | null>(null)
+const metricsError = ref<string | null>(null)
+const statusAt = ref<number | null>(null)
+const nowMs = ref(Date.now())
+const clock = setInterval(() => (nowMs.value = Date.now()), 1000)
+const statusAgeText = computed(() => (statusAt.value === null ? 'never read' : formatAge(nowMs.value - statusAt.value)))
+
+const reason = (e: unknown) => detail(e) || (e as { message?: string })?.message || 'no answer'
+
 async function loadStatus() {
   try {
-    status.value = (await api.get('/api/v2/ai/status')).data
-  } catch {
-    /* keep last known status */
+    const body = (await api.get('/api/v2/ai/status')).data
+    if (!body || typeof body !== 'object' || typeof body.enabled !== 'boolean') {
+      statusError.value = 'the answer was not an AI status'
+      return
+    }
+    status.value = body
+    statusAt.value = Date.now()
+    nowMs.value = statusAt.value
+    statusError.value = null
+  } catch (e) {
+    statusError.value = reason(e)
   }
 }
 async function loadMetrics() {
   try {
-    metrics.value = (await api.get('/api/v2/ai/metrics')).data
-  } catch {
-    /* keep last known metrics */
+    const body = (await api.get('/api/v2/ai/metrics')).data
+    if (!body || typeof body !== 'object' || typeof body.total_inferences !== 'number') {
+      metricsError.value = 'the answer was not AI metrics'
+      return
+    }
+    metrics.value = body
+    metricsError.value = null
+  } catch (e) {
+    metricsError.value = reason(e)
   }
 }
 async function loadHealth() {
@@ -319,6 +384,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  clearInterval(clock)
 })
 </script>
 
@@ -371,6 +437,7 @@ onUnmounted(() => {
 .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
 .badge-on { background: rgb(var(--green-rgb) / 0.15); color: var(--status-ok); border: 1px solid var(--status-ok); text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha))); }
 .badge-off { background: rgb(var(--ink-rgb) / 0.15); color: var(--text-muted); border: 1px solid var(--text-muted); }
+.badge-unknown { background: transparent; color: var(--status-unknown); border: 1px dashed var(--status-unknown); }
 .ds-table { width: 100%; border-collapse: collapse; }
 .ds-table th, .ds-table td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.15); }
 .ds-table th { color: var(--text-muted); font-weight: 600; }

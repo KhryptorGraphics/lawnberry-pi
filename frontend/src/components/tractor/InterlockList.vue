@@ -1,6 +1,6 @@
 <template>
   <div class="interlocks">
-    <ul class="list" aria-label="Interlocks not met or unknown">
+    <ul class="list" aria-label="Interlocks not met, inactive or unknown">
       <li
         v-for="row in open"
         :key="row.id"
@@ -10,11 +10,16 @@
       >
         <span class="row-head">
           <span class="row-label">{{ row.label }}</span>
-          <span class="row-state">{{ stateWord(row.ok) }}</span>
+          <span class="row-state">{{ stateWord(row) }}</span>
         </span>
         <span v-if="row.ok === false" class="row-why">
           {{ row.why }}
           <span class="row-blocks">Blocks: {{ blocksText(row.blocks) }}.</span>
+        </span>
+        <!-- inactive is a known state and a warning, not a pass: it gates nothing. -->
+        <span v-else-if="row.inactive" class="row-why">
+          {{ row.why }}
+          <span class="row-blocks">This protection is not working or is switched off, so it stops nothing.</span>
         </span>
         <span v-else class="row-why">Not known yet.</span>
       </li>
@@ -47,19 +52,24 @@ import type { Blocks, InterlockRow } from '@/utils/tractorInterlocks'
 const props = defineProps<{ rows: InterlockRow[] }>()
 
 // What is in the way is open; what is fine is folded, so a phone shows the problem first.
-const open = computed(() =>
-  [...props.rows.filter((r) => r.ok === false), ...props.rows.filter((r) => r.ok === null)]
-)
+const open = computed(() => [
+  ...props.rows.filter((r) => r.ok === false),
+  ...props.rows.filter((r) => r.ok === null && r.inactive),
+  ...props.rows.filter((r) => r.ok === null && !r.inactive),
+])
 const met = computed(() => props.rows.filter((r) => r.ok === true))
-const stateOf = (r: InterlockRow) => (r.ok === null ? 'unknown' : r.ok ? 'met' : 'unmet')
+const stateOf = (r: InterlockRow) =>
+  r.inactive ? 'inactive' : r.ok === null ? 'unknown' : r.ok ? 'met' : 'unmet'
 
-const stateWord = (ok: boolean | null) => (ok === null ? 'Unknown' : ok ? 'Met' : 'Not met')
+const stateWord = (r: InterlockRow) =>
+  r.inactive ? 'Inactive' : r.ok === null ? 'Unknown' : r.ok ? 'Met' : 'Not met'
 
 const BLOCKS_WORDS: Record<Blocks, string> = {
   start: 'cranking',
   blade: 'engaging the blade',
   drive: 'driving',
   clear: 'clearing the E-stop',
+  authorize: 'authorising',
 }
 const blocksText = (blocks: Blocks[]) => blocks.map((b) => BLOCKS_WORDS[b]).join(', ')
 </script>
@@ -87,5 +97,7 @@ const blocksText = (blocks: Blocks[]) => blocks.map((b) => BLOCKS_WORDS[b]).join
 .row[data-state='unmet'] { border-color: var(--danger); background: rgb(var(--danger-rgb) / 0.1); }
 .row[data-state='unmet'] .row-state { color: var(--status-fault-text); }
 .row[data-state='unknown'] { border-style: dashed; }
+.row[data-state='inactive'] { border-style: dashed; border-color: var(--warning); background: rgb(var(--amber-rgb) / 0.1); }
+.row[data-state='inactive'] .row-state { color: var(--warning); }
 .row[data-state='unknown'] .row-state { color: var(--status-unknown); }
 </style>

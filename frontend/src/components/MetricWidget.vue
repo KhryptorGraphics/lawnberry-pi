@@ -1,5 +1,5 @@
 <template>
-  <div class="metric-widget" :class="`metric-${variant}`">
+  <div class="metric-widget" :class="[`metric-${variant}`, { 'metric-widget--stale': stale }]">
     <div class="metric-header">
       <div v-if="icon" class="metric-icon">
         <slot name="icon">{{ icon }}</slot>
@@ -13,6 +13,11 @@
       </div>
     </div>
     
+    <!-- Where the card knows how old its reading is, it says so; a held reading is dimmed and dashed. -->
+    <div v-if="note || ageS != null" class="metric-age" :class="{ 'is-stale': stale }" data-testid="metric-age">
+      {{ note ?? (stale ? `STALE · ${ageS?.toFixed(0)} s old` : `${ageS?.toFixed(1)} s old`) }}
+    </div>
+
     <div v-if="showProgress && typeof value === 'number'" class="metric-progress">
       <div class="progress-bar">
         <div
@@ -45,6 +50,12 @@ interface Props {
   trend?: number
   variant?: 'primary' | 'success' | 'warning' | 'danger' | 'info'
   progressLabel?: string
+  /** Age of the reading in seconds; the card shows it. */
+  ageS?: number | null
+  /** The reading is held, not live: the card is dashed and dimmed. */
+  stale?: boolean
+  /** Replaces the age line, e.g. "No stream reported". */
+  note?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -54,7 +65,10 @@ const props = withDefaults(defineProps<Props>(), {
   maxValue: 100,
   trend: undefined,
   variant: 'primary',
-  progressLabel: 'complete'
+  progressLabel: 'complete',
+  ageS: null,
+  stale: false,
+  note: null,
 })
 
 const formattedValue = computed(() => {
@@ -328,5 +342,23 @@ const trendText = computed(() => {
   .metric-header {
     gap: 1rem;
   }
+}
+
+.metric-widget--stale {
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+.metric-age {
+  margin-top: 0.5rem;
+  font-size: var(--text-small);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.metric-age.is-stale {
+  color: var(--status-warn);
+  font-weight: 700;
 }
 </style>

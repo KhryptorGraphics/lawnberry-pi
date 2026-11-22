@@ -12,6 +12,10 @@ import type { TractorState } from '@/types/control'
 import { makeTractorState } from './helpers/tractorFixtures'
 
 let wrapper: VueWrapper | null = null
+// The pinia this test's page was mounted with. Stores are read from it by name, never from "whichever
+// pinia is active": something async during mount can leave a different one active, and the test would
+// then be holding a store the page never used (the confirm dialog it waits for would never appear).
+let testPinia: ReturnType<typeof createPinia>
 
 function wsCallbacks(topic: string): Array<{ callback: (data: any) => void }> {
   const instances = (globalThis as any).__wsMockInstances as Array<{
@@ -55,7 +59,8 @@ async function drag(id: string, value: number) {
 
 describe('TractorControlView', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    testPinia = createPinia()
+    setActivePinia(testPinia)
     vi.clearAllMocks()
     localStorage.clear()
     vi.mocked(api.tractorLeftLever).mockResolvedValue({ status: 'ok' })
@@ -133,7 +138,7 @@ describe('TractorControlView', () => {
       expect(text('fact-right')).toBe('reverse 0.20')
       expect(text('fact-throttle')).toBe('60 %')
       expect(text('fact-blade')).toBe('ENGAGED')
-      expect(text('fact-engine')).toBe('running (assumed, no sensor)')
+      expect(text('fact-engine')).toBe('assumed running, no engine sensor')
       expect(text('fact-authorised')).toBe('authorised')
       expect(text('fact-estop')).toBe('clear')
       expect(text('fact-enabled')).toBe('enabled in config')
@@ -195,7 +200,7 @@ describe('TractorControlView', () => {
 
     it('stale telemetry: locks motion controls but leaves neutral and the E-stop path', async () => {
       await mountView({ authorized: true })
-      const store = useTractorStore()
+      const store = useTractorStore(testPinia)
       store.lastSeenAt = Date.now() - 10_000
       await new Promise((r) => setTimeout(r, 600)) // the page clock ticks every 500 ms
       await flushPromises()
@@ -398,7 +403,7 @@ describe('TractorControlView', () => {
   describe('blade', () => {
     it('asks for confirmation before engaging and sends nothing until it is given', async () => {
       await mountView({ authorized: true, engine: 'running', engine_running: true })
-      const confirm = useConfirmStore()
+      const confirm = useConfirmStore(testPinia)
 
       await byId('blade-toggle').trigger('click')
       await flushPromises()
@@ -413,7 +418,7 @@ describe('TractorControlView', () => {
 
     it('does nothing when the confirmation is declined', async () => {
       await mountView({ authorized: true, engine: 'running', engine_running: true })
-      const confirm = useConfirmStore()
+      const confirm = useConfirmStore(testPinia)
       await byId('blade-toggle').trigger('click')
       await flushPromises()
       confirm.cancel()
@@ -428,7 +433,7 @@ describe('TractorControlView', () => {
         engine: 'running',
         engine_running: true,
       })
-      const confirm = useConfirmStore()
+      const confirm = useConfirmStore(testPinia)
       const button = byId('blade-toggle')
       expect((button.element as HTMLButtonElement).disabled).toBe(false)
       expect(button.text()).toBe('Disengage blade')
@@ -445,7 +450,7 @@ describe('TractorControlView', () => {
         status: 'rejected',
         reason: 'cannot engage blade while in reverse',
       })
-      const confirm = useConfirmStore()
+      const confirm = useConfirmStore(testPinia)
       await byId('blade-toggle').trigger('click')
       await flushPromises()
       confirm.confirm()
@@ -481,13 +486,14 @@ describe('TractorControlView', () => {
       expect(text('tilt-roll')).toBe('3.3°')
       expect(text('tilt-pitch')).toBe('-1.5°')
       expect(text('tilt-limit')).toBe('not reported by the backend')
-      expect(wrapper!.find('[data-testid="tilt-zero"]').exists()).toBe(false)
+      expect(wrapper!.find('[data-testid="tilt-warning"]').exists()).toBe(false)
 
       wsCallbacks('telemetry.sensors').forEach((e) =>
         e.callback({ imu: { roll: 0, pitch: 0 }, source: 'hardware' })
       )
       await flushPromises()
-      expect(text('tilt-zero')).toContain('Do not read this as "level"')
+      expect(text('tilt-warning')).toContain('Tilt protection is not active on this hardware')
+      expect(text('tilt-warning')).toContain('Do not read this as level')
     })
 
     it('takes a tilt interlock from a system.safety event', async () => {

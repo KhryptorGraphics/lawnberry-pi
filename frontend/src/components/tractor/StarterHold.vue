@@ -284,6 +284,9 @@ const END_WORDS: Record<CrankEndReason, string> = {
   emergency_stop: 'the E-stop latched',
   interlock: 'an interlock dropped it (revoked, a lever moved or the blade came on)',
   stop_engine: 'the engine was marked off',
+  too_short: 'released too soon: a tap, so the engine was not marked running',
+  revoked: 'authorisation was revoked',
+  shutdown: 'the backend was shutting down',
 }
 
 const lastCrankText = computed(() => {

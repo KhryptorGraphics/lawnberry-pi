@@ -1,4 +1,4 @@
-import type { TractorState } from '@/types/control'
+import type { TractorInterlockItem, TractorState } from '@/types/control'
 
 /**
  * Which interlocks stand between the operator and each action, in plain words.
@@ -18,23 +18,21 @@ import type { TractorState } from '@/types/control'
 /** Same deadband the backend uses for "neutral" (LEVER_NEUTRAL_EPS). */
 export const LEVER_NEUTRAL_EPS = 0.05
 
-export type Blocks = 'start' | 'blade' | 'drive' | 'clear'
+export type Blocks = 'start' | 'blade' | 'drive' | 'clear' | 'authorize'
 
 export interface InterlockRow {
-  id:
-    | 'platform'
-    | 'estop'
-    | 'authorised'
-    | 'levers-neutral'
-    | 'blade-off'
-    | 'engine-running'
-    | 'not-reversing'
-    | 'tilt'
-    | 'obstacle'
+  /** Client-derived rows use the names below; the backend's own list uses its ids (platform_enabled, estop_clear ...). */
+  id: string
   /** The condition, worded so that "met" is the good state. */
   label: string
   /** true met, false NOT met (blocking), null not known yet. */
   ok: boolean | null
+  /**
+   * The backend's `inactive`: the protection is not working or is switched off in
+   * config, so it gates nothing. `ok` is null for it, but it is NOT "unknown": it is
+   * a known state that is a warning, not a pass.
+   */
+  inactive?: boolean
   /** What an unmet row stops. */
   blocks: Blocks[]
   /** One sentence for the operator; empty while the row is met. */
@@ -142,6 +140,35 @@ export function deriveInterlocks(
       short: 'Move it clear.',
     },
   ]
+}
+
+const BACKEND_BLOCKS: Record<string, Blocks> = {
+  levers: 'drive',
+  throttle: 'drive',
+  blade_on: 'blade',
+  starter: 'start',
+  clear_emergency: 'clear',
+  authorize: 'authorize',
+}
+
+/**
+ * The backend's authoritative list (TractorState.interlocks), as rows. It is
+ * evaluated by the code that refuses the commands, so it replaces the derived
+ * list whenever it is present. `inactive` stays its own state.
+ */
+export function interlocksFromBackend(items: TractorInterlockItem[]): InterlockRow[] {
+  return items.map((item) => {
+    const blocks = [...new Set(item.blocks.map((b) => BACKEND_BLOCKS[b]).filter((b): b is Blocks => !!b))]
+    return {
+      id: item.id,
+      label: item.label,
+      ok: item.state === 'met' ? true : item.state === 'unmet' ? false : null,
+      inactive: item.state === 'inactive',
+      blocks,
+      why: item.detail,
+      short: item.detail,
+    }
+  })
 }
 
 export function unmet(rows: InterlockRow[], blocks: Blocks): InterlockRow[] {

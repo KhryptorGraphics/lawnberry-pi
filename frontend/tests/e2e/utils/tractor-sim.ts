@@ -24,6 +24,13 @@ export interface SimConfig {
 export class TractorSim {
   state: Record<string, any> = TractorSim.initial()
 
+  /**
+   * Also send the backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md:
+   * interlocks, tilt, engine_state, starter limits). Off by default so the older-backend fallbacks
+   * stay under test; the screenshots and the additions specs switch it on.
+   */
+  additions = false
+
   config: SimConfig = { maxCrankS: 5, keepaliveTimeoutS: 0.6, restS: 10 }
 
   /** tilt / obstacle interlocks that block an E-stop clear (409). */
@@ -104,6 +111,52 @@ export class TractorSim {
     return {
       ...this.state,
       crank_elapsed_s: this.crank ? (Date.now() - this.crank.startedAt) / 1000 : 0,
+      ...(this.additions ? this.additionFields() : {}),
+    }
+  }
+
+  /** The fields of 06-backend-state-additions.md section 1, from this sim's own state. */
+  private additionFields() {
+    const s = this.state
+    const item = (id: string, label: string, ok: boolean, blocks: string[], detail: string, inactive = false) => ({
+      id,
+      label,
+      state: inactive ? 'inactive' : ok ? 'met' : 'unmet',
+      met: !inactive && ok,
+      blocks: inactive ? [] : blocks,
+      detail,
+    })
+    const neutral = Math.abs(s.left_lever) <= NEUTRAL_EPS && Math.abs(s.right_lever) <= NEUTRAL_EPS
+    return {
+      engine_state: s.engine === 'running' ? 'assumed_running' : s.engine === 'starting' ? 'cranking' : 'off',
+      engine_run_sensor: false,
+      engine_kill_output: false,
+      min_crank_s: 0.5,
+      max_crank_s: this.config.maxCrankS,
+      keepalive_timeout_s: this.config.keepaliveTimeoutS,
+      rest_s: this.config.restS,
+      rest_remaining_s: 0,
+      tilt: {
+        source: 'unavailable',
+        roll_deg: null,
+        pitch_deg: null,
+        limit_deg: 30,
+        age_s: null,
+        tilt_protection_active: false,
+        detail: 'tilt sensor not reading \u2014 tilt protection inactive',
+      },
+      tilt_protection_active: false,
+      interlocks: [
+        item('platform_enabled', 'Platform enabled', s.enabled !== false, ['levers', 'throttle', 'blade_on', 'starter', 'authorize', 'clear_emergency'], s.enabled !== false ? 'enabled in config/tractor.yaml' : 'disabled in config/tractor.yaml'),
+        item('estop_clear', 'E-stop clear', !s.emergency_stop_active, ['levers', 'throttle', 'blade_on', 'starter'], s.emergency_stop_active ? 'emergency stop is latched' : 'no emergency stop is latched'),
+        item('authorized', 'Authorised', !!s.authorized, ['blade_on', 'starter'], s.authorized ? 'authorised (the levers and throttle are not gated by this)' : 'not authorised'),
+        item('blade_off', 'Blade off', !s.blade_engaged, ['starter'], s.blade_engaged ? 'blade/PTO is engaged' : 'blade/PTO is off'),
+        item('levers_neutral', 'Levers neutral', neutral, ['starter'], neutral ? 'both drive levers are neutral' : 'a drive lever is not neutral'),
+        item('crank_rest', 'Starter rested', true, ['starter'], 'the starter may be cranked'),
+        item('engine_running', 'Engine marked running', s.engine === 'running', ['blade_on'], s.engine === 'running' ? 'engine marked running' : 'engine must be running to engage blade'),
+        item('not_reversing', 'Not reversing', !s.reversing, ['blade_on'], s.reversing ? 'in reverse' : 'not in reverse'),
+        item('tilt', 'Tilt within limit', true, ['clear_emergency'], 'tilt sensor not reading \u2014 tilt protection inactive', true),
+      ],
     }
   }
 

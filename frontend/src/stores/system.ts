@@ -36,6 +36,11 @@ export const useSystemStore = defineStore('system', () => {
   const imuOrientation = ref<IMUOrientation | null>(null)
   const powerMetrics = ref<PowerMetrics | null>(null)
   const hardwareStreams = ref<HardwareTelemetryStream[]>([])
+  // How old each component's reading was when the server built the response: the response's own
+  // timestamp minus the stream's, both from the server's clock, so no client/server skew. Add the
+  // time since `streamsLoadedAt` (client clock) for the age now. Absent component: no stream.
+  const streamAgesS = ref<Record<string, number>>({})
+  const streamsLoadedAt = ref<number | null>(null)
 
   const { connect, disconnect, connected, subscribe } = useWebSocket()
 
@@ -139,6 +144,14 @@ export const useSystemStore = defineStore('system', () => {
       const data = response.data
 
       hardwareStreams.value = data.streams || []
+      const serverNow = Date.parse(data.timestamp)
+      const ages: Record<string, number> = {}
+      for (const stream of hardwareStreams.value) {
+        const at = Date.parse(stream.timestamp)
+        if (!Number.isNaN(serverNow) && !Number.isNaN(at)) ages[stream.component_id] = Math.max(0, (serverNow - at) / 1000)
+      }
+      streamAgesS.value = ages
+      streamsLoadedAt.value = Date.now()
 
       // Update latency badge
       if (data.latency_stats) {
@@ -237,6 +250,8 @@ export const useSystemStore = defineStore('system', () => {
     imuOrientation,
     powerMetrics,
     hardwareStreams,
+    streamAgesS,
+    streamsLoadedAt,
     // Telemetry methods
     loadTelemetryStream,
     exportTelemetryDiagnostic,

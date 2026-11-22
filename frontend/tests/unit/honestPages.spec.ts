@@ -1,0 +1,225 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- fixtures are the contract document's JSON, patched loosely */
+// Pages that used to show a default or swallow a failure, and now say what is missing:
+// the battery card, the RTK panel, the AI page, the Telemetry cards, mission reasons.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import PowerCard, { type BatteryReading } from '@/components/dashboard/PowerCard.vue'
+import EngineCard from '@/components/dashboard/EngineCard.vue'
+import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
+import AIView from '@/views/AIView.vue'
+import TelemetryView from '@/views/TelemetryView.vue'
+import MetricWidget from '@/components/MetricWidget.vue'
+import { useMissionStore } from '@/stores/mission'
+import apiClient from '@/services/api'
+
+let wrapper: VueWrapper | null = null
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+})
+const err = (status: number | null, detail?: string) =>
+  status === null ? new Error('Network Error') : { response: { status, data: detail ? { detail } : {}, headers: {} } }
+
+describe('PowerCard: no reading is not zero', () => {
+  const display = { batteryLevelDisplay: '77.1', batteryVoltageDisplay: '12.6', batteryCurrentDisplay: '1.60', batteryPowerDisplay: '20.2', batteryChargeStateDisplay: 'CHARGING' }
+  const live: BatteryReading = { available: true, tone: 'ok', text: 'Live', detail: null, held: false }
+  const mountCard = (reading: BatteryReading, props = display) => mount(PowerCard, { props: { reading, ...props } })
+
+  it('a live reading labels the percentage as an estimate from voltage', () => {
+    const w = mountCard(live)
+    expect(w.get('[data-testid="battery-percentage"]').text()).toBe('77.1%')
+    expect(w.get('[data-testid="battery-estimate"]').text()).toBe('Estimated from voltage')
+    expect(w.get('[data-testid="battery-voltage"]').text()).toBe('12.6V')
+    expect(w.find('[data-testid="battery-unavailable"]').exists()).toBe(false)
+  })
+
+  it('an unavailable reading shows the reason and none of 0.0% or 0.0V', () => {
+    const w = mountCard(
+      { available: false, tone: 'unknown', text: 'Unavailable', detail: 'The INA3221 is not online.', held: false },
+      { ...display, batteryLevelDisplay: '--', batteryVoltageDisplay: '--' }
+    )
+    expect(w.get('[data-testid="battery-unavailable"]').text()).toContain('The INA3221 is not online.')
+    expect(w.find('[data-testid="battery-percentage"]').exists()).toBe(false)
+    expect(w.text()).not.toMatch(/0\.0\s*%|0\.0\s*V/)
+  })
+
+  it('a held reading is marked as held, with its age', () => {
+    const w = mountCard({ available: true, tone: 'warn', text: 'Held', detail: 'Held last reading, 42 s old. It is not live.', held: true })
+    expect(w.classes()).toContain('power-card--held')
+    expect(w.get('[data-testid="battery-note"]').text()).toContain('42 s old')
+  })
+})
+
+describe('EngineCard never says RUNNING as a fact', () => {
+  const badge = (engine: 'off' | 'starting' | 'running', estop = false) =>
+    mount(EngineCard, { props: { engine, emergencyStopActive: estop, moving: false } }).get('.badge').text()
+  it('says assumed, and why', () => {
+    expect(badge('running')).toBe('ASSUMED RUNNING')
+    expect(badge('starting')).toBe('CRANKING')
+    expect(badge('off')).toBe('OFF')
+    expect(badge('running', true)).toBe('E-STOP')
+    expect(mount(EngineCard, { props: { engine: 'running', emergencyStopActive: false, moving: false } }).get('[data-testid="engine-card-note"]').text()).toContain('No engine sensor')
+  })
+})
+
+describe('RtkDiagnosticsPanel', () => {
+  beforeEach(() => vi.clearAllMocks())
+  const body = (over: Record<string, unknown> = {}) => ({
+    data: {
+      ntrip: { enabled: true, connected: true, host: 'caster.example.net', port: 2101, mountpoint: 'MOUNT0', serial_device: '/dev/ttyAMA0', baudrate: 115200, gga_configured: true, gga_interval_s: 10, total_bytes_forwarded: 2048, approx_rate_bps: 900, last_forward_age_s: 0.8 },
+      gps: { mode: 'rtk', reading: null, last_hdop: 0.9, rtk_status: 'RTK_FIXED', satellites: 14, nmea: null },
+      hardware: { gps_type: 'LC29H-DA', gps_ntrip_enabled: true },
+      ...over,
+    },
+  })
+  const mountPanel = async () => {
+    wrapper = mount(RtkDiagnosticsPanel)
+    await flushPromises()
+    return wrapper
+  }
+  const text = (id: string) => wrapper!.get(`[data-testid="${id}"]`).text()
+
+  it('shows fix quality, connection state and the age of corrections as reported', async () => {
+    apiClient.get.mockResolvedValue(body())
+    await mountPanel()
+    expect(text('ntrip-connected')).toBe('connected')
+    expect(text('ntrip-age')).toBe('0.8 s ago')
+    expect(wrapper!.text()).toContain('RTK_FIXED')
+  })
+
+  it('a failed read is a visible error with Retry, not silence', async () => {
+    apiClient.get.mockRejectedValue(err(503, 'gps service down'))
+    await mountPanel()
+    expect(wrapper!.get('[data-testid="rtk-error"]').attributes('role')).toBe('alert')
+    expect(text('rtk-error')).toContain('gps service down')
+    expect(text('rtk-error')).toContain('Nothing is shown as fine')
+    apiClient.get.mockResolvedValue(body())
+    await wrapper!.get('[data-testid="rtk-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper!.find('[data-testid="rtk-error"]').exists()).toBe(false)
+  })
+
+  it('an answer that is not RTK diagnostics is not shown as one', async () => {
+    apiClient.get.mockResolvedValue({ data: {} })
+    await mountPanel()
+    expect(text('rtk-error')).toContain('not with RTK diagnostics')
+  })
+
+  it('NTRIP not running is said, not shown as "undefined:undefined" or "no"', async () => {
+    apiClient.get.mockResolvedValue(body({ ntrip: { enabled: false } }))
+    await mountPanel()
+    expect(text('ntrip-off')).toContain('no corrections reach the receiver')
+    expect(wrapper!.text()).not.toContain('undefined')
+  })
+
+  it('fields the backend did not send read "not reported", never 0 B or undefined', async () => {
+    apiClient.get.mockResolvedValue(body({ ntrip: { enabled: true } }))
+    await mountPanel()
+    expect(text('ntrip-connected')).toBe('not reported')
+    expect(wrapper!.text()).not.toContain('undefined')
+    expect(wrapper!.text()).not.toMatch(/\b0 B\b/)
+    expect(text('ntrip-age')).toBe('none forwarded')
+  })
+})
+
+describe('AIView', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+  const status = { enabled: true, mode: 'ai_autonomous', model_loaded: true, hailo_available: true, hailo_temperature: 52.3, using_hardware: true, safety_engaged: false, safety_reason: null, success_rate: 1, avg_latency_ms: 20, current_fps: 12.5, prediction_age_ms: 10, last_prediction: null }
+  const metrics = { total_inferences: 10, safety_overrides: 0, avg_inference_time_ms: 20, inferences_per_second: 12.5, meets_target_fps: true, success_rate: 1, avg_confidence: 0.9, model_name: 'lawn', model_version: '1', hardware_accelerated: true }
+  const route = (map: Record<string, unknown>) =>
+    apiClient.get.mockImplementation(async (url: string) => {
+      const v = map[url]
+      if (v instanceof Error || (v && typeof v === 'object' && 'response' in (v as object))) throw v
+      return { data: v ?? [] }
+    })
+  const text = (id: string) => wrapper!.get(`[data-testid="${id}"]`).text()
+
+  it('as reported: model loaded, Hailo present and in use, inference running', async () => {
+    route({ '/api/v2/ai/status': status, '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } })
+    wrapper = mount(AIView)
+    await flushPromises()
+    expect(text('ai-status-badge')).toBe('ENABLED')
+    expect(text('ai-model-loaded')).toBe('Yes')
+    expect(text('ai-hailo')).toBe('Present, in use')
+    expect(text('ai-inference')).toBe('Running, 12.5 per second')
+  })
+
+  it('Hailo absent and no model: said, not defaulted', async () => {
+    route({ '/api/v2/ai/status': { ...status, enabled: false, model_loaded: false, hailo_available: false, using_hardware: false, current_fps: 0 }, '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } })
+    wrapper = mount(AIView)
+    await flushPromises()
+    expect(text('ai-hailo')).toBe('Not present')
+    expect(text('ai-inference')).toBe('Not running: AI is disabled')
+  })
+
+  it('a failed status is UNAVAILABLE with Retry; no LOADING forever, no "clear" safety', async () => {
+    route({ '/api/v2/ai/status': err(503, 'ai service down'), '/api/v2/ai/metrics': err(503), '/api/v2/ai/health': err(503) })
+    wrapper = mount(AIView)
+    await flushPromises()
+    expect(text('ai-status-badge')).toBe('UNAVAILABLE')
+    expect(text('ai-status-error')).toContain('ai service down')
+    expect(wrapper!.find('[data-testid="ai-status-retry"]').exists()).toBe(true)
+    expect(wrapper!.text()).not.toContain('LOADING')
+    expect(wrapper!.text()).not.toContain('CPU / simulation')
+    expect(wrapper!.text()).not.toMatch(/Safety\s*clear/)
+  })
+})
+
+describe('Telemetry cards say how old each reading is', () => {
+  it('MetricWidget: a held reading is dashed and says STALE with its age; an age is plain otherwise', () => {
+    const held = mount(MetricWidget, { props: { label: 'Roll', value: '0.0', ageS: 44, stale: true } })
+    expect(held.classes()).toContain('metric-widget--stale')
+    expect(held.get('[data-testid="metric-age"]').text()).toBe('STALE · 44 s old')
+    const live = mount(MetricWidget, { props: { label: 'HDOP', value: '0.90', ageS: 2.4 } })
+    expect(live.get('[data-testid="metric-age"]').text()).toBe('2.4 s old')
+    const none = mount(MetricWidget, { props: { label: 'Yaw', value: '—', note: 'No stream reported', stale: true } })
+    expect(none.get('[data-testid="metric-age"]').text()).toBe('No stream reported')
+  })
+
+  it('TelemetryView: each card takes the age of its own stream', async () => {
+    setActivePinia(createPinia())
+    const at = (agoS: number) => new Date(Date.now() - agoS * 1000).toISOString()
+    ;(apiClient as any).getTelemetryStream = vi.fn().mockResolvedValue({
+      data: {
+        timestamp: new Date().toISOString(),
+        latency_stats: { avg_latency_ms: 100 },
+        rtk_status: { fix_type: 'rtk_fixed', status_message: '', satellites: 14, hdop: 0.9, requires_remediation: false },
+        imu_orientation: { roll_deg: 0, pitch_deg: 0, yaw_deg: 0, calibration_sys: 0, calibration_gyro: 0, calibration_accel: 0, calibration_mag: 0, health_status: 'warning' },
+        streams: [
+          { timestamp: at(0.5), component_id: 'gps', status: 'healthy', latency_ms: 1 },
+          { timestamp: at(60), component_id: 'imu', status: 'warning', latency_ms: 1 },
+        ],
+      },
+    })
+    wrapper = mount(TelemetryView)
+    await flushPromises()
+    const cards = wrapper.findAll('.metric-widget')
+    const byLabel = (label: string) => cards.find((c) => c.text().includes(label))!
+    expect(byLabel('RTK Fix').get('[data-testid="metric-age"]').text()).toMatch(/s old$/)
+    expect(byLabel('Roll').get('[data-testid="metric-age"]').text()).toMatch(/^STALE/)
+    expect(byLabel('Battery Voltage').get('[data-testid="metric-age"]').text()).toBe('No stream reported')
+    // And the roll/pitch of 0.0 carry the tilt warning, because 0/0 is the stub, not level.
+    expect(wrapper.find('[data-testid="tilt-warning"]').exists()).toBe(true)
+    delete (apiClient as any).getTelemetryStream
+  })
+})
+
+describe('mission reasons', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  it('the store exposes the backend’s own reason for the current mission, and none when it sends none', () => {
+    const store = useMissionStore()
+    store.currentMission = { id: 'm1', name: 'Front', waypoints: [], created_at: '' } as any
+    store.statuses = { m1: { mission_id: 'm1', status: 'paused', completion_percentage: 0 } }
+    expect(store.currentReason).toBeNull()
+    store.statuses = {
+      m1: { mission_id: 'm1', status: 'paused', completion_percentage: 0, pause_reason: 'resume_refused', failure_reason: null, reason_detail: 'Cannot resume: the engine is not running.' },
+    }
+    expect(store.currentReason).toEqual({ pause: 'resume_refused', failure: null, detail: 'Cannot resume: the engine is not running.' })
+    store.statuses = { m1: { mission_id: 'm1', status: 'failed', completion_percentage: 0, failure_reason: 'engine_not_running', reason_detail: 'x' } }
+    expect(store.currentReason).toMatchObject({ failure: 'engine_not_running' })
+  })
+})

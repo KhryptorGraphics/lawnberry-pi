@@ -68,6 +68,11 @@ const emergencyStop = vi.fn()
 const clearEmergencyStop = vi.fn()
 const telemetryApi = { getCurrent: vi.fn() }
 const tractorAuthorize = vi.fn()
+// Dual-controller status and INA3221 channels (05-controller-api.md). They return
+// undefined unless a test sets them, which the stores treat as "unexpected response".
+const getControllers = vi.fn()
+const rearmControllers = vi.fn()
+const getPowerChannels = vi.fn()
 
 vi.mock('@/services/api', () => ({
   __esModule: true,
@@ -89,6 +94,9 @@ vi.mock('@/services/api', () => ({
   clearEmergencyStop,
   telemetryApi,
   tractorAuthorize,
+  getControllers,
+  rearmControllers,
+  getPowerChannels,
 }))
 
 type TopicCallbackEntry = {
@@ -201,6 +209,9 @@ beforeEach(() => {
   clearEmergencyStop.mockReset()
   telemetryApi.getCurrent.mockReset()
   tractorAuthorize.mockReset()
+  getControllers.mockReset()
+  rearmControllers.mockReset()
+  getPowerChannels.mockReset()
   useWebSocketMock.mockClear()
   localStorage.clear()
 })

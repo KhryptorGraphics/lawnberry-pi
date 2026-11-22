@@ -1,42 +1,66 @@
 <template>
-  <div class="retro-card power-card">
+  <div class="retro-card power-card" :class="{ 'power-card--held': reading.held }">
     <div class="card-header">
       <h4>POWER SYSTEM</h4>
-      <div class="power-indicator" :class="batteryIconClass" />
+      <StatusBadge :tone="reading.tone" :text="reading.text" prefix="Battery reading" :stale="reading.held" />
     </div>
     <div class="card-content power-content">
-      <div class="battery-panel">
-        <div class="battery-shell" :class="batteryBarClass">
-          <span class="battery-percentage" data-testid="battery-percentage">{{ batteryLevelDisplay }}%</span>
-        </div>
-        <div class="battery-terminal" />
+      <!-- No reading is not zero: the card says so and why, instead of 0.0% and 0.0V. -->
+      <div v-if="!reading.available" class="no-reading" data-testid="battery-unavailable">
+        <p class="no-reading__lead">No battery reading.</p>
+        <p class="no-reading__detail">{{ reading.detail }}</p>
       </div>
-      <div class="power-metrics">
-        <div class="metric-line">
-          <span class="metric-label">Battery Voltage</span>
-          <span class="metric-value" data-testid="battery-voltage">{{ batteryVoltageDisplay }}V</span>
+      <template v-else>
+        <div class="battery-panel">
+          <div class="battery-shell">
+            <span class="battery-percentage" data-testid="battery-percentage">{{ batteryLevelDisplay }}%</span>
+          </div>
+          <div class="battery-terminal" />
+          <p class="battery-caption" data-testid="battery-estimate">Estimated from voltage</p>
         </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery Current</span>
-          <span class="metric-value">{{ batteryCurrentDisplay }}A</span>
+        <div class="power-metrics">
+          <div class="metric-line">
+            <span class="metric-label">Battery Voltage</span>
+            <span class="metric-value" data-testid="battery-voltage">{{ batteryVoltageDisplay }}V</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery Current</span>
+            <span class="metric-value">{{ batteryCurrentDisplay }}A</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery Power</span>
+            <span class="metric-value">{{ batteryPowerDisplay }}W</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery State</span>
+            <span class="metric-value">{{ batteryChargeStateDisplay }}</span>
+          </div>
         </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery Power</span>
-          <span class="metric-value">{{ batteryPowerDisplay }}W</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery State</span>
-          <span class="metric-value">{{ batteryChargeStateDisplay }}</span>
-        </div>
-      </div>
+        <p v-if="reading.detail" class="reading-note" data-testid="battery-note">{{ reading.detail }}</p>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import StatusBadge from '@/components/controllers/StatusBadge.vue'
+import type { Tone } from '@/utils/controllerView'
+
+// What the card knows about the reading itself: is there one, how far to trust
+// it, and when there is none, why. The percentage is always an estimate from
+// voltage (the backend has no coulomb counter), and says so on the card.
+export interface BatteryReading {
+  available: boolean
+  tone: Tone
+  text: string
+  /** Why there is no reading, or a caveat about the one shown. */
+  detail: string | null
+  /** The numbers are a held last reading, not live. */
+  held: boolean
+}
+
 defineProps<{
-  batteryIconClass: string
-  batteryBarClass: string
+  reading: BatteryReading
   batteryLevelDisplay: string
   batteryVoltageDisplay: string
   batteryCurrentDisplay: string
@@ -220,6 +244,54 @@ defineProps<{
   color: var(--status-warn);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+/* Held reading: the numbers stay, dimmed, so they cannot pass for live. */
+.power-card--held .power-metrics,
+.power-card--held .battery-panel {
+  opacity: 0.6;
+}
+
+.battery-caption {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  margin: 0;
+  font-size: var(--text-small);
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-transform: uppercase;
+}
+
+.power-card .battery-panel {
+  margin-bottom: 1.5rem;
+}
+
+.no-reading {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px dashed var(--status-unknown);
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+
+.no-reading__lead {
+  margin: 0 0 var(--space-xs);
+  font-weight: 700;
+}
+
+.no-reading__detail,
+.reading-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reading-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-small);
 }
 
 @media (max-width: 768px) {

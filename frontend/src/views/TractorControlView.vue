@@ -5,6 +5,16 @@
       <p class="text-muted">Drive levers, throttle, blade and starter of the zero-turn mower.</p>
     </header>
 
+    <!-- Tilt protection cannot act on today's hardware: said at the top, always, until it can. -->
+    <TiltWarning
+      class="tilt-top"
+      dialect="ready-room"
+      :roll="tiltRoll"
+      :pitch="tiltPitch"
+      :protection-active="state?.tilt_protection_active ?? null"
+      :backend-detail="state?.tilt?.detail ?? null"
+    />
+
     <!-- What is wrong comes first, in words. Each banner is one fact the operator needs now. -->
     <div
       v-if="configDisabled"
@@ -99,7 +109,9 @@
           </dl>
           <p v-if="state?.engine === 'running'" class="hint" data-testid="engine-assumed">
             There is no engine-run sensor. "Running" is assumed from releasing the starter; it is not measured.
+            <template v-if="state.engine_kill_output === false">Nothing can stop the engine from software either.</template>
           </p>
+          <p v-if="starterLimits" class="hint" data-testid="starter-limits">{{ starterLimits }}</p>
           <p v-if="state?.interlock_reason" class="last-refusal" data-testid="last-refusal">
             Last refusal by the mower: {{ state.interlock_reason }}
           </p>
@@ -270,27 +282,33 @@
       <section class="card" aria-labelledby="interlocks-title">
         <div class="card-header head">
           <h3 id="interlocks-title">Interlocks</h3>
-          <span class="badge" :class="unmetCount ? 'badge-estop' : 'badge-on'" data-testid="interlock-count">
-            {{ unmetCount ? `${unmetCount} NOT MET` : 'ALL MET' }}
-          </span>
+          <span class="badge" :class="interlockBadge.cls" data-testid="interlock-count">{{ interlockBadge.text }}</span>
         </div>
         <div class="card-body">
           <InterlockList :rows="rows" />
-          <p class="hint">
+          <p v-if="state?.interlocks" class="hint" data-testid="interlocks-source">
+            This is the mower's own list, read by the code that refuses commands. An inactive one is not working or
+            is switched off in config, so it stops nothing.
+          </p>
+          <p v-else class="hint" data-testid="interlocks-source">
             The mower reports only its last refusal. This list is worked out here from the mower's state with the
             same rules, so every unmet interlock shows, not just the first.
           </p>
           <div class="tilt" data-testid="tilt">
             <h4>Tilt</h4>
             <dl class="facts">
-              <div class="fact"><dt>Roll</dt><dd data-testid="tilt-roll">{{ degrees(safety.roll.value) }}</dd></div>
-              <div class="fact"><dt>Pitch</dt><dd data-testid="tilt-pitch">{{ degrees(safety.pitch.value) }}</dd></div>
-              <div class="fact"><dt>Limit</dt><dd data-testid="tilt-limit">not reported by the backend</dd></div>
+              <div class="fact"><dt>Roll</dt><dd data-testid="tilt-roll">{{ degrees(tiltRoll) }}</dd></div>
+              <div class="fact"><dt>Pitch</dt><dd data-testid="tilt-pitch">{{ degrees(tiltPitch) }}</dd></div>
+              <div class="fact"><dt>Limit</dt><dd data-testid="tilt-limit">{{ tiltLimitText }}</dd></div>
+              <div v-if="state?.tilt" class="fact">
+                <dt>Source</dt>
+                <dd data-testid="tilt-source">{{ state.tilt.source }}</dd>
+              </div>
+              <div v-if="state?.tilt_protection_active !== undefined" class="fact">
+                <dt>Protection</dt>
+                <dd data-testid="tilt-protection">{{ state.tilt_protection_active ? 'active' : 'NOT ACTIVE' }}</dd>
+              </div>
             </dl>
-            <p v-if="tiltAllZero" class="hint" data-testid="tilt-zero">
-              Roll and pitch are both exactly 0.0. A working IMU rarely reads that; the driver may be reporting
-              zeros, in which case the tilt cutoff cannot trip. Do not read this as "level".
-            </p>
             <p v-if="safety.error.value" class="hint">{{ safety.error.value }}</p>
           </div>
         </div>
@@ -339,8 +357,9 @@ import { useSafetyChain } from '@/composables/useSafetyChain'
 import { useWebSocket } from '@/services/websocket'
 import { STALE_AFTER_MS, formatAge } from '@/utils/freshness'
 import { failureMessage, failureText } from '@/utils/apiError'
-import { deriveInterlocks, unmet } from '@/utils/tractorInterlocks'
+import { deriveInterlocks, interlocksFromBackend, unmet } from '@/utils/tractorInterlocks'
 import CameraFeedCard from '@/components/control/CameraFeedCard.vue'
+import TiltWarning from '@/components/TiltWarning.vue'
 import StarterHold from '@/components/tractor/StarterHold.vue'
 import LeverSlider from '@/components/tractor/LeverSlider.vue'
 import InterlockList from '@/components/tractor/InterlockList.vue'
@@ -365,10 +384,20 @@ const linkText = computed(() =>
 
 // --- what each control may do ---------------------------------------------
 const configDisabled = computed(() => state.value?.enabled === false)
+// The backend's own list wins whenever it sends one; the derived list is the fallback for a
+// backend that does not (and for the moment before the first state arrives).
 const rows = computed(() =>
-  deriveInterlocks(state.value, { tilt: safety.tilt.value, obstacle: safety.obstacle.value })
+  state.value?.interlocks
+    ? interlocksFromBackend(state.value.interlocks)
+    : deriveInterlocks(state.value, { tilt: safety.tilt.value, obstacle: safety.obstacle.value })
 )
 const unmetCount = computed(() => rows.value.filter((r) => r.ok === false).length)
+const inactiveCount = computed(() => rows.value.filter((r) => r.inactive).length)
+const interlockBadge = computed<{ text: string; cls: string }>(() => {
+  if (unmetCount.value) return { text: `${unmetCount.value} NOT MET`, cls: 'badge-estop' }
+  if (inactiveCount.value) return { text: `${inactiveCount.value} INACTIVE`, cls: 'badge-warn' }
+  return { text: 'ALL MET', cls: 'badge-on' }
+})
 const startBlockers = computed(() => unmet(rows.value, 'start'))
 const bladeBlockers = computed(() => unmet(rows.value, 'blade'))
 
@@ -587,13 +616,31 @@ function leverFact(v: number | undefined): string {
 }
 
 const degrees = (v: number | null) => (v === null ? 'no reading' : `${v.toFixed(1)}°`)
-const tiltAllZero = computed(() => safety.roll.value === 0 && safety.pitch.value === 0)
+// The backend's tilt block is what the cutoff itself sees: null when it has no reading, never 0.0.
+// Without that block (an older backend) the safety chain's own roll and pitch stand in.
+const tiltRoll = computed(() => (state.value?.tilt ? state.value.tilt.roll_deg : safety.roll.value))
+const tiltPitch = computed(() => (state.value?.tilt ? state.value.tilt.pitch_deg : safety.pitch.value))
+const tiltLimitText = computed(() => {
+  const tilt = state.value?.tilt
+  if (!tilt) return 'not reported by the backend'
+  return tilt.limit_deg === null ? 'not loaded yet' : `${tilt.limit_deg.toFixed(0)}°`
+})
+
+const starterLimits = computed(() => {
+  const s = state.value
+  if (!s || s.max_crank_s === undefined) return ''
+  const parts = [`max crank ${s.max_crank_s.toFixed(1)} s`]
+  if (s.rest_s !== undefined) parts.push(`${s.rest_s.toFixed(1)} s rest between cranks`)
+  if (s.min_crank_s !== undefined) parts.push(`a release under ${s.min_crank_s.toFixed(1)} s is a tap and does not mark the engine running`)
+  const rest = s.rest_remaining_s && s.rest_remaining_s > 0 ? ` Resting now: ${s.rest_remaining_s.toFixed(1)} s left.` : ''
+  return `Starter: ${parts.join(', ')}.${rest}`
+})
 
 const engineText = computed(() => {
   const s = state.value
   if (!s) return 'unknown'
-  if (s.cranking || s.engine === 'starting') return 'cranking'
-  if (s.engine === 'running') return 'running (assumed, no sensor)'
+  if (s.cranking || s.engine === 'starting' || s.engine_state === 'cranking') return 'cranking'
+  if (s.engine === 'running' || s.engine_state === 'assumed_running') return 'assumed running, no engine sensor'
   return 'off'
 })
 
@@ -740,6 +787,8 @@ onBeforeUnmount(() => {
 .badge-on { background: rgb(var(--mint-rgb) / 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
 .badge-off { background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border-strong); }
 .badge-estop { background: rgb(var(--danger-rgb) / 0.2); color: var(--status-fault-text); border: 1px solid var(--danger); }
+.badge-warn { background: rgb(var(--amber-rgb) / 0.2); color: var(--warning); border: 1px dashed var(--warning); }
+.tilt-top { margin-bottom: var(--space-md); }
 
 .auth { padding-top: var(--space-sm); border-top: 1px solid var(--border-strong); }
 .auth .btn { width: 100%; }

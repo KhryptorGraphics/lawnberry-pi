@@ -40,6 +40,10 @@ export type CrankEndReason =
   | 'emergency_stop'
   | 'interlock'
   | 'stop_engine'
+  // Added by the backend (06-backend-state-additions.md section 2).
+  | 'too_short'
+  | 'revoked'
+  | 'shutdown'
 
 // GET /tractor/state: a Pydantic model serialised 1:1 via model_dump(mode="json").
 // engine_running / moving / reversing are computed fields (derived server-side).
@@ -50,6 +54,31 @@ export type CrankEndReason =
 // operator releasing the starter, it is never measured.
 // last_updated is bumped only by an accepted/rejected actuator call, a crank
 // end and an E-stop; authorize/revoke and crank_elapsed_s change without it.
+/** The engine mark without the claim (06-backend-state-additions.md section 1). */
+export type EngineMark = 'off' | 'cranking' | 'assumed_running'
+
+/** One gate the backend enforces. `inactive` gates nothing: not working, or off in config. */
+export interface TractorInterlockItem {
+  id: string
+  label: string
+  state: 'met' | 'unmet' | 'inactive'
+  met: boolean
+  /** Commands refused while unmet: levers, throttle, blade_on, starter, authorize, clear_emergency. */
+  blocks: string[]
+  detail: string
+}
+
+/** Roll and pitch as the tilt cutoff sees them. Values are null, never 0.0, when there is no reading. */
+export interface TiltStatus {
+  source: 'real' | 'simulated' | 'unavailable'
+  roll_deg: number | null
+  pitch_deg: number | null
+  limit_deg: number | null
+  age_s: number | null
+  tilt_protection_active: boolean
+  detail: string | null
+}
+
 export interface TractorState {
   left_lever: number
   right_lever: number
@@ -69,6 +98,22 @@ export interface TractorState {
   engine_running: boolean
   moving: boolean
   reversing: boolean
+  // Backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md).
+  // Optional: an older backend does not send them, and every consumer has a
+  // fallback (client-derived interlocks, the safety chain's own roll and pitch).
+  interlocks?: TractorInterlockItem[]
+  tilt?: TiltStatus
+  tilt_protection_active?: boolean
+  engine_state?: EngineMark
+  /** Always false: nothing measures whether the engine runs. */
+  engine_run_sensor?: boolean
+  /** Always false: nothing can stop the engine from software. */
+  engine_kill_output?: boolean
+  min_crank_s?: number
+  max_crank_s?: number
+  keepalive_timeout_s?: number
+  rest_s?: number
+  rest_remaining_s?: number
 }
 
 // POST /tractor/{left-lever,right-lever,throttle,blade,stop-engine,emergency-stop,

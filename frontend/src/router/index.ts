@@ -9,6 +9,11 @@ const router = createRouter({
       component: () => import('@/views/DashboardView.vue')
     },
     {
+      path: '/controllers',
+      name: 'Controllers',
+      component: () => import('@/views/ControllersView.vue')
+    },
+    {
       path: '/rtk',
       name: 'RtkDiagnostics',
       component: () => import('@/views/RtkDiagnosticsView.vue')

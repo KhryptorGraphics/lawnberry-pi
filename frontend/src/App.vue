@@ -77,6 +77,7 @@
           :data-mode="systemStore.dataMode"
           :estop-latched="tractorStore.estopLatched"
           :freshness="freshness"
+          :controllers="controllersStore.summary"
         />
         <EStopControl />
       </div>
@@ -89,6 +90,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAuthStore } from './stores/auth'
 import { useSystemStore } from './stores/system'
 import { useTractorStore } from './stores/tractor'
+import { useControllersStore } from './stores/controllers'
 import { usePreferencesStore } from './stores/preferences'
 import UserMenu from './components/UserMenu.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -104,6 +106,7 @@ import logoUrl from '@/assets/logo.webp'
 const authStore = useAuthStore()
 const systemStore = useSystemStore()
 const tractorStore = useTractorStore()
+const controllersStore = useControllersStore()
 const preferencesStore = usePreferencesStore()
 const navOpen = ref(false)
 
@@ -171,6 +174,9 @@ onMounted(async () => {
   // First paint of the E-stop latch; the store's telemetry.tractor subscription
   // keeps it current afterwards.
   tractorStore.fetchState().catch(() => undefined)
+  // First paint of the controller-link pill; the store's telemetry.controllers
+  // subscription keeps it current afterwards.
+  void controllersStore.fetchStatus()
   await preferencesStore.syncWithServer()
 
   // Validate user session on app start

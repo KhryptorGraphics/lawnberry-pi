@@ -3,6 +3,7 @@
  * Hardware telemetry data structures for frontend consumption
  */
 import type { TractorState } from './control'
+import type { ControllersStatus } from './controllers'
 
 export interface TelemetryLatencyBadge {
   latency_ms: number
@@ -317,4 +318,6 @@ export interface TelemetryTopicPayloadMap {
   'jobs.progress': JobsProgressMessage
   'system.safety': SystemSafetyMessage
   'telemetry.tractor': TelemetryTractorMessage
+  // `data` is exactly the body of GET /api/v2/controllers (05-controller-api.md, section 5).
+  'telemetry.controllers': ControllersStatus
 }

@@ -1,5 +1,6 @@
 import type { Page, Request, Route } from '@playwright/test'
 import { TractorSim } from './tractor-sim'
+import { controllersExample, powerExamples } from '../../unit/helpers/controllersFixtures'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -147,6 +148,26 @@ export class MockBackend {
   /** The zero-turn mower behind /api/v2/tractor/*, /status and the mission routes. */
   public readonly tractor = new TractorSim(this.emergencyCalls, this.clearCalls, () => this.emergencyStopFailure)
 
+  // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
+  // The payloads are the document's own examples; a test patches them or swaps the situation.
+  /** What GET /controllers and the telemetry.controllers topic carry. null: the route answers {}. */
+  public controllers: any = controllersExample('sim-ok')
+
+  /** When set, GET /controllers answers this HTTP status instead of the payload. */
+  private controllersFailure: number | null = null
+
+  /** When set, POST /controllers/rearm refuses with this status and detail. */
+  public rearmRefusal: { status: number; detail: string } | null = null
+
+  public readonly rearmCalls: any[] = []
+
+  /** What GET /power/channels answers (the document's simulation example by default). */
+  public power: any = powerExamples()[0]
+
+  private powerFailure: number | null = null
+
+  private controllersFeed = true
+
   public lastSavedConfiguration: any = null
 
   public readonly trainingRequests: any[] = []
@@ -224,6 +245,34 @@ export class MockBackend {
 
   setDashboardStatus(status: any) {
     this.dashboardStatus = { ...this.dashboardStatus, ...status }
+  }
+
+  setControllers(situation: 'sim-ok' | 'unconfigured' | 'peer-lost' | any) {
+    this.controllers =
+      typeof situation === 'string' ? controllersExample(situation as 'sim-ok' | 'unconfigured' | 'peer-lost') : situation
+  }
+
+  setControllersFailure(status: number | null) {
+    this.controllersFailure = status
+  }
+
+  setPower(power: any) {
+    this.power = power
+  }
+
+  setPowerFailure(status: number | null) {
+    this.powerFailure = status
+  }
+
+  /** The telemetry.controllers topic goes quiet (the page must then show stale). */
+  silenceControllersFeed() {
+    this.controllersFeed = false
+  }
+
+  /** The payload as the backend would build it now: the same body, a fresh timestamp. */
+  private controllersNow() {
+    if (!this.controllers) return null
+    return { ...this.controllers, timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z') }
   }
 
   setTractorState(partial: Record<string, unknown>) {
@@ -340,6 +389,29 @@ export class MockBackend {
 
     await page.route('**/api/**', (route, request) => this.handleRequest(route, request))
     this.startTractorTicker(page)
+    this.startControllersTicker(page)
+  }
+
+  /** The hub sends telemetry.controllers once a second whatever cadence the client set. */
+  private startControllersTicker(page: Page) {
+    const timer = setInterval(() => {
+      const data = this.controllersNow()
+      if (!this.controllersFeed || !data) return
+      const frame = JSON.stringify({
+        event: 'telemetry.data',
+        topic: 'telemetry.controllers',
+        timestamp: new Date().toISOString(),
+        data,
+      })
+      page
+        .evaluate((payload) => {
+          for (const ws of (window as any).__FAKE_WEBSOCKETS__ ?? []) {
+            if (ws.readyState === 1) ws.onmessage?.({ data: payload })
+          }
+        }, frame)
+        .catch(() => undefined)
+    }, 1000)
+    page.on('close', () => clearInterval(timer))
   }
 
   /**
@@ -410,6 +482,72 @@ export class MockBackend {
 
     if (method === 'GET' && pathname === '/api/v2/auth/profile') {
       return respond(200, { id: 'user-1', username: 'admin', role: 'admin' })
+    }
+
+    // Pages swept in F2b: RTK, telemetry stream, AI, settings profile. Plausible values, not recorded ones.
+    if (method === 'GET' && pathname === '/api/v2/sensors/gps/rtk/diagnostics') {
+      return respond(200, {
+        ntrip: { enabled: true, connected: true, host: 'caster.example.net', port: 2101, mountpoint: 'MOUNT0', serial_device: '/dev/ttyAMA0', baudrate: 115200, gga_configured: true, gga_interval_s: 10, total_bytes_forwarded: 482113, approx_rate_bps: 812, last_forward_age_s: 0.8 },
+        gps: { mode: 'rtk', reading: { latitude: 37.7749, longitude: -122.4194, altitude: 18.4, accuracy: 0.02 }, last_hdop: 0.9, rtk_status: 'RTK_FIXED', satellites: 14, nmea: { GGA: '$GNGGA,120000.00,3746.494,N,12225.164,W,4,14,0.9,18.4,M,-25.0,M,0.8,0000*5A' } },
+        hardware: { gps_type: 'LC29H-DA', gps_ntrip_enabled: true },
+      })
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/telemetry/stream') {
+      const now = Date.now()
+      const at = (agoS: number) => new Date(now - agoS * 1000).toISOString()
+      return respond(200, {
+        timestamp: new Date(now).toISOString(),
+        count: 3,
+        latency_stats: { avg_latency_ms: 120, max_latency_ms: 180, min_latency_ms: 90, stream_count: 3 },
+        rtk_status: { fix_type: 'rtk_fixed', status_message: 'RTK fixed', satellites: 14, hdop: 0.9, requires_remediation: false },
+        imu_orientation: { roll_deg: 0, pitch_deg: 0, yaw_deg: 0, quaternion_w: 1, quaternion_x: 0, quaternion_y: 0, quaternion_z: 0, calibration_sys: 0, calibration_gyro: 0, calibration_accel: 0, calibration_mag: 0, health_status: 'warning' },
+        streams: [
+          { timestamp: at(0.4), component_id: 'gps', value: null, status: 'healthy', latency_ms: 80 },
+          // The IMU stream is held: its last sample is old, and its card must say so.
+          { timestamp: at(42), component_id: 'imu', value: null, status: 'warning', latency_ms: 140 },
+          { timestamp: at(0.3), component_id: 'power', value: null, status: 'healthy', latency_ms: 70, power_data: { battery_voltage: 12.6, battery_current: -2.0, battery_power: -25.2, battery_soc_percent: 77, battery_health: 'healthy' } },
+        ],
+      })
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/ai/status') {
+      return respond(200, { enabled: false, mode: 'manual', model_loaded: false, last_prediction: null, prediction_age_ms: 0, hailo_available: false, hailo_temperature: null, using_hardware: false, safety_engaged: false, safety_reason: null, success_rate: 0, avg_latency_ms: 0, current_fps: 0 })
+    }
+    if (method === 'GET' && pathname === '/api/v2/ai/metrics') {
+      return respond(200, { total_inferences: 0, successful_inferences: 0, failed_inferences: 0, safety_overrides: 0, avg_inference_time_ms: 0, min_inference_time_ms: 0, max_inference_time_ms: 0, avg_total_time_ms: 0, inferences_per_second: 0, target_fps: 10, meets_target_fps: false, success_rate: 0, high_confidence_count: 0, medium_confidence_count: 0, low_confidence_count: 0, uncertain_count: 0, avg_confidence: 0, model_name: 'none', model_version: '0', hardware_accelerated: false })
+    }
+    if (method === 'GET' && pathname === '/api/v2/ai/health') {
+      return respond(200, { healthy: true, service: 'ai', initialized: true, running: false, enabled: false, model_loaded: false, hardware_available: false, message: 'ok' })
+    }
+    if (method === 'GET' && pathname === '/api/v2/settings') {
+      return respond(200, { profile_version: '1.0.0', hardware: { platform: 'pi5', ai_accelerator: 'hailo8l' }, network: { hostname: 'lawnberry.local', backend_port: 8081 }, telemetry: { cadence_hz: 5, latency_targets: { pi5_ms: 250, pi4b_ms: 350 } }, simulation_mode: false, ai_acceleration: 'hailo8l' })
+    }
+
+    // Dual-controller status and INA3221 channels
+    if (method === 'GET' && pathname === '/api/v2/controllers') {
+      if (this.controllersFailure) return respond(this.controllersFailure, { detail: 'controller link service unavailable' })
+      return respond(200, this.controllersNow() ?? {})
+    }
+
+    if (method === 'POST' && pathname === '/api/v2/controllers/rearm') {
+      this.rearmCalls.push(body)
+      if (body?.operator_confirmed !== true) return respond(400, { detail: 'operator_confirmed must be true' })
+      if (this.rearmRefusal) return respond(this.rearmRefusal.status, { detail: this.rearmRefusal.detail })
+      const c = this.controllers
+      if (c?.failover?.state === 'fault_latched') {
+        this.controllers = {
+          ...c,
+          failover: { ...c.failover, state: 'peer_validated', reason: null, rearm_required: false, detail: 'Two-way heartbeat established with the peer.' },
+          peer: { ...c.peer, status: 'ok', last_seen_age_ms: 0, missed_heartbeats: 0, detail: null },
+        }
+      }
+      return respond(200, this.controllersNow() ?? {})
+    }
+
+    if (method === 'GET' && pathname === '/api/v2/power/channels') {
+      if (this.powerFailure) return respond(this.powerFailure, { detail: 'power channels unavailable' })
+      return respond(200, { ...this.power, timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })
     }
 
     // Dashboard

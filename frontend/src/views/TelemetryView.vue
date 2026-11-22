@@ -17,7 +17,17 @@
       <button class="btn btn-primary" :disabled="isLoading" @click="exportDiagnostic">Export</button>
     </div>
 
-    <p v-if="error" class="error-banner">{{ error }}</p>
+    <TiltWarning
+      class="tilt-top"
+      dialect="terminal"
+      :roll="imuOrientation?.roll_deg ?? null"
+      :pitch="imuOrientation?.pitch_deg ?? null"
+    />
+
+    <p v-if="error" class="error-banner" role="alert">
+      {{ error }} The last good readings stay on screen, marked by their age.
+      <button class="btn btn-secondary" type="button" :disabled="isLoading" @click="refresh">Retry</button>
+    </p>
 
     <div class="metric-grid">
       <MetricWidget
@@ -25,16 +35,18 @@
         :value="rtkFixLabel"
         icon="🛰️"
         :variant="rtkVariant"
+        v-bind="cardFreshness('gps')"
       />
-      <MetricWidget label="Satellites" :value="rtkStatus?.satellites ?? '—'" icon="📡" />
+      <MetricWidget label="Satellites" :value="rtkStatus?.satellites ?? '—'" icon="📡" v-bind="cardFreshness('gps')" />
       <MetricWidget
         label="HDOP"
         :value="hdopDisplay"
         icon="🎯"
         :variant="hdopVariant"
+        v-bind="cardFreshness('gps')"
       />
       <MetricWidget
-        label="Battery"
+        label="Battery (est. from voltage)"
         :value="batterySoc"
         unit="%"
         icon="🔋"
@@ -42,30 +54,35 @@
         :show-progress="batterySoc !== '—'"
         :max-value="100"
         progress-label="charge"
+        v-bind="cardFreshness('power')"
       />
       <MetricWidget
         label="Battery Voltage"
         :value="fmt(powerMetrics?.battery?.voltage)"
         unit="V"
         icon="⚡"
+        v-bind="cardFreshness('power')"
       />
       <MetricWidget
         label="Roll"
         :value="fmt(imuOrientation?.roll_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
       <MetricWidget
         label="Pitch"
         :value="fmt(imuOrientation?.pitch_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
       <MetricWidget
         label="Yaw"
         :value="fmt(imuOrientation?.yaw_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
     </div>
 
@@ -134,11 +151,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSystemStore } from '@/stores/system'
 import MetricWidget from '@/components/MetricWidget.vue'
 import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
+import TiltWarning from '@/components/TiltWarning.vue'
 
 const system = useSystemStore()
 const {
@@ -150,7 +168,23 @@ const {
   imuOrientation,
   powerMetrics,
   hardwareStreams,
+  streamAgesS,
+  streamsLoadedAt,
 } = storeToRefs(system)
+
+// Per-card freshness: each reading is as old as its own stream was when the server answered,
+// plus the time since this page received the answer. A component with no stream is said so.
+// ponytail: 10 s is chosen, not documented; it is a few poll intervals (the page polls every 3 s).
+const CARD_STALE_S = 10
+const nowMs = ref(Date.now())
+const clock = setInterval(() => (nowMs.value = Date.now()), 1000)
+function cardFreshness(component: string): { ageS: number | null; stale: boolean; note: string | null } {
+  if (streamsLoadedAt.value === null) return { ageS: null, stale: false, note: error.value ? 'Not read' : 'Reading…' }
+  const base = streamAgesS.value[component]
+  if (base === undefined) return { ageS: null, stale: true, note: 'No stream reported' }
+  const age = base + Math.max(0, nowMs.value - streamsLoadedAt.value) / 1000
+  return { ageS: age, stale: age > CARD_STALE_S, note: null }
+}
 
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -232,6 +266,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  clearInterval(clock)
 })
 </script>
 
@@ -256,6 +291,7 @@ onUnmounted(() => {
 .badge-critical { background: rgb(var(--red-rgb) / 0.15); color: var(--status-fault); border: 1px solid var(--status-fault); text-shadow: 0 0 10px rgb(var(--red-rgb) / calc(0.7 * var(--glow-alpha))); }
 .error-banner { background: rgb(var(--red-rgb) / 0.12); color: var(--status-fault); border: 1px solid rgb(var(--red-rgb) / 0.35); padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
 .empty { padding: 1rem 0; }
+.tilt-top { margin-bottom: 1rem; }
 .card {
   background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
   border: 2px solid var(--signal-cyan);

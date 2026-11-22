@@ -9,6 +9,9 @@
         <span class="metric-label">Moving</span>
         <span class="metric-value">{{ moving ? 'YES' : 'NO' }}</span>
       </div>
+      <p v-if="engine === 'running'" class="engine-note" data-testid="engine-card-note">
+        No engine sensor: running is assumed from releasing the starter.
+      </p>
     </div>
   </div>
 </template>
@@ -29,7 +32,14 @@ const props = defineProps<{
 const badgeClass = computed(() =>
   props.emergencyStopActive ? 'badge-estop' : props.engine === 'running' ? 'badge-on' : 'badge-off'
 )
-const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.engine.toUpperCase()))
+// There is no engine-run sensor: "running" is a mark set by releasing the starter, so the
+// card says assumed, never RUNNING (06-backend-state-additions.md: engine_state).
+const badgeLabel = computed(() => {
+  if (props.emergencyStopActive) return 'E-STOP'
+  if (props.engine === 'running') return 'ASSUMED RUNNING'
+  if (props.engine === 'starting') return 'CRANKING'
+  return 'OFF'
+})
 </script>
 
 <style scoped>
@@ -109,5 +119,11 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
 .badge-estop {
   background: rgb(var(--red-rgb) / 0.15);
   color: var(--status-fault-text);
+}
+
+.engine-note {
+  margin: 0.8rem 0 0;
+  font-size: var(--text-small);
+  color: var(--text-muted);
 }
 </style>

@@ -113,8 +113,19 @@
                 · waypoint {{ missionStore.waypointIndex + 1 }} of {{ missionStore.currentMission.waypoints.length }}</template>
             </span>
           </p>
+          <!-- The backend's own reason, when it sends one, replaces the inference below. -->
           <p
-            v-if="missionStore.pausedByEstop"
+            v-if="missionStore.missionStatus === 'paused' && missionStore.currentReason?.pause"
+            class="notice"
+            :class="{ 'notice--fault': missionStore.currentReason.pause === 'estop' }"
+            :role="missionStore.currentReason.pause === 'estop' ? 'alert' : 'status'"
+            data-testid="paused-reason"
+          >
+            <strong>{{ reasonWords(missionStore.currentReason.pause) }}.</strong>
+            {{ missionStore.currentReason.detail }} {{ RESUME_NOTE }}
+          </p>
+          <p
+            v-else-if="missionStore.pausedByEstop"
             class="notice notice--fault"
             role="alert"
             data-testid="paused-by-estop"
@@ -127,7 +138,16 @@
             Paused. {{ RESUME_NOTE }}
           </p>
           <p
-            v-if="missionStore.missionStatus === 'failed'"
+            v-if="missionStore.missionStatus === 'failed' && missionStore.currentReason?.failure"
+            class="notice notice--fault"
+            role="alert"
+            data-testid="failed-reason"
+          >
+            <strong>Failed: {{ reasonWords(missionStore.currentReason.failure).toLowerCase() }}.</strong>
+            {{ missionStore.currentReason.detail }}
+          </p>
+          <p
+            v-else-if="missionStore.missionStatus === 'failed'"
             class="notice notice--fault"
             role="alert"
             data-testid="mission-failed"
@@ -372,6 +392,18 @@ const STATUS_LABELS: Record<string, string> = {
   failed: 'Failed',
 };
 const statusLabel = (status: string) => STATUS_LABELS[status] ?? status;
+
+// The backend's MissionReason values, in words (06-backend-state-additions.md section 4).
+const REASON_WORDS: Record<string, string> = {
+  estop: 'Paused by the E-stop',
+  operator: 'Paused by the operator',
+  geofence: 'Stopped at the geofence',
+  resume_refused: 'The last resume was refused, so the mission stays paused',
+  engine_not_running: 'The engine is not running',
+  invalid_state: 'Not allowed in this state',
+  error: 'An error stopped it',
+};
+const reasonWords = (reason: string) => REASON_WORDS[reason] ?? reason;
 
 const busyStatuses = ['starting', 'running', 'paused'];
 // A mission in flight puts its controls first on a phone, above the map.

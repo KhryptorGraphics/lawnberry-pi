@@ -22,12 +22,26 @@ export interface Mission {
 
 // GET /api/v2/missions/{id}/status (response_model=MissionStatus, backend/src/models/mission.py).
 // The backend's own states: idle, running, paused, completed, aborted, failed.
-// There is no field for WHY a mission is paused or failed.
+// WHY it is paused or failed comes in the optional reason fields
+// (06-backend-state-additions.md section 4); an older backend sends none.
+export type MissionReason =
+  | 'estop'
+  | 'operator'
+  | 'engine_not_running'
+  | 'geofence'
+  | 'resume_refused'
+  | 'invalid_state'
+  | 'error'
+
 export interface MissionStatus {
   mission_id: string
   status: string
   current_waypoint_index?: number | null
   completion_percentage: number
+  pause_reason?: MissionReason | null
+  failure_reason?: MissionReason | null
+  /** The sentence for the operator. */
+  reason_detail?: string | null
 }
 
 /** What a refused start is told, copied from NavigationService.execute_mission. */
@@ -112,6 +126,18 @@ export const useMissionStore = defineStore('mission', () => {
   const resumeRefusal = computed<string | null>(() =>
     tractor.estopLatched === true ? ESTOP_LATCHED_REASON : null
   )
+
+  /** The backend's own reason for the current mission's pause or failure, when it sends one. */
+  const currentReason = computed(() => {
+    const id = currentMission.value?.id
+    const st = id ? statuses.value[id] : undefined
+    if (!st || (!st.pause_reason && !st.failure_reason)) return null
+    return {
+      pause: st.pause_reason ?? null,
+      failure: st.failure_reason ?? null,
+      detail: st.reason_detail ?? null,
+    }
+  })
 
   /** Paused, and the E-stop is the likely cause. Inferred: the backend does not record why. */
   const pausedByEstop = computed(
@@ -335,6 +361,7 @@ export const useMissionStore = defineStore('mission', () => {
     lastError,
     startRefusal,
     resumeRefusal,
+    currentReason,
     pausedByEstop,
     addWaypoint,
     removeWaypoint,

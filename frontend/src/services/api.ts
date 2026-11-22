@@ -53,8 +53,8 @@ class ApiService {
       timeout: 10000,
       headers: {
         'Content-Type': 'application/json',
-        'X-Client-Id': clientId
-      }
+        'X-Client-Id': clientId,
+      },
     })
 
     // Request interceptor to add auth token
@@ -76,7 +76,8 @@ class ApiService {
       (response) => response,
       async (error) => {
         const originalRequest = error.config
-        const isRefreshCall = typeof originalRequest?.url === 'string' && originalRequest.url.includes('/auth/refresh')
+        const isRefreshCall =
+          typeof originalRequest?.url === 'string' && originalRequest.url.includes('/auth/refresh')
         if (error.response?.status === 401 && !isRefreshCall && !originalRequest?._retried) {
           const authStore = useAuthStore()
           const refreshed = await authStore.refreshToken()
@@ -96,7 +97,11 @@ class ApiService {
     return this.client.get<T>(url, config)
   }
 
-  async post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+  async post<T = any>(
+    url: string,
+    data?: any,
+    config?: AxiosRequestConfig
+  ): Promise<AxiosResponse<T>> {
     return this.client.post<T>(url, data, config)
   }
 
@@ -147,7 +152,7 @@ class ApiService {
     }
     const queryString = query.toString()
     return this.client.get(`/api/v2/telemetry/export${queryString ? `?${queryString}` : ''}`, {
-      responseType: 'blob'
+      responseType: 'blob',
     })
   }
 }
@@ -339,7 +344,11 @@ const STARTER_REQUEST_TIMEOUT_MS = 1500
 
 export async function tractorStarterStart(): Promise<StarterReply> {
   return (
-    await apiService.post<StarterReply>(STARTER_START_ENDPOINT, {}, { timeout: STARTER_REQUEST_TIMEOUT_MS })
+    await apiService.post<StarterReply>(
+      STARTER_START_ENDPOINT,
+      {},
+      { timeout: STARTER_REQUEST_TIMEOUT_MS }
+    )
   ).data
 }
 
@@ -362,7 +371,9 @@ export async function tractorStarterKeepalive(
  * keepalive `fetch` is the one request the browser still delivers after the
  * page is gone, which an axios call is not.
  */
-export async function tractorStarterStop(opts?: { beacon?: boolean }): Promise<StarterReply | null> {
+export async function tractorStarterStop(opts?: {
+  beacon?: boolean
+}): Promise<StarterReply | null> {
   if (opts?.beacon && typeof fetch === 'function') {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -378,8 +389,38 @@ export async function tractorStarterStop(opts?: { beacon?: boolean }): Promise<S
     return null
   }
   return (
-    await apiService.post<StarterReply>(STARTER_STOP_ENDPOINT, {}, { timeout: STARTER_REQUEST_TIMEOUT_MS })
+    await apiService.post<StarterReply>(
+      STARTER_STOP_ENDPOINT,
+      {},
+      { timeout: STARTER_REQUEST_TIMEOUT_MS }
+    )
   ).data
+}
+
+// --- Dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ---
+// These return `unknown` on purpose: the store validates the body with the
+// guards in types/controllers.ts before anything is shown, so a proxy error
+// page or an empty `{}` can never be mistaken for a status.
+export const CONTROLLERS_ENDPOINT = '/api/v2/controllers'
+export const CONTROLLERS_REARM_ENDPOINT = '/api/v2/controllers/rearm'
+export const POWER_CHANNELS_ENDPOINT = '/api/v2/power/channels'
+
+export async function getControllers(): Promise<unknown> {
+  return (await apiService.get<unknown>(CONTROLLERS_ENDPOINT, { timeout: 5000 })).data
+}
+
+/**
+ * Clear the latched failover fault the backend reports. It changes the
+ * reported state and nothing on the machine. 409 carries the reason in
+ * `detail`; 400 means operator_confirmed was not true.
+ */
+export async function rearmControllers(): Promise<unknown> {
+  return (await apiService.post<unknown>(CONTROLLERS_REARM_ENDPOINT, { operator_confirmed: true }))
+    .data
+}
+
+export async function getPowerChannels(): Promise<unknown> {
+  return (await apiService.get<unknown>(POWER_CHANNELS_ENDPOINT, { timeout: 5000 })).data
 }
 
 /** Safety chain state (tilt and obstacle interlocks). GET /api/v2/status. */
