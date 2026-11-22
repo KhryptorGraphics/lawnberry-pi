@@ -7,7 +7,12 @@ written by hand. Nothing here was validated on hardware.
 
 Tests: `tests/unit/test_tractor_state_honesty.py`, `tests/unit/test_mission_reasons.py`,
 `tests/unit/test_power_telemetry_honesty.py`, `tests/unit/test_global_rate_limiter.py`,
-`tests/unit/test_stop_path_review.py`, `tests/integration/test_autonomy.py`.
+`tests/unit/test_stop_path_review.py`, `tests/integration/test_autonomy.py`, and for section 10
+`tests/unit/test_stop_path_table.py`, `tests/unit/test_one_driver.py`,
+`tests/unit/test_gate_states.py`, `tests/unit/test_dir_overrides.py`.
+
+Section 10 (second review, same day) changes some behaviour described in sections 1 to 8; those
+sections are corrected in place and section 10 lists what changed.
 
 ## 1. Tractor state: `GET /api/v2/tractor/state` and WebSocket `telemetry.tractor`
 
@@ -42,12 +47,15 @@ i.e. `engine_state == "assumed_running"`), `interlock_reason` (the last refusal 
 | `state` | `"met" \| "unmet" \| "inactive"` | **The authoritative field.** `inactive` = the protection is not working or is switched off in config; it gates nothing. |
 | `met` | bool | `state == "met"`. `false` for both `unmet` and `inactive`. |
 | `blocks` | string[] | Commands refused while this item is `unmet`. Empty while `inactive`. Listed also while `met` (what it would block). |
-| `detail` | string | One sentence. While `unmet` it is the same string the refused command returns in `reason`. |
+| `detail` | string | One sentence. While `unmet` it is the string the refused command returns in `reason`, except for `estop_clear` and `authorized`, whose detail also says what is still accepted (their `reason` strings stay `"emergency stop active"` and `"motors not authorized"`). |
 
-Command names used in `blocks`: `levers` (left-lever, right-lever, command), `throttle`,
-`blade_on` (blade with `engaged: true`), `starter` (starter/start, and it ends a running crank),
-`authorize`, `clear_emergency`. Safe-direction commands (blade off, starter stop, stop-engine,
-revoke, emergency-stop) are never blocked by anything and never appear.
+Command names used in `blocks`: `levers` (left-lever, right-lever, command: **motion beyond
+neutral**, i.e. a lever beyond ±0.05), `throttle` (**above idle**, i.e. > 0.01), `blade_on` (blade
+with `engaged: true`), `starter` (starter/start, and it ends a running crank), `authorize`,
+`clear_emergency`. Safe-direction commands (levers to neutral, throttle to idle, blade off,
+starter stop, stop-engine, revoke, emergency-stop) are never blocked by any gate, latched or not,
+and never appear. A lever inside ±0.05 is written as exactly neutral and a throttle at or below
+0.01 as exactly idle.
 
 Representation chosen for a protection that is not working: **`state: "inactive"`, `met: false`,
 `blocks: []`**. A UI should render three states, not two: `inactive` is a warning, not a pass.
@@ -55,18 +63,19 @@ Representation chosen for a protection that is not working: **`state: "inactive"
 | `id` | Blocks | Met when | Notes |
 |---|---|---|---|
 | `platform_enabled` | all six | `enabled: true` in `config/tractor.yaml` | Enforced by the routes (HTTP 503), not by the service. |
-| `estop_clear` | `levers`, `throttle`, `blade_on`, `starter` | the shared E-stop latch is clear | |
-| `authorized` | `levers`, `throttle`, `blade_on`, `starter` | `authorized` is true | Gates motion: a lever command off neutral (beyond ±0.05) and a throttle command above idle (> 0) are refused with `"motors not authorized"`. Levers to neutral and throttle to idle are the safe direction and are never refused by this gate. `POST /tractor/revoke` also writes both levers to neutral (500 if a write is not confirmed). An E-stop revokes authorisation and clearing it does not restore it, so nothing moves after a clear until the operator authorises again. |
+| `estop_clear` | `levers`, `throttle`, `blade_on`, `starter`, `authorize` | the shared E-stop latch is clear | `POST /tractor/authorize` answers 409 while latched. Neutral levers and idle throttle are still accepted while latched, so neutral can be sent again after a stop that was only partly confirmed. |
+| `authorized` | `levers`, `throttle`, `blade_on`, `starter` | `authorized` is true | Gates motion: a lever command off neutral (beyond ±0.05) and a throttle command above idle (> 0.01) are refused with `"motors not authorized"`. Levers to neutral and throttle to idle are the safe direction and are never refused by any gate. `POST /tractor/revoke` also writes both levers to neutral, the throttle to idle and the blade off (500 if a write is not confirmed), and pauses a running mission / halts the AI loop before it returns. An E-stop revokes authorisation and clearing it does not restore it, so nothing moves after a clear until the operator authorises again. |
 | `blade_off` | `starter` | blade/PTO off | `inactive` if `require_blade_off_to_start: false`. |
 | `levers_neutral` | `starter` | both levers within ±0.05 | `inactive` if `require_levers_neutral_to_start: false`. |
 | `crank_rest` | `starter` | `rest_remaining_s == 0` | |
 | `engine_running` | `blade_on` | `engine == "running"` (assumed) | `inactive` if `require_engine_running_for_blade: false`. |
 | `not_reversing` | `blade_on` | not both levers back | `inactive` if `disengage_blade_in_reverse: false`. Entering reverse also drops an engaged blade. |
-| `tilt` | `clear_emergency` | no active tilt interlock | A tilt trips the shared E-stop (which is what refuses commands) and holds the clear. `inactive` with detail `tilt sensor not reading — tilt protection inactive` when no fresh reading exists. |
+| `tilt` | `clear_emergency`, `authorize` | no active tilt interlock | A tilt trips the shared E-stop (which is what refuses commands) and holds the clear and the authorise. `inactive` with detail `tilt sensor not reading — tilt protection inactive` when no fresh reading exists. |
+| `obstacle` | `clear_emergency`, `authorize` | no active `obstacle_detected` interlock | Says only whether an obstacle stop is being held, not whether obstacle sensing works (on the mower nothing raises it yet). |
+| `interlock_state` | `clear_emergency`, `authorize` | the stop interlocks can be read | Unmet (`interlock_state_unavailable`) when the interlock registry raises; the clear is refused then. |
 
-`clear_emergency` is also held by an active `obstacle_detected` interlock, which has no item
-here (the service cannot say whether obstacle sensing is working); it is in
-`GET /api/v2/status` `safety_status`, and the refused clear names it in its 409 `detail`.
+The last three are exactly the set `clear_emergency_stop()` reads; the refused clear names the
+active one in its 409 `detail`.
 
 Not in the list, on purpose: there is **no link or watchdog gate** in the service. The only link
 check is the starter keepalive (`keepalive_timeout_s`); the watchdog and controller heartbeat do
@@ -84,6 +93,9 @@ not refuse commands. Nothing is reported that is not enforced.
 | `detail` | `string \| null` | Set when unavailable. |
 
 On hardware today this is always `unavailable`: the BNO085 driver has no real read (see section 9).
+In SIM, when no monitor runs (platform disabled), `source` is `simulated` with the roll/pitch the
+telemetry reports and `tilt_protection_active: false`; with the monitor running it reads the same
+simulated IMU.
 The backend logs one WARNING at startup when that is the case.
 
 ### Example: authorised, engine off, tilt sensor not reading
@@ -146,7 +158,8 @@ The backend logs one WARNING at startup when that is the case.
         "levers",
         "throttle",
         "blade_on",
-        "starter"
+        "starter",
+        "authorize"
       ],
       "detail": "no emergency stop is latched"
     },
@@ -161,7 +174,7 @@ The backend logs one WARNING at startup when that is the case.
         "blade_on",
         "starter"
       ],
-      "detail": "authorised: levers, throttle, blade-on and the starter are allowed"
+      "detail": "authorised: motion beyond neutral, throttle above idle, blade-on and the starter are allowed"
     },
     {
       "id": "blade_off",
@@ -220,6 +233,28 @@ The backend logs one WARNING at startup when that is the case.
       "met": false,
       "blocks": [],
       "detail": "tilt sensor not reading — tilt protection inactive"
+    },
+    {
+      "id": "obstacle",
+      "label": "No obstacle stop",
+      "state": "met",
+      "met": true,
+      "blocks": [
+        "clear_emergency",
+        "authorize"
+      ],
+      "detail": "no obstacle is holding a stop"
+    },
+    {
+      "id": "interlock_state",
+      "label": "Stop interlocks readable",
+      "state": "met",
+      "met": true,
+      "blocks": [
+        "clear_emergency",
+        "authorize"
+      ],
+      "detail": "the stop interlocks can be read"
     }
   ],
   "last_updated": "2026-11-22T10:12:34.670927Z",
@@ -251,7 +286,8 @@ The backend logs one WARNING at startup when that is the case.
   "state": "met",
   "met": true,
   "blocks": [
-    "clear_emergency"
+    "clear_emergency",
+    "authorize"
   ],
   "detail": "within the 30° limit"
 }
@@ -376,7 +412,8 @@ Stop after 1.2 s:
 ### `POST /api/v2/tractor/stop-engine`
 
 There is no kill actuator. The reply gained `engine_state`, `engine_kill_output: false` and a
-`detail` saying only the software mark changed:
+`detail` saying only the software engine mark changed. The route also writes both levers to
+neutral, the throttle to idle and the blade off:
 
 ```json
 {
@@ -402,13 +439,15 @@ The relaxed stale-guard in the frontend can be tightened again.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `pause_reason` | `MissionReason \| null` | Why it is paused: `operator`, `estop`, `geofence` (a geofence-breach stop), `not_authorized` (the tractor's authorisation was revoked while it drove; the levers were brought to neutral), or `resume_refused` (the last resume was refused; the mission is still paused). Null when not paused. |
+| `pause_reason` | `MissionReason \| null` | Why it is paused: `operator`, `estop`, `geofence` (a geofence-breach stop), `not_authorized` (the tractor's authorisation was revoked while it drove, or the backend parked the outputs for a shutdown), `heading_unavailable` / `position_unavailable` (lost mid-mission for longer than `sensor_loss_grace_s`), or `resume_refused` (the last resume was refused; the mission is still paused). Null when not paused. Every pause leaves levers neutral, blade off and throttle idle. |
 | `failure_reason` | `MissionReason \| null` | Why it failed: `engine_not_running` or `error`. |
 | `reason_detail` | `string \| null` | The sentence for the operator. |
 
 `MissionReason`: `estop`, `operator`, `engine_not_running`, `not_authorized`, `geofence`, `resume_refused`,
-`invalid_state`, `error`. `invalid_state` only appears in a 409 body (wrong state for the action:
-pause of a mission that is not running, a second start, a resume while the loop is still stopping).
+`invalid_state`, `another_mission_active`, `heading_unavailable`, `position_unavailable`, `error`.
+`invalid_state` and `another_mission_active` only appear in a 409 body (`invalid_state`: pause of
+a mission that is not running, a second start of the same mission, a resume while the loop is
+still stopping; `another_mission_active`: a different mission's task or the AI drive loop is live).
 
 ### Status codes of `start`, `pause`, `resume`, `abort`, `status`
 
@@ -429,11 +468,26 @@ Before, every error was a 404. `detail` is still a string.
   the AI drive loop refuses to start, and halts, on the same condition;
 - the engine is not marked running on an enabled tractor (`engine_not_running`). Before, `start`
   answered 200 and the mission failed a moment later inside its task;
+- the mower's position or heading is unknown (`position_unavailable`, `heading_unavailable`);
 - the path cannot be shown to be inside the saved zones (`geofence`): no boundary saved, the map
-  uses the legacy `boundaries` / `exclusion_zones` sections, the mower's position is unknown, the
+  uses the legacy `boundaries` / `exclusion_zones` sections, the
   leg from the mower to the first waypoint leaves the boundary or crosses an exclusion zone, or
   any later leg does. `start` had no such check before; `resume` checked only the first leg;
-- the mission is already running or still stopping (`invalid_state`).
+- the mission is already running or still stopping (`invalid_state`);
+- any other mission's task is not finished, or the AI drive loop is running
+  (`another_mission_active`; the `detail` names the active mission id). Only one thing drives.
+
+`POST /api/v2/missions/create` with `waypoints: []` answers 422.
+
+```json
+{
+  "http_status": 409,
+  "body": {
+    "detail": "Cannot start: mission ad6144b4-2ba2-4a47-af23-5d883b55a1f7 is active - stop it first.",
+    "reason": "another_mission_active"
+  }
+}
+```
 
 ```json
 {
@@ -520,7 +574,11 @@ waypoint count (one past the last index) just before the status turns `completed
 
 ### `POST /api/v2/navigation/start|pause|resume` and `POST /api/v2/control/mode`
 
-Bodies with `status: "rejected"` gained `reason` (a `MissionReason`). `navigation/pause` now
+Bodies with `status: "rejected"` gained `reason` (a `MissionReason`). `navigation/start` (and
+`control/mode` `autonomous`) is rejected with `another_mission_active` and the existing
+`mission_id` while its own run is running or paused, so a double click creates no second mission.
+`navigation/stop`, `pause` and `status` act on the mission that is driving, whoever started it;
+`stop` also stops the AI loop and always ends with the safe stop. `navigation/pause` now
 answers `status: "rejected"` (with `detail`, `reason`, and the real `mode`) when its mission
 could not be paused (for example it is not running); before it said `paused`. With no mission at
 all it still answers `status: "idle"`. HTTP status stays 200.
@@ -640,9 +698,17 @@ block of `GET /api/v2/dashboard/telemetry`.
 - A short tap on the starter no longer marks the engine running.
 - `start`/`resume` of a mission can answer 409 where they answered 200 or 404.
 - On hardware, IMU roll/pitch/yaw in telemetry are null (they were a constant 0.0), so the
-  navigation heading is unknown and a mission will not drive until a real IMU read exists.
+  navigation heading is unknown and a mission start is refused (409 `heading_unavailable`) until a
+  real IMU read exists.
+- See section 10: authorise can answer 409; every stop-like path also drops the blade and idles
+  the throttle; a second mission is refused; an unknown position is `position_unavailable`
+  (it was `geofence`).
 
 ## 9. What the real tilt read needs (not implemented)
+
+(The monitor's default IMU reader imported the hub module instead of the hub instance and so
+never returned a reading, in SIM or on hardware; fixed in section 10. On hardware the driver below
+still returns nothing.)
 
 `backend/src/drivers/sensors/bno085_driver.py` returns no reading off SIM. A real read needs: the
 SH-2/SHTP transport on I2C 0x4A/0x4B (for example `adafruit_bno08x`, imported lazily); the
@@ -651,3 +717,161 @@ reading older than 1 s); quaternion to roll/pitch/yaw; the report's accuracy bit
 `calibration_status`; a timestamp per sample so a stalled sensor reads as stale rather than
 level; and the mounting orientation of the board on the mower. Until then
 `tilt_protection_active` is false on the machine.
+
+## 10. Second review (2026-11-22): stop paths, one driver, gate states
+
+SIM only; nothing here was validated on hardware. Examples produced by calling the code.
+
+### End state of every stop-like path
+
+| Path | Levers | PTO | Throttle | Authorised afterwards | Mission |
+|---|---|---|---|---|---|
+| `POST /tractor/revoke` (also mid-mission) | neutral | off | idle | no | paused `not_authorized`, synchronously |
+| mission pause (operator) | neutral | off | idle | unchanged | paused `operator` |
+| mission pause (heading / position lost) | neutral at once; full stop after the grace | off | idle | unchanged | paused `heading_unavailable` / `position_unavailable` |
+| mission abort, `navigation/stop` | neutral | off | idle | unchanged | aborted |
+| mission completion | neutral | off | idle | unchanged | completed |
+| mission task dies on an exception | neutral | off | idle | unchanged | failed `error`, logged at ERROR |
+| AI loop stop, AI loop halt (revoke, E-stop) | neutral | off | idle | unchanged / no | n/a |
+| `POST /tractor/stop-engine` | neutral | off | idle | unchanged | unchanged |
+| E-stop, tilt, obstacle, watchdog | neutral | off | idle | no (latched) | paused `estop` |
+| shutdown park | neutral | off | idle | no | paused `not_authorized` |
+
+A resume drives the transit leg back to the saved waypoint with the blade off; the blade comes
+back only by a waypoint's own `blade_on`. A safe stop whose write is not confirmed escalates to
+the E-stop. After the revoke in the example below:
+
+```json
+{
+  "left_lever": 0.0,
+  "right_lever": 0.0,
+  "throttle": 0.0,
+  "blade_engaged": false,
+  "authorized": false
+}
+```
+
+```json
+{
+  "mission_id": "ad6144b4-2ba2-4a47-af23-5d883b55a1f7",
+  "status": "paused",
+  "current_waypoint_index": 0,
+  "completion_percentage": 0.0,
+  "pause_reason": "not_authorized",
+  "failure_reason": null,
+  "reason_detail": "Paused: the tractor's authorisation was revoked. Authorise it, then resume."
+}
+```
+
+Heading lost mid-mission for longer than `sensor_loss_grace_s` (`config/limits.yaml`, default 2 s),
+then the refused resume while it is still missing:
+
+```json
+{
+  "mission_id": "ad6144b4-2ba2-4a47-af23-5d883b55a1f7",
+  "status": "paused",
+  "current_waypoint_index": 0,
+  "completion_percentage": 0.0,
+  "pause_reason": "heading_unavailable",
+  "failure_reason": null,
+  "reason_detail": "Paused: the mower's heading is unknown. Resume when it is available again."
+}
+```
+
+```json
+{
+  "http_status": 409,
+  "body": {
+    "detail": "Cannot resume: the mower's heading is unknown.",
+    "reason": "heading_unavailable"
+  }
+}
+```
+
+### Authorise and the latch
+
+`POST /api/v2/tractor/authorize` answers 409 while the E-stop is latched or a stop interlock is
+active; a clear always leaves the tractor unauthorised. While latched, neutral is still accepted:
+
+```json
+{
+  "http_status": 409,
+  "body": {
+    "detail": "Cannot authorise: emergency stop active"
+  }
+}
+```
+
+```json
+{
+  "http_status": 200,
+  "body": {
+    "status": "ok",
+    "left_lever": 0.0,
+    "right_lever": 0.0,
+    "moving": false
+  }
+}
+```
+
+On a platform with `enabled: false` whose outputs were initialised, the lever, throttle, blade
+and command routes accept a safe-direction command (200) and answer 503 for anything else.
+
+### Non-finite commands
+
+NaN / ±inf levers or throttle are refused at the service, with no write:
+
+```json
+{
+  "status": "rejected",
+  "reason": "command is not a finite number"
+}
+```
+
+### Other read-outs
+
+- `GET /api/v2/telemetry/stream` item `metadata` is real: `rtk_fix` is `fixed` / `float` / `none`
+  or null (no GPS reading), `rtk_status_message` and `rtk_fallback_reason` follow it, `orientation`
+  is the IMU's last roll/pitch/yaw or nulls, and `simulated` says whether this is SIM. Before, the
+  block was a constant. With no sensor manager started:
+
+```json
+{
+  "rtk_fix": null,
+  "rtk_fallback_reason": null,
+  "rtk_status_message": null,
+  "simulated": true,
+  "orientation": {
+    "type": "euler",
+    "roll": null,
+    "pitch": null,
+    "yaw": null
+  }
+}
+```
+
+- `GET /api/v2/dashboard/status` `last_updated` is the time of the read (it was frozen at import).
+- `GET /api/v2/camera/status` with the camera service's socket absent:
+
+```json
+{
+  "http_status": 200,
+  "body": {
+    "status": "unavailable",
+    "available": false,
+    "detail": "The camera service is not running or cannot be reached."
+  }
+}
+```
+
+- The tilt monitor's default IMU reader now reads the hub's sensor manager (it never did), so in
+  SIM with the platform enabled `tilt.source` is `simulated` and tilt protection is active.
+- The simulated IMU's periodic 35° roll spike is now opt-in (`SIM_IMU_TILT_SPIKE=1`): with the
+  monitor reading it, the spike latched the E-stop every few seconds.
+- `POST /tractor/left-lever` / `right-lever` with a neutral value writes that one lever to neutral
+  in every gate state, whatever the other lever is commanded to.
+- The PCA9685 driver sends its pulses from one writer thread, in the order commanded, so a
+  cancelled motion write cannot land after the neutral that stopped it (unit-tested against a fake
+  bus; not validated on the chip).
+- `LAWNBERRY_DATA_DIR` (database), `LAWNBERRY_LOG_DIR` (log file, also over `config/logging.yaml`)
+  and `LAWNBERRY_CONFIG_DIR` (`ConfigLoader`) are honoured; the defaults are unchanged.

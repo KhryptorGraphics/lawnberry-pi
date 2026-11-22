@@ -133,18 +133,40 @@ def test_driving_routes_are_still_limited(monkeypatch):
 NAV_MODE = "/api/v2/nav/mode"
 
 
+def _live_limiter(real_app):
+    """The GlobalRateLimiter instance inside the real app's built middleware stack."""
+    from backend.src.middleware.rate_limiting import GlobalRateLimiter
+
+    layer = real_app.middleware_stack or real_app.build_middleware_stack()
+    real_app.middleware_stack = layer
+    while layer is not None and not isinstance(layer, GlobalRateLimiter):
+        layer = getattr(layer, "app", None)
+    assert layer is not None, "the real app has no global rate limiter"
+    return layer
+
+
 def test_nav_mode_emergency_stop_is_never_rate_limited_other_modes_are(monkeypatch):
-    clock = [1000.0]
-    client = _tractor_app(monkeypatch, clock)
+    """Through the REAL app and its whole middleware stack, not a stand-in route."""
+    from backend.src.main import app as real_app
+    from backend.src.safety.estop_handler import estop_active, unlatch_estop
 
-    @client.app.post(NAV_MODE)
-    async def mode(body: dict):
-        return body  # the route still receives the body the limiter looked at
+    limiter = _live_limiter(real_app)
+    monkeypatch.setattr(limiter, "_rate", 0.1)  # the instance is built at import:
+    monkeypatch.setattr(limiter, "_burst", 3)  # the environment is read only then
+    monkeypatch.setattr(limiter, "_buckets", {})
+    client = TestClient(real_app)  # no lifespan: only the routes and the middleware
 
-    _exhaust(client)
-    for _ in range(60):
+    codes = [client.get("/api/v2/nav/status").status_code for _ in range(6)]
+    assert codes[-1] == 429 and 200 in codes  # this client has no budget left
+
+    for _ in range(20):
+        unlatch_estop()
         stop = client.post(NAV_MODE, json={"mode": "EMERGENCY_STOP"})
-        assert stop.status_code == 200 and stop.json() == {"mode": "EMERGENCY_STOP"}
+        assert stop.status_code == 200 and stop.json()["status"] == "emergency_stop"
+        assert estop_active()  # the real route ran: the shared latch is set
     assert client.post(NAV_MODE, json={"mode": "AUTO"}).status_code == 429
-    assert client.post(NAV_MODE, content=b"not json").status_code == 429
     assert client.post(NAV_MODE, json=["EMERGENCY_STOP"]).status_code == 429
+    unlatch_estop()
+    # Not JSON: refused (the real stack answers 415 before the limiter's 429) and no stop.
+    assert client.post(NAV_MODE, content=b"not json").status_code in (415, 429)
+    assert not estop_active()

@@ -114,7 +114,7 @@ describe('MissionPlannerView.vue', () => {
 
     mockedApi.get.mockImplementation((url: string) => {
       if (url.startsWith('/api/v2/settings/maps')) {
-        return Promise.resolve({ data: { provider: 'osm', style: 'standard', google_api_key: '' } })
+        return Promise.resolve({ data: { provider: 'osm', style: 'standard', api_key: '' } })
       }
       if (url.startsWith('/api/v2/map/configuration')) {
         return Promise.resolve({ data: { provider: 'osm', zones: [], markers: [], updated_at: '2025-10-25T15:28:33.451Z' } })

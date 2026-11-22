@@ -16,6 +16,9 @@ class SafetyLimits(BaseModel):
     geofence_buffer_meters: float = Field(default=0.5)
     high_temperature_celsius: float = Field(default=80.0)
     tof_obstacle_distance_meters: float = Field(default=0.2)
+    # A mission that loses heading or position holds neutral this long, then
+    # safe-stops and pauses. It never resumes by itself.
+    sensor_loss_grace_s: float = Field(default=2.0, ge=0.0, le=10.0)
 
     @field_validator("estop_latency_ms")
     @classmethod

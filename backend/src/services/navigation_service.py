@@ -22,6 +22,7 @@ from ..models import (
 )
 from ..nav.location_features import CoverageMap
 from ..nav.path_planner import PathPlanner
+from ..safety.estop_handler import levers_neutral_or_estop
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,9 @@ class NavigationService:
         # True while execute_mission owns the waypoint index, so the sensor-fed
         # _update_path_execution does not advance it a second time.
         self._mission_driving = False
+        # A mission that loses heading or position holds neutral this long, then
+        # safe-stops and pauses (config/limits.yaml sensor_loss_grace_s).
+        self.sensor_loss_grace_s = 2.0
 
     _instance: Optional["NavigationService"] = None
 
@@ -202,6 +206,39 @@ class NavigationService:
         if tractor.enabled and not tractor.state.authorized:
             return "the tractor is not authorised (authorise it on the Tractor page first)"
         return None
+
+    def fix_blocker(self) -> tuple["MissionReason", str] | None:  # noqa: F821
+        """Why a mission may not drive for lack of a position or a heading; None when it may."""
+        from ..models.mission import MissionReason
+
+        if self.navigation_state.current_position is None:
+            return MissionReason.POSITION_UNAVAILABLE, "the mower's position is unknown"
+        if self.navigation_state.heading is None:
+            return MissionReason.HEADING_UNAVAILABLE, "the mower's heading is unknown"
+        return None
+
+    def ai_driving(self) -> bool:
+        """True while the AI drive loop task is alive."""
+        return self._ai_task is not None and not self._ai_task.done()
+
+    async def safe_stop(self, source: str = "navigation") -> None:
+        """Levers neutral, PTO off, throttle idle: the end state of every stop-like path.
+
+        No latch and no revoke. A write that could not be confirmed is
+        escalated to the E-stop, which retries it and latches.
+        """
+        from ..safety.estop_handler import estop_active, trigger_emergency_stop
+        from .tractor_service import get_tractor_service
+
+        self.navigation_state.target_velocity = 0.0
+        tractor = get_tractor_service()
+        if not tractor.enabled and os.getenv("SIM_MODE", "0") == "1":
+            self.navigation_state.velocity = 0.0  # SIM reflects the commanded speed
+        if not (tractor.enabled or tractor.initialized):
+            return  # outputs never brought up: nothing to write (as the shutdown park)
+        failed = await tractor.safe_stop(source)
+        if failed and not estop_active():
+            await trigger_emergency_stop(f"safe_stop_not_confirmed:{source}")
 
     def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
         """Why a mission may not be driven from waypoint ``index`` on; None when it may.
@@ -324,6 +361,7 @@ class NavigationService:
             await self.go_to_waypoint(
                 mission.waypoints[index],
                 blade_allowed=not (blade_off_until_start and index == start_index),
+                mission_id=mission.id,
             )
 
             # The go_to_waypoint method is blocking until the waypoint is reached or interrupted.
@@ -340,11 +378,13 @@ class NavigationService:
         self,
         waypoint: "MissionWaypoint",  # noqa: F821
         blade_allowed: bool = True,
+        mission_id: str | None = None,
     ):
         """Navigate to a single waypoint and block until arrival.
 
         ``blade_allowed=False`` is a transit leg: the blade stays off whatever
-        the waypoint says.
+        the waypoint says. ``mission_id`` is the mission this leg belongs to;
+        it is never looked up by waypoint id (clients reuse those).
         """
         from ..models.tractor_control import TractorCommand
         from .mission_service import get_mission_service
@@ -358,16 +398,9 @@ class NavigationService:
 
         # The blade/PTO is driven per tick below through tractor.apply()'s
         # blade_engaged field; there is no other blade actuator.
+        lost_since: float | None = None
         while True:
             # Check for interruptions (pause/abort)
-            mission_id = next(
-                (
-                    mid
-                    for mid, m in mission_service.missions.items()
-                    if waypoint.id in [w.id for w in m.waypoints]
-                ),
-                None,
-            )
             if mission_id:
                 status = mission_service.mission_statuses.get(mission_id)
                 if not status or status.status != "running":
@@ -384,9 +417,31 @@ class NavigationService:
                     mission_service.pause_unauthorized(mission_id)
                 return
 
-            if not self.navigation_state.current_position:
-                await asyncio.sleep(0.5)
+            # No position or no heading: never drive on, and never wait unbounded.
+            # The PCA9685 holds its last pulse, so neutral goes out on the first
+            # tick; after the grace the mission is safe-stopped and paused, and
+            # it does not resume by itself when the reading comes back.
+            missing = self.fix_blocker()
+            if missing:
+                if lost_since is None:
+                    lost_since = time.monotonic()
+                    logger.warning("Mission: %s; holding neutral.", missing[1])
+                    await self._stop_platform()
+                elif time.monotonic() - lost_since >= self.sensor_loss_grace_s:
+                    logger.error(
+                        "Mission: %s for %.1f s; pausing.", missing[1], self.sensor_loss_grace_s
+                    )
+                    if mission_id:
+                        mission_service.pause_for(
+                            mission_id,
+                            missing[0],
+                            f"Paused: {missing[1]}. Resume when it is available again.",
+                        )
+                    await self.safe_stop("sensor_loss")
+                    return
+                await asyncio.sleep(0.1)
                 continue
+            lost_since = None
 
             distance_to_target = self.path_planner.calculate_distance(
                 self.navigation_state.current_position, target_pos
@@ -409,10 +464,6 @@ class NavigationService:
             )
 
             current_heading = self.navigation_state.heading
-            if current_heading is None:
-                logger.warning("No heading data, cannot navigate.")
-                await asyncio.sleep(1)
-                continue
 
             heading_error = (heading_to_target - current_heading + 180) % 360 - 180
 
@@ -517,10 +568,12 @@ class NavigationService:
                     return 0.0
                 return max(-1.0, min(1.0, v / self.max_speed))
 
+            if not (ls or rs):
+                # A neutral that is refused or fails is never swallowed.
+                await levers_neutral_or_estop(tractor, "navigation")
+                return
             result = await tractor.set_levers(_normalize(ls), _normalize(rs))
-            # A refused stop is fine (an E-stop already holds the levers neutral);
-            # a refused motion command is an error the caller must see.
-            if result.get("status") != "ok" and (ls or rs):
+            if result.get("status") != "ok":  # the caller must see a refused motion command
                 raise RuntimeError(f"Lever command not accepted: {result.get('reason')}")
             return
 
@@ -542,13 +595,8 @@ class NavigationService:
         or blade state and needs no operator ``clear_emergency()`` afterward —
         reserve the hard stop for an actual command failure.
         """
-        from .tractor_service import get_tractor_service
 
-        tractor = get_tractor_service()
-        if tractor.enabled:
-            await tractor.set_levers(0.0, 0.0)
-        else:
-            await self.set_speed(0.0, 0.0)
+        await self.set_speed(0.0, 0.0)  # tractor: neutral levers, escalated if not confirmed
 
     async def update_navigation_state(self, sensor_data: SensorData) -> NavigationState:
         """Update navigation state with sensor fusion"""
@@ -789,6 +837,13 @@ class NavigationService:
         if unauthorized:
             logger.error("Refusing AI navigation: %s", unauthorized)
             return False
+        from .mission_service import current_mission_service
+
+        missions = current_mission_service()
+        driver = missions.driver() if missions is not None else None
+        if driver is not None or self.ai_driving():  # only one thing may drive
+            logger.error("Refusing AI navigation: %s is already driving", driver or "the AI loop")
+            return False
 
         ai_service = get_ai_inference_service()
 
@@ -895,11 +950,8 @@ class NavigationService:
             logger.info("AI inference loop cancelled")
             raise
         finally:
-            # Make sure motors are stopped if the loop exits for any reason.
-            try:
-                await self.set_speed(0.0, 0.0)
-            except Exception:
-                pass
+            # However the loop ends: levers neutral, PTO off, throttle idle.
+            await self.safe_stop("ai_loop")
 
     def halt_for_estop(self) -> None:
         """Cancel the AI drive loop; called synchronously from the E-stop latch.
@@ -939,18 +991,7 @@ class NavigationService:
         ai_service = get_ai_inference_service()
         await ai_service.disable()
 
-        # Stop motion: tractor (pedal off + blade off) or differential motors.
-        try:
-            from .tractor_service import get_tractor_service
-
-            tractor = get_tractor_service()
-            if tractor.enabled:
-                await tractor.set_levers(0.0, 0.0)
-                await tractor.engage_blade(False)
-            else:
-                await self.set_speed(0.0, 0.0)
-        except Exception:
-            pass
+        await self.safe_stop("ai_stop")  # levers neutral, PTO off, throttle idle
 
         logger.info("Stopped AI navigation, returning to manual mode")
         return True

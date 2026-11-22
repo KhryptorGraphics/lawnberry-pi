@@ -37,7 +37,13 @@ export class MockBackend {
     latency_ms: 0.5,
     source: 'hardware',
     simulated: true,
-    battery: { percentage: 87.5, voltage: 12.6, percent_source: 'voltage_estimate', stale: false, age_s: 0 },
+    battery: {
+      percentage: 87.5,
+      voltage: 12.6,
+      percent_source: 'voltage_estimate',
+      stale: false,
+      age_s: 0,
+    },
     power: {
       battery_voltage: 12.6,
       battery_current: -2.0,
@@ -56,7 +62,14 @@ export class MockBackend {
       rtk_status: 'RTK_FIXED',
       rtk_fallback_message: null,
     },
-    imu: { roll: 1.2, pitch: -0.8, yaw: 114.0, calibration: 3, orientation_health: 'healthy', orientation_message: null },
+    imu: {
+      roll: 1.2,
+      pitch: -0.8,
+      yaw: 114.0,
+      calibration: 3,
+      orientation_health: 'healthy',
+      orientation_message: null,
+    },
     tof: {
       left: { distance_mm: 320, range_status: 'valid', signal_strength: null },
       right: { distance_mm: 340, range_status: 'valid', signal_strength: null },
@@ -131,7 +144,11 @@ export class MockBackend {
   public readonly clearCalls: any[] = []
 
   /** The zero-turn mower behind /api/v2/tractor/*, /status and the mission routes. */
-  public readonly tractor = new TractorSim(this.emergencyCalls, this.clearCalls, () => this.emergencyStopFailure)
+  public readonly tractor = new TractorSim(
+    this.emergencyCalls,
+    this.clearCalls,
+    () => this.emergencyStopFailure
+  )
 
   // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
   // The payloads are the document's own examples; a test patches them or swaps the situation.
@@ -174,7 +191,9 @@ export class MockBackend {
 
   setControllers(situation: 'sim-ok' | 'unconfigured' | 'peer-lost' | any) {
     this.controllers =
-      typeof situation === 'string' ? controllersExample(situation as 'sim-ok' | 'unconfigured' | 'peer-lost') : situation
+      typeof situation === 'string'
+        ? controllersExample(situation as 'sim-ok' | 'unconfigured' | 'peer-lost')
+        : situation
   }
 
   setControllersFailure(status: number | null) {
@@ -298,7 +317,7 @@ export class MockBackend {
           }
         }
 
-        (FakeWebSocket as any).OPEN = 1
+        ;(FakeWebSocket as any).OPEN = 1
         ;(window as any).WebSocket = FakeWebSocket
       },
       { messages: this.wsScript, handshakeDelayMs: 25 }
@@ -404,8 +423,42 @@ export class MockBackend {
     // Pages swept in F2b: RTK, telemetry stream, AI, settings profile. Plausible values, not recorded ones.
     if (method === 'GET' && pathname === '/api/v2/sensors/gps/rtk/diagnostics') {
       return respond(200, {
-        ntrip: { enabled: true, connected: true, host: 'caster.example.net', port: 2101, mountpoint: 'MOUNT0', serial_device: '/dev/ttyAMA0', baudrate: 115200, gga_configured: true, gga_interval_s: 10, total_bytes_forwarded: 482113, approx_rate_bps: 812, last_forward_age_s: 0.8 },
-        gps: { mode: 'lc29h_uart', reading: { latitude: 37.7749, longitude: -122.4194, altitude: 18.4, accuracy: 0.02, heading: null, speed: null, satellites: 14, hdop: 0.9, mode: 'lc29h_uart', rtk_status: 'RTK_FIXED', timestamp: new Date().toISOString() }, last_hdop: 0.9, rtk_status: 'RTK_FIXED', satellites: 14, nmea: { GGA: '$GNGGA,120000.00,3746.494,N,12225.164,W,4,14,0.9,18.4,M,-25.0,M,0.8,0000*5A' } },
+        ntrip: {
+          enabled: true,
+          connected: true,
+          host: 'caster.example.net',
+          port: 2101,
+          mountpoint: 'MOUNT0',
+          serial_device: '/dev/ttyAMA0',
+          baudrate: 115200,
+          gga_configured: true,
+          gga_interval_s: 10,
+          total_bytes_forwarded: 482113,
+          approx_rate_bps: 812,
+          last_forward_age_s: 0.8,
+        },
+        gps: {
+          mode: 'lc29h_uart',
+          reading: {
+            latitude: 37.7749,
+            longitude: -122.4194,
+            altitude: 18.4,
+            accuracy: 0.02,
+            heading: null,
+            speed: null,
+            satellites: 14,
+            hdop: 0.9,
+            mode: 'lc29h_uart',
+            rtk_status: 'RTK_FIXED',
+            timestamp: new Date().toISOString(),
+          },
+          last_hdop: 0.9,
+          rtk_status: 'RTK_FIXED',
+          satellites: 14,
+          nmea: {
+            GGA: '$GNGGA,120000.00,3746.494,N,12225.164,W,4,14,0.9,18.4,M,-25.0,M,0.8,0000*5A',
+          },
+        },
         hardware: { gps_type: 'LC29H-DA', gps_ntrip_enabled: true },
       })
     }
@@ -419,20 +472,78 @@ export class MockBackend {
         component_id,
         latency_ms,
         status,
-        metadata: { rtk_fix: 'fallback', rtk_fallback_reason: 'SIMULATED', rtk_status_message: 'RTK fallback active', orientation: { type: 'euler', roll: 0, pitch: 0, yaw: 0 } },
+        metadata: {
+          rtk_fix: 'fallback',
+          rtk_fallback_reason: 'SIMULATED',
+          rtk_status_message: 'RTK fallback active',
+          orientation: { type: 'euler', roll: 0, pitch: 0, yaw: 0 },
+        },
       })
-      const items = [row('power', 0.3, 'healthy', 70), row('gps', 0.4, 'healthy', 80), row('imu', 42, 'warning', 140), row('power', 5, 'healthy', 90)]
-      return respond(200, { items, latency_summary_ms: { avg: 95, min: 70, max: 140 }, next_since: items[items.length - 1].timestamp })
+      const items = [
+        row('power', 0.3, 'healthy', 70),
+        row('gps', 0.4, 'healthy', 80),
+        row('imu', 42, 'warning', 140),
+        row('power', 5, 'healthy', 90),
+      ]
+      return respond(200, {
+        items,
+        latency_summary_ms: { avg: 95, min: 70, max: 140 },
+        next_since: items[items.length - 1].timestamp,
+      })
     }
 
     if (method === 'GET' && pathname === '/api/v2/ai/status') {
-      return respond(200, { enabled: false, mode: 'manual', model_loaded: false, last_prediction: null, prediction_age_ms: 0, hailo_available: false, hailo_temperature: null, using_hardware: false, safety_engaged: false, safety_reason: null, success_rate: 0, avg_latency_ms: 0, current_fps: 0 })
+      return respond(200, {
+        enabled: false,
+        mode: 'manual',
+        model_loaded: false,
+        last_prediction: null,
+        prediction_age_ms: 0,
+        hailo_available: false,
+        hailo_temperature: null,
+        using_hardware: false,
+        safety_engaged: false,
+        safety_reason: null,
+        success_rate: 0,
+        avg_latency_ms: 0,
+        current_fps: 0,
+      })
     }
     if (method === 'GET' && pathname === '/api/v2/ai/metrics') {
-      return respond(200, { total_inferences: 0, successful_inferences: 0, failed_inferences: 0, safety_overrides: 0, avg_inference_time_ms: 0, min_inference_time_ms: 0, max_inference_time_ms: 0, avg_total_time_ms: 0, inferences_per_second: 0, target_fps: 10, meets_target_fps: false, success_rate: 0, high_confidence_count: 0, medium_confidence_count: 0, low_confidence_count: 0, uncertain_count: 0, avg_confidence: 0, model_name: 'none', model_version: '0', hardware_accelerated: false })
+      return respond(200, {
+        total_inferences: 0,
+        successful_inferences: 0,
+        failed_inferences: 0,
+        safety_overrides: 0,
+        avg_inference_time_ms: 0,
+        min_inference_time_ms: 0,
+        max_inference_time_ms: 0,
+        avg_total_time_ms: 0,
+        inferences_per_second: 0,
+        target_fps: 10,
+        meets_target_fps: false,
+        success_rate: 0,
+        high_confidence_count: 0,
+        medium_confidence_count: 0,
+        low_confidence_count: 0,
+        uncertain_count: 0,
+        avg_confidence: 0,
+        model_name: 'none',
+        model_version: '0',
+        hardware_accelerated: false,
+      })
     }
     if (method === 'GET' && pathname === '/api/v2/ai/health') {
-      return respond(200, { healthy: true, service: 'ai', initialized: true, running: false, enabled: false, model_loaded: false, hardware_available: false, message: 'ok' })
+      return respond(200, {
+        healthy: true,
+        service: 'ai',
+        initialized: true,
+        running: false,
+        enabled: false,
+        model_loaded: false,
+        hardware_available: false,
+        message: 'ok',
+      })
     }
     if (method === 'GET' && pathname === '/api/v2/settings') {
       const telemetry = { cadence_hz: 5, latency_targets: { pi5_ms: 250, pi4b_ms: 350 } }
@@ -444,34 +555,60 @@ export class MockBackend {
         simulation_mode: true,
         ai_acceleration: 'hailo8l',
         branding_checksum: '0'.repeat(64),
-        categories: { telemetry, control: {}, maps: this.settingsState.maps, camera: {}, ai: { acceleration: 'hailo8l' }, system: { simulation_mode: true } },
+        categories: {
+          telemetry,
+          control: {},
+          maps: this.settingsState.maps,
+          camera: {},
+          ai: { acceleration: 'hailo8l' },
+          system: { simulation_mode: true },
+        },
       })
     }
 
     // Dual-controller status and INA3221 channels
     if (method === 'GET' && pathname === '/api/v2/controllers') {
-      if (this.controllersFailure) return respond(this.controllersFailure, { detail: 'controller link service unavailable' })
+      if (this.controllersFailure)
+        return respond(this.controllersFailure, { detail: 'controller link service unavailable' })
       return respond(200, this.controllersNow() ?? {})
     }
 
     if (method === 'POST' && pathname === '/api/v2/controllers/rearm') {
       this.rearmCalls.push(body)
-      if (body?.operator_confirmed !== true) return respond(400, { detail: 'operator_confirmed must be true' })
-      if (this.rearmRefusal) return respond(this.rearmRefusal.status, { detail: this.rearmRefusal.detail })
+      if (body?.operator_confirmed !== true)
+        return respond(400, { detail: 'operator_confirmed must be true' })
+      if (this.rearmRefusal)
+        return respond(this.rearmRefusal.status, { detail: this.rearmRefusal.detail })
       const c = this.controllers
       if (c?.failover?.state === 'fault_latched') {
         this.controllers = {
           ...c,
-          failover: { ...c.failover, state: 'peer_validated', reason: null, rearm_required: false, detail: 'Two-way heartbeat established with the peer.' },
-          peer: { ...c.peer, status: 'ok', last_seen_age_ms: 0, missed_heartbeats: 0, detail: null },
+          failover: {
+            ...c.failover,
+            state: 'peer_validated',
+            reason: null,
+            rearm_required: false,
+            detail: 'Two-way heartbeat established with the peer.',
+          },
+          peer: {
+            ...c.peer,
+            status: 'ok',
+            last_seen_age_ms: 0,
+            missed_heartbeats: 0,
+            detail: null,
+          },
         }
       }
       return respond(200, this.controllersNow() ?? {})
     }
 
     if (method === 'GET' && pathname === '/api/v2/power/channels') {
-      if (this.powerFailure) return respond(this.powerFailure, { detail: 'power channels unavailable' })
-      return respond(200, { ...this.power, timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })
+      if (this.powerFailure)
+        return respond(this.powerFailure, { detail: 'power channels unavailable' })
+      return respond(200, {
+        ...this.power,
+        timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+      })
     }
 
     // Dashboard
@@ -483,12 +620,20 @@ export class MockBackend {
         blade_safety_ok: !this.tractor.state.emergency_stop_active,
         safety_interlocks: [] as string[],
       }
-      return respond(200, { ...this.dashboardStatus, safety_status, last_updated: new Date().toISOString() })
+      return respond(200, {
+        ...this.dashboardStatus,
+        safety_status,
+        last_updated: new Date().toISOString(),
+      })
     }
 
     if (method === 'GET' && pathname === '/api/v2/dashboard/telemetry') {
       const timestamp = new Date().toISOString()
-      return respond(200, { timestamp, ...this.telemetryState, power: { ...this.telemetryState.power, timestamp } })
+      return respond(200, {
+        timestamp,
+        ...this.telemetryState,
+        power: { ...this.telemetryState.power, timestamp },
+      })
     }
 
     if (method === 'GET' && pathname === '/api/v2/weather/current') {
@@ -537,7 +682,8 @@ export class MockBackend {
 
     // Zero-turn mower, safety status and missions: see tractor-sim.ts.
     const sim = this.tractor.handle(method, pathname, body)
-    if (sim) return sim.status === 204 ? route.fulfill({ status: 204 }) : respond(sim.status, sim.payload)
+    if (sim)
+      return sim.status === 204 ? route.fulfill({ status: 204 }) : respond(sim.status, sim.payload)
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {
       return respond(200, { started: true })
@@ -590,7 +736,14 @@ export class MockBackend {
       const updated_at = new Date().toISOString()
       // Only this allowlist of top-level keys is kept (backend/src/api/routers/maps.py).
       const kept: any = { updated_at }
-      for (const key of ['zones', 'markers', 'boundaries', 'exclusion_zones', 'provider', 'updated_by']) {
+      for (const key of [
+        'zones',
+        'markers',
+        'boundaries',
+        'exclusion_zones',
+        'provider',
+        'updated_by',
+      ]) {
         if (body && key in body) kept[key] = body[key]
       }
       this.mapEnvelope = { updated_by: 'system', ...kept }
@@ -599,10 +752,20 @@ export class MockBackend {
 
     // AI control and maintenance, as the SIM backend answers them.
     if (method === 'POST' && pathname === '/api/v2/ai/enable') {
-      return respond(200, { success: true, enabled: true, mode: 'ai_autonomous', message: 'AI control enabled successfully' })
+      return respond(200, {
+        success: true,
+        enabled: true,
+        mode: 'ai_autonomous',
+        message: 'AI control enabled successfully',
+      })
     }
     if (method === 'POST' && pathname === '/api/v2/ai/disable') {
-      return respond(200, { success: true, enabled: false, mode: 'manual', message: 'AI control disabled - manual mode active' })
+      return respond(200, {
+        success: true,
+        enabled: false,
+        mode: 'manual',
+        message: 'AI control disabled - manual mode active',
+      })
     }
     if (method === 'POST' && pathname === '/api/v2/ai/metrics/reset') {
       return respond(200, { success: true, message: 'Metrics reset successfully' })
@@ -629,7 +792,11 @@ export class MockBackend {
       })
     }
     // docs/list is empty here, so no document exists.
-    if (method === 'GET' && pathname.startsWith('/api/v2/docs/') && pathname !== '/api/v2/docs/list') {
+    if (
+      method === 'GET' &&
+      pathname.startsWith('/api/v2/docs/') &&
+      pathname !== '/api/v2/docs/list'
+    ) {
       return respond(404, { detail: 'Document not found' })
     }
 

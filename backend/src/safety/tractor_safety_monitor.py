@@ -34,12 +34,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
+
 ImuReader = Callable[[], Awaitable[tuple[float, float] | None]]
 
 
 async def _default_imu_reader() -> tuple[float, float] | None:
     try:
-        from ..services import websocket_hub
+        # The hub INSTANCE (the module of the same name has no sensor manager):
+        # the same IMU the telemetry reports.
+        from ..services.websocket_hub import websocket_hub
 
         sm = await websocket_hub._ensure_sensor_manager()
         reading = await sm.imu.read_imu()
@@ -47,7 +51,35 @@ async def _default_imu_reader() -> tuple[float, float] | None:
             return None
         return float(reading.roll), float(reading.pitch)
     except Exception:
+        logger.debug("Tilt: the IMU could not be read", exc_info=True)
         return None
+
+
+def unmonitored_tilt(limit_deg: float | None) -> TiltStatus:
+    """Tilt while no monitor is running (platform disabled): it never protects.
+
+    In SIM the roll/pitch that telemetry reports are shown, marked simulated,
+    so the two read-outs agree; off SIM it is unavailable.
+    """
+    status = TiltStatus(limit_deg=limit_deg, detail=TILT_NOT_READING)
+    if not is_simulation_mode():
+        return status
+    try:
+        from ..services.websocket_hub import websocket_hub
+
+        reading = websocket_hub._sensor_manager.imu.last_reading
+        roll, pitch = float(reading.roll), float(reading.pitch)
+    except Exception:  # no sensor manager yet, or no reading
+        return status
+    return status.model_copy(
+        update={
+            "source": TiltSource.SIMULATED,
+            "roll_deg": roll,
+            "pitch_deg": pitch,
+            "detail": "simulated reading; the tilt monitor is not running — "
+            "tilt protection inactive",
+        }
+    )
 
 
 class TractorSafetyMonitor:
@@ -84,10 +116,7 @@ class TractorSafetyMonitor:
         """Roll/pitch with their source; unavailable (null) unless a reading is fresh."""
         age = self._clock() - self._reading_at
         if self._reading is None or age > self._stale_after_s:
-            return TiltStatus(
-                limit_deg=self._threshold,
-                detail="tilt sensor not reading — tilt protection inactive",
-            )
+            return TiltStatus(limit_deg=self._threshold, detail=TILT_NOT_READING)
         return TiltStatus(
             source=TiltSource.SIMULATED if is_simulation_mode() else TiltSource.REAL,
             roll_deg=self._reading[0],

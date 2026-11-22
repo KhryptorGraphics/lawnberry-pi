@@ -22,7 +22,8 @@ from backend.src.models.safety_limits import SafetyLimits  # noqa: E402
 
 
 def _default_config_dir() -> str:
-    return os.path.join(os.getcwd(), "config")
+    """LAWNBERRY_CONFIG_DIR, else ./config as before."""
+    return os.getenv("LAWNBERRY_CONFIG_DIR") or os.path.join(os.getcwd(), "config")
 
 
 class ConfigLoader:

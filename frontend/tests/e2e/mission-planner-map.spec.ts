@@ -12,7 +12,7 @@ test.describe('Mission planner map rendering', () => {
 
   for (const scenario of [
     { name: 'OSM provider', settings: { provider: 'osm', style: 'standard' } },
-    { name: 'Google provider with API key', settings: { provider: 'google', style: 'satellite', google_api_key: 'TEST_KEY' } },
+    { name: 'Google provider with API key', settings: { provider: 'google', style: 'satellite', api_key: 'TEST_KEY' } },
   ]) {
     test(`displays tiles for ${scenario.name}`, async ({ page }) => {
       const backend = new MockBackend()

@@ -43,7 +43,7 @@ class _FakeTractor:
         self.applied.append(cmd)
         return {"status": "applied"}
 
-    async def set_levers(self, left: float, right: float):
+    async def set_levers(self, left: float, right: float, source: str = "operator"):
         self.levers_calls.append((left, right))
         return {"status": "ok", "left_lever": left, "right_lever": right}
 
@@ -139,7 +139,7 @@ async def test_go_to_waypoint_interrupted_uses_soft_stop(monkeypatch):
     tractor = _FakeTractor(enabled=True)
     _patch_tractor(monkeypatch, tractor)
 
-    await nav.go_to_waypoint(waypoint)
+    await nav.go_to_waypoint(waypoint, mission_id="m1")  # found by its id, not by waypoint id
 
     assert tractor.levers_calls == [(0.0, 0.0)]
     assert tractor.emergency_stop_calls == 0

@@ -29,6 +29,7 @@ from ..models.thor_link import (
     decode_downlink,
     encode,
 )
+from ..safety.estop_handler import levers_neutral_or_estop
 
 if TYPE_CHECKING:
     from .tractor_service import TractorControlService
@@ -136,10 +137,11 @@ class ThorLinkService:
             self.plan = None
             self.safe_hold = True
             await self._tractor.engage_blade(False)
-            await self._tractor.set_levers(0.0, 0.0)
+            # A neutral that is refused or fails is logged and escalated to the E-stop.
+            await levers_neutral_or_estop(self._tractor, "thor_link")
         elif should_hold and self.safe_hold and self._tractor.state.moving:
             # Something else moved the mower while held: re-assert neutral.
-            await self._tractor.set_levers(0.0, 0.0)
+            await levers_neutral_or_estop(self._tractor, "thor_link")
         elif not should_hold and self.safe_hold:
             logger.info("Thor link: fresh plan received, leaving safe hold")
             self.safe_hold = False

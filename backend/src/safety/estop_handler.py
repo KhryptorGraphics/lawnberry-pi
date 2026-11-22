@@ -127,19 +127,21 @@ def restore_latch() -> bool:
     return True
 
 
-def _halt_autonomy() -> None:
+def halt_autonomy(revoked: str | None = None) -> None:
     """Stop every loop that would command motion again once the latch clears.
 
-    Synchronous on purpose (runs inside ``latch_estop``): a running mission is
-    parked as ``paused`` and its task cancelled, the AI drive loop is cancelled.
-    Neither restarts by itself; the operator must resume or start explicitly.
+    Synchronous on purpose (runs inside ``latch_estop``, and inside the
+    tractor's ``revoke``): a running mission is parked as ``paused`` and its
+    task cancelled, the AI drive loop is cancelled. Neither restarts by itself;
+    the operator must resume or start explicitly. ``revoked`` says why the
+    authorisation went when the cause is not an E-stop.
     """
     try:
         from ..services.mission_service import current_mission_service
 
         missions = current_mission_service()
         if missions is not None:
-            missions.halt_for_estop()
+            missions.halt_for_estop() if revoked is None else missions.halt_unauthorized(revoked)
     except Exception:
         logger.exception("E-stop: could not halt the running mission")
     try:
@@ -155,7 +157,7 @@ def _halt_autonomy() -> None:
 def _set_latch() -> None:
     """In-memory latch, autonomy halt and RobotState label. No I/O."""
     _safety_state["emergency_stop_active"] = True  # first: nothing may precede the latch
-    _halt_autonomy()
+    halt_autonomy()
     try:  # the label is cosmetic; it must never abort the caller's safing sequence
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -225,6 +227,25 @@ async def trigger_emergency_stop(reason: str = "operator") -> dict[str, Any]:
         return {"status": "partial", "failed": ["tractor_service"]}
     finally:
         await latch_durable()
+
+
+async def levers_neutral_or_estop(tractor: Any, source: str) -> bool:
+    """Send neutral levers; a refused or failed write is logged and escalated to the E-stop.
+
+    The PCA9685 holds its last pulse, so a neutral that did not land must never
+    be swallowed. Escalates once: while the latch is already set it only logs.
+    """
+    try:
+        result = await tractor.set_levers(0.0, 0.0, source=source)
+        if result.get("status") == "ok":
+            return True
+        why = str(result.get("reason"))
+    except Exception as exc:
+        why = repr(exc)
+    logger.error("Neutral lever command NOT CONFIRMED (%s; source=%s)", why, source)
+    if not estop_active():
+        await trigger_emergency_stop(f"neutral_not_confirmed:{source}")
+    return False
 
 
 def stop_failure_detail(result: dict[str, Any]) -> str | None:

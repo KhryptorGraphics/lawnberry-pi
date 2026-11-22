@@ -11,4 +11,6 @@ watchdog_timeout_ms: 1000
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
+# Mission: seconds without heading or position before it safe-stops and pauses.
+sensor_loss_grace_s: 2.0
 

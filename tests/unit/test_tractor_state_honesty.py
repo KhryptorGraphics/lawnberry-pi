@@ -57,6 +57,8 @@ def test_interlock_list_names_what_the_service_enforces():
         "estop_clear",
         "authorized",
         "blade_off",
+        "obstacle",
+        "interlock_state",
         "levers_neutral",
         "crank_rest",
         "engine_running",
@@ -151,7 +153,10 @@ def test_platform_disabled_is_an_unmet_interlock():
 # ---------------------------------- tilt ----------------------------------
 
 
-def test_tilt_without_a_monitor_is_unavailable_never_zero():
+def test_tilt_without_a_monitor_is_unavailable_never_zero(monkeypatch):
+    from backend.src.services.websocket_hub import websocket_hub
+
+    monkeypatch.setattr(websocket_hub, "_sensor_manager", None)  # no IMU reading anywhere
     svc, _ = _svc()
     svc.tilt_limit_deg = 30.0
     st = svc.get_state()
@@ -382,3 +387,72 @@ async def test_last_updated_moves_on_every_state_change():
     assert not moved()
     svc.tilt_provider = None  # the reading went away
     assert moved()
+
+
+# ------------------- review 2, item 9: read-outs that agree -------------------
+
+
+async def test_the_default_imu_reader_reads_the_sim_imu():
+    """It imported the hub MODULE, which has no sensor manager, and always returned None."""
+    from backend.src.safety.tractor_safety_monitor import _default_imu_reader
+
+    reading = await _default_imu_reader()
+    assert reading is not None and all(isinstance(v, float) for v in reading)
+
+
+def test_tilt_agrees_with_telemetry_when_no_monitor_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.src.services.websocket_hub import websocket_hub
+
+    imu = SimpleNamespace(last_reading=SimpleNamespace(roll=3.5, pitch=-2.0, yaw=10.0))
+    monkeypatch.setattr(websocket_hub, "_sensor_manager", SimpleNamespace(imu=imu))
+    svc, _ = _svc()
+    tilt = svc.get_state().tilt
+    assert (tilt.source, tilt.roll_deg, tilt.pitch_deg) == ("simulated", 3.5, -2.0)
+    assert tilt.tilt_protection_active is False and "inactive" in tilt.detail
+
+    monkeypatch.setenv("SIM_MODE", "0")  # off SIM, unmonitored: unavailable, never a value
+    tilt = svc.get_state().tilt
+    assert tilt.source == "unavailable" and tilt.roll_deg is None
+
+
+async def test_stream_metadata_status_stamp_and_camera_state_are_honest(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+
+    from backend.src.main import app
+    from backend.src.services import camera_ipc_client
+    from backend.src.services.websocket_hub import websocket_hub
+
+    monkeypatch.setattr(camera_ipc_client, "SOCKET_PATH", "/nonexistent/lawnberry-camera.sock")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        monkeypatch.setattr(websocket_hub, "_sensor_manager", None)
+        meta = (await client.get("/api/v2/telemetry/stream")).json()["items"][0]["metadata"]
+        assert meta["rtk_fix"] is None and meta["rtk_status_message"] is None
+        assert meta["orientation"] == {"type": "euler", "roll": None, "pitch": None, "yaw": None}
+
+        manager = SimpleNamespace(
+            gps=SimpleNamespace(last_reading=SimpleNamespace(rtk_status="RTK_FIXED")),
+            imu=SimpleNamespace(last_reading=SimpleNamespace(roll=1.0, pitch=2.0, yaw=3.0)),
+        )
+        monkeypatch.setattr(websocket_hub, "_sensor_manager", manager)
+        meta = (await client.get("/api/v2/telemetry/stream")).json()["items"][0]["metadata"]
+        assert meta["rtk_fix"] == "fixed" and meta["rtk_fallback_reason"] is None
+        assert meta["orientation"] == {"type": "euler", "roll": 1.0, "pitch": 2.0, "yaw": 3.0}
+
+        first = (await client.get("/api/v2/dashboard/status")).json()["last_updated"]
+        await asyncio.sleep(0.01)
+        assert (await client.get("/api/v2/dashboard/status")).json()["last_updated"] > first
+
+        camera = await client.get("/api/v2/camera/status")
+        assert camera.status_code == 200
+        assert camera.json() == {
+            "status": "unavailable",
+            "available": False,
+            "detail": "The camera service is not running or cannot be reached.",
+        }
+        assert "Errno" not in camera.text

@@ -150,7 +150,7 @@ async def test_start_is_refused_while_the_position_is_unknown(rig):
     nav.navigation_state.current_position = None
     mission = await missions.create_mission("m", _wps(INSIDE))
     refusal = await _refusal(missions, mission.id)
-    assert refusal.reason == "geofence" and "position is unknown" in str(refusal)
+    assert refusal.reason == "position_unavailable" and "position is unknown" in str(refusal)
 
 
 async def test_a_running_mission_cannot_be_started_twice(started):
@@ -159,6 +159,16 @@ async def test_a_running_mission_cannot_be_started_twice(started):
         await missions.start_mission(mission.id)
     assert info.value.reason == "invalid_state"
     assert len(missions.mission_tasks) == 1
+
+
+async def test_a_different_mission_cannot_be_started_while_one_runs(started):
+    missions, mission, _, _ = started
+    other = await missions.create_mission("other", _wps(INSIDE))  # its own id
+    with pytest.raises(MissionRefused) as info:
+        await missions.start_mission(other.id)
+    assert info.value.reason == "another_mission_active" and mission.id in str(info.value)
+    assert missions.mission_statuses[other.id].status == "idle"
+    assert list(missions.mission_tasks) == [mission.id]
 
 
 async def test_unknown_missions_are_not_found(rig):

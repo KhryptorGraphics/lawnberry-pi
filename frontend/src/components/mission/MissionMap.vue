@@ -203,7 +203,9 @@ async function loadMapsSettings(): Promise<{ provider: 'google'|'osm'|'none'; st
       const data = await res.json();
       const provider = (data?.provider === 'google' || data?.provider === 'osm') ? data.provider : 'osm';
       const style = (['standard','satellite','hybrid','terrain'].includes(String(data?.style))) ? data.style : 'standard';
-      const key = typeof data?.google_api_key === 'string' ? data.google_api_key : '';
+      // The backend's key is `api_key`; `google_api_key` is what older saves hold.
+      const saved = data?.api_key ?? data?.google_api_key;
+      const key = typeof saved === 'string' ? saved : '';
       return { provider, style, google_api_key: key } as any;
     }
   } catch (e) {

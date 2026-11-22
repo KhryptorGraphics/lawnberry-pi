@@ -61,7 +61,8 @@ class BNO085Driver(HardwareDriver):
             yaw = (self._cycle * 3) % 360
             roll = math.sin(self._cycle / 20) * 5
             pitch = math.cos(self._cycle / 25) * 3
-            if self._cycle % 50 == 10:
+            # Opt-in: the tilt monitor reads this, so a spike latches the E-stop.
+            if self._cycle % 50 == 10 and os.environ.get("SIM_IMU_TILT_SPIKE") == "1":
                 roll = 35.0 + random.uniform(0, 2)  # simulate unsafe tilt
             calibration_state = "calibrating" if self._cycle < 80 else "fully_calibrated"
             self._cycle += 1

@@ -27,6 +27,10 @@ class MissionRefused(ValueError):
         self.reason = reason
 
 
+AI_DRIVER = "ai"  # what ``MissionService.driver()`` answers while the AI loop drives
+REVOKED_DETAIL = "Paused: the tractor's authorisation was revoked. Authorise it, then resume."
+
+
 class MissionService:
     def __init__(self, navigation_service: NavigationService):
         self.nav_service = navigation_service
@@ -35,11 +39,8 @@ class MissionService:
         self.mission_tasks: dict[str, asyncio.Task] = {}
 
     async def create_mission(self, name: str, waypoints: list[MissionWaypoint]) -> Mission:
-        # Your geofence validation logic here
-        # For example:
-        # if not self.nav_service.are_waypoints_in_geofence(waypoints):
-        #     raise ValueError("One or more waypoints are outside the geofence.")
-
+        if not waypoints:
+            raise ValueError("A mission needs at least one waypoint.")
         mission = Mission(
             name=name,
             waypoints=waypoints,
@@ -48,6 +49,17 @@ class MissionService:
         self.missions[mission.id] = mission
         self.mission_statuses[mission.id] = MissionStatus(mission_id=mission.id, status="idle")
         return mission
+
+    def driver(self) -> str | None:
+        """What commands the levers now: a mission id, ``AI_DRIVER``, or None.
+
+        Only one thing may drive. A mission counts until its task has finished
+        (the task's last act is the safe stop), whatever its status says.
+        """
+        for mission_id, task in self.mission_tasks.items():
+            if not task.done():
+                return mission_id
+        return AI_DRIVER if self.nav_service.ai_driving() else None
 
     def _drive_refusal(self, mission: Mission, index: int, verb: str) -> MissionRefused | None:
         """Why the mission may not drive from waypoint ``index`` now; None when it may.
@@ -60,22 +72,31 @@ class MissionService:
                 MissionReason.ESTOP,
                 f"Emergency stop active - clear it before {verb.rstrip('e')}ing a mission.",
             )
-        previous = self.mission_tasks.get(mission.id)
-        if previous is not None and not previous.done():
-            # A paused loop exits up to one control period later; two tasks must
-            # never drive the levers at once.
+        active = self.driver()
+        if active == mission.id:
+            # A paused loop exits a moment later; two tasks must never drive
+            # the levers at once.
             detail = (
                 "Mission is still stopping - try again in a moment."
                 if self.mission_statuses[mission.id].status == "paused"
                 else "Mission is already running."
             )
             return MissionRefused(MissionReason.INVALID_STATE, detail)
+        if active is not None:
+            what = "the AI drive loop" if active == AI_DRIVER else f"mission {active}"
+            return MissionRefused(
+                MissionReason.ANOTHER_MISSION_ACTIVE,
+                f"Cannot {verb}: {what} is active - stop it first.",
+            )
         unauthorized = self.nav_service.authorization_blocker()
         if unauthorized:
             return MissionRefused(MissionReason.NOT_AUTHORIZED, f"Cannot {verb}: {unauthorized}.")
         engine = self.nav_service.engine_blocker()
         if engine:
             return MissionRefused(MissionReason.ENGINE_NOT_RUNNING, f"Cannot {verb}: {engine}.")
+        missing = self.nav_service.fix_blocker()
+        if missing:
+            return MissionRefused(missing[0], f"Cannot {verb}: {missing[1]}.")
         blocker = self.nav_service.mission_path_blocker(mission, index)
         if blocker:
             return MissionRefused(MissionReason.GEOFENCE, f"Cannot {verb}: {blocker}.")
@@ -92,12 +113,23 @@ class MissionService:
         self.mission_statuses[mission_id] = MissionStatus(
             mission_id=mission.id, status="running", current_waypoint_index=0
         )
+        self._launch(mission)
 
-        task = asyncio.create_task(self.nav_service.execute_mission(mission))
-        self.mission_tasks[mission_id] = task
+    def _launch(self, mission: Mission, **resume: object) -> None:
+        task = asyncio.create_task(self._drive(mission, **resume))
+        self.mission_tasks[mission.id] = task
+        task.add_done_callback(self._mission_completed_callback(mission.id))
 
-        # Monitor task completion
-        task.add_done_callback(self._mission_completed_callback(mission_id))
+    async def _drive(self, mission: Mission, **resume: object) -> None:
+        """The mission task. However it ends, it leaves the outputs safe.
+
+        Completion, a pause, an abort, a cancel and an unexpected exception all
+        pass through the ``finally``: levers neutral, PTO off, throttle idle.
+        """
+        try:
+            await self.nav_service.execute_mission(mission, **resume)
+        finally:
+            await self.nav_service.safe_stop("mission")
 
     def _mission_completed_callback(self, mission_id: str):
         def callback(task: asyncio.Task, mid=mission_id):
@@ -107,7 +139,7 @@ class MissionService:
                     self.mission_statuses[mid].status = "completed"
                     self.mission_statuses[mid].completion_percentage = 100
             except asyncio.CancelledError:
-                # An E-stop cancels the task but parks the mission as "paused".
+                # A stop cancels the task but parks the mission as "paused".
                 if self.mission_statuses[mid].status == "running":
                     self.mission_statuses[mid].status = "aborted"
             except Exception as e:
@@ -118,8 +150,8 @@ class MissionService:
                     if isinstance(e, EngineNotRunning)
                     else MissionReason.ERROR
                 )
-                status.reason_detail = str(e)
-                logger.error("Mission %s failed: %s", mid, e)
+                status.reason_detail = str(e) or type(e).__name__
+                logger.error("Mission %s failed: %s", mid, e, exc_info=e)
             finally:
                 # Only drop our own entry: a resume may already have replaced it.
                 if self.mission_tasks.get(mid) is task:
@@ -139,25 +171,39 @@ class MissionService:
                 MissionReason.INVALID_STATE, f"Mission is not running (it is {status.status})."
             )
         self._pause(status, MissionReason.OPERATOR, "Paused by the operator.")
+        await self._settle(mission_id)
+
+    def pause_for(self, mission_id: str, reason: MissionReason, detail: str) -> None:
+        """Park a running mission for ``reason``; called by its own drive loop."""
+        status = self.mission_statuses.get(mission_id)
+        if status is not None and status.status == "running":
+            self._pause(status, reason, detail, cancel=False)  # the loop returns by itself
 
     def pause_unauthorized(self, mission_id: str) -> None:
         """Park a running mission whose tractor lost its authorisation (drive loop)."""
-        status = self.mission_statuses.get(mission_id)
-        if status is not None and status.status == "running":
-            self._pause(
-                status,
-                MissionReason.NOT_AUTHORIZED,
-                "Paused: the tractor's authorisation was revoked. Authorise it, then resume.",
-            )
+        self.pause_for(mission_id, MissionReason.NOT_AUTHORIZED, REVOKED_DETAIL)
 
-    def _pause(self, status: MissionStatus, reason: MissionReason, detail: str) -> None:
+    def _pause(
+        self, status: MissionStatus, reason: MissionReason, detail: str, cancel: bool = True
+    ) -> None:
+        """Mark paused and disarm the drive task. Synchronous: nothing drives after it."""
         status.status = "paused"
         status.pause_reason = reason
         status.reason_detail = detail
         self._save_waypoint(status)
-        if status.mission_id in self.mission_tasks:
-            # Pausing is handled by the navigation service by changing the mode
+        task = self.mission_tasks.get(status.mission_id)
+        if task is not None and not task.done():
             self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
+            if cancel:
+                task.cancel()
+
+    async def _settle(self, mission_id: str) -> None:
+        """Wait for the mission's task to finish its safe stop; without one, stop here."""
+        task = self.mission_tasks.get(mission_id)
+        if task is not None:
+            await asyncio.wait({task})
+        elif self.driver() is None:
+            await self.nav_service.safe_stop("mission")
 
     async def resume_mission(self, mission_id: str):
         status = self._status_or_404(mission_id)
@@ -179,13 +225,7 @@ class MissionService:
         self.nav_service.navigation_state.navigation_mode = NavigationMode.AUTO
 
         # Continue at the saved waypoint, blade off until the mower is back on it.
-        task = asyncio.create_task(
-            self.nav_service.execute_mission(
-                mission, start_index=resume_index, blade_off_until_start=True
-            )
-        )
-        self.mission_tasks[mission_id] = task
-        task.add_done_callback(self._mission_completed_callback(mission_id))
+        self._launch(mission, start_index=resume_index, blade_off_until_start=True)
 
     def _save_waypoint(self, status: MissionStatus) -> None:
         """Remember where the mission stopped, so a resume continues from there."""
@@ -197,6 +237,12 @@ class MissionService:
             index = min(index, len(mission.waypoints) - 1)
         status.current_waypoint_index = index
 
+    def _halt(self, reason: MissionReason, detail: str) -> None:
+        """Park every running mission and cancel its task. Synchronous."""
+        for status in self.mission_statuses.values():
+            if status.status == "running":
+                self._pause(status, reason, detail)
+
     def halt_for_estop(self) -> None:
         """Park every running mission; called synchronously from the E-stop latch.
 
@@ -204,31 +250,31 @@ class MissionService:
         commands the levers again when the latch is cleared. Only an explicit
         ``resume_mission`` / ``start_mission`` (refused while latched) restarts it.
         """
-        for mission_id, status in self.mission_statuses.items():
-            if status.status != "running":
-                continue
-            status.status = "paused"
-            why = latch_reason() or "unknown"
-            status.pause_reason = (
-                MissionReason.GEOFENCE if why.startswith("geofence") else MissionReason.ESTOP
-            )
-            status.reason_detail = f"Emergency stop ({why})."
-            self._save_waypoint(status)
-            task = self.mission_tasks.get(mission_id)
-            if task is not None and not task.done():
-                task.cancel()
+        why = latch_reason() or "unknown"
+        reason = MissionReason.GEOFENCE if why.startswith("geofence") else MissionReason.ESTOP
+        self._halt(reason, f"Emergency stop ({why}).")
         if any(s.status == "paused" for s in self.mission_statuses.values()):
             self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
+
+    def halt_unauthorized(self, why: str = "revoked") -> None:
+        """Park every running mission; called synchronously when authorisation is lost.
+
+        Not polled: a revoke followed at once by an authorise still pauses.
+        """
+        detail = REVOKED_DETAIL if why == "revoked" else f"Paused: authorisation lost ({why})."
+        self._halt(MissionReason.NOT_AUTHORIZED, detail)
 
     async def abort_mission(self, mission_id: str):
         status = self._status_or_404(mission_id)
         status.status = "aborted"
         status.pause_reason = None
         status.reason_detail = "Aborted by the operator."
-        if mission_id in self.mission_tasks:
-            self.mission_tasks[mission_id].cancel()
-            del self.mission_tasks[mission_id]
-        await self.nav_service.stop_navigation()
+        task = self.mission_tasks.get(mission_id)
+        if task is not None and not task.done():
+            task.cancel()
+        await self._settle(mission_id)
+        if self.driver() is None:  # never stop a different mission that is driving
+            await self.nav_service.stop_navigation()
 
     async def get_mission_status(self, mission_id: str) -> MissionStatus:
         status = self._status_or_404(mission_id)

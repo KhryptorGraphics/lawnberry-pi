@@ -15,14 +15,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ...models.tractor_control import TractorCommand
+from ...models.tractor_control import LEVER_NEUTRAL_EPS, TractorCommand
 from ...safety.estop_handler import (
     EstopClearRefused,
     clear_emergency_stop,
     stop_failure_detail,
     trigger_emergency_stop,
 )
-from ...services.tractor_service import get_tractor_service
+from ...services.tractor_service import THROTTLE_IDLE_EPS, get_tractor_service
 from ..deps import require_operator_auth
 
 router = APIRouter()
@@ -37,6 +37,20 @@ def require_tractor_enabled() -> None:
 
 # Every state-changing route except the safe-direction ones.
 _COMMAND = [Depends(require_tractor_enabled), Depends(require_operator_auth)]
+# Routes whose command may be in the safe direction: the handler checks the platform.
+_MAYBE_SAFE = [Depends(require_operator_auth)]
+
+
+def _require_enabled_unless(safe: bool) -> None:
+    """A safe-direction command (neutral, idle, blade off) is accepted on a disabled
+    platform too, as long as the outputs were initialised; anything else needs it enabled."""
+    svc = get_tractor_service()
+    if not (safe and (svc.enabled or svc.initialized)):
+        require_tractor_enabled()
+
+
+def _neutral(value: float) -> bool:
+    return abs(value) <= LEVER_NEUTRAL_EPS
 
 
 class ValueBody(BaseModel):
@@ -56,23 +70,27 @@ async def tractor_state() -> dict[str, Any]:
     return get_tractor_service().get_state().model_dump(mode="json")
 
 
-@router.post("/tractor/left-lever", dependencies=_COMMAND)
+@router.post("/tractor/left-lever", dependencies=_MAYBE_SAFE)
 async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
+    _require_enabled_unless(_neutral(body.value))
     return await get_tractor_service().set_left_lever(body.value)
 
 
-@router.post("/tractor/right-lever", dependencies=_COMMAND)
+@router.post("/tractor/right-lever", dependencies=_MAYBE_SAFE)
 async def tractor_right_lever(body: ValueBody) -> dict[str, Any]:
+    _require_enabled_unless(_neutral(body.value))
     return await get_tractor_service().set_right_lever(body.value)
 
 
-@router.post("/tractor/throttle", dependencies=_COMMAND)
+@router.post("/tractor/throttle", dependencies=_MAYBE_SAFE)
 async def tractor_throttle(body: ValueBody) -> dict[str, Any]:
+    _require_enabled_unless(body.value <= THROTTLE_IDLE_EPS)
     return await get_tractor_service().set_throttle(body.value)
 
 
-@router.post("/tractor/blade", dependencies=_COMMAND)
+@router.post("/tractor/blade", dependencies=_MAYBE_SAFE)
 async def tractor_blade(body: BladeBody) -> dict[str, Any]:
+    _require_enabled_unless(not body.engaged)
     return await get_tractor_service().engage_blade(body.engaged)
 
 
@@ -105,15 +123,24 @@ async def tractor_stop_engine() -> dict[str, Any]:
     return await get_tractor_service().stop_engine()
 
 
-@router.post("/tractor/command", dependencies=_COMMAND)
+@router.post("/tractor/command", dependencies=_MAYBE_SAFE)
 async def tractor_command(command: TractorCommand) -> dict[str, Any]:
     """Apply a full actuation command, honoring interlocks."""
+    _require_enabled_unless(
+        _neutral(command.left_lever)
+        and _neutral(command.right_lever)
+        and command.throttle <= THROTTLE_IDLE_EPS
+        and not command.blade_engaged
+    )
     return await get_tractor_service().apply(command)
 
 
 @router.post("/tractor/authorize", dependencies=_COMMAND)
 async def tractor_authorize() -> dict[str, Any]:
-    get_tractor_service().authorize()
+    """Refused (409, with the reason) while the E-stop is latched or a stop interlock is active."""
+    result = get_tractor_service().authorize()
+    if result["status"] != "ok":
+        raise HTTPException(status_code=409, detail=f"Cannot authorise: {result['reason']}")
     return {"status": "authorized"}
 
 
@@ -121,9 +148,10 @@ async def tractor_authorize() -> dict[str, Any]:
 async def tractor_revoke() -> dict[str, Any]:
     """Safe direction: always accepted, also on a disabled platform.
 
-    Also brings both drive levers to neutral: authorisation gates motion.
-    Answers 500 (authorisation is revoked all the same) when a lever write
-    could not be confirmed.
+    Also the safe stop (levers neutral, PTO off, throttle idle) and a
+    synchronous pause of whatever was driving: authorisation gates motion.
+    Answers 500 (authorisation is revoked all the same) when a write could
+    not be confirmed.
     """
     failed = await get_tractor_service().revoke_and_stop()
     if failed:

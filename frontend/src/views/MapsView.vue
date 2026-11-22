@@ -484,7 +484,8 @@ async function loadSettings() {
   try {
     const response = await api.get('/api/v2/settings/maps', { headers: { 'Cache-Control': 'no-cache' } })
     const payload = response?.data && typeof response.data === 'object' ? response.data : {}
-    settings.value = { ...settings.value, ...payload }
+    // The backend's key is `api_key`; `google_api_key` is what older saves hold.
+    settings.value = { ...settings.value, ...payload, google_api_key: payload.api_key ?? payload.google_api_key ?? '' }
     toast.show('Map settings loaded', 'info', 2000)
   } catch (error) {
     console.error('Failed to load map settings:', error)

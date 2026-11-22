@@ -49,6 +49,7 @@ from .safety.tractor_safety_monitor import TractorSafetyMonitor
 from .safety.watchdog import Watchdog
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
+from .services.navigation_service import NavigationService
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -77,9 +78,9 @@ async def _park_tractor_for_shutdown() -> None:
     deploy does not need an operator clear. Bounded: shutdown must not hang.
     """
     try:
-        from .safety.estop_handler import _halt_autonomy
+        from .safety.estop_handler import halt_autonomy
 
-        _halt_autonomy()  # nothing may command the levers again after the park
+        halt_autonomy("shutdown")  # nothing may command the levers again after the park
         tractor = get_tractor_service()
         if not (tractor.enabled or tractor.initialized):
             return
@@ -173,6 +174,7 @@ async def lifespan(app: FastAPI):
     try:
         tractor = get_tractor_service()
         tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
+        NavigationService.get_instance().sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
         if tractor.enabled:
             await tractor.initialize()
             # Constitution Principle VI follow-up (Sync Impact Report, v3.0.0):

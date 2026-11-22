@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ...core.globals import _debug_overrides
 from ...core.simulation import is_simulation_mode
@@ -40,7 +40,8 @@ class MowerStatus(BaseModel):
     navigation_state: str = "IDLE"
     safety_status: SafetyStatus = SafetyStatus()
     blade_active: bool = False
-    last_updated: datetime = datetime.now(UTC)
+    # A factory: a plain default is evaluated once, at import (it froze at startup).
+    last_updated: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class SensorHealthResponse(BaseModel):

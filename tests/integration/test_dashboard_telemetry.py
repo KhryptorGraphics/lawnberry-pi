@@ -317,7 +317,7 @@ async def test_rtk_dropout_recovery_with_fallback():
 
                 # Check for RTK fallback fields
                 if "rtk_fix" in metadata:
-                    assert metadata["rtk_fix"] in [True, False, None]
+                    assert metadata["rtk_fix"] in ["fixed", "float", "none", None]
 
                 if "rtk_status_message" in metadata:
                     # If RTK is not available, should have fallback message

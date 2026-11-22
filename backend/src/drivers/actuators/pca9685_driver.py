@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,6 +74,11 @@ class PCA9685Driver(HardwareDriver):
         )
         # Tolerated-no-op until a real initialize() confirms the chip answers.
         self._hw_ok: bool = False
+        # ONE writer thread: pulses reach the chip in the order they were
+        # commanded. A cancelled caller cannot stop a write that already runs in
+        # its thread, so with a pool a cancelled motion pulse could land AFTER
+        # the neutral that stopped it, and the chip holds its last pulse.
+        self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pca9685")
 
     def _prescale(self) -> int:
         """PRESCALE register value for the configured PWM frequency (pure)."""
@@ -168,7 +174,7 @@ class PCA9685Driver(HardwareDriver):
                 )
 
         # Deliberately unguarded: a fault here must reach the caller.
-        await asyncio.to_thread(_write)
+        await asyncio.get_running_loop().run_in_executor(self._writer, _write)
 
 
 __all__ = ["PCA9685Driver"]

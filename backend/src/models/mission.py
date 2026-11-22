@@ -14,6 +14,10 @@ class MissionReason(StrEnum):
     GEOFENCE = "geofence"  # boundary/exclusion check, or a geofence breach
     RESUME_REFUSED = "resume_refused"
     INVALID_STATE = "invalid_state"  # refusals only: wrong state for the action
+    # Only one thing may drive: another mission's task or the AI loop is live.
+    ANOTHER_MISSION_ACTIVE = "another_mission_active"
+    HEADING_UNAVAILABLE = "heading_unavailable"  # no heading: refused, or lost mid-mission
+    POSITION_UNAVAILABLE = "position_unavailable"  # no position fix: likewise
     ERROR = "error"
 
 
@@ -44,7 +48,7 @@ class Mission(BaseModel):
 
 class MissionCreationRequest(BaseModel):
     name: str
-    waypoints: list[MissionWaypoint]
+    waypoints: list[MissionWaypoint] = Field(..., min_length=1)
 
 
 class MissionStatus(BaseModel):

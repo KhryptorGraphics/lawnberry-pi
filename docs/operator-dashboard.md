@@ -99,8 +99,8 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
   The backend enforces the last of these too: without authorisation it refuses a lever command
   off neutral, a throttle command above idle, blade-on and the starter. See `tractor-platform.md`
   "Open decisions", item 15.
-- **Mark engine off** releases the starter, drops the blade and sets the software engine mark to
-  off. It does not stop the engine.
+- **Mark engine off** releases the starter, drops the blade, brings the levers to neutral and the
+  throttle to idle, and sets the software engine mark to off. It does not stop the engine.
 
 ## Controllers page (`/controllers`)
 
@@ -121,8 +121,11 @@ Missions live in the backend's memory; a backend restart clears them.
 
 - **Start** is disabled in the dashboard while the E-stop is latched, or while the tractor is
   enabled and the engine is not marked running. The backend applies the same refusals and also
-  refuses when the mower's position is unknown, no boundary is saved, or a leg leaves the saved
-  boundary or crosses an exclusion zone. Refusals are HTTP 409 with a reason.
+  refuses when the mower's position or heading is unknown, no boundary is saved, a leg leaves the
+  saved boundary or crosses an exclusion zone, or another mission or the AI drive loop is active
+  (only one thing drives at a time). Refusals are HTTP 409 with a reason.
+- **Pause, abort, completion, a revoke and a failed mission all end the same way**: levers
+  neutral, blade off, throttle idle. A mission that loses its position or heading pauses itself.
 - **An E-stop pauses a running mission.** The backend parks it as paused, cancels its task and
   saves the waypoint. Clearing the E-stop does not restart it.
 - **Resume is explicit and confirmed.** It is refused while the E-stop is latched. The backend
@@ -164,8 +167,9 @@ On E-stop the engine keeps running (levers neutral, blade off, throttle idle).
   `POST /api/v2/tractor/{left-lever,right-lever,throttle,blade,command,authorize,revoke}`;
   `POST /api/v2/tractor/starter/{start,keepalive,stop}`; `POST /api/v2/tractor/stop-engine`;
   `POST /api/v2/tractor/{emergency-stop,clear-emergency}`. Command routes answer 503 while
-  `config/tractor.yaml` has `enabled: false`. Emergency stop, revoke, stop-engine, starter stop and
-  the state read are always accepted.
+  `config/tractor.yaml` has `enabled: false`. Emergency stop, revoke, stop-engine, starter stop,
+  a neutral lever, an idle throttle, blade off and the state read are always accepted. Authorise
+  answers 409 while the E-stop is latched.
 - Controllers (`backend/src/api/routers/controllers.py`): `GET /api/v2/controllers`,
   `POST /api/v2/controllers/rearm`, `GET /api/v2/power/channels`.
 - Missions (`backend/src/api/mission.py`): `/api/v2/missions/{create,list}` and

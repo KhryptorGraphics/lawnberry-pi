@@ -8,10 +8,14 @@ is that consumer for the HTTP-facing camera routes.
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 SOCKET_PATH = "/apps/lawnberry-pi/data/lawnberry-camera.sock"
+UNAVAILABLE_DETAIL = "The camera service is not running or cannot be reached."
 _TIMEOUT = 5.0
 # A base64-encoded JPEG frame line comfortably exceeds asyncio's 64KB
 # default readline() limit; frame lines share this connection (see below).
@@ -25,7 +29,10 @@ async def send_command(command: str, **extra: Any) -> dict[str, Any]:
             asyncio.open_unix_connection(SOCKET_PATH, limit=_LIMIT), timeout=_TIMEOUT
         )
     except (OSError, TimeoutError) as exc:
-        return {"status": "error", "error": f"Camera service unavailable: {exc}"}
+        # The camera service is not running (or not on this machine). No errno
+        # string for the operator; the cause goes to the log.
+        logger.debug("Camera IPC socket %s unavailable: %r", SOCKET_PATH, exc)
+        return {"status": "error", "error": UNAVAILABLE_DETAIL, "unavailable": True}
 
     try:
         writer.write(json.dumps({"command": command, **extra}).encode() + b"\n")

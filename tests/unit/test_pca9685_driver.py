@@ -154,3 +154,37 @@ async def test_hardware_present_write_succeeds(monkeypatch):
     assert addr == 0x41
     assert reg == 0x06 + 4 * 2  # LED0_ON_L + 4 * channel
     assert len(data) == 4
+
+
+async def test_pulses_reach_the_chip_in_the_order_commanded_even_if_the_caller_is_cancelled(
+    monkeypatch,
+):
+    """The chip holds its last pulse: a cancelled motion write must not land after the
+    neutral that stopped it. A write that already runs in its thread cannot be stopped."""
+    import asyncio
+    import threading
+
+    _force_real(monkeypatch)
+    fake = _install_fake_smbus2(monkeypatch)
+    order: list[list[int]] = []
+    release = threading.Event()
+
+    def slow_write(self, addr, reg, data):
+        if not order:
+            release.wait(2)  # the motion pulse is slow on the bus
+        order.append(data)
+
+    monkeypatch.setattr(fake, "write_i2c_block_data", slow_write)
+    driver = PCA9685Driver({})
+    await driver.initialize()
+
+    motion = asyncio.create_task(driver.set_pwm_us(0, 1900))
+    await asyncio.sleep(0.05)  # its thread is inside the bus write
+    motion.cancel()  # the mission task was stopped ...
+    neutral = asyncio.create_task(driver.set_pwm_us(0, 1500))  # ... and neutral is commanded
+    await asyncio.sleep(0.05)
+    release.set()
+    await neutral
+    assert [driver._ticks_for_us(us)[1] for us in (1900, 1500)] == [
+        d[2] | d[3] << 8 for d in order
+    ]  # neutral is the LAST pulse the chip received

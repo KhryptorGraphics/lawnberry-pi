@@ -51,6 +51,7 @@ async def _data_dir(tmp_path, monkeypatch):
     # boundary, which needs a position: the mower is inside the yard.
     nav = NavigationService()
     nav.navigation_state.current_position = Position(latitude=0.00015, longitude=0.00015)
+    nav.navigation_state.heading = 0.0  # a start is refused without a heading too
     monkeypatch.setattr(NavigationService, "_instance", nav)
     monkeypatch.setattr(mission_module, "_mission_service_instance", None)
     monkeypatch.setattr(get_autonomy_service(), "_mission_id", None)
@@ -140,7 +141,7 @@ async def test_a_refused_job_start_is_not_recorded_as_running(_data_dir):
         assert started.status_code == 200
         body = started.json()
         assert body["autonomy"]["status"] == "rejected"
-        assert body["autonomy"]["reason"] == "geofence"
+        assert body["autonomy"]["reason"] == "position_unavailable"
         job = body["job"]
         assert job["status"] == "idle" and job["mission_id"] is None
         assert job["last_action"]["action"] == "start"

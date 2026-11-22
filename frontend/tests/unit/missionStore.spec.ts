@@ -49,6 +49,22 @@ function setup(tractor: Parameters<typeof makeTractorState>[0] = {}) {
 }
 
 describe('mission store', () => {
+  it('gives every waypoint its own id, also within one millisecond and across redraws', () => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers() // a frozen clock: the old timestamp id repeated here
+    try {
+      const store = useMissionStore()
+      for (let i = 0; i < 5; i++) store.addWaypoint(1, i)
+      const first = store.waypoints.map((wp) => wp.id)
+      store.clearWaypoints?.()
+      for (let i = 0; i < 5; i++) store.addWaypoint(1, i)
+      const ids = [...first, ...store.waypoints.map((wp) => wp.id)]
+      expect(new Set(ids).size).toBe(10)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     api.get.mockReset()

@@ -8,6 +8,7 @@ persistent data like job schedules, configuration, and telemetry history.
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -146,8 +147,11 @@ class PersistenceLayer:
         ),
     ]
 
-    def __init__(self, db_path: str = "data/lawnberry.db"):
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: str | None = None):
+        # Default: lawnberry.db under LAWNBERRY_DATA_DIR, else ./data as before.
+        self.db_path = Path(
+            db_path or os.path.join(os.getenv("LAWNBERRY_DATA_DIR") or "data", "lawnberry.db")
+        )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_database()
 

@@ -261,6 +261,40 @@ async def websocket_notifications_handshake(request: Request):
 # Telemetry V2 Endpoints
 
 
+def _live_stream_metadata() -> dict[str, Any]:
+    """RTK and orientation as the sensor manager last read them; null where it has no reading.
+
+    ``rtk_fix`` is ``fixed`` / ``float`` / ``none`` (a reading without RTK) or
+    null (no GPS reading at all). Nothing here is a placeholder.
+    """
+    gps = imu = None
+    try:
+        manager = websocket_hub._sensor_manager
+        gps, imu = manager.gps.last_reading, manager.imu.last_reading
+    except Exception:  # no sensor manager yet
+        pass
+    fix = message = reason = None
+    if gps is not None:
+        status = str(getattr(gps, "rtk_status", None) or "").upper()
+        fix = "fixed" if "FIXED" in status else "float" if "FLOAT" in status else "none"
+        message = {"fixed": "RTK fixed", "float": "RTK float"}.get(
+            fix, "RTK fallback: no RTK corrections, standard GPS"
+        )
+        reason = None if fix != "none" else (status.lower() or "no_rtk_status")
+    return {
+        "rtk_fix": fix,
+        "rtk_fallback_reason": reason,
+        "rtk_status_message": message,
+        "simulated": os.environ.get("SIM_MODE") == "1",
+        "orientation": {
+            "type": "euler",
+            "roll": getattr(imu, "roll", None),
+            "pitch": getattr(imu, "pitch", None),
+            "yaw": getattr(imu, "yaw", None),
+        },
+    }
+
+
 @router.get("/telemetry/stream")
 async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str | None = None):
     """Contract-shaped telemetry stream: items + latency_summary_ms + next_since"""
@@ -272,7 +306,8 @@ async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str |
             persistence.seed_simulated_streams(count=limit)
             streams = persistence.load_telemetry_streams(limit=limit)
 
-        # Project to items with required fields and metadata placeholders
+        # Every item carries the RTK / orientation context as it is NOW.
+        metadata = _live_stream_metadata()
         items = []
         for s in streams:
             items.append(
@@ -282,18 +317,7 @@ async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str |
                     "component_id": s.get("component_id", "power"),
                     "latency_ms": s.get("latency_ms", 0.0),
                     "status": s.get("status", "healthy"),
-                    "metadata": {
-                        "rtk_fix": "fallback",
-                        "rtk_fallback_reason": (
-                            "SIMULATED" if os.environ.get("SIM_MODE") == "1" else None
-                        ),
-                        "rtk_status_message": (
-                            "RTK fallback active"
-                            if os.environ.get("SIM_MODE") == "1"
-                            else "RTK stable"
-                        ),
-                        "orientation": {"type": "euler", "roll": 0, "pitch": 0, "yaw": 0},
-                    },
+                    "metadata": metadata,
                 }
             )
 

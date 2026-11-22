@@ -152,19 +152,18 @@
         <div class="card-body">
           <p class="notice notice--warn" data-testid="security-unapplied">
             <strong>Saved, but not applied.</strong>
-            Authentication is off for this deployment by owner decision. The backend reads the sign-in level
-            from a key named <code>level</code> (password_only, password_totp, ...), and this page writes
-            <code>auth_level</code>, so the level below changes nothing. The sign-in code uses its own built-in
+            Authentication is off for this deployment by owner decision, so the level below (saved under the
+            backend's <code>level</code> key) is not enforced. The sign-in code uses its own built-in
             session settings (60-minute sessions) and does not load the timeout, HTTPS or auto-lock fields from the
             saved file.
           </p>
           <div class="form-group">
             <label for="auth-level">Authentication Level</label>
-            <select id="auth-level" v-model="securitySettings.auth_level" class="form-control">
-              <option value="password">Password Only</option>
-              <option value="totp">Password + TOTP</option>
-              <option value="google">Google Authentication</option>
-              <option value="cloudflare">Cloudflare Tunnel Auth</option>
+            <select id="auth-level" v-model="securitySettings.level" class="form-control">
+              <option value="password_only">Password Only</option>
+              <option value="password_totp">Password + TOTP</option>
+              <option value="google_auth">Google Authentication</option>
+              <option value="cloudflare_tunnel_auth">Cloudflare Tunnel Auth</option>
             </select>
             <small class="form-text text-muted">
               Higher levels provide better security for remote access
@@ -236,21 +235,21 @@
         <div class="card-body">
           <p class="notice notice--warn" data-testid="remote-unapplied">
             <strong>Saved, but it does not start or stop anything.</strong>
-            The backend keeps these in its settings file under a key named <code>provider</code>, and this page
-            writes <code>method</code>. Remote access itself runs from <code>config/remote_access.json</code> on the
-            mower, so changing this page does not open or close a tunnel.
+            The backend keeps the choice in its settings file under <code>provider</code>. Remote access itself
+            runs from <code>config/remote_access.json</code> on the mower, so changing this page does not open or
+            close a tunnel.
           </p>
           <div class="form-group">
             <label for="remote-method">Remote Access Method</label>
-            <select id="remote-method" v-model="remoteSettings.method" class="form-control">
-              <option value="none">Disabled</option>
+            <select id="remote-method" v-model="remoteSettings.provider" class="form-control">
+              <option value="disabled">Disabled</option>
               <option value="cloudflare">Cloudflare Tunnel</option>
               <option value="ngrok">Ngrok</option>
               <option value="custom">Custom Domain</option>
             </select>
           </div>
           
-          <div v-if="remoteSettings.method === 'cloudflare'" class="remote-config">
+          <div v-if="remoteSettings.provider === 'cloudflare'" class="remote-config">
             <div class="form-group">
               <label for="cloudflare-token">Cloudflare Tunnel Token</label>
               <input 
@@ -263,7 +262,7 @@
             </div>
           </div>
           
-          <div v-if="remoteSettings.method === 'ngrok'" class="remote-config">
+          <div v-if="remoteSettings.provider === 'ngrok'" class="remote-config">
             <div class="form-group">
               <label for="ngrok-token">Ngrok Auth Token</label>
               <input 
@@ -276,7 +275,7 @@
             </div>
           </div>
           
-          <div v-if="remoteSettings.method === 'custom'" class="remote-config">
+          <div v-if="remoteSettings.provider === 'custom'" class="remote-config">
             <div class="form-group">
               <label for="custom-domain">Custom Domain</label>
               <input 
@@ -345,7 +344,6 @@
             <select id="maps-provider" v-model="mapsSettings.provider" class="form-control">
               <option value="osm">OpenStreetMap (Free)</option>
               <option value="google">Google Maps</option>
-              <option value="none">Disabled</option>
             </select>
           </div>
           
@@ -354,7 +352,7 @@
               <label for="google-api-key">Google Maps API Key</label>
               <input 
                 id="google-api-key" 
-                v-model="mapsSettings.google_api_key" 
+                v-model="mapsSettings.api_key" 
                 type="password"
                 class="form-control"
                 placeholder="Enter your Google Maps API key"
@@ -595,15 +593,17 @@ function applyDetectedTimezone(tz: string, source?: string) {
   ensureTimezoneOption(tz)
 }
 
+// Keys and values below are the backend's own (backend/src/api/routers/settings.py):
+// security `level`, remote-access `provider`, maps `provider` + `api_key`.
 const securitySettings = ref({
-  auth_level: 'password',
+  level: 'password_only',
   session_timeout_minutes: 60,
   require_https: false,
   auto_lock_manual_control: true
 })
 
 const remoteSettings = ref({
-  method: 'none',
+  provider: 'disabled',
   enabled: false,
   cloudflare_token: '',
   ngrok_token: '',
@@ -613,7 +613,7 @@ const remoteSettings = ref({
 
 const mapsSettings = ref({
   provider: 'osm',
-  google_api_key: '',
+  api_key: '' as string | null,
   google_billing_warnings: true,
   style: 'standard'
 })

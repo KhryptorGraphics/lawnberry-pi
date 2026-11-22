@@ -75,9 +75,14 @@ export const useMissionStore = defineStore('mission', () => {
   let statusPollInterval: ReturnType<typeof setInterval> | null = null
 
   // --- waypoints being drawn -------------------------------------------------
+  /** Unique per waypoint. A timestamp is not: two waypoints can share a millisecond. */
+  const newWaypointId = (): string =>
+    globalThis.crypto?.randomUUID?.() ??
+    `wp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
   const addWaypoint = (lat: number, lon: number) => {
     const newWaypoint: Waypoint = {
-      id: new Date().toISOString(), // simple unique id
+      id: newWaypointId(),
       lat,
       lon,
       blade_on: false,
