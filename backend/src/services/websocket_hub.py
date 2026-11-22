@@ -31,6 +31,11 @@ from ..services.weather_service import weather_service
 logger = logging.getLogger(__name__)
 
 
+# Period of the telemetry.controllers topic. The failover design keeps dashboard
+# updates at about 1 Hz, apart from the 5 Hz peer heartbeat.
+CONTROLLERS_TOPIC_PERIOD_S = 1.0
+
+
 class WebSocketHub:
     def __init__(self):
         self.clients: dict[str, WebSocket] = {}
@@ -50,6 +55,8 @@ class WebSocketHub:
         self._ntrip_forwarder: NtripForwarder | None = None
         # Simulation helpers for deterministic synthetic telemetry
         self._sim_cycle: int = 0
+        # telemetry.controllers has its own period, independent of the client cadence
+        self._controllers_due: float = 0.0  # monotonic time of the next send
 
     def bind_app_state(self, state: Any) -> None:
         """Expose app.state to the hub so lazily-created services can be shared."""
@@ -600,6 +607,25 @@ class WebSocketHub:
             # Telemetry must never break on tractor-state derivation.
             tractor_data = {"tractor": None, "source": "unavailable"}
         await self.broadcast_to_topic("telemetry.tractor", tractor_data)
+
+        # Controller status (peer heartbeat, failover state; observe-only). Sent
+        # about once a second whatever the telemetry cadence is; the payload is
+        # the body of GET /api/v2/controllers.
+        now = time.monotonic()
+        if now >= self._controllers_due:
+            # Keep the phase so the average stays at the period; restart it after a stall.
+            late = now - self._controllers_due > CONTROLLERS_TOPIC_PERIOD_S
+            self._controllers_due = (
+                now if late else self._controllers_due
+            ) + CONTROLLERS_TOPIC_PERIOD_S
+            from ..services.controller_link_service import get_controller_link_service
+
+            try:
+                controllers = get_controller_link_service().status().model_dump(mode="json")
+                await self.broadcast_to_topic("telemetry.controllers", controllers)
+            except Exception:
+                # Telemetry must never break on controller-status derivation.
+                logger.debug("telemetry.controllers skipped", exc_info=True)
 
         # System performance: real host readings, null where one cannot be read.
         await self.broadcast_to_topic("system.performance", performance_payload())

@@ -18,6 +18,7 @@ from .api.routers import auth as auth_router
 from .api.routers import autonomy as autonomy_router
 from .api.routers import camera as camera_router
 from .api.routers import capture as capture_router
+from .api.routers import controllers as controllers_router
 from .api.routers import maintenance as maintenance_router
 from .api.routers import maps as maps_router
 from .api.routers import planning as planning_router
@@ -46,6 +47,7 @@ from .safety.safety_validator import validate_on_start
 from .safety.tractor_safety_monitor import TractorSafetyMonitor
 from .safety.watchdog import Watchdog
 from .services.camera_stream_service import camera_service
+from .services.controller_link_service import get_controller_link_service
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -165,6 +167,12 @@ async def lifespan(app: FastAPI):
             app.state.tractor_safety_monitor = tractor_safety_monitor
     except Exception:
         _log.exception("Tractor service initialization failed")
+    # Peer heartbeat between the two controllers. Observe-only, and a no-op
+    # until config/controllers.yaml and the shared key are set (never in SIM).
+    try:
+        await get_controller_link_service().start()
+    except Exception:
+        _log.exception("Controller link start failed")
     # camera-stream.service is the sole camera owner in production (the
     # constitution reserves the camera to it; the backend consumes frames
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
@@ -187,6 +195,10 @@ async def lifespan(app: FastAPI):
     if getattr(app.state, "tractor_watchdog", None):
         await app.state.tractor_watchdog.stop()
     await websocket_hub.stop_telemetry_loop()
+    try:
+        await get_controller_link_service().stop()
+    except Exception:
+        _log.exception("Controller link stop failed")
     if os.getenv("SIM_MODE", "0") == "1":
         try:
             await camera_service.shutdown()
@@ -229,6 +241,7 @@ app.include_router(ai_control_router.router, prefix="/api/v2/ai", tags=["ai"])
 app.include_router(maps_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])
 app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
+app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])

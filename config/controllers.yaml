@@ -1,0 +1,30 @@
+# Dual-controller link: Raspberry Pi 5 (primary) and Libre Alta (backup).
+#
+# OBSERVE-ONLY. The backend exchanges a heartbeat with the peer controller and
+# reports peer and failover state on GET /api/v2/controllers. It does not stop
+# the mower, switch the servo multiplexer or drive a relay on peer loss.
+#
+# Nothing runs until every "null" below is filled in AND the shared key is set
+# in the environment variable LAWNBERRY_CONTROLLER_LINK_KEY (same value on both
+# controllers; never put the key in this file). Until then the API reports
+# "not_configured" and names what is missing. No socket is opened.
+#
+# The transport, the addresses and the port are open owner decisions
+# (docs/tractor-platform.md "Open decisions"); they have no defaults on purpose.
+controllers:
+  local:
+    role: null       # primary (the Pi 5) | backup (the Libre Alta)
+    name: null       # display name, free text
+    address: null    # this controller's IP on the inter-controller link (socket bind)
+  peer:
+    name: null
+    address: null    # the other controller's IP on the inter-controller link
+  heartbeat:
+    transport: null  # halow | ethernet  (docs/2026-10-30-intercontroller-ethernet-alternative.md)
+    port: null       # UDP port, the same on both controllers
+    # Documented: a heartbeat every 200 ms, peer failed at three missed (~600 ms)
+    # (docs/2026-10-30-software-only-dual-controller-failover-design.md, section 4).
+    period_ms: 200
+    lost_after_missed: 3
+    # Not in the documents: when the dashboard shows the peer as "late". Display only.
+    late_after_missed: 2
