@@ -108,10 +108,29 @@ describe('RtkDiagnosticsPanel', () => {
   })
 
   it('NTRIP not running is said, not shown as "undefined:undefined" or "no"', async () => {
-    apiClient.get.mockResolvedValue(body({ ntrip: { enabled: false } }))
+    apiClient.get.mockResolvedValue(body({ ntrip: { enabled: false }, gps: { rtk_status: 'NO_FIX' } }))
     await mountPanel()
-    expect(text('ntrip-off')).toContain('no corrections reach the receiver')
+    expect(text('ntrip-off')).toContain('not forwarding corrections')
     expect(wrapper!.text()).not.toContain('undefined')
+  })
+
+  it('a separate corrections service is named, not reported as "no corrections"', async () => {
+    apiClient.get.mockResolvedValue(
+      body({
+        ntrip: { enabled: false, external_service: { unit: 'rtk-corrections.service', state: 'active' } },
+        gps: { rtk_status: 'RTK_FIXED' },
+      }),
+    )
+    await mountPanel()
+    expect(text('ntrip-external')).toContain('rtk-corrections.service')
+    expect(text('ntrip-external')).toContain('RTK_FIXED')
+    expect(wrapper!.find('[data-testid="ntrip-off"]').exists()).toBe(false)
+  })
+
+  it('an RTK solution with no known source says corrections arrive from elsewhere', async () => {
+    apiClient.get.mockResolvedValue(body({ ntrip: { enabled: false }, gps: { rtk_status: 'RTK_FLOAT' } }))
+    await mountPanel()
+    expect(text('ntrip-elsewhere')).toContain('RTK_FLOAT')
   })
 
   it('fields the backend did not send read "not reported", never 0 B or undefined', async () => {

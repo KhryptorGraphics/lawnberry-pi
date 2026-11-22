@@ -26,10 +26,25 @@
     <div class="grid">
       <div class="card" :class="{ 'card--stale': isStale || !!error }">
         <div class="card-title">NTRIP corrections</div>
-        <p v-if="ntrip && ntrip.enabled === false" class="note" data-testid="ntrip-off">
-          NTRIP is not running: no forwarder is configured, so no corrections reach the receiver. RTK fixed
-          needs them. They are set in <code>.env</code> and <code>config/hardware.yaml</code>.
-        </p>
+        <template v-if="ntrip && ntrip.enabled === false">
+          <p v-if="externalState === 'active'" class="note" data-testid="ntrip-external">
+            Corrections come from a separate service on the mower
+            (<code>{{ ntrip.external_service?.unit }}</code>, running), not from this backend, so their rate
+            and age are not measured here. The receiver reports
+            <strong>{{ gps?.rtk_status || 'no RTK status' }}</strong>.
+          </p>
+          <p v-else-if="receivingCorrections" class="note" data-testid="ntrip-elsewhere">
+            This backend is not forwarding corrections, but the receiver reports
+            <strong>{{ gps?.rtk_status }}</strong>, so corrections are reaching it from somewhere else.
+          </p>
+          <p v-else class="note" data-testid="ntrip-off">
+            This backend is not forwarding corrections<span v-if="externalState && externalState !== 'unknown'">, and
+            the separate service <code>{{ ntrip.external_service?.unit }}</code> is {{ externalState }}</span>.
+            The receiver does not report an RTK solution. RTK fixed needs corrections: either that service, or
+            <code>NTRIP_*</code> settings in <code>.env</code> for this backend's own forwarder (not both: they
+            share the receiver's serial port).
+          </p>
+        </template>
         <p v-else-if="!ntrip" class="note" data-testid="ntrip-unknown">Not reported.</p>
         <template v-else>
           <div class="kv"><span>Connection</span><strong :class="ntrip.connected === true ? 'ok' : 'warn'" data-testid="ntrip-connected">{{ connectionText(ntrip.connected) }}</strong></div>
@@ -128,6 +143,9 @@ async function load() {
   }
 }
 
+const externalState = computed(() => ntrip.value?.external_service?.state ?? null)
+// The receiver only reaches RTK float or fixed while corrections are arriving.
+const receivingCorrections = computed(() => /RTK|FLOAT|FIX(ED)?$/i.test(gps.value?.rtk_status ?? '') && !/NO|NONE|SINGLE|GPS_FIX/i.test(gps.value?.rtk_status ?? ''))
 const hostText = computed(() => {
   const n = ntrip.value
   if (!n || !n.host) return 'not reported'

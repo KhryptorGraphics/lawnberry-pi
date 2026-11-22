@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import os
+import subprocess
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -74,6 +76,30 @@ class GPSSummary(BaseModel):
     running: bool | None = None
     last_read_age_s: float | None = None
     last_reading: dict[str, Any] | None = None
+
+
+def _unit_state(unit: str) -> str:
+    """Return systemd's is-active word for a unit, or ``unknown`` if it cannot be asked."""
+    try:
+        out = subprocess.run(
+            ["systemctl", "is-active", unit], capture_output=True, text=True, timeout=2, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return out.stdout.strip() or "unknown"
+
+
+async def external_corrections_state() -> dict[str, str]:
+    """Report the separate corrections service, if the mower uses one.
+
+    On the deployed Pi, RTCM corrections reach the receiver through a systemd unit running
+    str2str, not through this backend's NtripForwarder. Without this, the diagnostics would
+    say no corrections are configured while the receiver is RTK fixed.
+    """
+    unit = os.getenv("RTK_CORRECTIONS_UNIT", "rtk-corrections.service")
+    if is_simulation_mode():
+        return {"unit": unit, "state": "unknown"}
+    return {"unit": unit, "state": await asyncio.to_thread(_unit_state, unit)}
 
 
 class RtkDiagnosticsResponse(BaseModel):
@@ -343,6 +369,7 @@ async def get_rtk_diagnostics() -> RtkDiagnosticsResponse:
             ntrip_block = websocket_hub._ntrip_forwarder.get_stats()
     except Exception:
         pass
+    ntrip_block["external_service"] = await external_corrections_state()
 
     # Hardware flags from app state
     hw_block: dict[str, Any] = {}

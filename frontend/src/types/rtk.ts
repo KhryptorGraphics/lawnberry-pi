@@ -19,6 +19,8 @@ export interface NtripStats {
   approx_rate_bps?: number | null
   uptime_s?: number | null
   last_forward_age_s?: number | null
+  // The separate systemd unit that feeds corrections on the deployed Pi (str2str), if any.
+  external_service?: { unit: string; state: string }
 }
 
 // backend/src/models/sensor_data.py GpsReading, as returned by reading.model_dump().
