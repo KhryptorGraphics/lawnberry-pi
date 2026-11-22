@@ -30,6 +30,7 @@ for (const viewport of [
 
     test('without the additions it still says so, from the safety chain, and uses the derived interlock list', async ({ page }) => {
       const backend = new MockBackend()
+      backend.tractor.additions = false // an older backend: the client falls back to its own list
       backend.setTractorState({ authorized: true })
       await launchApp(page, backend, '/tractor')
       await expect(page.getByTestId('tilt-warning')).toBeVisible()

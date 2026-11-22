@@ -111,6 +111,40 @@ describe('mission store', () => {
       expect(store.lastError).toContain('does not say why')
     })
 
+    it("shows the backend's sentence when it refuses with 409 (not authorised), never the enum", async () => {
+      // Body recorded from the SIM backend, 2026-11-22: engine marked running, authorisation revoked.
+      const { store } = setup({ authorized: false })
+      expect(store.startRefusal).toBeNull() // only the backend can refuse this one
+      api.post.mockRejectedValue({
+        response: {
+          status: 409,
+          data: {
+            detail: 'Cannot start: the tractor is not authorised (authorise it on the Tractor page first).',
+            reason: 'not_authorized',
+          },
+          headers: {},
+        },
+      })
+
+      const result = await store.startCurrentMission()
+
+      expect(result.ok).toBe(false)
+      expect(store.lastError).toBe(
+        'Mission not started: Cannot start: the tractor is not authorised (authorise it on the Tractor page first).'
+      )
+      expect(store.lastError).not.toContain('not_authorized')
+      expect(store.missionStatus).not.toBe('running')
+    })
+
+    it("says why a mission failed after its 200, in the status's own words", async () => {
+      const { store } = setup()
+      api.get.mockResolvedValue({
+        data: { ...status('m1', 'failed'), failure_reason: 'error', reason_detail: 'Mission failed: no heading.' },
+      })
+      const result = await store.startCurrentMission()
+      expect(result).toEqual({ ok: false, reason: 'Mission failed: no heading.' })
+    })
+
     it('keeps saying "starting" when the backend never reports running', async () => {
       const { store } = setup()
       api.get.mockResolvedValue({ data: status('m1', 'idle') })

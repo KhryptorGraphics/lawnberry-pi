@@ -27,3 +27,36 @@ export const resumeConfirmMessage = (what: 'mission' | 'job', waypoint?: number 
 export const RESUME_NOTE =
   'Resuming drives back to the waypoint it stopped at with the blade off, then carries on. The backend refuses if that line leaves the saved boundary.'
 export const RESUME_DONE = 'resumed'
+
+/**
+ * Every MissionReason the backend defines (backend/src/models/mission.py), in
+ * words. It arrives as `reason` in a 409 body, as `pause_reason` /
+ * `failure_reason` in a mission status, and as `last_action.reason` on a
+ * planning job. The enum value itself is never shown to the operator.
+ */
+export const MISSION_REASONS = [
+  'estop',
+  'operator',
+  'engine_not_running',
+  'not_authorized',
+  'geofence',
+  'resume_refused',
+  'invalid_state',
+  'error',
+] as const
+export type MissionReason = (typeof MISSION_REASONS)[number]
+
+export const MISSION_REASON_WORDS: Record<MissionReason, string> = {
+  estop: 'Paused by the E-stop',
+  operator: 'Paused by the operator',
+  engine_not_running: 'The engine is not running',
+  not_authorized: 'The tractor is not authorised',
+  geofence: 'Stopped by the boundary check',
+  resume_refused: 'The last resume was refused, so the mission stays paused',
+  invalid_state: 'Not allowed in this state',
+  error: 'An error stopped it',
+}
+
+/** A reason this build does not know still reads as words, never as an identifier. */
+export const missionReasonWords = (reason: string): string =>
+  MISSION_REASON_WORDS[reason as MissionReason] ?? `Stopped (${reason.replace(/_/g, ' ')})`

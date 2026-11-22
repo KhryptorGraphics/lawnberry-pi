@@ -117,14 +117,10 @@ class ApiService {
     return this.client.patch<T>(url, data)
   }
 
-  // Telemetry API methods
-  async getTelemetryStream(params?: {
-    page?: number
-    per_page?: number
-    component_id?: string
-    start_time?: string
-    end_time?: string
-  }) {
+  // Telemetry API methods.
+  // GET /api/v2/telemetry/stream takes `limit` (1..500) and `since`, and answers
+  // {items, latency_summary_ms, next_since}. Checked against the SIM backend.
+  async getTelemetryStream(params?: { limit?: number; since?: string }) {
     const query = new URLSearchParams()
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -137,11 +133,8 @@ class ApiService {
     return this.get(`/api/v2/telemetry/stream${queryString ? `?${queryString}` : ''}`)
   }
 
-  async exportTelemetryDiagnostic(params?: {
-    component_id?: string
-    start_time?: string
-    end_time?: string
-  }) {
+  // GET /api/v2/telemetry/export takes `component`, `start`, `end` and `format` (csv by default).
+  async exportTelemetryDiagnostic(params?: { component?: string; start?: string; end?: string }) {
     const query = new URLSearchParams()
     if (params) {
       Object.entries(params).forEach(([key, value]) => {

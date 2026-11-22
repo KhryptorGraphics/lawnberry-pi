@@ -22,6 +22,8 @@
       dialect="terminal"
       :roll="imuOrientation?.roll_deg ?? null"
       :pitch="imuOrientation?.pitch_deg ?? null"
+      :protection-active="tractor.state?.tilt_protection_active ?? null"
+      :backend-detail="tractor.state?.tilt?.detail ?? null"
     />
 
     <p v-if="error" class="error-banner" role="alert">
@@ -91,36 +93,15 @@
       <RtkDiagnosticsPanel />
     </section>
 
-    <section v-if="imuOrientation" class="panel-section">
+    <section v-if="imuOrientation && imuOrientation.calibration !== null" class="panel-section">
       <h2>IMU calibration</h2>
       <div class="metric-grid">
         <MetricWidget
-          label="System"
-          :value="imuOrientation.calibration_sys"
+          label="Overall"
+          :value="imuOrientation.calibration"
           :max-value="3"
           show-progress
-          :variant="calVariant(imuOrientation.calibration_sys)"
-        />
-        <MetricWidget
-          label="Gyro"
-          :value="imuOrientation.calibration_gyro"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_gyro)"
-        />
-        <MetricWidget
-          label="Accel"
-          :value="imuOrientation.calibration_accel"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_accel)"
-        />
-        <MetricWidget
-          label="Mag"
-          :value="imuOrientation.calibration_mag"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_mag)"
+          :variant="calVariant(imuOrientation.calibration)"
         />
       </div>
     </section>
@@ -157,8 +138,11 @@ import { useSystemStore } from '@/stores/system'
 import MetricWidget from '@/components/MetricWidget.vue'
 import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
 import TiltWarning from '@/components/TiltWarning.vue'
+import { useTractorStore } from '@/stores/tractor'
 
 const system = useSystemStore()
+// The tilt cutoff's own verdict (TractorState.tilt_protection_active) beats roll and pitch from telemetry.
+const tractor = useTractorStore()
 const {
   connectionStatus,
   isLoading,

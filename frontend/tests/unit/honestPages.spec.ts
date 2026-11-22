@@ -11,6 +11,7 @@ import AIView from '@/views/AIView.vue'
 import TelemetryView from '@/views/TelemetryView.vue'
 import MetricWidget from '@/components/MetricWidget.vue'
 import { useMissionStore } from '@/stores/mission'
+import { MISSION_REASONS, missionReasonWords } from '@/utils/missionText'
 import apiClient from '@/services/api'
 
 let wrapper: VueWrapper | null = null
@@ -180,36 +181,64 @@ describe('Telemetry cards say how old each reading is', () => {
     expect(none.get('[data-testid="metric-age"]').text()).toBe('No stream reported')
   })
 
-  it('TelemetryView: each card takes the age of its own stream', async () => {
+  it('TelemetryView: each card takes the age of its own reading, from the real response shapes', async () => {
     setActivePinia(createPinia())
-    const at = (agoS: number) => new Date(Date.now() - agoS * 1000).toISOString()
+    // GET /telemetry/stream: the health table. GET /dashboard/telemetry: the sensor values.
+    // Both bodies are the SIM backend's own (2026-11-22), trimmed.
     ;(apiClient as any).getTelemetryStream = vi.fn().mockResolvedValue({
       data: {
-        timestamp: new Date().toISOString(),
-        latency_stats: { avg_latency_ms: 100 },
-        rtk_status: { fix_type: 'rtk_fixed', status_message: '', satellites: 14, hdop: 0.9, requires_remediation: false },
-        imu_orientation: { roll_deg: 0, pitch_deg: 0, yaw_deg: 0, calibration_sys: 0, calibration_gyro: 0, calibration_accel: 0, calibration_mag: 0, health_status: 'warning' },
-        streams: [
-          { timestamp: at(0.5), component_id: 'gps', status: 'healthy', latency_ms: 1 },
-          { timestamp: at(60), component_id: 'imu', status: 'warning', latency_ms: 1 },
+        items: [
+          { timestamp: '2026-11-22T13:01:36.910746+00:00', component_id: 'power', latency_ms: 0, status: 'healthy', metadata: {} },
+          { timestamp: '2026-11-22T13:01:30.000000+00:00', component_id: 'power', latency_ms: 0, status: 'healthy', metadata: {} },
         ],
+        latency_summary_ms: { avg: 0, min: 0, max: 0 },
+        next_since: '2026-11-22T13:01:36.910746+00:00',
       },
+    })
+    const { telemetryApi } = (await import('@/services/api')) as any
+    telemetryApi.getCurrent.mockResolvedValue({
+      timestamp: '2026-11-22T13:17:28.605277+00:00',
+      simulated: true,
+      battery: { percentage: 41.3, voltage: 12.1, percent_source: 'voltage_estimate', stale: true, age_s: 60 },
+      power: { battery_voltage: 12.1, battery_current: -2.0, battery_power: -24.2, timestamp: '2026-11-22T13:17:28.604953+00:00' },
+      position: { latitude: 37.422, longitude: -122.084, accuracy: 0.6, satellites: 18, hdop: 0.5, rtk_status: 'RTK_FIXED', rtk_fallback_message: null },
+      // On hardware today the IMU has no reading: null, never 0.0.
+      imu: { roll: null, pitch: null, yaw: null, calibration: null, orientation_health: null },
     })
     wrapper = mount(TelemetryView)
     await flushPromises()
     const cards = wrapper.findAll('.metric-widget')
     const byLabel = (label: string) => cards.find((c) => c.text().includes(label))!
+    expect(byLabel('RTK Fix').text()).toContain('RTK fixed')
     expect(byLabel('RTK Fix').get('[data-testid="metric-age"]').text()).toMatch(/s old$/)
-    expect(byLabel('Roll').get('[data-testid="metric-age"]').text()).toMatch(/^STALE/)
-    expect(byLabel('Battery Voltage').get('[data-testid="metric-age"]').text()).toBe('No stream reported')
-    // And the roll/pitch of 0.0 carry the tilt warning, because 0/0 is the stub, not level.
+    expect(byLabel('Satellites').text()).toContain('18')
+    expect(byLabel('Battery Voltage').text()).toContain('12.1')
+    expect(byLabel('Battery Voltage').get('[data-testid="metric-age"]').text()).toMatch(/^STALE/)
+    expect(byLabel('Roll').get('[data-testid="metric-age"]').text()).toBe('No stream reported')
+    // One row per component, however many rows the stream holds.
+    expect(wrapper.findAll('.stream-table tbody tr')).toHaveLength(1)
+    // No roll or pitch reading: the tilt warning stays up.
     expect(wrapper.find('[data-testid="tilt-warning"]').exists()).toBe(true)
+    expect((apiClient as any).getTelemetryStream).toHaveBeenCalledWith({ limit: 50 })
     delete (apiClient as any).getTelemetryStream
   })
 })
 
 describe('mission reasons', () => {
   beforeEach(() => setActivePinia(createPinia()))
+  it('every MissionReason the backend defines has plain words; an unknown one is never shown raw', () => {
+    // backend/src/models/mission.py MissionReason, 2026-11-22.
+    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'error']
+    expect([...MISSION_REASONS].sort()).toEqual([...backendEnum].sort())
+    for (const reason of backendEnum) {
+      const words = missionReasonWords(reason)
+      expect(words, reason).not.toContain('_')
+      expect(words, reason).not.toBe(reason)
+      expect(words.length, reason).toBeGreaterThan(10)
+    }
+    expect(missionReasonWords('not_authorized')).toBe('The tractor is not authorised')
+    expect(missionReasonWords('brand_new_reason')).toBe('Stopped (brand new reason)')
+  })
   it('the store exposes the backend’s own reason for the current mission, and none when it sends none', () => {
     const store = useMissionStore()
     store.currentMission = { id: 'm1', name: 'Front', waypoints: [], created_at: '' } as any

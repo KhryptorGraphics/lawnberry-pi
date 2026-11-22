@@ -237,6 +237,7 @@ import {
   RESUME_CONFIRM_TITLE,
   RESUME_DONE,
   RESUME_NOTE,
+  missionReasonWords,
   resumeConfirmMessage,
 } from '@/utils/missionText';
 import { useMapStore } from '@/stores/map';
@@ -393,17 +394,8 @@ const STATUS_LABELS: Record<string, string> = {
 };
 const statusLabel = (status: string) => STATUS_LABELS[status] ?? status;
 
-// The backend's MissionReason values, in words (06-backend-state-additions.md section 4).
-const REASON_WORDS: Record<string, string> = {
-  estop: 'Paused by the E-stop',
-  operator: 'Paused by the operator',
-  geofence: 'Stopped at the geofence',
-  resume_refused: 'The last resume was refused, so the mission stays paused',
-  engine_not_running: 'The engine is not running',
-  invalid_state: 'Not allowed in this state',
-  error: 'An error stopped it',
-};
-const reasonWords = (reason: string) => REASON_WORDS[reason] ?? reason;
+// The backend's MissionReason values, in words: one table for the whole app.
+const reasonWords = missionReasonWords;
 
 const busyStatuses = ['starting', 'running', 'paused'];
 // A mission in flight puts its controls first on a phone, above the map.

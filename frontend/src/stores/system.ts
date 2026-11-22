@@ -2,7 +2,9 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { SystemStatus, ConnectionStatus } from '@/types/system'
 import type {
-  HardwareTelemetryStream,
+  TelemetryStreamItem,
+  TelemetryStreamResponse,
+  TelemetrySnapshot,
   TelemetryLatencyBadge,
   RTKStatus,
   IMUOrientation,
@@ -35,7 +37,7 @@ export const useSystemStore = defineStore('system', () => {
   const rtkStatus = ref<RTKStatus | null>(null)
   const imuOrientation = ref<IMUOrientation | null>(null)
   const powerMetrics = ref<PowerMetrics | null>(null)
-  const hardwareStreams = ref<HardwareTelemetryStream[]>([])
+  const hardwareStreams = ref<TelemetryStreamItem[]>([])
   // How old each component's reading was when the server built the response: the response's own
   // timestamp minus the stream's, both from the server's clock, so no client/server skew. Add the
   // time since `streamsLoadedAt` (client clock) for the age now. Absent component: no stream.
@@ -131,79 +133,107 @@ export const useSystemStore = defineStore('system', () => {
     lastTelemetryAt.value = null
   }
 
-  const loadTelemetryStream = async (params?: {
-    page?: number
-    per_page?: number
-    component_id?: string
-  }) => {
-    try {
-      isLoading.value = true
-      error.value = null
+  // The backend's rtk_status strings (sensor manager) as the page's fix types.
+  const RTK_FIX: Record<string, RTKStatus['fix_type']> = {
+    RTK_FIXED: 'rtk_fixed',
+    RTK_FLOAT: 'rtk_float',
+    DGPS: 'dgps_fix',
+    GPS_FIX: 'gps_fix',
+    NO_FIX: 'no_fix',
+  }
 
-      const response = await apiService.getTelemetryStream(params)
-      const data = response.data
-
-      hardwareStreams.value = data.streams || []
-      const serverNow = Date.parse(data.timestamp)
-      const ages: Record<string, number> = {}
-      for (const stream of hardwareStreams.value) {
-        const at = Date.parse(stream.timestamp)
-        if (!Number.isNaN(serverNow) && !Number.isNaN(at)) ages[stream.component_id] = Math.max(0, (serverNow - at) / 1000)
+  /** Sensor values from GET /dashboard/telemetry. A missing block clears its reading: nothing is kept as if fresh. */
+  const applySnapshot = (snap: TelemetrySnapshot, ages: Record<string, number>) => {
+    const pos = snap.position
+    if (pos && pos.latitude != null && pos.hdop != null && pos.satellites != null) {
+      rtkStatus.value = {
+        fix_type: RTK_FIX[String(pos.rtk_status ?? '').toUpperCase()] ?? 'gps_fix',
+        status_message: pos.rtk_fallback_message ?? '',
+        satellites: pos.satellites,
+        hdop: pos.hdop,
+        requires_remediation: false,
       }
-      streamAgesS.value = ages
-      streamsLoadedAt.value = Date.now()
+      ages.gps = 0
+    } else rtkStatus.value = null
 
-      // Update latency badge
-      if (data.latency_stats) {
-        const avgLatency = data.latency_stats.avg_latency_ms
-        const device = avgLatency <= 250 ? 'pi5' : 'pi4'
+    const imu = snap.imu
+    if (imu && imu.roll != null && imu.pitch != null) {
+      imuOrientation.value = {
+        roll_deg: imu.roll,
+        pitch_deg: imu.pitch,
+        yaw_deg: imu.yaw ?? null,
+        calibration: imu.calibration ?? null,
+        health_status: imu.orientation_health ?? null,
+      }
+      ages.imu = 0
+    } else imuOrientation.value = null
+
+    const bat = snap.battery
+    if (bat && bat.voltage != null) {
+      powerMetrics.value = {
+        battery: {
+          voltage: bat.voltage,
+          current: snap.power?.battery_current ?? null,
+          power: snap.power?.battery_power ?? null,
+          soc_percent: bat.percentage ?? null,
+          stale: bat.stale ?? null,
+        },
+        timestamp: snap.power?.timestamp ?? snap.timestamp ?? '',
+      }
+      ages.power = Math.max(0, bat.age_s ?? 0)
+    } else powerMetrics.value = null
+  }
+
+  /**
+   * What the Telemetry page shows. Two reads, because the backend splits it:
+   * GET /telemetry/stream is the per-component health table (status, latency),
+   * GET /dashboard/telemetry carries the sensor values. Ages are the backend's
+   * own (battery.age_s) or 0 for a block read just now.
+   */
+  const loadTelemetryStream = async (params?: { limit?: number; since?: string }) => {
+    isLoading.value = true
+    error.value = null
+    const [stream, snapshot] = await Promise.allSettled([
+      apiService.getTelemetryStream({ limit: 50, ...params }),
+      telemetryApi.getCurrent() as Promise<TelemetrySnapshot>,
+    ])
+    const failed: string[] = []
+
+    if (stream.status === 'fulfilled') {
+      const data = stream.value.data as Partial<TelemetryStreamResponse>
+      const items = Array.isArray(data?.items) ? data.items : []
+      // Newest row per component: the table is one line per component.
+      const latest = new Map<string, TelemetryStreamItem>()
+      for (const item of items) {
+        const seen = latest.get(item.component_id)
+        if (!seen || Date.parse(item.timestamp) > Date.parse(seen.timestamp)) latest.set(item.component_id, item)
+      }
+      hardwareStreams.value = [...latest.values()]
+      const avg = data?.latency_summary_ms?.avg
+      if (items.length && typeof avg === 'number') {
+        const device = avg <= 250 ? 'pi5' : 'pi4'
         const targetMs = device === 'pi5' ? 250 : 350
-
         latencyBadge.value = {
-          latency_ms: avgLatency,
-          status:
-            avgLatency <= targetMs
-              ? 'healthy'
-              : avgLatency <= targetMs * 1.2
-                ? 'warning'
-                : 'critical',
+          latency_ms: avg,
+          status: avg <= targetMs ? 'healthy' : avg <= targetMs * 1.2 ? 'warning' : 'critical',
           target_ms: targetMs,
           device,
         }
-      }
+      } else latencyBadge.value = null
+    } else failed.push('component health')
 
-      // Update RTK status
-      rtkStatus.value = data.rtk_status || null
+    if (snapshot.status === 'fulfilled' && snapshot.value && typeof snapshot.value === 'object') {
+      const ages: Record<string, number> = {}
+      applySnapshot(snapshot.value, ages)
+      streamAgesS.value = ages
+      streamsLoadedAt.value = Date.now()
+    } else failed.push('sensor readings')
 
-      // Update IMU orientation
-      imuOrientation.value = data.imu_orientation || null
-
-      // Extract power metrics from streams
-      const powerStream = hardwareStreams.value.find((s) => s.component_id === 'power')
-      if (powerStream && powerStream.power_data) {
-        powerMetrics.value = {
-          battery: {
-            voltage: powerStream.power_data.battery_voltage,
-            current: powerStream.power_data.battery_current,
-            power: powerStream.power_data.battery_power,
-            soc_percent: powerStream.power_data.battery_soc_percent,
-            health: powerStream.power_data.battery_health,
-          },
-          timestamp: powerStream.timestamp,
-        }
-      }
-    } catch (err: any) {
-      error.value = err.message || 'Failed to load telemetry stream'
-    } finally {
-      isLoading.value = false
-    }
+    if (failed.length) error.value = `Could not read ${failed.join(' or ')} from the mower.`
+    isLoading.value = false
   }
 
-  const exportTelemetryDiagnostic = async (params?: {
-    component_id?: string
-    start_time?: string
-    end_time?: string
-  }) => {
+  const exportTelemetryDiagnostic = async (params?: { component?: string; start?: string; end?: string }) => {
     try {
       isLoading.value = true
       error.value = null

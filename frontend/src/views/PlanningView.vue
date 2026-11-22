@@ -337,9 +337,9 @@ const formatCuttingHeight = (value: unknown): string => {
 }
 
 
-// What stops a job from starting right now. Same reasons the backend gives; the
-// engine one is checked here because POST .../start answers 200 and the engine
-// check then fails silently inside the mission task.
+// What stops a job from starting right now, as far as the tractor state shows it.
+// The backend is the authority: a refused start answers HTTP 200 with
+// autonomy.status 'rejected' and its sentence in `detail` (see refusalOf).
 const startRefusal = computed<string | null>(() => {
   if (tractor.estopLatched === true) return ESTOP_LATCHED_REASON
   const s = tractor.state

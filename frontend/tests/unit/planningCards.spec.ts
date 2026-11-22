@@ -226,7 +226,7 @@ describe('PlanningView', () => {
     it("refuses while the engine is not running, with the backend's words, and sends nothing", async () => {
       await mountView([job()], { engine: 'off', engine_running: false })
       const reason =
-        'Cannot start mission: the engine is not running (crank it with the press-and-hold starter first)'
+        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
       expect(wrapper!.get('[data-testid="quick-why"]').text()).toBe(reason)
       expect(
         (wrapper!.get('[data-testid="quick-mow"]').element as HTMLButtonElement).disabled

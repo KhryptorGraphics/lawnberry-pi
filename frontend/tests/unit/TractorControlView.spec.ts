@@ -196,6 +196,10 @@ describe('TractorControlView', () => {
       expect((byId('starter-hold').element as HTMLButtonElement).disabled).toBe(true)
       // The safe direction stays reachable.
       expect((byId('neutral-both').element as HTMLButtonElement).disabled).toBe(false)
+      // The backend accepts an authorise under a latch; the page does not offer one, so a
+      // clear can never leave the controls live.
+      expect((byId('authorise-toggle').element as HTMLButtonElement).disabled).toBe(true)
+      expect(wrapper!.text()).toContain('Clear it first, then authorise.')
     })
 
     it('stale telemetry: locks motion controls but leaves neutral and the E-stop path', async () => {

@@ -57,7 +57,14 @@
       The peer, heartbeat, failover state and steering source below are a simulated peer (SIM_MODE), not the mower.
     </p>
 
-    <TiltWarning :roll="safety.roll.value" :pitch="safety.pitch.value" dialect="terminal" />
+    <!-- The backend's verdict wins: telemetry can carry roll and pitch while the cutoff has no reading. -->
+    <TiltWarning
+      :roll="safety.roll.value"
+      :pitch="safety.pitch.value"
+      :protection-active="tractor.state?.tilt_protection_active ?? null"
+      :backend-detail="tractor.state?.tilt?.detail ?? null"
+      dialect="terminal"
+    />
 
     <div v-if="!store.status && !store.error" class="t-skeleton" role="status" data-testid="controllers-loading">
       <span class="visually-hidden">Reading the controller status…</span>
@@ -107,6 +114,7 @@ import { useSafetyChain } from '@/composables/useSafetyChain'
 import { controllerSlots, failoverBadge, type LinkSummaryId } from '@/utils/controllerView'
 import { formatAge } from '@/utils/freshness'
 import TiltWarning from '@/components/TiltWarning.vue'
+import { useTractorStore } from '@/stores/tractor'
 import ControllerLinkPanel from '@/components/controllers/ControllerLinkPanel.vue'
 import ControllerCard from '@/components/controllers/ControllerCard.vue'
 import ServoMuxPanel from '@/components/controllers/ServoMuxPanel.vue'
@@ -115,6 +123,7 @@ import PowerChannelsPanel from '@/components/controllers/PowerChannelsPanel.vue'
 import NotConfiguredPanel from '@/components/controllers/NotConfiguredPanel.vue'
 
 const store = useControllersStore()
+const tractor = useTractorStore()
 const power = usePowerStore()
 const confirm = useConfirmStore()
 const safety = useSafetyChain()

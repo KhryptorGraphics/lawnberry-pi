@@ -434,6 +434,9 @@ const authDisabled = computed<string | null>(() => {
   if (!state.value) return 'No state from the mower yet.'
   if (state.value.authorized) return null // revoking is always accepted
   if (configDisabled.value) return 'Disabled in config/tractor.yaml. The backend refuses to authorise.'
+  // The backend accepts an authorise while the E-stop is latched (checked against it in SIM), and a
+  // clear would then leave the controls live at once. Authorising comes after the clear, always.
+  if (state.value.emergency_stop_active) return 'E-stop latched. Clear it first, then authorise.'
   return null
 })
 

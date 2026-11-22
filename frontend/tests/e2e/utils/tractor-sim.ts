@@ -1,10 +1,14 @@
 /**
  * A small stand-in for backend/src/services/tractor_service.py and the routes in
- * backend/src/api/routers/tractor.py, for the browser tests. It copies the
- * rules the backend states (interlocks, press-and-hold starter limits, 503 when
- * disabled, 409 on a clear under an active interlock, the rejected-with-reason
- * answers) and nothing more. It is a mock: nothing here was checked against a
- * running backend or the mower.
+ * backend/src/api/routers/{tractor,missions,planning}.py, for the browser tests.
+ * It copies the rules the backend enforces (interlocks, authorisation gating
+ * motion, press-and-hold starter limits, 503 when disabled, 409 on a clear under
+ * an active interlock, 409 {detail, reason} mission refusals) and nothing more.
+ *
+ * Status codes, bodies, reason strings and interlock details were compared with
+ * a real backend in SIM_MODE=1 on 2026-11-22 (tests/e2e-live/live-smoke.spec.ts
+ * drives the same flows against it). It is still a mock, and nothing here was
+ * checked on the mower.
  */
 
 export interface SimResponse {
@@ -16,22 +20,34 @@ const NEUTRAL_EPS = 0.05
 const DISABLED_DETAIL = 'Tractor platform is disabled in config/tractor.yaml (enabled: false)'
 
 export interface SimConfig {
+  minCrankS: number
   maxCrankS: number
   keepaliveTimeoutS: number
   restS: number
 }
 
+/** `reason` values of a mission refusal (backend/src/models/mission.py MissionReason). */
+type MissionReason =
+  | 'estop'
+  | 'operator'
+  | 'engine_not_running'
+  | 'not_authorized'
+  | 'geofence'
+  | 'resume_refused'
+  | 'invalid_state'
+  | 'error'
+
 export class TractorSim {
   state: Record<string, any> = TractorSim.initial()
 
   /**
-   * Also send the backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md:
-   * interlocks, tilt, engine_state, starter limits). Off by default so the older-backend fallbacks
-   * stay under test; the screenshots and the additions specs switch it on.
+   * Send the backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md:
+   * interlocks, tilt, engine_state, starter limits). The real backend always sends them, so
+   * this is on. A spec that tests the client-derived fallback switches it off.
    */
-  additions = false
+  additions = true
 
-  config: SimConfig = { maxCrankS: 5, keepaliveTimeoutS: 0.6, restS: 10 }
+  config: SimConfig = { minCrankS: 0.5, maxCrankS: 5, keepaliveTimeoutS: 0.6, restS: 10 }
 
   /** tilt / obstacle interlocks that block an E-stop clear (409). */
   activeInterlocks: string[] = []
@@ -49,8 +65,11 @@ export class TractorSim {
   /** Makes the next blade engage answer 'rejected' with this reason, whatever the state. */
   forcedBladeRefusal: string | null = null
 
-  /** What the mission start does after answering 200: 'running' (default) or 'failed'. */
+  /** What an accepted mission start does after its 200: run (default), or fail inside its task. */
   missionStartOutcome: 'running' | 'failed' = 'running'
+
+  /** When set, start/resume answer 409 `geofence` with this detail (no boundary saved, a leg leaves it ...). */
+  geofenceRefusal: string | null = null
 
   readonly log: Array<{ at: number; path: string; body: unknown }> = []
 
@@ -115,27 +134,44 @@ export class TractorSim {
     }
   }
 
-  /** The fields of 06-backend-state-additions.md section 1, from this sim's own state. */
+  private restRemainingS(): number {
+    if (this.crankEndedAt === null) return 0
+    return Math.max(0, this.config.restS - (Date.now() - this.crankEndedAt) / 1000)
+  }
+
+  private engineMark() {
+    const e = this.state.engine
+    return e === 'running' ? 'assumed_running' : e === 'starting' ? 'cranking' : 'off'
+  }
+
+  /**
+   * The fields of 06-backend-state-additions.md section 1, from this sim's own state.
+   * Labels, `blocks` and `detail` strings are the real backend's (SIM, 2026-11-22):
+   * an unmet item's detail is the string the refused command returns in `reason`.
+   */
   private additionFields() {
     const s = this.state
-    const item = (id: string, label: string, ok: boolean, blocks: string[], detail: string, inactive = false) => ({
+    const item = (id: string, label: string, ok: boolean, blocks: string[], met: string, unmet: string) => ({
       id,
       label,
-      state: inactive ? 'inactive' : ok ? 'met' : 'unmet',
-      met: !inactive && ok,
-      blocks: inactive ? [] : blocks,
-      detail,
+      state: ok ? 'met' : 'unmet',
+      met: ok,
+      blocks,
+      detail: ok ? met : unmet,
     })
     const neutral = Math.abs(s.left_lever) <= NEUTRAL_EPS && Math.abs(s.right_lever) <= NEUTRAL_EPS
+    const rest = this.restRemainingS()
+    const motion = ['levers', 'throttle', 'blade_on', 'starter']
+    const tiltDetail = 'tilt sensor not reading \u2014 tilt protection inactive'
     return {
-      engine_state: s.engine === 'running' ? 'assumed_running' : s.engine === 'starting' ? 'cranking' : 'off',
+      engine_state: this.engineMark(),
       engine_run_sensor: false,
       engine_kill_output: false,
-      min_crank_s: 0.5,
+      min_crank_s: this.config.minCrankS,
       max_crank_s: this.config.maxCrankS,
       keepalive_timeout_s: this.config.keepaliveTimeoutS,
       rest_s: this.config.restS,
-      rest_remaining_s: 0,
+      rest_remaining_s: Math.round(rest * 1000) / 1000,
       tilt: {
         source: 'unavailable',
         roll_deg: null,
@@ -143,19 +179,23 @@ export class TractorSim {
         limit_deg: 30,
         age_s: null,
         tilt_protection_active: false,
-        detail: 'tilt sensor not reading \u2014 tilt protection inactive',
+        detail: tiltDetail,
       },
       tilt_protection_active: false,
       interlocks: [
-        item('platform_enabled', 'Platform enabled', s.enabled !== false, ['levers', 'throttle', 'blade_on', 'starter', 'authorize', 'clear_emergency'], s.enabled !== false ? 'enabled in config/tractor.yaml' : 'disabled in config/tractor.yaml'),
-        item('estop_clear', 'E-stop clear', !s.emergency_stop_active, ['levers', 'throttle', 'blade_on', 'starter'], s.emergency_stop_active ? 'emergency stop is latched' : 'no emergency stop is latched'),
-        item('authorized', 'Authorised', !!s.authorized, ['blade_on', 'starter'], s.authorized ? 'authorised (the levers and throttle are not gated by this)' : 'not authorised'),
-        item('blade_off', 'Blade off', !s.blade_engaged, ['starter'], s.blade_engaged ? 'blade/PTO is engaged' : 'blade/PTO is off'),
-        item('levers_neutral', 'Levers neutral', neutral, ['starter'], neutral ? 'both drive levers are neutral' : 'a drive lever is not neutral'),
-        item('crank_rest', 'Starter rested', true, ['starter'], 'the starter may be cranked'),
-        item('engine_running', 'Engine marked running', s.engine === 'running', ['blade_on'], s.engine === 'running' ? 'engine marked running' : 'engine must be running to engage blade'),
-        item('not_reversing', 'Not reversing', !s.reversing, ['blade_on'], s.reversing ? 'in reverse' : 'not in reverse'),
-        item('tilt', 'Tilt within limit', true, ['clear_emergency'], 'tilt sensor not reading \u2014 tilt protection inactive', true),
+        item('platform_enabled', 'Platform enabled', s.enabled !== false, [...motion, 'authorize', 'clear_emergency'], 'enabled in config/tractor.yaml', DISABLED_DETAIL),
+        item('estop_clear', 'E-stop clear', !s.emergency_stop_active, motion, 'no emergency stop is latched', 'emergency stop active'),
+        item('authorized', 'Authorised', !!s.authorized, motion, 'authorised: levers, throttle, blade-on and the starter are allowed', 'motors not authorized'),
+        item('blade_off', 'Blade off', !s.blade_engaged, ['starter'], 'blade/PTO is off', 'blade/PTO must be disengaged to start'),
+        item('levers_neutral', 'Levers neutral', neutral, ['starter'], 'both drive levers are neutral', 'drive levers must be neutral to start'),
+        item('crank_rest', 'Starter rested', rest <= 0, ['starter'], 'the starter may be cranked', `starter resting (${rest.toFixed(1)} s left)`),
+        item('engine_running', 'Engine marked running', s.engine === 'running', ['blade_on'], 'marked running (assumed: there is no engine-run sensor)', 'engine must be running to engage blade'),
+        item('not_reversing', 'Not reversing', !s.reversing, ['blade_on'], 'not in reverse', 'cannot engage blade while in reverse'),
+        // An active tilt interlock holds the clear. Otherwise there is no fresh tilt
+        // reading: the protection gates nothing, and says so.
+        this.activeInterlocks.includes('tilt_detected')
+          ? { id: 'tilt', label: 'Tilt within limit', state: 'unmet', met: false, blocks: ['clear_emergency'], detail: 'tilt limit exceeded: the E-stop is latched and cannot be cleared' }
+          : { id: 'tilt', label: 'Tilt within limit', state: 'inactive', met: false, blocks: [], detail: tiltDetail },
       ],
     }
   }
@@ -198,8 +238,13 @@ export class TractorSim {
       crank_elapsed_s: this.crank ? (Date.now() - this.crank.startedAt) / 1000 : 0,
       crank_end_reason: s.crank_end_reason,
       engine: s.engine,
+      engine_state: this.engineMark(),
+      engine_run_sensor: false,
+      min_crank_s: this.config.minCrankS,
       max_crank_s: this.config.maxCrankS,
       keepalive_timeout_s: this.config.keepaliveTimeoutS,
+      rest_s: this.config.restS,
+      rest_remaining_s: Math.round(this.restRemainingS() * 1000) / 1000,
     }
   }
 
@@ -217,12 +262,16 @@ export class TractorSim {
   private endCrank(reason: string) {
     if (!this.crank) return
     const elapsed = (Date.now() - this.crank.startedAt) / 1000
+    // A release sooner than min_crank_s is a tap: it does not mark the engine running.
+    if (reason === 'released' && elapsed < this.config.minCrankS) reason = 'too_short'
     this.crankEndedAt = Date.now()
     this.state.cranking = false
     this.state.crank_end_reason = reason
     this.state.last_crank_s = Math.round(elapsed * 1000) / 1000
-    // No engine-run sensor: a release is taken as a start, anything else restores the old state.
-    this.state.engine = reason === 'released' ? 'running' : this.crank.engineBefore
+    // No engine-run sensor: a release is taken as a start, stop-engine marks it off,
+    // anything else restores the state from before the crank.
+    this.state.engine =
+      reason === 'released' ? 'running' : reason === 'stop_engine' ? 'off' : this.crank.engineBefore
     this.crank = null
     this.touch()
     this.derive()
@@ -290,15 +339,25 @@ export class TractorSim {
       return { status: 200, payload: { status: 'emergency_stop', engine: s.engine } }
     }
     if (route === 'revoke') {
-      s.authorized = false
-      this.endCrank('interlock')
+      // Revoking also writes both levers to neutral, and pauses a mission that was driving.
+      this.endCrank('revoked')
+      Object.assign(s, { authorized: false, left_lever: 0, right_lever: 0 })
+      this.pauseRunningMissions('not_authorized', "Paused: the tractor's authorisation was revoked. Authorise it, then resume.")
+      this.touch()
+      this.derive()
       return { status: 200, payload: { status: 'revoked' } }
     }
     if (route === 'stop-engine') {
       this.endCrank('stop_engine')
       s.blade_engaged = false
       s.engine = 'off'
-      return this.ok({ engine: 'off' })
+      return this.ok({
+        engine: 'off',
+        engine_state: 'off',
+        engine_kill_output: false,
+        detail:
+          'No engine-kill output is fitted: only the software engine mark was set to off. Stop the engine at the mower.',
+      })
     }
     if (route === 'starter/stop') {
       this.starter.stop += 1
@@ -330,6 +389,8 @@ export class TractorSim {
       case 'left-lever':
       case 'right-lever': {
         if (s.emergency_stop_active) return this.reject('emergency stop active')
+        // Authorisation gates motion: off neutral is refused, neutral never is.
+        if (!s.authorized && Math.abs(body?.value ?? 0) > NEUTRAL_EPS) return this.reject('motors not authorized')
         s[route === 'left-lever' ? 'left_lever' : 'right_lever'] = body?.value ?? 0
         if (s.reversing && s.blade_engaged) s.blade_engaged = false
         this.derive()
@@ -337,6 +398,7 @@ export class TractorSim {
       }
       case 'throttle':
         if (s.emergency_stop_active) return this.reject('emergency stop active')
+        if (!s.authorized && (body?.value ?? 0) > 0) return this.reject('motors not authorized')
         s.throttle = body?.value ?? 0
         return this.ok({ throttle: s.throttle })
       case 'blade':
@@ -357,10 +419,8 @@ export class TractorSim {
         }
         const blocker = this.crankBlocker()
         if (blocker) return this.reject(blocker)
-        if (this.crankEndedAt !== null) {
-          const left = this.config.restS - (Date.now() - this.crankEndedAt) / 1000
-          if (left > 0) return this.reject(`starter resting (${left.toFixed(1)} s left)`)
-        }
+        const left = this.restRemainingS()
+        if (left > 0) return this.reject(`starter resting (${left.toFixed(1)} s left)`)
         this.crank = { startedAt: Date.now(), lastKeepalive: Date.now(), engineBefore: s.engine }
         s.crank_id += 1
         s.cranking = true
@@ -390,6 +450,37 @@ export class TractorSim {
       return { status: 200, payload: this.missions }
     if (pathname === '/api/v2/planning/jobs' && method === 'GET')
       return { status: 200, payload: this.jobs }
+    if (pathname === '/api/v2/missions/create' && method === 'POST') {
+      if (!Array.isArray(body?.waypoints)) {
+        return { status: 422, payload: { detail: [{ type: 'missing', loc: ['body', 'waypoints'], msg: 'Field required', input: body ?? null }] } }
+      }
+      const mission = {
+        id: `mission-${this.missions.length + 1}`,
+        name: body?.name ?? '',
+        waypoints: body.waypoints,
+        created_at: new Date().toISOString(),
+      }
+      this.missions.push(mission)
+      this.missionStatuses[mission.id] = { mission_id: mission.id, status: 'idle', current_waypoint_index: null, completion_percentage: 0 }
+      return { status: 200, payload: mission }
+    }
+    // Quick Mow. HTTP 200 whatever happens: a refusal is status 'rejected' with detail and reason.
+    if (pathname === '/api/v2/navigation/start' && method === 'POST') {
+      const blocked = this.autonomyBlocker('start')
+      return {
+        status: 200,
+        payload: blocked
+          ? { status: 'rejected', mode: 'idle', mission_id: null, detail: blocked.detail, reason: blocked.reason }
+          : { status: 'started', mode: 'autonomous', mission_id: 'mission-quick-mow', waypoint_count: 12 },
+      }
+    }
+    const jobId = /^\/api\/v2\/planning\/jobs\/([^/]+)$/.exec(pathname)
+    if (jobId && method === 'DELETE') {
+      const index = this.jobs.findIndex((j) => j.id === jobId[1])
+      if (index < 0) return { status: 404, payload: { detail: 'Planning job not found' } }
+      this.jobs.splice(index, 1)
+      return { status: 204, payload: null }
+    }
     if (pathname === '/api/v2/planning/jobs' && method === 'POST') {
       const job = {
         id: `job-${this.jobs.length + 1}`,
@@ -414,41 +505,103 @@ export class TractorSim {
         },
       }
     }
+    const job = /^\/api\/v2\/planning\/jobs\/([^/]+)\/(start|pause|resume|cancel)$/.exec(pathname)
+    if (job && method === 'POST') return this.handleJobAction(job[1], job[2])
+
     const m = /^\/api\/v2\/missions\/([^/]+)\/(status|start|pause|resume|abort)$/.exec(pathname)
     if (m) {
       const [, id, action] = m
       const st = this.missionStatuses[id]
+      // 404 is an unknown mission and nothing else; every refusal is a 409 {detail, reason}.
       if (!st) return { status: 404, payload: { detail: 'Mission not found.' } }
-      if (action === 'status') return { status: 200, payload: st }
+      const refuse = (detail: string, reason: MissionReason): SimResponse => ({ status: 409, payload: { detail, reason } })
+      if (action === 'status') {
+        return { status: 200, payload: { pause_reason: null, failure_reason: null, reason_detail: null, ...st } }
+      }
       if (action === 'start' || action === 'resume') {
-        if (this.state.emergency_stop_active) {
-          return {
-            status: 404,
-            payload: {
-              detail: `Emergency stop active - clear it before ${action === 'start' ? 'starting' : 'resuming'} a mission.`,
-            },
-          }
-        }
+        if (action === 'start' && st.status === 'running') return refuse('Mission is already running.', 'invalid_state')
         if (action === 'resume' && st.status !== 'paused') {
-          return { status: 404, payload: { detail: 'Mission is not paused or does not exist.' } }
+          return refuse(`Mission is not paused (it is ${st.status}).`, 'invalid_state')
         }
-        st.status =
-          action === 'start' && this.missionStartOutcome === 'failed' ? 'failed' : 'running'
+        const blocked = this.autonomyBlocker(action)
+        if (blocked) {
+          if (action === 'resume') Object.assign(st, { pause_reason: 'resume_refused', reason_detail: blocked.detail })
+          return refuse(blocked.detail, blocked.reason)
+        }
+        if (action === 'start' && this.missionStartOutcome === 'failed') {
+          // Accepted, then fails inside its task: the status says why.
+          Object.assign(st, { status: 'failed', pause_reason: null, failure_reason: 'error', reason_detail: 'Mission failed: simulated error.' })
+        } else {
+          Object.assign(st, { status: 'running', pause_reason: null, failure_reason: null, reason_detail: null })
+        }
         return {
           status: 200,
           payload: { status: action === 'start' ? 'Mission started' : 'Mission resumed' },
         }
       }
-      if (action === 'pause') st.status = 'paused'
-      if (action === 'abort') st.status = 'aborted'
-      return { status: 200, payload: { status: `Mission ${action}` } }
+      if (action === 'pause') {
+        if (st.status !== 'running') return refuse(`Mission is not running (it is ${st.status}).`, 'invalid_state')
+        Object.assign(st, { status: 'paused', pause_reason: 'operator', reason_detail: 'Paused by the operator.' })
+        return { status: 200, payload: { status: 'Mission paused' } }
+      }
+      Object.assign(st, { status: 'aborted', pause_reason: null, reason_detail: 'Aborted by the operator.' })
+      return { status: 200, payload: { status: 'Mission aborted' } }
     }
     return null
   }
 
+  /** Why autonomy may not start or resume now, in the backend's own words and order. */
+  private autonomyBlocker(action: 'start' | 'resume'): { detail: string; reason: MissionReason } | null {
+    const s = this.state
+    const verb = action === 'start' ? 'start' : 'resume'
+    if (s.emergency_stop_active) {
+      return { detail: `Emergency stop active - clear it before ${verb === 'start' ? 'starting' : 'resuming'} a mission.`, reason: 'estop' }
+    }
+    if (s.enabled && !s.authorized) {
+      return { detail: `Cannot ${verb}: the tractor is not authorised (authorise it on the Tractor page first).`, reason: 'not_authorized' }
+    }
+    if (s.enabled && s.engine !== 'running') {
+      return { detail: `Cannot ${verb}: the engine is not running (crank it with the press-and-hold starter first).`, reason: 'engine_not_running' }
+    }
+    if (this.geofenceRefusal) return { detail: this.geofenceRefusal, reason: 'geofence' }
+    return null
+  }
+
+  /** POST /planning/jobs/{id}/{action}: always HTTP 200; `job.last_action.accepted` and `autonomy.status` say what happened. */
+  private handleJobAction(id: string, action: string): SimResponse {
+    const job = this.jobs.find((j) => j.id === id)
+    if (!job) return { status: 404, payload: { detail: 'Planning job not found' } }
+    const blocked = action === 'start' || action === 'resume' ? this.autonomyBlocker(action) : null
+    const done: Record<string, string> = { start: 'running', pause: 'paused', resume: 'running', cancel: 'cancelled' }
+    const result = blocked ? 'rejected' : action === 'start' ? 'started' : action === 'cancel' ? 'stopped' : done[action]
+    if (!blocked) {
+      job.status = done[action]
+      job.mission_id = job.mission_id ?? `mission-${id}`
+    }
+    job.status = job.status ?? 'idle'
+    job.mission_id = job.mission_id ?? null
+    job.last_action = {
+      action,
+      accepted: !blocked,
+      result,
+      reason: blocked?.reason ?? null,
+      detail: blocked?.detail ?? null,
+      at: new Date().toISOString(),
+    }
+    const autonomy = blocked
+      ? { status: 'rejected', mode: 'idle', mission_id: null, detail: blocked.detail, reason: blocked.reason }
+      : { status: result, mode: action === 'cancel' ? 'idle' : action === 'pause' ? 'paused' : 'autonomous', mission_id: job.mission_id }
+    return { status: 200, payload: { job, autonomy } }
+  }
+
+  private pauseRunningMissions(reason: MissionReason, detail: string) {
+    for (const st of Object.values(this.missionStatuses)) {
+      if (st.status === 'running') Object.assign(st, { status: 'paused', pause_reason: reason, reason_detail: detail })
+    }
+  }
+
   /** What the E-stop does to missions: a running one is parked as paused. */
   parkMissionsForEstop() {
-    for (const st of Object.values(this.missionStatuses))
-      if (st.status === 'running') st.status = 'paused'
+    this.pauseRunningMissions('estop', 'Emergency stop (tractor_api).')
   }
 }

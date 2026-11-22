@@ -78,7 +78,8 @@ for (const size of SIZES) {
       await expect(tid(page, 'left-lever-slider')).toBeDisabled()
       await expect(tid(page, 'left-lever-slider-disabled-reason')).toHaveText('Not authorised: press Authorise.')
       await expect(tid(page, 'starter-hold')).toBeDisabled()
-      await expect(tid(page, 'starter-blockers')).toContainText('Motors authorised: not met')
+      // The mower's own interlock list (TractorState.interlocks): its label, not the client's.
+      await expect(tid(page, 'starter-blockers')).toContainText('Authorised: not met')
       await noHorizontalScroll(page)
       await shot(page, 'tractor-unauthorised', size.name)
 
@@ -211,7 +212,9 @@ for (const size of SIZES) {
       await openTractor(page, backend)
 
       await expect(tid(page, 'starter-hold')).toBeDisabled()
-      await expect(tid(page, 'starter-blocker-levers-neutral')).toContainText('Left lever is forward (0.50)')
+      // The mower's own interlock item (id levers_neutral), with the sentence its refusal carries.
+      await expect(tid(page, 'starter-blocker-levers_neutral')).toContainText('drive levers must be neutral to start')
+      await expect(tid(page, 'fact-left')).toContainText('0.50')
       await shot(page, 'tractor-start-blocked', size.name)
     })
 
@@ -332,10 +335,12 @@ for (const size of SIZES) {
       backend.setTractorState({ authorized: false, left_lever: 0.4, blade_engaged: true, engine: 'running' })
       await openTractor(page, backend)
 
-      await expect(tid(page, 'interlock-authorised')).toHaveAttribute('data-state', 'unmet')
-      await expect(tid(page, 'interlock-levers-neutral')).toHaveAttribute('data-state', 'unmet')
-      await expect(tid(page, 'interlock-blade-off')).toHaveAttribute('data-state', 'unmet')
-      await expect(tid(page, 'tilt-limit')).toHaveText('not reported by the backend')
+      // Ids, states and the limit are the mower's own (TractorState.interlocks, TractorState.tilt).
+      await expect(tid(page, 'interlock-authorized')).toHaveAttribute('data-state', 'unmet')
+      await expect(tid(page, 'interlock-levers_neutral')).toHaveAttribute('data-state', 'unmet')
+      await expect(tid(page, 'interlock-blade_off')).toHaveAttribute('data-state', 'unmet')
+      await expect(tid(page, 'interlock-tilt')).toHaveAttribute('data-state', 'inactive')
+      await expect(tid(page, 'tilt-limit')).toContainText('30')
       await tid(page, 'tilt').scrollIntoViewIfNeeded()
       await noHorizontalScroll(page)
       await shot(page, 'tractor-interlocks', size.name)

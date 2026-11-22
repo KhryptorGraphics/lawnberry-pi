@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import apiService from '@/services/api'
 import { failureMessage } from '@/utils/apiError'
+import type { MissionReason } from '@/utils/missionText'
 import { useTractorStore } from '@/stores/tractor'
 
 // Define the types right in the store file for simplicity
@@ -22,16 +23,9 @@ export interface Mission {
 
 // GET /api/v2/missions/{id}/status (response_model=MissionStatus, backend/src/models/mission.py).
 // The backend's own states: idle, running, paused, completed, aborted, failed.
-// WHY it is paused or failed comes in the optional reason fields
-// (06-backend-state-additions.md section 4); an older backend sends none.
-export type MissionReason =
-  | 'estop'
-  | 'operator'
-  | 'engine_not_running'
-  | 'geofence'
-  | 'resume_refused'
-  | 'invalid_state'
-  | 'error'
+// WHY it is paused or failed comes in the reason fields
+// (06-backend-state-additions.md section 4), always present, null when there is none.
+export type { MissionReason }
 
 export interface MissionStatus {
   mission_id: string
@@ -44,12 +38,16 @@ export interface MissionStatus {
   reason_detail?: string | null
 }
 
-/** What a refused start is told, copied from NavigationService.execute_mission. */
+// The two refusals this page can see coming from the tractor state, so the Start
+// button says why before it is pressed. The sentences are the backend's own 409
+// `detail` (checked against the SIM backend, 2026-11-22). Everything else (not
+// authorised, no boundary, wrong state) is the backend's to refuse: POST /start
+// answers 409 {detail, reason} before any state changes, and that detail is shown.
 export const ENGINE_NOT_RUNNING_REASON =
-  'Cannot start mission: the engine is not running (crank it with the press-and-hold starter first)'
+  'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
 export const ESTOP_LATCHED_REASON =
   'Emergency stop active - clear it before starting or resuming a mission.'
-/** Said when a mission turns to "failed" and the backend gives no reason. */
+/** Said when a mission turns to "failed" and the status carries no reason_detail. */
 export const FAILED_WITHOUT_REASON =
   'The mission failed right after starting. The backend does not say why; the usual causes are the engine not running or the E-stop latched.'
 
@@ -258,9 +256,10 @@ export const useMissionStore = defineStore('mission', () => {
   }
 
   /**
-   * Start the current mission. Never announces a start the backend has not
-   * confirmed: POST /start answers 200 before the engine check runs inside the
-   * mission task, so a refused start only shows as status "failed" afterwards.
+   * Start the current mission. A refusal is a 409 with the backend's sentence
+   * (E-stop, not authorised, engine not running, boundary, wrong state); 404 is
+   * an unknown mission. A 200 is still not announced as running until a status
+   * read says so: the mission can fail inside its task afterwards.
    */
   const startCurrentMission = async (): Promise<{ ok: boolean; reason: string | null }> => {
     if (!currentMission.value) return { ok: false, reason: 'No mission is selected.' }
@@ -280,8 +279,10 @@ export const useMissionStore = defineStore('mission', () => {
     for (let i = 0; i < CONFIRM_RUNNING_POLLS; i++) {
       await pollMissionStatus()
       if (missionStatus.value === 'failed') {
-        lastError.value = FAILED_WITHOUT_REASON
-        return { ok: false, reason: FAILED_WITHOUT_REASON }
+        // The status says why (failure_reason + reason_detail) on this backend.
+        const why = statuses.value[currentMission.value.id]?.reason_detail || FAILED_WITHOUT_REASON
+        lastError.value = why
+        return { ok: false, reason: why }
       }
       if (missionStatus.value === 'running' || missionStatus.value === 'completed') break
       await new Promise((resolve) => setTimeout(resolve, CONFIRM_RUNNING_GAP_MS))
@@ -312,7 +313,7 @@ export const useMissionStore = defineStore('mission', () => {
    * Resume. The backend continues at the saved waypoint with the blade off, after
    * checking the transit leg (see utils/missionText.ts). The caller must have asked
    * the operator first (see MissionPlannerView.resumeMission); a refusal comes back
-   * as a 404 `detail` ("Cannot resume: ...") and is shown as lastError.
+   * as a 409 `detail` ("Cannot resume: ...") and is shown as lastError.
    */
   const resumeCurrentMission = async () => {
     if (!currentMission.value) return false

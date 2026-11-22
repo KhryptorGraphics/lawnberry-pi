@@ -223,7 +223,7 @@ describe('MissionPlannerView.vue', () => {
       await wrapper.get('.mission-item').trigger('click') // an idle mission is selected by tapping it
       expect((btn(wrapper, 'mission-start').element as HTMLButtonElement).disabled).toBe(true)
       expect(btn(wrapper, 'start-why').text()).toBe(
-        'Cannot start mission: the engine is not running (crank it with the press-and-hold starter first)'
+        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
       )
     })
 

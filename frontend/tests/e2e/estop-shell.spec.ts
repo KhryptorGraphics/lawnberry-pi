@@ -41,8 +41,12 @@ for (const viewport of VIEWPORTS) {
 
     for (const route of ROUTES) {
       test(`is visible, enabled and uncovered on ${route}`, async ({ page }) => {
-        await launchApp(page, new MockBackend(), route, { auth: route !== '/login' })
+        const backend = new MockBackend()
+        await launchApp(page, backend, route, { auth: route !== '/login' })
         await expectEStopReachable(page)
+        // Every request a page makes on load has a modelled answer. A new entry here means
+        // the mock no longer describes what the page asks the backend for.
+        expect(backend.unknownRequests, `requests the mock has no route for on ${route}`).toEqual([])
         // No horizontal page scroll at this width.
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth

@@ -63,8 +63,10 @@ for (const size of SIZES) {
       await expect(page.getByTestId('estop-latched')).toBeVisible()
       // The next status read says paused; Pause/poll runs every 2 s.
       await expect(page.getByTestId('mission-status-badge')).toHaveText('Paused', { timeout: 6000 })
-      await expect(page.getByTestId('paused-by-estop')).toContainText('Paused by E-stop')
-      await expect(page.getByTestId('paused-by-estop')).toContainText('drives back to the waypoint it stopped at')
+      // The status carries the backend's own reason (pause_reason 'estop'), shown in words.
+      await expect(page.getByTestId('paused-reason')).toContainText('Paused by the E-stop')
+      await expect(page.getByTestId('paused-reason')).toContainText('Emergency stop (tractor_api).')
+      await expect(page.getByTestId('paused-reason')).toContainText('drives back to the waypoint it stopped at')
       await expect(page.getByTestId('mission-resume')).toBeDisabled()
       await expect(page.getByTestId('resume-why')).toContainText('Emergency stop active')
       await shot(page, 'mission-paused-by-estop', size.name)
@@ -99,7 +101,7 @@ for (const size of SIZES) {
       await page.locator('.mission-item').click()
       await expect(page.getByTestId('mission-start')).toBeDisabled()
       await expect(page.getByTestId('start-why')).toHaveText(
-        'Cannot start mission: the engine is not running (crank it with the press-and-hold starter first)'
+        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
       )
       await reachableAboveDock(page, 'mission-start')
       await noHorizontalScroll(page)

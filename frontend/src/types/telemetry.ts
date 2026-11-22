@@ -21,29 +21,26 @@ export interface RTKStatus {
   remediation_link?: string
 }
 
+/** From the `imu` block of GET /api/v2/dashboard/telemetry. Null means no reading, never 0. */
 export interface IMUOrientation {
-  roll_deg: number
-  pitch_deg: number
-  yaw_deg: number
-  quaternion_w: number
-  quaternion_x: number
-  quaternion_y: number
-  quaternion_z: number
-  calibration_sys: number
-  calibration_gyro: number
-  calibration_accel: number
-  calibration_mag: number
-  health_status: 'healthy' | 'warning' | 'fault'
-  remediation_link?: string
+  roll_deg: number | null
+  pitch_deg: number | null
+  yaw_deg: number | null
+  /** One overall level, 0 (uncalibrated) to 3; the backend reports no per-sensor levels. */
+  calibration: number | null
+  health_status: string | null
 }
 
+/** From the `battery` and `power` blocks of GET /api/v2/dashboard/telemetry. */
 export interface PowerMetrics {
   battery: {
-    voltage: number
-    current: number
-    power: number
+    voltage: number | null
+    current: number | null
+    power: number | null
+    /** Read off the pack voltage (battery.percent_source 'voltage_estimate'), not counted. */
     soc_percent: number | null
-    health: 'healthy' | 'warning' | 'fault'
+    /** True: the last INA3221 read failed and these are the last good numbers. */
+    stale: boolean | null
   }
   timestamp: string
 }
@@ -100,18 +97,56 @@ export interface HardwareTelemetryStream {
   verification_artifact_id?: string | null
 }
 
-export interface TelemetryStreamResponse {
-  streams: HardwareTelemetryStream[]
-  count: number
-  latency_stats: {
-    avg_latency_ms: number
-    max_latency_ms: number
-    min_latency_ms: number
-    stream_count: number
-  }
-  rtk_status?: RTKStatus
-  imu_orientation?: IMUOrientation
+/** One row of GET /api/v2/telemetry/stream `items`. `metadata` holds placeholders and is not shown. */
+export interface TelemetryStreamItem {
   timestamp: string
+  component_id: string
+  latency_ms: number
+  status: string
+  metadata?: Record<string, unknown>
+}
+
+/** GET /api/v2/telemetry/stream as the backend answers it (checked against the SIM backend). */
+export interface TelemetryStreamResponse {
+  items: TelemetryStreamItem[]
+  latency_summary_ms: { avg: number; min: number; max: number }
+  next_since: string | null
+}
+
+/**
+ * GET /api/v2/dashboard/telemetry: the one REST read that carries sensor values.
+ * Only the fields the Telemetry page reads are typed.
+ */
+export interface TelemetrySnapshot {
+  timestamp?: string
+  simulated?: boolean
+  source?: string
+  battery?: {
+    percentage?: number | null
+    voltage?: number | null
+    stale?: boolean | null
+    age_s?: number | null
+  } | null
+  power?: {
+    battery_current?: number | null
+    battery_power?: number | null
+    timestamp?: string
+  } | null
+  position?: {
+    latitude?: number | null
+    longitude?: number | null
+    satellites?: number | null
+    hdop?: number | null
+    rtk_status?: string | null
+    rtk_fallback_message?: string | null
+  } | null
+  imu?: {
+    roll?: number | null
+    pitch?: number | null
+    yaw?: number | null
+    calibration?: number | null
+    orientation_health?: string | null
+  } | null
 }
 
 export interface TelemetryExportData {

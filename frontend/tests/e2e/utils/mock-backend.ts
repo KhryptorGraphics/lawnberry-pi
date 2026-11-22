@@ -26,86 +26,88 @@ export class MockBackend {
 
   private wsScript: WebSocketScriptEntry[] = []
 
-  private mapConfiguration: any = {
-    config_id: 'default',
-    config_version: 1,
-    provider: 'osm',
-    provider_metadata: {},
-    boundary_zone: null,
-    exclusion_zones: [] as any[],
-    mowing_zones: [] as any[],
-    markers: [] as any[],
-    center_point: { latitude: 37.7749, longitude: -122.4194 },
-    zoom_level: 18,
-    map_rotation_deg: 0,
-    validation_errors: [] as string[],
-    last_modified: new Date().toISOString(),
-    created_at: new Date().toISOString(),
-  }
+  // Every fixture below has the shape the real backend answered in SIM_MODE=1 on
+  // 2026-11-22 (field names and types; the values are plausible, not recorded).
 
+  /** GET/PUT /map/configuration: the backend keeps the envelope the client wrote, as an opaque blob. */
+  private mapEnvelope: any = { zones: [], provider: 'google-maps', updated_by: 'system' }
+
+  /** GET /dashboard/telemetry. Environment and speed are NOT in it: they come on the WebSocket topics. */
   private telemetryState: any = {
-    battery: {
-      percentage: 87.5,
-      voltage: 12.6,
+    latency_ms: 0.5,
+    source: 'hardware',
+    simulated: true,
+    battery: { percentage: 87.5, voltage: 12.6, percent_source: 'voltage_estimate', stale: false, age_s: 0 },
+    power: {
+      battery_voltage: 12.6,
+      battery_current: -2.0,
+      battery_power: -25.2,
+      battery: { voltage: 12.6, current: -2.0, power: -25.2, soc_percent: null },
     },
+    temperatures: { cpu: null, ambient: 24.2 },
     position: {
       latitude: 37.7749,
       longitude: -122.4194,
+      altitude: 18.4,
       accuracy: 0.7,
-      hdop: 0.9,
+      gps_mode: 'lc29h_uart',
       satellites: 14,
-      rtk_status: 'FIX',
-      speed: 0.6,
+      hdop: 0.9,
+      rtk_status: 'RTK_FIXED',
+      rtk_fallback_message: null,
     },
-    environmental: {
-      temperature_c: 24.2,
-      humidity_percent: 55.1,
-      pressure_hpa: 1007.3,
-      altitude_m: 18.4,
-    },
+    imu: { roll: 1.2, pitch: -0.8, yaw: 114.0, calibration: 3, orientation_health: 'healthy', orientation_message: null },
     tof: {
-      left: { distance_mm: 320, status: 'valid' },
-      right: { distance_mm: 340, status: 'valid' },
+      left: { distance_mm: 320, range_status: 'valid', signal_strength: null },
+      right: { distance_mm: 340, range_status: 'valid', signal_strength: null },
     },
-    imu: {
-      calibration: 3,
-      calibration_status: 'good',
-    },
-    motor_status: 'running',
-    telemetry_source: 'hardware',
-    safety_state: 'nominal',
   }
 
-  private dashboardStatus = {
-    status: 'Active',
-    uptime: '2h 15m',
+  /** GET /dashboard/status (MowerStatus). */
+  private dashboardStatus: any = {
+    position: null,
+    battery_percentage: 87.5,
+    power_mode: 'NORMAL',
+    navigation_state: 'IDLE',
+    blade_active: false,
   }
 
+  /** GET /weather/current. */
   private weatherSnapshot = {
+    source: 'bme280',
     temperature_c: 24.5,
     humidity_percent: 58,
-    wind_speed_mps: 2.1,
-    condition: 'Sunny',
-    source: 'simulated',
-    ts: new Date().toISOString(),
+    pressure_hpa: 1013,
+    altitude_m: null,
   }
 
+  // The settings routes are key-value stores: PUT merges whatever the client
+  // sends and GET returns the merged bag. The backend's own default keys come
+  // first; the rest are the keys the Settings page writes.
   private settingsState = {
     system: {
+      profile_version: '1.0.0',
+      hardware: { platform: 'pi5', ai_accelerator: 'hailo8l' },
+      network: { hostname: 'lawnberry.local', backend_port: 8081 },
+      telemetry: { cadence_hz: 5, latency_targets: { pi5_ms: 250, pi4b_ms: 350 } },
+      simulation_mode: true,
+      ai_acceleration: 'hailo8l',
       device_name: 'LawnBerry Pi',
       timezone: 'UTC',
       ui: { unit_system: 'metric' },
       debug_mode: false,
     },
     security: {
+      level: 'password_only',
       auth_level: 'password',
       session_timeout_minutes: 15,
       require_https: false,
       auto_lock_manual_control: true,
     },
     remote: {
-      method: 'none',
       enabled: false,
+      provider: 'disabled',
+      method: 'none',
       cloudflare_token: '',
       ngrok_token: '',
       custom_domain: '',
@@ -113,33 +115,16 @@ export class MockBackend {
     },
     maps: {
       provider: 'osm',
+      bypass_external: false,
+      api_key: null as string | null,
       google_api_key: '',
       google_billing_warnings: true,
       style: 'standard',
-    },
-    gps: {
-      gps_loss_policy: 'stop',
-      dead_reckoning_duration_minutes: 2,
-      reduced_speed_factor: 0.5,
-      accuracy_threshold_meters: 2,
     },
   }
 
   /** When set, POST /tractor/emergency-stop fails with this HTTP status. */
   private emergencyStopFailure: number | null = null
-
-  private trainingDataset = {
-    totals: {
-      images: 1247,
-      labeled: 892,
-      dataset_bytes: 245.7 * 1024 * 1024,
-      accuracy: 94.2,
-    },
-    categories: [
-      { name: 'grass', count: 456, labeled: 398 },
-      { name: 'obstacles', count: 234, labeled: 187 },
-    ],
-  }
 
   public readonly emergencyCalls: any[] = []
 
@@ -172,68 +157,8 @@ export class MockBackend {
 
   public readonly trainingRequests: any[] = []
 
-  private applyMapEnvelope(env: any) {
-    const zones = Array.isArray(env?.zones) ? env.zones : []
-    const decodePolygon = (geometry: any) => {
-      const coordinates = geometry?.coordinates?.[0]
-      if (!Array.isArray(coordinates)) return []
-      return coordinates
-        .filter((pair: any) => Array.isArray(pair) && pair.length >= 2)
-        .map(([lng, lat]: [number, number]) => ({ latitude: lat, longitude: lng }))
-        .filter((point: any, index: number, arr: any[]) => {
-          if (!point) return false
-          // Drop duplicated closing coordinate if present
-          if (index === arr.length - 1 && arr.length > 1) {
-            const first = arr[0]
-            return !(
-              Math.abs(first.latitude - point.latitude) < 1e-12 &&
-              Math.abs(first.longitude - point.longitude) < 1e-12
-            )
-          }
-          return true
-        })
-    }
-
-    const buildZone = (zone: any) => ({
-      id: zone?.zone_id ?? zone?.name ?? `${zone?.zone_type ?? 'zone'}-${Date.now()}`,
-      name: zone?.name ?? zone?.zone_id ?? 'Zone',
-      zone_type: zone?.zone_type ?? 'mow',
-      polygon: decodePolygon(zone?.geometry),
-    })
-
-    const boundaryZone = zones.find((z: any) => z?.zone_type === 'boundary')
-    this.mapConfiguration.boundary_zone = boundaryZone ? buildZone(boundaryZone) : null
-
-    this.mapConfiguration.exclusion_zones = zones
-      .filter((z: any) => z?.zone_type === 'exclusion')
-      .map(buildZone)
-
-    this.mapConfiguration.mowing_zones = zones
-      .filter((z: any) => z?.zone_type === 'mow')
-      .map(buildZone)
-
-    if (typeof env?.provider === 'string') {
-      this.mapConfiguration.provider = env.provider === 'google-maps' ? 'google' : env.provider
-    }
-
-    if (Array.isArray(env?.markers)) {
-      this.mapConfiguration.markers = env.markers.map((marker: any) => ({
-        marker_id: marker?.marker_id ?? `marker-${Date.now()}`,
-        marker_type: marker?.marker_type ?? 'custom',
-        position: {
-          latitude: marker?.position?.latitude ?? 0,
-          longitude: marker?.position?.longitude ?? 0,
-        },
-        label: marker?.label ?? null,
-        icon: marker?.icon ?? null,
-        metadata: marker?.metadata ?? null,
-        schedule: marker?.schedule ?? null,
-        is_home: marker?.is_home ?? marker?.marker_type === 'home',
-      }))
-    }
-
-    this.mapConfiguration.last_modified = new Date().toISOString()
-  }
+  /** Requests no route here answers (they get a 404, as the backend would give). */
+  public readonly unknownRequests: string[] = []
 
   setWebSocketScript(script: WebSocketScriptEntry[]) {
     this.wsScript = script
@@ -281,14 +206,6 @@ export class MockBackend {
 
   setEmergencyStopFailure(status: number | null) {
     this.emergencyStopFailure = status
-  }
-
-  setMapConfiguration(partial: Partial<typeof this.mapConfiguration>) {
-    this.mapConfiguration = { ...this.mapConfiguration, ...partial }
-  }
-
-  setTrainingDataset(summary: any) {
-    this.trainingDataset = { ...this.trainingDataset, ...summary }
   }
 
   setMapSettings(partial: Partial<(typeof this.settingsState)['maps']>) {
@@ -451,7 +368,7 @@ export class MockBackend {
   }
 
   private async handleRequest(route: Route, request: Request) {
-    const { pathname, searchParams } = new URL(request.url())
+    const { pathname } = new URL(request.url())
     const method = request.method().toUpperCase() as HttpMethod
 
     const body = await this.safeParseBody(request)
@@ -488,27 +405,24 @@ export class MockBackend {
     if (method === 'GET' && pathname === '/api/v2/sensors/gps/rtk/diagnostics') {
       return respond(200, {
         ntrip: { enabled: true, connected: true, host: 'caster.example.net', port: 2101, mountpoint: 'MOUNT0', serial_device: '/dev/ttyAMA0', baudrate: 115200, gga_configured: true, gga_interval_s: 10, total_bytes_forwarded: 482113, approx_rate_bps: 812, last_forward_age_s: 0.8 },
-        gps: { mode: 'rtk', reading: { latitude: 37.7749, longitude: -122.4194, altitude: 18.4, accuracy: 0.02 }, last_hdop: 0.9, rtk_status: 'RTK_FIXED', satellites: 14, nmea: { GGA: '$GNGGA,120000.00,3746.494,N,12225.164,W,4,14,0.9,18.4,M,-25.0,M,0.8,0000*5A' } },
+        gps: { mode: 'lc29h_uart', reading: { latitude: 37.7749, longitude: -122.4194, altitude: 18.4, accuracy: 0.02, heading: null, speed: null, satellites: 14, hdop: 0.9, mode: 'lc29h_uart', rtk_status: 'RTK_FIXED', timestamp: new Date().toISOString() }, last_hdop: 0.9, rtk_status: 'RTK_FIXED', satellites: 14, nmea: { GGA: '$GNGGA,120000.00,3746.494,N,12225.164,W,4,14,0.9,18.4,M,-25.0,M,0.8,0000*5A' } },
         hardware: { gps_type: 'LC29H-DA', gps_ntrip_enabled: true },
       })
     }
 
+    // The per-component health table: {items, latency_summary_ms, next_since}. No sensor values in it.
     if (method === 'GET' && pathname === '/api/v2/telemetry/stream') {
       const now = Date.now()
       const at = (agoS: number) => new Date(now - agoS * 1000).toISOString()
-      return respond(200, {
-        timestamp: new Date(now).toISOString(),
-        count: 3,
-        latency_stats: { avg_latency_ms: 120, max_latency_ms: 180, min_latency_ms: 90, stream_count: 3 },
-        rtk_status: { fix_type: 'rtk_fixed', status_message: 'RTK fixed', satellites: 14, hdop: 0.9, requires_remediation: false },
-        imu_orientation: { roll_deg: 0, pitch_deg: 0, yaw_deg: 0, quaternion_w: 1, quaternion_x: 0, quaternion_y: 0, quaternion_z: 0, calibration_sys: 0, calibration_gyro: 0, calibration_accel: 0, calibration_mag: 0, health_status: 'warning' },
-        streams: [
-          { timestamp: at(0.4), component_id: 'gps', value: null, status: 'healthy', latency_ms: 80 },
-          // The IMU stream is held: its last sample is old, and its card must say so.
-          { timestamp: at(42), component_id: 'imu', value: null, status: 'warning', latency_ms: 140 },
-          { timestamp: at(0.3), component_id: 'power', value: null, status: 'healthy', latency_ms: 70, power_data: { battery_voltage: 12.6, battery_current: -2.0, battery_power: -25.2, battery_soc_percent: 77, battery_health: 'healthy' } },
-        ],
+      const row = (component_id: string, agoS: number, status: string, latency_ms: number) => ({
+        timestamp: at(agoS),
+        component_id,
+        latency_ms,
+        status,
+        metadata: { rtk_fix: 'fallback', rtk_fallback_reason: 'SIMULATED', rtk_status_message: 'RTK fallback active', orientation: { type: 'euler', roll: 0, pitch: 0, yaw: 0 } },
       })
+      const items = [row('power', 0.3, 'healthy', 70), row('gps', 0.4, 'healthy', 80), row('imu', 42, 'warning', 140), row('power', 5, 'healthy', 90)]
+      return respond(200, { items, latency_summary_ms: { avg: 95, min: 70, max: 140 }, next_since: items[items.length - 1].timestamp })
     }
 
     if (method === 'GET' && pathname === '/api/v2/ai/status') {
@@ -521,7 +435,17 @@ export class MockBackend {
       return respond(200, { healthy: true, service: 'ai', initialized: true, running: false, enabled: false, model_loaded: false, hardware_available: false, message: 'ok' })
     }
     if (method === 'GET' && pathname === '/api/v2/settings') {
-      return respond(200, { profile_version: '1.0.0', hardware: { platform: 'pi5', ai_accelerator: 'hailo8l' }, network: { hostname: 'lawnberry.local', backend_port: 8081 }, telemetry: { cadence_hz: 5, latency_targets: { pi5_ms: 250, pi4b_ms: 350 } }, simulation_mode: false, ai_acceleration: 'hailo8l' })
+      const telemetry = { cadence_hz: 5, latency_targets: { pi5_ms: 250, pi4b_ms: 350 } }
+      return respond(200, {
+        profile_version: '1.0.0',
+        hardware: { platform: 'pi5', ai_accelerator: 'hailo8l' },
+        network: { hostname: 'lawnberry.local', backend_port: 8081 },
+        telemetry,
+        simulation_mode: true,
+        ai_acceleration: 'hailo8l',
+        branding_checksum: '0'.repeat(64),
+        categories: { telemetry, control: {}, maps: this.settingsState.maps, camera: {}, ai: { acceleration: 'hailo8l' }, system: { simulation_mode: true } },
+      })
     }
 
     // Dual-controller status and INA3221 channels
@@ -552,15 +476,23 @@ export class MockBackend {
 
     // Dashboard
     if (method === 'GET' && pathname === '/api/v2/dashboard/status') {
-      return respond(200, this.dashboardStatus)
+      const safety_status = {
+        emergency_stop_active: !!this.tractor.state.emergency_stop_active,
+        tilt_detected: false,
+        obstacle_detected: false,
+        blade_safety_ok: !this.tractor.state.emergency_stop_active,
+        safety_interlocks: [] as string[],
+      }
+      return respond(200, { ...this.dashboardStatus, safety_status, last_updated: new Date().toISOString() })
     }
 
     if (method === 'GET' && pathname === '/api/v2/dashboard/telemetry') {
-      return respond(200, this.telemetryState)
+      const timestamp = new Date().toISOString()
+      return respond(200, { timestamp, ...this.telemetryState, power: { ...this.telemetryState.power, timestamp } })
     }
 
     if (method === 'GET' && pathname === '/api/v2/weather/current') {
-      return respond(200, this.weatherSnapshot)
+      return respond(200, { ...this.weatherSnapshot, timestamp: new Date().toISOString() })
     }
 
     // Settings API
@@ -570,7 +502,7 @@ export class MockBackend {
 
     if (method === 'PUT' && pathname === '/api/v2/settings/system') {
       this.settingsState.system = { ...this.settingsState.system, ...body }
-      return respond(200, { ok: true, data: this.settingsState.system })
+      return respond(200, this.settingsState.system)
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/security') {
@@ -579,7 +511,7 @@ export class MockBackend {
 
     if (method === 'PUT' && pathname === '/api/v2/settings/security') {
       this.settingsState.security = { ...this.settingsState.security, ...body }
-      return respond(200, { ok: true })
+      return respond(200, this.settingsState.security)
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/remote-access') {
@@ -588,7 +520,7 @@ export class MockBackend {
 
     if (method === 'PUT' && pathname === '/api/v2/settings/remote-access') {
       this.settingsState.remote = { ...this.settingsState.remote, ...body }
-      return respond(200, { ok: true })
+      return respond(200, this.settingsState.remote)
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/maps') {
@@ -596,22 +528,16 @@ export class MockBackend {
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/maps') {
+      if (body?.provider != null && !['google', 'osm'].includes(body.provider)) {
+        return respond(422, { detail: `Unsupported map provider: ${body.provider}` })
+      }
       this.settingsState.maps = { ...this.settingsState.maps, ...body }
-      return respond(200, { ok: true })
-    }
-
-    if (method === 'GET' && pathname === '/api/v2/settings/gps-policy') {
-      return respond(200, this.settingsState.gps)
-    }
-
-    if (method === 'PUT' && pathname === '/api/v2/settings/gps-policy') {
-      this.settingsState.gps = { ...this.settingsState.gps, ...body }
-      return respond(200, { ok: true })
+      return respond(200, this.settingsState.maps)
     }
 
     // Zero-turn mower, safety status and missions: see tractor-sim.ts.
     const sim = this.tractor.handle(method, pathname, body)
-    if (sim) return respond(sim.status, sim.payload)
+    if (sim) return sim.status === 204 ? route.fulfill({ status: 204 }) : respond(sim.status, sim.payload)
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {
       return respond(200, { started: true })
@@ -634,10 +560,6 @@ export class MockBackend {
       })
     }
 
-    if (method === 'GET' && pathname === '/api/v2/training/dataset') {
-      return respond(200, this.trainingDataset)
-    }
-
     if (method === 'GET' && pathname === '/api/v2/ai/datasets') {
       return respond(200, [
         { id: 'grass-detection', name: 'Grass Detection', label_count: 420 },
@@ -654,41 +576,82 @@ export class MockBackend {
       })
     }
 
-    if (method === 'POST' && pathname === '/api/v2/training/start') {
-      this.trainingRequests.push({ type: 'start', payload: body })
-      return respond(200, { ok: true, job_id: `train-${Date.now()}` })
-    }
-
     if (pathname === '/api/v2/map/configuration' && method === 'GET') {
-      const configId = searchParams.get('config_id') ?? 'default'
-      return respond(200, { ...this.mapConfiguration, config_id: configId })
+      const provider = this.mapEnvelope.provider ?? 'google-maps'
+      return respond(200, {
+        ...this.mapEnvelope,
+        updated_at: this.mapEnvelope.updated_at ?? new Date().toISOString(),
+        fallback: { active: false, reason: null, provider },
+      })
     }
 
     if (pathname === '/api/v2/map/configuration' && method === 'PUT') {
       this.lastSavedConfiguration = body
-      this.applyMapEnvelope(body)
-      return respond(200, { ok: true })
+      const updated_at = new Date().toISOString()
+      // Only this allowlist of top-level keys is kept (backend/src/api/routers/maps.py).
+      const kept: any = { updated_at }
+      for (const key of ['zones', 'markers', 'boundaries', 'exclusion_zones', 'provider', 'updated_by']) {
+        if (body && key in body) kept[key] = body[key]
+      }
+      this.mapEnvelope = { updated_by: 'system', ...kept }
+      return respond(200, { status: 'accepted', updated_at })
     }
 
-    if (pathname === '/api/v2/maps/zones' && method === 'POST') {
-      this.mapConfiguration.mowing_zones = Array.isArray(body?.polygons)
-        ? body.polygons.map((poly: any, idx: number) => ({
-            id: poly?.id ?? `zone-${idx}`,
-            name: poly?.name ?? `Zone ${idx + 1}`,
-            zone_type: 'mow',
-            polygon: Array.isArray(poly?.points)
-              ? poly.points.map((pt: any) => ({
-                  latitude: pt?.lat ?? pt?.latitude,
-                  longitude: pt?.lon ?? pt?.longitude,
-                }))
-              : [],
-          }))
-        : this.mapConfiguration.mowing_zones
-      return respond(200, { ok: true })
+    // AI control and maintenance, as the SIM backend answers them.
+    if (method === 'POST' && pathname === '/api/v2/ai/enable') {
+      return respond(200, { success: true, enabled: true, mode: 'ai_autonomous', message: 'AI control enabled successfully' })
+    }
+    if (method === 'POST' && pathname === '/api/v2/ai/disable') {
+      return respond(200, { success: true, enabled: false, mode: 'manual', message: 'AI control disabled - manual mode active' })
+    }
+    if (method === 'POST' && pathname === '/api/v2/ai/metrics/reset') {
+      return respond(200, { success: true, message: 'Metrics reset successfully' })
+    }
+    if (method === 'POST' && pathname === '/api/v2/ai/model') {
+      return respond(404, { detail: `Model file not found: ${body?.model_path ?? ''}` })
+    }
+    if (method === 'POST' && pathname === '/api/v2/maintenance/imu/calibrate') {
+      return respond(200, {
+        status: 'simulated',
+        calibration_status: 'fully_calibrated',
+        calibration_score: 3,
+        steps: [],
+        timestamp: new Date().toISOString(),
+        started_at: null,
+        notes: 'SIM_MODE enabled; returning canned calibration result.',
+      })
+    }
+    if (method === 'GET' && pathname === '/api/v2/telemetry/export') {
+      return route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/csv; charset=utf-8' },
+        body: 'timestamp,component,value,status,latency_ms,battery_channel\r\n',
+      })
+    }
+    // docs/list is empty here, so no document exists.
+    if (method === 'GET' && pathname.startsWith('/api/v2/docs/') && pathname !== '/api/v2/docs/list') {
+      return respond(404, { detail: 'Document not found' })
     }
 
-    // Default fallback: succeed with empty payload
-    return respond(200, {})
+    // Small reads the pages make on load.
+    if (method === 'GET' && pathname === '/api/v2/system/timezone') {
+      return respond(200, { timezone: 'UTC', source: 'default' })
+    }
+    if (method === 'GET' && pathname === '/api/v2/weather/planning-advice') {
+      return respond(200, { advice: 'proceed', reasons: [] })
+    }
+    if (method === 'GET' && pathname === '/api/v2/maintenance/imu/calibrate') {
+      return respond(200, { in_progress: false, last_result: null })
+    }
+    if (method === 'GET' && pathname === '/api/v2/docs/list') {
+      return respond(200, [])
+    }
+
+    // Anything else is not modelled here. Most such paths do not exist on the backend
+    // either (FastAPI answers 404, and so does this); estop-shell.spec.ts fails when a
+    // page asks for one that is not on its list of known-absent routes.
+    this.unknownRequests.push(`${method} ${pathname}`)
+    return respond(404, { detail: 'Not Found' })
   }
 
   private async safeParseBody(request: Request) {
