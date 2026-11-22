@@ -1,6 +1,6 @@
 """
 PowerManagement model for LawnBerry Pi v2
-Battery status, solar charging, and power monitoring
+Battery status and power monitoring
 """
 
 from datetime import UTC, datetime
@@ -17,7 +17,6 @@ class PowerMode(StrEnum):
     CHARGING = "charging"  # Prioritize charging
     LOW_BATTERY = "low_battery"  # Conservative operation
     CRITICAL_BATTERY = "critical_battery"  # Emergency power saving
-    SUN_SEEKING = "sun_seeking"  # Actively seek solar charging
 
 
 class BatteryChemistry(StrEnum):
@@ -80,31 +79,6 @@ class BatteryStatus(BaseModel):
         return v
 
 
-class SolarStatus(BaseModel):
-    """Solar panel and charging status"""
-
-    # Solar panel metrics
-    voltage: float = 0.0  # Volts
-    current: float = 0.0  # Amperes
-    power: float = 0.0  # Watts
-
-    # Environmental factors
-    irradiance: float | None = None  # W/m² (if available)
-    panel_temperature: float | None = None  # °C
-
-    # MPPT controller status
-    mppt_efficiency: float | None = None  # 0-100%
-    mppt_mode: str | None = None  # "tracking", "absorption", "float"
-
-    # Daily statistics
-    energy_today: float = 0.0  # Wh generated today
-    peak_power_today: float = 0.0  # W maximum power today
-
-    # Panel specifications
-    panel_watts: float = 30.0  # Rated panel capacity
-    panel_efficiency: float = 0.22  # Typical solar panel efficiency
-
-
 class INA3221Reading(BaseModel):
     """INA3221 triple power monitor reading"""
 
@@ -117,11 +91,6 @@ class INA3221Reading(BaseModel):
     channel2_voltage: float = 0.0  # V
     channel2_current: float = 0.0  # A
     channel2_power: float = 0.0  # W
-
-    # Channel 3: Solar Input
-    channel3_voltage: float = 0.0  # V
-    channel3_current: float = 0.0  # A
-    channel3_power: float = 0.0  # W
 
     # Chip status
     chip_temperature: float | None = None  # °C
@@ -165,14 +134,12 @@ class PowerManagement(BaseModel):
 
     # Current status
     battery_status: BatteryStatus = Field(default_factory=BatteryStatus)
-    solar_status: SolarStatus = Field(default_factory=SolarStatus)
     ina3221_reading: INA3221Reading | None = None
     power_budget: PowerBudget = Field(default_factory=PowerBudget)
 
     # Power mode and strategy
     power_mode: PowerMode = PowerMode.NORMAL
     auto_power_management: bool = True
-    sun_seeking_enabled: bool = True
 
     # Thresholds and limits
     low_battery_threshold: float = 20.0  # % to enter power save
@@ -187,8 +154,6 @@ class PowerManagement(BaseModel):
 
     # Historical data
     energy_consumed_today: float = 0.0  # Wh
-    energy_generated_today: float = 0.0  # Wh
-    net_energy_today: float = 0.0  # Wh (positive = surplus)
 
     # Safety and alerts
     power_alerts: list[str] = Field(default_factory=list)
@@ -210,12 +175,6 @@ class PowerManagement(BaseModel):
             self.power_mode = PowerMode.LOW_BATTERY
         elif charging:
             self.power_mode = PowerMode.CHARGING
-        elif (
-            self.sun_seeking_enabled
-            and battery_pct <= self.charging_start_threshold
-            and self.solar_status.power < 5.0
-        ):  # Low solar input
-            self.power_mode = PowerMode.SUN_SEEKING
         else:
             self.power_mode = PowerMode.NORMAL
 

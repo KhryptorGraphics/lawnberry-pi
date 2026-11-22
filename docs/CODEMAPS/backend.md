@@ -26,7 +26,7 @@ global rate limit → input_validation → security → api_key_auth → correla
 ## Services (`services/`, one long-lived object each, reached through `get_<x>_service()`)
 | Service | Lines | Drives |
 |---|---|---|
-| sensor_manager | 1195 | drivers/sensors/{gps,bno085,vl53l0x,ultrasonic,ina3221,bme280,victron_vedirect,stereo_camera} |
+| sensor_manager | 1195 | drivers/sensors/{gps,bno085,vl53l0x,ultrasonic,ina3221,bme280,stereo_camera} |
 | websocket_hub / telemetry_hub | 1126 / – | WS topic fan-out |
 | navigation_service | 967 | nav/*, robohat; waypoint following, mission execution |
 | robohat_service / motor_service | 733 / – | drivers/motor/robohat_rp2040 (UART) |

@@ -28,37 +28,8 @@
           <span class="metric-label">Battery State</span>
           <span class="metric-value">{{ batteryChargeStateDisplay }}</span>
         </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Voltage</span>
-          <span class="metric-value">{{ solarVoltageDisplay }}V</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Current</span>
-          <span class="metric-value">{{ solarCurrentDisplay }}A</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Output</span>
-          <span class="metric-value">{{ solarPowerDisplay }}W</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Yield (Today)</span>
-          <span class="metric-value">{{ solarYieldTodayDisplay }}Wh</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load State</span>
-          <span class="metric-value">{{ loadStateDisplay }}</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load Current</span>
-          <span class="metric-value">{{ loadCurrentDisplay }}A</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load Power</span>
-          <span class="metric-value">{{ loadPowerDisplay }}W</span>
-        </div>
       </div>
     </div>
-    <div class="metric-status solar-status" :class="solarStatusClass">{{ solarStatus }}</div>
   </div>
 </template>
 
@@ -71,22 +42,13 @@ defineProps<{
   batteryCurrentDisplay: string
   batteryPowerDisplay: string
   batteryChargeStateDisplay: string
-  solarVoltageDisplay: string
-  solarCurrentDisplay: string
-  solarPowerDisplay: string
-  solarYieldTodayDisplay: string
-  loadStateDisplay: string
-  loadCurrentDisplay: string
-  loadPowerDisplay: string
-  solarStatusClass: string
-  solarStatus: string
 }>()
 </script>
 
 <style scoped>
 /*
  * Shared card-shell primitives (.card-header, .card-content, indicators,
- * .metric-value/.metric-status) are duplicated here from DashboardView.vue
+ * .metric-value) are duplicated here from DashboardView.vue
  * rather than left there, since Vue's scoped CSS only stamps the parent's
  * scope-id onto a child component's ROOT element — nested elements inside
  * this template (card-header, card-content, metric-value spans) need their
@@ -169,13 +131,6 @@ defineProps<{
 .metric-value .unit {
   font-size: 1.5rem;
   color: #ffff00;
-}
-
-.metric-status {
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: 1px;
-  text-transform: uppercase;
 }
 
 /* Power-card-specific rules (moved verbatim from DashboardView.vue). */
@@ -263,29 +218,6 @@ defineProps<{
   color: #ffff00;
   font-weight: 600;
   font-size: 1.25rem;
-}
-
-.solar-status {
-  margin-top: 0.25rem;
-}
-
-.solar-status.status-active {
-  color: #00ff00;
-  text-shadow: 0 0 10px rgba(0, 255, 0, 0.7);
-}
-
-.solar-status.status-warning {
-  color: #ffff00;
-  text-shadow: 0 0 10px rgba(255, 255, 0, 0.7);
-}
-
-.solar-status.status-error {
-  color: #ff6600;
-  text-shadow: 0 0 10px rgba(255, 102, 0, 0.7);
-}
-
-.solar-status.status-unknown {
-  color: #888;
 }
 
 @media (max-width: 768px) {

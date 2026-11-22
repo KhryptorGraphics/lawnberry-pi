@@ -50,7 +50,7 @@ export interface MarkerMetadata {
 
 export interface MapMarker {
   marker_id: string;
-  marker_type: 'home' | 'am_sun' | 'pm_sun' | 'custom';
+  marker_type: 'home' | 'custom';
   position: Point;
   label?: string | null;
   icon?: string | null;
@@ -279,11 +279,6 @@ export const useMapStore = defineStore('map', () => {
   const homeMarker = computed(() => 
     configuration.value?.markers.find(m => m.marker_type === 'home' || m.is_home) || null
   );
-  const sunMarkers = computed(() => 
-    configuration.value?.markers.filter(m => 
-      m.marker_type === 'am_sun' || m.marker_type === 'pm_sun'
-    ) || []
-  );
 
   // Actions
   type MarkerCreateOptions = {
@@ -397,7 +392,7 @@ export const useMapStore = defineStore('map', () => {
 
 
   function addMarker(
-    markerType: 'home' | 'am_sun' | 'pm_sun' | 'custom',
+    markerType: 'home' | 'custom',
     position: Point,
     labelOrOptions?: string | MarkerCreateOptions
   ) {
@@ -781,7 +776,7 @@ export const useMapStore = defineStore('map', () => {
       for (const m of env.markers) {
         try {
           const rawType = String(m.marker_type);
-          const mt = (['home', 'am_sun', 'pm_sun', 'custom'].includes(rawType) ? rawType : 'custom') as MapMarker['marker_type'];
+          const mt = (['home', 'custom'].includes(rawType) ? rawType : 'custom') as MapMarker['marker_type'];
           const position = m.position || {};
           const latNum = Number(position.latitude);
           const lonNum = Number(position.longitude);
@@ -841,7 +836,6 @@ export const useMapStore = defineStore('map', () => {
     exclusionZoneCount,
     currentProvider,
     homeMarker,
-    sunMarkers,
     
     // Actions
     loadConfiguration,

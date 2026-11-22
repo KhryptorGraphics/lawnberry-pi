@@ -56,4 +56,3 @@ jobs:
           f=spec/hardware.yaml
           grep -q "channel_1" "$f" && grep -qi "Battery" "$f"
           grep -q "channel_2" "$f" && grep -qi "Unused" "$f"
-          grep -q "channel_3" "$f" && grep -qi "Solar" "$f"

@@ -451,12 +451,8 @@ class PerimeterRecordingService:
                     battery_soc=(
                         self._estimate_soc(power.battery_voltage) if power.battery_voltage else 0.0
                     ),
-                    # Charging when current flows into the battery or solar is
-                    # actively producing power.
-                    charging=bool(
-                        (power.battery_current or 0.0) > 0.05
-                        or (getattr(power, "solar_power", 0.0) or 0.0) > 1.0
-                    ),
+                    # Charging when current flows into the battery.
+                    charging=bool((power.battery_current or 0.0) > 0.05),
                 )
 
         except Exception as e:

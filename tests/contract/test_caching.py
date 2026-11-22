@@ -41,7 +41,7 @@ async def test_etag_changes_after_update_locations():
         etag1 = r1.headers.get("etag")
         assert etag1
         # Update map locations
-        payload = {"home": {"latitude": 1.0, "longitude": 2.0}, "am_sun": None, "pm_sun": None}
+        payload = {"home": {"latitude": 1.0, "longitude": 2.0}}
         r_put = await client.put("/api/v2/map/locations", json=payload)
         assert r_put.status_code == 200
         # Fetch again and compare ETag

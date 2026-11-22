@@ -138,16 +138,11 @@ class PowerSpecification(BaseModel):
     battery_max_voltage: float = 14.6
     battery_min_voltage: float = 10.0
 
-    # Solar specifications
-    solar_panel_watts: float = 30.0
-    solar_controller_type: str = "15A MPPT"
-
     # Power monitoring (INA3221 channels)
     ina3221_channels: dict[str, str] = Field(
         default_factory=lambda: {
             "channel_1": "Battery",
             "channel_2": "Unused",
-            "channel_3": "Solar Input",
         }
     )
 

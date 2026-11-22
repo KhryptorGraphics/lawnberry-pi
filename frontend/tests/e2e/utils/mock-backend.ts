@@ -78,11 +78,6 @@ export class MockBackend {
       pressure_hpa: 1007.3,
       altitude_m: 18.4,
     },
-    solar: {
-      power: 180.5,
-      voltage: 28.1,
-      current: 6.1,
-    },
     tof: {
       left: { distance_mm: 320, status: 'valid' },
       right: { distance_mm: 340, status: 'valid' },
@@ -188,7 +183,10 @@ export class MockBackend {
           // Drop duplicated closing coordinate if present
           if (index === arr.length - 1 && arr.length > 1) {
             const first = arr[0]
-            return !(Math.abs(first.latitude - point.latitude) < 1e-12 && Math.abs(first.longitude - point.longitude) < 1e-12)
+            return !(
+              Math.abs(first.latitude - point.latitude) < 1e-12 &&
+              Math.abs(first.longitude - point.longitude) < 1e-12
+            )
           }
           return true
         })
@@ -273,84 +271,91 @@ export class MockBackend {
   }
 
   async attach(page: Page) {
-    await page.addInitScript((script) => {
-      class FakeWebSocket {
-        public onopen: ((event: any) => void) | null = null
-        public onmessage: ((event: { data: string }) => void) | null = null
-        public onclose: ((event: any) => void) | null = null
-        public onerror: ((event: any) => void) | null = null
-        public readyState = 0
-        private readonly recordedMessages: string[] = []
-	public readonly url: string
-        private pendingMessages: Array<{ topic?: string; payload: string; delay: number }>
+    await page.addInitScript(
+      (script) => {
+        class FakeWebSocket {
+          public onopen: ((event: any) => void) | null = null
+          public onmessage: ((event: { data: string }) => void) | null = null
+          public onclose: ((event: any) => void) | null = null
+          public onerror: ((event: any) => void) | null = null
+          public readyState = 0
+          private readonly recordedMessages: string[] = []
+          public readonly url: string
+          private pendingMessages: Array<{ topic?: string; payload: string; delay: number }>
 
-        constructor(url: string) {
-          this.url = url
-          this.pendingMessages = []
-          const registry = (window as any).__FAKE_WEBSOCKETS__ || []
-          registry.push(this)
-          ;(window as any).__FAKE_WEBSOCKETS__ = registry
-          setTimeout(() => {
-            this.readyState = 1
-            this.onopen?.({ target: this })
-            for (const entry of script.messages) {
-              const payload = JSON.stringify(entry.message)
-              const delay = entry.delayMs ?? 0
-              const topic = (entry.message as any)?.topic
-              const event = (entry.message as any)?.event
-              if (!topic || event === 'connection.established' || event === 'subscription.confirmed') {
-                this.dispatch(payload, delay)
-              } else {
-                this.pendingMessages.push({ topic, payload, delay })
-              }
-            }
-          }, script.handshakeDelayMs)
-        }
-
-        send(payload: string) {
-          this.recordedMessages.push(payload)
-          try {
-            const parsed = JSON.parse(payload)
-            if (parsed?.type === 'ping') {
-              setTimeout(() => {
-                this.onmessage?.({ data: JSON.stringify({ event: 'pong' }) })
-              }, 10)
-            }
-            if (parsed?.type === 'subscribe') {
-              const topic = parsed.topic
-              const remaining: Array<{ topic?: string; payload: string; delay: number }> = []
-              for (const entry of this.pendingMessages) {
-                if (!topic || entry.topic === topic) {
-                  this.dispatch(entry.payload, entry.delay)
+          constructor(url: string) {
+            this.url = url
+            this.pendingMessages = []
+            const registry = (window as any).__FAKE_WEBSOCKETS__ || []
+            registry.push(this)
+            ;(window as any).__FAKE_WEBSOCKETS__ = registry
+            setTimeout(() => {
+              this.readyState = 1
+              this.onopen?.({ target: this })
+              for (const entry of script.messages) {
+                const payload = JSON.stringify(entry.message)
+                const delay = entry.delayMs ?? 0
+                const topic = (entry.message as any)?.topic
+                const event = (entry.message as any)?.event
+                if (
+                  !topic ||
+                  event === 'connection.established' ||
+                  event === 'subscription.confirmed'
+                ) {
+                  this.dispatch(payload, delay)
                 } else {
-                  remaining.push(entry)
+                  this.pendingMessages.push({ topic, payload, delay })
                 }
               }
-              this.pendingMessages = remaining
+            }, script.handshakeDelayMs)
+          }
+
+          send(payload: string) {
+            this.recordedMessages.push(payload)
+            try {
+              const parsed = JSON.parse(payload)
+              if (parsed?.type === 'ping') {
+                setTimeout(() => {
+                  this.onmessage?.({ data: JSON.stringify({ event: 'pong' }) })
+                }, 10)
+              }
+              if (parsed?.type === 'subscribe') {
+                const topic = parsed.topic
+                const remaining: Array<{ topic?: string; payload: string; delay: number }> = []
+                for (const entry of this.pendingMessages) {
+                  if (!topic || entry.topic === topic) {
+                    this.dispatch(entry.payload, entry.delay)
+                  } else {
+                    remaining.push(entry)
+                  }
+                }
+                this.pendingMessages = remaining
+              }
+            } catch (error) {
+              console.warn('FakeWebSocket failed to parse payload', error)
             }
-          } catch (error) {
-            console.warn('FakeWebSocket failed to parse payload', error)
+          }
+
+          close() {
+            this.readyState = 3
+            this.onclose?.({})
+          }
+
+          get sentMessages() {
+            return this.recordedMessages
+          }
+
+          private dispatch(payload: string, delay: number) {
+            setTimeout(() => {
+              this.onmessage?.({ data: payload })
+            }, delay)
           }
         }
 
-        close() {
-          this.readyState = 3
-          this.onclose?.({})
-        }
-
-        get sentMessages() {
-          return this.recordedMessages
-        }
-
-        private dispatch(payload: string, delay: number) {
-          setTimeout(() => {
-            this.onmessage?.({ data: payload })
-          }, delay)
-        }
-      }
-
-      (window as any).WebSocket = FakeWebSocket
-    }, { messages: this.wsScript, handshakeDelayMs: 25 })
+        ;(window as any).WebSocket = FakeWebSocket
+      },
+      { messages: this.wsScript, handshakeDelayMs: 25 }
+    )
 
     await page.route('**/api/**', (route, request) => this.handleRequest(route, request))
   }
@@ -563,7 +568,10 @@ export class MockBackend {
             name: poly?.name ?? `Zone ${idx + 1}`,
             zone_type: 'mow',
             polygon: Array.isArray(poly?.points)
-              ? poly.points.map((pt: any) => ({ latitude: pt?.lat ?? pt?.latitude, longitude: pt?.lon ?? pt?.longitude }))
+              ? poly.points.map((pt: any) => ({
+                  latitude: pt?.lat ?? pt?.latitude,
+                  longitude: pt?.lon ?? pt?.longitude,
+                }))
               : [],
           }))
         : this.mapConfiguration.mowing_zones

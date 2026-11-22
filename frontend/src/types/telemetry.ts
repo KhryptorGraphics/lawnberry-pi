@@ -44,11 +44,6 @@ export interface PowerMetrics {
     soc_percent: number | null
     health: 'healthy' | 'warning' | 'fault'
   }
-  solar: {
-    voltage: number
-    current: number
-    power: number
-  }
   timestamp: string
 }
 
@@ -92,9 +87,6 @@ export interface HardwareTelemetryStream {
     battery_voltage: number
     battery_current: number
     battery_power: number
-    solar_voltage: number
-    solar_current: number
-    solar_power: number
     battery_soc_percent: number | null
     battery_health: 'healthy' | 'warning' | 'fault'
   }
@@ -217,26 +209,11 @@ export interface TelemetryPowerBattery {
   charging_state?: 'charging' | 'discharging' | 'idle'
 }
 
-export interface TelemetryPowerSolar {
-  voltage: number | null
-  current: number | null
-  power: number | null
-  timestamp?: unknown
-}
-
-export interface TelemetryPowerLoad {
-  state: 'on' | 'off' | null
-  current: number | null
-  power: number | null
-}
-
 export interface TelemetryPowerMessage {
   source: string
   // Raw power-sensor readings; shape depends on the active driver (hardware or simulated).
   power?: Record<string, unknown>
   battery?: TelemetryPowerBattery
-  solar?: TelemetryPowerSolar
-  load?: TelemetryPowerLoad
   timestamp?: unknown
 }
 

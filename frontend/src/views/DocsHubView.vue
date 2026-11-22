@@ -773,7 +773,6 @@ async function loadDocumentation() {
 ## Power Requirements
 - 5V 4A Power Supply (recommended)
 - UPS/Battery Backup (optional)
-- Solar Panel Integration (optional)
         `
       },
       {

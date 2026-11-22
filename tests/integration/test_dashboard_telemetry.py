@@ -171,14 +171,10 @@ async def test_telemetry_data_completeness():
                 "battery_voltage",
                 "battery_current",
                 "battery_power",
-                "solar_voltage",
-                "solar_current",
-                "solar_power",
             ]
             for field in expected_power_fields:
                 assert field in power, f"Missing power field: {field}"
             assert "battery" in power and isinstance(power["battery"], dict)
-            assert "solar" in power and isinstance(power["solar"], dict)
 
 
 @pytest.mark.asyncio

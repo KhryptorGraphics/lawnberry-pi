@@ -378,7 +378,7 @@ class EnvironmentalSensorInterface:
 
 
 class PowerSensorInterface:
-    """Aggregated power monitoring interface (INA3221 + optional Victron)."""
+    """Power monitoring interface (INA3221 battery channel)."""
 
     def __init__(self, coordinator: SensorCoordinator, driver_config: dict[str, Any] | None = None):
         self.coordinator = coordinator
@@ -386,13 +386,8 @@ class PowerSensorInterface:
         self.status = SensorStatus.OFFLINE
         self._driver_config = driver_config or {}
         self._ina_driver = None
-        self._victron_driver = None
-        self._prefer_battery = False
-        self._prefer_solar = False
-        self._prefer_load = False
 
         ina_cfg = self._extract_ina_config(self._driver_config)
-        victron_cfg = self._extract_victron_config(self._driver_config)
 
         if ina_cfg is not None:
             try:
@@ -403,47 +398,24 @@ class PowerSensorInterface:
                 logger.warning("INA3221 driver unavailable: %s", exc)
                 self._ina_driver = None
 
-        if victron_cfg is not None and bool(victron_cfg.get("enabled", True)):
-            try:
-                from ..drivers.sensors.victron_vedirect import VictronVeDirectDriver  # type: ignore
-
-                self._victron_driver = VictronVeDirectDriver(victron_cfg)
-                self._prefer_battery = bool(victron_cfg.get("prefer_battery", False))
-                self._prefer_solar = bool(victron_cfg.get("prefer_solar", False))
-                self._prefer_load = bool(victron_cfg.get("prefer_load", False))
-            except Exception as exc:  # pragma: no cover - optional hardware
-                logger.warning("Victron VE.Direct driver unavailable: %s", exc)
-                self._victron_driver = None
-
-        self._drivers = [d for d in (self._ina_driver, self._victron_driver) if d is not None]
-
     async def initialize(self) -> bool:
         """Initialize INA3221 power monitor"""
-        if not self._drivers:
+        if self._ina_driver is None:
             self.status = SensorStatus.OFFLINE
             return False
 
-        any_success = False
-        for driver in self._drivers:
-            try:
-                await driver.initialize()
-                await driver.start()
-                any_success = True
-            except Exception as exc:  # pragma: no cover - hardware dependent
-                logger.error(
-                    "Failed to initialize power driver %s: %s", driver.__class__.__name__, exc
-                )
+        try:
+            await self._ina_driver.initialize()
+            await self._ina_driver.start()
+        except Exception as exc:  # pragma: no cover - hardware dependent
+            logger.error("Failed to initialize INA3221 power driver: %s", exc)
 
-        # A missing INA3221 can be swallowed during init; when it is configured
-        # it is the primary monitor, so require it to ACK on the bus. A BLE-only
-        # Victron rig (no INA) can't be cheaply probed here, so fall back to
-        # whether its driver started.
-        detected = any_success
-        if self._ina_driver is not None:
-            cfg = getattr(self._ina_driver, "_cfg", None)
-            bus = getattr(cfg, "bus", 1)
-            addr = getattr(cfg, "address", 0x40)
-            detected = _i2c_ack(bus, [addr])
+        # A missing INA3221 can be swallowed during init, so require it to ACK
+        # on the bus.
+        cfg = getattr(self._ina_driver, "_cfg", None)
+        bus = getattr(cfg, "bus", 1)
+        addr = getattr(cfg, "address", 0x40)
+        detected = _i2c_ack(bus, [addr])
         self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
         return detected
 
@@ -454,7 +426,6 @@ class PowerSensorInterface:
 
         try:
             ina_payload: dict[str, Any] | None = None
-            victron_payload: dict[str, Any] | None = None
 
             if self._ina_driver is not None:
                 try:
@@ -462,41 +433,18 @@ class PowerSensorInterface:
                 except Exception as exc:  # pragma: no cover - hardware dependent
                     logger.error("INA3221 read failed: %s", exc)
 
-            if self._victron_driver is not None:
-                try:
-                    victron_payload = await self._victron_driver.read_power()
-                except Exception as exc:  # pragma: no cover - optional hardware
-                    logger.error("Victron VE.Direct read failed: %s", exc)
+            reading = self._reading_from_payload(ina_payload)
 
-            merged = self._merge_power_payload(
-                ina_payload,
-                victron_payload,
-                prefer_battery=self._prefer_battery,
-                prefer_solar=self._prefer_solar,
-                prefer_load=self._prefer_load,
-            )
-
-            if merged is None:
+            if reading is None:
                 reading = self.last_reading
-            else:
-                reading = merged
-                if isinstance(self.last_reading, PowerReading):
-                    # Carry forward stable values when current sample omits them.
-                    if reading.battery_voltage is None:
-                        reading.battery_voltage = self.last_reading.battery_voltage
-                    if reading.battery_current is None:
-                        reading.battery_current = self.last_reading.battery_current
-                    if reading.solar_voltage is None:
-                        reading.solar_voltage = self.last_reading.solar_voltage
-                    if reading.solar_current is None:
-                        reading.solar_current = self.last_reading.solar_current
-                    if (
-                        reading.battery_power is None
-                        and self.last_reading.battery_power is not None
-                    ):
-                        reading.battery_power = self.last_reading.battery_power
-                    if reading.solar_power is None and self.last_reading.solar_power is not None:
-                        reading.solar_power = self.last_reading.solar_power
+            elif isinstance(self.last_reading, PowerReading):
+                # Carry forward stable values when current sample omits them.
+                if reading.battery_voltage is None:
+                    reading.battery_voltage = self.last_reading.battery_voltage
+                if reading.battery_current is None:
+                    reading.battery_current = self.last_reading.battery_current
+                if reading.battery_power is None:
+                    reading.battery_power = self.last_reading.battery_power
 
             self.last_reading = reading
             return reading
@@ -513,27 +461,14 @@ class PowerSensorInterface:
         direct_keys = {
             "address",
             "bus",
-            "shunt_ohms_ch1",
             "shunt_ohms_ch2",
             "shunt_ohms_ch3",
-            "shunt_spec_ch1",
             "shunt_spec_ch2",
             "shunt_spec_ch3",
         }
         if any(key in config for key in direct_keys):
             return {k: config[k] for k in config if k in direct_keys or k.startswith("shunt_")}
         candidate = config.get("ina3221") or config.get("ina") or config.get("ina_config")
-        if isinstance(candidate, dict):
-            return candidate
-        return None
-
-    @staticmethod
-    def _extract_victron_config(config: dict[str, Any]) -> dict[str, Any] | None:
-        if not config:
-            return None
-        candidate = (
-            config.get("victron") or config.get("victron_vedirect") or config.get("victron_config")
-        )
         if isinstance(candidate, dict):
             return candidate
         return None
@@ -559,166 +494,22 @@ class PowerSensorInterface:
         return None
 
     @classmethod
-    def _merge_power_payload(
-        cls,
-        ina: dict[str, Any] | None,
-        victron: dict[str, Any] | None,
-        *,
-        prefer_battery: bool = False,
-        prefer_solar: bool = False,
-        prefer_load: bool = False,
-    ) -> PowerReading | None:
-        if not ina and not victron:
+    def _reading_from_payload(cls, ina: dict[str, Any] | None) -> PowerReading | None:
+        """Convert an INA3221 driver payload into a PowerReading."""
+        if not ina:
             return None
 
-        battery_voltage = cls._pick(
-            victron.get("battery_voltage") if victron else None,
-            ina.get("battery_voltage") if ina else None,
-            min_abs=0.05,
-        )
-        battery_current_sources: list[Any] = []
-        if prefer_battery:
-            battery_current_sources.extend(
-                [
-                    victron.get("battery_current_amps") if victron else None,
-                    victron.get("battery_current") if victron else None,
-                ]
-            )
-        battery_current_sources.extend(
-            [
-                ina.get("battery_current") if ina else None,
-                ina.get("battery_current_amps") if ina else None,
-            ]
-        )
-        if not prefer_battery:
-            battery_current_sources.extend(
-                [
-                    victron.get("battery_current_amps") if victron else None,
-                    victron.get("battery_current") if victron else None,
-                ]
-            )
-        battery_current = cls._pick(*battery_current_sources)
-        solar_voltage = cls._pick(
-            victron.get("solar_voltage") if victron else None,
-            ina.get("solar_voltage") if ina else None,
-            min_abs=0.05,
-        )
-        # Capture per-source solar current/power to avoid cross-source derivations
-        victron_solar_current = victron.get("solar_current_amps") if victron else None
-        ina_solar_current = ina.get("solar_current_amps") if ina else None
-        solar_current_sources: list[Any] = []
-        # Prefer Victron for PV-side semantics when present
-        solar_current_sources.append(victron_solar_current)
-        solar_current_sources.append(ina_solar_current)
-        solar_current = cls._pick(*solar_current_sources)
-
-        victron_solar_power = (
-            (victron.get("solar_power_w") if victron else None) if victron else None
-        )
-        if victron_solar_power is None and victron:
-            victron_solar_power = victron.get("solar_power")
-        ina_solar_power = ina.get("solar_power_w") if ina else None
-        solar_power_sources: list[Any] = []
-        # Prefer Victron for PV-side power as well
-        solar_power_sources.append(victron_solar_power)
-        solar_power_sources.append(ina_solar_power)
-        solar_power = cls._pick(*solar_power_sources)
-
-        battery_power_sources: list[Any] = []
-        if prefer_battery:
-            battery_power_sources.extend(
-                [
-                    victron.get("battery_power_w") if victron else None,
-                    victron.get("battery_power") if victron else None,
-                ]
-            )
-        battery_power_sources.append(ina.get("battery_power_w") if ina else None)
-        if not prefer_battery:
-            battery_power_sources.extend(
-                [
-                    victron.get("battery_power_w") if victron else None,
-                    victron.get("battery_power") if victron else None,
-                ]
-            )
-        battery_power = cls._pick(*battery_power_sources)
-
+        battery_voltage = cls._pick(ina.get("battery_voltage"), min_abs=0.05)
+        battery_current = cls._pick(ina.get("battery_current"), ina.get("battery_current_amps"))
+        battery_power = cls._pick(ina.get("battery_power_w"))
         if battery_power is None and battery_voltage is not None and battery_current is not None:
             battery_power = round(battery_voltage * battery_current, 3)
-        # Prefer computing missing solar metrics only when both operands come from the same source
-        if solar_power is None and solar_voltage is not None and solar_current is not None:
-            # Derive power only when voltage/current share origin
-            same_origin = False
-            try:
-                same_origin = (
-                    # Both from Victron
-                    (
-                        victron is not None
-                        and victron.get("solar_voltage") is not None
-                        and victron_solar_current is not None
-                    )
-                    # Or both from INA
-                    or (
-                        victron is None
-                        and ina is not None
-                        and ina.get("solar_voltage") is not None
-                        and ina_solar_current is not None
-                    )
-                )
-            except Exception:
-                same_origin = False
-            if same_origin:
-                solar_power = round(solar_voltage * solar_current, 3)
 
-        if (
-            solar_voltage is None
-            and solar_power is not None
-            and solar_current is not None
-            and abs(solar_current) > 1e-6
-        ):
-            # Derive voltage from power/current only when both came from Victron or both from INA
-            derived = None
-            try:
-                if victron_solar_power is not None and victron_solar_current is not None:
-                    derived = float(victron_solar_power) / float(victron_solar_current)
-                elif (
-                    ina_solar_power is not None
-                    and ina_solar_current is not None
-                    and abs(float(ina_solar_current)) > 1e-6
-                ):
-                    derived = float(ina_solar_power) / float(ina_solar_current)
-            except Exception:
-                derived = None
-            if derived is not None:
-                solar_voltage = round(derived, 3)
-
-        load_current_sources: list[Any] = []
-        if prefer_load:
-            load_current_sources.append(victron.get("load_current_amps") if victron else None)
-        load_current_sources.append(ina.get("load_current_amps") if ina else None)
-        if not prefer_load:
-            load_current_sources.append(victron.get("load_current_amps") if victron else None)
-        load_current = cls._pick(*load_current_sources)
-
-        # Daily solar yield (Wh) when available from Victron
-        solar_yield_today_wh = None
-        try:
-            if victron and isinstance(victron, dict):
-                solar_yield_today_wh = cls._pick(victron.get("solar_yield_today_wh"))
-        except Exception:
-            solar_yield_today_wh = None
-
-        reading = PowerReading(
+        return PowerReading(
             battery_voltage=battery_voltage,
             battery_current=battery_current,
             battery_power=battery_power,
-            solar_voltage=solar_voltage,
-            solar_current=solar_current,
-            solar_power=solar_power,
-            solar_yield_today_wh=solar_yield_today_wh,
-            load_current=load_current,
         )
-
-        return reading
 
 
 class UltrasonicSensorInterface:
@@ -1093,9 +884,6 @@ class SensorManager:
                 battery_voltage=power_reading.battery_voltage,
                 battery_current=power_reading.battery_current,
                 battery_power=power_reading.battery_power,
-                solar_voltage=power_reading.solar_voltage,
-                solar_current=power_reading.solar_current,
-                solar_power=power_reading.solar_power,
                 battery_soc_percent=self._estimate_battery_soc(power_reading.battery_voltage),
                 battery_health=ComponentStatus.HEALTHY
                 if power_reading.battery_voltage > 11.0

@@ -103,7 +103,7 @@ An advanced autonomous lawn mower powered by Raspberry Pi 5 with Hailo 8L AI acc
 | Motor Controller | RoboHAT MM1 | I2C/UART |
 | Drive Motors | 24V DC brushless | PWM |
 | Blade Motor | 24V DC brushless | PWM |
-| Battery | Victron 25.6V LiFePO4 | BLE monitoring |
+| Battery | Victron 25.6V LiFePO4 | INA3221 monitoring (I2C) |
 
 ### Training Server (Optional)
 | Component | Specification |

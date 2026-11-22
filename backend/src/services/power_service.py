@@ -1,6 +1,6 @@
 """
 PowerService for LawnBerry Pi v2
-Battery management, solar charging, and power monitoring
+Battery management and power monitoring
 """
 
 import logging
@@ -29,5 +29,4 @@ class PowerService:
         return {
             "battery_percentage": self.power_management.battery_status.percentage,
             "charging_status": self.power_management.battery_status.charging_status,
-            "solar_power": self.power_management.solar_status.power,
         }

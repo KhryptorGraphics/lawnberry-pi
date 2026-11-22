@@ -345,7 +345,6 @@ async def export_telemetry_diagnostic(
             "status",
             "latency_ms",
             "battery_channel",
-            "solar_channel",
         ]
         writer = csv.DictWriter(output, fieldnames=fieldnames)
         writer.writeheader()
@@ -360,7 +359,6 @@ async def export_telemetry_diagnostic(
                     "status": stream.get("status"),
                     "latency_ms": stream.get("latency_ms"),
                     "battery_channel": "ina3221_ch1",
-                    "solar_channel": "ina3221_ch2",
                 }
             )
 
@@ -450,64 +448,11 @@ async def dashboard_telemetry():
         )
         if battery_power is None and battery_voltage is not None and battery_current is not None:
             battery_power = battery_voltage * battery_current
-        solar_voltage = _coerce_float(
-            payload.get("solar_voltage") or payload.get("solar_input_voltage")
-        )
-        solar_current = _coerce_float(
-            payload.get("solar_current")
-            or payload.get("solar_current_amps")
-            or payload.get("solar_input_current")
-        )
-        solar_power = _coerce_float(payload.get("solar_power") or payload.get("solar_power_w"))
-        if solar_power is None and solar_voltage is not None and solar_current is not None:
-            solar_power = solar_voltage * solar_current
-        # Normalize sign for display semantics (ensure non-negative)
-        if isinstance(solar_voltage, (int, float)):
-            solar_voltage = abs(float(solar_voltage))
-        if isinstance(solar_current, (int, float)):
-            solar_current = abs(float(solar_current))
-        if isinstance(solar_power, (int, float)):
-            solar_power = abs(float(solar_power))
-
-        # Daily solar yield in Wh (convert from kWh if value appears small)
-        solar_yield_today_wh = _coerce_float(
-            payload.get("solar_yield_today_wh")
-            or payload.get("yield_today_wh")
-            or payload.get("yield_today")
-        )
-        if isinstance(solar_yield_today_wh, (int, float)):
-            if solar_yield_today_wh <= 10.0:
-                solar_yield_today_wh = solar_yield_today_wh * 1000.0
-
-        # Load metrics (external_device_load is Victron's load current)
-        load_current = _coerce_float(
-            payload.get("load_current")
-            or payload.get("load_current_amps")
-            or payload.get("external_device_load")
-        )
-        load_power = _coerce_float(payload.get("load_power"))
-        if load_power is None and load_current is not None and battery_voltage is not None:
-            try:
-                load_power = float(battery_voltage) * float(load_current)
-            except Exception:
-                load_power = None
-        load_state = (
-            payload.get("load_state") if isinstance(payload.get("load_state"), str) else None
-        )
-        if load_state is None and isinstance(load_current, (int, float)):
-            load_state = "on" if abs(load_current) > 0.05 else "off"
         timestamp = payload.get("timestamp")
         return {
             "battery_voltage": battery_voltage,
             "battery_current": battery_current,
             "battery_power": battery_power,
-            "solar_voltage": solar_voltage,
-            "solar_current": solar_current,
-            "solar_power": solar_power,
-            "solar_yield_today_wh": solar_yield_today_wh,
-            "load_current": load_current,
-            "load_power": load_power,
-            "load_state": load_state,
             "timestamp": timestamp,
             "battery": {
                 "voltage": battery_voltage,
@@ -516,11 +461,6 @@ async def dashboard_telemetry():
                 "soc_percent": _coerce_float(
                     payload.get("battery_percentage") or payload.get("battery_soc_percent")
                 ),
-            },
-            "solar": {
-                "voltage": solar_voltage,
-                "current": solar_current,
-                "power": solar_power,
             },
         }
 

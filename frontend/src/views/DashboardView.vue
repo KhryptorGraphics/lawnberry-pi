@@ -38,15 +38,6 @@
         :battery-current-display="batteryCurrentDisplay"
         :battery-power-display="batteryPowerDisplay"
         :battery-charge-state-display="batteryChargeStateDisplay"
-        :solar-voltage-display="solarVoltageDisplay"
-        :solar-current-display="solarCurrentDisplay"
-        :solar-power-display="solarPowerDisplay"
-        :solar-yield-today-display="solarYieldTodayDisplay"
-        :load-state-display="loadStateDisplay"
-        :load-current-display="loadCurrentDisplay"
-        :load-power-display="loadPowerDisplay"
-        :solar-status-class="solarStatusClass"
-        :solar-status="solarStatus"
       />
 
       <!-- Speed -->
@@ -184,13 +175,6 @@ const batteryVoltage = ref(0)
 const batteryCurrent = ref<number | null>(null)
 const batteryPower = ref<number | null>(null)
 const batteryChargeState = ref<string | null>(null)
-const solarVoltage = ref<number | null>(null)
-const solarCurrent = ref<number | null>(null)
-const solarPower = ref<number | null>(null)
-const solarYieldTodayWh = ref<number | null>(null)
-const loadState = ref<string | null>(null)
-const loadCurrent = ref<number | null>(null)
-const loadPower = ref<number | null>(null)
 const speed = ref(0)
 const speedTrend = ref(0)
 
@@ -296,73 +280,6 @@ const batteryPowerDisplay = computed(() => {
   return Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(1)
 })
 const batteryChargeStateDisplay = computed(() => batteryChargeState.value ? batteryChargeState.value.toUpperCase() : 'UNKNOWN')
-
-const solarVoltageDisplay = computed(() => {
-  if (solarVoltage.value === null) return '--'
-  return solarVoltage.value.toFixed(1)
-})
-
-const solarCurrentDisplay = computed(() => {
-  if (solarCurrent.value === null) return '--'
-  const val = Math.abs(solarCurrent.value)
-  return val.toFixed(2)
-})
-
-const solarPowerDisplay = computed(() => {
-  if (solarPower.value === null) return '--'
-  const value = Math.abs(solarPower.value)
-  return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1)
-})
-
-const solarYieldTodayDisplay = computed(() => {
-  if (solarYieldTodayWh.value === null) return '--'
-  const v = Math.max(0, solarYieldTodayWh.value)
-  return v >= 1000 ? v.toFixed(0) : v.toFixed(0)
-})
-
-const loadStateDisplay = computed(() => {
-  if (!loadState.value) return 'UNKNOWN'
-  const s = loadState.value.toLowerCase()
-  if (s === 'on' || s === 'enabled' || s === 'active') return 'ON'
-  if (s === 'off' || s === 'disabled') return 'OFF'
-  return loadState.value.toUpperCase()
-})
-
-const loadCurrentDisplay = computed(() => {
-  if (loadCurrent.value === null) return '--'
-  return Math.abs(loadCurrent.value).toFixed(2)
-})
-
-const loadPowerDisplay = computed(() => {
-  if (loadPower.value === null) return '--'
-  const v = Math.abs(loadPower.value)
-  return v >= 100 ? v.toFixed(0) : v.toFixed(1)
-})
-
-const solarStatus = computed(() => {
-  const value = solarPower.value
-  if (value === null) return 'NO DATA'
-  if (value > 150) return 'PEAK OUTPUT'
-  if (value > 50) return 'HARVESTING'
-  if (value > 5) return 'TRICKLE'
-  if (value > 0.5) return 'IDLE'
-  return 'DARK'
-})
-
-const solarStatusClass = computed(() => {
-  switch (solarStatus.value) {
-    case 'PEAK OUTPUT':
-    case 'HARVESTING':
-      return 'status-active'
-    case 'TRICKLE':
-    case 'IDLE':
-      return 'status-warning'
-    case 'DARK':
-      return 'status-error'
-    default:
-      return 'status-unknown'
-  }
-})
 
 const speedTrendClass = computed(() => (speedTrend.value > 0 ? 'trend-up' : speedTrend.value < 0 ? 'trend-down' : 'trend-stable'))
 
@@ -506,161 +423,6 @@ const estimateBatteryFromVoltage = (voltage: unknown): number | null => {
   return Number.isFinite(pct) ? Number(pct.toFixed(1)) : null
 }
 
-const applySolarMetrics = (payload: any) => {
-  if (payload === null || payload === undefined) return
-
-  if (typeof payload === 'number' || typeof payload === 'string') {
-    const numeric = coerceFiniteNumber(payload)
-    if (numeric !== undefined) {
-      solarVoltage.value = numeric
-    }
-    return
-  }
-
-  const sources: any[] = []
-  if (payload && typeof payload === 'object') {
-    const powerBlock = typeof payload.power === 'object' ? payload.power : undefined
-    if (powerBlock && typeof powerBlock.solar === 'object') {
-      sources.push(powerBlock.solar)
-    }
-    if (typeof payload.solar === 'object') {
-      sources.push(payload.solar)
-    }
-    if (powerBlock) {
-      sources.push(powerBlock)
-    }
-    sources.push(payload)
-  }
-
-  let voltageValue: number | undefined
-  let currentValue: number | undefined
-  let powerValue: number | undefined
-  let yieldTodayValue: number | undefined
-  let voltageExplicitNull = false
-  let currentExplicitNull = false
-  let powerExplicitNull = false
-
-  const extractMetric = (candidate: unknown, markNull: () => void): number | undefined => {
-    if (candidate === null) {
-      markNull()
-      return undefined
-    }
-    return coerceFiniteNumber(candidate)
-  }
-
-  for (const source of sources) {
-    if (!source || typeof source !== 'object') continue
-
-    if (voltageValue === undefined) {
-      const voltageCandidates = [
-        (source as any).voltage,
-        (source as any).solar_voltage,
-        (source as any).panel_voltage,
-        (source as any).input_voltage,
-        (source as any).solar_input_voltage,
-      ]
-      for (const candidate of voltageCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          voltageExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          voltageValue = numeric
-          break
-        }
-      }
-    }
-
-    if (currentValue === undefined) {
-      const currentCandidates = [
-        (source as any).current,
-        (source as any).solar_current,
-        (source as any).panel_current,
-        (source as any).input_current,
-        (source as any).solar_input_current,
-      ]
-      for (const candidate of currentCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          currentExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          currentValue = numeric
-          break
-        }
-      }
-    }
-
-    if (powerValue === undefined) {
-      const powerCandidates = [
-        (source as any).power,
-        (source as any).solar_power,
-        (source as any).power_w,
-        (source as any).watts,
-      ]
-      for (const candidate of powerCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          powerExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          powerValue = numeric
-          break
-        }
-      }
-    }
-
-    if (yieldTodayValue === undefined) {
-      const yieldCandidates = [
-        (source as any).solar_yield_today_wh,
-        (source as any).yield_today_wh,
-        (source as any).yield_today,
-      ]
-      for (const candidate of yieldCandidates) {
-        const numeric = extractMetric(candidate, () => {})
-        if (numeric !== undefined) {
-          // Assume values <= 10 are kWh and convert to Wh
-          yieldTodayValue = numeric <= 10 ? numeric * 1000 : numeric
-          break
-        }
-      }
-    }
-  }
-
-  if (voltageValue !== undefined) {
-    solarVoltage.value = voltageValue
-  } else if (voltageExplicitNull) {
-    solarVoltage.value = null
-  }
-
-  if (currentValue !== undefined) {
-    solarCurrent.value = Math.abs(currentValue)
-  } else if (currentExplicitNull) {
-    solarCurrent.value = null
-  }
-
-  if (powerValue === undefined && voltageValue !== undefined && currentValue !== undefined) {
-    powerValue = voltageValue * currentValue
-  }
-
-  // If voltage is missing but we have current and power, derive V = P / I
-  if (
-    voltageValue === undefined &&
-    powerValue !== undefined &&
-    currentValue !== undefined &&
-    Math.abs(currentValue) > 1e-6
-  ) {
-    voltageValue = powerValue / currentValue
-  }
-
-  if (powerValue !== undefined) {
-    solarPower.value = Math.abs(powerValue)
-  } else if (powerExplicitNull) {
-    solarPower.value = null
-  }
-
-  if (yieldTodayValue !== undefined) {
-    solarYieldTodayWh.value = Math.max(0, yieldTodayValue)
-  }
-}
-
 const applyBatteryMetrics = (payload: any) => {
   if (payload === null || payload === undefined) return
   if (typeof payload === 'number') {
@@ -761,46 +523,6 @@ const applyBatteryMetrics = (payload: any) => {
     batteryChargeState.value = chg
   } else if (typeof cur === 'number') {
     batteryChargeState.value = cur > 0.05 ? 'charging' : cur < -0.05 ? 'discharging' : 'idle'
-  }
-
-  if (typeof payload === 'object') {
-    applySolarMetrics(payload)
-    // Load metrics
-    const loadSrc = payload?.load ?? payload
-    const loadCurrentCandidates = [
-      loadSrc?.current,
-      loadSrc?.load_current,
-      payload?.power?.load_current,
-    ]
-    const loadPowerCandidates = [
-      loadSrc?.power,
-      loadSrc?.load_power,
-      payload?.power?.load_power,
-    ]
-    const loadStateCandidates = [
-      loadSrc?.state,
-      loadSrc?.load_state,
-    ]
-    const lcur = loadCurrentCandidates
-      .map((v) => coerceFiniteNumber(v))
-      .find((v) => v !== undefined)
-    const lpwr = loadPowerCandidates
-      .map((v) => coerceFiniteNumber(v))
-      .find((v) => v !== undefined)
-    const lst = loadStateCandidates
-      .map((v) => (typeof v === 'string' ? v : null))
-      .find((v) => v !== undefined && v !== null) as string | undefined
-    if (lcur !== undefined) loadCurrent.value = lcur
-    if (lpwr !== undefined) {
-      loadPower.value = lpwr
-    } else if (lcur !== undefined && typeof batteryVoltage.value === 'number') {
-      loadPower.value = batteryVoltage.value * lcur
-    }
-    if (lst) {
-      loadState.value = lst
-    } else if (lcur !== undefined) {
-      loadState.value = Math.abs(lcur) > 0.05 ? 'on' : 'off'
-    }
   }
 }
 
@@ -1145,10 +867,7 @@ function registerTelemetrySubscriptions() {
 
   subscribe('telemetry.power', (data) => {
     applyBatteryMetrics(data)
-    const solarText = solarPowerDisplay.value === '--'
-      ? 'SOLAR --'
-      : `SOLAR ${solarPowerDisplay.value}W`
-    dataStreamText.value = `>>> POWER: ${batteryLevelDisplay.value}% | ${batteryVoltageDisplay.value}V | ${solarText}`
+    dataStreamText.value = `>>> POWER: ${batteryLevelDisplay.value}% | ${batteryVoltageDisplay.value}V`
   })
 
   subscribe('telemetry.navigation', (data) => {

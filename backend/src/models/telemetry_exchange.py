@@ -123,11 +123,6 @@ class PowerData(BaseModel):
     battery_current: float = 0.0
     battery_power: float = 0.0
 
-    # Solar (Channel 3)
-    solar_voltage: float = 0.0
-    solar_current: float = 0.0
-    solar_power: float = 0.0
-
     # Derived metrics
     battery_soc_percent: float | None = None  # State of charge estimate
     battery_health: ComponentStatus = ComponentStatus.HEALTHY

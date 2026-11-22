@@ -155,16 +155,6 @@
             <input v-model="pinForm.name" type="text" class="form-control">
           </div>
 
-          <div class="form-group">
-            <label>Pin Type</label>
-            <select v-model="pinForm.type" class="form-control" :disabled="pinForm.isHome">
-              <option value="custom">Custom</option>
-              <option value="am_sun">AM Sun</option>
-              <option value="pm_sun">PM Sun</option>
-            </select>
-            <small v-if="!pinForm.isHome" class="form-text text-muted">Type helps categorize scheduled visits.</small>
-          </div>
-
           <div class="form-group form-switch">
             <label class="toggle-label">
               <input v-model="pinForm.isHome" type="checkbox">
@@ -278,8 +268,7 @@
           <div class="form-group">
             <label>Description</label>
             <textarea v-model="pinForm.description" class="form-control" rows="3" />
-            <small v-if="platform === 'tractor'" class="form-text text-muted">Note: This tractor runs on a gas engine; no charging dock or Sun spots apply.</small>
-            <small v-else class="form-text text-muted">Note: This mower uses solar charging; no dock is required. Use AM/PM Sun spots for optimal charging behavior.</small>
+            <small v-if="platform === 'tractor'" class="form-text text-muted">Note: This tractor runs on a gas engine; no charging dock applies.</small>
           </div>
         </div>
         <div class="modal-footer">
@@ -383,7 +372,6 @@ const editingMarkerId = ref<string | null>(null)
 const selectedPinId = ref<string | null>(null)
 const pinForm = ref({
   name: '',
-  type: 'custom',
   icon: '📍',
   lat: 0,
   lon: 0,
@@ -522,7 +510,6 @@ function addPin(_categoryId: string) {
   editingMarkerId.value = null
   pinForm.value = {
     name: '',
-    type: 'custom',
     icon: '📍',
     lat: previewLat.value,
     lon: previewLon.value,
@@ -536,10 +523,8 @@ function addPin(_categoryId: string) {
 function editMarker(m: MapMarker) {
   editingMarkerId.value = m.marker_id
   const isHome = m.marker_type === 'home' || Boolean(m.is_home)
-  const baseType = ['custom', 'am_sun', 'pm_sun'].includes(m.marker_type) ? m.marker_type : 'custom'
   pinForm.value = {
     name: m.label || '',
-    type: isHome ? 'custom' : baseType,
     icon: m.icon || iconForMarker(m.marker_type),
     lat: m.position.latitude,
     lon: m.position.longitude,
@@ -589,7 +574,7 @@ async function savePin() {
   if (pinForm.value.isHome) {
     metadata.is_home = true
   }
-  const markerType = pinForm.value.isHome ? 'home' : (pinForm.value.type as 'custom' | 'am_sun' | 'pm_sun')
+  const markerType = pinForm.value.isHome ? 'home' : 'custom'
   const label = pinForm.value.name || undefined
 
   // Snapshot so a failed save can be rolled back — updateMarker/addMarker
@@ -651,7 +636,6 @@ function closePinEditor() {
   pickForPin.value = false
   pinForm.value = {
     name: '',
-    type: 'custom',
     icon: '📍',
     lat: previewLat.value,
     lon: previewLon.value,
@@ -737,7 +721,7 @@ function displayMarkerName(marker: MapMarker) {
 }
 
 function iconForMarker(type: string) {
-  return type === 'home' ? '🏠' : type === 'am_sun' ? '☀️' : type === 'pm_sun' ? '🌅' : '📍'
+  return type === 'home' ? '🏠' : '📍'
 }
 
 async function removeMow(z: Zone) {

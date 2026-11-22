@@ -63,7 +63,6 @@ async def test_get_telemetry_export_returns_diagnostic_download():
         body = response.text
         # CSV export should include INA3221 channel names per FR-003.
         assert "battery_channel" in body
-        assert "solar_channel" in body
 
 
 @pytest.mark.asyncio

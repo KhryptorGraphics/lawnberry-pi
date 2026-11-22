@@ -200,16 +200,11 @@ class ConfigLoader:
             ina_cfg = power_entry.get("ina3221")
             if isinstance(ina_cfg, dict):
                 mapped["ina3221_config"] = ina_cfg
-            victron_cfg = power_entry.get("victron") or power_entry.get("victron_vedirect")
-            if isinstance(victron_cfg, dict):
-                mapped["victron_config"] = victron_cfg
         elif isinstance(power_entry, bool) and "power_monitor" not in mapped:
             mapped["power_monitor"] = power_entry
 
         if "ina3221" in cfg and isinstance(cfg["ina3221"], dict):
             mapped["ina3221_config"] = cfg["ina3221"]
-        if "victron" in cfg and isinstance(cfg["victron"], dict):
-            mapped["victron_config"] = cfg["victron"]
 
         motor = cfg.get("motor_controller") or {}
         if isinstance(motor, dict) and "type" in motor and "motor_controller" not in mapped:

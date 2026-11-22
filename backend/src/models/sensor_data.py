@@ -117,12 +117,6 @@ class PowerReading(BaseModel):
     battery_voltage: float | None = None  # V
     battery_current: float | None = None  # A
     battery_power: float | None = None  # W
-    solar_voltage: float | None = None  # V
-    solar_current: float | None = None  # A
-    solar_power: float | None = None  # W
-    solar_yield_today_wh: float | None = None  # Wh (daily yield from Victron)
-    load_voltage: float | None = None  # V (if applicable)
-    load_current: float | None = None  # A (if applicable)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 

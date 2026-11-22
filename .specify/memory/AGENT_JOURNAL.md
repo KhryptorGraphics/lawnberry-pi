@@ -2091,3 +2091,46 @@ Notes:
   and the backend tractor code are still the old 7-actuator shape as of this
   entry — expected, per the parallel actuation workstream.
 
+
+## 2026-11-22 — Solar hardware removed; battery telemetry on INA3221 channel 3; carrier_77603
+
+Owner instruction: "delete all hardware and references for anything solar",
+with "full removal". Removed in this change set: the solar panel, the Victron
+SmartSolar charge-controller driver
+(`backend/src/drivers/sensors/victron_vedirect.py`) and its integration doc,
+the solar/load telemetry keys, and the sun-spot map markers. Battery
+telemetry now comes from INA3221 channel 3 only (50 A / 75 mV shunt,
+0.0015 ohm, `shunt_ohms_ch3`); channels 1 and 2 are unused. The computer-box
+carrier was redesigned as `hardware/mounts/carrier_77603` (fold-flat,
+print-in-place); `control_77603` is removed.
+
+Governance: constitution amended 4.0.0 → 5.0.0 (Major, Last Amended
+2026-11-22). Principle V's INA3221 assignments are now Channel 1 (Unused),
+Channel 2 (Unused), Channel 3 (Battery); Principle IX drops solar charge
+management and uses return-to-charging-station. Major by the 3.0.0/4.0.0
+precedent: a mandated capability is removed, not extended.
+
+Docs brought in line with the driver and `config/hardware.yaml`:
+`spec/hardware.yaml`, `scripts/setup.sh` (example config text),
+`docs/hardware-overview.md`, `docs/hardware-integration.md`,
+`docs/hardware-feature-matrix.md`; `docs/CODEMAPS/backend.md` no longer lists
+the deleted Victron driver.
+
+Validation:
+- `python3 scripts/check_hardware_pin_conflicts.py` — 0 conflicts.
+- Replayed every `hardware-guard.yml` grep against `spec/hardware.yaml` — all
+  pass (the spec keeps the literal keys `channel_1` and `channel_2`, both
+  Unused, and adds `channel_3` = Battery).
+- `bash -n scripts/setup.sh` — OK.
+
+Notes:
+- Code still labels the battery as channel 1 (not changed, owner to decide):
+  `backend/src/models/hardware_baseline.py:144`,
+  `backend/src/models/power_management.py:85-88` (`channel1_*`),
+  `backend/src/models/telemetry_exchange.py:121` (comment),
+  `backend/src/api/routers/telemetry.py:361` (`"battery_channel": "ina3221_ch1"`).
+- `hardware-guard.yml`'s channel-mapping step only checks that `channel_1`,
+  `channel_2`, "Battery" and "Unused" occur somewhere in the spec; it does not
+  verify channel 3 = Battery.
+- `pr-hygiene.yml` matches `^memory/agent_journal.md` (the repo-root journal),
+  not this file; this entry does not satisfy that check on its own.

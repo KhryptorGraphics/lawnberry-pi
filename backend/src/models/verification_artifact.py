@@ -104,7 +104,6 @@ class TelemetrySnapshot(BaseModel):
     # Power status
     battery_voltage: float = 0.0
     battery_current: float = 0.0
-    solar_power: float = 0.0
 
     # Component health
     component_statuses: dict[str, str] = Field(default_factory=dict)

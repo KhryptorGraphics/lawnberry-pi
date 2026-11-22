@@ -1,5 +1,5 @@
-def test_solar_charge_triggers_return_when_below_threshold():
-    """Contract (FR-038): Battery <20% should trigger return to solar waypoint.
+def test_charge_monitor_triggers_return_when_below_threshold():
+    """Contract (FR-038): Battery <20% should trigger return to the charging station.
 
     This test exercises a light-weight charge monitor that evaluates
     battery state and recommends a return-to-charge action when below
@@ -21,7 +21,7 @@ def test_solar_charge_triggers_return_when_below_threshold():
     assert ok_decision.should_return is False
 
 
-def test_solar_charge_predicate_reflects_threshold():
+def test_charge_monitor_predicate_reflects_threshold():
     from backend.src.scheduler.charge_monitor import ChargeMonitor
 
     monitor = ChargeMonitor(min_percent=20.0)

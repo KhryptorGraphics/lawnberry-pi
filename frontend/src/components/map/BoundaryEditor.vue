@@ -102,8 +102,6 @@
         Click on the map to place a marker.
         <select v-model="markerType" class="marker-type-select">
           <option value="home">🏠 Home</option>
-          <option value="am_sun">☀️ AM Sun</option>
-          <option value="pm_sun">🌅 PM Sun</option>
           <option value="custom">📍 Custom</option>
         </select>
       </div>
@@ -348,7 +346,7 @@ const props = withDefaults(defineProps<Props>(), {
 // State
 const mode = computed(() => mapStore.editMode);
 const currentPolygon = ref<Point[]>([]);
-const markerType = ref<'home' | 'am_sun' | 'pm_sun' | 'custom'>('home');
+const markerType = ref<'home' | 'custom'>('home');
 const hasUnsavedChanges = ref(false);
 const error = ref<string | null>(null);
 const successMessage = ref<string | null>(null);
@@ -577,7 +575,7 @@ const loadingMessage = computed(() => {
 
 // Methods
 function markerDivIcon(m: any): L.Icon<L.IconOptions> {
-  const emoji = m.marker_type === 'home' ? '🏠' : m.marker_type === 'am_sun' ? '☀️' : m.marker_type === 'pm_sun' ? '🌅' : '📍'
+  const emoji = m.marker_type === 'home' ? '🏠' : '📍'
   const cls = `lb-marker ${m.marker_type}`
   // @vue-leaflet/vue-leaflet's <l-marker :icon> prop is typed as L.Icon<L.IconOptions>
   // only, but Leaflet's real Marker.options.icon accepts Icon | DivIcon at runtime.
@@ -1596,8 +1594,6 @@ function retryOriginalTiles() {
   box-shadow: 0 2px 8px rgba(0,0,0,0.4);
 }
 :deep(.lb-marker.home) { border-color: #00ff92; }
-:deep(.lb-marker.am_sun) { border-color: #ffd166; }
-:deep(.lb-marker.pm_sun) { border-color: #ffa3ff; }
 :deep(.lb-marker.custom) { border-color: #66d9ff; }
 
 .alert {
