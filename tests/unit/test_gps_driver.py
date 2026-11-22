@@ -96,3 +96,20 @@ def test_a_network_feed_is_opened_by_url_and_a_device_node_by_serial():
     assert fake.calls == [("url", "socket://127.0.0.1:5015"), ("serial", "/dev/ttyAMA0", 115200)]
     assert is_port_url("socket://127.0.0.1:5015") and not is_port_url("/dev/ttyAMA0")
     assert not is_port_url(None)
+
+
+def test_a_failed_read_drops_the_port_so_the_next_read_reopens_it():
+    from backend.src.drivers.sensors.gps_driver import GPSDriver
+
+    class Dead:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    driver = GPSDriver.__new__(GPSDriver)
+    dead = Dead()
+    driver._serial = dead
+    driver._drop_port()
+    assert driver._serial is None and dead.closed
+    driver._drop_port()  # nothing open: must not raise

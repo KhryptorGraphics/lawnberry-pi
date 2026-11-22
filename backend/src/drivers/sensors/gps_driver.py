@@ -414,9 +414,21 @@ class GPSDriver(HardwareDriver):
             # If parsing failed, return last known
             return self._last_read
         except Exception as exc:
-            # On errors, keep last reading; surface the cause (rate-limited).
+            # On errors, keep last reading; surface the cause (rate-limited). Drop the port so
+            # the next read reopens it: a network feed that restarted leaves a dead handle that
+            # would otherwise fail forever.
             self._diag("read-error", f"GPS read failed: {exc!r}")
+            self._drop_port()
             return self._last_read
+
+    def _drop_port(self) -> None:
+        """Close and forget the port so the next read opens it again."""
+        ser, self._serial = self._serial, None
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
 
     def get_last_nmea(self) -> dict[str, str]:
         """Return a shallow copy of last seen NMEA sentences for diagnostics."""
