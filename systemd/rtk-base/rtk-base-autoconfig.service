@@ -1,0 +1,8 @@
+[Unit]
+Description=RTK base: configure the LC29H(BS) once it answers
+ConditionPathExists=!/var/lib/rtk-base/configured
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rtk-base-configure
+SuccessExitStatus=2

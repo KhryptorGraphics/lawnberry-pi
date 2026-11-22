@@ -1,0 +1,9 @@
+[Unit]
+Description=RTK base: retry module configuration until it has been applied
+
+[Timer]
+OnBootSec=45
+OnUnitActiveSec=180
+
+[Install]
+WantedBy=timers.target

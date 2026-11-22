@@ -1,0 +1,14 @@
+[Unit]
+Description=RTK base: LC29H(BS) on /dev/ttyS7 -> NTRIP caster :2101/LAWNBASE (str2str)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The only process that may hold /dev/ttyS7. Port 5015 is a local-only raw copy for checking.
+ExecStart=/usr/bin/str2str -in serial://ttyS7:115200:8:n:1 -out ntripc://:2101/LAWNBASE -out tcpsvr://127.0.0.1:5015
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
