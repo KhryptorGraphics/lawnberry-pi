@@ -9,10 +9,13 @@ Tests: `tests/unit/test_tractor_state_honesty.py`, `tests/unit/test_mission_reas
 `tests/unit/test_power_telemetry_honesty.py`, `tests/unit/test_global_rate_limiter.py`,
 `tests/unit/test_stop_path_review.py`, `tests/integration/test_autonomy.py`, and for section 10
 `tests/unit/test_stop_path_table.py`, `tests/unit/test_one_driver.py`,
-`tests/unit/test_gate_states.py`, `tests/unit/test_dir_overrides.py`.
+`tests/unit/test_gate_states.py`, `tests/unit/test_dir_overrides.py`, and for section 11
+`tests/unit/test_stop_path_stall.py`, `tests/unit/test_stop_path_stall_paths.py`,
+`tests/unit/test_fix_loss.py`.
 
 Section 10 (second review, same day) changes some behaviour described in sections 1 to 8; those
-sections are corrected in place and section 10 lists what changed.
+sections are corrected in place and section 10 lists what changed. Section 11 (third review, same
+day) does the same; the examples above it that it changes are corrected in place.
 
 ## 1. Tractor state: `GET /api/v2/tractor/state` and WebSocket `telemetry.tractor`
 
@@ -65,6 +68,7 @@ Representation chosen for a protection that is not working: **`state: "inactive"
 | `platform_enabled` | all six | `enabled: true` in `config/tractor.yaml` | Enforced by the routes (HTTP 503), not by the service. |
 | `estop_clear` | `levers`, `throttle`, `blade_on`, `starter`, `authorize` | the shared E-stop latch is clear | `POST /tractor/authorize` answers 409 while latched. Neutral levers and idle throttle are still accepted while latched, so neutral can be sent again after a stop that was only partly confirmed. |
 | `authorized` | `levers`, `throttle`, `blade_on`, `starter` | `authorized` is true | Gates motion: a lever command off neutral (beyond ±0.05) and a throttle command above idle (> 0.01) are refused with `"motors not authorized"`. Levers to neutral and throttle to idle are the safe direction and are never refused by any gate. `POST /tractor/revoke` also writes both levers to neutral, the throttle to idle and the blade off (500 if a write is not confirmed), and pauses a running mission / halts the AI loop before it returns. An E-stop revokes authorisation and clearing it does not restore it, so nothing moves after a clear until the operator authorises again. |
+| `stop_confirmed` | `levers`, `throttle`, `blade_on`, `starter` | no stop is running and the last stop confirmed every output it wrote | Section 11. Unmet from the moment any stop is requested until neutral / idle / off has landed; `detail` names the outputs still unconfirmed. The service keeps re-asserting them. Refusal `reason`: `"stop not confirmed"`. |
 | `blade_off` | `starter` | blade/PTO off | `inactive` if `require_blade_off_to_start: false`. |
 | `levers_neutral` | `starter` | both levers within ±0.05 | `inactive` if `require_levers_neutral_to_start: false`. |
 | `crank_rest` | `starter` | `rest_remaining_s == 0` | |
@@ -175,6 +179,19 @@ The backend logs one WARNING at startup when that is the case.
         "starter"
       ],
       "detail": "authorised: motion beyond neutral, throttle above idle, blade-on and the starter are allowed"
+    },
+    {
+      "id": "stop_confirmed",
+      "label": "Last stop confirmed",
+      "state": "met",
+      "met": true,
+      "blocks": [
+        "levers",
+        "throttle",
+        "blade_on",
+        "starter"
+      ],
+      "detail": "no stop is waiting to be confirmed"
     },
     {
       "id": "blade_off",
@@ -413,7 +430,8 @@ Stop after 1.2 s:
 
 There is no kill actuator. The reply gained `engine_state`, `engine_kill_output: false` and a
 `detail` saying only the software engine mark changed. The route also writes both levers to
-neutral, the throttle to idle and the blade off:
+neutral, the throttle to idle and the blade off; when one of those is not confirmed it answers
+**500** with the outputs named (section 11), never `ok`:
 
 ```json
 {
@@ -728,7 +746,7 @@ SIM only; nothing here was validated on hardware. Examples produced by calling t
 |---|---|---|---|---|---|
 | `POST /tractor/revoke` (also mid-mission) | neutral | off | idle | no | paused `not_authorized`, synchronously |
 | mission pause (operator) | neutral | off | idle | unchanged | paused `operator` |
-| mission pause (heading / position lost) | neutral at once; full stop after the grace | off | idle | unchanged | paused `heading_unavailable` / `position_unavailable` |
+| mission pause (heading / position lost or stale, section 11) | neutral at once; full stop after the grace | off | idle | unchanged | paused `heading_unavailable` / `position_unavailable` |
 | mission abort, `navigation/stop` | neutral | off | idle | unchanged | aborted |
 | mission completion | neutral | off | idle | unchanged | completed |
 | mission task dies on an exception | neutral | off | idle | unchanged | failed `error`, logged at ERROR |
@@ -872,6 +890,115 @@ NaN / ±inf levers or throttle are refused at the service, with no write:
   in every gate state, whatever the other lever is commanded to.
 - The PCA9685 driver sends its pulses from one writer thread, in the order commanded, so a
   cancelled motion write cannot land after the neutral that stopped it (unit-tested against a fake
-  bus; not validated on the chip).
+  bus; not validated on the chip). Section 11 replaces the plain queue with a per-channel
+  "latest wins" rule.
 - `LAWNBERRY_DATA_DIR` (database), `LAWNBERRY_LOG_DIR` (log file, also over `config/logging.yaml`)
   and `LAWNBERRY_CONFIG_DIR` (`ConfigLoader`) are honoured; the defaults are unchanged.
+
+## 11. Third review (2026-11-22): stalled bus, fix loss, Thor safe hold
+
+SIM / fake bus only; nothing here was validated on hardware. The stall tests run the real
+`PCA9685Driver` over a fake `smbus2` whose writes can block.
+
+### A stop on a slow or hung bus
+
+Once any stop is requested (E-stop, safe stop, stop-engine, revoke, park, a single lever to
+neutral that had to escalate) neutral / idle is eventually the LAST pulse on every channel, however
+long the bus stalls and whether or not the caller timed out or was cancelled:
+
+- The stop still answers after `safing_write_timeout_s` (`config/tractor.yaml`, 0.5 s) with the
+  outputs it could not confirm (`partial` / HTTP 500), so the operator sees "not confirmed". All
+  three writes are queued at once, so a hung bus costs one timeout, not six.
+- The queued neutral is **not abandoned**: it stays queued and lands when the bus recovers. The
+  writer keeps only the latest pulse per channel, and from the moment a stop is requested until
+  it is confirmed that pulse can only be neutral / idle: a motion pulse still queued is
+  superseded, and one issued later is replaced by neutral.
+- While a stop is running or unconfirmed the new `stop_confirmed` interlock is `unmet`: lever
+  motion, throttle above idle, blade-on and the starter are refused with
+  `"stop not confirmed"`. A command that was already in flight when the stop was requested is
+  answered `rejected` with `"a stop was requested"` and re-asserts neutral.
+- An unconfirmed stop is re-asserted every `stop_retry_interval_s` (1 s) for up to
+  `stop_retry_max_s` (120 s), logged at ERROR each time (`Tractor stop still NOT CONFIRMED for:
+  ...`). It is confirmed by the first safe write that lands on the output, whoever sent it
+  (`Tractor stop CONFIRMED`); after the 120 s it stays unconfirmed (motion refused) until one does.
+- A shutdown park waits up to `park_drain_s` (2 s) for a slow neutral before it reports it.
+  The writer thread is a daemon: a hung write does not keep the process from exiting.
+
+`GET /api/v2/tractor/state` gained two keys (HTTP only; the WebSocket `telemetry.tractor` payload
+carries the same information as the `stop_confirmed` interlock item):
+
+```json
+{
+  "stop_unconfirmed": true,
+  "stop_unconfirmed_for": ["left_lever"]
+}
+```
+
+```json
+{
+  "id": "stop_confirmed",
+  "label": "Last stop confirmed",
+  "state": "unmet",
+  "met": false,
+  "blocks": ["levers", "throttle", "blade_on", "starter"],
+  "detail": "stop not confirmed for: left_lever -- neutral is being re-asserted; motion, blade-on and the starter are refused"
+}
+```
+
+### Neutral paths that reported success or hung
+
+| Route / call | Before | Now |
+|---|---|---|
+| `POST /tractor/stop-engine` | `ok` whatever the safe stop did | 500, `detail` names the outputs, when the stop was not confirmed (the engine mark is `off` all the same) |
+| `POST /tractor/left-lever` / `right-lever` with a neutral value | waited for ever on a hung write | bounded by `safing_write_timeout_s`; on a timeout or a failed write the E-stop is latched and the route answers 500 |
+| neutral sent by navigation (`levers_neutral_or_estop`) | waited for ever on a hung write | bounded (one timeout per lever), then escalated to the E-stop |
+
+```json
+{
+  "http_status": 500,
+  "body": {
+    "detail": "Engine marked off, but not confirmed for: left_lever, right_lever, throttle. Neutral is being re-asserted; treat the mower as still live and stop it at the machine."
+  }
+}
+```
+
+### Heading and position: a stale value is a missing value
+
+`config/limits.yaml` gained four keys, read by `NavigationService` itself:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `heading_max_age_s` | 1.0 | A heading whose last real IMU sample is older is treated as missing. |
+| `position_max_age_s` | 2.0 | Likewise for the last real GPS fix. |
+| `fix_holdoff_s` | 3.0 | After any loss, the fix must be continuously good this long before a mission moves again. |
+| `fix_loss_window_s` | 30.0 | Lost time is added up over this sliding window; at `sensor_loss_grace_s` (2.0) the mission safe-stops and pauses. |
+
+- "Missing" applies everywhere: mission start / resume (409 `heading_unavailable` /
+  `position_unavailable`), the drive loop (neutral on the first stale tick), and the reported
+  state (`heading` / `current_position` become `null`). `get_navigation_status()` also reports
+  `heading_age_s` and `position_age_s`.
+- A sample only counts when its own timestamp has advanced, and it is aged by its own `age_s`,
+  so a reading handed out twice does not look fresh.
+- Without GPS there is **no position**. The dead-reckoned position this service used to produce
+  (a placeholder 0.1 m step per update) is gone; `dead_reckoning_active` stays `false`.
+- A heading or position that flaps faster than the grace no longer alternates drive and neutral
+  for ever: it stays neutral through the hold-off and pauses once the lost time adds up. A paused
+  mission never resumes by itself.
+- Worst case from the last good sample to the pause: 1.0 + 2.0 s (heading), 2.0 + 2.0 s
+  (position), levers neutral from the first stale tick.
+- The feed is the telemetry loop (5 Hz by default). A client that sets the telemetry cadence to
+  1 Hz slows the feed to the heading limit, and a mission then holds neutral and pauses.
+
+### Thor link safe hold
+
+Safe hold is now `revoke_and_stop`: levers neutral, PTO off, **throttle idle**, authorisation
+**revoked**, and a running mission / the AI loop paused (`pause_reason: "not_authorized"`,
+`reason_detail: "Paused: authorisation lost (thor_link_lost)."`). An output that could not be
+confirmed (a blade relay that did not open included) is escalated to the E-stop and retried in the
+background. The service is still not instantiated anywhere.
+
+### Mission task cancelled twice
+
+A second cancel while a mission's (or the AI loop's) final stop is running no longer skips the
+E-stop escalation of an unconfirmed stop: the stop and its escalation finish in their own task and
+the cancellation is re-raised afterwards.

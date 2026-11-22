@@ -9,6 +9,7 @@ import asyncio
 import logging
 
 import pytest
+from yielding_bus import SensorFeed
 
 from backend.src.models import NavigationMode, Position
 from backend.src.models.mission import MissionWaypoint
@@ -99,39 +100,49 @@ async def test_resume_keeps_the_blade_off_until_the_waypoint_rule_engages_it(dri
     await drive_rig.driving()  # the next waypoint's own rule engages it again
 
 
-async def test_forced_pause_when_the_heading_is_lost(drive_rig):
-    drive_rig.nav.sensor_loss_grace_s = 0.3
+@pytest.fixture
+async def feed(drive_rig):
+    """The sensor feed the telemetry loop provides; a loss is the samples stopping."""
+    nav = drive_rig.nav
+    nav.heading_max_age_s = nav.position_max_age_s = 0.15
+    nav.fix_holdoff_s = 0.3
+    sensor_feed = await SensorFeed(nav).start()
+    yield sensor_feed
+    sensor_feed.stop()
+
+
+async def test_forced_pause_when_the_heading_is_lost(drive_rig, feed):
+    drive_rig.nav.sensor_loss_grace_s = 0.5
     mission = await _mission(drive_rig)
-    drive_rig.nav.navigation_state.heading = None
-    await asyncio.sleep(0.25)  # inside the grace: already not driving on the stale heading
+    feed.imu = False  # the heading samples stop arriving
+    await asyncio.sleep(0.45)  # inside the grace: already not driving on the stale heading
     assert not drive_rig.tractor.state.moving
     assert _status(drive_rig, mission).status == "running"
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(0.8)
     assert _status(drive_rig, mission).status == "paused"
     assert _status(drive_rig, mission).pause_reason == "heading_unavailable"
-    drive_rig.nav.navigation_state.heading = 0.0  # it comes back: nothing may move by itself
+    feed.imu = True  # it comes back: nothing may move by itself
     await drive_rig.bus.assert_safe()
     assert _status(drive_rig, mission).status == "paused"
 
 
-async def test_forced_pause_when_the_position_is_lost(drive_rig):
+async def test_forced_pause_when_the_position_is_lost(drive_rig, feed):
     drive_rig.nav.sensor_loss_grace_s = 0.3
     mission = await _mission(drive_rig)
-    here = drive_rig.nav.navigation_state.current_position
-    drive_rig.nav.navigation_state.current_position = None
-    await asyncio.sleep(0.8)
+    feed.gps = False  # the fixes stop arriving
+    await asyncio.sleep(1.2)
     assert _status(drive_rig, mission).pause_reason == "position_unavailable"
-    drive_rig.nav.navigation_state.current_position = here
+    feed.gps = True
     await drive_rig.bus.assert_safe()
 
 
-async def test_a_short_heading_dropout_does_not_pause(drive_rig):
+async def test_a_short_heading_dropout_does_not_pause(drive_rig, feed):
     drive_rig.nav.sensor_loss_grace_s = 1.0
     mission = await _mission(drive_rig)
-    drive_rig.nav.navigation_state.heading = None
+    feed.imu = False
     await asyncio.sleep(0.3)
-    drive_rig.nav.navigation_state.heading = 0.0
-    await drive_rig.driving()
+    feed.imu = True
+    await drive_rig.driving()  # after the hold-off
     assert _status(drive_rig, mission).status == "running"
 
 

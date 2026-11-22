@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 ALL_COMMANDS = ["levers", "throttle", "blade_on", "starter", "authorize", "clear_emergency"]
 PLATFORM_DISABLED = "Tractor platform is disabled in config/tractor.yaml (enabled: false)"
 NOT_AUTHORIZED = "motors not authorized"
+STOP_NOT_CONFIRMED = "stop not confirmed"
 
 
 def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]]:
@@ -100,6 +101,20 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             unmet_detail="not authorised: motion beyond neutral / throttle above idle, "
             "blade-on and the starter are refused (neutral, idle, blade-off and starter "
             "release are always accepted)",
+        ),
+        # A stop that is still running, or that could not confirm an output:
+        # nothing may command motion until neutral has landed. The service
+        # keeps re-asserting it in the background.
+        gate(
+            "stop_confirmed",
+            "Last stop confirmed",
+            not svc.stop_pending,
+            ["levers", "throttle", "blade_on", "starter"],
+            "no stop is waiting to be confirmed",
+            STOP_NOT_CONFIRMED,
+            unmet_detail="stop not confirmed for: "
+            + (", ".join(sorted(svc._unconfirmed)) or "the stop that is running")
+            + " -- neutral is being re-asserted; motion, blade-on and the starter are refused",
         ),
         gate(
             "blade_off",

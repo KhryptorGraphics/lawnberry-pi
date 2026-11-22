@@ -64,6 +64,7 @@ def test_interlock_list_names_what_the_service_enforces():
         "engine_running",
         "not_reversing",
         "tilt",
+        "stop_confirmed",
     }
     for item in items.values():
         assert item.label and item.detail

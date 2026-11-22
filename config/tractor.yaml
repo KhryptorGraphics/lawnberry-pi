@@ -18,6 +18,19 @@ pca9685:
   bus: 1
   frequency_hz: 50
 
+# Stop writes (SIM-validated only; tune on the machine).
+# Longest one neutral/idle write may take before the stop answers "not
+# confirmed". The write is NOT abandoned: it stays queued and lands when the
+# bus recovers, and motion is refused until it has.
+safing_write_timeout_s: 0.5
+# An unconfirmed stop is re-asserted every stop_retry_interval_s, for at most
+# stop_retry_max_s (then it is logged and motion stays refused until a stop lands).
+stop_retry_interval_s: 1.0
+stop_retry_max_s: 120.0
+# Shutdown park: how long to wait for a slow neutral to land before the process
+# exits (main.py bounds the whole park at 3 s).
+park_drain_s: 2.0
+
 actuators:
   # Left drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   left_lever:  { channel: 0, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }

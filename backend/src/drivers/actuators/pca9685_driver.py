@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import queue
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,11 +76,58 @@ class PCA9685Driver(HardwareDriver):
         )
         # Tolerated-no-op until a real initialize() confirms the chip answers.
         self._hw_ok: bool = False
-        # ONE writer thread: pulses reach the chip in the order they were
-        # commanded. A cancelled caller cannot stop a write that already runs in
-        # its thread, so with a pool a cancelled motion pulse could land AFTER
-        # the neutral that stopped it, and the chip holds its last pulse.
-        self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pca9685")
+        # ONE writer thread, so pulses reach the chip in order, and per channel
+        # only the LATEST commanded pulse is written: the chip holds its last
+        # pulse, so an older queued pulse must never land after a newer one.
+        # A queued write cannot be cancelled by its caller (a stop that timed
+        # out still lands when the bus recovers). The thread is a daemon: a
+        # hung bus write must not keep the process from exiting.
+        self._lock = threading.Lock()
+        self._target: dict[int, int] = {}  # channel -> latest commanded pulse (us)
+        self._queued: dict[int, Future] = {}  # channel -> its one pending write
+        self._hold: dict[int, int] = {}  # channel -> safe pulse while a stop holds it
+        self._jobs: queue.SimpleQueue[int] = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+
+    def hold(self, channel: int, us: int) -> None:
+        """Pin ``channel`` to the safe pulse ``us`` until ``release``. Synchronous.
+
+        Supersedes a pulse that is still queued, and every later ``set_pwm_us``
+        on the channel writes ``us`` whatever it asked for.
+        """
+        with self._lock:
+            self._hold[channel] = us
+            if channel in self._queued:
+                self._target[channel] = us
+
+    def release(self) -> None:
+        """Drop every hold (the stop that set them was confirmed)."""
+        with self._lock:
+            self._hold.clear()
+
+    def _run(self) -> None:
+        while True:
+            channel = self._jobs.get()
+            with self._lock:
+                fut = self._queued.pop(channel)
+                us = self._target[channel]
+            try:
+                self._write(channel, us)
+            except BaseException as exc:  # noqa: B036 - handed to the waiting callers
+                fut.set_exception(exc)
+            else:
+                fut.set_result(us)
+
+    def _write(self, channel: int, us: int) -> None:
+        from smbus2 import SMBus  # type: ignore
+
+        on, off = self._ticks_for_us(us)
+        with SMBus(self._cfg.bus) as bus:
+            bus.write_i2c_block_data(
+                self._cfg.address,
+                self._LED0_ON_L + 4 * channel,
+                [on & 0xFF, (on >> 8) & 0xFF, off & 0xFF, (off >> 8) & 0xFF],
+            )
 
     def _prescale(self) -> int:
         """PRESCALE register value for the configured PWM frequency (pure)."""
@@ -149,32 +198,37 @@ class PCA9685Driver(HardwareDriver):
             "simulation": is_simulation_mode(),
         }
 
-    async def set_pwm_us(self, channel: int, us: int) -> None:
-        """Command one channel's pulse width in microseconds.
+    async def set_pwm_us(self, channel: int, us: int) -> int:
+        """Command one channel's pulse width in microseconds; returns the pulse written.
+
+        That is ``us``, unless a newer command for the channel arrived before
+        this one reached the bus, or the channel is held (``hold``).
 
         No-ops if the chip was never confirmed present (SIM_MODE or absent at
         ``initialize()``). Once hardware has been confirmed present, a write
         failure is deliberately left to propagate — see module docstring.
+        Cancelling the caller does not cancel the write.
         """
         if not 0 <= channel <= 15:
             raise ValueError(f"PCA9685 channel out of range 0-15: {channel}")
-        if not self._hw_ok:
-            return
-
-        on, off = self._ticks_for_us(us)
-        from smbus2 import SMBus  # type: ignore
-
-        def _write() -> None:
-            with SMBus(self._cfg.bus) as bus:
-                base = self._LED0_ON_L + 4 * channel
-                bus.write_i2c_block_data(
-                    self._cfg.address,
-                    base,
-                    [on & 0xFF, (on >> 8) & 0xFF, off & 0xFF, (off >> 8) & 0xFF],
+        with self._lock:
+            us = self._hold.get(channel, us)
+            if not self._hw_ok:
+                return us
+            self._target[channel] = us
+            fut = self._queued.get(channel)
+            if fut is None:
+                fut = self._queued[channel] = Future()
+                self._jobs.put(channel)
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._run, name="pca9685-writer", daemon=True
                 )
-
+                self._thread.start()
+        write = asyncio.wrap_future(fut)
+        write.add_done_callback(lambda f: f.cancelled() or f.exception())  # never "unretrieved"
         # Deliberately unguarded: a fault here must reach the caller.
-        await asyncio.get_running_loop().run_in_executor(self._writer, _write)
+        return await asyncio.shield(write)
 
 
 __all__ = ["PCA9685Driver"]

@@ -125,6 +125,8 @@ class MissionService:
 
         Completion, a pause, an abort, a cancel and an unexpected exception all
         pass through the ``finally``: levers neutral, PTO off, throttle idle.
+        That stop finishes (with its E-stop escalation) even when the task is
+        cancelled again while it runs: see ``NavigationService.safe_stop``.
         """
         try:
             await self.nav_service.execute_mission(mission, **resume)

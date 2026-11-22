@@ -210,6 +210,34 @@ def unlatch_estop() -> None:
         logger.exception("E-stop clear: could not reset the RobotState label")
 
 
+_stop_tasks: set[asyncio.Task] = set()  # strong references: a caller may be destroyed
+
+
+async def run_to_completion(coro: Any) -> Any:
+    """Run ``coro`` in its own task and wait for it, whatever happens to the caller.
+
+    A stop raised from inside a mission or the AI loop cancels that very task
+    (``latch_estop`` halts autonomy), a task's ``finally`` can be cancelled a
+    second time (abort after pause), and either cancellation lands on the next
+    ``await``. A stop therefore runs in a task of its own; the caller's
+    cancellation is held until it has finished and then re-raised.
+    """
+    task = asyncio.get_running_loop().create_task(coro)
+    _stop_tasks.add(task)
+    task.add_done_callback(_stop_tasks.discard)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:
+            break  # the task's own failure; re-raised by result() below
+    if cancelled:
+        raise asyncio.CancelledError
+    return task.result()
+
+
 async def trigger_emergency_stop(reason: str = "operator") -> dict[str, Any]:
     """Latch, then safe the tractor actuators. Returns the tractor's safing result.
 
@@ -234,12 +262,19 @@ async def levers_neutral_or_estop(tractor: Any, source: str) -> bool:
 
     The PCA9685 holds its last pulse, so a neutral that did not land must never
     be swallowed. Escalates once: while the latch is already set it only logs.
+    Bounded like the stop writes (one timeout per lever): on a hung bus the
+    call returns and escalates, and the neutral it queued still lands later.
     """
+    limit = 2 * float(getattr(tractor, "safing_write_timeout_s", 0.5))
+    write = asyncio.ensure_future(tractor.set_levers(0.0, 0.0, source=source))
+    write.add_done_callback(lambda t: t.cancelled() or t.exception())
     try:
-        result = await tractor.set_levers(0.0, 0.0, source=source)
+        result = await asyncio.wait_for(asyncio.shield(write), limit)
         if result.get("status") == "ok":
             return True
         why = str(result.get("reason"))
+    except TimeoutError:
+        why = f"not confirmed in {limit:.1f} s"
     except Exception as exc:
         why = repr(exc)
     logger.error("Neutral lever command NOT CONFIRMED (%s; source=%s)", why, source)

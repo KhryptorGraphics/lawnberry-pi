@@ -92,7 +92,7 @@ async def test_starts_in_safe_hold_and_leaves_on_fresh_plan():
     assert not link.safe_hold and link.current_plan().plan_id == "p1"
 
 
-async def test_link_timeout_neutralises_levers_and_blade_without_revoking():
+async def test_link_timeout_stops_everything_and_revokes():
     clock = FakeClock()
     link, tractor = _svc(clock)
     tractor.state.engine = EngineState.RUNNING
@@ -106,7 +106,10 @@ async def test_link_timeout_neutralises_levers_and_blade_without_revoking():
     assert link.safe_hold and link.current_plan() is None
     assert tractor.state.left_lever == 0.0 and tractor.state.right_lever == 0.0
     assert tractor.state.blade_engaged is False
-    assert tractor.state.authorized is True  # soft stop, not e-stop
+    assert tractor.state.throttle == 0.0
+    # Safe hold now goes through the common stop: it revokes, so nothing drives again without
+    # the operator authorising. It is still not an E-stop.
+    assert tractor.state.authorized is False
     assert tractor.state.emergency_stop_active is False
 
 

@@ -65,21 +65,42 @@ class CrankBody(BaseModel):
     crank_id: int | None = None
 
 
+def _not_confirmed(result: dict[str, Any], what: str) -> dict[str, Any]:
+    """500 with the outputs named when a neutral / stop was not confirmed; else the result."""
+    if result.get("status") == "partial":
+        failed = ", ".join(result.get("failed") or ["unknown"])
+        raise HTTPException(
+            status_code=500,
+            detail=f"{what}, but not confirmed for: {failed}. Neutral is being re-asserted; "
+            "treat the mower as still live and stop it at the machine.",
+        )
+    return result
+
+
 @router.get("/tractor/state")
 async def tractor_state() -> dict[str, Any]:
-    return get_tractor_service().get_state().model_dump(mode="json")
+    svc = get_tractor_service()
+    state = svc.get_state().model_dump(mode="json")
+    # True while a stop could not confirm every output (see the "stop_confirmed" interlock).
+    state["stop_unconfirmed"] = svc.stop_unconfirmed
+    state["stop_unconfirmed_for"] = sorted(svc._unconfirmed)
+    return state
 
 
 @router.post("/tractor/left-lever", dependencies=_MAYBE_SAFE)
 async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
-    return await get_tractor_service().set_left_lever(body.value)
+    return _not_confirmed(
+        await get_tractor_service().set_left_lever(body.value), "Neutral requested"
+    )
 
 
 @router.post("/tractor/right-lever", dependencies=_MAYBE_SAFE)
 async def tractor_right_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
-    return await get_tractor_service().set_right_lever(body.value)
+    return _not_confirmed(
+        await get_tractor_service().set_right_lever(body.value), "Neutral requested"
+    )
 
 
 @router.post("/tractor/throttle", dependencies=_MAYBE_SAFE)
@@ -119,8 +140,9 @@ async def tractor_stop_engine() -> dict[str, Any]:
 
     There is no engine-kill output: this drops the starter and the blade and
     sets the software engine mark to off (``engine_kill_output: false``).
+    Answers 500 (naming the outputs) when the safe stop was not confirmed.
     """
-    return await get_tractor_service().stop_engine()
+    return _not_confirmed(await get_tractor_service().stop_engine(), "Engine marked off")
 
 
 @router.post("/tractor/command", dependencies=_MAYBE_SAFE)

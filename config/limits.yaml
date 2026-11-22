@@ -12,5 +12,19 @@ geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
 # Mission: seconds without heading or position before it safe-stops and pauses.
+# Counted as the time lost inside the last fix_loss_window_s, so a fix that
+# flaps faster than this still pauses.
 sensor_loss_grace_s: 2.0
+# A heading / position whose last real sample is older than this is treated as
+# missing everywhere (mission start/resume, the drive loop, the reported state).
+# Chosen under sensor_loss_grace_s and above the 5 Hz telemetry feed period
+# (0.2 s): worst case from the last good sample to the pause is 1.0 + 2.0 s for
+# the heading and 2.0 + 2.0 s for the position, levers neutral from the first
+# stale tick. Position gets the longer limit for a 1 Hz GPS epoch.
+heading_max_age_s: 1.0
+position_max_age_s: 2.0
+# After any loss the fix must be continuously good this long before a mission moves again.
+fix_holdoff_s: 3.0
+# Sliding window over which lost time is added up towards sensor_loss_grace_s.
+fix_loss_window_s: 30.0
 

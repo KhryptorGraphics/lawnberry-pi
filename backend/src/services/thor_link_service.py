@@ -2,11 +2,13 @@
 
 Decoupled from the fast safety loop (``TractorSafetyMonitor`` + ``Watchdog``):
 this task never feeds the safety watchdog and the safety loop never waits on
-it. Its only actuation authority is to put the mower into **safe hold** --
-both levers neutral and blade off through ``TractorControlService``'s
-interlocked methods, without revoking authorization (the acceptance
-criteria's soft-stop path). It never moves the mower; waypoints are only
-stored for the navigation layer, and only while the link is fresh.
+it. Its only actuation authority is to put the mower into **safe hold**:
+``TractorControlService.revoke_and_stop`` -- levers neutral, PTO off, throttle
+idle, authorisation revoked, and whatever was driving (a mission, the AI loop)
+paused with the reason, so nothing re-engages on the next command. An output
+that could not be confirmed is escalated to the E-stop. It never moves the
+mower; waypoints are only stored for the navigation layer, and only while the
+link is fresh.
 
 Safe hold is entered when no valid downlink has arrived within
 ``timeout_s`` or the Thor sends ``pause``. Leaving hold requires a fresh,
@@ -29,7 +31,8 @@ from ..models.thor_link import (
     decode_downlink,
     encode,
 )
-from ..safety.estop_handler import levers_neutral_or_estop
+from ..safety.estop_handler import estop_active, trigger_emergency_stop
+from .tractor_service import THROTTLE_IDLE_EPS
 
 if TYPE_CHECKING:
     from .tractor_service import TractorControlService
@@ -136,15 +139,27 @@ class ThorLinkService:
             logger.warning("Thor link: entering safe hold (fresh=%s)", self.link_fresh())
             self.plan = None
             self.safe_hold = True
-            await self._tractor.engage_blade(False)
-            # A neutral that is refused or fails is logged and escalated to the E-stop.
-            await levers_neutral_or_estop(self._tractor, "thor_link")
-        elif should_hold and self.safe_hold and self._tractor.state.moving:
-            # Something else moved the mower while held: re-assert neutral.
-            await levers_neutral_or_estop(self._tractor, "thor_link")
+            await self._hold_outputs()
+        elif should_hold and self.safe_hold and self._live():
+            # Something else moved the mower while held: stop it again.
+            await self._hold_outputs()
         elif not should_hold and self.safe_hold:
             logger.info("Thor link: fresh plan received, leaving safe hold")
             self.safe_hold = False
+
+    def _live(self) -> bool:
+        st = self._tractor.state
+        return st.moving or st.blade_engaged or st.throttle > THROTTLE_IDLE_EPS
+
+    async def _hold_outputs(self) -> None:
+        """The common safe stop, revoked; anything not confirmed goes to the E-stop."""
+        try:
+            failed = await self._tractor.revoke_and_stop("thor_link", why="thor_link_lost")
+        except Exception:
+            logger.exception("Thor link: safe hold failed")
+            failed = ["tractor_service"]
+        if failed and not estop_active():
+            await trigger_emergency_stop("thor_hold_not_confirmed")
 
     def _send_uplink(self) -> None:
         if self._transport is None:

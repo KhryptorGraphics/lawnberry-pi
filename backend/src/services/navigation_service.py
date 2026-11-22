@@ -8,8 +8,12 @@ import logging
 import math
 import os
 import time
+from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
+
+import yaml
 
 from ..models import (
     NavigationMode,
@@ -28,6 +32,19 @@ logger = logging.getLogger(__name__)
 
 
 ## Path planning moved to backend.src.nav.path_planner.PathPlanner
+
+
+def _load_limits() -> dict[str, Any]:
+    """``config/limits.yaml`` as a dict; {} when it is missing or unreadable (defaults apply)."""
+    path = os.path.join(os.getenv("LAWNBERRY_CONFIG_DIR", "config"), "limits.yaml")
+    try:
+        with open(path) as fh:
+            return yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, yaml.YAMLError) as exc:
+        logger.warning("Could not read %s: %s; using the default fix limits", path, exc)
+        return {}
 
 
 class ObstacleDetector:
@@ -164,9 +181,25 @@ class NavigationService:
         # True while execute_mission owns the waypoint index, so the sensor-fed
         # _update_path_execution does not advance it a second time.
         self._mission_driving = False
-        # A mission that loses heading or position holds neutral this long, then
-        # safe-stops and pauses (config/limits.yaml sensor_loss_grace_s).
-        self.sensor_loss_grace_s = 2.0
+        # Fix freshness (config/limits.yaml). A heading / position whose last
+        # real sample is older than its limit is MISSING, everywhere.
+        limits = _load_limits()
+        self.heading_max_age_s = float(limits.get("heading_max_age_s", 1.0))
+        self.position_max_age_s = float(limits.get("position_max_age_s", 2.0))
+        # A mission holds neutral while the fix is missing; once the time lost
+        # inside the last fix_loss_window_s adds up to sensor_loss_grace_s it
+        # safe-stops and pauses. After any loss it drives again only when the
+        # fix has been continuously good for fix_holdoff_s.
+        self.sensor_loss_grace_s = float(limits.get("sensor_loss_grace_s", 2.0))
+        self.fix_holdoff_s = float(limits.get("fix_holdoff_s", 3.0))
+        self.fix_loss_window_s = float(limits.get("fix_loss_window_s", 30.0))
+        self._clock: Callable[[], float] = time.monotonic  # injectable for tests
+        self._fed = False  # update_navigation_state has run at least once
+        self._heading_at: float | None = None  # clock time of the last real sample
+        self._position_at: float | None = None
+        self._imu_stamp: datetime | None = None  # the samples' own timestamps
+        self._gps_stamp: datetime | None = None
+        self._reset_fix_gate()
 
     _instance: Optional["NavigationService"] = None
 
@@ -207,10 +240,71 @@ class NavigationService:
             return "the tractor is not authorised (authorise it on the Tractor page first)"
         return None
 
+    def _expire_fix(self) -> None:
+        """Set a heading / position that is older than its limit to None.
+
+        Called wherever either is read to gate or report, so a loss shows even
+        when the feed itself has died and nothing calls ``update_navigation_state``.
+        """
+        now = self._clock()
+        for field, stamp, limit in (
+            ("heading", self._heading_at, self.heading_max_age_s),
+            ("current_position", self._position_at, self.position_max_age_s),
+        ):
+            if getattr(self.navigation_state, field) is None:
+                continue
+            if stamp is None:
+                # ponytail: a value nobody fed (assigned straight onto the state,
+                # which only the test rigs do) is trusted on a service that was
+                # NEVER fed. Drop this branch when the rigs use a sensor feed.
+                if not self._fed:
+                    continue
+            elif now - stamp <= limit:
+                continue
+            logger.warning("Navigation: %s is stale (limit %.1f s); now unknown", field, limit)
+            setattr(self.navigation_state, field, None)
+
+    def _reset_fix_gate(self) -> None:
+        self._loss: deque[tuple[float, float]] = deque()  # (when, seconds lost)
+        self._lost_at: float | None = None  # the previous tick, if the fix was missing
+        self._good_since: float | None = None  # set by the first good tick after a loss
+        self._last_missing: tuple[Any, str] | None = None
+
+    def _fix_gate(self) -> tuple[bool, tuple["MissionReason", str] | None]:  # noqa: F821
+        """One drive-loop tick: (may drive now, why the mission must pause now or None).
+
+        Hysteresis, so a fix that flaps faster than the grace neither drives in
+        between nor waits for ever: every loss restarts the hold-off, and the
+        time lost inside the sliding window adds up towards the pause.
+        """
+        now = self._clock()
+        missing = self.fix_blocker()
+        if self._lost_at is not None:
+            self._loss.append((now, now - self._lost_at))
+        self._lost_at = now if missing else None
+        while self._loss and now - self._loss[0][0] > self.fix_loss_window_s:
+            self._loss.popleft()
+        if missing:
+            self._last_missing = missing
+            self._good_since = None
+        elif self._last_missing is not None and self._good_since is None:
+            self._good_since = now
+        if sum(lost for _, lost in self._loss) >= self.sensor_loss_grace_s:
+            return False, self._last_missing
+        if missing:
+            return False, None
+        if self._good_since is not None and now - self._good_since < self.fix_holdoff_s:
+            return False, None
+        return True, None
+
     def fix_blocker(self) -> tuple["MissionReason", str] | None:  # noqa: F821
-        """Why a mission may not drive for lack of a position or a heading; None when it may."""
+        """Why a mission may not drive for lack of a position or a heading; None when it may.
+
+        Missing means never seen OR older than its limit (``_expire_fix``).
+        """
         from ..models.mission import MissionReason
 
+        self._expire_fix()
         if self.navigation_state.current_position is None:
             return MissionReason.POSITION_UNAVAILABLE, "the mower's position is unknown"
         if self.navigation_state.heading is None:
@@ -225,8 +319,15 @@ class NavigationService:
         """Levers neutral, PTO off, throttle idle: the end state of every stop-like path.
 
         No latch and no revoke. A write that could not be confirmed is
-        escalated to the E-stop, which retries it and latches.
+        escalated to the E-stop, which retries it and latches. Runs in its own
+        task: a caller cancelled again while it waits (abort after pause, in a
+        task's ``finally``) is re-raised only after the stop AND its escalation.
         """
+        from ..safety.estop_handler import run_to_completion
+
+        await run_to_completion(self._safe_stop(source))
+
+    async def _safe_stop(self, source: str) -> None:
         from ..safety.estop_handler import estop_active, trigger_emergency_stop
         from .tractor_service import get_tractor_service
 
@@ -254,6 +355,7 @@ class NavigationService:
             return None  # nothing to drive
         if not 0 <= index < len(mission.waypoints):
             return "the saved waypoint index is outside the mission"
+        self._expire_fix()
         here = self.navigation_state.current_position
         if here is None:
             return "the mower's position is unknown"
@@ -330,6 +432,7 @@ class NavigationService:
         self.navigation_state.operation_start_time = datetime.now(UTC)
 
         self._mission_driving = True
+        self._reset_fix_gate()
         try:
             await self._drive_waypoints(
                 mission, mission_service, start_index, blade_off_until_start
@@ -398,7 +501,7 @@ class NavigationService:
 
         # The blade/PTO is driven per tick below through tractor.apply()'s
         # blade_engaged field; there is no other blade actuator.
-        lost_since: float | None = None
+        holding = False
         while True:
             # Check for interruptions (pause/abort)
             if mission_id:
@@ -417,31 +520,30 @@ class NavigationService:
                     mission_service.pause_unauthorized(mission_id)
                 return
 
-            # No position or no heading: never drive on, and never wait unbounded.
-            # The PCA9685 holds its last pulse, so neutral goes out on the first
-            # tick; after the grace the mission is safe-stopped and paused, and
-            # it does not resume by itself when the reading comes back.
-            missing = self.fix_blocker()
-            if missing:
-                if lost_since is None:
-                    lost_since = time.monotonic()
-                    logger.warning("Mission: %s; holding neutral.", missing[1])
-                    await self._stop_platform()
-                elif time.monotonic() - lost_since >= self.sensor_loss_grace_s:
-                    logger.error(
-                        "Mission: %s for %.1f s; pausing.", missing[1], self.sensor_loss_grace_s
+            # No position or no heading (never seen, or stale): never drive on,
+            # and never wait unbounded. The PCA9685 holds its last pulse, so
+            # neutral goes out on the first tick; the mission drives again only
+            # after the hold-off, and once the time lost adds up to the grace it
+            # is safe-stopped and paused -- it does not resume by itself.
+            may_drive, pause = self._fix_gate()
+            if pause:
+                logger.error("Mission: %s for %.1f s; pausing.", pause[1], self.sensor_loss_grace_s)
+                if mission_id:
+                    mission_service.pause_for(
+                        mission_id,
+                        pause[0],
+                        f"Paused: {pause[1]}. Resume when it is available again.",
                     )
-                    if mission_id:
-                        mission_service.pause_for(
-                            mission_id,
-                            missing[0],
-                            f"Paused: {missing[1]}. Resume when it is available again.",
-                        )
-                    await self.safe_stop("sensor_loss")
-                    return
+                await self.safe_stop("sensor_loss")
+                return
+            if not may_drive:
+                if not holding:
+                    holding = True
+                    logger.warning("Mission: no usable position/heading; holding neutral.")
+                    await self._stop_platform()
                 await asyncio.sleep(0.1)
                 continue
-            lost_since = None
+            holding = False
 
             distance_to_target = self.path_planner.calculate_distance(
                 self.navigation_state.current_position, target_pos
@@ -601,14 +703,23 @@ class NavigationService:
     async def update_navigation_state(self, sensor_data: SensorData) -> NavigationState:
         """Update navigation state with sensor fusion"""
 
-        # Update position from GPS or dead reckoning
+        self._fed = True
+        now = self._clock()
+
+        # Position: a real GPS fix only (never an estimate)
         current_position = await self._update_position(sensor_data)
         if current_position:
             self.navigation_state.current_position = current_position
+            self._position_at = now - max(0.0, sensor_data.gps.age_s or 0.0)
 
-        # Update heading from IMU
-        if sensor_data.imu and sensor_data.imu.yaw is not None:
-            self.navigation_state.heading = sensor_data.imu.yaw
+        # Heading from the IMU -- only a sample that is new: one whose own
+        # timestamp has not advanced is the previous reading handed out again.
+        imu = sensor_data.imu
+        if imu and imu.yaw is not None and self._newer("_imu_stamp", imu.timestamp):
+            self.navigation_state.heading = imu.yaw
+            self._heading_at = now - max(0.0, imu.age_s or 0.0)
+
+        self._expire_fix()  # whatever was not refreshed in time is now unknown
 
         # Update obstacles
         obstacles = self.obstacle_detector.update_obstacles_from_sensors(sensor_data)
@@ -634,40 +745,36 @@ class NavigationService:
 
         return self.navigation_state
 
+    def _newer(self, attr: str, stamp: datetime) -> bool:
+        """True (and remembered) when a sample's own timestamp has advanced."""
+        last = getattr(self, attr)
+        if last is not None and stamp <= last:
+            return False
+        setattr(self, attr, stamp)
+        return True
+
     async def _update_position(self, sensor_data: SensorData) -> Position | None:
-        """Update position using sensor fusion"""
+        """The position from a NEW GPS fix, else None.
 
-        # Primary: GPS position
-        if sensor_data.gps and sensor_data.gps.latitude and sensor_data.gps.longitude:
-            gps_position = Position(
-                latitude=sensor_data.gps.latitude,
-                longitude=sensor_data.gps.longitude,
-                altitude=sensor_data.gps.altitude,
-                accuracy=sensor_data.gps.accuracy,
-            )
-
-            # Update dead reckoning reference
-            self.dead_reckoning.update_gps_reference(gps_position)
-            self.navigation_state.dead_reckoning_active = False
-            self.navigation_state.last_gps_fix = datetime.now(UTC)
-
-            return gps_position
-
-        # Fallback: Dead reckoning
-        elif self.navigation_state.heading is not None:
-            # Estimate distance traveled since last update (placeholder)
-            distance_traveled = 0.1  # meters, would be calculated from wheel encoders
-
-            dead_reckoning_pos = self.dead_reckoning.estimate_position(
-                self.navigation_state.heading, distance_traveled
-            )
-
-            if dead_reckoning_pos:
-                self.navigation_state.dead_reckoning_active = True
-                self.navigation_state.dead_reckoning_drift = self.dead_reckoning.drift_estimate
-                return dead_reckoning_pos
-
-        return None
+        There is no fallback: the dead-reckoned "position" this used to return
+        without GPS was a placeholder 0.1 m step per call, not a measurement,
+        and it satisfied the fix requirement of a mission.
+        """
+        gps = sensor_data.gps
+        if not (
+            gps and gps.latitude and gps.longitude and self._newer("_gps_stamp", gps.timestamp)
+        ):
+            return None
+        gps_position = Position(
+            latitude=gps.latitude,
+            longitude=gps.longitude,
+            altitude=gps.altitude,
+            accuracy=gps.accuracy,
+        )
+        self.dead_reckoning.update_gps_reference(gps_position)
+        self.navigation_state.dead_reckoning_active = False
+        self.navigation_state.last_gps_fix = datetime.now(UTC)
+        return gps_position
 
     async def _update_path_execution(self):
         """Update path execution for autonomous navigation"""
@@ -759,6 +866,7 @@ class NavigationService:
             logger.error("Cannot start navigation: no planned path")
             return False
 
+        self._expire_fix()
         if not self.navigation_state.current_position:
             logger.error("Cannot start navigation: no current position")
             return False
@@ -1080,6 +1188,7 @@ class NavigationService:
             return False
 
         # Plan path (with avoidance and boundary constraints if available)
+        self._expire_fix()
         if self.navigation_state.current_position:
             boundaries = None
             if self.navigation_state.safety_boundaries:
@@ -1123,7 +1232,13 @@ class NavigationService:
 
     async def get_navigation_status(self) -> dict[str, Any]:
         """Get current navigation status"""
+        self._expire_fix()  # a stale heading / position is reported as None
+        now = self._clock()
         return {
+            "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
+            "position_age_s": None
+            if self._position_at is None
+            else round(now - self._position_at, 2),
             "mode": self.navigation_state.navigation_mode,
             "path_status": self.navigation_state.path_status,
             "current_position": self.navigation_state.current_position,
