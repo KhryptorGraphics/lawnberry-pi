@@ -1123,3 +1123,29 @@ If you encounter issues not covered in this guide:
 **Last Updated:** 2025-10-24  
 **Document Version:** 1.0  
 **Compatible with:** LawnBerry Pi v2, u-blox ZED-F9P
+
+## Deployed Pi 5: who owns the receiver's serial port (2026-11-22)
+
+On the deployed Pi the corrections do not go through the backend's `NtripForwarder`. Three system
+services (outside this repository, in `/etc/systemd/system`) carry the data, and exactly one
+process may hold `/dev/ttyAMA0`:
+
+| Unit | Does |
+|---|---|
+| `rtk-gps-bridge.service` | the only owner of `/dev/ttyAMA0`. `str2str` serves the receiver's NMEA on TCP 5015 and relays anything arriving on TCP 5016 (localhost only) back to the receiver (`-b 2`) |
+| `rtk-corrections.service` | `str2str` pulls RTCM from the NTRIP caster in `/etc/default/rtk-ntrip` and sends it to TCP 5016 |
+| `gpsd.service` | reads `tcp://127.0.0.1:5015` |
+
+The backend reads the same feed through a drop-in,
+`/etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf`:
+`Environment=GPS_DEVICE=socket://127.0.0.1:5015`. With a URL set, the GPS driver never opens the raw
+port.
+
+Before this, the corrections service and the backend each opened the UART as well. A second reader
+on a serial port takes bytes from the first: about half of the NMEA lines failed their checksum and
+the backend's fix flapped between RTK fixed and nothing. Measured on the bench after the change:
+99 % of lines valid, GGA quality 4 (RTK fixed), correction age 1 to 2 s, caster mountpoint 73 km
+away. Not driven in the field.
+
+Do not set `NTRIP_*` for the backend on this Pi: its forwarder would open the UART again.
+The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-units` on the Pi.
