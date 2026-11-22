@@ -91,7 +91,6 @@ from .power_management import (
     PowerBudget,
     PowerManagement,
     PowerMode,
-    SolarStatus,
 )
 from .scheduled_job import JobState, RetryPolicy, ScheduledJob
 from .sensor_data import (
@@ -241,7 +240,6 @@ __all__ = [
     # Power Management
     "PowerManagement",
     "BatteryStatus",
-    "SolarStatus",
     "INA3221Reading",
     "PowerBudget",
     "PowerMode",

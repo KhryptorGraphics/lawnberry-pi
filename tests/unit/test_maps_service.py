@@ -299,3 +299,23 @@ class TestMapsService:
         sample_config.last_modified = datetime.now()
 
         assert sample_config.last_modified > original_time
+
+
+def test_zone_config_drops_markers_of_removed_types(caplog):
+    """Stored configs holding a marker type that no longer exists still load."""
+    from backend.src.models.zone import MapConfiguration as ZoneMapConfiguration
+
+    position = {"latitude": 40.0, "longitude": -74.0}
+    stored = {
+        "config_id": "old",
+        "markers": [
+            {"marker_id": "a", "marker_type": "home", "position": position},
+            {"marker_id": "b", "marker_type": "legacy_removed", "position": position},
+        ],
+    }
+
+    with caplog.at_level("WARNING"):
+        config = ZoneMapConfiguration.model_validate(stored)
+
+    assert [m.marker_id for m in config.markers] == ["a"]
+    assert "legacy_removed" in caplog.text

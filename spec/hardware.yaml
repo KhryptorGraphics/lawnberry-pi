@@ -51,23 +51,24 @@ power:
     max_voltage: 14.6
     min_voltage: 10.0
     capacity_ah: 30
-  solar:
-    panel_watts: 30
-    controller: "15A MPPT"
   monitoring:
     ina3221:
       bus: "I2C"
       address: 0x40
       channels:
+        # Battery is on channel 3 (50 A / 75 mV shunt = 0.0015 ohm, config key
+        # shunt_ohms_ch3), matching backend/src/drivers/sensors/ina3221_driver.py.
+        # Channels 1 and 2 are unused.
         channel_1:
-          name: "Battery"
-          attached_to: "Battery"
+          name: "Unused"
+          attached_to: "Not connected"
         channel_2:
           name: "Unused"
           attached_to: "Not connected"
         channel_3:
-          name: "Solar Input"
-          attached_to: "Solar Panel"
+          name: "Battery"
+          attached_to: "Battery"
+          shunt: "50A/75mV (0.0015 ohm)"
 
 drive_system:
   preferred:

@@ -1,12 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { SystemStatus, ConnectionStatus } from '@/types/system'
-import type { 
-  HardwareTelemetryStream, 
-  TelemetryLatencyBadge, 
-  RTKStatus, 
+import type {
+  HardwareTelemetryStream,
+  TelemetryLatencyBadge,
+  RTKStatus,
   IMUOrientation,
-  PowerMetrics 
+  PowerMetrics,
 } from '@/types/telemetry'
 import { useWebSocket } from '@/services/websocket'
 import apiService, { getTractorState } from '@/services/api'
@@ -26,7 +26,7 @@ export const useSystemStore = defineStore('system', () => {
   // 'unknown': show both /control and /tractor links until this resolves, and
   // never guess 'mower' just because the fetch is slow or failed.
   const platform = ref<Platform>('unknown')
-  
+
   // Telemetry-specific state
   const latencyBadge = ref<TelemetryLatencyBadge | null>(null)
   const rtkStatus = ref<RTKStatus | null>(null)
@@ -51,7 +51,6 @@ export const useSystemStore = defineStore('system', () => {
       // Connect to WebSocket for real-time updates
       await connect()
       connectionStatus.value = connected.value ? 'connected' : 'disconnected'
-
     } catch (err: any) {
       error.value = err.message || 'System initialization failed'
       connectionStatus.value = 'error'
@@ -95,34 +94,39 @@ export const useSystemStore = defineStore('system', () => {
     try {
       isLoading.value = true
       error.value = null
-      
+
       const response = await apiService.getTelemetryStream(params)
       const data = response.data
-      
+
       hardwareStreams.value = data.streams || []
-      
+
       // Update latency badge
       if (data.latency_stats) {
         const avgLatency = data.latency_stats.avg_latency_ms
         const device = avgLatency <= 250 ? 'pi5' : 'pi4'
         const targetMs = device === 'pi5' ? 250 : 350
-        
+
         latencyBadge.value = {
           latency_ms: avgLatency,
-          status: avgLatency <= targetMs ? 'healthy' : avgLatency <= targetMs * 1.2 ? 'warning' : 'critical',
+          status:
+            avgLatency <= targetMs
+              ? 'healthy'
+              : avgLatency <= targetMs * 1.2
+                ? 'warning'
+                : 'critical',
           target_ms: targetMs,
-          device
+          device,
         }
       }
-      
+
       // Update RTK status
       rtkStatus.value = data.rtk_status || null
-      
+
       // Update IMU orientation
       imuOrientation.value = data.imu_orientation || null
-      
+
       // Extract power metrics from streams
-      const powerStream = hardwareStreams.value.find(s => s.component_id === 'power')
+      const powerStream = hardwareStreams.value.find((s) => s.component_id === 'power')
       if (powerStream && powerStream.power_data) {
         powerMetrics.value = {
           battery: {
@@ -130,17 +134,11 @@ export const useSystemStore = defineStore('system', () => {
             current: powerStream.power_data.battery_current,
             power: powerStream.power_data.battery_power,
             soc_percent: powerStream.power_data.battery_soc_percent,
-            health: powerStream.power_data.battery_health
+            health: powerStream.power_data.battery_health,
           },
-          solar: {
-            voltage: powerStream.power_data.solar_voltage,
-            current: powerStream.power_data.solar_current,
-            power: powerStream.power_data.solar_power
-          },
-          timestamp: powerStream.timestamp
+          timestamp: powerStream.timestamp,
         }
       }
-      
     } catch (err: any) {
       error.value = err.message || 'Failed to load telemetry stream'
     } finally {
@@ -156,9 +154,9 @@ export const useSystemStore = defineStore('system', () => {
     try {
       isLoading.value = true
       error.value = null
-      
+
       const response = await apiService.exportTelemetryDiagnostic(params)
-      
+
       // Create a download link
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
@@ -168,7 +166,6 @@ export const useSystemStore = defineStore('system', () => {
       link.click()
       link.remove()
       window.URL.revokeObjectURL(url)
-      
     } catch (err: any) {
       error.value = err.message || 'Failed to export telemetry diagnostic'
       throw err
@@ -181,7 +178,7 @@ export const useSystemStore = defineStore('system', () => {
     try {
       const response = await apiService.pingTelemetry({
         component_id: componentId,
-        sample_count: sampleCount
+        sample_count: sampleCount,
       })
       return response.data
     } catch (err: any) {
@@ -212,6 +209,6 @@ export const useSystemStore = defineStore('system', () => {
     // Telemetry methods
     loadTelemetryStream,
     exportTelemetryDiagnostic,
-    pingTelemetry
+    pingTelemetry,
   }
 })

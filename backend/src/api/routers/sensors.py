@@ -430,8 +430,6 @@ async def get_power_status() -> PowerSummary:
             payload = {
                 "battery_voltage": getattr(reading, "battery_voltage", None),
                 "battery_current": getattr(reading, "battery_current", None),
-                "solar_voltage": getattr(reading, "solar_voltage", None),
-                "solar_current": getattr(reading, "solar_current", None),
             }
         return PowerSummary(
             initialized=getattr(p, "status", None) is not None,

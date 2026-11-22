@@ -12,7 +12,7 @@ class ChargeDecision:
 
 
 class ChargeMonitor:
-    """Simple solar/battery charge monitor (FR-038).
+    """Simple battery charge monitor (FR-038).
 
     Decision contract only: determines whether the robot should
     return to a charging station based on state-of-charge. This is

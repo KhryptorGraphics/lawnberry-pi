@@ -9,11 +9,17 @@ test.describe('Dashboard telemetry', () => {
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     const battery = page.getByTestId('battery-percentage')
@@ -27,7 +33,6 @@ test.describe('Dashboard telemetry', () => {
         topic: 'telemetry.power',
         data: {
           battery: { percentage: 63.2, voltage: 12.1 },
-          solar: { power: 142.4, voltage: 27.9, current: 5.2 },
         },
       })
       emit({
@@ -44,9 +49,7 @@ test.describe('Dashboard telemetry', () => {
       })
     })
 
-    await expect
-      .poll(async () => (await battery.textContent())?.trim())
-      .toBe('63.2%')
+    await expect.poll(async () => (await battery.textContent())?.trim()).toBe('63.2%')
 
     await expect(page.getByTestId('temperature-value')).toContainText('29.5')
     await expect(page.getByTestId('humidity-value')).toContainText('61.2')
@@ -59,11 +62,17 @@ test.describe('Dashboard telemetry', () => {
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     const gpsStatus = page.getByTestId('gps-status')
@@ -113,11 +122,17 @@ test.describe('Dashboard telemetry', () => {
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     await page.evaluate(() => {

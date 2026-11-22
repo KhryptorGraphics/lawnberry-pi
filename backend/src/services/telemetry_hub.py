@@ -170,7 +170,6 @@ class TelemetryPublisher:
                     "percentage": 85.2,
                     "charging": False,
                 },
-                "solar": {"voltage": 14.2, "current": 1.8, "power": 25.6},
             }
 
         elif topic == TelemetryTopic.NAVIGATION_STATE:

@@ -155,29 +155,13 @@ This document provides a complete matrix of hardware components, their capabilit
 - ✅ Low voltage cutoff
 - ⚠️ Automatic shutdown (requires RP2040 enhancement)
 
-### Solar Charging System
-
-| Component | Specification | Status | Performance |
-|-----------|---------------|--------|-------------|
-| **Solar Panel** | 30W Monocrystalline | ✅ Implemented | Peak 30W output |
-| **Charge Controller** | 20A MPPT | ✅ Implemented | 95%+ efficiency |
-| **Mounting** | Adjustable tilt | ✅ Physical | Seasonal optimization |
-| **Tracking** | Optional sun tracking | ❌ Not Implemented | 20-30% gain potential |
-
-**Solar Capabilities:**
-- ✅ Maximum Power Point Tracking
-- ✅ Battery protection during charging
-- ✅ Efficiency monitoring
-- ✅ Weather-based optimization
-- ❌ Automatic sun tracking (future enhancement)
-
 ### Power Monitoring
 
 | Channel | Monitor Point | Sensor | Status | Purpose |
 |---------|---------------|--------|--------|---------|
-| **Channel 1** | Solar Input | INA3221 | ✅ Active | Generation monitoring |
-| **Channel 2** | Reserved | INA3221 | ⚠️ Available | Future expansion |
-| **Channel 3** | Battery Bank | INA3221 | ✅ Active | Consumption monitoring |
+| **Channel 1** | Unused | INA3221 | ⚠️ Available | Not connected |
+| **Channel 2** | Unused | INA3221 | ⚠️ Available | Not connected |
+| **Channel 3** | Battery Bank | INA3221 | ✅ Active | Consumption monitoring (50 A / 75 mV shunt, 0.0015 Ω) |
 
 ---
 
@@ -315,7 +299,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | **Processing** | Pi 5 8GB | ✅ Complete | Professional |
 | **Navigation** | RTK GPS + IMU | ✅ Complete | Sub-centimeter |
 | **Sensors** | ToF + Camera + Environmental | ✅ Complete | Comprehensive |
-| **Power** | 30Ah LiFePO4 + 30W Solar | ✅ Complete | Full-day operation |
+| **Power** | 30Ah LiFePO4 | ✅ Complete | Full-day operation |
 | **Communication** | WiFi + I2C + UART | ✅ Complete | Fully connected |
 | **Safety** | Multi-sensor fusion | ✅ Complete | Professional grade |
 
@@ -405,8 +389,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 
 3. **Power System:**
    - Install battery in weatherproof enclosure
-   - Mount solar panel with optimal exposure
-   - Connect charge controller and monitoring
+   - Connect power monitoring
 
 4. **Verification:**
    - Test all sensor connections
@@ -425,7 +408,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 **Hardware Configuration:**
 - GPS antenna positioning for sky view
 - Camera angle and focus adjustment
-- Solar panel optimal positioning
 - Sensor mounting and protection
 
 ---
@@ -467,7 +449,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |-----------|-----------|------------------|----------------|
 | **Camera** | Weekly | Clean lens | Soft cloth |
 | **ToF Sensors** | Weekly | Clean sensor face | Cotton swabs |
-| **Solar Panel** | Monthly | Clean surface | Water, soft brush |
 | **Connections** | Monthly | Inspect and tighten | Screwdrivers |
 | **Battery** | Quarterly | Performance test | Multimeter |
 | **Mechanical** | Seasonally | Lubricate, inspect | Lubricants |

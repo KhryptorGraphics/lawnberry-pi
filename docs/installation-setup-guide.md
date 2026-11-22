@@ -52,9 +52,6 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 - **Battery**: 12V LiFePO4 or Lead-Acid battery
 - **Power Management Board**: 12V to 5V converter with monitoring
 
-#### Optional Hardware
-- **Solar Panel**: 12V solar charging system
-
 ## Initial Setup
 
 ### 1. Prepare Raspberry Pi OS (64-bit Bookworm)

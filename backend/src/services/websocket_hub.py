@@ -136,9 +136,6 @@ class WebSocketHub:
                 pc = getattr(hwc, "ina3221_config", None)
                 if pc is not None:
                     power_cfg["ina3221"] = pc.model_dump(exclude_none=True)
-                victron = getattr(hwc, "victron_config", None)
-                if victron is not None:
-                    power_cfg["victron"] = victron.model_dump(exclude_none=True)
                 if not power_cfg:
                     power_cfg = None
                 limits = getattr(self._app_state, "safety_limits", None)
@@ -398,55 +395,6 @@ class WebSocketHub:
                 if charging_state is not None:
                     message["battery"]["charging_state"] = charging_state
 
-                solar_voltage = pp.get("solar_voltage")
-                solar_current = pp.get("solar_current")
-                solar_power = pp.get("solar_power")
-                # Ensure solar current/power are non-negative for display semantics
-                if isinstance(solar_voltage, (int, float)):
-                    solar_voltage = abs(float(solar_voltage))
-                if isinstance(solar_current, (int, float)):
-                    solar_current = abs(float(solar_current))
-                if isinstance(solar_power, (int, float)):
-                    solar_power = abs(float(solar_power))
-                # Reflect normalization in the power payload for consumer consistency
-                if "solar_voltage" in pp and solar_voltage is not None:
-                    pp["solar_voltage"] = solar_voltage
-                if "solar_current" in pp and solar_current is not None:
-                    pp["solar_current"] = solar_current
-                if "solar_power" in pp and solar_power is not None:
-                    pp["solar_power"] = solar_power
-                if any(value is not None for value in (solar_voltage, solar_current, solar_power)):
-                    message["solar"] = {
-                        "voltage": solar_voltage,
-                        "current": solar_current,
-                        "power": solar_power,
-                        "timestamp": power_payload.get("timestamp"),
-                    }
-
-                # Load output (state/current/power) when available
-                load_current = pp.get("load_current")
-                load_power = None
-                if isinstance(load_current, (int, float)) and isinstance(
-                    battery_voltage, (int, float)
-                ):
-                    try:
-                        load_power = float(battery_voltage) * float(load_current)
-                    except Exception:
-                        load_power = None
-                load_state = None
-                if isinstance(load_current, (int, float)):
-                    load_state = "on" if abs(load_current) > 0.05 else "off"
-                if any(v is not None for v in (load_current, load_power, load_state)):
-                    message["load"] = {
-                        "state": load_state,
-                        "current": load_current,
-                        "power": load_power,
-                    }
-                # Surface derived fields back into power payload for convenience
-                if load_power is not None:
-                    pp["load_power"] = load_power
-                if load_state is not None:
-                    pp["load_state"] = load_state
                 timestamp = pp.get("timestamp")
                 if timestamp is not None:
                     message["timestamp"] = timestamp
@@ -850,22 +798,8 @@ class WebSocketHub:
                         "battery_voltage": getattr(power, "battery_voltage", None),
                         "battery_current": getattr(power, "battery_current", None),
                         "battery_power": getattr(power, "battery_power", None),
-                        "solar_voltage": getattr(power, "solar_voltage", None),
-                        "solar_current": getattr(power, "solar_current", None),
-                        "solar_power": getattr(power, "solar_power", None),
-                        "solar_yield_today_wh": getattr(power, "solar_yield_today_wh", None),
-                        "load_current": getattr(power, "load_current", None),
                         "timestamp": getattr(power, "timestamp", None),
                     }
-                    # Derived load power/state for convenience
-                    try:
-                        cur = getattr(power, "load_current", None)
-                        if cur is not None and batt_v is not None:
-                            telemetry["power"]["load_power"] = round(float(batt_v) * float(cur), 3)
-                        if isinstance(cur, (int, float)):
-                            telemetry["power"]["load_state"] = "on" if abs(cur) > 0.05 else "off"
-                    except Exception:
-                        pass
                     if (
                         telemetry["battery"].get("voltage") is None
                         and getattr(power, "battery_voltage", None) is not None

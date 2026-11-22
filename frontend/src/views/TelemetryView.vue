@@ -50,12 +50,6 @@
         icon="⚡"
       />
       <MetricWidget
-        label="Solar Power"
-        :value="fmt(powerMetrics?.solar?.power)"
-        unit="W"
-        icon="☀️"
-      />
-      <MetricWidget
         label="Roll"
         :value="fmt(imuOrientation?.roll_deg)"
         unit="°"

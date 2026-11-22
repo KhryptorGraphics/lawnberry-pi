@@ -9,11 +9,11 @@ This guide provides a comprehensive overview of the LawnBerryPi hardware compone
                            
     ┌─────────────────────────────────────────────────────────────┐
     │                     POWER SYSTEM                            │
-    │  ┌─────────────┐  ┌──────────────┐  ┌──────────────────┐    │
-    │  │ Solar Panel │──│ Charge       │──│ 30Ah LiFePO4     │    │
-    │  │ 30W         │  │ Controller   │  │ Battery          │    │
-    │  └─────────────┘  │ 15A          │  └──────────────────┘    │
-    │                   └──────────────┘          │               │
+    │                                     ┌──────────────────┐    │
+    │                                     │ 30Ah LiFePO4     │    │
+    │                                     │ Battery          │    │
+    │                                     └──────────────────┘    │
+    │                                             │               │
     └─────────────────────────────────────────────┼───────────────┘
                                                   │
     ┌─────────────────────────────────────────────┼──────────────┐
@@ -194,21 +194,8 @@ venv/bin/python -m scripts.gps_smoke_test --duration 20 --interval 0.5
 
 **Performance Characteristics**:
 - **Runtime**: 4-8 hours depending on terrain and conditions
-- **Solar-Only Charging time**: 3-4 days from 20% to 100% depending on conditions
 - **Operating temperature**: -20°C to 60°C
 - **Safety features**: Over/under voltage, current, and temperature protection
-
-### Solar Charging System
-**Components**:
-- **30W Solar Panel**: Monocrystalline silicon with aluminum frame
-- **15A Victron SmartSolar MPPT Charge Controller**: Maximum Power Point Tracking for efficiency
-- **Charge regulation**: Automatic multi-stage charging profile
-
-**Charging Performance**:
-- **Peak charging**: 1.5A in full sunlight (30W panel)
-- **Daily energy**: 80-120Wh in typical conditions
-- **Seasonal variation**: 60% capacity in winter, 140% in summer
-- **Maintenance charging**: Keeps battery topped off during storage
 
 ### INA3221 Triple-Channel Power Monitor
 **Function**: Real-time power consumption and battery monitoring
@@ -219,9 +206,9 @@ venv/bin/python -m scripts.gps_smoke_test --duration 20 --interval 0.5
 - I2C interface with 0x40 address
 
 **Monitoring Channels**:
-- **Channel 1**: Main battery voltage and total current
-- **Channel 2**: Not Used
-- **Channel 3**: Solar panel voltage and current
+- **Channel 1**: Not used
+- **Channel 2**: Not used
+- **Channel 3**: Main battery voltage and total current (50 A / 75 mV shunt, 0.0015 Ω, `shunt_ohms_ch3`)
 
 ## Motor and Drive Systems
 
@@ -313,7 +300,7 @@ mower's actual charging output before relying on this under sustained
 autonomous operation.
 
 (This power arrangement is distinct from — and not a replacement for — the
-original push-mower's LiFePO4/solar power system described above, which is
+original push-mower's LiFePO4 power system described above, which is
 specific to that platform.)
 
 **Hardware status note**: the actuation transport is PCA9685 I2C PWM (not
@@ -463,7 +450,7 @@ The LawnBerryPi v2 system includes a comprehensive telemetry hub that aggregates
 - **GPS/Position**: Latitude, longitude, altitude, accuracy, satellite count, RTK status
 - **IMU/Orientation**: Quaternion, linear acceleration, angular velocity, euler angles
 - **Environmental**: Temperature, humidity, barometric pressure, dew point
-- **Power**: Battery voltage, current draw, state of charge, solar input
+- **Power**: Battery voltage, current draw, state of charge
 - **Obstacle Detection**: ToF sensor distances (left/right), confidence scores
 - **Motor Status**: Drive motor speeds, blade motor RPM, current consumption
 - **System Health**: CPU usage, memory usage, disk space, network connectivity

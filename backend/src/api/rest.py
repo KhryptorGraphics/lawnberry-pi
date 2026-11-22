@@ -103,8 +103,6 @@ class Position(BaseModel):
 
 class MapLocations(BaseModel):
     home: Optional[Position] = None
-    am_sun: Optional[Position] = None
-    pm_sun: Optional[Position] = None
 
 
 _locations_store = MapLocations()

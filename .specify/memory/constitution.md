@@ -1,59 +1,58 @@
 <!--
 Sync Impact Report:
-Version: 3.0.0 → 4.0.0 (Major: De-recognized the Craftsman-class Ackermann ride-on tractor
-  platform text in Principle V and replaced it with the actual hardware target — a 50" Toro
-  TimeCutter zero-turn mower conversion, gas engine, twin-lever hydrostatic drive, five
-  discrete actuators. A platform description that was constitutionally valid under 3.0.0's
-  text is no longer recognized under 4.0.0's text; per this document's own 3.0.0 precedent
-  (adding a platform description was major), replacing one is major too — this is a textual/
-  governance fact, independent of whether the superseded description was ever physically
-  deployed (it was not; see docs/tractor-platform.md history). Updated Principle VI's
-  actuator-class examples to match the new actuator set. The human-proximity/ROPS risk tier,
-  operator-attestation gate, tiered E-stop latency structure, and bus-fault-failsafe
-  requirement are platform-agnostic and are NOT modified by this amendment.)
+Version: 4.0.0 → 5.0.0 (Major: removed the solar charging capability from the constitution.
+  Principle V no longer assigns an INA3221 channel to a solar input, and Principle IX no
+  longer requires solar charge management or a return-to-solar-waypoint behavior. Text that
+  was constitutionally binding under 4.0.0 is deleted, not extended; per this document's own
+  3.0.0/4.0.0 precedent (adding a recognized capability was major, replacing one was major),
+  removing one is major too. The same amendment corrects Principle V's battery channel from
+  Channel 1 to Channel 3 so the text matches the deployed wiring and the driver. Safety
+  principles (VI), navigation (VIII) and the recognized-platforms paragraph are NOT modified.)
 Modified principles:
-  - Principle V: "Recognized platforms" paragraph (b) rewritten from a Craftsman-class
-    Ackermann-steered ride-on tractor (seven discrete actuators) to a 50" Toro TimeCutter
-    zero-turn mower conversion (twin-lever hydrostatic drive, gas engine, five discrete
-    actuators: `left_lever`, `throttle`, `right_lever`, `starter`, `blade_pto`). The
-    constitutional gating mechanism itself (`config/tractor.yaml`'s `enabled: true` valid
-    only with a complete `spec/hardware.yaml` `tractor:` section AND zero conflicts per
-    `scripts/check_hardware_pin_conflicts.py`) is unchanged.
-  - Principle VI: tiered E-stop latency bullet's positional-actuator example list and
-    physical-settle safe-value parenthetical updated from the superseded five-actuator set
-    (steering, throttle, gas pedal, clutch, gear) to the current three positional actuators
-    (left lever, right lever, throttle). No other Principle VI text changed.
+  - Principle V: INA3221 fixed channel assignments rewritten from "Channel 1 (Battery),
+    Channel 2 (Unused), Channel 3 (Solar Input)" to "Channel 1 (Unused), Channel 2 (Unused),
+    Channel 3 (Battery)". Battery shunt is 50 A / 75 mV (0.0015 ohm, `shunt_ohms_ch3`).
+  - Principle IX: removed the sentence "Solar charge management integrates with scheduling
+    to optimize energy availability."; the mandatory "return-to-solar-waypoint" behavior
+    became "return-to-charging-station".
 Added sections: None
 Removed sections: None
 Templates requiring updates:
-  - docs/tractor-platform.md ✅ rewritten for the zero-turn platform in the same pass
-  - docs/tractor-acceptance-criteria.md ✅ rewritten (3-effect E-stop, per-lever latency
-    rows, two new sign-off items) in the same pass
-  - spec/hardware.yaml `tractor:` section ✅ actuator list updated in the same pass
-  - docs/hardware-overview.md, docs/hardware-feature-matrix.md ✅ transport (PCA9685, not
-    RC-PWM) and actuator-set descriptions corrected in the same pass
-  - docs/field-validation-protocol.md, docs/RELEASE_NOTES.md, docs/operator-dashboard.md,
-    docs/ai-architecture.md — ⚠️ NOT updated in this pass (outside this session's file
-    ownership). field-validation-protocol.md's Tractor Platform Addendum Test 6 in
-    particular still names a clutch/gear selector that no longer exist and checks "all 5
-    effects" against what is now a 3-effect contract — flagged for urgent follow-up, since
-    it is a live bench-test procedure, not just descriptive prose.
+  - spec/hardware.yaml `power.monitoring.ina3221.channels` ✅ channel_3 = Battery,
+    channel_1 / channel_2 = Unused
+  - docs/hardware-overview.md, docs/hardware-integration.md,
+    docs/hardware-feature-matrix.md, scripts/setup.sh ✅ battery on channel 3
+  - docs/CODEMAPS/backend.md ✅ deleted Victron driver entry removed
+  - docs/constitution.md — no change needed (a 7-line bootstrap pointer to this file, not a
+    copy)
+  - backend/src/models/hardware_baseline.py (`ina3221_channels` default),
+    backend/src/models/power_management.py (`channel1_*` battery fields),
+    backend/src/models/telemetry_exchange.py (comment), backend/src/api/routers/telemetry.py
+    (`"battery_channel": "ina3221_ch1"`) — ⚠️ NOT updated in this pass (documentation-only
+    session); still label the battery as channel 1.
+  - .github/workflows/hardware-guard.yml — ⚠️ NOT updated; its "fixed channel mapping" step
+    only checks that the strings `channel_1`, `channel_2`, "Battery" and "Unused" occur
+    somewhere in spec/hardware.yaml, so it passes but does not verify channel 3 = Battery.
 Follow-up TODOs:
   - Open implementation gap (carried forward, unchanged by this amendment): IMU tilt-cutoff
     (200ms, Principle VI) is not wired to `backend/src/services/tractor_service.py`.
   - Open implementation gap (carried forward, unchanged by this amendment): motor-watchdog
     heartbeat (Principle VI) is not wired to `backend/src/services/tractor_service.py`.
-  - Open implementation gap (carried forward, unchanged by this amendment): bus-fault
-    failsafe for the PCA9685 hold-last-value hazard (Principle VI) has no hardware/software
-    design yet. Tracked in docs/tractor-acceptance-criteria.md as the top acceptance item.
-  - New: `docs/field-validation-protocol.md`'s Tractor Platform Addendum (Test 6) needs
-    updating for the 3-effect E-stop contract before it is used as a real bench procedure.
-  - New: `docs/RELEASE_NOTES.md` needs a new entry for this platform swap (the existing
-    `d2cb1ae` entry is a retroactive historical record of what actually shipped then and
-    should not be rewritten).
-  - New: the AI action-prediction model (`docs/ai-architecture.md`) still outputs a single
-    differential-style "steering" axis; ownership of the steering→twin-lever mixing inside
-    `to_tractor_command()` needs to be assigned among the actuation/navigation agents.
+  - Open implementation gap (carried forward, unchanged by this amendment): bus-fault failsafe for
+    the PCA9685 hold-last-value hazard (Principle VI) has no hardware/software design yet. Tracked
+    in docs/tractor-acceptance-criteria.md as the top acceptance item.
+  - Carried forward from 4.0.0 (not verified closed in this pass):
+    `docs/field-validation-protocol.md`'s Tractor Platform Addendum (Test 6) needs updating for
+    the 3-effect E-stop contract before it is used as a real bench procedure.
+  - Carried forward from 4.0.0 (not verified closed in this pass): `docs/RELEASE_NOTES.md` needs a
+    new entry for this platform swap (the existing `d2cb1ae` entry is a retroactive historical
+    record of what actually shipped then and should not be rewritten).
+  - Carried forward from 4.0.0 (not verified closed in this pass): the AI action-prediction model
+    (`docs/ai-architecture.md`) still outputs a single differential-style "steering" axis;
+    ownership of the steering→twin-lever mixing inside `to_tractor_command()` needs to be assigned
+    among the actuation/navigation agents.
+  - New: rename or re-document the code paths listed above that still call the battery "channel
+    1", and tighten hardware-guard.yml to assert `channel_3` = Battery.
 -->
 
 # LawnBerry Pi Constitution
@@ -73,7 +72,7 @@ TDD methodology is mandatory: Tests written → User approved → Tests fail →
 Hardware interfaces are single-owner resources requiring explicit coordination. Camera access is brokered exclusively through `camera-stream.service`; other services MUST subscribe to feeds via IPC and NEVER open the device directly. Sensors, motor controllers, and communication buses require coordination mechanisms (locks, IPC queues, or dedicated daemons) to prevent concurrent access conflicts. Resource ownership must be clearly defined and enforced. Motor control commands MUST pass through safety interlock validation before hardware execution. Emergency stop (E-stop) signals override all other commands with <100ms latency requirement (see Principle VI for per-actuator-class latency tiers).
 
 ### V. Constitutional Hardware Compliance
-Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Battery), Channel 2 (Unused), Channel 3 (Solar Input). GPS supports either ZED-F9P USB with NTRIP corrections OR Neo-8M UART (mutually exclusive). Motor control via RoboHAT RP2040→Cytron MDDRC10 (preferred) or L298N fallback. HAT stacking conflicts (RoboHAT + Hailo HAT) are prohibited without constitutional amendment.
+Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Unused), Channel 2 (Unused), Channel 3 (Battery). GPS supports either ZED-F9P USB with NTRIP corrections OR Neo-8M UART (mutually exclusive). Motor control via RoboHAT RP2040→Cytron MDDRC10 (preferred) or L298N fallback. HAT stacking conflicts (RoboHAT + Hailo HAT) are prohibited without constitutional amendment.
 
 **Recognized platforms**: The system MAY be deployed as either (a) the original differential-drive autonomous push-mower, or (b) a 50" Toro TimeCutter zero-turn mower conversion (gas engine, twin-lever hydrostatic drive, five discrete actuators — see `docs/tractor-platform.md`). Both are constitutionally valid platforms; a given deployment operates exactly one, never both concurrently. `config/tractor.yaml`'s `enabled: true` flag is constitutionally meaningful, not a cosmetic toggle: it is valid only when `spec/hardware.yaml` carries a complete `tractor:` section for the deployed hardware AND `scripts/check_hardware_pin_conflicts.py` passes with zero conflicts across the merged mower+tractor pin/address registry. A deployment running `enabled: true` while that check fails is a constitutional violation, not merely a failing CI job.
 
@@ -100,7 +99,7 @@ System architecture follows strict modular boundaries aligned with Engineering P
 Autonomous navigation MUST respect geofence boundaries with zero tolerance for incursions. GPS localization with optional RTK corrections provides primary positioning; odometry provides secondary dead-reckoning between GPS updates. Geofence violations MUST trigger immediate motor stop and operator notification. Waypoint navigation follows parallel-line coverage patterns with configurable overlap. Navigation mode manager coordinates state transitions between MANUAL, AUTONOMOUS, EMERGENCY_STOP, CALIBRATION, and IDLE modes. Missing or degraded GPS MUST NOT compromise safety; system reverts to MANUAL mode with restricted operation. All navigation commands are subject to safety interlock validation before motor execution.
 
 ### IX. Scheduling & Autonomy
-Autonomous mowing operations execute via calendar-based scheduling with weather-aware postponement logic. Jobs MUST NOT start during rain, high wind, or low battery conditions. Solar charge management integrates with scheduling to optimize energy availability. Mowing schedules respect user-defined operating windows and geofence boundaries. Job execution state machine tracks IDLE → SCHEDULED → RUNNING → PAUSED → COMPLETED → FAILED transitions with audit logging. Autonomous operations MUST verify all safety systems operational before commencing; any safety fault aborts the job and requires operator intervention. Return-to-home and return-to-solar-waypoint behaviors are mandatory for charge management and safe parking.
+Autonomous mowing operations execute via calendar-based scheduling with weather-aware postponement logic. Jobs MUST NOT start during rain, high wind, or low battery conditions. Mowing schedules respect user-defined operating windows and geofence boundaries. Job execution state machine tracks IDLE → SCHEDULED → RUNNING → PAUSED → COMPLETED → FAILED transitions with audit logging. Autonomous operations MUST verify all safety systems operational before commencing; any safety fault aborts the job and requires operator intervention. Return-to-home and return-to-charging-station behaviors are mandatory for charge management and safe parking.
 
 ### X. Observability & Debuggability
 System MUST maintain comprehensive structured logging (JSON format) with configurable log levels and rotating file management. All safety events, motor commands, navigation decisions, and operator interactions are logged with microsecond-precision timestamps. Real-time telemetry streaming via WebSocket provides live system state visibility at 5Hz minimum. Diagnostic CLI tools enable live sensor testing, motor calibration, and fault analysis without UI dependency. Fault injection capabilities support reliability testing and operator training. Log bundles aggregate system state, sensor data, and audit trails for incident analysis. Metrics exposure via `/metrics` endpoint (Prometheus format) is recommended for production deployments. Dashboard visualizations present key performance indicators including battery state, coverage progress, safety system status, and environmental conditions.
@@ -148,13 +147,43 @@ This constitution supersedes all other development practices and requirements. C
 - UI telemetry update rate: ≤1s (1Hz minimum, 5Hz target)
 - Navigation geofence incursions: 0 tolerance (immediate stop)
 - Graceful degradation: Missing GPS → Manual mode remains safe
-- Watchdog timeout enforcement: Mandatory for all motor operations (tractor platform: open implementation gap since Constitutional Change Log 3.0.0, still open in 4.0.0)
+- Watchdog timeout enforcement: Mandatory for all motor operations (tractor platform: open implementation gap since Constitutional Change Log 3.0.0, still open in 4.0.0 and 5.0.0)
 
-**Version**: 4.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-09-01
+**Version**: 5.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-11-22
 
 ---
 
 ## Constitutional Change Log
+
+### 5.0.0 (2026-11-22) - Major: Solar Charging Capability Removed
+**Modified Principles**:
+- Principle V: Rewrote the INA3221 fixed channel assignments from "Channel 1 (Battery),
+  Channel 2 (Unused), Channel 3 (Solar Input)" to "Channel 1 (Unused), Channel 2 (Unused),
+  Channel 3 (Battery)". The solar input no longer exists; the battery is measured on
+  channel 3 through a 50 A / 75 mV shunt (0.0015 ohm, `shunt_ohms_ch3`), which is what
+  `backend/src/drivers/sensors/ina3221_driver.py` and `config/hardware.yaml` read.
+- Principle IX: Removed the requirement that solar charge management integrate with
+  scheduling, and replaced the mandatory "return-to-solar-waypoint" behavior with
+  "return-to-charging-station". Return-to-home, the low-battery start prohibition and the
+  job state machine are unchanged.
+
+**Rationale**: The owner ordered "delete all hardware and references for anything solar"
+with "full removal". The solar panel, the Victron SmartSolar charge-controller driver, the
+solar/load telemetry keys and the sun-spot map markers were removed from code, config and
+docs, and the principle text was edited to match — but without the formal amendment the
+Governance section requires. This entry is that amendment. It is a major bump by the logic
+of 3.0.0 and 4.0.0: a capability the constitution made mandatory (solar charge management,
+return-to-solar-waypoint) and a fixed hardware assignment (channel 3 = solar input) are
+removed, so a deployment that was compliant under 4.0.0's text is described differently
+under 5.0.0's. The battery-channel correction rides along because the 4.0.0 text
+("Channel 1 (Battery)") did not match the deployed wiring or the driver. Approval: the owner
+instruction quoted above. Migration plan: no hardware migration (the solar hardware is
+already removed and the battery shunt already sits on channel 3); the remaining work is
+naming only — `backend/src/models/hardware_baseline.py`, `backend/src/models/power_management.py`,
+`backend/src/models/telemetry_exchange.py` and the telemetry export column `ina3221_ch1` in
+`backend/src/api/routers/telemetry.py` still label the battery as channel 1 and are left for
+the owner to decide. The open tractor-platform gaps tracked since 3.0.0 (IMU tilt-cutoff,
+motor watchdog, bus-fault failsafe) are not touched by this amendment and remain open.
 
 ### 4.0.0 (2026-09-01) - Major: Zero-Turn Mower Platform Swap
 **Modified Principles**:

@@ -1,7 +1,7 @@
 """Map configuration endpoints (v2).
 
 ``GET/PUT /api/v2/map/configuration`` manage the operator's map setup: boundary
-and exclusion zones, marker placement (home / AM-sun / PM-sun), and the active
+and exclusion zones, marker placement (home), and the active
 map provider with OSM fallback metadata. Overlapping boundary/exclusion polygons
 are rejected using shapely geometry checks.
 """

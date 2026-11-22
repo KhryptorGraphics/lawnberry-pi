@@ -6,7 +6,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.asyncio
 async def test_map_configuration_markers_persistence():
-    """Test Map Setup scenario: placing Home, AM Sun, PM Sun markers."""
+    """Test Map Setup scenario: placing the Home marker."""
     from backend.src.main import app
 
     transport = httpx.ASGITransport(app=app)
@@ -15,8 +15,6 @@ async def test_map_configuration_markers_persistence():
         config = {
             "markers": {
                 "home": {"lat": 40.7128, "lng": -74.0060, "type": "home"},
-                "am_sun": {"lat": 40.7130, "lng": -74.0058, "type": "am_sun"},
-                "pm_sun": {"lat": 40.7132, "lng": -74.0062, "type": "pm_sun"},
             }
         }
 

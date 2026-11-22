@@ -41,7 +41,7 @@ if [[ ! -f "$CFG_DIR/hardware.yaml" ]]; then
 # - imu.type: BNO085
 # - sensors.tof: [left, right] using VL53L0X
 # - env_sensor: BME280
-# - power_monitor: INA3221 (ch1=battery, ch3=solar)
+# - power_monitor: INA3221 (ch3=battery, 50A/75mV shunt; ch1 and ch2 unused)
 gps:
   type: ZED-F9P
   # NTRIP corrections are typically enabled on the ZED-F9P via u-center (on-device)
@@ -57,8 +57,7 @@ sensors:
 power_monitor:
   type: INA3221
   channels:
-    battery: 1
-    solar: 3
+    battery: 3
 motor_controller:
   type: RoboHAT_RP2040
 blade_controller:

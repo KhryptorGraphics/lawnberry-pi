@@ -16,7 +16,9 @@ import concurrent.futures
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -53,13 +55,20 @@ PARTS = [
         )
         for index in range(CLAMP_INSERT_COUNT)
     ],
+    # Steering pushrods: three prints per rod, print two sets. servo_end and sleeve are
+    # print-in-place (tube + captive lever); see LEGACY_BODIES.
     *[
         (f"pushrod_{piece}", "pushrod", {"rod_part": piece})
-        for piece in ("servo_end", "middle_a", "middle_b", "sleeve", "inner")
+        for piece in ("servo_end", "sleeve", "inner")
     ],
     *[
         (f"pushrod_gauge_{index}", "pushrod", {"rod_part": "gauge", "rod_gauge_index": index})
         for index in range(3)
+    ],
+    # Bench coupons for the lock holding test (one each).
+    *[
+        (f"pushrod_{piece}", "pushrod", {"rod_part": piece})
+        for piece in ("joint_coupon", "joint_coupon_spigot", "rack_coupon", "rack_coupon_bar")
     ],
     ("throttle_servo_mount", "throttle_servo_mount", {}),
     ("estop_bracket", "estop_bracket", {}),
@@ -72,9 +81,6 @@ PARTS = [
     ("camera_tower_cap", "camera_tower", {"tower_part": "cap"}),
     ("camera_tower_backing", "camera_tower", {"tower_part": "backing"}),
     ("enclosure_lid", "enclosure_lid", {}),
-    ("electronics_tray", "electronics_tray", {}),
-    ("relay_board_sled", "enclosure_board_sled", {"sled_type": "relay"}),
-    ("utility_board_sled", "enclosure_board_sled", {"sled_type": "utility"}),
     *[
         (f"camera_{dispatch}", "camera_mount", {"camera_part": dispatch})
         for dispatch in (
@@ -119,6 +125,15 @@ PARTS = [
     ("equipment_saddle", "accessory_mounts", {"accessory_part": "equipment_saddle"}),
     ("antenna_deck", "accessory_mounts", {"accessory_part": "antenna_deck"}),
 ]
+# Print-in-place legacy pieces publish several captive bodies in one print. PARTS stays a list of
+# (name, source, parameters); a name listed here is gated by mesh_report with that body count (and
+# so by the PIP release gate); every other legacy piece must be a single solid.
+LEGACY_BODIES: dict[str, int] = {
+    "pushrod_servo_end": 2,
+    "pushrod_sleeve": 2,
+    "pushrod_joint_coupon": 2,
+    "pushrod_rack_coupon": 2,
+}
 # Coloured OpenCSG previews of assemblies.scad scenes for INSTALL.md.
 # (name, assembly, full OpenSCAD camera, automatic fit).
 # Large CSG clipping solids distort --viewall for the arm scenes; their default
@@ -144,13 +159,7 @@ VIEWS = [
 ]
 CHECKS = [
     "body_lid",
-    "body_tray",
-    "sled_clearance",
-    "pi_bores",
-    "tray_fixings",
-    "pi_keepout",
-    "stack_columns",
-    "stack_payloads",
+    "box_mount_bores",
     "lid_nut_access",
     "throttle_bores",
     "frame_bores",
@@ -172,14 +181,17 @@ CHECKS = [
     "clamp_four_bolts",
     "arm_layer_gland_paths",
     "arm_layer_box_fasteners",
-    "arm_layer_tray_clearance",
+    "arm_layer_box_clearance",
     "clamp_tube_fit",
     "clamp_insert_clear",
     "clamp_pin_bore",
-    "rod_lock_bores",
-    "rod_splice_bores",
     "rod_end_bores",
-    "rod_lock_bores_max",
+    "rod_joint_fit",
+    "rod_rack_fit",
+    "rod_lever_open_clear",
+    "rod_lever_closed_clear",
+    "rod_jaw_open_clear",
+    "rod_tooth_sweep",
     "rod_clamp_interface",
     "rod_clamp_sweep",
     "rod_servo_sweep",
@@ -240,6 +252,14 @@ CONTACT_CHECKS = [
     *(("arm_servo_washer_land_contact", index) for index in range(12)),
     *(("servo_adapter_seat_contact", index) for index in range(2)),
     *(("servo_adapter_washer_land_contact", index) for index in range(12)),
+    *(("rod_lever_captive", index) for index in range(4)),
+    *(("rod_tooth_engaged", index) for index in range(4)),
+    *(("rod_withdraw_blocked", index) for index in range(8)),
+    *(("rod_lever_clamp_contact", index) for index in range(2)),
+    # The compliant jaw's preload (0 joint spigot, 1 rack bar at nominal): bent >= 1.0 mm closed.
+    *(("rod_jaw_preload", index) for index in range(2)),
+    *(("rod_span_pin_contact", index) for index in range(4)),
+    *(("box_mount_boss_land_contact", index) for index in range(4)),
 ]
 
 
@@ -247,11 +267,19 @@ CONTACT_CHECKS = [
 # the heavier probes (arm_brace_insertion's Minkowski sweep, rod_servo_sweep_band) run concurrently
 # on a 4-core Pi and their wall time inflates with contention, so a tight cap fails a good build.
 COMMAND_TIMEOUT_S = 600
+# Probe runs are independent single-threaded CGAL renders, several of them minutes long, so
+# they run concurrently. Two cores stay free for the OS; each render can hold a few GB.
+PROBE_WORKERS = max(1, min(6, (os.cpu_count() or 2) - 2))
 
 
-def run(command: list[str], *, empty: bool = False) -> str:
+def run(command: list[str], *, empty: bool = False, timeout_s: int | None = None) -> str:
     result = subprocess.run(
-        command, cwd=ROOT, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
+        command,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s or COMMAND_TIMEOUT_S,
+        check=False,
     )
     text = result.stdout + result.stderr
     if empty and result.returncode == 1 and "Current top level object is empty" in text:
@@ -262,7 +290,12 @@ def run(command: list[str], *, empty: bool = False) -> str:
     return text
 
 
-def mesh_report(path: Path) -> dict:
+def mesh_report(path: Path, bodies: int = 1) -> dict:
+    """Prove an STL is ``bodies`` closed, positive solids that fit the printer.
+
+    ``bodies`` > 1 is a print-in-place piece: one print that leaves the bed as several
+    captive bodies. Those are additionally checked by ``pip_gate.pip_report``.
+    """
     data = path.read_bytes()
     if len(data) < 84:
         raise ValueError(f"Missing binary STL: {path}")
@@ -272,7 +305,8 @@ def mesh_report(path: Path) -> dict:
     vertices: dict[tuple, int] = {}
     edges: dict[tuple[int, int], list] = {}
     parent = list(range(count))
-    volume = 0.0
+    signed: list[float] = []
+    corners: list[tuple] = []
 
     def root(index: int) -> int:
         while parent[index] != index:
@@ -296,28 +330,38 @@ def mesh_report(path: Path) -> dict:
         )
         if sum(value * value for value in cross) < 1e-16:
             raise ValueError(f"Degenerate triangle: {path}, {index}")
-        volume += (
-            a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0])
-        ) / 6
+        signed.append(
+            (
+                a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])
+            )
+            / 6
+        )
+        corners.append((a, b, c))
         for u, v in zip(ids, ids[1:] + ids[:1], strict=True):
             edge = (min(u, v), max(u, v))
             state = edges.setdefault(edge, [0, 0, index])
             state[0] += 1
             state[1] += 1 if u < v else -1
             parent[root(index)] = root(state[2])
-    components = len({root(index) for index in range(count)})
     if any(uses != 2 or balance != 0 for uses, balance, _ in edges.values()):
         raise ValueError(f"Nonmanifold edge or inconsistent winding: {path}")
-    if components != 1 or volume <= 0:
-        raise ValueError(f"Expected one positive connected solid: {path}, {components=}, {volume=}")
+    labels = [root(index) for index in range(count)]
+    body_volume: dict[int, float] = {}
+    for label, part in zip(labels, signed, strict=True):
+        body_volume[label] = body_volume.get(label, 0.0) + part
+    components = len(body_volume)
+    volume = sum(body_volume.values())
+    if components != bodies or any(value <= 0 for value in body_volume.values()):
+        noun = "positive connected solid" if bodies == 1 else "positive captive bodies"
+        raise ValueError(f"Expected {bodies} {noun}: {path}, {components=}, {volume=}")
     low = [min(point[k] for point in vertices) for k in range(3)]
     high = [max(point[k] for point in vertices) for k in range(3)]
     size = [high[k] - low[k] for k in range(3)]
     if abs(low[2]) > 0.001 or max(size[:2]) > 420.001 or size[2] > 500.001:
         raise ValueError(f"Not bed-zero or exceeds 420x420x500 printer: {path}, {low=}, {size=}")
-    return {
+    report = {
         "triangles": count,
         "connected_solids": components,
         "watertight": True,
@@ -330,6 +374,39 @@ def mesh_report(path: Path) -> dict:
         "stl_sha256": hashlib.sha256(data).hexdigest(),
         "mesh_sha256": canonical_mesh_digest(path),
     }
+    if bodies > 1:
+        import numpy as np  # local import: the legacy build stays standard-library only
+        from pip_gate import pip_report
+
+        report.update(pip_report(np.array(corners, dtype=float), np.array(labels)))
+    return report
+
+
+def _remove_stale_profile_exports(
+    previous_names: set[str],
+    current_names: set[str],
+    legacy_names: set[str],
+    publish_root: Path,
+) -> list[str]:
+    """Remove old profile-only part files no longer declared by the catalog."""
+    stale_names = previous_names - current_names - legacy_names
+    removed = []
+    for name in sorted(stale_names):
+        if Path(name).name != name:
+            raise ValueError(f"Invalid prior profile part name: {name!r}")
+        files = (
+            publish_root / f"{name}.stl",
+            publish_root / f"prev_{name}.png",
+            publish_root / "3mf" / f"{name}.3mf",
+        )
+        found = False
+        for path in files:
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+                found = True
+        if found:
+            removed.append(name)
+    return removed
 
 
 def read_stl_triangles(path: Path) -> list[tuple]:
@@ -342,9 +419,10 @@ def read_stl_triangles(path: Path) -> list[tuple]:
         raise ValueError(f"Malformed or empty binary STL: {path}")
     return [
         tuple(
-            tuple(round(value, 5) for value in struct.unpack_from("<12fH", data, 84 + index * 50)[
-                start : start + 3
-            ])
+            tuple(
+                round(value, 5)
+                for value in struct.unpack_from("<12fH", data, 84 + index * 50)[start : start + 3]
+            )
             for start in (3, 6, 9)
         )
         for index in range(count)
@@ -358,12 +436,8 @@ def canonical_mesh_digest(path: Path) -> str:
     geometric-equivalence proof. A raw STL hash can also vary for identical
     triangles because the export's byte stream is not reliably stable.
     """
-    faces = sorted(
-        tuple(sorted(face)) for face in read_stl_triangles(path)
-    )
-    payload = ";".join(
-        ",".join(f"{x:.4f},{y:.4f},{z:.4f}" for x, y, z in face) for face in faces
-    )
+    faces = sorted(tuple(sorted(face)) for face in read_stl_triangles(path))
+    payload = ";".join(",".join(f"{x:.4f},{y:.4f},{z:.4f}" for x, y, z in face) for face in faces)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -426,7 +500,7 @@ def write_3mf(source: Path, target: Path) -> None:
             '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com'
             '/3dmanufacturing/core/2015/02">'
             f'<metadata name="Title">{name}</metadata>'
-            '<resources>'
+            "<resources>"
             f'<object id="1" type="model" name="{name}"><mesh><vertices>{vertices}</vertices>'
             f"<triangles>{mesh_faces}</triangles></mesh></object>"
             "</resources>"
@@ -481,6 +555,356 @@ def defines(parameters: dict) -> list[str]:
     ]
 
 
+def annotate_svg(path: Path, title: str, notes: list[str], watermark: str) -> None:
+    """Add a text overlay to an OpenSCAD 2D projection.
+
+    OpenSCAD emits geometry only. A drawing that carries no dimension values, no part labels
+    and no qualification statement is a silhouette, not an assembly drawing, so this appends a
+    notes band below the projected geometry. The band extends the viewBox rather than
+    overlapping the section, and the transform is deterministic: the same input gives the same
+    bytes.
+    """
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r'viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"', text)
+    if not match:
+        raise ValueError(f"SVG without a viewBox: {path}")
+    vx, vy, vw, vh = (float(value) for value in match.groups())
+
+    band = 4.5 * (len(notes) + 3)
+    new_h = vh + band
+    text = text.replace(match.group(0), f'viewBox="{vx} {vy} {vw} {new_h}"')
+    text = re.sub(r'height="[\d.]+mm"', f'height="{new_h}mm"', text, count=1)
+
+    # White sheet FIRST (behind the geometry). Appending it with the text put it on top and
+    # hid the section entirely.
+    sheet = (
+        f'\n<rect x="{vx:.2f}" y="{vy:.2f}" width="{vw:.2f}" height="{new_h:.2f}" fill="white"/>'
+    )
+    text = re.sub(r"(<svg\b[^>]*>)", r"\1" + sheet.replace("\\", "\\\\"), text, count=1)
+
+    base = vy + vh
+    rows = [
+        (base + 5.0, title, 2.6, "bold"),
+        (base + 9.5, watermark, 2.1, "bold"),
+    ]
+    for index, note in enumerate(notes):
+        rows.append((base + 13.5 + index * 4.5, note, 1.9, "normal"))
+
+    parts = ['<g font-family="Helvetica, Arial, sans-serif" fill="black">']
+    for y, label, size, weight in rows:
+        safe = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        parts.append(
+            f'<text x="{vx + 2:.2f}" y="{y:.2f}" font-size="{size}" '
+            f'font-weight="{weight}">{safe}</text>'
+        )
+    parts.append("</g>")
+    text = text.replace("</svg>", "\n".join(parts) + "\n</svg>")
+    path.write_text(text, encoding="utf-8")
+
+
+def build_hardware_77603(output_dir: Path | None = None) -> int:
+    """Build the 77603 profile, keeping temporary geometry out of the published tree."""
+    with tempfile.TemporaryDirectory(prefix=".cad-build-77603-", dir=ROOT) as staging:
+        return _build_hardware_77603(Path(staging), output_dir)
+
+
+def _build_hardware_77603(staging_root: Path, output_dir: Path | None) -> int:
+    """Stage and validate the new profile before publishing its artifacts."""
+    from hardware_77603_catalog import (  # local import: legacy build must not require it
+        BUILD_VOLUME_MM,
+        COMPONENT_INVENTORY,
+        DRAWING_WATERMARK,
+        HORN_RADIUS_MAX_MM,
+        HORN_RADIUS_MIN_MM,
+        MATERIAL_ASSUMPTIONS,
+        PARTS_77603,
+        PROBES_77603,
+        USABLE_VOLUME_MM,
+        VIEWS_77603,
+    )
+
+    out = (output_dir or ROOT / "generated_77603").resolve()
+    publish_root = ROOT if output_dir is None else out
+    if output_dir is not None and out.exists():
+        raise SystemExit(f"refusing to overwrite existing output tree: {out}")
+
+    previous_names = set()
+    if output_dir is None:
+        old_manifest_path = out / "validation.json"
+        if old_manifest_path.is_file():
+            old_manifest = json.loads(old_manifest_path.read_text())
+            previous_names = set(old_manifest.get("parts", {}))
+            previous_names.update(old_manifest.get("print_files", {}))
+
+    def render_piece(piece) -> tuple:
+        target = staging_root / f"{piece.name}.stl"
+        run(
+            [
+                "openscad",
+                "--export-format",
+                "binstl",
+                "-o",
+                str(target),
+                *defines(piece.parameters),
+                str(ROOT / piece.source),
+            ]
+        )
+        report = mesh_report(target, piece.bodies)
+        size = report["size_mm"]
+        if (
+            size[0] > USABLE_VOLUME_MM[0]
+            or size[1] > USABLE_VOLUME_MM[1]
+            or size[2] > USABLE_VOLUME_MM[2]
+        ):
+            raise ValueError(
+                f"{piece.name} exceeds the usable {USABLE_VOLUME_MM} mm envelope: {size}"
+            )
+        report.update(
+            source=piece.source,
+            parameters=piece.parameters,
+            quantity=piece.quantity,
+            print_orientation=piece.orientation,
+            material_hypothesis=piece.material,
+            note=piece.note,
+            build_envelope_mm=list(BUILD_VOLUME_MM),
+            usable_envelope_mm=list(USABLE_VOLUME_MM),
+        )
+        print(f"PASS mesh {piece.name}: {size}", flush=True)
+        return piece.name, report
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        reports = dict(pool.map(render_piece, PARTS_77603))
+
+    def run_probe(index: int, probe, params: dict) -> dict:
+        # One staged file per run: concurrent runs of the same check must not share a path.
+        target = staging_root / f"probe_{index:03d}_{probe.check}.stl"
+        text = run(
+            [
+                "openscad",
+                "--export-format",
+                "binstl",
+                "-o",
+                str(target),
+                # The parameter set carries the implemented check name; Probe.check is
+                # only a human-facing label, so the parameter set must win the merge.
+                *defines({"check": probe.check, **params}),
+                str(ROOT / probe.source),
+            ],
+            empty=True,
+            timeout_s=probe.timeout_s,
+        )
+        empty = "Current top level object is empty" in text
+        if probe.expect == "empty" and not empty:
+            raise ValueError(f"interference in check {probe.check} {params}: {text}")
+        if probe.expect == "contact" and empty:
+            raise ValueError(f"no retention/land in check {probe.check} {params}")
+        print(f"PASS probe {probe.check} ({probe.expect}) {params}", flush=True)
+        return {"check": probe.check, "expect": probe.expect, "empty": empty}
+
+    runs = [(probe, params) for probe in PROBES_77603 for params in probe.parameter_sets]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
+        futures = [
+            pool.submit(run_probe, index, probe, params)
+            for index, (probe, params) in enumerate(runs)
+        ]
+        try:
+            # Catalog order is kept; the first failure cancels the runs not yet started.
+            probes = [future.result() for future in futures]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+
+    def render_view(scene) -> str:
+        folder = "drawings" if scene.kind == "drawing" else "views"
+        if scene.kind == "drawing":
+            target = staging_root / f"{scene.name}.svg"
+            run(
+                [
+                    "openscad",
+                    "-o",
+                    str(target),
+                    *defines(scene.parameters),
+                    str(ROOT / scene.source),
+                ]
+            )
+            if not target.read_bytes().lstrip().startswith(b"<"):
+                raise ValueError(f"Missing SVG drawing {scene.name}")
+            variant = str(scene.parameters.get("horn_variant", "?"))
+            annotate_svg(
+                target,
+                title=f"Throttle horn interface, variant {variant} - axonometric view",
+                notes=[
+                    "Units: millimetres. Axonometric projection; scale is not 1:1.",
+                    f"Horn radius band: {HORN_RADIUS_MIN_MM}-{HORN_RADIUS_MAX_MM} mm "
+                    "(variant C adjusts continuously in this range)",
+                    "Lever capture, inside opening: 31.75 mm left-right x 12.70 mm "
+                    "front-back (owner-selected)",
+                    "All fits are PROTOTYPE geometry: horn holes, shaft position and lever "
+                    "cross-section are unmeasured",
+                    "Scale is not 1:1 unless printed at the stated sheet size",
+                ],
+                watermark=DRAWING_WATERMARK,
+            )
+        else:
+            target = staging_root / f"{scene.name}.png"
+            run(
+                [
+                    "xvfb-run",
+                    "-a",
+                    "openscad",
+                    "-o",
+                    str(target),
+                    "--imgsize=1200,900",
+                    "--projection=p",
+                    f"--camera={scene.camera}",
+                    "--colorscheme=Tomorrow",
+                    *defines(scene.parameters),
+                    str(ROOT / scene.source),
+                ]
+            )
+            if not target.read_bytes().startswith(b"\x89PNG"):
+                raise ValueError(f"Missing view {scene.name}")
+        print(f"PASS {scene.kind} {scene.name}", flush=True)
+        # Return the path the artifact will actually have after publishing, relative to
+        # the mounts root: drawings stay in generated_77603/drawings, renders become
+        # view_<name>.png beside the meshes. Recording "views/x.png" would describe a
+        # directory that is never created.
+        if folder == "drawings":
+            return f"drawings/{target.name}"
+        return f"view_{target.name}"
+
+    def render_preview(part) -> str:
+        name, source, parameters = part.name, part.source, part.parameters
+        target = staging_root / f"prev_{name}.png"
+        run(
+            [
+                "xvfb-run",
+                "-a",
+                "openscad",
+                "-o",
+                str(target),
+                "--imgsize=1000,800",
+                "--autocenter",
+                "--viewall",
+                "--render",
+                "--colorscheme=Tomorrow",
+                *defines(parameters),
+                str(ROOT / source),
+            ]
+        )
+        if not target.read_bytes().startswith(b"\x89PNG"):
+            raise ValueError(f"Missing preview {name}")
+        print(f"PASS preview {name}", flush=True)
+        return name
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(render_preview, PARTS_77603))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        artifacts = list(pool.map(render_view, VIEWS_77603))
+
+    # Prepare every 3MF in staging before changing any published model.
+    print_files = {}
+    for name in sorted(reports):
+        target = staging_root / "3mf" / f"{name}.3mf"
+        write_3mf(staging_root / f"{name}.stl", target)
+        print_files[name] = {
+            "path": f"3mf/{name}.3mf",
+            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        }
+
+    # Every file a 77603 piece, scene or probe reads, directly or through include/use, so a
+    # change anywhere in that closure marks the manifest stale.
+    sources = sorted(
+        {
+            *(p.source for p in PARTS_77603),
+            *(v.source for v in VIEWS_77603),
+            *(p.source for p in PROBES_77603),
+            "throttle_77603/parameters.scad",
+            "throttle_77603/printed_joints.scad",
+            "pip_rod_joints.scad",
+            "enclosure_body.scad",
+            "enclosure_lid.scad",
+            "arm_support.scad",
+            "assemblies.scad",
+            "camera_mount.scad",
+            "camera_stack.scad",
+            "camera_tower.scad",
+            "estop_bracket.scad",
+            "estop_contact_cover.scad",
+            "lapbar_four_bolt_clamp.scad",
+            "sensor_carrier.scad",
+            "servo_pushrod_adapter.scad",
+            "build_printables.py",
+            "pip_gate.py",
+            "hardware_77603_catalog.py",
+            "hitch_arm_layer.scad",
+            "pushrod.scad",
+            "enclosure_common.scad",
+            "common.scad",
+        }
+    )
+    manifest = {
+        "profile": "hardware_77603",
+        "model": "Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603 (serial unknown)",
+        "status": "geometry_generated_not_physically_qualified",
+        "artifact_root": ("hardware/mounts" if output_dir is None else str(publish_root)),
+        "watermark": DRAWING_WATERMARK,
+        "tool": run(["openscad", "--version"]).strip(),
+        "build_volume_mm": list(BUILD_VOLUME_MM),
+        "usable_envelope_mm": list(USABLE_VOLUME_MM),
+        "step_status": (
+            "UNAVAILABLE: OpenSCAD 2021.01 has no STEP writer, and FreeCAD's CSG import"
+            " meshes hull()/minkowski() (used by common.scad plate()/slot()); no BREP exported"
+        ),
+        "sources_sha256": {
+            source: hashlib.sha256((ROOT / source).read_bytes()).hexdigest() for source in sources
+        },
+        "parts": reports,
+        "print_files": print_files,
+        "probes": probes,
+        "artifacts": sorted(
+            f"generated_77603/{a}" if output_dir is None and a.startswith("drawings/") else a
+            for a in artifacts
+        ),
+        "component_inventory": [
+            {"name": n, "quantity": q, "status": s, "role": r} for n, q, s, r in COMPONENT_INVENTORY
+        ],
+        "material_assumptions": MATERIAL_ASSUMPTIONS,
+    }
+    (staging_root / "validation.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+    # A custom output directory is isolated; the default keeps the repository's flat layout.
+    (out / "drawings").mkdir(parents=True, exist_ok=True)
+    (publish_root / "3mf").mkdir(parents=True, exist_ok=True)
+    for name in sorted(reports):
+        for filename in (f"{name}.stl", f"prev_{name}.png", f"3mf/{name}.3mf"):
+            shutil.move(str(staging_root / filename), str(publish_root / filename))
+    for artifact in artifacts:
+        if artifact.startswith("drawings/"):
+            filename = artifact.split("/", 1)[1]
+            shutil.move(str(staging_root / filename), str(out / artifact))
+        else:
+            shutil.move(
+                str(staging_root / artifact.removeprefix("view_")), str(publish_root / artifact)
+            )
+    removed = _remove_stale_profile_exports(
+        previous_names,
+        set(reports),
+        {name for name, _, _ in PARTS},
+        publish_root,
+    )
+    for name in removed:
+        print(f"Removed obsolete profile export: {name}", flush=True)
+    shutil.move(str(staging_root / "validation.json"), str(out / "validation.json"))
+    print(
+        f"Published {len(reports)} meshes, {len(print_files)} 3MFs, "
+        f"{len(artifacts)} views/drawings and {len(probes)} probes to {out}"
+    )
+    return 0
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix=".cad-build-", dir=ROOT) as temp:
         staging = Path(temp)
@@ -499,7 +923,7 @@ def main() -> None:
                     str(ROOT / f"{source}.scad"),
                 ]
             )
-            report = mesh_report(target)
+            report = mesh_report(target, LEGACY_BODIES.get(name, 1))
             report.update(source=f"{source}.scad", parameters=parameters)
             print(f"PASS mesh {name}: {report['size_mm']}", flush=True)
             return name, report
@@ -653,4 +1077,23 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--profile",
+        choices=("legacy", "hardware_77603"),
+        default="legacy",
+        help="legacy rebuilds existing parts; hardware_77603 publishes beside them",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="hardware_77603 only: publish an isolated flat artifact tree here",
+    )
+    args = parser.parse_args()
+    if args.profile == "legacy":
+        main()
+    else:
+        raise SystemExit(build_hardware_77603(args.output_dir))
