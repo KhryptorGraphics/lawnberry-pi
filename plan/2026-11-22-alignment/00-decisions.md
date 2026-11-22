@@ -39,7 +39,8 @@ electrical design before the project can be called aligned.
 
 ## Defaults applied where the owner has not ruled (October 30 documents win)
 
-- Throttle servo: driven from the Alta's PCA9685 channel 1.
+- Throttle servo: designed to be driven from the Alta's PCA9685 channel 1. `config/tractor.yaml` still
+  drives it from the Pi's channel 1, because the Alta's I2C bus and address are undecided.
 - GNSS: LC29H-DA (as configured), not ZED-F9P.
 - Operating system: as deployed (Ubuntu 24.04 on the Pi 5); the "Bookworm exclusively" wording goes.
 - INA3221: battery is channel 3.

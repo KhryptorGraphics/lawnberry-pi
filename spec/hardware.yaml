@@ -110,7 +110,8 @@ tractor:
       # gear actuator. Reverse is defined as BOTH levers negative; one lever negative with
       # the other at/above neutral is a zero-radius pivot turn, not reverse.
       # left_lever and right_lever: the Pi's PCA9685 (channels 0 and 2), through the servo
-      # multiplexer. throttle: the Alta's PCA9685, channel 1 (the Pi's channel 1 is unused).
+      # multiplexer. throttle: designed for the Alta's PCA9685, channel 1; until the Alta's bus and address
+      # are decided, config/tractor.yaml drives it from the Pi's PCA9685 channel 1.
       - left_lever
       - throttle
       - right_lever

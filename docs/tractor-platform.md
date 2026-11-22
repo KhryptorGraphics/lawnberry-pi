@@ -42,7 +42,7 @@ The platform exposes the five discrete actuators below, driven by two controller
 | Actuator | Type | Drive | Range / semantics |
 |----------|------|-------|-------------------|
 | left_lever | positional | Pi PCA9685 (I2C PWM, ch 0), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| throttle | positional | **Alta** PCA9685, ch 1 (the Pi's ch 1 is unused) | 0 (engine idle) .. 1 (full RPM) |
+| throttle | positional | Designed for the **Alta's** PCA9685, ch 1. **Today `config/tractor.yaml` drives it from the Pi's PCA9685 ch 1**, because the Alta's I2C bus and address are undecided (open decision 6) | 0 (engine idle) .. 1 (full RPM) |
 | right_lever | positional | Pi PCA9685 (I2C PWM, ch 2), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
 | starter | momentary relay | GPIO (pin open) | **press-and-hold** crank with a maximum crank time; stops on release or link loss |
 | blade (PTO) | software on/off | **No engaging contact is designed** (conflict C1 below) | engage / disengage by software is the owner's requirement, not a working function |
