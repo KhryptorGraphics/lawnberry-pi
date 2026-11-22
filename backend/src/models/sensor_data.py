@@ -117,6 +117,9 @@ class PowerReading(BaseModel):
     battery_current: float | None = None  # A
     battery_power: float | None = None  # W
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # True when the last bus read failed: the values and ``timestamp`` are those
+    # of the last good reading, not a fresh measurement.
+    stale: bool = False
 
 
 class SensorData(BaseModel):

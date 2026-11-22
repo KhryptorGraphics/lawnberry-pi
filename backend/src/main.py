@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -62,6 +63,35 @@ except Exception:
     pass
 
 _log = logging.getLogger(__name__)
+
+# Longest the shutdown may wait for the tractor outputs to be parked.
+SHUTDOWN_PARK_TIMEOUT_S = 3.0
+
+
+async def _park_tractor_for_shutdown() -> None:
+    """Leave the actuators safe when the process stops.
+
+    The PCA9685 holds its last pulse and systemd restarts the backend only
+    after 10 s or more, so a shutdown that wrote nothing would leave the levers
+    where they were. Written directly, not through the E-stop latch, so a
+    deploy does not need an operator clear. Bounded: shutdown must not hang.
+    """
+    try:
+        from .safety.estop_handler import _halt_autonomy
+
+        _halt_autonomy()  # nothing may command the levers again after the park
+        tractor = get_tractor_service()
+        if not (tractor.enabled or tractor.initialized):
+            return
+        failed = await asyncio.wait_for(tractor.park(), timeout=SHUTDOWN_PARK_TIMEOUT_S)
+        if failed:
+            _log.error("Shutdown: tractor outputs NOT confirmed safe: %s", ", ".join(failed))
+        else:
+            _log.info(
+                "Shutdown: tractor outputs parked (levers neutral, throttle idle, relays off)"
+            )
+    except Exception:
+        _log.exception("Shutdown: parking the tractor outputs failed")
 
 
 @asynccontextmanager
@@ -186,14 +216,17 @@ async def lifespan(app: FastAPI):
             pass
     await websocket_hub.start_telemetry_loop()
     yield
-    # Shutdown
+    # Shutdown. Park first, while the watchdog is still being fed: stopping the
+    # monitor first would let the watchdog time out and latch across the restart.
+    await _park_tractor_for_shutdown()
     set_safety_event_handler(None)
     if getattr(app.state, "gps_deg_monitor", None):
         await app.state.gps_deg_monitor.stop()
-    if getattr(app.state, "tractor_safety_monitor", None):
-        await app.state.tractor_safety_monitor.stop()
+    # Watchdog before its heartbeat source, or it could time out and latch on the way down.
     if getattr(app.state, "tractor_watchdog", None):
         await app.state.tractor_watchdog.stop()
+    if getattr(app.state, "tractor_safety_monitor", None):
+        await app.state.tractor_safety_monitor.stop()
     await websocket_hub.stop_telemetry_loop()
     try:
         await get_controller_link_service().stop()

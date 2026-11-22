@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -76,8 +77,13 @@ async def _wait_for(predicate, timeout=3.0):
 
 
 @pytest.fixture
-async def running_mission(tractor, monkeypatch):
+async def running_mission(tractor, monkeypatch, tmp_path):
     """A SIM mission that is really driving the tractor levers toward a far waypoint."""
+    # A saved boundary around the whole run: a resume is refused without one.
+    ring = [[-75.01, 39.99], [-74.99, 39.99], [-74.99, 40.02], [-75.01, 40.02]]
+    zone = {"zone_id": "yard", "zone_type": "boundary", "geometry": {"coordinates": [ring]}}
+    (tmp_path / "map_configuration_v2.json").write_text(json.dumps({"zones": [zone]}))
+    monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     nav = NavigationService()
     nav.navigation_state.current_position = Position(latitude=40.0, longitude=-75.0)
     nav.navigation_state.heading = 0.0

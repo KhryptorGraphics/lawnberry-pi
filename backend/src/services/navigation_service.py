@@ -171,8 +171,56 @@ class NavigationService:
         self.navigation_state.navigation_mode = NavigationMode.IDLE
         return True
 
-    async def execute_mission(self, mission: "Mission"):  # noqa: F821
-        """Execute a mission by navigating to each waypoint."""
+    def resume_transit_blocker(self, mission: "Mission", index: int) -> str | None:  # noqa: F821
+        """Why a paused mission may not drive back to waypoint ``index``; None when it may.
+
+        The mower can be anywhere when a mission is resumed (it was stopped,
+        perhaps moved by hand), so the straight leg from where it is now to the
+        saved waypoint is checked against the operator's saved boundary and
+        exclusion zones before anything moves. Anything that prevents the check
+        is itself a reason to refuse: never drive unchecked.
+        """
+        if not 0 <= index < len(mission.waypoints):
+            return "the saved waypoint index is outside the mission"
+        here = self.navigation_state.current_position
+        if here is None:
+            return "the mower's position is unknown"
+        try:
+            from ..models import LatLng
+            from ..nav.geofence_validator import transit_blocker
+            from ..nav.zone_coverage import load_zone_rings
+
+            boundaries, exclusions = (
+                [[LatLng(latitude=lat, longitude=lng) for lat, lng in ring] for ring in rings]
+                for rings in load_zone_rings()
+            )
+            if not boundaries:
+                return (
+                    "no mowing boundary is saved, so the transit back to the path cannot be checked"
+                )
+            target = mission.waypoints[index]
+            return transit_blocker(
+                boundaries,
+                exclusions,
+                LatLng(latitude=here.latitude, longitude=here.longitude),
+                LatLng(latitude=target.lat, longitude=target.lon),
+            )
+        except Exception as exc:
+            logger.exception("Resume transit check failed")
+            return f"the boundary check could not be run ({exc})"
+
+    async def execute_mission(
+        self,
+        mission: "Mission",  # noqa: F821
+        start_index: int = 0,
+        blade_off_until_start: bool = False,
+    ):
+        """Execute a mission by navigating to each waypoint.
+
+        ``start_index`` continues a paused mission at its saved waypoint.
+        ``blade_off_until_start`` keeps the blade off for the leg that brings
+        the mower back to that waypoint; from there on the waypoints decide.
+        """
         from .mission_service import get_mission_service
         from .tractor_service import get_tractor_service
 
@@ -201,7 +249,8 @@ class NavigationService:
             for wp in mission.waypoints
         ]
 
-        self.navigation_state.current_waypoint_index = 0
+        start_index = max(0, min(int(start_index), len(mission.waypoints) - 1))
+        self.navigation_state.current_waypoint_index = start_index
         self.navigation_state.operation_start_time = datetime.now(UTC)
 
         while self.navigation_state.current_waypoint_index < len(
@@ -216,10 +265,11 @@ class NavigationService:
                 self.navigation_state.navigation_mode = NavigationMode.IDLE
                 return
 
-            current_mission_waypoint = mission.waypoints[
-                self.navigation_state.current_waypoint_index
-            ]
-            await self.go_to_waypoint(current_mission_waypoint)
+            index = self.navigation_state.current_waypoint_index
+            await self.go_to_waypoint(
+                mission.waypoints[index],
+                blade_allowed=not (blade_off_until_start and index == start_index),
+            )
 
             # The go_to_waypoint method is blocking until the waypoint is reached or interrupted.
             # The loop will then proceed to the next waypoint.
@@ -231,8 +281,16 @@ class NavigationService:
             self.navigation_state.navigation_mode = NavigationMode.IDLE
             logger.info(f"Mission {mission.id} completed.")
 
-    async def go_to_waypoint(self, waypoint: "MissionWaypoint"):  # noqa: F821
-        """Navigate to a single waypoint and block until arrival."""
+    async def go_to_waypoint(
+        self,
+        waypoint: "MissionWaypoint",  # noqa: F821
+        blade_allowed: bool = True,
+    ):
+        """Navigate to a single waypoint and block until arrival.
+
+        ``blade_allowed=False`` is a transit leg: the blade stays off whatever
+        the waypoint says.
+        """
         from ..models.tractor_control import TractorCommand
         from .mission_service import get_mission_service
         from .tractor_service import get_tractor_service
@@ -338,7 +396,7 @@ class NavigationService:
                     left_lever=left_lever,
                     right_lever=right_lever,
                     throttle=self.tractor_engine_throttle,
-                    blade_engaged=bool(waypoint.blade_on),
+                    blade_engaged=bool(waypoint.blade_on) and blade_allowed,
                 )
                 try:
                     await tractor.apply(cmd)

@@ -12,7 +12,10 @@ The latch itself is ``core.globals._safety_state["emergency_stop_active"]``
 independent states.
 """
 
+import asyncio  # noqa: E402
 import logging  # noqa: E402
+import threading  # noqa: E402
+from typing import Any  # noqa: E402
 
 from ..core.globals import _safety_state  # noqa: E402
 from .motor_authorization import MotorAuthorization  # noqa: E402
@@ -24,6 +27,13 @@ logger = logging.getLogger(__name__)
 # layer (resolved lazily); tests point this at a temporary database.
 _latch_store = None
 
+UNREADABLE_LATCH_REASON = "persisted latch unreadable"
+
+_latch_reason: str | None = None
+_persist_lock = threading.Lock()
+# The off-loop write started by the last latch edge; stop flows await it.
+_persist_future: asyncio.Future | None = None
+
 
 class EstopClearRefused(RuntimeError):
     """The latch may not be cleared while a stop-class interlock is still active."""
@@ -34,6 +44,11 @@ def estop_active() -> bool:
     return bool(_safety_state.get("emergency_stop_active", False))
 
 
+def latch_reason() -> str | None:
+    """Why the latch is set (None while clear)."""
+    return _latch_reason if estop_active() else None
+
+
 def _store():
     if _latch_store is not None:
         return _latch_store
@@ -42,30 +57,74 @@ def _store():
     return persistence
 
 
-def _persist_latch(active: bool, reason: str | None) -> None:
-    """Write the latch so a backend restart comes up in the same state.
+def _persist_latch(store: Any) -> None:
+    """Write the CURRENT latch state so a backend restart comes up in the same state.
 
-    Called only on a state change, after the in-memory latch is already set:
-    a database error is logged and must never stop a stop.
+    Writes what is true when it runs, not what was true when it was queued, so a
+    late write from the worker thread can never overwrite a newer state. Called
+    after the in-memory latch is set: a database error is logged and must never
+    stop a stop.
     """
+    with _persist_lock:
+        active = estop_active()
+        try:
+            store.save_estop_latch(active, _latch_reason if active else None)
+        except Exception:
+            logger.exception("E-stop: could not persist the latch (active=%s)", active)
+
+
+def _persist_latch_off_loop() -> None:
+    """Persist without blocking the event loop (the SQLite commit can take seconds).
+
+    With a running loop the write goes to a worker thread, started here at the
+    latch edge so no caller can forget it; ``latch_durable`` waits for it.
+    Without a loop (CLI, sync tests) it is written before returning.
+    """
+    global _persist_future
+    store = _store()  # resolved on the caller's thread
     try:
-        _store().save_estop_latch(active, reason)
-    except Exception:
-        logger.exception("E-stop: could not persist the latch (active=%s)", active)
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _persist_latch(store)
+        return
+    _persist_future = loop.run_in_executor(None, _persist_latch, store)
+
+
+async def latch_durable() -> None:
+    """Wait until the write started by the last latch edge has finished."""
+    fut = _persist_future
+    if fut is None or fut.done() or fut.get_loop() is not asyncio.get_running_loop():
+        return
+    await asyncio.shield(fut)
 
 
 def restore_latch() -> bool:
-    """Re-latch at startup if the previous process ended latched."""
+    """Re-latch at startup if the previous process ended latched.
+
+    Fails SAFE: no row means clear; a row that cannot be read or is not a
+    well-formed ``{"active": bool}`` means come up latched.
+    """
+    global _latch_reason
     try:
         saved = _store().load_estop_latch()
+        if saved is None:
+            return False
+        active = saved["active"]
+        if not isinstance(active, bool):
+            raise ValueError(f"latch row has a non-boolean 'active': {active!r}")
+        reason = saved.get("reason")
     except Exception:
-        logger.exception("E-stop: could not read the persisted latch; starting clear")
-        return False
-    if saved and saved.get("active"):
-        _safety_state["emergency_stop_active"] = False  # force the edge below
-        latch_estop(f"restored after restart ({saved.get('reason') or 'unknown'})")
+        logger.exception("E-stop: could not read the persisted latch; starting LATCHED")
+        _safety_state["emergency_stop_active"] = False  # force the edge: record the reason
+        latch_estop(UNREADABLE_LATCH_REASON)
         return True
-    return False
+    if not active:
+        return False
+    # Same state as before the restart: the stored row (and its reason) is left as it is.
+    _set_latch()
+    _latch_reason = reason or "unknown"
+    logger.warning("EMERGENCY STOP latch restored after restart (reason=%s)", _latch_reason)
+    return True
 
 
 def _halt_autonomy() -> None:
@@ -93,18 +152,10 @@ def _halt_autonomy() -> None:
         logger.exception("E-stop: could not halt AI navigation")
 
 
-def latch_estop(reason: str = "unknown") -> None:
-    """Set the latch and its RobotState label. Synchronous, no actuation.
-
-    Callers that stop hardware must call this BEFORE their first ``await`` so
-    no command can slip in between the decision to stop and the latch.
-    """
-    was_active = estop_active()
+def _set_latch() -> None:
+    """In-memory latch, autonomy halt and RobotState label. No I/O."""
     _safety_state["emergency_stop_active"] = True  # first: nothing may precede the latch
     _halt_autonomy()
-    if not was_active:
-        logger.warning("EMERGENCY STOP latched (reason=%s)", reason)
-        _persist_latch(True, reason)
     try:  # the label is cosmetic; it must never abort the caller's safing sequence
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -112,6 +163,28 @@ def latch_estop(reason: str = "unknown") -> None:
         get_robot_state_manager().get_state().navigation_mode = NavigationMode.EMERGENCY_STOP
     except Exception:
         logger.exception("E-stop: could not set the RobotState label")
+
+
+def latch_estop(reason: str = "unknown") -> None:
+    """Set the latch and its RobotState label. Synchronous, no actuation.
+
+    Callers that stop hardware must call this BEFORE their first ``await`` so
+    no command can slip in between the decision to stop and the latch.
+
+    The halt may cancel the task that is calling (a mission that raises its own
+    stop), so whatever the caller does next must not depend on that task
+    surviving its next ``await``: see ``TractorControlService.emergency_stop``.
+    On an edge the database write is started off the event loop; stop flows
+    ``await latch_durable()`` after the actuators are safe.
+    """
+    global _latch_reason
+    was_active = estop_active()
+    if not was_active:
+        _latch_reason = reason
+    _set_latch()
+    if not was_active:
+        logger.warning("EMERGENCY STOP latched (reason=%s)", reason)
+        _persist_latch_off_loop()
 
 
 def unlatch_estop() -> None:
@@ -123,7 +196,7 @@ def unlatch_estop() -> None:
     was_active = estop_active()
     _safety_state["emergency_stop_active"] = False
     if was_active:
-        _persist_latch(False, None)
+        _persist_latch(_store())  # synchronous: a clear is not time-critical
     try:
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -135,16 +208,34 @@ def unlatch_estop() -> None:
         logger.exception("E-stop clear: could not reset the RobotState label")
 
 
-async def trigger_emergency_stop(reason: str = "operator") -> None:
-    """Latch, then safe the tractor actuators."""
+async def trigger_emergency_stop(reason: str = "operator") -> dict[str, Any]:
+    """Latch, then safe the tractor actuators. Returns the tractor's safing result.
+
+    ``status`` is ``emergency_stop`` when every actuator was confirmed safe and
+    ``partial`` (with ``failed``) when one was not; the latch holds either way.
+    """
     latch_estop(reason)
     try:
         from ..services.tractor_service import get_tractor_service
 
         # Runs regardless of tractor.enabled: off/neutral is the safe direction.
-        await get_tractor_service().emergency_stop()
+        return await get_tractor_service().emergency_stop()
     except Exception:
         logger.exception("E-stop: tractor safing failed")
+        return {"status": "partial", "failed": ["tractor_service"]}
+    finally:
+        await latch_durable()
+
+
+def stop_failure_detail(result: dict[str, Any]) -> str | None:
+    """One operator-readable line when a stop was not fully confirmed, else None."""
+    if result.get("status") != "partial":
+        return None
+    failed = ", ".join(result.get("failed") or ["unknown"])
+    return (
+        f"Emergency stop latched, but not confirmed for: {failed}. "
+        "Treat the mower as still live and stop it at the machine."
+    )
 
 
 def clear_blockers() -> list[str]:

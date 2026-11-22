@@ -426,14 +426,27 @@ class PowerSensorInterface:
 
         try:
             ina_payload: dict[str, Any] | None = None
+            read_failed = False
 
             if self._ina_driver is not None:
                 try:
                     ina_payload = await self._ina_driver.read_power()
                 except Exception as exc:  # pragma: no cover - hardware dependent
                     logger.error("INA3221 read failed: %s", exc)
+                    read_failed = True
+
+            driver = self._ina_driver
+            if read_failed or (driver is not None and not getattr(driver, "last_read_ok", True)):
+                # The driver handed back its previous value: keep the reading we
+                # already have, with its original timestamp, and flag it.
+                if isinstance(self.last_reading, PowerReading):
+                    self.last_reading.stale = True
+                return self.last_reading
 
             reading = self._reading_from_payload(ina_payload)
+            read_ts = getattr(driver, "_last_read_ts", None)
+            if reading is not None and read_ts is not None:
+                reading.timestamp = datetime.fromtimestamp(read_ts, UTC)  # when it was measured
 
             if reading is None:
                 reading = self.last_reading

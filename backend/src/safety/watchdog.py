@@ -10,7 +10,7 @@ import logging  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Awaitable, Callable  # noqa: E402
 
-from .estop_handler import EstopHandler, estop_active, latch_estop  # noqa: E402
+from .estop_handler import EstopHandler, estop_active, latch_durable, latch_estop  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -72,5 +72,6 @@ class Watchdog:
                         await self._on_timeout()
                     except Exception:
                         logger.exception("Watchdog on_timeout callback failed")
+                await latch_durable()  # also with no callback, or one that failed
         finally:
             pass

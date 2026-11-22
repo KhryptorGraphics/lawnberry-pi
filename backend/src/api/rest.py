@@ -15,7 +15,7 @@ import uuid
 from email.utils import format_datetime, parsedate_to_datetime
 
 from ..core.persistence import persistence
-from ..safety.estop_handler import trigger_emergency_stop
+from ..safety.estop_handler import stop_failure_detail, trigger_emergency_stop
 from .routers import telemetry
 from .routers.auth import _resolve_manual_session
 
@@ -153,6 +153,13 @@ class ControlResponseV2(BaseModel):
     timestamp: str
 
 
+def _raise_if_stop_unconfirmed(result: dict[str, Any]) -> None:
+    """500 with the failed actuators when the latch is set but a write was not confirmed."""
+    detail = stop_failure_detail(result)
+    if detail:
+        raise HTTPException(status_code=500, detail=detail)
+
+
 @router.post("/control/emergency", response_model=ControlResponseV2, status_code=202)
 async def control_emergency_v2(body: Optional[dict] = None, request: Request = None):
     """Trigger emergency stop with immediate hardware shutdown"""
@@ -163,7 +170,7 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
 
     # Latch and safe every platform FIRST: a missing/invalid session below
     # must never prevent the stop.
-    await trigger_emergency_stop("control_emergency")
+    _raise_if_stop_unconfirmed(await trigger_emergency_stop("control_emergency"))
 
     payload = body or {}
     is_legacy = isinstance(payload, dict) and payload.get("command")
@@ -214,7 +221,7 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
 @router.post("/control/emergency-stop")
 async def control_emergency_stop_alias(request: Request = None):
     """Integration-friendly alias that always returns 200 and a simple flag."""
-    await trigger_emergency_stop("control_emergency_stop")
+    _raise_if_stop_unconfirmed(await trigger_emergency_stop("control_emergency_stop"))
     payload = {
         "emergency_stop_active": True,
         "motors_stopped": True,

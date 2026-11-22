@@ -807,6 +807,8 @@ class WebSocketHub:
                         "battery_current": getattr(power, "battery_current", None),
                         "battery_power": getattr(power, "battery_power", None),
                         "timestamp": getattr(power, "timestamp", None),
+                        # true = the INA3221 read failed; these are the last good values
+                        "stale": bool(getattr(power, "stale", False)),
                     }
                     if (
                         telemetry["battery"].get("voltage") is None

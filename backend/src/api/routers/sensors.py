@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ...core.globals import _debug_overrides
+from ...core.simulation import is_simulation_mode
 from ...services.websocket_hub import websocket_hub
 
 logger = logging.getLogger(__name__)
@@ -431,10 +432,17 @@ async def get_power_status() -> PowerSummary:
                 "battery_voltage": getattr(reading, "battery_voltage", None),
                 "battery_current": getattr(reading, "battery_current", None),
             }
+            payload["stale"] = bool(getattr(reading, "stale", False))
+        taken_at = getattr(reading, "timestamp", None)
         return PowerSummary(
             initialized=getattr(p, "status", None) is not None,
             running=True,
-            last_read_age_s=0.0,
+            # Age of the measurement itself: a failed read does not make it fresh.
+            last_read_age_s=(
+                round(max(0.0, (datetime.now(UTC) - taken_at).total_seconds()), 3)
+                if taken_at is not None
+                else None
+            ),
             last_reading=payload,
         )
     except Exception:
@@ -442,6 +450,12 @@ async def get_power_status() -> PowerSummary:
 
 
 # ----------------------- Debug Injection -----------------------
+
+
+def _require_simulation() -> None:
+    """The injection routes fake sensor readings: they do not exist on the real machine."""
+    if not is_simulation_mode():
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 class InjectToFRequest(BaseModel):
@@ -456,6 +470,7 @@ async def inject_tof(req: InjectToFRequest):
     This updates an in-memory override that SensorManager can read in future
     iterations. For now, we simply store and acknowledge for contract tests.
     """
+    _require_simulation()
     pos = req.position.lower()
     if pos not in {"left", "right"}:
         raise HTTPException(status_code=400, detail="position must be 'left' or 'right'")
@@ -497,6 +512,7 @@ class InjectTiltRequest(BaseModel):
 @router.post("/debug/sensors/inject-tilt")
 async def inject_tilt(req: InjectTiltRequest):
     """Debug-only: inject tilt (roll/pitch) to simulate IMU tilt event."""
+    _require_simulation()
     if req.roll_deg is not None:
         _debug_overrides["imu_roll_deg"] = float(req.roll_deg)
     if req.pitch_deg is not None:

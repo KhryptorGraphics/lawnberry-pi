@@ -19,6 +19,7 @@ from ...models.tractor_control import TractorCommand
 from ...safety.estop_handler import (
     EstopClearRefused,
     clear_emergency_stop,
+    stop_failure_detail,
     trigger_emergency_stop,
 )
 from ...services.tractor_service import get_tractor_service
@@ -126,8 +127,14 @@ async def tractor_emergency_stop() -> dict[str, Any]:
     """Disengage the blade and center/idle the drive immediately (always available).
 
     Latches the shared E-stop, so the legacy drive/blade routes refuse too.
+    Answers 500 (latch set, ``detail`` names the actuators) when a relay or
+    servo write could not be confirmed, so the dashboard never shows a stop
+    that did not fully happen as done.
     """
-    await trigger_emergency_stop("tractor_api")
+    result = await trigger_emergency_stop("tractor_api")
+    detail = stop_failure_detail(result)
+    if detail:
+        raise HTTPException(status_code=500, detail=detail)
     return {"status": "emergency_stop", "engine": get_tractor_service().state.engine.value}
 
 

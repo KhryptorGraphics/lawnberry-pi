@@ -77,6 +77,7 @@ class MissionService:
         ):
             raise ValueError("Mission is not running or does not exist.")
         self.mission_statuses[mission_id].status = "paused"
+        self._save_waypoint(self.mission_statuses[mission_id])
         if mission_id in self.mission_tasks:
             # Pausing is handled by the navigation service by changing the mode
             self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
@@ -89,17 +90,33 @@ class MissionService:
             raise ValueError("Mission is not paused or does not exist.")
         if estop_active():
             raise ValueError("Emergency stop active - clear it before resuming a mission.")
-        self.mission_statuses[mission_id].status = "running"
-
-        # The navigation service's execute_mission loop will continue
+        # A paused loop exits up to one control period later; two tasks must
+        # never drive the levers at once.
+        previous = self.mission_tasks.get(mission_id)
+        if previous is not None and not previous.done():
+            raise ValueError("Mission is still stopping - try again in a moment.")
+        mission = self.missions[mission_id]
+        status = self.mission_statuses[mission_id]
+        resume_index = status.current_waypoint_index or 0
+        # Every refusal comes before any state change.
+        blocker = self.nav_service.resume_transit_blocker(mission, resume_index)
+        if blocker:
+            raise ValueError(f"Cannot resume: {blocker}.")
+        status.status = "running"
         self.nav_service.navigation_state.navigation_mode = NavigationMode.AUTO
 
-        # Re-create a task to continue the mission from where it left off.
-        # The state is maintained in navigation_service.
-        mission = self.missions[mission_id]
-        task = asyncio.create_task(self.nav_service.execute_mission(mission))
+        # Continue at the saved waypoint, blade off until the mower is back on it.
+        task = asyncio.create_task(
+            self.nav_service.execute_mission(
+                mission, start_index=resume_index, blade_off_until_start=True
+            )
+        )
         self.mission_tasks[mission_id] = task
         task.add_done_callback(self._mission_completed_callback(mission_id))
+
+    def _save_waypoint(self, status: MissionStatus) -> None:
+        """Remember where the mission stopped, so a resume continues from there."""
+        status.current_waypoint_index = self.nav_service.navigation_state.current_waypoint_index
 
     def halt_for_estop(self) -> None:
         """Park every running mission; called synchronously from the E-stop latch.
@@ -112,6 +129,7 @@ class MissionService:
             if status.status != "running":
                 continue
             status.status = "paused"
+            self._save_waypoint(status)
             task = self.mission_tasks.get(mission_id)
             if task is not None and not task.done():
                 task.cancel()

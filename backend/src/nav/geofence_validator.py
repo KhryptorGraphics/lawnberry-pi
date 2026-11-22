@@ -77,4 +77,40 @@ def contains(shape: GeofenceShape, point: LatLng, use_buffer: bool = True) -> bo
     return poly.covers(SPoint(x, y))
 
 
-__all__ = ["GeofenceShape", "build_shape", "contains"]
+def transit_blocker(
+    boundaries: Sequence[Sequence[LatLng]],
+    exclusions: Sequence[Sequence[LatLng]],
+    start: LatLng,
+    end: LatLng,
+) -> str | None:
+    """Why the straight transit ``start`` -> ``end`` may not be driven; None when it may.
+
+    The whole segment must lie inside the union of the boundary polygons (as
+    drawn: no buffer, a buffer here would enlarge the allowed area) and must
+    not touch any exclusion zone.
+    """
+    from shapely.geometry import LineString, Polygon  # type: ignore
+    from shapely.geometry import Point as SPoint
+    from shapely.ops import unary_union  # type: ignore
+
+    olat, olon = start.latitude, start.longitude
+
+    def _poly(points: Sequence[LatLng]):
+        poly = Polygon([_to_xy(p.latitude, p.longitude, olat, olon) for p in points])
+        return poly if poly.is_valid else poly.buffer(0)
+
+    allowed = unary_union([_poly(b) for b in boundaries if len(b) >= 3])
+    if allowed.is_empty:
+        return "no usable mowing boundary"
+    a = _to_xy(start.latitude, start.longitude, olat, olon)
+    b = _to_xy(end.latitude, end.longitude, olat, olon)
+    path = SPoint(a) if a == b else LineString([a, b])
+    if not allowed.covers(path):
+        return "the transit to the saved waypoint leaves the mowing boundary"
+    for zone in exclusions:
+        if len(zone) >= 3 and _poly(zone).intersects(path):
+            return "the transit to the saved waypoint crosses an exclusion zone"
+    return None
+
+
+__all__ = ["GeofenceShape", "build_shape", "contains", "transit_blocker"]

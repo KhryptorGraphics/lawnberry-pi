@@ -5,6 +5,14 @@ path-based overrides and exemptions. Defaults are conservative and
 configurable via environment variables so production can tune without
 code changes.
 
+Safe-direction routes (E-stop, stop-engine, revoke, starter release) are never
+rate limited, whatever the configuration: there is no physical E-stop on this
+machine, so a 429 on one of them is a stop that did not happen.
+
+Each path override has its OWN bucket per client, so driving (lever writes,
+the starter keepalive) can neither be starved by, nor starve, the rest of the
+dashboard's requests.
+
 Notes:
 - In-memory store suitable for single-process deployment on Pi.
 - Hooks defined to plug a distributed backend (e.g., Redis) if needed.
@@ -21,6 +29,19 @@ from dataclasses import dataclass
 from fastapi import FastAPI, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
+
+# Never rate limited, and not configurable. Exact paths (the mower's stop routes
+# and their aliases that still exist); a prefix would also exempt e.g. the clear.
+SAFE_DIRECTION_PATHS = frozenset(
+    {
+        "/api/v2/tractor/emergency-stop",
+        "/api/v2/control/emergency",
+        "/api/v2/control/emergency-stop",
+        "/api/v2/tractor/stop-engine",
+        "/api/v2/tractor/revoke",
+        "/api/v2/tractor/starter/stop",
+    }
+)
 
 
 @dataclass
@@ -50,14 +71,16 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
-        if self._is_exempt(path):
+        if path.rstrip("/") in SAFE_DIRECTION_PATHS or self._is_exempt(path):
             return await call_next(request)
 
         client_key = self._client_key(request)
         rate, burst = self._rate, self._burst
         override = self._match_override(path)
         if override is not None:
-            rate, burst = override
+            # One bucket per (client, override): its allowance is its own.
+            prefix, rate, burst = override
+            client_key = f"{client_key}|{prefix}"
 
         allowed, retry_after = await self._consume_token(client_key, rate, burst)
         if not allowed:
@@ -71,11 +94,13 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
     def _is_exempt(self, path: str) -> bool:
         return any(path.startswith(p) for p in self._exempt)
 
-    def _match_override(self, path: str) -> tuple[float, int] | None:
-        for prefix, rate, burst in self._overrides:
-            if path.startswith(prefix):
-                return (max(0.1, float(rate)), max(1, int(burst)))
-        return None
+    def _match_override(self, path: str) -> tuple[str, float, int] | None:
+        """The longest matching override prefix, so a specific one beats a general one."""
+        matches = [o for o in self._overrides if path.startswith(o[0])]
+        if not matches:
+            return None
+        prefix, rate, burst = max(matches, key=lambda o: len(o[0]))
+        return (prefix, max(0.1, float(rate)), max(1, int(burst)))
 
     def _client_key(self, request: Request) -> str:
         # Prefer explicit client id, fall back to remote IP
@@ -133,16 +158,20 @@ def register_global_rate_limiter(app: FastAPI) -> None:
             except Exception:
                 continue
 
-    # Ensure the E-stop and the starter hold are never starved by the default bucket.
+    # Driving allowances, each in its own bucket (the stop routes are not here:
+    # SAFE_DIRECTION_PATHS are exempt outright). Tune with GLOBAL_RATE_LIMIT_OVERRIDES.
     manual_overrides = [
-        ("/api/v2/control/emergency", 5.0, 12),
+        # Lever, throttle, blade, authorize, state: the dashboard coalesces to one
+        # write per 650 ms per channel, three channels, plus neutral retries.
+        ("/api/v2/tractor", 10.0, 30),
         # Starter hold keepalive arrives every ~250 ms; the default 2 req/s bucket
         # would starve it and the deadman would cut every crank short.
         ("/api/v2/tractor/starter", 10.0, 30),
     ]
     for prefix, rate_override, burst_override in manual_overrides:
         if not any(existing_prefix == prefix for existing_prefix, *_ in overrides):
-            overrides.append((prefix, rate_override, burst_override))
+            # An allowance, never a restriction: not below the general limit.
+            overrides.append((prefix, max(rate_override, rate), max(burst_override, burst)))
 
     camera_overrides = [
         ("/api/v2/camera/status", 12.0, 36),

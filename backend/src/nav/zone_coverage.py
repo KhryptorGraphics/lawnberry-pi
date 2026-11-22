@@ -32,6 +32,37 @@ def _ring_latlng(zone: dict) -> list[tuple[float, float]]:
     ]
 
 
+def load_zone_rings(
+    data_dir: str | None = None,
+) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:
+    """(boundary rings, exclusion rings) as (lat, lng) from the operator's saved map.
+
+    Both lists are empty when nothing is saved. Anything it cannot fully read
+    raises, so a zone is never silently dropped: an unreadable file, a boundary
+    or exclusion zone without a usable ring, or geometry in the legacy
+    ``boundaries`` / ``exclusion_zones`` sections (which the maps route still
+    stores but whose coordinate order is not defined). The caller decides, and
+    for a safety check that means refuse.
+    """
+    path = _config_path(data_dir)
+    if not path.exists():
+        return [], []
+    config = json.loads(path.read_text())
+    for legacy in ("boundaries", "exclusion_zones"):
+        if config.get(legacy):
+            raise ValueError(f"the saved map has geometry under '{legacy}', which is not read")
+    rings: dict[str, list[list[tuple[float, float]]]] = {"boundary": [], "exclusion": []}
+    for zone in config.get("zones") or []:
+        kind = zone.get("zone_type")
+        if kind not in rings:
+            continue
+        ring = _ring_latlng(zone)
+        if len(ring) < 3:
+            raise ValueError(f"{kind} zone {zone.get('zone_id')!r} has no usable polygon")
+        rings[kind].append(ring)
+    return rings["boundary"], rings["exclusion"]
+
+
 def waypoints_from_map_config(
     zone_ids: list[str] | None = None,
     *,

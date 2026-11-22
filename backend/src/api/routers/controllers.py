@@ -1,8 +1,9 @@
 """Controller status (v2): the two controllers, their heartbeat, and INA3221 channel detail.
 
-Read-only. ``GET /controllers`` returns the same payload the
-``telemetry.controllers`` WebSocket topic carries. Nothing here commands an
-output; see ``services/controller_link_service.py``.
+``GET /controllers`` returns the same payload the ``telemetry.controllers``
+WebSocket topic carries. ``POST /controllers/rearm`` clears the reported
+failover latch and nothing else. Nothing here commands an output; see
+``services/controller_link_service.py``.
 """
 
 from __future__ import annotations
@@ -11,14 +12,22 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from ...core.simulation import is_simulation_mode
 from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
-from ...models.controller_link import ControllersStatus, PowerChannel, PowerChannels
+from ...models.controller_link import (
+    ControllersStatus,
+    FailoverState,
+    PeerStatus,
+    PowerChannel,
+    PowerChannels,
+)
 from ...models.sensor_data import SensorStatus
 from ...services.controller_link_service import get_controller_link_service
 from ...services.websocket_hub import websocket_hub
+from ..deps import require_operator_auth
 
 router = APIRouter()
 
@@ -27,6 +36,41 @@ router = APIRouter()
 async def controllers_status() -> ControllersStatus:
     """Local controller, peer, heartbeat, failover state, multiplexer, relays, HaLow."""
     return get_controller_link_service().status()
+
+
+class RearmBody(BaseModel):
+    operator_confirmed: bool
+
+
+@router.post(
+    "/controllers/rearm",
+    response_model=ControllersStatus,
+    dependencies=[Depends(require_operator_auth)],
+)
+async def controllers_rearm(body: RearmBody) -> ControllersStatus:
+    """Clear the reported failover latch after a deliberate operator confirmation.
+
+    The service is observe-only, so this changes what is displayed and nothing
+    on the machine. 409 while the peer is still lost (or the heartbeat is not
+    configured); 200 with the current status when there is nothing latched.
+    """
+    if not body.operator_confirmed:
+        raise HTTPException(status_code=400, detail="operator_confirmed must be true")
+    service = get_controller_link_service()
+    status = service.status()
+    if status.peer.status is PeerStatus.NOT_CONFIGURED:
+        raise HTTPException(status_code=409, detail="The controller heartbeat is not configured.")
+    if status.failover.state is not FailoverState.FAULT_LATCHED:
+        return status  # nothing to clear
+    if not service.rearm(operator_confirmed=True):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Cannot re-arm: the peer controller is still lost or does not hear this one. "
+                + (status.peer.detail or "")
+            ).strip(),
+        )
+    return service.status()
 
 
 def power_channels(manager: Any | None, simulated: bool) -> PowerChannels:
@@ -44,6 +88,12 @@ def power_channels(manager: Any | None, simulated: bool) -> PowerChannels:
         state, detail = "unavailable", "The INA3221 is not online."
     elif reading is None or read_ts is None:
         state, detail = "unavailable", "No power reading has been taken yet."
+    elif getattr(reading, "stale", False):
+        state = "unavailable"
+        detail = (
+            f"The last INA3221 read failed; the last good reading is "
+            f"{time.time() - read_ts:.0f} s old."
+        )
     else:
         state, detail = ("simulated" if simulated else "real"), None
     live = state != "unavailable"

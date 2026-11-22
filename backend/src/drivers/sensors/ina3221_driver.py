@@ -113,6 +113,9 @@ class INA3221Driver(HardwareDriver):
                 setattr(self._cfg, f"shunt_ohms_ch{ch}", val)
         self._last_power: dict[str, float] | None = None
         self._last_read_ts: float | None = None
+        # False after a read that returned the previous value because the bus
+        # read failed; ``_last_read_ts`` then still says when that value was taken.
+        self.last_read_ok: bool = False
         self._cycle: int = 0  # retained for SIM_MODE behaviour
 
     async def initialize(self) -> None:  # noqa: D401
@@ -164,8 +167,10 @@ class INA3221Driver(HardwareDriver):
                 "battery_current_amps": round(battery_current, 2),
             }
             self._last_read_ts = time.time()
+            self.last_read_ok = True
             return self._last_power
 
+        self.last_read_ok = False  # until this read has actually succeeded
         try:
             from smbus2 import SMBus  # type: ignore
         except Exception:
@@ -210,6 +215,7 @@ class INA3221Driver(HardwareDriver):
                     k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.items()
                 }
                 self._last_read_ts = time.time()
+                self.last_read_ok = True
             return self._last_power
         except Exception:
             return self._last_power

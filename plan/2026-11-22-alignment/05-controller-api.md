@@ -17,7 +17,8 @@ Simulation only: nothing here has run on the mower.
 | WebSocket | Topic `telemetry.controllers` on `/api/v2/ws/telemetry`. |
 | Topic rate | One message every 1.0 s, whatever cadence the client has set (the hub cadence is 1 to 10 Hz; this topic does not follow it). |
 | Topic payload | `data` is exactly the body of `GET /api/v2/controllers`. |
-| Write routes | None. There is no re-arm, failover or relay route. |
+| REST | `POST /api/v2/controllers/rearm`: clears the reported failover latch (section 8). |
+| Write routes | Only the re-arm above. There is no failover or relay route. |
 
 Subscribe like every other topic: send `{"type": "subscribe", "topic": "telemetry.controllers"}`.
 Messages arrive in the standard envelope (section 5).
@@ -39,8 +40,9 @@ Messages arrive in the standard envelope (section 5).
    a stuck relay, a jammed linkage and a controller that hangs while still sending heartbeats are
    not detected by anything here.
 5. **`fault_latched` does not clear when the peer returns.** `peer.status` goes back to `ok` while
-   `failover.state` stays `fault_latched`. That is the documented behaviour. In this phase the
-   latch is held in memory and there is no route to clear it (see section 8).
+   `failover.state` stays `fault_latched`. That is the documented behaviour. The latch is held
+   in memory and is cleared only by `POST /api/v2/controllers/rearm` (section 8), which the
+   backend refuses while the peer is still lost.
 
 ## 3. `GET /api/v2/controllers`: fields
 
@@ -964,16 +966,26 @@ and address (6).
 
 ## 8. Known limits of this phase
 
-- No route clears a latched fault. `ControllerLinkService.rearm()` exists and is tested, but it is
-  not exposed over HTTP: a re-arm control that gates nothing would mislead the operator. Until it
-  is exposed, a latched state lasts until the backend restarts. Restarting the backend on the
-  mower needs physical access (`01-requirements-register.md` HLW-05), so do not offer "restart"
-  as the way to clear it.
+- `POST /api/v2/controllers/rearm` clears a latched fault. Body: `{"operator_confirmed": true}`.
+  The service is observe-only, so the route changes the reported state and nothing on the
+  machine: label the control as clearing the displayed fault, not as re-arming an output.
+
+  | Response | When |
+  |---|---|
+  | 200, body as `GET /api/v2/controllers` | The latch was cleared (`failover.state` is `peer_validated`), or nothing was latched. |
+  | 400 | `operator_confirmed` is `false`. |
+  | 409, `detail` is a sentence | The peer is still lost or does not hear this controller, or the heartbeat is not configured. The latch stays. |
+  | 422 | The body is missing or malformed. |
+
+  Each controller holds its own latch: call the route on each backend. Do not offer "restart the
+  backend" as the way to clear it; that needs physical access (`01-requirements-register.md`
+  HLW-05).
 - The latch is in memory. The documents require it to survive a reboot.
 - One 600 ms gap in the heartbeat latches the displayed state on both controllers, and it then
-  stays latched (previous point). Whether to expose a re-arm route is an open decision.
+  stays latched until the re-arm route is called.
 - If the heartbeat socket cannot be opened at start (for example the interface is not up yet),
-  `heartbeat.state` is `error` and the bind is not retried.
+  `heartbeat.state` is `error` and the bind is retried in the background (after 1 s, then
+  doubling up to 30 s) until it succeeds.
 - `halow` is a fixed "unavailable" block until the HaLow link service is merged. Its `links.local`
   and `links.peer` objects already have that service's field names.
 - The backend on the Libre Alta is assumed to be this same service with `role: backup`; that has

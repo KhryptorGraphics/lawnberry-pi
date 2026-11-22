@@ -239,7 +239,8 @@ async def test_emergency_stop_survives_one_bad_channel():
     s._pca9685 = _FaultyPCA9685(fail_channels={s.left_lever.cal.channel})
 
     r = await s.emergency_stop()
-    assert r["status"] == "emergency_stop"
+    # The latch holds, but the stop is reported as not fully confirmed.
+    assert r["status"] == "partial" and r["failed"] == ["left_lever"]
     assert s.state.emergency_stop_active is True
     assert s.state.authorized is False
     assert s.state.blade_engaged is False  # GPIO relay, unaffected by I2C fault

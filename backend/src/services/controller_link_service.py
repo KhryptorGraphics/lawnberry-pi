@@ -137,6 +137,8 @@ class ControllerLinkService:
         self._udp: asyncio.DatagramTransport | None = None
         self._task: asyncio.Task | None = None
         self._error: str | None = None
+        # First wait before a failed socket bind is tried again (doubles, capped).
+        self.bind_retry_s = 1.0
         self._sup: PeerSupervisor | None = None
         self._sim_peer: PeerSupervisor | None = None
         self.sim_peer_silent = False  # tests: stop the simulated peer's heartbeats
@@ -167,9 +169,26 @@ class ControllerLinkService:
         self._send = send
 
     async def start(self) -> None:
-        """Open the UDP socket and start sending. Does nothing unless fully configured."""
+        """Open the UDP socket and start sending. Does nothing unless fully configured.
+
+        A bind that fails (typically the interface is not up yet at boot) is
+        retried in the background with backoff instead of giving up for the
+        life of the process.
+        """
         if not self.configured or self._task is not None:
             return
+        self._task = asyncio.create_task(self._run(await self._bind()))
+
+    async def _run(self, bound: bool) -> None:
+        delay = self.bind_retry_s
+        while not bound:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30.0)
+            bound = await self._bind()
+        await self._send_loop()
+
+    async def _bind(self) -> bool:
+        """One attempt to open the heartbeat socket. False (with ``_error`` set) on failure."""
         service = self
 
         class _Receiver(asyncio.DatagramProtocol):
@@ -183,12 +202,13 @@ class ControllerLinkService:
             )
         except OSError as exc:
             self._error = f"cannot bind {self.local_address}:{self.port}: {exc}"
-            logger.error("Controller link: %s", self._error)
-            return
+            logger.error("Controller link: %s (will retry)", self._error)
+            return False
         udp, peer = self._udp, (self.peer_address, self.port)
         self.attach_transport(lambda data: udp.sendto(data, peer))
-        self._task = asyncio.create_task(self._send_loop())
+        self._error = None
         logger.info("Controller link heartbeat started (%s, peer %s:%s)", self.transport, *peer)
+        return True
 
     async def stop(self) -> None:
         """Stop sending and close the socket."""
