@@ -1,26 +1,26 @@
 """Job history: one record per mission run, kept in ``job_history_v2.json``.
 
-``MissionService`` keeps missions in memory only and nothing stores a finished
-run, so this recorder polls it every 2 s through ``current_mission_service()``
-and its public attributes, read only. It never calls into the mission service
-beyond reading, and never commands anything.
+``MissionService`` keeps missions in memory only and nothing stores a finished run, so
+this recorder keeps them. It listens to the mission lifecycle events
+(``mission_service.add_mission_listener``: started, paused, resumed, completed, aborted,
+failed), so a run that starts and ends between two looks is still recorded, with the time
+it really ended. It never commands anything and never raises into the mission path: the
+listener only updates in-memory lists; the file is written afterwards by the recorder's
+own task.
 
-A mission is tracked from the first poll that sees it ``running`` or
-``paused`` (a pause and resume is still one run). It is recorded once, when it
-reaches ``completed``/``aborted``/``failed``, or as ``unknown`` if it
-disappears while tracked. Consequences of polling:
+A mission is tracked from its first ``started``/``resumed``/``paused`` event (a pause and
+resume is still one run) and recorded once, at ``completed``/``aborted``/``failed``.
 
-* A start the mission service refuses removes the mission at once, so the
-  recorder may never see it. That is correct: it did not run.
-* A run that starts and ends between two polls is not seen either, and
-  ``ended_at_utc`` is the poll that saw the end (up to 2 s late). A completion
-  callback in MissionService would close both gaps.
-* ``waypoints_reached`` is the highest index seen: the status's
-  ``current_waypoint_index``, or the navigation state's while that mission is
-  the one driving (the status copy is only refreshed when someone asks for it).
+``poll()`` stays as a safety net, every ``interval_s`` (read only, in memory): it tracks a
+mission that was already running when the recorder started, records one that vanished
+while tracked as ``unknown``, and retries a save that failed. A start the mission service
+refuses removes the mission at once and never emits ``started``: it did not run.
 
-Distance is stored as null: navigation exposes only a process-lifetime GPS
-odometer, not a per-run figure.
+``waypoints_reached`` is the highest index seen: the status's ``current_waypoint_index``
+(an event carries it), or the navigation state's while that mission is the one driving.
+
+Distance is stored as null: navigation exposes only a process-lifetime GPS odometer, not
+a per-run figure.
 """
 
 from __future__ import annotations
@@ -33,6 +33,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..services.mission_service import (
+    MissionEvent,
+    add_mission_listener,
+    remove_mission_listener,
+)
 from .schedule_runner import StoreError, iso, load_json, parse_utc, save_json
 
 logger = logging.getLogger(__name__)
@@ -78,6 +83,8 @@ class HistoryRecorder:
         self._active: dict[str, dict[str, Any]] = {}
         self._pending: list[dict[str, Any]] = []  # finished, not yet saved
         self._task: asyncio.Task | None = None
+        self._dirty = asyncio.Event()  # a record is waiting to be saved
+        self.method = "events"  # what feeds the recorder; poll() is only the safety net
 
     @property
     def running(self) -> bool:
@@ -85,9 +92,11 @@ class HistoryRecorder:
 
     async def start(self) -> None:
         if not self.running:
+            add_mission_listener(self.on_event)
             self._task = asyncio.create_task(self._run(), name="history-recorder")
 
     async def stop(self) -> None:
+        remove_mission_listener(self.on_event)
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -97,13 +106,51 @@ class HistoryRecorder:
     async def _run(self) -> None:
         while True:
             try:
-                self.poll(datetime.now(UTC))
+                self.poll(datetime.now(UTC), save=False)
+                await self.flush()
             except Exception:
                 logger.exception("Job history poll failed")
-            await asyncio.sleep(self.interval_s)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._dirty.wait(), timeout=self.interval_s)
+            self._dirty.clear()
 
-    def poll(self, now_utc: datetime) -> list[dict[str, Any]]:
-        """Track active missions and return the records finished at this poll."""
+    def on_event(self, event: MissionEvent) -> None:
+        """A mission lifecycle event. In-memory only: no file I/O, nothing that can wait."""
+        service = self._getter()
+        if service is None:
+            return
+        mission_id = event.mission_id
+        track = self._active.get(mission_id)
+        if event.kind in ("started", "resumed", "paused"):
+            if track is None:
+                track = self._active[mission_id] = self._begin(service, mission_id, event.at)
+            track["waypoints_reached"] = max(track["waypoints_reached"], event.waypoint_index or 0)
+        elif track is not None and event.kind in FINISHED:
+            del self._active[mission_id]
+            status = service.mission_statuses.get(mission_id)
+            self._pending.append(self._finish(track, event.at, event.kind, status))
+            self._dirty.set()
+
+    async def flush(self) -> None:
+        """Write the finished records; the file is read and written off the event loop."""
+        if not self._pending:
+            return
+        batch, self._pending = self._pending, []
+        try:
+            await asyncio.to_thread(self._write, batch)
+        except StoreError:
+            logger.exception("Job history not saved; retrying")
+            self._pending = batch + self._pending
+
+    @staticmethod
+    def _write(batch: list[dict[str, Any]]) -> None:
+        save_json(HISTORY_FILE, (load_history() + batch)[-HISTORY_MAX:])
+
+    def poll(self, now_utc: datetime, save: bool = True) -> list[dict[str, Any]]:
+        """Track active missions and return the records finished at this poll.
+
+        ``save=False`` leaves the records pending for ``flush()`` (the recorder's task).
+        """
         now = now_utc.astimezone(UTC)
         service = self._getter()
         finished = []
@@ -122,7 +169,7 @@ class HistoryRecorder:
             for mission_id in [m for m in self._active if m not in statuses]:
                 finished.append(self._finish(self._active.pop(mission_id), now, "unknown", None))
         self._pending += finished
-        if self._pending:
+        if self._pending and save:
             try:
                 history = load_history() + self._pending
                 save_json(HISTORY_FILE, history[-HISTORY_MAX:])

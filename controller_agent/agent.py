@@ -5,6 +5,11 @@ says it would do (``outputs.fault_response``) and commands nothing.
 
 One thread, one UDP socket. Intervals use the monotonic clock; the wall clock
 appears only as a label in the status file and the log.
+
+The fault latch is kept in ``LATCH_FILE`` in the status directory, written
+atomically on every latch edge (set or cleared), with the Pi's rules: the
+in-memory latch comes first and a write error is logged and never prevents it;
+no file means clear; an unreadable or malformed file means come up LATCHED.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ from .protocol import (
 STATUS_FILE = "status.json"
 REARM_REQUEST_FILE = "rearm-request.json"
 REARM_RESULT_FILE = "rearm-result.json"
+LATCH_FILE = "fault-latch.json"  # {"active": bool, "reason": str | null}
+UNREADABLE_LATCH_REASON = "persisted latch unreadable"  # the same words as the Pi
 
 BIND_RETRY_FIRST_MS = 1000  # doubles after every failed bind
 BIND_RETRY_MAX_MS = 5000
@@ -95,11 +102,49 @@ class Agent:
         self._send_failures = 0
         self._bind_delay_ms = BIND_RETRY_FIRST_MS
         self._next_bind_ms = now
-        self._seen_state = self.sup.state
+        self._seen_state = self.sup.state  # before the restore, so a restored latch is an edge
         self._seen_peer = self.sup.peer_status(now)
         self._status_due_ms = now
         self._log_last: dict[str, int] = {}
         self._log_suppressed: dict[str, int] = {}
+        self._latch_path = os.path.join(cfg.status_dir, LATCH_FILE)
+        self._latch_saved = self._restore_latch(now)
+
+    # -- persisted fault latch -------------------------------------------------------
+    def _restore_latch(self, now: int) -> tuple[bool, str | None] | None:
+        """Come up latched if the previous run ended latched. Returns what the file holds.
+
+        Fails SAFE: no file means clear; a file that cannot be read or is not a
+        well-formed ``{"active": bool}`` means latched, and None so it is rewritten.
+        """
+        try:
+            with open(self._latch_path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            active = saved["active"]
+            if not isinstance(active, bool):
+                raise ValueError(f"non-boolean 'active': {active!r}")
+            reason = saved.get("reason")
+        except FileNotFoundError:
+            return (False, None)
+        except Exception as exc:  # OSError, bad JSON, wrong shape: all fail safe
+            self.sup.latch(UNREADABLE_LATCH_REASON, now)
+            self.log("latch_unreadable", path=self._latch_path, error=repr(exc))
+            return None
+        if active:
+            self.sup.latch(reason if isinstance(reason, str) and reason else "unknown", now)
+            self.log("latch_restored", reason=self.sup.fault_reason)
+        return (active, self.sup.fault_reason)
+
+    def _save_latch(self) -> None:
+        """Write the latch on an edge (set or cleared). Never raises; errors are logged."""
+        view = (self.sup.state is State.FAULT_LATCHED, self.sup.fault_reason)
+        if view == self._latch_saved:
+            return
+        self._latch_saved = view
+        try:
+            write_json_atomic(self._latch_path, {"active": view[0], "reason": view[1]})
+        except Exception as exc:
+            self.log("latch_write_failed", path=self._latch_path, error=repr(exc))
 
     # -- logging ---------------------------------------------------------------------
     def log(self, event: str, *, repeating: bool = False, **fields: Any) -> None:
@@ -226,6 +271,7 @@ class Agent:
                 reason=self.sup.fault_reason,
             )
             self._seen_state = state
+            self._save_latch()
             if state is State.FAULT_LATCHED:
                 self.would_do = outputs.fault_response(self.sup.fault_reason or "unknown")
                 for action in self.would_do:

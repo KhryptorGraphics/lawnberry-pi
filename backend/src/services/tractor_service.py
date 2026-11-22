@@ -47,7 +47,7 @@ from typing import Any
 
 import yaml
 
-from ..drivers.actuators import RelayActuator, ServoActuator, ServoCalibration
+from ..drivers.actuators import ServoActuator, ServoCalibration
 from ..drivers.actuators.pca9685_driver import PCA9685Driver
 from ..models.tractor_control import (
     LEVER_NEUTRAL_EPS,
@@ -61,9 +61,6 @@ from ..models.tractor_control import (
 from ..safety.estop_handler import (
     estop_active,
     halt_autonomy,
-    latch_durable,
-    latch_estop,
-    run_to_completion,
     unlatch_estop,
 )
 from ..safety.tractor_safety_monitor import unmonitored_tilt
@@ -74,6 +71,9 @@ from .tractor_gates import (
     STOP_NOT_CONFIRMED,
     build_gates,
 )
+from .tractor_starter import TractorStarterMixin
+from .tractor_stop import SERVOS, TractorStopMixin
+from .tractor_wiring import i2c_bus_fault, make_relay
 
 __all__ = [
     "ALL_COMMANDS",
@@ -88,7 +88,6 @@ logger = logging.getLogger(__name__)
 
 NON_FINITE = "command is not a finite number"
 STOP_REQUESTED = "a stop was requested"
-SERVOS = ("left_lever", "right_lever", "throttle")
 # Throttle at or below this is idle (1 % of travel). Tune on the machine.
 THROTTLE_IDLE_EPS = 0.01
 
@@ -118,8 +117,12 @@ def _servo_cal(raw: dict | None, channel: int, bidirectional: bool) -> ServoCali
     )
 
 
-class TractorControlService:
+class TractorControlService(TractorStopMixin, TractorStarterMixin):
     """Actuation + interlock coordinator for the zero-turn mower.
+
+    The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the
+    press-and-hold starter in ``tractor_starter.TractorStarterMixin`` (moved out
+    unchanged for the file-size limit); the state they work on is set up here.
 
     Every accepted actuation notifies an optional ``on_change`` callback
     (see ``_notify``) so the W1 capture service can log ``commands.jsonl``
@@ -129,8 +132,10 @@ class TractorControlService:
 
     def __init__(self, config: dict[str, Any] | None = None):
         cfg = config if config is not None else _load_tractor_config()
-        self.enabled = bool(cfg.get("enabled", False))
         self._pca9685 = PCA9685Driver(cfg.get("pca9685", {}) or {})
+        # The servo board's bus (config/tractor.yaml pca9685.bus); checked in initialize().
+        self.servo_bus = int((cfg.get("pca9685", {}) or {}).get("bus", 1))
+        self.i2c_fault: str | None = None
 
         # PCA9685 channels are 0-indexed.
         act = cfg.get("actuators", {}) or {}
@@ -141,15 +146,17 @@ class TractorControlService:
         relays = cfg.get("relays", {}) or {}
         starter_cfg = relays.get("starter", {}) or {}
         blade_cfg = relays.get("blade_pto", {}) or {}
-        self.starter = RelayActuator(
-            "starter", int(starter_cfg.get("gpio", 5)), bool(starter_cfg.get("active_high", True))
-        )
-        self.blade_pto = RelayActuator(
-            # Default moved off GPIO 6 (spec/hardware.yaml: ToF Left Interrupt) to GPIO 26.
-            "blade_pto",
-            int(blade_cfg.get("gpio", 26)),
-            bool(blade_cfg.get("active_high", True)),
-        )
+        # No default pins: an unassigned relay never opens a GPIO (tractor_wiring).
+        self.starter = make_relay("starter", starter_cfg)
+        self.blade_pto = make_relay("blade_pto", blade_cfg)
+        self.unassigned_relays = {
+            r.name: r for r in (self.starter, self.blade_pto) if hasattr(r, "fault")
+        }
+        # Enforced on a real machine only: simulation drives no GPIO at all.
+        self.not_wired = {n: r.fault for n, r in self.unassigned_relays.items() if not r.simulated}
+        # The platform is not enabled while a relay it would drive has no pin.
+        self.configured_enabled = bool(cfg.get("enabled", False))
+        self.enabled = self.configured_enabled and not self.not_wired
         # Press-and-hold starter limits (seconds). Tune on the machine.
         self.crank_max_s = float(starter_cfg.get("max_crank_s", 5.0))
         self.crank_keepalive_timeout_s = float(starter_cfg.get("keepalive_timeout_s", 0.6))
@@ -232,81 +239,6 @@ class TractorControlService:
             return 0.0
         return max(0.0, self.crank_rest_s - (self._clock() - self._crank_ended_at))
 
-    # ------------------------- stop bookkeeping -------------------------
-
-    @property
-    def stop_unconfirmed(self) -> bool:
-        """True while a stop has not been confirmed for every output it wrote."""
-        return bool(self._unconfirmed)
-
-    @property
-    def stop_pending(self) -> bool:
-        """A stop is running or unconfirmed: no motion command is accepted."""
-        return self._stops_running > 0 or bool(self._unconfirmed)
-
-    def _begin_stop(self) -> None:
-        """A stop was requested. Synchronous: call before the first ``await``.
-
-        From here neutral/idle is the only pulse the writer will put on the
-        three channels (a queued motion pulse is superseded), and a command
-        already in flight sees the new epoch and re-asserts neutral.
-        """
-        self._stops_running += 1
-        self._stop_epoch += 1
-        hold = getattr(self._pca9685, "hold", None)  # a test double has no write queue
-        for name, us in self._safe_us.items() if hold else ():
-            hold(getattr(self, name).cal.channel, us)
-
-    def _end_stop(self, failed: list[str]) -> None:
-        self._stops_running -= 1
-        self._unconfirmed.update(failed)
-        if failed:
-            self._touch()
-            try:
-                if self._retry_task is None or self._retry_task.done():
-                    self._retry_task = asyncio.get_running_loop().create_task(self._retry_stop())
-            except RuntimeError:  # no loop: the next stop request retries
-                pass
-        self._confirmed()
-
-    def _confirmed(self, name: str | None = None) -> None:
-        """``name`` was written safe (by anyone); drop the holds once no stop is pending."""
-        if name in self._unconfirmed:
-            self._unconfirmed.discard(name)
-            self._touch()
-            if not self._unconfirmed:
-                logger.warning("Tractor stop CONFIRMED: every output a stop wrote is safe")
-        if not self.stop_pending and hasattr(self._pca9685, "release"):
-            self._pca9685.release()
-
-    async def _retry_stop(self) -> None:
-        """Keep re-asserting an unconfirmed stop until it lands; bounded."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.stop_retry_max_s
-        while self._unconfirmed and loop.time() < deadline:
-            await asyncio.sleep(self.stop_retry_interval_s)
-            names = sorted(self._unconfirmed)
-            if not names:
-                break
-            logger.error("Tractor stop still NOT CONFIRMED for: %s; retrying", ", ".join(names))
-            if "starter" in names and self._guarded("starter", lambda: self.starter.set(False), []):
-                self._confirmed("starter")
-            if "blade_pto" in names:
-                self._blade_off([])
-            await self._servos_neutral(tuple(n for n in names if n in SERVOS))
-        if self._unconfirmed:
-            logger.error(
-                "Tractor stop NOT CONFIRMED after %.0f s of retries for: %s. Motion stays "
-                "refused; stop the mower at the machine.",
-                self.stop_retry_max_s,
-                ", ".join(sorted(self._unconfirmed)),
-            )
-
-    def _blade_off(self, failed: list[str]) -> None:
-        if self._guarded("blade_pto", lambda: self.blade_pto.set(False), failed):
-            self.state.blade_engaged = False
-            self._confirmed("blade_pto")
-
     # ----------------------------- interlocks -----------------------------
 
     def tilt_status(self) -> TiltStatus:
@@ -361,6 +293,9 @@ class TractorControlService:
     async def initialize(self) -> None:
         # Bring the PCA9685 up first so the parking commands below actually reach it.
         await self._pca9685.initialize()
+        self.i2c_fault = i2c_bus_fault(self.servo_bus)
+        if self.i2c_fault:
+            logger.error("Tractor servo board unreachable: %s", self.i2c_fault)
         # Park everything safely: levers centered, throttle idle, blade off.
         await self._apply_servo(self.left_lever, 0.0, "left_lever")
         await self._apply_servo(self.right_lever, 0.0, "right_lever")
@@ -391,43 +326,6 @@ class TractorControlService:
     def revoke(self, why: str = "revoked") -> None:
         self._deauthorize(why)
         self._end_crank("revoked")
-
-    async def safe_stop(self, source: str = "operator") -> list[str]:
-        """PTO off, both levers neutral, throttle idle; returns what was not confirmed.
-
-        The end state of every stop-like path that is not an E-stop: no latch,
-        and the authorisation is left as it is. The PTO relay drops before the
-        first ``await``; the servo writes go straight to the bus in their own
-        task, which also finishes when the caller is cancelled. A write that
-        was not confirmed in time stays queued and is retried in the background
-        (``stop_unconfirmed``); no motion command is accepted until it lands.
-        """
-        self._begin_stop()
-        failed: list[str] = []
-        self._blade_off(failed)
-        return await self._run_to_completion(self._finish_stop("safe stop", source, failed))
-
-    async def _finish_stop(self, what: str, source: str | None, failed: list[str]) -> list[str]:
-        """The servo half of a stop, in its own task: writes, bookkeeping, log."""
-        servos = list(SERVOS)
-        try:
-            servos = await self._servos_neutral()
-        finally:
-            failed = failed + servos
-            self._end_stop(failed)
-        self._touch()  # after the last write, so neutral levers carry a newer stamp
-        if source is not None:
-            self._notify(
-                what.lower().replace(" ", "_"),
-                source,
-                left=self.state.left_lever,
-                right=self.state.right_lever,
-                throttle=self.state.throttle,
-                blade=self.state.blade_engaged,
-            )
-        if failed:
-            logger.error("Tractor %s NOT CONFIRMED for: %s", what, ", ".join(failed))
-        return failed
 
     async def revoke_and_stop(self, source: str = "operator", why: str = "revoked") -> list[str]:
         """Revoke, then the safe stop; returns the actuators not confirmed.
@@ -586,133 +484,6 @@ class TractorControlService:
         self._notify("blade", source, blade=self.state.blade_engaged)
         return self._ok(blade_engaged=self.state.blade_engaged)
 
-    # ------------------------- press-and-hold starter -------------------------
-
-    def _crank_blocker(self) -> tuple[str, str] | None:
-        """(end reason, message) for the first interlock that forbids cranking."""
-        blocker = self._blocker("starter")
-        if blocker is None:
-            return None
-        item, refusal = blocker
-        return ("emergency_stop" if item.id == "estop_clear" else "interlock"), refusal
-
-    def _crank_reply(self) -> dict[str, Any]:
-        st = self.state
-        return {
-            "cranking": st.cranking,
-            "crank_id": st.crank_id,
-            "crank_elapsed_s": st.crank_elapsed_s,
-            "crank_end_reason": st.crank_end_reason,
-            "engine": st.engine.value,
-            "engine_state": st.engine_state.value,
-            "engine_run_sensor": False,
-            "min_crank_s": self.crank_min_s,
-            "max_crank_s": self.crank_max_s,
-            "keepalive_timeout_s": self.crank_keepalive_timeout_s,
-            "rest_s": self.crank_rest_s,
-            "rest_remaining_s": st.rest_remaining_s,
-        }
-
-    async def start_crank(self, source: str = "operator") -> dict[str, Any]:
-        """Energize the starter relay. The ONLY call that can turn it on.
-
-        While already cranking this is a keepalive: it never restarts the
-        maximum-crank clock, so holding the button cannot crank past the limit.
-        """
-        if self._crank_started_at is not None:
-            return self.keepalive_crank(self.state.crank_id)
-        blocker = self._crank_blocker()
-        if blocker is not None:
-            return self._reject(blocker[1])
-        now = self._clock()
-
-        self._crank_engine_before = self.state.engine
-        self._crank_started_at = now
-        self._crank_keepalive_at = now
-        self._state.crank_id += 1
-        self._state.cranking = True
-        self._state.crank_end_reason = None
-        self._state.engine = EngineState.STARTING
-        self.starter.set(True)
-        # Backstop that does not need the event loop: if the loop stalls, the
-        # relay still drops shortly after the maximum crank time.
-        self._crank_backstop = threading.Timer(
-            self.crank_max_s + self.crank_keepalive_timeout_s, self.starter.set, [False]
-        )
-        self._crank_backstop.daemon = True
-        self._crank_backstop.start()
-        try:
-            self._crank_task = asyncio.get_running_loop().create_task(self._crank_watch())
-        except RuntimeError:  # no loop (sync caller): crank_tick() must be driven by hand
-            self._crank_task = None
-        self._notify("starter", source, cranking=True)
-        return self._ok(**self._crank_reply())
-
-    def keepalive_crank(self, crank_id: int | None = None) -> dict[str, Any]:
-        """Re-assert the hold. Extends the deadman only; never energizes the relay."""
-        self.crank_tick()
-        if self._crank_started_at is None or (
-            crank_id is not None and crank_id != self.state.crank_id
-        ):
-            return {"status": "rejected", "reason": "not cranking", **self._crank_reply()}
-        self._crank_keepalive_at = self._clock()
-        return {"status": "ok", **self._crank_reply()}
-
-    def stop_crank(self, reason: str = "released") -> dict[str, Any]:
-        """Release the starter. Safe direction: always accepted.
-
-        A release before ``min_crank_s`` is recorded as ``too_short``.
-        """
-        self._end_crank(reason)
-        self.starter.set(False)
-        self._confirmed("starter")
-        return {"status": "ok", **self._crank_reply()}
-
-    def crank_tick(self) -> None:
-        """Enforce the crank limits now. Cheap; called by the watch task and on keepalive."""
-        if self._crank_started_at is None:
-            return
-        now = self._clock()
-        blocker = self._crank_blocker()
-        if blocker is not None:
-            self._end_crank(blocker[0])
-        elif now - self._crank_started_at >= self.crank_max_s:
-            self._end_crank("max_time")
-        elif now - self._crank_keepalive_at >= self.crank_keepalive_timeout_s:
-            self._end_crank("keepalive_timeout")
-
-    async def _crank_watch(self) -> None:
-        while self._crank_started_at is not None:
-            self.crank_tick()
-            await asyncio.sleep(0.02)
-
-    def _end_crank(self, reason: str) -> None:
-        """Drop the starter relay and record why. Idempotent; the first reason wins."""
-        if self._crank_started_at is None:
-            return
-        self.starter.set(False)  # first: nothing below may delay the relay
-        elapsed = self._clock() - self._crank_started_at
-        if reason == "released" and elapsed < self.crank_min_s:
-            reason = "too_short"  # a tap cannot have started the engine
-        self._crank_started_at = None
-        self._crank_ended_at = self._clock()
-        if self._crank_backstop is not None:
-            self._crank_backstop.cancel()
-            self._crank_backstop = None
-        self._state.cranking = False
-        self._state.crank_end_reason = reason
-        self._state.last_crank_s = round(elapsed, 3)
-        # No engine-run sensor: an operator at the mower releases the button when
-        # the engine catches, so a release after a real crank is ASSUMED to be a
-        # start (TractorState.engine_state says "assumed_running"). Every other
-        # ending leaves the engine state as it was before the crank.
-        self._state.engine = (
-            EngineState.RUNNING if reason == "released" else self._crank_engine_before
-        )
-        self._state.last_updated = datetime.now(UTC)
-        self._notify("starter", "starter", cranking=False, reason=reason, crank_s=elapsed)
-        logger.info("Starter released after %.2f s (%s)", elapsed, reason)
-
     async def stop_engine(self) -> dict[str, Any]:
         # Starter off first, then the safe stop (PTO off, levers neutral,
         # throttle idle), then mark the engine off.
@@ -732,129 +503,6 @@ class TractorControlService:
             self._touch()
             return {"status": "partial", "failed": failed, **reply}
         return self._ok(**reply)
-
-    # ------------------------------ safing ------------------------------
-
-    def _guarded(self, name: str, action: Callable[[], Any], failed: list[str]) -> bool:
-        """Run one synchronous safing step; retry once; never raise."""
-        for attempt in (1, 2):
-            try:
-                action()
-                return True
-            except Exception:
-                logger.exception("Tractor safing: %s failed (attempt %d of 2)", name, attempt)
-        failed.append(name)
-        return False
-
-    def _relays_off(self, crank_end_reason: str = "emergency_stop") -> list[str]:
-        """Starter and blade/PTO relays off. Synchronous; returns the ones that failed.
-
-        Each step is guarded on its own, so one dead GPIO never skips the other
-        relay or the servo writes that follow.
-        """
-        failed: list[str] = []
-        self._deauthorize("shutdown" if crank_end_reason == "shutdown" else None)
-        # Crank bookkeeping only: its failure is covered by the relay write below.
-        self._guarded("starter crank bookkeeping", lambda: self._end_crank(crank_end_reason), [])
-        if self._guarded("starter", lambda: self.starter.set(False), failed):
-            self._confirmed("starter")
-        self._blade_off(failed)
-        return failed
-
-    async def _servos_neutral(self, names: tuple[str, ...] = SERVOS) -> list[str]:
-        """Both levers to neutral and the throttle to idle; returns the ones not confirmed.
-
-        Writes straight to the bus (not through ``set_levers``, which refuses
-        while latched). All are queued at once and waited for together, each
-        with its own timeout, so one hung write costs one timeout, not three.
-        """
-        done = await asyncio.gather(*(self._neutral(name) for name in names))
-        return [name for name, ok in zip(names, done, strict=True) if not ok]
-
-    async def _neutral(self, name: str) -> bool:
-        """One channel to its safe pulse, confirmed within the timeout.
-
-        The write is shielded: on a timeout the caller is told "not confirmed"
-        but the neutral stays queued and lands when the bus recovers (a second
-        attempt would only wait on the same queued write). A write that FAILED
-        is retried once.
-        """
-        for attempt in (1, 2):
-            write = asyncio.ensure_future(self._apply_servo(getattr(self, name), 0.0, name))
-            self._safing_tasks.add(write)
-            write.add_done_callback(self._safing_done)
-            try:
-                await asyncio.wait_for(asyncio.shield(write), self.safing_write_timeout_s)
-                return True
-            except TimeoutError:
-                logger.error(
-                    "Tractor safing: %s to neutral not confirmed in %.1f s (still queued)",
-                    name,
-                    self.safing_write_timeout_s,
-                )
-                return False
-            except Exception:
-                logger.exception(
-                    "Tractor safing: %s to neutral failed (attempt %d of 2)", name, attempt
-                )
-        return False
-
-    def _safing_done(self, task: asyncio.Task) -> None:
-        self._safing_tasks.discard(task)
-        if not task.cancelled():
-            task.exception()  # retrieved: it was logged by the stop that waited for it
-
-    async def _run_to_completion(self, coro: Any) -> Any:
-        """Run ``coro`` in its own task and wait for it, whatever happens to the caller."""
-        return await run_to_completion(coro)
-
-    async def emergency_stop(self, source: str = "operator") -> dict[str, Any]:
-        """Disengage the blade and center/idle the drive; leave the engine running.
-
-        Order: in-memory latch (which also halts autonomy), relays off -- all
-        before the first ``await`` -- then the servo writes in their own task,
-        then wait for the latch to be on disk. Every actuator is guarded on its
-        own and retried once. ``status`` is ``emergency_stop`` when all were
-        confirmed and ``partial`` (with ``failed``) when one was not; state is
-        only marked safe for the actuators that were.
-
-        Sets the shared latch itself, so callers that reach the tractor
-        directly (watchdog timeout, navigation) latch the same one state.
-        """
-        latch_estop(source)  # before the first await
-        self._begin_stop()
-        self.state.last_updated = datetime.now(UTC)
-        failed = self._relays_off()
-        return await self._run_to_completion(self._finish_emergency_stop(source, failed))
-
-    async def _finish_emergency_stop(self, source: str, failed: list[str]) -> dict[str, Any]:
-        self.state.interlock_reason = "emergency_stop"
-        failed = await self._finish_stop("EMERGENCY STOP", source, failed)
-        await latch_durable()  # after the actuators: the commit must not delay them
-        if failed:
-            return {"status": "partial", "failed": failed, "engine": self.state.engine.value}
-        logger.warning("Tractor EMERGENCY STOP: blade off, levers neutral, throttle idle")
-        return {"status": "emergency_stop", "failed": [], "engine": self.state.engine.value}
-
-    async def park(self) -> list[str]:
-        """Safe outputs for a graceful shutdown: same writes as a stop, no latch.
-
-        The PCA9685 holds its last pulse and the relays their last level when
-        this process exits, so a deploy must leave them neutral/off -- without
-        latching, so it does not need an operator clear afterwards.
-        """
-        self._begin_stop()
-        failed = self._relays_off("shutdown")
-        return await self._run_to_completion(self._finish_park(failed))
-
-    async def _finish_park(self, failed: list[str]) -> list[str]:
-        failed = await self._finish_stop("park", None, failed)
-        # The process is about to exit and the chip keeps its last pulse: give a
-        # slow (not hung) bus a bounded time to take the queued neutral.
-        deadline = asyncio.get_running_loop().time() + self.park_drain_s
-        while self._unconfirmed and asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(0.02)
-        return [name for name in failed if name in self._unconfirmed]
 
     async def clear_emergency(self) -> dict[str, Any]:
         unlatch_estop()

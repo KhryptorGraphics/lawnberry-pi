@@ -41,6 +41,7 @@ MAX_QUERY_CHARS = 100
 _LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
 _SAFETY_LIMIT = 50
 _AUDIT_TRIGGERS = {"control.emergency_stop", "control.emergency.triggered"}
+_AUDIT_LATCH, _AUDIT_CLEAR = "estop.latch", "estop.clear"  # safety/estop_handler.py
 
 
 def _bad(field: str, message: str) -> JSONResponse:
@@ -321,10 +322,14 @@ async def _sensor_services() -> list[dict[str, Any]]:
         why = "The sensor manager has not been created yet, so no sensor state is held."
         rows = [_unknown(i, n, why, f"sensor_manager.{attr}") for i, n, _, attr in _SENSOR_ROWS]
         return [*rows, _unknown(*_WEATHER, why, "sensor_manager.environmental")]
+    from .sensors import power_bus_fault
+
     status = await manager.get_sensor_status()
     out = []
     for sid, name, key, attr in _SENSOR_ROWS:
         detail = f"gps_mode={status.get('gps_mode')}" if sid == "gps" else None
+        if sid == "power":  # e.g. "I2C bus 1 is not enabled on this computer"
+            detail = power_bus_fault(getattr(manager, "power", None))
         out.append(
             _svc(sid, name, _text(status.get(key, "unknown")), detail, f"sensor_manager.{attr}")
         )
@@ -342,10 +347,14 @@ async def _sensor_services() -> list[dict[str, Any]]:
 async def _camera() -> dict[str, Any]:
     from ...services import camera_ipc_client
 
+    # The path this backend opens (camera_ipc_client.SOCKET_PATH; the camera service has its
+    # own copy of the same literal), so a mismatch shows here instead of as a bare "offline".
+    sock = f"socket {camera_ipc_client.SOCKET_PATH}"
     src = "camera_ipc_client.send_command('get_status')"
     result = await asyncio.wait_for(camera_ipc_client.send_command("get_status"), timeout=6)
     if result.get("unavailable"):
-        return _unknown("camera", "Camera", camera_ipc_client.UNAVAILABLE_DETAIL, src)
+        why = f"{camera_ipc_client.UNAVAILABLE_DETAIL} ({sock})"
+        return _unknown("camera", "Camera", why, src)
     data = result.get("data") or {}
     if result.get("status") != "success" or not isinstance(data, dict):
         return _unknown("camera", "Camera", str(result.get("error") or "No status returned."), src)
@@ -353,7 +362,7 @@ async def _camera() -> dict[str, Any]:
         "camera",
         "Camera",
         _text(data.get("mode", "unknown")),
-        f"active={data.get('is_active')}, clients={data.get('client_count')}",
+        f"active={data.get('is_active')}, clients={data.get('client_count')}, {sock}",
         src,
     )
 
@@ -428,7 +437,8 @@ async def _safe(ids: list[tuple[str, str]], source: str, call: Any) -> list[dict
             result = await result
         return result if isinstance(result, list) else [result]
     except Exception as exc:  # noqa: BLE001 - a diagnostics route must not fail as a whole
-        return [_unknown(sid, name, f"{type(exc).__name__}: {exc}", source) for sid, name in ids]
+        why, _ = redact_text(f"{type(exc).__name__}: {exc}")  # an error text can quote a secret
+        return [_unknown(sid, name, why, source) for sid, name in ids]
 
 
 async def _services() -> list[dict[str, Any]]:
@@ -479,6 +489,23 @@ async def _safety_events() -> list[dict[str, Any]]:
         from ...core.persistence import persistence
 
         for row in persistence.load_audit_logs(limit=500):
+            action, details = row.get("action"), row.get("details") or {}
+            if action in (_AUDIT_LATCH, _AUDIT_CLEAR):
+                latch = action == _AUDIT_LATCH
+                held = details.get("latched_s")
+                events.append(
+                    {
+                        "at": _iso(details.get("at")) or _iso(row.get("timestamp")),
+                        "kind": "estop_latch" if latch else "estop_clear",
+                        "reason": details.get("reason"),
+                        "detail": f"latched from {details.get('source', 'unknown')}"
+                        if latch
+                        else f"cleared by {details.get('cleared_by', 'unknown')} after "
+                        + (f"{held:g} s" if isinstance(held, (int, float)) else "an unknown time")
+                        + " latched",
+                        "source": "audit_log",
+                    }
+                )
             if row.get("action") in _AUDIT_TRIGGERS:
                 events.append(
                     {
@@ -514,12 +541,15 @@ async def _safety_events() -> list[dict[str, Any]]:
 
 
 _SAFETY_NOTE = (
-    "E-stop triggers are listed only when they came through POST /api/v2/control/emergency or "
-    "/api/v2/control/emergency-stop, the routes that write the audit log; a trigger from "
-    "/nav/mode, the tractor route, an interlock or the watchdog is not recorded there, and the "
-    "audit row holds no reason. E-stop clears are not recorded anywhere, so no estop_clear "
-    "event can appear: only the current latch (estop above) is known. Interlock events come "
-    "from the safety monitor's in-memory list (the last 100) and are lost on restart."
+    "estop_latch and estop_clear are the audit rows the E-stop handler writes on every edge "
+    "of the one latch, whatever asked for it: reason, the entry point that latched or cleared "
+    "it (a function name; with operator login off no person is known), the time, and on a "
+    "clear how long it was latched (unknown for a latch that was restored after a restart). "
+    "A row is missing only if the database could not be written at that moment; that is "
+    "logged. estop_trigger rows are the older route-level rows (POST /api/v2/control/"
+    "emergency and /api/v2/control/emergency-stop were called); they hold no reason and can "
+    "sit next to an estop_latch for the same press. Interlock events come from the safety "
+    "monitor's in-memory list (the last 100) and are lost on restart."
 )
 
 

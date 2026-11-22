@@ -3,7 +3,8 @@
 # The mower's gas engine and hydrostatic transaxles are untouched: two
 # high-torque servos physically push/pull the existing twin drive levers.
 # Positional actuators (left lever, throttle, right lever) are PCA9685 I2C
-# PWM channels (0-indexed). Starter and blade PTO are GPIO relays on the Pi.
+# PWM channels (0-indexed). Starter and blade PTO are GPIO relays on the Pi; their
+# pins are NOT ASSIGNED yet (see relays below).
 # Calibrate the microsecond endpoints on the bench so each actuator hits its
 # real mechanical limits before driving the machine.
 #
@@ -15,6 +16,10 @@ pca9685:
   # INA3221 power monitor already on the bus at 0x40 (spec/hardware.yaml).
   # 0x41 is reached by bridging the board's A0 solder-jumper.
   address: 0x41
+  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on. The deployed Pi 5 has
+  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), so bus 1 does not
+  # exist there: the backend then reports "I2C bus 1 is not enabled on this computer" and
+  # refuses lever and throttle commands. Open decision: docs/tractor-platform.md.
   bus: 1
   frequency_hz: 50
 
@@ -39,6 +44,13 @@ actuators:
   # Right drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   right_lever: { channel: 2, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }
 
+# RELAY PINS ARE UNASSIGNED (gpio: null) -- open owner decision, docs/tractor-platform.md
+# "Open decisions". The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26.
+# GPIO 5 is the HaLow card's RESET line on the deployed Pi (the halow-dw overlay also owns
+# GPIO 3 WAKE, 4, 9, 10, 11): initialising the starter relay there would have driven the
+# radio's reset. While a pin is null the backend does not enable the platform ("starter
+# relay pin not assigned"), and scripts/check_hardware_pin_conflicts.py fails on any pin
+# that spec/hardware.yaml already lists.
 relays:
   # Starter solenoid, press-and-hold. The relay is on only while the operator
   # holds the start control: the client re-asserts every ~250 ms and the relay
@@ -46,7 +58,7 @@ relays:
   # tab), after max_crank_s in any case, on an E-stop, or when an interlock
   # stops holding. rest_s must pass before the next crank.
   starter:
-    gpio: 5
+    gpio: null
     active_high: true
     # A release sooner than this is a tap ("too_short"): the engine is not
     # marked running. There is no engine-run sensor; tune on the machine.
@@ -55,10 +67,7 @@ relays:
     keepalive_timeout_s: 0.6
     rest_s: 10.0
   # Electric PTO clutch (blade engage/disengage), latching on/off.
-  # GPIO 6 (the old default) collides with spec/hardware.yaml's ToF Left
-  # Interrupt. Reassigned to GPIO 26, which is not in spec/hardware.yaml's
-  # gpio_used list today.
-  blade_pto:  { gpio: 26, active_high: true }
+  blade_pto:  { gpio: null, active_high: true }
 
 # Standard interlocks (ANSI/OPEI-style), adapted for a hydrostatic ZTR with
 # no clutch/brake pedal.

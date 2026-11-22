@@ -28,3 +28,65 @@ fix_holdoff_s: 3.0
 # Sliding window over which lost time is added up towards sensor_loss_grace_s.
 fix_loss_window_s: 30.0
 
+
+# --- GPS policy and the position fix --------------------------------------------------
+# A position whose reported accuracy is worse than this is too degraded to drive on: the
+# mission holds neutral, then pauses (and refuses to start / resume). A saved, enabled
+# GPS policy (Settings > GPS policy) overrides this and sensor_loss_grace_s for the
+# position; it never loosens position_max_age_s, heading_max_age_s or fix_holdoff_s.
+# Same as the policy's shipped default so the unsaved state matches what Settings shows;
+# RTK work wants far less (1.0 or better), the policy is where the operator sets it.
+position_max_accuracy_m: 5.0
+# Rate at which NavigationService.start_sensor_feed reads GPS and IMU for navigation,
+# independent of any telemetry client. Above 1 / heading_max_age_s with a wide margin.
+nav_feed_hz: 5.0
+
+# --- Heading (backend/src/nav/heading_estimator.py; docs/heading-and-fix-rules.md) ----
+# Every value is UNVERIFIED on the mower: nothing has been driven. Reasoning per value is
+# in docs/heading-and-fix-rules.md; change them there and here together.
+# Levers: |lever| at or below the deadband is neutral; two same-sign levers whose ratio
+# is below straight_ratio are an arc (turning), not a straight line.
+heading_lever_deadband: 0.05
+heading_straight_ratio: 0.85
+# GPS course: the 1-sigma heading error the baseline must buy. Error = accuracy /
+# baseline, so the baseline needed is accuracy / tan(error); never under the minimum,
+# and a fix needing more than the maximum is refused (DGPS and single GPS always are).
+heading_course_max_error_deg: 5.0
+heading_course_min_baseline_m: 0.5
+heading_course_max_baseline_m: 10.0
+# Position-derived speed over the speed window must exceed this (noise dominates below).
+heading_course_min_speed_mps: 0.15
+heading_course_speed_window_s: 1.0
+# The fix track kept for the chord, and the settle time after any lever change.
+heading_course_window_s: 20.0
+heading_course_settle_s: 1.0
+# Largest sagitta / chord for a track to count as straight (0.025 is about 11 degrees of turn).
+heading_course_straight_tol_ratio: 0.025
+# An implied speed above this between two fixes is a position jump: restart the track.
+heading_course_max_step_mps: 3.0
+heading_course_gap_s: 2.0
+# After the last refresh a GPS course stays usable this long if the mower has not turned.
+heading_course_hold_s: 10.0
+# RTK never claimed better than this, whatever the receiver reports.
+heading_fixed_accuracy_floor_m: 0.03
+heading_float_accuracy_floor_m: 0.20
+# IMU: silence longer than imu_gap_s, a yaw faster than imu_max_rate_dps, or a changed
+# reference means it may have restarted: the learned offset is dropped.
+heading_imu_gap_s: 2.0
+heading_imu_max_rate_dps: 180.0
+heading_imu_absolute_sigma_deg: 2.0
+# Assumed gyro drift of the learned offset (UNVERIFIED; widens the uncertainty with age).
+heading_imu_drift_deg_per_min: 1.0
+# Direction the IMU's yaw turns: 1 clockwise, -1 counter-clockwise, 0 learn it from GPS
+# course either side of a turn (nothing has verified it on this mount).
+heading_yaw_sign: 0
+heading_pair_max_dt_s: 0.7
+heading_sign_min_turn_deg: 30.0
+heading_sign_max_turn_deg: 150.0
+heading_offset_min_samples: 3
+heading_offset_window_s: 60.0
+# Without a GPS-course refresh for this long the offset expires (drift).
+heading_offset_max_age_s: 300.0
+# A course this far from the fused heading is an outlier; this many in a row drop the offset.
+heading_offset_disagree_deg: 20.0
+heading_offset_reject_limit: 3

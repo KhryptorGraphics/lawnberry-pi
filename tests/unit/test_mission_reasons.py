@@ -14,10 +14,11 @@ import httpx
 import pytest
 
 from backend.src.main import app
-from backend.src.models import NavigationMode, Position
+from backend.src.models import NavigationMode, Position, SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionReason, MissionWaypoint
 from backend.src.models.navigation_state import NavigationState, Waypoint
+from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.safety.estop_handler import latch_estop, unlatch_estop
 from backend.src.services import mission_service as mission_module
 from backend.src.services import tractor_service as tractor_module
@@ -46,8 +47,18 @@ def _boundary(ring=RING) -> dict:
     }
 
 
+async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
+    """One sensor tick through the real feed: an RTK fix and a north-referenced IMU yaw."""
+    await nav.update_navigation_state(
+        SensorData(
+            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            imu=ImuReading(yaw=heading),
+        )
+    )
+
+
 @pytest.fixture
-def rig(monkeypatch, tmp_path):
+async def rig(monkeypatch, tmp_path):
     """Real mission + navigation + (SIM) tractor services, engine marked running."""
     _save_map(tmp_path, monkeypatch, _boundary())
     tractor = TractorControlService(config={"enabled": True})
@@ -55,8 +66,9 @@ def rig(monkeypatch, tmp_path):
     tractor.state.engine = "running"
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=40.0002, longitude=-75.0)
-    nav.navigation_state.heading = 0.0
+    nav.sim_now = 100.0  # the fake clock: a fix only goes stale when a test moves it
+    nav._clock = lambda: nav.sim_now
+    await _feed(nav, 40.0002, -75.0)
     monkeypatch.setattr(NavigationService, "_instance", nav)
     missions = MissionService(nav)
     monkeypatch.setattr(mission_module, "_mission_service_instance", missions)
@@ -147,7 +159,7 @@ async def test_start_is_refused_when_a_leg_crosses_an_exclusion_zone(rig, monkey
 
 async def test_start_is_refused_while_the_position_is_unknown(rig):
     missions, nav, _ = rig
-    nav.navigation_state.current_position = None
+    nav.sim_now += 60.0  # the feed has been silent for a minute: the fix is stale
     mission = await missions.create_mission("m", _wps(INSIDE))
     refusal = await _refusal(missions, mission.id)
     assert refusal.reason == "position_unavailable" and "position is unknown" in str(refusal)
@@ -281,10 +293,7 @@ async def test_a_mission_visits_every_waypoint_once_and_completes(rig):
         index = nav.navigation_state.current_waypoint_index
         targets.append(index)
         wp = nav.navigation_state.planned_path[index].position
-        nav.navigation_state.current_position = Position(
-            latitude=wp.latitude, longitude=wp.longitude
-        )
-        await nav._update_path_execution()  # the hub runs this on every sensor read
+        await _feed(nav, wp.latitude, wp.longitude)  # the hub's sensor read
         return await original(cmd, source=source)
 
     tractor.apply = teleporting_apply
@@ -304,7 +313,7 @@ async def test_a_stop_after_the_last_waypoint_can_still_be_resumed(started):
     missions, mission, nav, _ = started
     nav.navigation_state.current_waypoint_index = len(mission.waypoints)  # path finished
     last = mission.waypoints[-1]
-    nav.navigation_state.current_position = Position(latitude=last.lat, longitude=last.lon)
+    await _feed(nav, last.lat, last.lon)
     latch_estop("test")
     status = await missions.get_mission_status(mission.id)
     assert status.status == "paused"

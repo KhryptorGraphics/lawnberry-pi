@@ -7,11 +7,22 @@ cleanly.
 
 import asyncio
 
-from backend.src.models import NavigationMode, Position
+from backend.src.models import NavigationMode, Position, SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mower_data_frame import GPSData, MowerDataFrame, RTKFixType
+from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.location_features import CoverageMap
 from backend.src.services.navigation_service import NavigationService
+
+
+async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
+    """One sensor tick through the real feed: an RTK fix and a north-referenced IMU yaw."""
+    await nav.update_navigation_state(
+        SensorData(
+            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            imu=ImuReading(yaw=heading),
+        )
+    )
 
 
 class _FakeRecorder:
@@ -46,6 +57,9 @@ class _FakeAI:
 
 async def test_ai_loop_applies_and_grows_coverage(monkeypatch):
     nav = NavigationService()
+    nav._clock = lambda: 100.0  # a frozen clock: the one fix below never goes stale
+    # AI motion is fix-gated like a mission: it needs a position and a heading from the feed.
+    await _feed(nav, 40.0, -83.0)
     nav.navigation_state.navigation_mode = NavigationMode.AI
     nav.navigation_state.target_velocity = 0.6
     nav.set_home_position(Position(latitude=40.0, longitude=-83.0))

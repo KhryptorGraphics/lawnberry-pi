@@ -21,6 +21,8 @@ ALL_COMMANDS = ["levers", "throttle", "blade_on", "starter", "authorize", "clear
 PLATFORM_DISABLED = "Tractor platform is disabled in config/tractor.yaml (enabled: false)"
 NOT_AUTHORIZED = "motors not authorized"
 STOP_NOT_CONFIRMED = "stop not confirmed"
+# The command each relay's missing GPIO pin refuses (TractorControlService.not_wired).
+RELAY_COMMANDS = {"starter": "starter", "blade_pto": "blade_on"}
 
 
 def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]]:
@@ -34,6 +36,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     tilt_tripped = "tilt_detected" in stops
     held = ["clear_emergency", "authorize"]  # refused under a stop-class interlock
     rest_left = svc._rest_remaining()
+    not_wired = "; ".join(svc.not_wired.values())
     levers_neutral = (
         abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
     )
@@ -75,7 +78,9 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             svc.enabled,
             ALL_COMMANDS,
             "enabled in config/tractor.yaml",
-            PLATFORM_DISABLED,
+            f"Tractor platform is not enabled: {not_wired}"
+            if svc.configured_enabled and not_wired
+            else PLATFORM_DISABLED,
         ),
         gate(
             "estop_clear",
@@ -192,5 +197,27 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "the stop interlocks can be read",
             "interlock_state_unavailable",
             unmet_detail="the stop interlocks cannot be read: the clear is refused",
+        ),
+        # Not wired / not reachable. Off, neutral and idle are still accepted.
+        gate(
+            "relay_pins",
+            "Relay pins assigned",
+            not svc.unassigned_relays,
+            [c for name, c in RELAY_COMMANDS.items() if name in svc.not_wired],
+            "the starter and blade PTO relays have GPIO pins",
+            not_wired,
+            active=bool(svc.not_wired) or not svc.unassigned_relays,
+            inactive="; ".join(r.fault for r in svc.unassigned_relays.values())
+            + " (simulation drives no GPIO, so the commands are accepted here; on the mower "
+            "the platform will not enable)",
+        ),
+        gate(
+            "servo_bus",
+            "Servo board bus present",
+            svc.i2c_fault is None,
+            ["levers", "throttle"],
+            f"I2C bus {svc.servo_bus} (config/tractor.yaml pca9685.bus)",
+            f"{svc.i2c_fault}: the servo board (config/tractor.yaml pca9685.bus) cannot be "
+            "reached, so lever and throttle commands are refused",
         ),
     ]

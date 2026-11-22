@@ -5,6 +5,7 @@ import socket
 
 import pytest
 
+from backend.src.core.persistence import PersistenceLayer
 from backend.src.models.controller_link import (
     ControllerRole,
     FailoverState,
@@ -12,6 +13,7 @@ from backend.src.models.controller_link import (
     MuxSource,
     PeerStatus,
 )
+from backend.src.services import controller_link_service as link_module
 from backend.src.services import controller_peer as cp
 from backend.src.services.controller_link_service import (
     KEY_ENV,
@@ -23,6 +25,12 @@ from hardware.control import dual_controller_sim as model
 
 KEY = b"test-key"
 PRIMARY, BACKUP = ControllerRole.PRIMARY, ControllerRole.BACKUP
+
+
+@pytest.fixture(autouse=True)
+def _latch_store(tmp_path, monkeypatch):
+    """Each test gets its own fault-latch store; the real one is never touched."""
+    monkeypatch.setattr(link_module, "_latch_store", PersistenceLayer(str(tmp_path / "l.db")))
 
 
 def _pair(now: int = 0) -> tuple[PeerSupervisor, PeerSupervisor]:
@@ -239,7 +247,9 @@ def test_default_config_reports_not_configured_with_no_numbers(monkeypatch):
     assert st.local.role is None and st.local.boot_id is None and st.local.detail
     assert st.heartbeat.state is HeartbeatState.NOT_CONFIGURED
     assert len(st.heartbeat.missing) == 6
+    assert "controllers.heartbeat.transport (halow | ethernet | wifi-bench)" in st.heartbeat.missing
     assert (st.heartbeat.transport, st.heartbeat.port, st.heartbeat.peer_address) == (None,) * 3
+    assert st.heartbeat.designed_transport is None  # nothing chosen, so neither designed nor bench
     assert (st.heartbeat.period_ms, st.heartbeat.lost_after_ms) == (200, 600)  # documented
     assert st.peer.status is PeerStatus.NOT_CONFIGURED
     assert (st.peer.last_seen_age_ms, st.peer.missed_heartbeats, st.peer.sequence) == (None,) * 3
@@ -350,7 +360,78 @@ def test_invalid_numbers_keep_the_link_not_configured(heartbeat, named):
     assert sim.status().peer.status is PeerStatus.OK  # SIM falls back to the documented timing
 
 
+@pytest.mark.parametrize(
+    ("transport", "designed"),
+    [("halow", True), ("ethernet", True), ("wifi-bench", False)],
+)
+def test_transport_is_reported_with_whether_it_is_the_designed_link(transport, designed):
+    clock, sent = Clock(), []
+    config = {**REAL, "heartbeat": {**REAL["heartbeat"], "transport": transport}}
+    svc = ControllerLinkService(
+        config=config, sim=False, clock_ms=clock, key=KEY, identity=IDENTITY
+    )
+    assert svc.configured is True
+    svc.attach_transport(sent.append)
+    svc.send_heartbeat()
+    st = svc.status()
+    assert st.heartbeat.state is HeartbeatState.RUNNING and st.heartbeat.missing == []
+    assert (st.heartbeat.transport, st.heartbeat.designed_transport) == (transport, designed)
+    assert ("bench" in st.heartbeat.detail) is (not designed)
+    body = st.model_dump(mode="json")["heartbeat"]
+    assert (body["transport"], body["designed_transport"]) == (transport, designed)
+
+
+@pytest.mark.parametrize("transport", ["wifi", "WiFi-bench", "bench", "", 5])
+def test_an_unknown_transport_keeps_the_link_not_configured(transport):
+    config = {**REAL, "heartbeat": {**REAL["heartbeat"], "transport": transport}}
+    st = ControllerLinkService(config=config, sim=False, key=KEY, identity=IDENTITY).status()
+    assert st.heartbeat.state is HeartbeatState.NOT_CONFIGURED
+    assert (st.heartbeat.transport, st.heartbeat.designed_transport) == (None, None)
+    assert any("wifi-bench" in item for item in st.heartbeat.missing)
+
+
 @pytest.mark.parametrize("config", [{"local": 5, "peer": [], "heartbeat": "x"}, {"local": None}])
 def test_malformed_sections_do_not_raise(config):
     st = ControllerLinkService(config=config, sim=False, key=b"", identity=IDENTITY).status()
     assert st.heartbeat.state is HeartbeatState.NOT_CONFIGURED and st.local.role is None
+
+
+# --- Pi-side configuration without editing the tracked file ---------------------------------
+
+
+def test_environment_variables_configure_the_link_over_the_shipped_file(monkeypatch):
+    """The shipped config/controllers.yaml is all nulls; the Pi sets these in its .env."""
+    env = {
+        "LAWNBERRY_CONTROLLER_ROLE": "primary",
+        "LAWNBERRY_CONTROLLER_NAME": "Pi 5",
+        "LAWNBERRY_CONTROLLER_ADDRESS": "127.0.0.1",
+        "LAWNBERRY_CONTROLLER_PEER_NAME": "Libre Alta",
+        "LAWNBERRY_CONTROLLER_PEER_ADDRESS": "127.0.0.2",
+        "LAWNBERRY_CONTROLLER_LINK_TRANSPORT": "wifi-bench",
+        "LAWNBERRY_CONTROLLER_LINK_PORT": "47800",
+        "LAWNBERRY_CONTROLLER_LINK_PERIOD_MS": "250",
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("LAWNBERRY_CONTROLLER_LINK_KEY", KEY.decode())
+    svc = ControllerLinkService(sim=False, identity=IDENTITY)
+    assert svc.missing == [] and svc.configured is True
+    assert (svc.role.value, svc.transport, svc.port, svc.period_ms) == (
+        "primary",
+        "wifi-bench",
+        47800,
+        250,
+    )
+    assert (svc.local_address, svc.peer_address) == ("127.0.0.1", "127.0.0.2")
+
+
+def test_a_bad_environment_value_keeps_the_link_not_configured(monkeypatch):
+    from backend.src.services.controller_link_config import apply_env_overrides
+
+    env = {"LAWNBERRY_CONTROLLER_LINK_PORT": "lots", "LAWNBERRY_CONTROLLER_ROLE": "  "}
+    out = apply_env_overrides(REAL, env)
+    assert out["heartbeat"]["port"] == "lots"  # never the file's port
+    assert out["local"]["role"] == REAL["local"]["role"]  # blank: not set
+    assert REAL["heartbeat"]["port"] != "lots"  # the input is not changed
+    svc = ControllerLinkService(config=out, sim=False, key=KEY, identity=IDENTITY)
+    assert svc.configured is False and "controllers.heartbeat.port" in svc.missing

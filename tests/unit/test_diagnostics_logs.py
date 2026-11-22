@@ -513,3 +513,63 @@ def test_summary_notes_when_the_commit_is_unreadable(client, quiet_services, mon
     monkeypatch.setattr(diag, "_repo_root", lambda: Path("/nonexistent-root"))
     backend = client.get(SUMMARY).json()["backend"]
     assert backend["commit"] is None and "commit_note" in backend
+
+
+# ------------------- E-stop audit rows, camera socket, power bus -------------------
+
+
+def test_estop_latch_and_clear_rows_are_listed_with_reason_who_and_duration(
+    client, quiet_services, monkeypatch
+):
+    monkeypatch.setattr(estop_handler, "_latch_store", quiet_services)  # as in production
+    estop_handler.latch_estop("tilt_detected")
+    estop_handler.unlatch_estop(cleared_by="operator")
+    body = client.get(SUMMARY).json()
+    clear, latch = body["safety_events"]  # newest first
+    assert (latch["kind"], latch["reason"], latch["source"]) == (
+        "estop_latch",
+        "tilt_detected",
+        "audit_log",
+    )
+    assert latch["detail"].startswith("latched from test_diagnostics_logs.")
+    assert clear["kind"] == "estop_clear" and clear["reason"] == "tilt_detected"
+    assert clear["detail"].startswith("cleared by operator after ")
+    assert clear["detail"].endswith(" s latched")
+    assert latch["at"] <= clear["at"] and "T" in clear["at"]
+    assert "estop_clear" in body["safety_events_note"]
+    assert "not recorded" not in body["safety_events_note"]
+
+
+def test_the_camera_row_names_the_socket_it_opens(client, quiet_services, tmp_path):
+    row = {s["id"]: s for s in client.get(SUMMARY).json()["services"]}["camera"]
+    assert str(tmp_path / "no-such.sock") in row["detail"]
+
+
+def test_a_reader_error_that_quotes_a_secret_is_redacted(client, quiet_services, monkeypatch):
+    def boom():
+        raise RuntimeError("connect failed: password=hunter2-very-secret")
+
+    monkeypatch.setattr(diag, "_telemetry", boom)
+    row = {s["id"]: s for s in client.get(SUMMARY).json()["services"]}["telemetry"]
+    assert "hunter2" not in row["detail"] and "connect failed" in row["detail"]
+
+
+def test_the_power_row_names_an_i2c_bus_that_is_not_enabled(client, quiet_services, monkeypatch):
+    from backend.src.api.routers import sensors
+    from backend.src.services.websocket_hub import websocket_hub
+
+    async def status():
+        return {"power_status": "offline"}
+
+    manager = SimpleNamespace(
+        get_sensor_status=status,
+        power=object(),
+        environmental=SimpleNamespace(status="offline"),
+    )
+    monkeypatch.setattr(websocket_hub, "_sensor_manager", manager)
+    monkeypatch.setattr(
+        sensors, "power_bus_fault", lambda power: "I2C bus 1 is not enabled on this computer"
+    )
+    row = {s["id"]: s for s in client.get(SUMMARY).json()["services"]}["power"]
+    assert row["state"] == "offline"
+    assert row["detail"] == "I2C bus 1 is not enabled on this computer"

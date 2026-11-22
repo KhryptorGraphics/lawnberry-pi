@@ -50,6 +50,7 @@ def _fields(message) -> tuple:
 def test_constants_match_the_pi_side():
     assert agent.PACKET_LEN == pi.PACKET_LEN == 52
     assert agent.PROTOCOL_VERSION == pi.PROTOCOL_VERSION == 1
+    assert agent.SEQUENCE_MODULUS == pi.SEQUENCE_MODULUS == 2**32
     assert agent.HEARTBEAT_PERIOD_MS == pi.HEARTBEAT_PERIOD_MS == 200
     assert agent.LOST_AFTER_MISSED == pi.LOST_AFTER_MISSED == 3
     assert agent.LATE_AFTER_MISSED == pi.LATE_AFTER_MISSED == 2
@@ -158,11 +159,8 @@ def test_wrong_version_decodes_but_is_refused_by_both_supervisors():
     assert a.peer.rejected == p.peer.rejected == 1 and a.peer.last_rx_ms is None
 
 
-def test_sequence_at_the_32_bit_limit():
-    """0xFFFFFFFF is the last sequence either side can send; one more cannot be encoded.
-
-    At 5 Hz that is 27 years of one process, and a restart begins a new session at 1.
-    """
+def test_a_sequence_of_2_32_cannot_be_encoded_by_either_side():
+    """The wire field is 32 bits; senders wrap before it (next test), so only a bug gets here."""
     ours, theirs = _both(agent.Role.BACKUP, agent.State.PEER_VALIDATED, 1, 0xFFFFFFFF, 1)
     assert agent.pack(ours, KEY) == pi.pack(theirs, KEY)
     ours, theirs = _both(agent.Role.BACKUP, agent.State.PEER_VALIDATED, 1, 2**32, 1)
@@ -170,12 +168,71 @@ def test_sequence_at_the_32_bit_limit():
         agent.pack(ours, KEY)
     with pytest.raises(struct.error):
         pi.pack(theirs, KEY)
-    # A wrapped (smaller) sequence in the same session is a replay to both receivers.
-    a = agent.PeerSupervisor(agent.Role.BACKUP, 7, 0)
-    p = pi.PeerSupervisor(ControllerRole.BACKUP, 7, 0)
-    for seq, expected in ((0xFFFFFFFF, True), (0, False), (1, False)):
-        ours, theirs = _both(agent.Role.PRIMARY, agent.State.BOOT_DISARMED, 3, seq, 7)
-        assert a.receive(ours, 10) is expected and p.receive(theirs, 10) is expected
+
+
+def _sender_and_receiver(direction: str):
+    """A real sender in one implementation and a receiver in the other, already paired."""
+    if direction == "agent_to_pi":
+        tx = agent.PeerSupervisor(agent.Role.BACKUP, 0xB2, 0)
+        rx = pi.PeerSupervisor(ControllerRole.PRIMARY, 0xA1, 0)
+        return tx, agent.pack, rx, pi.unpack
+    tx = pi.PeerSupervisor(ControllerRole.PRIMARY, 0xA1, 0)
+    rx = agent.PeerSupervisor(agent.Role.BACKUP, 0xB2, 0)
+    return tx, pi.pack, rx, agent.unpack
+
+
+@pytest.mark.parametrize("direction", ["agent_to_pi", "pi_to_agent"])
+def test_sequence_wraps_at_2_32_and_replay_protection_holds_across_it(direction):
+    """RFC 1982: ``seq`` is newer than ``last`` iff 0 < (seq - last) mod 2^32 < 2^31."""
+    tx, tx_pack, rx, rx_unpack = _sender_and_receiver(direction)
+    tx.sequence = 2**32 - 3  # sent so far; the next frame carries 2^32 - 2
+    frames = []
+    for now in (0, 200, 400, 600):
+        frames.append(rx_unpack(tx_pack(tx.next_heartbeat(now), KEY), KEY))
+        assert rx.receive(frames[-1], now) is True, frames[-1].sequence
+    assert [f.sequence for f in frames] == [2**32 - 2, 2**32 - 1, 0, 1]
+    assert tx.sequence == 2**32 + 1  # ``sent`` stays a true count; only the wire value wraps
+    assert rx.peer.last_sequence == 1 and rx.peer.received == 4
+    # Every frame from before the wrap is now old: a replay is rejected, freshness untouched.
+    for old in frames:
+        assert rx.receive(old, 700) is False
+    assert rx.age_ms(700) == 100
+    template = frames[-1]
+
+    def at(seq: int):
+        return type(template)(
+            template.sender, template.boot_id, seq, template.peer_boot_id, template.state
+        )
+
+    assert rx.receive(at(1 + 2**31), 700) is False  # exactly half the space away: ambiguous
+    assert rx.peer.rejected == 5 and rx.peer.last_sequence == 1
+    assert rx.receive(at(2**31), 700) is True  # 2^31 - 1 ahead is the farthest "newer"
+    assert rx.receive(at(1), 800) is False  # and 1 is now half the space behind
+
+
+def test_first_frame_of_a_session_is_accepted_at_any_sequence_on_both_sides():
+    """A restart is a new boot id, not a low sequence: the first frame is never compared."""
+    for first in (0, 1, 2**31, 2**32 - 1):
+        a = agent.PeerSupervisor(agent.Role.BACKUP, 0xB2, 0)
+        p = pi.PeerSupervisor(ControllerRole.BACKUP, 0xB2, 0)
+        ours, theirs = _both(agent.Role.PRIMARY, agent.State.BOOT_DISARMED, 3, first, 0xB2)
+        assert a.receive(ours, 0) is True and p.receive(theirs, 0) is True
+        # The peer restarts (new session id) and begins again at 1: accepted.
+        ours, theirs = _both(agent.Role.PRIMARY, agent.State.BOOT_DISARMED, 4, 1, 0xB2)
+        assert a.receive(ours, 200) is True and p.receive(theirs, 200) is True
+        # The ended session stays rejected even with a "newer" sequence.
+        newer = (first + 1) % 2**32
+        ours, theirs = _both(agent.Role.PRIMARY, agent.State.BOOT_DISARMED, 3, newer, 0xB2)
+        assert a.receive(ours, 300) is False and p.receive(theirs, 300) is False
+        assert _snapshot(a, 300) == _snapshot(p, 300)
+
+
+def test_both_sides_accept_the_same_transports():
+    from backend.src.services import controller_link_config as pi_config
+    from controller_agent import config as agent_config
+
+    assert agent_config.TRANSPORTS == pi_config.TRANSPORTS == ("ethernet", "halow", "wifi-bench")
+    assert pi_config.DESIGNED_TRANSPORTS == ("ethernet", "halow")
 
 
 def test_there_is_no_timestamp_on_the_wire():
@@ -211,13 +268,21 @@ def _snapshot(sup, now: int) -> tuple:
     )
 
 
+WRAP = 2**32
+
+
+@pytest.mark.parametrize("start", [0, WRAP - 150], ids=["from_0", "across_2_32"])
 @pytest.mark.parametrize("seed", range(40))
-def test_agent_and_pi_supervisors_make_identical_decisions(seed):
-    """Random traffic (fresh, replayed, stale-session, misaddressed, faulted) and long gaps."""
+def test_agent_and_pi_supervisors_make_identical_decisions(seed, start):
+    """Random traffic (fresh, replayed, stale-session, misaddressed, faulted) and long gaps.
+
+    ``across_2_32`` starts every counter just below 2^32, so the run crosses the wrap.
+    """
     rng = random.Random(seed)
     a = agent.PeerSupervisor(agent.Role.BACKUP, 0xB2, 0)
     p = pi.PeerSupervisor(ControllerRole.BACKUP, 0xB2, 0)
-    now, seq, peer_boot = 0, 0, 0xA1
+    a.sequence = p.sequence = start
+    now, seq, peer_boot = 0, start, 0xA1
     states = list(agent.State)
     seen_states = set()
     for _ in range(400):
@@ -229,15 +294,15 @@ def test_agent_and_pi_supervisors_make_identical_decisions(seed):
                 seq += 1
                 send_seq = seq
             elif kind < 0.85:
-                send_seq = rng.randint(0, max(seq, 1))  # replay or duplicate
+                send_seq = start + rng.randint(0, max(seq - start, 1))  # replay or duplicate
             else:
-                peer_boot, seq = rng.choice((0xA1, 0xA2, 0xA3)), rng.randint(1, 5)
+                peer_boot, seq = rng.choice((0xA1, 0xA2, 0xA3)), start + rng.randint(1, 5)
                 send_seq = seq
             ours, theirs = _both(
                 rng.choice((agent.Role.PRIMARY,) * 9 + (agent.Role.BACKUP,)),
                 rng.choice(states[:2] * 4 + states),
                 peer_boot,
-                send_seq,
+                send_seq % WRAP,
                 rng.choice((0xB2,) * 6 + (0, 0xBAD)),
                 rng.choice((0, 0, 3)),
                 rng.choice((1,) * 9 + (2,)),

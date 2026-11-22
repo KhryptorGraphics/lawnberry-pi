@@ -14,7 +14,10 @@ independent states.
 
 import asyncio  # noqa: E402
 import logging  # noqa: E402
+import sys  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
 from typing import Any  # noqa: E402
 
 from ..core.globals import _safety_state  # noqa: E402
@@ -30,6 +33,10 @@ _latch_store = None
 UNREADABLE_LATCH_REASON = "persisted latch unreadable"
 
 _latch_reason: str | None = None
+# Wall-clock time of the latch edge; None for a latch restored after a restart.
+_latched_at: float | None = None
+AUDIT_LATCH = "estop.latch"
+AUDIT_CLEAR = "estop.clear"
 _persist_lock = threading.Lock()
 # The off-loop write started by the last latch edge; stop flows await it.
 _persist_future: asyncio.Future | None = None
@@ -73,21 +80,53 @@ def _persist_latch(store: Any) -> None:
             logger.exception("E-stop: could not persist the latch (active=%s)", active)
 
 
-def _persist_latch_off_loop() -> None:
+def _entry_point() -> str:
+    """``module.function`` of the first caller outside this module: who asked."""
+    try:
+        frame = sys._getframe(1)
+        while frame is not None and frame.f_code.co_filename == __file__:
+            frame = frame.f_back
+        if frame is None:
+            return "unknown"
+        module = str(frame.f_globals.get("__name__", "unknown")).rsplit(".", 1)[-1]
+        return f"{module}.{frame.f_code.co_name}"
+    except Exception:  # the audit detail must never cost a stop
+        return "unknown"
+
+
+def _iso(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).isoformat()
+
+
+def _write_edge(store: Any, action: str, details: dict[str, Any]) -> None:
+    """The latch row, then one audit row for the edge. Never raises.
+
+    ``details`` was captured at the edge (the latch row is the CURRENT state, the
+    audit row is the event). A store that cannot take the row is logged: the
+    audit trail must never stop a stop or a clear.
+    """
+    _persist_latch(store)
+    try:
+        store.add_audit_log(action, resource="estop", details=details)
+    except Exception:
+        logger.exception("E-stop: could not write the %s audit row (%s)", action, details)
+
+
+def _persist_latch_off_loop(action: str, details: dict[str, Any]) -> None:
     """Persist without blocking the event loop (the SQLite commit can take seconds).
 
-    With a running loop the write goes to a worker thread, started here at the
-    latch edge so no caller can forget it; ``latch_durable`` waits for it.
-    Without a loop (CLI, sync tests) it is written before returning.
+    With a running loop the writes go to a worker thread, started here at the
+    latch edge so no caller can forget it; ``latch_durable`` waits for them.
+    Without a loop (CLI, sync tests) they are written before returning.
     """
     global _persist_future
     store = _store()  # resolved on the caller's thread
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        _persist_latch(store)
+        _write_edge(store, action, details)
         return
-    _persist_future = loop.run_in_executor(None, _persist_latch, store)
+    _persist_future = loop.run_in_executor(None, _write_edge, store, action, details)
 
 
 async def latch_durable() -> None:
@@ -120,7 +159,8 @@ def restore_latch() -> bool:
         return True
     if not active:
         return False
-    # Same state as before the restart: the stored row (and its reason) is left as it is.
+    # Same state as before the restart: the stored row (and its reason) is left as it is,
+    # and no audit row is written (the latch edge was recorded by the previous process).
     _set_latch()
     _latch_reason = reason or "unknown"
     logger.warning("EMERGENCY STOP latch restored after restart (reason=%s)", _latch_reason)
@@ -176,29 +216,47 @@ def latch_estop(reason: str = "unknown") -> None:
     The halt may cancel the task that is calling (a mission that raises its own
     stop), so whatever the caller does next must not depend on that task
     surviving its next ``await``: see ``TractorControlService.emergency_stop``.
-    On an edge the database write is started off the event loop; stop flows
+    On an edge the database writes (the latch row and one ``estop.latch`` audit
+    row: reason, entry point, time) are started off the event loop; stop flows
     ``await latch_durable()`` after the actuators are safe.
     """
-    global _latch_reason
+    global _latch_reason, _latched_at
     was_active = estop_active()
     if not was_active:
         _latch_reason = reason
     _set_latch()
     if not was_active:
         logger.warning("EMERGENCY STOP latched (reason=%s)", reason)
-        _persist_latch_off_loop()
+        _latched_at = time.time()
+        details = {"reason": reason, "source": _entry_point(), "at": _iso(_latched_at)}
+        _persist_latch_off_loop(AUDIT_LATCH, details)
 
 
-def unlatch_estop() -> None:
+def unlatch_estop(cleared_by: str | None = None) -> None:
     """Clear the latch; the RobotState label drops back to IDLE.
 
     Unconditional. Operator-facing clears go through ``clear_emergency_stop``,
-    which refuses while a stop-class interlock is still active.
+    which refuses while a stop-class interlock is still active. On an edge one
+    ``estop.clear`` audit row is written: ``cleared_by`` (the calling
+    ``module.function`` when the caller does not say), the time, the reason that
+    was latched and how long it was latched (None for a latch restored after a
+    restart, whose start is not known).
     """
+    global _latched_at
     was_active = estop_active()
+    reason, since = _latch_reason, _latched_at
     _safety_state["emergency_stop_active"] = False
     if was_active:
-        _persist_latch(_store())  # synchronous: a clear is not time-critical
+        _latched_at = None
+        now = time.time()
+        details = {
+            "cleared_by": cleared_by or _entry_point(),
+            "at": _iso(now),
+            "reason": reason,
+            "latched_s": round(now - since, 3) if since is not None else None,
+        }
+        # Synchronous: a clear is not time-critical.
+        _write_edge(_store(), AUDIT_CLEAR, details)
     try:
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
@@ -305,16 +363,17 @@ def clear_blockers() -> list[str]:
         return ["interlock_state_unavailable"]
 
 
-async def clear_emergency_stop() -> None:
+async def clear_emergency_stop(cleared_by: str | None = None) -> None:
     """Explicit operator clear of the one latch (tractor stays de-authorized).
 
     Raises ``EstopClearRefused`` while a stop-class interlock is still active:
     its trigger is edge-based, so clearing under it would never re-latch.
+    ``cleared_by`` goes into the audit row; without it the row names the caller.
     """
     blockers = clear_blockers()
     if blockers:
         raise EstopClearRefused(", ".join(blockers))
-    unlatch_estop()
+    unlatch_estop(cleared_by or _entry_point())
     try:
         from ..services.tractor_service import get_tractor_service
 

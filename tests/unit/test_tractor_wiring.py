@@ -1,0 +1,135 @@
+"""Relay pins without an owner decision and a disabled I2C bus are refused and named."""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.src.services import tractor_wiring
+from backend.src.services.tractor_service import TractorControlService
+
+STARTER = "starter relay pin not assigned — see docs/tractor-platform.md open decisions"
+BLADE = "blade PTO relay pin not assigned — see docs/tractor-platform.md open decisions"
+PINS = {"starter": {"gpio": 17}, "blade_pto": {"gpio": 27}}
+
+
+@pytest.fixture
+def on_the_mower(monkeypatch):
+    """Not simulation: the wiring checks are enforced. No GPIO is opened by these tests
+    (a relay opens its pin on first use, and gpiozero is absent off the Pi)."""
+    monkeypatch.setattr(tractor_wiring, "is_simulation_mode", lambda: False)
+
+
+def _gate(svc, gid):
+    return {i.id: i for i in svc.get_state().interlocks}[gid]
+
+
+@pytest.mark.parametrize(
+    "relays",
+    [{}, {"starter": {"gpio": None}, "blade_pto": {"gpio": None}}, {"starter": {"gpio": "x"}}],
+)
+def test_no_relay_pin_means_the_platform_does_not_enable(on_the_mower, relays):
+    svc = TractorControlService(config={"enabled": True, "relays": relays})  # never raises
+    assert svc.enabled is False and svc.configured_enabled is True
+    assert svc.starter.gpio is None and svc.blade_pto.gpio is None  # no GPIO object at all
+    assert svc.platform_blocker() == f"Tractor platform is not enabled: {STARTER}; {BLADE}"
+    gate = _gate(svc, "relay_pins")
+    assert gate.state == "unmet" and gate.detail == f"{STARTER}; {BLADE}"
+    assert gate.blocks == ["starter", "blade_on"]
+    assert svc.get_state().enabled is False
+
+
+async def test_the_unassigned_relay_refuses_on_and_accepts_off(on_the_mower):
+    svc = TractorControlService(config={"enabled": True, "relays": {"blade_pto": {"gpio": 27}}})
+    assert svc.not_wired == {"starter": STARTER}
+    await svc.initialize()  # parks the outputs: off on an unassigned relay is a no-op
+    svc.authorize()
+    reply = await svc.start_crank()
+    assert reply == {"status": "rejected", "reason": STARTER}
+    with pytest.raises(RuntimeError, match="starter relay pin not assigned"):
+        svc.starter.set(True)
+    assert svc.starter.state is False
+    # Every stop still confirms: off on the unassigned relay succeeds.
+    assert (await svc.emergency_stop("test"))["status"] == "emergency_stop"
+    assert not svc.stop_unconfirmed
+    assert await svc.safe_stop() == [] and await svc.park() == []
+
+
+def test_assigned_pins_enable_the_platform(on_the_mower):
+    svc = TractorControlService(config={"enabled": True, "relays": PINS})
+    assert svc.enabled is True and svc.not_wired == {} and svc.platform_blocker() is None
+    assert (svc.starter.gpio, svc.blade_pto.gpio) == (17, 27)
+    assert _gate(svc, "relay_pins").state == "met"
+
+
+def test_disabled_and_unassigned_reports_the_ordinary_disabled_message(on_the_mower):
+    svc = TractorControlService(config={"enabled": False})
+    assert "enabled: false" in svc.platform_blocker()
+    assert _gate(svc, "relay_pins").state == "unmet"
+
+
+async def test_simulation_keeps_working_without_pins_and_says_so():
+    svc = TractorControlService(config={"enabled": True})
+    assert svc.enabled is True and svc.not_wired == {}
+    gate = _gate(svc, "relay_pins")
+    assert gate.state == "inactive" and gate.blocks == []
+    assert STARTER in gate.detail and "simulation" in gate.detail
+    svc.authorize()
+    assert (await svc.start_crank())["status"] == "ok"  # state only: no GPIO exists
+    svc.stop_crank()
+
+
+def test_the_shipped_config_assigns_no_relay_pin():
+    from backend.src.services.tractor_service import _load_tractor_config
+
+    relays = _load_tractor_config()["relays"]
+    assert relays["starter"]["gpio"] is None and relays["blade_pto"]["gpio"] is None
+
+
+@pytest.mark.parametrize("raw", [None, "", "x", True, -1, 5.5 if False else "5.5"])
+def test_relay_pin_rejects_junk(raw):
+    assert tractor_wiring.relay_pin(raw) is None
+
+
+def test_relay_pin_accepts_gpio_zero_and_strings():
+    assert tractor_wiring.relay_pin(0) == 0 and tractor_wiring.relay_pin("26") == 26
+
+
+# ------------------------------- I2C bus -------------------------------
+
+
+def test_i2c_bus_fault_names_the_bus(on_the_mower):
+    assert tractor_wiring.i2c_bus_fault(1, exists=lambda p: p != "/dev/i2c-1") == (
+        "I2C bus 1 is not enabled on this computer"
+    )
+    assert tractor_wiring.i2c_bus_fault(7, exists=lambda p: True) is None
+
+
+def test_simulation_reports_no_bus_fault():
+    assert tractor_wiring.i2c_bus_fault(1, exists=lambda p: False) is None
+
+
+async def test_a_missing_servo_bus_is_an_interlock_and_refuses_motion(on_the_mower, monkeypatch):
+    from backend.src.services import tractor_service
+
+    monkeypatch.setattr(tractor_service, "i2c_bus_fault", lambda bus: f"I2C bus {bus} is gone")
+    cfg = {"enabled": True, "relays": PINS, "pca9685": {"bus": 4, "address": 0x41}}
+    svc = TractorControlService(config=cfg)
+    assert svc.servo_bus == 4 and _gate(svc, "servo_bus").state == "met"  # not checked yet
+    await svc.initialize()
+    gate = _gate(svc, "servo_bus")
+    assert gate.state == "unmet" and gate.detail.startswith("I2C bus 4 is gone")
+    assert gate.blocks == ["levers", "throttle"]
+    svc.authorize()
+    assert (await svc.set_levers(0.3, 0.3))["reason"].startswith("I2C bus 4 is gone")
+    assert (await svc.set_throttle(0.5))["status"] == "rejected"
+    # The safe direction is never refused, and a stop still confirms.
+    assert (await svc.set_levers(0.0, 0.0))["status"] == "ok"
+    assert (await svc.set_throttle(0.0))["status"] == "ok"
+    assert (await svc.emergency_stop("test"))["status"] == "emergency_stop"
+
+
+async def test_a_present_bus_leaves_the_gate_met():
+    svc = TractorControlService(config={"enabled": True, "pca9685": {"bus": 1}})
+    await svc.initialize()
+    gate = _gate(svc, "servo_bus")
+    assert gate.state == "met" and "bus 1" in gate.detail and svc.i2c_fault is None

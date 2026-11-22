@@ -15,7 +15,14 @@ engine, opens a PTO contact, moves a servo or drives a relay.
 | Peer shown "late" | 400 ms (display only, not in the design) | `controller_peer.py` lines 34-36 |
 | Packet | 52 bytes: 20-byte body + HMAC-SHA256 | `plan/2026-11-22-alignment/05-controller-api.md` |
 | Freshness | the receiver's own monotonic clock; no timestamp is sent | failover design, line 99 |
-| Fault latch | held until a deliberate human re-arm on that controller | failover design, lines 110-112 |
+| Sequence | send count mod 2^32; newer by RFC 1982 serial arithmetic (see below) | `05-controller-api.md` section 7 |
+| Fault latch | held until a deliberate human re-arm on that controller, also across a restart | failover design, lines 110-112 |
+
+Sequence rule, the same in both programs: after `0xFFFFFFFF` the next sequence is `0`. Within
+one session a heartbeat is accepted only if `0 < (seq - last) mod 2^32 < 2^31`, so duplicates,
+replays and anything half the number space away are rejected, also across the wrap. A restarted
+peer is recognised by its new session id (`boot_id`), not by its sequence starting again at 1;
+the old session id is retired and its packets stay rejected.
 
 "Failover design" is `docs/2026-10-30-software-only-dual-controller-failover-design.md`.
 
@@ -130,7 +137,32 @@ GPIO, I2C or serial device. It does not touch the HaLow services.
 
 ## Configure the Pi
 
-`config/controllers.yaml`:
+Do **not** edit `config/controllers.yaml` on the Pi: it is git-tracked and the Pi's checkout must
+stay clean. Leave its `null`s as they are and set the values as environment variables in
+`/apps/lawnberry-pi/.env` (git-ignored; the backend unit reads it). A set, non-empty variable
+wins over the file (`backend/src/services/controller_link_config.py`, `ENV_OVERRIDES`):
+
+```bash
+# /apps/lawnberry-pi/.env
+LAWNBERRY_CONTROLLER_ROLE=primary              # controllers.local.role: primary | backup
+LAWNBERRY_CONTROLLER_NAME=Pi 5                 # controllers.local.name
+LAWNBERRY_CONTROLLER_ADDRESS=192.168.1.32      # controllers.local.address (socket bind)
+LAWNBERRY_CONTROLLER_PEER_NAME=Libre Alta      # controllers.peer.name
+LAWNBERRY_CONTROLLER_PEER_ADDRESS=192.168.1.65 # controllers.peer.address
+LAWNBERRY_CONTROLLER_LINK_TRANSPORT=wifi-bench # controllers.heartbeat.transport (WiFi addresses: a bench test)
+LAWNBERRY_CONTROLLER_LINK_PORT=47800           # controllers.heartbeat.port
+# Optional; the documented values apply when unset. They must match the agent's file.
+# LAWNBERRY_CONTROLLER_LINK_PERIOD_MS=200
+# LAWNBERRY_CONTROLLER_LINK_LOST_AFTER_MISSED=3
+# LAWNBERRY_CONTROLLER_LINK_LATE_AFTER_MISSED=2
+LAWNBERRY_CONTROLLER_LINK_KEY=<the same 64 hex characters>   # the shared key, only ever here
+```
+
+A value that is wrong (a port that is not a number, an unknown transport) keeps the link
+`not_configured`, and `GET /api/v2/controllers` names the field under its file name
+(`controllers.heartbeat.port`). The addresses above are examples from the bench.
+
+In a development checkout the same values can be written in `config/controllers.yaml` instead:
 
 ```yaml
 controllers:
@@ -142,23 +174,21 @@ controllers:
     name: "Libre Alta"
     address: 192.168.1.65
   heartbeat:
-    transport: ethernet   # see the note below
+    transport: wifi-bench   # these are WiFi addresses: a bench test, see the note below
     port: 47800
     period_ms: 200
     lost_after_missed: 3
     late_after_missed: 2
 ```
 
-**Known gap:** the Pi side accepts only `halow` or `ethernet` for `transport`, and stays
-`not_configured` with anything else. A WiFi bench run therefore has to be labelled with one of
-those on the Pi, and the dashboard will show that label. It is wrong for a WiFi run. Treat the
-dashboard's transport field as untrue during a bench run until the Pi side has a bench value.
+`transport` is `halow`, `ethernet` or `wifi-bench`, the same three values as the agent; anything
+else keeps the link `not_configured`. Like the agent's, it is a label: the socket binds to
+`local.address`. Use `wifi-bench` on both machines for a run over WiFi. The API then reports
+`heartbeat.transport: "wifi-bench"` with `heartbeat.designed_transport: false` (and the agent's
+`--status` shows the same flag), so the dashboard can mark the run as a bench test.
+`designed_transport` is `true` for `halow` and `ethernet`, and `null` while nothing is set.
 
-Key: add the same line to `/apps/lawnberry-pi/.env` (git-ignored; the backend unit reads it):
-
-```
-LAWNBERRY_CONTROLLER_LINK_KEY=<the same 64 hex characters>
-```
+The key is read only from `LAWNBERRY_CONTROLLER_LINK_KEY` (never from a file in the checkout).
 
 Then `sudo systemctl restart lawnberry-backend`. With `SIM_MODE=1` the backend never opens the
 socket and shows a simulated peer instead.
@@ -171,6 +201,7 @@ On the dashboard, open **Controllers** (`/controllers`; API `GET /api/v2/control
 | --- | --- |
 | `simulated` | `false` |
 | `heartbeat.state` | `running` (`not_configured` lists what is missing in `heartbeat.missing`) |
+| `heartbeat.designed_transport` | `false` on a WiFi bench run (`wifi-bench`), `true` on HaLow or Ethernet |
 | `peer.status` | `ok` |
 | `peer.hears_us` | `true` |
 | `peer.rejected` | not rising. Rising means a wrong key or a wrong peer address |
@@ -207,6 +238,16 @@ Each controller clears only its own latch, and refuses while it cannot hear the 
 
 Do both. Either order works.
 
+**The latch survives a restart, and a restart never clears it.** Each program writes its latch
+when it is set and when it is re-armed: the Pi in its database (`system_config` row 3 of
+`lawnberry.db`; row 2 is the E-stop), the agent in `fault-latch.json` in its `status_dir`. A
+program that starts with a stored latch comes up `fault_latched` with the original reason, and
+announces it to its peer, which then latches too (`peer_reported_fault`). A stored latch that
+cannot be read comes up latched with reason `persisted latch unreadable`. Clear a persisted
+latch the same way as any other: the re-arm above, once the peer is heard both ways; the re-arm
+writes the cleared state. A storage error is logged (`latch_write_failed` in the agent's log)
+and never prevents or undoes a latch in memory. Under `SIM_MODE` the Pi persists nothing.
+
 When the agent latches it writes five `would_do` log lines and lists them in `--status` under
 `failover.would_do`, each with `"performed": false`: revoke permissions, PTO off, engine off,
 throttle idle, steering neutral (reported as `NEUTRAL_NOT_COMMANDABLE`). That is the documented
@@ -220,9 +261,14 @@ response (failover design, lines 121-123). None of it is carried out.
 - Blocked by `docs/tractor-platform.md` "Open decisions": the engine-kill contact form (2), the
   relay coil supply (3), the relay GPIO pins (5), the Alta's I2C bus and address (6), a PTO
   contact for each controller (8).
-- **The latch is held in memory.** A restart of either program clears that program's latch. On an
-  agent crash the Pi still latches, because systemd waits 1 s before restarting and the Pi's
-  timeout is 600 ms; the reverse is not guaranteed for a fast backend restart.
+- **The Alta's latch does not survive a restart with the shipped unit yet.** The agent keeps
+  `fault-latch.json` in `status_dir`, which defaults to `/run/lawnberry-controller-agent`, the
+  unit's `RuntimeDirectory=`. systemd deletes that directory whenever the service stops,
+  including an automatic restart (the unit has no `RuntimeDirectoryPreserve=`), and a reboot
+  clears `/run`. Until the unit gives the latch a persistent directory (a change to
+  `systemd/lawnberry-controller-agent.service`, not made here), only the Pi's latch persists.
+  The Pi still sees an agent crash: systemd waits 1 s before restarting and the Pi's timeout is
+  600 ms, so the Pi latches and its reported fault latches the restarted agent again.
 - `run_authorized` is never entered by either side.
 - A controller that has never heard its peer stays `boot_disarmed` and does not latch. The design
   pseudocode (failover design, line 139) would latch there; both programs follow the Pi-side

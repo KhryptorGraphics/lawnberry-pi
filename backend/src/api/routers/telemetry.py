@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from ...core.persistence import persistence
 from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
-from ...services.websocket_hub import websocket_hub
+from ...services.websocket_hub import POSITION_TRUST_KEYS, websocket_hub
 from .auth import _authorize_websocket, _extract_bearer_token
 
 logger = logging.getLogger(__name__)
@@ -552,6 +552,7 @@ async def dashboard_telemetry():
                 "hdop": position_data.get("hdop", None),
                 "rtk_status": rtk_status,
                 "rtk_fallback_message": rtk_fallback_message,
+                **{k: position_data.get(k) for k in POSITION_TRUST_KEYS},
             },
             "imu": {
                 "roll": imu_data.get("roll", None),
@@ -611,6 +612,7 @@ async def dashboard_telemetry():
                 "hdop": telemetry_data.get("position", {}).get("hdop", None),
                 "rtk_status": telemetry_data.get("position", {}).get("rtk_status", "simulated"),
                 "rtk_fallback_message": None,
+                **{k: telemetry_data.get("position", {}).get(k) for k in POSITION_TRUST_KEYS},
             },
             "imu": {
                 "roll": None,

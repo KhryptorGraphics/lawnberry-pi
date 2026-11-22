@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from backend.src.main import app
-from backend.src.models import Position
+from backend.src.models import SensorData
+from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.services import mission_service as mission_module
 from backend.src.services import tractor_service as tractor_module
 from backend.src.services.autonomy_service import get_autonomy_service
@@ -50,8 +51,17 @@ async def _data_dir(tmp_path, monkeypatch):
     # A start is refused unless the path can be checked against the saved
     # boundary, which needs a position: the mower is inside the yard.
     nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=0.00015, longitude=0.00015)
-    nav.navigation_state.heading = 0.0  # a start is refused without a heading too
+    nav.sim_now = 100.0  # the fake clock: the fix only goes stale when a test moves it
+    nav._clock = lambda: nav.sim_now
+    # A start is refused without a heading too: both come through the sensor feed.
+    await nav.update_navigation_state(
+        SensorData(
+            gps=GpsReading(
+                latitude=0.00015, longitude=0.00015, accuracy=0.02, rtk_status="RTK_FIXED"
+            ),
+            imu=ImuReading(yaw=0.0),
+        )
+    )
     monkeypatch.setattr(NavigationService, "_instance", nav)
     monkeypatch.setattr(mission_module, "_mission_service_instance", None)
     monkeypatch.setattr(get_autonomy_service(), "_mission_id", None)
@@ -134,7 +144,7 @@ async def _new_job(client) -> str:
 
 @pytest.mark.asyncio
 async def test_a_refused_job_start_is_not_recorded_as_running(_data_dir):
-    _data_dir.navigation_state.current_position = None  # the path cannot be checked
+    _data_dir.sim_now += 60.0  # the fix is stale: the path cannot be checked
     async with await _client() as client:
         job_id = await _new_job(client)
         started = await client.post(f"/api/v2/planning/jobs/{job_id}/start")

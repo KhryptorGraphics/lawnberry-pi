@@ -462,6 +462,16 @@ def test_status_file_is_rewritten_atomically_and_carries_every_packet_field(rig)
     assert sorted(p.name for p in rig.dir.iterdir()) == ["status.json"]  # no temp file left
 
 
+@pytest.mark.parametrize(
+    ("transport", "designed"), [("ethernet", True), ("halow", True), ("wifi-bench", False)]
+)
+def test_status_says_whether_the_transport_is_the_designed_link(tmp_path, transport, designed):
+    """Same flag, same name and same values as the Pi's heartbeat.designed_transport."""
+    agent = Agent(parse_config(_raw(tmp_path, transport=transport)), KEY, log_stream=io.StringIO())
+    heartbeat = agent.status(agent.started_ms)["heartbeat"]
+    assert (heartbeat["transport"], heartbeat["designed_transport"]) == (transport, designed)
+
+
 def test_run_loop_sleeps_between_cycles_and_stops_cleanly(tmp_path):
     """Real clock and a real loopback socket for half a second: about 5 Hz, not a spin."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:

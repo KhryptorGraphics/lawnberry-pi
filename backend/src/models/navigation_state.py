@@ -83,7 +83,13 @@ class NavigationState(BaseModel):
 
     # Current position and movement
     current_position: Position | None = None
-    heading: float | None = None  # degrees (0-360)
+    heading: float | None = None  # degrees (0-360), north-referenced, clockwise positive
+    # Where ``heading`` came from (gps_course | imu_fused | imu_absolute | none), how sure
+    # (1-sigma), how long ago a measurement anchored it, and, with no heading, why not.
+    heading_source: str | None = None
+    heading_uncertainty_deg: float | None = None
+    heading_age_s: float | None = None
+    heading_reason: str | None = None
     velocity: float | None = None  # m/s current speed
     target_velocity: float | None = None  # m/s desired speed
 

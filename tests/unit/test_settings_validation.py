@@ -53,7 +53,7 @@ def test_maps_default_to_open_aerial_imagery(client):
         "provider": "osm",
         "style": "satellite",
         "bypass_external": False,
-        "api_key": None,
+        "api_key": {"configured": False, "hint": None},  # never the key itself
     }
     assert client.get(ROOT).json()["categories"]["maps"]["provider"] == "osm"
 
@@ -198,7 +198,7 @@ def test_gps_policy_defaults_and_shape(client):
     }
     assert body["applies"] == "immediately" and body["monitor"] == {"check_interval_s": 1.0}
     assert body["updated_at"] is None
-    assert "label" in body["effect"] and "not stopped" in body["effect"]
+    assert "label" in body["effect"] and "pauses the mission" in body["effect"]
 
 
 def test_gps_policy_round_trip(client, data_dir):

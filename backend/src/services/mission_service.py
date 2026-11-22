@@ -1,6 +1,9 @@
 import asyncio
 import datetime
+import inspect
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from fastapi import Depends
 
@@ -27,6 +30,51 @@ class MissionRefused(ValueError):
         self.reason = reason
 
 
+@dataclass(frozen=True)
+class MissionEvent:
+    """One lifecycle step of a mission, stamped when it happened (not when it is handled)."""
+
+    kind: str  # started | paused | resumed | completed | aborted | failed
+    mission_id: str
+    at: datetime.datetime  # UTC
+    reason: MissionReason | None = None  # paused: the pause reason; failed: the failure reason
+    detail: str | None = None  # the operator's sentence
+    waypoint_index: int | None = None
+
+
+MissionListener = Callable[[MissionEvent], None]
+_GLOBAL_LISTENERS: list[MissionListener] = []
+
+
+def add_mission_listener(listener: MissionListener) -> None:
+    """Notify ``listener`` of every mission's events, whichever MissionService emits them.
+
+    Module level because a consumer (the job-history recorder) starts before the lazily
+    created MissionService exists. The listener must be fast and never block: see
+    ``MissionService._notify``.
+    """
+    if listener not in _GLOBAL_LISTENERS:
+        _GLOBAL_LISTENERS.append(listener)
+
+
+def remove_mission_listener(listener: MissionListener) -> None:
+    if listener in _GLOBAL_LISTENERS:
+        _GLOBAL_LISTENERS.remove(listener)
+
+
+def _dispatch(listeners: list[MissionListener], event: MissionEvent) -> None:
+    """Call each listener; one that raises is logged and never reaches the mission path."""
+    for listener in listeners:
+        try:
+            result = listener(event)
+            if inspect.isawaitable(result):  # listeners are synchronous: never awaited here
+                logger.error("Mission listener %r returned an awaitable; ignored", listener)
+                if inspect.iscoroutine(result):
+                    result.close()
+        except Exception:
+            logger.exception("Mission listener %r failed on %s", listener, event.kind)
+
+
 AI_DRIVER = "ai"  # what ``MissionService.driver()`` answers while the AI loop drives
 REVOKED_DETAIL = "Paused: the tractor's authorisation was revoked. Authorise it, then resume."
 
@@ -37,6 +85,50 @@ class MissionService:
         self.missions: dict[str, Mission] = {}
         self.mission_statuses: dict[str, MissionStatus] = {}
         self.mission_tasks: dict[str, asyncio.Task] = {}
+        self.listeners: list[MissionListener] = []  # this service's own, besides the global ones
+        self._loop: asyncio.AbstractEventLoop | None = None  # captured by the first launch
+
+    def add_listener(self, listener: MissionListener) -> None:
+        if listener not in self.listeners:
+            self.listeners.append(listener)
+
+    def _notify(
+        self,
+        kind: str,
+        mission_id: str,
+        reason: MissionReason | None = None,
+        detail: str | None = None,
+    ) -> None:
+        """Tell the listeners what just happened; never raises, never waits for them.
+
+        Called after the state change is complete and outside any critical section. The
+        stop paths call it synchronously, possibly from a non-loop thread (the E-stop
+        latch is thread-safe), so the listeners run later on the event loop
+        (``call_soon_threadsafe``) and a slow or failing one cannot hold up a stop.
+        """
+        try:
+            listeners = [*_GLOBAL_LISTENERS, *self.listeners]
+            if not listeners:
+                return
+            status = self.mission_statuses.get(mission_id)
+            event = MissionEvent(
+                kind,
+                mission_id,
+                datetime.datetime.now(datetime.UTC),
+                reason,
+                detail,
+                None if status is None else status.current_waypoint_index,
+            )
+            loop = self._loop
+            if loop is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(_dispatch, listeners, event)
+                    return
+                except RuntimeError:  # the loop closed between the check and the call
+                    pass
+            _dispatch(listeners, event)
+        except Exception:
+            logger.exception("Mission %s: %s notification failed", mission_id, kind)
 
     async def create_mission(self, name: str, waypoints: list[MissionWaypoint]) -> Mission:
         if not waypoints:
@@ -114,8 +206,10 @@ class MissionService:
             mission_id=mission.id, status="running", current_waypoint_index=0
         )
         self._launch(mission)
+        self._notify("started", mission.id)
 
     def _launch(self, mission: Mission, **resume: object) -> None:
+        self._loop = asyncio.get_running_loop()
         task = asyncio.create_task(self._drive(mission, **resume))
         self.mission_tasks[mission.id] = task
         task.add_done_callback(self._mission_completed_callback(mission.id))
@@ -135,15 +229,18 @@ class MissionService:
 
     def _mission_completed_callback(self, mission_id: str):
         def callback(task: asyncio.Task, mid=mission_id):
+            event: tuple[str, MissionReason | None, str | None] | None = None
             try:
                 task.result()
                 if self.mission_statuses[mid].status == "running":
                     self.mission_statuses[mid].status = "completed"
                     self.mission_statuses[mid].completion_percentage = 100
+                    event = ("completed", None, None)
             except asyncio.CancelledError:
                 # A stop cancels the task but parks the mission as "paused".
                 if self.mission_statuses[mid].status == "running":
                     self.mission_statuses[mid].status = "aborted"
+                    event = ("aborted", None, None)
             except Exception as e:
                 status = self.mission_statuses[mid]
                 status.status = "failed"
@@ -154,10 +251,13 @@ class MissionService:
                 )
                 status.reason_detail = str(e) or type(e).__name__
                 logger.error("Mission %s failed: %s", mid, e, exc_info=e)
+                event = ("failed", status.failure_reason, status.reason_detail)
             finally:
                 # Only drop our own entry: a resume may already have replaced it.
                 if self.mission_tasks.get(mid) is task:
                     del self.mission_tasks[mid]
+            if event is not None:
+                self._notify(event[0], mid, event[1], event[2])
 
         return callback
 
@@ -198,6 +298,7 @@ class MissionService:
             self.nav_service.navigation_state.navigation_mode = NavigationMode.PAUSED
             if cancel:
                 task.cancel()
+        self._notify("paused", status.mission_id, reason, detail)
 
     async def _settle(self, mission_id: str) -> None:
         """Wait for the mission's task to finish its safe stop; without one, stop here."""
@@ -228,6 +329,7 @@ class MissionService:
 
         # Continue at the saved waypoint, blade off until the mower is back on it.
         self._launch(mission, start_index=resume_index, blade_off_until_start=True)
+        self._notify("resumed", mission_id)
 
     def _save_waypoint(self, status: MissionStatus) -> None:
         """Remember where the mission stopped, so a resume continues from there."""
@@ -268,12 +370,15 @@ class MissionService:
 
     async def abort_mission(self, mission_id: str):
         status = self._status_or_404(mission_id)
+        was_active = status.status in ("running", "paused")
         status.status = "aborted"
         status.pause_reason = None
         status.reason_detail = "Aborted by the operator."
         task = self.mission_tasks.get(mission_id)
         if task is not None and not task.done():
             task.cancel()
+        if was_active:
+            self._notify("aborted", mission_id, MissionReason.OPERATOR, status.reason_detail)
         await self._settle(mission_id)
         if self.driver() is None:  # never stop a different mission that is driving
             await self.nav_service.stop_navigation()

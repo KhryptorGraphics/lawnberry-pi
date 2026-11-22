@@ -5,10 +5,18 @@ import socket
 
 import pytest
 
+from backend.src.core.persistence import PersistenceLayer
 from backend.src.models.controller_link import FailoverState, HeartbeatState, PeerStatus
+from backend.src.services import controller_link_service as link_module
 from backend.src.services.controller_link_service import ControllerLinkService
 
 IDENTITY = {"hostname": "h", "board_model": None, "version": None, "commit": None}
+
+
+@pytest.fixture(autouse=True)
+def _latch_store(tmp_path, monkeypatch):
+    """These services latch and persist it: never into the real database or another test's."""
+    monkeypatch.setattr(link_module, "_latch_store", PersistenceLayer(str(tmp_path / "l.db")))
 
 
 def _free_port() -> int:

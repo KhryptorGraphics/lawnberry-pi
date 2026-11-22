@@ -84,4 +84,84 @@ def redact_text(text: str) -> tuple[str, int]:
     return text, count
 
 
-__all__ = ["MAX_INPUT_CHARS", "REDACTED", "redact_text"]
+# --- Structured settings: secrets never leave the backend -----------------------------------
+
+# A dict key with one of these in its name holds a secret. A bare ``key`` is not one
+# (``/settings/schema`` rows have a ``key`` field), and neither is a user name.
+_SECRET_NAME = re.compile(
+    r"password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|auth[_-]?key"
+    r"|credential|psk",
+    re.IGNORECASE,
+)
+HINT_MIN_LENGTH = 12  # a shorter secret gets no hint: its last 4 characters are too much of it
+HINT_PREFIX = "…"
+
+
+def is_secret_name(name: object) -> bool:
+    """True when a settings key with this name holds a secret."""
+    return isinstance(name, str) and bool(_SECRET_NAME.search(name))
+
+
+def _mask(value: object) -> dict[str, object]:
+    hint = None
+    if isinstance(value, str) and len(value) >= HINT_MIN_LENGTH:
+        hint = HINT_PREFIX + value[-4:]
+    return {"configured": value not in (None, "", {}, []), "hint": hint}
+
+
+def mask_secrets(data: object) -> object:
+    """A copy of ``data`` in which every secret is ``{"configured": bool, "hint": str | None}``.
+
+    The value itself is never returned; ``hint`` is the last 4 characters of a secret of at
+    least ``HINT_MIN_LENGTH`` characters.
+    """
+    if isinstance(data, dict):
+        return {k: _mask(v) if is_secret_name(k) else mask_secrets(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [mask_secrets(item) for item in data]
+    return data
+
+
+def _keeps_stored(value: object) -> bool:
+    """A written secret that means "keep the stored one": omitted, empty, or the mask itself."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        text = value.strip()
+        return not text or text.startswith(HINT_PREFIX) or not text.strip("*•")
+    return isinstance(value, dict) and "configured" in value and value.get("clear") is not True
+
+
+def keep_secrets(stored: object, incoming: dict) -> dict:
+    """``incoming`` with every secret that was omitted, empty or masked taken from ``stored``.
+
+    So a client can save the other fields of a group (or send back what GET returned) without
+    wiping a secret. A new value replaces the stored one; ``{"clear": true}`` removes it.
+    Secrets inside lists are not tracked: none of the settings stores holds one.
+    """
+    old = stored if isinstance(stored, dict) else {}
+    out: dict = {}
+    for key, value in incoming.items():
+        if not is_secret_name(key):
+            out[key] = keep_secrets(old.get(key), value) if isinstance(value, dict) else value
+        elif isinstance(value, dict) and value.get("clear") is True:
+            out[key] = None
+        elif _keeps_stored(value):
+            out[key] = old.get(key)
+        else:
+            out[key] = value
+    for key, value in old.items():
+        if key not in out and is_secret_name(key):
+            out[key] = value  # omitted: a resent parent object must not drop it
+    return out
+
+
+__all__ = [
+    "HINT_MIN_LENGTH",
+    "MAX_INPUT_CHARS",
+    "REDACTED",
+    "is_secret_name",
+    "keep_secrets",
+    "mask_secrets",
+    "redact_text",
+]

@@ -113,8 +113,13 @@ class HeartbeatLink(BaseModel):
         description="Config keys / environment variables that must be set before the "
         "heartbeat runs. Empty when running or simulated."
     )
-    transport: Literal["halow", "ethernet"] | None = Field(
-        description="Configured inter-controller transport. null = not chosen (open decision)."
+    transport: Literal["halow", "ethernet", "wifi-bench"] | None = Field(
+        description="Configured inter-controller transport. null = not chosen (open decision). "
+        "wifi-bench is a bench test over WiFi, not a designed link."
+    )
+    designed_transport: bool | None = Field(
+        description="true for a designed link (halow, ethernet); false for wifi-bench, which "
+        "must be shown as a bench test; null while no transport is chosen."
     )
     local_address: str | None = Field(
         description="This controller's address on the inter-controller link. null = not set."
@@ -137,10 +142,13 @@ class Failover(BaseModel):
     since: datetime | None = Field(description="When this state was entered. null if not running.")
     since_age_s: float | None = Field(description="Seconds in this state.")
     reason: str | None = Field(
-        description="Cause of a latched fault: peer_timeout or peer_reported_fault. else null."
+        description="Cause of a latched fault: peer_timeout or peer_reported_fault (also after a "
+        "restart: the latch is persisted), 'persisted latch unreadable' when the stored latch "
+        "could not be read at start, 'unknown' when it carried no reason. else null."
     )
     rearm_required: bool = Field(
-        description="true while fault_latched: the latch does not clear when the peer returns."
+        description="true while fault_latched: the latch does not clear when the peer returns "
+        "or the backend restarts."
     )
     action_taken: Literal["none"] = Field(
         description="This phase is observe-only: the state is reported, no output is commanded."

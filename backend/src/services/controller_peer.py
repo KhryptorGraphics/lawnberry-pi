@@ -18,6 +18,14 @@ Documented (docs/2026-10-30-software-only-dual-controller-failover-design.md):
 Not documented, defined here (wire format version 1): the byte layout and the
 MAC. The documents give the fields and "authenticate", not the framing, the
 port or the algorithm. See ``pack`` / ``unpack``.
+
+Sequence (same rule in controller_agent/protocol.py): the wire value is the send
+count mod 2^32, so it wraps from 0xFFFFFFFF to 0. Within one session (boot id)
+a frame is accepted only if it is newer than the last accepted one by RFC 1982
+serial-number arithmetic, ``0 < (seq - last) mod 2^32 < 2^31``. The first frame
+of a session is accepted at any value. A peer restart is recognised by its new
+boot id, never by a low sequence; the ended session's boot id is retired, so its
+frames stay rejected whatever their sequence.
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ _MAGIC = b"LBHB"
 _BODY = struct.Struct("!4sBBBBIII")
 _MAC_LEN = hashlib.sha256().digest_size
 PACKET_LEN = _BODY.size + _MAC_LEN
+SEQUENCE_MODULUS = 2**32
 
 _ROLE_CODE = {ControllerRole.PRIMARY: 1, ControllerRole.BACKUP: 2}
 _CODE_ROLE = {code: role for role, code in _ROLE_CODE.items()}
@@ -55,6 +64,11 @@ _WIRE_STATES = (
 def other_role(role: ControllerRole) -> ControllerRole:
     """The peer of ``role``."""
     return ControllerRole.BACKUP if role is ControllerRole.PRIMARY else ControllerRole.PRIMARY
+
+
+def sequence_newer(seq: int, last: int) -> bool:
+    """RFC 1982: ``seq`` follows ``last`` iff 0 < (seq - last) mod 2^32 < 2^31."""
+    return 0 < (seq - last) % SEQUENCE_MODULUS < SEQUENCE_MODULUS // 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,13 +165,13 @@ class PeerSupervisor:
 
     # -- transmit ------------------------------------------------------------------
     def next_heartbeat(self, now_ms: int) -> Heartbeat:
-        """The next heartbeat to send; advances the sequence."""
+        """The next heartbeat to send. ``sequence`` counts sends; the wire value wraps at 2^32."""
         self.sequence += 1
         self.last_tx_ms = now_ms
         return Heartbeat(
             sender=self.role,
             boot_id=self.boot_id,
-            sequence=self.sequence,
+            sequence=self.sequence % SEQUENCE_MODULUS,
             peer_boot_id=self.peer.boot_id or 0,
             state=self.state,
         )
@@ -185,8 +199,9 @@ class PeerSupervisor:
             peer.last_sequence = -1
             peer.hears_us = False
             peer.reported_state = None
-        if message.sequence <= peer.last_sequence:  # duplicate, replayed or out of order
-            peer.rejected += 1
+        # The first frame of a session (last_sequence -1) is never compared.
+        if peer.last_sequence >= 0 and not sequence_newer(message.sequence, peer.last_sequence):
+            peer.rejected += 1  # duplicate, replayed or out of order, also across the wrap
             return False
         peer.last_sequence = message.sequence
         peer.last_rx_ms = now_ms
@@ -264,10 +279,12 @@ __all__ = [
     "LOST_AFTER_MISSED",
     "PACKET_LEN",
     "PROTOCOL_VERSION",
+    "SEQUENCE_MODULUS",
     "Heartbeat",
     "PeerRecord",
     "PeerSupervisor",
     "other_role",
     "pack",
+    "sequence_newer",
     "unpack",
 ]

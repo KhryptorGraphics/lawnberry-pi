@@ -11,9 +11,14 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Check GPIO/I2C pin conflicts across spec/hardware.yaml + config/tractor.yaml
+      - name: Check GPIO/header-pin/I2C conflicts across spec/hardware.yaml + config/tractor.yaml
+        # Includes the HaLow card's pins (a tractor relay on one of them fails) and a header
+        # pin listed with two roles. A two-role pin listed in spec/hardware.yaml
+        # pins.known_conflicts (with the open decision it waits on) is printed as KNOWN and does
+        # not fail; any new conflict does.
         run: |
           python3 -m pip install --quiet pyyaml
+          python3 scripts/check_hardware_pin_conflicts.py --self-test
           python3 scripts/check_hardware_pin_conflicts.py
 
       - name: Ensure required hardware appears in spec/hardware.yaml
@@ -57,7 +62,15 @@ jobs:
           grep -qi "0x76" spec/hardware.yaml
 
       - name: Verify INA3221 fixed channel mapping
+        # Battery is channel 3; channels 1 and 2 are unused (constitution 6.0.0).
         run: |
-          f=spec/hardware.yaml
-          grep -q "channel_1" "$f" && grep -qi "Battery" "$f"
-          grep -q "channel_2" "$f" && grep -qi "Unused" "$f"
+          python3 - <<'PY'
+          import yaml
+
+          with open("spec/hardware.yaml") as fh:
+              channels = yaml.safe_load(fh)["power"]["monitoring"]["ina3221"]["channels"]
+          names = {key: str(row.get("name", "")).lower() for key, row in channels.items()}
+          expected = {"channel_1": "unused", "channel_2": "unused", "channel_3": "battery"}
+          assert names == expected, f"INA3221 channel mapping is {names}, expected {expected}"
+          print("INA3221 channel mapping OK:", names)
+          PY

@@ -330,8 +330,34 @@ class WebSocketHub:
         if self._telemetry_task is not None:
             return
         self._telemetry_task = asyncio.create_task(self._telemetry_loop())
+        self._start_navigation_feed()
+
+    def _start_navigation_feed(self) -> None:
+        """Feed navigation at its own fixed rate (``nav_feed_hz``), whatever cadence a
+        telemetry client asked for with ``set_cadence``. Reads only the GPS and IMU
+        latest-sample caches of the manager the telemetry loop built; until that exists
+        the feed reads nothing. Never fatal: telemetry runs without it."""
+        try:
+            from .navigation_feed import read_nav_sample
+            from .navigation_service import NavigationService
+
+            async def read():
+                manager = self._sensor_manager
+                if manager is None or not getattr(manager, "initialized", False):
+                    return None
+                return await read_nav_sample(manager)
+
+            NavigationService.get_instance().start_sensor_feed(read)
+        except Exception as exc:
+            logger.warning("Navigation sensor feed not started: %s", exc)
 
     async def stop_telemetry_loop(self):
+        try:
+            from .navigation_service import NavigationService
+
+            await NavigationService.get_instance().stop_sensor_feed()
+        except Exception as exc:
+            logger.debug("Navigation sensor feed stop failed: %s", exc)
         if self._telemetry_task:
             self._telemetry_task.cancel()
             try:
@@ -417,10 +443,15 @@ class WebSocketHub:
             pos = telemetry_data.get("position") or {}
             # Merge with last known values to avoid transient None for fields (e.g., altitude/accuracy)  # noqa: E501
             cached = self._last_position
+            # Only a live fix may be topped up from the cache: refilling the latitude and
+            # longitude of a stale or missing fix would publish an old position as current.
+            live = (
+                isinstance(pos, dict) and pos.get("latitude") is not None and not pos.get("stale")
+            )
 
             def _merge_field(key: str):
                 v = pos.get(key) if isinstance(pos, dict) else None
-                return v if v is not None else cached.get(key)
+                return v if v is not None or not live else cached.get(key)
 
             merged = {
                 "latitude": _merge_field("latitude"),
@@ -432,11 +463,15 @@ class WebSocketHub:
                 "speed": _merge_field("speed"),
                 "rtk_status": _merge_field("rtk_status"),
                 "satellites": _merge_field("satellites"),
+                **{k: pos.get(k) if isinstance(pos, dict) else None for k in POSITION_TRUST_KEYS},
             }
-            # Update cache with any newly provided non-None values
-            for k, v in merged.items():
-                if v is not None:
-                    self._last_position[k] = v
+            # Update cache with any newly provided non-None values of a live fix
+            if live:
+                for k, v in merged.items():
+                    if v is not None and k not in POSITION_TRUST_KEYS:
+                        self._last_position[k] = v
+            else:
+                self._last_position.clear()
             nav_payload = {
                 "position": merged,
                 "source": telemetry_data.get("source", "unknown"),
@@ -804,6 +839,7 @@ class WebSocketHub:
                         "fix_state": gps_fix.get("state"),
                         "age_s": gps_fix.get("age_s"),
                         "stale": gps_fix.get("state") == "stale",
+                        **_heading_block(),
                     },
                     "imu": {
                         "roll": getattr(imu, "roll", None),
@@ -976,6 +1012,12 @@ class WebSocketHub:
                 "accuracy": None,
                 "gps_mode": None,
                 "hdop": None,
+                "satellites": None,
+                "rtk_status": None,
+                "fix_state": "unavailable",  # no sensor manager: no GPS to ask
+                "age_s": None,
+                "stale": False,
+                **_heading_block(),
             },
             "imu": {
                 "roll": None,
@@ -1076,6 +1118,36 @@ class WebSocketHub:
                 },
             )
         return telemetry
+
+
+# What every position block carries besides the fix itself: how fresh the fix is and the
+# heading with its source and, when there is none, the reason. Never cached or refilled.
+POSITION_TRUST_KEYS = (
+    "fix_state",
+    "age_s",
+    "stale",
+    "heading",
+    "heading_source",
+    "heading_uncertainty_deg",
+    "heading_age_s",
+    "heading_reason",
+)
+
+
+def _heading_block() -> dict[str, Any]:
+    """The navigation service's heading, with its source and the reason when there is none."""
+    try:
+        from .navigation_service import NavigationService
+
+        return NavigationService.get_instance().heading_report()
+    except Exception as exc:  # telemetry must not fail because navigation is not up
+        return {
+            "heading": None,
+            "heading_source": "none",
+            "heading_uncertainty_deg": None,
+            "heading_age_s": None,
+            "heading_reason": f"navigation service unavailable ({type(exc).__name__})",
+        }
 
 
 def _battery_freshness(power: Any | None) -> dict[str, Any]:

@@ -860,3 +860,80 @@ Found and left unchanged (code is outside this entry's scope):
   authorising allows drive and throttle; the backend does not require it for those.
 - The comment in `frontend/src/utils/tilt.ts` says the IMU driver returns constant zeros; the driver
   now returns no reading off simulation.
+
+## 2026-11-22 - Alignment branch, second entry: field fixes, reviews and a backend clean-up
+
+Covers `2f92d86..ee24915` on `feat/project-alignment` plus the uncommitted clean-up described at
+the end. Sources: the commit messages and the code. This entry's author ran in `SIM_MODE=1` on the
+workstation only and did not log in to the Pi, the Alta or the Orange Pi; anything said about those
+machines is quoted from the commits, not re-observed.
+
+What the commits did:
+
+- **Tractor state and authorisation.** `b7bf60f` serves the interlock list as state, reports tilt
+  as inactive and the engine as assumed. `56ccc22` makes authorisation gate lever, throttle,
+  blade-on and starter commands for the operator, missions and the AI loop.
+- **Three safety reviews.** `a2ea01e` (second review plus a live SIM smoke test): one driver at a
+  time, every stop drops blade and throttle, safe-direction commands always accepted. `8c857fd`
+  (third review): neutral stays queued through a stalled I2C bus, a stale heading or position
+  counts as missing. `5c51213`: a test judged by the service's own flag after it flaked on the Pi.
+  The first review is `262db65`, before this range.
+- **GPS / RTK on the deployed Pi 5.** `b9b37f1` reports the separate corrections service instead of
+  "no corrections"; `dec6d26` reads the receiver through the network feed that the `str2str` bridge
+  serves (the bridge owns the UART); `489df69` reopens the port after a read error; `93cdd8a` uses
+  one reader per port that publishes only complete, checksum-verified fixes (the commit records 13
+  of 15 polls incomplete before, and RTK fixed on 344 of 344 reads from a scratch copy after);
+  `4d1f90a` documents the port sharing.
+- **Deploys to the Pi 5.** The GPS commits and `5c51213` cite runs on the Pi, so builds of this
+  branch were run there. Which commit is deployed now, and whether the Pi still has uncommitted
+  local changes, is not recorded in the repository and was not checked for this entry.
+- **Base station.** `74202c1` adds the service and set-up for the LC29H(BS) on the Orange Pi. Per
+  its message the module has never replied on the port: prepared, not working.
+- **IMU.** `93cdd8a` adds a real BNO085 driver (UART-RVC, SH-2 over UART or I2C). It has never
+  read the sensor.
+- **Controller agent.** `17028c8` adds `controller_agent/`, the heartbeat agent for the Libre
+  Alta. Observe-only, tested against the Pi-side service over loopback, not deployed.
+- **Dashboard.** `607ca9e` Controllers page, per-controller HaLow and power panels, tilt warning;
+  `ae52ff3` fixes found by a live SIM smoke test; `ee24915` schedules, coverage preview, GPS
+  policy, history, diagnostics, offline map imagery.
+
+Backend clean-up (uncommitted at the time of writing; SIM only):
+
+- Settings routes no longer return a stored secret. Every settings group answers
+  `{"configured": bool, "hint": last 4 or null}` for a key whose name marks it as a secret, and a
+  write that omits it, or sends null, an empty string or that object back, keeps the stored value.
+- The E-stop handler writes an `estop.latch` and an `estop.clear` audit row on each edge of the
+  latch; diagnostics lists them. A storage failure is logged and never blocks the latch or clear.
+- Relay pins in `config/tractor.yaml` are unassigned (`null`). GPIO 5, the old starter placeholder,
+  is the HaLow card's RESET line on the Pi. The service does not enable the platform on a real
+  machine while a pin is unassigned; the pin checker knows the HaLow card's pins and catches a
+  header pin with two roles. Header pin 32 (ToF Right Interrupt versus BNO085 TX) is undecided:
+  it is listed in `spec/hardware.yaml` `pins.known_conflicts` with its open decision, so the
+  checker prints it as KNOWN and **hardware-guard stays green**; the waiver is exact (those two
+  roles on that pin), and any new conflict, or a stale entry, fails.
+- A missing `/dev/i2c-N` is reported as "I2C bus N is not enabled on this computer" in the tractor
+  interlocks, the power status and diagnostics.
+- Controller link: `wifi-bench` transport, sequence wrap at 2^32, fault-latch persistence on both
+  sides (see `plan/2026-11-22-alignment/05-controller-api.md`). The Pi-side role, transport,
+  addresses and port can be set with `LAWNBERRY_CONTROLLER_*` environment variables in the
+  git-ignored `.env`, so the tracked `config/controllers.yaml` is not edited on the device
+  (`docs/controller-link-setup.md`).
+- `tractor_service.py` split by pure moves into `tractor_stop.py` and `tractor_starter.py` (every
+  function body is unchanged except `__init__` and `initialize`, which gained the relay-pin and
+  I2C-bus checks in the new `tractor_wiring.py`).
+
+Not verified on hardware (none of it):
+
+- The mower: servos, relays, starter, PTO, every stop path. All stop-path work is fake-bus and SIM.
+- The I2C devices on the Pi 5. I2C1 is off there (`dtparam=i2c_arm=off`; GPIO3 is the HaLow WAKE
+  line), so the PCA9685 and the INA3221 cannot be reached as configured. The new "bus not enabled"
+  report has not been seen on the Pi.
+- The BNO085: no UART4 overlay, strapping unchecked, mounting axes unmeasured. Tilt protection is
+  inactive and missions have no heading on hardware.
+- The base station's LC29H(BS).
+- The controller heartbeat between the Pi and the Alta, over HaLow or any other link.
+- The HaLow pin list in `spec/hardware.yaml`: copied from documents that quote the Pi's
+  `config.txt`, not re-read from the Pi.
+
+Open decisions added to `docs/tractor-platform.md`: relay GPIO pins (item 5, rewritten), header
+pin 32 (item 16), I2C1 switched off on the Pi (item 17).

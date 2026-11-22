@@ -120,8 +120,10 @@ tractor:
       - throttle
       - right_lever
     relay:
-      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio and are still an open
-      # decision for the dual-controller wiring.
+      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio. They are UNASSIGNED
+      # (null) there: the earlier placeholders were GPIO 5 (the HaLow card's RESET line, see
+      # pins.gpio_used) and GPIO 26. Open decision: docs/tractor-platform.md, "Open decisions".
+      # The backend does not enable the platform while a relay pin is unassigned.
       # starter: press-and-hold with a maximum crank time (stops on release or link loss).
       # blade_pto: software on/off is the owner's requirement, but the carrier wires two
       # permission contacts in series and no engaging contact is designed (conflict C1,
@@ -135,7 +137,8 @@ tractor:
                     # Verified conflict-free by scripts/check_hardware_pin_conflicts.py
                     # against config/tractor.yaml.
   constraints:
-    - "config/tractor.yaml relays.*.gpio MUST NOT collide with any pins.gpio_used[].gpio entry below."
+    - "config/tractor.yaml relays.*.gpio MUST NOT collide with any pins.gpio_used[].gpio entry below (the HaLow card's pins included)."
+    - "No header pin in pins.gpio_used may carry two roles, except a pair listed in pins.known_conflicts with the open decision it waits on."
     - "config/tractor.yaml pca9685.address (once set) MUST NOT collide with any key in i2c_addresses below, and MUST NOT be 0x40."
     - "Enforced by scripts/check_hardware_pin_conflicts.py, wired into .github/workflows/hardware-guard.yml."
 
@@ -146,15 +149,34 @@ pins:
     - { pin: 31, gpio: 6,  role: "ToF Left Interrupt" }
     - { pin: 32, gpio: 12, role: "ToF Right Interrupt" }
     # Pi 5 uart4-pi5 puts TXD4 on GPIO12 (pin 32) and RXD4 on GPIO13 (pin 33). Pin 32 is also
-    # claimed two rows up as "ToF Right Interrupt" (gpio 12): unresolved, see docs/imu-bno085.md.
+    # claimed two rows up as "ToF Right Interrupt" (gpio 12). UNRESOLVED on purpose: no winner
+    # is picked here (docs/tractor-platform.md, "Open decisions"; docs/imu-bno085.md).
+    # scripts/check_hardware_pin_conflicts.py reports it as KNOWN through known_conflicts
+    # below, so CI stays green on this one open decision and fails on any new conflict.
     - { pin: 33, rxd: 4,  role: "BNO085 RX", rpi4_alt_pin: 21 }
     - { pin: 32, txd: 4,  role: "BNO085 TX", rpi4_alt_pin: 24 }
-    # Tractor relays. The GPIO numbers are owned by config/tractor.yaml (relays.*.gpio), which
-    # scripts/check_hardware_pin_conflicts.py already merges into this registry. They are
-    # recorded here under `tractor_relay_gpio`, not `gpio`, so the same claim is not counted
-    # twice and reported as a conflict with itself.
-    - { pin: 29, tractor_relay_gpio: 5,  role: "Tractor starter relay (press-and-hold crank)" }
-    - { pin: 37, tractor_relay_gpio: 26, role: "Tractor blade PTO relay" }
+    # HaLow card on the Pi 5 (halow-dw overlay in /boot/firmware/config.txt on the deployed Pi;
+    # recorded from that file's comments as quoted in docs/imu-bno085.md and
+    # docs/tractor-platform.md, not re-read from the Pi in this change). GPIO 3 is SCL1, which is
+    # why the Pi runs with dtparam=i2c_arm=off (no /dev/i2c-1). GPIO 9/10/11 are SPI0.
+    - { pin: 5,  gpio: 3,  role: "HaLow card WAKE (also SCL1: I2C1 is switched off)" }
+    - { pin: 7,  gpio: 4,  role: "HaLow card (halow-dw overlay)" }
+    - { pin: 29, gpio: 5,  role: "HaLow card RESET" }
+    - { pin: 21, gpio: 9,  role: "HaLow card SPI0 MISO" }
+    - { pin: 19, gpio: 10, role: "HaLow card SPI0 MOSI" }
+    - { pin: 23, gpio: 11, role: "HaLow card SPI0 SCLK" }
+    - { pin: 22, gpio: 25, role: "HaLow card (halow-dw overlay, per docs/imu-bno085.md)" }
+    # Tractor relays: no rows. Their GPIO numbers are owned by config/tractor.yaml
+    # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry;
+    # they are unassigned (null) until the owner decides (docs/tractor-platform.md).
+  # Conflicts in gpio_used that are known and wait on an owner decision. The checker waives
+  # exactly the listed roles on the listed pin (a third role, another pin, or a missing
+  # `decision` fails), and fails on an entry that no longer matches a conflict. Remove the
+  # entry when the decision is made. Nothing is wired on a waived pin until then.
+  known_conflicts:
+    - pin: 32
+      roles: ["ToF Right Interrupt", "BNO085 TX"]
+      decision: "docs/tractor-platform.md, Open decisions, row 16 (header pin 32 / GPIO12 has two roles)"
 
   i2c_addresses:
     "0x29": "VL53L0X Left"

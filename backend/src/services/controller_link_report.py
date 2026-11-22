@@ -51,7 +51,6 @@ NEEDED_TO_ACT: tuple[str, ...] = (
     f"The relay coil supply and the relay GPIO pins ({_TP} Open decisions 3 and 5).",
     f"A designed and verified PTO contact for each controller ({_TP} Open decisions 8).",
     "The inter-controller transport, addresses, port and shared key (config/controllers.yaml).",
-    "A fault latch that survives a restart. This one is held in memory only.",
 )
 
 FAILOVER_DETAIL: dict[FailoverState, str] = {

@@ -10,10 +10,29 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.src.models import NavigationMode, Position
+from backend.src.models import NavigationMode, Position, SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
+from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.services.navigation_service import NavigationService
+
+
+async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
+    """One sensor tick through the real feed: an RTK fix and a north-referenced IMU yaw."""
+    await nav.update_navigation_state(
+        SensorData(
+            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            imu=ImuReading(yaw=heading),
+        )
+    )
+
+
+async def _nav_at(lat: float, lon: float, heading: float = 0.0) -> NavigationService:
+    """A NavigationService whose position and heading came through the sensor feed."""
+    nav = NavigationService()
+    nav._clock = lambda: 100.0  # frozen: the fix never goes stale during the test
+    await _feed(nav, lat, lon, heading)
+    return nav
 
 
 class _FakeTractorState:
@@ -73,24 +92,26 @@ def _patch_empty_mission_service(monkeypatch) -> None:
 async def test_go_to_waypoint_tractor_command_sign_and_values(monkeypatch):
     """A known +20deg heading error must produce lever values matching the
     differential path's exact formula (left_speed/right_speed normalized onto
-    -1..1 by max_speed), with the correct sign: turning right speeds up the
-    right lever relative to the left, same convention as the mower fleet."""
-    nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
-
+    -1..1 by max_speed), with the correct sign: the target is CLOCKWISE of the
+    heading, so the mower turns right, which means the LEFT lever pulls ahead
+    (as ActionPrediction.to_motor_commands slows the right side for a right turn).
+    The opposite sign, which this test used to pin, steers away from the target."""
     waypoint = MissionWaypoint(lat=40.0005, lon=-83.0005, blade_on=True, speed=50)
     target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
-    bearing = nav.path_planner.calculate_bearing(nav.navigation_state.current_position, target_pos)
+    bearing = NavigationService().path_planner.calculate_bearing(
+        Position(latitude=40.0, longitude=-83.0), target_pos
+    )
     # Current heading trails the target bearing by 20deg -> heading_error = +20
     # (a right turn is needed), safely away from the 30deg sharp-turn threshold.
-    nav.navigation_state.heading = (bearing - 20.0) % 360
+    heading = (bearing - 20.0) % 360
+    nav = await _nav_at(40.0, -83.0, heading)
 
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True)
 
     async def _apply_then_arrive(cmd):
         tractor.applied.append(cmd)
-        nav.navigation_state.current_position = target_pos  # arrive next tick
+        await _feed(nav, waypoint.lat, waypoint.lon, heading)  # arrive next tick
         return {"status": "applied"}
 
     tractor.apply = _apply_then_arrive
@@ -105,11 +126,11 @@ async def test_go_to_waypoint_tractor_command_sign_and_values(monkeypatch):
     # = 20/45. Same left_speed/right_speed formula as the differential branch,
     # then normalized onto the -1..1 lever range by max_speed.
     turn_effort = 20.0 / 45.0
-    expected_left = (0.4 * (1 - turn_effort)) / nav.max_speed
-    expected_right = (0.4 * (1 + turn_effort)) / nav.max_speed
+    expected_left = (0.4 * (1 + turn_effort)) / nav.max_speed
+    expected_right = (0.4 * (1 - turn_effort)) / nav.max_speed
     assert cmd.left_lever == pytest.approx(expected_left, abs=1e-6)
     assert cmd.right_lever == pytest.approx(expected_right, abs=1e-6)
-    assert cmd.right_lever > cmd.left_lever  # right turn: right lever pulled ahead
+    assert cmd.left_lever > cmd.right_lever  # right turn: left lever pulled ahead
     assert cmd.blade_engaged is True
     assert cmd.throttle == pytest.approx(nav.tractor_engine_throttle)
 
@@ -124,9 +145,7 @@ async def test_go_to_waypoint_tractor_command_sign_and_values(monkeypatch):
 async def test_go_to_waypoint_interrupted_uses_soft_stop(monkeypatch):
     """Mission interruption (pause/abort) must zero both drive levers without
     revoking tractor authorization -- never emergency_stop()."""
-    nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
-    nav.navigation_state.heading = 0.0
+    nav = await _nav_at(40.0, -83.0)
 
     waypoint = MissionWaypoint(lat=40.01, lon=-83.01)
     monkeypatch.setattr(
@@ -149,9 +168,7 @@ async def test_go_to_waypoint_interrupted_uses_soft_stop(monkeypatch):
 async def test_go_to_waypoint_apply_failure_triggers_hard_stop(monkeypatch):
     """An actual tractor.apply() fault is the one case that escalates to the
     full emergency_stop() (authorization revoked), not the soft stop."""
-    nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
-    nav.navigation_state.heading = 0.0
+    nav = await _nav_at(40.0, -83.0)
 
     waypoint = MissionWaypoint(lat=40.001, lon=-83.001)
     _patch_empty_mission_service(monkeypatch)
@@ -230,9 +247,7 @@ async def test_emergency_stop_safes_tractor_even_when_disabled(monkeypatch):
 async def test_go_to_waypoint_drives_the_blade_through_the_tractor_command(monkeypatch):
     """The blade/PTO has exactly one path: tractor.apply()'s blade_engaged field."""
     monkeypatch.setenv("SIM_MODE", "0")
-    nav = NavigationService()
-    nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
-    nav.navigation_state.heading = 0.0
+    nav = await _nav_at(40.0, -83.0)
 
     waypoint = MissionWaypoint(lat=40.001, lon=-83.001, blade_on=True)
     _patch_empty_mission_service(monkeypatch)
@@ -240,7 +255,7 @@ async def test_go_to_waypoint_drives_the_blade_through_the_tractor_command(monke
 
     async def _apply_then_arrive(cmd):
         tractor.applied.append(cmd)
-        nav.navigation_state.current_position = Position(latitude=40.001, longitude=-83.001)
+        await _feed(nav, 40.001, -83.001)
         return {"status": "applied"}
 
     tractor.apply = _apply_then_arrive
@@ -274,22 +289,22 @@ def test_action_prediction_to_tractor_command_reuses_motor_math():
 
 
 async def test_go_to_waypoint_differential_path_unchanged_when_tractor_disabled(monkeypatch):
-    """Pins today's exact differential-drive output so the tractor branch added
-    alongside it can never change what the existing mower fleet receives."""
+    """The differential-drive branch gets the same left/right values as the tractor
+    branch: for a target clockwise of the heading (a right turn) the LEFT side is
+    the faster one. This used to pin the opposite sign, which turned away."""
     scenarios = (
         # (heading_offset_deg, expected_left, expected_right)
-        (20.0, 0.4 * (1 - 20.0 / 45.0), 0.4 * (1 + 20.0 / 45.0)),
-        (40.0, 0.2 * (1 - 40.0 / 45.0), 0.2 * (1 + 40.0 / 45.0)),  # >30 -> halved
+        (20.0, 0.4 * (1 + 20.0 / 45.0), 0.4 * (1 - 20.0 / 45.0)),
+        (40.0, 0.2 * (1 + 40.0 / 45.0), 0.2 * (1 - 40.0 / 45.0)),  # >30 -> halved
     )
     for heading_offset, expected_left, expected_right in scenarios:
-        nav = NavigationService()
-        nav.navigation_state.current_position = Position(latitude=40.0, longitude=-83.0)
         waypoint = MissionWaypoint(lat=40.0005, lon=-83.0005, speed=50)
         target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
-        bearing = nav.path_planner.calculate_bearing(
-            nav.navigation_state.current_position, target_pos
+        bearing = NavigationService().path_planner.calculate_bearing(
+            Position(latitude=40.0, longitude=-83.0), target_pos
         )
-        nav.navigation_state.heading = (bearing - heading_offset) % 360
+        heading = (bearing - heading_offset) % 360
+        nav = await _nav_at(40.0, -83.0, heading)
 
         _patch_empty_mission_service(monkeypatch)
         tractor = _FakeTractor(enabled=False)
@@ -297,9 +312,9 @@ async def test_go_to_waypoint_differential_path_unchanged_when_tractor_disabled(
 
         speed_calls: list[tuple[float, float]] = []
 
-        async def _capture(left, right, _calls=speed_calls, _nav=nav, _arrive_at=target_pos):
+        async def _capture(left, right, _calls=speed_calls, _nav=nav, _hdg=heading):
             _calls.append((left, right))
-            _nav.navigation_state.current_position = _arrive_at  # arrive next tick
+            await _feed(_nav, 40.0005, -83.0005, _hdg)  # arrive next tick
 
         monkeypatch.setattr(nav, "set_speed", _capture)
 

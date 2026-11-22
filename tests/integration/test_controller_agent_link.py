@@ -16,13 +16,21 @@ from pathlib import Path
 
 import pytest
 
+from backend.src.core.persistence import PersistenceLayer
 from backend.src.models.controller_link import FailoverState, HeartbeatState, PeerStatus
+from backend.src.services import controller_link_service as link_module
 from backend.src.services.controller_link_service import KEY_ENV, ControllerLinkService
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 IDENTITY = {"hostname": "h", "board_model": None, "version": None, "commit": None}
 WAIT_S = 30.0  # generous: the suite may share the host with other work
+
+
+@pytest.fixture(autouse=True)
+def _latch_store(tmp_path, monkeypatch):
+    """The Pi side latches and persists it: never into the real database or another test's."""
+    monkeypatch.setattr(link_module, "_latch_store", PersistenceLayer(str(tmp_path / "l.db")))
 
 
 def _free_port() -> int:
@@ -207,6 +215,19 @@ async def test_pi_service_and_backup_agent_full_fault_and_rearm_cycle(tmp_path):
         assert agent.status()["running"] is False
         events = [json.loads(line)["event"] for line in agent.log().splitlines()]
         assert events[-1] == "agent_stopped" and events.count("would_do") == 10  # two latches
+
+        # 7. The latch survives the agent's own restart (persisted in its status directory).
+        stopped_boot = agent.state()[0]
+        agent.start()
+        await _until(
+            lambda: (
+                agent.state()[0] not in (None, stopped_boot)
+                and agent.state()[1:3] == ("fault_latched", "peer_timeout")
+            ),
+            "agent: restarted latched",
+            agent,
+        )
+        assert "latch_restored" in agent.log()
     finally:
         agent.kill()
         await pi.stop()

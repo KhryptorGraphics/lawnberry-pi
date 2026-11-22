@@ -988,6 +988,7 @@ carries the same information as the `stop_confirmed` interlock item):
   (position), levers neutral from the first stale tick.
 - The feed is the telemetry loop (5 Hz by default). A client that sets the telemetry cadence to
   1 Hz slows the feed to the heading limit, and a mission then holds neutral and pauses.
+  **Superseded by section 13:** navigation now has its own fixed-rate feed.
 
 ### Thor link safe hold
 
@@ -1002,3 +1003,164 @@ background. The service is still not instantiated anywhere.
 A second cancel while a mission's (or the AI loop's) final stop is running no longer skips the
 E-stop escalation of an unconfirmed stop: the stop and its escalation finish in their own task and
 the cancellation is re-raised afterwards.
+
+## 12. Clean-up (2026-11-22): secrets, E-stop audit, wiring honesty
+
+SIM only; nothing here was run on the mower or the Pi.
+
+### Settings: a stored secret is never returned
+
+Applies to `GET` and to the `PUT` answer of `/api/v2/settings`, `/settings/system`,
+`/settings/security`, `/settings/maps` and `/settings/remote-access` (these stores keep unknown
+keys as sent, so any of them could hold one). A key is a secret when its name contains
+`password`, `passwd`, `passphrase`, `secret`, `token`, `api_key`/`apikey`, `private_key`,
+`auth_key`, `credential` or `psk`, at any depth.
+
+```json
+{"provider": "google", "api_key": {"configured": true, "hint": "…ZYXW"}}
+```
+
+- `hint` is the last 4 characters and only for a secret of 12 characters or more; else `null`.
+- `configured` is `false` when nothing is stored.
+- **Writing:** a new string replaces the stored value. A secret that is omitted (also when its
+  parent object is resent without it), `null`, `""`, a string starting with `…`, or the
+  `{"configured": ...}` object itself keeps the stored value, so a client can send back what it
+  read. `{"clear": true}` removes it.
+- `/settings/maps` `api_key` was `string | null`; it is now always that object on read.
+- `GET /api/v2/settings/schema` is unchanged apart from the `api_key` description.
+
+### E-stop audit rows and `safety_events`
+
+`GET /api/v2/diagnostics/summary` `safety_events` gains two kinds, both `source: "audit_log"`:
+
+| kind | reason | detail |
+|---|---|---|
+| `estop_latch` | the latch reason | `latched from <module.function>` (the entry point) |
+| `estop_clear` | the reason that was latched | `cleared by <who> after <n> s latched` (`an unknown time` for a latch restored after a restart) |
+
+`at` is the time of the edge. With operator login off no person is known: `<who>` is the calling
+function unless the caller passes `cleared_by`. `estop_trigger` rows (the two route-level audit
+actions) are still listed and can sit next to an `estop_latch` for the same press.
+`safety_events_note` is rewritten to say this. Audit rows: `action` `estop.latch` / `estop.clear`,
+`resource` `estop`, `details` `{reason, source, at}` / `{cleared_by, at, reason, latched_s}`.
+
+### Tractor state: two more interlock items
+
+| id | unmet when | blocks | detail when unmet |
+|---|---|---|---|
+| `relay_pins` | a relay has no GPIO pin (`config/tractor.yaml` `relays.*.gpio: null`) | `starter` and/or `blade_on` | `starter relay pin not assigned — see docs/tractor-platform.md open decisions` |
+| `servo_bus` | `/dev/i2c-<pca9685.bus>` does not exist (checked when the service initialises) | `levers`, `throttle` | `I2C bus 1 is not enabled on this computer: the servo board ... cannot be reached, so lever and throttle commands are refused` |
+
+- On a real machine an unassigned relay pin also keeps the platform disabled: `enabled` is
+  `false`, `platform_enabled` is unmet, and the tractor routes answer 503 with
+  `Tractor platform is not enabled: starter relay pin not assigned — ...`. No GPIO is opened for
+  an unassigned relay; switching it off is accepted, so every stop still confirms.
+- In simulation no GPIO exists: `relay_pins` is `inactive` (its detail names the unassigned pins)
+  and commands are accepted as before. `servo_bus` is always `met` in simulation.
+- Neutral, idle, blade-off, starter release and every stop are never refused by either item.
+
+### Power status
+
+`GET /api/v2/sensors/power/status` gains `detail: string | null`:
+`"I2C bus 1 is not enabled on this computer"` when the INA3221's bus device is missing. The
+diagnostics `power` service row carries the same sentence in `detail`. The diagnostics `camera`
+row's `detail` now ends with the socket path this backend opens.
+
+### Sensor status routes
+
+`/sensors/health`, `/sensors/tof/status`, `/sensors/gps/status`, `/sensors/imu/status`,
+`/sensors/environmental/status` and `/sensors/power/status` now take the SensorManager from the
+hub (`websocket_hub._ensure_sensor_manager()`), which builds it with the IMU, ToF, power and GPS
+configuration. Before, the first of these routes to run could install a bare `SensorManager()`
+for everyone, leaving the IMU unconfigured.
+
+## 13. Heading, GPS policy, mission events (2026-11-22)
+
+SIM only; nothing here has been driven. Rules, thresholds and operator steps:
+`docs/heading-and-fix-rules.md`.
+
+### Heading comes from the estimator only
+
+The IMU's `yaw_relative` is never a heading. `backend/src/nav/heading_estimator.py` joins GPS
+course (from successive RTK positions, with the commanded lever state: forward, reverse, pivot,
+arc, stopped, unknown) and the IMU's relative yaw. Without a valid heading:
+
+- `POST /missions/{id}/start` and `/resume` answer **409** at once:
+
+```json
+{
+  "detail": "Cannot start: the mower's heading is unknown. No heading: no GPS track yet. Drive the mower forward a few metres in a straight line by hand; GPS then gives its direction of travel.",
+  "reason": "heading_unavailable"
+}
+```
+
+- mid-mission the section 11 rules apply unchanged (neutral at once, pause at the grace, explicit
+  resume). No automatic calibration drive exists.
+- AI mode (`start_ai_navigation`, the loop, `apply_ai_prediction`) is gated the same way: refused
+  without a fix, neutral while it is missing, AI mode ended when the loss reaches the grace.
+
+### Position blocks
+
+`GET /api/v2/dashboard/telemetry` `position`, the telemetry snapshot `position` and WebSocket
+`telemetry.navigation` `position` all carry:
+
+| field | type | notes |
+|---|---|---|
+| `rtk_status`, `satellites`, `hdop`, `accuracy` | as before | `null` when the fix is lost: never refilled from the last good fix |
+| `fix_state` | `fresh \| stale \| unavailable \| simulated` | the GPS driver's `fix_status()` state |
+| `age_s` | `number \| null` | seconds since the fix |
+| `stale` | `boolean` | `fix_state == "stale"` |
+| `heading` | `number \| null` | degrees, north-referenced, clockwise |
+| `heading_source` | `gps_course \| imu_fused \| imu_absolute \| none` | `unknown` only for a value no sensor feed produced (test rigs) |
+| `heading_uncertainty_deg` | `number \| null` | 1-sigma |
+| `heading_age_s` | `number \| null` | seconds since a GPS course last anchored it |
+| `heading_reason` | `string \| null` | why there is no heading and what to do; `null` when there is one |
+
+`NavigationState` gained `heading_source`, `heading_uncertainty_deg`, `heading_age_s`,
+`heading_reason`. `get_navigation_status()` gained those plus `position_accuracy_m` and
+`fix_limits` (`max_accuracy_m`, `position_grace_s`, `source`).
+
+### GPS policy is enforced by the mission gate
+
+Precedence, one source of truth (`NavigationService.fix_limits()`):
+
+1. a saved, enabled policy (`gps_policy_v2.json`): `max_accuracy_m` is the accuracy limit,
+   `max_fix_age_s` is how long a lost or degraded position is held at neutral before the pause;
+2. else `config/limits.yaml`: `position_max_accuracy_m` (5.0), `sensor_loss_grace_s` (2.0).
+
+A position reporting worse accuracy than the limit is a missing position
+(`position_unavailable`, detail `the GPS accuracy (2.50 m) is worse than the 1 m limit`). The
+policy never changes `position_max_age_s`, `heading_max_age_s`, `fix_holdoff_s` or the heading
+grace. The settings route's `effect` text (`_GPS_EFFECT` in `api/routers/settings.py`) still says a
+running mission is not stopped; that sentence is now wrong and is owned by the settings work.
+
+### Navigation feed
+
+`NavigationService.start_sensor_feed` reads GPS and IMU at `nav_feed_hz` (5). The WebSocket hub
+starts and stops it with its telemetry loop, so `set_cadence` no longer changes how often
+navigation sees its sensors.
+
+### Mission lifecycle events
+
+`mission_service.add_mission_listener(fn)` / `remove_mission_listener(fn)` (module level) and
+`MissionService.add_listener(fn)`. `fn(MissionEvent)` with `kind` (`started`, `paused`, `resumed`,
+`completed`, `aborted`, `failed`), `mission_id`, `at` (UTC, when it happened), `reason`
+(`MissionReason` for a pause or failure), `detail`, `waypoint_index`. Listeners are synchronous,
+run later on the event loop (`call_soon_threadsafe`), outside every critical section; one that
+raises is logged, one that returns an awaitable is ignored. A stop never waits for them.
+
+`scheduler/history_recorder.py` uses the events (`method: "events"`), so a run shorter than the
+old 2 s poll is recorded with the time it really ended. The poll remains only as a safety net.
+
+### Steering sign
+
+`go_to_waypoint` turned away from the target: for a bearing clockwise of the heading it sped up
+the right side. It now speeds up the left (as `ActionPrediction.to_motor_commands` does). Two
+tests pinned the old sign and were corrected. Unverified on the mower.
+
+### Module split
+
+`navigation_service.py` (1,431 lines) is now `navigation_service.py`, `navigation_support.py`,
+`navigation_fix.py`, `navigation_mission.py`, `navigation_ai.py`, `navigation_feed.py`, all under
+800 lines. Pure moves into mixins; `NavigationService`, `EngineNotRunning`, `ObstacleDetector`,
+`DeadReckoningSystem` still import from `services.navigation_service`.

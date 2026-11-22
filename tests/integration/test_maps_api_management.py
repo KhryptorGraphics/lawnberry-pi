@@ -249,7 +249,8 @@ async def test_maps_api_key_management_and_bypass():
         assert put2.status_code == 200
         body2 = put2.json()
         assert body2["provider"] == "google"
-        assert body2["api_key"] == "dummy"
+        # The key is stored but never returned (tests/unit/test_settings_secrets.py).
+        assert body2["api_key"] == {"configured": True, "hint": None}
 
         # Enable bypass mode
         put3 = await client.put("/api/v2/settings/maps", json={"bypass_external": True})

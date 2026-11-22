@@ -30,6 +30,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
+from ...core.log_redaction import keep_secrets, mask_secrets
 from ...models.auth_security_config import SecurityLevel
 from ...nav.gps_degradation import (
     GPS_POLICY_LIMITS,
@@ -173,6 +174,23 @@ def _rejected(errors: list[dict[str, str]]) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": errors[0]["message"], "errors": errors})
 
 
+async def _put_group(
+    request: Request, filename: str, default: dict[str, Any], fields: list[dict[str, Any]]
+) -> Response:
+    """Validate and save one settings group; the answer never holds a secret (mask_secrets)."""
+    payload = await _json_object(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    current = _load_store(filename, default)
+    # First: an omitted, empty or masked secret is the stored one, before it is validated.
+    payload = keep_secrets(current, payload)
+    if errors := _validate(fields, payload):
+        return _rejected(errors)
+    updated = {**current, **payload}
+    failed = _persist(filename, updated)
+    return failed or JSONResponse(status_code=200, content=mask_secrets(updated))
+
+
 async def _json_object(request: Request) -> dict[str, Any] | JSONResponse:
     """The request body as a dict, or the 422 answer for a body that is not a JSON object."""
     try:
@@ -251,12 +269,13 @@ async def get_settings() -> dict[str, Any]:
         "ai": {"acceleration": profile.get("ai_acceleration")},
         "system": {"simulation_mode": profile.get("simulation_mode")},
     }
-    return profile
+    return mask_secrets(profile)
 
 
 @router.put("/settings", dependencies=[Depends(require_operator_auth)])
 async def put_settings(payload: dict) -> Response:
     current = _load_store(_PROFILE_FILE, _default_profile())
+    payload = keep_secrets(current, payload)
     current_version = current.get("profile_version", "1.0.0")
 
     incoming_version = payload.get("profile_version")
@@ -309,7 +328,7 @@ async def put_settings(payload: dict) -> Response:
     failed = _persist(_PROFILE_FILE, stored)
     if failed:
         return failed
-    return JSONResponse(status_code=200, content=stored)
+    return JSONResponse(status_code=200, content=mask_secrets(stored))
 
 
 # --- System view with HTTP caching (/settings/system) -----------------------
@@ -346,7 +365,7 @@ async def get_settings_system(request: Request) -> Response:
 
     return JSONResponse(
         status_code=200,
-        content=profile,
+        content=mask_secrets(profile),
         headers={"Last-Modified": format_datetime(last_modified, usegmt=True)},
     )
 
@@ -425,9 +444,10 @@ async def put_settings_system(request: Request) -> Response:
     payload = await _json_object(request)
     if isinstance(payload, JSONResponse):
         return payload
+    profile = _load_store(_PROFILE_FILE, _default_profile())
+    payload = keep_secrets(profile, payload)
     if errors := _validate(_SYSTEM_FIELDS, payload):
         return _rejected(errors)
-    profile = _load_store(_PROFILE_FILE, _default_profile())
     for key, value in payload.items():
         if key in profile and isinstance(profile.get(key), dict) and isinstance(value, dict):
             profile[key] = {**profile[key], **value}
@@ -443,7 +463,7 @@ async def put_settings_system(request: Request) -> Response:
         persistence.add_audit_log("settings.update", details={"changes": list(payload.keys())})
     except Exception:
         pass
-    return JSONResponse(status_code=200, content=profile)
+    return JSONResponse(status_code=200, content=mask_secrets(profile))
 
 
 # --- Security level (/settings/security) ------------------------------------
@@ -474,7 +494,7 @@ def get_security_level() -> SecurityLevel:
 
 @router.get("/settings/security")
 async def get_settings_security() -> dict[str, Any]:
-    return _load_store(_SECURITY_FILE, _default_security())
+    return mask_secrets(_load_store(_SECURITY_FILE, _default_security()))
 
 
 _SECURITY_FIELDS = [
@@ -494,15 +514,7 @@ _SECURITY_FIELDS = [
 
 @router.put("/settings/security", dependencies=[Depends(require_operator_auth)])
 async def put_settings_security(request: Request) -> Response:
-    payload = await _json_object(request)
-    if isinstance(payload, JSONResponse):
-        return payload
-    if errors := _validate(_SECURITY_FIELDS, payload):
-        return _rejected(errors)
-    current = _load_store(_SECURITY_FILE, _default_security())
-    updated = {**current, **payload}
-    failed = _persist(_SECURITY_FILE, updated)
-    return failed or JSONResponse(status_code=200, content=updated)
+    return await _put_group(request, _SECURITY_FILE, _default_security(), _SECURITY_FIELDS)
 
 
 # --- Map provider settings (/settings/maps) ---------------------------------
@@ -523,7 +535,7 @@ def _default_maps() -> dict[str, Any]:
 
 @router.get("/settings/maps")
 async def get_settings_maps() -> dict[str, Any]:
-    return _load_store(_MAPS_FILE, _default_maps())
+    return mask_secrets(_load_store(_MAPS_FILE, _default_maps()))
 
 
 _MAPS_READERS = (
@@ -561,7 +573,9 @@ _MAPS_FIELDS = [
         "string_or_null",
         "stored_only",
         "Only the deprecated Google provider path uses it (MissionMap.vue loadGoogleMapsApi); "
-        "open imagery needs no key.",
+        "open imagery needs no key. Never returned: GET answers "
+        '{"configured": bool, "hint": last 4 characters or null}; a write that omits it, or '
+        'sends null, "" or that object, keeps the stored key; {"clear": true} removes it.',
         default=None,
     ),
 ]
@@ -569,15 +583,7 @@ _MAPS_FIELDS = [
 
 @router.put("/settings/maps", dependencies=[Depends(require_operator_auth)])
 async def put_settings_maps(request: Request) -> Response:
-    payload = await _json_object(request)
-    if isinstance(payload, JSONResponse):
-        return payload
-    if errors := _validate(_MAPS_FIELDS, payload):
-        return _rejected(errors)
-    current = _load_store(_MAPS_FILE, _default_maps())
-    updated = {**current, **payload}
-    failed = _persist(_MAPS_FILE, updated)
-    return failed or JSONResponse(status_code=200, content=updated)
+    return await _put_group(request, _MAPS_FILE, _default_maps(), _MAPS_FIELDS)
 
 
 # --- Remote access settings (/settings/remote-access) -----------------------
@@ -592,7 +598,7 @@ def _default_remote_access() -> dict[str, Any]:
 
 @router.get("/settings/remote-access")
 async def get_settings_remote_access() -> dict[str, Any]:
-    return _load_store(_REMOTE_FILE, _default_remote_access())
+    return mask_secrets(_load_store(_REMOTE_FILE, _default_remote_access()))
 
 
 _REMOTE_DETAIL = (
@@ -622,24 +628,15 @@ _REMOTE_FIELDS = [
 
 @router.put("/settings/remote-access", dependencies=[Depends(require_operator_auth)])
 async def put_settings_remote_access(request: Request) -> Response:
-    payload = await _json_object(request)
-    if isinstance(payload, JSONResponse):
-        return payload
-    if errors := _validate(_REMOTE_FIELDS, payload):
-        return _rejected(errors)
-    current = _load_store(_REMOTE_FILE, _default_remote_access())
-    updated = {**current, **payload}
-    failed = _persist(_REMOTE_FILE, updated)
-    return failed or JSONResponse(status_code=200, content=updated)
+    return await _put_group(request, _REMOTE_FILE, _default_remote_access(), _REMOTE_FIELDS)
 
 
 # --- GPS-degradation policy (/settings/gps-policy) ---------------------------------------
 
 _GPS_EFFECT = (
-    "Only while the status label navigation_mode is AUTONOMOUS (set by POST /api/v2/nav/mode; "
-    "starting a mow does not set it), a reading worse than these limits changes that label to "
-    "MANUAL. The label is not read by anything that drives the mower, so a running mission "
-    "is not stopped."
+    "A saved, enabled policy is the mission fix gate: a position worse than max_accuracy_m "
+    "holds the levers neutral and pauses the mission after max_fix_age_s; resume is explicit. "
+    "It also sets the label the monitor reports."
 )
 _GPS_DETAIL = (
     "nav/gps_degradation.py re-reads gps_policy_v2.json on every monitor tick "

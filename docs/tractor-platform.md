@@ -196,7 +196,12 @@ only. Toro publishes no lap-bar coordinates, so measure the serial plate and lin
 ## Configuration
 
 `config/tractor.yaml` maps actuators to PWM channels / GPIO relays and sets the
-interlock flags. Set `enabled: true` on the converted mower. When enabled, the
+interlock flags. `pca9685.bus` is the Linux I2C bus number of the servo board
+(`/dev/i2c-<bus>`, default 1); it is configurable, and a bus that does not exist on the
+computer is reported as the `servo_bus` interlock (open decision 17). The relay pins
+(`relays.starter.gpio`, `relays.blade_pto.gpio`) are unassigned (`null`) and the platform
+does not enable until both are set to pins that pass `scripts/check_hardware_pin_conflicts.py`
+(open decision 5). Set `enabled: true` on the converted mower. When enabled, the
 autonomous AI loop drives the mower via `ActionPrediction.to_tractor_command()`
 (mapped into left/right lever + throttle + blade PTO). The AI model's own action-prediction
 output space still describes a
@@ -208,7 +213,8 @@ for the actuation/navigation workstream, not yet resolved here.
 it, so re-check it before relying on this): the model is 77603 and the starter is press-and-hold
 (`max_crank_s`, `keepalive_timeout_s`, `rest_s`); the throttle is still on the Pi's PCA9685 channel 1
 instead of the Alta's; the blade is still a single latching GPIO relay (conflict C1); the relay GPIO
-numbers (5 and 26) are earlier placeholders, not decided assignments.
+numbers are unassigned (`null`): the earlier placeholders 5 and 26 were removed because GPIO 5 is
+the HaLow card's RESET line.
 
 ## API & UI
 
@@ -261,7 +267,7 @@ documents point here and do not restate guesses. Nothing below is built or verif
 | 2 | Engine-kill contact form, and the mower's serial number / engine suffix | The candidate is two parallel normally-closed, energize-to-run contacts (ground-to-kill); the form and engine interface are blocked on inspection. The serial selects the OEM wiring revision. | Any engine-off control |
 | 3 | Relay coil supply | The 5 V relay modules need a regulated 5 V; the source is undecided. | All relays |
 | 4 | Servo multiplexer supply | Pololu #2806; losing its supply gives no signal, not neutral; no supply branch is chosen. | Steering through the multiplexer |
-| 5 | Relay GPIO pins | None decided for the dual-controller wiring; the values in `config/tractor.yaml` are earlier placeholders. | Starter, PTO and kill contacts |
+| 5 | Relay GPIO pins | None decided. `config/tractor.yaml` now leaves both **unassigned** (`gpio: null`). The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26; on the deployed Pi the HaLow card's overlay owns GPIO 3 (WAKE), 4, 9, 10, 11 and uses **GPIO 5 as RESET**, so initialising the starter relay would have driven the radio's reset line. While a pin is unassigned the backend does not enable the platform (`starter relay pin not assigned — see docs/tractor-platform.md open decisions`, shown as the `relay_pins` interlock and in the 503 the tractor routes answer), and `scripts/check_hardware_pin_conflicts.py` (CI: hardware-guard) fails on any relay pin that `spec/hardware.yaml` `pins.gpio_used` already lists, the HaLow card's pins included. Choose pins that are free on **both** registries. | Starter, PTO and kill contacts; enabling the platform |
 | 6 | The Alta's I2C bus and address | Its PCA9685 carries the throttle (ch 1) and the multiplexer select line; the address is "to verify" and must not collide with the Pi's. | Throttle, steering source select |
 | 7 | Converter makes and models | Two steering converters and two battery-to-USB-C converters are owned; their models and ratings are not on record, which is why the carrier uses slotted pads. | Power budget, mounting |
 | 8 | The PTO engaging contact (conflict C1 in `plan/2026-11-22-alignment/00-decisions.md`) | The carrier has two permission contacts in series; none engages the PTO. The software drives one `blade_pto` relay output and the dashboard offers blade on/off. | Blade on/off from software |
@@ -273,7 +279,11 @@ documents point here and do not restate guesses. Nothing below is built or verif
 | 14 | Schedules, GPS-loss policy and coverage-plan routes | The backend has none; the dashboard shows each as not available. | Timed jobs, GPS-loss behaviour settings, coverage preview |
 | 15 | ~~Whether lever and throttle commands should require authorisation~~ **Resolved 2026-11-22: they do.** | The backend refuses a lever command off neutral (beyond ±0.05) and a throttle command above idle when the tractor is not authorised (`"motors not authorized"`), as it does blade-on and the starter. The safe direction is never refused for lack of authorisation: levers to neutral, throttle to idle, blade off, starter release, revoke, E-stop. The safe direction is also accepted while the E-stop is latched. Revoking also writes both levers to neutral, the throttle to idle and the blade off. An E-stop revokes authorisation and clearing it does not restore it; authorising is refused (409) while the E-stop is latched or a tilt/obstacle interlock is active. A mission start or resume is refused (409 `not_authorized`) on an unauthorised tractor, a revoke mid-mission pauses it at once (not on the next control tick), and the AI drive loop neither starts nor continues without it; autonomy never authorises by itself. Only one thing drives at a time: a second mission or the AI loop is refused while a mission is active (409 `another_mission_active`). Software only, checked in SIM; not validated on the mower. | Nothing |
 
-Items 9 to 15 were surfaced by the 2026-11-22 alignment work from the code; none is an owner ruling.
+| 16 | Header pin 32 / GPIO12 has two roles | `spec/hardware.yaml` lists it as both "ToF Right Interrupt" and "BNO085 TX" (Pi 5 `uart4-pi5` puts TXD4 on GPIO12). Both cannot be true. No winner is picked. The pin is listed in `spec/hardware.yaml` `pins.known_conflicts` with this row as its decision, so the pin checker prints it as a KNOWN conflict and hardware-guard stays green; the waiver covers exactly these two roles on this pin (any other conflict, or a third role here, fails), and the entry must be removed when one role is moved or removed. Nothing may be wired to pin 32 until then. UART-RVC needs only the sensor's TX into the Pi's RXD4 (pin 33), so the IMU may not need pin 32 at all; the ToF sensors are on I2C1, which is off on this Pi (item 17). | The IMU and ToF wiring; removing the known_conflicts entry |
+| 17 | I2C1 is switched off on the Pi 5 | `/boot/firmware/config.txt` on the deployed Pi has `dtparam=i2c_arm=off`, because GPIO3 (SCL1) is the HaLow card's WAKE line. There is no `/dev/i2c-1`, so the PCA9685 servo board (0x41) and the INA3221 power monitor (0x40), both configured on bus 1, cannot be reached on that machine (nor the ToF, BME280 and OLED). The software now says so instead of failing generically: the tractor state has a `servo_bus` interlock ("I2C bus 1 is not enabled on this computer", lever and throttle commands refused; neutral, idle and every stop are still accepted), and `GET /api/v2/sensors/power/status` and the diagnostics power row carry the same sentence. Options: **(a)** move the I2C devices to another bus with its own pins (for example a `dtoverlay=i2c-gpio` software bus or another hardware I2C controller on free pins) and set `pca9685.bus` in `config/tractor.yaml` and the INA3221 `bus` in `config/hardware.yaml` to its number; **(b)** re-route the HaLow WAKE line off GPIO3 and re-enable `i2c_arm`. Neither is chosen; the hardware configuration was not changed. Not verified on the Pi in this change (the fact is taken from `docs/imu-bno085.md`). | Steering, throttle, battery reading, ToF, weather sensor, OLED on the Pi |
+
+Items 9 to 17 were surfaced by the 2026-11-22 alignment work from the code and the deployed Pi's
+configuration; none is an owner ruling.
 
 Also unresolved, noted during the alignment (not owner rulings):
 

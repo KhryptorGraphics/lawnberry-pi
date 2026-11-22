@@ -127,6 +127,16 @@ class PowerSummary(BaseModel):
     running: bool | None = None
     last_read_age_s: float | None = None
     last_reading: dict[str, Any] | None = None
+    # Why no reading can arrive, in plain words (e.g. the I2C bus is not enabled); else None.
+    detail: str | None = None
+
+
+def power_bus_fault(power: Any) -> str | None:
+    """ "I2C bus N is not enabled on this computer" for the power monitor's bus, or None."""
+    from ...services.tractor_wiring import i2c_bus_fault
+
+    cfg = getattr(getattr(power, "_ina_driver", None), "_cfg", None)
+    return i2c_bus_fault(int(getattr(cfg, "bus", 1)))
 
 
 # ----------------------- Endpoints -----------------------
@@ -148,13 +158,8 @@ async def get_sensors_health() -> SensorHealthResponse:
     initialized = False
 
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         initialized = getattr(sm, "initialized", False)
         status = await sm.get_sensor_status()
         # Map to simple response
@@ -216,12 +221,8 @@ async def get_tof_status() -> ToFStatusResponse:
     left_probe: ToFProbe | None = None
     right_probe: ToFProbe | None = None
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         tof = getattr(sm, "tof", None)
         left = getattr(tof, "_left", None)
         right = getattr(tof, "_right", None)
@@ -270,12 +271,8 @@ async def get_tof_status() -> ToFStatusResponse:
 async def get_gps_status() -> GPSSummary:
     _ = os.getenv("SIM_MODE", "0") != "0"
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         gps = getattr(sm, "gps", None)
         if gps is None:
             return GPSSummary()
@@ -389,12 +386,8 @@ async def get_rtk_diagnostics() -> RtkDiagnosticsResponse:
 @router.get("/sensors/imu/status", response_model=IMUSummary)
 async def get_imu_status() -> IMUSummary:
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         imu = getattr(sm, "imu", None)
         if imu is None:
             return IMUSummary()
@@ -412,12 +405,8 @@ async def get_imu_status() -> IMUSummary:
 @router.get("/sensors/environmental/status", response_model=EnvSummary)
 async def get_env_status() -> EnvSummary:
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         env = getattr(sm, "environmental", None)
         if env is None:
             return EnvSummary()
@@ -444,15 +433,12 @@ async def get_env_status() -> EnvSummary:
 @router.get("/sensors/power/status", response_model=PowerSummary)
 async def get_power_status() -> PowerSummary:
     try:
-        if websocket_hub._sensor_manager is None:
-            from ...services.sensor_manager import SensorManager  # type: ignore
-
-            websocket_hub._sensor_manager = SensorManager()
-            await websocket_hub._sensor_manager.initialize()
-        sm = websocket_hub._sensor_manager
+        # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
+        sm = await websocket_hub._ensure_sensor_manager()
         p = getattr(sm, "power", None)
         if p is None:
             return PowerSummary()
+        fault = power_bus_fault(p)
         reading = await p.read_power()
         payload = None
         if reading is not None:
@@ -472,6 +458,7 @@ async def get_power_status() -> PowerSummary:
                 else None
             ),
             last_reading=payload,
+            detail=fault,
         )
     except Exception:
         return PowerSummary()
