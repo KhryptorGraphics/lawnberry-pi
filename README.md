@@ -235,9 +235,8 @@ lawnberry-pi/
 │       │   └── routers/      # API endpoint modules
 │       ├── core/             # Configuration and startup
 │       ├── drivers/          # Hardware abstraction
+│       │   ├── actuators/    # PCA9685 servo driver, lever/throttle servos, starter and PTO relays
 │       │   ├── ai/           # Hailo inference driver
-│       │   ├── blade/        # Legacy push-mower blade driver (scheduled for deletion)
-│       │   ├── motor/        # Legacy push-mower drive driver (scheduled for deletion)
 │       │   └── sensors/      # Sensor drivers
 │       ├── fusion/           # Sensor fusion algorithms
 │       ├── models/           # Pydantic data models

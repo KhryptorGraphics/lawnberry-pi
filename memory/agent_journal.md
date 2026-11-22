@@ -790,3 +790,73 @@ test file was touched. Nothing here was validated on the mower.
   interlock sentence, the 5 Hz versus 1 Hz telemetry wording, the Neo-8M alternative, Python 3.11
   versus the 3.12.3 recorded as deployed, the journal path (`.specify/memory/AGENT_JOURNAL.md` in the
   constitution, `memory/agent_journal.md` in CI), and the RTK base-station receiver.
+
+## 2026-11-22 - Alignment branch: stop path, tractor, controllers, dashboard (close-out)
+
+Branch `feat/project-alignment`, nine commits on top of the hardware merge `5c8a4d8`. Nothing was
+validated on the mower, and nothing was pushed or deployed.
+
+Commits:
+
+- `f4353df` fix(safety): one E-stop latch owned by `safety/estop_handler.py`; the tractor obeys it;
+  tractor command routes answer 503 while `config/tractor.yaml` has `enabled: false`.
+- `b87002e` docs: documents aligned to owner decisions D1-D7; constitution 6.0.0.
+- `6463688` feat(ui): design tokens, Sunlight theme, shell E-stop and status bar, one shared
+  WebSocket; `/control` removed and redirected to `/tractor`.
+- `cbc5eed` feat(tractor): an E-stop parks missions as paused and the latch persists across a
+  restart; press-and-hold starter routes; RoboHAT, motor, IBT-4 blade and ultrasonic code removed.
+- `fb37ee9` feat(controllers): observe-only controller link service, `GET /api/v2/controllers`,
+  `GET /api/v2/power/channels`, `config/controllers.yaml`.
+- `262db65` fix(safety): safing survives self-cancellation; stop routes exempt from rate limiting;
+  shutdown parks the outputs; partial stops are reported; resume continues from the saved waypoint.
+- `2f92d86` feat(ui): tractor page rework, hold-to-crank starter, mission pause and resume state.
+- `b7bf60f` feat(tractor): the interlock list is served as state; tilt reported inactive; engine
+  marked assumed; mission refusals are 409 with a reason.
+- `607ca9e` feat(ui): Controllers page, HaLow and power panels, tilt warning.
+
+Close-out (this entry, documents only): `docs/operator-dashboard.md` rewritten to describe the
+dashboard as built, with a "Not available yet" section; `docs/code_structure_overview.md` and
+`docs/CODEMAPS/*` brought up to the code (deleted modules removed, new ones added, each path
+checked); `CLAUDE.md` Architecture section corrected; the `README.md` project tree no longer lists the deleted
+`drivers/blade` and `drivers/motor`; seven items added to "Open decisions" in
+`docs/tractor-platform.md`.
+
+Verified:
+
+- Backend tests in `SIM_MODE=1` and frontend type-check, unit tests, build and Playwright tests
+  against a mocked backend, as recorded in the commit messages (the last frontend commit records 431
+  unit and 108 Playwright tests). They were not re-run for this entry.
+- Re-run for this entry: `ruff check .` passes; `ruff format --check .` reports one file,
+  `workshop/isaac_sdg.py`, which this branch does not touch;
+  `scripts/check_hardware_pin_conflicts.py` passes; the grep steps of the hardware-guard and
+  pr-hygiene workflows pass against `main`.
+
+Not verified:
+
+- Anything on hardware: the mower, the servos, the relays, the IMU, the Alta.
+- A live backend: the dashboard was only run against mocks.
+- Real touch devices and Safari.
+- The controller heartbeat between two real controllers.
+
+Open decisions (the full list is in `docs/tractor-platform.md`):
+
+- A real BNO085 read. Without it tilt protection is inactive and a mission has no heading.
+- Engine-run sensing and an engine-kill output. Neither exists.
+- The PTO engaging contact (conflict C1).
+- The obstacle and geofence stops have no hardware trigger: the obstacle trigger is called only
+  from a SIM-only debug route, and the geofence check runs only inside three API routes.
+- The Alta-side heartbeat must match the 52-byte packet format in
+  `plan/2026-11-22-alignment/05-controller-api.md`.
+- Schedules, GPS-policy and coverage-plan routes do not exist.
+- Whether lever and throttle commands should require authorisation. The backend gates only
+  blade-on and the starter on it; the dashboard also locks the levers and throttle.
+
+Found and left unchanged (code is outside this entry's scope):
+
+- `/api/v2/debug/gps/inject` and `/api/v2/debug/geofence` in `backend/src/api/navigation.py` have no
+  simulation check, although `262db65` says the debug inject routes exist only in SIM. Only the two
+  in `api/routers/sensors.py` are guarded.
+- The hint beside the Authorise button in `frontend/src/views/TractorControlView.vue` says
+  authorising allows drive and throttle; the backend does not require it for those.
+- The comment in `frontend/src/utils/tilt.ts` says the IMU driver returns constant zeros; the driver
+  now returns no reading off simulation.

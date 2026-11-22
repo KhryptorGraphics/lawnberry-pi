@@ -29,7 +29,9 @@ The platform exposes the five discrete actuators below, driven by two controller
   each other by heartbeat. There is no external hardware watchdog and no added physical E-stop.
   The design is in `2026-10-30-primary-backup-software-control.md` and
   `2026-10-30-software-only-dual-controller-failover-design.md`; it is **not implemented and not
-  validated**.
+  validated**. What exists in the backend is an observe-only heartbeat service
+  (`services/controller_link_service.py`, `GET /api/v2/controllers`): it reports the peer and takes
+  no action when the peer is lost, and it stays off until `config/controllers.yaml` is filled in.
 - **HaLow links are per controller.** The Pi 5 and the Alta each have their own HaLow link to an
   access point. Today both are on the Pi Zero access point; a second access point on a different
   channel is planned so each controller has its own. Which transport carries the Pi-to-Alta
@@ -211,11 +213,14 @@ numbers (5 and 26) are earlier placeholders, not decided assignments.
 ## API & UI
 
 - REST: `/api/v2/tractor/*` — state, per-actuator setpoints (left lever, right
-  lever, throttle), blade, starter, authorize/revoke, emergency-stop/clear.
-  Exact route names are owned by the actuation workstream's implementation,
-  not fixed by this document.
-- UI: the **Tractor** dashboard view (`/tractor`). The intended route set and the panels planned
-  in this upgrade are in `docs/operator-dashboard.md`.
+  lever, throttle), blade, press-and-hold starter (`starter/start`, `starter/keepalive`,
+  `starter/stop`), authorize/revoke, stop-engine, emergency-stop/clear. The routes are in
+  `backend/src/api/routers/tractor.py`. Command routes answer 503 while `enabled: false`.
+- REST: `/api/v2/controllers`, `/api/v2/controllers/rearm` and `/api/v2/power/channels`
+  (`backend/src/api/routers/controllers.py`).
+- UI: the manual-control view (`/tractor`) and the controllers view (`/controllers`). What each
+  shows, and what it shows as not available, is in `docs/operator-dashboard.md`.
+- None of this is validated on the mower.
 
 ## Pi ↔ Thor link (autonomy W7)
 
@@ -258,7 +263,16 @@ documents point here and do not restate guesses. Nothing below is built or verif
 | 5 | Relay GPIO pins | None decided for the dual-controller wiring; the values in `config/tractor.yaml` are earlier placeholders. | Starter, PTO and kill contacts |
 | 6 | The Alta's I2C bus and address | Its PCA9685 carries the throttle (ch 1) and the multiplexer select line; the address is "to verify" and must not collide with the Pi's. | Throttle, steering source select |
 | 7 | Converter makes and models | Two steering converters and two battery-to-USB-C converters are owned; their models and ratings are not on record, which is why the carrier uses slotted pads. | Power budget, mounting |
-| 8 | The PTO engaging contact (conflict C1) | The carrier has two permission contacts in series; none engages the PTO. | Blade on/off from software |
+| 8 | The PTO engaging contact (conflict C1 in `plan/2026-11-22-alignment/00-decisions.md`) | The carrier has two permission contacts in series; none engages the PTO. The software drives one `blade_pto` relay output and the dashboard offers blade on/off. | Blade on/off from software |
+| 9 | A real BNO085 read | Off simulation the IMU driver returns no reading. Tilt protection is therefore inactive, and heading is absent, so a mission's drive loop waits without driving on hardware. | Tilt protection; autonomous driving |
+| 10 | Engine-run sensing | Nothing measures whether the engine runs. "Running" is assumed after a starter hold of at least `min_crank_s`. | Trustworthy engine state; blade and mission interlocks that depend on it |
+| 11 | Engine-kill output | No output exists in the config or the code; `stop-engine` only sets the software mark to off (see item 2). | Stopping the engine from software |
+| 12 | Hardware triggers for the obstacle and geofence stops | The obstacle trigger is called only from a simulation-only debug route. The geofence-breach stop in `api/navigation.py` is evaluated only inside three routes (`debug/gps/inject`, `debug/geofence`, `nav/waypoints`), and the geofence it tests is set only by the debug route; no periodic check runs it against the live position. | Obstacle and boundary stops on the mower |
+| 13 | The Alta-side heartbeat | The Alta-side implementation must match the 52-byte packet format in `plan/2026-11-22-alignment/05-controller-api.md`. That format is this backend's, not the design documents' (they target about 24 bytes). What will run on the Alta is not decided, and the heartbeat has not been exchanged between two real controllers. | Any peer monitoring |
+| 14 | Schedules, GPS-loss policy and coverage-plan routes | The backend has none; the dashboard shows each as not available. | Timed jobs, GPS-loss behaviour settings, coverage preview |
+| 15 | Whether lever and throttle commands should require authorisation | The backend requires authorisation for blade-on and the starter only. The dashboard also locks the levers and throttle when not authorised, but the backend accepts those commands without it once the E-stop is clear and the platform is enabled. | The meaning of "Authorise" |
+
+Items 9 to 15 were surfaced by the 2026-11-22 alignment work from the code; none is an owner ruling.
 
 Also unresolved, noted during the alignment (not owner rulings):
 

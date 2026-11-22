@@ -5,7 +5,7 @@
 | Table | Holds |
 |---|---|
 | schema_version | migration level |
-| system_config | persisted settings blobs |
+| system_config | persisted settings blobs; row id 2 holds the E-stop latch (`save_estop_latch` / `load_estop_latch`), so a restart comes up latched if it went down latched (covered by SIM tests; not validated on the mower) |
 | map_zones, map_config | mowing zones and map configuration |
 | planning_jobs | scheduled and planned mow jobs |
 | telemetry_snapshots | periodic telemetry snapshots |
@@ -15,7 +15,7 @@
 Migrations are inline `CREATE TABLE IF NOT EXISTS` statements gated by schema_version. There is no ORM.
 
 ## Config files (`config/`, loaded at lifespan into app.state)
-hardware.yaml, limits.yaml, tractor.yaml (dormant platform), logging.yaml, default.json, remote_access.json, maps_settings.example.json, nginx.conf, secrets.json (gitignored), plus `.env` (NTRIP_* and similar). On the device, `LAWNBERRY_CONFIG_DIR`, `_LOG_DIR` and `_DATA_DIR` override the locations.
+hardware.yaml, limits.yaml, tractor.yaml (dormant platform; read by `services/tractor_service.py`), controllers.yaml (the Pi 5 / Libre Alta heartbeat; ships with role, addresses, transport and port unset, so the link reports `not_configured`; the shared key is the environment variable `LAWNBERRY_CONTROLLER_LINK_KEY`, never this file), logging.yaml, default.json, remote_access.json, maps_settings.example.json, nginx.conf, secrets.json (gitignored), plus `.env` (NTRIP_* and similar). On the device, `LAWNBERRY_CONFIG_DIR`, `_LOG_DIR` and `_DATA_DIR` override the locations.
 
 ## Pydantic models (`backend/src/models/`, about 45 files)
 API and contract types:
@@ -26,7 +26,8 @@ API and contract types:
 - mower_data_frame
 - zone
 - mission
-- tractor_control
+- tractor_control (state, interlock list, tilt block, starter fields)
+- controller_link (controller status, heartbeat, failover, relays, HaLow, INA3221 channels)
 - thor_link (UDP datagram schema)
 - training_data
 - user_session

@@ -9,7 +9,7 @@
 - **Tests:** pytest, pytest-asyncio. Lint and format with ruff only (never black).
 
 ## Frontend npm
-vue, vue-router, pinia, axios, @vueuse/core, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridlayer.googlemutant, @googlemaps/js-api-loader, chart.js, vue-chartjs, markdown-it, dompurify, vue-draggable-next. The server side uses express, http-proxy-middleware, compression and morgan.
+vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridlayer.googlemutant, @googlemaps/js-api-loader, markdown-it, dompurify, vue-draggable-next. The WebSocket is the browser's own (no socket.io). `@vueuse/core`, `chart.js` and `vue-chartjs` were removed as unused. The server side uses express, http-proxy-middleware, compression and morgan.
 
 ## External services
 - **RTK corrections:** NTRIP caster (services/ntrip_client.py, `NTRIP_*` env).
