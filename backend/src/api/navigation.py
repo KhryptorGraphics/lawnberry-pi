@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..core.robot_state_manager import get_robot_state_manager
 from ..models.geofence import Geofence, LatLng
 from ..models.robot_state import NavigationMode
 from ..nav.geoutils import haversine_m, point_in_polygon
+from ..safety.estop_handler import estop_active, trigger_emergency_stop
 
 
 router = APIRouter()
@@ -44,7 +45,7 @@ async def debug_gps_inject(pos: GPSInject):
     st.position.longitude = pos.longitude
     st.position.accuracy_m = pos.accuracy_m or 5.0
     st.touch()
-    _update_geofence_and_waypoint()
+    await _update_geofence_and_waypoint()
     return {"ok": True}
 
 
@@ -62,7 +63,7 @@ async def debug_geofence_set(f: GeofenceIn):
         boundary=f.boundary,
         buffer_distance_m=f.buffer_distance_m,
     )
-    _update_geofence_and_waypoint()
+    await _update_geofence_and_waypoint()
     return {"ok": True}
 
 
@@ -83,7 +84,7 @@ async def set_waypoints(wps: WaypointList):
     _waypoints = [w.model_dump() for w in wps.waypoints]
     _waypoint_reached = False
     _current_waypoint_id = _waypoints[0]["waypoint_id"] if _waypoints else None
-    _update_geofence_and_waypoint()
+    await _update_geofence_and_waypoint()
     return {"ok": True, "count": len(_waypoints)}
 
 
@@ -95,7 +96,15 @@ class ModeIn(BaseModel):
 async def set_mode(m: ModeIn):
     mgr = get_robot_state_manager()
     st = mgr.get_state()
-    st.navigation_mode = m.mode
+    # The EMERGENCY_STOP label is derived from the shared latch, never set alone.
+    if m.mode == NavigationMode.EMERGENCY_STOP:
+        await trigger_emergency_stop("nav_mode")
+    elif estop_active():
+        raise HTTPException(
+            status_code=409, detail="Emergency stop active - clear it before changing mode"
+        )
+    else:
+        st.navigation_mode = m.mode
     st.touch()
     return {"ok": True, "mode": str(st.navigation_mode)}
 
@@ -129,7 +138,7 @@ async def get_nav_status():
     }
 
 
-def _update_geofence_and_waypoint() -> None:
+async def _update_geofence_and_waypoint() -> None:
     """Recompute inside_geofence and waypoint arrival flag from current state."""
     global _waypoint_reached
     mgr = get_robot_state_manager()
@@ -140,8 +149,8 @@ def _update_geofence_and_waypoint() -> None:
         pts = [(p.latitude, p.longitude) for p in _active_geofence.boundary]
         inside = point_in_polygon(st.position.latitude, st.position.longitude, pts)
         st.inside_geofence = inside
-        if not inside:
-            st.navigation_mode = NavigationMode.EMERGENCY_STOP
+        if not inside and not estop_active():
+            await trigger_emergency_stop("geofence_breach")
 
     # Waypoint arrival
     if _waypoints and st.position.latitude is not None and st.position.longitude is not None:

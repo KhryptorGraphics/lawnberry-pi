@@ -236,13 +236,15 @@ async def test_emergency_stop_calls_tractor_when_enabled(monkeypatch):
     assert tractor.emergency_stop_calls == 1
 
 
-async def test_emergency_stop_skips_tractor_when_disabled(monkeypatch):
+async def test_emergency_stop_safes_tractor_even_when_disabled(monkeypatch):
+    """E-stop goes through the one shared latch, which safes the tractor
+    regardless of ``enabled`` (off/neutral is the safe direction)."""
     nav = NavigationService()
     tractor = _FakeTractor(enabled=False)
     _patch_tractor(monkeypatch, tractor)
 
     assert await nav.emergency_stop() is True
-    assert tractor.emergency_stop_calls == 0
+    assert tractor.emergency_stop_calls == 1
 
 
 # ------------------------- blade-command path audit -------------------------

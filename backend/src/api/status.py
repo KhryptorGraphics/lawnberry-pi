@@ -15,6 +15,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .rest import websocket_hub
 from ..core.robot_state_manager import get_robot_state_manager
+from ..safety.estop_handler import estop_active
 
 
 router = APIRouter()
@@ -29,7 +30,7 @@ async def get_status_v2():
         "battery_percentage": st.battery.percentage,
         "navigation_state": str(st.navigation_mode),
         "safety_status": {
-            "emergency_stop_active": False,
+            "emergency_stop_active": estop_active(),
             "tilt_detected": False,
             "obstacle_detected": False,
             "blade_safety_ok": True,

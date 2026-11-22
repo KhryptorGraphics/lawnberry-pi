@@ -10,8 +10,10 @@ the standard interlocks:
   commanding both levers back into reverse auto-disengages the blade (Reverse
   Operation System). Reverse is deliberately both levers back together -- a
   single lever back is a routine pivot turn, not reverse.
-- **E-stop**: blade off first, then both levers to neutral and throttle to
-  idle -- the engine keeps running (per configuration).
+- **E-stop**: blade and starter relays off first, then both levers to neutral
+  and throttle to idle -- the engine keeps running (per configuration). The
+  latch is the shared one in ``safety.estop_handler``; this service holds no
+  E-stop state of its own.
 
 SIM-safe: positional commands degrade to state-tracking when no PCA9685 board
 is present, and relays only touch GPIO on real hardware.
@@ -35,6 +37,7 @@ from ..models.tractor_control import (
     TractorCommand,
     TractorState,
 )
+from ..safety.estop_handler import estop_active, latch_estop, unlatch_estop
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +110,17 @@ class TractorControlService:
         self.disengage_blade_in_reverse = bool(il.get("disengage_blade_in_reverse", True))
 
         # Safe initial state: both levers neutral, blade off, engine off.
-        self.state = TractorState(enabled=self.enabled)
+        self._state = TractorState(enabled=self.enabled)
         # Capture-stream hook; called on_change(kind, values, source) after every
         # accepted actuation. None when nothing subscribed.
         self.on_change: Callable[[str, dict[str, Any], str], None] | None = None
         self.initialized = False
+
+    @property
+    def state(self) -> TractorState:
+        """Live state; ``emergency_stop_active`` is a view of the shared latch."""
+        self._state.emergency_stop_active = estop_active()
+        return self._state
 
     def _notify(self, kind: str, source: str, **values: Any) -> None:
         """Fire the capture hook. Logging must never break actuation."""
@@ -195,6 +204,12 @@ class TractorControlService:
             await self.engage_blade(False)
         await self._apply_servo(self.left_lever, left, "left_lever")
         await self._apply_servo(self.right_lever, right, "right_lever")
+        if self.state.emergency_stop_active:
+            # The PWM writes yield on hardware; an E-stop that landed meanwhile
+            # must win, so re-assert neutral after our own last write.
+            await self._apply_servo(self.left_lever, 0.0, "left_lever")
+            await self._apply_servo(self.right_lever, 0.0, "right_lever")
+            return self._reject("emergency stop active")
         self._notify("levers", source, left=self.state.left_lever, right=self.state.right_lever)
         return self._ok(
             left_lever=self.state.left_lever,
@@ -212,6 +227,9 @@ class TractorControlService:
         if self.state.emergency_stop_active:
             return self._reject("emergency stop active")
         await self._apply_servo(self.throttle, value, "throttle")
+        if self.state.emergency_stop_active:  # E-stop landed mid-write: idle wins
+            await self._apply_servo(self.throttle, 0.0, "throttle")
+            return self._reject("emergency stop active")
         self._notify("throttle", source, throttle=self.state.throttle)
         return self._ok(throttle=self.state.throttle)
 
@@ -243,8 +261,13 @@ class TractorControlService:
         ):
             return self._reject("drive levers must be neutral to start")
 
+        previous = self.state.engine
         self.state.engine = EngineState.STARTING
         await self.starter.pulse(self.starter_pulse_ms)
+        if self.state.emergency_stop_active:
+            # E-stop dropped the starter relay mid-crank; do not claim a start.
+            self.state.engine = previous
+            return self._reject("emergency stop active")
         # No engine-run sensor on the conversion: assume a successful crank.
         self.state.engine = EngineState.RUNNING
         return self._ok(engine=self.state.engine.value)
@@ -260,14 +283,18 @@ class TractorControlService:
 
         Each PWM-bearing actuation gets its own try/except: a PCA9685 bus
         fault on one channel must not abort the rest of the safing sequence.
-        The blade-PTO relay cutoff is pure GPIO (unaffected by the I2C
-        transport) and stays first and unconditional.
+        The blade-PTO and starter relay cutoffs are pure GPIO (unaffected by
+        the I2C transport) and stay first and unconditional.
+
+        Sets the shared latch itself, so callers that reach the tractor
+        directly (watchdog timeout, navigation) latch the same one state.
         """
-        self.state.emergency_stop_active = True
+        latch_estop(source)  # before the first await
         self.state.last_updated = datetime.now(UTC)
         self.revoke()
         self.blade_pto.set(False)
         self.state.blade_engaged = False
+        self.starter.set(False)
 
         try:
             await self._apply_servo(self.left_lever, 0.0, "left_lever")
@@ -288,7 +315,7 @@ class TractorControlService:
         return {"status": "emergency_stop", "engine": self.state.engine.value}
 
     async def clear_emergency(self) -> dict[str, Any]:
-        self.state.emergency_stop_active = False
+        unlatch_estop()
         self.state.interlock_reason = None
         return self._ok()
 

@@ -103,6 +103,16 @@ def setup_test_environment():
     pass
 
 
+@pytest.fixture(autouse=True)
+def _reset_estop_latch():
+    """The E-stop latch is process-global and persistent; never leak it between tests."""
+    from backend.src.safety.estop_handler import unlatch_estop
+
+    unlatch_estop()
+    yield
+    unlatch_estop()
+
+
 @pytest_asyncio.fixture
 async def test_client():
     """Create a test client for the FastAPI application."""

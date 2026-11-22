@@ -621,7 +621,11 @@ class StereoCameraSensorInterface:
 
         try:
             if self._driver is not None:
-                frame = await self._driver.capture()
+                # SIM: telemetry only needs the shape, and a synthetic frame costs
+                # ~50 ms of event-loop CPU, so reuse the driver's last one.
+                frame = getattr(self._driver, "last_frame", None) if _sim() else None
+                if frame is None:
+                    frame = await self._driver.capture()
                 if frame is not None:
                     self.frame_count += 1
                     return {

@@ -879,24 +879,10 @@ class NavigationService:
         self.navigation_state.target_velocity = 0.0
         self.navigation_state.path_status = PathStatus.INTERRUPTED
 
-        # Try to invoke controller-level emergency stop when available
-        try:
-            if os.getenv("SIM_MODE", "0") == "0":
-                robohat = get_robohat_service()
-                if robohat is not None:
-                    await robohat.emergency_stop()
-        except Exception:
-            pass
+        # Latch the one shared E-stop; it safes the tractor and the RoboHAT.
+        from ..safety.estop_handler import trigger_emergency_stop
 
-        # Tractor platform: cut drive/blade and revoke authorization too.
-        try:
-            from .tractor_service import get_tractor_service
-
-            tractor = get_tractor_service()
-            if tractor.enabled:
-                await tractor.emergency_stop()
-        except Exception:
-            pass
+        await trigger_emergency_stop("navigation")
 
         logger.critical("Emergency stop activated")
         return True

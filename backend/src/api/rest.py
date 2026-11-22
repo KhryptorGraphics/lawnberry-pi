@@ -15,6 +15,7 @@ import uuid
 from email.utils import format_datetime, parsedate_to_datetime
 
 from ..core.persistence import persistence
+from ..safety.estop_handler import estop_active, trigger_emergency_stop
 from ..core.globals import (
     _blade_state,
     _safety_state,
@@ -172,7 +173,9 @@ class ControlResponseV2(BaseModel):
 
 def _emergency_active() -> bool:
     try:
-        return time.time() < _emergency_until
+        # The shared latch blocks until explicitly cleared; the TTL only
+        # covers the instant after a trigger.
+        return estop_active() or time.time() < _emergency_until
     except Exception:
         return False
 
@@ -545,7 +548,10 @@ async def control_blade_v2(cmd: dict, request: Request):
             )
         elif isinstance(cmd, dict) and "active" in cmd:
             desired = bool(cmd.get("active"))
-        if desired is not None and not (_emergency_active() or _client_emergency_active(request)):
+        # Only enabling is refused during an E-stop; "off" is always allowed.
+        if desired is not None and not (
+            desired and (_emergency_active() or _client_emergency_active(request))
+        ):
             from ..services.blade_service import get_blade_service
 
             bs = get_blade_service()
@@ -599,10 +605,13 @@ async def control_blade_v2(cmd: dict, request: Request):
 async def control_emergency_v2(body: Optional[dict] = None, request: Request = None):
     """Trigger emergency stop with immediate hardware shutdown"""
     import uuid
-    from ..services.robohat_service import get_robohat_service
 
     audit_id = str(uuid.uuid4())
     timestamp = datetime.now(timezone.utc)
+
+    # Latch and safe every platform FIRST: a missing/invalid session below
+    # must never prevent the stop.
+    await trigger_emergency_stop("control_emergency")
 
     payload = body or {}
     is_legacy = isinstance(payload, dict) and payload.get("command")
@@ -610,8 +619,6 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
     if not is_legacy:
         session_context = _resolve_manual_session(payload.get("session_id"))
 
-    # Set emergency state
-    _safety_state["emergency_stop_active"] = True
     _blade_state["active"] = False
     global _legacy_motors_active
     _legacy_motors_active = False
@@ -625,11 +632,6 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
             _client_emergency[_client_key(request)] = time.time() + 0.3
     except Exception:
         pass
-
-    # Send emergency stop to RoboHAT
-    robohat = get_robohat_service()
-    if robohat and robohat.status.serial_connected:
-        await robohat.emergency_stop()
 
     # If legacy payload with command field was sent, return 200 with integration-expected shape
     if is_legacy:
@@ -674,8 +676,7 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
 @router.post("/control/emergency-stop")
 async def control_emergency_stop_alias(request: Request = None):
     """Integration-friendly alias that always returns 200 and a simple flag."""
-    # Trigger emergency state
-    _safety_state["emergency_stop_active"] = True
+    await trigger_emergency_stop("control_emergency_stop")
     _blade_state["active"] = False
     payload = {
         "emergency_stop_active": True,
