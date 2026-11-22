@@ -68,6 +68,9 @@ class GpsReading(BaseModel):
     mode: GpsMode = GpsMode.NEO8M_UART
     rtk_status: str | None = None  # RTK correction status
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # Seconds since the receiver's epoch was read, when the driver knows it. A fix
+    # past the driver's stale threshold is never handed out, so this stays small.
+    age_s: float | None = None
 
 
 class ImuReading(BaseModel):
@@ -87,6 +90,14 @@ class ImuReading(BaseModel):
     mag_z: float | None = None  # µT
     calibration_status: str | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # "real" | "simulated". There is no "unavailable" reading: that is None.
+    source: str | None = None
+    # ``yaw`` is only ever a north-referenced heading. A yaw that is not (the
+    # BNO085's is relative to power-up, or magnetic and unverified) goes here,
+    # with what it is relative to, so nothing can steer by it as a heading.
+    yaw_relative: float | None = None
+    heading_reference: str | None = None  # "power_on" | "magnetic_unverified" | "simulated"
+    age_s: float | None = None  # seconds since the sample was read from the sensor
 
 
 class TofReading(BaseModel):

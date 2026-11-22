@@ -14,21 +14,35 @@ Platform notes:
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import glob
 import json
 import logging
-import math
 import os
 import socket
+import threading
 import time
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
 from ...core.simulation import is_simulation_mode
 from ...models.sensor_data import GpsMode, GpsReading
 from ..base import HardwareDriver
+from .nmea_feed import (
+    MAX_LINE_BYTES,
+    NmeaFeed,
+    map_fix_quality,
+    parse_gga,
+    parse_gst,
+    parse_nmea_coord,
+    parse_rmc,
+)
 
 logger = logging.getLogger(__name__)
+
+FIRST_FIX_WAIT_S = 1.5  # how long a new driver's first read waits for the feed's first fix
 
 
 def is_port_url(dev: str | None) -> bool:
@@ -71,11 +85,12 @@ class GPSDriver(HardwareDriver):
         self._last_read: GpsReading | None = None
         self._last_read_ts: float | None = None
         self._sim_counter: int = 0
-        # Real hardware handles (lazy)
-        self._serial = None
+        # The shared reader of the port (lazy; never created in SIM_MODE)
+        self._feed: NmeaFeed | None = None
+        self._feed_release: Any = None
         self._first_read_done = False
-        # Last observed NMEA sentences (for diagnostics)
-        self._last_nmea: dict[str, str] = {}
+        # A fix older than this is not a reading (GPS_STALE_S overrides the config)
+        self.stale_after_s = float(os.environ.get("GPS_STALE_S") or cfg.get("stale_after_s", 2.0))
         # Rate-limit state for hardware failure diagnostics (see _diag)
         self._diag_last_ts: float = 0.0
         self._diag_last_reason: str | None = None
@@ -119,12 +134,10 @@ class GPSDriver(HardwareDriver):
 
     async def stop(self) -> None:  # noqa: D401
         self.running = False
-        if self._serial is not None:
-            try:
-                self._serial.close()
-            except Exception:
-                pass
-            self._serial = None
+        feed, self._feed = self._feed, None
+        release, self._feed_release = self._feed_release, None
+        if release is not None and release.detach() is not None:  # not already collected
+            _release_feed(feed)
 
     async def health_check(self) -> dict[str, Any]:  # noqa: D401
         return {
@@ -133,6 +146,7 @@ class GPSDriver(HardwareDriver):
             "initialized": self.initialized,
             "running": self.running,
             "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
+            "fix": self.fix_status(),
             "simulation": is_simulation_mode() or os.environ.get("SIM_MODE") == "1",
         }
 
@@ -189,348 +203,132 @@ class GPSDriver(HardwareDriver):
             self._last_read_ts = time.time()
             return reading
 
-        # Real hardware path (not exercised in CI/tests). Keep resilient.
-        try:
-            if self._serial is None:
-                # Lazy open serial port based on mode with simple autodetect
-                import serial  # type: ignore
+        # Real hardware: one shared feed thread owns the port; this only takes its latest fix.
+        feed = self._ensure_feed()
+        reading, age = feed.snapshot()
+        if reading is None and not self._first_read_done:
+            # First acquisition: give the feed a moment, off the event loop. Every caller
+            # that arrives meanwhile waits too; once the wait has run out, nobody does.
+            await asyncio.to_thread(feed.wait_first, FIRST_FIX_WAIT_S)
+            self._first_read_done = True
+            reading, age = feed.snapshot()
+        if reading is None or age is None or age > self.stale_after_s:
+            return None  # no fix, or a stale one: never handed out as current
+        # The feed may be shared with a driver configured for another module type.
+        reading = reading.model_copy(update={"age_s": round(age, 3), "mode": self.cfg.mode})
+        self._last_read = reading
+        self._last_read_ts = time.time() - age
+        return reading
 
-                candidates: list[str] = []
-                # Env overrides
-                env_dev = os.environ.get("GPS_DEVICE")
-                if env_dev:
-                    candidates.append(env_dev)
-                # Configured default
-                default_dev = (
-                    self.cfg.usb_device
-                    if self.cfg.mode == GpsMode.F9P_USB
-                    else self.cfg.uart_device
-                )
-                candidates.append(default_dev)
-                # Common fallbacks on Raspberry Pi
-                candidates.extend(
-                    [
-                        "/dev/ttyACM0",
-                        "/dev/ttyACM1",
-                        "/dev/ttyUSB0",
-                        "/dev/ttyUSB1",
-                        "/dev/ttyAMA0",
-                        "/dev/ttyS0",
-                        "/dev/serial0",
-                    ]
-                )
-                # Add ACM/USB globbed devices if present
-                for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
-                    for p in glob.glob(pat):
-                        if p not in candidates:
-                            candidates.append(p)
-                # A network feed (e.g. socket://127.0.0.1:5015 from a str2str bridge) means another
-                # process owns the receiver's serial port. Never fall back to the raw port then:
-                # a second reader steals bytes and corrupts every reader's NMEA.
-                if is_port_url(env_dev):
-                    candidates = [env_dev]
+    def fix_status(self) -> dict[str, Any]:
+        """Whether there is a current fix: fresh / stale / unavailable, with its age."""
+        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+            return {"state": "simulated", "age_s": 0.0, "stale": False}
+        reading, age = self._feed.snapshot() if self._feed is not None else (None, None)
+        if reading is None or age is None:
+            return {"state": "unavailable", "age_s": None, "stale": False}
+        stale = age > self.stale_after_s
+        return {"state": "stale" if stale else "fresh", "age_s": round(age, 3), "stale": stale}
 
-                last_open_error: Exception | None = None
-                opened_but_no_nmea = False
-                for dev in candidates:
-                    for baud in self._baud_candidates:
-                        try:
-                            ser = open_port(serial, dev, baud)
-                            # Try a few reads to confirm NMEA stream presence
-                            has_nmea = False
-                            for _ in range(3):
-                                line = ser.readline()
-                                if not line:
-                                    continue
-                                try:
-                                    s = line.decode("ascii", errors="ignore")
-                                except Exception:
-                                    s = ""
-                                if s.startswith("$"):
-                                    has_nmea = True
-                                    break
-                            if has_nmea:
-                                self._serial = ser
-                                self.cfg.baudrate = baud
-                                break
-                            else:
-                                opened_but_no_nmea = True
-                                try:
-                                    ser.close()
-                                except Exception:
-                                    pass
-                        except Exception as exc:  # pragma: no cover - hardware dependent
-                            last_open_error = exc
-                            try:
-                                ser.close()  # type: ignore
-                            except Exception:
-                                pass
-                            continue
-                    if self._serial is not None:
-                        break
-                # If not opened, keep last reading — but surface *why* (rate-limited)
-                # so blank GPS is diagnosable from the logs instead of silent.
-                if self._serial is None:
-                    if isinstance(last_open_error, PermissionError):
-                        self._diag(
-                            "serial-permission",
-                            f"cannot open GPS serial ({last_open_error!r}); add the service "
-                            "user to the 'dialout' group and restart the service",
-                        )
-                    elif opened_but_no_nmea:
-                        self._diag(
-                            "no-nmea",
-                            f"opened a serial port ({self.cfg.mode.value}) but saw no NMEA "
-                            "($GxGGA/$GxRMC) — check module power/wiring and baud "
-                            f"(tried {self._baud_candidates})",
-                        )
-                    else:
-                        self._diag(
-                            "no-device",
-                            f"no GPS serial device streaming NMEA (tried {candidates} at "
-                            f"baud {self._baud_candidates}; last error: {last_open_error!r})",
-                        )
-                    return self._last_read
+    def _ensure_feed(self) -> NmeaFeed:
+        if self._feed is None:
+            self._feed = _acquire_feed(self)
+            # Runs if the driver is dropped without stop(); must not block (no join).
+            self._feed_release = weakref.finalize(self, _release_feed, self._feed, False)
+        return self._feed
 
-            # Read NMEA lines for a short window and parse
-            # Allow a bit more time on first acquisition
-            deadline = time.time() + (1.5 if not self._first_read_done else 0.75)
-            got_lat = got_lon = False
-            acc: float | None = None
-            acc_source: str | None = None  # 'gst' | 'hdop'
-            hdop_val: float | None = None
-            sats: int | None = None
-            alt: float | None = None
-            spd: float | None = None
-            lat: float | None = None
-            lon: float | None = None
-            rtk_status: str | None = None
+    def _device_candidates(self) -> list[str]:
+        candidates: list[str] = []
+        env_dev = os.environ.get("GPS_DEVICE")
+        # A network feed (e.g. socket://127.0.0.1:5015 from a str2str bridge) means another
+        # process owns the receiver's serial port. Never fall back to the raw port then:
+        # a second reader steals bytes and corrupts every reader's NMEA.
+        if is_port_url(env_dev):
+            return [env_dev]
+        if env_dev:
+            candidates.append(env_dev)
+        candidates.append(
+            self.cfg.usb_device if self.cfg.mode == GpsMode.F9P_USB else self.cfg.uart_device
+        )
+        # Common fallbacks on Raspberry Pi
+        candidates.extend(
+            [
+                "/dev/ttyACM0",
+                "/dev/ttyACM1",
+                "/dev/ttyUSB0",
+                "/dev/ttyUSB1",
+                "/dev/ttyAMA0",
+                "/dev/ttyS0",
+                "/dev/serial0",
+            ]
+        )
+        for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
+            candidates.extend(glob.glob(pat))
+        return list(dict.fromkeys(candidates))
 
-            while time.time() < deadline:
-                raw = self._serial.readline().decode("ascii", errors="ignore")  # type: ignore
-                if not raw or "$GP" not in raw and "$GN" not in raw and "$G" not in raw:
-                    continue
-                raw = raw.strip()
-                if raw.startswith(("$GPGGA", "$GNGGA")):
-                    try:
-                        self._last_nmea["GGA"] = raw
-                    except Exception:
-                        pass
-                    gga = self._parse_gga(raw)
-                    if gga:
-                        lat, lon, alt_gga, sats_gga, hdop, fix_quality = gga
-                        if lat is not None and lon is not None:
-                            got_lat = got_lon = True
-                        if alt_gga is not None:
-                            alt = alt_gga
-                        if sats_gga is not None:
-                            sats = sats_gga
-                        # Approximate accuracy from HDOP (rough scale)
-                        if hdop is not None:
-                            hdop_val = hdop
-                            # HDOP is a dilution-of-precision multiplier, not an accuracy by itself.
-                            # Historically we used "max(0.5, hdop)" which masked RTK improvements
-                            # (HDOP ~0.5) even when the fix was RTK_FIXED. Keep an HDOP-derived fallback  # noqa: E501
-                            # but allow heuristics/real accuracy sources (GST/UBX) to override it later.  # noqa: E501
-                            hdop_based = max(0.2, hdop * 1.0)
-                            if acc is None or hdop_based < acc:
-                                acc = hdop_based
-                                acc_source = "hdop"
-                        status = self._map_fix_quality(fix_quality)
-                        if status is not None:
-                            rtk_status = status
-                elif raw.startswith(("$GPRMC", "$GNRMC")):
-                    try:
-                        self._last_nmea["RMC"] = raw
-                    except Exception:
-                        pass
-                    rmc = self._parse_rmc(raw)
-                    if rmc:
-                        lat_r, lon_r, spd_knots, course = rmc
-                        if lat_r is not None and lon_r is not None:
-                            lat, lon = lat_r, lon_r
-                            got_lat = got_lon = True
-                        if spd_knots is not None:
-                            spd = spd_knots * 0.514444  # knots -> m/s
-                        if course is not None:
-                            pass
-                elif raw.startswith(("$GPGST", "$GNGST")):
-                    try:
-                        self._last_nmea["GST"] = raw
-                    except Exception:
-                        pass
-                    gst_accuracy = self._parse_gst(raw)
-                    if gst_accuracy is not None:
-                        if acc is None or gst_accuracy < acc:
-                            acc = max(0.005, gst_accuracy)
-                            acc_source = "gst"
+    def _open_serial(self) -> Any:
+        """Open the first candidate port that streams NMEA; None (with a reason logged) if none.
 
-                if got_lat and got_lon:
-                    break
-
-            if got_lat and got_lon:
-                # If we have an RTK status but no explicit accuracy from GST/EHP,
-                # provide a reasonable heuristic so the UI reflects the improved fix.
-                # Typical 1-sigma horiz. accuracy: RTK_FIXED ~2-3cm, RTK_FLOAT ~10-30cm.
-                # If our current accuracy is only HDOP-derived (or missing), tighten it using
-                # RTK heuristics. Never loosen values coming from GST.
-                if rtk_status:
-                    if rtk_status == "RTK_FIXED":
-                        heuristic = 0.03  # 3 cm
-                    elif rtk_status == "RTK_FLOAT":
-                        heuristic = 0.20  # 20 cm
-                    else:
-                        heuristic = None
-                    if heuristic is not None:
-                        if acc is None:
-                            acc = heuristic
-                            acc_source = "heuristic"
-                        elif acc_source != "gst":
-                            acc = min(acc, heuristic)
-                reading = GpsReading(
-                    latitude=lat,
-                    longitude=lon,
-                    altitude=alt,
-                    accuracy=acc,
-                    speed=spd,
-                    satellites=sats,
-                    mode=self.cfg.mode,
-                    rtk_status=rtk_status,
-                    hdop=hdop_val,
-                )
-                self._last_read = reading
-                self._last_read_ts = time.time()
-                self._first_read_done = True
-                return reading
-
-            # Optional gpsd fallback (if service is present on localhost:2947)
-            gd = self._read_from_gpsd(timeout_sec=0.5 if self._first_read_done else 1.0)
-            if gd is not None:
-                self._last_read = gd
-                self._last_read_ts = time.time()
-                self._first_read_done = True
-                return gd
-
-            # If parsing failed, return last known
-            return self._last_read
-        except Exception as exc:
-            # On errors, keep last reading; surface the cause (rate-limited). Drop the port so
-            # the next read reopens it: a network feed that restarted leaves a dead handle that
-            # would otherwise fail forever.
-            self._diag("read-error", f"GPS read failed: {exc!r}")
-            self._drop_port()
-            return self._last_read
-
-    def _drop_port(self) -> None:
-        """Close and forget the port so the next read opens it again."""
-        ser, self._serial = self._serial, None
-        if ser is not None:
-            try:
-                ser.close()
-            except Exception:
-                pass
-
-    def get_last_nmea(self) -> dict[str, str]:
-        """Return a shallow copy of last seen NMEA sentences for diagnostics."""
-        try:
-            return dict(self._last_nmea)
-        except Exception:
-            return {}
-
-    @staticmethod
-    def _parse_nmea_coord(val: str, hemi: str) -> float | None:
-        """Convert NMEA ddmm.mmmm (lat) / dddmm.mmmm (lon) to decimal degrees.
-
-        hemi is 'N'/'S' or 'E'/'W'. Returns None if invalid.
+        Runs in the feed thread, never on the event loop.
         """
         try:
-            if not val or not hemi:
-                return None
-            # Split degrees and minutes
-            if "." not in val:
-                return None
-            dot = val.find(".")
-            deg_len = dot - 2  # two digits of minutes before dot
-            deg = int(val[:deg_len])
-            mins = float(val[deg_len:])
-            dec = deg + mins / 60.0
-            if hemi in ("S", "W"):
-                dec = -dec
-            return dec
-        except Exception:
+            import serial  # type: ignore
+        except Exception as exc:
+            self._diag("no-pyserial", f"pyserial is not importable: {exc!r}")
             return None
+        candidates = self._device_candidates()
+        last_open_error: Exception | None = None
+        opened_but_no_nmea = False
+        for dev in candidates:
+            for baud in self._baud_candidates:
+                ser = None
+                try:
+                    ser = open_port(serial, dev, baud)
+                    for _ in range(3):  # a few reads to confirm an NMEA stream
+                        if ser.readline(MAX_LINE_BYTES).decode("ascii", errors="ignore")[:1] == "$":
+                            self.cfg.baudrate = baud
+                            return ser
+                    opened_but_no_nmea = True
+                    ser.close()
+                except Exception as exc:  # pragma: no cover - hardware dependent
+                    last_open_error = exc
+                    try:
+                        if ser is not None:
+                            ser.close()
+                    except Exception:
+                        pass
+        # Not opened: surface *why* (rate-limited) so blank GPS is diagnosable from the logs.
+        if isinstance(last_open_error, PermissionError):
+            self._diag(
+                "serial-permission",
+                f"cannot open GPS serial ({last_open_error!r}); add the service "
+                "user to the 'dialout' group and restart the service",
+            )
+        elif opened_but_no_nmea:
+            self._diag(
+                "no-nmea",
+                f"opened a serial port ({self.cfg.mode.value}) but saw no NMEA "
+                "($GxGGA/$GxRMC) — check module power/wiring and baud "
+                f"(tried {self._baud_candidates})",
+            )
+        else:
+            self._diag(
+                "no-device",
+                f"no GPS serial device streaming NMEA (tried {candidates} at "
+                f"baud {self._baud_candidates}; last error: {last_open_error!r})",
+            )
+        return None
 
-    def _parse_gga(
-        self, line: str
-    ) -> (
-        tuple[float | None, float | None, float | None, int | None, float | None, int | None] | None
-    ):
-        """Parse GGA: returns (lat, lon, altitude_m, satellites, hdop, fix_quality)."""
-        try:
-            parts = line.split(",")
-            # GGA fields: 2=lat,3=N/S,4=lon,5=E/W,6=fix,7=sats,8=HDOP,9=altitude
-            lat = self._parse_nmea_coord(parts[2], parts[3]) if len(parts) > 4 else None
-            lon = self._parse_nmea_coord(parts[4], parts[5]) if len(parts) > 6 else None
-            fix_quality = parts[6] if len(parts) > 6 else "0"
-            sats = int(parts[7]) if len(parts) > 7 and parts[7].isdigit() else None
-            hdop = float(parts[8]) if len(parts) > 8 and parts[8] not in ("", None) else None
-            alt = float(parts[9]) if len(parts) > 9 and parts[9] not in ("", None) else None
-            if fix_quality in {"0", ""}:  # no fix
-                # Keep lat/lon if parser produced values but no fix -> treat as unreliable
-                pass
-            try:
-                fix_int = int(fix_quality)
-            except (TypeError, ValueError):
-                fix_int = None
-            return (lat, lon, alt, sats, hdop, fix_int)
-        except Exception:
-            return None
+    def get_last_nmea(self) -> dict[str, str]:
+        """Last seen GGA/RMC/GST sentences, for diagnostics."""
+        return self._feed.last_nmea() if self._feed is not None else {}
 
-    def _parse_rmc(
-        self, line: str
-    ) -> tuple[float | None, float | None, float | None, float | None] | None:
-        """Parse RMC: returns (lat, lon, speed_knots, course_deg)."""
-        try:
-            parts = line.split(",")
-            # RMC fields: 3=lat,4=N/S,5=lon,6=E/W,7=speed(knots),8=track/course
-            lat = self._parse_nmea_coord(parts[3], parts[4]) if len(parts) > 4 else None
-            lon = self._parse_nmea_coord(parts[5], parts[6]) if len(parts) > 6 else None
-            spd = float(parts[7]) if len(parts) > 7 and parts[7] not in ("", None) else None
-            course = float(parts[8]) if len(parts) > 8 and parts[8] not in ("", None) else None
-            return (lat, lon, spd, course)
-        except Exception:
-            return None
-
-    def _parse_gst(self, line: str) -> float | None:
-        """Parse GST sentence to estimate horizontal accuracy (1-sigma meters)."""
-        try:
-            parts = line.split(",")
-            if len(parts) < 9:
-                return None
-            sd_lat = float(parts[6]) if parts[6] not in ("", None) else None
-            sd_lon = float(parts[7]) if parts[7] not in ("", None) else None
-            if sd_lat is None or sd_lon is None:
-                return None
-            # Combine latitude/longitude deviation into horizontal 1-sigma accuracy
-            return math.sqrt(sd_lat * sd_lat + sd_lon * sd_lon)
-        except Exception:
-            return None
-
-    @staticmethod
-    def _map_fix_quality(fix_quality: int | None) -> str | None:
-        if fix_quality is None:
-            return None
-        mapping = {
-            0: "NO_FIX",
-            1: "GPS_FIX",
-            2: "DGPS",
-            4: "RTK_FIXED",
-            5: "RTK_FLOAT",
-            6: "DEAD_RECKONING",
-            7: "MANUAL",
-            8: "SIMULATION",
-        }
-        return mapping.get(fix_quality)
+    # NMEA parsing lives in nmea_feed; these names are kept for callers and tests.
+    _parse_nmea_coord = staticmethod(parse_nmea_coord)
+    _parse_gga = staticmethod(parse_gga)
+    _parse_rmc = staticmethod(parse_rmc)
+    _parse_gst = staticmethod(parse_gst)
+    _map_fix_quality = staticmethod(map_fix_quality)
 
     def _read_from_gpsd(self, timeout_sec: float = 0.5) -> GpsReading | None:
         """Try reading a TPV report from gpsd if available.
@@ -599,6 +397,47 @@ class GPSDriver(HardwareDriver):
                 return None
         except Exception:
             return None
+
+
+_FEEDS: dict[tuple, NmeaFeed] = {}
+_FEEDS_LOCK = threading.RLock()  # re-entrant: a collected driver's release can land mid-acquire
+
+
+def _acquire_feed(driver: GPSDriver) -> NmeaFeed:
+    """The process-wide feed for this driver's port: one reader per device, however many
+    SensorManagers exist (the hub's, and the short-lived ones health/timezone checks build).
+
+    A network feed is keyed by its URL alone, so drivers built for different module types
+    (a bare ``SensorManager()`` defaults to NEO8M) still share it. Raw serial ports are keyed
+    by candidates and baud list: two drivers of different types there get two readers.
+    """
+    candidates = driver._device_candidates()
+    if is_port_url(candidates[0]):
+        key: tuple = (candidates[0],)
+    else:
+        key = (tuple(candidates), tuple(driver._baud_candidates))
+    with _FEEDS_LOCK:
+        feed = _FEEDS.get(key)
+        if feed is None:
+            # The feed works through a copy, so it does not keep ``driver`` alive: a driver
+            # that is simply dropped (never stopped) still releases its reader.
+            owner = copy.copy(driver)
+            feed = _FEEDS[key] = NmeaFeed(
+                owner._open_serial, driver.cfg.mode, owner._read_from_gpsd, owner._diag
+            )
+        feed.users += 1
+        feed.start()
+        return feed
+
+
+def _release_feed(feed: NmeaFeed, join: bool = True) -> None:
+    with _FEEDS_LOCK:
+        feed.users -= 1
+        if feed.users > 0:
+            return
+        for key in [k for k, v in _FEEDS.items() if v is feed]:
+            del _FEEDS[key]
+    feed.stop(join=join)
 
 
 __all__ = ["GPSDriver", "GPSDriverConfig"]

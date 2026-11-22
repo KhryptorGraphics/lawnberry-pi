@@ -34,6 +34,8 @@ from ..models import (
 
 logger = logging.getLogger(__name__)
 
+IMU_FIRST_SAMPLE_WAIT_S = 1.0  # start-up only: how long to wait for the IMU's first sample
+
 
 def _sim() -> bool:
     return is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
@@ -132,17 +134,27 @@ class GPSSensorInterface:
             self.status = SensorStatus.ERROR
             return False
 
+    def fix_status(self) -> dict[str, Any]:
+        """fresh / stale / unavailable and the age of the driver's latest fix."""
+        getter = getattr(getattr(self, "_driver", None), "fix_status", None)
+        return getter() if callable(getter) else {"state": "unavailable", "age_s": None}
+
+    def get_last_nmea(self) -> dict[str, str]:
+        getter = getattr(getattr(self, "_driver", None), "get_last_nmea", None)
+        return getter() if callable(getter) else {}
+
     async def read_gps(self) -> GpsReading | None:
-        """Read GPS data"""
-        if self.status != SensorStatus.ONLINE:
+        """The current fix, or None when there is none or it is stale.
+
+        Never the previous reading: ``last_reading`` goes None with it, so a
+        consumer of either cannot take an old position for the current one.
+        """
+        if self.status == SensorStatus.OFFLINE:
             return None
 
         try:
             if getattr(self, "_driver", None) is not None:
                 reading = await self._driver.read_position()
-                if reading is None:
-                    # Keep last_reading if available
-                    reading = self.last_reading
             else:
                 # Placeholder data
                 reading = GpsReading(
@@ -155,39 +167,56 @@ class GPSSensorInterface:
                 )
 
             self.last_reading = reading
+            self.status = SensorStatus.ONLINE
             return reading
 
         except Exception as e:
             logger.error(f"GPS reading failed: {e}")
-            self.status = SensorStatus.ERROR
+            self.last_reading = None
+            self.status = SensorStatus.ERROR  # not latched: the next read tries again
             return None
 
 
 class IMUSensorInterface:
-    """BNO085 IMU sensor interface"""
+    """BNO085 IMU sensor interface.
 
-    def __init__(self, coordinator: SensorCoordinator):
+    ``imu_config`` is the ``imu:`` section of config/hardware.yaml. Without it
+    the driver opens nothing and (off SIM) there is no reading.
+    """
+
+    def __init__(self, coordinator: SensorCoordinator, imu_config: dict | None = None):
         self.coordinator = coordinator
         self.last_reading: ImuReading | None = None
         self.status = SensorStatus.OFFLINE
         try:
             from ..drivers.sensors.bno085_driver import BNO085Driver  # type: ignore
 
-            self._driver = BNO085Driver({})
+            self._driver = BNO085Driver(imu_config or {})
         except Exception:  # pragma: no cover
+            logger.exception("BNO085 driver could not be created")
             self._driver = None
 
+    def driver_status(self) -> dict[str, Any]:
+        """The driver's own account: source real/simulated/unavailable, detail, age."""
+        getter = getattr(self._driver, "status", None)
+        if callable(getter):
+            return getter()
+        return {"source": "unavailable", "detail": "no IMU driver"}
+
     async def initialize(self) -> bool:
-        """Initialize BNO085 IMU"""
+        """Start the driver. True only when a reading is available right now."""
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-            # BNO085 lives on I2C at 0x4a/0x4b; the driver is a sim stub that
-            # never reads real hardware, so confirm presence on the bus directly.
-            detected = _i2c_ack(1, [0x4A, 0x4B])
-            self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
-            return detected
+            if self._driver is None:
+                return False
+            await self._driver.initialize()
+            await self._driver.start()
+            if _sim():
+                self.status = SensorStatus.ONLINE
+                return True
+            # Give the reader its first sample, off the event loop. The driver logs why
+            # there is none (once per cause); a manager with no IMU section stays silent.
+            await asyncio.to_thread(self._driver.wait_settled, IMU_FIRST_SAMPLE_WAIT_S)
+            return (await self.read_imu()) is not None
 
         except Exception as e:
             logger.error(f"Failed to initialize IMU: {e}")
@@ -195,34 +224,34 @@ class IMUSensorInterface:
             return False
 
     async def read_imu(self) -> ImuReading | None:
-        """Read IMU data"""
-        if self.status != SensorStatus.ONLINE:
-            return None
-
+        """A fresh sample, or None. Never the previous one: the tilt cutoff reads
+        this, and a frozen roll/pitch would look like a level mower."""
         try:
-            if getattr(self, "_driver", None) is not None:
-                o = await self._driver.read_orientation()
-                if o is not None:
-                    reading = ImuReading(
-                        roll=o.get("roll"),
-                        pitch=o.get("pitch"),
-                        yaw=o.get("yaw"),
-                        accel_z=9.8,  # minimal gravity placeholder
-                        calibration_status=o.get("calibration_status") or "unknown",
-                    )
-                else:
-                    reading = self.last_reading
-            else:
-                reading = None  # no driver: no reading, never a made-up level 0.0
-
-            if reading is not None:
-                self.last_reading = reading
-            return reading
-
+            o = await self._driver.read_orientation() if self._driver is not None else None
         except Exception as e:
             logger.error(f"IMU reading failed: {e}")
-            self.status = SensorStatus.ERROR
+            o = None
+        if o is None:
+            self.last_reading = None
+            self.status = SensorStatus.OFFLINE
             return None
+        accel = o.get("accel") or (None, None, None)
+        reading = ImuReading(
+            roll=o.get("roll"),
+            pitch=o.get("pitch"),
+            yaw=o.get("yaw"),  # None unless it is a real heading
+            accel_x=accel[0],
+            accel_y=accel[1],
+            accel_z=accel[2],
+            calibration_status=o.get("calibration_status"),
+            source=o.get("source"),
+            yaw_relative=o.get("yaw_relative"),
+            heading_reference=o.get("heading_reference"),
+            age_s=o.get("age_s"),
+        )
+        self.last_reading = reading
+        self.status = SensorStatus.ONLINE
+        return reading
 
 
 class ToFSensorInterface:
@@ -592,12 +621,13 @@ class SensorManager:
         tof_config: dict | None = None,
         power_config: dict | None = None,
         stereo_config: dict | None = None,
+        imu_config: dict | None = None,
     ):
         self.coordinator = SensorCoordinator()
 
         # Initialize sensor interfaces
         self.gps = GPSSensorInterface(gps_mode, self.coordinator)
-        self.imu = IMUSensorInterface(self.coordinator)
+        self.imu = IMUSensorInterface(self.coordinator, imu_config=imu_config)
         self.tof = ToFSensorInterface(self.coordinator, tof_config=tof_config)
         self.environmental = EnvironmentalSensorInterface(self.coordinator)
         self.power = PowerSensorInterface(self.coordinator, driver_config=power_config)
@@ -776,7 +806,11 @@ class SensorManager:
             imu_data = IMUData(
                 roll_deg=imu_reading.roll,
                 pitch_deg=imu_reading.pitch,
-                yaw_deg=imu_reading.yaw,
+                # IMUData has no "unknown": a yaw that is not a heading is sent as the
+                # relative yaw it is (see ImuReading.heading_reference).
+                yaw_deg=imu_reading.yaw
+                if imu_reading.yaw is not None
+                else (imu_reading.yaw_relative or 0.0),
                 accel_x=imu_reading.accel_x,
                 accel_y=imu_reading.accel_y,
                 accel_z=imu_reading.accel_z,

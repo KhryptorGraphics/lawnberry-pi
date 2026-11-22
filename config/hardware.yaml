@@ -11,6 +11,21 @@ gps:
   baudrate: 115200
 imu:
   type: BNO085
+  # See docs/imu-bno085.md. NOTHING below has been run against the sensor.
+  # transport: uart-shtp (SH-2 over UART, 3 Mbaud; needs the adafruit_bno08x library)
+  #          | uart-rvc  (the chip's UART-RVC mode, 115200 baud; no library needed)
+  #          | i2c       (SH-2 over I2C 0x4A/0x4B; this Pi has I2C1 switched off)
+  # The chip's PS0/PS1 pins decide which UART mode it speaks; nobody has checked how
+  # this board is strapped. uart-shtp is what spec/hardware.yaml's 3 Mbaud implies.
+  transport: uart-shtp
+  # Only this exact node is opened, and only if it exists. /dev/ttyAMA4 appears once
+  # dtoverlay=uart4-pi5 is in /boot/firmware/config.txt and the Pi has been power cycled.
+  device: /dev/ttyAMA4
+  baud: 3000000          # uart-rvc ignores this unless set to 115200 there
+  stale_after_s: 0.5     # a sample older than this is not a reading
+  # Which sensor axis points along each mower axis (x forward, y left, z up).
+  # UNVERIFIED: identity is a placeholder until the owner tilts the mower and checks.
+  mounting: { x: "+x", y: "+y", z: "+z" }
 sensors:
   tof:
     - left

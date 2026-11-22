@@ -1149,3 +1149,67 @@ away. Not driven in the field.
 
 Do not set `NTRIP_*` for the backend on this Pi: its forwarder would open the UART again.
 The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-units` on the Pi.
+
+## How the backend reads the feed: one reader, one complete fix per epoch (2026-11-22)
+
+With the port contention gone the dashboard still showed `rtk_status: null, satellites: null`
+on most polls while the receiver sat at RTK fixed. Measured on the Pi against a clean feed:
+
+| What one read returned | 15 polls of `/api/v2/sensors/gps/rtk/diagnostics` |
+|---|---|
+| the GGA: RTK_FIXED, 28-30 satellites, 0.03 m | 2 |
+| the RMC alone: a position, no fix quality, no satellites, no accuracy | 10 |
+| gpsd's TPV: a position, `accuracy == hdop` about 9 m, no RTK status | 3 |
+
+Cause: each read took lines from the socket until the first sentence carrying a position and
+returned that. The receiver sends `GGA, RMC, GLL, VTG, GSA x5, GSV...` once a second, so the read
+after a GGA got the RMC that follows it (position only), and a read that found neither within its
+0.75 s window fell back to gpsd, which has no RTK status. Every caller (the 5 Hz telemetry loop,
+the dashboard route, the RTK diagnostics route) took its turn, and each call blocked the event
+loop while it waited on the socket.
+
+Now (`backend/src/drivers/sensors/nmea_feed.py`, `gps_driver.py`):
+
+- One thread per GPS port, shared by every `GPSDriver` in the process, reads the feed
+  continuously. Nothing else reads the port. (A network feed is shared whatever module type a
+  driver was built for. On a raw serial port, drivers of different module types - the hub's and
+  a bare `SensorManager()`, which defaults to NEO8M - still get a reader each: one more reason
+  to use the bridge.)
+- A fix is published only when it has its GGA: GGA + RMC of the same UTC time, plus that epoch's
+  GST when the receiver sends one (the LC29H feed does not). RTK status is the GGA quality field of
+  that epoch. An RMC alone is never a fix. A GGA with quality 0 is published as `NO_FIX` with no
+  position.
+- Lines with a bad checksum are dropped and counted; they cannot blank the fix.
+- Consumers get the latest fix with its age (`age_s`). Older than 2 s (`GPS_STALE_S`) it is not
+  handed out at all: the position reads null and telemetry `position` carries
+  `fix_state: "stale"`, `stale: true` and the age. `fix_state` is otherwise `fresh`,
+  `unavailable` (no fix since start) or `simulated`.
+- The port is reopened after a read error and after 5 s without a valid sentence (a restarted
+  bridge leaves a half-open socket that reads empty for ever).
+- gpsd is asked only while no NMEA port is delivering, so it can no longer replace an RTK fix.
+
+Checked against the live feed from a scratch copy on the Pi (not the running service): 344 of 344
+reads from three interfaces polling at 20 Hz, 5 Hz, 2.7 Hz and 1 Hz were RTK_FIXED with satellites
+and accuracy, with one reader thread; fix age 0 to 1.03 s. Not checked: a ZED-F9P (it speaks the
+same NMEA; there is no UBX parser in this driver and there was none before), a receiver on a raw
+serial port, and gpsd as the only source.
+
+To verify after a deploy and restart:
+
+```bash
+python3 - <<'EOF'
+import collections, json, time, urllib.request
+c = collections.Counter()
+for _ in range(40):
+    p = json.load(urllib.request.urlopen("http://127.0.0.1:8081/api/v2/dashboard/telemetry"))["position"]
+    c[(p.get("rtk_status"), p.get("satellites") is not None, p.get("accuracy"))] += 1
+    time.sleep(1)
+print(dict(c))
+EOF
+journalctl -u lawnberry-backend --since "-5 min" | grep -E "GPS (read-error|silent|no-device|no-nmea)"
+```
+
+Expected: every one of the 40 is `('RTK_FIXED', True, 0.03)` (or RTK_FLOAT / 0.2 while the
+corrections settle), none is `(None, False, None)`, and the journal shows no GPS warnings. Then
+`sudo systemctl restart rtk-gps-bridge` once: one `GPS read-error` line, and the position is back
+within a few seconds without restarting the backend.

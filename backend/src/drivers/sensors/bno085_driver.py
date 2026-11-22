@@ -1,47 +1,366 @@
-"""BNO085 IMU driver (T046) - simulation stub.
+"""BNO085 IMU driver (T046).
 
-Off SIM ``read_orientation`` returns None (no reading): the real SH-2 read does
-not exist yet. It needs the SH-2/SHTP transport on I2C 0x4A/0x4B (for example
-``adafruit_bno08x``, imported lazily), the rotation-vector report enabled at
-20 Hz or faster, quaternion -> roll/pitch/yaw, the report's accuracy bits as
-``calibration_status``, a timestamp per sample so a stalled sensor reads as
-stale, and the mounting orientation of the board on the mower.
+Transports, chosen by the ``imu:`` section of config/hardware.yaml:
 
-Provides minimal async lifecycle and a `read_orientation` method returning
-roll/pitch/yaw plus calibration data. SIM_MODE yields stable baseline with
-occasional tilt excursions (>30°) to support contract test scaffolding.
+- ``uart-rvc``  the chip's UART-RVC mode: 115200 8N1, 100 Hz, parsed here
+  (``bno085_rvc``). Roll, pitch, a yaw relative to power-up, acceleration.
+- ``uart-shtp`` SH-2 over UART (3 Mbaud) and ``i2c`` SH-2 over I2C 0x4A/0x4B,
+  through ``adafruit_bno08x`` (imported lazily; not installed -> unavailable).
+
+Which UART mode the chip speaks is decided by its PS0/PS1 pins, not by this
+file. Nothing here falls back from one transport to another.
+
+A reading is a sample younger than ``stale_after_s``. Anything else - no
+transport configured, the device node absent, the library missing, a silent or
+stale sensor - is no reading (``read_orientation`` returns None) and
+``status()`` says why. There is never a made-up level 0.0: the tilt cutoff
+would trust it.
+
+A thread reads the sensor; ``read_orientation`` only takes its latest sample,
+so the event loop never waits on the port. After a read error the port is
+closed and opened again.
+
+SIM_MODE yields a smooth synthetic orientation, with an opt-in tilt spike
+(``SIM_IMU_TILT_SPIKE=1``) for the safety tests.
 
 Safety Requirement (FR-022): Tilt >30° must trigger blade stop within 200ms.
-This stub only supplies data; enforcement occurs in safety triggers (T051).
+This driver only supplies data; enforcement is in the safety monitor.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import random
+import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from ...core.simulation import is_simulation_mode
 from ..base import HardwareDriver
+from .bno085_rvc import (
+    Matrix,
+    RvcParser,
+    euler_to_matrix,
+    mower_orientation,
+    parse_mounting,
+    quaternion_to_matrix,
+    rotate,
+)
+
+logger = logging.getLogger(__name__)
+
+TRANSPORTS = ("uart-rvc", "uart-shtp", "i2c")
+RVC_BAUD = 115200
+SHTP_BAUD = 3000000
+RETRY_S = 2.0  # between attempts to reach a sensor that is not answering
+SILENCE_REOPEN_S = 2.0  # an open port with no valid sample this long is reopened
+
+
+class ImuUnavailable(Exception):
+    """The sensor cannot be read; the message is the ``detail`` shown to the operator."""
+
+
+@dataclass(frozen=True)
+class ImuSample:
+    roll: float  # degrees, mower axes
+    pitch: float
+    yaw: float  # degrees; see ``heading_reference`` - not a compass heading
+    accel: tuple[float, float, float] | None  # m/s^2, mower axes
+    heading_reference: str
+    calibration_status: str | None = None
+
+
+def _sim() -> bool:
+    return is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
+
+
+class _RvcSource:
+    """UART-RVC: the sensor talks unprompted; we only listen."""
+
+    heading_reference = "power_on"
+
+    def __init__(self, device: str, baud: int, mounting: Matrix) -> None:
+        try:
+            import serial  # type: ignore
+        except Exception as exc:
+            raise ImuUnavailable(f"pyserial not installed ({exc!r})") from exc
+        if not os.path.exists(device):
+            raise ImuUnavailable(f"{device} not present")
+        self._mounting = mounting
+        self.parser = RvcParser()
+        self._port = serial.Serial(device, baud, timeout=0.1)
+
+    def poll(self) -> list[ImuSample]:
+        samples = []
+        for f in self.parser.feed(self._port.read(64)):
+            roll, pitch, yaw = mower_orientation(
+                euler_to_matrix(f.yaw, f.pitch, f.roll), self._mounting
+            )
+            samples.append(
+                ImuSample(roll, pitch, yaw, rotate(self._mounting, f.accel), self.heading_reference)
+            )
+        return samples
+
+    def close(self) -> None:
+        self._port.close()
+
+
+class _ShtpSource:
+    """SH-2 rotation vector over UART or I2C, via adafruit_bno08x."""
+
+    # The rotation vector is magnetometer-referenced, but neither its sign
+    # convention on this mount nor its calibration has been checked.
+    heading_reference = "magnetic_unverified"
+
+    def __init__(self, cfg: ImuConfig) -> None:
+        # The library first, so its absence is reported whatever the wiring.
+        try:
+            import adafruit_bno08x  # type: ignore
+        except Exception as exc:
+            raise ImuUnavailable("adafruit_bno08x not installed") from exc
+        self._mounting = cfg.mounting
+        self._port = None
+        if cfg.transport == "uart-shtp":
+            if not cfg.device or not os.path.exists(cfg.device):
+                raise ImuUnavailable(f"{cfg.device} not present")
+            import serial  # type: ignore
+            from adafruit_bno08x.uart import BNO08X_UART  # type: ignore
+
+            self._port = serial.Serial(cfg.device, cfg.baud, timeout=0.5)
+        else:
+            if not os.path.exists(f"/dev/i2c-{cfg.i2c_bus}"):
+                raise ImuUnavailable(f"/dev/i2c-{cfg.i2c_bus} not present")
+            from adafruit_bno08x.i2c import BNO08X_I2C  # type: ignore
+
+            if cfg.i2c_bus == 1:
+                import board  # type: ignore
+
+                bus = board.I2C()
+            else:
+                from adafruit_extended_bus import ExtendedI2C  # type: ignore
+
+                bus = ExtendedI2C(cfg.i2c_bus)
+            self._bno = BNO08X_I2C(bus, address=cfg.i2c_address)
+        try:
+            if self._port is not None:
+                self._bno = BNO08X_UART(self._port)
+            self._bno.enable_feature(adafruit_bno08x.BNO_REPORT_ROTATION_VECTOR)
+            self._bno.enable_feature(adafruit_bno08x.BNO_REPORT_ACCELEROMETER)
+        except Exception:
+            # A chip strapped for another mode fails here; do not leave the port open.
+            self.close()
+            raise
+
+    def poll(self) -> list[ImuSample]:
+        time.sleep(0.02)  # 50 Hz; the library returns its latest report
+        quat = self._bno.quaternion  # (i, j, k, real)
+        if quat is None:
+            return []
+        roll, pitch, yaw = mower_orientation(quaternion_to_matrix(*quat), self._mounting)
+        accel = self._bno.acceleration
+        return [
+            ImuSample(
+                roll,
+                pitch,
+                yaw,
+                rotate(self._mounting, tuple(accel)) if accel is not None else None,
+                self.heading_reference,
+            )
+        ]
+
+    def close(self) -> None:
+        if self._port is not None:
+            self._port.close()
+
+
+@dataclass(frozen=True)
+class ImuConfig:
+    transport: str | None
+    device: str | None
+    baud: int
+    i2c_bus: int
+    i2c_address: int
+    stale_after_s: float
+    mounting: Matrix
+
+    @classmethod
+    def from_dict(cls, cfg: dict[str, Any]) -> ImuConfig:
+        """Raises ValueError for a transport or mounting that makes no sense."""
+        transport = cfg.get("transport")
+        if transport is not None:
+            transport = str(transport).strip().lower()
+            if transport not in TRANSPORTS:
+                raise ValueError(f"imu.transport {transport!r} is not one of {TRANSPORTS}")
+        default_baud = RVC_BAUD if transport == "uart-rvc" else SHTP_BAUD
+        return cls(
+            transport=transport,
+            device=cfg.get("device") or None,
+            baud=int(cfg.get("baud") or default_baud),
+            i2c_bus=int(cfg.get("i2c_bus", 1)),
+            i2c_address=int(cfg.get("i2c_address", 0x4A)),
+            stale_after_s=float(cfg.get("stale_after_s", 0.5)),
+            mounting=parse_mounting(cfg.get("mounting")),
+        )
 
 
 class BNO085Driver(HardwareDriver):
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         super().__init__(config=config)
-        self._last_orientation: dict[str, float] | None = None
+        self._clock = clock
+        self._cycle: int = 0  # SIM
+        self._last_orientation: dict[str, Any] | None = None
         self._last_read_ts: float | None = None
-        self._cycle: int = 0
+        self._cfg: ImuConfig | None = None
+        self._detail = ""  # why there is no reading; "" while there is nothing to explain
+        try:
+            self._cfg = ImuConfig.from_dict(config or {})
+        except ValueError as exc:
+            self._detail = f"invalid IMU configuration: {exc}"
+            logger.error("BNO085: %s", self._detail)
+        if self._cfg is not None and self._cfg.transport is None:
+            self._detail = "IMU not configured (imu.transport is unset)"
+        elif self._cfg is not None and self._cfg.transport == "uart-rvc" and not self._cfg.device:
+            self._detail = "IMU not configured (imu.device is unset)"
+        self._lock = threading.Lock()
+        self._sample: ImuSample | None = None
+        self._sample_at = 0.0
+        self._source: Any = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._settled = threading.Event()  # the reader has a first sample, or a reason for none
+        self.reopens = 0
+        self.rejected_frames = 0
+
+    # ------------------------------ lifecycle ------------------------------
 
     async def initialize(self) -> None:  # noqa: D401
         self.initialized = True
 
     async def start(self) -> None:  # noqa: D401
         self.running = True
+        self._ensure_reader()
 
     async def stop(self) -> None:  # noqa: D401
         self.running = False
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=3.0)
+        self._close_source()
+
+    def wait_settled(self, timeout: float) -> bool:
+        """Block until the reader has a first sample or knows why not (call off the loop)."""
+        return not self._readable() or self._settled.wait(timeout)
+
+    def _readable(self) -> bool:
+        """Is there a transport this driver may try to open at all?"""
+        cfg = self._cfg
+        if cfg is None or cfg.transport is None:
+            return False
+        return cfg.transport != "uart-rvc" or bool(cfg.device)
+
+    def _ensure_reader(self) -> None:
+        if _sim() or not self._readable():
+            return  # nothing is opened in SIM, or without a configured transport
+        if self._thread is None or not self._thread.is_alive():
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, name="bno085-reader", daemon=True)
+            self._thread.start()
+
+    # ------------------------------ the reader ------------------------------
+
+    def _open_source(self) -> Any:
+        cfg = self._cfg
+        assert cfg is not None
+        if cfg.transport == "uart-rvc":
+            return _RvcSource(str(cfg.device), cfg.baud, cfg.mounting)
+        return _ShtpSource(cfg)
+
+    def _close_source(self) -> None:
+        source, self._source = self._source, None
+        if source is not None:
+            try:
+                source.close()
+            except Exception:
+                pass
+
+    def _run(self) -> None:
+        last_valid = self._clock()
+        while not self._stop.is_set():
+            try:
+                if self._source is None:
+                    self._source = self._open_source()
+                    self.reopens += 1
+                    last_valid = self._clock()
+                samples = self._source.poll()
+                parser = getattr(self._source, "parser", None)
+                if parser is not None:
+                    self.rejected_frames = parser.rejected
+                if samples:
+                    last_valid = self._clock()
+                    with self._lock:
+                        self._sample, self._sample_at = samples[-1], last_valid
+                    self._detail = ""
+                    self._settled.set()
+                elif self._clock() - last_valid > SILENCE_REOPEN_S:
+                    raise ImuUnavailable(
+                        f"no valid {self._cfg.transport} data from the sensor "  # type: ignore[union-attr]
+                        "(check the PS0/PS1 strapping, wiring and baud)"
+                    )
+            except ImuUnavailable as exc:
+                self._fail(str(exc))
+            except Exception as exc:  # a read error: drop the port, open it again
+                self._fail(f"read error: {exc!r}")
+
+    def _fail(self, detail: str) -> None:
+        if detail != self._detail:
+            logger.warning("BNO085 unavailable: %s", detail)
+        self._detail = detail
+        self._settled.set()
+        self._close_source()
+        self._stop.wait(RETRY_S)
+
+    # ------------------------------ consumers ------------------------------
+
+    def _fresh(self) -> tuple[ImuSample | None, float | None]:
+        with self._lock:
+            sample, at = self._sample, self._sample_at
+        if sample is None:
+            return None, None
+        age = self._clock() - at
+        return (sample if age <= self._cfg.stale_after_s else None), age  # type: ignore[union-attr]
+
+    def status(self) -> dict[str, Any]:
+        """source real / simulated / unavailable, and why when unavailable."""
+        cfg = self._cfg
+        base = {
+            "transport": cfg.transport if cfg else None,
+            "device": cfg.device if cfg else None,
+            "rejected_frames": self.rejected_frames,
+            "reopens": self.reopens,
+        }
+        if _sim():
+            return {**base, "source": "simulated", "detail": "simulated orientation", "age_s": 0.0}
+        sample, age = self._fresh()
+        if sample is not None:
+            return {**base, "source": "real", "detail": "", "age_s": round(age or 0.0, 3)}
+        detail = self._detail
+        if age is not None and not detail:
+            detail = f"last sample is {age:.2f} s old (stale after {cfg.stale_after_s} s)"  # type: ignore[union-attr]
+        return {
+            **base,
+            "source": "unavailable",
+            "detail": detail or "no sample yet",
+            "age_s": round(age, 3) if age is not None else None,
+        }
 
     async def health_check(self) -> dict[str, Any]:  # noqa: D401
         return {
@@ -51,33 +370,67 @@ class BNO085Driver(HardwareDriver):
             "last_orientation": self._last_orientation,
             "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
             "simulation": is_simulation_mode(),
+            **self.status(),
         }
 
-    async def read_orientation(self) -> dict[str, float] | None:
+    async def read_orientation(self) -> dict[str, Any] | None:
+        """The latest fresh sample as a dict, or None when there is no reading."""
         if not self.initialized:
             return None
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
-            # Produce a smooth yaw change and periodic tilt spike
-            yaw = (self._cycle * 3) % 360
-            roll = math.sin(self._cycle / 20) * 5
-            pitch = math.cos(self._cycle / 25) * 3
-            # Opt-in: the tilt monitor reads this, so a spike latches the E-stop.
-            if self._cycle % 50 == 10 and os.environ.get("SIM_IMU_TILT_SPIKE") == "1":
-                roll = 35.0 + random.uniform(0, 2)  # simulate unsafe tilt
-            calibration_state = "calibrating" if self._cycle < 80 else "fully_calibrated"
-            self._cycle += 1
-            self._last_orientation = {
-                "roll": roll,
-                "pitch": pitch,
-                "yaw": yaw,
-                "calibration_status": calibration_state,
-            }
-            self._last_read_ts = time.time()
-            return self._last_orientation
-        # Real hardware: the SH-2 read is not implemented, so there is no
-        # reading. Never a made-up level 0.0: the tilt cutoff and the heading
-        # would both trust it.
-        return None
+        if _sim():
+            return self._read_simulated()
+        self._ensure_reader()
+        sample, age = self._fresh()
+        if sample is None:
+            return None
+        self._last_orientation = {
+            "roll": sample.roll,
+            "pitch": sample.pitch,
+            # Not a heading: relative to power-up (RVC) or unverified magnetic (SH-2).
+            "yaw": None,
+            "yaw_relative": sample.yaw,
+            "heading_reference": sample.heading_reference,
+            "accel": sample.accel,
+            "calibration_status": sample.calibration_status,
+            "source": "real",
+            "age_s": round(age or 0.0, 3),
+        }
+        self._last_read_ts = time.time() - (age or 0.0)
+        return self._last_orientation
+
+    def _read_simulated(self) -> dict[str, Any]:
+        # Produce a smooth yaw change and periodic tilt spike
+        yaw = (self._cycle * 3) % 360
+        roll = math.sin(self._cycle / 20) * 5
+        pitch = math.cos(self._cycle / 25) * 3
+        # Opt-in: the tilt monitor reads this, so a spike latches the E-stop.
+        if self._cycle % 50 == 10 and os.environ.get("SIM_IMU_TILT_SPIKE") == "1":
+            roll = 35.0 + random.uniform(0, 2)  # simulate unsafe tilt
+        calibration_state = "calibrating" if self._cycle < 80 else "fully_calibrated"
+        self._cycle += 1
+        self._last_orientation = {
+            "roll": roll,
+            "pitch": pitch,
+            "yaw": yaw,
+            "calibration_status": calibration_state,
+            "source": "simulated",
+            "heading_reference": "simulated",
+            "accel": (None, None, 9.8),  # gravity placeholder, as before
+            "age_s": 0.0,
+        }
+        self._last_read_ts = time.time()
+        return self._last_orientation
 
 
-__all__ = ["BNO085Driver"]
+def load_imu_config(config_dir: str | None = None) -> dict[str, Any]:
+    """The ``imu:`` section of hardware.yaml (with hardware.local.yaml merged over it)."""
+    from ...core.config_loader import ConfigLoader
+
+    loader = ConfigLoader(config_dir=config_dir or os.environ.get("LAWNBERRY_CONFIG_DIR") or None)
+    raw = loader._read_yaml(loader.hardware_path)
+    local = loader._read_yaml(loader.hardware_local_path) if loader.hardware_local_path else {}
+    imu = (loader._deep_merge(raw, local) if local else raw).get("imu")
+    return imu if isinstance(imu, dict) else {}
+
+
+__all__ = ["BNO085Driver", "ImuConfig", "ImuSample", "ImuUnavailable", "load_imu_config"]

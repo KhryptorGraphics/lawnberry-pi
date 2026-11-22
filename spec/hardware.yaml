@@ -41,6 +41,10 @@ sensors:
   display:
     oled: { model: "SSD1306 128x64", bus: "I2C", address: 0x3C }
   orientation:
+    # Driver, owner steps and bench check: docs/imu-bno085.md. As of 2026-11-22 the Pi 5 has no
+    # UART4 overlay enabled (needs dtoverlay=uart4-pi5 + a cold power cycle), the board's PS0/PS1
+    # strapping (UART-RVC at 115200 vs SH-2 at 3000000) is unchecked, and the mounting
+    # orientation is unmeasured. config/hardware.yaml `imu:` selects the transport.
     bno085: { model: "BNO085", uart: "UART4", optional: false, preferred_baud: 3000000 }
 
 ai_acceleration:
@@ -141,6 +145,8 @@ pins:
     - { pin: 16, gpio: 23, role: "ToF Right Shutdown" }
     - { pin: 31, gpio: 6,  role: "ToF Left Interrupt" }
     - { pin: 32, gpio: 12, role: "ToF Right Interrupt" }
+    # Pi 5 uart4-pi5 puts TXD4 on GPIO12 (pin 32) and RXD4 on GPIO13 (pin 33). Pin 32 is also
+    # claimed two rows up as "ToF Right Interrupt" (gpio 12): unresolved, see docs/imu-bno085.md.
     - { pin: 33, rxd: 4,  role: "BNO085 RX", rpi4_alt_pin: 21 }
     - { pin: 32, txd: 4,  role: "BNO085 TX", rpi4_alt_pin: 24 }
     # Tractor relays. The GPIO numbers are owned by config/tractor.yaml (relays.*.gpio), which

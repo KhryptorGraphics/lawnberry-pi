@@ -149,10 +149,20 @@ class WebSocketHub:
                 tof_cfg = None
                 power_cfg = None
 
+        # The IMU transport/device/mounting: HardwareConfig does not carry the section.
+        imu_cfg: dict | None = None
+        try:
+            from ..drivers.sensors.bno085_driver import load_imu_config
+
+            imu_cfg = load_imu_config()
+        except Exception as exc:
+            logger.warning("IMU configuration could not be loaded: %s", exc)
+
         self._sensor_manager = SensorManager(
             gps_mode=gps_mode,
             tof_config=tof_cfg,
             power_config=power_cfg,
+            imu_config=imu_cfg,
         )
         await self._sensor_manager.initialize()
         if ntrip_enabled:
@@ -746,12 +756,21 @@ class WebSocketHub:
                 imu = data.imu
                 speed_mps = getattr(pos, "speed", None) if pos else None
                 accuracy_m = getattr(pos, "accuracy", None) if pos else None
+                # No accuracy stays null: HDOP is a multiplier, not metres, and the driver
+                # already derives an estimate from it when the fix has nothing better.
                 hdop = getattr(pos, "hdop", None) if pos else None
-                if accuracy_m is None and hdop is not None:
-                    try:
-                        accuracy_m = float(hdop)
-                    except Exception:
-                        accuracy_m = None
+
+                # GPS: fresh / stale / unavailable and the age of the fix. A stale fix
+                # is not in ``pos`` at all (the position reads null), only its age is.
+                try:
+                    gps_fix = manager.gps.fix_status()
+                except Exception:
+                    gps_fix = {"state": "unavailable", "age_s": None}
+                # IMU: why there is no reading, when there is none.
+                try:
+                    imu_state = manager.imu.driver_status()
+                except Exception:
+                    imu_state = {"source": "unavailable", "detail": "IMU status unreadable"}
 
                 cal_status = getattr(imu, "calibration_status", None)
                 _cal_map = {
@@ -782,11 +801,21 @@ class WebSocketHub:
                         "speed": speed_mps,
                         "rtk_status": getattr(pos, "rtk_status", None) if pos else None,
                         "hdop": hdop,
+                        "fix_state": gps_fix.get("state"),
+                        "age_s": gps_fix.get("age_s"),
+                        "stale": gps_fix.get("state") == "stale",
                     },
                     "imu": {
                         "roll": getattr(imu, "roll", None),
                         "pitch": getattr(imu, "pitch", None),
+                        # A heading only. The BNO085's own yaw is not one (see
+                        # heading_reference) and is reported as yaw_relative.
                         "yaw": getattr(imu, "yaw", None),
+                        "yaw_relative": getattr(imu, "yaw_relative", None),
+                        "heading_reference": getattr(imu, "heading_reference", None),
+                        "source": imu_state.get("source") if imu is None else imu.source,
+                        "detail": imu_state.get("detail") if imu is None else None,
+                        "age_s": getattr(imu, "age_s", None),
                         "gyro_z": getattr(imu, "gyro_z", None),
                         "calibration": cal_score,
                         "calibration_status": cal_status,
