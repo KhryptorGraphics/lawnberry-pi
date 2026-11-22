@@ -177,7 +177,9 @@ async def test_a_command_issued_while_a_stop_runs_loses_one_issued_after_it_is_a
         await _driving(svc)
         stop = asyncio.ensure_future(getattr(svc, via)())
         await asyncio.sleep(offset)
-        during = not stop.done()
+        # Ask the service, not the caller's future: the stop is confirmed a moment before its
+        # future resolves, and a command in that gap is a new command after the stop.
+        during = svc.stop_pending
         result = await svc.set_levers(0.6, 0.6)
         await stop
         await asyncio.sleep(0.02)
