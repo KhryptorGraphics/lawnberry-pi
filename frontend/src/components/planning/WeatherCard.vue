@@ -24,10 +24,13 @@
       </p>
       <p v-else-if="!weather" class="t-muted t-text" role="status">Reading the weather from the mower…</p>
       <template v-else-if="weather.available !== true">
-        <p class="t-alert" data-tone="unknown" data-testid="weather-unavailable">
-          <span class="t-alert__lead">Weather not available.</span>
-          {{ weather.reason || 'The backend gives no reason.' }}
-        </p>
+        <NotAvailable
+          kind="not-available"
+          what="Weather"
+          :reason="weather.reason || 'The backend gives no reason.'"
+          action="Check that the environmental sensor is connected and read by the backend."
+          data-testid="weather-unavailable"
+        />
       </template>
       <template v-else>
         <dl v-if="rows.length" class="t-kv" data-testid="weather-readings">
@@ -53,6 +56,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useApiService } from '@/services/api'

@@ -84,7 +84,7 @@
       </button>
     </div>
 
-    <div ref="canvasContainer" class="editor-canvas" :class="{'cursor-crosshair': mode==='boundary' || mode==='exclusion' || mode==='mowing', 'cursor-pin': mode==='marker', 'google-active': useGoogleMutant}">
+    <div ref="canvasContainer" class="editor-canvas" :class="{'cursor-crosshair': mode==='boundary' || mode==='exclusion' || mode==='mowing', 'cursor-pin': mode==='marker'}">
       <div v-if="mode === 'boundary'" class="editor-instructions">
         Click on the map to add boundary points. Close the polygon by clicking near the first point.
       </div>
@@ -132,10 +132,6 @@
         </button>
       </div>
 
-      <div v-if="useGoogleMutant" class="provider-badge">
-        Google Maps imagery · Leaflet editing controls remain active
-      </div>
-
       <!-- Tile transition overlay -->
       <div v-if="tileLoadingState === 'loading'" class="tile-transition-overlay" />
 
@@ -159,14 +155,13 @@
         ref="mapRef"
         :zoom="zoom"
         :center="centerLatLng"
-        :use-global-leaflet="useGlobalLeaflet"
-        :options="leafletOptions"
+        :use-global-leaflet="false"
         style="height: 100%; width: 100%"
         @click="onMapClick"
       >
         <!-- Dynamic tiles based on provider/style -->
         <LTileLayer
-          v-if="showTiles && tileLayerConfig && !googleLayerActive"
+          v-if="showTiles && tileLayerConfig"
           :key="`base-${tileLayerKey}`"
           :url="tileLayerConfig.url"
           :attribution="tileLayerConfig.attribution"
@@ -179,7 +174,7 @@
         />
         <!-- The mower's own 0.3 to 0.6 m imagery, where it has been downloaded. -->
         <LocalAerialTiles
-          v-if="showTiles && tileLayerConfig?.overlay?.local && !googleLayerActive"
+          v-if="showTiles && tileLayerConfig?.overlay?.local"
           :key="`overlay-${tileLayerKey}`"
           :layer="tileLayerConfig.overlay"
         />
@@ -317,9 +312,6 @@ import { LMap, LTileLayer, LMarker, LPolygon } from '@vue-leaflet/vue-leaflet';
 import LocalAerialTiles from './LocalAerialTiles.vue';
 import { LPolyline } from '@vue-leaflet/vue-leaflet';
 import L from 'leaflet';
-// Bundled (not CDN) so GoogleMutant works offline; registers L.gridLayer.googleMutant
-// as a side effect onto the same L instance leaflet's own bundle exposes via window.L.
-import 'leaflet.gridlayer.googlemutant/dist/Leaflet.GoogleMutant.js';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
@@ -328,7 +320,7 @@ import { useMapStore } from '../../stores/map';
 import type { Point } from '../../stores/map';
 import { useToastStore } from '@/stores/toast';
 import { useConfirmStore } from '@/stores/confirm';
-import { shouldUseGoogleProvider, getOsmTileLayer, type TileLayerConfig } from '@/utils/mapProviders';
+import { getOsmTileLayer, type TileLayerConfig } from '@/utils/mapProviders';
 
 const mapStore = useMapStore();
 const toast = useToastStore();
@@ -337,9 +329,8 @@ const confirmStore = useConfirmStore();
 // Props
 interface Props {
   configId?: string;
-  mapProvider?: 'google' | 'osm' | 'none';
+  mapProvider?: 'osm' | 'none';
   mapStyle?: 'standard' | 'satellite' | 'hybrid' | 'terrain';
-  googleApiKey?: string;
   // When true, a single map click will emit a pin coordinate instead of editing geometry
   pickForPin?: boolean;
   // A coverage-plan preview's path as [lat, lon]; drawn read-only, empty when there is none
@@ -350,7 +341,6 @@ const props = withDefaults(defineProps<Props>(), {
   configId: 'default',
   mapProvider: 'osm',
   mapStyle: 'satellite',
-  googleApiKey: '',
   pickForPin: false,
   plannedPath: () => []
 });
@@ -377,147 +367,23 @@ const zoom = ref(18);
 const centerLatLng = ref<[number, number]>([37.7749, -122.4194]);
 const showTiles = computed(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
-// Dynamic Leaflet tile layer when NOT using Google Mutant
-const tileLayerConfig = computed<TileLayerConfig | null>(() => {
-  if (props.mapProvider === 'none') return null;
-  if (useGoogleMutant.value) return null;
-  // Every provider value reads the same free and open sources (utils/mapProviders.ts);
-  // a saved `google` is not used. Aerial stays aerial: no silent switch to a road map.
-  return getOsmTileLayer(props.mapStyle);
-});
-
-const useGoogleMutant = computed(() => shouldUseGoogleProvider(
-  props.mapProvider,
-  props.googleApiKey,
-  typeof window !== 'undefined' ? window.location : null
-));
-let googleBaseLayer: any = null;
-let googleLayerHandlers: {
-  tileerror?: (e: any) => void;
-  loading?: () => void;
-  load?: () => void;
-} = {};
-const googleLayerActive = ref(false);
+// Free and open tile sources only (utils/mapProviders.ts). Aerial stays aerial: no silent
+// switch to a road map.
+const tileLayerConfig = computed<TileLayerConfig | null>(() =>
+  props.mapProvider === 'none' ? null : getOsmTileLayer(props.mapStyle)
+);
 
 // Reactive key to force tile layer re-rendering when style changes
 const tileLayerKey = ref(0);
 
-// When using Google Mutant, prefer global Leaflet to allow plugin to attach to window.L
-const useGlobalLeaflet = computed(() => useGoogleMutant.value);
-const leafletOptions = computed(() => ({ attributionControl: !useGoogleMutant.value }));
-
 async function ensureBaseLayer() {
   await nextTick();
-  const map: L.Map | undefined = mapRef.value?.leafletObject as L.Map | undefined;
-  if (!map) return;
-
-  // Show loading state when switching base layers
+  if (!mapRef.value?.leafletObject) return;
+  // The tile layer raises its own loading/load events; this only covers a layer that raises none.
   tileLoadingState.value = 'loading';
-
-  // Always remove existing Google base layer first to ensure clean switching
-  if (googleBaseLayer) {
-    try {
-      if (typeof googleBaseLayer.off === 'function') {
-        if (googleLayerHandlers.tileerror) {
-          googleBaseLayer.off('tileerror', googleLayerHandlers.tileerror);
-        }
-        if (googleLayerHandlers.loading) {
-          googleBaseLayer.off('loading', googleLayerHandlers.loading);
-        }
-        if (googleLayerHandlers.load) {
-          googleBaseLayer.off('load', googleLayerHandlers.load);
-        }
-      }
-
-      const layer = googleBaseLayer;
-      const hasLeafletId = typeof (layer as any)._leaflet_id !== 'undefined';
-      const mapHasLayer = typeof (map as any).hasLayer === 'function' ? (map as any).hasLayer(layer) : false;
-      if (hasLeafletId && typeof map.removeLayer === 'function' && mapHasLayer) {
-        map.removeLayer(layer);
-      } else if (typeof layer.remove === 'function') {
-        layer.remove();
-      }
-    } catch {
-      // Non-fatal: layer may already be removed
-    }
-    googleLayerHandlers = {};
-    googleBaseLayer = null;
-    googleLayerActive.value = false;
-  }
-
-  // If not using Google, set inactive and return
-  if (!useGoogleMutant.value) {
-    googleLayerActive.value = false;
-    googleLayerHandlers = {};
-    // Set loaded state for OSM tiles (they'll trigger their own events)
-    setTimeout(() => {
-      if (tileLoadingState.value === 'loading') {
-        tileLoadingState.value = 'loaded';
-      }
-    }, 500);
-    return;
-  }
-
-  // Load Google JS API using official loader (GoogleMutant itself is bundled,
-  // not CDN-loaded - see the top-of-file import)
-  try {
-    const { Loader } = await import('@googlemaps/js-api-loader');
-    if (!(window as any).google?.maps) {
-      const loader = new Loader({ apiKey: String(props.googleApiKey), version: 'weekly' });
-      await loader.load();
-    }
-  } catch (e) {
-    console.warn('Google Maps JS API failed to load. Falling back to standard tiles.', e)
-    googleLayerActive.value = false
-    return
-  }
-
-  // Create the Google Mutant layer for current style
-  const style = props.mapStyle || 'standard';
-  const typeMap: Record<string, string> = { standard: 'roadmap', satellite: 'satellite', hybrid: 'hybrid', terrain: 'terrain' };
-  const gmType = (typeMap[style] || 'roadmap') as any;
-  const Lref: any = (window as any).L || L;
-  
-  try {
-    // Lref is `any`; the GoogleMutant plugin augments L.gridLayer at runtime
-    googleBaseLayer = Lref.gridLayer.googleMutant({ type: gmType });
-    
-    // Add error handling for Google Maps tiles
-    const handleTileError = (e: any) => {
-      console.warn('Google Maps tile error:', e);
-      tileLoadingState.value = 'error';
-      tileErrorMessage.value = 'Google Maps imagery failed to load. Check your API key and internet connection.';
-      toast.show('Google Maps tiles failed to load', 'error', 4000);
-    };
-
-    const handleLoading = () => {
-      tileLoadingState.value = 'loading';
-      tileErrorMessage.value = null;
-    };
-
-    const handleLoad = () => {
-      tileLoadingState.value = 'loaded';
-      tileErrorMessage.value = null;
-    };
-
-    googleBaseLayer.on('tileerror', handleTileError);
-    googleBaseLayer.on('loading', handleLoading);
-    googleBaseLayer.on('load', handleLoad);
-    googleLayerHandlers = {
-      tileerror: handleTileError,
-      loading: handleLoading,
-      load: handleLoad
-    };
-    
-    googleBaseLayer.addTo(map);
-    googleLayerActive.value = true;
-  } catch (e) {
-    console.error('Error creating Google Maps layer:', e);
-    googleLayerActive.value = false;
-    tileErrorMessage.value = 'Failed to initialize Google Maps. Check your API key.';
-    toast.show('Google Maps initialization failed', 'error', 4000);
-    googleLayerHandlers = {};
-  }
+  setTimeout(() => {
+    if (tileLoadingState.value === 'loading') tileLoadingState.value = 'loaded';
+  }, 500);
 }
 
 // Live mower marker (GPS position)
@@ -581,12 +447,7 @@ const canDeleteCurrent = computed(() => Boolean(editingZoneId.value) && (mode.va
 
 // Loading message based on current provider and style
 const loadingMessage = computed(() => {
-  if (useGoogleMutant.value) {
-    const styleText = props.mapStyle === 'satellite' ? 'satellite imagery' : 
-                     props.mapStyle === 'hybrid' ? 'hybrid map' :
-                     props.mapStyle === 'terrain' ? 'terrain map' : 'map tiles';
-    return `Loading Google ${styleText}...`;
-  } else {
+  {
     const styleText = props.mapStyle === 'satellite' ? 'satellite imagery' : 
                      props.mapStyle === 'hybrid' ? 'hybrid map' :
                      props.mapStyle === 'terrain' ? 'terrain map' : 'map tiles';
@@ -1116,7 +977,6 @@ onMounted(async () => {
   // Prepare mower icon: try custom LawnBerry pin, fallback to Leaflet default
     await loadMowerIcon();
 
-  // Setup base layer (Google when available)
   await ensureBaseLayer();
 
     // Connect to telemetry and track navigation updates
@@ -1178,8 +1038,8 @@ onUnmounted(() => {
   }
 })
 
-// React to provider/style/key changes
-watch(() => [props.mapProvider, props.mapStyle, props.googleApiKey], async () => {
+// React to provider/style changes
+watch(() => [props.mapProvider, props.mapStyle], async () => {
   // Reset error states when switching providers/styles
   tileLoadingState.value = 'idle';
   tileErrorMessage.value = null;
@@ -1603,10 +1463,6 @@ function retryOriginalTiles() {
   width: 100%;
   height: 100%;
   pointer-events: auto;
-}
-
-.editor-canvas.google-active :deep(.leaflet-control-attribution) {
-  display: none;
 }
 
 .editor-instructions {

@@ -2,12 +2,13 @@ import type { Page, Request, Route } from '@playwright/test'
 import { TractorSim } from './tractor-sim'
 import { controllersExample, powerExamples } from '../../unit/helpers/controllersFixtures'
 import type { MockFeature } from './mock-feature'
-import { mergeSystem, settingsRejection } from './mock-settings-extra'
+import { keepSecrets, maskSecrets, mergeSystem, settingsRejection } from './mock-settings-extra'
 import { MockSchedules } from './mock-schedules'
 import { MockHistory } from './mock-history'
 import { MockCoverage } from './mock-coverage'
 import { MockSettingsExtra } from './mock-settings-extra'
 import { MockDiagnostics } from './mock-diagnostics'
+import { MockTeach } from './mock-teach'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -83,6 +84,15 @@ export class MockBackend {
       hdop: 0.9,
       rtk_status: 'RTK_FIXED',
       rtk_fallback_message: null,
+      // websocket_hub.POSITION_TRUST_KEYS: every position block carries these.
+      fix_state: 'simulated',
+      age_s: 0.2,
+      stale: false,
+      heading: 114.0,
+      heading_source: 'gps_course',
+      heading_uncertainty_deg: 4.0,
+      heading_age_s: 0.4,
+      heading_reason: null,
     },
     imu: {
       roll: 1.2,
@@ -175,8 +185,6 @@ export class MockBackend {
       provider: 'osm',
       bypass_external: false,
       api_key: null as string | null,
-      google_api_key: '',
-      google_billing_warnings: true,
       style: 'satellite',
     },
   }
@@ -416,6 +424,9 @@ export class MockBackend {
   /** Diagnostics summary and the log viewer (fixed file ids only). */
   public readonly diagnostics = this.use(new MockDiagnostics())
 
+  /** Teach-and-repeat: a spec feeds position samples; saved zones land in the saved map. */
+  public readonly teach = this.use(new MockTeach(() => this.savedMap))
+
   // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
   // The payloads are the document's own examples; a test patches them or swaps the situation.
   /** What GET /controllers and the telemetry.controllers topic carry. null: the route answers {}. */
@@ -495,6 +506,16 @@ export class MockBackend {
 
   setMapSettings(partial: Partial<(typeof this.settingsState)['maps']>) {
     this.settingsState.maps = { ...this.settingsState.maps, ...partial }
+  }
+
+  /** Seed a settings store as an older page (or a config file) left it, secrets included. */
+  seedSettings(group: 'system' | 'security' | 'remote' | 'maps', partial: Record<string, unknown>) {
+    this.settingsState[group] = { ...this.settingsState[group], ...partial } as any
+  }
+
+  /** What the store holds, unmasked: only a test may look. */
+  storedSettings(group: 'system' | 'security' | 'remote' | 'maps'): Record<string, any> {
+    return this.settingsState[group]
   }
 
   async attach(page: Page) {
@@ -825,7 +846,7 @@ export class MockBackend {
         categories: {
           telemetry,
           control: {},
-          maps: this.settingsState.maps,
+          maps: maskSecrets(this.settingsState.maps),
           camera: {},
           ai: { acceleration: 'hailo8l' },
           system: { simulation_mode: true },
@@ -909,36 +930,41 @@ export class MockBackend {
 
     // Settings API
     if (method === 'GET' && pathname === '/api/v2/settings/system') {
-      return respond(200, this.settingsState.system)
+      return respond(200, maskSecrets(this.settingsState.system))
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/system') {
-      const refused = settingsRejection('system', body)
+      const kept = keepSecrets(this.settingsState.system, body)
+      const refused = settingsRejection('system', kept)
       if (refused) return respond(422, refused)
-      this.settingsState.system = mergeSystem(this.settingsState.system, body) as any
-      return respond(200, this.settingsState.system)
+      this.settingsState.system = mergeSystem(this.settingsState.system, kept) as any
+      return respond(200, maskSecrets(this.settingsState.system))
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/security') {
-      return respond(200, this.settingsState.security)
+      return respond(200, maskSecrets(this.settingsState.security))
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/security') {
-      const refused = settingsRejection('security', body)
+      // keep_secrets runs first, then the validation (settings.py _put_group).
+      const kept = keepSecrets(this.settingsState.security, body)
+      const refused = settingsRejection('security', kept)
       if (refused) return respond(422, refused)
-      this.settingsState.security = { ...this.settingsState.security, ...body }
-      return respond(200, this.settingsState.security)
+      this.settingsState.security = { ...this.settingsState.security, ...kept } as any
+      return respond(200, maskSecrets(this.settingsState.security))
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/remote-access') {
-      return respond(200, this.settingsState.remote)
+      return respond(200, maskSecrets(this.settingsState.remote))
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/remote-access') {
-      const refused = settingsRejection('remote_access', body)
+      // keep_secrets runs first, then the validation (settings.py _put_group).
+      const kept = keepSecrets(this.settingsState.remote, body)
+      const refused = settingsRejection('remote_access', kept)
       if (refused) return respond(422, refused)
-      this.settingsState.remote = { ...this.settingsState.remote, ...body }
-      return respond(200, this.settingsState.remote)
+      this.settingsState.remote = { ...this.settingsState.remote, ...kept } as any
+      return respond(200, maskSecrets(this.settingsState.remote))
     }
 
     if (method === 'GET' && pathname === '/api/v2/map/imagery') {
@@ -951,14 +977,16 @@ export class MockBackend {
     }
 
     if (method === 'GET' && pathname === '/api/v2/settings/maps') {
-      return respond(200, this.settingsState.maps)
+      return respond(200, maskSecrets(this.settingsState.maps))
     }
 
     if (method === 'PUT' && pathname === '/api/v2/settings/maps') {
-      const refused = settingsRejection('maps', body)
+      // keep_secrets runs first, then the validation (settings.py _put_group).
+      const kept = keepSecrets(this.settingsState.maps, body)
+      const refused = settingsRejection('maps', kept)
       if (refused) return respond(422, refused)
-      this.settingsState.maps = { ...this.settingsState.maps, ...body }
-      return respond(200, this.settingsState.maps)
+      this.settingsState.maps = { ...this.settingsState.maps, ...kept } as any
+      return respond(200, maskSecrets(this.settingsState.maps))
     }
 
     // Zero-turn mower, safety status and missions: see tractor-sim.ts.

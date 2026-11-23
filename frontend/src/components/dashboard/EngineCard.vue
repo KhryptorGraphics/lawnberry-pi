@@ -9,15 +9,31 @@
         <span class="metric-label">Moving</span>
         <span class="metric-value">{{ moving ? 'YES' : 'NO' }}</span>
       </div>
-      <p v-if="engine === 'running'" class="engine-note" data-testid="engine-card-note">
-        No engine sensor: running is assumed from releasing the starter.
-      </p>
+      <NotAvailable
+        v-if="engine === 'running'"
+        compact
+        kind="not-fitted"
+        what="Engine-run sensor"
+        reason="No engine sensor: running is assumed from releasing the starter."
+        action="Look at the mower: the engine may have stalled."
+        data-testid="engine-card-note"
+      />
+      <NotAvailable
+        v-if="engineKillOutput === false"
+        compact
+        kind="not-wired"
+        what="Engine-kill output"
+        reason="Nothing can stop the engine from software."
+        action="Stop the engine at the mower."
+        data-testid="engine-card-kill"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 
 // Presentational only — engine/moving is the confirmed minimal telemetry
 // scope for the tractor platform (no fuel/RPM/battery fields; twin-lever
@@ -27,6 +43,8 @@ const props = defineProps<{
   engine: 'off' | 'starting' | 'running'
   emergencyStopActive: boolean
   moving: boolean
+  /** The backend's honesty flag: false while nothing can stop the engine from software. */
+  engineKillOutput?: boolean
 }>()
 
 const badgeClass = computed(() =>
@@ -121,9 +139,7 @@ const badgeLabel = computed(() => {
   color: var(--status-fault-text);
 }
 
-.engine-note {
-  margin: 0.8rem 0 0;
-  font-size: var(--text-small);
-  color: var(--text-muted);
+.engine-content :deep(.na) {
+  margin-top: 0.8rem;
 }
 </style>

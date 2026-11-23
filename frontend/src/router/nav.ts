@@ -19,6 +19,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     keywords: 'dual controller pi alta backup heartbeat failover halow power relay mux',
   },
   { name: 'Maps', path: '/maps', keywords: 'boundary zones pins' },
+  {
+    name: 'Teach',
+    path: '/teach',
+    keywords: 'record drive boundary exclusion path repeat rtk trace teach-and-repeat',
+  },
   { name: 'Planning', path: '/planning', keywords: 'jobs schedule' },
   { name: 'Mission Planner', path: '/mission-planner', keywords: 'waypoints' },
   { name: 'AI', path: '/ai', keywords: 'model inference hailo' },

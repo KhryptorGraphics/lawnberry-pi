@@ -24,6 +24,7 @@ from one list, `frontend/src/router/nav.ts`.
 | `/control` | redirect | Redirects to `/tractor`. The push-mower page that was here is deleted. |
 | `/controllers` | `ControllersView` | The Pi 5 and the Libre Alta, the heartbeat between them, failover state, steering source, relays, HaLow and INA3221 channels. See "Controllers page". |
 | `/maps` | `MapsView` | Polygon editor (`BoundaryEditor`): boundary, exclusion zones, mowing zones, pins. Aerial imagery panel (download the sharp picture for an area) and the read-only coverage plan preview. See "Maps". |
+| `/teach` | `TeachView` | Teach-and-repeat: drive the mower by hand while the backend records RTK positions, review the shape, save it as the boundary, an exclusion zone or a path job. See "Teach". |
 | `/planning` | `PlanningView` | Jobs, zones, schedules (reminders), finished-run history, the planner's patterns and a weather card. See "Planning". |
 | `/mission-planner` | `MissionPlannerView` | Draw waypoints, save them as a mission, start, pause, resume, abort. See "Missions". |
 | `/ai` | `AIView` | Enable/disable AI, deployed model, inference metrics, datasets (`/api/v2/ai/*`). |
@@ -52,7 +53,7 @@ route. The dock holds the status bar and the E-stop and sits above every menu an
   - Clearing asks for confirmation. A refused clear is explained: 503 means the tractor is disabled
     in `config/tractor.yaml`; 409 means a tilt or obstacle interlock is still active, and names it.
   - After a clear the mower stays unauthorised and a paused mission stays paused.
-- **Status bar** (`components/shell/StatusBar.vue`), five items:
+- **Status bar** (`components/shell/StatusBar.vue`), five standing items and two that appear only when needed:
   - **Link**: Live / Connecting / Down (the WebSocket).
   - **Data**: Simulated / Real hardware / Unknown. This is the simulated-data marker: a filled,
     hatched block for simulated, a plain outline for real, dashed for unknown.
@@ -60,8 +61,22 @@ route. The dock holds the status bar and the E-stop and sits above every menu an
   - **Controllers**: the controller-link summary; links to `/controllers`.
   - **Telemetry**: age of the last message on the client's clock. Older than 2 s, or with the link
     down, it reads "Stale" with the age and the page content dims.
+  - **Mow: Due N** appears only while a mowing reminder is due and links to `/planning`.
+    **Diagnostics: N faults** appears only while `GET /api/v2/diagnostics/summary` (read every
+    30 s) lists a faulted service, and links to `/diagnostics`. Neither exists when there is
+    nothing to say, and neither ever folds.
+  - The E-stop item reads **Unconfirmed** while a stop has not landed on every output (the
+    tractor state's `stop_unconfirmed`, or its `stop_confirmed` interlock unmet).
   - At 480 px and narrower, items that are nominal fold behind a "Status +N" button. The E-stop and
     Data items never fold, and nothing that is not ok folds.
+- **The E-stop is one fixed box.** The dock is `position: fixed`, and the button has a fixed size
+  (132 x 56 px; 124 x 56 px at 480 px and narrower) pinned to the dock's bottom-right corner.
+  Before this the dock was `position: sticky` and the button was sized by its label, so the
+  button moved by a fraction of a pixel with the page length and by a full pixel when the feed
+  went stale, and changed width when the display font loaded. `tests/e2e/estop-hammer.spec.ts`
+  presses it 60 times on `/maps`, `/mission-planner` and `/planning` at 360x740 (also with the
+  page slowed four times) while the page is disturbed, and fails if any press misses, anything
+  covers it on any frame, or its box changes.
 - **Sunlight theme**. The header's "Sunlight" toggle switches `data-theme` between `retro` and
   `pro`. Both are token sets in `assets/theme.css`; the choice is kept in `localStorage`.
 - **One socket**. `services/websocket.ts` keeps one shared connection per channel with
@@ -103,6 +118,24 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
 - **Mark engine off** releases the starter, drops the blade, brings the levers to neutral and the
   throttle to idle, and sets the software engine mark to off. It does not stop the engine.
 
+## Not-available states: one block
+
+`components/ui/NotAvailable.vue` is the one treatment for everything the system cannot read,
+cannot do or is only simulating: a tag in words (Not available, Not wired, Not configured, Not
+fitted, Simulated), what is missing, the reason, and "What to do". The reason is the backend's
+own sentence wherever it sends one (a relay with no GPIO pin assigned, "I2C bus 1 is not enabled
+on this computer", the weather reason, a HaLow detail, a coverage pattern's reason), shown as
+sent. It is used on `/controllers` (link not configured, bench-test transport, relays, steering
+source, HaLow, power channels), the Dashboard (battery, engine-run sensor, engine-kill output),
+`/tractor` (engine-run sensor, engine-kill output), `/planning` (weather, patterns), `/maps` and
+`/mission-planner` (coverage patterns), `/settings` (simulated GPS reading) and `/teach`.
+
+`components/ui/PositionTrust.vue` (on `/tractor` and `/mission-planner`) reads the position
+block's `fix_state`, `age_s`, `stale`, `heading`, `heading_source`, `heading_uncertainty_deg` and
+`heading_reason`. A stale or unavailable fix is drawn as no position with its age; a heading shows
+its source and uncertainty; no heading shows the estimator's reason, which says what to do
+("Drive the mower forward a few metres in a straight line by hand").
+
 ## Controllers page (`/controllers`)
 
 Reads `GET /api/v2/controllers` and the `telemetry.controllers` topic (1 Hz), and
@@ -135,18 +168,54 @@ Missions live in the backend's memory; a backend restart clears them.
 - A paused or failed mission shows the backend's reason when it sends one.
 - A mission does not crank the engine.
 
+## Teach (`/teach`)
+
+The operator drives the mower by hand; the page starts and stops the recorder, not the mower.
+`views/TeachView.vue`, `components/teach/TeachMap.vue`, `stores/teach.ts`; routes
+`/api/v2/teach/*` (see `plan/2026-11-22-alignment/08-teach-and-repeat.md`).
+
+1. **Start.** Choose boundary, exclusion or path and give it a name. The fix quality is shown
+   before starting (RTK state, accuracy against the limit, age). The accuracy limit is a field
+   (0.01 to 1 m, default 0.05); the simulator reports about 0.6 m, so in SIM nothing is recorded
+   at the default. "Also record RTK float points"
+   is off by default and carries a warning.
+2. **Record.** The map shows the trace over the aerial imagery, with the saved boundary and
+   exclusions for reference. Points, distance and the count of positions not recorded are shown,
+   with the reasons in words (no position, stale position, no RTK fix, RTK float, accuracy worse
+   than the limit, accuracy not reported). The moment points stop being recorded an alert says
+   so. Pause and Resume keep one track. If the backend restarts, the recording comes back
+   paused with its points and says so.
+3. **Review.** Stop asks first. A slider sets the simplification (0 to 1 m) and the map redraws
+   the shape; the page shows points kept, area and perimeter (or length), the gap to the start
+   and the closing line. Problems are listed, blocking ones first, with "Show on the map" where
+   the backend names a place: too few points, a gap too large to close, a line that crosses
+   itself, an area too small, outside the boundary, inside an exclusion, overlapping a zone already
+   on the map, no boundary yet. Save
+   is locked while a blocking problem exists.
+4. **Save or Discard**, each after a confirmation. A boundary or exclusion is added to the map
+   as a new zone (an existing boundary is never replaced; one that overlaps it blocks the save);
+   a path becomes a planning job (`kind: taught_path`) that carries its waypoints. Saving starts nothing.
+   **A taught path cannot be run from Planning yet**: `POST /planning/jobs/{id}/start` answers
+   `rejected` for it, and the page says so after saving. The start route has to pass the job's
+   waypoints on (see `08-teach-and-repeat.md`).
+
+Everything here was exercised against mocks and SIM only; no track was recorded from a real
+drive.
+
 ## Maps (`/maps`, and the map on `/mission-planner`)
 
 - Every map source is free and open (owner decision 2026-11-22): USGS National Map orthoimagery
   and USDA NAIP (public domain), OpenStreetMap and OpenTopoMap. Google Maps and Esri imagery are
-  not loaded, even when a Google key is saved. The maps open on aerial imagery; a failed tile is
+  not loaded, even when a Google key is saved. The Google map code and its two npm packages
+  (`leaflet.gridlayer.googlemutant`, `@googlemaps/js-api-loader`) are removed. The maps open on aerial imagery; a failed tile is
   reported and the map does not switch itself to a road map.
 - **Aerial imagery panel.** The live USGS tiles are about 2 m per pixel. "Download around the
   boundary" or "Download this area" fetches the 0.3 to 0.6 m NAIP picture once
   (`POST /api/v2/map/imagery/download`); it is then served from the mower at `/map-tiles`, with or
   without internet. Limits: one download at a time, about a 1.5 km square, 500 MB in total.
   The picture is a planning aid; the boundary of record is the one from the mower's RTK position.
-- **Coverage plan preview.** Read only. Pattern and parameters come from
+- **Coverage plan preview.** On `/maps` and on `/mission-planner` (the same component,
+  `components/map/CoveragePreviewPanel.vue`). Read only. Pattern and parameters come from
   `GET /api/v2/coverage/patterns`; `POST /api/v2/coverage/preview` plans the map saved on the
   backend (not unsaved edits) and the path is drawn dashed on the editor. It shows passes, length
   and time for the passes only (moves between passes are shown separately), the area, and whether
@@ -176,13 +245,14 @@ missing backend or hardware capability, not a display fault.
 | "Controller link not configured", with the missing settings listed | `/controllers`; status bar Controllers item | `config/controllers.yaml` ships with role, addresses, transport and port unset, and the shared key comes from `LAWNBERRY_CONTROLLER_LINK_KEY`. No socket is opened until all are set. |
 | "The software does not yet act on a lost peer." | `/controllers`, failover section | The controller link is observe-only: on peer loss nothing is stopped, switched or driven. |
 | Engine "running" is assumed | `/tractor`, machine card | There is no engine-run sensor. The mark is set by a starter hold of at least 0.5 s. |
-| "Nothing can stop the engine from software" / "No engine-kill output is wired yet" | `/tractor`, machine and starter cards | There is no engine-kill output. |
+| Engine-kill output "Not wired": "Nothing can stop the engine from software" | `/tractor`, machine and starter cards; Dashboard engine card | There is no engine-kill output. |
 | "Tilt protection is not active" | `/tractor`, `/controllers`, `/telemetry` | Off simulation the BNO085 driver does not read the sensor and returns no reading, so the tilt cutoff cannot trip. The interlock row reads inactive. |
 | Steering source "Not wired" | `/controllers`, steering source panel | The servo multiplexer's select line cannot be read; its supply and the Alta's I2C bus and address are open decisions. In simulation the value is a simulated one and is labelled so. |
 | Relay contact "No read-back"; engine-stop relay "Not wired" | `/controllers`, controller cards | No relay has a contact read-back. Only the blade state this controller last commanded is known; the peer's is unknown, and no engine-stop output exists. |
 | Skip-if-raining and skip-if-windy are disabled, with the reason | `/planning`, Scheduling, schedule form | The weather service reports temperature, humidity and pressure only. There is no rain, wind or forecast source, and OpenWeather is never called. |
 | "Weather not available" | `/planning`, Scheduling, weather card | No environmental sensor reading. A simulated reading is marked "Simulated". |
-| "A pattern recorded from a manual drive is not available yet" | `/planning`, Patterns card | The backend cannot turn a recorded RTK drive into a boundary or a path a mission replays. The coverage planner only generates parallel passes. |
+| "A pattern recorded from a manual drive is not available yet" | `/planning`, Patterns card | The coverage planner only generates parallel passes. A drive can be recorded on `/teach` and saved as a boundary, an exclusion or a path job, but it is not a coverage pattern. |
+| "Running a taught path from Planning: not available" | `/teach`, after saving a path | The planning start does not pass a job's waypoints to the mission, so it rejects a taught path. |
 | Pattern "not recorded", distance "not reported" | `/planning`, History | A mission does not store a pattern, and navigation has no per-run distance figure. |
 | No "E-stop cleared" events; few "E-stop triggered" events | `/diagnostics`, safety events | Only two of the stop routes write an audit row, without a reason. Clears are not persisted. Interlock events are held in memory and lost on a restart. |
 | Services "Not available" | `/diagnostics`, services | The page reads what the backend already holds and never initialises hardware, so a service that was not started reads unknown. |
@@ -227,6 +297,16 @@ On E-stop the engine keeps running (levers neutral, blade off, throttle idle).
   `POST /api/v2/ai/{enable,disable,model,metrics/reset}`.
 - Zones: `GET/PUT /api/v2/map/configuration` (the Maps view is the editor of record; Planning
   reads the same zones).
+
+## Settings: stored secrets
+
+The settings routes never return a stored secret: they answer
+`{"configured": true, "hint": "…abcd"}`. `components/settings/StoredSecrets.vue` lists every
+such key of a group as "Configured ••••abcd" or "Not configured", with **Replace** (a password
+field; the value is sent with the group's next Save and is not shown again), **Remove** and
+**Undo**. A secret that was not touched is not sent, and the backend keeps it, so saving other
+fields cannot wipe it. The maps `api_key` is listed (nothing reads it) with Remove only: there
+is no field to enter a Google key.
 
 ## Build / test
 

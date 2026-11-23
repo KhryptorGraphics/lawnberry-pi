@@ -169,6 +169,19 @@ export const useTractorStore = defineStore('tractor', () => {
     return null
   })
 
+  /**
+   * A stop that has not been confirmed on every output. The HTTP state says so directly; the WebSocket
+   * payload carries the same fact only as the `stop_confirmed` interlock, so read both.
+   */
+  const stopConfirmedInterlock = computed(() =>
+    state.value?.interlocks?.find((i) => i.id === 'stop_confirmed') ?? null
+  )
+  const stopUnconfirmed = computed<boolean>(
+    () => state.value?.stop_unconfirmed === true || stopConfirmedInterlock.value?.state === 'unmet'
+  )
+  const stopUnconfirmedFor = computed<string[]>(() => state.value?.stop_unconfirmed_for ?? [])
+  const stopUnconfirmedDetail = computed<string | null>(() => stopConfirmedInterlock.value?.detail ?? null)
+
   // What the latch and authorisation were before the first unanswered press.
   // Taken once per burst: a second press while one is in flight must not
   // snapshot the first press's optimistic "latched".
@@ -282,6 +295,9 @@ export const useTractorStore = defineStore('tractor', () => {
     estopRequest,
     estopPartial,
     estopLatched,
+    stopUnconfirmed,
+    stopUnconfirmedFor,
+    stopUnconfirmedDetail,
     initWebSocket,
     cleanup,
   }

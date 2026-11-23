@@ -11,14 +11,14 @@
       Each controller has its own HaLow link to an access point. Today both are on one access point; a second
       one on another channel is planned, so these are reported per controller.
     </p>
-    <p
+    <NotAvailable
       v-if="halow.state === 'unavailable'"
-      class="t-alert"
-      data-tone="unknown"
+      kind="not-available"
+      what="HaLow link status"
+      :reason="halow.detail"
+      action="Run a backend that includes the HaLow link service."
       data-testid="halow-unavailable"
-    >
-      <span class="t-alert__lead">HaLow link status is not available.</span> {{ halow.detail }}
-    </p>
+    />
     <p v-else class="t-text t-muted" data-testid="halow-detail">{{ halow.detail }}</p>
 
     <div class="links">
@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed } from 'vue'
 import type { ControllersStatus, HalowLink } from '@/types/controllers'
 import {

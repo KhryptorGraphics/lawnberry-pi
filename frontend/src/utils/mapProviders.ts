@@ -1,8 +1,3 @@
-export interface LocationLike {
-  protocol: string
-  hostname: string
-}
-
 export type TileLayerOverlay = {
   url: string
   attribution?: string
@@ -25,8 +20,6 @@ export type TileLayerConfig = {
   overlay?: TileLayerOverlay
 }
 
-const PRIVATE_IPV4_REGEX = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/
-const LOCAL_SUFFIXES = ['.local', '.lan', '.home', '.internal']
 
 // Owner decision 2026-11-22: every map source is free and open, and the maps
 // open on aerial imagery. Sources:
@@ -83,33 +76,6 @@ const OSM_TILE_LAYERS: Record<string, TileLayerConfig> = {
     maxZoom: MAX_MAP_ZOOM,
     maxNativeZoom: 17,
   },
-}
-
-export function isSecureMapsContext(location: LocationLike | null | undefined): boolean {
-  if (!location) return false
-  const protocol = (location.protocol || '').toLowerCase()
-  if (protocol === 'https:') return true
-
-  const host = (location.hostname || '').toLowerCase()
-  if (!host) return false
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true
-  if (PRIVATE_IPV4_REGEX.test(host)) return true
-  if (LOCAL_SUFFIXES.some(suffix => host.endsWith(suffix))) return true
-  if (!host.includes('.')) return true
-  return false
-}
-
-/**
- * Always false: Google Maps is proprietary and the owner requires free and open
- * map sources. This is the one place that decides it, so a saved `provider:
- * google` and its key are simply not used. The arguments are kept for the callers.
- */
-export function shouldUseGoogleProvider(
-  _provider: string | null | undefined,
-  _apiKey: string | null | undefined,
-  _location: LocationLike | null | undefined
-): boolean {
-  return false
 }
 
 export function getOsmTileLayer(style: string | null | undefined): TileLayerConfig {

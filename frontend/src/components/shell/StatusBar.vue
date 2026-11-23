@@ -18,7 +18,7 @@
     <li
       class="pill"
       :data-tone="estop.tone"
-      :class="{ 'pill--solid': estop.tone === 'fault' }"
+      :class="{ 'pill--solid': estop.tone === 'fault', 'pill--wide': stopUnconfirmed }"
       data-testid="status-estop"
     >
       <span class="pill-key"><span class="long">E-stop</span><span class="short">Stop</span></span>
@@ -54,6 +54,28 @@
         <template v-else><span class="long">Telemetry</span><span class="short">Feed</span></template>
       </span>
       <span class="pill-value tabular">{{ feed.text }}<span v-if="freshness.state === 'stale'" class="long">&nbsp;old</span></span>
+    </li>
+    <!-- Shown only while there is something to do or something wrong, so they never fold
+         and take no room when all is well. Each is the way into the page that explains it. -->
+    <li v-if="dueCount > 0" class="pill pill--interactive" data-tone="warn" data-testid="status-due">
+      <router-link
+        to="/planning"
+        class="pill-link"
+        :aria-label="`${dueCount} mowing ${dueCount === 1 ? 'reminder is' : 'reminders are'} due. Open planning.`"
+      >
+        <span class="pill-key">Mow</span>
+        <span class="pill-value tabular">Due {{ dueCount }}</span>
+      </router-link>
+    </li>
+    <li v-if="faultCount > 0" class="pill pill--interactive pill--solid" data-tone="fault" data-testid="status-diag">
+      <router-link
+        to="/diagnostics"
+        class="pill-link"
+        :aria-label="`${faultCount} ${faultCount === 1 ? 'service reports' : 'services report'} a fault${diagNames.length ? `: ${diagNames.join(', ')}` : ''}. Open diagnostics.`"
+      >
+        <span class="pill-key"><span class="long">Diagnostics</span><span class="short">Diag</span></span>
+        <span class="pill-value tabular">{{ faultCount }} fault{{ faultCount === 1 ? '' : 's' }}</span>
+      </router-link>
     </li>
     <!-- Phone only, and only while something nominal can fold: never the E-stop,
          never the Data pill, never anything that is not ok. -->
@@ -92,12 +114,20 @@ const props = withDefaults(
     dataMode: DataMode
     /** true latched, false clear, null not known */
     estopLatched: boolean | null
+    /** A stop that did not land on every output: the pill says so, whatever the latch. */
+    stopUnconfirmed?: boolean
     freshness: Freshness
     /** The controller-link summary; null where the shell has none (the pill then reads No data). */
     controllers?: LinkSummary | null
+    /** Open "due" mowing reminders; the pill exists only while there is one. */
+    dueCount?: number
+    /** Services the diagnostics summary reports as faulted; null = not known (no pill). */
+    diagFaults?: number | null
+    diagNames?: string[]
   }>(),
-  { controllers: null }
+  { controllers: null, stopUnconfirmed: false, dueCount: 0, diagFaults: null, diagNames: () => [] }
 )
+const faultCount = computed(() => props.diagFaults ?? 0)
 
 const link = computed<{ text: string; tone: Tone }>(() => {
   if (props.connection === 'connected') return { text: 'Live', tone: 'ok' }
@@ -112,6 +142,7 @@ const mode = computed<{ text: string; short: string; tone: Tone }>(() => {
 })
 
 const estop = computed<{ text: string; tone: Tone }>(() => {
+  if (props.stopUnconfirmed) return { text: 'Unconfirmed', tone: 'fault' }
   if (props.estopLatched === true) return { text: 'Latched', tone: 'fault' }
   if (props.estopLatched === false) return { text: 'Clear', tone: 'ok' }
   return { text: 'Unknown', tone: 'unknown' }
@@ -168,6 +199,8 @@ const announcement = computed(() => {
   if (ctl.value.id !== 'no-data') parts.push(`controllers ${ctl.value.text}`)
   if (props.freshness.state === 'stale') parts.push('telemetry is stale')
   if (props.freshness.state === 'none') parts.push('no telemetry')
+  if (props.dueCount > 0) parts.push(`${props.dueCount} mowing ${props.dueCount === 1 ? 'reminder' : 'reminders'} due`)
+  if (faultCount.value > 0) parts.push(`${faultCount.value} service ${faultCount.value === 1 ? 'fault' : 'faults'}`)
   return parts.join(', ')
 })
 </script>
@@ -317,6 +350,10 @@ const announcement = computed(() => {
 
 /* Phones: a 2 x 2 block beside the E-stop, with the short labels. */
 @media (max-width: 480px) {
+  /* "Unconfirmed" does not fit half the block, and it is the one thing to read: full width. */
+  .pill--wide {
+    grid-column: 1 / -1;
+  }
   .status-pills {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

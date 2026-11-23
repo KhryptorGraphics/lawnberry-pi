@@ -18,9 +18,8 @@
         <div class="card-body" style="height: 1080px;">
           <BoundaryEditor
             ref="editorRef"
-            :map-provider="settings.provider === 'google' ? 'google' : (settings.provider === 'osm' ? 'osm' : 'none')"
+            :map-provider="settings.provider === 'none' ? 'none' : 'osm'"
             :map-style="settings.style === 'satellite' ? 'satellite' : settings.style === 'hybrid' ? 'hybrid' : settings.style === 'terrain' ? 'terrain' : 'standard'"
-            :google-api-key="settings.google_api_key"
             :pick-for-pin="pickForPin"
             :planned-path="plannedPath"
             @pin-picked="onPinPicked"
@@ -340,8 +339,6 @@ const isE2ETestMode = computed(() => typeof window !== 'undefined' && (window.lo
 // State
 const settings = ref({
   provider: 'osm',
-  google_api_key: '',
-  google_billing_warnings: true,
   // Aerial by default (owner decision): a picture of the ground, not a road map.
   style: 'satellite'
 })
@@ -497,8 +494,9 @@ async function loadSettings() {
   try {
     const response = await api.get('/api/v2/settings/maps', { headers: { 'Cache-Control': 'no-cache' } })
     const payload = response?.data && typeof response.data === 'object' ? response.data : {}
-    // The backend's key is `api_key`; `google_api_key` is what older saves hold.
-    settings.value = { ...settings.value, ...payload, google_api_key: payload.api_key ?? payload.google_api_key ?? '' }
+    // Only provider and style are used here; the stored key (a masked object) is never read.
+    if (typeof payload.provider === 'string') settings.value.provider = payload.provider
+    if (typeof payload.style === 'string') settings.value.style = payload.style
     toast.show('Map settings loaded', 'info', 2000)
   } catch (error) {
     console.error('Failed to load map settings:', error)

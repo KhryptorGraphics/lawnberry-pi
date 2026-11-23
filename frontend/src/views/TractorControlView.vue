@@ -27,6 +27,13 @@
       authorise and start commands. Stop, release and the E-stop still work. Set
       <code>enabled: true</code> and restart the backend to use the mower.
     </div>
+    <StopUnconfirmedBanner
+      v-if="tractor.stopUnconfirmed"
+      class="stop-banner"
+      :outputs="tractor.stopUnconfirmedFor"
+      :detail="tractor.stopUnconfirmedDetail"
+      :age-s="linkAgeMs === null ? null : linkAgeMs / 1000"
+    />
     <div
       v-if="state?.emergency_stop_active"
       class="banner banner--fault"
@@ -107,10 +114,22 @@
               <dd data-testid="fact-link">{{ linkText }}</dd>
             </div>
           </dl>
-          <p v-if="state?.engine === 'running'" class="hint" data-testid="engine-assumed">
-            There is no engine-run sensor. "Running" is assumed from releasing the starter; it is not measured.
-            <template v-if="state.engine_kill_output === false">Nothing can stop the engine from software either.</template>
-          </p>
+          <NotAvailable
+            v-if="state?.engine === 'running'"
+            kind="not-fitted"
+            what="Engine-run sensor"
+            reason="There is no engine-run sensor. &quot;Running&quot; is assumed from releasing the starter; it is not measured."
+            action="Look at the mower: the engine may have stalled or been stopped by hand."
+            data-testid="engine-assumed"
+          />
+          <NotAvailable
+            v-if="state && state.engine_kill_output === false"
+            kind="not-wired"
+            what="Engine-kill output"
+            reason="Nothing can stop the engine from software."
+            action="Stop the engine at the mower."
+            data-testid="engine-kill-missing"
+          />
           <p v-if="starterLimits" class="hint" data-testid="starter-limits">{{ starterLimits }}</p>
           <p v-if="state?.interlock_reason" class="last-refusal" data-testid="last-refusal">
             Last refusal by the mower: {{ state.interlock_reason }}
@@ -326,6 +345,7 @@
             <div class="fact"><dt>HDOP</dt><dd>{{ gpsHdopDisplay }}</dd></div>
             <div class="fact"><dt>RTK</dt><dd>{{ gpsRtkStatus ?? '—' }}</dd></div>
           </dl>
+          <PositionTrust :position="navPosition" />
         </div>
       </section>
 
@@ -360,6 +380,9 @@ import { failureMessage, failureText } from '@/utils/apiError'
 import { deriveInterlocks, interlocksFromBackend, unmet } from '@/utils/tractorInterlocks'
 import CameraFeedCard from '@/components/control/CameraFeedCard.vue'
 import TiltWarning from '@/components/TiltWarning.vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
+import PositionTrust from '@/components/ui/PositionTrust.vue'
+import StopUnconfirmedBanner from '@/components/tractor/StopUnconfirmedBanner.vue'
 import StarterHold from '@/components/tractor/StarterHold.vue'
 import LeverSlider from '@/components/tractor/LeverSlider.vue'
 import InterlockList from '@/components/tractor/InterlockList.vue'
@@ -407,6 +430,7 @@ const driveLock = computed<string | null>(() => {
   if (configDisabled.value) return 'Disabled in config.'
   if (linkStale.value) return 'Telemetry is stale.'
   if (state.value.emergency_stop_active) return 'E-stop latched.'
+  if (tractor.stopUnconfirmed) return 'Stop not confirmed.'
   if (!state.value.authorized) return 'Not authorised: press Authorise.'
   return null
 })
@@ -420,6 +444,7 @@ const neutralLock = computed<string | null>(() =>
 const starterLock = computed<string | null>(() => {
   if (!state.value) return 'No state from the mower yet.'
   if (linkStale.value && !startBlockers.value.length) return 'Telemetry is stale.'
+  if (tractor.stopUnconfirmed) return 'Stop not confirmed.'
   return null
 })
 
@@ -667,6 +692,8 @@ const gpsAccuracy = ref<number | null>(null)
 const gpsHdop = ref<number | null>(null)
 const gpsSatellites = ref<number | null>(null)
 const gpsRtkStatus = ref<string | null>(null)
+// The whole position block, for the fix-freshness and heading read-out (PositionTrust).
+const navPosition = ref<Record<string, unknown> | null>(null)
 
 const hasGpsFix = computed(() => gpsLatitude.value !== null && gpsLongitude.value !== null)
 const gpsHdopDisplay = computed(() => (gpsHdop.value === null ? '--' : gpsHdop.value.toFixed(2)))
@@ -678,6 +705,7 @@ const gpsAccuracySummary = computed(() => {
 })
 
 function applyNavigation(data: any) {
+  navPosition.value = data?.position && typeof data.position === 'object' ? data.position : null
   const lat = data?.position?.latitude
   const lon = data?.position?.longitude
   if (typeof lat === 'number' && typeof lon === 'number') {
@@ -746,6 +774,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .tractor-view { padding: 0; min-width: 0; }
+.stop-banner { margin-bottom: var(--space-md); }
 .page-header { margin-bottom: var(--space-md); }
 .page-header h1 { margin-bottom: var(--space-xs); }
 .page-header p { margin: 0; }

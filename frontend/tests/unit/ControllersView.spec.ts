@@ -272,13 +272,14 @@ describe('ControllersView', () => {
       await mountPage(controllersExample('sim-ok'))
       expect(text('power-ch-3')).toContain('12.60 V')
       expect(text('power-ch-3')).toContain('Simulated')
-      expect(text('power-ch-1-why')).toBe('Nothing is wired to this channel.')
+      expect(text('power-ch-1-why')).toContain('Nothing is wired to this channel.')
       expect(text('power-ch-2')).toContain('Not wired')
     })
 
     it('an unavailable battery shows its reason, not zeros', async () => {
       await mountPage(controllersExample('sim-ok'), powerExamples()[1])
-      expect(text('power-ch-3-why')).toBe('The sensor manager has not been started.')
+      expect(text('power-ch-3-why')).toContain('Not available')
+      expect(text('power-ch-3-why')).toContain('The sensor manager has not been started.')
       expect(text('power-ch-3')).toContain('Unavailable')
       expect(text('power-ch-3')).not.toMatch(/0\.00 V/)
     })

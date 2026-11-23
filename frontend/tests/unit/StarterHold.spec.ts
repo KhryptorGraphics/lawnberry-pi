@@ -378,7 +378,7 @@ describe('StarterHold', () => {
 
     it('says what "Mark engine off" does and does not do', async () => {
       mountHold()
-      expect(wrapper!.text()).toContain('No engine-kill output is wired yet')
+      expect(wrapper!.text()).toContain('Nothing can stop the engine from software')
       await wrapper!.get('[data-testid="engine-off"]').trigger('click')
       expect(wrapper!.emitted('engine-off')).toHaveLength(1)
     })

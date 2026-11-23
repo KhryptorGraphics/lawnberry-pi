@@ -49,7 +49,13 @@
             </td>
           </template>
           <td v-else class="why" colspan="4" :data-testid="`power-ch-${row.channel.channel}-why`">
-            {{ row.channel.detail ?? 'No reading, and the backend gave no reason.' }}
+            <NotAvailable
+              compact
+              :kind="row.channel.state === 'unused' ? 'not-wired' : 'not-available'"
+              what="Reading"
+              :reason="row.channel.detail ?? 'No reading, and the backend gave no reason.'"
+              :action="row.channel.role === 'battery' ? 'Check the power sensor wiring and that the Pi I2C bus is enabled.' : null"
+            />
           </td>
         </tr>
       </tbody>
@@ -58,6 +64,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed } from 'vue'
 import type { PowerChannel, PowerChannels } from '@/types/controllers'
 import { formatNumber, powerChannelView, type Badge, type PowerChannelView } from '@/utils/controllerView'

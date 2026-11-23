@@ -28,6 +28,7 @@
         :engine="tractorEngine"
         :emergency-stop-active="tractorEmergencyStopActive"
         :moving="tractorMoving"
+        :engine-kill-output="tractorKillOutput"
       />
       <PowerCard
         v-else
@@ -149,6 +150,7 @@ const dataStreamText = ref('>>> INITIALIZING SYSTEM CONNECTION...')
 const tractorEngine = ref<'off' | 'starting' | 'running'>('off')
 const tractorEmergencyStopActive = ref(false)
 const tractorMoving = ref(false)
+const tractorKillOutput = ref<boolean | undefined>(undefined)
 
 // Preferences
 const preferences = usePreferencesStore()
@@ -1006,6 +1008,8 @@ function registerTelemetrySubscriptions() {
     tractorEngine.value = tractor.engine
     tractorEmergencyStopActive.value = tractor.emergency_stop_active
     tractorMoving.value = tractor.moving
+    tractorKillOutput.value =
+      typeof tractor.engine_kill_output === 'boolean' ? tractor.engine_kill_output : undefined
   })
 
   if (typeof window !== 'undefined') {

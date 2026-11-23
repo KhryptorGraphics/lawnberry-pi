@@ -86,13 +86,23 @@
           />
           <StatusBadge :tone="contact(row.key).tone" :text="contact(row.key).text" prefix="Contact" />
         </div>
-        <p class="t-muted t-small t-text">{{ outputs[row.key].detail }}</p>
+        <NotAvailable
+          v-if="notLive(row.key)"
+          compact
+          :kind="outputs[row.key].commanded === 'not_configured' ? 'not-configured' : 'not-wired'"
+          :what="row.label"
+          :reason="outputs[row.key].detail"
+          :action="RELAY_ACTION[outputs[row.key].commanded === 'not_configured' ? 'cfg' : 'wire']"
+          :data-testid="`relay-${controller.side}-${row.key}-na`"
+        />
+        <p v-else class="t-muted t-small t-text">{{ outputs[row.key].detail }}</p>
       </div>
     </section>
   </PanelCard>
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed } from 'vue'
 import type { ControllersStatus } from '@/types/controllers'
 import {
@@ -121,6 +131,15 @@ const OUTPUTS = [
 ] as const
 
 const outputs = computed(() => props.status.relays[props.controller.side])
+// An output that is not configured or not wired has no pin or no circuit behind it. The
+// reason is the backend's own sentence (an unassigned pin, a bus that is not enabled, ...).
+const notLive = (key: 'pto' | 'engine_stop') =>
+  ['not_configured', 'not_wired'].includes(outputs.value[key].commanded) ||
+  outputs.value[key].contact === 'not_wired'
+const RELAY_ACTION = {
+  cfg: 'Assign the relay GPIO pin in the controller config; the pins are an open decision.',
+  wire: 'Wire the relay, then say so in the controller config. Until then nothing here is real.',
+} as const
 const commanded = (key: 'pto' | 'engine_stop') => relayCommandedBadge(outputs.value[key].commanded)
 const contact = (key: 'pto' | 'engine_stop') => relayContactBadge(outputs.value[key].contact)
 

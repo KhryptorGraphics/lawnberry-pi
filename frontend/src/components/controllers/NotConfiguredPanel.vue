@@ -5,11 +5,12 @@
       <StatusBadge tone="unknown" text="Not configured" prefix="Heartbeat" />
     </header>
     <div class="t-panel__body">
-      <p class="t-text">
-        This backend cannot see the other controller until the settings below are made. Until then the peer,
-        the heartbeat and the failover state read "Not configured", and this page cannot tell whether the
-        other controller is alive.
-      </p>
+      <NotAvailable
+        kind="not-configured"
+        what="Controller link"
+        reason="This backend cannot see the other controller until the settings below are made. Until then the peer, the heartbeat and the failover state read &quot;Not configured&quot;, and this page cannot tell whether the other controller is alive."
+        action="Set the missing items below, then restart the backend at the mower."
+      />
       <section v-if="missing.length" class="t-sub" aria-labelledby="missing-title">
         <h3 id="missing-title" class="t-sub__title">Missing, as the backend reports it</h3>
         <ul class="t-list" data-testid="missing-list">
@@ -33,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed } from 'vue'
 import type { ControllersStatus } from '@/types/controllers'
 import StatusBadge from './StatusBadge.vue'

@@ -112,10 +112,14 @@
         >
           Mark engine off
         </button>
-        <p id="engine-off-note" class="hint">
-          Releases the starter, drops the blade and marks the engine off here. No engine-kill output is wired
-          yet: stop the real engine at the mower.
-        </p>
+        <NotAvailable
+          id="engine-off-note"
+          compact
+          kind="not-wired"
+          what="Engine-kill output"
+          reason="This releases the starter, drops the blade and marks the engine off here only. Nothing can stop the engine from software."
+          action="Stop the real engine at the mower."
+        />
         <p
           v-if="engineOffMessage"
           class="refusal"
@@ -137,6 +141,7 @@ import {
   tractorStarterStart,
   tractorStarterStop,
 } from '@/services/api'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { useTractorStore } from '@/stores/tractor'
 import type { CrankEndReason, TractorState } from '@/types/control'
 import type { InterlockRow } from '@/utils/tractorInterlocks'

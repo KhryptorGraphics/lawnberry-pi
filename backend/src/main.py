@@ -31,6 +31,7 @@ from .api.routers import recording as recording_router
 from .api.routers import schedules as schedules_router
 from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
+from .api.routers import teach as teach_router
 from .api.routers import telemetry as telemetry_router
 from .api.routers import tractor as tractor_router
 from .api.routers import weather as weather_router
@@ -57,6 +58,8 @@ from .scheduler.schedule_runner import get_schedule_runner
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
 from .services.navigation_service import NavigationService
+from .services.teach_quality import sensor_manager_provider
+from .services.teach_service import get_teach_service
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -234,6 +237,16 @@ async def lifespan(app: FastAPI):
         await get_history_recorder().start()
     except Exception:
         _log.exception("Job history recorder start failed")
+    # Teach-and-repeat only reads the GPS. A recording left active by the last
+    # run comes back paused; nothing samples until the operator resumes it.
+    try:
+        teach = get_teach_service()
+        teach.set_provider(
+            sensor_manager_provider(lambda: getattr(app.state, "sensor_manager", None))
+        )
+        await teach.startup()
+    except Exception:
+        _log.exception("Teach service start failed")
     await websocket_hub.start_telemetry_loop()
     yield
     # Shutdown. Park first, while the watchdog is still being fed: stopping the
@@ -255,6 +268,10 @@ async def lifespan(app: FastAPI):
         await get_history_recorder().stop()
     except Exception:
         _log.exception("Job history recorder stop failed")
+    try:
+        await get_teach_service().shutdown()
+    except Exception:
+        _log.exception("Teach service stop failed")
     await websocket_hub.stop_telemetry_loop()
     try:
         await get_controller_link_service().stop()
@@ -306,6 +323,7 @@ app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
 app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
+app.include_router(teach_router.router, prefix="/api/v2", tags=["teach"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])
 app.include_router(planning_router.router, prefix="/api/v2", tags=["planning"])
 app.include_router(schedules_router.router, prefix="/api/v2", tags=["schedules"])

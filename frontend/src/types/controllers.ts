@@ -61,7 +61,10 @@ export interface HeartbeatLink {
   state: HeartbeatStateValue
   detail: string
   missing: string[]
-  transport: 'halow' | 'ethernet' | null
+  /** wifi-bench is a bench test over WiFi, not a designed controller link. */
+  transport: 'halow' | 'ethernet' | 'wifi-bench' | null
+  /** false = bench test (wifi-bench); null while no transport is chosen. Absent on an older backend. */
+  designed_transport?: boolean | null
   local_address: string | null
   peer_address: string | null
   port: number | null
@@ -207,6 +210,7 @@ const HEARTBEAT: Shape = {
   detail: str,
   missing: strList,
   transport: strN,
+  designed_transport: boolN,
   local_address: strN,
   peer_address: strN,
   port: intN,

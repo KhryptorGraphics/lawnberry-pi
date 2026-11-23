@@ -17,6 +17,7 @@ storage and later upload to Thor training server.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import time
 import uuid
@@ -41,6 +42,31 @@ from ..models.mower_data_frame import (
 )
 
 logger = logging.getLogger(__name__)
+
+# IMUData field -> ImuReading attribute.
+_IMU_FIELDS = {
+    "roll": "roll",
+    "pitch": "pitch",
+    "yaw": "yaw",
+    "linear_accel_x": "accel_x",
+    "linear_accel_y": "accel_y",
+    "linear_accel_z": "accel_z",
+    "angular_vel_x": "gyro_x",
+    "angular_vel_y": "gyro_y",
+    "angular_vel_z": "gyro_z",
+}
+
+
+def _imu_block(imu: Any) -> IMUData:
+    """The IMU block of a frame, as read. A value the sensor did not give stays None.
+
+    Never 0.0: a zero roll/pitch/yaw reads as a level mower facing north, and a
+    recording cannot tell it from a real measurement. ``imu`` may be None (no reading).
+    """
+    return IMUData(
+        **{field: getattr(imu, source, None) for field, source in _IMU_FIELDS.items()},
+        calibration_status=getattr(imu, "calibration_status", None) or "unknown",
+    )
 
 
 class RecordingState:
@@ -331,6 +357,7 @@ class PerimeterRecordingService:
             mower_state=MowerState.PERIMETER_RECORDING,
             recording_name=self._current_session.name if self._current_session else "",
         )
+        frame.imu = _imu_block(None)  # nothing read yet: unknown, not zero
 
         # Capture sensor data concurrently
         tasks = []
@@ -359,7 +386,15 @@ class PerimeterRecordingService:
         autonomous AI inference loop see exactly the modalities the model was
         trained on. Safe to call when not recording.
         """
-        return await self._capture_frame()
+        frame = await self._capture_frame()
+        if frame is not None:
+            # The inference input vector is numeric and its model was trained on recordings
+            # that held 0.0 for a missing IMU value. Only this on-demand frame keeps that;
+            # recorded frames keep None (see _imu_block).
+            frame.imu = IMUData(
+                **{k: 0.0 if v is None else v for k, v in dataclasses.asdict(frame.imu).items()}
+            )
+        return frame
 
     async def _capture_sensor_data(self, frame: MowerDataFrame) -> None:
         """Capture GPS, IMU, ToF, and power data."""
@@ -382,19 +417,7 @@ class PerimeterRecordingService:
 
             # IMU
             if sensor_data.imu:
-                imu = sensor_data.imu
-                frame.imu = IMUData(
-                    roll=imu.roll or 0.0,
-                    pitch=imu.pitch or 0.0,
-                    yaw=imu.yaw or 0.0,
-                    linear_accel_x=imu.accel_x or 0.0,
-                    linear_accel_y=imu.accel_y or 0.0,
-                    linear_accel_z=imu.accel_z or 0.0,
-                    angular_vel_x=imu.gyro_x or 0.0,
-                    angular_vel_y=imu.gyro_y or 0.0,
-                    angular_vel_z=imu.gyro_z or 0.0,
-                    calibration_status=imu.calibration_status or "unknown",
-                )
+                frame.imu = _imu_block(sensor_data.imu)
 
             # ToF
             if sensor_data.tof_left or sensor_data.tof_right:

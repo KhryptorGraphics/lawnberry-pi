@@ -30,8 +30,15 @@
       >
         {{ clearing ? 'Clearing…' : 'Clear E-stop' }}
       </button>
+      <StopUnconfirmedBanner
+        v-if="tractor.stopUnconfirmed"
+        class="estop-unconfirmed"
+        compact
+        :outputs="tractor.stopUnconfirmedFor"
+        :detail="tractor.stopUnconfirmedDetail"
+      />
       <div
-        v-if="tractor.estopPartial"
+        v-else-if="tractor.estopPartial"
         class="estop-problem"
         role="alert"
         data-testid="estop-partial"
@@ -64,6 +71,15 @@
     </div>
     <div v-else-if="phase === 'sending'" class="estop-banner" role="status">
       <span class="estop-banner-text">Sending stop…</span>
+    </div>
+    <!-- Not latched, but a stop (revoke, stop-engine, a neutral that escalated) did not land. -->
+    <div v-else-if="phase === 'unconfirmed'" class="estop-banner estop-banner--fault">
+      <StopUnconfirmedBanner
+        class="estop-unconfirmed"
+        compact
+        :outputs="tractor.stopUnconfirmedFor"
+        :detail="tractor.stopUnconfirmedDetail"
+      />
     </div>
 
     <!-- Never disabled: not while busy, not while disconnected, not while latched. -->
@@ -109,6 +125,7 @@ import { useConfirmStore } from '@/stores/confirm'
 import { useToastStore } from '@/stores/toast'
 import { describeApiFailure } from '@/utils/apiError'
 import { CLEAR_BLOCKER_WORDS } from '@/utils/tractorInterlocks'
+import StopUnconfirmedBanner from '@/components/tractor/StopUnconfirmedBanner.vue'
 
 const tractor = useTractorStore()
 const confirm = useConfirmStore()
@@ -117,10 +134,11 @@ const clearing = ref(false)
 
 // An unconfirmed stop outranks everything: the operator must not read a latch
 // the backend never acknowledged.
-const phase = computed<'failed' | 'sending' | 'latched' | 'idle'>(() => {
+const phase = computed<'failed' | 'sending' | 'latched' | 'unconfirmed' | 'idle'>(() => {
   if (tractor.estopRequest === 'failed') return 'failed'
   if (tractor.estopRequest === 'sending') return 'sending'
   if (tractor.estopLatched === true) return 'latched'
+  if (tractor.stopUnconfirmed) return 'unconfirmed'
   return 'idle'
 })
 
@@ -128,6 +146,7 @@ const stateText = computed(() => {
   if (phase.value === 'failed') return 'Stop not confirmed'
   if (phase.value === 'sending') return 'Sending stop'
   if (phase.value === 'latched') return 'Emergency stop is latched'
+  if (phase.value === 'unconfirmed') return 'Stop not confirmed'
   return ''
 })
 
@@ -240,13 +259,22 @@ async function requestClear() {
 
 .estop-button {
   grid-area: estop;
+  /* One fixed box, whatever the font, the status pills or the stop state. A button
+     that changes size or position while it loads, or when a pill unfolds, can miss
+     a thumb and is never "stable" to a test (Orbitron swapping in took it from 115
+     to 130 px wide). The label is clipped to the box, not allowed to grow it. */
+  align-self: end;
+  justify-self: end;
+  box-sizing: border-box;
+  width: 132px;
+  height: var(--touch-estop);
+  overflow: hidden;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-sm);
-  min-height: var(--touch-estop);
-  min-width: 132px;
-  padding: 0 var(--space-md);
+  padding: 0 var(--space-sm);
   background: var(--status-fault);
   color: var(--text-on-accent);
   border: 2px solid var(--text-on-accent);
@@ -358,6 +386,11 @@ async function requestClear() {
   font-family: var(--font-sans);
   overflow-wrap: anywhere;
 }
+.estop-unconfirmed {
+  flex: 1 1 100%;
+  max-height: 30vh;
+  overflow-y: auto;
+}
 .estop-problem p { margin: 0; }
 .estop-problem-steps { margin: 0; padding-left: var(--space-lg); }
 .estop-problem-detail { color: var(--text-muted); font-size: var(--text-small); }
@@ -386,8 +419,7 @@ async function requestClear() {
 
 @media (max-width: 480px) {
   .estop-button {
-    min-width: 112px;
-    padding: 0 var(--space-sm);
+    width: 124px;
     font-size: 0.95rem;
     letter-spacing: 1px;
   }

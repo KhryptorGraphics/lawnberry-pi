@@ -90,7 +90,7 @@ describe('Manual Control with the backend state additions', () => {
     it('off, cranking and assumed running, never "running" as a fact', async () => {
       await mountView(withAdditions({ engine: 'running', engine_running: true, engine_state: 'assumed_running' }))
       expect(text('fact-engine')).toBe('assumed running, no engine sensor')
-      expect(text('engine-assumed')).toContain('Nothing can stop the engine from software')
+      expect(text('engine-kill-missing')).toContain('Nothing can stop the engine from software')
       wrapper!.unmount()
       await mountView(withAdditions({ engine: 'off', engine_state: 'off' }))
       expect(text('fact-engine')).toBe('off')

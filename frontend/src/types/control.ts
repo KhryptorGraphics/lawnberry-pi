@@ -114,6 +114,10 @@ export interface TractorState {
   keepalive_timeout_s?: number
   rest_s?: number
   rest_remaining_s?: number
+  /** GET /tractor/state only: a stop could not confirm every output (the `stop_confirmed` interlock). */
+  stop_unconfirmed?: boolean
+  /** The outputs that are not confirmed safe, e.g. ["left_lever"]. */
+  stop_unconfirmed_for?: string[]
 }
 
 // POST /tractor/{left-lever,right-lever,throttle,blade,stop-engine,emergency-stop,

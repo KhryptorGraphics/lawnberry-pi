@@ -279,7 +279,7 @@ describe('CoveragePreviewPanel', () => {
     await mountPanel()
     expect(byId('coverage-pattern').findAll('option')[1].attributes('disabled')).toBeDefined()
     expect(byId('coverage-unavailable-patterns').text()).toContain(
-      'the preview cannot compute this pattern'
+      'The preview cannot compute this pattern'
     )
   })
 
@@ -542,9 +542,8 @@ describe('PatternsCard', () => {
     expect(byId('pattern-serpentine-preview').text()).toBe('Can be previewed on the Maps page.')
     expect(byId('pattern-serpentine').text()).toContain('spacing_m (m): 0.1 to 5, default 0.54.')
     expect(byId('pattern-boustrophedon_shapely-missions').text()).toBe('Not used by missions.')
-    expect(byId('pattern-boustrophedon_shapely-preview').text()).toContain(
-      "Not available: The 'shapely' package"
-    )
+    expect(byId('pattern-boustrophedon_shapely-preview').text()).toContain('Not available')
+    expect(byId('pattern-boustrophedon_shapely-preview').text()).toContain("The 'shapely' package")
     expect(byId('patterns-unsupported').text()).toContain(
       'Not supported by the planner: headland_passes - The planner has no headland pass.'
     )

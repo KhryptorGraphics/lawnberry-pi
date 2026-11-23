@@ -69,7 +69,7 @@ describe('layoutPills (the 360 px collapse logic)', () => {
   })
 })
 
-function mountBar(opts: { narrow: boolean; controllers?: ReturnType<typeof summariseLink> | null; estop?: boolean | null }) {
+function mountBar(opts: { narrow: boolean; controllers?: ReturnType<typeof summariseLink> | null; estop?: boolean | null; extra?: Record<string, unknown> }) {
   vi.stubGlobal('matchMedia', (q: string) => ({
     matches: opts.narrow && q.includes('480'),
     media: q,
@@ -81,6 +81,8 @@ function mountBar(opts: { narrow: boolean; controllers?: ReturnType<typeof summa
     routes: [
       { path: '/', component: { template: '<div/>' } },
       { path: '/controllers', component: { template: '<div/>' } },
+      { path: '/planning', component: { template: '<div/>' } },
+      { path: '/diagnostics', component: { template: '<div/>' } },
     ],
   })
   return mount(StatusBar, {
@@ -90,6 +92,7 @@ function mountBar(opts: { narrow: boolean; controllers?: ReturnType<typeof summa
       estopLatched: opts.estop ?? false,
       freshness: { state: 'live', ageMs: 300, label: '0.3 s' },
       controllers: opts.controllers ?? null,
+      ...(opts.extra ?? {}),
     },
     global: { plugins: [router] },
   })
@@ -163,5 +166,43 @@ describe('StatusBar: controllers pill', () => {
   it('announces the controller state in the polite region', () => {
     const wrapper = mountBar({ narrow: false, controllers: lost })
     expect(wrapper.get('[role="status"]').text()).toContain('controllers Fault latched')
+  })
+})
+
+describe('StatusBar: due and diagnostics pills', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('neither exists while nothing is due and no service is faulted (or the count is not known)', () => {
+    for (const extra of [{}, { dueCount: 0, diagFaults: 0 }, { diagFaults: null }]) {
+      const w = mountBar({ narrow: true, extra })
+      expect(w.find('[data-testid="status-due"]').exists()).toBe(false)
+      expect(w.find('[data-testid="status-diag"]').exists()).toBe(false)
+    }
+  })
+
+  it('a due reminder is a warning pill that links to planning, and never folds on a phone', () => {
+    const w = mountBar({ narrow: true, extra: { dueCount: 2 } })
+    const pill = w.get('[data-testid="status-due"]')
+    expect(pill.attributes('data-tone')).toBe('warn')
+    expect(pill.text()).toContain('Due 2')
+    expect(pill.get('a').attributes('href')).toBe('/planning')
+    expect(pill.get('a').attributes('aria-label')).toBe('2 mowing reminders are due. Open planning.')
+  })
+
+  it('a service fault is a fault pill that names the services and links to diagnostics', () => {
+    const w = mountBar({ narrow: true, extra: { diagFaults: 1, diagNames: ['Camera'] } })
+    const pill = w.get('[data-testid="status-diag"]')
+    expect(pill.attributes('data-tone')).toBe('fault')
+    expect(pill.text()).toContain('1 fault')
+    expect(pill.get('a').attributes('href')).toBe('/diagnostics')
+    expect(pill.get('a').attributes('aria-label')).toBe('1 service reports a fault: Camera. Open diagnostics.')
+    expect(w.get('[role="status"]').text()).toContain('1 service fault')
+  })
+
+  it('a stop that is not confirmed outranks the latch in the E-stop pill', () => {
+    const w = mountBar({ narrow: true, estop: true, extra: { stopUnconfirmed: true } })
+    expect(w.get('[data-testid="status-estop"]').text()).toContain('Unconfirmed')
+    expect(w.get('[data-testid="status-estop"]').attributes('data-tone')).toBe('fault')
   })
 })

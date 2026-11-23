@@ -64,6 +64,15 @@
         <dd>
           <StatusBadge :tone="hb.tone" :text="hb.text" prefix="Heartbeat" />
           <span class="t-muted detail"> {{ status.heartbeat.detail }}</span>
+          <NotAvailable
+            v-if="status.heartbeat.designed_transport === false"
+            compact
+            kind="not-available"
+            what="Bench test, not the mower's link"
+            :reason="`The heartbeat runs over ${status.heartbeat.transport ?? 'a transport'} (WiFi), which is not a designed controller link.`"
+            action="Set the transport to halow or ethernet in config/controllers.yaml before relying on this link."
+            data-testid="heartbeat-bench"
+          />
         </dd>
 
         <dt>Counts</dt>
@@ -212,6 +221,7 @@ import {
 } from '@/utils/controllerView'
 import { formatAge } from '@/utils/freshness'
 import PanelCard from './PanelCard.vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{

@@ -106,6 +106,13 @@
             on the mower read them.
           </p>
 
+          <StoredSecrets
+            v-model="secretWrites.system"
+            group="system"
+            :secrets="secrets.system"
+            :unused-keys="UNUSED_SECRETS.system"
+          />
+
           <button
             class="btn btn-primary"
             :disabled="saving !== null"
@@ -215,6 +222,13 @@
             60-minute sessions.
           </p>
 
+          <StoredSecrets
+            v-model="secretWrites.security"
+            group="security"
+            :secrets="secrets.security"
+            :unused-keys="UNUSED_SECRETS.security"
+          />
+
           <button
             class="btn btn-primary"
             :disabled="saving !== null"
@@ -316,6 +330,13 @@
             if an older page saved them, but nothing validates or reads them.
           </p>
 
+          <StoredSecrets
+            v-model="secretWrites.remote"
+            group="remote"
+            :secrets="secrets.remote"
+            :unused-keys="UNUSED_SECRETS.remote"
+          />
+
           <button
             class="btn btn-primary"
             :disabled="saving !== null"
@@ -394,6 +415,13 @@
             <AppliesNote id="map-style-applies" :field="spec('maps', 'style')" :schema-state="schemaState" />
           </div>
 
+          <StoredSecrets
+            v-model="secretWrites.maps"
+            group="maps"
+            :secrets="secrets.maps"
+            :unused-keys="UNUSED_SECRETS.maps"
+          />
+
           <button
             class="btn btn-primary"
             :disabled="saving !== null"
@@ -443,6 +471,8 @@ import { usePreferencesStore } from '@/stores/preferences'
 import { failureMessage } from '@/utils/apiError'
 import AppliesNote from '@/components/settings/AppliesNote.vue'
 import GpsPolicyPanel from '@/components/settings/GpsPolicyPanel.vue'
+import StoredSecrets from '@/components/settings/StoredSecrets.vue'
+import { findSecrets, withSecretWrites, type SecretWrite, type StoredSecret } from '@/utils/secrets'
 import {
   rejection,
   schemaField,
@@ -601,7 +631,22 @@ const tabs = [
 const systemSettings = ref<{ ui: { unit_system: 'metric' | 'imperial' } }>({ ui: { unit_system: 'metric' } })
 const securitySettings = ref({ level: 'password_only' })
 const remoteSettings = ref({ provider: 'disabled', enabled: false })
-// `provider` is shown (a saved "google" is not used), never sent; `api_key` is never read or sent.
+// `provider` is shown (a saved "google" is not used), never sent.
+// Secrets a group holds come back masked ({configured, hint}); they are listed, and only one the
+// operator replaced or removed is ever sent. The rest are omitted, which the backend keeps.
+const emptyByGroup = <T,>(make: () => T): Record<Group, T> => ({ system: make(), security: make(), remote: make(), maps: make() })
+const secrets = ref(emptyByGroup<StoredSecret[]>(() => []))
+const secretWrites = ref(emptyByGroup<Record<string, SecretWrite>>(() => ({})))
+// Keys nothing reads (the backend's own schema says so): shown and removable, not replaceable.
+const UNUSED_SECRETS: Record<Group, Record<string, string>> = {
+  system: {},
+  security: {},
+  remote: {},
+  maps: {
+    api_key: 'Nothing uses this key: the maps load free and open imagery only. It can be removed.',
+    google_api_key: 'Nothing uses this key: the maps load free and open imagery only. It can be removed.',
+  },
+}
 const mapsSettings = ref({ provider: 'osm', style: 'satellite' })
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object'
@@ -641,12 +686,17 @@ watch(
   { immediate: true }
 )
 
+function applyGroup(group: Group, data: unknown) {
+  APPLY[group](data)
+  secrets.value[group] = findSecrets(data)
+}
+
 // Load settings
 async function loadAllSettings() {
   try {
     const groups: Group[] = ['system', 'security', 'remote', 'maps']
     const answers = await Promise.all(groups.map((g) => api.get(ENDPOINT[g])))
-    groups.forEach((g, i) => APPLY[g](answers[i]?.data))
+    groups.forEach((g, i) => applyGroup(g, answers[i]?.data))
     loadError.value = null
     toast.show('Settings loaded', 'info', 2000)
   } catch (error) {
@@ -662,7 +712,7 @@ async function saveGroup(group: Group) {
   saveState.value = { ...saveState.value, [group]: undefined }
   fieldErrors.value = { ...fieldErrors.value, [group]: undefined }
   try {
-    await api.put(ENDPOINT[group], PAYLOAD[group]())
+    await api.put(ENDPOINT[group], withSecretWrites(PAYLOAD[group](), secretWrites.value[group]))
   } catch (error) {
     const r = rejection(error, 'Not saved', SHOWN[group])
     fieldErrors.value = { ...fieldErrors.value, [group]: r }
@@ -671,7 +721,8 @@ async function saveGroup(group: Group) {
     return
   }
   try {
-    APPLY[group]((await api.get(ENDPOINT[group])).data)
+    secretWrites.value[group] = {}
+    applyGroup(group, (await api.get(ENDPOINT[group])).data)
     saveState.value = { ...saveState.value, [group]: { ok: 'Saved. The fields show what the backend now holds.' } }
   } catch (error) {
     saveState.value = {

@@ -44,7 +44,7 @@
             <dt>Preview</dt>
             <dd :data-testid="`pattern-${p.id}-preview`">
               <template v-if="canPreview(p)">Can be previewed on the Maps page.</template>
-              <template v-else-if="!p.available">Not available: {{ p.reason || 'no reason given.' }}</template>
+              <NotAvailable v-else-if="!p.available" compact kind="not-available" what="Preview" :reason="p.reason || 'No reason given.'" />
               <template v-else>The preview cannot compute this pattern.</template>
             </dd>
             <dt>Parameters</dt>
@@ -79,6 +79,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { onMounted, ref } from 'vue'
 import { failureMessage } from '@/utils/apiError'
 import {

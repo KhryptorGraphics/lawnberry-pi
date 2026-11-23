@@ -6,10 +6,15 @@
     </div>
     <div class="card-content power-content">
       <!-- No reading is not zero: the card says so and why, instead of 0.0% and 0.0V. -->
-      <div v-if="!reading.available" class="no-reading" data-testid="battery-unavailable">
-        <p class="no-reading__lead">No battery reading.</p>
-        <p class="no-reading__detail">{{ reading.detail }}</p>
-      </div>
+      <NotAvailable
+        v-if="!reading.available"
+        class="no-reading"
+        kind="not-available"
+        what="Battery reading"
+        :reason="reading.detail"
+        action="Check the power sensor wiring and that the I2C bus is enabled on the controller."
+        data-testid="battery-unavailable"
+      />
       <template v-else>
         <div class="battery-panel">
           <div class="battery-shell">
@@ -44,6 +49,7 @@
 
 <script setup lang="ts">
 import StatusBadge from '@/components/controllers/StatusBadge.vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import type { Tone } from '@/utils/controllerView'
 
 // What the card knows about the reading itself: is there one, how far to trust
@@ -270,19 +276,8 @@ defineProps<{
 
 .no-reading {
   flex: 1;
-  min-width: 0;
-  padding: var(--space-sm) var(--space-md);
-  border: 1px dashed var(--status-unknown);
-  border-radius: var(--radius-md);
-  color: var(--text);
 }
 
-.no-reading__lead {
-  margin: 0 0 var(--space-xs);
-  font-weight: 700;
-}
-
-.no-reading__detail,
 .reading-note {
   margin: 0;
   overflow-wrap: anywhere;

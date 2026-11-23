@@ -135,7 +135,7 @@ const MAPS: FieldSpec[] = [
     'api_key',
     'string_or_null',
     'stored_only',
-    'Only the deprecated Google provider path uses it (MissionMap.vue loadGoogleMapsApi); open imagery needs no key.',
+    'Only the deprecated Google provider path uses it (MissionMap.vue loadGoogleMapsApi); open imagery needs no key. Never returned: GET answers {"configured": bool, "hint": last 4 characters or null}; a write that omits it, or sends null, "" or that object, keeps the stored key; {"clear": true} removes it.',
     { default: null }
   ),
 ]
@@ -409,4 +409,55 @@ function schema() {
     groups: out,
     note: 'Keys not listed are stored as sent but nothing validates or reads them. applies: immediately = read again without a restart; on_restart = read once at startup; stored_only = saved, but nothing acts on it.',
   }
+}
+
+// --- secrets: backend/src/core/log_redaction.py (mask_secrets, keep_secrets) -----------------
+const SECRET_NAME =
+  /password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|auth[_-]?key|credential|psk/i
+const HINT_MIN_LENGTH = 12
+const HINT_PREFIX = '…'
+const emptyValue = (v: unknown) =>
+  v === null || v === undefined || v === '' ||
+  (Array.isArray(v) && v.length === 0) ||
+  (isObject(v) && Object.keys(v).length === 0)
+
+/** mask_secrets(): every secret becomes {"configured": bool, "hint": str | null}. */
+export function maskSecrets(data: unknown): unknown {
+  if (Array.isArray(data)) return data.map(maskSecrets)
+  if (!isObject(data)) return data
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(data)) {
+    out[k] = SECRET_NAME.test(k)
+      ? {
+          configured: !emptyValue(v),
+          hint: typeof v === 'string' && v.length >= HINT_MIN_LENGTH ? HINT_PREFIX + v.slice(-4) : null,
+        }
+      : maskSecrets(v)
+  }
+  return out
+}
+
+function keepsStored(value: unknown): boolean {
+  if (value === null || value === undefined) return true
+  if (typeof value === 'string') {
+    const text = value.trim()
+    return !text || text.startsWith(HINT_PREFIX) || !text.replace(/^[*•]+|[*•]+$/g, '')
+  }
+  return isObject(value) && 'configured' in value && value.clear !== true
+}
+
+/** keep_secrets(): an omitted, empty or masked secret is the stored one; {"clear": true} removes it. */
+export function keepSecrets(stored: unknown, incoming: Record<string, unknown>): Record<string, unknown> {
+  const old = isObject(stored) ? stored : {}
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(incoming)) {
+    if (!SECRET_NAME.test(key)) out[key] = isObject(value) ? keepSecrets(old[key], value) : value
+    else if (isObject(value) && value.clear === true) out[key] = null
+    else if (keepsStored(value)) out[key] = old[key]
+    else out[key] = value
+  }
+  for (const [key, value] of Object.entries(old)) {
+    if (!(key in out) && SECRET_NAME.test(key)) out[key] = value
+  }
+  return out
 }

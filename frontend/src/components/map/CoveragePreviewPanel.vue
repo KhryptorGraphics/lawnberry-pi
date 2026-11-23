@@ -90,7 +90,12 @@
         </div>
         <ul v-if="unavailable.length" class="t-list t-muted t-small" data-testid="coverage-unavailable-patterns">
           <li v-for="p in unavailable" :key="p.id">
-            Not available: {{ p.name }} - {{ p.reason || 'the preview cannot compute this pattern.' }}
+            <NotAvailable
+              compact
+              kind="not-available"
+              :what="p.name"
+              :reason="p.reason || 'The preview cannot compute this pattern.'"
+            />
           </li>
         </ul>
 
@@ -248,6 +253,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useMapStore } from '@/stores/map'

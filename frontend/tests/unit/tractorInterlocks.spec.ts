@@ -63,3 +63,21 @@ describe('deriveInterlocks', () => {
     )
   })
 })
+
+// Plan 06 section 12: the backend's own sentences for an unassigned relay pin and a missing
+// I2C bus reach the operator as sent, and block what the backend says they block.
+describe('interlocksFromBackend: wiring reasons', () => {
+  it('relay_pins and servo_bus keep the backend detail and their blocks', async () => {
+    const { interlocksFromBackend, unmet } = await import('@/utils/tractorInterlocks')
+    const rows = interlocksFromBackend([
+      { id: 'relay_pins', label: 'Relay pins assigned', state: 'unmet', blocks: ['starter', 'blade_on'], detail: 'starter relay pin not assigned — see docs/tractor-platform.md open decisions' },
+      { id: 'servo_bus', label: 'Servo bus present', state: 'unmet', blocks: ['levers', 'throttle'], detail: 'I2C bus 1 is not enabled on this computer: the servo board cannot be reached, so lever and throttle commands are refused' },
+      { id: 'relay_pins_sim', label: 'Relay pins assigned', state: 'inactive', blocks: [], detail: 'starter, blade relay pins not assigned (simulation)' },
+    ] as any)
+    expect(rows[0]).toMatchObject({ ok: false, why: expect.stringContaining('starter relay pin not assigned') })
+    expect(rows[1]).toMatchObject({ ok: false, why: expect.stringContaining('I2C bus 1 is not enabled') })
+    expect(rows[2]).toMatchObject({ ok: null, inactive: true })
+    expect(unmet(rows, 'start').map((r) => r.id)).toContain('relay_pins')
+    expect(unmet(rows, 'drive').map((r) => r.id)).toContain('servo_bus')
+  })
+})

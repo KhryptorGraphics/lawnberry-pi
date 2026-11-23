@@ -38,11 +38,15 @@
         :waypoints="missionStore.waypoints"
         :mower-position="mowerPosition"
         :follow-mower="followMower"
+        :planned-path="plannedPath"
         @add-waypoint="handleAddWaypoint"
         @update-waypoint="handleUpdateWaypoint"
         @remove-waypoint="handleRemoveWaypoint"
       />
     </div>
+    <PositionTrust class="mission-trust" :position="navPosition" />
+    <!-- The same read-only coverage preview as the Maps page: it plans and draws, it starts nothing. -->
+    <CoveragePreviewPanel class="mission-preview" :unsaved="mapStore.hasUnsavedChanges" @path="plannedPath = $event" />
     <MissionWaypointList />
 
     <section class="card mission-panel" :class="{ 'mission-panel--live': missionIsLive }" aria-labelledby="mission-title">
@@ -243,6 +247,8 @@ import {
 import { useMapStore } from '@/stores/map';
 import { useToastStore } from '@/stores/toast';
 import { useConfirmStore } from '@/stores/confirm';
+import PositionTrust from '@/components/ui/PositionTrust.vue';
+import CoveragePreviewPanel from '@/components/map/CoveragePreviewPanel.vue';
 import { useWebSocket } from '@/services/websocket';
 
 const missionStore = useMissionStore();
@@ -250,6 +256,9 @@ const tractor = useTractorStore();
 const mapStore = useMapStore();
 const toast = useToastStore();
 const confirmStore = useConfirmStore();
+// The latest position block: fix freshness and heading with its source or reason.
+const navPosition = ref<Record<string, unknown> | null>(null);
+const plannedPath = ref<Array<[number, number]>>([]);
 const telemetrySocket = useWebSocket('telemetry');
 
 const missionMapRef = ref<any>(null);
@@ -290,6 +299,7 @@ onMounted(async () => {
     navigationHandler = (payload: any) => {
       if (componentDestroyed) return;
       const pos = payload?.position;
+      navPosition.value = pos && typeof pos === 'object' ? pos : null;
       const lat = Number(pos?.latitude);
       const lon = Number(pos?.longitude);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
@@ -312,6 +322,7 @@ onMounted(async () => {
       const res = await fetch('/api/v2/dashboard/telemetry', { headers: { 'Cache-Control': 'no-cache' } })
       if (!res.ok) return
       const data = await res.json()
+      navPosition.value = data?.position && typeof data.position === 'object' ? data.position : null
       const lat = Number(data?.position?.latitude)
       const lon = Number(data?.position?.longitude)
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
@@ -558,4 +569,6 @@ const abortMission = async () => {
   .map-toolbar .btn { width: auto; margin-bottom: 0; }
   .create .btn { width: 100%; align-self: stretch; margin-bottom: 0; }
 }
+.mission-trust { margin: var(--space-sm) 0; }
+.mission-preview { margin: var(--space-md) 0; }
 </style>

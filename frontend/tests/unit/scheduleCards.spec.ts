@@ -466,9 +466,9 @@ describe('WeatherCard', () => {
     )
     const w = mount(WeatherCard)
     await flushPromises()
-    expect(w.get('[data-testid="weather-unavailable"]').text()).toBe(
-      'Weather not available. No temperature, humidity or pressure reading is available.'
-    )
+    const na = w.get('[data-testid="weather-unavailable"]').text()
+    expect(na).toContain('Not available')
+    expect(na).toContain('No temperature, humidity or pressure reading is available.')
     expect(w.find('[data-testid="weather-readings"]').exists()).toBe(false)
     expect(w.find('[data-testid="advice-value"]').exists()).toBe(false)
     expect(w.get('[data-testid="weather-note"]').text()).toContain(PROVIDES_NOTE)
@@ -525,7 +525,7 @@ describe('WeatherCard', () => {
     answerWith({ source: 'bme280', temperature_c: 22.3 })
     const w = mount(WeatherCard)
     await flushPromises()
-    expect(w.get('[data-testid="weather-unavailable"]').text()).toContain('Weather not available.')
+    expect(w.get('[data-testid="weather-unavailable"]').text()).toContain('Not available')
   })
 
   it('no answer is an error with Retry', async () => {

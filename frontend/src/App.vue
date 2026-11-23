@@ -66,7 +66,7 @@
     <CommandPalette />
 
     <!--
-      The dock is sticky to the bottom of the viewport on every route and sits
+      The dock is fixed to the bottom of the viewport on every route and sits
       above every menu and modal (--z-dock), so the E-stop is never covered.
     -->
     <footer
@@ -78,8 +78,12 @@
           :connection="systemStore.connectionStatus"
           :data-mode="systemStore.dataMode"
           :estop-latched="tractorStore.estopLatched"
+          :stop-unconfirmed="tractorStore.stopUnconfirmed"
           :freshness="freshness"
           :controllers="controllersStore.summary"
+          :due-count="dueCount"
+          :diag-faults="diagnostics.faults.value"
+          :diag-names="diagnostics.names.value"
         />
         <EStopControl />
       </div>
@@ -103,6 +107,7 @@ import StatusBar from './components/shell/StatusBar.vue'
 import EStopControl from './components/shell/EStopControl.vue'
 import DueBanner from './components/shell/DueBanner.vue'
 import { useSchedulesStore } from './stores/schedules'
+import { useDiagnosticsFaults } from './composables/useDiagnosticsFaults'
 import { NAV_ITEMS } from './router/nav'
 import { telemetryFreshness } from './utils/freshness'
 import logoUrl from '@/assets/logo.webp'
@@ -114,6 +119,9 @@ const controllersStore = useControllersStore()
 const preferencesStore = usePreferencesStore()
 // Polls GET /schedules/due for the "due" banner. Reads only; it starts nothing.
 const schedulesStore = useSchedulesStore()
+const dueCount = computed(() => schedulesStore.due.filter((i) => i.status === 'due').length)
+// Service faults for the status bar (GET /diagnostics/summary, read only).
+const diagnostics = useDiagnosticsFaults()
 const navOpen = ref(false)
 
 // Overlays stop above the dock (see --dock-height users); its height changes
@@ -229,9 +237,11 @@ onBeforeUnmount(() => {
   color: var(--text-signal);
   font-family: var(--font-mono);
   position: relative;
-  /* clip, not hidden: hidden would turn this into the scroll container and
-     break the sticky dock. */
+  /* clip, not hidden: hidden would turn this into the scroll container. */
   overflow-x: clip;
+  /* The dock is fixed (below), so the page keeps clear of it: --dock-height is
+     measured from the real dock (see the ResizeObserver in the script). */
+  padding-bottom: var(--dock-height);
 }
 
 .retro-grid-bg {
@@ -480,7 +490,13 @@ onBeforeUnmount(() => {
 }
 
 .app-dock {
-  position: sticky;
+  /* Fixed to the viewport, not sticky: a sticky dock is bounded by .retro-app's
+     bottom edge, which is a fractional length that moves with the page, so at the
+     end of a long page (Maps is 5600 px tall at 360 px) the E-stop sat 0.45 px up
+     and moved with any content change. Fixed depends on the viewport alone. */
+  position: fixed;
+  left: 0;
+  right: 0;
   bottom: 0;
   z-index: var(--z-dock);
   background: var(--surface-chrome);
@@ -507,7 +523,9 @@ onBeforeUnmount(() => {
   grid-template-areas:
     'banner banner'
     'status estop';
-  align-items: center;
+  /* End, not center: the E-stop stays on the bottom edge of the dock whatever
+     height the status pills take, so its box never moves when a pill unfolds. */
+  align-items: end;
   gap: var(--space-sm) var(--space-md);
   padding: var(--space-sm) var(--space-md);
   padding-left: max(var(--space-md), env(safe-area-inset-left));

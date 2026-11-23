@@ -163,15 +163,13 @@
 
         <section class="t-sub" aria-labelledby="gps-rtk-title" data-testid="gps-rtk">
           <h4 id="gps-rtk-title" class="t-sub__title">The receiver now</h4>
-          <div
+          <NotAvailable
             v-if="systemStore.dataMode === 'sim'"
-            class="t-alert"
-            data-tone="sim"
+            kind="simulated"
+            what="GPS data"
+            reason="SIM_MODE is on: this reading comes from the simulator, not from the receiver."
             data-testid="gps-rtk-sim"
-          >
-            <StatusBadge tone="sim" text="Simulated" prefix="GPS data" />
-            <p class="t-text">SIM_MODE is on: this reading comes from the simulator, not from the receiver.</p>
-          </div>
+          />
           <p v-else-if="systemStore.dataMode === 'unknown'" class="t-muted t-small t-text" data-testid="gps-rtk-mode-unknown">
             Not known yet whether this reading is simulated or from the receiver.
           </p>
@@ -218,6 +216,7 @@
 </template>
 
 <script setup lang="ts">
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useApiService } from '@/services/api'
 import { failureMessage } from '@/utils/apiError'
