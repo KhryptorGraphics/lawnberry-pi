@@ -60,7 +60,10 @@ class GpsReading(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     altitude: float | None = None
-    accuracy: float | None = None  # meters
+    accuracy: float | None = None  # meters; None = unknown (never derived from HDOP)
+    # Where ``accuracy`` came from: "gst" (the receiver's own estimate), "assumed_rtk" (a
+    # typical figure for the RTK state, not a measurement) or "unknown" (no figure).
+    accuracy_source: str | None = None
     heading: float | None = None  # degrees
     speed: float | None = None  # m/s
     satellites: int | None = None

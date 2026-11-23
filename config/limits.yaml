@@ -34,9 +34,27 @@ fix_loss_window_s: 30.0
 # mission holds neutral, then pauses (and refuses to start / resume). A saved, enabled
 # GPS policy (Settings > GPS policy) overrides this and sensor_loss_grace_s for the
 # position; it never loosens position_max_age_s, heading_max_age_s or fix_holdoff_s.
-# Same as the policy's shipped default so the unsaved state matches what Settings shows;
-# RTK work wants far less (1.0 or better), the policy is where the operator sets it.
-position_max_accuracy_m: 5.0
+# Capped at 2.0 m in code (nav/fix_limits.py MAX_ACCURACY_CAP_M) for both this key and the
+# policy: the policy's old 50 m bound switched the gate off on a machine with blades.
+# The accuracy limit only tightens the gate; it never admits a non-RTK fix (next key).
+position_max_accuracy_m: 2.0
+# The fix type autonomous motion (missions and the AI loop) requires: rtk_fixed (default)
+# or rtk_float. Anything else here means rtk_fixed. DGPS, single-point, no fix and an
+# unknown type are a MISSING position whatever accuracy they report: review 4 drove a
+# single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
+autonomy_min_fix: rtk_fixed
+# Per-tick containment (missions and the AI loop): the RTK position must be this far
+# inside the saved boundary and outside every exclusion zone, or the E-stop latches. Half
+# a metre is roughly the deck's half width plus one 5 Hz tick at full speed (0.16 m). The
+# start check refuses a mission whose path comes inside the same margin.
+geofence_margin_m: 0.5
+# Levers held neutral for a lost fix or heading this long: the blade is disengaged too.
+# Longer than a one-epoch GPS dropout, so the PTO clutch is not cycled by every blip.
+hold_blade_off_s: 3.0
+# A heading whose 1-sigma uncertainty is above this is a missing heading (levers neutral,
+# pause after sensor_loss_grace_s). 8 degrees is 14 cm of cross-track per metre driven;
+# a GPS course is accepted at 5, an offset aged 5 min at the assumed drift reaches 5.
+heading_max_uncertainty_deg: 8.0
 # Rate at which NavigationService.start_sensor_feed reads GPS and IMU for navigation,
 # independent of any telemetry client. Above 1 / heading_max_age_s with a wide margin.
 nav_feed_hz: 5.0
@@ -69,7 +87,18 @@ heading_course_gap_s: 2.0
 heading_course_hold_s: 10.0
 # RTK never claimed better than this, whatever the receiver reports.
 heading_fixed_accuracy_floor_m: 0.03
-heading_float_accuracy_floor_m: 0.20
+# RTK float gives NO course unless allowed here: its error wanders by decimetres over tens
+# of seconds, and review 4 (sim4_estimator.py) measured 17-42% of float runs more than
+# 10 degrees off while 5 was reported. When allowed it is never trusted under 0.5 m
+# (5.7 m of straight travel for a 5 degree course).
+heading_course_allow_float: false
+heading_float_accuracy_floor_m: 0.5
+# Only commanded FORWARD motion yields a course; reverse is off unless allowed.
+heading_course_allow_reverse: false
+# The chord must cover at least this share of the distance the levers commanded
+# (lever x 0.8 m/s, NavigationService.max_speed, UNCALIBRATED): a stuck mower whose fix
+# creeps is not a course. Lower it if the real mower is much slower than the lever says.
+heading_course_min_progress_ratio: 0.5
 # IMU: silence longer than imu_gap_s, a yaw faster than imu_max_rate_dps, or a changed
 # reference means it may have restarted: the learned offset is dropped.
 heading_imu_gap_s: 2.0
@@ -87,6 +116,10 @@ heading_offset_min_samples: 3
 heading_offset_window_s: 60.0
 # Without a GPS-course refresh for this long the offset expires (drift).
 heading_offset_max_age_s: 300.0
+# ...and after this much commanded DRIVING without one. Review 4 (sim6_drift.py) measured
+# 1-6 deg/min of gyro drift: 5-30 degrees at 300 s, 1-6 at 60 s. Standing still does not
+# count, so a mower parked for minutes can still start.
+heading_offset_max_age_moving_s: 60.0
 # A course this far from the fused heading is an outlier; this many in a row drop the offset.
 heading_offset_disagree_deg: 20.0
 heading_offset_reject_limit: 3

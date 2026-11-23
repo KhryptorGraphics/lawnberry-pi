@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..models.mission import MissionReason
+from ..models.mission import MissionReason, MissionWaypoint
 from ..nav.zone_coverage import waypoints_from_map_config
 from .mission_service import MissionRefused, get_mission_service
 from .navigation_service import NavigationService
@@ -44,12 +44,22 @@ class AutonomyService:
             "reason": getattr(exc, "reason", None),
         }
 
-    async def start(self, zone_ids: list[str] | None = None) -> dict[str, Any]:
-        """Begin an autonomous mowing run over the selected (or all) zones.
+    async def start(
+        self,
+        zone_ids: list[str] | None = None,
+        waypoints: Any = None,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Begin an autonomous run: a coverage mow of the selected (or all) zones, or,
+        when ``waypoints`` is given (a taught path's, as saved in its planning job), that
+        path exactly. ``waypoints`` that is not None is never replaced by a coverage
+        path: empty or malformed, the start is refused.
 
-        Refused while this service's own run is running or paused (a double
-        click must not create a second mission), and by the mission service
-        while anything else is driving.
+        Either way the run is a mission started by ``MissionService.start_mission``,
+        with every gate it has (E-stop, one driver, authorisation, engine running, RTK
+        position, heading, boundary and exclusions on every leg). Refused while this
+        service's own run is running or paused (a double click must not create a
+        second mission), and by the mission service while anything else is driving.
         """
         mission_service = self._mission_service()
         own = mission_service.mission_statuses.get(self._mission_id or "")
@@ -61,9 +71,14 @@ class AutonomyService:
             return self._rejected(self._mission_id, (await self.status())["mode"], refusal)
         mission = None
         try:
-            waypoints = waypoints_from_map_config(zone_ids)
+            if waypoints is None:
+                waypoints, name = waypoints_from_map_config(zone_ids), "autonomous-mow"
+            elif not isinstance(waypoints, list):
+                raise ValueError("The job's waypoints are not a list.")
+            else:
+                waypoints = [MissionWaypoint.model_validate(w) for w in waypoints]
             mission = await mission_service.create_mission(
-                name="autonomous-mow", waypoints=waypoints
+                name=name or "taught-path", waypoints=waypoints
             )
             await mission_service.start_mission(mission.id)
         except ValueError as exc:  # refused, e.g. E-stop latched, or no waypoints

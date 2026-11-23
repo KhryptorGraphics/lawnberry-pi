@@ -1178,8 +1178,9 @@ Rules read from the code, not invented:
 - The dashboard's map store keeps ONE boundary (`boundary_zone`; with several it shows the last
   and writes only that one back on its next save). A second, non-overlapping taught boundary
   would therefore be dropped by the next map-editor save. That is the dashboard's rule.
-- The zone is written with the map router's `get_map_configuration()` and its persistence helper
-  `_save_config()`, then read back to confirm. The public `PUT /api/v2/map/configuration` handler
+- The zone is written with the map router's `get_map_configuration()` and its public
+  `save_config()`, which raises `OSError` when the file cannot be written (the route's own
+  `_save_config()` swallows that, so teach no longer uses it). The public `PUT /api/v2/map/configuration` handler
   is **not** used: where shapely is installed its overlap rule (`_find_overlaps`) rejects any
   exclusion that lies inside a boundary with `GEOMETRY_OVERLAP`, i.e. every valid exclusion.
 
@@ -1253,45 +1254,63 @@ HTTP 200:
 ]
 ```
 
-**What the existing starts do with it:**
+The job file is written with `planning.save_jobs()` (public; raises `OSError` on a failed
+write) after `planning.load_jobs()`.
 
-- `POST /api/v2/planning/jobs/{id}/start` (the planning start) **refuses it and nothing
-  moves.** That route can only run a coverage mow of the job's `zones`
-  (`AutonomyService.start(zone_ids)`); a planning job cannot carry an explicit path today. The
-  job's `zones` holds the token `teach-path:<recording_id>`, which matches no map zone, so the
-  start finds no waypoints and answers `rejected`. (With an empty `zones` the same route would
-  mow every boundary with the blade on; the token prevents that.) Real output:
+**Starting it (changed 2026-11-23):**
 
-```http
-POST /api/v2/planning/jobs/teach-20261123T000113-419d25/start
-```
+- `POST /api/v2/planning/jobs/{id}/start` **drives the taught path.** A job that carries a
+  `waypoints` key is started as that path: `planning_job_action` passes `job["waypoints"]` and
+  the job's name to `AutonomyService.start(zone_ids, waypoints=..., name=...)`, which builds
+  `MissionWaypoint`s from them and calls the existing `MissionService.create_mission` +
+  `start_mission`. No gate was added or bypassed: the start is refused, with the mission
+  service's own reason, when the E-stop is latched (`estop`), something else is driving
+  (`another_mission_active`), the tractor is not authorised (`not_authorized`), the engine is
+  not marked running (`engine_not_running`), the position is not RTK fixed
+  (`position_unavailable`), there is no valid heading (`heading_unavailable`), or any leg
+  (including the transit from where the mower is to the first waypoint) leaves the saved
+  boundary less the 0.5 m containment margin or touches an exclusion zone (`geofence`). While
+  it drives, the per-tick fence, the fix gate and the blade-off-on-hold rule apply as for any
+  mission (`docs/heading-and-fix-rules.md`). Blade off, speed 50, as saved.
+- `waypoints` present but empty, null, not a list, or not `MissionWaypoint`-shaped, or a
+  `kind: taught_path` job that has lost its `waypoints` key: the start is `rejected`. A path
+  job never falls back to a coverage mow of `zones` (the `teach-path:<id>` token in `zones` is
+  kept as a second guard for anything that reads only `zones`).
+- A refused start leaves no mission behind and leaves the job's `status` as it was;
+  `last_action` records the reason. Pause, resume and cancel are the planning job's usual
+  actions.
+- `POST /api/v2/missions/create` + `POST /api/v2/missions/{id}/start` with the job's waypoints
+  still works and is the same gated start.
+- Missions live in memory: the mission is gone after a backend restart, the job is not.
+- Nothing else starts a job: schedules only remind (`api/routers/schedules.py`), and
+  `POST /api/v2/navigation/start` takes zones only. The planning start route is the one
+  caller that passes waypoints.
+- **The margin:** the review at save checks the path against the boundary as drawn; the
+  mission start checks it against the boundary shrunk by `geofence_margin_m` (0.5 m). A path
+  taught within half a metre of the boundary therefore saves and is then refused at start with
+  `geofence` (refused, not latched: nothing moves). Teach the path at least 0.5 m inside, or
+  lower the margin. The review does not warn about this yet.
 
-HTTP 200 (excerpt: autonomy):
+The `autonomy` part of the answer to an accepted start (shape as asserted in the SIM test
+`tests/unit/test_nav_sim_scenarios.py`; the id is a UUID):
+
 ```json
 {
   "autonomy": {
-    "status": "rejected",
-    "mode": "idle",
-    "mission_id": null,
-    "detail": "A mission needs at least one waypoint.",
-    "reason": null
+    "status": "started",
+    "mode": "autonomous",
+    "mission_id": "<uuid>",
+    "waypoint_count": 3
   }
 }
 ```
 
-- `POST /api/v2/missions/create` with `{"name": job.name, "waypoints": job.waypoints}` followed
-  by `POST /api/v2/missions/{id}/start` **can run it today**, with every existing gate: E-stop,
-  one driver at a time, authorisation, engine running, position and heading fix, and the
-  boundary / exclusion check of every leg including the transit from where the mower is to the
-  first waypoint. `waypoints` is exactly the `MissionWaypoint` shape, blade off, speed 50.
-  Missions live in memory: the mission is gone after a backend restart, the job is not.
-- The mission start gate refuses any mission when no boundary is saved, which is why
-  `no_boundary` blocks saving a path.
-
-Change needed to make the planning start run a taught path (not made; those files were out of
-scope): `AutonomyService.start` takes an optional `waypoints` list and skips
-`waypoints_from_map_config` when it is given; `planning_job_action` passes
-`job.get("waypoints")` for a job whose `kind` is `taught_path`.
+Tests: `test_a_taught_path_starts_through_the_planning_route_and_is_driven` (saved by
+`teach_store.save_path_as_job`, started by the planning route, driven to its last waypoint by
+the real mission loop on a simulated plant), `test_every_mission_gate_refuses_a_taught_path_too`,
+`test_a_taught_path_with_a_leg_outside_the_boundary_is_refused`,
+`test_a_job_with_unusable_waypoints_is_refused_and_never_mows_its_zones`. The dashboard's
+"Planning cannot run a taught path" notice was removed with them.
 
 ## 9. Unverified
 
@@ -1312,6 +1331,8 @@ Nothing here was recorded from a real mower. SIM and mocks only. In particular:
   to 5 Hz; power loss without fsync).
 - A real backend restart under systemd during a recording (only a second service instance on
   the same directory was tested).
-- Running a saved path: the mission built from the job's waypoints was validated against the
-  request model only. It was never started, in SIM or on the mower.
+- Running a saved path: started and driven in SIM only (a kinematic plant under the real
+  mission loop). Never on the mower. The recorded line is the antenna's path, and the mission
+  drives the antenna back along it with a 0.5 m waypoint tolerance: how closely the deck
+  repeats the taught line is unmeasured.
 - The dashboard against these routes (built in parallel).

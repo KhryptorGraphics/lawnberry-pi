@@ -46,6 +46,7 @@ STRAIGHT = (Motion.FORWARD, Motion.REVERSE)
 TURNING = (Motion.ARC, Motion.PIVOT, Motion.UNKNOWN)
 _WHY_NOT_STRAIGHT = {
     Motion.STOPPED: "the mower is stopped",
+    Motion.REVERSE: "the mower is reversing (reverse is not used for a GPS course)",
     Motion.ARC: "the mower is turning",
     Motion.PIVOT: "the mower is pivoting",
     Motion.UNKNOWN: "the drive lever state is unknown",
@@ -72,7 +73,14 @@ class HeadingConfig:
     course_gap_s: float = 2.0  # no fix for this long: restart the track
     course_hold_s: float = 10.0  # a course stays usable this long after the last refresh
     fixed_accuracy_floor_m: float = 0.03  # RTK fixed never claimed better than this
-    float_accuracy_floor_m: float = 0.20  # RTK float never claimed better than this
+    # RTK float gives no course unless allowed: its error wanders by decimetres over tens
+    # of seconds, which a chord cannot tell from motion (review 4, sim4_estimator.py).
+    course_allow_float: bool = False
+    float_accuracy_floor_m: float = 0.5  # when allowed, never claimed better than this
+    course_allow_reverse: bool = False  # only commanded FORWARD motion yields a course
+    # The chord must be at least this share of the distance the levers commanded over the
+    # same time: a stuck or stalled mower whose fix creeps is not a course.
+    course_min_progress_ratio: float = 0.5
     # --- IMU
     imu_gap_s: float = 2.0  # no IMU sample for this long: it may have restarted
     imu_max_rate_dps: float = 180.0  # a faster implied yaw rate is a reset, not a turn
@@ -85,6 +93,9 @@ class HeadingConfig:
     offset_min_samples: int = 3
     offset_window_s: float = 60.0
     offset_max_age_s: float = 300.0  # without a course refresh the offset expires
+    # ...and after this much DRIVING without one. Review 4 measured 1-6 deg/min of gyro
+    # drift (sim6_drift.py): 5-30 degrees at 300 s, 1-6 degrees at 60 s.
+    offset_max_age_moving_s: float = 60.0
     offset_disagree_deg: float = 20.0  # a course this far from the fused heading is an outlier
     offset_reject_limit: int = 3  # this many in a row: the IMU is wrong, drop the offset
 
@@ -95,6 +106,10 @@ class HeadingConfig:
         for f in fields(cls):
             raw = limits.get(f"heading_{f.name}")
             if raw is None:
+                continue
+            if f.name in ("course_allow_float", "course_allow_reverse"):
+                if isinstance(raw, bool):  # only a real YAML true/false; a string keeps the default
+                    values[f.name] = raw
                 continue
             try:
                 values[f.name] = (
@@ -114,6 +129,9 @@ class HeadingEstimate:
     source: str  # gps_course | imu_fused | imu_absolute | none
     age_s: float | None  # seconds since a measurement last anchored it
     reason: str | None  # why there is no heading (None when there is one)
+    # Age of the newest sample the heading rests on (the IMU sample for the IMU sources;
+    # 0 for a held GPS course, which is re-checked against the levers at every question).
+    sample_age_s: float = 0.0
 
     @property
     def valid(self) -> bool:
@@ -161,6 +179,9 @@ def classify_levers(left: float | None, right: float | None, cfg: HeadingConfig)
     return Motion.FORWARD if left > 0 else Motion.REVERSE
 
 
+_SAMPLE_SPACING_S = 1.0  # course/IMU pairs closer than this are one measurement
+
+
 @dataclass
 class _Pt:
     t: float
@@ -168,6 +189,7 @@ class _Pt:
     n: float  # metres north of the track origin
     acc: float  # effective 1-sigma horizontal accuracy, metres
     quality: str
+    cmd_m: float = 0.0  # distance the levers have commanded since the motion began
 
 
 @dataclass
@@ -185,6 +207,10 @@ class HeadingEstimator:
         self.cfg = cfg or HeadingConfig()
         self._motion = Motion.UNKNOWN
         self._motion_since = -math.inf
+        self._noted_at: float | None = None  # time of the previous note_motion
+        self._cmd_speed: float | None = None  # commanded ground speed, m/s (None: not told)
+        self._cmd_m = 0.0  # commanded distance, integrated over the current motion
+        self._moving_s = 0.0  # seconds of commanded motion since the offset was refreshed
         self._turn_at: float | None = None  # last time a turning/unknown motion was commanded
         self._seg: deque[_Pt] = deque()
         self._origin: tuple[float, float] | None = None
@@ -204,13 +230,36 @@ class HeadingEstimator:
 
     # ------------------------------------------------------------------ inputs
 
-    def note_motion(self, now: float, motion: Motion) -> None:
-        """What the levers command now. Any change restarts the GPS track."""
+    def note_motion(self, now: float, motion: Motion, speed_mps: float | None = None) -> None:
+        """What the levers command now. Any change restarts the GPS track.
+
+        ``speed_mps`` is the ground speed the levers ask for; with it a track must also
+        cover its share of the commanded distance (``course_min_progress_ratio``).
+        """
+        if self._noted_at is not None and now > self._noted_at:
+            dt = now - self._noted_at
+            if self._motion != Motion.STOPPED:
+                self._moving_s += dt
+            if self._cmd_speed is not None:
+                self._cmd_m += abs(self._cmd_speed) * dt
+        self._noted_at, self._cmd_speed = now, speed_mps
         if motion != self._motion:
             self._motion, self._motion_since = motion, now
             self._seg.clear()
+            self._cmd_m = 0.0
         if motion in TURNING:
             self._turn_at = now
+
+    def note_turn(self, now: float) -> None:
+        """A turn was commanded since the last look, whatever the levers read now.
+
+        The lever state is only sampled; a pivot tap between two samples is reported by
+        the tractor service as an event (review 4, sim7_tap.py). It ends a held course
+        and restarts the track, exactly as a sampled turn does: the machine settles
+        (``course_settle_s``) before a new track begins.
+        """
+        self._turn_at = self._motion_since = now
+        self._seg.clear()
 
     def add_imu(
         self, t: float, yaw: float | None, yaw_relative: float | None, reference: str | None
@@ -243,7 +292,15 @@ class HeadingEstimator:
                 f"GPS is not RTK ({rtk_status or 'fix type unknown'}): too noisy for a course"
             )
             return
-        if self._motion not in STRAIGHT:
+        if rtk_status == "RTK_FLOAT" and not cfg.course_allow_float:
+            self._seg.clear()
+            self._course_reason = (
+                "GPS is RTK float, not fixed: its error wanders too much for a course"
+            )
+            return
+        if self._motion not in STRAIGHT or (
+            self._motion == Motion.REVERSE and not cfg.course_allow_reverse
+        ):
             self._course_reason = _WHY_NOT_STRAIGHT[self._motion]
             return
         if t < self._motion_since + cfg.course_settle_s:
@@ -265,7 +322,7 @@ class HeadingEstimator:
                 self._seg.clear()  # a position jump, not motion
                 self._origin = (lat, lon)
                 e = n = 0.0
-        self._seg.append(_Pt(t, e, n, acc, rtk_status))
+        self._seg.append(_Pt(t, e, n, acc, rtk_status, self._cmd_m))
         while self._seg and t - self._seg[0].t > cfg.course_window_s:
             self._seg.popleft()
         self._fit()
@@ -295,6 +352,13 @@ class HeadingEstimator:
             return
         if baseline < need:
             self._course_reason = f"drive straight ahead {need - baseline:.1f} m more"
+            return
+        commanded = p1.cmd_m - p0.cmd_m
+        if self._cmd_speed is not None and baseline < cfg.course_min_progress_ratio * commanded:
+            self._course_reason = (
+                f"the mower is not moving as commanded ({baseline:.1f} m covered of "
+                f"{commanded:.1f} m asked): stuck, or the wheels are slipping"
+            )
             return
         ref = next((p for p in reversed(seg) if p1.t - p.t >= cfg.course_speed_window_s), p0)
         span = p1.t - ref.t
@@ -340,7 +404,7 @@ class HeadingEstimator:
                 for c, r, pt in [*self._pairs, (course, rel, t)]:
                     self._add_offset(pt, c, r, sigma)
                 return
-        if not self._pairs or t - self._pairs[-1][2] >= 1.0:
+        if not self._pairs or t - self._pairs[-1][2] >= _SAMPLE_SPACING_S:
             self._pairs.append((course, rel, t))
 
     def _add_offset(self, t: float, course: float, rel: float, sigma: float) -> None:
@@ -354,6 +418,11 @@ class HeadingEstimator:
                 self._drop_offset("the IMU turned differently from what GPS measured")
             return
         self._rejects = 0
+        # Successive fixes of one straight run re-measure nearly the same chord. One
+        # sample a second, so offset_min_samples means that much more travel, not three
+        # looks at one chord.
+        if self._offs and 0.0 <= t - self._offs[-1][0] < _SAMPLE_SPACING_S:
+            return
         self._offs.append((t, sample, max(sigma, 0.5)))
         while self._offs and t - self._offs[0][0] > cfg.offset_window_s:
             self._offs.popleft()
@@ -362,8 +431,12 @@ class HeadingEstimator:
         angles = [o[1] for o in self._offs]
         weights = [1.0 / (o[2] ** 2) for o in self._offs]
         mean, spread = circular_mean(angles, weights)
-        sigma_off = max(math.sqrt(1.0 / sum(weights)), spread / math.sqrt(len(angles)))
+        # Every fix of a straight run re-measures the SAME chord from the same first
+        # point: the samples are not independent, so their number buys nothing. The
+        # offset is never claimed better than its best single chord, nor than the spread.
+        sigma_off = max(min(o[2] for o in self._offs), spread)
         self._offset = (mean, sigma_off, t)
+        self._moving_s = 0.0
         self._imu_note = None
 
     # ---------------------------------------------------------------- the answer
@@ -373,7 +446,9 @@ class HeadingEstimator:
         cfg = self.cfg
         if self._abs is not None and now - self._abs[0] <= max_input_age_s:
             t, yaw = self._abs
-            return HeadingEstimate(yaw, cfg.imu_absolute_sigma_deg, "imu_absolute", now - t, None)
+            return HeadingEstimate(
+                yaw, cfg.imu_absolute_sigma_deg, "imu_absolute", now - t, None, now - t
+            )
         fused_note = self._fused_blocker(now, max_input_age_s)
         if fused_note is None:
             assert self._offset is not None and self._rel is not None
@@ -381,7 +456,7 @@ class HeadingEstimator:
             age = now - refreshed
             sigma = math.hypot(sigma_off, cfg.imu_drift_deg_per_min * age / 60.0)
             heading = norm360(off + self._sign * self._rel[1])
-            return HeadingEstimate(heading, sigma, "imu_fused", age, None)
+            return HeadingEstimate(heading, sigma, "imu_fused", age, None, now - self._rel[0])
         c = self._course
         if c is not None:
             age = now - c.t
@@ -411,6 +486,11 @@ class HeadingEstimator:
         age = now - self._offset[2]
         if age > self.cfg.offset_max_age_s:
             return f"the IMU offset is {age / 60.0:.0f} min old"
+        if self._moving_s > self.cfg.offset_max_age_moving_s:
+            return (
+                f"the IMU offset has gone {self._moving_s:.0f} s of driving without a GPS "
+                "course to check it against"
+            )
         return None
 
     @staticmethod

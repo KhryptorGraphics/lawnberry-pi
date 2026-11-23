@@ -56,9 +56,15 @@ def _load_config() -> dict[str, Any]:
     return _default_config()
 
 
+def save_config(config: dict[str, Any]) -> None:
+    """Write the map configuration. Raises ``OSError`` when the file cannot be written."""
+    (_data_dir() / _CONFIG_FILE).write_text(json.dumps(config, indent=2, default=str))
+
+
 def _save_config(config: dict[str, Any]) -> None:
+    """The PUT route's own save: as before, a failed write is not reported to the client."""
     try:
-        (_data_dir() / _CONFIG_FILE).write_text(json.dumps(config, indent=2, default=str))
+        save_config(config)
     except Exception:
         pass
 

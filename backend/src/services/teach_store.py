@@ -175,10 +175,7 @@ async def save_zone_to_map(
         }
     )
     config.update(zones=zones, updated_by="teach", updated_at=now_iso())
-    maps._save_config(config)  # swallows write errors, so read it back
-    stored = (await maps.get_map_configuration(simulate_fallback=None)).get("zones") or []
-    if not any(z.get("zone_id") == zone_id for z in stored):
-        raise OSError("the map configuration could not be written")
+    maps.save_config(config)  # raises OSError when the map cannot be written
     return {"type": "zone", "id": zone_id, "name": name}
 
 
@@ -187,14 +184,14 @@ def save_path_as_job(
 ) -> dict[str, str]:
     """Store a taught path as a planning job that carries its waypoints; returns ``saved``.
 
-    The job is data. ``zones`` holds a token that matches no map zone, so the
-    planning job's own start route (a coverage mow of the job's zones) finds
-    nothing to mow and refuses, instead of mowing every boundary.
+    The planning job's start drives these waypoints through the gated mission start
+    (``AutonomyService.start(waypoints=...)``), blade off. ``zones`` still holds a token
+    that matches no map zone, so nothing that reads only ``zones`` can mow every boundary.
     """
     from ..api.routers import planning
 
     job_id = f"teach-{recording_id}"  # stable, so a repeated save cannot make a second job
-    jobs = planning._load_jobs()
+    jobs = planning.load_jobs()
     jobs[job_id] = {
         "id": job_id,
         "name": name,
@@ -211,9 +208,7 @@ def save_path_as_job(
             for lat, lon in path
         ],
     }
-    planning._save_jobs(jobs)  # swallows write errors, so read it back
-    if job_id not in planning._load_jobs():
-        raise OSError("the planning jobs file could not be written")
+    planning.save_jobs(jobs)  # raises OSError when the jobs file cannot be written
     return {"type": "job", "id": job_id, "name": name}
 
 

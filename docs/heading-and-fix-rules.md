@@ -7,7 +7,10 @@ supervised drives, and change `config/limits.yaml` and this page together.
 Code: `backend/src/nav/heading_estimator.py` (pure, no I/O), `backend/src/nav/fix_limits.py`,
 `backend/src/services/navigation_fix.py` (the gate), `backend/src/services/navigation_feed.py`
 (the sensor feed). Tests: `tests/unit/test_heading_estimator.py`, `test_nav_heading_feed.py`,
-`test_nav_closed_loop.py`, `test_fix_loss.py`.
+`test_nav_closed_loop.py`, `test_fix_loss.py`, `test_nav_sim_scenarios.py` (review 4's
+closed-loop plant: noise, lever lag, IMU latency, drift, non-RTK fixes, the fence in the
+mission and the AI loop, a mower stuck on RTK float, a taught path started by the planning
+route), `test_nav_safety_gates.py`.
 
 ## Why this exists
 
@@ -37,18 +40,46 @@ changed.
 
 A track yields a course only when all of these hold:
 
-1. **Fix quality is RTK.** `RTK_FIXED` or `RTK_FLOAT`. DGPS, single and unknown are
-   rejected outright: their metre-level noise would need tens of metres of baseline.
-2. **The levers command a straight line** (`forward` or `reverse`). The commanded lever
-   state is read from the tractor service on every tick, whoever commanded it. `pivot`,
-   `arc`, `stopped` and `unknown` (state unreadable) never produce a course. Any change of
-   lever state restarts the track.
+1. **Fix quality is RTK fixed.** DGPS, single and unknown are rejected outright: their
+   metre-level noise would need tens of metres of baseline. **RTK float is refused by
+   default** (`heading_course_allow_float: false`). Float error is not white noise: it
+   wanders by decimetres over tens of seconds, which a chord cannot tell from motion.
+   Review 4 (`sim4_estimator.py`) measured 17–42% of float runs more than 10° off while
+   the estimator reported about 5°, and a stuck mower with 1 m of float wander produced a
+   "valid" course up to 179° off. When allowed, float is never trusted below 0.5 m.
+2. **The levers command straight FORWARD motion.** The commanded lever state is read
+   from the tractor service on every tick, whoever commanded it. `pivot`, `arc`,
+   `stopped`, `reverse` and `unknown` (state unreadable) never produce a course. Any
+   change of lever state restarts the track. Reverse can be allowed
+   (`heading_course_allow_reverse`); the estimator then adds 180°, taking the direction
+   from the commanded levers, never from the track.
 3. **The baseline is long enough for the fix quality**: `accuracy / tan(max_error)`,
    never under the minimum, refused above the maximum.
-4. **The mower is moving fast enough** and the track **is straight**.
+4. **The mower is moving as commanded.** The chord must cover at least
+   `heading_course_min_progress_ratio` of the distance the levers asked for over the same
+   time (lever × `max_speed`, 0.8 m/s, uncalibrated). A stuck or stalled mower whose fix
+   creeps is refused with "not moving as commanded".
+5. **The mower is moving fast enough** and the track **is straight**.
 
-In reverse, course over ground is 180° from heading, so the estimator adds 180°. The
-direction comes from the commanded levers, never from the track.
+#### A turn between two looks
+
+The lever state is only sampled (at the feed rate and after each navigation command).
+Three pivot taps between two samples (0.44 s in all) left a 40° error marked valid
+(`sim7_tap.py`). The tractor service therefore counts every lever command it accepts
+(`lever_command_seq`) and stamps each pivot, arc and forward/reverse flip
+(`non_straight_seq`, `last_non_straight_command_at`, monotonic), at acceptance and before
+the servo writes. Navigation compares the counter at every look; a change ends a held
+course and restarts the track, whatever the levers read now. The counter is compared, not
+the timestamp, so a test clock and the real clock cannot disagree. The fields are on the
+service object, not in `TractorState`. The tractor classifies with the default lever
+thresholds; change `heading_straight_ratio` and it will differ slightly from navigation's.
+
+Every accepted lever command is counted, including ONE lever set to neutral while the other
+still drives (a pivot about the stopped wheel). That command does not pass through
+`set_levers`, and was not counted at first: both levers forward, right to neutral, right
+forward again was an unseen turn. A turn reported this way also restarts
+`heading_course_settle_s`, like a sampled one, so the new track does not begin while the
+machine is still finishing the turn.
 
 ### IMU fusion
 
@@ -64,7 +95,21 @@ been checked on the mower.
 
 The offset is dropped when the IMU may have restarted: samples stop for `heading_imu_gap_s`,
 the reference string changes, or the yaw jumps faster than a mower can turn. It ages (the
-reported uncertainty grows with assumed gyro drift) and expires without a course refresh.
+reported uncertainty grows with assumed gyro drift) and expires without a course refresh:
+after `heading_offset_max_age_s` (300 s) of time, or `heading_offset_max_age_moving_s`
+(60 s) of commanded driving, whichever comes first. Review 4 (`sim6_drift.py`) ran 1–6°/min
+of gyro drift: at 300 s that is 5–30° of heading error and 5–32 m of cross-track; at 60 s
+it is 1–6°. Standing still does not count towards the 60 s, so a mower parked for minutes
+can still start; a mission that drives straight on RTK fixed refreshes the offset about
+every second and never reaches it.
+
+Every fix of one straight run re-measures the same chord from the same first point, so
+those samples are not independent. The offset's uncertainty is never reported better than
+its best single chord, nor than the spread of the samples (it used to shrink with their
+number). For the same reason the offset takes at most one sample a second:
+`heading_offset_min_samples` (3) used to be met by three successive fixes, 0.4 s of one
+chord; it now takes about 2 s more of the same straight run after the first course. While
+the offset is being learned the heading is the GPS course itself.
 
 ### Without an IMU
 
@@ -92,7 +137,10 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `heading_course_min_baseline_m` | 0.5 | RTK fixed at the 3 cm floor would need only 0.34 m. Half a metre guards against an optimistic accuracy report. |
 | `heading_course_max_baseline_m` | 10.0 | Needing more straight travel than this means the fix is too poor (accuracy worse than about 0.87 m): refuse and say so. |
 | `heading_fixed_accuracy_floor_m` | 0.03 | Reported accuracy is never trusted below this for RTK fixed. |
-| `heading_float_accuracy_floor_m` | 0.20 | Same for RTK float. Gives a baseline of at least 2.3 m: float needs a longer run. |
+| `heading_course_allow_float` | false | RTK float gives no course: see above. |
+| `heading_float_accuracy_floor_m` | 0.5 | Only when float is allowed. Gives a baseline of at least 5.7 m. Was 0.20, which the float error measured in review 4 did not support. |
+| `heading_course_allow_reverse` | false | Only forward motion yields a course. |
+| `heading_course_min_progress_ratio` | 0.5 | The chord must be at least half the distance the levers commanded. Lower it if the real mower is much slower than lever × 0.8 m/s. |
 | `heading_course_min_speed_mps` | 0.15 | Below this, position noise between fixes is a large part of the motion. |
 | `heading_course_speed_window_s` | 1.0 | Speed is measured over this window, not between two fixes. |
 | `heading_course_settle_s` | 1.0 | After a lever change the machine is still accelerating or finishing a turn. |
@@ -116,6 +164,7 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `heading_offset_min_samples` | 3 | One pair is not an offset. |
 | `heading_offset_window_s` | 60.0 | Samples older than this leave the mean. |
 | `heading_offset_max_age_s` | 300.0 | At the assumed 1°/min drift, five minutes without a straight run is 5°: the course error limit. |
+| `heading_offset_max_age_moving_s` | 60.0 | Driving without a course refresh. Measured drift of 1–6°/min gives 1–6° here against 5–30° at 300 s. |
 | `heading_offset_disagree_deg` | 20.0 | A course this far from the fused heading is an outlier. |
 | `heading_offset_reject_limit` | 3 | This many outliers in a row drop the offset. |
 
@@ -123,9 +172,13 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 
 | key | value | meaning |
 |---|---|---|
-| `heading_max_age_s` | 1.0 | A heading not confirmed for this long is missing. |
+| `heading_max_age_s` | 1.0 | A heading whose newest sample is older than this is missing. The age is the sample's own (the IMU sample for the IMU sources), not the time of the tick that read it: stamping the tick let a sample live about 2 s. |
+| `heading_max_uncertainty_deg` | 8.0 | A heading more uncertain (1-sigma) than this is missing: levers neutral, pause after the heading grace. 8° is 14 cm of cross-track per metre; a course is accepted at 5°. |
 | `position_max_age_s` | 2.0 | Likewise a GPS fix. |
-| `position_max_accuracy_m` | 5.0 | A fix reporting worse accuracy is missing. Overridden by a saved GPS policy. |
+| `autonomy_min_fix` | `rtk_fixed` | The fix type a mission and AI mode need. `rtk_float` is the only relaxation. Anything else (DGPS, single, none, unknown) is a missing position whatever accuracy it reports. |
+| `position_max_accuracy_m` | 2.0 | A fix reporting worse accuracy is missing. Overridden by a saved GPS policy. Capped at 2.0 m in code for both. |
+| `geofence_margin_m` | 0.5 | Per-tick containment margin inside the saved boundary. |
+| `hold_blade_off_s` | 3.0 | A neutral hold this long also disengages the blade. |
 | `sensor_loss_grace_s` | 2.0 | Lost time (added up over the window) before the mission pauses. For the position, overridden by a saved GPS policy. |
 | `fix_holdoff_s` | 3.0 | After a loss the fix must stay good this long before motion resumes. |
 | `fix_loss_window_s` | 30.0 | Sliding window for the lost time (at least three times the grace in force). |
@@ -141,17 +194,68 @@ One place decides the position limits: `NavigationService.fix_limits()`
    neutral before the pause (`max_fix_age_s`).
 2. Otherwise `config/limits.yaml`: `position_max_accuracy_m` and `sensor_loss_grace_s`.
 
+The policy can only tighten the gate. It never admits a fix that is not RTK
+(`autonomy_min_fix`), and `max_accuracy_m` cannot exceed 2.0 m: a save above it is
+rejected (422), a file saved before the cap is read as 2.0 m, and `fix_limits()` caps
+whatever either source says. The old upper bound of 50 m switched the gate off on a
+machine with blades. The policy's description text says both.
+
 An unsaved default policy and a disabled policy do not count. The policy never changes
 `position_max_age_s`, `heading_max_age_s`, `fix_holdoff_s` or the heading grace. The file
 is read at most once a second. `get_navigation_status()` reports the limits in force and
 their source (`fix_limits.source`: `policy` or `config`).
 
 Note that the policy's own default for `max_fix_age_s` is 10 s: saving a policy without
-changing it lengthens the position hold from 2 s to 10 s. The levers are neutral for the
-whole hold.
+changing it lengthens the position hold from 2 s to 10 s (up to 120 s). The levers are
+neutral for the whole hold, and after `hold_blade_off_s` (3 s) the blade is disengaged
+too. Three seconds is longer than a one-epoch GPS dropout, so a blip does not cycle the
+PTO clutch. Nothing re-engages it during the hold: the mission's own waypoint rule does
+on the first tick that drives again.
+
+### Reported accuracy
+
+HDOP is a unitless multiplier, not metres. The NMEA feed used to report `max(0.2, hdop)`
+as the accuracy of a non-RTK fix, which made a single-point fix look like 0.6–0.9 m.
+`GpsReading.accuracy` is now `None` unless there is a real estimate, and
+`accuracy_source` says what the figure is: `gst` (the receiver's own GST sentence),
+`assumed_rtk` (0.03 m fixed / 0.20 m float: typical values, not measurements) or
+`unknown`. Position payloads carry `accuracy_source`; an unknown accuracy is `null`,
+never 0, and the WebSocket hub no longer tops it (or `rtk_status`) up from the last fix.
 
 `GPSDegradationMonitor` still exists and still only changes the `navigation_mode` status
 label. The mission gate does not depend on it.
+
+## The fence, every tick
+
+`mission_path_blocker` checks the planned legs at a start and a resume. While driving,
+both the mission loop and the AI loop now check the current RTK position on every tick
+(`nav/geofence_validator.Containment`): it must be inside the saved boundary shrunk by
+`geofence_margin_m` (0.5 m) and outside every exclusion zone as drawn. A breach latches
+the shared E-stop through the normal path (`trigger_emergency_stop("geofence: ...")`):
+levers neutral, blade off, throttle idle, mission paused with reason `geofence`. It is not
+a soft pause; the operator clears the latch and moves the mower back inside before a
+resume is accepted.
+
+- The margin is half a metre because the stop must land before the line: one 5 Hz tick at
+  full speed is 0.16 m, and the deck reaches about half a metre past the antenna.
+- The start and resume checks use the same shrunk boundary, so an accepted mission is not
+  one the loop will latch on. A waypoint or a parked mower within the margin is refused
+  (409 `geofence`).
+- `coverage_planner.plan_coverage` keeps its passes 1.0 m (`EDGE_INSET_M`: the margin
+  plus the 0.5 m waypoint tolerance) inside the boundary and off every exclusion zone.
+  Without that, every mission generated from the map ran to the edge and was refused at
+  start. The inset is in the planner itself, so the coverage preview still shows the path
+  the mission drives. A strip 1 m wide along the boundary is therefore not mowed; a zone
+  narrower than 2 m yields no path.
+- The fence is read once per run. A map edited while the mower drives applies from the
+  next start or resume.
+- No saved boundary: a mission is refused at start as before, and AI mode is now refused
+  too. `go_to_waypoint`, `execute_mission` and `_ai_inference_loop` called directly, past
+  those two entry points and without a map, run unfenced (an error is logged); only older
+  unit tests do that.
+- The fence sees only the **reported** position. A wrong heading drives the mower to the
+  margin and stops it there. A position error that stays inside the fence is invisible to
+  it: that case is caught by requiring RTK, not by the fence.
 
 ## What a mission and AI mode do
 
@@ -161,6 +265,11 @@ label. The mission gate does not depend on it.
   When the lost time reaches the grace the mission safe-stops and pauses with the same
   reason. It never resumes by itself: resume is the operator's act, and it is refused
   while the fix is still missing.
+- **A taught path** (a planning job that carries `waypoints`, saved by Teach) is started by
+  the planning job's start route as an ordinary mission: `AutonomyService.start(waypoints=...)`
+  -> `MissionService.start_mission`. Every rule on this page applies to it unchanged, at the
+  start and on every tick. A job whose waypoints are empty or malformed is refused; it is
+  never mowed as zones instead.
 - **AI mode** uses the same gate. It is refused without a fix. A loss holds neutral; a
   loss that reaches the grace ends AI mode. A direct `apply_ai_prediction` without a fix
   is not applied. Stops are never gated.
@@ -175,10 +284,14 @@ refilled from the last good one.
 
 | the operator sees | do this |
 |---|---|
-| `No heading: ... Drive the mower forward a few metres in a straight line by hand` | Drive straight forward by hand: about 0.5 m on RTK fixed, 2.5 m or more on float. Without an IMU, start the mission within 10 s of stopping. |
+| `No heading: ... Drive the mower forward a few metres in a straight line by hand` | Drive straight forward by hand on RTK fixed: about 0.5 m after the first second gives a GPS course; keep going about 2 s more and the IMU offset is learned too. Without an IMU, start the mission within 10 s of stopping. |
 | `drive straight ahead N m more` | Keep going straight. |
 | `the IMU's turn direction is not confirmed yet` | Drive straight, turn at least 30°, drive straight again. Or set `heading_yaw_sign` once it has been checked. |
-| `GPS is not RTK` | Wait for RTK fixed or float; check the NTRIP corrections. |
+| `GPS is not RTK` / `GPS is RTK float, not fixed` | Wait for RTK fixed; check the NTRIP corrections. |
+| `the GPS fix is ..., not RTK fixed: driving itself needs RTK` | The position gate. Wait for RTK fixed. |
+| `not moving as commanded` | The mower is stuck or slipping, or far slower than the levers ask. |
+| `heading is too uncertain` / `N s of driving without a GPS course` | Drive straight forward on RTK fixed again. |
+| E-stop latched, mission paused `geofence` | The mower reached the boundary margin or an exclusion zone. Find out why (heading, map), move it back inside by hand, clear the E-stop, resume. |
 | `GPS accuracy ... would need N m of straight travel` | The fix is too poor for a course. Wait for a better one. |
 | `the mower turned since its heading was last measured` | Drive straight forward again. |
 | `the IMU went silent` / `yaw jumped` / `reference changed` | The offset was dropped. Drive straight forward again. |
@@ -200,3 +313,10 @@ carries the obstacle sensors); a sample seen twice is ignored.
   the heading now speeds up the left lever). The closed-loop simulation converges with
   it; the mower has not confirmed it.
 - RMC course and speed are not used because the feed does not expose them.
+- Review 4's simulations (noise, lag, drift, non-RTK fixes, the fence) are ported to
+  `tests/unit/test_nav_sim_scenarios.py`. They are simulations: the plant's speed per lever,
+  its lag and the drift rates are assumptions.
+- An RTK-fixed position that is wrong but still inside the fence is not detected by
+  anything here.
+- The gpsd fallback's accuracy (`eph`) is passed through unlabelled (`accuracy_source`
+  unset, shown as `unknown`); it yields no RTK status, so it cannot drive a mission.

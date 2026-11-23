@@ -10,11 +10,17 @@ from typing import Any
 
 from ..nav.fix_limits import FixLimits
 from ..nav.heading_estimator import (
+    HeadingEstimate,
     Motion,
     classify_levers,
 )
 
 logger = logging.getLogger(__name__)
+
+
+# rtk_status values that satisfy each ``autonomy_min_fix``.
+_FIX_OK = {"rtk_fixed": ("RTK_FIXED",), "rtk_float": ("RTK_FIXED", "RTK_FLOAT")}
+_FIX_NAME = {"rtk_fixed": "RTK fixed", "rtk_float": "RTK fixed or float"}
 
 
 def _loss_kind(reason: Any) -> str:
@@ -109,8 +115,11 @@ class FixGateMixin:
         """Why a mission may not drive for lack of a position or a heading; None when it may.
 
         Missing means never seen OR older than its limit (``_expire_fix``). A position
-        whose reported accuracy is worse than the limit in force (``fix_limits``) is
-        missing too. The heading is the estimator's (``nav/heading_estimator.py``) and,
+        that is not RTK (``autonomy_min_fix``: fixed, or float when configured) is
+        missing whatever accuracy it reports, and so is one whose reported accuracy is
+        worse than the limit in force (``fix_limits``): the accuracy limit can tighten
+        the gate, never admit a non-RTK fix. The heading is the estimator's
+        (``nav/heading_estimator.py``) and,
         when there is none, the detail says what the operator can do.
         """
         from ..models.mission import MissionReason
@@ -118,6 +127,14 @@ class FixGateMixin:
         self._expire_fix()
         if self.navigation_state.current_position is None:
             return MissionReason.POSITION_UNAVAILABLE, "the mower's position is unknown"
+        # ponytail: like _expire_fix, a position set by hand on a service that was never
+        # fed (the test rigs) has no fix type; drop the ``_fed`` test with that branch.
+        if self._fed and self._position_rtk not in _FIX_OK[self.autonomy_min_fix]:
+            return (
+                MissionReason.POSITION_UNAVAILABLE,
+                f"the GPS fix is {self._position_rtk or 'of unknown type'}, not "
+                f"{_FIX_NAME[self.autonomy_min_fix]}: driving itself needs RTK",
+            )
         limit = self.fix_limits().max_accuracy_m
         accuracy = self._position_accuracy
         if accuracy is not None and accuracy > limit:
@@ -148,18 +165,55 @@ class FixGateMixin:
         except Exception:  # a lever state that cannot be read is never guessed
             return Motion.UNKNOWN
 
+    def _note_levers(self, now: float) -> None:
+        """Tell the estimator what the levers command, and of any turn since the last look.
+
+        The lever state is only sampled here. The tractor service counts every pivot,
+        arc and forward/reverse flip it accepts (``non_straight_seq``), so one that began
+        and ended between two looks still ends a held heading (review 4, sim7_tap.py).
+        """
+        from .tractor_service import get_tractor_service
+
+        speed = seq = None
+        try:
+            tractor = get_tractor_service()
+            if tractor.enabled:
+                state = tractor.state
+                speed = (abs(state.left_lever) + abs(state.right_lever)) / 2.0 * self.max_speed
+                seq = tractor.non_straight_seq
+        except Exception:  # unreadable: _commanded_motion answers UNKNOWN, which is a turn
+            speed = seq = None
+        if seq != self._turn_seq_seen:
+            self._turn_seq_seen = seq
+            self._heading.note_turn(now)
+        self._heading.note_motion(now, self._commanded_motion(), speed)
+
     def _refresh_heading(self, now: float) -> None:
         """Ask the estimator and publish the answer; a service nobody fed is left alone."""
         if not self._fed:
             return
-        self._heading.note_motion(now, self._commanded_motion())
+        self._note_levers(now)
         est = self._heading.estimate(now, self.heading_max_age_s)
+        limit = self.heading_max_uncertainty_deg
+        if est.valid and est.uncertainty_deg is not None and est.uncertainty_deg > limit:
+            # Published but too uncertain to steer by: the same as no heading.
+            est = HeadingEstimate(
+                None,
+                None,
+                "none",
+                None,
+                f"No heading: the {est.source} heading is too uncertain "
+                f"({est.uncertainty_deg:.0f} degrees, limit {limit:g}). Drive the mower "
+                "forward a few metres in a straight line by hand.",
+            )
         self._heading_est = est
         state = self.navigation_state
         state.heading_source, state.heading_uncertainty_deg = est.source, est.uncertainty_deg
         state.heading_age_s, state.heading_reason = est.age_s, est.reason
         if est.valid:
-            state.heading, self._heading_at = est.heading_deg, now
+            # Stamped with the time of the sample it rests on, not of this tick: stamping
+            # "now" let a sample already heading_max_age_s old live that long again.
+            state.heading, self._heading_at = est.heading_deg, now - est.sample_age_s
         else:
             state.heading = None
 

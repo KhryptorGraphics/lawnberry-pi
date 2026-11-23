@@ -1164,3 +1164,110 @@ tests pinned the old sign and were corrected. Unverified on the mower.
 `navigation_fix.py`, `navigation_mission.py`, `navigation_ai.py`, `navigation_feed.py`, all under
 800 lines. Pure moves into mixins; `NavigationService`, `EngineNotRunning`, `ObstacleDetector`,
 `DeadReckoningSystem` still import from `services.navigation_service`.
+
+## 14. Fourth review (2026-11-22): the position gate, the fence, heading trust
+
+Simulation only; never driven. Reasoning for every default is in
+`docs/heading-and-fix-rules.md`. Tests: `tests/unit/test_nav_sim_scenarios.py` (review 4's
+plant), `test_nav_safety_gates.py`, and additions to the estimator, NMEA, policy and listener
+tests.
+
+### Autonomous motion needs RTK
+
+`config/limits.yaml` `autonomy_min_fix: rtk_fixed` (or `rtk_float`; anything else means
+`rtk_fixed`). A fix of any other type is a missing position for missions and the AI loop,
+whatever accuracy it reports: 409 `position_unavailable` at start and resume, neutral then
+pause while driving. `get_navigation_status()` adds `position_rtk_status`, `autonomy_min_fix`,
+`geofence_margin_m`.
+
+The accuracy limit is capped at 2.0 m (`nav/fix_limits.MAX_ACCURACY_CAP_M`) for the config
+default (`position_max_accuracy_m`, now 2.0) and for the GPS policy: `PUT /settings/gps-policy`
+rejects `max_accuracy_m` above 2.0 (422; `limits.max_accuracy_m` is now
+`{min 0.05, max 2.0, default 2.0}`), a file saved earlier is read as 2.0. The policy `effect`
+text says it cannot admit a non-RTK fix or exceed 2 m. **Client-visible:** the default shown
+by Settings changes from 5.0 to 2.0 and values above 2.0 are refused.
+
+### `accuracy` may be null; `accuracy_source`
+
+`GpsReading.accuracy_source`: `gst` | `assumed_rtk` | `unknown`. The NMEA feed no longer
+reports HDOP as metres: a non-RTK fix without GST has `accuracy: null`. Every position block
+(`/api/v2/dashboard/telemetry`, the telemetry snapshot, `telemetry.navigation`) carries
+`accuracy_source` (it is one of `POSITION_TRUST_KEYS`). The hub no longer refills `accuracy`
+or `rtk_status` from the previous fix. A client must show a null accuracy as unknown.
+
+### Per-tick containment
+
+Mission loop and AI loop: the RTK position must be inside the saved boundary less
+`geofence_margin_m` (0.5) and outside every exclusion zone, or the E-stop latches with reason
+`geofence: ...` and the mission is paused with `pause_reason: geofence`. Start and resume use
+the same shrunk boundary (409 `geofence`). AI mode is refused without a saved boundary.
+`coverage_planner.plan_coverage` now keeps its path 1.0 m inside the boundary and off every
+exclusion zone (`edge_inset_m`, default `EDGE_INSET_M`), for the mission and the coverage
+preview alike. **Client-visible:** previews and missions no longer reach the boundary edge;
+row counts and lengths are smaller; a zone narrower than 2 m has no path.
+
+### Heading
+
+- `heading_max_uncertainty_deg` (8.0): above it the heading is reported as none with a reason.
+- The IMU offset expires after 60 s of driving without a GPS course
+  (`heading_offset_max_age_moving_s`), 300 s otherwise.
+- RTK float gives no GPS course by default (`heading_course_allow_float`), reverse neither
+  (`heading_course_allow_reverse`); a track must cover half the commanded distance
+  (`heading_course_min_progress_ratio`).
+- The heading's age is its newest sample's, not the tick's.
+- `TractorControlService.lever_command_seq`, `non_straight_seq`,
+  `last_non_straight_command_at`: attributes of the service (not in `TractorState`, not
+  serialised). Navigation uses them to end a held heading after a turn between two looks.
+
+### Blade during a hold
+
+Levers held neutral for a lost fix or heading for `hold_blade_off_s` (3.0): the blade is
+disengaged (mission and AI loop). It returns only by the mission's waypoint rule when motion
+resumes.
+
+### Job history
+
+`HistoryRecorder.on_event` reads no file. The planning job of a record is looked up when the
+record is written, in the worker thread. A record is still written with null job fields when
+no planning job names the mission.
+
+### Finished 2026-11-23
+
+- `TractorControlService`: one lever set to neutral while the other drives is counted as a
+  lever command (and as a turn). It bypassed `set_levers` and was missed.
+- `HeadingEstimator.note_turn` restarts `heading_course_settle_s`; the IMU offset takes at
+  most one sample a second, so `heading_offset_min_samples` means about 2 s more of straight
+  travel, not three fixes of one chord. **Client-visible:** `heading_source` stays
+  `gps_course` about 2 s longer before it becomes `imu_fused`.
+- **Taught paths can be driven.** `AutonomyService.start(zone_ids=None, waypoints=None,
+  name=None)`: with `waypoints` (a list of `MissionWaypoint`-shaped dicts) it creates and
+  starts a mission from exactly those, through `MissionService.start_mission` and every gate
+  there. `POST /api/v2/planning/jobs/{id}/start` passes `job["waypoints"]` and `job["name"]`
+  when the job has a `waypoints` key or `kind: taught_path`; such a job is never mowed as
+  zones, and missing, empty or malformed waypoints answer `rejected`. The answer is unchanged in shape
+  (`autonomy.status` `started` | `rejected`, `reason` = the mission refusal reason).
+  **Client-visible:** the Teach page no longer says a taught path cannot be run.
+- `api/routers/planning.py`: public `load_jobs()` and `save_jobs()` (raises `OSError`);
+  `api/routers/maps.py`: public `save_config()` (raises `OSError`). The private
+  `_load_jobs` / `_save_jobs` / `_save_config` remain for the routes and keep swallowing a
+  failed write. `teach_store` and `history_recorder` use the public ones.
+
+### Defaults of this review, and why
+
+All in `config/limits.yaml`; the longer reasoning is in `docs/heading-and-fix-rules.md`.
+
+| key | default | why |
+|---|---|---|
+| `autonomy_min_fix` | `rtk_fixed` | A single-point fix reporting 0.9 m finished a simulated mission 3.9 m off its path. Only RTK holds a mower with blades on a lawn; `rtk_float` is the one relaxation. |
+| `position_max_accuracy_m` (and the policy cap) | 2.0 | The policy's old 50 m bound switched the gate off. It can only tighten: it never admits a non-RTK fix. |
+| `geofence_margin_m` | 0.5 | The stop must land before the line: one 5 Hz tick at full speed is 0.16 m, and the deck reaches about half a metre past the antenna. |
+| `heading_max_uncertainty_deg` | 8.0 | 14 cm of cross-track per metre driven; a GPS course is accepted at 5. |
+| `heading_offset_max_age_moving_s` | 60.0 | Simulated gyro drift of 1-6 deg/min gave 5-30 degrees at the old 300 s; at 60 s it is 1-6. Standing still does not count (`heading_offset_max_age_s` stays 300). |
+| `heading_course_allow_float` | false | Float error wanders by decimetres over tens of seconds; a chord cannot tell that from motion. |
+| `heading_float_accuracy_floor_m` | 0.5 | Only when float is allowed: at least 5.7 m of straight travel for a 5 degree course. Was 0.20. |
+| `heading_course_min_progress_ratio` | 0.5 | The chord must cover half the distance the levers asked for, so a stuck mower whose fix creeps yields no course. Half, because lever x 0.8 m/s is uncalibrated. |
+| `heading_course_allow_reverse` | false | Only commanded forward motion yields a course. |
+| `heading_max_age_s` | 1.0 (unchanged) | Now measured from the sample, not from the tick that read it: the effective limit had been about 2 s. |
+| `hold_blade_off_s` | 3.0 | Longer than a one-epoch GPS dropout, so a blip does not cycle the PTO clutch; short enough that a held mower is not left cutting one spot. |
+| offset sample spacing | 1 s (constant in `nav/heading_estimator.py`) | The same spacing the sign learner uses; successive fixes of one chord are one measurement. |
+

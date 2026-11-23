@@ -101,7 +101,24 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         # A reported accuracy worse than this is too degraded to drive on, and a lost or
         # degraded position is held at neutral for sensor_loss_grace_s before the pause.
         # A saved, enabled GPS policy overrides both (nav/fix_limits.py).
-        self.position_max_accuracy_m = float(limits.get("position_max_accuracy_m", 5.0))
+        # Neither can exceed nav/fix_limits.MAX_ACCURACY_CAP_M.
+        self.position_max_accuracy_m = float(limits.get("position_max_accuracy_m", 2.0))
+        # Autonomous motion (missions and the AI loop) needs an RTK FIXED position. The
+        # only relaxation is rtk_float; DGPS, single, none and unknown are a MISSING
+        # position whatever accuracy they report (review 4: a single-point fix reporting
+        # 0.9 m finished a mission 3.9 m off). Anything else in the file means rtk_fixed.
+        min_fix = str(limits.get("autonomy_min_fix", "rtk_fixed")).strip().lower()
+        self.autonomy_min_fix = min_fix if min_fix in ("rtk_fixed", "rtk_float") else "rtk_fixed"
+        # Per-tick containment: the position must stay this far inside the saved boundary.
+        self.geofence_margin_m = max(0.0, float(limits.get("geofence_margin_m", 0.5)))
+        # A heading more uncertain (1-sigma) than this is a missing heading.
+        self.heading_max_uncertainty_deg = float(limits.get("heading_max_uncertainty_deg", 8.0))
+        # Levers held neutral for a lost fix this long: the blade is disengaged too.
+        self.hold_blade_off_s = float(limits.get("hold_blade_off_s", 3.0))
+        self._position_rtk: str | None = None  # rtk_status of the last fix
+        self._containment = None  # nav.geofence_validator.Containment of the current run
+        self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look
+        self._ai_hold_since: float | None = None
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
         self._fix_limits_cache = FixLimitsCache()
         self._position_accuracy: float | None = None  # as reported with the last fix
@@ -192,7 +209,7 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
 
         self._fed = True
         now = self._clock()
-        self._heading.note_motion(now, self._commanded_motion())
+        self._note_levers(now)
 
         # Position: a real GPS fix only (never an estimate)
         current_position = await self._update_position(sensor_data)
@@ -202,6 +219,7 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
             self.navigation_state.current_position = current_position
             self._position_at = fix_at
             self._position_accuracy = gps.accuracy
+            self._position_rtk = gps.rtk_status
             self._heading.add_fix(fix_at, gps.latitude, gps.longitude, gps.accuracy, gps.rtk_status)
 
         # IMU: only a sample that is new -- one whose own timestamp has not advanced
@@ -493,6 +511,9 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         return {
             **self.heading_report(),
             "position_accuracy_m": self._position_accuracy,
+            "position_rtk_status": self._position_rtk,
+            "autonomy_min_fix": self.autonomy_min_fix,
+            "geofence_margin_m": self.geofence_margin_m,
             "fix_limits": self.fix_limits().__dict__,
             "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
             "position_age_s": None

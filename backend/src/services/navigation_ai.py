@@ -53,6 +53,18 @@ class AiDriveMixin:
             logger.error("Refusing AI navigation: %s", missing[1])
             return False
 
+        # The same containment as a mission: no saved boundary, no AI driving.
+        try:
+            self._containment = self.load_containment()
+        except Exception as exc:
+            logger.error("Refusing AI navigation: no mowing boundary can be checked (%s)", exc)
+            return False
+        here = self.navigation_state.current_position
+        outside = self._containment.breach(here.latitude, here.longitude)
+        if outside:  # a refused start, like a mission's: no latch for not having moved
+            logger.error("Refusing AI navigation: the mower is %s", outside)
+            return False
+
         ai_service = get_ai_inference_service()
 
         # Initialize AI service if needed
@@ -86,6 +98,7 @@ class AiDriveMixin:
         self._coverage = CoverageMap(self._ai_datum)
         self._reset_fix_gate()
         self._ai_holding = False
+        self._ai_hold_since = None
         self._ai_task = asyncio.create_task(self._ai_inference_loop())
 
         logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
@@ -180,12 +193,15 @@ class AiDriveMixin:
             return False
         if not may_drive:
             if not self._ai_holding:
-                self._ai_holding = True
+                self._ai_holding, self._ai_hold_since = True, self._clock()
                 logger.warning("AI navigation: no usable position/heading; holding neutral.")
                 await self._stop_platform()
+            self._ai_hold_since = await self._blade_off_if_held(self._ai_hold_since)
             return False
         self._ai_holding = False
-        return True
+        # Inside the saved boundary (less the margin), outside every exclusion zone: a
+        # breach latches the E-stop, which cancels this loop.
+        return not await self._geofence_breach()
 
     def halt_for_estop(self) -> None:
         """Cancel the AI drive loop; called synchronously from the E-stop latch.

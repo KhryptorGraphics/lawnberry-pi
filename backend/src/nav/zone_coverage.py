@@ -75,7 +75,9 @@ def waypoints_from_map_config(
     Matches ``zone_ids`` against the persisted map config (all boundary zones
     when ``zone_ids`` is empty/None), treats exclusion zones as holes, and
     concatenates coverage for each matching boundary. Returns ``[]`` when no
-    geometry is available.
+    geometry is available. ``plan_coverage`` keeps the path ``EDGE_INSET_M`` inside each
+    boundary and off each exclusion zone, so the mission passes the start check and does
+    not trip the drive loop's containment margin.
     """
     try:
         path = _config_path(data_dir)

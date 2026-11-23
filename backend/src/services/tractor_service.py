@@ -179,6 +179,13 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         # Counts every stop: a command that straddles one must not win.
         self._stop_epoch = 0
         self._stops_running = 0
+        # Every accepted lever command is counted, and a pivot, an arc or a
+        # forward/reverse flip is stamped: the heading estimator only samples the
+        # levers, so a turn between two samples is reported here (no behaviour change).
+        self.lever_command_seq = 0
+        self.non_straight_seq = 0  # lever_command_seq of the last non-straight command
+        self.last_non_straight_command_at: float | None = None  # time.monotonic()
+        self._last_straight: str | None = None  # "forward" | "reverse"
         self._unconfirmed: set[str] = set()  # outputs a stop could not confirm safe
         self._retry_task: asyncio.Task | None = None
         self._safe_us = {name: getattr(self, name).command(0.0) for name in SERVOS}
@@ -393,6 +400,7 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         if blocker is not None:
             return self._reject(blocker[1])
         epoch = self._epoch()
+        self._note_lever_command(left, right)  # at acceptance: the servos move from here on
         # Reverse Operation System: if this command would put both levers back
         # (reverse) while the blade is engaged, drop the blade first -- before
         # moving the levers. A single lever going negative is a pivot turn,
@@ -417,11 +425,27 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
             moving=self.state.moving,
         )
 
+    def _note_lever_command(self, left: float, right: float) -> None:
+        """Count an accepted lever command and stamp it when it is not a straight line."""
+        from ..nav.heading_estimator import STRAIGHT, HeadingConfig, Motion, classify_levers
+
+        self.lever_command_seq += 1
+        motion = classify_levers(left, right, HeadingConfig())
+        flipped = motion in STRAIGHT and self._last_straight not in (None, motion.value)
+        if motion in STRAIGHT:
+            self._last_straight = motion.value
+        if flipped or motion in (Motion.PIVOT, Motion.ARC, Motion.UNKNOWN):
+            self.non_straight_seq = self.lever_command_seq
+            self.last_non_straight_command_at = time.monotonic()
+
     async def _set_one_lever(self, field: str, value: float, source: str) -> dict[str, Any]:
         """One lever. Neutral for ONE lever is the safe direction whatever the other
         is doing, so it is written in every gate state (a stop that failed on both
         levers must not leave each waiting for the other)."""
         if math.isfinite(value) and abs(value) <= LEVER_NEUTRAL_EPS:
+            st = self.state  # one lever to neutral with the other still driving is a pivot
+            pair = (0.0, st.right_lever) if field == "left_lever" else (st.left_lever, 0.0)
+            self._note_lever_command(*pair)
             failed = await self._servos_neutral((field,))
             if failed:  # the neutral stays queued; the E-stop holds and retries it
                 if estop_active():

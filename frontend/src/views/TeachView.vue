@@ -260,15 +260,6 @@
             <router-link v-if="store.saved.type === 'zone'" to="/maps" class="teach__link">Open Maps to see it</router-link>
             <router-link v-else to="/planning" class="teach__link">Open Planning to see the job</router-link>
           </p>
-          <NotAvailable
-            v-if="store.saved.type === 'job'"
-            compact
-            kind="not-available"
-            what="Running a taught path from Planning"
-            reason="The job holds the path's waypoints, but the Start button in Planning does not run a taught path yet: the mower answers that the start is rejected, and nothing moves."
-            action="Keep the recording. The backend's job start has to pass the waypoints to the mission before a taught path can be driven."
-            data-testid="teach-path-not-runnable"
-          />
         </section>
       </div>
     </div>
@@ -478,7 +469,7 @@ async function save() {
   if (!s?.recording_id || !review.value?.can_save) return
   const ok = await confirm.ask({
     title: `Save "${saveName.value || s.name}"?`,
-    message: `It is saved as ${KIND_WORDS[s.kind ?? 'path'].saved}. Saving starts nothing: the mower does not move.${s.kind === 'path' ? ' Planning cannot run a taught path yet.' : ''}`,
+    message: `It is saved as ${KIND_WORDS[s.kind ?? 'path'].saved}. Saving starts nothing: the mower does not move.`,
     confirmLabel: 'Save',
     cancelLabel: 'Not yet',
   })

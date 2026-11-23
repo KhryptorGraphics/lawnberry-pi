@@ -77,17 +77,71 @@ def contains(shape: GeofenceShape, point: LatLng, use_buffer: bool = True) -> bo
     return poly.covers(SPoint(x, y))
 
 
+class Containment:
+    """Where the mower may be while it drives itself: checked on every drive tick.
+
+    Inside the union of the saved boundary polygons shrunk by ``margin_m`` (so a breach
+    is caught, and the mower stopped, while it is still that far inside the line) and
+    outside every exclusion zone as drawn. Built once per run; a check is one
+    point-in-polygon test. Without a usable boundary it cannot be built: nothing is
+    driven unchecked.
+    """
+
+    def __init__(
+        self,
+        boundaries: Sequence[Sequence[LatLng]],
+        exclusions: Sequence[Sequence[LatLng]],
+        margin_m: float,
+    ) -> None:
+        from shapely.geometry import Polygon  # type: ignore
+        from shapely.ops import unary_union  # type: ignore
+
+        rings = [b for b in boundaries if len(b) >= 3]
+        if not rings:
+            raise ValueError("no usable mowing boundary")
+        self._olat, self._olon = rings[0][0].latitude, rings[0][0].longitude
+        self.margin_m = max(0.0, float(margin_m))
+
+        def _poly(points: Sequence[LatLng]):
+            poly = Polygon(
+                [_to_xy(p.latitude, p.longitude, self._olat, self._olon) for p in points]
+            )
+            return poly if poly.is_valid else poly.buffer(0)
+
+        self._allowed = unary_union([_poly(b) for b in rings]).buffer(-self.margin_m)
+        if self._allowed.is_empty:
+            raise ValueError(f"the mowing boundary is narrower than its {self.margin_m:g} m margin")
+        self._excluded = [_poly(z) for z in exclusions if len(z) >= 3]
+
+    def breach(self, lat: float, lon: float) -> str | None:
+        """Why this position is out of bounds; None while it is inside."""
+        from shapely.geometry import Point as SPoint  # type: ignore
+
+        point = SPoint(_to_xy(lat, lon, self._olat, self._olon))
+        if not self._allowed.covers(point):
+            return (
+                "outside the mowing boundary"
+                if self.margin_m == 0.0
+                else f"within {self.margin_m:g} m of the mowing boundary or outside it"
+            )
+        if any(zone.intersects(point) for zone in self._excluded):
+            return "inside an exclusion zone"
+        return None
+
+
 def transit_blocker(
     boundaries: Sequence[Sequence[LatLng]],
     exclusions: Sequence[Sequence[LatLng]],
     start: LatLng,
     end: LatLng,
+    margin_m: float = 0.0,
 ) -> str | None:
     """Why the straight transit ``start`` -> ``end`` may not be driven; None when it may.
 
-    The whole segment must lie inside the union of the boundary polygons (as
-    drawn: no buffer, a buffer here would enlarge the allowed area) and must
-    not touch any exclusion zone.
+    The whole segment must lie inside the union of the boundary polygons shrunk by
+    ``margin_m`` (never enlarged: a buffer outwards would add allowed area) and must
+    not touch any exclusion zone. ``margin_m`` is the per-tick containment margin, so a
+    mission the start check accepts is not one the drive loop will latch on.
     """
     from shapely.geometry import LineString, Polygon  # type: ignore
     from shapely.geometry import Point as SPoint
@@ -100,12 +154,19 @@ def transit_blocker(
         return poly if poly.is_valid else poly.buffer(0)
 
     allowed = unary_union([_poly(b) for b in boundaries if len(b) >= 3])
+    if margin_m > 0:
+        allowed = allowed.buffer(-margin_m)
     if allowed.is_empty:
         return "no usable mowing boundary"
     a = _to_xy(start.latitude, start.longitude, olat, olon)
     b = _to_xy(end.latitude, end.longitude, olat, olon)
     path = SPoint(a) if a == b else LineString([a, b])
     if not allowed.covers(path):
+        if margin_m > 0:
+            return (
+                "the transit to the saved waypoint leaves the mowing boundary "
+                f"or comes within {margin_m:g} m of it"
+            )
         return "the transit to the saved waypoint leaves the mowing boundary"
     for zone in exclusions:
         if len(zone) >= 3 and _poly(zone).intersects(path):
@@ -113,4 +174,4 @@ def transit_blocker(
     return None
 
 
-__all__ = ["GeofenceShape", "build_shape", "contains", "transit_blocker"]
+__all__ = ["Containment", "GeofenceShape", "build_shape", "contains", "transit_blocker"]

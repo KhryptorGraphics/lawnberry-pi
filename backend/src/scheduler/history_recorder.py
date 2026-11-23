@@ -5,8 +5,8 @@ this recorder keeps them. It listens to the mission lifecycle events
 (``mission_service.add_mission_listener``: started, paused, resumed, completed, aborted,
 failed), so a run that starts and ends between two looks is still recorded, with the time
 it really ended. It never commands anything and never raises into the mission path: the
-listener only updates in-memory lists; the file is written afterwards by the recorder's
-own task.
+listener only updates in-memory lists and reads no file; the planning job is looked up and
+the file written afterwards, off the event loop, by the recorder's own task.
 
 A mission is tracked from its first ``started``/``resumed``/``paused`` event (a pause and
 resume is still one run) and recorded once, at ``completed``/``aborted``/``failed``.
@@ -58,9 +58,9 @@ def _current_mission_service() -> Any:
 
 def _planning_job_for(mission_id: str) -> dict[str, Any] | None:
     try:
-        from ..api.routers.planning import _load_jobs
+        from ..api.routers.planning import load_jobs
 
-        jobs = _load_jobs()
+        jobs = load_jobs()
     except Exception:
         return None
     return next((j for j in jobs.values() if j.get("mission_id") == mission_id), None)
@@ -143,7 +143,21 @@ class HistoryRecorder:
             self._pending = batch + self._pending
 
     @staticmethod
+    def _attach_jobs(batch: list[dict[str, Any]]) -> None:
+        """Name each record's planning job. Reads the jobs file: never on the event loop
+        from a listener (``_write`` runs in a worker thread; ``poll(save=True)`` is the
+        synchronous caller's own choice)."""
+        for record in batch:
+            if record.get("planning_job_id") is None:
+                job = _planning_job_for(record["mission_id"])
+                if job:
+                    record["planning_job_id"] = job.get("id")
+                    record["planning_job_name"] = job.get("name")
+                    record["zones"] = list(job.get("zones") or [])
+
+    @staticmethod
     def _write(batch: list[dict[str, Any]]) -> None:
+        HistoryRecorder._attach_jobs(batch)
         save_json(HISTORY_FILE, (load_history() + batch)[-HISTORY_MAX:])
 
     def poll(self, now_utc: datetime, save: bool = True) -> list[dict[str, Any]]:
@@ -171,8 +185,7 @@ class HistoryRecorder:
         self._pending += finished
         if self._pending and save:
             try:
-                history = load_history() + self._pending
-                save_json(HISTORY_FILE, history[-HISTORY_MAX:])
+                self._write(self._pending)
                 self._pending = []
             except StoreError:
                 logger.exception("Job history not saved; retrying at the next poll")
@@ -197,12 +210,10 @@ class HistoryRecorder:
             "waypoints_total": len(getattr(mission, "waypoints", None) or []),
             "waypoints_reached": 0,
             "started_at_utc": iso(now),
-            "planning_job": _planning_job_for(mission_id),
         }
 
     @staticmethod
     def _finish(track: dict[str, Any], now: datetime, outcome: str, status: Any) -> dict[str, Any]:
-        job = track["planning_job"] or _planning_job_for(track["mission_id"])
         total = track["waypoints_total"]
         reached = total if outcome == "completed" else min(track["waypoints_reached"], total)
         started = parse_utc(track["started_at_utc"]) or now
@@ -215,9 +226,10 @@ class HistoryRecorder:
             "id": str(uuid.uuid4()),
             "mission_id": track["mission_id"],
             "mission_name": track["mission_name"],
-            "planning_job_id": job.get("id") if job else None,
-            "planning_job_name": job.get("name") if job else None,
-            "zones": list(job.get("zones") or []) if job else None,
+            # Filled by _attach_jobs when the record is written: the lookup reads a file.
+            "planning_job_id": None,
+            "planning_job_name": None,
+            "zones": None,
             "pattern": None,
             "pattern_note": "not recorded",
             "started_at_utc": track["started_at_utc"],

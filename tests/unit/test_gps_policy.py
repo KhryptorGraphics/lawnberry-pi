@@ -49,19 +49,19 @@ def _field_errors(exc: GPSPolicyError) -> dict[str, str]:
 
 def test_defaults_when_nothing_is_saved():
     policy = load_gps_policy()
-    assert (policy.max_accuracy_m, policy.max_fix_age_s, policy.enabled) == (5.0, 10.0, True)
+    assert (policy.max_accuracy_m, policy.max_fix_age_s, policy.enabled) == (2.0, 10.0, True)
     assert policy.updated_at is None
     assert not (gd._policy_path()).exists()
 
 
 def test_round_trip_merge_and_atomic_file(data_dir):
-    saved = save_gps_policy({"max_accuracy_m": 2.5, "enabled": False})
-    assert (saved.max_accuracy_m, saved.max_fix_age_s, saved.enabled) == (2.5, 10.0, False)
+    saved = save_gps_policy({"max_accuracy_m": 1.5, "enabled": False})
+    assert (saved.max_accuracy_m, saved.max_fix_age_s, saved.enabled) == (1.5, 10.0, False)
     assert saved.updated_at
     assert load_gps_policy() == saved
     save_gps_policy({"max_fix_age_s": 30})  # a partial update keeps the other fields
     again = load_gps_policy()
-    assert (again.max_accuracy_m, again.max_fix_age_s, again.enabled) == (2.5, 30.0, False)
+    assert (again.max_accuracy_m, again.max_fix_age_s, again.enabled) == (1.5, 30.0, False)
     assert sorted(p.name for p in data_dir.iterdir()) == ["gps_policy_v2.json"]  # no temp files
     assert json.loads((data_dir / "gps_policy_v2.json").read_text())["max_fix_age_s"] == 30.0
 
@@ -100,8 +100,8 @@ def test_every_error_is_reported_at_once():
 
 def test_limits_are_inclusive():
     save_gps_policy({"max_accuracy_m": 0.05, "max_fix_age_s": 1.0})
-    save_gps_policy({"max_accuracy_m": 50.0, "max_fix_age_s": 120.0})
-    assert load_gps_policy().max_accuracy_m == 50.0
+    save_gps_policy({"max_accuracy_m": 2.0, "max_fix_age_s": 120.0})
+    assert load_gps_policy().max_accuracy_m == 2.0
 
 
 def test_a_failed_write_raises_and_keeps_the_old_file(data_dir, monkeypatch):
@@ -114,7 +114,7 @@ def test_a_failed_write_raises_and_keeps_the_old_file(data_dir, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", boom)
         with pytest.raises(OSError, match="No space"):
-            save_gps_policy({"max_accuracy_m": 9.0})
+            save_gps_policy({"max_accuracy_m": 1.0})
     assert (data_dir / "gps_policy_v2.json").read_text() == before
     assert [p.name for p in data_dir.iterdir()] == ["gps_policy_v2.json"]  # temp file removed
 
@@ -129,10 +129,11 @@ def test_unreadable_storage_raises(data_dir, monkeypatch):
 def test_a_corrupt_or_out_of_range_file_falls_back_to_defaults(data_dir):
     path = data_dir / "gps_policy_v2.json"
     path.write_text("{not json")
-    assert load_gps_policy().max_accuracy_m == 5.0
+    assert load_gps_policy().max_accuracy_m == 2.0
     path.write_text(json.dumps({"max_accuracy_m": 9999, "max_fix_age_s": 20, "enabled": "no"}))
     policy = load_gps_policy()
-    assert (policy.max_accuracy_m, policy.max_fix_age_s, policy.enabled) == (5.0, 20.0, True)
+    # 9999 is capped at 2.0, not kept
+    assert (policy.max_accuracy_m, policy.max_fix_age_s, policy.enabled) == (2.0, 20.0, True)
     path.write_text("[1, 2]")
     assert load_gps_policy().enabled is True
 
@@ -142,10 +143,10 @@ def test_a_corrupt_or_out_of_range_file_falls_back_to_defaults(data_dir):
 
 def test_monitor_picks_up_a_saved_change_on_the_next_tick(state):
     monitor = GPSDegradationMonitor()  # no config, as main.py builds it
-    state.position.accuracy_m = 4.0
+    state.position.accuracy_m = 1.5
     monitor._tick()
-    assert state.navigation_mode == NavigationMode.AUTONOMOUS  # 4 m is inside the 5 m default
-    save_gps_policy({"max_accuracy_m": 3.0})  # no restart, same monitor object
+    assert state.navigation_mode == NavigationMode.AUTONOMOUS  # 1.5 m is inside the 2 m default
+    save_gps_policy({"max_accuracy_m": 1.0})  # no restart, same monitor object
     monitor._tick()
     assert state.navigation_mode == NavigationMode.MANUAL
 
@@ -154,12 +155,12 @@ def test_monitor_picks_up_a_saved_change_on_the_next_tick(state):
 async def test_a_running_monitor_applies_a_change_without_restart(state):
     monitor = GPSDegradationMonitor()
     monitor.cfg.check_interval_s = 0.02
-    state.position.accuracy_m = 4.0
+    state.position.accuracy_m = 1.5
     await monitor.start()
     try:
         await asyncio.sleep(0.1)
         assert state.navigation_mode == NavigationMode.AUTONOMOUS
-        save_gps_policy({"max_accuracy_m": 3.0})
+        save_gps_policy({"max_accuracy_m": 1.0})
         for _ in range(50):
             if state.navigation_mode == NavigationMode.MANUAL:
                 break
@@ -207,3 +208,22 @@ def test_the_monitor_only_acts_in_autonomous_mode(state):
     state.position.accuracy_m = 99.0
     GPSDegradationMonitor()._tick()
     assert state.navigation_mode == NavigationMode.IDLE
+
+
+# --- review 4: the accuracy limit is capped for a machine with blades -------------------------
+
+
+def test_the_accuracy_limit_cannot_be_saved_above_two_metres(data_dir):
+    assert gd.GPS_POLICY_LIMITS["max_accuracy_m"]["max"] == 2.0
+    with pytest.raises(GPSPolicyError) as exc:
+        save_gps_policy({"max_accuracy_m": 2.1})
+    assert "max_accuracy_m" in _field_errors(exc.value)
+    assert save_gps_policy({"max_accuracy_m": 2.0}).max_accuracy_m == 2.0
+
+
+def test_a_policy_saved_before_the_cap_loads_capped(data_dir):
+    (data_dir / "gps_policy_v2.json").write_text(
+        json.dumps({"max_accuracy_m": 50.0, "max_fix_age_s": 20, "enabled": True})
+    )
+    policy = load_gps_policy()
+    assert (policy.max_accuracy_m, policy.max_fix_age_s) == (2.0, 20.0)

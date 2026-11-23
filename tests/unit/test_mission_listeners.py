@@ -5,6 +5,7 @@ position once the feed runs). SIM only.
 """
 
 import asyncio
+import datetime
 import logging
 import threading
 
@@ -202,3 +203,30 @@ async def test_the_recorder_records_an_aborted_run_with_the_time_it_really_ended
     [record] = load_history()  # one run, whatever the pauses
     assert record["outcome"] == "aborted" and record["reason"] is None
     assert record["duration_s"] < 5.0
+
+
+async def test_the_recorder_listener_reads_no_file_on_the_event_loop(rig, data_dir, monkeypatch):
+    """Review 4: ``on_event`` looked the planning job up with a synchronous file read."""
+    from backend.src.scheduler import history_recorder as recorder_module
+
+    loop_thread = threading.get_ident()
+    lookups: list[bool] = []  # True when the lookup ran on the event-loop thread
+
+    def lookup(mission_id):
+        lookups.append(threading.get_ident() == loop_thread)
+        return {"id": "job-1", "name": "Front lawn", "zones": ["yard"], "mission_id": mission_id}
+
+    monkeypatch.setattr(recorder_module, "_planning_job_for", lookup)
+    recorder = HistoryRecorder(interval_s=60.0, service_getter=lambda: rig.missions)
+    mission = await rig.missions.create_mission("quick", [HERE])
+    now = datetime.datetime.now(datetime.UTC)
+    rig.missions.mission_statuses[mission.id].status = "running"
+    recorder.on_event(MissionEvent("started", mission.id, now))
+    rig.missions.mission_statuses[mission.id].status = "completed"
+    recorder.on_event(MissionEvent("completed", mission.id, now))
+    assert lookups == []  # nothing was read inside the listener
+    await recorder.flush()
+    assert lookups and not any(lookups)  # looked up later, off the loop
+    [record] = load_history()
+    assert record["planning_job_id"] == "job-1" and record["planning_job_name"] == "Front lawn"
+    assert record["zones"] == ["yard"] and record["outcome"] == "completed"

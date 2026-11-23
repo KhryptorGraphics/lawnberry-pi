@@ -41,7 +41,8 @@ _FIX_QUALITY = {
     7: "MANUAL",
     8: "SIMULATION",
 }
-_RTK_ACCURACY_M = {"RTK_FIXED": 0.03, "RTK_FLOAT": 0.20}  # typical 1-sigma, used without GST
+# ASSUMED 1-sigma without a GST sentence: typical for the RTK state, not a measurement.
+_RTK_ACCURACY_M = {"RTK_FIXED": 0.03, "RTK_FLOAT": 0.20}
 
 
 def nmea_checksum_ok(line: str) -> bool:
@@ -155,14 +156,15 @@ class EpochAssembler:
         if not quality:  # 0 or unreadable: whatever position is in the sentence is not a fix
             lat = lon = alt = None
         gst = parse_gst(self._sent["GST"]) if "GST" in self._sent else None
+        # HDOP is a unitless multiplier, never metres: without a real estimate (GST) a
+        # non-RTK fix has NO accuracy. Reporting max(0.2, hdop) made a single-point fix
+        # look like 0.6-0.9 m and passed the mission's accuracy gate.
+        accuracy: float | None = None
+        source = "unknown"
         if gst is not None:
-            accuracy: float | None = max(0.005, gst)
-        elif status in _RTK_ACCURACY_M:
-            accuracy = _RTK_ACCURACY_M[status]
-        elif hdop is not None and lat is not None:
-            accuracy = max(0.2, hdop)  # rough: HDOP is a multiplier, not metres
-        else:
-            accuracy = None
+            accuracy, source = max(0.005, gst), "gst"
+        elif status in _RTK_ACCURACY_M and lat is not None:
+            accuracy, source = _RTK_ACCURACY_M[status], "assumed_rtk"
         rmc = parse_rmc(self._sent["RMC"]) if "RMC" in self._sent else None
         knots = rmc[2] if rmc else None
         return GpsReading(
@@ -170,6 +172,7 @@ class EpochAssembler:
             longitude=lon,
             altitude=alt,
             accuracy=accuracy,
+            accuracy_source=source,
             speed=knots * 0.514444 if knots is not None else None,
             satellites=sats,
             mode=self._mode,

@@ -121,20 +121,60 @@ def _subtract_intervals(source: list[Interval], holes: list[list[Interval]]) -> 
     return result
 
 
+# Passes stay this far inside the boundary and this far off every exclusion zone. The
+# drive loop latches the E-stop within geofence_margin_m (0.5 m, config/limits.yaml) of
+# the boundary and the start check refuses a path that comes inside it; a waypoint counts
+# as reached within 0.5 m. Applied here, in the one planner, so the coverage preview
+# still shows exactly the path the mission drives.
+# ponytail: a constant; read geofence_margin_m if that limit is ever raised above 0.5.
+EDGE_INSET_M = 1.0
+_M_PER_DEG = 111_320.0
+
+
+def _offset_ring(ring: list[LatLng], by_m: float) -> list[LatLng]:
+    """``ring`` grown (``by_m`` > 0) or shrunk (< 0); ``[]`` when nothing is left.
+
+    A ring that splits when shrunk keeps its largest piece.
+    """
+    from shapely.geometry import Polygon  # type: ignore
+
+    lat0, lon0 = ring[0]
+    kx = _M_PER_DEG * math.cos(math.radians(lat0))
+    poly = Polygon([((lon - lon0) * kx, (lat - lat0) * _M_PER_DEG) for lat, lon in ring])
+    poly = poly.buffer(0).buffer(by_m, join_style=2)
+    if poly.is_empty:
+        return []
+    if poly.geom_type == "MultiPolygon":
+        poly = max(poly.geoms, key=lambda g: g.area)
+    return [(lat0 + y / _M_PER_DEG, lon0 + x / kx) for x, y in poly.exterior.coords]
+
+
 def plan_coverage(
     boundary: list[LatLng],
     exclusion_polys: list[list[LatLng]] | None = None,
     spacing_m: float = 0.6,
     angle_deg: float = 0.0,
     max_rows: int = 2000,
+    edge_inset_m: float = EDGE_INSET_M,
 ) -> tuple[list[LatLng], int, float]:
     """Compute a serpentine coverage path across boundary with optional holes.
 
     ``angle_deg`` rotates the pass direction; 0 produces east-west passes.
+    ``edge_inset_m`` keeps the path that far inside the boundary and off the holes.
     Returns (path_points, row_count, length_m).
     """
     if not boundary or len(boundary) < 3:
         return ([], 0, 0.0)
+    if edge_inset_m > 0:
+        inner = _offset_ring(list(boundary), -edge_inset_m)
+        if len(inner) < 3:
+            return ([], 0, 0.0)  # narrower than twice the inset: nothing to mow safely
+        holes = [
+            grown
+            for poly in exclusion_polys or []
+            if len(poly) >= 3 and len(grown := _offset_ring(list(poly), edge_inset_m)) >= 3
+        ]
+        return plan_coverage(inner, holes or None, spacing_m, angle_deg, max_rows, 0.0)
     if abs(angle_deg) > 1e-6:
         # Rotate the field so passes run east-west, plan, then rotate back.
         pivot = (
@@ -144,7 +184,7 @@ def plan_coverage(
         rot_boundary = _rotate_points(boundary, pivot, -angle_deg)
         rot_excl = [_rotate_points(poly, pivot, -angle_deg) for poly in (exclusion_polys or [])]
         path, rows, length_m = plan_coverage(
-            rot_boundary, rot_excl or None, spacing_m, 0.0, max_rows
+            rot_boundary, rot_excl or None, spacing_m, 0.0, max_rows, 0.0
         )
         return (_rotate_points(path, pivot, angle_deg), rows, length_m)
 

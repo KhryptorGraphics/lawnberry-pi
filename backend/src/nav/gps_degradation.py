@@ -23,6 +23,7 @@ from typing import Any
 
 from ..core.robot_state_manager import get_robot_state_manager
 from ..models.robot_state import NavigationMode
+from .fix_limits import MAX_ACCURACY_CAP_M
 
 
 @dataclass
@@ -36,14 +37,15 @@ class GPSDegradationConfig:
 
 GPS_POLICY_FILE = "gps_policy_v2.json"
 GPS_POLICY_LIMITS: dict[str, dict[str, Any]] = {
-    "max_accuracy_m": {"min": 0.05, "max": 50.0, "default": 5.0, "unit": "m"},
+    # Capped: the old 50 m upper bound made the mission's accuracy gate effectively off.
+    "max_accuracy_m": {"min": 0.05, "max": MAX_ACCURACY_CAP_M, "default": 2.0, "unit": "m"},
     "max_fix_age_s": {"min": 1.0, "max": 120.0, "default": 10.0, "unit": "s"},
 }
 
 
 @dataclass(frozen=True)
 class GPSPolicy:
-    max_accuracy_m: float = 5.0
+    max_accuracy_m: float = 2.0
     max_fix_age_s: float = 10.0
     enabled: bool = True
     updated_at: str | None = None
@@ -85,6 +87,10 @@ def load_gps_policy() -> GPSPolicy:
         return GPSPolicy()
     base = GPSPolicy()
     values: dict[str, Any] = {}
+    saved = data.get("max_accuracy_m")
+    if isinstance(saved, (int, float)) and not isinstance(saved, bool):
+        # A file saved before the cap existed is capped on load, not thrown away.
+        data["max_accuracy_m"] = min(saved, MAX_ACCURACY_CAP_M)
     for key in ("max_accuracy_m", "max_fix_age_s", "enabled"):
         if key in data and _field_problem(key, data[key]) is None:
             values[key] = bool(data[key]) if key == "enabled" else float(data[key])

@@ -103,8 +103,9 @@ def test_square_zone_path_rows_length_and_area(client, tmp_path):
     assert plan["zone_ids"] == ["lawn"] and plan["pattern"] == "serpentine"
     assert plan["parameters"]["spacing_m"] == pytest.approx(0.54)
     assert plan["parameters"]["spacing_source"] == "swath_m x (1 - overlap)"
-    assert 18 <= plan["rows"] <= 20  # 10 m / 0.54 m
-    assert plan["length_m"] == pytest.approx(plan["rows"] * 20, rel=0.02)
+    # Passes stay 1.0 m (coverage_planner.EDGE_INSET_M) inside the boundary: 18 m x 8 m.
+    assert 14 <= plan["rows"] <= 16  # 8 m / 0.54 m
+    assert plan["length_m"] == pytest.approx(plan["rows"] * 18, rel=0.02)
     assert plan["area_m2"] == pytest.approx(200, rel=0.01)
     assert plan["estimated_time_s"] == pytest.approx(plan["length_m"] / 0.8, rel=0.01)
     assert plan["travel_length_m"] > plan["length_m"]

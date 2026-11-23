@@ -2,7 +2,8 @@
 
 CRUD for operator-defined scheduled mowing jobs (name, schedule, zones,
 priority, enabled). Jobs are persisted to the data directory so the schedule
-survives a restart.
+survives a restart. A job may instead carry explicit ``waypoints`` (a taught
+path, written by ``services/teach_store.py``): its start drives that path.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ def _data_dir() -> Path:
     return path
 
 
-def _load_jobs() -> dict[str, dict[str, Any]]:
+def load_jobs() -> dict[str, dict[str, Any]]:
+    """The saved planning jobs by id; ``{}`` when there are none or the file is unreadable."""
     path = _data_dir() / _JOBS_FILE
     if path.exists():
         try:
@@ -45,9 +47,18 @@ def _load_jobs() -> dict[str, dict[str, Any]]:
     return {}
 
 
+def save_jobs(jobs: dict[str, dict[str, Any]]) -> None:
+    """Write the planning jobs. Raises ``OSError`` when the file cannot be written."""
+    (_data_dir() / _JOBS_FILE).write_text(json.dumps(jobs, indent=2, default=str))
+
+
+_load_jobs = load_jobs  # the name schedules.py imports
+
+
 def _save_jobs(jobs: dict[str, dict[str, Any]]) -> None:
+    """The routes' own save: as before, a failed write is not reported to the client."""
     try:
-        (_data_dir() / _JOBS_FILE).write_text(json.dumps(jobs, indent=2, default=str))
+        save_jobs(jobs)
     except Exception:
         pass
 
@@ -109,7 +120,15 @@ async def planning_job_action(job_id: str, action: str) -> JSONResponse:
     job = jobs[job_id]
 
     if action == "start":
-        result = await autonomy.start(job.get("zones") or None)
+        # A path job (a ``waypoints`` key, or a taught path that lost it) is driven as
+        # that path, through the same gated mission start. It is never mowed as zones:
+        # with its waypoints missing, empty or malformed the start is refused.
+        is_path = "waypoints" in job or job.get("kind") == "taught_path"
+        result = await autonomy.start(
+            job.get("zones") or None,
+            waypoints=(job.get("waypoints") or []) if is_path else None,
+            name=job.get("name"),
+        )
         job["mission_id"] = result.get("mission_id")
     elif action == "pause":
         result = await autonomy.pause()

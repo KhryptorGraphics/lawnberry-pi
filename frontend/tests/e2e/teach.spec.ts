@@ -13,7 +13,12 @@ const SIZES = [
 ]
 const dialog = (page: Page) => page.getByRole('alertdialog')
 
-async function startRecording(page: Page, kind: 'boundary' | 'exclusion' | 'path', name: string, allowFloat = false) {
+async function startRecording(
+  page: Page,
+  kind: 'boundary' | 'exclusion' | 'path',
+  name: string,
+  allowFloat = false
+) {
   // The radio fills its 44 px label; press the label, as a finger would.
   await page.locator('label.teach__kind', { has: page.getByTestId(`teach-kind-${kind}`) }).click()
   await expect(page.getByTestId(`teach-kind-${kind}`)).toBeChecked()
@@ -29,7 +34,10 @@ async function stopAndReview(page: Page) {
 }
 /** Nothing the page sent could move the mower: only recorder routes are ever written to. */
 function expectOnlyRecorderWrites(backend: MockBackend) {
-  const writes = backend.getRequests().filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path}`)
+  const writes = backend
+    .getRequests()
+    .filter((r) => r.method !== 'GET')
+    .map((r) => `${r.method} ${r.path}`)
   expect(writes.filter((w) => !w.includes('/api/v2/teach/'))).toEqual([])
 }
 /** The shell E-stop is on top at its own centre, and the action bar ends above the dock. */
@@ -39,11 +47,17 @@ async function expectEstopClear(page: Page) {
     const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
     const bar = document.querySelector('[data-testid="teach-bar"]')!.getBoundingClientRect()
     const dock = document.querySelector('.app-dock')!.getBoundingClientRect()
-    return { onTop: !!top?.closest('[data-estop]'), barBottom: bar.bottom, dockTop: dock.top, overflow: document.documentElement.scrollWidth - window.innerWidth }
+    return {
+      onTop: !!top?.closest('[data-estop]'),
+      barBottom: bar.bottom,
+      dockTop: dock.top,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
   })
   expect(r.onTop, 'the E-stop is the top element at its centre').toBe(true)
   // Sticky on a phone or tablet (it must stop above the dock); on a wide screen it sits in the page flow.
-  if ((page.viewportSize()?.width ?? 0) < 1024) expect(r.barBottom, 'the action bar ends above the dock').toBeLessThanOrEqual(r.dockTop + 0.5)
+  if ((page.viewportSize()?.width ?? 0) < 1024)
+    expect(r.barBottom, 'the action bar ends above the dock').toBeLessThanOrEqual(r.dockTop + 0.5)
   expect(r.overflow, 'no horizontal scroll').toBeLessThanOrEqual(0)
 }
 
@@ -53,7 +67,9 @@ for (const size of SIZES) {
       await page.setViewportSize(size)
     })
 
-    test('a clean boundary: record, review with the simplify slider, save into the map; nothing is started', async ({ page }) => {
+    test('a clean boundary: record, review with the simplify slider, save into the map; nothing is started', async ({
+      page,
+    }) => {
       const backend = new MockBackend()
       await launchApp(page, backend, '/teach')
       await expect(page.getByTestId('teach-fix')).toContainText('Good: recorded')
@@ -77,11 +93,17 @@ for (const size of SIZES) {
       // 0.3 m short of the start, plus up to one 0.25 m spacing that was not stored.
       await expect(page.getByTestId('teach-review-gap')).toHaveText(/0\.[3-5]\d m/)
       await expect(page.getByTestId('teach-no-problems')).toBeVisible()
-      const before = Number((await page.getByTestId('teach-review-points').innerText()).split(' ')[0])
+      const before = Number(
+        (await page.getByTestId('teach-review-points').innerText()).split(' ')[0]
+      )
       // The slider is a native range: End takes it to 1 m and the shape is redrawn with fewer points.
       await page.getByTestId('teach-tolerance').focus()
       await page.keyboard.press('End')
-      await expect.poll(async () => Number((await page.getByTestId('teach-review-points').innerText()).split(' ')[0])).toBeLessThanOrEqual(before)
+      await expect
+        .poll(async () =>
+          Number((await page.getByTestId('teach-review-points').innerText()).split(' ')[0])
+        )
+        .toBeLessThanOrEqual(before)
       await expect(page.getByTestId('teach-review-points')).toContainText(/^[4-6] kept of/)
       await expect(page.locator('.teach-map path.teach-review')).toHaveCount(1)
       await expectEstopClear(page)
@@ -97,19 +119,28 @@ for (const size of SIZES) {
       expect(backend.unknownRequests).toEqual([])
     })
 
-    test('a figure of eight is refused: Save is locked and the crossing is named and shown', async ({ page }) => {
+    test('a figure of eight is refused: Save is locked and the crossing is named and shown', async ({
+      page,
+    }) => {
       const backend = new MockBackend()
       await launchApp(page, backend, '/teach')
       await startRecording(page, 'boundary', 'Eight')
       backend.teach.feed(figureEight(HOME))
       await expect(page.getByTestId('teach-points')).not.toHaveText('0')
       await stopAndReview(page)
-      await expect(page.getByTestId('teach-problem-self_intersection')).toContainText('Must be fixed')
-      await expect(page.getByTestId('teach-problem-self_intersection')).toContainText('crosses itself')
+      await expect(page.getByTestId('teach-problem-self_intersection')).toContainText(
+        'Must be fixed'
+      )
+      await expect(page.getByTestId('teach-problem-self_intersection')).toContainText(
+        'crosses itself'
+      )
       await expect(page.getByTestId('teach-save')).toBeDisabled()
       await expect(page.getByTestId('teach-cannot-save')).toBeVisible()
       await expect(page.locator('.teach-map path.teach-problem')).toHaveCount(1)
-      await page.getByTestId('teach-problem-self_intersection').getByRole('button', { name: 'Show on the map' }).click()
+      await page
+        .getByTestId('teach-problem-self_intersection')
+        .getByRole('button', { name: 'Show on the map' })
+        .click()
       // Discard asks first, and Keep it keeps it.
       await page.getByTestId('teach-discard').click()
       await dialog(page).getByRole('button', { name: 'Keep it' }).click()
@@ -121,7 +152,9 @@ for (const size of SIZES) {
       expectOnlyRecorderWrites(backend)
     })
 
-    test('a float stretch: not recorded and warned about by default; recorded and flagged when allowed', async ({ page }) => {
+    test('a float stretch: not recorded and warned about by default; recorded and flagged when allowed', async ({
+      page,
+    }) => {
       const backend = new MockBackend()
       await launchApp(page, backend, '/teach')
       const lap = boundaryWithFloat(HOME)
@@ -156,43 +189,68 @@ for (const size of SIZES) {
       expectOnlyRecorderWrites(backend)
     })
 
-    test('a path is saved as a job; a backend restart leaves the recording paused with its points', async ({ page }) => {
+    test('a path is saved as a job; a backend restart leaves the recording paused with its points', async ({
+      page,
+    }) => {
       const backend = new MockBackend()
       backend.savedMap.zones.push({
         zone_id: 'boundary_1',
         zone_type: 'boundary',
         name: 'Lawn',
-        geometry: { type: 'Polygon', coordinates: [[...cleanBoundary(HOME).filter((_, i) => i % 40 === 0).map((s) => [s.lon, s.lat]), [HOME[1], HOME[0]]]] },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              ...cleanBoundary(HOME)
+                .filter((_, i) => i % 40 === 0)
+                .map((s) => [s.lon, s.lat]),
+              [HOME[1], HOME[0]],
+            ],
+          ],
+        },
       })
       await launchApp(page, backend, '/teach')
       await startRecording(page, 'path', 'Fence run')
-      const run = driveLegs(HOME, [[2, 2], [10, 2], [10, 6]])
+      const run = driveLegs(HOME, [
+        [2, 2],
+        [10, 2],
+        [10, 6],
+      ])
       backend.teach.feed(run.slice(0, 60))
       await expect(page.getByTestId('teach-points')).not.toHaveText('0')
       const held = Number(await page.getByTestId('teach-points').innerText())
 
       backend.teach.restart()
-      await expect(page.getByTestId('teach-restarted')).toContainText('restarted during this recording')
+      await expect(page.getByTestId('teach-restarted')).toContainText(
+        'restarted during this recording'
+      )
       backend.teach.feed(run.slice(60, 80)) // paused: the mower moved, nothing is recorded
       await expect(page.getByTestId('teach-points')).toHaveText(String(held))
       await page.getByTestId('teach-resume').click()
       await expect(page.getByTestId('teach-restarted')).toHaveCount(0)
       backend.teach.feed(run.slice(80))
-      await expect.poll(async () => Number(await page.getByTestId('teach-points').innerText())).toBeGreaterThan(held)
+      await expect
+        .poll(async () => Number(await page.getByTestId('teach-points').innerText()))
+        .toBeGreaterThan(held)
 
       await stopAndReview(page)
       await expect(page.getByTestId('teach-review-length')).toBeVisible()
       await page.getByTestId('teach-save').click()
       await dialog(page).getByRole('button', { name: 'Save' }).click()
       await expect(page.getByTestId('teach-saved')).toContainText('a planning job')
-      // The page does not claim the job can be run: the planning start rejects a taught path today.
-      await expect(page.getByTestId('teach-path-not-runnable')).toContainText('does not run a taught path yet')
-      expect(backend.teach.savedJobs[0]).toMatchObject({ kind: 'taught_path', id: expect.stringMatching(/^teach-/) })
+      // The planning start now drives a taught path through the gated mission start: no "cannot run" notice.
+      await expect(page.getByTestId('teach-path-not-runnable')).toHaveCount(0)
+      expect(backend.teach.savedJobs[0]).toMatchObject({
+        kind: 'taught_path',
+        id: expect.stringMatching(/^teach-/),
+      })
       expect(backend.teach.savedJobs).toHaveLength(1)
       expectOnlyRecorderWrites(backend)
     })
 
-    test('a status that cannot be read is said so with a retry; Teach is in the nav and the command palette', async ({ page }) => {
+    test('a status that cannot be read is said so with a retry; Teach is in the nav and the command palette', async ({
+      page,
+    }) => {
       const backend = new MockBackend()
       backend.teach.statusFailure = 500
       await launchApp(page, backend, '/teach')

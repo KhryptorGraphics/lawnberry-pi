@@ -149,9 +149,9 @@ def test_a_short_track_is_not_a_heading_yet():
 
 
 def test_float_rtk_needs_a_longer_baseline_and_dgps_or_single_never_qualify():
-    rig = Rig()
+    rig = Rig(HeadingConfig(course_allow_float=True))  # float is refused unless allowed
     rig.quality, rig.accuracy = "RTK_FLOAT", 0.25
-    rig.drive(4.0)  # 1.5 m of baseline, but float at 0.25 m needs about 2.9 m
+    rig.drive(8.0)  # 3.5 m of baseline, but float is never trusted under 0.5 m: 5.7 m needed
     assert not rig.ask().valid
     rig.drive(6.0)
     assert rig.ask().valid
@@ -180,7 +180,7 @@ def test_too_slow_is_not_a_course():
 
 
 def test_reversing_flips_the_course_by_180_degrees():
-    rig = Rig()
+    rig = Rig(HeadingConfig(course_allow_reverse=True))  # off by default
     rig.heading = 30.0
     rig.drive(4.0, motion=Motion.REVERSE)  # the mower travels towards 210, facing 30
     est = rig.ask()
@@ -255,7 +255,7 @@ def test_a_drive_with_a_corner_is_not_a_straight_track():
 def test_a_known_sign_and_one_straight_run_survive_pivots_and_standstill():
     rig = Rig(HeadingConfig(yaw_sign=1), rel_sign=1, rel_zero=-40.0)
     rig.heading = 350.0
-    rig.drive(4.0)
+    rig.drive(6.0)
     est = rig.ask()
     assert est.source == "imu_fused" and angle_diff(est.heading_deg, 350.0) < 2.0
     rig.pivot(40.0)  # through the 0/360 seam
@@ -268,7 +268,7 @@ def test_a_known_sign_and_one_straight_run_survive_pivots_and_standstill():
 def test_a_counter_clockwise_imu_with_the_sign_configured():
     rig = Rig(HeadingConfig(yaw_sign=-1), rel_sign=-1, rel_zero=10.0)
     rig.heading = 100.0
-    rig.drive(4.0)
+    rig.drive(6.0)
     rig.pivot(-70.0)
     est = rig.ask()
     assert est.source == "imu_fused" and angle_diff(est.heading_deg, 30.0) < 2.0
@@ -310,7 +310,7 @@ def test_a_turn_too_small_to_decide_the_sign_does_not_decide_it():
 
 def test_the_offset_expires_without_a_course_refresh():
     rig = Rig(HeadingConfig(yaw_sign=1, offset_max_age_s=60.0))
-    rig.drive(4.0)
+    rig.drive(6.0)
     assert rig.ask().source == "imu_fused"
     rig.pivot(20.0)
     rig.stop(50.0)
@@ -322,7 +322,7 @@ def test_the_offset_expires_without_a_course_refresh():
 
 def test_the_offset_uncertainty_grows_with_its_age():
     rig = Rig(HeadingConfig(yaw_sign=1))
-    rig.drive(4.0)
+    rig.drive(6.0)
     young = rig.ask().uncertainty_deg
     rig.stop(120.0)
     assert rig.ask().uncertainty_deg > young + 1.0
@@ -330,7 +330,7 @@ def test_the_offset_uncertainty_grows_with_its_age():
 
 def test_an_imu_that_goes_silent_may_have_restarted_and_loses_the_offset():
     rig = Rig(HeadingConfig(yaw_sign=1))
-    rig.drive(4.0)
+    rig.drive(6.0)
     rig.imu = False
     rig.stop(3.0)  # 3 s without a sample: over the 2 s gap
     rig.imu = True
@@ -340,7 +340,7 @@ def test_an_imu_that_goes_silent_may_have_restarted_and_loses_the_offset():
     rig.stop(10.0)
     est = rig.ask()
     assert not est.valid and "restarted" in est.reason
-    rig.drive(4.0)  # a straight run teaches it again
+    rig.drive(6.0)  # a straight run teaches it again
     est = rig.ask()
     assert est.source == "imu_fused" and angle_diff(est.heading_deg, 0.0) < 2.0
 
@@ -369,7 +369,7 @@ def test_an_imu_yaw_jump_faster_than_a_mower_can_turn_drops_the_offset():
 
 def test_an_imu_that_slips_quietly_is_caught_by_the_course_check():
     rig = Rig(HeadingConfig(yaw_sign=1))
-    rig.drive(4.0)
+    rig.drive(6.0)
     assert rig.ask().source == "imu_fused"
     rig.rel_zero += 40.0  # slow enough not to look like a reset
     rig.drive(2.0)  # the straight track keeps disagreeing with the fused heading
@@ -402,3 +402,126 @@ def test_a_relative_yaw_alone_is_never_a_heading():
     est.add_imu(10.0, None, 123.0, "power_on")
     out = est.estimate(10.1)
     assert not out.valid and "Drive the mower forward" in out.reason
+
+
+# ------------------------------------------------- review 4: float, stuck, taps, drift
+
+
+def test_rtk_float_gives_no_course_by_default_and_says_so():
+    rig = Rig()
+    rig.quality, rig.accuracy = "RTK_FLOAT", 0.05  # whatever accuracy float claims
+    rig.drive(30.0)
+    est = rig.ask()
+    assert not est.valid and "float" in est.reason.lower()
+
+
+def test_rtk_float_when_allowed_is_never_trusted_below_half_a_metre():
+    cfg = HeadingConfig(course_allow_float=True)
+    assert cfg.float_accuracy_floor_m == 0.5
+    rig = Rig(cfg)
+    rig.quality, rig.accuracy = "RTK_FLOAT", 0.05
+    rig.drive(10.0)  # 4.5 m of baseline; 0.5 m at 5 degrees needs 5.7 m
+    assert not rig.ask().valid
+    rig.drive(4.0)
+    assert rig.ask().valid
+    assert HeadingConfig.from_limits({"heading_course_allow_float": True}).course_allow_float
+    assert not HeadingConfig.from_limits({"heading_course_allow_float": "no"}).course_allow_float
+
+
+def test_a_stuck_mower_whose_fix_wanders_never_yields_a_course():
+    """Levers forward at 0.8 m/s commanded, wheels spinning: the fix creeps 1.6 m in 10 s."""
+    est = HeadingEstimator()
+    t = 100.0
+    for i in range(60):
+        t += 0.2
+        est.note_motion(t, Motion.FORWARD, 0.8)
+        east = 0.16 * 0.2 * i  # a slow, straight creep: every geometric test passes
+        est.add_fix(t, LAT0, LON0 + east / (M_PER_DEG * math.cos(math.radians(LAT0))), 0.02, FIXED)
+    answer = est.estimate(t)
+    assert not answer.valid and "not moving as commanded" in answer.reason
+    # The same track at the commanded speed is a course.
+    est, t = HeadingEstimator(), 100.0
+    for i in range(30):
+        t += 0.2
+        est.note_motion(t, Motion.FORWARD, 0.8)
+        east = 0.8 * 0.2 * i
+        est.add_fix(t, LAT0, LON0 + east / (M_PER_DEG * math.cos(math.radians(LAT0))), 0.02, FIXED)
+    assert est.estimate(t).valid
+
+
+def test_reverse_is_not_a_course_source_unless_configured():
+    rig = Rig()
+    rig.heading = 30.0
+    rig.drive(6.0, motion=Motion.REVERSE)
+    est = rig.ask()
+    assert not est.valid and "revers" in est.reason
+
+
+def test_a_turn_event_between_two_ticks_ends_a_held_course():
+    rig = Rig()
+    rig.imu = False
+    rig.drive(4.0)
+    rig.stop(1.0)
+    assert rig.ask().valid
+    rig.est.note_turn(rig.t)  # a pivot tap no tick saw: every tick still reads "stopped"
+    rig.stop(0.2)
+    est = rig.ask()
+    assert not est.valid and "turned" in est.reason
+
+
+def test_a_turn_event_while_driving_makes_the_track_settle_again():
+    """A tap between two looks, levers forward again: the track restarts AND settles."""
+    rig = Rig()
+    rig.imu = False
+    rig.drive(4.0)
+    rig.est.note_turn(rig.t)
+    rig.heading = 40.0
+    rig.drive(0.6)  # inside course_settle_s: the machine is still finishing the turn
+    assert rig.est.snapshot()["track_points"] == 0
+    assert not rig.ask().valid
+    rig.drive(4.0)  # straight on the new heading: a fresh course, not a chord across the turn
+    est = rig.ask()
+    assert est.valid and angle_diff(est.heading_deg, 40.0) < 3.0
+
+
+def test_overlapping_chords_do_not_shrink_the_offset_uncertainty():
+    """Every fix of one straight run re-measures the same chord: not independent samples."""
+    rig = Rig(HeadingConfig(yaw_sign=1))
+    rig.drive(5.0)  # the first chord is 0.5 m: about 3 degrees at 0.03 m
+    first = rig.ask()
+    assert first.source == "imu_fused"
+    best_single = min(o[2] for o in rig.est._offs)
+    assert first.uncertainty_deg >= best_single - 1e-9  # never better than its best chord
+
+
+def test_three_fixes_of_one_chord_are_not_three_offset_samples():
+    """offset_min_samples means that much more TRAVEL, not three looks at one chord."""
+    rig = Rig(HeadingConfig(yaw_sign=1))
+    while rig.ask().source != "gps_course":
+        rig.drive(0.2)
+        assert rig.t < 110.0
+    rig.drive(0.6)  # three more fixes, 0.6 s on: the same chord, barely longer
+    assert rig.est.snapshot()["offset_deg"] is None
+    rig.drive(2.0)  # samples a second apart: now there are three
+    assert rig.ask().source == "imu_fused"
+
+
+def test_the_offset_expires_after_a_minute_of_driving_without_a_course():
+    rig = Rig(HeadingConfig(yaw_sign=1))
+    assert rig.est.cfg.offset_max_age_moving_s == 60.0
+    rig.drive(6.0)
+    rig.stop(120.0)  # standing still does not count: still inside the 300 s limit
+    assert rig.ask().source == "imu_fused"
+    rig.accuracy = 1.2  # RTK fixed but too poor for a course: no refresh from here on
+    rig.drive(50.0)
+    assert rig.ask().source == "imu_fused"
+    rig.drive(15.0)
+    est = rig.ask()
+    assert not est.valid and "driving" in est.reason
+
+
+def test_the_estimate_carries_the_age_of_its_newest_sample():
+    rig = Rig(HeadingConfig(yaw_sign=1))
+    rig.drive(6.0)
+    assert rig.ask().sample_age_s == pytest.approx(0.0, abs=1e-6)
+    assert rig.est.estimate(rig.t + 0.6).sample_age_s == pytest.approx(0.6)

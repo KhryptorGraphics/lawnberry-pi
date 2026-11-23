@@ -168,7 +168,10 @@ class SensorFeed:
 
         await self.nav.update_navigation_state(
             SensorData(
-                gps=GpsReading(latitude=self.lat, longitude=self.lon) if self.gps else None,
+                # RTK fixed: autonomous motion accepts no other fix type by default.
+                gps=GpsReading(latitude=self.lat, longitude=self.lon, rtk_status="RTK_FIXED")
+                if self.gps
+                else None,
                 imu=ImuReading(yaw=self.yaw) if self.imu else None,
             )
         )

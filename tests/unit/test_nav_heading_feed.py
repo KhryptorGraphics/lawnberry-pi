@@ -149,10 +149,10 @@ async def test_a_replayed_sample_is_not_a_fresh_heading(rig):
 async def test_an_accuracy_worse_than_the_limit_is_a_missing_position(rig):
     await rig.run(1.0, imu=ImuReading(yaw=10.0), accuracy=2.0)
     assert rig.nav.fix_blocker() is None
-    await rig.run(1.0, imu=ImuReading(yaw=10.0), accuracy=7.5)
+    await rig.run(1.0, imu=ImuReading(yaw=10.0), accuracy=2.5)
     blocker = rig.nav.fix_blocker()
-    assert blocker[0] is MissionReason.POSITION_UNAVAILABLE and "7.50 m" in blocker[1]
-    assert "5 m limit" in blocker[1]
+    assert blocker[0] is MissionReason.POSITION_UNAVAILABLE and "2.50 m" in blocker[1]
+    assert "2 m limit" in blocker[1]
     await rig.run(1.0, imu=ImuReading(yaw=10.0), accuracy=0.5)  # recovers
     assert rig.nav.fix_blocker() is None
 

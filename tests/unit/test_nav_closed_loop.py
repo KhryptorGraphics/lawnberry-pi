@@ -307,10 +307,10 @@ async def test_the_saved_policy_pauses_a_degraded_fix_and_resume_is_explicit(wor
     status = world.missions.mission_statuses[mission.id]
     assert await _until(lambda: world.tractor.state.moving)
 
-    mower.accuracy = 2.5  # inside the 5 m config default, outside the saved 1 m
+    mower.accuracy = 1.5  # inside the 2 m config default, outside the saved 1 m
     assert await _until(lambda: status.status == "paused")
     assert status.pause_reason == "position_unavailable"
-    assert "2.50 m" in status.reason_detail and "1 m limit" in status.reason_detail
+    assert "1.50 m" in status.reason_detail and "1 m limit" in status.reason_detail
     await world.bus.assert_safe()
 
     mower.accuracy = 0.02  # the fix is good again: nothing moves by itself
@@ -323,11 +323,11 @@ async def test_the_saved_policy_pauses_a_degraded_fix_and_resume_is_explicit(wor
 
 async def test_without_a_saved_policy_the_config_limit_applies(world):
     mower = world.build(imu="absolute", heading=90.0)
-    mower.accuracy = 2.5
+    mower.accuracy = 1.5
     await mower.advance_by(0.2)
     assert world.nav.fix_limits().source == "config"
-    assert world.nav.fix_blocker() is None  # 2.5 m is inside the config's 5 m
-    mower.accuracy = 6.0
+    assert world.nav.fix_blocker() is None  # 1.5 m is inside the config's 2 m
+    mower.accuracy = 2.5
     await mower.advance_by(0.2)
     assert world.nav.fix_blocker()[0] == "position_unavailable"
 

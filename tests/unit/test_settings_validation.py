@@ -191,21 +191,22 @@ def test_a_failed_write_is_a_500_not_a_silent_200(client, data_dir, monkeypatch)
 
 def test_gps_policy_defaults_and_shape(client):
     body = client.get(f"{ROOT}/gps-policy").json()
-    assert (body["max_accuracy_m"], body["max_fix_age_s"], body["enabled"]) == (5.0, 10.0, True)
+    assert (body["max_accuracy_m"], body["max_fix_age_s"], body["enabled"]) == (2.0, 10.0, True)
     assert body["limits"] == {
-        "max_accuracy_m": {"min": 0.05, "max": 50.0, "default": 5.0, "unit": "m"},
+        "max_accuracy_m": {"min": 0.05, "max": 2.0, "default": 2.0, "unit": "m"},
         "max_fix_age_s": {"min": 1.0, "max": 120.0, "default": 10.0, "unit": "s"},
     }
     assert body["applies"] == "immediately" and body["monitor"] == {"check_interval_s": 1.0}
     assert body["updated_at"] is None
     assert "label" in body["effect"] and "pauses the mission" in body["effect"]
+    assert "RTK" in body["effect"] and "above 2 m" in body["effect"]  # says what it cannot do
 
 
 def test_gps_policy_round_trip(client, data_dir):
-    put = client.put(f"{ROOT}/gps-policy", json={"max_accuracy_m": 2.5, "enabled": False})
+    put = client.put(f"{ROOT}/gps-policy", json={"max_accuracy_m": 1.5, "enabled": False})
     assert put.status_code == 200
     again = client.get(f"{ROOT}/gps-policy").json()
-    assert (again["max_accuracy_m"], again["max_fix_age_s"], again["enabled"]) == (2.5, 10.0, False)
+    assert (again["max_accuracy_m"], again["max_fix_age_s"], again["enabled"]) == (1.5, 10.0, False)
     assert again["updated_at"] and again == put.json()
     assert (data_dir / "gps_policy_v2.json").exists()
 
@@ -215,6 +216,7 @@ def test_gps_policy_round_trip(client, data_dir):
     [
         ({"max_accuracy_m": 0.01}, "max_accuracy_m"),
         ({"max_accuracy_m": 60}, "max_accuracy_m"),
+        ({"max_accuracy_m": 2.5}, "max_accuracy_m"),  # the 2 m cap for a mower with blades
         ({"max_fix_age_s": 0.5}, "max_fix_age_s"),
         ({"max_fix_age_s": 121}, "max_fix_age_s"),
         ({"max_fix_age_s": "10"}, "max_fix_age_s"),

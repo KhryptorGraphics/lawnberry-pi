@@ -15,7 +15,11 @@ from ..models import (
     Position,
     Waypoint,
 )
-from ..safety.estop_handler import levers_neutral_or_estop
+from ..safety.estop_handler import (
+    levers_neutral_or_estop,
+    run_to_completion,
+    trigger_emergency_stop,
+)
 from .navigation_support import EngineNotRunning
 
 logger = logging.getLogger(__name__)
@@ -24,15 +28,83 @@ logger = logging.getLogger(__name__)
 class MissionDriveMixin:
     """execute_mission / go_to_waypoint / set_speed for NavigationService."""
 
+    def load_containment(self):
+        """The saved boundary and exclusion zones as this run's per-tick fence.
+
+        Read once per run (a mission start or resume, an AI start): a map edited while
+        the mower drives applies from the next run. Raises when there is no usable
+        boundary or the map cannot be read: nothing drives unchecked.
+        """
+        from ..models import LatLng
+        from ..nav.geofence_validator import Containment
+        from ..nav.zone_coverage import load_zone_rings
+
+        boundaries, exclusions = (
+            [[LatLng(latitude=lat, longitude=lng) for lat, lng in ring] for ring in rings]
+            for rings in load_zone_rings()
+        )
+        return Containment(boundaries, exclusions, self.geofence_margin_m)
+
+    async def _geofence_breach(self) -> bool:
+        """One drive tick of containment: latch the E-stop on a breach. True when latched.
+
+        The current (RTK, fresh: the fix gate ran first) position must be inside the
+        saved boundary less ``geofence_margin_m`` and outside every exclusion zone. A
+        breach is not a soft pause: the shared E-stop latches (levers neutral, blade off,
+        throttle idle), which parks the mission with reason ``geofence``. The latch
+        cancels the calling task, so the stop runs in its own task and the cancellation
+        is re-raised after it.
+
+        ponytail: with no fence loaded there is no check. ``MissionService`` refuses a
+        mission without a boundary and ``start_ai_navigation`` refuses AI mode, so only a
+        caller that bypasses both (``go_to_waypoint`` / ``_ai_inference_loop`` directly,
+        as older unit tests do) gets here unfenced. Make this a latch when they have a map.
+        """
+        fence, here = self._containment, self.navigation_state.current_position
+        if fence is None:
+            return False
+        try:
+            why = (
+                "at an unknown position"
+                if here is None
+                else fence.breach(here.latitude, here.longitude)
+            )
+        except Exception as exc:
+            why = f"where the boundary could not be checked ({exc})"
+        if why is None:
+            return False
+        logger.critical("Geofence: the mower is %s; latching the emergency stop.", why)
+        await run_to_completion(trigger_emergency_stop(f"geofence: the mower is {why}"))
+        return True
+
+    async def _blade_off_if_held(self, held_since: float | None) -> float | None:
+        """Disengage the blade once a neutral hold has lasted ``hold_blade_off_s``.
+
+        Returns the hold start still to watch (None once the blade has been dropped).
+        Nothing re-engages it here: the mission's own waypoint rule does, with motion.
+        """
+        if held_since is None or self._clock() - held_since < self.hold_blade_off_s:
+            return held_since
+        from .tractor_service import get_tractor_service
+
+        tractor = get_tractor_service()
+        if tractor.enabled and tractor.state.blade_engaged:
+            logger.warning(
+                "Holding neutral for over %.1f s: disengaging the blade.", self.hold_blade_off_s
+            )
+            await tractor.engage_blade(False, source="navigation")
+        return None
+
     def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
         """Why a mission may not be driven from waypoint ``index`` on; None when it may.
 
         Used for a start (index 0) and a resume (the saved index). The mower
         can be anywhere (it was stopped, perhaps moved by hand), so the straight
         leg from where it is now to waypoint ``index``, and every leg after it,
-        is checked against the operator's saved boundary and exclusion zones
-        before anything moves. Anything that prevents the check is itself a
-        reason to refuse: never drive unchecked.
+        is checked against the operator's saved boundary (less the containment
+        margin the drive loop enforces every tick) and exclusion zones before
+        anything moves. Anything that prevents the check is itself a reason to
+        refuse: never drive unchecked.
         """
         if not mission.waypoints:
             return None  # nothing to drive
@@ -61,7 +133,9 @@ class MissionDriveMixin:
                 LatLng(latitude=wp.lat, longitude=wp.lon) for wp in mission.waypoints[index:]
             ]
             for leg, (start, end) in enumerate(zip(points, points[1:], strict=False)):
-                blocker = transit_blocker(boundaries, exclusions, start, end)
+                blocker = transit_blocker(
+                    boundaries, exclusions, start, end, self.geofence_margin_m
+                )
                 if blocker is None:
                     continue
                 if leg == 0:
@@ -97,6 +171,13 @@ class MissionDriveMixin:
         if engine:
             raise EngineNotRunning(f"Cannot start mission: {engine}")
 
+        try:
+            self._containment = self.load_containment()
+        except Exception as exc:
+            # MissionService has just checked the same map (mission_path_blocker) and
+            # refuses a mission without a boundary; only a direct caller arrives here.
+            self._containment = None
+            logger.error("Mission %s runs with NO per-tick fence: %s", mission.id, exc)
         logger.info(f"Starting mission execution: {mission.id} - {mission.name}")
         self.navigation_state.navigation_mode = NavigationMode.AUTO
         self.navigation_state.path_status = PathStatus.EXECUTING
@@ -185,6 +266,7 @@ class MissionDriveMixin:
         # The blade/PTO is driven per tick below through tractor.apply()'s
         # blade_engaged field; there is no other blade actuator.
         holding = False
+        held_since: float | None = None
         while True:
             # Check for interruptions (pause/abort)
             if mission_id:
@@ -223,12 +305,15 @@ class MissionDriveMixin:
                 return
             if not may_drive:
                 if not holding:
-                    holding = True
+                    holding, held_since = True, self._clock()
                     logger.warning("Mission: no usable position/heading; holding neutral.")
                     await self._stop_platform()
+                held_since = await self._blade_off_if_held(held_since)
                 await asyncio.sleep(0.1)
                 continue
             holding = False
+            if await self._geofence_breach():
+                return
 
             distance_to_target = self.path_planner.calculate_distance(
                 self.navigation_state.current_position, target_pos

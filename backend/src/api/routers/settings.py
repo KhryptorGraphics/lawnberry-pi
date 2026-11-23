@@ -636,7 +636,10 @@ async def put_settings_remote_access(request: Request) -> Response:
 _GPS_EFFECT = (
     "A saved, enabled policy is the mission fix gate: a position worse than max_accuracy_m "
     "holds the levers neutral and pauses the mission after max_fix_age_s; resume is explicit. "
-    "It also sets the label the monitor reports."
+    "It also sets the label the monitor reports. The policy can only tighten the gate: "
+    "driving itself always needs an RTK fix (fixed, or float if config/limits.yaml "
+    "autonomy_min_fix allows it), whatever accuracy another fix type reports, and "
+    "max_accuracy_m cannot be set above 2 m (a larger saved value is read as 2 m)."
 )
 _GPS_DETAIL = (
     "nav/gps_degradation.py re-reads gps_policy_v2.json on every monitor tick "

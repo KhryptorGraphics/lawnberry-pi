@@ -194,6 +194,7 @@ class GPSDriver(HardwareDriver):
                 longitude=lon,
                 altitude=10.0,
                 accuracy=acc,
+                accuracy_source="assumed_rtk" if is_rtk else "unknown",
                 satellites=sats,
                 mode=self.cfg.mode,
                 rtk_status=rtk,

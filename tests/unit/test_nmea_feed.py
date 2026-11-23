@@ -440,3 +440,32 @@ async def test_the_feed_reconnects_when_a_real_tcp_feed_restarts(monkeypatch):
     finally:
         await driver.stop()
         bridge.close()
+
+
+# ------------------------------------------------- review 4: HDOP is not an accuracy
+
+
+@pytest.mark.parametrize("quality", [1, 2])
+def test_a_non_rtk_fix_without_gst_has_no_accuracy_hdop_is_not_metres(quality):
+    asm = EpochAssembler(GpsMode.LC29H_UART)
+    gga, rmc = epoch("175426.000", quality=quality)[:2]
+    asm.feed(gga)
+    fix = asm.feed(rmc)
+    assert fix.latitude is not None and fix.hdop == pytest.approx(0.6)
+    assert fix.accuracy is None and fix.accuracy_source == "unknown"
+
+
+def test_the_accuracy_says_where_it_came_from():
+    asm = EpochAssembler(GpsMode.LC29H_UART)
+    gga, rmc = epoch("1.000", quality=4)[:2]
+    asm.feed(gga)
+    fixed = asm.feed(rmc)
+    assert fixed.accuracy == pytest.approx(0.03) and fixed.accuracy_source == "assumed_rtk"
+    gga, rmc = epoch("2.000", quality=5)[:2]
+    asm.feed(gga)
+    assert asm.feed(rmc).accuracy_source == "assumed_rtk"
+    gga, rmc = epoch("3.000", quality=1)[:2]
+    asm.feed(gga)
+    asm.feed(rmc)
+    single = asm.feed(nmea("GNGST,3.000,0.010,0.020,0.030,0.000,1.2,1.6,0.050"))
+    assert single.accuracy == pytest.approx(2.0) and single.accuracy_source == "gst"

@@ -154,7 +154,10 @@ async def test_a_live_fix_still_fills_a_field_missing_from_one_sentence():
     partial = dict(FRESH, altitude=None, accuracy=None, hdop=None)
     await hub._broadcast_telemetry_topics({"source": "hardware", "position": partial})
     second = [d["position"] for t, d in hub.sent if t == "telemetry.navigation"][1]
-    assert second["accuracy"] == 0.02 and second["hdop"] == 0.6 and second["altitude"] == 10.0
+    assert second["hdop"] == 0.6 and second["altitude"] == 10.0
+    # ...but never the accuracy or the fix type: those describe one fix, and a fix that
+    # dropped from RTK to single-point must not show the last RTK figure.
+    assert second["accuracy"] is None
     assert second["fix_state"] == "fresh"  # the trust fields are the latest, never cached
 
 
@@ -175,3 +178,25 @@ async def test_the_hub_heading_block_is_the_navigation_services(monkeypatch):
     assert block["heading"] == pytest.approx(271.5) and block["heading_source"] == "imu_absolute"
     assert block["heading_reason"] is None and block["heading_age_s"] == 0.0
     assert set(block) == {k for k in POSITION_TRUST_KEYS if k.startswith("heading")}
+
+
+async def test_a_fix_that_drops_from_rtk_shows_an_unknown_accuracy_not_the_last_one():
+    """Review 4: a single-point fix has no accuracy (HDOP is not metres); never 0, never stale."""
+    hub = _Spy()
+    await hub._broadcast_telemetry_topics(
+        {"source": "hardware", "position": dict(FRESH, accuracy_source="assumed_rtk")}
+    )
+    single = dict(FRESH, accuracy=None, accuracy_source="unknown", rtk_status="GPS_FIX")
+    await hub._broadcast_telemetry_topics({"source": "hardware", "position": single})
+    rtk, dropped = [d for t, d in hub.sent if t == "telemetry.navigation"]
+    assert rtk["position"]["accuracy"] == 0.02
+    assert rtk["position"]["accuracy_source"] == "assumed_rtk"
+    assert dropped["position"]["accuracy"] is None and "accuracy_m" not in dropped
+    assert dropped["position"]["accuracy_source"] == "unknown"
+    assert dropped["position"]["rtk_status"] == "GPS_FIX"
+    assert dropped["position"]["latitude"] == 40.0  # the fix itself is live
+
+
+async def test_every_telemetry_position_says_what_its_accuracy_is():
+    position = (await dashboard_telemetry())["position"]
+    assert position["accuracy_source"] in ("gst", "assumed_rtk", "unknown")

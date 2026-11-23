@@ -451,6 +451,11 @@ class WebSocketHub:
 
             def _merge_field(key: str):
                 v = pos.get(key) if isinstance(pos, dict) else None
+                # The fix type and its accuracy describe THIS fix: a fix that has dropped
+                # from RTK to single-point has no accuracy, and must not show the last
+                # RTK figure. Unknown stays unknown (null), never 0 and never a stale value.
+                if key in ("accuracy", "rtk_status"):
+                    return v
                 return v if v is not None or not live else cached.get(key)
 
             merged = {
@@ -791,8 +796,8 @@ class WebSocketHub:
                 imu = data.imu
                 speed_mps = getattr(pos, "speed", None) if pos else None
                 accuracy_m = getattr(pos, "accuracy", None) if pos else None
-                # No accuracy stays null: HDOP is a multiplier, not metres, and the driver
-                # already derives an estimate from it when the fix has nothing better.
+                # No accuracy stays null ("unknown"): HDOP is a multiplier, not metres, and
+                # the driver no longer derives one from it (accuracy_source says what it is).
                 hdop = getattr(pos, "hdop", None) if pos else None
 
                 # GPS: fresh / stale / unavailable and the age of the fix. A stale fix
@@ -831,6 +836,8 @@ class WebSocketHub:
                         "longitude": getattr(pos, "longitude", None),
                         "altitude": getattr(pos, "altitude", None),
                         "accuracy": accuracy_m,
+                        "accuracy_source": (getattr(pos, "accuracy_source", None) if pos else None)
+                        or "unknown",
                         "gps_mode": getattr(pos, "mode", None) if pos else None,
                         "satellites": getattr(pos, "satellites", None) if pos else None,
                         "speed": speed_mps,
@@ -1010,6 +1017,7 @@ class WebSocketHub:
                 "latitude": None,
                 "longitude": None,
                 "accuracy": None,
+                "accuracy_source": "unknown",
                 "gps_mode": None,
                 "hdop": None,
                 "satellites": None,
@@ -1123,6 +1131,7 @@ class WebSocketHub:
 # What every position block carries besides the fix itself: how fresh the fix is and the
 # heading with its source and, when there is none, the reason. Never cached or refilled.
 POSITION_TRUST_KEYS = (
+    "accuracy_source",  # gst | assumed_rtk | unknown: what the accuracy figure is
     "fix_state",
     "age_s",
     "stale",
