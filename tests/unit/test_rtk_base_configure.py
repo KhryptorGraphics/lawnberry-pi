@@ -554,6 +554,11 @@ def test_lock_saves_verified_ecef_without_creating_ready_record(
         (tmp_path / "state" / "accepted-position.json").read_text()
     )
     assert candidate["cold_boot_verified"] is False
+    assert candidate["coordinate_source"] == "survey"
+    assert candidate["survey_evidence"]["valid"] == 2
+    assert candidate["survey_evidence"]["mean_accuracy_m"] == 0.02
+    assert candidate["survey_evidence"]["time_of_week"] == 1200.0
+    assert candidate["survey_evidence"]["ecef_m"] == candidate["ecef_m"]
     assert candidate["boot_id"] != "old-boot"
     assert not (tmp_path / "state" / "fixed-verified").exists()
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
@@ -615,11 +620,38 @@ def test_lock_arp_is_explicitly_separate_from_survey_lock(monkeypatch, tmp_path)
     patch_execution(monkeypatch, tool, port, tmp_path, active=False)
 
     assert tool.main(
-        ["--lock-arp", "-2472446.4619", "4828304.1363", "3343730.2653"]
+        [
+            "--lock-arp",
+            "-2472446.4619",
+            "4828304.1363",
+            "3343730.2653",
+            "--arp-source",
+            "Registered land survey, monument LB-ARP-01",
+        ]
     ) == 0
 
     assert "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653" in port.sent
-    assert (tmp_path / "state" / "accepted-position.json").exists()
+    candidate = json.loads(
+        (tmp_path / "state" / "accepted-position.json").read_text()
+    )
+    assert candidate["coordinate_source"] == "arp"
+    assert candidate["arp_source"] == "Registered land survey, monument LB-ARP-01"
+    assert "survey_evidence" not in candidate
+
+
+def test_lock_arp_requires_source_before_hardware_access(monkeypatch, capsys):
+    tool = load_tool()
+    monkeypatch.setattr(
+        tool.serial,
+        "Serial",
+        lambda *args, **kwargs: pytest.fail("opened tty"),
+    )
+
+    with pytest.raises(SystemExit) as error:
+        tool.main(["--lock-arp", "-2472446.4619", "4828304.1363", "3343730.2653"])
+
+    assert error.value.code == 2
+    assert "--arp-source" in capsys.readouterr().err
 
 
 def test_survey_status_reads_without_sending_commands(monkeypatch, tmp_path):
@@ -710,6 +742,8 @@ def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
     service_calls = patch_execution(
         monkeypatch, tool, port, tmp_path, active=True
     )
+    write_fixed_record(tool)
+    write_accepted_position(tool, "old-boot")
 
     assert tool.main(
         ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
@@ -722,7 +756,8 @@ def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
     )
     assert result["write_attempted"] is True
     assert result["rollback"].startswith("unconfirmed:")
-    assert not (tmp_path / "state" / "accepted-position.json").exists()
+    assert (tmp_path / "state" / "accepted-position.json").exists()
+    assert (tmp_path / "state" / "fixed-verified").exists()
     assert ["systemctl", "start", "rtk-base.service"] not in service_calls
 
 
@@ -733,6 +768,13 @@ def write_accepted_position(tool, boot_id):
         "serial_path": "/dev/ttyS7",
         "firmware": "LC29HBSNR11A01S,2023/02/13,15:22:59",
         "ecef_m": ["-2472446.4619", "4828304.1363", "3343730.2653"],
+        "coordinate_source": "survey",
+        "survey_evidence": {
+            "valid": 2,
+            "ecef_m": ["-2472446.4619", "4828304.1363", "3343730.2653"],
+            "mean_accuracy_m": 0.02,
+            "time_of_week": 1200.0,
+        },
         "accepted_at": "2026-11-24T00:00:00+00:00",
         "boot_id": boot_id,
         "cold_boot_verified": False,

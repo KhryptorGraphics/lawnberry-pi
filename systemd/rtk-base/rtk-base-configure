@@ -117,6 +117,10 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--lock-arp", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--verify-fixed", action="store_true")
     parser.add_argument("--port", default=DEFAULT_PORT)
+    parser.add_argument(
+        "--arp-source",
+        help="Independent survey reference for --lock-arp (required with that action)",
+    )
     parser.add_argument("--restore-rtcm", action="store_true")
     parser.add_argument(
         "--attest-receiver-cold-cycle",
@@ -478,7 +482,9 @@ def _rollback_pairs(port: serial.Serial, before: dict, mutation: dict) -> str:
         return f"unconfirmed: {exc}"
 
 
-def _survey_lock_ecef(port: serial.Serial, coordinates: tuple[float, ...]) -> tuple[str, ...]:
+def _survey_lock_ecef(
+    port: serial.Serial, coordinates: tuple[float, ...]
+) -> tuple[tuple[str, ...], dict]:
     survey = _read_survey_status(port)
     if survey["valid"] != 2:
         raise ReceiverError(
@@ -488,7 +494,7 @@ def _survey_lock_ecef(port: serial.Serial, coordinates: tuple[float, ...]) -> tu
     survey_ecef = parse_ecef(survey["ecef_m"])
     if not _same_ecef(survey_ecef, coordinates, 0.001):
         raise ReceiverError("--lock coordinates do not match the completed survey mean")
-    return tuple(survey["ecef_m"])
+    return tuple(survey["ecef_m"]), survey
 
 
 def _apply_missing_pairs(
@@ -546,8 +552,32 @@ def _candidate_fixed_record(candidate: dict) -> tuple[dict, tuple[float, ...]]:
         "boot_id",
         "cold_boot_verified",
     }
-    if set(candidate) != required or candidate["cold_boot_verified"] is not False:
+    if not required.issubset(candidate) or candidate["cold_boot_verified"] is not False:
         raise ReceiverError("accepted-position record is invalid or already promoted")
+    source = candidate.get("coordinate_source")
+    if source == "survey":
+        if set(candidate) != required | {"coordinate_source", "survey_evidence"}:
+            raise ReceiverError("survey candidate has unexpected JSON keys")
+        evidence = candidate["survey_evidence"]
+        if (
+            not isinstance(evidence, dict)
+            or set(evidence) != {"valid", "ecef_m", "mean_accuracy_m", "time_of_week"}
+            or evidence["valid"] != 2
+            or evidence["ecef_m"] != candidate["ecef_m"]
+            or not isinstance(evidence["mean_accuracy_m"], (int, float))
+            or not math.isfinite(evidence["mean_accuracy_m"])
+            or evidence["mean_accuracy_m"] < 0
+            or not isinstance(evidence["time_of_week"], (int, float))
+            or not math.isfinite(evidence["time_of_week"])
+        ):
+            raise ReceiverError("survey-backed candidate has invalid survey evidence")
+    elif source == "arp":
+        if set(candidate) != required | {"coordinate_source", "arp_source"}:
+            raise ReceiverError("ARP candidate has unexpected JSON keys")
+        if not isinstance(candidate["arp_source"], str) or not candidate["arp_source"].strip():
+            raise ReceiverError("ARP candidate has no independent survey reference")
+    else:
+        raise ReceiverError("accepted-position coordinate source is missing or invalid")
     if not isinstance(candidate["accepted_at"], str) or not candidate["accepted_at"]:
         raise ReceiverError("accepted-position record has no acceptance time")
     previous_boot_id = candidate["boot_id"]
@@ -705,16 +735,17 @@ def _execute_receiver_operation(
 
         if args.lock is not None or args.lock_arp is not None:
             coordinates = parse_ecef(args.lock or args.lock_arp)
-            ecef_text = (
-                _survey_lock_ecef(port, coordinates)
-                if args.lock is not None
-                else tuple(f"{value:.4f}" for value in coordinates)
-            )
+            if args.lock is not None:
+                ecef_text, survey_evidence = _survey_lock_ecef(port, coordinates)
+                coordinate_source = "survey"
+            else:
+                ecef_text = tuple(f"{value:.4f}" for value in coordinates)
+                coordinate_source = "arp"
+                survey_evidence = None
             body = (
                 "PQTMCFGSVIN,W,2,0,0.0,"
                 + ",".join(ecef_text)
             )
-            invalidate_position_records()
             save_attempted = False
             try:
                 _command(port, body, "PQTMCFGSVIN,OK", mutation)
@@ -746,17 +777,21 @@ def _execute_receiver_operation(
                     },
                 )
                 raise
-            write_private_json(
-                "accepted-position.json",
-                {
-                    "serial_path": args.port,
-                    "firmware": after["firmware"],
-                    "ecef_m": list(ecef_text),
-                    "accepted_at": utc_now(),
-                    "boot_id": _read_boot_id(),
-                    "cold_boot_verified": False,
-                },
-            )
+            invalidate_position_records()
+            candidate = {
+                "serial_path": args.port,
+                "firmware": after["firmware"],
+                "ecef_m": list(ecef_text),
+                "coordinate_source": coordinate_source,
+                "accepted_at": utc_now(),
+                "boot_id": _read_boot_id(),
+                "cold_boot_verified": False,
+            }
+            if survey_evidence is not None:
+                candidate["survey_evidence"] = survey_evidence
+            else:
+                candidate["arp_source"] = args.arp_source.strip()
+            write_private_json("accepted-position.json", candidate)
             print("fixed ECEF read back and saved; cold-boot verification still required")
             return 0, True
 
@@ -828,6 +863,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--attest-receiver-cold-cycle requires --verify-fixed")
     if not os.path.isabs(args.port):
         parser.error("--port must be an absolute device path")
+    if args.lock_arp is not None and not (
+        args.arp_source and args.arp_source.strip()
+    ):
+        parser.error("--lock-arp requires a non-empty --arp-source reference")
+    if args.arp_source is not None and args.lock_arp is None:
+        parser.error("--arp-source requires --lock-arp")
     if args.lock is not None or args.lock_arp is not None:
         try:
             parse_ecef(args.lock or args.lock_arp)
