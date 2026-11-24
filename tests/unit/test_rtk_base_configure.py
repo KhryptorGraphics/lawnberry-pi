@@ -205,8 +205,7 @@ class StatefulPort(FakePort):
         passive_status=None,
     ):
         super().__init__({})
-        if passive_status is not None:
-            self.buffer.extend(sentence(passive_status))
+        self.passive_status = passive_status
         self.pairs = pairs or {
             "msm_mode": 1,
             "arp_1005": 1,
@@ -222,6 +221,11 @@ class StatefulPort(FakePort):
         ]
         self.echo_commands = set(echo_commands)
         self.failed_commands = set(failed_commands)
+
+    def read(self, size):
+        if self.passive_status is not None:
+            self.buffer.extend(sentence(self.passive_status))
+        return super().read(size)
 
     def _reply(self, body):
         self.buffer.extend(sentence(body))
@@ -516,7 +520,11 @@ def test_lock_saves_verified_ecef_without_creating_ready_record(
 ):
     tool = load_tool()
     port = StatefulPort(
-        svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"]
+        svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
+        passive_status=(
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
+            "-2472446.4619,4828304.1363,3343730.2653,0.02"
+        ),
     )
     service_calls = patch_execution(
         monkeypatch, tool, port, tmp_path, active=True
@@ -549,6 +557,69 @@ def test_lock_saves_verified_ecef_without_creating_ready_record(
     assert candidate["boot_id"] != "old-boot"
     assert not (tmp_path / "state" / "fixed-verified").exists()
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
+
+
+def test_lock_rejects_incomplete_survey_without_writing(monkeypatch, tmp_path):
+    tool = load_tool()
+    port = StatefulPort(
+        svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
+        passive_status=(
+            "PQTMSVINSTATUS,1,1200,1,0,0,15,43200,"
+            "-2472446.4619,4828304.1363,3343730.2653,4.7"
+        ),
+    )
+    patch_execution(monkeypatch, tool, port, tmp_path, active=False)
+    write_fixed_record(tool)
+
+    assert tool.main(
+        ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
+    ) == 1
+
+    assert not any(
+        command.startswith(("PQTMCFGSVIN,W", "PAIR432,", "PAIR434,", "PAIR436,"))
+        for command in port.sent
+    )
+    assert not (tmp_path / "state" / "accepted-position.json").exists()
+    assert (tmp_path / "state" / "fixed-verified").exists()
+
+
+def test_lock_rejects_mismatched_survey_mean_without_writing(monkeypatch, tmp_path):
+    tool = load_tool()
+    port = StatefulPort(
+        svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
+        passive_status=(
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
+            "-250912.8510,-5449614.5848,3293386.3507,0.02"
+        ),
+    )
+    patch_execution(monkeypatch, tool, port, tmp_path, active=False)
+    write_fixed_record(tool)
+
+    assert tool.main(
+        ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
+    ) == 1
+
+    assert not any(
+        command.startswith(("PQTMCFGSVIN,W", "PAIR432,", "PAIR434,", "PAIR436,"))
+        for command in port.sent
+    )
+    assert not (tmp_path / "state" / "accepted-position.json").exists()
+
+
+def test_lock_arp_is_explicitly_separate_from_survey_lock(monkeypatch, tmp_path):
+    tool = load_tool()
+    port = StatefulPort(
+        svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
+        passive_status="PQTMSVINSTATUS,1,1200,1,0,0,15,43200,0,0,0,0",
+    )
+    patch_execution(monkeypatch, tool, port, tmp_path, active=False)
+
+    assert tool.main(
+        ["--lock-arp", "-2472446.4619", "4828304.1363", "3343730.2653"]
+    ) == 0
+
+    assert "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653" in port.sent
+    assert (tmp_path / "state" / "accepted-position.json").exists()
 
 
 def test_survey_status_reads_without_sending_commands(monkeypatch, tmp_path):
@@ -631,6 +702,10 @@ def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
     port = StatefulPort(
         svin=original_svin,
         failed_commands={"PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1"},
+        passive_status=(
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
+            "-2472446.4619,4828304.1363,3343730.2653,0.02"
+        ),
     )
     service_calls = patch_execution(
         monkeypatch, tool, port, tmp_path, active=True

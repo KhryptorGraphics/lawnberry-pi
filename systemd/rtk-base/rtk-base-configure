@@ -114,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--survey-status", action="store_true")
     actions.add_argument("--rtcm-only", action="store_true")
     actions.add_argument("--lock", nargs=3, metavar=("X", "Y", "Z"))
+    actions.add_argument("--lock-arp", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--verify-fixed", action="store_true")
     parser.add_argument("--port", default=DEFAULT_PORT)
     parser.add_argument("--restore-rtcm", action="store_true")
@@ -477,6 +478,19 @@ def _rollback_pairs(port: serial.Serial, before: dict, mutation: dict) -> str:
         return f"unconfirmed: {exc}"
 
 
+def _survey_lock_ecef(port: serial.Serial, coordinates: tuple[float, ...]) -> tuple[str, ...]:
+    survey = _read_survey_status(port)
+    if survey["valid"] != 2:
+        raise ReceiverError(
+            "--lock requires valid=2 survey status; use --lock-arp only for an "
+            "independently surveyed antenna reference point"
+        )
+    survey_ecef = parse_ecef(survey["ecef_m"])
+    if not _same_ecef(survey_ecef, coordinates, 0.001):
+        raise ReceiverError("--lock coordinates do not match the completed survey mean")
+    return tuple(survey["ecef_m"])
+
+
 def _apply_missing_pairs(
     port: serial.Serial,
     state: dict,
@@ -689,9 +703,13 @@ def _execute_receiver_operation(
             print("12-hour survey started; forwarding remains stopped")
             return 0, False
 
-        if args.lock is not None:
-            coordinates = parse_ecef(args.lock)
-            ecef_text = tuple(f"{value:.4f}" for value in coordinates)
+        if args.lock is not None or args.lock_arp is not None:
+            coordinates = parse_ecef(args.lock or args.lock_arp)
+            ecef_text = (
+                _survey_lock_ecef(port, coordinates)
+                if args.lock is not None
+                else tuple(f"{value:.4f}" for value in coordinates)
+            )
             body = (
                 "PQTMCFGSVIN,W,2,0,0.0,"
                 + ",".join(ecef_text)
@@ -810,9 +828,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--attest-receiver-cold-cycle requires --verify-fixed")
     if not os.path.isabs(args.port):
         parser.error("--port must be an absolute device path")
-    if args.lock is not None:
+    if args.lock is not None or args.lock_arp is not None:
         try:
-            parse_ecef(args.lock)
+            parse_ecef(args.lock or args.lock_arp)
         except ValueError as exc:
             parser.error(str(exc))
 
@@ -857,7 +875,9 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "operation": (
                         "status" if args.status else "survey-status" if args.survey_status
-                        else "survey" if args.survey else "lock" if args.lock else "rtcm-only"
+                        else "survey" if args.survey
+                        else "lock" if args.lock
+                        else "lock-arp" if args.lock_arp else "rtcm-only"
                     ),
                     "result": "failed",
                     "rollback": mutation.get("rollback"),

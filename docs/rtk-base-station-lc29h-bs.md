@@ -114,14 +114,18 @@ the antenna is physically moved.
 4. Turn the status message off: `$PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1*59`
 5. Lock the position (mode 2), substituting the surveyed values and recomputing the checksum:
    `$PQTMCFGSVIN,W,2,0,0.0,<X>,<Y>,<Z>*<checksum>`
-   Example from the spec: `$PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653*34`
+   Do not paste coordinates from the protocol specification: its example is for a
+   different geographic location. Use only a valid final-mount survey or an
+   independently surveyed antenna-reference-point coordinate.
 6. `$PQTMSAVEPAR*5A`, then power-cycle ("Reset the module after executing this command"
    [BS-SPEC p.9]).
 7. After the power cycle, `$PQTMCFGSVIN,R*26` must return mode 2 with the same X/Y/Z.
 8. Store X/Y/Z only in root-only `/var/lib/rtk-base/` records on the Orange Pi,
    with firmware, serial path, survey evidence, and cold-cycle verification state.
    Do not put site coordinates or credentials in Git.
-   `rtk-base-configure --lock X Y Z` saves and reads back an accepted candidate.
+   `rtk-base-configure --lock X Y Z` requires a fresh `valid: 2` status and an exact
+   match to that survey mean before it saves and reads back an accepted candidate.
+   Use `--lock-arp X Y Z` only for an independently surveyed antenna reference point.
    `--verify-fixed --attest-receiver-cold-cycle` promotes it only after the
    operator has confirmed that both the Orange Pi and receiver lost power, the
    Linux boot ID changed, and the receiver reports matching mode-2 coordinates.
