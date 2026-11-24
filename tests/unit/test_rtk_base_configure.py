@@ -744,6 +744,8 @@ def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
     )
     write_fixed_record(tool)
     write_accepted_position(tool, "old-boot")
+    previous_fixed = Path(tool.FIXED_RECORD).read_bytes()
+    previous_candidate = (tmp_path / "state" / "accepted-position.json").read_bytes()
 
     assert tool.main(
         ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
@@ -756,8 +758,8 @@ def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
     )
     assert result["write_attempted"] is True
     assert result["rollback"].startswith("unconfirmed:")
-    assert (tmp_path / "state" / "accepted-position.json").exists()
-    assert (tmp_path / "state" / "fixed-verified").exists()
+    assert (tmp_path / "state" / "accepted-position.json").read_bytes() == previous_candidate
+    assert Path(tool.FIXED_RECORD).read_bytes() == previous_fixed
     assert ["systemctl", "start", "rtk-base.service"] not in service_calls
 
 
@@ -817,6 +819,36 @@ def test_verify_fixed_promotes_candidate_after_cold_boot(
     )
     assert candidate["cold_boot_verified"] is True
     assert service_calls == expected_verification_lifecycle(active=True)
+
+
+def test_verify_fixed_rejects_mismatched_survey_evidence(
+    monkeypatch, tmp_path, capsys
+):
+    tool = load_tool()
+    port = StatefulPort()
+    patch_execution(monkeypatch, tool, port, tmp_path)
+    boot_id_path = tmp_path / "boot_id"
+    boot_id_path.write_text("new-boot\n")
+    monkeypatch.setattr(tool, "BOOT_ID_PATH", str(boot_id_path), raising=False)
+    write_accepted_position(tool, "old-boot")
+    candidate_path = tmp_path / "state" / "accepted-position.json"
+    candidate = json.loads(candidate_path.read_text())
+    candidate["survey_evidence"]["ecef_m"][0] = "-2472446.4719"
+    candidate_path.write_text(json.dumps(candidate))
+    candidate_path.chmod(0o600)
+
+    assert tool.main(
+        [
+            "--verify-fixed",
+            "--attest-receiver-cold-cycle",
+            "--port",
+            "/dev/ttyS7",
+        ]
+    ) == 1
+
+    assert port.sent == []
+    assert not Path(tool.FIXED_RECORD).exists()
+    assert "invalid survey evidence" in capsys.readouterr().err
 
 
 def test_verify_fixed_does_not_promote_before_boot_id_changes(

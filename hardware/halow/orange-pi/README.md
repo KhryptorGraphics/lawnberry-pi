@@ -13,11 +13,13 @@ modpost. The three modules install under
 `bcf_HC01P-V2.bin` is the 1,113-byte Heltec HT-HC01P V2 board-configuration
 file, SHA-256
 `cfff9880cae774b60c18cea88ed9d763b6c9d1e06f4a81fa8d1c2936d0a1c161`.
-Source: Heltec's V2 BCF distribution at
-<https://resource.heltec.cn/download/HT-HC01P_V2/BCF/driver_1_15_3/>, obtained
-through the reference bundle at
-<https://github.com/Diode663/OpenMANET_Heltec_HC01P_HAT/tree/main/bcf/v2>.
-It is module calibration, not the MM6108 firmware and not a Seeed BCF.
+Source: copied from the community reference bundle at
+<https://github.com/Diode663/OpenMANET_Heltec_HC01P_HAT/tree/main/bcf/v2>, whose
+README states that it is Heltec's unmodified file from
+<https://resource.heltec.cn/download/HT-HC01P_V2/BCF/driver_1_15_3/>. The local
+copy has not been compared with Heltec's own copy or with the Pi Zero AP1's
+copy of the same V2 card; that comparison remains outstanding. It is module
+calibration, not the MM6108 firmware and not a Seeed BCF.
 
 The installed `/etc/modprobe.d/halow-morse.conf` selects US operation, the
 Heltec V2 BCF, full-MAC `mm6108.bin`, and a 20 dBm cap
