@@ -287,6 +287,7 @@ def state_record(state: dict) -> dict:
             "accuracy_limit_m": svin["accuracy_limit_m"],
             "accuracy_text": svin["accuracy_text"],
             "ecef_m": list(svin["ecef_text"]),
+            "ecef_text": list(svin["ecef_text"]),
         },
         "pairs": state["pairs"],
     }

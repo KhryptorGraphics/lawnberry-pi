@@ -578,6 +578,23 @@ def test_survey_status_reads_without_sending_commands(monkeypatch, tmp_path):
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
 
 
+def test_state_record_preserves_exact_receiver_ecef_text_for_rollback():
+    tool = load_tool()
+    port = StatefulPort()
+    state = tool.read_state(port, "/dev/ttyS7")
+    before = tool.state_record(state)
+
+    expected = ["-2472446.4619", "4828304.1363", "3343730.2653"]
+    assert before["svin"]["ecef_m"] == expected
+    assert before["svin"]["ecef_text"] == expected
+
+    port.sent.clear()
+    mutation = {"attempted": False}
+    tool._restore_svin(port, before, mutation, save=False)
+
+    assert "PQTMCFGSVIN,W,2,0,0.0," + ",".join(expected) in port.sent
+
+
 def test_restore_svin_accepts_persisted_string_record():
     tool = load_tool()
     before = {

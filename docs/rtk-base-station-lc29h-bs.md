@@ -132,9 +132,10 @@ The current receiver was reused in mode 2. Its fixed ECEF is read back consisten
 but it is **not independently confirmed** for the current antenna phase center.
 With the base and rover antennas placed side by side, the rover's independent DGPS
 position differed from the base fixed coordinate by approximately 21 m horizontally
-(and about 26 m in 3D). That is far beyond the measured sub-metre DGPS scatter, so
-this fixed coordinate must be treated as stale/unconfirmed and must not be used for
-rover RTK. Do not overwrite it from DGPS: keep the mower on its existing external
+(and about 26 m in 3D). The cause is **unresolved**: a stale base coordinate, DGPS
+error, or both. The antenna moving during the survey invalidates that survey, but
+does not explain this side-by-side offset. The fixed ECEF is untrusted and must not
+be used for rover RTK. Do not overwrite it from DGPS: keep the mower on its existing external
 corrections and complete a real final-mount base survey or an independently surveyed
 antenna-reference-point coordinate, followed by lock and cold-cycle readback, before
 any rover cutover.
