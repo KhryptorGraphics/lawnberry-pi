@@ -1,0 +1,11 @@
+#!/usr/sbin/nft -f
+
+destroy table inet lawnberry_rtk
+table inet lawnberry_rtk {
+    chain input {
+        type filter hook input priority -5; policy accept;
+
+        iifname "lo" tcp dport 5017 accept
+        tcp dport 5017 drop
+    }
+}
