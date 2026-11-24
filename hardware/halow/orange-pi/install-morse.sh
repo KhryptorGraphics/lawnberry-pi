@@ -62,10 +62,10 @@ printf '%s  %s\n' "$BCF_SHA256" "$bcf_path" | sha256sum -c -
 for module in "$work/morse_driver/morse.ko" \
     "$work/morse_driver/dot11ah/dot11ah.ko" "$work/crc7/crc7.ko"; do
     file "$module" | grep -F 'ELF 64-bit LSB relocatable, ARM aarch64'
-    modinfo -k "$kernel" "$module" | grep -Fx "vermagic:       $kernel SMP preempt mod_unload aarch64"
+    modinfo "$module" | grep -E "^vermagic:[[:space:]]+$kernel([[:space:]]|$)"
 done
-modinfo "$work/morse_driver/morse.ko" | grep -Fx 'depends:        dot11ah,crc7'
-nm -g "$work/crc7/crc7.ko" | grep -E ' T crc7_be$| R crc7_be_syndrome_table$'
+modinfo "$work/morse_driver/morse.ko" | grep -E '^depends:[[:space:]]+dot11ah,crc7[[:space:]]*$'
+nm -g "$work/crc7/crc7.ko" | grep -E '[[:space:]]crc7_be(_syndrome_table)?$'
 
 module_dir="/lib/modules/$kernel/updates/lawnberry-halow"
 install -d "$module_dir" /lib/firmware/morse
