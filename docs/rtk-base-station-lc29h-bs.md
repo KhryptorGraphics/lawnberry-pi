@@ -127,7 +127,9 @@ the antenna is physically moved.
    match to that survey mean before it saves and reads back an accepted candidate.
    Use `--lock-arp X Y Z --arp-source 'independent survey reference'` only for an
    independently surveyed antenna reference point. Accepted candidates record their
-   coordinate source and survey evidence or ARP reference. A failed lock preserves
+   coordinate source and survey evidence or ARP reference. Older accepted-position
+   records without that provenance are rejected by `--verify-fixed`; relock from a
+   valid survey or independent ARP reference. A failed lock preserves
    the previous fixed and accepted records.
    `--verify-fixed --attest-receiver-cold-cycle` promotes it only after the
    operator has confirmed that both the Orange Pi and receiver lost power, the
