@@ -17,9 +17,9 @@ Facts: this folder is untracked (no git history); the as-printed model is in
 |---|---|---|---|
 | 0. Reproduce the catch | done | `probe_swing.py --scad ../base_station_as_printed_2026-11-13/... --coupon`: FAIL 0.73 mm nominal, 0.87 forward with the original probe; 1.05 / 1.61 with the corrected metric | - |
 | 1. Lid relief + c_s + probe metrics | done | `probe_swing.py`: box gap 0.98 nominal / 0.45 back / 0.30 forward / 0.87 down, no penetration; coupon 0.97 / 0.45 / 0.29 / 0.80. Wide run 18..184 deg: clean. Negative self-test `--coupon -D relief=false`: FAIL 0.68 nominal, 1.22 forward. As-printed model: FAIL 0.64 (box), 1.05 (coupon) | - |
-| 2. Window-strap clips | done | SCAD asserts (strain 0.54 %, retention 238 N, peel 0.29 mm = 13 %), `probe_latch` solid, `probe_swing -D clip_flex=2.5 --include-clips` clean, islands 0 | peg keel = 1.2 x 2.7 mm strip anchored at one end; finger room 5.3 mm: both to check on the coupon |
+| 2. Window-strap clips | done | SCAD asserts (strain 0.57 %, retention 288 N, peel 0.27 mm = 12 %), `probe_latch` solid, `probe_swing -D clip_flex=2.5 --include-clips` clean, islands 0 | peg keel = 2.0 x 2.7 mm strip anchored at one end; finger room 5.2 mm: both to check on the coupon |
 | 3. Hanger + saddle + MOUNT_INTERFACE.md | done | stub + saddles: check_mesh OK, islands 0; insertion 0.00 mm; seated clear; +-x, +-y, +z 0.6 mm held; +z free without the leaf | release is from below, pocket 6 mm, shelf arms: see MOUNT_INTERFACE.md "Decided differently" |
-| 4. Coupon, saddle test piece, probes, STLs, PNGs, README | done | `python3 probe_base_station.py`: ALL CHECKS PASS (68 OK lines, exit 0), STLs and PNGs regenerated; negative self-tests: swing FAILs with `-D relief=false`, insertion FAILs (0.60 mm) with lug and leaf both present | nothing printed; see README "What to check on the coupon" |
+| 4. Coupon, saddle test piece, probes, STLs, PNGs, README | done | `python3 probe_base_station.py`: ALL CHECKS PASS (exit 0), STLs and PNGs regenerated; negative self-tests: swing FAILs with `-D relief=false`, insertion FAILs (0.60 mm) with lug and leaf both present | nothing printed; see README "What to check on the coupon" |
 
 ## Design decisions so far (reasons in README / MOUNT_INTERFACE when written)
 

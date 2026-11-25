@@ -316,7 +316,7 @@ The model also asserts, at compile time:
 - **Strength is calculated, not measured.** Clip retention, peel movement and the mount loads are hand calculations with assumed PETG strengths (40 MPa along layers, 12 MPa tension and 8 MPa shear across layers, E = 1900 MPa). No load test or FEA was run. The hinge and wall changes of 2026-11-13 are dimension increases only.
 - **One overhang is not ideal:** the outer 2.7 mm of each clip peg's keel (now a 2 mm wide strip) prints from one end with nothing under it. Everything else that faces down is on the bed, a 50° slope, or a bridge held at both ends.
 - **The open lid passes 1.3 mm inside the antennas.** The clip straps stand 7.2 mm out from the side walls; a fatter antenna than the 13.8 mm assumed would be brushed when the lid swings open.
-- **Clip finger room is tight:** the strap's free end stands 5.3 mm off the wall. If that is awkward on the coupon, say so.
+- **Clip finger room is tight:** the strap's free end stands 5.2 mm off the wall. If that is awkward on the coupon, say so.
 - **Rainproofing assumes floor-down mounting.** Mounted any other way, the post shafts no longer drain and the slots no longer climb.
 - **Sun:** PETG softens near 80 °C. In direct sun a dark box gets close to that. Print it light-coloured and keep it in the porch shade.
 - **The electronics' own heat** (unchecked estimate): about 5–8 W in a sealed 1-litre box runs roughly 11–18 °C above the air outside. The Orange Pi needs its heatsink.
@@ -325,7 +325,7 @@ The model also asserts, at compile time:
   - two thin USB leads with the plugs fitted inside;
   - a larger gland: set `gland_hole_d` to 20.2 for M20 or 25.2 for M25.
 - **Condensation:** the box is sealed. If water collects inside, drill a 2 mm weep hole at the lowest front corner of the floor, or fit an M12 membrane vent.
-- **Not submersible:** at the hinge edge the cord is squeezed only about 27 %, so there the skirt is the main seal.
+- **Not submersible:** at the hinge edge the cord is squeezed only about 15 %, so there the skirt is the main seal.
 
 ## Sources
 
