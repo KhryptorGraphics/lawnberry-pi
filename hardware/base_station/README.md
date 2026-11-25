@@ -147,7 +147,7 @@ opening range. The former 45-degree diagonal section is removed.
 | Elbow (1) | 90-degree hollow elbow; 40 mm centreline radius; 52 mm reinforced outer bend; 31.2 mm spigots into 32 mm tube sockets. |
 | Front carrier | Integral with the lower tube: 50 x 50 x 12 mm collar with a 38 mm throat and 12 x 12 mm support webs; snaps to front lugs and stops the installed lid. |
 | Rear cable fitting (1) | 31.2 mm spigot with a 12 mm side exit beside the existing SMA-F bulkhead; cable route only. |
-| Top | Solid, flat 50 x 50 mm cap. A 6 mm cable hole sits 15 mm off-centre, outside the tube's 32 mm bore, with an angled passage into the lumen. |
+| Top | Solid, flat 50 x 50 mm cap. A 6 mm cable hole sits 20 mm off-centre, outside the tube's 32 mm bore, with an angled passage into the lumen. |
 
 Tube socket clearance is 0.4 mm per face; snap leaves are 1.2 mm thick with 0.8 mm teeth. The
 cap hole is sized for the project's generic 3 mm coax envelope, not a measured cable. Confirm the
@@ -156,14 +156,15 @@ tape at the existing bulkhead.
 
 Process: PETG, 0.4 mm nozzle, 0.2 mm layers. Print the tubes flat, elbow side-down, and root spigot
 upright. Envelope: 381 x 321.4 x 78.2 mm on a 400 x 400 x 490 mm usable printer; the 381 mm tubes
-leave 19 mm total bed margin. With the mast installed, the carrier physically stops the lid at
-about 130 degrees; CSG is clear through 128 degrees and contacts at 130/132. These are geometric
-checks, not an impact/load rating. Layer-start analysis found no mid-air islands but does not validate
-overhangs/bridges; inspect the slicer preview, especially the 32 mm lumen roof. The 40 x 40 x 4 mm
-section provides 2.37x section modulus and 3.16x bending stiffness versus the previous ideal
-30 x 30 x 3 mm section (same material); it is not an absolute load rating. Wind, fatigue, snap
-retention, UV life, antenna adhesive footprint, and cable sealing remain unqualified. Print a joint
-coupon before outdoor installation.
+leave 19 mm total bed margin. Mast/lid CSG samples are empty every 2 degrees through 128 degrees;
+the positive intersection volume is 1.04 mm^3 at 130 degrees and 36.97 mm^3 at 132 degrees.
+Minimum positive gap through 128 degrees was not measured. The carrier therefore blocks further lid
+opening at about 130 degrees; this geometric stop is not impact/load qualified. Layer-start analysis
+found no mid-air islands but does not validate overhangs/bridges; inspect the slicer preview,
+especially the 32 mm lumen roof. The 40 x 40 x 4 mm section provides 2.37x section modulus and
+3.16x bending stiffness versus the previous ideal 30 x 30 x 3 mm section (same material); these
+section comparisons are not an absolute load rating. Wind, fatigue, snap retention, UV life, antenna
+adhesive footprint, and cable sealing remain unqualified. Print a joint coupon before outdoor use.
 
 ## Print order
 

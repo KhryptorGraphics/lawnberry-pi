@@ -23,6 +23,7 @@ mast_top_cap_w_mm = mast_tube_w_mm + 10;
 mast_top_cap_t_mm = 8;             // thickened flat antenna plate
 mast_top_taper_h_mm = 5;
 mast_top_cable_d_mm = 6;
+mast_top_cable_offset_mm = mast_top_cap_w_mm / 2 - 5; // 20 mm off centre on the 50 mm cap.
 mast_root_cable_d_mm = 12;
 mast_bend_offset_mm = 40;          // centreline radius for the 90-degree elbow
 mast_elbow_outer_w_mm = mast_tube_w_mm + 12; // reinforced elbow shoulders and bend
@@ -172,11 +173,11 @@ module mast_tube_piece(root_exit = false, cap_top = false) {
                   cap_top ? cap_start + 1 : mast_segment_len_mm + 2]);
         mast_socket_windows(mast_segment_len_mm, cap_top, root_exit);
         if (cap_top) {
-            translate([mast_top_cap_w_mm / 2 - 5, 0, cap_start - 1])
+            translate([mast_top_cable_offset_mm, 0, cap_start - 1])
                 cylinder(d = mast_top_cable_d_mm, h = mast_top_cap_t_mm + mast_top_taper_h_mm + 3,
                          $fn = 32);
             hull() {
-                translate([mast_top_cap_w_mm / 2 - 5, 0,
+                translate([mast_top_cable_offset_mm, 0,
                            mast_segment_len_mm - mast_top_cap_t_mm + 1])
                     sphere(d = mast_top_cable_d_mm, $fn = 24);
                 translate([mast_tube_bore_mm / 2 - 1, 0, cap_start - 2])
