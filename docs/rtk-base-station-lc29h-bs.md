@@ -122,8 +122,9 @@ the antenna is physically moved.
 7. After the power cycle, `$PQTMCFGSVIN,R*26` must return mode 2 with the same X/Y/Z.
    `--status` performs the checksummed firmware/mode/RTCM readback without writing
    receiver settings or local state. It requires only exclusive serial access (the
-   `dialout` group on the Orange Pi); mutation and fixed-verification evidence still
-   requires root-only `/var/lib/rtk-base/`.
+   `dialout` group on the Orange Pi) while the service is inactive; an active service
+   still requires authorized stop/recheck/restore permission. Mutation and fixed-
+   verification evidence requires root-only `/var/lib/rtk-base/`.
 8. Store X/Y/Z only in root-only `/var/lib/rtk-base/` records on the Orange Pi,
    with firmware, serial path, survey evidence, and cold-cycle verification state.
    Do not put site coordinates or credentials in Git.

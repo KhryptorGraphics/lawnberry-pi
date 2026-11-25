@@ -106,6 +106,141 @@ restart and a clean 10-minute upload with nothing else changed.
 
 ## Status — read this first
 
+**Update, 2026-10-30 (remote session) — FCC cap was off; throughput ceiling isolated.**
+
+1. **The FCC TX cap was not in force on the client.** `halow-txcap.service` was `inactive` **and
+   `disabled`**, so `wlan0` sat at 27 dBm — 39 dBm EIRP against 12 dBi antennas, over the 36 dBm
+   limit. `systemctl start` **and** `enable` restored 24.00 dBm; the enable is the part that was
+   missing across reboots. AP1 is also 24.00 dBm. Both ends compliant.
+
+2. **The ~3 Mbit/s ceiling is the one-skb-per-page TX handoff, not PHY.** A 30 s uplink at 24 dBm
+   moved 7,383 `page_stats` pages for 10.0 MB (1,420 B/page) = **245 pages/s = 4.08 ms/page**, while
+   the air needs only ~1.31 ms for that frame at MCS7 / 2 MHz primary. Throughput tracks page rate
+   linearly. Measured and **rejected** as levers: `aql_enable=0` (2.91 → 2.82 Mbit/s), TX power
+   24 vs 27 dBm, guard vs pre-guard `morse.ko`, BCF, DSP polarity. `max_txq_len`,
+   `skbq_refill_margin`, `tx_queued_lifetime_ms` and `max_aggregation_count` have **no writable
+   store** (EPERM). A-MPDU is enabled by default on both ends, so there is no lever there either.
+   **The 5.31 Mbit/s figure has not been reproduced since 2026-10-29.**
+
+3. **4 MHz is what the radio sends; "primary BW 2 MHz" is not the data width.** `morse_cli … channel`
+   printing `Operating BW: 4 MHz / Primary BW: 2 MHz` invites the wrong conclusion. The client's own
+   rate table settles it: across a 25 s uplink **8 rate rows accumulated attempts, all of them 4 MHz,
+   none in 1 MHz or 2 MHz**, and the carrier is index 755 = **4 MHz SGI MCS7, `max_throughput`
+   13.98 Mbit/s**. The 2 MHz is the sensing/control sub-channel the S1G Operation element requires.
+
+   **A 4 MHz primary does not exist in the standard** — that field is a single bit (1 MHz / 2 MHz).
+   `s1g_prim_chwidth=3` (the goal's `-p 4`) is rejected outright:
+   `daemon.err hostapd_s1g: error found in config file, invalid prim_chwidth` →
+   `Failed to initialize interface`. That, not any 8 MHz limit, is what made the earlier 8 MHz
+   attempts die before init.
+
+   **A valid 8 MHz BSS was then brought up and tested** (`op_class=71`, `channel=28`,
+   `s1g_prim_chwidth=1`): hostapd came up, read back `916000 kHz / 8 MHz / primary 2 MHz`, and logged
+   the client's auth/assoc transactions — then `did not acknowledge authentication response` /
+   `deauthenticated due to local deauth request`. **The client cannot follow**: it fell back to
+   `907500 kHz / 1 MHz`, and its own `morse_cli … -o 8` fails with **`-32768`** before the channel is
+   applied. So 8 MHz is blocked host-side on Board1, not by the AP or the RF. This retires A1 as
+   written — and the goal's own contingency applies: 4 MHz already gives a 13.98 Mbit/s PHY, 28× the
+   500 kbit/s gate.
+
+   **Where the 4 MHz budget goes:** 314 frames/s × 1,532 B at 13.98 Mbit/s ≈ **275 ms of every second,
+   28 %**. The other 72 % is the page handoff — which is why widening the PHY cannot help.
+
+4. **Frame loss is not the ceiling — nothing is dropping.** Synchronised 30 s counters: client
+   `tx_packets` +7,644 vs AP `rx_packets` +7,635 (9 frames, 0.12 %, window edge), with
+   `tx_dropped`/`tx_errors` static at 28/0 and `rx_dropped`/`rx_errors` at 0/0, and driver
+   `Stale tx status flushed` / `TX status dropped` unchanged. The link loses nothing; it simply
+   hands over ~245 pages/s.
+
+**Verified under load (60 s, bench, 24 dBm both ends):** 2.84 Mbit/s uplink, 600/600 ping at 10 Hz
+with **0 % loss**, RTT 3.96 / 141.4 / 486.8 ms (min/avg/max). Loss and RTT pass; the RTT max is
+bufferbloat in the TCP sender queue, not link latency — expect it to bite at 300–400 m.
+
+**Update, 2026-10-29 (later session) — two defects found and fixed; see
+`RESULTS-track-a.md` for the full evidence.**
+
+1. **Wrong board-calibration file on the Alta.** The board was running
+   `bcf_HC01P-V2.bin` (the Heltec HT-HC01P V2 module calibration) for a card
+   that is not a Heltec. Swapping to `bcf_fgh100mhaamd.bin` — byte-identical
+   (md5 `4e128ad574304d1aec778c5ba5611f8f`) to the copy AP1 already runs —
+   raised throughput from 2.93/3.29 to 5.29/5.99 Mbit/s at the same 24 dBm.
+   **The BCF was the limiter; TX power contributed only ~1-4%.**
+   The board also carried a second backup, `/etc/modprobe.d/morse.conf.before-fgh100mh`,
+   showing this exact swap was staged once before (2026-10-27) and reverted
+   unvalidated — so it is a *retried* change, now measured.
+
+2. **AP->client traffic was silently using the 2.4 GHz backhaul.** AP1's
+   `192.168.1.235` lives on `phy1-sta0`, and the client's address is a
+   *relayed* `192.168.1.184` on the same /24, reachable only through `relayd`.
+   Whenever that host route was lost (on every radio restart) AP->client
+   packets left via the house WiFi instead of the radio, so the link looked
+   dead — 100% ICMP loss, client associated and happy — which is the
+   "drops and never comes back" symptom. Fixed by putting the client on the
+   AP's own HaLow subnet (`10.41.254.2/16` on `wlan0`) and persisting the
+   route in AP1's UCI (`network.lan.routes='10.41.254.2/32'`).
+
+**Verified fresh OpenMANET AP configuration (2026-11-25):** the reimaged
+Pi Zero runs OpenMANET 24.10 1.8.1 with `giggahalow` on 914 MHz / 4 MHz,
+WPA2-PSK with optional PMF, and `giggawifi` on its local 2.4 GHz radio with
+WPA2-PSK. Both radios and USB Ethernet are ports of `br-lan`; no local DHCP,
+RA, NAT, relayd, or BATMAN service is enabled. The house router supplies all
+client leases. `br-lan` retains `10.41.254.1/16` for management, and the
+existing peer addresses remain `.2` (Alta) and `.3` (Pi 5). Root SSH uses the
+workstation key with password authentication disabled. Default 27 dBm TX
+power is retained under the operator's authorization; no 24 dBm cap is
+installed. The configuration survived a reboot; the Pi 5 automatically
+rejoined, retained its router lease, and reached the router and other LAN
+hosts with zero packet loss in three-packet checks. Current LAN uplink is the
+USB Ethernet NIC, not the unconfigured mt7601u backhaul. The Pi 5's enabled
+`halow-txcap.service` was verified applying 27.00 dBm. The Alta has the same
+2700 mBm helper staged and enabled, but its radio remains absent after the SPI
+fault; live power cannot be confirmed until a cold power cycle restores it.
+
+**Path-proven benchmark** (4 MHz / 914 MHz / `op_class=70` / 24 dBm, 40 s
+iperf3, 256 KiB window, bench distance) — **5.31 Mbit/s up / 5.61 Mbit/s
+down**, each direction verified by per-run radio counter delta with the
+backhaul idle. The earlier downlink figures (5.99 / 6.23) are **withdrawn**:
+their path was never verified and they are not attributable.
+
+**8 MHz works** (`op_class=71` + S1G channel 28 = 916 MHz, via UCI
+`s1g_oper_chwidth=3`) and the client follows unaided, but it buys no
+throughput — the PHY ceiling doubles and the delivered rate does not move.
+4 MHz is the operating configuration.
+
+**New files here** (install to the board; the Alta is a systemd/netplan box,
+the AP1 is OpenWrt/procd):
+
+| File | Goes to | Purpose |
+| :--- | :--- | :--- |
+| `halow-txcap.sh` | `/usr/local/sbin/` (Alta) | Sets the Alta's HaLow TX to the operator-authorized 27 dBm via the **PHY-level** path (`iw phy phy<N> set txpower fixed 2700`). The per-interface form does not take effect on this driver (README:196-203) and a runtime `tx_max_power_mbm` write is inert (README:221-225). Bounded retry waits for radio enumeration and verifies readback. |
+| `halow-txcap.service` | `/etc/systemd/system/` (Alta) | Runs the above once at boot. |
+| `halow-link.sh` | `/usr/local/sbin/` (Alta) | Re-adds `10.41.254.2/16` on `wlan0` (lost on every radio restart) and restarts a **stuck** `wpa_supplicant` (alive but `SSID-TEMP-DISABLED` with a growing BSSID ignore-list). Deliberately does **not** touch TX power — `halow-txcap` owns the clamp. If `wlan0` is absent after a Morse bus fault, it waits for a cold power cycle instead of restarting userspace. |
+| `halow-link.service` | `/etc/systemd/system/` (Alta) | Supervises the above (`Restart=always`). |
+| `25-halow-txcap` | `/etc/hotplug.d/ieee80211/` (AP1) | On every morse-wiphy add: re-applies the 24 dBm cap (PHY-level). Runs after wpad, so the cap is applied **last**. Since 2026-11-07 it pins no route: the HaLow subnet is routed by the uci rule `network.halow_peers`, and `relayd` learns the clients' DHCP leases. |
+| `ap1-backhaul-watch` | `/usr/sbin/` (AP1), run every minute from `/etc/crontabs/root` (`* * * * * /usr/sbin/ap1-backhaul-watch`) | Restores AP1's LAN backhaul when its USB WiFi adapter drops. When two consecutive checks a minute apart find network `wwan` down, it makes one attempt per run: if no driver is bound under `radio2`'s USB path it re-authorizes the device (re-runs the probe), then runs `wifi up radio2`. Never touches the HaLow radio; idle while `radio2` or its station is disabled in uci; a run with no answer from netifd is skipped. Gives up after 5 consecutive failed attempts (logged once) and tries again when the link comes back, when the adapter changes (a different phy, or a new USB device number: a replug or hub reset brings one even when the driver's probe fails again), after a reboot, or after `rm -r /tmp/ap1-backhaul-watch`. A hung run holds its lock for at most 300 s; a lock with no readable start time is broken at once. Logs as `ap1-backhaul-watch`. It is alive if `/tmp/ap1-backhaul-watch/last_up` is less than a minute behind `/proc/uptime` while the link is up. |
+
+The Alta also needs `wpa_supplicant@wlan0.service` to restart on failure —
+it shipped with `Restart=no`:
+```sh
+mkdir -p /etc/systemd/system/wpa_supplicant@wlan0.service.d
+printf '[Service]\nRestart=always\nRestartSec=5\n' > /etc/systemd/system/wpa_supplicant@wlan0.service.d/override.conf
+systemctl daemon-reload
+```
+AP1's `wpad` already respawns via procd (`respawn 3600 1 0`).
+
+**AP1 system settings** (set with `uci` or in place on 2026-11-07, not files from this repo; re-apply after a
+reflash — the evidence is in `RESULTS-track-a.md`, session 2026-11-07):
+
+| Setting | Value | Why |
+| :--- | :--- | :--- |
+| `system.@system[0].conloglevel` | `3` | AP1's kernel console is a 9600-baud UART (`console=ttyAMA0`, no baud). At the default level every kernel warning is printed there synchronously; one 6.8 s dump starved the HaLow SPI link (the driver restarted the radio) and knocked the USB backhaul adapter off the bus. |
+| `alfred.alfred.disabled` | `1` | Mesh daemon for `bat0`/`br-ahwlan`, which AP mode does not have; it only logged errors, about once a second. |
+| `/etc/openmanetd/config.yml` | `logLevel: error`, plus an `alfred:` section with `enable: false` | `alfred.enable` (default `true`) starts its mesh-management workers, which fail continuously in AP mode (no `bat0`, `alfred` disabled); with both settings it logs only its startup lines. It keeps running because it serves the dashboard (8080), 8081/8087 and 6969/udp. |
+| `system.@system[0].log_file` | `/root/messages` | Keeps syslog across resets; rotates at `log_size` (128 KiB). |
+| `system.@system[0].cronloglevel` | `9` | busybox `crond` otherwise logs every job start, a line a minute with `ap1-backhaul-watch`; at 9 it logs only errors. |
+| `wireless` HaLow channel (`channel=24`, 5520 MHz in the stations' mapping) | unchanged | Both stations scan only this channel (`scan_freq=5520`, below). Changing it on AP1 means changing `scan_freq` on both stations at the same time. |
+| `network.repeater_bridge.retry` | `20` (set 2026-11-08; unset = 5) | relayd's `-p`: once a host entry expires, relayd ARP-pings it once a second this many times before deleting its host route. HaLow stalls of about 5 s, roughly once a minute, outlasted 5 tries and cut LAN traffic to a lease. |
+
 **Station settings, both stations (2026-11-08):** `/etc/modprobe.d/mac80211-halow.conf`, from `mac80211-halow.conf`,
 sets `mac80211`'s `max_nullfunc_tries=10` and `probe_wait_ms=5000` (defaults 2 and 500). The values are also written
 live to `/sys/module/mac80211/parameters/`, since the module is never reloaded.
@@ -149,6 +284,272 @@ cycle is the only fix.
 4. Capture stalls (LAN → both leases, and a station → AP1 over HaLow) for at least an hour. Alternate old and
    new channel in the same hours: the stall rate changes through the day.
 5. Keep the better channel, and set `scan_freq` to it alone on both stations.
+
+**Still open:** the radio wedge (bench power cycle only). The A4 distance sweep
+(300-400 m) is still unmeasured — every figure above is bench distance.
+
+**Two real outages observed live (2026-10-29, later session).** The link
+dropped twice while this session ran, and the measurement is instructive:
+the station's **authentication** to the AP times out and then the
+supplicant **stops retrying for minutes** — 54 s in the first outage, 5 min
+40 s in the second. The root `halow-link` ladder restarted
+`wpa_supplicant@wlan0` seven times in the second outage and **did not
+shorten it**; the link came back only when the path recovered. So the
+supplicant restart is **not sufficient** for this failure mode, and the
+beacon errors did not recur during either outage (the AP's count is still
+11) — the link decoupled from the beacon path is confirmed against live
+outages now, not just historical logs. Full evidence in
+`RESULTS-track-a.md`.
+
+**A sampler is now running on the Alta** to catch the next one:
+`/usr/local/sbin/halow-radio-sampler.sh` writes the Morse SPI IRQ rate,
+the interface counters and the association state to
+`/var/log/halow-radio-sampler.log` once a second. It is read-only. The
+one measurement still missing is whether the interrupt storm changes at the
+moment the link drops — the sampler's `irq_delta` column answers it, and
+it costs nothing but time.
+
+**The `morse-hw.c` module was built and installed on the Alta and the cold
+power cycle has been done.** Every acceptance check passed: `srcversion`
+`66430051…` (the patched module booted), the Seeed BCF loaded
+(`crc32 0x941b2a82`), the radio associated 3 s after boot, and **zero**
+health-check failures, **zero** CRC failures and **zero** `WARNING: CPU`
+splats.
+
+**Throughput was below the recorded benchmark and the cause is not
+yet isolated.** The measured upload crossed HaLow (client radio TX
+7,713,619 B; AP `wlh0` RX 7,600,771 B): 3.00 Mbit/s sender versus the
+recorded 5.31 Mbit/s receiver benchmark. The earlier comparison used AP
+transmit rate-control counters for client upload and did not establish
+matching time windows; it cannot prove PHY health or SPI contention.
+The same BCF file was loaded, but runtime settings may differ. The 24 and
+27 dBm measurements were not controlled against time-varying conditions.
+
+**The card is a Seeed Studio WM6108.** The Heltec BCF name survives only in
+backup files; the live `morse.conf` carries `bcf=bcf_fgh100mhaamd.bin`,
+byte-identical to AP1's — the Seeed BCF that measured 5.29 Mbit/s rather
+than the Heltec file's 2.93. The BCF is loaded at runtime from
+`/lib/firmware/morse/`, so rebuilding the module cannot change it.
+
+**Cleanup item.** `/etc/modprobe.d/` holds three inert copies of the BCF
+config that modprobe never reads (it only reads `*.conf`, and none of these
+ends in `.conf`): `morse.conf.before-fgh100mh`,
+`morse.conf.pre-seeed-bcf` (both with the **Heltec** `bcf_HC01P-V2.bin`)
+and `morse.conf.parity` (the Seeed BCF plus four extra params the active
+config lacks: `enable_ext_xtal_init`, `enable_mcast_rate_control`,
+`enable_mcast_whitelist`, `enable_rts_8mhz`). They are harmless today,
+but they are exactly the kind of file that becomes the active BCF after
+someone renames it. Worth removing or moving out of `modprobe.d` so the
+Seeed configuration is unambiguous.
+
+**The storm survived the cold cycle as predicted (~17,400/s idle), and its
+root cause is now found: the driver watches the wrong interrupt polarity
+on this board (the signal is active-HIGH: idle `lo`, pulses `hi`).**
+
+⛔ **THE POLARITY FIX WAS APPLIED AND IT FAILS — REVERTED 2026-10-30.**
+The `IRQF_TRIGGER_LOW` → `IRQF_TRIGGER_HIGH` change (`srcversion
+BF032BD6…`, installed 00:44 on 2026-10-30) **made the radio deaf**. It
+suppressed the storm by the opposite mechanism to the one intended: the
+line pulses high for only ~50 µs, so a *level* trigger never latches, the
+handler is never entered, and no command ever completes. Measured on every
+boot that ran it: `Morse SPI IRQ` count **0** for 82 minutes,
+`morse_cmd_get_version` timeout → health-check failure → coredump →
+firmware reload, forever, with **0 associations** (654 / 400 / 328
+`ops_start: failed` on boots −2 / −1 / 0). Boots that ran the previous
+build were clean (**0** failures, **10** associations). This is exactly
+what the repo's own acceptance criterion forbids — *"the `Morse SPI IRQ`
+counter must still advance … **not zero** — zero would mean the polarity
+is wrong the other way and the radio is deaf"*.
+
+**Reverted to the previous `spi.c` (`IRQF_TRIGGER_FALLING` / `LOW`,
+`srcversion 66430051…`) and the link works again**: associated 3 s after
+boot, **0** coredump / **0** `crc_verify failed` / **0** `ops_start`
+failures, 0 % ICMP loss, 3.11 Mbit/s up / 1.77 Mbit/s down at 4 MHz /
+24 dBm. The idle-low / pulse-high *observation* stands; the level-trigger
+*implementation* does not. The guard's own positive result remains **zero
+coredump attempts and zero `WARNING: CPU` splats across repeated sustained
+uploads** — it covers the wedge's read-failure path. Full per-boot evidence
+and the exact revert/build commands: `RESULTS-track-a.md`, "REGRESSION
+FOUND AND REVERTED".
+
+**Root cause found (2026-10-29, later session).** The wedge's framing above
+was wrong in two ways, and there is now a concrete upstream fix — see
+`RESULTS-track-a.md`, "THE RADIO WEDGE — root cause":
+
+- The first failure is a **CRC mismatch on a bulk payload read**, not an SPI
+  timeout; the timeout 17 s later is a consequence.
+- There is **no kernel core dump** — the kernel never panicked
+  (`Oops|BUG:|kernel panic` count is 0). What occurs is a *Morse chip*
+  coredump attempt plus 8 mac80211 `WARNING: CPU` splats. The card is
+  wedged; Linux is not.
+- Leading cause: a **level-triggered spurious-IRQ loop** caused by the
+  **wrong polarity** (see the root-cause bullet below). The driver
+  registers SPI_INT as `IRQF_TRIGGER_LOW`, and on this board the line's
+  **idle level is low** (sampled six times over 3 s: always `lo`; under
+  traffic it pulses high), so the interrupt re-fires forever. Measured: **25,758–25,787/s on the Alta vs
+  28–30/s on the AP** (~900×), **398 million interrupts all on CPU 0**,
+  consuming **57 % of that core** (24 % system + 32 % irq, measured on
+  `cpu0` over 5 s). Each iteration takes the SPI bus mutex the payload
+  path needs.
+- **Fix: `morse-hw.c`** — upstream 2.2.2's single `INT1_STS` guard.
+  **Built and installed on the Alta on 2026-10-29** (srcversion
+  `44F8DA60…` → `66430051…`), dormant until the next cold power cycle.
+  It hardens the **wedge's** read-failure path: when a bulk read's CRC
+  fails, `status1` is left stale and 2.0.1 services garbage. It does
+  **not** stop the storm.
+- ✅ **STORM ROOT CAUSE FOUND (2026-10-30): wrong interrupt polarity.**
+  The driver requests `IRQF_TRIGGER_LOW`, but on this board SPI_INT is
+  **active-high**: it idles `lo` and pulses `hi` while an interrupt is
+  pending. Measured: `gpio-567` reads `lo` at idle, and 34 of 56,616
+  samples were `hi` under ping traffic; `INT1_STS` = `INT2_STS` =
+  `INT2_EN` = 0 at idle (read through `/dev/morse_io`, ioctl `0x6b01`).
+  A low-level trigger is therefore satisfied by the idle level, so the IRQ
+  re-fires forever (~17,400/s, ~57 % of CPU 0). The line is not "stuck
+  low" by the card — the driver is watching the wrong level.
+  **Fix staged, applied, and REVERTED — it does not work.** `morse-spi.c`
+  requested `IRQF_TRIGGER_HIGH` (`IRQF_TRIGGER_RISING` in edge mode) and
+  was built and installed as srcversion `BF032BD6…`; it took effect at the
+  next cold power cycle (2026-10-30, 00:44 install). **Result: the radio is
+  deaf.** The GPIO line pulses high for ~50 µs, so a level trigger never
+  latches and the handler is never entered: `Morse SPI IRQ` count **0** for
+  82 minutes, every command timing out, **0 associations**. Reverted to
+  `IRQF_TRIGGER_FALLING` / `LOW` (`srcversion 66430051…`) and the link
+  works again. Per-boot evidence: `RESULTS-track-a.md`, "REGRESSION FOUND
+  AND REVERTED". The storm is **not** the throughput limiter: moving the
+  IRQ to CPU2 changed throughput by noise only (see `RESULTS-track-a.md`,
+  "PRE-COLD-BOOT BASELINE").
+- ⛔ **Do NOT use `spi_use_edge_irq=1` on the old driver.** It selects
+  `IRQF_TRIGGER_FALLING`, and the edge here is **rising** — that is why it
+  delivered zero interrupts when tried. The staged code maps that parameter
+  to `IRQF_TRIGGER_RISING`; level mode (`HIGH`) is the default.
+- **Do not replace the driver tree**: its `spi.c` is a deliberate fork
+  carrying the chip-BUSY backport *and* a deliberate deviation that does
+  not fail an acknowledged write on a busy timeout — upstream's version
+  "would discard an acknowledged write and could fail CMD63 init".
+  Upgrading the tree would delete that. See "The recommended fix, in
+  order" in `RESULTS-track-a.md`.
+- **The GPIOA_9 (BUSY) pull-up this repo proposed is NOT the cause.** The
+  driver never reads that pin on this board (no `power-gpios`, `enable_ps=0`;
+  the busy-wait polls MISO, not a GPIO). The pull-up is still worth applying
+  as hygiene — BUSY sits on a 60 kΩ pull-down while the card drives it
+  open-drain — but it cannot fix the wedge.
+
+**Resolved since (2026-10-29, later session):** the intermittent
+`morse_beacon_generate: ieee80211_beacon_get failed` bursts are **benign log
+noise during `wlh0` teardown**, not a beacon-generation failure — the radio
+beacons continuously through every burst and serves traffic at 0% loss. The
+driver on both boards (`mm6108-2.0.1`) predates upstream `mm6108-2.1.1`,
+which reclassifies exactly this condition as expected and logs it at debug
+level. **Fix: upgrade the Morse driver** — no code change needed. Full
+evidence in `RESULTS-track-a.md`.
+
+*(This is the one place a driver upgrade is the right advice — the beacon
+path lives in `beacon.c`, which the fork does not touch. But an upgrade is
+**not** a freebie here: `install.sh` unconditionally copies this repo's
+`morse-spi.c` — a fork of upstream **2.0.1's** `spi.c` — over whatever
+`spi.c` the tree has. Upgrading the tree to 2.2.2 and then running
+`install.sh` would therefore overwrite 2.2.2's `spi.c` with a 2.0.1-based
+fork: an untested combination that may not even compile against 2.2.2's
+struct/API changes. A tree upgrade means **re-porting the fork onto
+2.2.2's `spi.c`** and re-pinning `EXPECT_SHA` — the same one-change-per-
+cycle project as the wedge fix, not a shortcut. Apply the `morse-hw.c`
+guard to the existing tree first; the upgrade is its own measured cycle.)*
+
+**Canonical upstream URL:** `https://github.com/MorseMicro/morse_driver`.
+The URL used previously, `https://github.com/morsemicro/morse-driver`, 404s.
+
+### Per-board: applying the guard
+
+The two boards need the guard applied to **different modules built from
+different trees**. Do them one at a time, each with its own cold power
+cycle and its own measurement — the repo's rule is one change per cycle.
+
+**Alta (`192.168.1.132`) — SPI, `morse.ko`.** The board builds its own
+module from a vendor tree at
+`/home/ubuntu/halow/morse-0.20260728-mm6108`, whose `hw.c` is byte-identical
+to upstream 2.0.1. `install.sh` now copies `morse-hw.c` over that tree's
+`hw.c` before the build:
+
+```sh
+# 1. copy this repo's files onto the board's repo directory:
+#      morse-hw.c  (the guard)
+#      morse-spi.c (unchanged, but re-copy so the hashes below match)
+#      morse-debug.conf, spi-meson-spicc-fast.c
+#    into /home/ubuntu/halow/alta-pi/
+# 2. verify the pins and build:
+sudo sh ~/halow-busy-poll-apply.sh build
+# 3. THE BOARD MUST THEN BE COLD POWER-CYCLED. Never reload the module
+#    live - it wedges the card.
+```
+
+The script refuses to build unless `morse-hw.c` matches `EXPECT_HW`
+(`043c5dab…`) and contains the guard, and after the build it re-checks that
+the tree's `hw.c` really carries it. `install.sh` backs up the tree's
+original `hw.c` as `hw.c.bak-<timestamp>`.
+
+**AP1 (`192.168.1.235`) — SDIO, `mm6108_sdio.ko`.** The AP is a different
+system (OpenWrt, musl, kernel `6.6.138`) and its module comes from a
+vendor blob, not from this repo's tree. It carries the same unfixed
+`hw.c` (`strings mm6108_sdio.ko` shows `morse_hw_irq_handle` and
+`morse_health_check_work`), so the same guard applies — but it has to be
+patched in the AP's own build:
+
+1. Obtain the AP's Morse source (the `mm6108-2.2.2` tree, or the vendor's
+   OpenWrt SDK) — **not** the SPI tree in this repo, which is for the Alta.
+2. Apply the same `morse_hw_irq_handle()` hunk from `morse-hw.c` to that
+   tree's `hw.c`. The hunk is transport-independent; only the build differs.
+3. Rebuild `mm6108_sdio.ko` for kernel `6.6.138` and install it, then
+   **cold power-cycle the AP**.
+
+The AP's TX-power cap is unaffected by this change and must still be
+re-applied after the power cycle (the hotplug rule
+`/etc/hotplug.d/ieee80211/25-halow-txcap` does that automatically).
+
+**Check the chip-BUSY wait for a conflict before upgrading the tree.** This
+repo's `morse-spi.c` backports upstream 2.1.1's chip-BUSY wait *and*
+deviates from upstream on purpose: on a busy timeout it logs and continues
+rather than failing the write, because upstream's error path "would discard
+an acknowledged write and could fail CMD63 init - and on this board the
+radio is the only management path" (`morse-spi.c:981-987`). Upstream 2.2.2
+*does* fail the write. Live counters show the backport's wait has never hit
+its ceiling (`spi_chip_busy_timeouts=0`), so the deviation has not been
+exercised much — but any tree upgrade must **re-port the fork's
+deviations onto 2.2.2's `spi.c` and re-pin `EXPECT_SHA`**, because
+`install.sh` copies this repo's 2.0.1-based `spi.c` over whatever the tree
+has. An upgrade followed by `install.sh` would otherwise leave a 2.0.1-based
+fork sitting on a 2.2.2 tree — an untested combination that may not even
+compile.
+
+**New since (2026-10-29, later session):** the application layer the
+"Always retry until connected" table in `RESULTS-track-a.md` listed as
+**does not exist** now does — `backend/src/services/halow_link_service.py`,
+with `GET /api/v2/halow/link` and `POST /api/v2/halow/link/check`. It is the
+only layer that can tell "associated but the traffic is not crossing the
+radio" apart from "link is fine", which is the failure this whole
+investigation exists to catch.
+
+**It observes and reports; it does not actuate.** The backend runs under
+`systemd/lawnberry-backend.service` as `User=pi` with
+`NoNewPrivileges=true`, and there is no polkit rule anywhere in the repo —
+so `ip addr add` fails with `RTNETLINK answers: Operation not permitted`
+and `systemctl restart wpa_supplicant@…` fails with `Interactive
+authentication required` (both verified). The recovery belongs to the
+privileged `halow-link.service` ladder, which already re-applies the
+address and restarts a stuck supplicant; two writers on the same mechanism
+fight each other. The API reports which mode is active (`recovery_mode`:
+`"observe"` or `"actuate"`) and whether a recovery attempt was even
+permitted (`recovery_permitted`), so an inert ladder can never be mistaken
+for a link that will not heal.
+
+**The unit does get `CAP_NET_RAW`** — the ICMP probe needs a raw socket,
+and `NoNewPrivileges=true` suppresses the file capabilities on
+`/usr/bin/ping`, so without the ambient capability the probe would fail
+with `socket: Operation not permitted` and report the link DOWN
+permanently. `CAP_NET_RAW` is the narrowest grant that works and is safe
+(a raw socket cannot reconfigure the radio). `CAP_NET_ADMIN` is
+deliberately **not** granted.
+
+---
 
 **Update, 2026-10-28:** The upload bottleneck remains unresolved. The AP reports
 914 MHz and a 4 MHz operating bandwidth; `iw` displays a compatibility-layer
@@ -487,9 +888,11 @@ as such. What is known: the storm is a confirmed CPU and robustness defect
 **measured read-to-page ratio under load is ~11 : 1** (~4,267 driver reads/s
 against ~390 payload transfers/s), each read taking the same shared bus
 mutex — so it is a **plausible contributor** to the page-rate ceiling, not a
-proven one. A driver fix (clear the asserted source per IRQ, or edge-triggered
-`spi_use_edge_irq=1` chosen at probe) requires a module rebuild and a cold
-power cycle.
+proven one. A driver fix would require a module rebuild and a cold power
+cycle. **Edge-triggering (`spi_use_edge_irq=1`) is NOT one — it was tried,
+measured and reverted: the pin produces no falling edge at all
+(3000/3000 samples `lo`), so it would deliver zero interrupts and deafen
+the radio.** The open question is why the chip never deasserts SPI_INT.
 
 **Retraction: the interrupt-enable hypothesis was tested and is wrong.** It was
 proposed that `morse_spi_setup_irq()` enabling the SDIO function-level
@@ -1614,8 +2017,11 @@ transfers) and 4 (ring overrun) all mean the result is not a measurement, and
 the script prints the fallbacks.
 
 **Be at the board with console access.** If it wedges again during the
-upload, only the console recovers it, and the board's only inbound path is
-the HaLow link.
+upload, only the console recovers it. (On the deployed mower the radio is
+the only inbound path; on this bench the Alta also has a 2.4 GHz USB dongle
+at 192.168.1.132 on `wlx3c330000831e`, which is how SSH stayed up through
+both outages observed on 2026-10-29 — but the *radio's* own state is only
+observable from the board.)
 
 If the board returns on its own before you reach it, treat that boot as a
 **warm reset**, not the sanctioned cold cycle: a warm reload can wedge the
@@ -1650,9 +2056,15 @@ meaningless. Also record `cat /proc/sys/kernel/random/boot_id` and
 `cat /proc/uptime`, so the fresh boot is distinguishable from the pre-cycle
 one (`edadfdb4-0d3d-4115-a23f-afe9f913b5a1`).
 
-**There is no remote reset path.** The Alta's only route in is the HaLow link
-through the AP, so a radio that is down cannot be brought back over the
-network. Do not try to reset the card through its reset GPIO
+**There is no remote reset path.** The radio cannot be reset over the
+network. On the deployed mower the Alta's only route in is the HaLow link
+through the AP; on this bench the 2.4 GHz dongle keeps the board
+reachable (shell, kernel log, `/proc/interrupts`, the driver's debugfs) —
+but it cannot reach the *chip*, because resetting the card needs the
+board's reset GPIO and `morse_cli` talks to the chip over SPI. So a radio
+that is down still cannot be brought back over the network; the power
+cycle is physical either way.
+Do not try to reset the card through its reset GPIO
 (`reset-gpios = gpio 50` in the overlay): that requires unbinding and
 rebinding `spi1.0` under `morse_spi`, which the "Do not do these" list below
 records as causing a kernel Oops on 2026-10-27.
@@ -2626,18 +3038,22 @@ Recorded because each one was tried and each cost a power cycle or a crash:
   `0x0020` (`WDIOF_CARDRESET`) proves a watchdog reset, zero disproves it.
 
   Regardless of cause: **the only sanctioned reset is the physical power
-  cycle**, and there is **no remote reset path** — the Alta's only route in
-  is the HaLow link through the AP. Two traps worth recording: a probe taken
-  20 s after arming cannot distinguish a stopped timer from one still
-  counting down, and a watchdog attribute write can fail silently or go to
+  cycle**, and there is **no remote reset path** — the radio itself cannot
+  be reset over the network (on the deployed mower the Alta's only route in
+  is the HaLow link through the AP; on this bench the 2.4 GHz dongle
+  reaches the shell but not the chip). Two traps worth recording: a probe
+  taken 20 s after arming cannot distinguish a stopped timer from one
+  still counting down, and a watchdog attribute write can fail silently or go to
   the wrong attribute — read it back, and check which attribute you are
   writing.
 
   **`halow-link-watch` cannot reboot this board.** The repo's
   `systemd/halow-link-watch.service` reboots a host whose link has been down
   for 10 min, which on the Alta would be exactly the forbidden warm reset —
-  and the Alta's only route in is the HaLow link, so a reboot it triggered
-  would strand it. It is safe here by construction: the unit carries
+  and a reboot it triggered would strand the radio (the radio is the
+  deployed mower's only route in; on this bench the 2.4 GHz dongle would
+  survive the reboot, but the radio would still come back without its
+  address). It is safe here by construction: the unit carries
   `ConditionPathExists=/sys/class/net/halow0` and the script's default
   `HALOW_WATCH_IFACE` is `halow0`, while the Alta's radio is `wlan0` and its
   AP is `192.168.1.235` (the shed Pi's). It therefore cannot run on the Alta
@@ -2654,6 +3070,12 @@ Recorded because each one was tried and each cost a power cycle or a crash:
 - **Do not add a boot-time delay anywhere in the SPI path.** Every attempt
   (`spi_pre_xfer_delay_us` 50/200, `spi_inter_block_delay_bytes` 128,
   `spi_post_write_status_bytes` 16) broke firmware upload at init.
+- **On AP1, do not read `/sys/devices/platform/soc/soc:firmware/get_throttled`.**
+  The attribute is deprecated and raises a kernel warning once per boot. On
+  2026-11-07 that warning's dump went to AP1's 9600-baud serial console and
+  took 6.8 s; the HaLow SPI transfers timed out (the driver restarted the
+  radio) and the USB backhaul adapter dropped off the bus. `conloglevel=3`
+  now keeps warnings off the console; use `vcgencmd get_throttled` instead.
 
 ## Install
 
@@ -2698,3 +3120,63 @@ two `spi_chip_busy_*` options.
 
 The HaLow address is DHCP-assigned and the radio's MAC is random per boot, so
 **read the address at runtime** (`ip -4 -o addr show wlan0`), never hard-code it.
+## AP-side wedge anatomy (2026-10-29)
+
+When the Alta wedged at the end of the 2026-10-28/29 session, the AP's own
+debugfs showed a silent peer loss distinct from any driver reload:
+
+- `morse0` state **DOWN**, `Num assoc STAs: 0`, AID bitmap all zero.
+- `mmrc_table_csv` = header only (the Alta's peer entry was gone).
+- `skbq_mon` = all zero (per-peer queue view empty); earlier in the same
+  boot it had held **294,876 frames** toward the Alta with Q Size 48/90.
+- `page_stats` Data Tx **1,794,256** retained across the transition while
+  Beacon Tx / Command Tx kept climbing → **no driver re-init**; the device
+  dropped, it did not reload.
+- Last morse dmesg line at AP uptime 197,910 s
+  (`morse_skbq_mon_adjust ... Unexpected ctr`); nothing logged for the
+  drop itself.
+- MAC pairing confirmed: AP HaLow radio = `a8:dd:9f:4d:c6:17` (Alta's peer
+  view), AP phy2-ap0 netdev = `8a:a2:9e:7d:49:e1`, Alta =
+  `a8:dd:9f:4d:c6:b1`. The AP's morse device carries two source-MAC
+  identities in `skbq_mon`.
+- `set_channel` rc -32755 loop: 48 occurrences at AP uptime
+  193,070–193,097 s, stopped ~15,600 s before the outage; pre-existing,
+  not the trigger.
+
+Conclusion: the wedge has an AP-side component — the AP's HaLow stack
+silently lost the peer and took its device down without a logged event.
+**This is the downstream consequence of the Alta's wedge, not a second
+fault.** When the Alta's radio stops answering, the AP loses its peer and
+its own stack reacts; the AP is the victim, not the cause.
+
+### The interrupt storm, measured (2026-10-29, later session)
+
+The idle Morse SPI IRQ rate, summing **all** per-CPU columns of the
+`Morse SPI IRQ` line in `/proc/interrupts`:
+
+| Board | Idle rate |
+| :--- | :--- |
+| Alta (`192.168.1.132`) | **~25,700/s** |
+| AP1 (`192.168.1.235`) | **~30/s** |
+
+The absolute rate is method-dependent (the repo's own
+`halow-busy-poll-apply.sh` says so about the historical 16,600/s figure);
+**the ~850× ratio is the finding.** The mechanism is the level-triggered
+IRQ loop in `morse_hw_irq_handle()` described in `RESULTS-track-a.md`
+("THE RADIO WEDGE — root cause"), and upstream fixed it in `mm6108-2.2.2`
+(`b566725`, 2026-10-23). Both boards are on `mm6108-2.0.1`.
+
+The AP's rate is low because the AP is **SDIO** (`spi0.0`): it never uses
+this repo's SPI transport, so it never runs the storm. That is the same
+driver defect presenting differently on two transports — the AP is
+exposed to it only through the fork's `hw.c`, which it carries unfixed
+too (`strings /lib/modules/6.6.138/mm6108_sdio.ko` contains
+`morse_hw_irq_handle` and `morse_health_check_work`).
+
+So the two symptoms are **one fault with two transports**: the Alta wedges
+itself because it runs the storm over SPI; the AP does not wedge itself,
+but when its peer disappears its stack takes its own device down silently.
+The fix is the same on both boards — the `INT1_STS` read guard — and it
+must be applied to each board's own module (the AP's is
+`mm6108_sdio.ko`, built from a different tree; see the per-board
+instructions below).
