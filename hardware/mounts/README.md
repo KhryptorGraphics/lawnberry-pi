@@ -45,7 +45,7 @@ but mower clearance and load capacity remain unverified.
 | E-stop HB2-ES545 | Listing drawing: Ø22 panel opening, Ø40 mushroom, 42 mm rear projection, 30 × 29 mm contact envelope. Print bore Ø22.5; 3 mm panel is a design choice, not a vendor maximum thickness. No guessed anti-rotation notch. |
 | Pi 5 | Official reference drawing: **85 × 56 mm PCB**, **58 × 49 mm** mounting pitch, 3.5 mm edge offsets, Ø2.7 PCB holes. Tray uses M2.5 with Ø2.9 through-bores. Pattern centre is offset 10 mm from board centre. |
 | Camera Module v2.1 | Official drawing: **23.862 × 25 mm** PCB with R2 corners, Ø2.2 holes at (2,2), (14.5,2), (2,23), (14.5,23), **8.5 mm square** lens housing. The PCB is held by its edges in a groove cassette, not by those holes; the open right (CSI) edge is never bent over a lip. PCB thickness, barrel diameter and lens projection are **unknown**: the cassette carries 0.6–3.0 mm PCB-thickness and 2.2–24 mm projection **capacities**, not measurements. |
-| SVPRO stereo board | Dimensional listing image: **80 × 16.5 mm** PCB, two **14 × 13 mm** lens bases and a 9 mm USB-C connector width. Its 16 mm height has an ambiguous datum; barrel diameter, PCB thickness, projection and lens baseline are **unknown**. Each lens has its own independently trimmed insert, so no stereo baseline is assumed. |
+| ELP stereo board | Amazon listing for **B0CCXRVV48**: **80 × 16.5 mm** PCB, dual M9 lenses, 90° HOV. User measured **60 mm** lens-axis spacing, **12.7 mm** PCB-to-lens-tip projection, and about **8.13 mm** barrel OD. Front openings are Ø10.2 mm; target lens projection is 0.5 mm. The **14 × 13 × 3 mm** lens-base envelope is only a photo-derived estimate; PCB thickness and component keepouts remain unverified. |
 | Opto relays | The linked product images show **one relay/channel per PCB**. Two 2-packs provide four boards, of which starter/PTO/watchdog use three. Four separate stack levels are retained; no channel is deleted. Board outline/hole pitch remains unverified. |
 | Other electronics/sensors | Carrier SKU, outline, terminals and mounting patterns are not established for the bought PCA9685, buck, watchdog perfboard, ZED-F9P, BNO085, VL53L0X/BME280/INA3221 carriers or antenna. Sleds and sensor blanks are explicitly drill-to-fit. |
 | Glands, vent, nuts | Ø15.5 PG9 and Ø12.5 M12 cutouts are provisional clearances. Verify actual thread diameter, shoulder, panel-thickness range and locknut access. M4 nut pockets are accessible hex pockets; no unknown heat-set insert geometry. |
@@ -105,17 +105,14 @@ CAD files. Never print an assembly view as one fused part.
 | `camera_tower_extension`, `camera_tower_cap` | 1 each | Exact 304.8 mm flange-to-flange tube above the Pi housing; closed terminal cap above the stereo housing. No cap cable slit or camera-foot mount. |
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
-| `camera_pi_housing`, `camera_stereo_housing` | 1 each | Lower Pi / upper stereo shell with a bottom-open broad PCB/lens key and narrow upper-nut keys; four M3 tray fixings into side-access steel nuts. Prints on its rear flange (exported orientation). |
-| `camera_pi_bottom`, `camera_stereo_bottom` | 1 each | Removable tray with the **opaque closing face integral** to it, so camera and face travel together. Face windows carry the inserts; two M3 cassette bolts and the floor-gasket recess. |
-| `camera_pi_carrier`, `camera_stereo_carrier` | 1 each | Groove cassette: shallow top/bottom edge grooves (3.2 mm maximum PCB + pad stack, 0.8 mm edge engagement) with a fixed left stop. Two fore/aft M3 slots give Pi −11.8…+10 / stereo −8…+10 mm board travel. Pi CSI edge and stereo 24 mm upper-centre (USB-C) gap stay open. |
-| `camera_pi_retainer`, `camera_stereo_retainer` | 1 each | Removable right-edge retainer; two M2 through-bolts/nuts. The Pi retainer bridges behind the CSI edge with a long through-passage (21 mm cut capacity): choose the actual M2 length on the bench. Support the corner bridges; do not print on the small PCB-edge tabs. |
-| `camera_pi_lens_insert`, `camera_stereo_lens_insert_left`, `camera_stereo_lens_insert_right` | 1 each | Opaque **lens-only** insert, one round flared aperture per lens; fitted from the **front** along +Y with two M3 bolts in slots (Pi ±2 mm X, stereo ±1 mm X, both ±3 mm Z fine trim). Seal each slot with a **20 mm OD** metal plus compliant washer; 10 mm washers expose the extreme trim. Prototype bores Pi Ø8 / stereo Ø14; set `camera_insert_bore_mm` and the coarse offsets from the gauges. |
-| `camera_pi_face_gasket`, `camera_pi_floor_gasket`, `camera_pi_insert_gasket`, `camera_pi_rim_gasket` | 1 each | TPU solids or cutting templates for closed-cell foam: shell-to-face, floor recess, face-to-insert and lens-rim seals. The 0.4 mm installed gaps need compliant stock; no IP/weather rating. |
-| `camera_stereo_face_gasket`, `camera_stereo_floor_gasket`, `camera_stereo_insert_gasket_left/_right`, `camera_stereo_rim_gasket_left/_right` | 1 each | Stereo set of the same seals, one insert and rim gasket per lens. |
-| `camera_pi_lens_gauge`, `camera_stereo_lens_gauge` | 1 first | Labelled bore try-fit strips (Pi Ø5–12, stereo Ø8–20). Offer the real lens's non-optical rim, never the glass; pick the smallest loose bore. |
-| `camera_pi_tile_fit_kit`, `camera_stereo_tile_fit_kit` | 1 first | Complete opaque inserts at indexed coarse offsets (X −6…+6, Z −4…+4 in 2 mm steps, filtered to the selected bore's capacity), labelled with their offset. Multi-part plates by design; the unfiltered layout can reach about 400 × 394 mm. |
-| `camera_pi_groove_pad_kit`, `camera_stereo_groove_pad_kit` | 1 first | Groove shims 0.4–2.4 mm thick for top and bottom edges, slid in from the open +X end; thin insulating compliant tape may replace them. Multi-part plate by design. |
-| `camera_foot`, `sensor_carrier` | As needed | Sensor-only tilt foot and drill-to-fit backplate; M4 pivot and two M4 foot fixings. Neither camera uses this foot. |
+| `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
+| `camera_stereo_housing` | 1 | New rear-loaded ELP shell: 82 × 19 mm rear slot, fixed 60 mm lens spacing, two Ø10.2 mm front apertures and snap fingers around estimated 14 × 13 × 3 mm lens bases. Insert the camera through the rear until both bases seat and the side fingers engage. FDM ASA first article only; verify the estimated base envelope and snap fit physically. |
+| `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
+| `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. Stereo does not use these parts. |
+| `camera_pi_lens_gauge`, `camera_stereo_lens_gauge` | 1 each, optional | Bore coupons for checking actual lens-barrel clearance. The stereo gauge is optional; housing aperture is Ø10.2 mm. |
+| `camera_pi_tile_fit_kit`, `camera_pi_groove_pad_kit` | 1 each, optional | Pi-only alignment and groove-shim coupons. |
+| Prior `camera_stereo_bottom`, `camera_stereo_carrier`, `camera_stereo_retainer`, stereo lens inserts, seals, tile kit and groove-pad kit | Not used | Retained files are from the former adjustable service-set design. Do not combine them with the rear-snap ELP housing. |
+| `camera_foot`, `sensor_carrier` | As needed | Sensor-only tilt foot and drill-to-fit backplate; neither camera uses this foot. |
 | `antenna_deck` | 1 if needed | 120 mm deck with edge straps/M4 mounting; optional metal ground plane. |
 | `equipment_saddle` | As needed | Two-strap platform for housed automotive relays/inline fuse holders. |
 | `harness_saddle` | As needed | Raised tie tunnel and two M4 fixing holes for cable strain relief. |
@@ -127,9 +124,9 @@ PCB pattern onto the blank. Use insulating spacers; do not strap bare boards/com
 rigidly on the same chassis reference used for calibration, away from servo magnets and high-current
 wiring. ToF apertures must remain unobstructed; an arbitrary transparent cover can cause crosstalk.
 An exposed sensor PCB or antenna connector still needs appropriate environmental protection.
-Both camera fronts are **opaque**: no transparent pane or glazing is used or supplied. Each lens looks
-through its own round flared aperture in a printed insert. Printed housings and gaskets alone do not
-establish an ingress rating.
+Pi's front uses its opaque lens insert; the stereo housing has two bare front apertures. No
+transparent glazing is supplied. Printed parts do not establish an ingress rating, and the
+stereo rear loading slot is open.
 
 ## Enclosure and stack assembly
 
@@ -256,10 +253,8 @@ qualified. A valid mesh or successful hand fit is not a strength certification.
 ## Camera tower
 
 The stack order is **base → lower mast segments → enclosed Pi Camera Module 2 → 304.8 mm
-(12 in) extension → enclosed SVPRO stereo camera → closed terminal mast cap**. Both optical axes
-point toward −Y. Each housing is 80 mm tall, so the optical centres are **384.8 mm apart**;
-the extension dimension is not the lens-to-lens distance.
-
+(12 in) extension → enclosed ELP dual-lens stereo camera → closed terminal mast cap**. Both optical
+axes point toward −Y. Each housing is 80 mm tall, so the optical centres are **384.8 mm apart**.
 ### Height and structural limits
 
 `tower_height` is the lower Pi lens-centre datum, **900 mm by default**, not the cap or a tilt-foot
@@ -275,49 +270,29 @@ layer strength. Use six M5 wall bolts/nuts with a measured metal backing strip, 
 through foot/tongue/8 mm sandwich layer, and four M4 bolts/nuts at every flange joint. Select lengths
 from actual grip and nut engagement; neither camera is attached by cap-roof foot bolts.
 
-### Bottom loading and service
+### Camera installation
 
-Each station is one shell fixed in the mast plus a removable service set: the tray with its
-**integral opaque closing face**, the groove cassette, the right-edge retainer, the lens-only
-inserts and the gaskets. A Pi station has **9** physical printed parts and a stereo station **12**
-(shell, tray, cassette, retainer, floor gasket and face gasket, plus an insert, insert gasket and
-rim gasket per lens); gauges, shim kits and purchased fasteners are extra.
+The Pi station retains its bottom-service design: slide its board into the groove cassette, install
+the retainer, fit the lens insert and gaskets, then fasten the tray to the shell.
+Its cassette's top/bottom grooves accept a 0.6–3.0 mm PCB-plus-pad stack with 0.8 mm edge
+engagement; fore/aft adjustment is −11.8…+10 mm. The tray remains retained by four M3 shell
+fixings. These Pi details do not apply to the rear-loaded stereo board.
 
-1. **Bench loading.** Slide the PCB from +X into the cassette's shallow top/bottom edge grooves
-   toward the fixed left stop; never bend a populated board over a lip. The grooves hold a
-   **3.2 mm maximum PCB + pad stack** with **0.8 mm edge engagement**; fill the gap for the real
-   board from the groove-pad kit (0.4–2.4 mm) or thin insulating compliant tape, then screw on the
-   removable right-edge retainer with two M2 through-bolts and nuts. Pi contact spans x −13.6…3 mm;
-   the middle of its CSI edge stays open behind a rear-bridged retainer with 12 mm chosen connector
-   clearance. Stereo's 24 mm upper-centre gap clears its 9 mm USB-C connector. Confirm on the
-   actual board that those narrow lands are free of components.
-2. Bolt the cassette to the tray through its two fore/aft M3 slots. The slots give **Pi −11.8…+10 mm**
-   and **stereo −8…+10 mm** board travel, so the board front can sit at y −107.8…−86 (Pi) or
-   −104…−86 (stereo). Set it from the actual lens projection; the 2.2–24 mm (Pi) and 7–25 mm (stereo)
-   projection ranges are **capacities**, not measurements.
-3. Lay the floor gasket in the tray recess and lift the tray + cassette straight **up (+Z)** through
-   the shell's bottom-open broad PCB/lens key and narrow upper-nut keys. Retain it with the four
-   original M3 bottom fixings into side-access steel nuts.
-4. **Fit the lens inserts from the front**, along +Y, each over its face gasket and insert gasket,
-   with its rim gasket on the lens's non-optical rim. Never sweep a closed round hole vertically
-   across a protruding lens, and never press on the glass. Two M3 bolts per insert, each with a
-   **20 mm OD** metal plus compliant sealing washer. Inserts may stay fitted for later bottom
-   servicing, because the camera, closing face and inserts travel together.
+The ELP stereo housing is now a one-piece rear-load shell. Feed the camera board through the
+**82 × 19 mm rear slot**, lens side toward the front. Push until both estimated **14 × 13 × 3 mm**
+lens bases seat in their shallow pockets and the side snap fingers engage. The front apertures are
+**Ø10.2 mm** at **60 mm centre spacing**; nominal lens projection beyond the face is **0.5 mm**.
+The 60 mm spacing, 12.7 mm PCB-to-tip projection and approximately 8.13 mm barrel OD came from
+the user's measurements. The base envelope is image-derived, not a vendor drawing.
 
-**Choosing a bore and centre.** Offer the real lens to `camera_<kind>_lens_gauge` and choose the smallest
-loose bore (prototype default Pi Ø8, stereo Ø14). Set `camera_insert_bore_mm`, then try the opaque
-tiles in `camera_<kind>_tile_fit_kit` with the lens behind them, using the actual camera as the
-jig. Enter the winning coarse offset (`camera_insert_offset_x_mm`/`_z_mm` for Pi;
-`camera_stereo_lens_offsets_mm = [[left_dx,left_dz],[right_dx,right_dz]]` for stereo) and rebuild;
-fine slot travel closes the 2 mm gaps between tiles. An assert refuses any bore/offset whose aperture,
-front flare and full fine travel would leave the opaque port window (centre capacity =
-window edge + bore/2 + thickness × tan(FOV/2) + 0.5 mm). For the defaults that is Pi x −15.2…15.2,
-z 26.8…53.2 mm and stereo x ±(15.3…33.7), z 33.3…46.7 mm: **capacities, not a measured stereo
-baseline or lens position**.
+**First article only.** Print in FDM ASA and verify base width/height/depth, actual lens centres,
+barrel clearance, PCB component keepouts and snap retention on the camera before field use. Snap
+beam retention is not physically qualified; do not force the board if a base jams. The rear slot is
+open and this housing has no ingress rating. The old stereo tray/carrier/retainer/inserts/gaskets
+and alignment kits remain in the repository but are not part of this installation.
 
-For service, release cable strain, remove the four bottom M3 fixings and lower the whole service set
-straight down **without removing the mast or shell**. Gaskets are TPU solids or foam cutting templates
-and need compliant stock, preload or adhesive as appropriate.
+The housing preview shows the two front apertures, rear insertion slot and tower flange. No printed
+surface is an optical surface; the printed part must not contact the lens glass.
 
 ### Cable route, electrical and weather limits
 

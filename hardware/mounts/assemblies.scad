@@ -154,26 +154,31 @@ module steering_assembly() {
     for(side=[-1,1]) ref_clamp_pivot_pin(side);
     color(c_print) steering_linkages();
 }
-// Bottom servicing leaves the shell and mast stationary. The tray, its integral closing
-// face, groove cassette, removable PCB-edge retainer and front-fitted lens inserts travel
-// together; here they are separated so every insert and gasket is visible.
+// Pi is shown in its bottom-service stack; the stereo board is pulled back along +Y
+// to expose the rear-loading snap seats in the integrated ELP housing.
+// These are assembly views, not print geometry.
 module camera_station_exploded(kind="pi") {
-    ports = [0:len(camera_insert_centres(kind))-1];
-    color(c_print) camera_shell(kind);
-    // Floor gasket sits in the tray recess, between shell and tray.
-    color([0.18,0.18,0.20]) translate([0,0,-50]) camera_floor_gasket(kind);
-    translate([0,0,-105]) {
-        color(c_blue) camera_bottom_tray(kind);
-        color([0.36,0.40,0.44]) camera_carrier_assembly(kind,camera_reference_y_shift_mm(kind));
-        color(kind == "pi" ? [0.14,0.50,0.18] : [0.92,0.70,0.25]) camera_reference_board(kind);
-        camera_reference_lenses(kind);
-        // Front seal stack, pulled forward (-Y) in fitting order: face gasket,
-        // per-port insert gasket, per-lens rim gasket, opaque lens-only insert.
-        color([0.18,0.18,0.20]) translate([0,-10,0]) camera_face_gasket(kind);
-        for (i = ports) {
-            color([0.18,0.18,0.20]) translate([0,-22,0]) camera_insert_gasket(kind,i);
-            color([0.30,0.30,0.32]) translate([0,-34,0]) camera_lens_rim_gasket(kind,i);
-            color([0.10,0.13,0.16]) translate([0,-48,0]) camera_lens_insert(kind,i);
+    if (kind == "pi") {
+        ports = [0:len(camera_insert_centres(kind))-1];
+        color(c_print) camera_shell(kind);
+        color([0.18,0.18,0.20]) translate([0,0,-50]) camera_floor_gasket(kind);
+        translate([0,0,-105]) {
+            color(c_blue) camera_bottom_tray(kind);
+            color([0.36,0.40,0.44]) camera_carrier_assembly(kind,camera_reference_y_shift_mm(kind));
+            color([0.14,0.50,0.18]) camera_reference_board(kind);
+            camera_reference_lenses(kind);
+            color([0.18,0.18,0.20]) translate([0,-10,0]) camera_face_gasket(kind);
+            for (i = ports) {
+                color([0.18,0.18,0.20]) translate([0,-22,0]) camera_insert_gasket(kind,i);
+                color([0.30,0.30,0.32]) translate([0,-34,0]) camera_lens_rim_gasket(kind,i);
+                color([0.10,0.13,0.16]) translate([0,-48,0]) camera_lens_insert(kind,i);
+            }
+        }
+    } else {
+        color(c_print) camera_shell(kind);
+        translate([0,70,0]) {
+            color([0.92,0.70,0.25]) camera_reference_board(kind);
+            camera_reference_lenses(kind);
         }
     }
 }

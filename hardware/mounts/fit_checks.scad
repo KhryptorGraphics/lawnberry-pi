@@ -653,43 +653,43 @@ else if(check == "estop_bore") intersection() {
     estop_bracket(); translate([0,-31,54]) rotate([-90,0,0]) cylinder(d=22,h=8);
 }
 // Both opaque lens-only bays lift in from below with no protruding-lens collision.
-else if(check == "camera_bottom_clearance") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_bottom_clearance") union() for(kind=["pi"]) intersection() {
     camera_shell(kind);
     translate([0,0,-0.02]) fit_camera_service_load(kind);
 }
-else if(check == "camera_bottom_service") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_bottom_service") union() for(kind=["pi"]) intersection() {
     fit_camera_fixed_stack();
     translate([0,tower_y,fit_camera_z(kind)-0.05]) minkowski() {
         fit_camera_service_load(kind);
         translate([-0.001,-0.001,-84]) cube([0.002,0.002,84]);
     }
 }
-else if(check == "camera_carrier_fixings") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_carrier_fixings") union() for(kind=["pi"]) intersection() {
     union() { camera_bottom_tray(kind); camera_carrier_assembly(kind); }
     for(p=camera_carrier_screw_points(kind)) {
         translate([p[0],p[1],-5]) cylinder(d=3,h=13);
         translate([p[0],p[1],8.02]) cylinder(d=7,h=14);
     }
 }
-else if(check == "camera_carrier_travel") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_carrier_travel") union() for(kind=["pi"]) intersection() {
     union() { camera_shell(kind); camera_bottom_tray(kind); }
     for(dy=camera_carrier_y_travel_mm(kind))
         translate([0,0,0.02]) camera_carrier_assembly(kind,dy);
 }
-else if(check == "camera_cassette_insertion") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_cassette_insertion") union() for(kind=["pi"]) intersection() {
     camera_shell(kind);
     translate([0,0,-0.05]) minkowski() {
         camera_carrier_assembly(kind);
         translate([-0.001,-0.001,-84]) cube([0.002,0.002,84]);
     }
 }
-else if(check == "camera_pcb_groove_capacity") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_pcb_groove_capacity") union() for(kind=["pi"]) intersection() {
     b=camera_board_bounds_xz(kind);
     camera_carrier_assembly(kind);
     translate([b[0]+0.05,camera_board_front_y_mm(kind),b[2]+0.05])
         cube([b[1]-b[0]-0.1,camera_pcb_thickness_capacity_mm()[1],b[3]-b[2]-0.1]);
 }
-else if(check == "camera_bottom_fixings") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_bottom_fixings") union() for(kind=["pi"]) intersection() {
     union() { camera_shell(kind); camera_bottom_tray(kind); }
     for(p=fit_camera_bottom_points(kind)) {
         translate([p[0],p[1],-5]) cylinder(d=3,h=18);
@@ -737,23 +737,51 @@ else if(check == "camera_usb_base_bend") intersection() {
     }
     translate([0,tower_y,0]) fit_camera_usb_base_path();
 }
-else if(check == "camera_fov") union() for(kind=["pi","stereo"]) intersection() {
-    union() { camera_shell(kind); camera_bottom_tray(kind); camera_lens_inserts_assembly(kind); }
-    for(p=camera_lens_centres_xz(kind)) fit_camera_fov_lens(kind,p);
+else if(check == "camera_stereo_barrel_clearance") union() for(p=camera_lens_centres_xz("stereo")) intersection() {
+    camera_shell("stereo");
+    translate([p[0],camera_stereo_board_front_y_mm(),p[1]]) rotate([90,0,0])
+        cylinder(d=camera_stereo_barrel_d_mm(),h=camera_stereo_projection());
+}
+else if(check == "camera_stereo_base_pocket_clearance") union() for(i=[0:1]) {
+    p=camera_lens_centres_xz("stereo")[i];
+    intersection() {
+        difference() { camera_shell("stereo"); camera_stereo_snap_tabs(); }
+        translate([p[0]-camera_stereo_base_w()/2,
+                   camera_stereo_board_front_y_mm()-camera_stereo_base_depth(),
+                   p[1]-camera_stereo_base_h()/2])
+            cube([camera_stereo_base_w(),camera_stereo_base_depth(),camera_stereo_base_h()]);
+    }
+}
+else if(check == "camera_stereo_snap_engagement") intersection() {
+    p=camera_lens_centres_xz("stereo")[contact_station];
+    camera_stereo_snap_tabs();
+    translate([p[0]-camera_stereo_base_w()/2,
+               camera_stereo_board_front_y_mm()-camera_stereo_base_depth(),
+               p[1]-camera_stereo_base_h()/2])
+        cube([camera_stereo_base_w(),camera_stereo_base_depth(),camera_stereo_base_h()]);
+}
+else if(check == "camera_fov") union() {
+    intersection() {
+        union() { camera_shell("pi"); camera_bottom_tray("pi"); camera_lens_inserts_assembly("pi"); }
+        for(p=camera_lens_centres_xz("pi")) fit_camera_fov_lens("pi",p);
+    }
+    intersection() {
+        camera_shell("stereo");
+        for(p=camera_lens_centres_xz("stereo")) fit_camera_fov_lens("stereo",p);
+    }
 }
 else if(check == "camera_material_gauges") union() for(kind=["pi","stereo"]) {
     assert(camera_board_outline_mm(kind)==(kind=="pi" ? [23.862,25] : [80,16.5]));
     assert(len(camera_insert_centres(kind))==(kind=="pi" ? 1 : 2));
     difference() {
-        // Roof, side walls and central opaque divider must remain solid.
         translate([-2,-104,camera_housing_h-2]) cube([4,3,1]);
         camera_shell(kind);
     }
     difference() {
         if(kind=="pi") translate([-19,camera_insert_front_y_mm(kind)+0.4,39])
             cube([2,0.4,2]);
-        else translate([-2,-107.6,39]) cube([4,0.4,2]);
-        if(kind=="pi") camera_lens_inserts_assembly(kind); else camera_bottom_tray(kind);
+        else translate([-2,camera_front_y()+0.2,39]) cube([4,0.2,2]);
+        if(kind=="pi") camera_lens_inserts_assembly("pi"); else camera_shell("stereo");
     }
 }
 // Contact checks exercise distinct gasket lands and fastener material, not a union
