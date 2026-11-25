@@ -681,7 +681,6 @@ def _execute_receiver_operation(
 
         state = read_state(port, args.port)
         if args.status:
-            write_private_json("receiver-state.json", state_record(state))
             print(
                 f"firmware={state['firmware'].split(',')[0]} "
                 f"mode={state['svin']['mode']} "
@@ -910,29 +909,30 @@ def main(argv: list[str] | None = None) -> int:
         exit_code, fixed_verified = _execute_receiver_operation(args, mutation)
         success = exit_code == 0
     except (ReceiverError, OSError, serial.SerialException, subprocess.SubprocessError) as exc:
-        try:
-            write_private_json(
-                "last-operation.json",
-                {
-                    "operation": (
-                        "status" if args.status else "survey-status" if args.survey_status
-                        else "survey" if args.survey
-                        else "lock" if args.lock
-                        else "lock-arp" if args.lock_arp else "rtcm-only"
-                    ),
-                    "result": "failed",
-                    "rollback": mutation.get("rollback"),
-                    "write_attempted": mutation["attempted"],
-                    "at": utc_now(),
-                    "error": str(exc),
-                },
-            )
-        except (ReceiverError, OSError, TypeError) as record_error:
-            print(
-                f"rtk-base-configure: could not persist failure record: "
-                f"{record_error}",
-                file=sys.stderr,
-            )
+        if not read_only:
+            try:
+                write_private_json(
+                    "last-operation.json",
+                    {
+                        "operation": (
+                            "status" if args.status else "survey-status" if args.survey_status
+                            else "survey" if args.survey
+                            else "lock" if args.lock
+                            else "lock-arp" if args.lock_arp else "rtcm-only"
+                        ),
+                        "result": "failed",
+                        "rollback": mutation.get("rollback"),
+                        "write_attempted": mutation["attempted"],
+                        "at": utc_now(),
+                        "error": str(exc),
+                    },
+                )
+            except (ReceiverError, OSError, TypeError) as record_error:
+                print(
+                    f"rtk-base-configure: could not persist failure record: "
+                    f"{record_error}",
+                    file=sys.stderr,
+                )
         print(f"rtk-base-configure: {exc}", file=sys.stderr)
         exit_code = 1
     finally:

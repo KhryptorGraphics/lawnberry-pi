@@ -190,9 +190,20 @@ def test_status_is_read_only_and_restores_service(
     ]
     assert service_calls[-1] == ["systemctl", "start", "rtk-base.service"]
     assert serial_options["exclusive"] is True
-    state_file = tmp_path / "state" / "receiver-state.json"
-    assert state_file.stat().st_mode & 0o777 == 0o600
+    assert not (tmp_path / "state").exists()
     assert "-2472446.4619" not in capsys.readouterr().out
+
+
+def test_status_failure_does_not_write_evidence(monkeypatch, tmp_path, capsys):
+    tool = load_tool()
+    monkeypatch.setattr(tool, "_execute_receiver_operation", lambda *args: (_ for _ in ()).throw(tool.ReceiverError("no reply")))
+    monkeypatch.setattr(tool, "_service_was_active", lambda: False)
+    monkeypatch.setattr(tool, "_require_unowned_port", lambda path: None)
+    monkeypatch.setattr(tool, "STATE_DIR", str(tmp_path / "state"))
+
+    assert tool.main(["--status"]) == 1
+    assert not (tmp_path / "state").exists()
+    assert "no reply" in capsys.readouterr().err
 
 
 class StatefulPort(FakePort):
