@@ -39,7 +39,9 @@ cp "$SCRIPT_DIR/lawnberry-backup.timer" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/halow-lan-routes.service" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/halow-lan-routes.timer" "$SYSTEMD_DIR/"
 cp "$SCRIPT_DIR/halow-failover.service" "$SYSTEMD_DIR/"
+cp "$SCRIPT_DIR/halow-txcap.service" "$SYSTEMD_DIR/"
 install -m 755 "$SCRIPT_DIR/../scripts/halow_lan_routes.sh" /usr/local/sbin/halow-lan-routes.sh
+install -m 755 "$SCRIPT_DIR/../scripts/halow_txcap.sh" /usr/local/sbin/halow-txcap.sh
 install -m 755 "$SCRIPT_DIR/../scripts/halow_dhcp_kick.sh" /usr/local/sbin/halow-dhcp-kick.sh
 install -m 755 "$SCRIPT_DIR/../scripts/halow_station_check.sh" /usr/local/sbin/halow-station-check.sh
 install -m 755 "$SCRIPT_DIR/../scripts/halow_wifi_failover.sh" /usr/local/sbin/halow-wifi-failover.sh
@@ -71,6 +73,7 @@ systemctl enable lawnberry-backup.service
 systemctl enable lawnberry-backup.timer
 systemctl enable halow-lan-routes.timer
 systemctl enable halow-failover.service
+systemctl enable halow-txcap.service
 
 # If legacy ACME units exist, explicitly disable them to avoid conflicts
 if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.timer'; then

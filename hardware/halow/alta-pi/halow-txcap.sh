@@ -2,12 +2,14 @@
 # Set the Alta's HaLow TX power to 27 dBm, authorized by the operator.
 #
 # Why this path: on this driver build the *per-interface* command
-# `iw dev wlan0 set txpower fixed 2700` does NOT take effect (README:196-203:
+# `iw dev wlan0 set txpower fixed 2400` does NOT take effect (README:196-203:
 # no driver transition, readback unchanged), and a runtime write to
 # /sys/module/morse/parameters/tx_max_power_mbm is likewise inert
 # (README:221-225: the value is read once at driver init). The working form
 # is PHY-level: discover the morse wiphy, then `iw phy phy<N> set txpower
 # fixed 2700`, and verify with `iw dev <netdev> info | grep txpower`.
+# The README examples use 2400 because that was the value measured then;
+# the configured value is 2700 under the operator's regulatory license.
 #
 # The phy index changes on every radio restart (observed 0 -> 3 -> 4), so it is
 # discovered fresh on every pass.

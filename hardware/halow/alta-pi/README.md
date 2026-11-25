@@ -184,8 +184,10 @@ Pi Zero runs OpenMANET 24.10 1.8.1 with `giggahalow` on 914 MHz / 4 MHz,
 WPA2-PSK with optional PMF, and `giggawifi` on its local 2.4 GHz radio with
 WPA2-PSK. Both radios and USB Ethernet are ports of `br-lan`; no local DHCP,
 RA, NAT, relayd, or BATMAN service is enabled. The house router supplies all
-client leases. `br-lan` retains `10.41.254.1/16` for management, and the
-existing peer addresses remain `.2` (Alta) and `.3` (Pi 5). Root SSH uses the
+client leases; a forced Pi 5 renewal identified `192.168.1.1` explicitly as
+its DHCP server. `br-lan` retains `10.41.254.1/16` for management and the
+static peer address `10.41.254.3/16` on the Pi 5; the Alta's `.2` assignment
+is staged pending its radio recovery. Root SSH uses the
 workstation key with password authentication disabled. Default 27 dBm TX
 power is retained under the operator's authorization; no 24 dBm cap is
 installed. The configuration survived a reboot; the Pi 5 automatically
@@ -193,8 +195,11 @@ rejoined, retained its router lease, and reached the router and other LAN
 hosts with zero packet loss in three-packet checks. Current LAN uplink is the
 USB Ethernet NIC, not the unconfigured mt7601u backhaul. The Pi 5's enabled
 `halow-txcap.service` was verified applying 27.00 dBm. The Alta has the same
-2700 mBm helper staged and enabled, but its radio remains absent after the SPI
-fault; live power cannot be confirmed until a cold power cycle restores it.
+2700 mBm helper staged and enabled, triggered by the appearance of `wlan0`;
+live power cannot be confirmed until a cold power cycle restores its radio.
+After those checks the Pi Zero became unreachable over Ethernet and stopped
+forwarding to the still-associated Pi 5; physical power/USB-NIC inspection is
+required before further acceptance testing.
 
 **Path-proven benchmark** (4 MHz / 914 MHz / `op_class=70` / 24 dBm, 40 s
 iperf3, 256 KiB window, bench distance) — **5.31 Mbit/s up / 5.61 Mbit/s
@@ -213,10 +218,10 @@ the AP1 is OpenWrt/procd):
 | File | Goes to | Purpose |
 | :--- | :--- | :--- |
 | `halow-txcap.sh` | `/usr/local/sbin/` (Alta) | Sets the Alta's HaLow TX to the operator-authorized 27 dBm via the **PHY-level** path (`iw phy phy<N> set txpower fixed 2700`). The per-interface form does not take effect on this driver (README:196-203) and a runtime `tx_max_power_mbm` write is inert (README:221-225). Bounded retry waits for radio enumeration and verifies readback. |
-| `halow-txcap.service` | `/etc/systemd/system/` (Alta) | Runs the above once at boot. |
+| `halow-txcap.service` | `/etc/systemd/system/` (Alta) | Runs the above whenever `wlan0` appears, not only at multi-user boot. |
 | `halow-link.sh` | `/usr/local/sbin/` (Alta) | Re-adds `10.41.254.2/16` on `wlan0` (lost on every radio restart) and restarts a **stuck** `wpa_supplicant` (alive but `SSID-TEMP-DISABLED` with a growing BSSID ignore-list). Deliberately does **not** touch TX power — `halow-txcap` owns the clamp. If `wlan0` is absent after a Morse bus fault, it waits for a cold power cycle instead of restarting userspace. |
 | `halow-link.service` | `/etc/systemd/system/` (Alta) | Supervises the above (`Restart=always`). |
-| `25-halow-txcap` | `/etc/hotplug.d/ieee80211/` (AP1) | On every morse-wiphy add: re-applies the 24 dBm cap (PHY-level). Runs after wpad, so the cap is applied **last**. Since 2026-11-07 it pins no route: the HaLow subnet is routed by the uci rule `network.halow_peers`, and `relayd` learns the clients' DHCP leases. |
+| `25-halow-txcap` | `/etc/hotplug.d/ieee80211/` (AP1) | On every morse-wiphy add: sets the operator-authorized 27 dBm (PHY-level). Runs after wpad, so the setting is applied **last**. Since 2026-11-07 it pins no route: the HaLow subnet is routed by the uci rule `network.halow_peers`, and `relayd` learns the clients' DHCP leases. |
 | `ap1-backhaul-watch` | `/usr/sbin/` (AP1), run every minute from `/etc/crontabs/root` (`* * * * * /usr/sbin/ap1-backhaul-watch`) | Restores AP1's LAN backhaul when its USB WiFi adapter drops. When two consecutive checks a minute apart find network `wwan` down, it makes one attempt per run: if no driver is bound under `radio2`'s USB path it re-authorizes the device (re-runs the probe), then runs `wifi up radio2`. Never touches the HaLow radio; idle while `radio2` or its station is disabled in uci; a run with no answer from netifd is skipped. Gives up after 5 consecutive failed attempts (logged once) and tries again when the link comes back, when the adapter changes (a different phy, or a new USB device number: a replug or hub reset brings one even when the driver's probe fails again), after a reboot, or after `rm -r /tmp/ap1-backhaul-watch`. A hung run holds its lock for at most 300 s; a lock with no readable start time is broken at once. Logs as `ap1-backhaul-watch`. It is alive if `/tmp/ap1-backhaul-watch/last_up` is less than a minute behind `/proc/uptime` while the link is up. |
 
 The Alta also needs `wpa_supplicant@wlan0.service` to restart on failure —

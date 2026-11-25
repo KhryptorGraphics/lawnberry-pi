@@ -1,0 +1,13 @@
+[Unit]
+Description=Set the HaLow radio TX power to 27 dBm (operator authorized)
+BindsTo=sys-subsystem-net-devices-halow0.device
+After=sys-subsystem-net-devices-halow0.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/halow-txcap.sh
+TimeoutStartSec=180
+
+[Install]
+WantedBy=sys-subsystem-net-devices-halow0.device
