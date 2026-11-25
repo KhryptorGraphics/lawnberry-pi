@@ -262,8 +262,8 @@ foot/tongue/8 mm sandwich layer, and four M4 bolts/nuts at each tower flange joi
 uses four M3 screws/nuts, two M3 cassette bolts and two M2 retainer through-bolts/nuts. The stereo
 camera snaps into the compact shell; no camera-tray or lens-insert fasteners are used there.
 
-The stereo body envelope is **90 × 30 × 34 mm**; its **70 × 70 mm** tower flange/spigot interface
-is retained. The complete print envelope, including tower features, is **90 × 96 × 49 mm**.
+The stereo body envelope is **92 × 30 × 34 mm**; its **70 × 70 mm** tower flange/spigot interface
+is retained. The complete STL envelope, including tower features, is **92 × 49 × 96 mm**.
 The stack order is lower mast → **80 mm Pi housing → 304.8 mm extension → 34 mm stereo housing**
 → closed cap. Lens-centre separation is **361.8 mm**. Both cameras face −Y.
 
@@ -347,7 +347,7 @@ Use the Pi bottom-loading instructions and compact stereo rear-loading instructi
 
 | Part | Where | Notes |
 |---|---|---|
-| `camera_pi_housing` / `camera_stereo_housing` | Pi at lower station; compact stereo above the extension | Pi uses its tray/cassette/retainer; stereo camera snaps into the 90 × 30 × 34 mm body through the rear slot. CSI for Pi; USB for stereo. |
+| `camera_pi_housing` / `camera_stereo_housing` | Pi at lower station; compact stereo above the extension | Pi uses its tray/cassette/retainer; stereo camera snaps into the 92 × 30 × 34 mm body through the rear slot. CSI for Pi; USB for stereo. |
 | `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: inside the enclosure on a utility sled | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
 | `antenna_deck` | Highest practical point with a clear sky view — behind/above the seat or on a mast | Strap the antenna through the edge slots; add a ≥100 mm metal ground plane under a patch antenna. Keep the RTK antenna away from the engine ignition lead |
 

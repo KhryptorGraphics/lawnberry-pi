@@ -106,7 +106,7 @@ CAD files. Never print an assembly view as one fused part.
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
 | `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
-| `camera_stereo_housing` | 1 | Compact ELP shell body **90 × 30 × 34 mm**; tower/flange features make the complete print envelope **90 × 96 × 49 mm**. Existing **70 × 70 mm** tower joint retained. Rear slot **82 × 19 mm**, two Ø10.2 mm apertures at 60 mm spacing, snap fingers around estimated 14 × 13 × 3 mm lens bases. FDM ASA first article; verify base envelope and snap fit. |
+| `camera_stereo_housing` | 1 | Compact ELP shell body **92 × 30 × 34 mm**; tower/flange features make the complete STL envelope **92 × 49 × 96 mm**. Existing **70 × 70 mm** tower joint retained. Rear slot **82 × 19 mm**, two Ø10.2 mm apertures at 60 mm spacing, snap fingers around estimated 14 × 13 × 3 mm lens bases. FDM ASA first article; verify base envelope and snap fit. |
 | `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
 | `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. Stereo does not use these parts. |
 | `camera_pi_lens_gauge`, `camera_stereo_lens_gauge` | 1 each, optional | Bore coupons for checking actual lens-barrel clearance. The stereo gauge is optional; housing aperture is Ø10.2 mm. |
@@ -278,7 +278,7 @@ Its cassette's top/bottom grooves accept a 0.6–3.0 mm PCB-plus-pad stack with 
 engagement; fore/aft adjustment is −11.8…+10 mm. The tray remains retained by four M3 shell
 fixings. These Pi details do not apply to the rear-loaded stereo board.
 
-The ELP stereo shell body is **96 × 30 × 34 mm**; its 70 mm tower flanges are preserved. Feed the
+The ELP stereo shell body is **92 × 30 × 34 mm**; its 70 mm tower flanges are preserved. Feed the
 camera board through the **82 × 19 mm rear slot**, lens side toward the front. Push until both
 estimated **14 × 13 × 3 mm** lens bases seat and the snap fingers engage. The front apertures are
 **Ø10.2 mm** at **60 mm centre spacing**; target lens projection beyond the face is **0.5 mm**.
