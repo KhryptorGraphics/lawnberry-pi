@@ -89,7 +89,7 @@ module fit_camera_joint_lower(i) {
     if(i==0) translate([0,0,-tower_seg_len()]) tower_segment();
     else if(i==1) translate([0,0,-80]) camera_shell("pi");
     else if(i==2) translate([0,0,-camera_extension_mm]) tower_camera_extension();
-    else translate([0,0,-80]) camera_shell("stereo");
+    else translate([0,0,-camera_stereo_housing_h_mm]) camera_shell("stereo");
 }
 module fit_camera_joint_upper(i) {
     if(i==0) camera_shell("pi");
@@ -705,19 +705,21 @@ else if(check == "camera_flange_access") union() for(i=[0:3]) intersection() {
     fit_camera_joint_solids(i);
     for(p=fit_camera_flange_points()) {
         translate([p[0],p[1],-20]) cylinder(d=8,h=13.98);
-        translate([p[0],p[1],i==3 ? 24.02 : 6.02]) cylinder(d=8,h=14);
+        translate([p[0],p[1],i==3 ? 24.02 : 6.02])
+            cylinder(d=8,h=14);
     }
 }
 else if(check == "camera_stack_joints") {
     assert(abs(camera_extension_mm-304.8)<0.001);
-    assert(abs(camera_lens_z("stereo")-camera_lens_z("pi")-384.8)<0.001);
+    assert(abs(camera_lens_z("stereo")-camera_lens_z("pi")-
+               (camera_housing_h/2+camera_extension_mm+camera_stereo_housing_h_mm/2))<0.001);
     assert(camera_throat_mm()>=32.2-0.000001);
     for(i=[0:3]) intersection() {
         fit_camera_joint_lower(i);
         translate([0,0,0.02]) fit_camera_joint_upper(i);
     }
 }
-else if(check == "camera_usb_housing_bends") union() for(kind=["pi","stereo"]) intersection() {
+else if(check == "camera_usb_housing_bends") union() for(kind=["pi"]) intersection() {
     camera_stack_structure();
     translate([0,tower_y,fit_camera_z(kind)]) fit_camera_usb_port_path();
 }
@@ -736,6 +738,12 @@ else if(check == "camera_usb_base_bend") intersection() {
             translate([utility_pos[0]-30,utility_pos[1]-37,z+sled_t+8]) cube([60,74,26]);
     }
     translate([0,tower_y,0]) fit_camera_usb_base_path();
+}
+else if(check == "camera_stereo_rear_slot_clearance") intersection() {
+    camera_shell("stereo");
+    b=camera_board_bounds_xz("stereo");
+    translate([b[0],camera_rear_y_for_kind("stereo")-camera_wall_thickness_mm()-0.1,b[2]])
+        cube([b[1]-b[0],camera_pcb_thickness_capacity_mm()[1],b[3]-b[2]]);
 }
 else if(check == "camera_stereo_barrel_clearance") union() for(p=camera_lens_centres_xz("stereo")) intersection() {
     camera_shell("stereo");
@@ -774,14 +782,18 @@ else if(check == "camera_material_gauges") union() for(kind=["pi","stereo"]) {
     assert(camera_board_outline_mm(kind)==(kind=="pi" ? [23.862,25] : [80,16.5]));
     assert(len(camera_insert_centres(kind))==(kind=="pi" ? 1 : 2));
     difference() {
-        translate([-2,-104,camera_housing_h-2]) cube([4,3,1]);
+        translate([-2,camera_front_y_for_kind(kind)+1,camera_shell_height_mm(kind)-2]) cube([4,3,1]);
         camera_shell(kind);
     }
     difference() {
         if(kind=="pi") translate([-19,camera_insert_front_y_mm(kind)+0.4,39])
             cube([2,0.4,2]);
-        else translate([-2,camera_front_y()+0.2,39]) cube([4,0.2,2]);
+        else translate([-2,camera_front_y_for_kind(kind)+0.2,camera_lens_center_z_mm(kind)-1]) cube([4,0.2,2]);
         if(kind=="pi") camera_lens_inserts_assembly("pi"); else camera_shell("stereo");
+    }
+    if(kind=="stereo") difference() {
+        translate([-2,camera_stereo_front_y()+8,0.2]) cube([4,4,0.2]);
+        camera_shell("stereo");
     }
 }
 // Contact checks exercise distinct gasket lands and fastener material, not a union

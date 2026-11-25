@@ -1,6 +1,6 @@
-// Hollow ASA camera mast with bottom-loading enclosed cameras.
-// Pi Camera 2 is lower; a 304.8 mm tube ABOVE its housing carries the stereo housing.
-// camera_stack.scad adds the housings/trays/cameras to this structural column.
+// Hollow ASA camera mast; Pi is bottom-service, the compact ELP stereo shell rear-loads.
+// A 304.8 mm extension above the Pi housing carries the stereo housing and closed cap.
+// camera_stack.scad adds the Pi service set and the stereo board to this structure.
 //
 // PARTS (select with -D tower_part=...):
 //   base      L-foot on the tongue + wall flange + first 160 mm of column with the

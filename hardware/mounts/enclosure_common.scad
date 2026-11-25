@@ -299,6 +299,7 @@ tower_y = box_outer_w / 2 + tower_base_t + 15 + tower_od / 2;   // tube centre: 
 tower_base_top_z = 160;            // absolute z of the base's joint flange top
 tower_cap_t = 24;                  // 18 mm socket + 6 mm closed roof
 camera_housing_h = 80;
+camera_stereo_housing_h_mm = 34;       // compact upper ELP enclosure; lower Pi housing remains 80 mm
 camera_extension_mm = 304.8;       // user-requested 12-inch clear tower span BETWEEN housings
 tower_height = 900;                // lower Pi camera optical centre; mower sightline still unverified
 tower_seg_max = 400;               // lying flat on a 420 bed, spigot included
@@ -309,8 +310,9 @@ function tower_seg_len() = tower_seg_span() / tower_seg_count();
 function tower_flange_z(i) = tower_base_top_z + i * tower_seg_len();   // joint i, i=0 is base top
 function camera_lower_z() = tower_flange_z(tower_seg_count());
 function camera_upper_z() = camera_lower_z() + camera_housing_h + camera_extension_mm;
-function camera_lens_z(kind) = (kind == "pi" ? camera_lower_z() : camera_upper_z()) + camera_housing_h / 2;
-function tower_upper_cap_z() = camera_upper_z() + camera_housing_h;
+function camera_lens_z(kind) = kind == "pi" ? camera_lower_z() + camera_housing_h / 2 :
+    camera_upper_z() + camera_stereo_housing_h_mm / 2;
+function tower_upper_cap_z() = camera_upper_z() + camera_stereo_housing_h_mm;
 // Sway bars reach the camera base mount, whose column is defined above.
 arm_brace_y = tower_y;                   // camera tower column centreline
 arm_brace_bar_t = 12;

@@ -36,10 +36,10 @@ camera_stereo_aperture_d_mm = 10.2; // M9 envelope + FDM clearance/undersize all
 camera_stereo_base_w_mm = 14;     // listing-image estimate; verify before printing
 camera_stereo_base_h_mm = 13;
 camera_stereo_base_depth_mm = 3; // listing-image estimate; must be verified on the actual ELP module
-function camera_stereo_base_depth() = camera_stereo_base_depth_mm;
-function camera_stereo_base_w() = camera_stereo_base_w_mm;
-function camera_stereo_projection() = camera_stereo_projection_mm;
-function camera_stereo_base_h() = camera_stereo_base_h_mm;
+function camera_stereo_base_depth() = 3;
+function camera_stereo_base_w() = 14;
+function camera_stereo_projection() = 12.7;
+function camera_stereo_base_h() = 13;
 camera_stereo_bore_capacity_mm = camera_stereo_aperture_d_mm;
 camera_stereo_base_pocket_clearance_mm = 0.4; // per side; listing-image base envelope
 camera_stereo_base_pocket_depth_mm = 1.2; // base depth 3 mm; seats its front face at the wall
@@ -47,10 +47,37 @@ camera_stereo_snap_overlap_mm = 0.2; // flexible side tabs, first-article fit
 camera_stereo_snap_tab_t_mm = 0.8;
 camera_stereo_back_slot_w_mm = 82;
 camera_stereo_back_slot_h_mm = 19;
-function camera_stereo_barrel_d_mm() = camera_stereo_barrel_od_mm;
-function camera_front_y() = camera_front_y_mm;
+camera_stereo_shell_w_mm = 90;
+camera_stereo_front_y_mm = -61;
+camera_stereo_rear_y_mm = -31;
+function camera_stereo_barrel_d_mm() = 8.128;
+function camera_front_y() = -105;
+function camera_stereo_baseline() = 60;
+function camera_stereo_lens_offsets(index=0) = [0,0];
+function camera_stereo_base_pocket_clearance() = 0.4;
+function camera_stereo_base_pocket_depth() = 1.2;
+function camera_stereo_back_slot_w() = 82;
+function camera_stereo_back_slot_h() = 19;
 
-function camera_shell_width(kind) = kind == "pi" ? 90 : 180;
+function camera_shell_width(kind) = kind == "pi" ? 90 : camera_stereo_shell_w_mm;
+function camera_shell_height_mm(kind) = kind == "pi" ? camera_housing_h : camera_stereo_housing_h_mm;
+function camera_stereo_front_y() = -61;
+function camera_stereo_rear_y() = -31;
+function camera_stereo_projection() = 12.7;
+function camera_stereo_lens_proud() = 0.5;
+function camera_pi_front_y() = -105;
+function camera_pi_pcb_front_y() = -96;
+function camera_front_y_for_kind(kind) = kind == "pi" ? camera_pi_front_y() : camera_stereo_front_y();
+function camera_rear_y_for_kind(kind) = kind == "pi" ? -36 : camera_stereo_rear_y();
+function camera_shell_depth_mm(kind) = camera_rear_y_for_kind(kind)-camera_front_y_for_kind(kind);
+function camera_lens_center_z_mm(kind) = kind == "pi" ? 40 : camera_stereo_housing_h_mm/2;
+function camera_wall_thickness_mm() = 3;
+function camera_board_front_y_mm(kind="pi",y_shift=0) =
+    (kind == "pi" ? camera_pi_pcb_front_y() : camera_stereo_board_front_y_mm()) + y_shift;
+function camera_stereo_board_front_y_mm() =
+    camera_stereo_front_y() + camera_stereo_projection() - camera_stereo_lens_proud();
+function camera_lens_front_plane_mm(kind="pi") =
+    camera_front_y_for_kind(kind) - (kind == "pi" ? 5 : camera_stereo_lens_proud());
 function camera_bottom_screw_points(kind) =
     [for (x = [-1,1], y = [-93,-45]) [x*(camera_shell_width(kind)/2+5),y]];
 // Offset Pi fixings around the two upright PCB guides: nuts/washers sit on the
@@ -59,8 +86,8 @@ function camera_carrier_screw_points(kind) =
     kind == "pi" ? [[-10,-67],[17,-67]] : [[-65,-65],[65,-65]];
 function camera_throat_mm() = tower_od-2*tower_wall-2*tower_spigot_clear-7;
 function camera_board_outline_mm(kind) = kind == "pi" ? [23.862,25] : [80,16.5];
-function camera_board_bounds_xz(kind) = kind == "pi" ? [-14.4,9.462,27.5,52.5] : [-40,40,31.75,48.25];
-function camera_board_front_y_mm(kind="pi",y_shift=0) = camera_pcb_front_y_mm+y_shift;
+function camera_board_bounds_xz(kind) = kind == "pi" ? [-14.4,9.462,27.5,52.5] :
+    [-40,40,camera_lens_center_z_mm(kind)-8.25,camera_lens_center_z_mm(kind)+8.25];
 function camera_carrier_y_travel_mm(kind="pi") = kind == "pi" ? [-11.8,10] : [-8,10];
 function camera_pcb_thickness_capacity_mm() = [0.6,3.0];
 function camera_insert_front_y_mm(kind) = kind == "pi" ? -110 : camera_insert_y_mm;
@@ -70,9 +97,8 @@ function camera_pi_lens_base_relief_side_mm(bore=0) =
 function camera_pi_lens_base_relief_depth_mm() = 0.9;
 function camera_lens_rim_seal_y_mm(kind) = kind == "pi" ? -109.3 : -108.4;
 function camera_lens_rim_seal_t_mm(kind) = kind == "pi" ? 0.3 : 0.8;
-function camera_lens_front_plane_mm(kind="pi") = kind == "pi" ? -110 : camera_front_y_mm-camera_stereo_lens_proud_mm;
 function camera_lens_projection_capacity_mm(kind="pi") = kind == "pi" ? [2.2,24] :
-    [camera_stereo_projection_mm,camera_stereo_projection_mm];
+    [camera_stereo_projection(),camera_stereo_projection()];
 function camera_groove_front_lip_mm(kind) = kind == "pi" ? 0.4 : 1.2;
 function camera_key_width_mm(kind) = kind == "pi" ? 54 : 104;
 function camera_key_top_mm() = camera_key_h_mm;
@@ -81,7 +107,7 @@ function camera_face_top_mm() = camera_face_h_mm;
 function camera_front_seal_gap_mm() = 0.4;
 function camera_insert_seal_gap_mm() = 0.4;
 function camera_insert_centres(kind) = kind == "pi" ? [0] :
-    [-camera_stereo_baseline_mm/2,camera_stereo_baseline_mm/2];
+    [-camera_stereo_baseline()/2,camera_stereo_baseline()/2];
 function camera_insert_width_mm(kind) = kind == "pi" ? 52 : 46;
 function camera_insert_height_mm() = 74;
 function camera_insert_x_travel_mm(kind) = kind == "pi" ? [-2,2] : [-1,1];
@@ -106,17 +132,18 @@ function camera_lens_centre_capacity_z_mm(kind,bore=0) =
         b=camera_port_windows_xz(kind)[0])
     [b[2]+r+0.5,b[3]-r-0.5];
 function camera_lens_offset_xz_mm(kind,index=0) = kind == "pi" ?
-    [camera_insert_offset_x_mm,camera_insert_offset_z_mm] : camera_stereo_lens_offsets_mm[index];
+    [camera_insert_offset_x_mm,camera_insert_offset_z_mm] : camera_stereo_lens_offsets(index);
 function camera_lens_centres_xz(kind) =
     [for (i = [0:len(camera_insert_centres(kind))-1])
-        let(o=camera_lens_offset_xz_mm(kind,i)) [camera_insert_centres(kind)[i]+o[0],40+o[1]]];
+        let(o=camera_lens_offset_xz_mm(kind,i))
+            [camera_insert_centres(kind)[i]+o[0],camera_lens_center_z_mm(kind)+o[1]]];
 function camera_insert_washer_od_mm() = 20;
 function camera_groove_spans_x_mm(kind,upper=false) = kind == "pi" ? [[-13.6,3]] :
     (upper ? [[-39.2,-32],[32,39.2]] : [[-39.2,39.2]]);
 function camera_board_retainer_x_mm(kind) = camera_board_bounds_xz(kind)[1]+2.5;
 function camera_station_part_count(kind) = 6+3*len(camera_insert_centres(kind));
 function camera_stereo_board_front_y_mm() =
-    camera_front_y_mm + camera_stereo_projection_mm - camera_stereo_lens_proud_mm;
+    camera_stereo_front_y() + camera_stereo_projection() - camera_stereo_lens_proud();
 
 assert(camera_throat_mm() >= 30,"Mast throat too small for connector route");
 
@@ -129,7 +156,7 @@ module camera_bottom_key_cuts(kind,y=camera_front_y_mm-1,depth=camera_front_wall
 }
 module camera_stereo_snap_tabs() {
     p_y = camera_stereo_board_front_y_mm();
-    inner_y = camera_front_y_mm + camera_front_wall_mm - 0.2;
+    inner_y = camera_stereo_front_y_mm + camera_front_wall_mm - 0.2;
     tab_depth = p_y + 1.2 - inner_y;
     for (p = camera_lens_centres_xz("stereo"), side = [-1,1]) {
         edge_x = p[0] + side * camera_stereo_base_w_mm / 2;
@@ -149,52 +176,63 @@ module camera_stereo_snap_tabs() {
 }
 module camera_shell(kind = "pi") {
     w = camera_shell_width(kind);
+    h = camera_shell_height_mm(kind);
+    front_y = camera_front_y_for_kind(kind);
+    rear_y = camera_rear_y_for_kind(kind);
+    shell_depth = camera_shell_depth_mm(kind);
+    center_z = camera_lens_center_z_mm(kind);
     throat = camera_throat_mm();
     assert(kind == "pi" || kind == "stereo","Unknown camera housing kind");
     union() {
         difference() {
             union() {
-                translate([-tower_od/2,-tower_od/2,0]) cube([tower_od,tower_od,camera_housing_h]);
+                translate([-tower_od/2,-tower_od/2,0]) cube([tower_od,tower_od,h]);
                 tower_joint_flange();
-                translate([0,0,camera_housing_h-tower_flange_t]) tower_joint_flange();
-                translate([0,0,camera_housing_h]) tower_spigot();
-                translate([-w/2,camera_front_y_mm,0]) cube([w,camera_front_wall_mm,camera_housing_h]);
+                translate([0,0,h-tower_flange_t]) tower_joint_flange();
+                translate([0,0,h]) tower_spigot();
+                translate([-w/2,front_y,0]) cube([w,camera_front_wall_mm,h]);
                 for (x = [-w/2,w/2-camera_wall_mm])
-                    translate([x,camera_front_y_mm,0]) cube([camera_wall_mm,69,camera_housing_h]);
-                translate([-w/2,camera_rear_y_mm-camera_wall_mm,0])
-                    cube([w,camera_wall_mm+0.1,camera_housing_h]);
-                translate([-25,camera_rear_y_mm,0]) cube([50,11.1,camera_housing_h]);
-                translate([-w/2,camera_front_y_mm,camera_housing_h-camera_wall_mm])
-                    cube([w,69,camera_wall_mm]);
+                    translate([x,front_y,0]) cube([camera_wall_mm,shell_depth,h]);
+                if (kind == "stereo")
+                    translate([-w/2,front_y,0]) cube([w,shell_depth,camera_wall_mm]);
+                translate([-w/2,rear_y-camera_wall_mm,0])
+                    cube([w,camera_wall_mm+0.1,h]);
+                translate([-25,rear_y,0]) cube([50,11.1,h]);
+                translate([-w/2,front_y,h-camera_wall_mm])
+                    cube([w,shell_depth,camera_wall_mm]);
                 if (kind == "pi") for (p = camera_bottom_screw_points(kind))
                     translate([p[0]-6,p[1]-6,0]) cube([12,12,12]);
             }
-            translate([-throat/2,-throat/2,-1]) cube([throat,throat,camera_housing_h+17]);
+            translate([-throat/2,-throat/2,-1]) cube([throat,throat,h+17]);
             translate([-20,-20,-1]) cube([40,40,tower_spigot_len+2]);
             if (kind == "pi") translate([-15,-40,15]) cube([30,57,50]);
-            else translate([-camera_stereo_back_slot_w_mm/2,-40,40-camera_stereo_back_slot_h_mm/2])
-                cube([camera_stereo_back_slot_w_mm,57,camera_stereo_back_slot_h_mm]);
+            else translate([-15,-40,center_z-11]) cube([30,57,22]);
             for (x = [-1,1], y = [-1,1])
                 translate([x*tower_flange_bolt,y*tower_flange_bolt,-1])
-                    cylinder(d=m4_clear,h=camera_housing_h+2);
+                    cylinder(d=m4_clear,h=h+2);
             for (x = [-1,1], y = [-1,1])
                 translate([x*tower_flange_bolt,y*tower_flange_bolt,tower_flange_t])
-                    cylinder(d=8.6,h=camera_housing_h-2*tower_flange_t);
+                    cylinder(d=8.6,h=h-2*tower_flange_t);
             if (kind == "pi") {
                 camera_bottom_key_cuts(kind);
                 for (p = camera_bottom_screw_points(kind)) {
                     translate([p[0],p[1],-1]) cylinder(d=m3_clear,h=14);
                     translate([p[0]>0 ? p[0]-3.4 : p[0]-7,p[1]-2.9,6]) cube([10.4,5.8,2.8]);
                 }
-            } else for (p = camera_lens_centres_xz(kind)) {
-                translate([p[0],camera_front_y_mm-1,p[1]]) rotate([-90,0,0])
-                    cylinder(d=camera_stereo_aperture_d_mm,h=camera_front_wall_mm+2,$fn=90);
-                translate([p[0]-(camera_stereo_base_w_mm+2*camera_stereo_base_pocket_clearance_mm)/2,
-                           camera_front_y_mm+camera_front_wall_mm-0.01,
-                           p[1]-(camera_stereo_base_h_mm+2*camera_stereo_base_pocket_clearance_mm)/2])
-                    cube([camera_stereo_base_w_mm+2*camera_stereo_base_pocket_clearance_mm,
-                          camera_stereo_base_pocket_depth_mm+0.02,
-                          camera_stereo_base_h_mm+2*camera_stereo_base_pocket_clearance_mm]);
+            } else {
+                translate([-camera_stereo_back_slot_w_mm/2,rear_y-camera_wall_mm-0.1,
+                           center_z-camera_stereo_back_slot_h_mm/2])
+                    cube([camera_stereo_back_slot_w_mm,camera_wall_mm+0.8,camera_stereo_back_slot_h_mm]);
+                for (p = camera_lens_centres_xz(kind)) {
+                    translate([p[0],front_y-1,p[1]]) rotate([-90,0,0])
+                        cylinder(d=camera_stereo_aperture_d_mm,h=camera_front_wall_mm+2,$fn=90);
+                    translate([p[0]-(camera_stereo_base_w_mm+2*camera_stereo_base_pocket_clearance_mm)/2,
+                               front_y+camera_front_wall_mm-0.01,
+                               p[1]-(camera_stereo_base_h_mm+2*camera_stereo_base_pocket_clearance_mm)/2])
+                        cube([camera_stereo_base_w_mm+2*camera_stereo_base_pocket_clearance_mm,
+                              camera_stereo_base_pocket_depth_mm+0.02,
+                              camera_stereo_base_h_mm+2*camera_stereo_base_pocket_clearance_mm]);
+                }
             }
         }
         if (kind == "stereo") camera_stereo_snap_tabs();

@@ -106,7 +106,7 @@ CAD files. Never print an assembly view as one fused part.
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
 | `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
-| `camera_stereo_housing` | 1 | New rear-loaded ELP shell: 82 × 19 mm rear slot, fixed 60 mm lens spacing, two Ø10.2 mm front apertures and snap fingers around estimated 14 × 13 × 3 mm lens bases. Insert the camera through the rear until both bases seat and the side fingers engage. FDM ASA first article only; verify the estimated base envelope and snap fit physically. |
+| `camera_stereo_housing` | 1 | Compact ELP shell body **90 × 30 × 34 mm**; tower/flange features make the complete print envelope **90 × 96 × 49 mm**. Existing **70 × 70 mm** tower joint retained. Rear slot **82 × 19 mm**, two Ø10.2 mm apertures at 60 mm spacing, snap fingers around estimated 14 × 13 × 3 mm lens bases. FDM ASA first article; verify base envelope and snap fit. |
 | `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
 | `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. Stereo does not use these parts. |
 | `camera_pi_lens_gauge`, `camera_stereo_lens_gauge` | 1 each, optional | Bore coupons for checking actual lens-barrel clearance. The stereo gauge is optional; housing aperture is Ø10.2 mm. |
@@ -253,8 +253,8 @@ qualified. A valid mesh or successful hand fit is not a strength certification.
 ## Camera tower
 
 The stack order is **base → lower mast segments → enclosed Pi Camera Module 2 → 304.8 mm
-(12 in) extension → enclosed ELP dual-lens stereo camera → closed terminal mast cap**. Both optical
-axes point toward −Y. Each housing is 80 mm tall, so the optical centres are **384.8 mm apart**.
+(12 in) extension → compact ELP stereo camera → closed terminal mast cap**. Both optical axes
+point toward −Y; the modeled lens centres are **361.8 mm apart** with the compact upper housing.
 ### Height and structural limits
 
 `tower_height` is the lower Pi lens-centre datum, **900 mm by default**, not the cap or a tilt-foot
@@ -278,33 +278,29 @@ Its cassette's top/bottom grooves accept a 0.6–3.0 mm PCB-plus-pad stack with 
 engagement; fore/aft adjustment is −11.8…+10 mm. The tray remains retained by four M3 shell
 fixings. These Pi details do not apply to the rear-loaded stereo board.
 
-The ELP stereo housing is now a one-piece rear-load shell. Feed the camera board through the
-**82 × 19 mm rear slot**, lens side toward the front. Push until both estimated **14 × 13 × 3 mm**
-lens bases seat in their shallow pockets and the side snap fingers engage. The front apertures are
-**Ø10.2 mm** at **60 mm centre spacing**; nominal lens projection beyond the face is **0.5 mm**.
+The ELP stereo shell body is **96 × 30 × 34 mm**; its 70 mm tower flanges are preserved. Feed the
+camera board through the **82 × 19 mm rear slot**, lens side toward the front. Push until both
+estimated **14 × 13 × 3 mm** lens bases seat and the snap fingers engage. The front apertures are
+**Ø10.2 mm** at **60 mm centre spacing**; target lens projection beyond the face is **0.5 mm**.
 The 60 mm spacing, 12.7 mm PCB-to-tip projection and approximately 8.13 mm barrel OD came from
 the user's measurements. The base envelope is image-derived, not a vendor drawing.
 
-**First article only.** Print in FDM ASA and verify base width/height/depth, actual lens centres,
-barrel clearance, PCB component keepouts and snap retention on the camera before field use. Snap
-beam retention is not physically qualified; do not force the board if a base jams. The rear slot is
-open and this housing has no ingress rating. The old stereo tray/carrier/retainer/inserts/gaskets
-and alignment kits remain in the repository but are not part of this installation.
+**First article only.** Print in FDM ASA and verify base dimensions, actual lens centres, barrel
+clearance, PCB component keepouts and snap retention on the camera before field use. Do not force
+the board if a base jams. The rear slot is open; this housing has no ingress rating. The previous
+stereo tray/carrier/retainer/inserts/gaskets and alignment kits are not used with this shell.
 
-The housing preview shows the two front apertures, rear insertion slot and tower flange. No printed
-surface is an optical surface; the printed part must not contact the lens glass.
-
+The preview shows the reduced shell, rear-loading path, front apertures and retained tower flange.
+Printed surfaces are not optical surfaces; do not let the housing contact the lens glass.
 ### Cable route, electrical and weather limits
 
-Thread cables before inserting carriers: each housing's rear **30 × 50 mm** port leads into the
-continuous **32.2 mm square minimum throat**, then down through the base/backing/electronics-box
-**30 × 50 mm rectangular** entry. The design connector gauge is **24 × 14 × 45 mm**, including
-90-degree port bends **before camera carriers/windows and deck payloads are fitted**; the route
-does not pass through installed PCBs. The closed base duct has a flared relief for an elevated
-connector bend above the brace shafts. Installed M4 brace bolts are included in its geometric gate;
-the integrated CAD gate passed. Restrain the flexible base cable near z=122 mm inside the duct
-and centre the upper cable between the brace bolts (§7 of INSTALL). This design capacity does not
-guarantee every USB overmould fits. Measure clearance and bend radii; do not force plugs or fold ribbons.
+
+The stereo PCB enters through the rear slot; connect the USB-C cable at the exposed rear before
+installing the shell on the tower. Route its cable into the central throat through the compact
+neck. The tower's minimum throat remains **32.2 mm square**, leading to the base/backing and
+electronics-box entry. The stereo slot is access, not a weather seal; verify the real cable's
+bend radius and add strain relief in the tower. The Pi housing retains its separate **30 × 50 mm**
+cable port and existing routing path.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:
@@ -314,12 +310,12 @@ its power, compatibility and environmental protection.
 After threading, seal the rectangular entry with a split gasket or compatible sealant; keep the
 base sump drain and separate lower web-pocket weep vent open. Enclosed bays do not confer an IP rating or
 fog resistance. Qualify ingress, condensation, optical reflections and vibration physically.
-Each lens has its own opaque insert, so **no stereo baseline is assumed**. The 110° (Pi) and 85°
-(stereo) per-lens cones are design capacities for the insert flare, not camera calibration.
+The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
+clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-`build_printables.py` publishes every STL/PNG pair with a matching 3MF and runs every clearance and
-support/contact gate; the current counts and verdicts are in `validation.json`. These are CAD/mesh
-results, not a physical camera-fit, electrical, ingress or structural qualification.
+`build_printables.py` runs the full repository print and clearance suite. `validation.json` is the
+last full-suite report and does not include this compact stereo redesign; this redesign's targeted
+CAD checks are not physical fit, electrical, ingress or structural qualification.
 See [installation steps and bottom-exploded views](INSTALL.md#7-camera-tower).
 
 ## Actuation and E-stop installation

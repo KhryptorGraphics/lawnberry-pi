@@ -1,16 +1,18 @@
-// Pi2 LOWER,304.8mm extension ABOVE it, stereo UPPER, closed mast cap.
-// Only board outlines and Pi drawing coordinates are verified. Lens/barrel/projection
-// geometry shown here is DESIGN CAPACITY at a selected jig-fit pose, not exact camera CAD.
+// Pi2 lower; 304.8 mm clear extension; compact ELP stereo housing; closed mast cap.
+// Stereo PCB outline and optical dimensions come from the listing and user measurements;
+// the 14x13x3 mm lens-base envelope remains an image-derived first-article estimate.
 include <enclosure_common.scad>
 use <camera_tower.scad>
 use <camera_mount.scad>
 
 assert(abs(camera_extension_mm-304.8)<0.001,"Camera-to-camera tower span must be12 inches");
 assert(camera_upper_z()>camera_lower_z(),"Stereo housing must be ABOVE the Pi housing");
-assert(abs(camera_lens_z("stereo")-camera_lens_z("pi")-(camera_housing_h+304.8))<0.001,
-       "Optical separation includes lower housing height plus12-inch tube");
+assert(abs(camera_lens_z("stereo")-camera_lens_z("pi")-
+           (camera_housing_h/2+camera_extension_mm+camera_stereo_housing_h_mm/2))<0.001,
+       "Optical separation includes half of each housing plus the 12-inch tube");
 
-function camera_reference_y_shift_mm(kind) = kind == "pi" ? -11.8 : 3.2;
+function camera_reference_y_shift_mm(kind) = kind == "pi" ? -11.8 :
+    camera_stereo_board_front_y_mm()-camera_pi_pcb_front_y();
 function camera_reference_pcb_t_mm() = 1; // unknown actual thickness; groove/pad fitting uses the real PCB
 function camera_reference_projection_mm(kind) =
     camera_board_front_y_mm(kind,camera_reference_y_shift_mm(kind))-camera_lens_front_plane_mm(kind);
