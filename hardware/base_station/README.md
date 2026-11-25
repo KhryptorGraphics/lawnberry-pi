@@ -216,7 +216,7 @@ Freeing the hinge: let the print cool fully, then rock the lid 10–20° back an
    - HaLow B (right post) to the Zero HAT's card.
    - RTK floor jack (back-left) to the RTK HAT.
 8. **Close:** press down on the lid over each side clip until it clicks. The strap rides out over the peg and springs back with its window round the peg.
-   - **Open:** hook a fingertip behind the free end of a strap (the 4 mm below the pad on the side wall, reached from below or from the back), pull it 2–3 mm outward and lift that corner of the lid a few millimetres; the cord holds it up. Do the same on the other side, then lift the back of the lid. It swings forward over the hinge and rests on its three leaves a little past level, about 190°, like a shelf.
+   - **Open:** hook a fingertip behind the free end of a strap (the 5 mm tab below the crossbar, reached from below or from the back), pull it 2–3 mm outward and lift that corner of the lid a few millimetres; the cord holds it up. Do the same on the other side, then lift the back of the lid. It swings forward over the hinge and rests on its three leaves a little past level, about 190°, like a shelf.
 9. **Mount** (details in `MOUNT_INTERFACE.md`):
    - Fit the post mount to the post, saddle level, arms pointing away from the post.
    - **Hang:** hold the box level above the saddle, back wall toward the post, and lower it so the two tongues enter the two pockets behind the back wall. Press down until the leaf clicks over the lug. **Floor down:** the post shafts must point down to drain.
@@ -304,7 +304,7 @@ The model also asserts, at compile time:
   - its mouth is above the jack's heat-shrink end;
   - it has 2 mm of solid above it;
   - the heat-shrink end has room for a drip loop.
-- **Clips:** strap strain ≤ 0.6 %; retention ≥ 150 N; edge movement under 40 N < 25 % of the engagement; the peg has room fore-aft in the window for the hinge play; the straps clear the antenna posts when the lid swings, and pass 1.3 mm inside the antennas.
+- **Clips:** strap strain ≤ 0.6 %; retention ≥ 150 N; edge movement under 40 N < 25 % of the engagement; the peg has room fore-aft in the window for the hinge play; the straps clear the antenna posts when the lid swings, and pass 1.4 mm inside the antennas.
 - **Mount** (`mount_interface.scad`): leaf strain ≤ 1.5 %; uplift capacity ≥ 100 N; arm, latch and tongue margins for the two 100 N pull cases; the hanger stays under the lid skirt.
 - **Posts:** clear of the clips and the corner radius; each bore takes the washer and an 8 mm socket, holds ≥ 5 mm of the antenna base and keeps a 2.5 mm wall.
 - **Pigtails:** every route ≤ its cable minus 20 mm.
@@ -315,8 +315,8 @@ The model also asserts, at compile time:
 - **Not physically validated.** The first print showed a catching lid and weak clips; the printed hinges subsequently fused. The 2026-11-24 revision widens the hinge and clip fits, but **the revised lid, clips, hanger and saddle have not been printed.** Print the coupon and the saddle test piece first and go through "What to check on the coupon".
 - **Strength is calculated, not measured.** Clip retention, peel movement and the mount loads are hand calculations with assumed PETG strengths (40 MPa along layers, 12 MPa tension and 8 MPa shear across layers, E = 1900 MPa). No load test or FEA was run. The hinge and wall changes of 2026-11-13 are dimension increases only.
 - **One overhang is not ideal:** the outer 2.7 mm of each clip peg's keel (now a 2 mm wide strip) prints from one end with nothing under it. Everything else that faces down is on the bed, a 50° slope, or a bridge held at both ends.
-- **The open lid passes 1.3 mm inside the antennas.** The clip straps stand 7.2 mm out from the side walls; a fatter antenna than the 13.8 mm assumed would be brushed when the lid swings open.
-- **Clip finger room is tight:** the strap's free end stands 5.2 mm off the wall. If that is awkward on the coupon, say so.
+- **The open lid passes 1.4 mm inside the antennas.** The clip straps stand 7.2 mm out from the side walls; a fatter antenna than the 13.8 mm assumed would be brushed when the lid swings open.
+- **Clip finger room is tight:** the strap's inner face stands 5.2 mm off the wall, leaving a 4.7 mm nominal gap behind the strap before it flexes. If that is awkward on the coupon, say so.
 - **Rainproofing assumes floor-down mounting.** Mounted any other way, the post shafts no longer drain and the slots no longer climb.
 - **Sun:** PETG softens near 80 °C. In direct sun a dark box gets close to that. Print it light-coloured and keep it in the porch shade.
 - **The electronics' own heat** (unchecked estimate): about 5–8 W in a sealed 1-litre box runs roughly 11–18 °C above the air outside. The Orange Pi needs its heatsink.
