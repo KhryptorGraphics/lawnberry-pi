@@ -23,10 +23,11 @@
 // Mount: a hanger plate on the back that drops onto the post mount's saddle (no tools).
 // 2026-11-24: 0.6 mm hinge cone/axial gaps and stronger window-clip rails, pegs and finger tabs.
 //
-// part = "print" (the one PIP body pair) | "closed" | "open" | "section" | "fit_plate"
+// part = "print" | "closed" | "open" | "section" | "fit_plate" | "mast_print" | "mast_assembly"
 //        | "base" | "lid" | "ghosts" | probe_* (see the bottom; run by probe_base_station.py)
 part = "print";
 open_deg = 110;              // "open" view
+mast_lid_test_angle = 0;    // probe_mast_lid_clear: sampled lid angle in degrees
 coupon = false;              // true: the 77 x 79 test box (hinge, clips, seal, lid relief, hanger)
 relief = true;               // false: the as-printed constant skirt gap (probe self-test only)
 clip_flex = 0;               // probe only: straps moved this far outward, as when they ride the pegs
@@ -230,6 +231,7 @@ sw_deg = atan2(Hb - z_a, Do + c_s - y_a) - asin((z_sb - z_a - 2) / R_bk);
 sw_n = 8;                    // hull-chain steps (chord error under 0.01 mm)
 cord_len = 2 * (Lo - rim_w + Do - rim_w) - (8 - 2 * PI) * (r_o - rim_w / 2);
 function ib(p) = [-Li / 2 + p[0], t_w + p[1]];     // interior -> base frame
+include <base_station_mast.scad>
 
 // ---- HaLow antenna posts ----------------------------------------------------------------------
 // Owner 2026-11-09: HaLow antennas "on the side with weather protection", in "an aperture to allow
@@ -525,6 +527,7 @@ module base() {
             for (s = [-1, 1]) clip_pad(s);
             for (s = tw_sides) tower_solid(s);
             hanger();
+            mast_box_lugs();
             for (p = standoffs)
                 translate([ib(p)[0], ib(p)[1], t_f - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
         }
@@ -713,6 +716,20 @@ else if (part == "tower_section") intersection() {   // cut through the right to
     union() { color("white") base(); color("lightblue") lid(); color("green") ghosts(); }
     translate([0, tw_y, -10]) cube([300, 200, 100]);
 }
+else if (part == "mast_print") mast_print();
+else if (part == "mast_assembly") {
+    color("white") base();
+    color("lightblue") lid();
+    color("orange") mast_assembly();
+}
+else if (part == "probe_mast_saddle_clear")
+    intersection() { mast_assembly(); saddle(Do); }
+else if (part == "probe_mast_ports_clear")
+    intersection() { mast_assembly(); ghost_ports(); }
+else if (part == "probe_mast_lid_clear")
+    intersection() { mast_assembly(); swing(mast_lid_test_angle) lid(); }
+else if (part == "probe_mast_lugs_pip_clear")
+    intersection() { mast_box_lugs(); swing(180) lid(); }
 else if (part == "ghosts") ghosts();
 else if (part == "fit_plate") fit_plate();
 else if (part == "bore_gauge") bore_gauge();

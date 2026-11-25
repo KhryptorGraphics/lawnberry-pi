@@ -7,7 +7,9 @@ One weatherproof box for the porch that holds both base stations:
 
 The box prints as **one print-in-place job**. The base and lid lie side by side on the bed, already joined by three cone-pin hinges along the front edge, and need no screws or assembly.
 
-Source: `base_station_enclosure.scad` (OpenSCAD, mm, PETG), with the post-mount interface in `mount_interface.scad` and `mount_saddle.scad`. Run the checks with `python3 probe_base_station.py`.
+Source: `base_station_enclosure.scad` (box), `base_station_mast.scad` (mast), and the
+`mount_interface.scad` / `mount_saddle.scad` post interface. OpenSCAD, mm, PETG. Run checks with
+`python3 probe_base_station.py`.
 
 **Hinge clearances and clips revised 2026-11-24 after the printed hinges fused. These revisions have not been print-tested.** Print the coupon and the saddle test piece first (see Print order).
 
@@ -126,6 +128,43 @@ The base is 3 mm taller (rim 43 → 46), so the skirt still covers the seam by 1
 
   There is no drain hole in the box itself (see Limits).
 
+## Hinge-side GNSS mast (first-article geometry)
+
+`base_station_mast_print.stl` is a separate four-body print set. `base_station_print.stl` remains
+the two-body enclosure and adds two 12 x 9.5 x 6 mm lugs on the front hinge face. Each lug embeds
+through the 3.5 mm front wall and exposes 6 mm to the carrier; their centers are 45 mm apart.
+The rear root spigot aligns the cable exit with the existing SMA-F bulkhead and is not structural.
+
+The 381 mm lower tube runs under the box from the rear SMA-F cable route through the front carrier,
+then extends about 278 mm beyond the hinge edge to a reinforced 90-degree elbow. The vertical
+381 mm riser reaches about 396 mm above the box bottom. With the mast installed, the carrier is a
+physical lid stop at approximately 130 degrees; without the mast, the enclosure retains its full
+opening range. The former 45-degree diagonal section is removed.
+
+| Part | Geometry |
+|---|---|
+| Tube sections (2) | 381 mm each; 40 x 40 mm outside; 4 mm walls; 32 mm lumen. One horizontal under-box section; one vertical riser. |
+| Elbow (1) | 90-degree hollow elbow; 40 mm centreline radius; 52 mm reinforced outer bend; 31.2 mm spigots into 32 mm tube sockets. |
+| Front carrier | Integral with the lower tube: 50 x 50 x 12 mm collar with a 38 mm throat and 12 x 12 mm support webs; snaps to front lugs and stops the installed lid. |
+| Rear cable fitting (1) | 31.2 mm spigot with a 12 mm side exit beside the existing SMA-F bulkhead; cable route only. |
+| Top | Solid, flat 50 x 50 mm cap. A 6 mm cable hole sits 15 mm off-centre, outside the tube's 32 mm bore, with an angled passage into the lumen. |
+
+Tube socket clearance is 0.4 mm per face; snap leaves are 1.2 mm thick with 0.8 mm teeth. The
+cap hole is sized for the project's generic 3 mm coax envelope, not a measured cable. Confirm the
+actual lead and route it before attaching any connector larger than the hole. Retain outdoor-joint
+tape at the existing bulkhead.
+
+Process: PETG, 0.4 mm nozzle, 0.2 mm layers. Print the tubes flat, elbow side-down, and root spigot
+upright. Envelope: 381 x 321.4 x 78.2 mm on a 400 x 400 x 490 mm usable printer; the 381 mm tubes
+leave 19 mm total bed margin. With the mast installed, the carrier physically stops the lid at
+about 130 degrees; CSG is clear through 128 degrees and contacts at 130/132. These are geometric
+checks, not an impact/load rating. Layer-start analysis found no mid-air islands but does not validate
+overhangs/bridges; inspect the slicer preview, especially the 32 mm lumen roof. The 40 x 40 x 4 mm
+section provides 2.37x section modulus and 3.16x bending stiffness versus the previous ideal
+30 x 30 x 3 mm section (same material); it is not an absolute load rating. Wind, fatigue, snap
+retention, UV life, antenna adhesive footprint, and cable sealing remain unqualified. Print a joint
+coupon before outdoor installation.
+
 ## Print order
 
 0. **`base_station_bore_gauge.stl`**, roughly 20 min: eight post bores in 0.2 steps round the current bore, which is the 4th from the cut corner. **Done 2026-11-13:** the first gauge (12.8–14.2 mm) picked its largest hole, so the bores are now 14.2 mm, and a reprint of the gauge runs 13.6–15.0.
@@ -142,8 +181,11 @@ The base is 3 mm taller (rim 43 → 46), so the skirt still covers the seam by 1
      - drop the O-ring and nut down the bore and tighten with an 8 mm deep socket of outside diameter ≤ 13.7 mm;
      - screw an antenna on and check that its base turns snugly in the bore.
    - Pour a little water into the bore and watch it leave by the weep hole and the open shaft bottom, not the slot.
-3. **`base_station_print.stl`**, the enclosure: one job, two bodies.
-   - It has three hinge sets with larger cones than the coupon's single set, so freeing it is more work, and the chance that one joint prints fused is higher. Free it gently.
+3. **`base_station_print.stl`**, the enclosure: one job, two bodies; includes the front hinge-face
+   mast lugs. It has three hinge sets; free the lid gently and verify the coupon first.
+4. **`base_station_mast_print.stl`**, one separate job, four bodies. The lower tube includes the
+   front carrier; fit it to the front lugs, seat the 90-degree elbow and riser, and check the rear
+   cable exit beside the SMA bulkhead. With the mast installed, stop the lid at about 130 degrees.
 
 The saddle for the real box is `base_station_saddle_print.stl`; it is the mount half of the interface and normally prints as part of the post clamp. Print it floor-down, exactly as exported.
 

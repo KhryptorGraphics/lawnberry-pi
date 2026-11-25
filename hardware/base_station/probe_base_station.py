@@ -8,18 +8,17 @@ Usage: python3 probe_base_station.py
    gauge, and the mount saddle (full and the small test piece for the coupon).
 2. Runs ../mounts/check_mesh.py on them: closed solids, bed contact, printer volume, and for the
    2-body prints the print-in-place gate (gap >= 0.35 mm, no flat overhang over the other body).
-3. Sweeps the lid open about the hinge axis in 2 degree steps and measures the closest approach
-   of lid to base within 40 mm of the axis, leaving out the latch zones (opened by hand first).
-   The hinge must stay clear (> 0.3 mm; the axial knuckle gaps are 0.6) from 6 degrees until 6 degrees
-   before the open stop, and the stop must lie past the 180 degree print pose.
-4. CSG probes on the closed box: lid clear of base, lid seats on the rim, latch lips engage the
-   catches, boards/plugs/jacks clear of the box and of each other.
+3. Sweeps the lid open about the hinge axis in 2-degree steps, measuring closest approach within
+   40 mm of the axis and excluding the latch zones (opened by hand first). The hinge must stay clear
+   (> 0.3 mm) from 6 degrees until 6 degrees before the base hinge stop. Without the mast installed,
+   the base stop must lie past the 180-degree print pose.
+4. CSG probes: closed-box contacts/latches, board/plug/jack clearance, hinge lugs clear in print pose,
+   mast clearance versus saddle/ports and lid every 2 degrees through 128, then stop contact at 130/132.
 5. Island check on every print STL: sliced every 0.2 mm, each region of a layer must overlap the
    layer below. A region that does not starts in mid-air (the PIP gate only checks faces over
    the OTHER body, not a body's own unsupported starts).
-6. Full-swing check (probe_swing.py) for the enclosure and the coupon: the lid must close
-   without touching the base in four hinge-play cases, and again with the clip straps moved
-   outward as they ride their pegs (clip zone included).
+6. Full-swing check (probe_swing.py) for the enclosure and coupon without the mast installed: the lid must close
+   without touching the base in four hinge-play cases, and again with the clip straps moved outward as they ride their pegs.
 7. Mount interface: the hanger stub and the saddle each pass the mesh gate and the island check
    in their print poses; the box drops 30 mm onto the saddle without touching anything but the
    spring leaf; seated, it is clear, and moving it 0.6 mm in +-x, +-y or +z hits solid.
@@ -48,6 +47,7 @@ SADDLE = HERE / "mount_saddle.scad"
 SWING = HERE / "probe_swing.py"
 CHECK_MESH = HERE.parent / "mounts" / "check_mesh.py"
 Y_A, Z_A = -7.6, 25.0  # hinge axis (scad: y_a, z_a); checked against the echo
+MAST_LID_STOP_DEG = 130  # The installed front carrier physically stops the lid at this angle.
 SPACING = 0.15  # surface sample spacing for the sweep
 
 
@@ -82,6 +82,16 @@ def echo_fields(log: str, key: str) -> dict[str, float]:
     """Numbers after `name=` on the echo line containing `key`."""
     line = next(x for x in log.splitlines() if key in x)
     return {k: float(v) for k, v in re.findall(r"(\w+)=(-?\d+(?:\.\d+)?)", line)}
+
+
+def mast_section_lengths_ok(stl_path: Path) -> bool:
+    parts = trimesh.load(stl_path, force="mesh").split(only_watertight=False)
+    lengths = sorted(
+        float(max(part.extents)) for part in parts if float(max(part.extents)) > 300
+    )
+    good = len(lengths) == 2 and all(abs(length - 381.0) < 0.1 for length in lengths)
+    print(f'{"OK  " if good else "FAIL"} mast tube lengths: {lengths} mm; expected 2 x 381')
+    return good
 
 
 def samples_near_axis(
@@ -222,6 +232,7 @@ def main() -> int:
             HERE / "base_station_bore_gauge.stl": ("bore_gauge", False),
             HERE / "base_station_saddle_print.stl": ("saddle_print", False),
             HERE / "base_station_saddle_test_print.stl": ("saddle_print", True),
+            HERE / "base_station_mast_print.stl": ("mast_print", False),
             t / "base.stl": ("base", False),
             t / "lid.stl": ("lid", False),
             t / "cbase.stl": ("base", True),
@@ -233,6 +244,9 @@ def main() -> int:
             "probe_latch": [(False, True), (True, True)],
             "probe_ghosts_clear": [(False, False)],
             "probe_ghost_pairs_clear": [(False, False)],
+            "probe_mast_saddle_clear": [(False, False)],
+            "probe_mast_ports_clear": [(False, False)],
+            "probe_mast_lugs_pip_clear": [(False, False)],
         }
         jobs = {}
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -259,6 +273,18 @@ def main() -> int:
                 for coupon, expect in cases:
                     out = t / f"{name}_{coupon}.stl"
                     jobs[("probe", name, coupon, expect)] = pool.submit(scad, out, name, coupon)
+            for angle in range(0, MAST_LID_STOP_DEG, 2):
+                out = t / f"probe_mast_lid_{angle}.stl"
+                jobs[("probe", f"mast/lid clearance at {angle} deg", False, False)] = pool.submit(
+                    scad, out, "probe_mast_lid_clear", False, (), SCAD,
+                    (f"mast_lid_test_angle={angle}",),
+                )
+            for angle in (MAST_LID_STOP_DEG, MAST_LID_STOP_DEG + 2):
+                out = t / f"probe_mast_lid_stop_{angle}.stl"
+                jobs[("probe", f"mast/lid stop contact at {angle} deg", False, True)] = pool.submit(
+                    scad, out, "probe_mast_lid_clear", False, (), SCAD,
+                    (f"mast_lid_test_angle={angle}",),
+                )
         for key, job in jobs.items():
             rc, log = job.result()
             if key[0] == "export":
@@ -280,6 +306,7 @@ def main() -> int:
             (HERE / "base_station_bore_gauge.stl", 1),
             (HERE / "base_station_saddle_print.stl", 1),
             (HERE / "base_station_saddle_test_print.stl", 1),
+            (HERE / "base_station_mast_print.stl", 4),
             (t / "stub.stl", 1),  # the hanger as it prints with the base, floor down
             (t / "cstub.stl", 1),
         ]:
@@ -299,6 +326,7 @@ def main() -> int:
                     f"\n     z {z:.2f} at ({x:.1f}, {y:.1f}) {a:.2f} mm2" for z, x, y, a in starts
                 )
             )
+        ok &= mast_section_lengths_ok(HERE / "base_station_mast_print.stl")
         ok &= sweep(t / "base.stl", t / "lid.stl", latch[False], "enclosure")
         ok &= sweep(t / "cbase.stl", t / "clid.stl", latch[True], "coupon")
         for c, what in (("", "enclosure"), ("c", "coupon")):
@@ -321,6 +349,8 @@ def main() -> int:
         "prev_base_station_tower.png": ("tower_section", False, "102,-220,32,102,68,24", ()),
         "prev_base_station_print.png": ("print", False, "0,0,0,55,0,25,0", fit),
         "prev_base_station_fit_plate.png": ("fit_plate", False, "0,0,0,40,0,20,0", fit),
+        "prev_base_station_mast_print.png": ("mast_print", False, "0,0,0,55,0,25,0", fit),
+        "prev_base_station_mast_assembly.png": ("mast_assembly", False, "0,0,0,65,0,25,0", fit),
         "prev_base_station_bore_gauge.png": ("bore_gauge", False, "0,0,0,45,0,20,0", fit),
         "prev_base_station_coupon.png": ("print", True, "0,0,0,55,0,25,0", fit),
         # 2026-11-23: a clip cut across (seen from the back), the box on its saddle from behind,
