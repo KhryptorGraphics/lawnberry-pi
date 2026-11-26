@@ -270,6 +270,8 @@ Set `tower_height` in `enclosure_common.scad` to the required lower Pi lens-cent
 ### Print and structural limits
 
 Use the exported orientations. Print the integrated upper tower flat, not standing on a flange.
+The wide tapered buttress under the stereo bay is part of `camera_stereo_housing`; it replaces
+the two thin ties to the mast. Re-slice the updated STL or 3MF rather than reusing old G-code.
 Check slicer support under the raised tube, camera bay, gussets and local lugs; keep support off
 socket mating faces, lens apertures, gasket tracks and insert pilots wherever possible.
 Check the length against the actual usable bed before printing. Do not print assembly scenes.

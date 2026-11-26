@@ -277,9 +277,9 @@ lens tips are nominally 0.5 mm proud. Verify the estimated 14 × 13 × 3 mm base
 Seal the cover with silicone cord and the cable port with a split grommet. Seal around the lens
 barrels without touching the glass. See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
 
-The ELP bay and its upper mast are fused. The cover and camera are rear-serviceable; no adapter
-bolts or split at the former 304.8 mm extension joint remain. The USB cable enters a side port
-in the upper mast from the rear-cover grommet.
+The ELP bay and its upper mast are fused. A wide tapered buttress ties the floor of the bay to
+the mast wall. The cover and camera remain rear-serviceable; the USB cable enters the upper
+mast through the side port from the rear-cover grommet.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:
@@ -292,8 +292,8 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) is the last full CAD-suite snapshot. This integrated
-revision was verified with its camera-specific mesh and fit checks; see the
+[`validation.json`](validation.json) includes the full CAD-suite results with a targeted
+mesh and fit refresh for the reinforced stereo housing. See the
 [installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
 
 ## Actuation and E-stop installation

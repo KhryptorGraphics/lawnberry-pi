@@ -165,13 +165,24 @@ module stereo_tower_spine() {
             }
             translate([0,0,h-tower_flange_t]) tower_joint_flange();
             translate([0,0,h]) tower_spigot();
-            for (s=[-1,1]) scale([s,1,1]) {
-                hull() {
-                    translate([20,-25.1,1]) cube([7,3,8.5]);
-                    translate([30,tower_case_front_y+4.5,8]) cube([10,9,1.5]);
-                }
-                // Tie into the solid case wall below its sealed cavity.
-                translate([30,tower_case_front_y+4.6,9.3]) cube([10,8.6,2.8]);
+            // Wide tapered buttress spreads the cantilever load down the mast
+            // front wall. Its bridge runs below the swept lid and center lug.
+            underside = stereo_tower_axis_z()-outer[1]/2;
+            root_w = tower_od-2;
+            saddle_w = outer[0]-18;
+            hull() {
+                translate([-root_w/2,-tower_od/2-0.2,underside-59])
+                    cube([root_w,tower_wall-0.8,53]);
+                translate([-saddle_w/2,tower_case_front_y+2,underside-17])
+                    cube([saddle_w,12,11]);
+            }
+            // Lap the saddle into the case floor ahead of the rear cover's
+            // stops, below the PCB cavity, and behind the lens face.
+            hull() {
+                translate([-saddle_w/2,tower_case_front_y+2,underside-6.2])
+                    cube([saddle_w,12,0.4]);
+                translate([-saddle_w/2,tower_case_front_y+3,underside+2.3])
+                    cube([saddle_w,8,0.2]);
             }
         }
         translate([-11,-26,15]) cube([22,12,13]);

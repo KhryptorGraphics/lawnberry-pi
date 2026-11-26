@@ -24,7 +24,7 @@
     "pushrod.scad": "56417f873c82e302a9b715e2e372c6cc43b53f683309c15855cea9d8d4e0ea7e",
     "sensor_carrier.scad": "7ca3da27ecd6e52e6e4166445839d0bf4abc174977433ddaea9bf77993fe4f22",
     "servo_pushrod_adapter.scad": "9c40087f53a80e3d0987d672c254678aee720914ddb1e03a06783ccb3413a334",
-    "stereo_camera_case.scad": "236e89e5f6f397eec50dea141c53b3e6b16da45450db096d77170c6312cbe1f2",
+    "stereo_camera_case.scad": "e013b8f21e3e110e39ba276e5a072c87b73faa6f0fc7fcc38abc244df7cd5903",
     "throttle_servo_mount.scad": "845323450be95a5295516dcd7c301dc282ef37b328d174f4fda1a6018253686d"
   },
   "parts": {
@@ -1321,7 +1321,7 @@
       }
     },
     "camera_stereo_housing": {
-      "triangles": 7048,
+      "triangles": 6968,
       "connected_solids": 1,
       "watertight": true,
       "consistent_winding": true,
@@ -1342,9 +1342,9 @@
         353.8,
         105.0
       ],
-      "volume_mm3": 369560.324,
-      "stl_sha256": "65cec7d58e000ecce4aa0c7887c988d6f70d401f5124b44967bfdc7e56dd14df",
-      "mesh_sha256": "1dae5c784607f4e0374427465a2611cc171b7b481720447c4e488c6976a286e8",
+      "volume_mm3": 462348.846,
+      "stl_sha256": "4a78571a3969718177ddba9258d814115e9f7252ab8e7af37e8e5a12964012be",
+      "mesh_sha256": "bcaaa2db342763bc4524b07147a516a1b663981486c0d71003776ba1e007f708",
       "source": "stereo_camera_case.scad",
       "parameters": {
         "case_part": "body"
@@ -1716,7 +1716,7 @@
     },
     "camera_stereo_housing": {
       "path": "3mf/camera_stereo_housing.3mf",
-      "sha256": "1ce07395a304801f29d904b7f702b4db017b2be4b131d59a9368ccfa0aa254b0"
+      "sha256": "4085d8e8d4359479a3984643a956c10adffa744db58bcff532907501699df427"
     },
     "camera_stereo_rear_cover": {
       "path": "3mf/camera_stereo_rear_cover.3mf",
