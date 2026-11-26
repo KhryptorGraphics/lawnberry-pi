@@ -292,8 +292,8 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) includes the full CAD-suite results with a targeted
-mesh and fit refresh for the reinforced stereo housing. See the
+[`validation.json`](validation.json) records the full CAD-suite run for the reinforced stereo
+housing: 54 meshes, 76 clearance checks, and 58 contact checks. See the
 [installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
 
 ## Actuation and E-stop installation
