@@ -110,6 +110,21 @@ module pi_interface_clearance() union() {
     }
 }
 
+module pi_ribbon_clearance() intersection() {
+    pi_station_body();
+    union() {
+        // 18 mm ribbon/connector width through the neck; 6 mm ribbon bend
+        // radius into the vertical trunk, with 1 mm thickness allowance.
+        translate([-9,front_y+8,axis_z-0.5])
+            cube([18,-9-front_y-8,1]);
+        for (a=[0:5:85]) hull()
+            for (b=[a,a+5])
+                translate([0,-9+6*sin(b),axis_z-6+6*cos(b)])
+                    rotate([-b,0,0]) cube([18,0.2,1],center=true);
+        translate([-9,-3.5,0.1]) cube([18,1,axis_z-6]);
+    }
+}
+
 module pi_seal_land_check() union() {
     difference() {
         translate([0,0,plate_t+gasket_d+0.02]) linear_extrude(0.2) pi_gasket_track();

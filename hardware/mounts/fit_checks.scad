@@ -690,4 +690,6 @@ else if(check == "stereo_cover_bore_clearance") stereo_cover_bore_clearance();
 else if(check == "stereo_seal_land_check") stereo_seal_land_check();
 else if(check == "pi_interface_clearance") pi_interface_clearance();
 else if(check == "pi_seal_land_check") pi_seal_land_check();
+else if(check == "pi_ribbon_clearance") pi_ribbon_clearance();
+else if(check == "stereo_cable_clearance") stereo_cable_clearance();
 else assert(false,"Unknown geometry check");

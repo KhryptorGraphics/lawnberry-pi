@@ -214,6 +214,24 @@ module stereo_cover_bore_clearance() intersection() {
         translate([p[0],p[1],back_z-0.1]) cylinder(d=3,h=cover+0.2);
 }
 
+module stereo_cable_clearance() intersection() {
+    union() {
+        stereo_integrated_body();
+        stereo_case_pose() rear_lid();
+    }
+    z = stereo_tower_axis_z();
+    y = tower_case_front_y + back_z - 3;
+    union() {
+        // Straight pass-through at both apertures for a slim camera-end plug.
+        translate([-5,y,z-2.5]) cube([10,-14-y,5]);
+        for (a=[0:5:85]) hull()
+            for (b=[a,a+5])
+                translate([0,-10+8*sin(b),z-8+8*cos(b)]) sphere(d=4,$fn=16);
+        translate([0,-2,-camera_extension_mm+1]) cylinder(d=4,h=z-8+camera_extension_mm,$fn=16);
+        translate([-2,-15,z-2]) cube([4,5,4]);
+    }
+}
+
 module stereo_seal_land_check() union() {
     // The nominal track must have uninterrupted floor and cover material.
     difference() {
