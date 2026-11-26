@@ -16,9 +16,13 @@ corner = 3;
 gasket_inner = [82,18.5];
 gasket_outer = gasket_inner + 2*[2.7,2.7]; // continuous groove for 2 mm silicone cord
 gasket_depth = 1.55;
+// Keep the screws outside the sealing loop, including the insert pilot radius.
 cover_mid_bolts = [[0,-14.5],[0,14.5]];
 cover_bolts = concat([for (x=[-46.5,46.5],y=[-7.5,7.5]) [x,y]],cover_mid_bolts);
 cover_insert_pilot = 4; // match a 5 mm M3 heat-set insert and test pilot on scrap
+cover_insert_depth = 5.5;
+cover_boss_t = cover_insert_depth+2;
+cover_boss_r = 3.5;
 cable_port = 12.5;      // low-profile sealed split grommet, not a bare open slot
 cable_y = 0;
 mount_pitch = 68;
@@ -84,14 +88,26 @@ module case_body() {
                 base_fingers();
             }
             case_mount_feet();
-            for (p=cover_mid_bolts)
-                translate([p[0],p[1],0]) cylinder(r=3.5,h=back_z);
+            // Short rear lugs carry the insert; sloped roots avoid full-depth ribs
+            // and support the lugs when the lens face is on the print bed.
+            for (p=cover_mid_bolts) {
+                side = sign(p[1]);
+                root_z = back_z-cover_boss_t;
+                translate([p[0],p[1],root_z]) cylinder(r=cover_boss_r,h=cover_boss_t);
+                scale([1,side,1])
+                    translate([-2.6,0,0]) rotate([90,0,90])
+                        linear_extrude(5.2) polygon([
+                            [11.8,root_z-6], [17,root_z-0.8],
+                            [17,root_z+0.8], [11.8,root_z+0.8]
+                        ]);
+            }
         }
         // Gasket groove is outside the PCB cavity and inside the cover bolts.
         translate([0,0,back_z-gasket_depth])
             linear_extrude(gasket_depth+0.02) gasket_track();
         for (p=cover_bolts)
-            translate([p[0],p[1],back_z-5.5]) cylinder(d=cover_insert_pilot,h=5.6);
+            translate([p[0],p[1],back_z-cover_insert_depth])
+                cylinder(d=cover_insert_pilot,h=cover_insert_depth+0.1);
         for (x=[-mount_pitch/2,mount_pitch/2])
             translate([x,outer[1]/2+mount_depth+0.02,mount_z]) rotate([90,0,0])
                 cylinder(d=5.2,h=5.7); // match two 5 mm M4 heat-set inserts
@@ -106,7 +122,7 @@ module rear_lid() {
         union() {
             translate([0,0,back_z]) linear_extrude(cover) rounded_outline(outer,corner);
             for (p=cover_mid_bolts)
-                translate([p[0],p[1],back_z]) cylinder(r=3.5,h=cover);
+                translate([p[0],p[1],back_z]) cylinder(r=cover_boss_r,h=cover);
             // Backup stops near bare PCB ends; check the real board before installing.
             for (x=[-38.5,38.5],y=[-6.8,6.8])
                 translate([x-1,y-0.8,board_z+board_t_max+0.3]) cube([2,1.6,2.8]);

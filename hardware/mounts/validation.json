@@ -5,24 +5,25 @@
     "accessory_mounts.scad": "9b52e1be10a2cb767b416a8a5cc2771ab0ff360e96b25bb4dd567f40c3777e82",
     "actuation_fit_gauge.scad": "92bc4676d959a4348102dacb891bbb466eca26c433d998a885335ace0a829eb0",
     "arm_support.scad": "e6b92555d41b3dc0704dc06995f2697ee5a70f7fa9ad665ca23cedd3849a4c3f",
-    "assemblies.scad": "0f51de999834a7a1f39259df25c9f0d3130555a2bb66dacf0e4a17d36b48902a",
-    "camera_mount.scad": "25bc5a57aa4ef9984a498e995b4932dceef7673deccb9deeebcbdf785cde93fe",
-    "camera_stack.scad": "22b95de314e4f9ca7700aabf42d0df4f18247ced61b145137aa6d37b035979f1",
-    "camera_tower.scad": "120ff620e5732a45b4f03737139c54646749ecf7f095d53c70f5f62cd6fa74d1",
+    "assemblies.scad": "51a109fa87eb6b0bbf31e1a583792f7b81d8d34aae6aec27f7ccfe9202334958",
+    "camera_mount.scad": "c6cb8a7ca15d828e1ac581f74d455783d19f83e8e2c2eb3bf6cf4444c99b0565",
+    "camera_stack.scad": "427a0a31805430b8e4c9fca8dbfb036138ccacbaa980f44a649a91beda127a2d",
+    "camera_tower.scad": "76b1291d6df6e55714b697b01bdb7d242154bb19bb7f7f979692208c0866ff8b",
     "common.scad": "2a0f359d5644435f41328f5b137b85b175e604646dc85bec6dcc45a2b0322648",
     "electronics_tray.scad": "8a1ecfcb7f552e04fc6ba2c59568b4a6f760871db5ff2ecc35375bc5561a6a91",
     "enclosure_board_sled.scad": "8b4ee58012aa40ff814333cd34d17bb00b563911c62fa37943217f3d45724782",
     "enclosure_body.scad": "46e43183eed45114fbe0300311b85611d8dc232990a74224596cb08d39b01be9",
-    "enclosure_common.scad": "2e4c25f435c7838e396fe0fba5ba5aca2844848d04fda98fc3d88c156d4ef0eb",
+    "enclosure_common.scad": "0bd20e4af6c30dde37f45313af1b0954b357e8eb3ec5d18af79fe843cd7d4b88",
     "enclosure_lid.scad": "e2ca7ceb5c6a629e1df82487d790f162fc8593b0cc679da1f55be32eb5766790",
     "estop_bracket.scad": "ee007ceb2bf31e109cc799e1b025250d833401b048209d2e2d1f259f8ae0b7b2",
     "estop_contact_cover.scad": "1524aa425ecbe415b1f7f2b09144cb3fdf0c8e4519e523a2a258c5a40438c8f3",
-    "fit_checks.scad": "c662804e664d39dc426868d34a4516bd09540140e5af8fb68deb0d6d819d74e7",
+    "fit_checks.scad": "52496656cb09e2c9b2430ea61012b566a1fe8baf600a7aa6901e399ddebd1192",
     "hitch_arm_layer.scad": "20b3247669f095e9346de6bcd74de36d2fb1e0c7d2dcb70729aef2decdaa6557",
     "lapbar_four_bolt_clamp.scad": "15aa537465ca80aa638de890f8c17ac1f04fed0494de64ae01a949660ac8bed8",
     "pushrod.scad": "56417f873c82e302a9b715e2e372c6cc43b53f683309c15855cea9d8d4e0ea7e",
     "sensor_carrier.scad": "7ca3da27ecd6e52e6e4166445839d0bf4abc174977433ddaea9bf77993fe4f22",
     "servo_pushrod_adapter.scad": "9c40087f53a80e3d0987d672c254678aee720914ddb1e03a06783ccb3413a334",
+    "stereo_camera_case.scad": "39a8f56bc92d9f962dc301419ce9a0d9ccfc1ec6add4a942d84a3a9da793f398",
     "throttle_servo_mount.scad": "845323450be95a5295516dcd7c301dc282ef37b328d174f4fda1a6018253686d"
   },
   "parts": {
@@ -1618,456 +1619,6 @@
         "camera_part": "pi_groove_pad_kit"
       }
     },
-    "camera_stereo_housing": {
-      "triangles": 5572,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -101.0,
-          0.0,
-          0.0
-        ],
-        [
-          101.0,
-          95.0,
-          140.0
-        ]
-      ],
-      "size_mm": [
-        202.0,
-        95.0,
-        140.0
-      ],
-      "volume_mm3": 314524.173,
-      "stl_sha256": "87fcddc1f4642b4b3d55e007ba12aa8f21d9b73091ba359afac3050216911a40",
-      "mesh_sha256": "36528fa90e7e686cd5e1bbfc05d39eb546b71263bfd9c964e12c9abab57b3385",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_housing"
-      }
-    },
-    "camera_stereo_bottom": {
-      "triangles": 2764,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -102.0,
-          -108.0,
-          0.0
-        ],
-        [
-          102.0,
-          -36.0,
-          81.0
-        ]
-      ],
-      "size_mm": [
-        204.0,
-        72.0,
-        81.0
-      ],
-      "volume_mm3": 91308.16,
-      "stl_sha256": "edb61f4312161c60770144d5b53235a8adb8a853af07df393435083644998383",
-      "mesh_sha256": "150faa061842416e9ec08a3772b62ea54085fce8ba44cb5d2b1340d86f8acd25",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_bottom"
-      }
-    },
-    "camera_stereo_carrier": {
-      "triangles": 1356,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -73.0,
-          -53.25,
-          1.9073486612342094e-07
-        ],
-        [
-          73.0,
-          0.0,
-          45.20000076293945
-        ]
-      ],
-      "size_mm": [
-        146.0,
-        53.25,
-        45.2
-      ],
-      "volume_mm3": 29575.072,
-      "stl_sha256": "f1f71af7832706eb4a2c1bb4e0eddb76592eee8e893c666414b65ca16b55dd81",
-      "mesh_sha256": "5badc00a29f33a08977c4f5a612a99fed6b23b316ad14590848dd1ae38f20c6c",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_carrier"
-      }
-    },
-    "camera_stereo_retainer": {
-      "triangles": 548,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          40.150001525878906,
-          26.75,
-          -1.9073486612342094e-07
-        ],
-        [
-          45.150001525878906,
-          53.25,
-          6.800000190734863
-        ]
-      ],
-      "size_mm": [
-        5.0,
-        26.5,
-        6.8
-      ],
-      "volume_mm3": 293.877,
-      "stl_sha256": "5e7fc0dd299fd0f4bee4962da81ca8bf2599bcee39a865b6120417bff4e5efb6",
-      "mesh_sha256": "6081829e414de770f7ac38b892f6eb1458eaab36d4391b9184df7c5384ecc28d",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_retainer"
-      }
-    },
-    "camera_stereo_lens_insert_left": {
-      "triangles": 1280,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -48.0,
-          -77.0,
-          3.814697322468419e-07
-        ],
-        [
-          -2.0,
-          -3.0,
-          2.000000476837158
-        ]
-      ],
-      "size_mm": [
-        46.0,
-        74.0,
-        2.0
-      ],
-      "volume_mm3": 6212.699,
-      "stl_sha256": "dc205ed9ea50b7cf814371ac4f297a980cc45869595bc81f74c54553e31638e2",
-      "mesh_sha256": "8123a7a485acec09419090a97f37eceb23829c381696447821a1d39e2c4e6c67",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_lens_insert_left"
-      }
-    },
-    "camera_stereo_lens_insert_right": {
-      "triangles": 1280,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          2.0,
-          -77.0,
-          3.814697322468419e-07
-        ],
-        [
-          48.0,
-          -3.0,
-          2.000000476837158
-        ]
-      ],
-      "size_mm": [
-        46.0,
-        74.0,
-        2.0
-      ],
-      "volume_mm3": 6212.699,
-      "stl_sha256": "e4e2311eb75e3ebb381ea0ccfa66cfa4967dc256fc0cd900c6c25ebe149f0d64",
-      "mesh_sha256": "565d687b68b1b677a69253462b29828023187c01b26e7ac2a09e4507582ac386",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_lens_insert_right"
-      }
-    },
-    "camera_stereo_face_gasket": {
-      "triangles": 60,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -90.0,
-          -77.0,
-          3.814697322468419e-07
-        ],
-        [
-          90.0,
-          0.0,
-          0.4000000059604645
-        ]
-      ],
-      "size_mm": [
-        180.0,
-        77.0,
-        0.4
-      ],
-      "volume_mm3": 2859.197,
-      "stl_sha256": "6c25ecfb3846669dfb391ff603861fb8b194a5c835c15ff6ce9ed5257a702644",
-      "mesh_sha256": "0449fd9aac083dfe4dc41c2ee0dc497b51c30dd46f0e66960fcf0ca833e36684",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_face_gasket"
-      }
-    },
-    "camera_stereo_floor_gasket": {
-      "triangles": 44,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -90.0,
-          -105.0,
-          7.629394644936838e-07
-        ],
-        [
-          90.0,
-          -36.0,
-          0.800000011920929
-        ]
-      ],
-      "size_mm": [
-        180.0,
-        69.0,
-        0.8
-      ],
-      "volume_mm3": 1196.799,
-      "stl_sha256": "74a9556ae8a019a5042a3934258b0d5e16b1d3ad72167cec2f386691b8a14ade",
-      "mesh_sha256": "becbdd43ac01d699d3b1dc8197fa3c1f219e3c00e2f2d2f15a01d948ce32ed44",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_floor_gasket"
-      }
-    },
-    "camera_stereo_insert_gasket_left": {
-      "triangles": 552,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -48.0,
-          -77.0,
-          3.814697322468419e-07
-        ],
-        [
-          -2.0,
-          -3.0,
-          0.4000000059604645
-        ]
-      ],
-      "size_mm": [
-        46.0,
-        74.0,
-        0.4
-      ],
-      "volume_mm3": 880.747,
-      "stl_sha256": "245166bac21cbcac44dc22bce3692e21e3379a819d9a2c703c4e7a6182be75c6",
-      "mesh_sha256": "6783048e0e7aed0c8d90bda10d80591acd8f75624b265fc5a984727b0d224dc9",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_insert_gasket_left"
-      }
-    },
-    "camera_stereo_insert_gasket_right": {
-      "triangles": 552,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          2.0,
-          -77.0,
-          3.814697322468419e-07
-        ],
-        [
-          48.0,
-          -3.0,
-          0.4000000059604645
-        ]
-      ],
-      "size_mm": [
-        46.0,
-        74.0,
-        0.4
-      ],
-      "volume_mm3": 880.747,
-      "stl_sha256": "49e2cf731b683b9d828cfbfd2747b592186665c9def66486e4044d80cd77ff54",
-      "mesh_sha256": "93f579a2d176908a6f04e090f005e6977f4476d2f77830c497d7a315eeff66d2",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_insert_gasket_right"
-      }
-    },
-    "camera_stereo_rim_gasket_left": {
-      "triangles": 512,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -33.5,
-          -48.5,
-          3.814697322468419e-07
-        ],
-        [
-          -16.5,
-          -31.5,
-          0.8000005483627319
-        ]
-      ],
-      "size_mm": [
-        17.0,
-        17.0,
-        0.8
-      ],
-      "volume_mm3": 68.653,
-      "stl_sha256": "640bcdaefcee2fa4b9b81ddfb7ebc1343e155a9d2adb5d449279c390a4ef9451",
-      "mesh_sha256": "0ac7a5c973932eeba1e78b75d77083283cdabb23d1facf63fc6f37892fe2bc22",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_rim_gasket_left"
-      }
-    },
-    "camera_stereo_rim_gasket_right": {
-      "triangles": 512,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          16.5,
-          -48.5,
-          3.814697322468419e-07
-        ],
-        [
-          33.5,
-          -31.5,
-          0.8000005483627319
-        ]
-      ],
-      "size_mm": [
-        17.0,
-        17.0,
-        0.8
-      ],
-      "volume_mm3": 68.653,
-      "stl_sha256": "77d90bf44eb54987bf17226e332814801a8862bbc02275814d79bba992db80dd",
-      "mesh_sha256": "0f2d9873bbe7504c75ebdca6c9511777c5d82368182eb7aa90933ffabe9302ec",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_rim_gasket_right"
-      }
-    },
-    "camera_stereo_lens_gauge": {
-      "triangles": 7720,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          196.0,
-          30.0,
-          2.3999996185302734
-        ]
-      ],
-      "size_mm": [
-        196.0,
-        30.0,
-        2.4
-      ],
-      "volume_mm3": 9443.685,
-      "stl_sha256": "fb9b6adfd008ba91e7415d62ad9ee0d9bdc0030efc8e6d6c068f6345a862e57e",
-      "mesh_sha256": "604e18474d78e1f971ec39157db855e25098aebe3086ac3554f3cf65e4b4e763",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_lens_gauge"
-      }
-    },
-    "camera_stereo_tile_fit_kit": {
-      "triangles": 56396,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -23.0,
-          3.0,
-          0.0
-        ],
-        [
-          371.0,
-          237.0,
-          2.000000476837158
-        ]
-      ],
-      "size_mm": [
-        394.0,
-        234.0,
-        2.0
-      ],
-      "volume_mm3": 135247.905,
-      "stl_sha256": "d900e3d5260588c257caab5ae6a0268a5a1f71aaa272a2fee253db816089e676",
-      "mesh_sha256": "fe477f6b35bfd93691310700f1c18fc9846be30c9477f7813ade623261ce710b",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_tile_fit_kit"
-      }
-    },
-    "camera_stereo_groove_pad_kit": {
-      "triangles": 396,
-      "connected_solids": 1,
-      "watertight": true,
-      "consistent_winding": true,
-      "bounds_mm": [
-        [
-          -5.0,
-          -3.0,
-          0.0
-        ],
-        [
-          249.1999969482422,
-          30.799999237060547,
-          2.3999996185302734
-        ]
-      ],
-      "size_mm": [
-        254.2,
-        33.8,
-        2.4
-      ],
-      "volume_mm3": 992.567,
-      "stl_sha256": "970d5f7825cb88ffb46753f5af1153a3e654c37c3ddbd7586ce57f5d9d1d9096",
-      "mesh_sha256": "54077dd2138cf71d0d03ded7938955e44f48307dfde3bcb05b1de5637606f55a",
-      "source": "camera_mount.scad",
-      "parameters": {
-        "camera_part": "stereo_groove_pad_kit"
-      }
-    },
     "camera_foot": {
       "triangles": 1604,
       "connected_solids": 1,
@@ -2096,6 +1647,96 @@
       "source": "camera_mount.scad",
       "parameters": {
         "camera_part": "foot"
+      }
+    },
+    "camera_stereo_housing": {
+      "triangles": 5492,
+      "connected_solids": 1,
+      "watertight": true,
+      "consistent_winding": true,
+      "bounds_mm": [
+        [
+          -50.0,
+          -17.997867584228516,
+          0.0
+        ],
+        [
+          50.0,
+          19.599998474121094,
+          18.200000762939453
+        ]
+      ],
+      "size_mm": [
+        100.0,
+        37.598,
+        18.2
+      ],
+      "volume_mm3": 26402.039,
+      "stl_sha256": "9fefaa36785addf7ec0c61b09e10c6e6fb988f99dea70aab4fc59e2c08aae85c",
+      "mesh_sha256": "982293abc787d4f4aad37fb685931fca4e4bc7c8dd4036f64cc95a1ddea2ec40",
+      "source": "stereo_camera_case.scad",
+      "parameters": {
+        "case_part": "body"
+      }
+    },
+    "camera_stereo_rear_cover": {
+      "triangles": 3472,
+      "connected_solids": 1,
+      "watertight": true,
+      "consistent_winding": true,
+      "bounds_mm": [
+        [
+          -50.0,
+          -17.997867584228516,
+          3.814697322468419e-07
+        ],
+        [
+          50.0,
+          17.997867584228516,
+          5.900000095367432
+        ]
+      ],
+      "size_mm": [
+        100.0,
+        35.996,
+        5.9
+      ],
+      "volume_mm3": 7951.311,
+      "stl_sha256": "84f62f668872262389c10ac0f477c1a6419ea7d44d8f9e2baa88149dcde827bc",
+      "mesh_sha256": "f26f597504d603438f2c83fdbcb7da7c121f76e998d35533ebe4cf3c9b04d1c7",
+      "source": "stereo_camera_case.scad",
+      "parameters": {
+        "case_part": "lid"
+      }
+    },
+    "camera_stereo_tower_housing": {
+      "triangles": 2968,
+      "connected_solids": 1,
+      "watertight": true,
+      "consistent_winding": true,
+      "bounds_mm": [
+        [
+          -40.0,
+          0.0,
+          0.0
+        ],
+        [
+          40.0,
+          49.0,
+          91.0
+        ]
+      ],
+      "size_mm": [
+        80.0,
+        49.0,
+        91.0
+      ],
+      "volume_mm3": 68120.828,
+      "stl_sha256": "ac31e480ad40d53b8f4ba6635a176d437897f1081c65fa810643eff6e2decce4",
+      "mesh_sha256": "763689a8606946ffff98f9c5588c4f3edec512e4761d497376bc241ef103ef73",
+      "source": "stereo_camera_case.scad",
+      "parameters": {
+        "case_part": "adapter"
       }
     },
     "servo_adapter_right": {
@@ -2472,65 +2113,17 @@
       "path": "3mf/camera_pi_tile_fit_kit.3mf",
       "sha256": "3871f2dcc6e024ac171325e4192a20ae98606c43cb47e6f079aba0e99863380d"
     },
-    "camera_stereo_bottom": {
-      "path": "3mf/camera_stereo_bottom.3mf",
-      "sha256": "f5dc0837d49059d2679834842b4e070eed9c15c4237057b5009e5cfb51d02b88"
-    },
-    "camera_stereo_carrier": {
-      "path": "3mf/camera_stereo_carrier.3mf",
-      "sha256": "92f49d01cae56abe8eb39761639b4bb6d9bf1ecac9beaae1acd7c7c56208526e"
-    },
-    "camera_stereo_face_gasket": {
-      "path": "3mf/camera_stereo_face_gasket.3mf",
-      "sha256": "c7bcd8527bd0c0ecffe73adb81d48c31580f542d6591d7366c9d805f84f576fe"
-    },
-    "camera_stereo_floor_gasket": {
-      "path": "3mf/camera_stereo_floor_gasket.3mf",
-      "sha256": "55c41b6241a2af8bc5d970e302a3af49a32b1cf1d80ed1e1d8a66013fc8f0665"
-    },
-    "camera_stereo_groove_pad_kit": {
-      "path": "3mf/camera_stereo_groove_pad_kit.3mf",
-      "sha256": "16a12cad48b2aeaae139af668c9d0554708cd1ee8395ba3ade49f87e1b1b02d9"
-    },
     "camera_stereo_housing": {
       "path": "3mf/camera_stereo_housing.3mf",
-      "sha256": "0bae8d80fdb91cecdb3031534dff8d6c67361ec1d5369dc47bb722cc9b7178b0"
+      "sha256": "4ee00be431e8f20c2f049ff75c4f47ed73697a2e1841858084d0d3f7f57ac978"
     },
-    "camera_stereo_insert_gasket_left": {
-      "path": "3mf/camera_stereo_insert_gasket_left.3mf",
-      "sha256": "2e91b7b4daf9b75beaf18e8dadc18897f16a1e6383159e30b9743431b67886f0"
+    "camera_stereo_rear_cover": {
+      "path": "3mf/camera_stereo_rear_cover.3mf",
+      "sha256": "24bfaf6d5d55afd40a8a11f3ce133350a0d9336325342755c70b41782765a162"
     },
-    "camera_stereo_insert_gasket_right": {
-      "path": "3mf/camera_stereo_insert_gasket_right.3mf",
-      "sha256": "2a276e77d4f4c07a549c5f1a8f7a1542a1daacd18ccf6abdb5a2155889adc5c3"
-    },
-    "camera_stereo_lens_gauge": {
-      "path": "3mf/camera_stereo_lens_gauge.3mf",
-      "sha256": "ccf99f2b7503487c1775a1fba915916d0c9993c942b7a3766da73796fa7954c6"
-    },
-    "camera_stereo_lens_insert_left": {
-      "path": "3mf/camera_stereo_lens_insert_left.3mf",
-      "sha256": "062e571ab3f963336312614630e00bf8997cc2908407a67075c080da4bbc7af5"
-    },
-    "camera_stereo_lens_insert_right": {
-      "path": "3mf/camera_stereo_lens_insert_right.3mf",
-      "sha256": "a26c79f33c062019015ae4f991319a63ae29560eb9d1b5e061fe782fffa63a42"
-    },
-    "camera_stereo_retainer": {
-      "path": "3mf/camera_stereo_retainer.3mf",
-      "sha256": "1d68b293d63160502b165c5b09bd35ef7fa1abdafcae363790737547c0a0da88"
-    },
-    "camera_stereo_rim_gasket_left": {
-      "path": "3mf/camera_stereo_rim_gasket_left.3mf",
-      "sha256": "dcd432dbefa6df504f1ba49e18e520d41e29eadbd2ca46da8a57eff7630dcb7f"
-    },
-    "camera_stereo_rim_gasket_right": {
-      "path": "3mf/camera_stereo_rim_gasket_right.3mf",
-      "sha256": "1cf6a6657fddc162b1bca8c00273ef9dfee2013be534f2c9fb8e63107703d9a8"
-    },
-    "camera_stereo_tile_fit_kit": {
-      "path": "3mf/camera_stereo_tile_fit_kit.3mf",
-      "sha256": "5bac983c3e9fd179dd936a11b0e92726734a7043d6e440ccb02d18bde3cf9184"
+    "camera_stereo_tower_housing": {
+      "path": "3mf/camera_stereo_tower_housing.3mf",
+      "sha256": "c3d4592f79df43f7e85eecba84fbafa61310df9519cf4a652ace1a8d0099d97e"
     },
     "camera_tower_backing": {
       "path": "3mf/camera_tower_backing.3mf",
@@ -2752,6 +2345,10 @@
     "camera_usb_housing_bends",
     "camera_usb_base_bend",
     "camera_fov",
+    "stereo_mount_clearance",
+    "stereo_cover_bore_clearance",
+    "stereo_seal_land_check",
+    "stereo_case_clearance",
     "camera_material_gauges",
     "sensor_pitch",
     "arm_servo_registration",
@@ -2785,14 +2382,10 @@
     "camera_bottom_nut_land_contact_1",
     "camera_bottom_nut_land_contact_2",
     "camera_bottom_nut_land_contact_3",
-    "camera_bottom_nut_land_contact_4",
-    "camera_bottom_nut_land_contact_5",
-    "camera_bottom_nut_land_contact_6",
-    "camera_bottom_nut_land_contact_7",
+    "stereo_case_snap_0",
+    "stereo_case_snap_1",
     "camera_carrier_nut_land_contact_0",
     "camera_carrier_nut_land_contact_1",
-    "camera_carrier_nut_land_contact_2",
-    "camera_carrier_nut_land_contact_3",
     "camera_flange_land_contact_0",
     "camera_flange_land_contact_1",
     "camera_flange_land_contact_2",
@@ -2811,21 +2404,11 @@
     "camera_flange_land_contact_15",
     "camera_floor_gasket_contact_0",
     "camera_floor_gasket_contact_1",
-    "camera_floor_gasket_contact_2",
-    "camera_floor_gasket_contact_3",
     "camera_face_gasket_contact_0",
     "camera_face_gasket_contact_1",
-    "camera_face_gasket_contact_2",
-    "camera_face_gasket_contact_3",
     "camera_insert_gasket_contact_0",
     "camera_insert_gasket_contact_1",
-    "camera_insert_gasket_contact_2",
-    "camera_insert_gasket_contact_3",
-    "camera_insert_gasket_contact_4",
-    "camera_insert_gasket_contact_5",
     "camera_rim_gasket_contact_0",
-    "camera_rim_gasket_contact_1",
-    "camera_rim_gasket_contact_2",
     "arm_servo_washer_land_contact_0",
     "arm_servo_washer_land_contact_1",
     "arm_servo_washer_land_contact_2",

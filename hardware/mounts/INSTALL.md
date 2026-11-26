@@ -325,17 +325,21 @@ For the ELP stereo, install the matching heat-set inserts before loading the boa
    fingers grip both plastic bases and the barrels seat through the openings. The holes are **Ø10.2 mm**
    at **60 mm** spacing; the nominal protrusion is **0.5 mm**. Never press on the glass.
 2. Route the cable through the cover and fit the split grommet, then connect it to the camera.
-   Fit the joined silicone cord in the groove and tighten the six cover bolts evenly. Confirm the
-   screws do not bottom out and the cover lies flat all around. If a moulded plug cannot pass
-   through the naked cover bore, use a compatible smaller-ended cable or install the seal around
-   a field-terminated lead. Do not drill into the gasket track.
+   Fit the joined silicone cord, then tighten the six bolts evenly, alternating sides. The two
+   short midpoint lugs compress the long edges; all screw holes stay outside the gasket loop.
+   Confirm the screws don't bottom out and the cover sits flat around the full perimeter. If a
+   moulded plug won't pass through the bare cover bore, choose a smaller-ended compatible cable
+   or fit the grommet to a field-terminated lead. Don't drill into the gasket track.
 3. Seal the front barrel gaps with removable, electronics-compatible weather sealant, away from
    the glass and focus threads. Bolt the closed case to the adapter arms from below. Test for
    ingress unpowered before outdoor use; printed parts and seals carry no IP rating.
 
 The **14 × 13 × 3 mm** lens-base envelope is estimated. On the first print, verify snap force,
-clearance to components, insert fit, camera image and connector routing. Use the exported
-orientations; support the case's external feet if needed. Do not force a jammed board.
+component clearance, insert fit, camera image and connector routing. Use the exported print
+orientations. Allow **100 × 37.6 × 18.2 mm** for the body including feet and lugs, and
+**100 × 36.0 × 5.9 mm** for the cover including its stops. Check the slicer preview below the
+feet and tapered lug roots; add local support if needed, keeping it off the gasket track and
+insert pilots. Do not force a jammed board.
 
 ![Compact stereo case mounted on the tower adapter](view_stereo_case.png)
 

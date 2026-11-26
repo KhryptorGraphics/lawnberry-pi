@@ -106,7 +106,7 @@ CAD files. Never print an assembly view as one fused part.
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
 | `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
-| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | ELP camera snaps into the case; six M3 bolts compress a 2 mm silicone cord under the rear cover. |
+| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | ELP snap-in case with six M3 cover screws and a 2 mm cord gasket. Nominal body outline 100 × 26 mm; print bounds including feet and lugs: body 100 × 37.6 × 18.2 mm, cover 100 × 36.0 × 5.9 mm. |
 | `camera_stereo_tower_housing` | 1 | Adapter fits the existing 70 × 70 mm tower joint. Two bottom M4 bolts mount the sealed case without piercing it. |
 | `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
 | `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. |
@@ -299,9 +299,9 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-`build_printables.py` runs the full repository print and clearance suite. `validation.json` is the
-last full-suite report and does not include this compact stereo redesign; this redesign's targeted
-CAD checks are not physical fit, electrical, ingress or structural qualification.
+[`validation.json`](validation.json) records the full `build_printables.py` run for the current
+stereo case: 66 meshes, 82 clearance checks and 75 contact checks passed. CAD checks do not
+qualify physical snap fit, electrical performance, ingress protection or structural strength.
 See [installation steps and bottom-exploded views](INSTALL.md#7-camera-tower).
 
 ## Actuation and E-stop installation
