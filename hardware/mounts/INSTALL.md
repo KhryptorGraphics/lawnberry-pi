@@ -254,18 +254,17 @@ move together.
 Print one `camera_tower_base`, N `camera_tower_segment` parts, one `camera_tower_backing` drilling
 template, one `camera_tower_extension` and one `camera_tower_cap`. Print the Pi service set:
 `camera_pi_housing`, `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer`, its lens insert
-and gaskets. For the ELP tower station, print **`camera_stereo_tower_housing`**; the old stereo
-tray, cassette, retainer, inserts and gaskets are not used. For a camera-only enclosure, see below.
+and gaskets. For the ELP stereo station, print `camera_stereo_housing`, `camera_stereo_rear_cover`
+and `camera_stereo_tower_housing` (the adapter).
 
 Supply a measured ≥2 mm metal backing strip, six M5 wall bolts/nuts, two M5 foot bolts through
 foot/tongue/8 mm sandwich layer, and four M4 bolts/nuts at each tower flange joint. The Pi tray
 uses four M3 screws/nuts, two M3 cassette bolts and two M2 retainer through-bolts/nuts. The stereo
 camera snaps into the compact shell; no camera-tray or lens-insert fasteners are used there.
 
-The stereo body envelope is **92 × 30 × 34 mm**; its **70 × 70 mm** tower flange/spigot interface
-is retained. The complete STL envelope, including tower features, is **92 × 49 × 96 mm**.
-The stack order is lower mast → **80 mm Pi housing → 304.8 mm extension → 34 mm stereo housing**
-→ closed cap. Lens-centre separation is **361.8 mm**. Both cameras face −Y.
+The adapter retains the **70 × 70 mm** four-M4 tower joints and is **34 mm** flange-to-flange.
+Its two forward arms carry the separate case. The stack keeps the **304.8 mm extension** and
+existing cap; the Pi and stereo optical axes face −Y and are **368.8 mm** apart vertically.
 
 Set `tower_height` in `enclosure_common.scad` to the required lower Pi lens-centre datum
 (default 900 mm), based on your seated sightline. Segment count and length derive from that datum.
@@ -285,23 +284,14 @@ validate mounting strength and engine-speed vibration before operation, and insp
 
 1. With the box open, put the metal backing strip inside the +Y wall and the base flange outside.
    Fit six M5 wall bolts and two M5 foot bolts through the tongue and sandwich layer.
-2. Thread the stereo USB-A connector through the mast/base/box **before fitting camera
-   cassettes, lens inserts or deck payloads**; the connector route is not through installed PCBs.
-   Route the Pi CSI cable before loading its cassette as well. The mast has a **32.2 mm square minimum throat**;
-   each housing rear port and the base/box entry are **30 × 50 mm**. The design uses a
-   **24 × 14 × 45 mm connector gauge** and an elevated 90° base bend through the closed duct's
-   flared relief, above the M4 brace shafts at z=110 mm. This bend includes installed brace bolts
-   in the geometric gate, which passed in the full CAD build. Check the real plug and respect cable
-   bend radii: capacity for this gauge does not guarantee every USB overmould fits.
-3. Seat each lower segment's socket over the preceding spigot without force and bolt each flange
-   joint with four M4 bolts/nuts. Install the **lower Pi shell first**, then the **304.8 mm extension**,
-   then the **upper stereo shell**, then the closed cap. Fasten every flange joint. The cap has
-   neither a camera-foot fixing nor a side cable slit.
-4. Thread each camera cable through its rear housing port into the mast before inserting its
-   carrier. Leave controlled service slack without fouling the optical bay or blocking the bore.
-   Route the flexible base cable into the box near **z=122 mm within the closed duct**, and restrain
-   it clear of bolt shafts. Keep the upper-column cable centred between the y=±14 mm brace bolts.
-   This initial threading order does not change bottom-tray servicing with the mast installed.
+2. Thread the larger USB plug down through the open mast before installing the cap or loading
+   the board. The stereo adapter has a 22 × 13 mm side opening for the camera-end connector.
+   Verify the actual plug and bend radius. Route the Pi CSI ribbon separately.
+3. Seat the lower Pi shell, 304.8 mm extension, stereo adapter, then closed cap. Use four M4
+   bolts/nuts and washers per flange, with clear access to the fasteners.
+4. Bring the camera-end USB connector out through the adapter opening. Leave enough service
+   slack to remove the two case bolts and pull the case forward. Keep the base cable above
+   the brace shafts and restrain it clear of the bolts.
 5. After connector threading, seal **every mast flange joint** with a removable gasket or compatible
    sealant; a closed roof and seated spigots do not seal the flange water path. The extension is
    **304.8 mm printed flange-to-flange**; compressed gasket thickness adds to actual stack height.
@@ -313,47 +303,41 @@ A passive approximately 1 m CSI run is not proven reliable: demonstrate installe
 or use a suitable active CSI extender with verified compatibility, power and environmental protection.
 The stereo camera uses USB. Geometric clearance is not electrical qualification.
 
-### Install the Pi and compact stereo camera
+### Install the Pi and stereo cameras
 
 ![Pi shell remains stationary while the bottom tray, cassette, retainer, inserts and gaskets drop down](view_camera_pi_exploded.png)
-![compact stereo shell with the rear-loaded camera pulled back to show its snap seats](view_camera_stereo_exploded.png)
+![Exploded ELP case, camera board and bolt-on rear cover](view_camera_stereo_exploded.png)
 
 The Pi camera remains bottom-loaded: slide the PCB into its groove cassette, fit its retainer, lens
 insert and gaskets, then fasten the tray to the shell. The grooves accept a 0.6–3.0 mm PCB-plus-pad
 stack with 0.8 mm edge engagement; the cassette has −11.8…+10 mm fore/aft adjustment.
 
-For the ELP stereo camera, feed the 80 × 16.5 mm board through the shell's **82 × 19 mm rear slot**,
-lenses toward the two **Ø10.2 mm** front apertures. Push until both lens bases seat and the side
-snap fingers engage. The user-measured lens spacing is 60 mm; nominal lens projection is 0.5 mm.
-Connect the USB-C cable through the rear slot and route it into the tower throat.
+For the ELP stereo, install the matching heat-set inserts before loading the board:
 
-The 14 × 13 × 3 mm base dimensions are photo-derived estimates, not a vendor drawing. First print
-in FDM ASA and verify actual base size, component clearance, barrel clearance and snap retention.
-Do not force a jammed board. The rear slot is open; the shell has no ingress rating. No printed
-surface is optical; keep the housing off the lens glass.
+| Joint | Hardware |
+|---|---|
+| Rear cover | Six M3 × 8 mm bolts, washers, and matching 5 mm long M3 inserts (Ø4.0 pilot) |
+| Case to adapter | Two M4 × 10 mm bolts with washers, and matching 5 mm long M4 inserts (Ø5.2 pilot) |
+| Cover seal | Closed loop of 2 mm silicone cord in the 2.7 × 1.55 mm groove |
+| Cable seal | Split grommet sized to the cable and Ø12.5 mm bore in the 3.2 mm plate; ≤4 mm rear and ≤2 mm inner projection |
 
-Camera Module 2 is CSI, not USB. Pi 5 needs a compatible 22-to-15-pin camera cable/extension. A
-passive approximately 1 m CSI run is not proven reliable; demonstrate installed signal integrity or
-use a suitable active CSI extender with verified compatibility and power.
+1. Insert the camera from the rear, lenses first. Press the board by the lens bases until the spring
+   fingers grip both plastic bases and the barrels seat through the openings. The holes are **Ø10.2 mm**
+   at **60 mm** spacing; the nominal protrusion is **0.5 mm**. Never press on the glass.
+2. Route the cable through the cover and fit the split grommet, then connect it to the camera.
+   Fit the joined silicone cord in the groove and tighten the six cover bolts evenly. Confirm the
+   screws do not bottom out and the cover lies flat all around. If a moulded plug cannot pass
+   through the naked cover bore, use a compatible smaller-ended cable or install the seal around
+   a field-terminated lead. Do not drill into the gasket track.
+3. Seal the front barrel gaps with removable, electronics-compatible weather sealant, away from
+   the glass and focus threads. Bolt the closed case to the adapter arms from below. Test for
+   ingress unpowered before outdoor use; printed parts and seals carry no IP rating.
 
-The tower seals and roof do not establish an IP rating, rain-tightness or fog resistance. Qualify
-ingress, condensation, vibration and optical performance physically. The ELP listing specifies 90°
-HOV; CAD clearance does not prove no vignetting.
+The **14 × 13 × 3 mm** lens-base envelope is estimated. On the first print, verify snap force,
+clearance to components, insert fit, camera image and connector routing. Use the exported
+orientations; support the case's external feet if needed. Do not force a jammed board.
 
-### Standalone ELP camera case
-
-Print `camera_stereo_housing.stl` and `camera_stereo_rear_cover.stl` in ASA or PETG, using their
-exported face-down orientations. The case is **87.2 × 21.9 × 19.8 mm** with the lid on, not counting
-the lens tips. There is no tower flange or bracket.
-
-1. Feed the board in from the rear, lenses first, and press on the PCB near the bases until both
-   plastic bases seat between the spring fingers. Never press on the glass. Both bores are Ø10.2 mm
-   at 60 mm spacing; the lens tips are nominally 0.5 mm proud.
-2. Plug in the cable and lay it in the 13 × 8 mm edge opening before closing. Press the cover
-   until both catches engage. Depress the catches through the end windows to release the cover.
-
-The seats assume **14 × 13 × 3 mm** lens bases. Check the real bases, connector envelope and component
-keepouts before forcing the first print. The cable opening and release windows are not water seals.
+![Compact stereo case mounted on the tower adapter](view_stereo_case.png)
 
 ## 8. Camera, sensors, antenna
 
@@ -362,8 +346,8 @@ Use the Pi bottom-loading instructions and compact stereo rear-loading instructi
 
 | Part | Where | Notes |
 |---|---|---|
-| `camera_pi_housing` / `camera_stereo_tower_housing` | Pi at lower station; stereo above the extension | Pi uses its tray/cassette/retainer; stereo snaps into the tower housing. |
-| `camera_stereo_housing` / `camera_stereo_rear_cover` | Standalone camera | Body and snap cover only; not for the tower joint. |
+| `camera_pi_housing` | Lower station | Bottom-loading service tray and cassette. |
+| `camera_stereo_housing` / `camera_stereo_rear_cover` / `camera_stereo_tower_housing` | Above the 12-inch extension | Snap-in camera, gasketed bolt-on cover, and removable case-to-tower adapter. |
 | `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: inside the enclosure on a utility sled | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
 | `antenna_deck` | Highest practical point with a clear sky view — behind/above the seat or on a mast | Strap the antenna through the edge slots; add a ≥100 mm metal ground plane under a patch antenna. Keep the RTK antenna away from the engine ignition lead |
 

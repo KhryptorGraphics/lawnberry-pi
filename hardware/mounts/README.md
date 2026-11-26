@@ -106,13 +106,11 @@ CAD files. Never print an assembly view as one fused part.
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
 | `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
-| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | Standalone ELP case, **87.2 × 21.9 × 19.8 mm** with cover fitted, excluding the 0.5 mm nominal lens protrusion. No tower hardware. |
-| `camera_stereo_tower_housing` | 1 if tower-mounted | Separate 92 × 49 × 96 mm integrated tower component; not part of the standalone case. See the tower installation below. |
+| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | ELP camera snaps into the case; six M3 bolts compress a 2 mm silicone cord under the rear cover. |
+| `camera_stereo_tower_housing` | 1 | Adapter fits the existing 70 × 70 mm tower joint. Two bottom M4 bolts mount the sealed case without piercing it. |
 | `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
-| `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. Stereo does not use these parts. |
-| `camera_pi_lens_gauge`, `camera_stereo_lens_gauge` | 1 each, optional | Bore coupons for checking actual lens-barrel clearance. The stereo gauge is optional; housing aperture is Ø10.2 mm. |
-| `camera_pi_tile_fit_kit`, `camera_pi_groove_pad_kit` | 1 each, optional | Pi-only alignment and groove-shim coupons. |
-| Prior `camera_stereo_bottom`, `camera_stereo_carrier`, `camera_stereo_retainer`, stereo lens inserts, seals, tile kit and groove-pad kit | Not used | Retained files are from the former adjustable service-set design. Do not combine them with the rear-snap ELP housing. |
+| `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. |
+| `camera_pi_lens_gauge`, `camera_pi_tile_fit_kit`, `camera_pi_groove_pad_kit` | Optional | Pi-only bore, alignment and groove-shim coupons. |
 | `camera_foot`, `sensor_carrier` | As needed | Sensor-only tilt foot and drill-to-fit backplate; neither camera uses this foot. |
 | `antenna_deck` | 1 if needed | 120 mm deck with edge straps/M4 mounting; optional metal ground plane. |
 | `equipment_saddle` | As needed | Two-strap platform for housed automotive relays/inline fuse holders. |
@@ -255,7 +253,7 @@ qualified. A valid mesh or successful hand fit is not a strength certification.
 
 The stack order is **base → lower mast segments → enclosed Pi Camera Module 2 → 304.8 mm
 (12 in) extension → compact ELP stereo camera → closed terminal mast cap**. Both optical axes
-point toward −Y; the modeled lens centres are **361.8 mm apart** with the compact upper housing.
+point toward −Y; the modeled vertical separation is **368.8 mm**.
 ### Height and structural limits
 
 `tower_height` is the lower Pi lens-centre datum, **900 mm by default**, not the cap or a tilt-foot
@@ -279,29 +277,16 @@ Its cassette's top/bottom grooves accept a 0.6–3.0 mm PCB-plus-pad stack with 
 engagement; fore/aft adjustment is −11.8…+10 mm. The tray remains retained by four M3 shell
 fixings. These Pi details do not apply to the rear-loaded stereo board.
 
-The separate `camera_stereo_tower_housing` has a **92 × 30 × 34 mm** body plus its tower flanges. Feed the
-camera board through the **82 × 19 mm rear slot**, lens side toward the front. Push until both
-estimated **14 × 13 × 3 mm** lens bases seat and the snap fingers engage. The front apertures are
-**Ø10.2 mm** at **60 mm centre spacing**; target lens projection beyond the face is **0.5 mm**.
-The 60 mm spacing, 12.7 mm PCB-to-tip projection and approximately 8.13 mm barrel OD came from
-the user's measurements. The base envelope is image-derived, not a vendor drawing.
+Load the ELP board lens-first through the back of the camera case. Spring fingers grip the lens
+bases; the retained cover backs up the board. The two Ø10.2 mm apertures are 60 mm apart and the
+lens tips are nominally 0.5 mm proud. Verify the estimated 14 × 13 × 3 mm bases before fitting.
+Seal the cover with silicone cord and the cable port with a split grommet. Seal around the lens
+barrels without touching the glass. See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
 
-**First article only.** Print in FDM ASA and verify base dimensions, actual lens centres, barrel
-clearance, PCB component keepouts and snap retention on the camera before field use. Do not force
-the board if a base jams. The rear slot is open; this housing has no ingress rating. The previous
-stereo tray/carrier/retainer/inserts/gaskets and alignment kits are not used with this shell.
-
-The preview shows the reduced shell, rear-loading path, front apertures and retained tower flange.
-Printed surfaces are not optical surfaces; do not let the housing contact the lens glass.
-### Cable route, electrical and weather limits
-
-
-The stereo PCB enters through the rear slot; connect the USB-C cable at the exposed rear before
-installing the shell on the tower. Route its cable into the central throat through the compact
-neck. The tower's minimum throat remains **32.2 mm square**, leading to the base/backing and
-electronics-box entry. The stereo slot is access, not a weather seal; verify the real cable's
-bend radius and add strain relief in the tower. The Pi housing retains its separate **30 × 50 mm**
-cable port and existing routing path.
+The sealed case bolts to the adapter from below. The adapter carries the existing tower flanges,
+spigot and cap; the case can be removed without unstacking the mast or opening its gasket joint.
+The cable passes from its grommet into the adapter's side opening and down the tower. The Pi
+housing retains its separate 30 × 50 mm cable port.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:

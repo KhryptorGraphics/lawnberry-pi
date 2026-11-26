@@ -4,11 +4,12 @@
 include <enclosure_common.scad>
 use <camera_tower.scad>
 use <camera_mount.scad>
+use <stereo_camera_case.scad>
 
 assert(abs(camera_extension_mm-304.8)<0.001,"Camera-to-camera tower span must be12 inches");
 assert(camera_upper_z()>camera_lower_z(),"Stereo housing must be ABOVE the Pi housing");
 assert(abs(camera_lens_z("stereo")-camera_lens_z("pi")-
-           (camera_housing_h/2+camera_extension_mm+camera_stereo_housing_h_mm/2))<0.001,
+           (camera_housing_h/2+camera_extension_mm+stereo_tower_axis_z()))<0.001,
        "Optical separation includes half of each housing plus the 12-inch tube");
 
 function camera_reference_y_shift_mm(kind) = kind == "pi" ? -11.8 :
@@ -18,15 +19,12 @@ function camera_reference_projection_mm(kind) =
     camera_board_front_y_mm(kind,camera_reference_y_shift_mm(kind))-camera_lens_front_plane_mm(kind);
 
 module camera_station_structure(kind = "pi") {
-    camera_shell(kind);
     if (kind == "pi") {
+        camera_shell(kind);
         camera_bottom_tray(kind);
         camera_lens_inserts_assembly(kind);
         camera_seals_assembly(kind);
-    } else {
-        camera_reference_board(kind);
-        camera_reference_lenses(kind);
-    }
+    } else stereo_case_on_tower();
 }
 module camera_reference_board(kind="pi") {
     b = camera_board_bounds_xz(kind);
@@ -65,9 +63,9 @@ module camera_station_assembly(kind = "pi") {
         color([0.36,0.40,0.44]) camera_carrier_assembly(kind,camera_reference_y_shift_mm(kind));
         color([0.10,0.13,0.16]) camera_lens_inserts_assembly(kind);
         color([0.18,0.18,0.20]) camera_seals_assembly(kind);
-    } else color([0.16,0.55,0.60]) camera_shell(kind);
-    color(kind == "pi" ? [0.14,0.50,0.18] : [0.92,0.70,0.25]) camera_reference_board(kind);
-    camera_reference_lenses(kind);
+        color([0.14,0.50,0.18]) camera_reference_board(kind);
+        camera_reference_lenses(kind);
+    } else stereo_case_on_tower();
 }
 module camera_stack_structure() {
     camera_tower_assembly();

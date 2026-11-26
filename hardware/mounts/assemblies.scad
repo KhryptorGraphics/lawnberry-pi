@@ -176,11 +176,7 @@ module camera_station_exploded(kind="pi") {
             }
         }
     } else {
-        color(c_print) camera_shell(kind);
-        translate([0,70,0]) {
-            color([0.92,0.70,0.25]) camera_reference_board(kind);
-            camera_reference_lenses(kind);
-        }
+        stereo_case_view(true);
     }
 }
 module camera_stack_close() {
@@ -266,7 +262,6 @@ else if (assembly == "camera") camera_station_assembly("pi");
 else if (assembly == "camera_stack") camera_stack_close();
 else if (assembly == "camera_pi_exploded") camera_station_exploded("pi");
 else if (assembly == "camera_stereo_exploded") camera_station_exploded("stereo");
-else if (assembly == "stereo_case") stereo_case_view();
-else if (assembly == "stereo_case_exploded") stereo_case_view(true);
+else if (assembly == "stereo_case") stereo_case_on_tower();
 else if (assembly == "sensor") { color(c_frame) camera_foot(); color(c_print) sensor_carrier_placed(); }
 else assert(false,"Unknown assembly");
