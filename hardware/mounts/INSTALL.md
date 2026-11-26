@@ -254,8 +254,8 @@ move together.
 Print one `camera_tower_base`, N `camera_tower_segment` parts, one `camera_tower_backing` drilling
 template, one `camera_tower_extension` and one `camera_tower_cap`. Print the Pi service set:
 `camera_pi_housing`, `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer`, its lens insert
-and gaskets. For the ELP stereo station, print **only `camera_stereo_housing`**; the old stereo
-tray, cassette, retainer, inserts and gaskets belong to the superseded 180 mm housing.
+and gaskets. For the ELP tower station, print **`camera_stereo_tower_housing`**; the old stereo
+tray, cassette, retainer, inserts and gaskets are not used. For a camera-only enclosure, see below.
 
 Supply a measured ≥2 mm metal backing strip, six M5 wall bolts/nuts, two M5 foot bolts through
 foot/tongue/8 mm sandwich layer, and four M4 bolts/nuts at each tower flange joint. The Pi tray
@@ -340,6 +340,21 @@ The tower seals and roof do not establish an IP rating, rain-tightness or fog re
 ingress, condensation, vibration and optical performance physically. The ELP listing specifies 90°
 HOV; CAD clearance does not prove no vignetting.
 
+### Standalone ELP camera case
+
+Print `camera_stereo_housing.stl` and `camera_stereo_rear_cover.stl` in ASA or PETG, using their
+exported face-down orientations. The case is **87.2 × 21.9 × 19.8 mm** with the lid on, not counting
+the lens tips. There is no tower flange or bracket.
+
+1. Feed the board in from the rear, lenses first, and press on the PCB near the bases until both
+   plastic bases seat between the spring fingers. Never press on the glass. Both bores are Ø10.2 mm
+   at 60 mm spacing; the lens tips are nominally 0.5 mm proud.
+2. Plug in the cable and lay it in the 13 × 8 mm edge opening before closing. Press the cover
+   until both catches engage. Depress the catches through the end windows to release the cover.
+
+The seats assume **14 × 13 × 3 mm** lens bases. Check the real bases, connector envelope and component
+keepouts before forcing the first print. The cable opening and release windows are not water seals.
+
 ## 8. Camera, sensors, antenna
 
 Use the Pi bottom-loading instructions and compact stereo rear-loading instructions in §7.
@@ -347,7 +362,8 @@ Use the Pi bottom-loading instructions and compact stereo rear-loading instructi
 
 | Part | Where | Notes |
 |---|---|---|
-| `camera_pi_housing` / `camera_stereo_housing` | Pi at lower station; compact stereo above the extension | Pi uses its tray/cassette/retainer; stereo camera snaps into the 92 × 30 × 34 mm body through the rear slot. CSI for Pi; USB for stereo. |
+| `camera_pi_housing` / `camera_stereo_tower_housing` | Pi at lower station; stereo above the extension | Pi uses its tray/cassette/retainer; stereo snaps into the tower housing. |
+| `camera_stereo_housing` / `camera_stereo_rear_cover` | Standalone camera | Body and snap cover only; not for the tower joint. |
 | `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: inside the enclosure on a utility sled | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
 | `antenna_deck` | Highest practical point with a clear sky view — behind/above the seat or on a mast | Strap the antenna through the edge slots; add a ≥100 mm metal ground plane under a patch antenna. Keep the RTK antenna away from the engine ignition lead |
 

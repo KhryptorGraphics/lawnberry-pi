@@ -16,6 +16,7 @@ use <sensor_carrier.scad>
 use <camera_tower.scad>
 use <arm_support.scad>
 use <camera_stack.scad>
+use <stereo_camera_case.scad>
 use <servo_pushrod_adapter.scad>
 check = "body_lid";
 contact_station = 0;
@@ -872,4 +873,6 @@ else if(check == "servo_adapter_washer_land_contact") intersection() {
 else if(check == "sensor_pitch") {
     for(a=[60,90,120]) intersection() { camera_foot(); sensor_carrier_placed(a); }
 }
+else if(check == "stereo_case_clearance") stereo_case_clearance();
+else if(check == "stereo_case_catch") stereo_case_catch(contact_station == 0 ? -1 : 1);
 else assert(false,"Unknown geometry check");

@@ -541,7 +541,7 @@ else if (camera_part == "pi_rim_gasket") camera_rim_gasket_print("pi");
 else if (camera_part == "pi_lens_gauge") camera_lens_fit_gauge("pi");
 else if (camera_part == "pi_tile_fit_kit") camera_lens_tile_fit_kit("pi");
 else if (camera_part == "pi_groove_pad_kit") camera_groove_pad_kit("pi");
-else if (camera_part == "stereo_housing") camera_shell_print("stereo");
+else if (camera_part == "stereo_tower_housing") camera_shell_print("stereo");
 else if (camera_part == "stereo_bottom") camera_tray_print("stereo");
 else if (camera_part == "stereo_carrier") camera_stereo_carrier_print();
 else if (camera_part == "stereo_retainer") camera_retainer_print("stereo");

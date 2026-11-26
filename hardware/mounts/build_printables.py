@@ -90,11 +90,13 @@ PARTS = [
             "pi_lens_gauge",
             "pi_tile_fit_kit",
             "pi_groove_pad_kit",
-            "stereo_housing",
+            "stereo_tower_housing",
             "stereo_lens_gauge",
             "foot",
         )
     ],
+    ("camera_stereo_housing", "stereo_camera_case", {"case_part": "body"}),
+    ("camera_stereo_rear_cover", "stereo_camera_case", {"case_part": "lid"}),
     *[
         (f"servo_adapter_{piece}", "servo_pushrod_adapter", {"adapter_part": piece})
         for piece in ("right", "left", "gauge")
@@ -126,6 +128,8 @@ VIEWS = [
     ("camera_stack", "camera_stack", "0,0,0,70,0,-35,0", True),
     ("camera_pi_exploded", "camera_pi_exploded", "0,0,0,65,0,-35,0", True),
     ("camera_stereo_exploded", "camera_stereo_exploded", "0,0,0,65,0,-35,0", True),
+    ("stereo_case", "stereo_case", "0,0,0,142,0,24,0", True),
+    ("stereo_case_exploded", "stereo_case_exploded", "0,0,0,53,0,26,0", True),
     ("sensor_tilt", "sensor", "0,0,0,60,0,-35,0", True),
     ("servo_adapter", "servo_adapter", "0,0,0,70,0,35,0", True),
 ]
@@ -202,6 +206,7 @@ CHECKS = [
     "camera_stereo_barrel_clearance",
     "camera_stereo_base_pocket_clearance",
     "camera_stereo_rear_slot_clearance",
+    "stereo_case_clearance",
     "camera_material_gauges",
     "sensor_pitch",
     "arm_servo_registration",
@@ -222,6 +227,7 @@ CONTACT_CHECKS = [
     *(("clamp_insert_grip", index) for index in range(CLAMP_INSERT_COUNT)),
     *(("camera_bottom_nut_land_contact", index) for index in range(4)),
     *(("camera_stereo_snap_engagement", index) for index in range(2)),
+    *(("stereo_case_catch", index) for index in range(2)),
     *(("camera_carrier_nut_land_contact", index) for index in range(2)),
     *(("camera_flange_land_contact", index) for index in range(16)),
     *(("camera_floor_gasket_contact", index) for index in range(2)),

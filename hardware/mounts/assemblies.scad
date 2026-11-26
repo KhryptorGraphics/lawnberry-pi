@@ -15,6 +15,7 @@ use <estop_contact_cover.scad>
 use <camera_mount.scad>
 use <servo_pushrod_adapter.scad>
 use <camera_stack.scad>
+use <stereo_camera_case.scad>
 use <sensor_carrier.scad>
 use <arm_support.scad>
 assembly = "steering_arms";
@@ -265,5 +266,7 @@ else if (assembly == "camera") camera_station_assembly("pi");
 else if (assembly == "camera_stack") camera_stack_close();
 else if (assembly == "camera_pi_exploded") camera_station_exploded("pi");
 else if (assembly == "camera_stereo_exploded") camera_station_exploded("stereo");
+else if (assembly == "stereo_case") stereo_case_view();
+else if (assembly == "stereo_case_exploded") stereo_case_view(true);
 else if (assembly == "sensor") { color(c_frame) camera_foot(); color(c_print) sensor_carrier_placed(); }
 else assert(false,"Unknown assembly");
