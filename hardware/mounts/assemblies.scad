@@ -16,6 +16,7 @@ use <camera_mount.scad>
 use <servo_pushrod_adapter.scad>
 use <camera_stack.scad>
 use <stereo_camera_case.scad>
+use <pi_camera_case.scad>
 use <sensor_carrier.scad>
 use <arm_support.scad>
 assembly = "steering_arms";
@@ -155,30 +156,6 @@ module steering_assembly() {
     for(side=[-1,1]) ref_clamp_pivot_pin(side);
     color(c_print) steering_linkages();
 }
-// Pi is shown in its bottom-service stack; the stereo board is pulled back along +Y
-// to expose the rear-loading snap seats in the integrated ELP housing.
-// These are assembly views, not print geometry.
-module camera_station_exploded(kind="pi") {
-    if (kind == "pi") {
-        ports = [0:len(camera_insert_centres(kind))-1];
-        color(c_print) camera_shell(kind);
-        color([0.18,0.18,0.20]) translate([0,0,-50]) camera_floor_gasket(kind);
-        translate([0,0,-105]) {
-            color(c_blue) camera_bottom_tray(kind);
-            color([0.36,0.40,0.44]) camera_carrier_assembly(kind,camera_reference_y_shift_mm(kind));
-            color([0.14,0.50,0.18]) camera_reference_board(kind);
-            camera_reference_lenses(kind);
-            color([0.18,0.18,0.20]) translate([0,-10,0]) camera_face_gasket(kind);
-            for (i = ports) {
-                color([0.18,0.18,0.20]) translate([0,-22,0]) camera_insert_gasket(kind,i);
-                color([0.30,0.30,0.32]) translate([0,-34,0]) camera_lens_rim_gasket(kind,i);
-                color([0.10,0.13,0.16]) translate([0,-48,0]) camera_lens_insert(kind,i);
-            }
-        }
-    } else {
-        stereo_case_view(true);
-    }
-}
 module camera_stack_close() {
     translate([0,-tower_y,-camera_lower_z()])
         intersection() {
@@ -258,10 +235,10 @@ else if (assembly == "enclosure") {
     color(c_frame) translate([0,0,45]) enclosure_lid_closed();
 }
 else if (assembly == "estop") { color(c_print) estop_bracket(); color(c_blue) estop_cover_placed(); }
-else if (assembly == "camera") camera_station_assembly("pi");
+else if (assembly == "camera") pi_station_view();
 else if (assembly == "camera_stack") camera_stack_close();
-else if (assembly == "camera_pi_exploded") camera_station_exploded("pi");
-else if (assembly == "camera_stereo_exploded") camera_station_exploded("stereo");
+else if (assembly == "camera_pi_exploded") pi_station_view(true);
+else if (assembly == "camera_stereo_exploded") stereo_case_on_tower(true);
 else if (assembly == "stereo_case") stereo_case_on_tower();
 else if (assembly == "sensor") { color(c_frame) camera_foot(); color(c_print) sensor_carrier_placed(); }
 else assert(false,"Unknown assembly");

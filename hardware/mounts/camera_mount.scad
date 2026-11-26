@@ -1,12 +1,10 @@
-// Rear-loaded stereo housing with an integrated front aperture and snap-in lens-base seats.
-// ELP listing: 80x16.5 mm PCB, dual M9 lenses, 90-degree HOV. FDM ASA; no ingress rating.
-// User measurements: 60 mm lens-axis spacing, 12.7 mm board-to-lens-tip projection,
-// and approximately 8.13 mm barrel diameter. Verify the first print against the actual camera.
-// PCB thickness remains a 0.6-3.0 mm fit capacity; snap force and corner clearance are not qualified.
-// Pi camera still uses its bottom-loaded service set and opaque lens insert.
+// Shared ELP lens dimensions and sensor foot. Current printable camera
+// enclosures are defined in pi_camera_case.scad and stereo_camera_case.scad.
+// ELP listing PCB: 80 × 16.5 mm; baseline, projection and barrel OD are user measurements.
+// The lens-base envelope is estimated and needs a first-article fit check.
 include <enclosure_common.scad>
 use <camera_tower.scad>
-camera_part = "pi_housing";
+camera_part = "foot";
 camera_hinge_gap = 8.6;             // sensor foot interface, unchanged
 camera_wall_mm = 3;
 camera_front_y_mm = -105;
@@ -529,17 +527,5 @@ module camera_rim_gasket_print(kind="pi",index=0) {
     translate([0,0,-camera_lens_rim_seal_y_mm(kind)]) rotate([90,0,0]) camera_lens_rim_gasket(kind,index);
 }
 
-if (camera_part == "pi_housing") camera_shell_print("pi");
-else if (camera_part == "pi_bottom") camera_tray_print("pi");
-else if (camera_part == "pi_carrier") camera_pi_carrier_print();
-else if (camera_part == "pi_retainer") camera_retainer_print("pi");
-else if (camera_part == "pi_lens_insert") camera_insert_print("pi");
-else if (camera_part == "pi_face_gasket") camera_face_gasket_print("pi");
-else if (camera_part == "pi_floor_gasket") camera_floor_gasket_print("pi");
-else if (camera_part == "pi_insert_gasket") camera_insert_gasket_print("pi");
-else if (camera_part == "pi_rim_gasket") camera_rim_gasket_print("pi");
-else if (camera_part == "pi_lens_gauge") camera_lens_fit_gauge("pi");
-else if (camera_part == "pi_tile_fit_kit") camera_lens_tile_fit_kit("pi");
-else if (camera_part == "pi_groove_pad_kit") camera_groove_pad_kit("pi");
-else if (camera_part == "foot") camera_foot();
+if (camera_part == "foot") camera_foot();
 else assert(false,"Unknown camera_part");

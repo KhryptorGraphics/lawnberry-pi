@@ -44,7 +44,7 @@ but mower clearance and load capacity remain unverified.
 | E-stop rail U-bolts | Selected BOM 40 mm inside + 8 mm leg = 48 mm centre pitch, printed Ø9. Used only by the E-stop fixture; the 76.2 × 38.1 mm rail remains unverified. |
 | E-stop HB2-ES545 | Listing drawing: Ø22 panel opening, Ø40 mushroom, 42 mm rear projection, 30 × 29 mm contact envelope. Print bore Ø22.5; 3 mm panel is a design choice, not a vendor maximum thickness. No guessed anti-rotation notch. |
 | Pi 5 | Official reference drawing: **85 × 56 mm PCB**, **58 × 49 mm** mounting pitch, 3.5 mm edge offsets, Ø2.7 PCB holes. Tray uses M2.5 with Ø2.9 through-bores. Pattern centre is offset 10 mm from board centre. |
-| Camera Module v2.1 | Official drawing: **23.862 × 25 mm** PCB with R2 corners, Ø2.2 holes at (2,2), (14.5,2), (2,23), (14.5,23), **8.5 mm square** lens housing. The PCB is held by its edges in a groove cassette, not by those holes; the open right (CSI) edge is never bent over a lip. PCB thickness, barrel diameter and lens projection are **unknown**: the cassette carries 0.6–3.0 mm PCB-thickness and 2.2–24 mm projection **capacities**, not measurements. |
+| Camera Module v2.1 | Official drawing: **23.862 × 25 mm** PCB with R2 corners, Ø2.2 holes at (2,2), (14.5,2), (2,23), (14.5,23), and **8.5 mm square** lens housing. The front plate locates on the four holes. Verify lens projection and component clearance on the actual board. |
 | ELP stereo board | Amazon listing for **B0CCXRVV48**: **80 × 16.5 mm** PCB, dual M9 lenses, 90° HOV. User measured **60 mm** lens-axis spacing, **12.7 mm** PCB-to-lens-tip projection, and about **8.13 mm** barrel OD. Front openings are Ø10.2 mm; target lens projection is 0.5 mm. The **14 × 13 × 3 mm** lens-base envelope is only a photo-derived estimate; PCB thickness and component keepouts remain unverified. |
 | Opto relays | The linked product images show **one relay/channel per PCB**. Two 2-packs provide four boards, of which starter/PTO/watchdog use three. Four separate stack levels are retained; no channel is deleted. Board outline/hole pitch remains unverified. |
 | Other electronics/sensors | Carrier SKU, outline, terminals and mounting patterns are not established for the bought PCA9685, buck, watchdog perfboard, ZED-F9P, BNO085, VL53L0X/BME280/INA3221 carriers or antenna. Sleds and sensor blanks are explicitly drill-to-fit. |
@@ -102,15 +102,11 @@ CAD files. Never print an assembly view as one fused part.
 | `enclosure_body`, `enclosure_lid`, `electronics_tray` | 1 each | Tall serviceable electronics box with an integral rear hitch tongue; common dimensions in `enclosure_common.scad`. |
 | `hitch_gauge` | 1 first | Small coupon for the enclosure tongue's hitch hole. The 20 mm hole in that tongue remains unverified; measure before printing the body. |
 | `camera_tower_base`, `camera_tower_segment`, `camera_tower_backing` | 1 base, N segments, 1 backing | Hollow column below the lower camera; N and length derive from the lower lens datum `tower_height`. Backing is a drilling template for a metal strip. |
-| `camera_tower_extension`, `camera_tower_cap` | 1 each | Exact 304.8 mm flange-to-flange tube above the Pi housing; closed terminal cap above the stereo housing. No cap cable slit or camera-foot mount. |
+| `camera_tower_cap` | 1 | Existing closed terminal cap above the integrated stereo tower. |
 | `relay_board_sled` | 4 | One single-channel PCB per deck; four M3 stack columns. |
 | `utility_board_sled` | 2 | PCA9685/buck/watchdog and small internal carriers; four columns outside Pi footprint. |
-| `camera_pi_housing` | 1 | Pi bottom-loaded shell, printed on its rear flange. |
-| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | ELP snap-in case with six M3 cover screws and a 2 mm cord gasket. Nominal body outline 100 × 26 mm; print bounds including feet and lugs: body 100 × 37.6 × 18.2 mm, cover 100 × 36.0 × 5.9 mm. |
-| `camera_stereo_tower_housing` | 1 | Adapter fits the existing 70 × 70 mm tower joint. Two bottom M4 bolts mount the sealed case without piercing it. |
-| `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer` | 1 each | Pi-only service tray, groove cassette and removable board retainer. |
-| `camera_pi_lens_insert` and Pi gaskets | 1 each | Pi-only opaque aperture insert and seals. |
-| `camera_pi_lens_gauge`, `camera_pi_tile_fit_kit`, `camera_pi_groove_pad_kit` | Optional | Pi-only bore, alignment and groove-shim coupons. |
+| `camera_pi_housing`, `camera_pi_front_cover` | 1 each | Lower mast bay, with a gasketed front plate carrying the Pi Camera 2 board. CSI routes through the mast. |
+| `camera_stereo_housing`, `camera_stereo_rear_cover` | 1 each | Integrated upper tower, adapter and snap-in ELP bay in one **100 × 353.8 × 105 mm** body print; separate six-screw gasketed rear cover. |
 | `camera_foot`, `sensor_carrier` | As needed | Sensor-only tilt foot and drill-to-fit backplate; neither camera uses this foot. |
 | `antenna_deck` | 1 if needed | 120 mm deck with edge straps/M4 mounting; optional metal ground plane. |
 | `equipment_saddle` | As needed | Two-strap platform for housed automotive relays/inline fuse holders. |
@@ -251,9 +247,9 @@ qualified. A valid mesh or successful hand fit is not a strength certification.
 
 ## Camera tower
 
-The stack order is **base → lower mast segments → enclosed Pi Camera Module 2 → 304.8 mm
-(12 in) extension → compact ELP stereo camera → closed terminal mast cap**. Both optical axes
-point toward −Y; the modeled vertical separation is **368.8 mm**.
+The stack is **base → lower mast segments → Pi Camera 2 bay → integrated upper ELP tower and bay
+→ terminal cap**. The upper print replaces the separate extension and adapter. Both optical axes
+face −Y and remain **368.8 mm** apart vertically.
 ### Height and structural limits
 
 `tower_height` is the lower Pi lens-centre datum, **900 mm by default**, not the cap or a tilt-foot
@@ -271,11 +267,9 @@ from actual grip and nut engagement; neither camera is attached by cap-roof foot
 
 ### Camera installation
 
-The Pi station retains its bottom-service design: slide its board into the groove cassette, install
-the retainer, fit the lens insert and gaskets, then fasten the tray to the shell.
-Its cassette's top/bottom grooves accept a 0.6–3.0 mm PCB-plus-pad stack with 0.8 mm edge
-engagement; fore/aft adjustment is −11.8…+10 mm. The tray remains retained by four M3 shell
-fixings. These Pi details do not apply to the rear-loaded stereo board.
+The Pi board screws to the back of its removable front lens plate using the vendor hole pattern.
+Four M3 cover screws compress a 1.5 mm silicone-cord gasket. A dedicated internal passage takes
+the CSI ribbon into the mast.
 
 Load the ELP board lens-first through the back of the camera case. Spring fingers grip the lens
 bases; the retained cover backs up the board. The two Ø10.2 mm apertures are 60 mm apart and the
@@ -283,10 +277,9 @@ lens tips are nominally 0.5 mm proud. Verify the estimated 14 × 13 × 3 mm base
 Seal the cover with silicone cord and the cable port with a split grommet. Seal around the lens
 barrels without touching the glass. See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
 
-The sealed case bolts to the adapter from below. The adapter carries the existing tower flanges,
-spigot and cap; the case can be removed without unstacking the mast or opening its gasket joint.
-The cable passes from its grommet into the adapter's side opening and down the tower. The Pi
-housing retains its separate 30 × 50 mm cable port.
+The ELP bay and its upper mast are fused. The cover and camera are rear-serviceable; no adapter
+bolts or split at the former 304.8 mm extension joint remain. The USB cable enters a side port
+in the upper mast from the rear-cover grommet.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:
@@ -299,10 +292,9 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) records the full `build_printables.py` run for the current
-stereo case: 66 meshes, 82 clearance checks and 75 contact checks passed. CAD checks do not
-qualify physical snap fit, electrical performance, ingress protection or structural strength.
-See [installation steps and bottom-exploded views](INSTALL.md#7-camera-tower).
+[`validation.json`](validation.json) is the last full CAD-suite snapshot. This integrated
+revision was verified with its camera-specific mesh and fit checks; see the
+[installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
 
 ## Actuation and E-stop installation
 

@@ -4,7 +4,7 @@
 include <enclosure_common.scad>
 use <camera_mount.scad>
 use <camera_tower.scad>
-case_part = "body"; // body | lid | adapter | assembled | exploded
+case_part = "body"; // body | lid | assembled | exploded
 $fn = 90;
 
 board = camera_board_outline_mm("stereo");
@@ -25,13 +25,7 @@ cover_boss_t = cover_insert_depth+2;
 cover_boss_r = 3.5;
 cable_port = 12.5;      // low-profile sealed split grommet, not a bare open slot
 cable_y = 0;
-mount_pitch = 68;
-mount_z = 12;
-mount_depth = 6.6;
-mount_foot = [10, mount_depth+0.2, 12];
-tower_case_front_y = -62;
-deck_h = stereo_tower_axis_z() - outer[1]/2 - mount_depth;
-mount_y = tower_case_front_y + mount_z;
+tower_case_front_y = -70;
 board_z = camera_stereo_projection() - camera_stereo_lens_proud();
 seat_z = board_z - camera_stereo_base_depth();
 board_t_max = camera_pcb_thickness_capacity_mm()[1];
@@ -69,11 +63,6 @@ module base_fingers() {
     }
 }
 
-module case_mount_feet() {
-    for (x=[-mount_pitch/2,mount_pitch/2])
-        translate([x-mount_foot[0]/2,outer[1]/2-0.2,mount_z-mount_foot[2]/2])
-            cube(mount_foot);
-}
 
 module case_body() {
     difference() {
@@ -87,7 +76,6 @@ module case_body() {
                 centered_box([base[0]+0.5,base[1]+0.5,seat_z-face+0.02],face-0.02);
                 base_fingers();
             }
-            case_mount_feet();
             // Short rear lugs carry the insert; sloped roots avoid full-depth ribs
             // and support the lugs when the lens face is on the print bed.
             for (p=cover_mid_bolts) {
@@ -108,9 +96,6 @@ module case_body() {
         for (p=cover_bolts)
             translate([p[0],p[1],back_z-cover_insert_depth])
                 cylinder(d=cover_insert_pilot,h=cover_insert_depth+0.1);
-        for (x=[-mount_pitch/2,mount_pitch/2])
-            translate([x,outer[1]/2+mount_depth+0.02,mount_z]) rotate([90,0,0])
-                cylinder(d=5.2,h=5.7); // match two 5 mm M4 heat-set inserts
         lens_locations() translate([0,0,-0.1])
             cylinder(d=camera_stereo_aperture_d(),h=seat_z+0.2);
         // No uncovered cable slot or catch windows in the case walls.
@@ -169,44 +154,57 @@ module stereo_case_clearance() union() {
     }
 }
 
-// Captive between the stock extension and cap. The camera unbolts from the
-// two forward arms without disturbing either mast joint or the cover seal.
-module stereo_tower_adapter() {
+// One uninterrupted upper tower: lower Pi spigot socket to terminal cap spigot.
+module stereo_tower_spine() {
     h = camera_stereo_housing_h_mm;
     difference() {
         union() {
-            tower_joint_flange();
-            tower_tube(h);
+            translate([0,0,-camera_extension_mm]) {
+                tower_joint_flange();
+                tower_tube(camera_extension_mm+h);
+            }
             translate([0,0,h-tower_flange_t]) tower_joint_flange();
             translate([0,0,h]) tower_spigot();
-            for (s=[-1,1]) scale([s,1,1]) hull() {
-                translate([24,-35,0]) cube([10,4,deck_h]);
-                translate([mount_pitch/2-6,mount_y-6,0]) cube([12,12,deck_h]);
+            for (s=[-1,1]) scale([s,1,1]) {
+                hull() {
+                    translate([20,-25.1,1]) cube([7,3,8.5]);
+                    translate([30,tower_case_front_y+4.5,8]) cube([10,9,1.5]);
+                }
+                // Tie into the solid case wall below its sealed cavity.
+                translate([30,tower_case_front_y+4.6,9.3]) cube([10,8.6,2.8]);
             }
         }
-        // Connector opening below the upper flange, into the original hollow spine.
         translate([-11,-26,15]) cube([22,12,13]);
-        for (x=[-mount_pitch/2,mount_pitch/2])
-            translate([x,mount_y,-0.1]) cylinder(d=m4_clear,h=deck_h+0.2);
     }
+}
+
+module stereo_case_pose() {
+    translate([0,tower_case_front_y,stereo_tower_axis_z()])
+        rotate([-90,0,0]) children();
+}
+
+module stereo_integrated_body() {
+    stereo_tower_spine();
+    stereo_case_pose() case_body();
 }
 
 module stereo_case_on_tower(exploded=false) {
-    color("#737e83") stereo_tower_adapter();
-    translate([0,tower_case_front_y,stereo_tower_axis_z()])
-        rotate([-90,0,0]) stereo_case_view(exploded);
+    color("#737e83") stereo_tower_spine();
+    stereo_case_pose() stereo_case_view(exploded);
 }
 
 module stereo_mount_clearance() union() {
-    // Ignore only the contact plane at the foot seats.
+    // Exact straight sweeps of the cover, then the board after cover removal.
     intersection() {
-        stereo_tower_adapter();
-        translate([0,tower_case_front_y,stereo_tower_axis_z()+0.02])
-            rotate([-90,0,0]) union() { case_body(); rear_lid(); }
+        stereo_tower_spine();
+        stereo_case_pose() minkowski() {
+            rear_lid();
+            translate([-0.001,-0.001,0]) cube([0.002,0.002,6]);
+        }
     }
-    for (x=[-mount_pitch/2,mount_pitch/2]) intersection() {
-        stereo_tower_adapter();
-        translate([x,mount_y,-1]) cylinder(d=4,h=deck_h+2);
+    intersection() {
+        stereo_tower_spine();
+        stereo_case_pose() centered_box([80,16.5,back_z+4],0);
     }
 }
 
@@ -237,9 +235,9 @@ module stereo_case_snap(index) {
     }
 }
 
-if (case_part == "body") case_body();
+if (case_part == "body")
+    translate([0,0,tower_flange/2]) rotate([-90,0,0]) stereo_integrated_body();
 else if (case_part == "lid") translate([0,0,back_z+cover]) rotate([180,0,0]) rear_lid();
-else if (case_part == "adapter") translate([0,0,tower_flange/2]) rotate([-90,0,0]) stereo_tower_adapter();
 else if (case_part == "assembled") stereo_case_on_tower();
 else if (case_part == "exploded") stereo_case_view(true);
 else assert(false,"Unknown stereo case part");
