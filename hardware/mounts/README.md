@@ -293,9 +293,9 @@ between the bay and mast, but does not confer an IP rating. Qualify ingress and 
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) is the last full-suite snapshot, from before the enclosed
-duct revision. The new prints were checked for duct wall continuity, rigid plug threading,
-and camera interfaces. See the [installation instructions](INSTALL.md#7-camera-tower).
+[`validation.json`](validation.json) records the full enclosed-duct CAD-suite pass:
+54 meshes, 79 clearance checks, and 58 contact checks, including duct wall continuity and
+rigid plug threading. See the [installation instructions](INSTALL.md#7-camera-tower).
 
 ## Actuation and E-stop installation
 
