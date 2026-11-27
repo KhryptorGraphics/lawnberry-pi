@@ -293,8 +293,8 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) contains the full CAD-suite baseline plus a focused
-mesh and fit refresh for the downward USB inlet. See the
+[`validation.json`](validation.json) records the full CAD-suite pass for the downward USB inlet:
+54 meshes, 77 clearance checks, and 58 contact checks. See the
 [installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
 
 ## Actuation and E-stop installation
