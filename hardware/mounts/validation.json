@@ -17,14 +17,14 @@
     "enclosure_lid.scad": "e2ca7ceb5c6a629e1df82487d790f162fc8593b0cc679da1f55be32eb5766790",
     "estop_bracket.scad": "ee007ceb2bf31e109cc799e1b025250d833401b048209d2e2d1f259f8ae0b7b2",
     "estop_contact_cover.scad": "1524aa425ecbe415b1f7f2b09144cb3fdf0c8e4519e523a2a258c5a40438c8f3",
-    "fit_checks.scad": "07834b3b308aeafe45a53d257c4d13e7a5b65401a78880afb2b13f753c5500d0",
+    "fit_checks.scad": "5f98daa93379ff186676d567a1f28b07b49dfc8c0431ed2cde619e81dbf08ddb",
     "hitch_arm_layer.scad": "20b3247669f095e9346de6bcd74de36d2fb1e0c7d2dcb70729aef2decdaa6557",
     "lapbar_four_bolt_clamp.scad": "15aa537465ca80aa638de890f8c17ac1f04fed0494de64ae01a949660ac8bed8",
     "pi_camera_case.scad": "82a1ea906fce18d10a16fee073e5b3a5d0b468883e7a229c45f9f89c27215366",
     "pushrod.scad": "56417f873c82e302a9b715e2e372c6cc43b53f683309c15855cea9d8d4e0ea7e",
     "sensor_carrier.scad": "7ca3da27ecd6e52e6e4166445839d0bf4abc174977433ddaea9bf77993fe4f22",
     "servo_pushrod_adapter.scad": "9c40087f53a80e3d0987d672c254678aee720914ddb1e03a06783ccb3413a334",
-    "stereo_camera_case.scad": "e013b8f21e3e110e39ba276e5a072c87b73faa6f0fc7fcc38abc244df7cd5903",
+    "stereo_camera_case.scad": "deb747bcc41dcdcaa0347a0c8575dd9d0ccfa6969d721c670e7d2ee6018be2ae",
     "throttle_servo_mount.scad": "845323450be95a5295516dcd7c301dc282ef37b328d174f4fda1a6018253686d"
   },
   "parts": {
@@ -1321,7 +1321,7 @@
       }
     },
     "camera_stereo_housing": {
-      "triangles": 6968,
+      "triangles": 7372,
       "connected_solids": 1,
       "watertight": true,
       "consistent_winding": true,
@@ -1342,39 +1342,39 @@
         353.8,
         105.0
       ],
-      "volume_mm3": 462348.846,
-      "stl_sha256": "0ffdb9ef8a86acde8d5429b2eff7c1b335de30835985051d3f2ea6687d2f24e1",
-      "mesh_sha256": "bcaaa2db342763bc4524b07147a516a1b663981486c0d71003776ba1e007f708",
+      "volume_mm3": 465855.376,
+      "stl_sha256": "da9ad25de22456204081c597079bccb1333e41f4a0e3dbb35fbe03848bb2a45b",
+      "mesh_sha256": "df8648a85c2e2711021c3e0f743160f71290df840778a0a9e4555455b7f5bd04",
       "source": "stereo_camera_case.scad",
       "parameters": {
         "case_part": "body"
       }
     },
     "camera_stereo_rear_cover": {
-      "triangles": 3472,
+      "triangles": 3108,
       "connected_solids": 1,
       "watertight": true,
       "consistent_winding": true,
       "bounds_mm": [
         [
           -50.0,
-          -17.997867584228516,
+          -19.997867584228516,
           3.814697322468419e-07
         ],
         [
           50.0,
-          17.997867584228516,
+          19.997867584228516,
           5.900000095367432
         ]
       ],
       "size_mm": [
         100.0,
-        35.996,
+        39.996,
         5.9
       ],
-      "volume_mm3": 7951.311,
-      "stl_sha256": "aa9fc25707e1a8bb456c04afc29cd48cfba39ca863d9ef210248cbf8fdd32228",
-      "mesh_sha256": "f26f597504d603438f2c83fdbcb7da7c121f76e998d35533ebe4cf3c9b04d1c7",
+      "volume_mm3": 9623.691,
+      "stl_sha256": "b7f1af08e6e32869ce13ac6a0e2d6b762bdd7b0108078d9468dd56f27638af9f",
+      "mesh_sha256": "a1bf63f2d771c378eaf35d9c5241302a972363ab517529a963941804b500992c",
       "source": "stereo_camera_case.scad",
       "parameters": {
         "case_part": "lid"
@@ -1716,11 +1716,11 @@
     },
     "camera_stereo_housing": {
       "path": "3mf/camera_stereo_housing.3mf",
-      "sha256": "ed2587b1f07d5aca0f898f038e86338a25b0522aa053324552a195461ebaa005"
+      "sha256": "472d6d7e19d0b7f1279f30703bf4f19f2d981bc77ef239f74669b26a3888e55f"
     },
     "camera_stereo_rear_cover": {
       "path": "3mf/camera_stereo_rear_cover.3mf",
-      "sha256": "c90c8a7d589aa96f93ae77a33ad44cbb3c73e12c27e6e9f081bf2ea5ab26ba63"
+      "sha256": "095f2a389b0d8d67811e844492b204473dab4ea7d60560b3a8ad19d1339c2187"
     },
     "camera_tower_backing": {
       "path": "3mf/camera_tower_backing.3mf",
@@ -1936,6 +1936,7 @@
     "stereo_cover_bore_clearance",
     "stereo_seal_land_check",
     "stereo_case_clearance",
+    "stereo_usb_plug_clearance",
     "stereo_cable_clearance",
     "sensor_pitch",
     "arm_servo_registration",

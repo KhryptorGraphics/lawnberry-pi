@@ -285,8 +285,8 @@ validate mounting strength and engine-speed vibration before operation, and insp
 1. With the box open, put the metal backing strip inside the +Y wall and the base flange outside.
    Fit six M5 wall bolts and two M5 foot bolts through the tongue and sandwich layer.
 2. Thread the larger USB plug down through the open mast. Bring the camera-end connector out
-   through the upper section's 22 × 13 mm side opening. Feed the Pi CSI ribbon separately through
-   its 20 × 8 mm passage. Check real connector sizes and bend radii before closing the mast.
+   through the upper mast's **Ø16 mm entry below the brace**, leaving a drip loop. Feed the Pi CSI
+   ribbon separately through its 20 × 8 mm passage. Check connector sizes and bend radii first.
 3. Fit the Pi housing, combined upper stereo tower, then terminal cap. Fit four M4 fasteners per
    flange. Keep wiring and service slack clear of the spigots and bolt shafts.
 4. Seal tower joints and the electronics-box entry with removable gaskets or compatible sealant.
@@ -316,21 +316,21 @@ For the ELP stereo, install the matching heat-set inserts before loading the boa
 | Rear cover | Six M3 × 8 mm bolts, washers, and matching 5 mm long M3 inserts (Ø4.0 pilot) |
 | Case to tower | No screws: the case, gussets and upper tube are one solid |
 | Cover seal | Closed loop of 2 mm silicone cord in the 2.7 × 1.55 mm groove |
-| Cable seal | Split grommet sized to the cable and Ø12.5 mm bore in the 3.2 mm plate; ≤4 mm rear and ≤2 mm inner projection |
+| Cable seals | Split grommet for the Ø16 mm mast entry; removable split seal around the lead at the 14 × 9.6 mm underside opening |
 
-1. Insert the camera from the rear, lenses first. Press the board by the lens bases until the spring
+1. Insert the camera from the rear, lenses first and USB socket facing down. Press the board by the lens bases until the spring
    fingers grip both plastic bases and the barrels seat through the openings. The holes are **Ø10.2 mm**
    at **60 mm** spacing; the nominal protrusion is **0.5 mm**. Never press on the glass.
-2. Route the cable through the cover and fit the split grommet, then connect it to the camera.
-   Fit the joined silicone cord, then tighten the six bolts evenly, alternating sides. The two
-   short midpoint lugs compress the long edges; all screw holes stay outside the gasket loop.
-   Confirm the screws don't bottom out and the cover sits flat around the full perimeter. If a
-   moulded plug won't pass through the bare cover bore, choose a smaller-ended compatible cable
-   or fit the grommet to a field-terminated lead. Don't drill into the gasket track.
+2. Feed the camera-end plug **up from below**, at the midpoint of the housing. Slide it
+   straight into the board's downward-facing socket. The passage fits a **12 × 8 mm** rigid
+   plug envelope; measure the actual overmold before printing. Fit the joined silicone
+   cord and tighten the six rear bolts evenly, alternating sides. The midpoint lugs clamp
+   the long edges; all screw holes remain outside the gasket loop.
+   Fit the cable seals after threading, and anchor the drip loop without loading the socket.
 3. Seal the front barrel gaps with removable, electronics-compatible sealant, clear of the glass
-   and focus threads. To service the camera, remove the rear screws with a short driver, move the
-   cover rearward to clear its stops, and slide it sideways on the cable slack. Disconnect the
-   connector and withdraw the board from the rear. Leak-test unpowered; no IP rating is asserted.
+   and focus threads. To service the camera, release the underside cable seal and pull the plug
+   straight down. Remove the rear cover with a short driver and withdraw the board from the rear.
+   Leak-test unpowered; no IP rating is asserted.
 
 First articles: verify actual lens-base geometry, snap retention, cover insert fit, cable routing,
 and the image from each camera. Do not force a jammed board or a tight tower socket.

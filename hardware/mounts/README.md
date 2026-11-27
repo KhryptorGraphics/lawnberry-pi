@@ -274,12 +274,13 @@ the CSI ribbon into the mast.
 Load the ELP board lens-first through the back of the camera case. Spring fingers grip the lens
 bases; the retained cover backs up the board. The two Ø10.2 mm apertures are 60 mm apart and the
 lens tips are nominally 0.5 mm proud. Verify the estimated 14 × 13 × 3 mm bases before fitting.
-Seal the cover with silicone cord and the cable port with a split grommet. Seal around the lens
-barrels without touching the glass. See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
+Seal the cover with silicone cord and seal around the lens barrels without touching the glass.
+See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
 
-The ELP bay and its upper mast are fused. A wide tapered buttress ties the floor of the bay to
-the mast wall. The cover and camera remain rear-serviceable; the USB cable enters the upper
-mast through the side port from the rear-cover grommet.
+The ELP bay and its upper mast are fused by a wide tapered buttress. The board's USB socket
+faces down at the midpoint of the long edge. A straight underside passage accepts a nominal
+**12 × 8 mm** plug envelope; the lead loops into a **Ø16 mm** mast entry below the brace.
+The rear cover stays removable and has no cable penetration. Measure the actual plug first.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:
@@ -292,8 +293,8 @@ fog resistance. Qualify ingress, condensation, optical reflections and vibration
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) records the full CAD-suite run for the reinforced stereo
-housing: 54 meshes, 76 clearance checks, and 58 contact checks. See the
+[`validation.json`](validation.json) contains the full CAD-suite baseline plus a focused
+mesh and fit refresh for the downward USB inlet. See the
 [installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
 
 ## Actuation and E-stop installation

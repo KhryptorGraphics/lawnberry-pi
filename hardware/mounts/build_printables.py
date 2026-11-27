@@ -187,6 +187,7 @@ CHECKS = [
     "stereo_cover_bore_clearance",
     "stereo_seal_land_check",
     "stereo_case_clearance",
+    "stereo_usb_plug_clearance",
     "stereo_cable_clearance",
     "sensor_pitch",
     "arm_servo_registration",
