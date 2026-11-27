@@ -693,4 +693,6 @@ else if(check == "pi_seal_land_check") pi_seal_land_check();
 else if(check == "pi_ribbon_clearance") pi_ribbon_clearance();
 else if(check == "stereo_cable_clearance") stereo_cable_clearance();
 else if(check == "stereo_usb_plug_clearance") stereo_usb_plug_clearance();
+else if(check == "stereo_usb_thread_clearance") stereo_usb_thread_clearance();
+else if(check == "stereo_usb_duct_wall_check") stereo_usb_duct_wall_check();
 else assert(false,"Unknown geometry check");

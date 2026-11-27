@@ -14,16 +14,15 @@ inner = board + [1,1];
 outer = [100,30]; // wider short axis preserves the rear seal around the USB socket recess
 corner = 3;
 gasket_inner = [82,22.5];
-gasket_outer = gasket_inner + 2*[2.7,2.7]; // continuous groove for 2 mm silicone cord
 gasket_depth = 1.55;
 // Keep the screws outside the sealing loop, including the insert pilot radius.
-cover_mid_bolts = [[0,-16.5],[0,16.5]];
+cover_mid_bolts = [[0,-16.5],[0,42.5]];
 cover_bolts = concat([for (x=[-46.5,46.5],y=[-7.5,7.5]) [x,y]],cover_mid_bolts);
 cover_insert_pilot = 4; // match a 5 mm M3 heat-set insert and test pilot on scrap
 cover_insert_depth = 5.5;
 cover_boss_t = cover_insert_depth+2;
 cover_boss_r = 3.5;
-cable_port = 16; // mast entry for a split grommet; the rear cover no longer carries USB
+cable_port = 16; // enclosed throat into the mast
 tower_case_front_y = -70;
 board_z = camera_stereo_projection() - camera_stereo_lens_proud();
 seat_z = board_z - camera_stereo_base_depth();
@@ -34,9 +33,17 @@ back_z = board_z + board_t_max + 3;
 usb_plug_w = 12;
 usb_plug_t = 8;
 usb_axis_z = board_z-1.5;
-usb_socket_y = 10.5; // local rear-load relief beyond the nominal 8.25 mm PCB edge
-usb_turn_z = -58; // mounted Z: below the buttress before turning toward the mast
-usb_bend_r = 8;
+usb_service_w = 22; // rear access to guide the plug while the cover is off
+usb_service_y = 36;
+usb_lobe_y = 41;
+usb_turn_z = -50; // mounted Z at the start of the bend through the buttress
+usb_bend_r = 22;
+usb_plug_len = 24; // rigid overmold and strain-relief fitting capacity
+usb_duct_wall = 1.8;
+usb_duct_w = usb_plug_w+2;
+usb_duct_t = usb_plug_t+1.6;
+usb_transition_y = -32;
+usb_mast_bend_r = 8;
 usb_lead_d = 4;
 mast_entry_z = usb_turn_z-usb_bend_r;
 mast_entry_y = -tower_od/2;
@@ -48,9 +55,23 @@ module rounded_outline(size, r) {
     offset(r=r) square(size-2*[r,r], center=true);
 }
 
-module gasket_track() difference() {
-    rounded_outline(gasket_outer,2.7);
+module usb_service_lobe(width, end_y, r) hull() {
+    for (y=[7,end_y-3]) translate([0,y]) rounded_outline([width,6],r);
+}
+
+module stereo_case_outline() {
+    rounded_outline(outer,corner);
+    usb_service_lobe(32,usb_lobe_y,2.9);
+}
+
+module stereo_gasket_inner() {
     rounded_outline(gasket_inner,1.2);
+    usb_service_lobe(24,usb_service_y+1,1.2);
+}
+
+module gasket_track() difference() {
+    offset(r=2.7) stereo_gasket_inner();
+    stereo_gasket_inner();
 }
 
 module centered_box(size, z) {
@@ -75,23 +96,57 @@ module base_fingers() {
 }
 
 module usb_socket_recess() {
-    translate([-usb_plug_w/2,inner[1]/2-0.1,usb_axis_z-usb_plug_t/2])
-        cube([usb_plug_w,usb_socket_y-inner[1]/2+0.1,back_z-usb_axis_z+usb_plug_t/2+0.1]);
+    translate([-usb_service_w/2,inner[1]/2-0.1,usb_axis_z-usb_duct_t/2])
+        cube([usb_service_w,usb_service_y-inner[1]/2+0.1,back_z-usb_axis_z+usb_duct_t/2+0.1]);
 }
 
 module usb_downward_passage() {
-    // +Y in case coordinates is down on the tower. Keep the cut ahead of
-    // the rear gasket and open its lower end through the central buttress.
-    translate([-usb_plug_w/2-1,inner[1]/2-0.2,usb_axis_z-usb_plug_t/2-0.8])
-        cube([usb_plug_w+2,stereo_tower_axis_z()-usb_turn_z+3,usb_plug_t+1.6]);
+    // Case coordinates: +Y points down. Keep the cut ahead of the rear gasket.
+    translate([-usb_duct_w/2,inner[1]/2-0.2,usb_axis_z-usb_duct_t/2])
+        cube([usb_duct_w,stereo_tower_axis_z()-usb_turn_z-inner[1]/2+0.3,usb_duct_t]);
+}
+
+function usb_elbow_y(a) = usb_axis_y+usb_bend_r*(1-cos(a));
+function usb_elbow_z(a) = usb_turn_z-usb_bend_r*sin(a);
+
+module usb_elbow(steps, size) {
+    for (a=[0:steps:90-steps]) hull()
+        for (b=[a,a+steps])
+            translate([0,usb_elbow_y(b),usb_elbow_z(b)])
+                rotate([b,0,0]) cube(size,center=true);
+}
+
+module usb_duct_path(wall=0) {
+    // The elbow is swept around the rigid plug, not just the flexible lead.
+    // Trim the sweep before lofting from the last rectangle to the round port.
+    intersection() {
+        usb_elbow(10,[usb_duct_w,usb_duct_t,usb_plug_len+2]+2*[wall,wall,wall]);
+        translate([-50,usb_transition_y-100,mast_entry_z-30])
+            cube([100,100.2,65]);
+    }
+    hull() {
+        // Extra height here clears the trailing corner of the turning plug.
+        translate([-(usb_duct_w/2+wall),usb_transition_y-0.1,mast_entry_z-cable_port/2-wall])
+            cube([usb_duct_w+2*wall,0.3,cable_port+2*wall]);
+        translate([0,mast_entry_y+0.1,mast_entry_z]) rotate([-90,0,0])
+            cylinder(d=cable_port+2*wall,h=0.2,$fn=48);
+    }
+    if (wall>0) {
+        // Extend the duct wall up to the underside without touching the seal.
+        top = stereo_tower_axis_z()-usb_lobe_y+0.3;
+        translate([-usb_duct_w/2-wall,usb_axis_y-usb_duct_t/2-wall,usb_turn_z-0.1])
+            cube([usb_duct_w+2*wall,usb_duct_t+2*wall,top-usb_turn_z+0.1]);
+    } else
+        translate([0,mast_entry_y,mast_entry_z]) rotate([-90,0,0])
+            cylinder(d=cable_port,h=tower_wall+1,$fn=48);
 }
 
 
-module case_body() {
+module case_body(cut_usb=true) {
     difference() {
         union() {
             difference() {
-                linear_extrude(back_z) rounded_outline(outer,corner);
+                linear_extrude(back_z) stereo_case_outline();
                 // Square internal corners keep the nominal rectangular PCB insertable.
                 centered_box([inner[0],inner[1],back_z-face+0.1],face);
             }
@@ -105,11 +160,11 @@ module case_body() {
                 side = sign(p[1]);
                 root_z = back_z-cover_boss_t;
                 translate([p[0],p[1],root_z]) cylinder(r=cover_boss_r,h=cover_boss_t);
-                scale([1,side,1])
+                translate([0,p[1],0]) scale([1,side,1])
                     translate([-2.6,0,0]) rotate([90,0,90])
                         linear_extrude(5.2) polygon([
-                            [13.8,root_z-6], [19,root_z-0.8],
-                            [19,root_z+0.8], [13.8,root_z+0.8]
+                            [-2.7,root_z-6], [2.5,root_z-0.8],
+                            [2.5,root_z+0.8], [-2.7,root_z+0.8]
                         ]);
             }
         }
@@ -121,15 +176,17 @@ module case_body() {
                 cylinder(d=cover_insert_pilot,h=cover_insert_depth+0.1);
         lens_locations() translate([0,0,-0.1])
             cylinder(d=camera_stereo_aperture_d(),h=seat_z+0.2);
-        usb_socket_recess();
-        usb_downward_passage();
+        if (cut_usb) {
+            usb_socket_recess();
+            usb_downward_passage();
+        }
     }
 }
 
 module rear_lid() {
     difference() {
         union() {
-            translate([0,0,back_z]) linear_extrude(cover) rounded_outline(outer,corner);
+            translate([0,0,back_z]) linear_extrude(cover) stereo_case_outline();
             for (p=cover_mid_bolts)
                 translate([p[0],p[1],back_z]) cylinder(r=cover_boss_r,h=cover);
             // Backup stops near bare PCB ends; check the real board before installing.
@@ -180,7 +237,7 @@ module stereo_case_clearance() union() {
 }
 
 // One uninterrupted upper tower: lower Pi spigot socket to terminal cap spigot.
-module stereo_tower_spine() {
+module stereo_tower_spine(cut_usb=true) {
     h = camera_stereo_housing_h_mm;
     difference() {
         union() {
@@ -209,10 +266,18 @@ module stereo_tower_spine() {
                 translate([-saddle_w/2,tower_case_front_y+3,underside+2.3])
                     cube([saddle_w,8,0.2]);
             }
+            usb_duct_path(usb_duct_wall);
         }
-        stereo_case_pose() usb_downward_passage();
-        translate([0,mast_entry_y-1,mast_entry_z]) rotate([-90,0,0])
-            cylinder(d=cable_port,h=tower_wall+2);
+        if (cut_usb) stereo_case_pose() {
+            usb_downward_passage();
+            usb_socket_recess();
+        }
+        // Leave an open approach behind the service lobe; the brace still
+        // connects along both sides and under the camera face.
+        access_floor = stereo_tower_axis_z()-cover_mid_bolts[1][1]-cover_boss_r-0.2;
+        translate([-17,tower_case_front_y+back_z-0.05,access_floor])
+            cube([34,cover+8,stereo_tower_axis_z()-outer[1]/2-access_floor]);
+        usb_duct_path();
     }
 }
 
@@ -221,9 +286,17 @@ module stereo_case_pose() {
         rotate([-90,0,0]) children();
 }
 
-module stereo_integrated_body() {
-    stereo_tower_spine();
-    stereo_case_pose() case_body();
+module stereo_integrated_body() difference() {
+    union() {
+        stereo_tower_spine(cut_usb=false);
+        stereo_case_pose() case_body(cut_usb=false);
+    }
+    // Machine the common inlet after fusing the case and buttress so the
+    // coincident cut faces do not become sliver triangles in the export.
+    stereo_case_pose() {
+        usb_socket_recess();
+        usb_downward_passage();
+    }
 }
 
 module stereo_case_on_tower(exploded=false) {
@@ -261,27 +334,57 @@ module stereo_usb_plug_clearance() intersection() {
         // Socket shell follows the board into the housing from the rear.
         translate([-4.5,board[1]/2,board_z-3.3])
             cube([9,1.75,back_z-board_z+8]);
+        // Rear approach for gripping the plug, including unmating travel.
+        translate([-10,inner[1]/2,usb_axis_z-usb_plug_t/2])
+            cube([20,usb_service_y-inner[1]/2-0.5,back_z-usb_axis_z+usb_plug_t/2+4]);
     }
+}
+
+module stereo_usb_thread_clearance() intersection() {
+    stereo_integrated_body();
+    union() {
+        usb_elbow(5,[usb_plug_w,usb_plug_t,usb_plug_len]);
+        // The plug crosses the round neck lengthwise, then rotates inside the mast.
+        y0 = usb_elbow_y(90)-usb_plug_len/2;
+        translate([-usb_plug_w/2,y0,mast_entry_z-usb_plug_t/2])
+            cube([usb_plug_w,-5+usb_plug_len/2-y0,usb_plug_t]);
+        for (a=[0:5:85]) hull()
+            for (b=[a,a+5])
+                translate([0,-5,mast_entry_z]) rotate([b,0,0])
+                    cube([usb_plug_w,usb_plug_t,usb_plug_len],center=true);
+        translate([-usb_plug_w/2,-5-usb_plug_t/2,-camera_extension_mm])
+            cube([usb_plug_w,usb_plug_t,mast_entry_z+usb_plug_len/2+camera_extension_mm]);
+    }
+}
+
+module stereo_usb_duct_wall_check() difference() {
+    // Missing material anywhere in this jacket exposes the cable to the exterior.
+    usb_duct_path(1.2);
+    // Ignore coincident inlet and elbow faces, not missing wall volume.
+    minkowski() {
+        union() {
+            usb_duct_path();
+            stereo_case_pose() usb_downward_passage();
+        }
+        cube(0.04,center=true);
+    }
+    stereo_integrated_body();
 }
 
 module stereo_cable_clearance() intersection() {
     stereo_integrated_body();
     union() {
-        for (a=[0:5:85]) hull()
-            for (b=[a,a+5]) {
-                // Camera lead turns rearward below the brace, then down inside the mast.
-                translate([0,usb_axis_y+usb_bend_r*(1-cos(b)),usb_turn_z-usb_bend_r*sin(b)])
+        for (a=[0:5:85], in_mast=[false,true]) hull()
+            for (b=[a,a+5])
+                translate(in_mast
+                    ? [0,-usb_mast_bend_r+usb_mast_bend_r*sin(b),
+                       mast_entry_z-usb_mast_bend_r*(1-cos(b))]
+                    : [0,usb_elbow_y(b),usb_elbow_z(b)])
                     sphere(d=usb_lead_d,$fn=16);
-                translate([0,-usb_bend_r+usb_bend_r*sin(b),mast_entry_z-usb_bend_r*(1-cos(b))])
-                    sphere(d=usb_lead_d,$fn=16);
-            }
-        translate([-usb_lead_d/2,usb_axis_y+usb_bend_r-0.1,mast_entry_z-usb_lead_d/2])
-            cube([usb_lead_d,-usb_bend_r-usb_axis_y-usb_bend_r+0.2,usb_lead_d]);
+        translate([-usb_lead_d/2,usb_elbow_y(90)-0.1,mast_entry_z-usb_lead_d/2])
+            cube([usb_lead_d,-usb_mast_bend_r-usb_elbow_y(90)+0.2,usb_lead_d]);
         translate([0,0,-camera_extension_mm+1])
-            cylinder(d=usb_lead_d,h=mast_entry_z-usb_bend_r+camera_extension_mm,$fn=16);
-        // Check the plug also fits through the mast's grommet bore.
-        translate([-usb_plug_w/2,mast_entry_y-2,mast_entry_z-usb_plug_t/2])
-            cube([usb_plug_w,tower_wall+4,usb_plug_t]);
+            cylinder(d=usb_lead_d,h=mast_entry_z-usb_mast_bend_r+camera_extension_mm,$fn=16);
     }
 }
 

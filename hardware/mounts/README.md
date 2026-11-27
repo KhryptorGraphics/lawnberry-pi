@@ -277,25 +277,25 @@ lens tips are nominally 0.5 mm proud. Verify the estimated 14 × 13 × 3 mm base
 Seal the cover with silicone cord and seal around the lens barrels without touching the glass.
 See [the stereo installation and sealing steps](INSTALL.md#install-the-pi-and-stereo-cameras).
 
-The ELP bay and its upper mast are fused by a wide tapered buttress. The board's USB socket
-faces down at the midpoint of the long edge. A straight underside passage accepts a nominal
-**12 × 8 mm** plug envelope; the lead loops into a **Ø16 mm** mast entry below the brace.
-The rear cover stays removable and has no cable penetration. Measure the actual plug first.
+The ELP bay and its upper mast are fused by a wide tapered buttress. One enclosed duct connects
+the rectangular opening below the downward-facing USB socket to the **Ø16 mm** throat inside
+the mast. The rear cover opens a service pocket for mating or unplugging the **12 × 8 × 24 mm**
+rigid plug envelope. Measure your plug and reprint the housing and matching rear cover together.
 
 The stereo camera uses **USB**; Camera Module 2 uses **CSI ribbon, not USB**. Pi 5 requires a compatible
 22-to-15-pin camera cable/extension. A passive approximately 1 m CSI run is **not proven reliable**:
 prove signal integrity in the installed system or select a suitable active CSI extender and verify
 its power, compatibility and environmental protection.
 
-After threading, seal the rectangular entry with a split gasket or compatible sealant; keep the
-base sump drain and separate lower web-pocket weep vent open. Enclosed bays do not confer an IP rating or
-fog resistance. Qualify ingress, condensation, optical reflections and vibration physically.
+Seal the electronics-box entry with a split gasket or compatible sealant. Keep the base sump
+drain and separate lower web-pocket weep vent open. The enclosed duct has no external openings
+between the bay and mast, but does not confer an IP rating. Qualify ingress and vibration physically.
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) records the full CAD-suite pass for the downward USB inlet:
-54 meshes, 77 clearance checks, and 58 contact checks. See the
-[installation and sealing instructions](INSTALL.md#7-camera-tower) for physical checks.
+[`validation.json`](validation.json) is the last full-suite snapshot, from before the enclosed
+duct revision. The new prints were checked for duct wall continuity, rigid plug threading,
+and camera interfaces. See the [installation instructions](INSTALL.md#7-camera-tower).
 
 ## Actuation and E-stop installation
 

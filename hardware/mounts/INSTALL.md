@@ -274,6 +274,8 @@ The wide tapered buttress under the stereo bay is part of `camera_stereo_housing
 the two thin ties to the mast. Re-slice the updated STL or 3MF rather than reusing old G-code.
 Check slicer support under the raised tube, camera bay, gussets and local lugs; keep support off
 socket mating faces, lens apertures, gasket tracks and insert pilots wherever possible.
+Keep slicer-generated support out of the enclosed USB duct. Inspect the duct bridges in preview
+and verify that the actual plug threads through the print before installing the mast.
 Check the length against the actual usable bed before printing. Do not print assembly scenes.
 
 The previous **3.7 MPa / FOS 11 / cross-layer FOS 2.9** estimates do **not** apply to the added
@@ -284,9 +286,10 @@ validate mounting strength and engine-speed vibration before operation, and insp
 
 1. With the box open, put the metal backing strip inside the +Y wall and the base flange outside.
    Fit six M5 wall bolts and two M5 foot bolts through the tongue and sandwich layer.
-2. Thread the larger USB plug down through the open mast. Bring the camera-end connector out
-   through the upper mast's **Ø16 mm entry below the brace**, leaving a drip loop. Feed the Pi CSI
-   ribbon separately through its 20 × 8 mm passage. Check connector sizes and bend radii first.
+2. Before joining the upper mast to the Pi housing, feed a pull line from the open rear camera bay
+   through the enclosed duct and out of the upper mast's lower flange. Use it to draw the camera-end
+   plug up through the mast and into the bay. Route the other end down to the electronics box.
+   Feed the Pi CSI ribbon separately through its 20 × 8 mm passage.
 3. Fit the Pi housing, combined upper stereo tower, then terminal cap. Fit four M4 fasteners per
    flange. Keep wiring and service slack clear of the spigots and bolt shafts.
 4. Seal tower joints and the electronics-box entry with removable gaskets or compatible sealant.
@@ -316,21 +319,18 @@ For the ELP stereo, install the matching heat-set inserts before loading the boa
 | Rear cover | Six M3 × 8 mm bolts, washers, and matching 5 mm long M3 inserts (Ø4.0 pilot) |
 | Case to tower | No screws: the case, gussets and upper tube are one solid |
 | Cover seal | Closed loop of 2 mm silicone cord in the 2.7 × 1.55 mm groove |
-| Cable seals | Split grommet for the Ø16 mm mast entry; removable split seal around the lead at the 14 × 9.6 mm underside opening |
 
-1. Insert the camera from the rear, lenses first and USB socket facing down. Press the board by the lens bases until the spring
+1. With the rear cover off and the cable threaded, insert the camera lenses first with the USB
+   socket facing down. Press the board by the lens bases until the spring
    fingers grip both plastic bases and the barrels seat through the openings. The holes are **Ø10.2 mm**
    at **60 mm** spacing; the nominal protrusion is **0.5 mm**. Never press on the glass.
-2. Feed the camera-end plug **up from below**, at the midpoint of the housing. Slide it
-   straight into the board's downward-facing socket. The passage fits a **12 × 8 mm** rigid
-   plug envelope; measure the actual overmold before printing. Fit the joined silicone
-   cord and tighten the six rear bolts evenly, alternating sides. The midpoint lugs clamp
-   the long edges; all screw holes remain outside the gasket loop.
-   Fit the cable seals after threading, and anchor the drip loop without loading the socket.
+2. Grip the overmold through the rear service pocket and slide it straight up into the socket.
+   The full duct accommodates a **12 × 8 × 24 mm** rigid plug envelope, including the strain
+   relief. Check actual dimensions before printing, and leave slack without loading the socket.
+   Fit the joined silicone cord and tighten all six rear bolts evenly, alternating sides.
 3. Seal the front barrel gaps with removable, electronics-compatible sealant, clear of the glass
-   and focus threads. To service the camera, release the underside cable seal and pull the plug
-   straight down. Remove the rear cover with a short driver and withdraw the board from the rear.
-   Leak-test unpowered; no IP rating is asserted.
+   and focus threads. To service, remove the rear cover and pull the plug straight down into the
+   pocket before withdrawing the camera. Leak-test unpowered; no IP rating is asserted.
 
 First articles: verify actual lens-base geometry, snap retention, cover insert fit, cable routing,
 and the image from each camera. Do not force a jammed board or a tight tower socket.
