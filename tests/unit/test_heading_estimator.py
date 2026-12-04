@@ -324,8 +324,9 @@ def test_the_offset_uncertainty_grows_with_its_age():
     rig = Rig(HeadingConfig(yaw_sign=1))
     rig.drive(6.0)
     young = rig.ask().uncertainty_deg
-    rig.stop(120.0)
+    rig.stop(40.0)
     assert rig.ask().uncertainty_deg > young + 1.0
+    assert rig.ask().uncertainty_deg >= 4.0  # 40 s at the pessimistic 6 deg/min
 
 
 def test_an_imu_that_goes_silent_may_have_restarted_and_loses_the_offset():
@@ -506,18 +507,19 @@ def test_three_fixes_of_one_chord_are_not_three_offset_samples():
     assert rig.ask().source == "imu_fused"
 
 
-def test_the_offset_expires_after_a_minute_of_driving_without_a_course():
+def test_the_offset_expires_after_a_minute_standing_or_driving():
+    """Review 5: the gyro drifts while parked too, so standing time counts like driving."""
     rig = Rig(HeadingConfig(yaw_sign=1))
-    assert rig.est.cfg.offset_max_age_moving_s == 60.0
+    assert rig.est.cfg.offset_max_age_s == 60.0
+    assert rig.est.cfg.imu_drift_deg_per_min == 6.0
     rig.drive(6.0)
-    rig.stop(120.0)  # standing still does not count: still inside the 300 s limit
-    assert rig.ask().source == "imu_fused"
+    rig.stop(30.0)
     rig.accuracy = 1.2  # RTK fixed but too poor for a course: no refresh from here on
-    rig.drive(50.0)
-    assert rig.ask().source == "imu_fused"
+    rig.drive(20.0)
+    assert rig.ask().source == "imu_fused"  # 50 s since the last course
     rig.drive(15.0)
     est = rig.ask()
-    assert not est.valid and "driving" in est.reason
+    assert not est.valid and "without a GPS course" in est.reason
 
 
 def test_the_estimate_carries_the_age_of_its_newest_sample():

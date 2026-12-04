@@ -18,6 +18,7 @@ from ..models import (
     Position,
     SensorData,
 )
+from ..nav.fence_limits import FenceLimits
 from ..nav.fix_limits import FixLimitsCache
 from ..nav.heading_estimator import (
     HeadingConfig,
@@ -68,7 +69,7 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         # Navigation parameters
         self.max_speed = 0.8  # m/s
         self.cruise_speed = 0.5  # m/s
-        self.waypoint_tolerance = 0.5  # meters
+        self.waypoint_tolerance = 0.5  # meters; set from the fence limits below
         self.obstacle_avoidance_distance = 1.0  # meters
         # Tractor: steady engine RPM held during autonomous mowing (not driven
         # by this controller). ponytail: bench/field value, tune on hardware.
@@ -109,16 +110,40 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         # 0.9 m finished a mission 3.9 m off). Anything else in the file means rtk_fixed.
         min_fix = str(limits.get("autonomy_min_fix", "rtk_fixed")).strip().lower()
         self.autonomy_min_fix = min_fix if min_fix in ("rtk_fixed", "rtk_float") else "rtk_fixed"
-        # Per-tick containment: the position must stay this far inside the saved boundary.
-        self.geofence_margin_m = max(0.0, float(limits.get("geofence_margin_m", 0.5)))
+        # Per-tick containment: the position must stay this far inside the saved boundary
+        # and off every exclusion zone, plus the distance covered in geofence_reaction_s
+        # at the commanded speed (nav/fence_limits.py: one helper for every fence check).
+        self.fence = FenceLimits.from_limits(limits)
+        self.geofence_margin_m = self.fence.margin_m
+        self.waypoint_tolerance = self.fence.arrival_radius_m
+        # A large heading change (a row end) is a pivot on the spot when coverage_turn is
+        # "pivot": entered above pivot_enter_deg, left below pivot_exit_deg, the levers at
+        # most +-pivot_lever. Every leg slows towards its waypoint: the commanded speed is
+        # at most distance / approach_slowdown_s, never under approach_min_speed_mps.
+        # All UNVERIFIED on the mower (docs/heading-and-fix-rules.md).
+        self.pivot_enter_deg = float(limits.get("pivot_enter_deg", 25.0))
+        self.pivot_exit_deg = float(limits.get("pivot_exit_deg", 6.0))
+        self.pivot_lever = float(limits.get("pivot_lever", 0.3))
+        self.approach_slowdown_s = float(limits.get("approach_slowdown_s", 6.0))
+        self.approach_min_speed = float(limits.get("approach_min_speed_mps", 0.1))
         # A heading more uncertain (1-sigma) than this is a missing heading.
         self.heading_max_uncertainty_deg = float(limits.get("heading_max_uncertainty_deg", 8.0))
-        # Levers held neutral for a lost fix this long: the blade is disengaged too.
-        self.hold_blade_off_s = float(limits.get("hold_blade_off_s", 3.0))
+        # Levers held neutral for a lost fix this long: the blade is disengaged too. Longer
+        # than the shortest hold there is (fix_holdoff_s after any blip), so a blip does
+        # not cycle the PTO clutch. A blade that is off comes back only after this much
+        # accepted lever motion: never in the tick the mower starts to move.
+        self.hold_blade_off_s = float(limits.get("hold_blade_off_s", 6.0))
+        self.blade_reengage_delay_s = float(limits.get("blade_reengage_delay_s", 1.0))
+        self._moving_since: float | None = None
         self._position_rtk: str | None = None  # rtk_status of the last fix
         self._containment = None  # nav.geofence_validator.Containment of the current run
         self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look
         self._ai_hold_since: float | None = None
+        # AI loop: ticks that apply no fresh prediction (no frame, failed inference, low
+        # confidence) command neutral; a run of them this long ends AI mode, blade off.
+        self.ai_no_prediction_stop_s = float(limits.get("ai_no_prediction_stop_s", 2.0))
+        self._ai_idle_since: float | None = None
+        self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
         self._fix_limits_cache = FixLimitsCache()
         self._position_accuracy: float | None = None  # as reported with the last fix
@@ -211,10 +236,17 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         now = self._clock()
         self._note_levers(now)
 
-        # Position: a real GPS fix only (never an estimate)
-        current_position = await self._update_position(sensor_data)
+        # Position: a real GPS fix only (never an estimate). The fix type is taken from
+        # EVERY fresh sample: one without coordinates (GGA quality 0) is the receiver
+        # saying it has no position, and the last fix does not outlive that by its age limit.
+        gps = sensor_data.gps
+        fresh = gps is not None and self._newer("_gps_stamp", gps.timestamp)
+        current_position = self._update_position(gps) if fresh else None
+        if fresh and current_position is None:
+            self._position_rtk = gps.rtk_status
+            self._position_accuracy = None
+            self.navigation_state.current_position = None
         if current_position:
-            gps = sensor_data.gps
             fix_at = now - max(0.0, gps.age_s or 0.0)
             self.navigation_state.current_position = current_position
             self._position_at = fix_at
@@ -268,17 +300,14 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         setattr(self, attr, stamp)
         return True
 
-    async def _update_position(self, sensor_data: SensorData) -> Position | None:
-        """The position from a NEW GPS fix, else None.
+    def _update_position(self, gps: Any) -> Position | None:
+        """The position a NEW GPS sample carries, else None (no coordinates: no fix).
 
         There is no fallback: the dead-reckoned "position" this used to return
         without GPS was a placeholder 0.1 m step per call, not a measurement,
         and it satisfied the fix requirement of a mission.
         """
-        gps = sensor_data.gps
-        if not (
-            gps and gps.latitude and gps.longitude and self._newer("_gps_stamp", gps.timestamp)
-        ):
+        if not (gps.latitude and gps.longitude):
             return None
         gps_position = Position(
             latitude=gps.latitude,
@@ -456,13 +485,24 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         return True
 
     async def return_home(self) -> bool:
-        """Navigate back to home position"""
+        """Plan the way back to the home position. False without a home or a position.
+
+        Raises ``MissionRefused`` (HTTP 409, ``position_unavailable`` /
+        ``heading_unavailable``) when the fix gate every mission start passes would refuse:
+        a path planned from a single-point or float fix is planned from the wrong place.
+        """
         if not self.navigation_state.home_position:
             logger.error("No home position set")
             return False
 
+        blocker = self.fix_blocker()  # also expires a stale fix
+        if blocker is not None:
+            from .mission_service import MissionRefused
+
+            reason, detail = blocker
+            raise MissionRefused(reason, f"Cannot return to base: {detail}.")
+
         # Plan path (with avoidance and boundary constraints if available)
-        self._expire_fix()
         if self.navigation_state.current_position:
             boundaries = None
             if self.navigation_state.safety_boundaries:
@@ -514,6 +554,8 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
             "position_rtk_status": self._position_rtk,
             "autonomy_min_fix": self.autonomy_min_fix,
             "geofence_margin_m": self.geofence_margin_m,
+            "geofence_reaction_s": self.fence.reaction_s,
+            "ai_stop_reason": self.ai_stop_reason,
             "fix_limits": self.fix_limits().__dict__,
             "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
             "position_age_s": None

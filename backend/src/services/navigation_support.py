@@ -5,32 +5,19 @@ Moved unchanged out of ``navigation_service.py`` (which re-exports them).
 
 import logging
 import math
-import os
 from datetime import UTC, datetime
-from typing import Any
-
-import yaml
 
 from ..models import (
     Obstacle,
     Position,
     SensorData,
 )
+from ..nav.fence_limits import load_limits
 
 logger = logging.getLogger(__name__)
 
 
-def _load_limits() -> dict[str, Any]:
-    """``config/limits.yaml`` as a dict; {} when it is missing or unreadable (defaults apply)."""
-    path = os.path.join(os.getenv("LAWNBERRY_CONFIG_DIR", "config"), "limits.yaml")
-    try:
-        with open(path) as fh:
-            return yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return {}
-    except (OSError, yaml.YAMLError) as exc:
-        logger.warning("Could not read %s: %s; using the default fix limits", path, exc)
-        return {}
+_load_limits = load_limits  # the reader now lives with the fence limits (nav layer)
 
 
 class ObstacleDetector:

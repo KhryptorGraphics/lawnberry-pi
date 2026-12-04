@@ -43,17 +43,44 @@ position_max_accuracy_m: 2.0
 # unknown type are a MISSING position whatever accuracy they report: review 4 drove a
 # single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
 autonomy_min_fix: rtk_fixed
-# Per-tick containment (missions and the AI loop): the RTK position must be this far
-# inside the saved boundary and outside every exclusion zone, or the E-stop latches. Half
-# a metre is roughly the deck's half width plus one 5 Hz tick at full speed (0.16 m). The
-# start check refuses a mission whose path comes inside the same margin.
+# Per-tick containment (missions and the AI loop): the RTK position must stay this far
+# inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.
+# The margin in force grows with the commanded ground speed: geofence_margin_m plus the
+# distance covered in geofence_reaction_s (0.9 m at coverage speed 0.4 m/s, 1.3 m at the
+# full 0.8 m/s; 0.5 m for a pivot on the spot). The start check refuses a mission whose
+# path comes inside the margin at each leg's speed. Both values are ASSUMED: measure the
+# stop (lever lag, hydrostat run-on) on the mower. nav/fence_limits.py.
 geofence_margin_m: 0.5
+geofence_reaction_s: 1.0
+# How a mission makes a large heading change (a row end, the start of a transit): pivot
+# (counter-rotate on the spot; needs an IMU heading) or arc. The coverage planner keeps
+# its passes the margin at coverage speed plus the worst simulated turn overshoot inside
+# the boundary and off every exclusion zone: 0.9 + 0.2 = 1.1 m with pivots, 1.6 m with arcs.
+coverage_turn: pivot
+coverage_turn_overshoot_m: 0.2
+coverage_turn_overshoot_arc_m: 0.7
+# Pivot: entered above pivot_enter_deg of heading error, left below pivot_exit_deg, the
+# levers at most +-pivot_lever. Every leg slows towards its waypoint: at most
+# distance / approach_slowdown_s, never under approach_min_speed_mps. UNVERIFIED.
+pivot_enter_deg: 25.0
+pivot_exit_deg: 6.0
+pivot_lever: 0.3
+approach_slowdown_s: 6.0
+approach_min_speed_mps: 0.1
+# How close counts as a reached waypoint is not set here: 0.2 m with pivot turns (the
+# mower stops on the spot), 0.5 m with arcs. Set waypoint_tolerance_m to override it.
 # Levers held neutral for a lost fix or heading this long: the blade is disengaged too.
-# Longer than a one-epoch GPS dropout, so the PTO clutch is not cycled by every blip.
-hold_blade_off_s: 3.0
+# Longer than the shortest hold there is (fix_holdoff_s after any blip), so a blip does
+# not cycle the PTO clutch. A blade that is off comes back only after
+# blade_reengage_delay_s of accepted lever motion, never in the tick the mower moves off.
+hold_blade_off_s: 6.0
+blade_reengage_delay_s: 1.0
+# AI loop: a tick with no fresh prediction (no camera frame, a failed inference, low
+# confidence) commands neutral; a run of them this long ends AI mode, blade off.
+ai_no_prediction_stop_s: 2.0
 # A heading whose 1-sigma uncertainty is above this is a missing heading (levers neutral,
 # pause after sensor_loss_grace_s). 8 degrees is 14 cm of cross-track per metre driven;
-# a GPS course is accepted at 5, an offset aged 5 min at the assumed drift reaches 5.
+# a GPS course is accepted at 5; an offset at its 60 s expiry and 6 deg/min reaches 6.
 heading_max_uncertainty_deg: 8.0
 # Rate at which NavigationService.start_sensor_feed reads GPS and IMU for navigation,
 # independent of any telemetry client. Above 1 / heading_max_age_s with a wide margin.
@@ -105,7 +132,9 @@ heading_imu_gap_s: 2.0
 heading_imu_max_rate_dps: 180.0
 heading_imu_absolute_sigma_deg: 2.0
 # Assumed gyro drift of the learned offset (UNVERIFIED; widens the uncertainty with age).
-heading_imu_drift_deg_per_min: 1.0
+# The pessimistic end of the 1-6 deg/min review 4 measured: at 1, a parked IMU drifting 6
+# was 24 degrees off while 4.1 was reported (review 5).
+heading_imu_drift_deg_per_min: 6.0
 # Direction the IMU's yaw turns: 1 clockwise, -1 counter-clockwise, 0 learn it from GPS
 # course either side of a turn (nothing has verified it on this mount).
 heading_yaw_sign: 0
@@ -114,12 +143,10 @@ heading_sign_min_turn_deg: 30.0
 heading_sign_max_turn_deg: 150.0
 heading_offset_min_samples: 3
 heading_offset_window_s: 60.0
-# Without a GPS-course refresh for this long the offset expires (drift).
-heading_offset_max_age_s: 300.0
-# ...and after this much commanded DRIVING without one. Review 4 (sim6_drift.py) measured
-# 1-6 deg/min of gyro drift: 5-30 degrees at 300 s, 1-6 at 60 s. Standing still does not
-# count, so a mower parked for minutes can still start.
-heading_offset_max_age_moving_s: 60.0
+# Without a GPS-course refresh for this long the offset expires, standing or driving: the
+# gyro drifts while parked too. 1-6 deg/min is 1-6 degrees at 60 s (5-30 at 300 s). A
+# mower parked longer needs a short straight run by hand before a mission starts.
+heading_offset_max_age_s: 60.0
 # A course this far from the fused heading is an outlier; this many in a row drop the offset.
 heading_offset_disagree_deg: 20.0
 heading_offset_reject_limit: 3

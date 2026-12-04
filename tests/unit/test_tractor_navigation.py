@@ -6,6 +6,7 @@ instantiation with monkeypatch on the lazily-imported get_tractor_service()/
 get_mission_service() factories (no FastAPI app, no real hardware).
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -39,6 +40,9 @@ class _FakeTractorState:
     def __init__(self, engine_running: bool):
         self.engine_running = engine_running
         self.authorized = True  # these tests are about the drive math, not the gate
+        # What the blade rule and the fence margin read: levers accepted and moving.
+        self.moving, self.blade_engaged = True, False
+        self.left_lever = self.right_lever = 0.0
 
 
 class _FakeTractor:
@@ -105,6 +109,7 @@ async def test_go_to_waypoint_tractor_command_sign_and_values(monkeypatch):
     # (a right turn is needed), safely away from the 30deg sharp-turn threshold.
     heading = (bearing - 20.0) % 360
     nav = await _nav_at(40.0, -83.0, heading)
+    nav.blade_reengage_delay_s = 0.0  # the blade's wait for motion is tested elsewhere
 
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True)
@@ -248,6 +253,7 @@ async def test_go_to_waypoint_drives_the_blade_through_the_tractor_command(monke
     """The blade/PTO has exactly one path: tractor.apply()'s blade_engaged field."""
     monkeypatch.setenv("SIM_MODE", "0")
     nav = await _nav_at(40.0, -83.0)
+    nav.blade_reengage_delay_s = 0.0  # the blade's wait for motion is tested elsewhere
 
     waypoint = MissionWaypoint(lat=40.001, lon=-83.001, blade_on=True)
     _patch_empty_mission_service(monkeypatch)
@@ -291,13 +297,17 @@ def test_action_prediction_to_tractor_command_reuses_motor_math():
 async def test_go_to_waypoint_differential_path_unchanged_when_tractor_disabled(monkeypatch):
     """The differential-drive branch gets the same left/right values as the tractor
     branch: for a target clockwise of the heading (a right turn) the LEFT side is
-    the faster one. This used to pin the opposite sign, which turned away."""
+    the faster one. This used to pin the opposite sign, which turned away. A large
+    heading change is an arc at half speed with ``coverage_turn: arc`` and a
+    counter-rotation on the spot (no ground speed) with the default ``pivot``."""
+    pivot = 0.3 * 40.0 / 90.0 * 0.8  # pivot_lever x error / 90 x max_speed
     scenarios = (
-        # (heading_offset_deg, expected_left, expected_right)
-        (20.0, 0.4 * (1 + 20.0 / 45.0), 0.4 * (1 - 20.0 / 45.0)),
-        (40.0, 0.2 * (1 + 40.0 / 45.0), 0.2 * (1 - 40.0 / 45.0)),  # >30 -> halved
+        # (coverage_turn, heading_offset_deg, expected_left, expected_right)
+        ("pivot", 20.0, 0.4 * (1 + 20.0 / 45.0), 0.4 * (1 - 20.0 / 45.0)),
+        ("arc", 40.0, 0.2 * (1 + 40.0 / 45.0), 0.2 * (1 - 40.0 / 45.0)),  # >30 -> halved
+        ("pivot", 40.0, pivot, -pivot),
     )
-    for heading_offset, expected_left, expected_right in scenarios:
+    for turn, heading_offset, expected_left, expected_right in scenarios:
         waypoint = MissionWaypoint(lat=40.0005, lon=-83.0005, speed=50)
         target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
         bearing = NavigationService().path_planner.calculate_bearing(
@@ -305,6 +315,7 @@ async def test_go_to_waypoint_differential_path_unchanged_when_tractor_disabled(
         )
         heading = (bearing - heading_offset) % 360
         nav = await _nav_at(40.0, -83.0, heading)
+        nav.fence = replace(nav.fence, turn=turn)
 
         _patch_empty_mission_service(monkeypatch)
         tractor = _FakeTractor(enabled=False)

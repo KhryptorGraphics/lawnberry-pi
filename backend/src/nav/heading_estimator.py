@@ -85,17 +85,19 @@ class HeadingConfig:
     imu_gap_s: float = 2.0  # no IMU sample for this long: it may have restarted
     imu_max_rate_dps: float = 180.0  # a faster implied yaw rate is a reset, not a turn
     imu_absolute_sigma_deg: float = 2.0
-    imu_drift_deg_per_min: float = 1.0  # assumed (UNVERIFIED) gyro drift of the offset
+    # Gyro drift assumed in the reported uncertainty: the pessimistic end of the 1-6 deg/min
+    # range (UNVERIFIED on the mower). At 1 a parked IMU drifting 6 was 24 degrees off while
+    # 4.1 was reported (review 5, r4b_drift.py).
+    imu_drift_deg_per_min: float = 6.0
     yaw_sign: int = 0  # +1 yaw grows clockwise, -1 counter-clockwise, 0 learn it
     pair_max_dt_s: float = 0.7  # GPS course and IMU sample closer than this are paired
     sign_min_turn_deg: float = 30.0  # turn between two course anchors that can decide the sign
     sign_max_turn_deg: float = 150.0  # near 180 the direction of a turn is ambiguous
     offset_min_samples: int = 3
     offset_window_s: float = 60.0
-    offset_max_age_s: float = 300.0  # without a course refresh the offset expires
-    # ...and after this much DRIVING without one. Review 4 measured 1-6 deg/min of gyro
-    # drift (sim6_drift.py): 5-30 degrees at 300 s, 1-6 degrees at 60 s.
-    offset_max_age_moving_s: float = 60.0
+    # Without a course refresh the offset expires, standing or driving alike: the gyro
+    # drifts while parked too. 1-6 deg/min is 1-6 degrees at 60 s, 5-30 at the old 300 s.
+    offset_max_age_s: float = 60.0
     offset_disagree_deg: float = 20.0  # a course this far from the fused heading is an outlier
     offset_reject_limit: int = 3  # this many in a row: the IMU is wrong, drop the offset
 
@@ -210,7 +212,6 @@ class HeadingEstimator:
         self._noted_at: float | None = None  # time of the previous note_motion
         self._cmd_speed: float | None = None  # commanded ground speed, m/s (None: not told)
         self._cmd_m = 0.0  # commanded distance, integrated over the current motion
-        self._moving_s = 0.0  # seconds of commanded motion since the offset was refreshed
         self._turn_at: float | None = None  # last time a turning/unknown motion was commanded
         self._seg: deque[_Pt] = deque()
         self._origin: tuple[float, float] | None = None
@@ -238,8 +239,6 @@ class HeadingEstimator:
         """
         if self._noted_at is not None and now > self._noted_at:
             dt = now - self._noted_at
-            if self._motion != Motion.STOPPED:
-                self._moving_s += dt
             if self._cmd_speed is not None:
                 self._cmd_m += abs(self._cmd_speed) * dt
         self._noted_at, self._cmd_speed = now, speed_mps
@@ -436,7 +435,6 @@ class HeadingEstimator:
         # offset is never claimed better than its best single chord, nor than the spread.
         sigma_off = max(min(o[2] for o in self._offs), spread)
         self._offset = (mean, sigma_off, t)
-        self._moving_s = 0.0
         self._imu_note = None
 
     # ---------------------------------------------------------------- the answer
@@ -485,12 +483,7 @@ class HeadingEstimator:
             return self._imu_note or "the IMU has no GPS reference yet"
         age = now - self._offset[2]
         if age > self.cfg.offset_max_age_s:
-            return f"the IMU offset is {age / 60.0:.0f} min old"
-        if self._moving_s > self.cfg.offset_max_age_moving_s:
-            return (
-                f"the IMU offset has gone {self._moving_s:.0f} s of driving without a GPS "
-                "course to check it against"
-            )
+            return f"the IMU offset has gone {age:.0f} s without a GPS course to check it against"
         return None
 
     @staticmethod

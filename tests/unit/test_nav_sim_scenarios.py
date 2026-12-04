@@ -277,11 +277,16 @@ async def test_a_relative_imu_drives_150_s_straight_with_noise_and_lag(sim):
     assert math.hypot(x0 - plant.x, y0 + 75.0 - plant.y) <= 0.7
 
 
-async def test_parked_for_two_minutes_then_started_it_drives(sim):
-    """Positive control: standing still does not use up the moving-offset expiry."""
+async def test_parked_for_two_minutes_it_needs_a_straight_run_before_it_starts(sim):
+    """Review 5: standing time counts against the offset's 60 s expiry (the gyro drifts
+    while parked too); a straight run by hand refreshes it and the mission then drives."""
     plant = sim.build(300.0, imu="relative")
     await plant.learn_heading()
     await plant.idle(120.0)
+    with pytest.raises(MissionRefused) as refused:
+        await _mission(sim, plant, plant.x + 6.0, plant.y + 12.0)
+    assert refused.value.reason == "heading_unavailable"
+    await plant.hand_drive(6.0, 0.5, 0.5)
     x0, y0 = plant.x, plant.y
     _, status = await _mission(sim, plant, x0 + 6.0, y0 + 12.0)
     assert await _until(lambda: status.status != "running", plant, 120.0)
@@ -512,12 +517,13 @@ async def test_the_blade_is_dropped_when_a_hold_lasts_and_returns_with_motion(si
     assert await _until(lambda: not state.moving, plant, 4.0)
     lost = plant.t
     assert state.blade_engaged  # a short dropout does not cycle the PTO
-    assert await _until(lambda: not state.blade_engaged, plant, 6.0)
-    assert 2.5 <= plant.t - lost <= 4.0
+    assert await _until(lambda: not state.blade_engaged, plant, 9.0)
+    assert 5.5 <= plant.t - lost <= 7.0  # hold_blade_off_s: longer than the 3 s hold-off
     assert status.status == "running"
     plant.gps_on = True
     assert await _until(lambda: state.moving, plant, 10.0)
-    assert await _until(lambda: state.blade_engaged, plant, 1.0)  # the waypoint's own rule
+    assert not state.blade_engaged  # never in the tick the levers move
+    assert await _until(lambda: state.blade_engaged, plant, 2.0)  # after 1 s of motion
 
 
 async def test_the_ai_loop_drops_the_blade_on_a_long_hold_too(sim, monkeypatch):
@@ -534,8 +540,8 @@ async def test_the_ai_loop_drops_the_blade_on_a_long_hold_too(sim, monkeypatch):
     assert await _until(lambda: not state.moving, plant, 4.0)
     lost = plant.t
     assert state.blade_engaged  # a short dropout does not cycle the PTO
-    assert await _until(lambda: not state.blade_engaged, plant, 6.0)
-    assert 2.5 <= plant.t - lost <= 4.0
+    assert await _until(lambda: not state.blade_engaged, plant, 9.0)
+    assert 5.5 <= plant.t - lost <= 7.0
     assert sim.nav.ai_driving()  # still held, not yet ended: the grace is 30 s here
     await sim.nav.stop_ai_navigation()
 

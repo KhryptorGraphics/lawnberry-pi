@@ -113,14 +113,15 @@ def _at(east: float, north: float) -> tuple[float, float]:
     return 40.0 + north / 111_000.0, -75.0 + east / (111_000.0 * 0.7660444431)
 
 
-def test_containment_is_the_boundary_less_the_margin_and_never_an_exclusion():
+def test_containment_is_the_boundary_less_the_margin_and_exclusions_plus_it():
     fence = Containment([_square(10.0)], [_square(1.0, east=5.0)], margin_m=0.5)
     assert fence.breach(*_at(0.0, 0.0)) is None
     assert fence.breach(*_at(9.4, 0.0)) is None
     assert "boundary" in fence.breach(*_at(9.6, 0.0))  # inside the yard, inside the margin
     assert "boundary" in fence.breach(*_at(30.0, 0.0))
     assert "exclusion" in fence.breach(*_at(5.0, 0.5))
-    assert fence.breach(*_at(5.0, 1.2)) is None  # exclusions are taken as drawn
+    assert "exclusion" in fence.breach(*_at(5.0, 1.2))  # the same margin, outwards
+    assert fence.breach(*_at(5.0, 1.6)) is None
 
 
 def test_containment_without_a_boundary_cannot_be_built():

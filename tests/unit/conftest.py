@@ -70,3 +70,23 @@ async def drive_rig(monkeypatch, tmp_path):
     if nav._ai_task is not None:
         nav._ai_task.cancel()
     await asyncio.sleep(0.05)
+
+
+@pytest.fixture
+async def rig5(monkeypatch, tmp_path):
+    """Review 5's rig (``nav_rig5.py``): call it with boundary rings to get services + plant."""
+    import nav_rig5
+
+    built: list[SimpleNamespace] = []
+
+    def make(boundaries, exclusions=(), **plant_kw) -> SimpleNamespace:
+        built.append(nav_rig5.build(monkeypatch, tmp_path, boundaries, exclusions, **plant_kw))
+        return built[-1]
+
+    yield make
+    for sim in built:
+        for task in list(sim.missions.mission_tasks.values()):
+            task.cancel()
+        if sim.nav._ai_task is not None:
+            sim.nav._ai_task.cancel()
+    await asyncio.sleep(0.05)

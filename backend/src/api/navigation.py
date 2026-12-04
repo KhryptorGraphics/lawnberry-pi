@@ -18,7 +18,7 @@ router = APIRouter()
 
 
 # In-memory debug state (simulation/testing only)
-_debug_position: dict[str, float] | None = None  # {latitude, longitude, accuracy_m}
+_debug_position: dict[str, float | None] | None = None  # {latitude, longitude, accuracy_m}
 _active_geofence: Geofence | None = None
 _waypoints: list[dict[str, Any]] = []
 _waypoint_reached: bool | None = None
@@ -41,17 +41,18 @@ class GPSInject(BaseModel):
 async def debug_gps_inject(pos: GPSInject):
     global _debug_position
     _require_simulation()
+    # An injection without an accuracy has an unknown one (None), never a made-up figure.
     _debug_position = {
         "latitude": pos.latitude,
         "longitude": pos.longitude,
-        "accuracy_m": pos.accuracy_m or 5.0,
+        "accuracy_m": pos.accuracy_m,
     }
     # Update RobotState immediately
     mgr = get_robot_state_manager()
     st = mgr.get_state()
     st.position.latitude = pos.latitude
     st.position.longitude = pos.longitude
-    st.position.accuracy_m = pos.accuracy_m or 5.0
+    st.position.accuracy_m = pos.accuracy_m
     st.touch()
     await _update_geofence_and_waypoint()
     return {"ok": True}
