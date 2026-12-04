@@ -160,9 +160,11 @@ async def test_a_cap_of_zero_is_neutral_and_holds_the_blade_for_that_source():
     assert blade["status"] == "rejected" and "motion held" in blade["reason"]
 
 
-async def test_manual_sources_are_never_capped_whatever_the_limiter_says():
+async def test_a_limiter_that_does_not_claim_manual_sources_leaves_the_operator_uncapped():
+    """The limiter decides for every source (``applies_to``); one that does not claim the person
+    driving (``apply_to_manual: false``, the shipped value) leaves them uncapped."""
     tractor, _chip = mowing_tractor()
-    limiter = StubLimiter(cap=0.0, manual_exempt=False)  # it would hold every source
+    limiter = StubLimiter(cap=0.0)  # holds every source it claims; manual ones are exempt
     tractor.attach_motion_limiter(limiter)
 
     manual = await tractor.set_levers(0.6, 0.6, source="operator")
@@ -171,7 +173,7 @@ async def test_manual_sources_are_never_capped_whatever_the_limiter_says():
     assert manual["status"] == "ok" and manual["left_lever"] == pytest.approx(0.6)
     assert "limited" not in manual
     assert mission["limited"] is True and tractor.state.left_lever == 0.0
-    assert limiter.calls == ["mission"], "only the autonomous source is put to the limiter"
+    assert limiter.calls == ["operator", "mission"], "every source is put to the limiter"
 
 
 async def test_a_limiter_that_raises_is_a_hold_never_a_free_pass():
