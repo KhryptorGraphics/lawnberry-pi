@@ -1,6 +1,12 @@
 name: hardware-guard
 on: [pull_request]
 
+# GitHub runs a step's `run:` with `bash -e {0}`. `-e` does NOT stop the script for a negated
+# command (`! grep ...`) or for any element of an `&&` list except the last, so those forms cannot
+# fail a step unless they are the final command. Every check below therefore tests its condition
+# explicitly (`if ...; then exit 1; fi`) or is a plain command.
+# tests/unit/test_hardware_guard_workflow.py runs these steps against crafted bad manifests.
+
 jobs:
   manifest-check:
     runs-on: ubuntu-latest
@@ -11,15 +17,26 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: astral-sh/setup-uv@v3
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --dev
+
       - name: Check GPIO/header-pin/I2C conflicts across spec/hardware.yaml + config/tractor.yaml
         # Includes the HaLow card's pins (a tractor relay on one of them fails) and a header
         # pin listed with two roles. A two-role pin listed in spec/hardware.yaml
         # pins.known_conflicts (with the open decision it waits on) is printed as KNOWN and does
         # not fail; any new conflict does.
         run: |
-          python3 -m pip install --quiet pyyaml
-          python3 scripts/check_hardware_pin_conflicts.py --self-test
-          python3 scripts/check_hardware_pin_conflicts.py
+          uv run python scripts/check_hardware_pin_conflicts.py --self-test
+          uv run python scripts/check_hardware_pin_conflicts.py
+
+      - name: Pin-conflict, docs-drift-script and guard-workflow tests
+        run: |
+          SIM_MODE=1 uv run pytest -q \
+            tests/unit/test_hardware_pin_conflicts.py \
+            tests/unit/test_docs_drift_script.py \
+            tests/unit/test_hardware_guard_workflow.py
 
       - name: Ensure required hardware appears in spec/hardware.yaml
         run: |
@@ -39,19 +56,30 @@ jobs:
           grep -qi "Hailo" "$f"
 
       - name: Ensure bench-only ethernet note exists
-        run: grep -qi "ethernet" spec/hardware.yaml && grep -qi "bench_only" spec/hardware.yaml
+        run: |
+          f=spec/hardware.yaml
+          grep -qi "ethernet" "$f"
+          grep -qi "bench_only" "$f"
 
       - name: Block irrelevant hardware in manifest
         run: |
-          ! grep -qi "soil" spec/hardware.yaml
-          ! grep -qi "weather station" spec/hardware.yaml
-          ! grep -qi "jetson" spec/hardware.yaml
-          ! grep -qi "movidius" spec/hardware.yaml
+          f=spec/hardware.yaml
+          for term in "soil" "weather station" "jetson" "movidius"; do
+            if grep -qi -- "$term" "$f"; then
+              echo "forbidden hardware '$term' appears in $f" >&2
+              exit 1
+            fi
+          done
 
       - name: Block removed hardware as current parts (constitution 6.0.0)
         run: |
-          ! grep -qi "victron" spec/hardware.yaml
-          ! grep -qi "MDDRC10" spec/hardware.yaml
+          f=spec/hardware.yaml
+          for term in "victron" "MDDRC10"; do
+            if grep -qi -- "$term" "$f"; then
+              echo "removed hardware '$term' appears in $f" >&2
+              exit 1
+            fi
+          done
 
       - name: Confirm I2C addresses listed (sanity)
         run: |
@@ -61,16 +89,18 @@ jobs:
           grep -qi "0x40" spec/hardware.yaml
           grep -qi "0x76" spec/hardware.yaml
 
+      # Battery is INA3221 channel 3; channels 1 and 2 are unused (constitution 6.0.0). The
+      # `name:` line that follows `channel_N:` must carry the documented word, so a swap or a
+      # word that only appears elsewhere in the file fails.
       - name: Verify INA3221 fixed channel mapping
-        # Battery is channel 3; channels 1 and 2 are unused (constitution 6.0.0).
         run: |
-          python3 - <<'PY'
-          import yaml
-
-          with open("spec/hardware.yaml") as fh:
-              channels = yaml.safe_load(fh)["power"]["monitoring"]["ina3221"]["channels"]
-          names = {key: str(row.get("name", "")).lower() for key, row in channels.items()}
-          expected = {"channel_1": "unused", "channel_2": "unused", "channel_3": "battery"}
-          assert names == expected, f"INA3221 channel mapping is {names}, expected {expected}"
-          print("INA3221 channel mapping OK:", names)
-          PY
+          f=spec/hardware.yaml
+          documented() {
+            if ! grep -A1 -E "^[[:space:]]*$1:" "$f" | grep -qi "name:.*$2"; then
+              echo "$f no longer documents $1 = $2" >&2
+              exit 1
+            fi
+          }
+          documented channel_1 Unused
+          documented channel_2 Unused
+          documented channel_3 Battery
