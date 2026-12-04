@@ -29,13 +29,11 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 ### Required Sensors & Hardware (reference spec/hardware.yaml)
 
 #### Navigation & Positioning
-- **GPS Module**: USB GPS receiver or GPIO-connected module
+- **GPS Module**: GPIO UART module
    - Baseline: Quectel LC29H-DA via UART (`/dev/ttyAMA0`, 115200 baud)
-   - Alternative: u-blox NEO-8M via UART
-   - Recommendation: u-blox NEO-9M (doc-only; not in baseline)
-  - Alternative: USB GPS dongles (BU-353S4, etc.)
-- **IMU/Compass**: 9-DOF IMU module (I2C)
-  - Recommended: BNO055, MPU-9250, or LSM9DS1
+   - Alternative listed in `spec/hardware.yaml`: u-blox NEO-8M via UART (non-RTK)
+- **IMU**: BNO085 on UART4 (`/dev/ttyAMA4`) — planned; not fitted to the deployed Pi, and off
+  simulation the driver returns no reading (`tractor-platform.md`, open decision 9)
 
 #### Camera System
 - **Pi Camera Module v2** (baseline primary)
@@ -45,9 +43,19 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 - No physical E-stop is added (owner decision, constitution 6.0.0): the E-stop is the software path
 
 #### Motor & Power
-- **Mower actuation**: PCA9685 servo drivers and relays on a Toro TimeCutter 77603 zero-turn conversion; see `tractor-platform.md` (the earlier RoboHAT / Cytron / L298N / IBT-4 push-mower hardware is removed)
+- **Mower actuation**: PCA9685 servo drivers and relays on a Toro TimeCutter 77603 zero-turn conversion; see `tractor-platform.md`
 - **Battery**: the mower's own 12V starting battery
 - **Power**: battery-to-USB-C converters for the controllers; makes and models are an open decision (`tractor-platform.md`, "Open decisions")
+
+#### Not in baseline
+Mentioned by earlier versions of this guide; none is supported, and each would need a
+`spec/hardware.yaml` entry first: USB GPS dongles (for example BU-353S4), the u-blox NEO-9M
+(kept only as a doc-level suggestion), and the BNO055 and MPU-9250 IMUs as backups (check code
+support before use). The LSM9DS1 recommendation is withdrawn.
+
+#### Removed from the design (D4)
+The push-mower drive and blade hardware (RoboHAT / Cytron / L298N drive, IBT-4 blade driver, drive
+motors and encoders) is removed; it is not part of this build.
 
 ## Initial Setup
 
@@ -92,19 +100,17 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 ### 2. Hardware Assembly (Pi 4B/5 compatible)
 
 1. **Mount Sensors**
-   - Connect GPS module via USB or GPIO UART
-   - Wire IMU per spec (BNO085 on UART4; backups: BNO055/MPU-9250 if supported)
+   - Connect the GPS module on the GPIO UART
+   - The IMU is planned on UART4 (BNO085); none is fitted to the deployed Pi
    - Install camera module (Pi Camera v2)
 
 2. **Power System**
-   - Connect battery to power management board
-   - Wire 5V output to Pi power input
-   - Connect motor controllers to battery and GPIO
+   - Feed each controller from its own battery-to-USB-C converter off the mower's 12V battery
+   - Fuse every added branch; servo power never runs through the PCA9685 `V+` terminal
 
-3. **Motor & Drive System**
-   - Mount motors to chassis
-   - Connect motor controllers to drive motors
-   - Wire encoders to GPIO for feedback
+3. **Mower Actuation**
+   - Fit the lever servos, throttle servo and relays as described in `tractor-platform.md`
+   - Nothing here is validated on the mower; the bench checks are in `tractor-acceptance-criteria.md`
 
 ## Software Installation
 
@@ -115,7 +121,7 @@ git clone https://github.com/acredsfan/lawnberry_pi.git lawnberry
 cd lawnberry
 ```
 
-### 2. Backend Setup (Python 3.11)
+### 2. Backend Setup (Python 3.12 as deployed; >=3.11,<3.13 supported)
 ```bash
 # Use uv for reproducible installs (preferred)
 uv sync
@@ -179,6 +185,10 @@ Validate HTTPS/ACME locally (no real cert required):
 
 ## Basic Configuration
 
+> **Note (2026-12-04):** the package installs no `lawnberry-pi` command (`pyproject.toml` has no
+> console script). The `lawnberry-pi ...` commands in the rest of this guide do not exist; use the
+> dashboard, `config/*.yaml` and `.env` instead.
+
 ### 1. Initial System Config
 ```bash
 # Start configuration wizard
@@ -231,14 +241,10 @@ curl http://localhost:8081/health
    lawnberry-pi calibrate imu --accel-gyro
    ```
 
-3. **Motor Calibration**
-   ```bash
-   # Calibrate motor speeds and directions
-   lawnberry-pi calibrate motors --speed-test
-   
-   # Test differential steering
-   lawnberry-pi calibrate motors --steering-test
-   ```
+3. **Lever and Throttle Calibration**
+   Calibrate each PCA9685 channel's `us_min`, `us_center` and `us_max` on the bench, in
+   `config/tractor.yaml` (`tractor-platform.md`). The earlier differential-motor calibration belongs
+   to the removed push-mower.
 
 ## Advanced Features
 

@@ -55,12 +55,16 @@ Environment variables (set in `.env`):
 
 ## Control
 - POST http://127.0.0.1:8081/api/v2/tractor/* → mower actuation (levers, throttle, blade, starter, authorize/revoke, emergency-stop/clear-emergency); see `tractor-platform.md`
-- POST http://127.0.0.1:8081/api/v2/control/drive and `/control/blade` → legacy push-mower routes, scheduled for deletion
 - POST http://127.0.0.1:8081/api/v2/control/emergency-stop
 - POST http://127.0.0.1:8081/api/v2/control/emergency_clear → clear E-stop with confirmation
-- GET http://127.0.0.1:8081/api/v2/hardware/robohat → RoboHAT status (legacy push-mower route; scheduled for deletion)
 
-Legacy (push-mower, scheduled for deletion): the `/control` page's virtual joystick for manual drive is removed with the push-mower platform; `/control` is to redirect to `/tractor` (`operator-dashboard.md`). The text that followed described that joystick.
+The bench checks for the stop paths are in `tractor-acceptance-criteria.md` (section 2).
+
+### Removed from the design (D4)
+The push-mower control surface is removed by owner decision D4: the `/api/v2/control/drive` and
+`/api/v2/control/blade` routes, the `/api/v2/hardware/robohat` status route (RoboHAT drive
+controller), and the `/control` page's virtual joystick. `/control` redirects to `/tractor`
+(`operator-dashboard.md`).
 
 ## AI
 - GET http://127.0.0.1:8081/api/v2/ai/datasets
@@ -132,10 +136,10 @@ curl -X POST http://127.0.0.1:8081/api/v2/control/emergency_clear \
 The system will return status EMERGENCY_CLEARED.
 
 ## Blade Safety Lockout
-By default, blade engagement is locked out until safety preconditions are satisfied (no emergency stop, motors not active, authorization present). If a blade command is rejected, check active interlocks and remediate hazards before retrying.
+The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running condition has no sensor yet. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
 
 ## IMU Calibration
-For best orientation accuracy, calibrate the IMU after installation:
+No IMU is fitted to the deployed Pi, and off simulation the driver returns no reading (`tractor-platform.md`, open decision 9). Once one is fitted, calibrate it after installation:
 - Warm up system for 2 minutes
 - Perform figure-eight motions and gentle tilts on all axes
 - In simulation (SIM_MODE=1), calibration is bypassed; in hardware mode, verify orientation health in /api/v2/dashboard/telemetry

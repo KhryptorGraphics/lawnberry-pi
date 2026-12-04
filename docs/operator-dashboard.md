@@ -1,8 +1,9 @@
 # Operator Dashboard (Frontend) — View Reference
 
 The Vue 3 operator dashboard (`frontend/`) talks to the backend over `/api/v2`
-REST + WebSocket. There is **no login gate**: the dashboard is a single-operator, LAN-only
-deployment and `OPERATOR_AUTH_REQUIRED=0` is a deliberate decision (see `PRODUCT.md`).
+REST + WebSocket. There is **no login gate**: the dashboard runs as a single-operator, LAN-only
+deployment with `OPERATOR_AUTH_REQUIRED=0` (see `PRODUCT.md`). Whether authentication stays off is
+an open owner decision (register D-15).
 
 This document describes the dashboard as the code on `feat/project-alignment` has it. **None of it
 has been validated on the mower.** It was checked with type-checking, unit tests and Playwright
@@ -109,7 +110,9 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
   at once. "Spring to neutral on release" is on by default; Escape sends the focused lever to
   neutral. A refusal is shown beside the control that was refused.
 - **Blade confirm**. Engaging asks for confirmation that people, pets and obstacles are clear.
-  Disengaging never asks.
+  Disengaging never asks. This is the dashboard side of the constitution's operator-attestation
+  gate; its wording and what is logged are an open owner decision (register D-05), and whether the
+  backend enforces it is checked in `tractor-acceptance-criteria.md`, section 6.
 - **Locks on the page**. Levers, throttle and blade-on are disabled when there is no state, the
   platform is disabled, telemetry is stale, the E-stop is latched, or the mower is not authorised.
   The backend enforces the last of these too: without authorisation it refuses a lever command
@@ -264,7 +267,9 @@ Blade on/off is offered as a control and drives the `blade_pto` relay output, bu
 engages the PTO is designed on the mower (conflict C1 in `tractor-platform.md`). Whether that
 output engages the blade is therefore not established.
 
-On E-stop the engine keeps running (levers neutral, blade off, throttle idle).
+On E-stop the engine keeps running at idle (levers neutral, blade off, throttle idle; owner decision
+D5). The bench checks for the E-stop and every other stop are in `tractor-acceptance-criteria.md`;
+none has been run.
 
 ## Control surface ↔ backend
 
