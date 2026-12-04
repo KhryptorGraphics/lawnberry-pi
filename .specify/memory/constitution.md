@@ -30,6 +30,12 @@ Modified principles:
     minimum. The stricter of the existing wordings was kept ("5Hz minimum" in Principle X and
     the Technology Stack); the Acceptance Criteria bullet "≤1s (1Hz minimum, 5Hz target)" is
     replaced by it.
+Pending owner ratification: three of the changes above are choices made while reconciling the
+  documents, not owner rulings. Each stands until the owner confirms or overrules it:
+  - C-12: the replacement blade rule (reverse and engine-running interlocks). D2 rules who engages
+    the blades; it does not choose which interlocks replace "no blade while driving".
+  - C-07: one telemetry rate, 5 Hz minimum (the stricter existing wording was kept).
+  - C-10: runtime Python 3.12 as deployed (was "Python 3.11").
 Added sections: None
 Removed sections: None
 Templates and documents requiring updates:

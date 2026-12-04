@@ -114,7 +114,9 @@ export class MockBackend {
     battery_percentage: 87.5,
     power_mode: 'NORMAL',
     navigation_state: 'IDLE',
-    blade_active: false,
+    // The PTO relay has no contact readback: observed state unknown, last command off.
+    blade_active: null,
+    blade_commanded: false,
   }
 
   /** GET /weather/current. */
