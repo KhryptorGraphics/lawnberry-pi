@@ -1,4 +1,6 @@
-"""Auth router: login, token refresh, logout and profile, plus the manual-control unlock and its status."""
+"""Auth router: login, token refresh, logout and profile, plus the manual-control unlock and its
+status.
+"""
 
 import base64
 import hashlib

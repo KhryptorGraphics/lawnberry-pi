@@ -1,4 +1,6 @@
-"""Pydantic models for config/limits.yaml: safety limits, including stopping-distance and obstacle-stop limits."""
+"""Pydantic models for config/limits.yaml: safety limits, including stopping-distance and obstacle-
+stop limits.
+"""
 
 from __future__ import annotations
 
