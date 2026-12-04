@@ -23,10 +23,9 @@ available for testing and configuration. A second access point is planned so the
 each get their own, on different channels.
 
 Applied as: the link model is **per controller** (each controller reports its own link and the
-access point it is on), not one shared link. The HaLow router, service and tests are uncommitted
-files on `feat/halow-reconnect-resilience` in the main checkout, which other sessions use; they are
-not copied here. The dashboard link panel reads that API and shows "not available" until that
-branch is merged.
+access point it is on), not one shared link. The HaLow link service and router were merged into
+the trunk on 2026-12-04 (`integration/2026-12-04`); the controllers report fills this controller's
+link from it, and the peer's link stays "not available" (not observable from this side).
 
 ## Conflict created by these decisions
 
@@ -51,4 +50,8 @@ electrical design before the project can be called aligned.
 - Engine-kill contact form and the mower's serial number.
 - Relay coil supply, multiplexer supply, relay GPIO pins, the Alta's I2C bus and address.
 - Converter makes and models.
-- `docs/tractor-acceptance-criteria.md` is cited by four documents and does not exist.
+- `docs/tractor-acceptance-criteria.md`: restored 2026-12-04 and rewritten to D3 (software heartbeat
+  failsafe); its pass/fail fault-to-safe-state time is still an owner decision.
+- Starter: D6 (press-and-hold, 2026-11-22) contradicts the 2026-10-31 scope update on `origin/main`
+  (manual key start only, no starter relay). The trunk keeps D6 with the relay pin unassigned;
+  the owner must rule which one stands.
