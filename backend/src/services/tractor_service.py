@@ -64,6 +64,11 @@ from ..safety.estop_handler import (
     unlatch_estop,
 )
 from ..safety.tractor_safety_monitor import unmonitored_tilt
+from .tractor_config import (
+    ServoSettings,
+    TractorConfigError,
+    validate_tractor_config,
+)
 from .tractor_gates import (
     ALL_COMMANDS,
     NOT_AUTHORIZED,
@@ -77,6 +82,7 @@ from .tractor_wiring import i2c_bus_fault, make_relay
 
 __all__ = [
     "ALL_COMMANDS",
+    "TractorConfigError",
     "NOT_AUTHORIZED",
     "PLATFORM_DISABLED",
     "THROTTLE_IDLE_EPS",
@@ -92,8 +98,13 @@ STOP_REQUESTED = "a stop was requested"
 THROTTLE_IDLE_EPS = 0.01
 
 
-def _load_tractor_config() -> dict[str, Any]:
-    """Load ``config/tractor.yaml`` if present; otherwise return {} (use defaults)."""
+def _load_tractor_config() -> Any:
+    """Parse ``config/tractor.yaml``; {} when there is no file (the defaults: disabled).
+
+    A file that cannot be parsed raises ``TractorConfigError``: falling back to the
+    defaults would hide the mistake (``get_tractor_service`` turns it into a
+    disabled service that names it).
+    """
     config_dir = os.getenv("LAWNBERRY_CONFIG_DIR", "config")
     path = os.path.join(config_dir, "tractor.yaml")
     try:
@@ -101,19 +112,17 @@ def _load_tractor_config() -> dict[str, Any]:
             return yaml.safe_load(fh) or {}
     except FileNotFoundError:
         return {}
-    except Exception as exc:  # pragma: no cover - malformed config
-        logger.warning("Failed to load %s: %s; using defaults", path, exc)
-        return {}
+    except Exception as exc:
+        raise TractorConfigError([f"{path} cannot be read: {exc}"]) from exc
 
 
-def _servo_cal(raw: dict | None, channel: int, bidirectional: bool) -> ServoCalibration:
-    raw = raw or {}
+def _servo_cal(s: ServoSettings) -> ServoCalibration:
     return ServoCalibration(
-        channel=int(raw.get("channel", channel)),
-        us_min=int(raw.get("us_min", 1000)),
-        us_center=int(raw.get("us_center", 1500)),
-        us_max=int(raw.get("us_max", 2000)),
-        bidirectional=bool(raw.get("bidirectional", bidirectional)),
+        channel=s.channel,
+        us_min=s.us_min,
+        us_center=s.us_center,
+        us_max=s.us_max,
+        bidirectional=s.bidirectional,
     )
 
 
@@ -131,47 +140,52 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
+        """Raises ``TractorConfigError`` (every problem listed) for an invalid config;
+        ``get_tractor_service`` turns that into a disabled service (``misconfigured``)."""
         cfg = config if config is not None else _load_tractor_config()
-        self._pca9685 = PCA9685Driver(cfg.get("pca9685", {}) or {})
+        s = self.settings = validate_tractor_config(cfg)
+        # Why the file was refused (set only by ``misconfigured_service``).
+        self.misconfigured: str | None = None
+        self._pca9685 = PCA9685Driver(dict(s.pca9685))
         # The servo board's bus (config/tractor.yaml pca9685.bus); checked in initialize().
-        self.servo_bus = int((cfg.get("pca9685", {}) or {}).get("bus", 1))
+        self.servo_bus = int(s.pca9685.get("bus", 1))
         self.i2c_fault: str | None = None
 
         # PCA9685 channels are 0-indexed.
-        act = cfg.get("actuators", {}) or {}
-        self.left_lever = ServoActuator("left_lever", _servo_cal(act.get("left_lever"), 0, True))
-        self.throttle = ServoActuator("throttle", _servo_cal(act.get("throttle"), 1, False))
-        self.right_lever = ServoActuator("right_lever", _servo_cal(act.get("right_lever"), 2, True))
+        self.left_lever = ServoActuator("left_lever", _servo_cal(s.left_lever))
+        self.throttle = ServoActuator("throttle", _servo_cal(s.throttle))
+        self.right_lever = ServoActuator("right_lever", _servo_cal(s.right_lever))
 
-        relays = cfg.get("relays", {}) or {}
-        starter_cfg = relays.get("starter", {}) or {}
-        blade_cfg = relays.get("blade_pto", {}) or {}
         # No default pins: an unassigned relay never opens a GPIO (tractor_wiring).
-        self.starter = make_relay("starter", starter_cfg)
-        self.blade_pto = make_relay("blade_pto", blade_cfg)
+        self.starter = make_relay(
+            "starter", {"gpio": s.starter.gpio, "active_high": s.starter.active_high}
+        )
+        self.blade_pto = make_relay(
+            "blade_pto", {"gpio": s.blade_pto.gpio, "active_high": s.blade_pto.active_high}
+        )
         self.unassigned_relays = {
             r.name: r for r in (self.starter, self.blade_pto) if hasattr(r, "fault")
         }
         # Enforced on a real machine only: simulation drives no GPIO at all.
         self.not_wired = {n: r.fault for n, r in self.unassigned_relays.items() if not r.simulated}
         # The platform is not enabled while a relay it would drive has no pin.
-        self.configured_enabled = bool(cfg.get("enabled", False))
+        self.configured_enabled = s.enabled
         self.enabled = self.configured_enabled and not self.not_wired
         # Press-and-hold starter limits (seconds). Tune on the machine.
-        self.crank_max_s = float(starter_cfg.get("max_crank_s", 5.0))
-        self.crank_keepalive_timeout_s = float(starter_cfg.get("keepalive_timeout_s", 0.6))
-        self.crank_rest_s = float(starter_cfg.get("rest_s", 10.0))
+        self.crank_max_s = s.max_crank_s
+        self.crank_keepalive_timeout_s = s.keepalive_timeout_s
+        self.crank_rest_s = s.rest_s
         # A release sooner than this is a tap, not a start: the engine mark is
         # left as it was. Tune on the machine.
-        self.crank_min_s = float(starter_cfg.get("min_crank_s", 0.5))
+        self.crank_min_s = s.min_crank_s
         # Longest one safing PWM write may take before it counts as failed, so a
         # hung I2C bus cannot hold up the other channels. Tune on the machine.
-        self.safing_write_timeout_s = float(cfg.get("safing_write_timeout_s", 0.5))
+        self.safing_write_timeout_s = s.safing_write_timeout_s
         # A stop that was not confirmed is re-asserted this often, for this long.
-        self.stop_retry_interval_s = float(cfg.get("stop_retry_interval_s", 1.0))
-        self.stop_retry_max_s = float(cfg.get("stop_retry_max_s", 120.0))
+        self.stop_retry_interval_s = s.stop_retry_interval_s
+        self.stop_retry_max_s = s.stop_retry_max_s
         # A park (shutdown) waits this long for a slow neutral to land.
-        self.park_drain_s = float(cfg.get("park_drain_s", 2.0))
+        self.park_drain_s = s.park_drain_s
         self._safing_tasks: set[asyncio.Task] = set()
         # Counts every loss of authorisation, so a write that straddles a
         # revoke-then-authorise still sees that it was revoked.
@@ -197,13 +211,10 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         self._crank_task: asyncio.Task | None = None
         self._crank_backstop: threading.Timer | None = None
 
-        il = cfg.get("interlocks", {}) or {}
-        self.require_levers_neutral_to_start = bool(il.get("require_levers_neutral_to_start", True))
-        self.require_blade_off_to_start = bool(il.get("require_blade_off_to_start", True))
-        self.require_engine_running_for_blade = bool(
-            il.get("require_engine_running_for_blade", True)
-        )
-        self.disengage_blade_in_reverse = bool(il.get("disengage_blade_in_reverse", True))
+        self.require_levers_neutral_to_start = s.require_levers_neutral_to_start
+        self.require_blade_off_to_start = s.require_blade_off_to_start
+        self.require_engine_running_for_blade = s.require_engine_running_for_blade
+        self.disengage_blade_in_reverse = s.disengage_blade_in_reverse
 
         # Safe initial state: both levers neutral, blade off, engine off.
         self._state = TractorState(
@@ -619,8 +630,24 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
 _tractor_service: TractorControlService | None = None
 
 
+def misconfigured_service(error: TractorConfigError) -> TractorControlService:
+    """A disabled service that names why ``config/tractor.yaml`` was refused (SF-11).
+
+    Built from the defaults (no relay pin, no enable), so nothing a file that cannot
+    be trusted names is ever driven; the E-stop route keeps answering and every
+    command is refused with the reason until the file is fixed and the backend restarts.
+    """
+    svc = TractorControlService(config={})
+    svc.misconfigured = "; ".join(error.problems)
+    return svc
+
+
 def get_tractor_service() -> TractorControlService:
     global _tractor_service
     if _tractor_service is None:
-        _tractor_service = TractorControlService()
+        try:
+            _tractor_service = TractorControlService()
+        except TractorConfigError as exc:
+            logger.critical("Tractor platform DISABLED: %s", exc)
+            _tractor_service = misconfigured_service(exc)
     return _tractor_service

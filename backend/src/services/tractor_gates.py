@@ -78,7 +78,9 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             svc.enabled,
             ALL_COMMANDS,
             "enabled in config/tractor.yaml",
-            f"Tractor platform is not enabled: {not_wired}"
+            f"Tractor platform is disabled: config/tractor.yaml was refused: {svc.misconfigured}"
+            if svc.misconfigured
+            else f"Tractor platform is not enabled: {not_wired}"
             if svc.configured_enabled and not_wired
             else PLATFORM_DISABLED,
         ),
