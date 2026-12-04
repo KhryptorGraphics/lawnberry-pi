@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
+#: Command-source label of the tilt cutoff's blade-off (capture logs): a safety action, never a
+#: person's (not in ``obstacle_stop.MANUAL_SOURCES``). Blade-off is never gated, whatever label.
+TILT_CUTOFF_SOURCE = "tilt_cutoff"
 
 ImuReader = Callable[[], Awaitable[tuple[float, float] | None]]
 
@@ -210,7 +213,7 @@ class TractorSafetyMonitor:
                     pitch_deg,
                     self._threshold,
                 )
-                await self._tractor.engage_blade(False)
+                await self._tractor.engage_blade(False, source=TILT_CUTOFF_SOURCE)
         elif not triggered and self._tilted:
             self._tilted = False
             self._triggers.clear_tilt()

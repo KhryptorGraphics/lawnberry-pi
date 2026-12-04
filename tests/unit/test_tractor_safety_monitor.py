@@ -154,6 +154,42 @@ class TestTractorSafetyMonitorTilt:
         assert tractor.state.blade_engaged is True
 
     @pytest.mark.asyncio
+    async def test_the_cutoff_is_labelled_a_safety_source_not_the_operator_and_never_gated(self):
+        """The capture log must not attribute the tilt cutoff to a person, and the blade-off
+        goes through whatever the motion limiter says (a broken one included)."""
+        from backend.src.safety.obstacle_stop import MANUAL_SOURCES
+        from backend.src.safety.tractor_safety_monitor import TILT_CUTOFF_SOURCE
+
+        class BrokenLimiter:
+            def applies_to(self, _source):
+                raise RuntimeError("limiter bug")
+
+            def assess(self):
+                raise RuntimeError("limiter bug")
+
+        tractor = _tractor()
+        tractor.state.blade_engaged = True
+        tractor.attach_motion_limiter(BrokenLimiter())
+        changes: list[tuple[str, dict, str]] = []
+        tractor.on_change = lambda kind, values, source: changes.append((kind, values, source))
+
+        async def imu_reader():
+            return (35.0, 0.0)
+
+        monitor = TractorSafetyMonitor(
+            tractor,
+            None,
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SafetyTriggerManager(),
+            imu_reader=imu_reader,
+        )
+        await monitor._check_tilt()
+
+        assert tractor.state.blade_engaged is False
+        assert changes == [("blade", {"blade": False}, TILT_CUTOFF_SOURCE)]
+        assert TILT_CUTOFF_SOURCE == "tilt_cutoff" and TILT_CUTOFF_SOURCE not in MANUAL_SOURCES
+
+    @pytest.mark.asyncio
     async def test_tilt_does_not_reengage_a_blade_the_operator_turned_off(self):
         """Tilt-cutoff only ever turns the blade OFF; recovery must stay manual."""
         tractor = _tractor()
