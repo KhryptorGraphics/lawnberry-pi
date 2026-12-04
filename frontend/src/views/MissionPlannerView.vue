@@ -31,6 +31,7 @@
       >
         Clear all
       </button>
+      <span class="gps-accuracy" data-testid="gps-accuracy">GPS accuracy: {{ accuracyText }}</span>
     </div>
     <div class="map-container">
       <MissionMap
@@ -304,8 +305,7 @@ onMounted(async () => {
       const lon = Number(pos?.longitude);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
         mowerLatLng.value = [lat, lon];
-        const accuracy = Number(pos?.accuracy);
-        gpsAccuracyMeters.value = Number.isFinite(accuracy) ? accuracy : null;
+        gpsAccuracyMeters.value = metres(pos?.accuracy);
         lastWsUpdateAt.value = Date.now();
       }
     };
@@ -327,8 +327,7 @@ onMounted(async () => {
       const lon = Number(data?.position?.longitude)
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
         mowerLatLng.value = [lat, lon]
-        const acc = Number(data?.position?.accuracy)
-        gpsAccuracyMeters.value = Number.isFinite(acc) ? acc : null
+        gpsAccuracyMeters.value = metres(data?.position?.accuracy)
       }
     } catch {/* ignore */}
   }, 2000)
@@ -350,12 +349,22 @@ onUnmounted(() => {
   }
 });
 
+// A reported accuracy in metres, or null when there is none: Number(null) is 0, and an
+// unknown accuracy is never shown (or drawn) as a perfect one.
+function metres(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+const accuracyText = computed(() =>
+  gpsAccuracyMeters.value === null ? 'unknown' : `${gpsAccuracyMeters.value.toFixed(2)} m`
+);
+
 const mowerPosition = computed(() => {
   if (!mowerLatLng.value) return null;
   return {
     lat: mowerLatLng.value[0],
     lon: mowerLatLng.value[1],
-    accuracy: gpsAccuracyMeters.value || 0,
+    accuracy: gpsAccuracyMeters.value ?? 0, // 0: no accuracy circle is drawn
   };
 });
 
@@ -510,6 +519,7 @@ const abortMission = async () => {
 .map-toolbar .btn { padding: 0.5rem 1rem; }
 .follow-toggle { display: flex; align-items: center; gap: var(--space-sm); min-height: var(--touch-min); }
 .follow-toggle input { width: 24px; height: 24px; accent-color: var(--accent-green); }
+.gps-accuracy { color: var(--text-muted, inherit); }
 .map-container {
   /* Tall enough to place waypoints, short enough that a phone page still scrolls past it. */
   height: clamp(280px, 55vh, 520px);
