@@ -57,7 +57,7 @@ const check = computed(() => {
     return {
       state: 'backend' as const,
       headline: 'Tilt protection is not active on this hardware.',
-      detail: `${(props.backendDetail ?? 'The tilt sensor is not producing a reading').trim().replace(/[.\s]+$/, '')}. The IMU driver does not read the sensor yet, so a rollover will not drop the blade.`,
+      detail: `${(props.backendDetail ?? 'The tilt sensor is not producing a reading').trim().replace(/[.\s]+$/, '')}. A rollover will not drop the blade.`,
     }
   }
   return checkTilt(props.roll, props.pitch)
