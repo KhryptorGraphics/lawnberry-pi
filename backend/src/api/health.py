@@ -1,4 +1,4 @@
-"""Health API: liveness endpoints at /health, /healthz and /api/v2/health backed by HealthService."""
+"""Health API: liveness endpoints at /health, /healthz and /api/v2/health via HealthService."""
 
 from fastapi import APIRouter
 
