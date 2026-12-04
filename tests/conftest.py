@@ -69,6 +69,38 @@ os.environ.setdefault("AUTH_LOCKOUT_FAILURES", "1000")
 os.environ.setdefault("AUTH_LOCKOUT_SECONDS", "0")
 
 
+# ---- process-wide state that one test must not leave for the next ----------------------------
+# `auth_service` (backend/src/services/auth_service.py, the facade the auth-level unit tests use)
+# counts failed logins per user in `_failed_attempts`; five failures lock the user out ("Too many
+# attempts"), so test_password_authentication_* failed whenever the tests that fail logins ran
+# before them (found with scripts/run_tests_shuffled.py, which is how to check this still holds).
+#
+# Only modules the test run has already imported are touched: a reset must not import the
+# backend for a test that never uses it. tests/unit/test_conftest_isolation.py proves the reset
+# and fails when the facade grows state this does not reset.
+def reset_shared_backend_state() -> None:
+    """Put the auth facade's counters and sessions back to their start."""
+    auth = sys.modules.get("backend.src.services.auth_service")
+    if auth is not None:
+        facade = auth.auth_service
+        facade._failed_attempts.clear()
+        facade.active_sessions.clear()
+        facade._invalidated_session_ids.clear()
+        facade._initialized = False
+        facade.config = auth.AuthSecurityConfig()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shared_backend_state():
+    reset_shared_backend_state()
+
+
+@pytest.fixture
+def reset_shared_state():
+    """The reset the autouse fixture above runs, for a test that wants to call it itself."""
+    return reset_shared_backend_state
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create an instance of the default event loop for the test session."""
@@ -119,6 +151,9 @@ def _reset_estop_latch(_estop_latch_store):
 
     def _reset():
         estop_handler.unlatch_estop()
+        estop_handler._pending_edge = None  # F15: an edge the latch writer could not take
+        estop_handler._persist_error = None  # F15: why the last latch write did not land
+        estop_handler._persist_future = None
         triggers = get_safety_trigger_manager()
         triggers._active.clear()
         triggers._sync_robot_state()  # RobotState.active_interlocks is process-global too
