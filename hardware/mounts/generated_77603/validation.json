@@ -21,7 +21,7 @@
     "antenna_mount.scad": "7c29a0fe493422f7084b39eeb2ac1ce717fbc3cd9ea612cc4c5976bcc454aa87",
     "arm_support.scad": "e6b92555d41b3dc0704dc06995f2697ee5a70f7fa9ad665ca23cedd3849a4c3f",
     "assemblies.scad": "cd699a2443c14f49d940bc03b14c6f14b66793108552654c279a6327d2680987",
-    "build_printables.py": "fb3c0d67129815fde0d692a2630229d1c8d66be438b5d14de952fa582b7a7c29",
+    "build_printables.py": "99a170fa2f904c066eac5fbca57b7c9654fb39a978f5c694c1ec11c23f8929b4",
     "camera_mount.scad": "350b9cb162b5df3db7606bf4b5caabccc7a1f051aa3d48365a2463dd0eb5650f",
     "camera_stack.scad": "07c1d7cf798556fbfa4af8756fa76386833a70c80839cda93da71069b2ce868b",
     "camera_tower.scad": "99a3aebd6dd3500ac0e8dc9513efcf76e7f7cae7354ee7a2146342a573ef5b4e",
