@@ -46,8 +46,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer) })
   height: 100%;
   width: 100%;
   transform-origin: left;
-  background: linear-gradient(90deg, #00ff92, #00c8ff, #ff00ff);
-  box-shadow: 0 0 12px rgba(0,255,146,0.6);
+  background: linear-gradient(90deg, var(--accent-green), var(--signal-cyan), var(--reactor-magenta));
+  box-shadow: 0 0 12px rgb(var(--mint-rgb) / calc(0.6 * var(--glow-alpha)));
   transition: transform .2s ease;
 }
 </style>

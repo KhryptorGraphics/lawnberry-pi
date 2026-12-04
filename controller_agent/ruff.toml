@@ -1,0 +1,3 @@
+# This package must run on the Libre Alta's Python 3.10; the repository targets 3.11.
+extend = "../pyproject.toml"
+target-version = "py310"

@@ -1,3 +1,7 @@
+"""Auth router: login, token refresh, logout and profile, plus the manual-control unlock and its
+status.
+"""
+
 import base64
 import hashlib
 import json
@@ -13,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, status
 from pydantic import BaseModel
 
 from ...core.globals import _manual_control_sessions, _security_settings
+from ...core.simulation import is_simulation_mode
 from ...models.auth_security_config import SecurityLevel
 from ...models.user_session import UserSession
 from ...services.auth_service import AuthenticationError, primary_auth_service
@@ -284,7 +289,7 @@ def _client_identifier(request: Request) -> str | None:
     correlation = request.headers.get("X-Correlation-ID")
     if correlation:
         return f"correlation:{correlation}"
-    if os.getenv("SIM_MODE", "0") == "1":
+    if is_simulation_mode():
         return f"sim:{uuid.uuid4().hex}"
     return None
 
@@ -376,7 +381,7 @@ async def _authorize_websocket(websocket: WebSocket) -> UserSession:
     if (
         host_lower.startswith("127.")
         or host_lower in {"::1", "localhost", "testserver", "testclient"}
-        or os.getenv("SIM_MODE", "0") == "1"
+        or is_simulation_mode()
     ):
         session = UserSession.create_operator_session(
             client_ip=host_lower or None, user_agent=websocket.headers.get("User-Agent")

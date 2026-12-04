@@ -1,0 +1,30 @@
+Station a8:dd:9f:4d:c6:b1 (on wlh0)
+	inactive time:	9210 ms
+	rx bytes:	85360
+	rx packets:	1304
+	tx bytes:	45607
+	tx packets:	231
+	tx retries:	50
+	tx failed:	5
+	rx drop misc:	4
+	signal:  	-7 dBm
+	signal avg:	-6 dBm
+	tx bitrate:	87.8 MBit/s VHT-MCS 2 80MHz VHT-NSS 1
+	tx duration:	0 us
+	rx bitrate:	325.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 1
+	rx duration:	0 us
+	expected throughput:	3.955Mbps
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		no
+	TDLS peer:	no
+	DTIM period:	2
+	beacon interval:100
+	short slot time:yes
+	connected time:	11634 seconds
+	associated at [boottime]:	43.439s
+	associated at:	1794059900645 ms
+	current time:	1794071534959 ms

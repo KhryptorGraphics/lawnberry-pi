@@ -9,12 +9,31 @@
         <span class="metric-label">Moving</span>
         <span class="metric-value">{{ moving ? 'YES' : 'NO' }}</span>
       </div>
+      <NotAvailable
+        v-if="engine === 'running'"
+        compact
+        kind="not-fitted"
+        what="Engine-run sensor"
+        reason="No engine sensor: running is assumed from releasing the starter."
+        action="Look at the mower: the engine may have stalled."
+        data-testid="engine-card-note"
+      />
+      <NotAvailable
+        v-if="engineKillOutput === false"
+        compact
+        kind="not-wired"
+        what="Engine-kill output"
+        reason="Nothing can stop the engine from software."
+        action="Stop the engine at the mower."
+        data-testid="engine-card-kill"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
 
 // Presentational only — engine/moving is the confirmed minimal telemetry
 // scope for the tractor platform (no fuel/RPM/battery fields; twin-lever
@@ -24,12 +43,21 @@ const props = defineProps<{
   engine: 'off' | 'starting' | 'running'
   emergencyStopActive: boolean
   moving: boolean
+  /** The backend's honesty flag: false while nothing can stop the engine from software. */
+  engineKillOutput?: boolean
 }>()
 
 const badgeClass = computed(() =>
   props.emergencyStopActive ? 'badge-estop' : props.engine === 'running' ? 'badge-on' : 'badge-off'
 )
-const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.engine.toUpperCase()))
+// There is no engine-run sensor: "running" is a mark set by releasing the starter, so the
+// card says assumed, never RUNNING (06-backend-state-additions.md: engine_state).
+const badgeLabel = computed(() => {
+  if (props.emergencyStopActive) return 'E-STOP'
+  if (props.engine === 'running') return 'ASSUMED RUNNING'
+  if (props.engine === 'starting') return 'CRANKING'
+  return 'OFF'
+})
 </script>
 
 <style scoped>
@@ -42,9 +70,9 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
  * because this component's root element also carries that parent scope-id.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -55,8 +83,8 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -77,12 +105,12 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
 }
 
 .metric-label {
-  color: rgba(0, 255, 255, 0.7);
+  color: rgb(var(--cyan-rgb) / 0.7);
   text-transform: uppercase;
 }
 
 .metric-value {
-  color: #ffff00;
+  color: var(--status-warn);
   font-weight: 600;
   font-size: 1.25rem;
   text-transform: capitalize;
@@ -97,17 +125,21 @@ const badgeLabel = computed(() => (props.emergencyStopActive ? 'E-STOP' : props.
 }
 
 .badge-on {
-  background: #d1f7e0;
-  color: #0c7a43;
+  background: rgb(var(--green-rgb) / 0.15);
+  color: var(--status-ok);
 }
 
 .badge-off {
-  background: #eceff1;
-  color: #4c646f;
+  background: rgb(var(--ink-rgb) / 0.15);
+  color: var(--text-muted);
 }
 
 .badge-estop {
-  background: #fde2e1;
-  color: #b42318;
+  background: rgb(var(--red-rgb) / 0.15);
+  color: var(--status-fault-text);
+}
+
+.engine-content :deep(.na) {
+  margin-top: 0.8rem;
 }
 </style>

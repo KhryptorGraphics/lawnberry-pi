@@ -24,36 +24,27 @@ export interface MowerStatus {
   power_mode: string
   navigation_state: string
   safety_status: SafetyStatus
-  blade_active: boolean
+  /** Observed blade state; null: the PTO relay has no contact readback. */
+  blade_active: boolean | null
+  /** The PTO relay's last commanded state, not proof the clutch engaged. */
+  blade_commanded: boolean
   last_updated: string
 }
 
-export interface TelemetryData {
-  timestamp: string
-  sensors: {
-    gps?: any
-    imu?: any
-    tof?: any
-    environmental?: any
-    power?: any
-    health: boolean
+// GET /api/v2/status (backend/src/api/status.py). `tilt_detected` and
+// `obstacle_detected` are true only while that interlock is ACTIVE. The
+// `safety_interlocks` list also carries cleared-pending-acknowledgement
+// entries, so a name in it does not mean the interlock is still tripping.
+export interface StatusV2 {
+  battery_percentage: number
+  navigation_state: string
+  safety_status: {
+    emergency_stop_active: boolean
+    tilt_detected: boolean
+    obstacle_detected: boolean
+    blade_safety_ok: boolean
+    safety_interlocks: string[]
   }
-  motors: {
-    left?: any
-    right?: any
-    blade?: any
-    health: boolean
-  }
-  navigation: {
-    position?: any
-    target?: any
-    status?: string
-    health: boolean
-  }
-  system: {
-    cpu_usage: number
-    memory_usage: number
-    temperature: number
-    uptime: number
-  }
+  motor_status: string
+  last_updated: string
 }

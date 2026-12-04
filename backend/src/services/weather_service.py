@@ -5,7 +5,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.simulation import is_simulation_mode
 from ..core.weather_client import OpenWeatherClient
+
+PROVIDES_NOTE = "No rain, wind or forecast source is configured."
+UNAVAILABLE_REASON = (
+    "No temperature, humidity or pressure reading is available: the BME280 sensor is not "
+    "initialised or is offline, and no external weather source is configured."
+)
 
 
 class WeatherService:
@@ -99,6 +106,31 @@ class WeatherService:
         if loop and loop.is_running():
             raise RuntimeError("Call get_current_async() when inside an event loop")
         return asyncio.run(self.get_current_async(latitude=latitude, longitude=longitude))
+
+    @staticmethod
+    def annotate(current: dict[str, Any]) -> dict[str, Any]:
+        """``current`` plus what it can honestly claim: available, reason, provides, simulated.
+
+        The existing keys are returned unchanged. ``simulated`` is true when the reading came
+        from the BME280 driver under SIM_MODE, which returns synthetic values.
+        """
+        source = current.get("source")
+        available = source not in (None, "unavailable")
+        return {
+            **current,
+            "available": available,
+            "reason": None if available else UNAVAILABLE_REASON,
+            "simulated": bool(available and source == "bme280" and is_simulation_mode()),
+            "provides": {
+                "temperature": current.get("temperature_c") is not None,
+                "humidity": current.get("humidity_percent") is not None,
+                "pressure": current.get("pressure_hpa") is not None,
+                "rain": False,
+                "wind": False,
+                "forecast": False,
+            },
+            "provides_note": PROVIDES_NOTE,
+        }
 
     def get_planning_advice(self, current: dict[str, Any]) -> dict[str, Any]:
         # Simple rule: if we lack data, return insufficient-data; else proceed

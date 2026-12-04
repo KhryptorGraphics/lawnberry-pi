@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Constitutional compliance checks for LawnBerry Pi v2
-# Platform: Raspberry Pi OS Bookworm (64-bit)
+# Constitutional compliance checks for LawnBerry Pi (constitution 6.0.0)
+# Platform (Principle I): 64-bit ARM Linux as deployed -- Ubuntu 24.04 on the Raspberry Pi 5,
+# Python 3.11. Only the architecture is enforced below; the distribution is not checked.
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
 

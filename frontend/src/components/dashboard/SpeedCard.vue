@@ -29,9 +29,9 @@ defineProps<{
  * onto a child's ROOT element, not nested elements). Keep in sync.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -42,8 +42,8 @@ defineProps<{
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -59,11 +59,11 @@ defineProps<{
 .metric-value {
   font-size: 2rem;
   font-weight: 900;
-  color: #00ffff;
-  font-family: 'Orbitron', 'Courier New', monospace;
+  color: var(--signal-cyan);
+  font-family: var(--font-display);
   text-shadow:
-    0 0 20px rgba(0, 255, 255, 0.8),
-    0 0 40px rgba(0, 255, 255, 0.4),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha))),
+    0 0 40px rgb(var(--cyan-rgb) / calc(0.4 * var(--glow-alpha))),
     0 2px 4px rgba(0, 0, 0, 0.8);
   margin-bottom: 0.8rem;
   letter-spacing: 3px;
@@ -78,9 +78,10 @@ defineProps<{
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   opacity: 0.6;
   animation: metricUnderline 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes metricUnderline {
@@ -90,7 +91,7 @@ defineProps<{
 
 .metric-value .unit {
   font-size: 1.5rem;
-  color: #ffff00;
+  color: var(--status-warn);
 }
 
 /* Speed-card-specific rules (moved verbatim from DashboardView.vue). */
@@ -101,18 +102,18 @@ defineProps<{
 }
 
 .speed-trend.trend-up {
-  color: #00ff00;
-  text-shadow: 0 0 10px rgba(0, 255, 0, 0.7);
+  color: var(--status-ok);
+  text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .speed-trend.trend-down {
-  color: #ff0040;
-  text-shadow: 0 0 10px rgba(255, 0, 64, 0.7);
+  color: var(--status-fault);
+  text-shadow: 0 0 10px rgb(var(--red-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .speed-trend.trend-stable {
-  color: #ffff00;
-  text-shadow: 0 0 10px rgba(255, 255, 0, 0.7);
+  color: var(--status-warn);
+  text-shadow: 0 0 10px rgb(var(--yellow-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 @media (max-width: 768px) {

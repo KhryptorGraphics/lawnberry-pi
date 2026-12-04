@@ -1,9 +1,10 @@
-# 50" Toro TimeCutter zero-turn mower actuation config.
+# Toro TimeCutter 77603 (60 in) zero-turn mower actuation config.
 #
 # The mower's gas engine and hydrostatic transaxles are untouched: two
 # high-torque servos physically push/pull the existing twin drive levers.
 # Positional actuators (left lever, throttle, right lever) are PCA9685 I2C
-# PWM channels (0-indexed). Blade PTO is a relay interface; engine starter/key remain strictly manual.
+# PWM channels (0-indexed). Starter and blade PTO are GPIO relays on the Pi; their
+# pins are NOT ASSIGNED yet (see relays below).
 # Calibrate the microsecond endpoints on the bench so each actuator hits its
 # real mechanical limits before driving the machine.
 #
@@ -15,8 +16,44 @@ pca9685:
   # INA3221 power monitor already on the bus at 0x40 (spec/hardware.yaml).
   # 0x41 is reached by bridging the board's A0 solder-jumper.
   address: 0x41
+  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on. The deployed Pi 5 has
+  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), so bus 1 does not
+  # exist there: the backend then reports "I2C bus 1 is not enabled on this computer" and
+  # refuses lever and throttle commands. Open decision: docs/tractor-platform.md.
   bus: 1
   frequency_hz: 50
+
+# Stop writes (SIM-validated only; tune on the machine).
+# Longest one neutral/idle write may take before the stop answers "not
+# confirmed". The write is NOT abandoned: it stays queued and lands when the
+# bus recovers, and motion is refused until it has.
+safing_write_timeout_s: 0.5
+# An unconfirmed stop is re-asserted every stop_retry_interval_s, for at most
+# stop_retry_max_s (then it is logged and motion stays refused until a stop lands).
+stop_retry_interval_s: 1.0
+stop_retry_max_s: 120.0
+# Shutdown park: how long to wait for a slow neutral to land before the process
+# exits (main.py bounds the whole park at 3 s).
+park_drain_s: 2.0
+
+# Command deadman (SIM-validated only; tune on the machine). A lever or throttle
+# command off neutral/idle stays in force for its hold only: unless it is
+# refreshed, the backend returns the levers to neutral and the throttle to idle.
+# A client may ask for its own hold (duration_ms) up to max_hold_ms. The tractor
+# page holds for 2 s and re-sends a held slider every 0.5 s; the navigation loop
+# re-commands at 5 Hz. A closed tab or a dropped link stops the mower within one hold.
+command_deadman:
+  default_hold_ms: 500
+  max_hold_ms: 2000
+
+# Actuation self-check (SIM-validated only; the register read-back follows the PCA9685
+# datasheet and is not bench-confirmed). Every interval_ms the backend reads the servo board
+# back over its own I2C writer: MODE1 (awake, no pending RESTART), PRESCALE and each channel's
+# last written pulse. Only a clean check feeds the watchdog's actuation heartbeat
+# (config/limits.yaml watchdog_timeout_ms, at least 3 intervals); a board that reset, lost its
+# mode or stopped answering trips the watchdog, which latches the E-stop. 20-5000 ms.
+actuation_supervision:
+  interval_ms: 250
 
 actuators:
   # Left drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
@@ -26,17 +63,37 @@ actuators:
   # Right drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   right_lever: { channel: 2, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }
 
+# RELAY PINS ARE UNASSIGNED (gpio: null) -- open owner decision, docs/tractor-platform.md
+# "Open decisions". The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26.
+# GPIO 5 is the HaLow card's RESET line on the deployed Pi (the halow-dw overlay also owns
+# GPIO 3 WAKE, 4, 9, 10, 11): initialising the starter relay there would have driven the
+# radio's reset. While a pin is null the backend does not enable the platform ("starter
+# relay pin not assigned"), and scripts/check_hardware_pin_conflicts.py fails on any pin
+# that spec/hardware.yaml already lists.
 relays:
+  # Starter solenoid, press-and-hold. The relay is on only while the operator
+  # holds the start control: the client re-asserts every ~250 ms and the relay
+  # drops if no keepalive arrives within keepalive_timeout_s (link loss, closed
+  # tab), after max_crank_s in any case, on an E-stop, or when an interlock
+  # stops holding. rest_s must pass before the next crank.
+  starter:
+    gpio: null
+    active_high: true
+    # A release sooner than this is a tap ("too_short"): the engine is not
+    # marked running. There is no engine-run sensor; tune on the machine.
+    min_crank_s: 0.5
+    max_crank_s: 5.0
+    keepalive_timeout_s: 0.6
+    rest_s: 10.0
   # Electric PTO clutch (blade engage/disengage), latching on/off.
-  # GPIO 6 (the old default) collides with spec/hardware.yaml's ToF Left
-  # Interrupt. Reassigned to GPIO 26, which is not in spec/hardware.yaml's
-  # gpio_used list today.
-  blade_pto:  { gpio: 26, active_high: true }
+  blade_pto:  { gpio: null, active_high: true }
 
 # Standard interlocks (ANSI/OPEI-style), adapted for a hydrostatic ZTR with
 # no clutch/brake pedal.
 interlocks:
-  require_engine_running_for_blade: true # requires physical run-status verification, not a software-issued start
+  require_levers_neutral_to_start: true  # engine cranks only with both drive levers neutral
+  require_blade_off_to_start: true       # ...and the blade/PTO disengaged
+  require_engine_running_for_blade: true # PTO engages only with the engine running
   # Reverse Operation System: reverse is defined as BOTH levers pulled back
   # together (a single lever back is a pivot turn) -- no blade in reverse.
   disengage_blade_in_reverse: true

@@ -1,6 +1,28 @@
+"""Pydantic models for missions: waypoints, mission records, creation requests, status and status
+reasons.
+"""
+
 import uuid
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
+
+
+class MissionReason(StrEnum):
+    """Why a mission was refused, paused or failed."""
+
+    ESTOP = "estop"
+    OPERATOR = "operator"
+    ENGINE_NOT_RUNNING = "engine_not_running"
+    NOT_AUTHORIZED = "not_authorized"  # the tractor is not authorised (or was revoked)
+    GEOFENCE = "geofence"  # boundary/exclusion check, or a geofence breach
+    RESUME_REFUSED = "resume_refused"
+    INVALID_STATE = "invalid_state"  # refusals only: wrong state for the action
+    # Only one thing may drive: another mission's task or the AI loop is live.
+    ANOTHER_MISSION_ACTIVE = "another_mission_active"
+    HEADING_UNAVAILABLE = "heading_unavailable"  # no heading: refused, or lost mid-mission
+    POSITION_UNAVAILABLE = "position_unavailable"  # no position fix: likewise
+    ERROR = "error"
 
 
 class MissionWaypoint(BaseModel):
@@ -30,7 +52,7 @@ class Mission(BaseModel):
 
 class MissionCreationRequest(BaseModel):
     name: str
-    waypoints: list[MissionWaypoint]
+    waypoints: list[MissionWaypoint] = Field(..., min_length=1)
 
 
 class MissionStatus(BaseModel):
@@ -38,3 +60,7 @@ class MissionStatus(BaseModel):
     status: str  # e.g., "running", "paused", "completed", "aborted"
     current_waypoint_index: int | None = None
     completion_percentage: float = 0.0
+    # Set while paused / failed; ``reason_detail`` is the sentence for the operator.
+    pause_reason: MissionReason | None = None
+    failure_reason: MissionReason | None = None
+    reason_detail: str | None = None

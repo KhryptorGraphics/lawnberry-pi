@@ -72,7 +72,7 @@ jspm_packages/
 
 # Gatsby files
 .cache/
-public
+# public/ is Vite's static directory here (manifest, favicon, icons): it must be committed.
 
 # Vue.js
 *.local

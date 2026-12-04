@@ -35,7 +35,9 @@ vi.mock('@/services/websocket', () => ({
     return {
       connected: { value: false },
       connecting: { value: false },
-      connect: vi.fn(async () => { /* no-op */ }),
+      connect: vi.fn(async () => {
+        /* no-op */
+      }),
       subscribe: vi.fn(),
       unsubscribe: vi.fn(),
       setCadence: vi.fn(),
@@ -53,10 +55,6 @@ const makePowerTelemetry = () => ({
     battery_voltage: 12.6,
     battery_current: 1.6,
     battery_power: 20.2,
-    solar_voltage: 21.8,
-    solar_current: -1.4,
-    solar_power: -30.5,
-    load_current: 0.5,
   },
 })
 
@@ -78,24 +76,12 @@ const mountDashboard = async () => {
 describe('Power card metrics', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('renders battery, solar, and load metrics with correct normalization', async () => {
+  it('renders battery metrics with correct normalization', async () => {
     const wrapper = await mountDashboard()
 
     // Battery
     expect(wrapper.vm.batteryVoltageDisplay).toBe('12.6')
     expect(wrapper.vm.batteryChargeStateDisplay).toBe('CHARGING')
-
-    // Solar normalization (no negative values in display)
-    expect(wrapper.vm.solarVoltageDisplay).toBe('21.8')
-    expect(wrapper.vm.solarCurrentDisplay).toBe('1.40')
-    // 30.5 rounds to 31.0 with .1 precision rule here; our component rounds >=100 differently
-    expect(['30.5', '31.0']).toContain(wrapper.vm.solarPowerDisplay)
-
-    // Load derived power
-    expect(wrapper.vm.loadCurrentDisplay).toBe('0.50')
-    // load power = Vbatt * Iload = 12.6 * 0.5 = 6.3 → display rounds to 6.3
-    expect(wrapper.vm.loadPowerDisplay).toBe('6.3')
-    expect(['ON', 'ENABLED', 'ACTIVE']).toContain(wrapper.vm.loadStateDisplay)
 
     wrapper.unmount()
   })

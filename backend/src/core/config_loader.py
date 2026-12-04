@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Configuration loader for hardware and safety limits (T003).
 
 Loads YAML from config/hardware.yaml and config/limits.yaml, validates via
@@ -8,8 +6,16 @@ Pydantic models, and provides cached access with optional reload.
 Acceptance (FR-003, FR-004):
 - Loads at startup
 - Validates against HardwareConfig and SafetyLimits schemas
+
+``limits.yaml`` must exist and say something outside ``SIM_MODE`` (audit SAF-09): a missing,
+unreadable or empty file raises :class:`ConfigFileError` instead of silently becoming the
+built-in defaults, which are not the shipped limits. In ``SIM_MODE`` the defaults are used,
+with a WARNING. A file that exists but cannot be read or parsed is an error in every mode.
 """
 
+from __future__ import annotations
+
+import logging  # noqa: E402
 import os  # noqa: E402
 from copy import deepcopy  # noqa: E402
 from typing import Any  # noqa: E402
@@ -20,9 +26,20 @@ from pydantic import ValidationError  # noqa: E402
 from backend.src.models.hardware_config import HardwareConfig  # noqa: E402
 from backend.src.models.safety_limits import SafetyLimits  # noqa: E402
 
+from .simulation import is_simulation_mode  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+CONFIG_DIR_ENV = "LAWNBERRY_CONFIG_DIR"
+
+
+class ConfigFileError(ValueError):
+    """A configuration file that has to be there is missing, unreadable or empty."""
+
 
 def _default_config_dir() -> str:
-    return os.path.join(os.getcwd(), "config")
+    """LAWNBERRY_CONFIG_DIR, else ./config as before."""
+    return os.getenv("LAWNBERRY_CONFIG_DIR") or os.path.join(os.getcwd(), "config")
 
 
 class ConfigLoader:
@@ -55,15 +72,43 @@ class ConfigLoader:
         )
         self._cache: tuple[HardwareConfig, SafetyLimits] | None = None
 
-    def _read_yaml(self, path: str) -> dict[str, Any]:
+    def _read_yaml(self, path: str, *, required: bool = False) -> dict[str, Any]:
+        """The mapping in ``path``. A missing file is ``{}`` unless ``required``; a file that
+        exists but cannot be read or parsed is always an error naming the path."""
         try:
             with open(path, encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
-                if not isinstance(data, dict):
-                    raise ValueError(f"YAML at {path} must be a mapping/object")
-                return data
+                data = yaml.safe_load(f)
         except FileNotFoundError:
+            if required:
+                raise ConfigFileError(
+                    f"{path} does not exist ({CONFIG_DIR_ENV}={os.environ.get(CONFIG_DIR_ENV)!r}, "
+                    f"cwd {os.getcwd()})"
+                ) from None
             return {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise ConfigFileError(f"cannot read {path}: {exc}") from exc
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            raise ConfigFileError(f"YAML at {path} must be a mapping/object")
+        return data
+
+    def _read_limits(self) -> dict[str, Any]:
+        """``limits.yaml``: outside ``SIM_MODE`` it must exist and say something, because the
+        built-in defaults are not the shipped limits (audit SAF-09)."""
+        strict = not is_simulation_mode()
+        raw = self._read_yaml(self.limits_path, required=strict)
+        if raw:
+            return raw
+        if strict:
+            raise ConfigFileError(
+                f"{self.limits_path} is empty: refusing to run on the built-in default limits"
+            )
+        logger.warning(
+            "%s is missing or empty: using the built-in default limits (SIM_MODE only)",
+            self.limits_path,
+        )
+        return raw
 
     def load(self) -> tuple[HardwareConfig, SafetyLimits]:
         """Load and validate configuration; caches the result.
@@ -75,7 +120,7 @@ class ConfigLoader:
         local_raw = self._read_yaml(self.hardware_local_path) if self.hardware_local_path else {}
         if local_raw:
             hw_raw = self._deep_merge(hw_raw, local_raw)
-        limits_raw = self._read_yaml(self.limits_path)
+        limits_raw = self._read_limits()
 
         try:
             hardware = HardwareConfig(**self._normalize_hardware_yaml(hw_raw))
@@ -134,8 +179,6 @@ class ConfigLoader:
             "tof_sensors",
             "env_sensor",
             "power_monitor",
-            "motor_controller",
-            "blade_controller",
             "camera_enabled",
         ):
             if key in cfg:
@@ -200,26 +243,11 @@ class ConfigLoader:
             ina_cfg = power_entry.get("ina3221")
             if isinstance(ina_cfg, dict):
                 mapped["ina3221_config"] = ina_cfg
-            victron_cfg = power_entry.get("victron") or power_entry.get("victron_vedirect")
-            if isinstance(victron_cfg, dict):
-                mapped["victron_config"] = victron_cfg
         elif isinstance(power_entry, bool) and "power_monitor" not in mapped:
             mapped["power_monitor"] = power_entry
 
         if "ina3221" in cfg and isinstance(cfg["ina3221"], dict):
             mapped["ina3221_config"] = cfg["ina3221"]
-        if "victron" in cfg and isinstance(cfg["victron"], dict):
-            mapped["victron_config"] = cfg["victron"]
-
-        motor = cfg.get("motor_controller") or {}
-        if isinstance(motor, dict) and "type" in motor and "motor_controller" not in mapped:
-            t = str(motor.get("type")).strip().lower()
-            if "robohat" in t:
-                mapped["motor_controller"] = "robohat-rp2040"
-            elif "l298n" in t:
-                mapped["motor_controller"] = "l298n"
-            else:
-                mapped["motor_controller"] = motor.get("type")
 
         return mapped
 

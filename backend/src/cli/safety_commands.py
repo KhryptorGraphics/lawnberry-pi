@@ -30,18 +30,14 @@ async def _get_client(base_url: str, app=None):
 
 
 async def safety_status(app=None, base_url: str | None = None) -> dict[str, Any]:
-    """Fetch safety status via API. Uses RoboHAT status endpoint for safety_state."""
+    """Fetch the E-stop latch state via the tractor state endpoint."""
     base_url = base_url or os.getenv("LAWNBERRY_API_URL", "http://localhost:8000")
     async with await _get_client(base_url, app) as client:
-        resp = await client.get("/api/v2/hardware/robohat")
+        resp = await client.get("/api/v2/tractor/state")
         if resp.status_code >= 400:
             return {"ok": False, "status_code": resp.status_code, "error": resp.text}
-        data = resp.json()
-        return {
-            "ok": True,
-            "safety_state": data.get("safety_state", "unknown"),
-            "watchdog_heartbeat_ms": data.get("watchdog_heartbeat_ms"),
-        }
+        latched = bool(resp.json().get("emergency_stop_active"))
+        return {"ok": True, "safety_state": "emergency_stop" if latched else "nominal"}
 
 
 async def clear_estop(app=None, force: bool = False, base_url: str | None = None) -> dict[str, Any]:
@@ -68,7 +64,7 @@ def build_app():  # pragma: no cover - only used when typer available
         if not res.get("ok"):
             typer.echo(f"ERROR: {res}")
             raise typer.Exit(code=1)
-        typer.echo(f"Safety: {res['safety_state']} (watchdog={res['watchdog_heartbeat_ms']})")
+        typer.echo(f"Safety: {res['safety_state']}")
 
     @app.command("clear-estop")
     def cmd_clear_estop(

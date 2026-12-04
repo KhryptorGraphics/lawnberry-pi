@@ -1,6 +1,6 @@
 # LawnBerry Pi v2 - Operations Guide
 
-This document summarizes common operational procedures and API references relevant to day-to-day use on Raspberry Pi OS (64-bit, Bookworm). All examples target Raspberry Pi 5 primarily, with Pi 4B compatibility noted where relevant.
+This document summarizes common operational procedures and API references relevant to day-to-day use on the deployed Ubuntu 24.04 (64-bit). All examples target Raspberry Pi 5 primarily, with Pi 4B compatibility noted where relevant.
 
 ## Services
 - Backend API (FastAPI/Uvicorn): port 8081
@@ -54,13 +54,17 @@ Environment variables (set in `.env`):
 - GET/POST/DELETE http://127.0.0.1:8081/api/v2/planning/jobs
 
 ## Control
-- POST http://127.0.0.1:8081/api/v2/control/drive
-- POST http://127.0.0.1:8081/api/v2/control/blade
+- POST http://127.0.0.1:8081/api/v2/tractor/* → mower actuation (levers, throttle, blade, starter, authorize/revoke, emergency-stop/clear-emergency); see `tractor-platform.md`
 - POST http://127.0.0.1:8081/api/v2/control/emergency-stop
 - POST http://127.0.0.1:8081/api/v2/control/emergency_clear → clear E-stop with confirmation
-- GET http://127.0.0.1:8081/api/v2/hardware/robohat → RoboHAT status
 
-The Web UI now exposes a virtual joystick for manual drive control. Drag in any direction to stream drive vectors (linear/forward on the Y axis, angular/turn rate on the X axis). The slider underneath scales max velocity (10–100%). Releasing the joystick or pressing **Stop Motors** immediately sends a zero-vector command and clears the motion queue; the backend rate limiter has dedicated bursts for these endpoints to prevent inadvertent HTTP 429 responses during manual driving sessions.
+The bench checks for the stop paths are in `tractor-acceptance-criteria.md` (section 2).
+
+### Removed from the design (D4)
+The push-mower control surface is removed by owner decision D4: the `/api/v2/control/drive` and
+`/api/v2/control/blade` routes, the `/api/v2/hardware/robohat` status route (RoboHAT drive
+controller), and the `/control` page's virtual joystick. `/control` redirects to `/tractor`
+(`operator-dashboard.md`).
 
 ## AI
 - GET http://127.0.0.1:8081/api/v2/ai/datasets
@@ -120,7 +124,7 @@ python scripts/generate_docs_bundle.py
 ## Emergency Stop Recovery
 When an emergency stop is active, all motion is locked out. To clear it:
 
-1) Ensure the physical E-stop button is released and area is safe
+1) Ensure the area is safe (there is no physical E-stop button; the E-stop is the software path)
 2) Clear via API with explicit confirmation flag:
 
 ```bash
@@ -132,16 +136,16 @@ curl -X POST http://127.0.0.1:8081/api/v2/control/emergency_clear \
 The system will return status EMERGENCY_CLEARED.
 
 ## Blade Safety Lockout
-By default, blade engagement is locked out until safety preconditions are satisfied (no emergency stop, motors not active, authorization present). If a blade command is rejected, check active interlocks and remediate hazards before retrying.
+The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running condition has no sensor yet. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
 
 ## IMU Calibration
-For best orientation accuracy, calibrate the IMU after installation:
+No IMU is fitted to the deployed Pi, and off simulation the driver returns no reading (`tractor-platform.md`, open decision 9). Once one is fitted, calibrate it after installation:
 - Warm up system for 2 minutes
 - Perform figure-eight motions and gentle tilts on all axes
 - In simulation (SIM_MODE=1), calibration is bypassed; in hardware mode, verify orientation health in /api/v2/dashboard/telemetry
 
 ## GPS Setup
-- Preferred: ZED-F9P via USB; alternative: Neo-8M via UART
+- Receiver: Quectel LC29H-DA via UART; optional non-RTK alternative: Neo-8M via UART
 - NTRIP corrections:
   - If the rover already receives corrections directly (configured in u-center), no further changes are needed on the Pi.
   - When letting the Pi forward RTCM data, ensure `gps_ntrip_enabled: true` in `config/hardware.yaml` and update the `.env` file with the required `NTRIP_*` caster settings (host, mountpoint, credentials, serial device).
@@ -379,7 +383,7 @@ If CI is blocking a critical hotfix:
 - Test failures in affected code paths
 
 ## Notes
-- All commands and scripts are designed for ARM64 (Raspberry Pi OS Bookworm).
+- All commands and scripts are designed for ARM64 (Ubuntu 24.04, as deployed).
 - Avoid adding platform-specific dependencies.
 - All V2 API endpoints follow constitutional audit logging requirements.
 - Settings profiles use versioning to prevent concurrent modification conflicts.

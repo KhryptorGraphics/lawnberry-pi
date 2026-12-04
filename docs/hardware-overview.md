@@ -1,78 +1,45 @@
 # LawnBerryPi Hardware Overview
 
-This guide provides a comprehensive overview of the LawnBerryPi hardware components and their functions. Understanding your hardware helps with maintenance, troubleshooting, and system optimization.
+This guide provides an overview of the LawnBerryPi hardware components and their functions. The mower is a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, controlled by a Raspberry Pi 5 (primary) and a Libre Alta (backup). The earlier push-mower hardware is removed from the design and is listed only under "Removed from the design (D4/D7)" near the end. **Nothing here has been validated on the mower**; items not yet decided are listed once in `tractor-platform.md` ("Open decisions"), and the bench checks are in `tractor-acceptance-criteria.md`.
 
 ## System Architecture Diagram
 
 ```
-                    LawnBerryPi Hardware Architecture
-                           
-    ┌─────────────────────────────────────────────────────────────┐
-    │                     POWER SYSTEM                            │
-    │  ┌─────────────┐  ┌──────────────┐  ┌──────────────────┐    │
-    │  │ Solar Panel │──│ Charge       │──│ 30Ah LiFePO4     │    │
-    │  │ 30W         │  │ Controller   │  │ Battery          │    │
-    │  └─────────────┘  │ 15A          │  └──────────────────┘    │
-    │                   └──────────────┘          │               │
-    └─────────────────────────────────────────────┼───────────────┘
-                                                  │
-    ┌─────────────────────────────────────────────┼──────────────┐
-    │                 MAIN COMPUTE                │              │
-    │  ┌─────────────────────────────────────┐    │              │
-    │  │        Raspberry Pi 5 (16GB)        │    │ 12V Bus      │
-    │  │  ┌─────────────────────────────┐    │    │              │
-    │  │  │      RoboHAT (RP2040)       │    │    │              │
-    │  │  │                             │    │    │              │
-    │  │  └─────────────────────────────┘    │    │              │
-    │  └─────────────────────────────────────┘    │              │
-    │                    │                        │              │
-    │              5V DC-DC Converter ←───────────┘              │
-    └────────────────────┼───────────────────────────────────────┘
-                        │
-    ┌───────────────────┼─────────────────────────────────────┐
-    │              SENSOR SYSTEMS                 │           │
-    │                                             │           │
-    │  I2C Bus (3.3V):                            │           │
-    │  ├─ VL53L0X ToF (Left)  - 0x29              │           │
-    │  ├─ VL53L0X ToF (Right) - 0x30              │           │
-    │  ├─ BME280 Environment  - 0x76              │           │
-    │  ├─ INA3221 Power Mon   - 0x40              │           │
-    │  └─ SSD1306 Display     - 0x3C              │           │
-    │                                             │           │
-    │  Serial/UART:                               │           │
-    │  ├─ GPS RTK Module   - /dev/ttyACM1         │           │
-    │  ├─ BNO085 IMU       - /dev/ttyAMA4         │           │ <----(Pi 5 UART4, GPIO12/13)
-    │  └─ RoboHAT Comms    - /dev/serial0         │           │
-    │                                             │           │
-    │  Camera:                                    │           │
-    │  └─ Pi Camera        - /dev/video0          │           │
-    └─────────────────────────────────────────────┼───────────┘
-                                                  │
-    ┌─────────────────────────────────────────────┼───────────┐
-    │                MOTOR SYSTEMS                │           │
-    │                                             │           │
-    │  Drive Motors (12V):                        │           │
-    │  ├─ Left Drive Motor  ←─ Cytron MDDRC10 (via RoboHAT) ←─┤           │
-    │  └─ Right Drive Motor ←─ Cytron MDDRC10 (via RoboHAT) ←─┤           │
-    │                                             │           │
-    │  Blade Motor (12V):                         │           │
-    │  └─ Blade DC Motor ←─ IBT-4 Driver (GPIO24/25) ←───────┤           │
-    │                                             │           │
-    │  Control Signals:                           │           │
-    │  ├─ GPIO 24 (Blade IN1)                     │           │
-    │  ├─ GPIO 25 (Blade IN2)                     │           │
-    │  ├─ PWM/DIR to Motor Driver                 │           │
-    │  └─ Hall Effect Feedback                    │           │
-    └─────────────────────────────────────────────────────────┘
+                    LawnBerryPi Hardware Architecture (Toro 77603 conversion)
+
+    ┌──────────────────────────────────────────────────────────────┐
+    │  POWER: mower 12V starting battery (INA3221 ch3 monitors it)  │
+    │   ├─ battery-to-USB-C converter ─► Raspberry Pi 5            │
+    │   ├─ battery-to-USB-C converter ─► Libre Alta                │
+    │   └─ 2 steering converters ─► 2 steering servos (own supply) │
+    └──────────────────────────────────────────────────────────────┘
+
+    ┌────────────────────────┐   peer heartbeat    ┌───────────────────────┐
+    │ Raspberry Pi 5 (primary)│◄──(software only)─►│ Libre Alta (backup)    │
+    │  own HaLow link         │                    │  own HaLow link        │
+    │  PCA9685: levers ch0/ch2│                    │  PCA9685: throttle ch1 │
+    │  relays (pins open)     │                    │  multiplexer select    │
+    └───────────┬─────────────┘                    └───────────┬────────────┘
+                │ lever PWM                                    │ neutral-only PWM + select
+                └──────────► Pololu #2806 servo multiplexer ◄───┘
+                                      │
+                                      ▼  two lever servos push/pull the OEM drive levers
+
+    I2C (3.3V):  VL53L0X ToF 0x29 / 0x30, BME280 0x76, INA3221 0x40, SSD1306 0x3C,
+                 Pi PCA9685 0x41   (I2C1 is switched off on the deployed Pi: GPIO3 is the
+                 HaLow card's WAKE line; bus choice is open, tractor-platform.md item 17)
+    Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU planned on /dev/ttyAMA4 (not fitted)
+    Camera:      Pi Camera (CSI), ELP stereo camera (USB)
+    Relays:      starter (press-and-hold), blade PTO permission (see tractor-platform.md, C1)
 ```
 
 ## Core Components
 
-### Raspberry Pi 5 (16GB RAM)
+### Raspberry Pi 5 (8GB RAM, as deployed)
 **Function**: Main computing platform running all software systems
 **Specifications**:
 - Broadcom BCM2712 quad-core Arm Cortex A76 processor @ 2.4GHz
-- 16GB LPDDR4X-4267 RAM for advanced processing
+- 8GB LPDDR4X RAM on the deployed unit (Ubuntu 24.04.4, Python 3.12.3)
 - WiFi 802.11ac and Gigabit Ethernet
 - Multiple I2C, SPI, UART, and GPIO interfaces
 - 2 × 4-lane MIPI camera/display transceivers
@@ -84,52 +51,32 @@ This guide provides a comprehensive overview of the LawnBerryPi hardware compone
 - Weather monitoring and schedule management  
 - Safety system coordination and emergency response
 
-### RoboHAT with RP2040 Microcontroller
-**Function**: Real-time motor control and low-level hardware interface
-**Specifications**:
-- RP2040 dual-core ARM Cortex-M0+ (133MHz)
-- Direct GPIO access for time-critical operations
-- PWM generation for motor control
-- Hall effect sensor monitoring
-- I2C communication with Raspberry Pi
-- Serial bridge to main compute via /dev/ttyACM0 or /dev/serial0
+### Libre Alta (backup controller)
+**Function**: A second, running controller that watches the Pi 5 and holds the throttle servo
+**Specifications and role (owner-selected design, not implemented or validated)**:
+- Monitors the Pi 5 by a bidirectional software heartbeat; the Pi monitors the Alta the same way
+- Hosts a second PCA9685 (throttle servo, channel 1) and the multiplexer select line; its I2C bus and address are not decided
+- Has its own HaLow link to an access point
+- Never takes over mowing; on a Pi fault it revokes authorization and commands its own outputs to stop
 
-**Key Responsibilities**:
-- Drive motor PWM control and direction
-- Wheel encoder reading and odometry
-- Emergency stop signal processing
-- Real-time safety monitoring
-- Status display on integrated OLED
-- Control command execution with lockout enforcement
-
-**Control Integration**:
-The RoboHAT provides a serial API specifically for drive motor control. The backend communicates via `robohat_service.py`, translating high-level commands (FORWARD, BACKWARD, ROTATE, STOP) into serial messages for the RoboHAT, which in turn commands the Cytron MDDRC10. Status updates and command echoes are streamed via WebSocket to the frontend. The blade is controlled separately via an IBT-4 driver on GPIO pins 24/25.
-
-**Safety Features**:
-- Hardware emergency stop circuit
-- Blade safety interlocks (tilt detection)
-- Lockout state management during faults
-- Command validation and rate limiting
+**Safety limits**: the software stop path is the only stop path (no external hardware watchdog, no added physical E-stop). See `tractor-platform.md` and the constitution (Principle VI, 6.0.0).
 
 ## Navigation and Positioning
 
-### SparkFun GPS-RTK-SMA Kit
+### Quectel LC29H-DA GNSS receiver
 **Function**: High-precision positioning for accurate navigation
 **Specifications**:
-- u-blox ZED-F9P GNSS receiver
-- Multi-constellation support (GPS, GLONASS, Galileo, BeiDou)
-- RTK corrections for centimeter-level accuracy
-- USB interface to Raspberry Pi (typically `/dev/ttyACM1`)
+- Quectel LC29H-DA (see the LC29H(DA) section below for the interface and device)
+- Multi-constellation GNSS with RTK corrections forwarded by the Pi over NTRIP
 - External antenna for optimal satellite reception
 
 **Accuracy Levels**:
 - **Standard GPS**: 3-5 meter accuracy
-- **With RTK corrections**: 2-10 centimeter accuracy
-- **Time to first fix**: 30 seconds (cold start)
-- **Update rate**: 10Hz position updates
+- **With RTK corrections**: centimeter-level accuracy
 
-### BNO085 9-Axis IMU
+### BNO085 9-Axis IMU (planned; not fitted to the deployed Pi)
 **Function**: Orientation sensing and compass heading
+**Status**: no IMU is fitted to the deployed Pi 5, and off simulation the BNO085 driver returns no reading, so tilt protection is inactive and the heading-dependent behaviour described in `tractor-platform.md`, open decision 9, applies; header pin 32 is claimed both as ToF interrupt and as UART4 TX (open decision 16). The specifications below are the part's, not a measurement.
 **Specifications**:
 - 3-axis accelerometer, gyroscope, and magnetometer
 - Built-in sensor fusion algorithms
@@ -183,32 +130,12 @@ venv/bin/python -m scripts.gps_smoke_test --duration 20 --interval 0.5
 
 ## Power and Monitoring Systems
 
-### 30Ah LiFePO4 Battery
-**Function**: Primary power storage for autonomous operation
+### Mower 12 V starting battery
+**Function**: Power source for the controllers, servos and relays
 **Specifications**:
-- Lithium Iron Phosphate chemistry
-- Nominal voltage: 12.8V (4S configuration)
-- Capacity: 30Ah (384Wh energy storage)
-- Cycle life: 3000+ cycles at 80% DOD
-- Built-in Battery Management System (BMS)
-
-**Performance Characteristics**:
-- **Runtime**: 4-8 hours depending on terrain and conditions
-- **Solar-Only Charging time**: 3-4 days from 20% to 100% depending on conditions
-- **Operating temperature**: -20°C to 60°C
-- **Safety features**: Over/under voltage, current, and temperature protection
-
-### Solar Charging System
-**Components**:
-- **30W Solar Panel**: Monocrystalline silicon with aluminum frame
-- **15A Victron SmartSolar MPPT Charge Controller**: Maximum Power Point Tracking for efficiency
-- **Charge regulation**: Automatic multi-stage charging profile
-
-**Charging Performance**:
-- **Peak charging**: 1.5A in full sunlight (30W panel)
-- **Daily energy**: 80-120Wh in typical conditions
-- **Seasonal variation**: 60% capacity in winter, 140% in summer
-- **Maintenance charging**: Keeps battery topped off during storage
+- The mower's own 12V nominal starting battery, with real charging and cranking transients
+- Each added branch needs its own fusing, grounding and load protection
+- Chemistry and capacity are not recorded here
 
 ### INA3221 Triple-Channel Power Monitor
 **Function**: Real-time power consumption and battery monitoring
@@ -219,111 +146,51 @@ venv/bin/python -m scripts.gps_smoke_test --duration 20 --interval 0.5
 - I2C interface with 0x40 address
 
 **Monitoring Channels**:
-- **Channel 1**: Main battery voltage and total current
-- **Channel 2**: Not Used
-- **Channel 3**: Solar panel voltage and current
+- **Channel 1**: Not used
+- **Channel 2**: Not used
+- **Channel 3**: Main battery voltage and total current (50 A / 75 mV shunt, 0.0015 Ω, `shunt_ohms_ch3`)
 
-## Motor and Drive Systems
+## Actuation
 
-### Drive Motor System
-**Components**:
-- **2x 12V Worm Gear DC Motors**: High torque, low speed for traction
-- **Cytron MDDRC10 Motor Driver**: Dual-channel motor control
-- **Hall Effect Sensors**: Wheel rotation feedback
-- **4x magnets per wheel**: to be read by Hall Sensors
-
-**Specifications**:
-- **Motor power**: 35W per motor (70W total drive power)
-- **Gear ratio**: 218:1 for high torque
-- **Maximum speed**: 2.5 m/s (5.6 mph)
-- **Typical operating speed**: 1.0-1.5 m/s
-- **Differential steering**: Independent left/right wheel control
-
-### Blade Motor System
-**Components**:
-- **997 DC Motor**: High-speed motor for blade rotation
-- **IBT-4 Motor Driver**: High-current motor controller
-- **GPIO Control**: Direction and enable signals from Raspberry Pi
-
-**Specifications**:
-- **Motor power**: 50W maximum
-- **Blade speed**: 3000-4000 RPM typical
-- **Control method**: PWM speed control
-- **Safety features**: Emergency stop and blade brake
-
-## Ride-On Tractor Platform (Alternate Configuration)
-
-**Function**: A second, constitutionally-recognized platform (Constitution
-Principle V): a converted 50" Toro TimeCutter zero-turn mower (ZTR) — gas
-engine, twin-lever hydrostatic drive — operated through five discrete
-actuators instead of the two differential drive motors described above.
-There is no steering wheel, gas pedal, clutch, or gear selector; each drive
-lever's own position sets that side's speed and direction. Selected via
-`config/tractor.yaml`'s `enabled: true` flag; a deployment runs exactly one
-platform, never both. See `docs/tractor-platform.md` for the full actuator
-table and API surface, and `docs/tractor-acceptance-criteria.md` for the
-safety sign-off checklist this platform must pass before unsupervised use.
+**Function**: A converted Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower (ZTR), model 77603 — gas
+engine, twin-lever hydrostatic drive — operated through five discrete actuators. There is no
+steering wheel, gas pedal, clutch, or gear selector; each drive lever's own position sets that
+side's speed and direction. See `docs/tractor-platform.md` for the full actuator table, the API
+surface and the open items. Acceptance criteria are not yet written (`tractor-platform.md`,
+"Open decisions"). Selected via `config/tractor.yaml`'s `enabled: true` flag.
 
 **Components**:
 - **3 positional actuators** (`left_lever`, `throttle`, `right_lever`) — PCA9685
-  I2C PWM channels, bench-calibrated per channel. Two lever servos (Wingxine
-  ASMC-04B; manufacturer-rated 90 kg·cm @ 12V / 1.0s per 60°, 180 kg·cm @
-  24V / 0.5s per 60°) physically push/pull the mower's existing lap-bar
-  drive levers, run at 24V for E-stop settle-time margin (see Power below);
-  the engine and hydrostatic transaxles are otherwise stock.
-- **2 GPIO relays** (starter, blade PTO) — momentary crank pulse and latching
-  PTO engage/disengage respectively.
+  I2C PWM channels, bench-calibrated per channel. The two lever servos (owner-reported "150 kg-class",
+  make and ratings still to be inspected) physically push/pull the mower's existing lap-bar drive
+  levers; the engine and hydrostatic transaxles are otherwise stock. The throttle servo (MG995) is on
+  the Alta's PCA9685.
+- **2 relay functions** (starter, blade PTO). The starter is press-and-hold with a maximum crank
+  time. The blade is to be engaged and disengaged by software, but the wiring on record
+  (two permission contacts in series) cannot engage the PTO; that is conflict C1 in `tractor-platform.md`.
 - **Standard lawn-tractor safety interlocks** (ANSI/OPEI-style): engine start
   requires authorized + both levers neutral + blade off (no clutch pedal on a
   hydrostatic ZTR); blade/PTO engages only with the engine running and not in
   reverse; reverse is defined as **both** levers negative (one lever negative
   is a pivot turn, not reverse) and auto-disengages the blade (Reverse
   Operation System); emergency stop disengages the blade, returns both levers
-  to neutral, and idles the throttle while the engine keeps running.
+  to neutral, and idles the throttle while the engine keeps running (the engine is shut off only on
+  a controller fault).
 
-**Power**: three separately-fused taps off the mower's 12V starting battery:
-1. 12V→5V/5A buck regulator (Pololu D24V50F5) → Raspberry Pi 5 (rated 5.1V/5A).
-2. 12V→24V boost converter (20A/480W) → both lever servos, powered directly
-   (the throttle servo shares this rail pending bench calibration otherwise).
-3. 12V → relay module (starter, blade PTO).
+**Power**: the mower's 12V starting battery feeds one battery-to-USB-C converter for each controller
+and one converter for each steering servo; the relay modules need a regulated 5V supply whose source is
+undecided. Converter makes and models are not on record. The earlier 24V servo power design (12V to 24V
+boost converter, ASMC-04B servos) is superseded and must not be applied to the 12V servos.
 
-**Wiring constraint (hardware-damage risk if skipped)**: the 24V rail does
-**NOT** connect to the PCA9685 breakout's `V+` terminal — that terminal is a
-passive pass-through bussed to every servo header, and the breakout's
-decoupling capacitor is typically rated 10-16V. Servo power runs directly
-from the boost converter to each servo; only the PWM signal wire from each
-servo goes to its PCA9685 channel; ground must be common across the boost
-converter, the PCA9685, and the Pi, or the servos will not see a valid pulse.
+**Wiring constraint (hardware-damage risk if skipped)**: servo power never runs through the PCA9685
+breakout's `V+` terminal or through the multiplexer — that terminal is a passive pass-through bussed
+to every servo header and is not rated for servo current. Servo power runs from its own converter to
+each servo; only the PWM signal wire goes to the PCA9685 or the multiplexer; ground must be common.
 
-**Why 24V**: this is a safety-margin choice, not a torque preference. The
-Constitution (Principle VI) requires positional actuators to *physically
-settle* within 500ms of an E-stop signal. At 12V the ASMC-04B's ~1.0s/60°
-rate leaves that 500ms budget only ~30° of unloaded rotation and zero
-margin — worse once real lap-bar spring/detent resistance and a
-simultaneous both-levers E-stop (worst-case load) are accounted for; at 24V
-the same budget buys roughly 60°. This is the datasheet rationale for the
-choice, not proof it holds on the real linkage — the actual measured
-settle time at 24V (not assumed) is required by
-`docs/tractor-acceptance-criteria.md` item 4.
-
-**Caution**: the boost converter draws roughly double its 24V-side current
-on the 12V input side, so sustained servo load could exceed what the
-TimeCutter's small-engine charging stator can supply. Bench-verify the
-mower's actual charging output before relying on this under sustained
-autonomous operation.
-
-(This power arrangement is distinct from — and not a replacement for — the
-original push-mower's LiFePO4/solar power system described above, which is
-specific to that platform.)
-
-**Hardware status note**: the actuation transport is PCA9685 I2C PWM (not
-RC-PWM/RoboHAT — that transport was replaced). As of this writing the
-actuator rework from the superseded 7-actuator (steering/throttle/gas-pedal/
-clutch/gear) set to the 5-actuator (`left_lever`/`throttle`/`right_lever`/
-`starter`/`blade_pto`) set described here is in progress in a parallel
-workstream; see `docs/hardware-feature-matrix.md`'s tractor section and
-`docs/tractor-acceptance-criteria.md` for what remains before this platform is
-field-ready.
+**Hardware status note**: the actuation transport is PCA9685 I2C PWM. A PCA9685 holds its last pulse
+if its host or the I2C bus is lost; with no external hardware watchdog (owner decision), that hazard is
+covered only by the peer controller's heartbeat. Nothing has been built or validated on the mower; see
+`docs/hardware-feature-matrix.md`'s tractor section and `tractor-platform.md`.
 
 ## Camera and Vision System
 
@@ -344,7 +211,7 @@ field-ready.
 
 **Computer Vision Capabilities**:
 - TFlite or OpenCV integration for image processing
-- Optional Google Coral or Hailo for offloading vision
+- Hailo-8L (installed on the Pi 5) for offloading vision; Google Coral USB only in its isolated venv
 - Object detection using trained models
 - Edge detection for boundary recognition
 - Motion detection for security monitoring
@@ -356,7 +223,7 @@ field-ready.
 **Specifications**:
 - 128x64 pixel monochrome display
 - I2C interface with 0x3C address
-- Integrated into RoboHAT for compact design
+- Fitting on the mower is not recorded
 - High contrast for outdoor visibility
 
 **Display Information**:
@@ -376,9 +243,8 @@ field-ready.
 
 ### Mechanical Platform
 **Chassis Design**:
-- 3D printed body
-- Low center of gravity for stability on slopes
-- Modular design for easy component access
+- The mower's own chassis, with printed mounts and a computer box (`hardware/mounts/`)
+- Servo linkage actuates the drive levers fore/aft only (see `tractor-platform.md`)
 - Integrated cable management and routing
 
 ## Connectivity and Communication
@@ -390,9 +256,13 @@ field-ready.
 - Automatic reconnection and fallback
 - Range: 100+ meters from access point
 
+**Wi-Fi HaLow**: the Pi 5 and the Libre Alta each have their own HaLow link to an access point. Both are
+on the Pi Zero access point today; a second access point on a different channel is planned so each
+controller has its own.
+
 ### Wired Interfaces
 **Available Ports**:
-- USB ports for the External Wifi Antenna, RTK GPS, Google Coral TPU Accelerator, and secondary connection to RoboHAT RP2040
+- USB ports for the External Wifi Antenna, Google Coral TPU Accelerator, and the stereo camera
 - HDMI for direct display connection
 - MicroSD card for system storage and logging
 
@@ -430,16 +300,13 @@ field-ready.
 
 ### Hardware Safety Features
 **Mechanical Safety**:
-- Blade guards and emergency stops
-- Tilt sensors for rollover protection
-- Collision detection and response
-- Manual override capabilities
+- The mower's OEM guards and interlocks (PARK, seat, PTO), which are not bypassed
+- Tilt sensing (BNO085) for rollover protection — **not active**: no IMU is fitted to the deployed Pi
+- No added physical E-stop and no external hardware watchdog (owner decision, constitution 6.0.0)
 
 **Electrical Safety**:
-- Circuit breakers and fuses
-- Ground fault protection
-- Overcurrent protection
-- Emergency power disconnect
+- Fusing and load protection on every added branch off the 12V battery
+- Overcurrent and ground-fault protection on new branches are part of the open electrical design
 
 ### Software Safety Integration
 **Sensor Monitoring**:
@@ -449,10 +316,9 @@ field-ready.
 - Safe mode operation capabilities
 
 **Communication Safety**:
-- Watchdog timers for system monitoring
-- Emergency communication protocols
-- Fail-safe defaults for lost communication
-- Remote emergency stop capabilities
+- Software watchdog on motor control
+- Peer heartbeat between the Pi 5 and the Libre Alta (designed; the backend side is observe-only today)
+- Dashboard E-STOP (software); there is no physical or remote-handset E-stop (owner decision D3)
 
 ## Telemetry and Monitoring
 
@@ -463,14 +329,14 @@ The LawnBerryPi v2 system includes a comprehensive telemetry hub that aggregates
 - **GPS/Position**: Latitude, longitude, altitude, accuracy, satellite count, RTK status
 - **IMU/Orientation**: Quaternion, linear acceleration, angular velocity, euler angles
 - **Environmental**: Temperature, humidity, barometric pressure, dew point
-- **Power**: Battery voltage, current draw, state of charge, solar input
+- **Power**: Battery voltage, current draw, state of charge
 - **Obstacle Detection**: ToF sensor distances (left/right), confidence scores
-- **Motor Status**: Drive motor speeds, blade motor RPM, current consumption
+- **Actuator Status**: Lever, throttle, blade and starter state, interlock reason
 - **System Health**: CPU usage, memory usage, disk space, network connectivity
 
 **Data Access**:
 - REST API: GET /api/v2/telemetry/stream for JSON snapshots
-- WebSocket: Real-time streaming at configurable intervals (default 1Hz)
+- WebSocket: Real-time streaming, default 5Hz (the constitution's minimum, 7.0.0); a client can request 1-10Hz, and a request below 5Hz falls under the minimum
 - Export: Historical data export in JSON/CSV formats
 - Persistence: SQLite storage with configurable retention periods
 
@@ -493,7 +359,7 @@ Operators can define working boundaries, exclusion zones, and point-of-interest 
 The settings service provides profile-based configuration management:
 
 **Settings Categories**:
-- **Hardware**: SIM mode, RoboHAT serial port configuration
+- **Hardware**: SIM mode
 - **Network**: WiFi credentials, access point settings
 - **Telemetry**: Streaming intervals, persistence options
 - **Control**: Lockout timeouts, blade safety settings
@@ -512,7 +378,7 @@ The settings service provides profile-based configuration management:
 
 ## AI and Advanced Sensor Hardware
 
-### Hailo 8L AI Accelerator
+### Hailo-8L AI Accelerator (installed on the deployed Pi 5)
 **Function**: Edge AI inference for autonomous mowing control
 **Specifications**:
 - 13 TOPS INT8 compute performance
@@ -524,7 +390,7 @@ The settings service provides profile-based configuration management:
 - Vision-Language-Action (VLA) model inference
 - Real-time obstacle detection
 - Autonomous steering/throttle prediction
-- Target inference time: < 50ms
+- Target inference time: < 50ms (measured on HailoRT 4.24.0: YOLO26s 41.7 FPS, YOLO26m 20.6 FPS; HEFs must be compiled for `hailo8l`)
 
 ### ELP USB Stereo Camera (ELP-USB960P2CAM-V90)
 **Function**: Depth perception and stereo vision for obstacle detection
@@ -569,24 +435,24 @@ The settings service provides profile-based configuration management:
 - NTRIP corrections integration
 - Geofence boundary enforcement
 
-### HC-SR04 Ultrasonic Sensors (x3)
-**Function**: Close-range obstacle detection for safety
-**Specifications**:
-- Range: 2cm - 400cm
-- Positions: Front-left, Front-center, Front-right
-- Voltage: 5V power, 3.3V logic (via divider)
-- GPIO: TRIG (4, 27, 11), ECHO (17, 10, 9)
+### Removed from the design (D4/D7)
+Owner decisions D4 and D7 (2026-11-21) removed the earlier push-mower platform and the panel
+charging hardware. None of the following is hardware of this mower: the RoboHAT RP2040 drive
+controller, the Cytron MDDRC10 driver and L298N fallback, the joystick differential drive, the
+IBT-4 blade driver and 997 blade motor, the HC-SR04 ultrasonic sensors (and the later four-JSN-SR04T
+target), the 24V servo power (ASMC-04B, 12V-to-24V boost), the LiFePO4 30 Ah pack, and the solar
+panel with its Victron charge controller. Code that still refers to them is scheduled for deletion
+and is not a feature.
 
-**Key Responsibilities**:
-- Near-field obstacle detection
-- Emergency stop triggering (< 30cm)
-- Safety interlock integration
-- Collision avoidance
+### Not in baseline
+The u-blox ZED-F9P is not the rover receiver; the LC29H-DA is (decision of 2026-11-21, register
+C-08). A ZED-F9P appears only as a comparison candidate for the RTK base station, which is open
+(register D-11).
 
-### BNO085 IMU
+### BNO085 IMU (planned; not fitted)
 **Function**: 9-axis orientation and motion sensing
 **Specifications**:
-- Interface: UART4 (GPIO12/13)
+- Interface: UART4 (GPIO12/13); GPIO12 is also claimed as the right ToF interrupt (open decision 16)
 - Axes: 3-axis accelerometer, gyroscope, magnetometer
 - Features: Sensor fusion, game rotation vector
 

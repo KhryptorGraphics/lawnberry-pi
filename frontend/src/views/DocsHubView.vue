@@ -16,8 +16,35 @@
           class="search-input"
           @input="performSearch"
         >
-        <button class="search-button" aria-label="Search" @click="searchInputRef?.focus()">🔍</button>
+        <button class="search-button" type="button" @click="searchInputRef?.focus()">Search</button>
       </div>
+
+      <!-- Results sit right under the search bar at every width. In the sidebar they
+           ended up below the whole page on a phone, out of sight of the box that made them. -->
+      <div
+        v-if="searchQuery.trim()"
+        class="search-results"
+        role="region"
+        aria-label="Search results"
+        data-testid="docs-search-results"
+      >
+        <h3 id="search-results-title">
+          Search results<span v-if="searchResults.length" class="result-count"> ({{ searchResults.length }})</span>
+        </h3>
+        <div v-if="searchResults.length > 0" class="result-list">
+          <button
+            v-for="result in searchResults"
+            :key="result.id"
+            class="search-result"
+            @click="selectDoc(result)"
+          >
+            <div class="result-title">{{ result.title }}</div>
+            <div class="result-excerpt">{{ result.excerpt }}</div>
+          </button>
+        </div>
+        <p v-else class="result-excerpt" role="status">No results for "{{ searchQuery }}"</p>
+      </div>
+
       <div class="quick-actions">
         <button class="btn btn-primary" @click="showQuickStart">⚡ Quick Start</button>
         <button class="btn btn-secondary" @click="showTroubleshooting">🔧 Troubleshooting</button>
@@ -59,26 +86,6 @@
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- Search Results -->
-        <div v-if="searchResults.length > 0" class="search-results">
-          <h3>🔍 Search Results</h3>
-          <div class="result-list">
-            <button
-              v-for="result in searchResults"
-              :key="result.id"
-              class="search-result"
-              @click="selectDoc(result)"
-            >
-              <div class="result-title">{{ result.title }}</div>
-              <div class="result-excerpt">{{ result.excerpt }}</div>
-            </button>
-          </div>
-        </div>
-        <div v-else-if="searchQuery.trim()" class="search-results">
-          <h3>🔍 Search Results</h3>
-          <p class="result-excerpt">No results for "{{ searchQuery }}"</p>
         </div>
       </div>
 
@@ -578,7 +585,12 @@ function performSearch() {
 }
 
 function extractExcerpt(doc: DocInfo, query: string): string {
-  const content = doc.content || doc.description || ''
+  // A one-line plain-text snippet: no heading marks, emphasis or code fences in a result row.
+  const content = (doc.content || doc.description || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*`>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   const queryIndex = content.toLowerCase().indexOf(query.toLowerCase())
   if (queryIndex === -1) return content.substring(0, 150) + '...'
   
@@ -750,71 +762,83 @@ async function loadDocumentation() {
         category: 'hardware',
         icon: '🔩',
         lastUpdated: new Date(),
-        readTime: '10 min',
-        tags: ['hardware', 'raspberry-pi', 'sensors'],
+        readTime: '2 min',
+        tags: ['hardware', 'zero-turn', 'raspberry-pi', 'sensors'],
         content: `
 # Hardware Specification
 
-## Supported Platforms
-- **Primary**: Raspberry Pi 5 (4GB/8GB)
-- **Compatible**: Raspberry Pi 4B (4GB/8GB)
-- **OS**: Raspberry Pi OS Bookworm 64-bit
+This is the built-in summary, shown when the backend's documentation is not
+reachable. The full, current documents live in the repository's \`docs/\` folder.
 
-## Required Sensors
-- GPS Module (ZED-F9P USB or NEO-8M UART; NEO-9M recommendation only)
-- IMU/Compass (BNO085 baseline; backups: BNO055/MPU-9250)
-- Camera Module v2
-- Motor Controllers
-- Power Management Board
+## Machine
+- **Mower**: Toro TimeCutter 77603 zero-turn (60 in deck), gas engine
+- **Drive**: twin-lever hydrostatic, one servo per lever, plus a throttle servo
+- **Blades**: the dashboard has a blade (PTO) on/off control; the PTO switching circuit is not yet designed
 
-## Optional Hardware
-- (Non-baseline items removed: LiDAR, additional cameras, weather station, cellular modem)
+## Controllers
+- **Primary**: Raspberry Pi 5 with a Hailo 8L accelerator (runs this dashboard's backend)
+- **Backup**: Libre Alta
+- **Failsafe**: software heartbeat between the two controllers; the software stop path is the only stop path
+- **Radio link**: HaLow, one link per controller
 
-## Power Requirements
-- 5V 4A Power Supply (recommended)
-- UPS/Battery Backup (optional)
-- Solar Panel Integration (optional)
+## Sensors
+- GNSS: Quectel LC29H-DA with RTK corrections over NTRIP
+- IMU: BNO085
+- Cameras: Pi camera and USB stereo camera
+- Time-of-flight range sensors
+
+## Emergency stop
+- Levers to neutral, blades off; the engine keeps running at idle
+- The E-stop control is in the bar at the bottom of every page
         `
       },
       {
         id: 'api-reference',
         title: 'REST API Reference',
-        description: 'Complete API documentation for v1 and v2 endpoints',
+        description: 'The endpoints this dashboard uses',
         type: 'reference',
         category: 'api',
         icon: '🔌',
         lastUpdated: new Date(),
-        readTime: '25 min',
+        readTime: '3 min',
         tags: ['api', 'rest', 'websocket'],
         content: `
 # REST API Reference
 
-## Base URLs
-- **v1**: \`/api/v1\` - Legacy compatibility
-- **v2**: \`/api/v2\` - Enhanced features
+A short list of the endpoints this dashboard uses. All paths are under \`/api/v2\`.
 
-## Authentication
-All endpoints require authentication except health checks.
+## Access
+This deployment has no login gate (single operator on the local network).
 
-### Headers
-\`\`\`
-Authorization: Bearer <token>
-Content-Type: application/json
-\`\`\`
+## State and telemetry
 
-## Core Endpoints
+### GET /api/v2/dashboard/telemetry
+Current telemetry snapshot, including whether the data is simulated.
 
-### GET /api/v2/telemetry
-Get current system telemetry data.
+### GET /api/v2/tractor/state
+Lever positions, throttle, blade, engine, authorisation and E-stop latch.
 
-### POST /api/v2/control/move
-Send movement commands to the mower.
+### WebSocket: /api/v2/ws/telemetry
+Live topics such as \`telemetry.system\`, \`telemetry.navigation\` and \`telemetry.tractor\`.
+
+## Manual control
+
+### POST /api/v2/tractor/authorize and /api/v2/tractor/revoke
+Allow or withdraw manual actuation.
+
+### POST /api/v2/tractor/left-lever, /right-lever, /throttle, /blade
+Set one actuator. Refused while unauthorised or while the E-stop is latched.
+
+### POST /api/v2/tractor/emergency-stop
+Latch the emergency stop. Always available.
+
+### POST /api/v2/tractor/clear-emergency
+Release the latch after the operator confirms.
+
+## Settings
 
 ### GET /api/v2/settings
 Retrieve system configuration.
-
-### WebSocket: /ws/v2
-Real-time telemetry and control interface.
         `
       },
       {
@@ -840,7 +864,7 @@ Real-time telemetry and control interface.
 ## Network Connectivity
 **Problem**: Cannot access web interface
 **Solution**:
-1. Check WiFi configuration
+1. Check the HaLow link and the network configuration
 2. Verify firewall settings
 3. Test local network connectivity
 
@@ -891,7 +915,7 @@ watch(searchQuery, (newQuery) => {
   max-width: 1400px;
   margin: 0 auto;
   padding: 2rem;
-  color: #e6e6e6;
+  color: var(--text);
 }
 
 .page-header {
@@ -900,10 +924,10 @@ watch(searchQuery, (newQuery) => {
 }
 
 .page-header h1 {
-  color: #00ff92;
+  color: var(--accent-green);
   font-size: 2.5rem;
   margin-bottom: 0.5rem;
-  text-shadow: 0 0 10px #00ff9233;
+  text-shadow: 0 0 10px rgb(var(--mint-rgb) / 0.2);
 }
 
 /* Search Section */
@@ -915,33 +939,38 @@ watch(searchQuery, (newQuery) => {
   display: flex;
   max-width: 600px;
   margin: 0 auto 1rem;
-  border: 2px solid #2c3e50;
+  border: 2px solid var(--border-strong);
   border-radius: 25px;
   overflow: hidden;
-  background: #0b111b;
+  background: var(--surface-1);
 }
 
 .search-input {
   flex: 1;
+  min-width: 0;
+  min-height: var(--touch-min);
   padding: 0.75rem 1rem;
+  font-size: 16px; /* below 16px iOS zooms the page on focus */
   background: transparent;
   border: none;
-  color: #e6e6e6;
+  color: var(--text);
   font-size: 1rem;
 }
 
 .search-input:focus {
   outline: none;
-  box-shadow: 0 0 0 2px #00ff92;
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / var(--glow-alpha));
 }
 
 .search-button {
+  min-height: var(--touch-min);
   padding: 0.75rem 1rem;
-  background: #00ff92;
+  background: var(--accent-green);
   border: none;
-  color: #0b111b;
+  color: var(--text-on-accent);
   cursor: pointer;
   font-size: 1rem;
+  font-weight: 600;
 }
 
 .quick-actions {
@@ -962,17 +991,20 @@ watch(searchQuery, (newQuery) => {
 @media (max-width: 1024px) {
   .docs-layout {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
-  
+
+  /* The document comes first on a narrow screen; the section list follows it. */
   .sidebar {
     order: 2;
+    position: static;
   }
 }
 
 /* Sidebar */
 .sidebar {
-  background: #0b111b;
-  border: 1px solid #2c3e50;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1.5rem;
   height: fit-content;
@@ -981,7 +1013,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .nav-section h3 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin-bottom: 1rem;
   font-size: 1.1rem;
 }
@@ -1002,9 +1034,9 @@ watch(searchQuery, (newQuery) => {
   min-height: 44px;
   min-width: 44px;
   background: transparent;
-  border: 1px solid #2c3e50;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6e6e6;
+  color: var(--text);
   cursor: pointer;
   font-weight: 500;
   transition: all 0.2s;
@@ -1012,19 +1044,19 @@ watch(searchQuery, (newQuery) => {
 
 .category-toggle:hover,
 .category-toggle:focus-visible {
-  background: #1a2332;
-  border-color: #00ff92;
+  background: var(--surface-2);
+  border-color: var(--accent-green);
 }
 
 .category-toggle.expanded {
-  background: #1a2332;
-  border-color: #00ff92;
+  background: var(--surface-2);
+  border-color: var(--accent-green);
 }
 
 .nav-items {
   margin-top: 0.5rem;
   padding-left: 1rem;
-  border-left: 2px solid #2c3e50;
+  border-left: 2px solid var(--border-strong);
 }
 
 .nav-item {
@@ -1035,7 +1067,7 @@ watch(searchQuery, (newQuery) => {
   min-width: 44px;
   background: transparent;
   border: none;
-  color: #9aa4b2;
+  color: var(--text-muted);
   cursor: pointer;
   text-align: left;
   border-radius: 4px;
@@ -1045,41 +1077,54 @@ watch(searchQuery, (newQuery) => {
 
 .nav-item:hover,
 .nav-item:focus-visible {
-  background: #1a2332;
-  color: #e6e6e6;
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .nav-item.active {
-  background: #00ff9222;
-  color: #00ff92;
-  border-left: 3px solid #00ff92;
+  background: rgb(var(--mint-rgb) / 0.13);
+  color: var(--accent-green);
+  border-left: 3px solid var(--accent-green);
 }
 
-/* Search Results */
+/* Search Results: directly under the search bar, scrolling inside themselves so the
+   page below stays reachable on a phone. */
 .search-results {
-  margin-top: 2rem;
-  padding-top: 1rem;
-  border-top: 1px solid #2c3e50;
+  max-width: 600px;
+  margin: 0 auto 1rem;
+  padding: 1rem;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  text-align: left;
 }
 
 .search-results h3 {
-  color: #00ff92;
-  margin-bottom: 1rem;
+  color: var(--accent-green);
+  margin-bottom: 0.75rem;
   font-size: 1.1rem;
 }
 
+.result-count {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .result-list {
-  space-y: 0.5rem;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .search-result {
   display: block;
   width: 100%;
+  min-height: var(--touch-min);
   padding: 0.75rem;
   background: transparent;
-  border: 1px solid #2c3e50;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6e6e6;
+  color: var(--text);
   cursor: pointer;
   text-align: left;
   transition: all 0.2s;
@@ -1087,26 +1132,26 @@ watch(searchQuery, (newQuery) => {
 }
 
 .search-result:hover {
-  background: #1a2332;
-  border-color: #00ff92;
+  background: var(--surface-2);
+  border-color: var(--accent-green);
 }
 
 .result-title {
   font-weight: 500;
   margin-bottom: 0.25rem;
-  color: #00ff92;
+  color: var(--accent-green);
 }
 
 .result-excerpt {
   font-size: 0.875rem;
-  color: #9aa4b2;
+  color: var(--text-muted);
   line-height: 1.4;
 }
 
 /* Main Content */
 .main-content {
-  background: #0b111b;
-  border: 1px solid #2c3e50;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 2rem;
   min-height: 600px;
@@ -1118,13 +1163,13 @@ watch(searchQuery, (newQuery) => {
 }
 
 .welcome-header h2 {
-  color: #00ff92;
+  color: var(--accent-green);
   font-size: 2rem;
   margin-bottom: 0.5rem;
 }
 
 .welcome-header p {
-  color: #9aa4b2;
+  color: var(--text-muted);
   font-size: 1.1rem;
   margin-bottom: 2rem;
 }
@@ -1137,8 +1182,8 @@ watch(searchQuery, (newQuery) => {
 }
 
 .guide-card {
-  background: #1a2332;
-  border: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1.5rem;
   cursor: pointer;
@@ -1148,14 +1193,14 @@ watch(searchQuery, (newQuery) => {
 
 .guide-card:hover,
 .guide-card:focus-visible {
-  background: #243447;
-  border-color: #00ff92;
+  background: var(--surface-2);
+  border-color: var(--accent-green);
   transform: translateY(-2px);
-  box-shadow: 0 4px 20px rgba(0, 255, 146, 0.1);
+  box-shadow: 0 4px 20px rgb(var(--mint-rgb) / calc(0.1 * var(--glow-alpha)));
 }
 
 .guide-card:focus-visible {
-  outline: 2px solid #00ff92;
+  outline: 2px solid var(--accent-green);
   outline-offset: 2px;
 }
 
@@ -1165,32 +1210,32 @@ watch(searchQuery, (newQuery) => {
 }
 
 .guide-content h3 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin-bottom: 0.5rem;
 }
 
 .guide-content p {
-  color: #9aa4b2;
+  color: var(--text-muted);
   margin-bottom: 1rem;
   line-height: 1.5;
 }
 
 .guide-time {
-  color: #58a6ff;
+  color: var(--info);
   font-size: 0.875rem;
   font-weight: 500;
 }
 
 /* Status Overview */
 .status-overview {
-  background: #1a2332;
-  border: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1.5rem;
 }
 
 .status-overview h3 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin-bottom: 1rem;
 }
 
@@ -1216,12 +1261,12 @@ watch(searchQuery, (newQuery) => {
 }
 
 .status-label {
-  color: #9aa4b2;
+  color: var(--text-muted);
   font-size: 0.875rem;
 }
 
 .status-value {
-  color: #e6e6e6;
+  color: var(--text);
   font-weight: 500;
 }
 
@@ -1232,20 +1277,20 @@ watch(searchQuery, (newQuery) => {
   align-items: center;
   margin-bottom: 2rem;
   padding-bottom: 1rem;
-  border-bottom: 1px solid #2c3e50;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .breadcrumb {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: #9aa4b2;
+  color: var(--text-muted);
 }
 
 .breadcrumb-item {
   background: none;
   border: none;
-  color: #58a6ff;
+  color: var(--info);
   cursor: pointer;
   padding: 0;
   min-height: 44px;
@@ -1253,7 +1298,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .breadcrumb-current {
-  color: #e6e6e6;
+  color: var(--text);
   font-weight: 500;
 }
 
@@ -1263,7 +1308,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .document-body h1 {
-  color: #00ff92;
+  color: var(--accent-green);
   font-size: 2rem;
   margin-bottom: 1rem;
 }
@@ -1272,7 +1317,7 @@ watch(searchQuery, (newQuery) => {
   display: flex;
   gap: 1rem;
   margin-bottom: 2rem;
-  color: #9aa4b2;
+  color: var(--text-muted);
   font-size: 0.875rem;
   flex-wrap: wrap;
 }
@@ -1283,8 +1328,8 @@ watch(searchQuery, (newQuery) => {
 }
 
 .guide-progress {
-  background: #1a2332;
-  border: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1rem;
   margin-bottom: 2rem;
@@ -1293,7 +1338,7 @@ watch(searchQuery, (newQuery) => {
 .progress-bar {
   width: 100%;
   height: 8px;
-  background: #2c3e50;
+  background: var(--surface-2);
   border-radius: 4px;
   overflow: hidden;
   margin-bottom: 0.5rem;
@@ -1303,30 +1348,30 @@ watch(searchQuery, (newQuery) => {
   height: 100%;
   width: 100%;
   transform-origin: left;
-  background: linear-gradient(90deg, #00ff92, #58a6ff);
+  background: linear-gradient(90deg, var(--accent-green), var(--info));
   transition: transform 0.3s ease;
 }
 
 .progress-text {
-  color: #e6e6e6;
+  color: var(--text);
   font-size: 0.875rem;
   font-weight: 500;
 }
 
 .setup-step {
   margin-bottom: 2rem;
-  border: 1px solid #2c3e50;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   overflow: hidden;
 }
 
 .setup-step.active {
-  border-color: #00ff92;
-  box-shadow: 0 0 20px rgba(0, 255, 146, 0.1);
+  border-color: var(--accent-green);
+  box-shadow: 0 0 20px rgb(var(--mint-rgb) / calc(0.1 * var(--glow-alpha)));
 }
 
 .setup-step.completed {
-  border-color: #58a6ff;
+  border-color: var(--info);
   opacity: 0.7;
 }
 
@@ -1335,15 +1380,15 @@ watch(searchQuery, (newQuery) => {
   align-items: center;
   gap: 1rem;
   padding: 1rem;
-  background: #1a2332;
+  background: var(--surface-2);
 }
 
 .step-number {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: #00ff92;
-  color: #0b111b;
+  background: var(--accent-green);
+  color: var(--text-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1352,7 +1397,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .step-header h3 {
-  color: #e6e6e6;
+  color: var(--text);
   margin: 0;
 }
 
@@ -1366,8 +1411,8 @@ watch(searchQuery, (newQuery) => {
 }
 
 .code-block {
-  background: #0f1722;
-  border: 1px solid #2c3e50;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   margin: 1rem 0;
 }
@@ -1377,15 +1422,15 @@ watch(searchQuery, (newQuery) => {
   justify-content: space-between;
   align-items: center;
   padding: 0.5rem 1rem;
-  background: #1a2332;
-  border-bottom: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-strong);
   font-size: 0.875rem;
 }
 
 .copy-btn {
   background: none;
   border: none;
-  color: #58a6ff;
+  color: var(--info);
   cursor: pointer;
   font-size: 0.875rem;
   min-height: 44px;
@@ -1402,16 +1447,16 @@ watch(searchQuery, (newQuery) => {
   background: none;
   border: none;
   padding: 0;
-  color: #e6e6e6;
+  color: var(--text);
 }
 
 .warning-box {
-  background: #4a1a0f;
-  border: 1px solid #8b4513;
+  background: rgb(var(--orange-rgb) / 0.15);
+  border: 1px solid rgb(var(--orange-rgb) / 0.5);
   border-radius: 4px;
   padding: 1rem;
   margin: 1rem 0;
-  color: #ffb366;
+  color: var(--warning);
 }
 
 .step-actions {
@@ -1431,7 +1476,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .content h1, .content h2, .content h3, .content h4, .content h5, .content h6 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin: 1.5rem 0 0.75rem;
 }
 
@@ -1441,7 +1486,7 @@ watch(searchQuery, (newQuery) => {
 
 .content p {
   margin: 0.75rem 0;
-  color: #e6e6e6;
+  color: var(--text);
 }
 
 .content ul, .content ol {
@@ -1451,21 +1496,21 @@ watch(searchQuery, (newQuery) => {
 
 .content li {
   margin: 0.25rem 0;
-  color: #e6e6e6;
+  color: var(--text);
 }
 
 .content code {
-  background: #0f1722;
-  border: 1px solid #2c3e50;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 0.2rem 0.4rem;
-  color: #00ff92;
+  color: var(--accent-green);
   font-size: 0.9em;
 }
 
 .content pre {
-  background: #0f1722;
-  border: 1px solid #2c3e50;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 1rem;
   overflow-x: auto;
@@ -1476,11 +1521,11 @@ watch(searchQuery, (newQuery) => {
   background: none;
   border: none;
   padding: 0;
-  color: #e6e6e6;
+  color: var(--text);
 }
 
 .content a {
-  color: #58a6ff;
+  color: var(--info);
   text-decoration: none;
 }
 
@@ -1489,24 +1534,24 @@ watch(searchQuery, (newQuery) => {
 }
 
 .content blockquote {
-  border-left: 4px solid #00ff92;
-  background: #1a2332;
+  border-left: 4px solid var(--accent-green);
+  background: var(--surface-2);
   padding: 1rem;
   margin: 1rem 0;
-  color: #9aa4b2;
+  color: var(--text-muted);
 }
 
 /* Table of Contents */
 .toc {
-  background: #1a2332;
-  border: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1.5rem;
   margin: 2rem 0;
 }
 
 .toc h4 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin-bottom: 1rem;
 }
 
@@ -1520,27 +1565,27 @@ watch(searchQuery, (newQuery) => {
 }
 
 .toc a {
-  color: #58a6ff;
+  color: var(--info);
   text-decoration: none;
   padding: 0.25rem 0;
   display: block;
 }
 
 .toc a:hover {
-  color: #00ff92;
+  color: var(--accent-green);
 }
 
 /* Related Documents */
 .related-docs {
-  background: #1a2332;
-  border: 1px solid #2c3e50;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 1.5rem;
   margin: 2rem 0;
 }
 
 .related-docs h4 {
-  color: #00ff92;
+  color: var(--accent-green);
   margin-bottom: 1rem;
 }
 
@@ -1556,17 +1601,17 @@ watch(searchQuery, (newQuery) => {
   gap: 0.75rem;
   padding: 0.75rem;
   background: transparent;
-  border: 1px solid #2c3e50;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6e6e6;
+  color: var(--text);
   cursor: pointer;
   text-align: left;
   transition: all 0.2s;
 }
 
 .related-item:hover {
-  background: #243447;
-  border-color: #00ff92;
+  background: var(--surface-2);
+  border-color: var(--accent-green);
 }
 
 .related-icon {
@@ -1579,7 +1624,7 @@ watch(searchQuery, (newQuery) => {
 }
 
 .related-type {
-  color: #9aa4b2;
+  color: var(--text-muted);
   font-size: 0.875rem;
 }
 
@@ -1599,39 +1644,39 @@ watch(searchQuery, (newQuery) => {
 }
 
 .btn-primary {
-  background: #00ff92;
-  color: #0b111b;
+  background: var(--accent-green);
+  color: var(--text-on-accent);
 }
 
 .btn-primary:hover {
-  background: #00e68c;
+  background: var(--accent-green-hover);
 }
 
 .btn-secondary {
-  background: #2c3e50;
-  color: #e6e6e6;
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .btn-secondary:hover {
-  background: #3a4f6a;
+  background: var(--border-strong);
 }
 
 .btn-info {
-  background: #58a6ff;
-  color: #0b111b;
+  background: var(--info);
+  color: var(--text-on-accent);
 }
 
 .btn-info:hover {
-  background: #4c94e6;
+  background: var(--info);
 }
 
 .btn-success {
   background: var(--accent-green);
-  color: #0b111b;
+  color: var(--text-on-accent);
 }
 
 .btn-success:hover {
-  background: #00cc75;
+  background: var(--accent-green-hover);
 }
 
 .btn-sm {
@@ -1652,13 +1697,13 @@ watch(searchQuery, (newQuery) => {
 }
 
 .alert-success {
-  background: rgba(0, 255, 146, 0.2);
+  background: rgb(var(--mint-rgb) / 0.2);
   border: 1px solid var(--accent-green);
   color: var(--accent-green);
 }
 
 .alert-danger {
-  background: rgba(255, 67, 67, 0.2);
+  background: rgb(var(--danger-rgb) / 0.2);
   border: 1px solid var(--danger);
   color: var(--danger);
 }

@@ -43,6 +43,13 @@ class LogConfig:
     log_to_file: bool = True
     log_to_console: bool = True
     log_file_path: str = "logs/lawnberry.log"
+
+    def __post_init__(self) -> None:
+        # LAWNBERRY_LOG_DIR wins over the default and over config/logging.yaml.
+        log_dir = os.getenv("LAWNBERRY_LOG_DIR")
+        if log_dir:
+            self.log_file_path = os.path.join(log_dir, os.path.basename(self.log_file_path))
+
     max_file_size_mb: int = 10
     backup_count: int = 5
     enable_metrics: bool = True

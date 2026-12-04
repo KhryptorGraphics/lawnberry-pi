@@ -1,4 +1,4 @@
-# Testing Guide (ARM64/Raspberry Pi OS Bookworm)
+# Testing Guide (ARM64/Ubuntu 24.04, as deployed)
 
 This project prioritizes TDD and ARM64 compatibility. Below are the common workflows to run tests locally on a Raspberry Pi.
 
@@ -112,6 +112,6 @@ Notes:
 
 ## 5) Troubleshooting
 
-- Ensure you’re on Raspberry Pi OS (64-bit) Bookworm.
+- Ensure you’re on 64-bit Ubuntu 24.04 (the deployed OS).
 - Avoid non-ARM64 dependencies. If needed, propose a Pi-compatible alternative first.
 - If placeholder tests fail intentionally, run them only when implementing the corresponding features.

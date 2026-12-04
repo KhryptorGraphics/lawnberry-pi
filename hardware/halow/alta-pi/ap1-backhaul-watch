@@ -1,0 +1,153 @@
+#!/bin/sh
+# ap1-backhaul-watch - restore AP1's LAN backhaul after its USB WiFi adapter drops.
+#
+# AP1 (OpenWrt) reaches the house LAN through a USB WiFi adapter (mt7601u, uci radio2, a station
+# on network "wwan"). When the adapter drops off the bus, nothing brings it back: either its
+# driver probe fails and no phy appears (2026-11-07 18:41Z), or it returns under a new phy that
+# netifd never brings up (2026-11-07 17:17Z and 17:28Z). Either way AP1 loses its LAN link, and
+# the HaLow clients' DHCP leases from 192.168.1.1, which relayd forwards over it, expire.
+#
+# Run every minute from cron. Each run asks netifd whether "wwan" is up:
+#   up         -> record the time (last_up) and clear every counter
+#   down       -> count it; from the DOWN_CHECKS-th consecutive down check on (the link has
+#                 been down at least a minute) make one recovery attempt per run:
+#                   no phy under radio2's USB path -> re-authorize the USB device (re-probe)
+#                   phy present                    -> wifi up radio2
+#   no answer  -> skip the run without counting it (logged once)
+# After MAX_TRIES consecutive failed attempts it gives up and logs that once. It tries again
+# when the link comes back by other means, when the adapter changes (its phy, or its USB device
+# number, which a replug or a hub reset renews even when the driver's probe fails again), after
+# a reboot, or after `rm -r /tmp/ap1-backhaul-watch`. A run that hangs holds the lock for at
+# most MAX_RUN seconds. It never touches the HaLow radio or its hotplug script, and does nothing
+# while radio2 or its station is disabled in uci.
+
+RADIO=radio2
+IFACE=wwan
+DOWN_CHECKS=2
+MAX_TRIES=5
+MAX_RUN=300
+STATE=/tmp/ap1-backhaul-watch
+TAG=ap1-backhaul-watch
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+# Prints true, false, or nothing when netifd gives no answer.
+link_state() { ifstatus "$IFACE" 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null; }
+note() { logger -t "$TAG" "$*"; }
+
+now=$(uptime_s)
+[ "$now" -lt 180 ] && exit 0
+
+path=$(uci -q get "wireless.$RADIO.path") || exit 0
+[ "$(uci -q get "wireless.$RADIO.disabled")" = 1 ] && exit 0
+for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.]*\)\.device='$RADIO'$/\1/p"); do
+	[ "$(uci -q get "wireless.$s.disabled")" = 1 ] && exit 0
+done
+
+mkdir -p "$STATE"
+lock=$STATE/lock
+if ! mkdir "$lock" 2>/dev/null; then
+	# A lock without a numeric start time (a run killed while taking it, a failed write, or an
+	# older version's lock file) is broken at once. Read unchecked, an empty start time made
+	# $((now - )) a syntax error that ended every later run before the lock could be broken.
+	since=$(cat "$lock/since" 2>/dev/null)
+	owner=$(cat "$lock/pid" 2>/dev/null)
+	case $since in
+	'' | *[!0-9]*)
+		note "breaking a lock with no start time (pid ${owner:-unknown})"
+		;;
+	*)
+		held=$((now - since))
+		[ "$held" -lt "$MAX_RUN" ] && exit 0
+		note "breaking a lock held for ${held}s by pid ${owner:-unknown}"
+		;;
+	esac
+	rm -rf "$lock"
+	mkdir "$lock" 2>/dev/null || exit 0
+fi
+echo $$ > "$lock/pid"
+echo "$now" > "$lock/since"
+trap '[ "$(cat "$lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$lock"' EXIT
+
+case $(link_state) in
+true)
+	echo "$now" > "$STATE/last_up"
+	[ -f "$STATE/tries" ] && note "$IFACE is up again"
+	rm -f "$STATE/downs" "$STATE/tries" "$STATE/gave_up" "$STATE/no_answer"
+	exit 0
+	;;
+false)
+	rm -f "$STATE/no_answer"
+	;;
+*)
+	if [ ! -f "$STATE/no_answer" ]; then
+		note "no answer from netifd about $IFACE; skipping until it answers"
+		touch "$STATE/no_answer"
+	fi
+	exit 0
+	;;
+esac
+
+downs=$(($(cat "$STATE/downs" 2>/dev/null || echo 0) + 1))
+echo "$downs" > "$STATE/downs"
+[ "$downs" -lt "$DOWN_CHECKS" ] && exit 0
+
+usbdev=/sys/devices/${path%/*}
+phy() {
+	for p in "/sys/devices/$path/ieee80211"/phy*; do
+		[ -e "$p" ] && { basename "$p"; return; }
+	done
+	echo none
+}
+# The adapter as the kernel has it: its phy, and its USB device number, which every enumeration
+# (a replug, or the hub dropping and re-adding it) renews even when the driver's probe fails.
+adapter() { echo "phy=$(phy) dev=$(cat "$usbdev/devnum" 2>/dev/null || echo none)"; }
+
+if [ -f "$STATE/gave_up" ]; then
+	was=$(cat "$STATE/gave_up")
+	[ "$(adapter)" = "$was" ] && exit 0
+	note "adapter changed ($was -> $(adapter)); trying again"
+	rm -f "$STATE/gave_up" "$STATE/tries"
+fi
+
+try=$(($(cat "$STATE/tries" 2>/dev/null || echo 0) + 1))
+echo "$try" > "$STATE/tries"
+
+# Log a failed attempt and end the run; after MAX_TRIES of them, give up until the adapter changes.
+fail() {
+	note "attempt $try: $*"
+	if [ "$try" -ge "$MAX_TRIES" ]; then
+		adapter > "$STATE/gave_up"
+		note "giving up after $try attempts; replug the adapter, or rm -r $STATE to try again"
+	fi
+	exit 0
+}
+
+if [ "$(phy)" = none ]; then
+	[ -w "$usbdev/authorized" ] ||
+		fail "$IFACE down and nothing is at radio2's USB path ${usbdev#/sys/devices/}; replug the adapter into that port"
+	note "attempt $try: $IFACE down and the adapter has no driver; re-probing it"
+	echo 0 > "$usbdev/authorized"
+	sleep 2
+	echo 1 > "$usbdev/authorized"
+	i=0
+	while [ "$i" -lt 20 ] && [ "$(phy)" = none ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ "$(phy)" = none ] && fail "the re-probe produced no phy"
+fi
+
+note "attempt $try: $IFACE down, adapter is $(phy); wifi up $RADIO"
+wifi up "$RADIO"
+i=0
+while [ "$i" -lt 60 ]; do
+	if [ "$(link_state)" = true ]; then
+		note "$IFACE restored on $(phy) after attempt $try"
+		uptime_s > "$STATE/last_up"
+		rm -f "$STATE/downs" "$STATE/tries"
+		exit 0
+	fi
+	sleep 2
+	i=$((i + 2))
+done
+fail "$IFACE still down 60 s after wifi up"

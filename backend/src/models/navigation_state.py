@@ -83,7 +83,13 @@ class NavigationState(BaseModel):
 
     # Current position and movement
     current_position: Position | None = None
-    heading: float | None = None  # degrees (0-360)
+    heading: float | None = None  # degrees (0-360), north-referenced, clockwise positive
+    # Where ``heading`` came from (gps_course | imu_fused | imu_absolute | none), how sure
+    # (1-sigma), how long ago a measurement anchored it, and, with no heading, why not.
+    heading_source: str | None = None
+    heading_uncertainty_deg: float | None = None
+    heading_age_s: float | None = None
+    heading_reason: str | None = None
     velocity: float | None = None  # m/s current speed
     target_velocity: float | None = None  # m/s desired speed
 
@@ -138,11 +144,14 @@ class NavigationState(BaseModel):
         return None
 
     def advance_waypoint(self) -> bool:
-        """Advance to next waypoint, returns True if successful"""
-        if self.current_waypoint_index < len(self.planned_path) - 1:
+        """Move past the current waypoint; True when there is a next one.
+
+        After the final waypoint the index equals ``len(planned_path)`` (path
+        finished, no current waypoint), so a path can complete.
+        """
+        if self.current_waypoint_index < len(self.planned_path):
             self.current_waypoint_index += 1
-            return True
-        return False
+        return self.current_waypoint_index < len(self.planned_path)
 
     def calculate_distance_to_target(self) -> float | None:
         """Calculate distance to current waypoint in meters"""

@@ -1,3 +1,5 @@
+"""Pydantic models for config/hardware.yaml: GPS, IMU, INA3221 and ToF sensor settings."""
+
 from __future__ import annotations
 
 from enum import StrEnum
@@ -8,62 +10,17 @@ from pydantic import BaseModel, Field, field_validator
 class Ina3221Config(BaseModel):
     address: int | None = Field(default=None, description="I2C address override for INA3221")
     bus: int | None = Field(default=None, description="I2C bus override for INA3221")
-    shunt_ohms_ch1: float | None = Field(
-        default=None, description="Override shunt resistance for channel 1 (solar)"
-    )
     shunt_ohms_ch2: float | None = Field(
         default=None, description="Override shunt resistance for channel 2"
     )
     shunt_ohms_ch3: float | None = Field(
         default=None, description="Override shunt resistance for channel 3 (battery)"
     )
-    shunt_spec_ch1: str | None = Field(
-        default=None, description="Channel 1 shunt spec, e.g. '30A/75mV'"
-    )
     shunt_spec_ch2: str | None = Field(
         default=None, description="Channel 2 shunt spec, e.g. '5A/50mV'"
     )
     shunt_spec_ch3: str | None = Field(
         default=None, description="Channel 3 shunt spec, e.g. '50A/75mV'"
-    )
-
-
-class VictronBleConfig(BaseModel):
-    enabled: bool = Field(default=True, description="Enable Victron SmartSolar BLE reader")
-    device_id: str | None = Field(
-        default=None, description="Victron identifier or MAC address for BLE connection"
-    )
-    device_key: str | None = Field(
-        default=None,
-        description="Optional combined '<address>@<key>' string accepted by victron-ble CLI",
-    )
-    encryption_key: str | None = Field(
-        default=None,
-        description="Victron Instant Readout encryption key; combined with device_id when device_key not provided",  # noqa: E501
-    )
-    cli_path: str = Field(default="victron-ble", description="victron-ble CLI executable path")
-    adapter: str | None = Field(
-        default=None, description="Optional BLE adapter (passed as --adapter)"
-    )
-    read_timeout_s: float = Field(
-        default=8.0, description="Timeout for BLE read command in seconds"
-    )
-    prefer_battery: bool = Field(
-        default=False,
-        description="Prefer Victron telemetry for battery voltage/current/power when merging with INA3221",  # noqa: E501
-    )
-    prefer_solar: bool = Field(
-        default=False,
-        description="Prefer Victron telemetry for solar metrics when merging with INA3221",
-    )
-    prefer_load: bool = Field(
-        default=False,
-        description="Prefer Victron telemetry for load current when merging with INA3221",
-    )
-    sample_limit: int = Field(
-        default=1,
-        ge=1,
-        description="Number of victron-ble frames to collect per poll before returning the most recent",  # noqa: E501
     )
 
 
@@ -76,16 +33,6 @@ class GPSType(StrEnum):
 
 class IMUType(StrEnum):
     BNO085_UART = "bno085-uart"
-
-
-class MotorControllerType(StrEnum):
-    ROBOHAT_RP2040 = "robohat-rp2040"
-    L298N = "l298n"
-
-
-class BladeControllerType(StrEnum):
-    ROBOHAT_RP2040 = "robohat-rp2040"
-    IBT_4 = "ibt-4"
 
 
 class HardwareConfig(BaseModel):
@@ -102,15 +49,11 @@ class HardwareConfig(BaseModel):
     )
     env_sensor: bool = Field(default=False, description="BME280 present")
     power_monitor: bool = Field(default=False, description="INA3221 present")
-    motor_controller: MotorControllerType | None = Field(default=None)
-    blade_controller: BladeControllerType | None = Field(default=None)
     camera_enabled: bool = Field(default=False)
     # Optional typed ToF configuration (sensors.tof_config in hardware.yaml)
     tof_config: ToFConfig | None = Field(default=None)
     # Optional INA3221 configuration overrides (ina3221 block in hardware.yaml)
     ina3221_config: Ina3221Config | None = Field(default=None)
-    # Optional Victron SmartSolar BLE configuration
-    victron_config: VictronBleConfig | None = Field(default=None)
 
     @field_validator("gps_ntrip_enabled")
     @classmethod
@@ -120,12 +63,6 @@ class HardwareConfig(BaseModel):
             rtk_capable = {GPSType.ZED_F9P_USB, GPSType.ZED_F9P_UART, GPSType.LC29H_DA}
             if gps_type not in rtk_capable:
                 raise ValueError("NTRIP corrections require RTK-capable GPS (ZED-F9P or LC29H-DA)")
-        return v
-
-    @field_validator("motor_controller")
-    @classmethod
-    def motor_controller_required(cls, v: MotorControllerType | None):
-        # System requires a motor controller for motion; allow None for SIM_MODE setups.
         return v
 
 

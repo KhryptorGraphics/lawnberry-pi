@@ -84,7 +84,7 @@ function undoLast() {
   justify-content: space-between;
   align-items: center;
   padding: 0.5rem;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--border-strong);
   cursor: grab;
 }
 .waypoint-controls {
@@ -100,6 +100,6 @@ function undoLast() {
 }
 .btn { padding: .25rem .5rem; border: 1px solid var(--primary-light); background: var(--primary-dark); color: var(--text-color); border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .btn-xs { font-size: .75rem; min-height: 44px; min-width: 44px; }
-.btn-danger { background: #5a1a1a; border-color: #a33; color: #fff; }
+.btn-danger { background: rgb(var(--danger-rgb) / 0.25); border-color: var(--danger); color: var(--text); }
 .list-actions { display: flex; gap: .5rem; }
 </style>

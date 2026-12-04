@@ -1,12 +1,5 @@
 import { beforeEach, vi } from 'vitest'
-
-// The real plugin is a bare-global IIFE that assumes `window === globalThis`
-// (true in a real browser, false under Vitest's jsdom environment, where
-// arbitrary properties assigned onto `window` are not mirrored onto the
-// bare global scope). It has no unit-testable behavior of its own here -
-// components only call `L.gridLayer.googleMutant(...)` behind an online-only,
-// real-Google-Maps-API code path - so replace it with a no-op in tests.
-vi.mock('leaflet.gridlayer.googlemutant/dist/Leaflet.GoogleMutant.js', () => ({}))
+import { ref } from 'vue'
 
 class LocalStorageMock {
   private store = new Map<string, string>()
@@ -45,43 +38,57 @@ const apiClient = {
   patch: vi.fn(),
 }
 
-const sendControlCommand = vi.fn()
-const getRoboHATStatus = vi.fn()
-const getMapConfiguration = vi.fn()
-const saveMapConfiguration = vi.fn()
 
 // Twin-lever zero-turn mower actuation — see frontend/src/stores/tractor.ts
 // and frontend/src/views/TractorControlView.vue. Any test mounting either
-// without these would crash on an undefined import.
+// without these would crash on an undefined import. The starter functions
+// are the press-and-hold API (start / keepalive / stop).
 const getTractorState = vi.fn()
 const tractorLeftLever = vi.fn()
 const tractorRightLever = vi.fn()
 const tractorThrottle = vi.fn()
 const tractorBlade = vi.fn()
-const tractorStart = vi.fn()
+const tractorStarterStart = vi.fn()
+const tractorStarterKeepalive = vi.fn()
+const tractorStarterStop = vi.fn()
+const getSafetyStatus = vi.fn()
+const getNavigationStatus = vi.fn()
+const startAutonomous = vi.fn()
 const tractorStopEngine = vi.fn()
-const tractorEmergencyStop = vi.fn()
-const tractorClearEmergency = vi.fn()
+// The one E-stop function and its clear counterpart (services/api.ts).
+const emergencyStop = vi.fn()
+const clearEmergencyStop = vi.fn()
+const telemetryApi = { getCurrent: vi.fn() }
 const tractorAuthorize = vi.fn()
+// Dual-controller status and INA3221 channels (05-controller-api.md). They return
+// undefined unless a test sets them, which the stores treat as "unexpected response".
+const getControllers = vi.fn()
+const rearmControllers = vi.fn()
+const getPowerChannels = vi.fn()
 
 vi.mock('@/services/api', () => ({
   __esModule: true,
   default: apiClient,
   useApiService: () => apiClient,
-  sendControlCommand,
-  getRoboHATStatus,
-  getMapConfiguration,
-  saveMapConfiguration,
   getTractorState,
   tractorLeftLever,
   tractorRightLever,
   tractorThrottle,
   tractorBlade,
-  tractorStart,
+  tractorStarterStart,
+  tractorStarterKeepalive,
+  tractorStarterStop,
+  getSafetyStatus,
+  getNavigationStatus,
+  startAutonomous,
   tractorStopEngine,
-  tractorEmergencyStop,
-  tractorClearEmergency,
+  emergencyStop,
+  clearEmergencyStop,
+  telemetryApi,
   tractorAuthorize,
+  getControllers,
+  rearmControllers,
+  getPowerChannels,
 }))
 
 type TopicCallbackEntry = {
@@ -100,8 +107,9 @@ const useWebSocketMock = vi.fn((type: 'telemetry' | 'control' = 'telemetry', han
   const topicCallbacks = new Map<string, TopicCallbackEntry[]>()
 
   const instance = {
-    connected: { value: false },
-    connecting: { value: false },
+    connected: ref(false),
+    connecting: ref(false),
+    lastMessageAt: ref(0),
     connect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn(),
     subscribe: vi.fn((topic: string, callback: (data: any) => void) => {
@@ -177,20 +185,25 @@ beforeEach(() => {
   apiClient.put.mockReset()
   apiClient.delete.mockReset()
   apiClient.patch.mockReset()
-  sendControlCommand.mockReset()
-  getRoboHATStatus.mockReset()
-  getMapConfiguration.mockReset()
-  saveMapConfiguration.mockReset()
   getTractorState.mockReset()
   tractorLeftLever.mockReset()
   tractorRightLever.mockReset()
   tractorThrottle.mockReset()
   tractorBlade.mockReset()
-  tractorStart.mockReset()
+  tractorStarterStart.mockReset()
+  tractorStarterKeepalive.mockReset()
+  tractorStarterStop.mockReset()
+  getSafetyStatus.mockReset()
+  getNavigationStatus.mockReset()
+  startAutonomous.mockReset()
   tractorStopEngine.mockReset()
-  tractorEmergencyStop.mockReset()
-  tractorClearEmergency.mockReset()
+  emergencyStop.mockReset()
+  clearEmergencyStop.mockReset()
+  telemetryApi.getCurrent.mockReset()
   tractorAuthorize.mockReset()
+  getControllers.mockReset()
+  rearmControllers.mockReset()
+  getPowerChannels.mockReset()
   useWebSocketMock.mockClear()
   localStorage.clear()
 })

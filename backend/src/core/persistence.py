@@ -8,6 +8,7 @@ persistent data like job schedules, configuration, and telemetry history.
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -15,6 +16,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .simulation import is_simulation_mode
 
 logger = logging.getLogger(__name__)
 
@@ -146,8 +149,11 @@ class PersistenceLayer:
         ),
     ]
 
-    def __init__(self, db_path: str = "data/lawnberry.db"):
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: str | None = None):
+        # Default: lawnberry.db under LAWNBERRY_DATA_DIR, else ./data as before.
+        self.db_path = Path(
+            db_path or os.path.join(os.getenv("LAWNBERRY_DATA_DIR") or "data", "lawnberry.db")
+        )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_database()
 
@@ -201,6 +207,26 @@ class PersistenceLayer:
             if result:
                 return json.loads(result["config_json"])
             return None
+
+    # E-stop latch (safety/estop_handler.py). Kept in system_config under its own
+    # row id so it shares the existing table without touching the settings row.
+    def save_estop_latch(self, active: bool, reason: str | None = None, row_id: int = 2) -> None:
+        with self.get_connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO system_config (id, config_json, updated_at) VALUES (?, ?, ?)",  # noqa: E501
+                (
+                    row_id,
+                    json.dumps({"active": bool(active), "reason": reason}),
+                    datetime.now(UTC),
+                ),
+            )
+            conn.commit()
+
+    def load_estop_latch(self, row_id: int = 2) -> dict[str, Any] | None:
+        with self.get_connection() as conn:
+            cursor = conn.execute("SELECT config_json FROM system_config WHERE id = ?", (row_id,))
+            result = cursor.fetchone()
+            return json.loads(result["config_json"]) if result else None
 
     # Planning Jobs
     def save_planning_job(self, job_data: dict[str, Any]) -> None:
@@ -543,9 +569,7 @@ class PersistenceLayer:
 
     # Test helper: seed minimal simulated streams when SIM_MODE enabled
     def seed_simulated_streams(self, count: int = 10) -> None:
-        import os
-
-        if os.environ.get("SIM_MODE") != "1":
+        if not is_simulation_mode():
             return
         now = datetime.now(UTC)
         rows = []

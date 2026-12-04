@@ -1,0 +1,235 @@
+Connecting to host 10.41.254.1, port 5201
+[  5] local 10.41.254.3 port 49437 connected to 10.41.254.1 port 5201
+[ ID] Interval           Transfer     Bitrate         Total Datagrams
+[  5]   0.00-1.00   sec   713 KBytes  5.84 Mbits/sec  505  
+[  5]   1.00-2.00   sec   652 KBytes  5.34 Mbits/sec  461  
+[  5]   2.00-3.00   sec   621 KBytes  5.09 Mbits/sec  439  
+[  5]   3.00-4.00   sec   615 KBytes  5.04 Mbits/sec  435  
+[  5]   4.00-5.00   sec   615 KBytes  5.04 Mbits/sec  435  
+[  5]   5.00-6.00   sec   658 KBytes  5.39 Mbits/sec  465  
+[  5]   6.00-7.00   sec   665 KBytes  5.44 Mbits/sec  470  
+[  5]   7.00-8.00   sec   682 KBytes  5.58 Mbits/sec  482  
+[  5]   8.00-9.00   sec   604 KBytes  4.95 Mbits/sec  427  
+[  5]   9.00-10.00  sec   660 KBytes  5.41 Mbits/sec  467  
+[  5]  10.00-11.00  sec   604 KBytes  4.95 Mbits/sec  427  
+[  5]  11.00-12.00  sec   679 KBytes  5.56 Mbits/sec  480  
+[  5]  12.00-13.00  sec   636 KBytes  5.21 Mbits/sec  450  
+[  5]  13.00-14.00  sec   666 KBytes  5.46 Mbits/sec  471  
+[  5]  14.00-15.00  sec   646 KBytes  5.29 Mbits/sec  457  
+[  5]  15.00-16.00  sec   604 KBytes  4.95 Mbits/sec  427  
+[  5]  16.00-17.00  sec   622 KBytes  5.10 Mbits/sec  440  
+[  5]  17.00-18.00  sec   653 KBytes  5.35 Mbits/sec  462  
+[  5]  18.00-19.00  sec   683 KBytes  5.60 Mbits/sec  483  
+[  5]  19.00-20.00  sec   600 KBytes  4.91 Mbits/sec  424  
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams
+[  5]   0.00-20.00  sec  12.6 MBytes  5.27 Mbits/sec  0.000 ms  0/9107 (0%)  sender
+[  5]   0.00-20.09  sec  12.3 MBytes  5.12 Mbits/sec  5.051 ms  194/9073 (2.1%)  receiver
+
+iperf Done.
+## ping
+PING 10.41.254.1 (10.41.254.1) 56(84) bytes of data.
+64 bytes from 10.41.254.1: icmp_seq=1 ttl=64 time=10.9 ms
+64 bytes from 10.41.254.1: icmp_seq=2 ttl=64 time=14.5 ms
+64 bytes from 10.41.254.1: icmp_seq=3 ttl=64 time=117 ms
+64 bytes from 10.41.254.1: icmp_seq=4 ttl=64 time=82.2 ms
+64 bytes from 10.41.254.1: icmp_seq=5 ttl=64 time=87.1 ms
+64 bytes from 10.41.254.1: icmp_seq=6 ttl=64 time=94.5 ms
+64 bytes from 10.41.254.1: icmp_seq=7 ttl=64 time=99.8 ms
+64 bytes from 10.41.254.1: icmp_seq=8 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=9 ttl=64 time=71.1 ms
+64 bytes from 10.41.254.1: icmp_seq=10 ttl=64 time=76.6 ms
+64 bytes from 10.41.254.1: icmp_seq=11 ttl=64 time=83.9 ms
+64 bytes from 10.41.254.1: icmp_seq=12 ttl=64 time=88.2 ms
+64 bytes from 10.41.254.1: icmp_seq=13 ttl=64 time=95.6 ms
+64 bytes from 10.41.254.1: icmp_seq=14 ttl=64 time=100 ms
+64 bytes from 10.41.254.1: icmp_seq=15 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=16 ttl=64 time=74.8 ms
+64 bytes from 10.41.254.1: icmp_seq=17 ttl=64 time=80.5 ms
+64 bytes from 10.41.254.1: icmp_seq=18 ttl=64 time=86.5 ms
+64 bytes from 10.41.254.1: icmp_seq=19 ttl=64 time=95.5 ms
+64 bytes from 10.41.254.1: icmp_seq=20 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=21 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=22 ttl=64 time=108 ms
+64 bytes from 10.41.254.1: icmp_seq=23 ttl=64 time=73.9 ms
+64 bytes from 10.41.254.1: icmp_seq=24 ttl=64 time=78.1 ms
+64 bytes from 10.41.254.1: icmp_seq=25 ttl=64 time=85.8 ms
+64 bytes from 10.41.254.1: icmp_seq=26 ttl=64 time=95.7 ms
+64 bytes from 10.41.254.1: icmp_seq=27 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=28 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=29 ttl=64 time=74.7 ms
+64 bytes from 10.41.254.1: icmp_seq=30 ttl=64 time=80.6 ms
+64 bytes from 10.41.254.1: icmp_seq=31 ttl=64 time=88.3 ms
+64 bytes from 10.41.254.1: icmp_seq=32 ttl=64 time=97.2 ms
+64 bytes from 10.41.254.1: icmp_seq=33 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=34 ttl=64 time=72.3 ms
+64 bytes from 10.41.254.1: icmp_seq=35 ttl=64 time=76.1 ms
+64 bytes from 10.41.254.1: icmp_seq=36 ttl=64 time=81.4 ms
+64 bytes from 10.41.254.1: icmp_seq=37 ttl=64 time=89.4 ms
+64 bytes from 10.41.254.1: icmp_seq=38 ttl=64 time=92.5 ms
+64 bytes from 10.41.254.1: icmp_seq=39 ttl=64 time=97.9 ms
+64 bytes from 10.41.254.1: icmp_seq=40 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=41 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=42 ttl=64 time=73.9 ms
+64 bytes from 10.41.254.1: icmp_seq=43 ttl=64 time=81.5 ms
+64 bytes from 10.41.254.1: icmp_seq=44 ttl=64 time=88.6 ms
+64 bytes from 10.41.254.1: icmp_seq=45 ttl=64 time=92.1 ms
+64 bytes from 10.41.254.1: icmp_seq=46 ttl=64 time=98.9 ms
+64 bytes from 10.41.254.1: icmp_seq=47 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=48 ttl=64 time=74.7 ms
+64 bytes from 10.41.254.1: icmp_seq=49 ttl=64 time=79.1 ms
+64 bytes from 10.41.254.1: icmp_seq=50 ttl=64 time=85.1 ms
+64 bytes from 10.41.254.1: icmp_seq=51 ttl=64 time=88.4 ms
+64 bytes from 10.41.254.1: icmp_seq=52 ttl=64 time=96.9 ms
+64 bytes from 10.41.254.1: icmp_seq=53 ttl=64 time=97.7 ms
+64 bytes from 10.41.254.1: icmp_seq=54 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=55 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=56 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=57 ttl=64 time=72.2 ms
+64 bytes from 10.41.254.1: icmp_seq=58 ttl=64 time=114 ms
+64 bytes from 10.41.254.1: icmp_seq=59 ttl=64 time=77.9 ms
+64 bytes from 10.41.254.1: icmp_seq=60 ttl=64 time=82.2 ms
+64 bytes from 10.41.254.1: icmp_seq=61 ttl=64 time=88.0 ms
+64 bytes from 10.41.254.1: icmp_seq=62 ttl=64 time=97.2 ms
+64 bytes from 10.41.254.1: icmp_seq=63 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=64 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=65 ttl=64 time=72.5 ms
+64 bytes from 10.41.254.1: icmp_seq=66 ttl=64 time=78.6 ms
+64 bytes from 10.41.254.1: icmp_seq=67 ttl=64 time=84.1 ms
+64 bytes from 10.41.254.1: icmp_seq=68 ttl=64 time=88.9 ms
+64 bytes from 10.41.254.1: icmp_seq=69 ttl=64 time=94.5 ms
+64 bytes from 10.41.254.1: icmp_seq=70 ttl=64 time=100 ms
+64 bytes from 10.41.254.1: icmp_seq=71 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=72 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=73 ttl=64 time=74.7 ms
+64 bytes from 10.41.254.1: icmp_seq=74 ttl=64 time=81.1 ms
+64 bytes from 10.41.254.1: icmp_seq=75 ttl=64 time=87.2 ms
+64 bytes from 10.41.254.1: icmp_seq=76 ttl=64 time=91.8 ms
+64 bytes from 10.41.254.1: icmp_seq=77 ttl=64 time=99.2 ms
+64 bytes from 10.41.254.1: icmp_seq=78 ttl=64 time=104 ms
+64 bytes from 10.41.254.1: icmp_seq=79 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=80 ttl=64 time=75.9 ms
+64 bytes from 10.41.254.1: icmp_seq=81 ttl=64 time=79.9 ms
+64 bytes from 10.41.254.1: icmp_seq=82 ttl=64 time=84.6 ms
+64 bytes from 10.41.254.1: icmp_seq=83 ttl=64 time=88.5 ms
+64 bytes from 10.41.254.1: icmp_seq=84 ttl=64 time=93.0 ms
+64 bytes from 10.41.254.1: icmp_seq=85 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=86 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=87 ttl=64 time=78.1 ms
+64 bytes from 10.41.254.1: icmp_seq=88 ttl=64 time=84.7 ms
+64 bytes from 10.41.254.1: icmp_seq=89 ttl=64 time=88.8 ms
+64 bytes from 10.41.254.1: icmp_seq=90 ttl=64 time=92.8 ms
+64 bytes from 10.41.254.1: icmp_seq=91 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=92 ttl=64 time=111 ms
+64 bytes from 10.41.254.1: icmp_seq=93 ttl=64 time=79.5 ms
+64 bytes from 10.41.254.1: icmp_seq=94 ttl=64 time=82.5 ms
+64 bytes from 10.41.254.1: icmp_seq=95 ttl=64 time=85.4 ms
+64 bytes from 10.41.254.1: icmp_seq=96 ttl=64 time=89.3 ms
+64 bytes from 10.41.254.1: icmp_seq=97 ttl=64 time=93.7 ms
+64 bytes from 10.41.254.1: icmp_seq=98 ttl=64 time=99.5 ms
+64 bytes from 10.41.254.1: icmp_seq=99 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=100 ttl=64 time=73.7 ms
+64 bytes from 10.41.254.1: icmp_seq=101 ttl=64 time=78.8 ms
+64 bytes from 10.41.254.1: icmp_seq=102 ttl=64 time=83.6 ms
+64 bytes from 10.41.254.1: icmp_seq=103 ttl=64 time=90.1 ms
+64 bytes from 10.41.254.1: icmp_seq=104 ttl=64 time=96.7 ms
+64 bytes from 10.41.254.1: icmp_seq=105 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=106 ttl=64 time=72.0 ms
+64 bytes from 10.41.254.1: icmp_seq=107 ttl=64 time=79.2 ms
+64 bytes from 10.41.254.1: icmp_seq=108 ttl=64 time=85.0 ms
+64 bytes from 10.41.254.1: icmp_seq=109 ttl=64 time=91.8 ms
+64 bytes from 10.41.254.1: icmp_seq=110 ttl=64 time=99.6 ms
+64 bytes from 10.41.254.1: icmp_seq=111 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=112 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=113 ttl=64 time=74.1 ms
+64 bytes from 10.41.254.1: icmp_seq=114 ttl=64 time=80.7 ms
+64 bytes from 10.41.254.1: icmp_seq=115 ttl=64 time=87.1 ms
+64 bytes from 10.41.254.1: icmp_seq=116 ttl=64 time=94.7 ms
+64 bytes from 10.41.254.1: icmp_seq=117 ttl=64 time=99.2 ms
+64 bytes from 10.41.254.1: icmp_seq=118 ttl=64 time=108 ms
+64 bytes from 10.41.254.1: icmp_seq=119 ttl=64 time=75.5 ms
+64 bytes from 10.41.254.1: icmp_seq=120 ttl=64 time=81.1 ms
+64 bytes from 10.41.254.1: icmp_seq=121 ttl=64 time=89.7 ms
+64 bytes from 10.41.254.1: icmp_seq=122 ttl=64 time=97.8 ms
+64 bytes from 10.41.254.1: icmp_seq=123 ttl=64 time=104 ms
+64 bytes from 10.41.254.1: icmp_seq=124 ttl=64 time=108 ms
+64 bytes from 10.41.254.1: icmp_seq=125 ttl=64 time=77.3 ms
+64 bytes from 10.41.254.1: icmp_seq=126 ttl=64 time=83.7 ms
+64 bytes from 10.41.254.1: icmp_seq=127 ttl=64 time=88.7 ms
+64 bytes from 10.41.254.1: icmp_seq=128 ttl=64 time=94.0 ms
+64 bytes from 10.41.254.1: icmp_seq=129 ttl=64 time=98.4 ms
+64 bytes from 10.41.254.1: icmp_seq=130 ttl=64 time=104 ms
+64 bytes from 10.41.254.1: icmp_seq=131 ttl=64 time=72.4 ms
+64 bytes from 10.41.254.1: icmp_seq=132 ttl=64 time=77.7 ms
+64 bytes from 10.41.254.1: icmp_seq=133 ttl=64 time=82.7 ms
+64 bytes from 10.41.254.1: icmp_seq=134 ttl=64 time=85.8 ms
+64 bytes from 10.41.254.1: icmp_seq=135 ttl=64 time=87.3 ms
+64 bytes from 10.41.254.1: icmp_seq=136 ttl=64 time=94.7 ms
+64 bytes from 10.41.254.1: icmp_seq=137 ttl=64 time=99.7 ms
+64 bytes from 10.41.254.1: icmp_seq=138 ttl=64 time=108 ms
+64 bytes from 10.41.254.1: icmp_seq=139 ttl=64 time=79.3 ms
+64 bytes from 10.41.254.1: icmp_seq=140 ttl=64 time=84.5 ms
+64 bytes from 10.41.254.1: icmp_seq=141 ttl=64 time=87.2 ms
+64 bytes from 10.41.254.1: icmp_seq=142 ttl=64 time=94.5 ms
+64 bytes from 10.41.254.1: icmp_seq=143 ttl=64 time=103 ms
+64 bytes from 10.41.254.1: icmp_seq=144 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=145 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=146 ttl=64 time=76.6 ms
+64 bytes from 10.41.254.1: icmp_seq=147 ttl=64 time=78.9 ms
+64 bytes from 10.41.254.1: icmp_seq=148 ttl=64 time=86.5 ms
+64 bytes from 10.41.254.1: icmp_seq=149 ttl=64 time=93.8 ms
+64 bytes from 10.41.254.1: icmp_seq=150 ttl=64 time=102 ms
+64 bytes from 10.41.254.1: icmp_seq=151 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=152 ttl=64 time=75.6 ms
+64 bytes from 10.41.254.1: icmp_seq=153 ttl=64 time=82.1 ms
+64 bytes from 10.41.254.1: icmp_seq=154 ttl=64 time=83.9 ms
+64 bytes from 10.41.254.1: icmp_seq=155 ttl=64 time=86.1 ms
+64 bytes from 10.41.254.1: icmp_seq=156 ttl=64 time=93.3 ms
+64 bytes from 10.41.254.1: icmp_seq=157 ttl=64 time=99.3 ms
+64 bytes from 10.41.254.1: icmp_seq=158 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=159 ttl=64 time=72.2 ms
+64 bytes from 10.41.254.1: icmp_seq=160 ttl=64 time=78.0 ms
+64 bytes from 10.41.254.1: icmp_seq=161 ttl=64 time=81.6 ms
+64 bytes from 10.41.254.1: icmp_seq=162 ttl=64 time=87.7 ms
+64 bytes from 10.41.254.1: icmp_seq=163 ttl=64 time=94.9 ms
+64 bytes from 10.41.254.1: icmp_seq=164 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=165 ttl=64 time=106 ms
+64 bytes from 10.41.254.1: icmp_seq=166 ttl=64 time=71.0 ms
+64 bytes from 10.41.254.1: icmp_seq=167 ttl=64 time=73.5 ms
+64 bytes from 10.41.254.1: icmp_seq=168 ttl=64 time=76.5 ms
+64 bytes from 10.41.254.1: icmp_seq=169 ttl=64 time=81.6 ms
+64 bytes from 10.41.254.1: icmp_seq=170 ttl=64 time=86.3 ms
+64 bytes from 10.41.254.1: icmp_seq=171 ttl=64 time=91.0 ms
+64 bytes from 10.41.254.1: icmp_seq=172 ttl=64 time=102 ms
+64 bytes from 10.41.254.1: icmp_seq=173 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=174 ttl=64 time=107 ms
+64 bytes from 10.41.254.1: icmp_seq=175 ttl=64 time=77.0 ms
+64 bytes from 10.41.254.1: icmp_seq=176 ttl=64 time=81.8 ms
+64 bytes from 10.41.254.1: icmp_seq=177 ttl=64 time=85.7 ms
+64 bytes from 10.41.254.1: icmp_seq=178 ttl=64 time=90.4 ms
+64 bytes from 10.41.254.1: icmp_seq=179 ttl=64 time=94.5 ms
+64 bytes from 10.41.254.1: icmp_seq=180 ttl=64 time=102 ms
+64 bytes from 10.41.254.1: icmp_seq=181 ttl=64 time=110 ms
+64 bytes from 10.41.254.1: icmp_seq=182 ttl=64 time=75.3 ms
+64 bytes from 10.41.254.1: icmp_seq=183 ttl=64 time=79.4 ms
+64 bytes from 10.41.254.1: icmp_seq=184 ttl=64 time=82.4 ms
+64 bytes from 10.41.254.1: icmp_seq=185 ttl=64 time=88.3 ms
+64 bytes from 10.41.254.1: icmp_seq=186 ttl=64 time=95.0 ms
+64 bytes from 10.41.254.1: icmp_seq=187 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=188 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=189 ttl=64 time=74.4 ms
+64 bytes from 10.41.254.1: icmp_seq=190 ttl=64 time=78.1 ms
+64 bytes from 10.41.254.1: icmp_seq=191 ttl=64 time=85.0 ms
+64 bytes from 10.41.254.1: icmp_seq=192 ttl=64 time=88.1 ms
+64 bytes from 10.41.254.1: icmp_seq=193 ttl=64 time=91.8 ms
+64 bytes from 10.41.254.1: icmp_seq=194 ttl=64 time=96.5 ms
+64 bytes from 10.41.254.1: icmp_seq=195 ttl=64 time=101 ms
+64 bytes from 10.41.254.1: icmp_seq=196 ttl=64 time=105 ms
+64 bytes from 10.41.254.1: icmp_seq=197 ttl=64 time=104 ms
+64 bytes from 10.41.254.1: icmp_seq=198 ttl=64 time=74.8 ms
+64 bytes from 10.41.254.1: icmp_seq=199 ttl=64 time=81.4 ms
+64 bytes from 10.41.254.1: icmp_seq=200 ttl=64 time=90.1 ms
+
+--- 10.41.254.1 ping statistics ---
+200 packets transmitted, 200 received, 0% packet loss, time 20069ms
+rtt min/avg/max/mdev = 10.878/90.039/116.587/13.691 ms, pipe 2

@@ -1,5 +1,7 @@
 # LawnBerry-Pi: proposed three-tier perception and controller migration plan
 
+> **Superseded 2026-11-21 on one point:** the "hardware E-stop" and independent safety hardware in the functional architecture are not provided; failsafe is software-only (constitution 6.0.0 change log). See `docs/tractor-platform.md`.
+
 Status: DESIGN PROPOSAL, not tested on physical mower. This document records user-approved investigation direction, not verified integration or authorization to operate actuators.
 
 ## Hardware roles

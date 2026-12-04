@@ -1,5 +1,7 @@
 # Oh My Pi / Thor development handoff — 2026-10-24
 
+> **Superseded 2026-11-21 on three points:** the GNSS receiver is the LC29H-DA, not the ZED-F9P; the ultrasonic sensors (three or four) are withdrawn; the target is the 60 in model 77603, not a 50-inch deck, and the push-mower RoboHAT/IBT-4 platform is removed. See `docs/tractor-platform.md`.
+
 **Status:** proposed tasks, NOT evidence that Oh My Pi has received or executed them. **Branch:** `docs/2026-10-24-hardware-architecture-audit`. **Do not merge or actuate hardware automatically.**
 
 ## Operator workflow on Thor

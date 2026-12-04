@@ -1,0 +1,2 @@
+# Restart only the verified receiver service after its CP2102N bridge is replugged.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_SERIAL_SHORT}=="de1fc8fe5934f111bbaed94dbe0872e1", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rtk-base.service"

@@ -21,7 +21,17 @@ _BOUNDARY = "lawnberryframe"
 
 @router.get("/status")
 async def camera_status() -> JSONResponse:
-    return JSONResponse(await camera_ipc_client.send_command("get_status"))
+    result = await camera_ipc_client.send_command("get_status")
+    if result.get("unavailable"):
+        # A state, not an error: the camera service's socket is absent.
+        return JSONResponse(
+            {
+                "status": "unavailable",
+                "available": False,
+                "detail": camera_ipc_client.UNAVAILABLE_DETAIL,
+            }
+        )
+    return JSONResponse(result)
 
 
 @router.get("/frame")

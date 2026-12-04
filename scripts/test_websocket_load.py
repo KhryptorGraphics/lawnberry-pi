@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Manual check: subscribes to telemetry.power on the backend WebSocket and prints the first few
+power frames.
+"""
+
 import asyncio
 import json
 
@@ -28,9 +32,7 @@ async def main():
                     data = evt.get("data", {})
                     power = data.get("power", {}) if isinstance(data, dict) else {}
                     print(
-                        f"#{count} Vb={power.get('battery_voltage')}V Ib={power.get('battery_current')}A Pb={power.get('battery_power')}W | "  # noqa: E501
-                        f"Vs={power.get('solar_voltage')}V Is={power.get('solar_current')}A Ps={power.get('solar_power')}W Yt={power.get('solar_yield_today_wh')}Wh | "  # noqa: E501
-                        f"Il={power.get('load_current')}A"
+                        f"#{count} Vb={power.get('battery_voltage')}V Ib={power.get('battery_current')}A Pb={power.get('battery_power')}W"  # noqa: E501
                     )
                 else:
                     # Print first few non-data events for diagnostics

@@ -46,7 +46,7 @@ vi.mock('@/services/websocket', () => ({
 // Import after mocking
 import DashboardView from '@/views/DashboardView.vue'
 import { usePreferencesStore } from '@/stores/preferences'
-import { systemApi, controlApi, telemetryApi, weatherApi, settingsApi, maintenanceApi } from '@/services/api'
+import { systemApi, telemetryApi, weatherApi, settingsApi, maintenanceApi } from '@/services/api'
 
 // Create telemetry factory function
 const createTelemetryPayload = () => ({

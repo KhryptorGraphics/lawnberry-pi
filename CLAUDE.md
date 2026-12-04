@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11) runs on a Raspberry Pi 5 + Hailo 8L, driving real hardware (RTK GPS, stereo/Pi cameras, ultrasonic/ToF sensors, IMU, RoboHAT RP2040 motor controller, IBT-4 blade driver). A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
+LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11) runs on a Raspberry Pi 5 + Hailo 8L, driving real hardware on a Toro TimeCutter 77603 zero-turn (RTK GPS, stereo/Pi cameras, ToF sensors, IMU, PCA9685 lever and throttle servos, PTO and starter relays), with a Libre Alta as backup controller. A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
 
 ## Commands
 
@@ -47,17 +47,19 @@ npm run type-check    # vue-tsc --noEmit
 
 **Backend (`backend/src/`)** is a layered FastAPI app assembled in `main.py`:
 - `api/` + `api/routers/` — HTTP/WebSocket route modules, each mounted in `main.py`. `rest.py` is a legacy monolith (carved-out ruff ignores in `pyproject.toml`); newer endpoints live in `rest_v1.py` and `api/routers/`.
-- `services/` — the domain layer; one long-lived service object per concern (motors, blade, sensors, navigation, missions, telemetry/websocket hubs, camera, NTRIP, ACME/TLS, settings, weather). Most are reached through `get_<thing>_service()` accessor functions, not direct construction.
-- `drivers/` — thin hardware abstractions (`drivers/motor/robohat_rp2040.py`, `drivers/blade/ibt4_gpio.py`, `drivers/sensors/*`, `drivers/ai/hailo_driver.py`). Hardware libs are **imported lazily inside functions** so the package stays importable (and testable) without Pi hardware.
+- `services/` — the domain layer; one long-lived service object per concern (tractor actuation and interlocks, controller link, sensors, navigation, missions, the websocket hub, camera, NTRIP, ACME/TLS, weather). Most are reached through `get_<thing>_service()` accessor functions, not direct construction.
+- `drivers/` — thin hardware abstractions (`drivers/actuators/pca9685_driver.py` and `drivers/actuators/tractor_actuators.py` for the lever and throttle servos and the starter/PTO relays, `drivers/sensors/*`, `drivers/ai/hailo_driver.py`). The push-mower drivers (RoboHAT, IBT-4, ultrasonic) are deleted. Hardware libs are **imported lazily inside functions** so the package stays importable (and testable) without Pi hardware.
 - `nav/` — pure-ish navigation algorithms (coverage patterns/planner, geofence validator, path planner, obstacle avoidance, odometry, GPS degradation). These are the most unit-testable modules.
-- `safety/` — independent safety chain: E-stop handler, watchdog, interlock/motor-authorization validators, `safety_monitor`. `validate_on_start()` runs at boot and safety triggers gate motor commands. Treat changes here as high-risk.
+- `safety/` — independent safety chain: E-stop handler, watchdog, interlock/motor-authorization validators, `safety_monitor`. `validate_on_start()` runs at boot. Treat changes here as high-risk.
+  - **One E-stop latch**, owned by `safety/estop_handler.py`: every stop entry point latches it, the tractor service refuses lever, throttle, blade-on and starter commands while it is set, running missions are parked as paused, and it persists across a backend restart until an explicit operator clear. There is no hardware watchdog or physical E-stop behind it. Covered by SIM tests only; not validated on the mower.
 - `core/` — config loading (`config_loader.py` reads `config/hardware.yaml` + `config/limits.yaml` into `app.state` at lifespan startup), message bus/IPC, persistence, secrets, logging/observability, env validation.
 - `middleware/` — security, API-key auth, rate limiting, input validation, sanitization, correlation IDs — all registered in `main.py`.
 - `cli/` — operator/maintenance entrypoints (safety, sensors, control, secrets, ACME renew, remote-access daemon).
 
-**Config layering**: `config/*.yaml` + `config/*.json` (hardware, limits, logging, default, nginx) loaded at startup; secrets via `config/secrets.json` and `.env` (loaded early in `main.py` for `NTRIP_*` etc.). `LAWNBERRY_CONFIG_DIR`/`_LOG_DIR`/`_DATA_DIR` override locations on-device.
+**Config layering**: `config/*.yaml` + `config/*.json` (hardware, limits, logging, default, nginx) loaded at startup; secrets via `config/secrets.json` and `.env` (loaded early in `main.py` for `NTRIP_*` etc.). `LAWNBERRY_CONFIG_DIR`/`_LOG_DIR`/`_DATA_DIR` override locations on-device. `config/tractor.yaml` (read by the tractor service) ships with `enabled: false`, which makes the tractor command routes answer 503.
+- `config/controllers.yaml` configures the Pi 5 / Libre Alta heartbeat (`services/controller_link_service.py`). It ships with role, addresses, transport and port unset, so the link reports `not_configured` and opens no socket; the service is observe-only and takes no action on a lost peer. Not validated between two real controllers.
 
-**Frontend (`frontend/`)** — Vue 3 Composition API + Pinia + vue-router, Vite build, socket.io + axios to the backend, Leaflet/Google maps for the mission planner. `server.mjs` is an Express static/proxy server used in production.
+**Frontend (`frontend/`)** — Vue 3 Composition API + Pinia + vue-router, Vite build, one shared native WebSocket + axios to the backend, Leaflet/Google maps for the mission planner. `server.mjs` is an Express static/proxy server used in production.
 
 **Deployment** — `systemd/` units run the stack on the Pi (`lawnberry-backend`, `-frontend`, `-camera`, `-sensors`, `-database`, plus ACME/cert/backup timers). Per the constitution (`docs/constitution.md`, `.specify/memory/constitution.md`): camera-stream.service exclusively owns the camera (others consume via IPC); Coral/edgetpu deps are banned from the main env and isolated in a separate venv.
 
@@ -71,29 +73,31 @@ npm run type-check    # vue-tsc --noEmit
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **lawnberry-pi** (12639 symbols, 20728 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **lawnberry-pi** (13895 symbols, 26163 relationships, 492 execution flows).
 
-> Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
+> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
+> On query/context/impact/cypher object results, read staleness.status and branch/lastCommit. Re-analyze only for behind or diverged — current is clone HEAD, not main.
 
 ## Always Do
 
-- **MUST run impact analysis before editing any symbol.** Before modifying a function, class, or method, run `impact({target: "symbolName", direction: "upstream"})` and report the blast radius (direct callers, affected processes, risk level) to the user.
-- **MUST run `detect_changes()` before committing** to verify your changes only affect expected symbols and execution flows. For regression review, compare against the default branch: `detect_changes({scope: "compare", base_ref: "main"})`.
-- **MUST warn the user** if impact analysis returns HIGH or CRITICAL risk before proceeding with edits.
-- When exploring unfamiliar code, use `query({query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
-- When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `context({name: "symbolName"})`.
+- **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
+- **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
+- MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
+- **MUST treat `risk: UNKNOWN` as unresolved, not as low.** An empty caller set is not evidence the symbol is unused — it can also mean the callers are not resolvable by the index (plain-object property access, dynamic dispatch, cross-language calls). `impact` pairs `UNKNOWN` with a `riskNote` saying so. Confirm with a text search before treating the symbol as safe to change or delete; do not proceed on the strength of a zero.
+- **MUST use `query({search_query: "concept"})` for concepts/flows, `context({name: "symbolName"})` for a named symbol, or `impact` for blast radius, on read-only callers, dependencies, imports, or execution flow.** Graph first; text search only for empty/`UNKNOWN`/literals.
+- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
 
 ## Never Do
 
-- NEVER edit a function, class, or method without first running `impact` on it.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
+- NEVER edit a function, class, or method before MCP/CLI impact analysis.
+- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis, and never read `UNKNOWN` as an all-clear — it means the walk could not answer, which is the one verdict that requires confirming by other means.
 - NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit changes without running `detect_changes()` to check affected scope.
+- NEVER commit before MCP/CLI graph change analysis.
 
 ## Resources
 
 | Resource | Use for |
-|----------|---------|
+| --- | --- |
 | `gitnexus://repo/lawnberry-pi/context` | Codebase overview, check index freshness |
 | `gitnexus://repo/lawnberry-pi/clusters` | All functional areas |
 | `gitnexus://repo/lawnberry-pi/processes` | All execution flows |
@@ -102,13 +106,13 @@ This project is indexed by GitNexus as **lawnberry-pi** (12639 symbols, 20728 re
 ## CLI
 
 | Task | Read this skill file |
-|------|---------------------|
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
+| --- | --- |
+| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
+| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
+| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
+| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
+| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
+| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
 

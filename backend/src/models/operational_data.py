@@ -104,8 +104,6 @@ class PerformanceMetrics(BaseModel):
 
     # Power consumption
     energy_consumed_wh: float = 0.0
-    energy_generated_wh: float = 0.0
-    net_energy_wh: float = 0.0
     battery_cycles: float = 0.0
 
     # Performance indicators

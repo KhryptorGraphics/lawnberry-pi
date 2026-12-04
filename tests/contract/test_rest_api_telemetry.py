@@ -35,10 +35,12 @@ async def test_get_telemetry_stream_includes_rtk_and_orientation_metadata():
         metadata = sample.get("metadata", {})
         # Telemetry metadata needs RTK/IMU context to satisfy FR-004.
         assert "rtk_fix" in metadata, "RTK fix state missing from metadata"
-        assert metadata.get("rtk_fix") in {"fixed", "float", "none", "fallback"}
+        # Real values, or null while there is no GPS reading: never a placeholder.
+        assert metadata.get("rtk_fix") in {"fixed", "float", "none", None}
         assert "rtk_fallback_reason" in metadata, "Fallback reason missing"
+        assert "rtk_status_message" in metadata, "Fallback/RTK status messaging missing"
         status_message = metadata.get("rtk_status_message")
-        assert status_message, "Fallback/RTK status messaging missing"
+        assert (status_message is None) == (metadata["rtk_fix"] is None)
         fallback_reason = metadata.get("rtk_fallback_reason")
         if fallback_reason:
             assert "fallback" in status_message.lower()
@@ -63,7 +65,6 @@ async def test_get_telemetry_export_returns_diagnostic_download():
         body = response.text
         # CSV export should include INA3221 channel names per FR-003.
         assert "battery_channel" in body
-        assert "solar_channel" in body
 
 
 @pytest.mark.asyncio

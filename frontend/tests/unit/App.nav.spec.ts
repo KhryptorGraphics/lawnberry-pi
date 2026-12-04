@@ -1,13 +1,12 @@
-// Pins the fail-open platform-gating contract: an operator must never lose
-// their one control link (mower's /control or the tractor's /tractor) to a
-// slow or failed platform-detection fetch. See useSystemStore.fetchPlatform()
-// and App.vue's nav v-if guards.
+// The app shell: every real route has a nav link, none is dead, and the E-stop
+// dock is part of the shell on every route.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { setActivePinia, createPinia } from 'pinia'
 import App from '@/App.vue'
-import { useSystemStore } from '@/stores/system'
+import router from '@/router/index'
+import { NAV_ITEMS } from '@/router/nav'
 import * as api from '@/services/api'
 
 vi.mock('@/stores/auth', () => ({
@@ -26,45 +25,35 @@ vi.mock('@/stores/preferences', () => ({
   }),
 }))
 
-const NAV_PATHS = [
-  '/', '/control', '/tractor', '/maps', '/planning', '/mission-planner',
-  '/ai', '/telemetry', '/rtk', '/docs', '/settings', '/login',
-]
+const realPaths = router.getRoutes().filter((r) => !r.redirect).map((r) => r.path)
 
 function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
-    routes: NAV_PATHS.map((path) => ({ path, component: { template: '<div/>' } })),
+    routes: realPaths.map((path) => ({ path, component: { template: '<div/>' } })),
   })
 }
 
 async function mountApp() {
-  const router = makeRouter()
+  const testRouter = makeRouter()
   const wrapper = mount(App, {
     global: {
-      plugins: [router],
-      stubs: {
-        UserMenu: true,
-        ToastHost: true,
-        ConfirmDialog: true,
-        CommandPalette: true,
-        TopProgress: true,
-      },
+      plugins: [testRouter],
+      stubs: { UserMenu: true, ToastHost: true, ConfirmDialog: true, CommandPalette: true, TopProgress: true },
     },
   })
-  await router.isReady()
+  await testRouter.isReady()
   await flushPromises()
   return wrapper
 }
 
-function hasLink(wrapper: VueWrapper, to: string) {
-  return wrapper.findAll('a.nav-link').some((a) => a.attributes('href') === to)
-}
+const navHrefs = (wrapper: VueWrapper) => wrapper.findAll('a.nav-link').map((a) => a.attributes('href'))
 
-describe('App nav fail-open platform gating', () => {
+describe('App shell navigation', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    vi.mocked(api.getTractorState).mockRejectedValue(new Error('network down'))
   })
 
   afterEach(() => {
@@ -72,42 +61,42 @@ describe('App nav fail-open platform gating', () => {
     if (instances) instances.length = 0
   })
 
-  it('shows both Control and Tractor links while the boot fetch is still in flight', async () => {
-    vi.mocked(api.getTractorState).mockReturnValue(new Promise(() => {
-      /* never resolves during this test */
-    }))
-
+  it('links every real route except /login, which the Sign In link reaches', async () => {
     const wrapper = await mountApp()
+    const hrefs = navHrefs(wrapper)
 
-    expect(hasLink(wrapper, '/control')).toBe(true)
-    expect(hasLink(wrapper, '/tractor')).toBe(true)
+    for (const path of realPaths.filter((p) => p !== '/login')) {
+      expect(hrefs, `nav is missing ${path}`).toContain(path)
+    }
+    expect(wrapper.find('a.login-link').attributes('href')).toBe('/login')
   })
 
-  it('shows both links when the platform fetch rejects, never defaulting to mower', async () => {
-    vi.mocked(api.getTractorState).mockRejectedValue(new Error('network down'))
-
+  it('has no dead link: every nav target is a real, non-redirecting route', async () => {
     const wrapper = await mountApp()
-
-    expect(useSystemStore().platform).toBe('unknown')
-    expect(hasLink(wrapper, '/control')).toBe(true)
-    expect(hasLink(wrapper, '/tractor')).toBe(true)
+    for (const href of navHrefs(wrapper)) {
+      expect(realPaths, `${href} is not a real route`).toContain(href)
+    }
+    expect(navHrefs(wrapper)).not.toContain('/control')
   })
 
-  it('narrows to only Control once the platform resolves to mower', async () => {
+  it('shows the manual-control link whatever the platform fetch says', async () => {
+    // Even with the platform unresolved or reported as disabled, the one
+    // manual-control page stays reachable.
     vi.mocked(api.getTractorState).mockResolvedValue({ enabled: false } as any)
-
     const wrapper = await mountApp()
-
-    expect(hasLink(wrapper, '/control')).toBe(true)
-    expect(hasLink(wrapper, '/tractor')).toBe(false)
+    expect(navHrefs(wrapper)).toContain('/tractor')
   })
 
-  it('narrows to only Tractor once the platform resolves to tractor', async () => {
-    vi.mocked(api.getTractorState).mockResolvedValue({ enabled: true } as any)
+  it('renders nav and palette from the same list', () => {
+    expect(NAV_ITEMS.map((i) => i.path).sort()).toEqual(realPaths.filter((p) => p !== '/login').sort())
+  })
 
+  it('carries the E-stop control and the status bar in the shell', async () => {
     const wrapper = await mountApp()
-
-    expect(hasLink(wrapper, '/control')).toBe(false)
-    expect(hasLink(wrapper, '/tractor')).toBe(true)
+    const estop = wrapper.find('[data-testid="estop-button"]')
+    expect(estop.exists()).toBe(true)
+    expect(estop.attributes('aria-label')).toBe('Emergency stop')
+    expect((estop.element as HTMLButtonElement).disabled).toBe(false)
+    expect(wrapper.find('[data-testid="status-mode"]').text()).toContain('Unknown')
   })
 })

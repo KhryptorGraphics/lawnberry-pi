@@ -1,3 +1,7 @@
+"""Charge monitor: decides from battery state of charge whether the mower should return to its
+charging station.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -12,7 +16,7 @@ class ChargeDecision:
 
 
 class ChargeMonitor:
-    """Simple solar/battery charge monitor (FR-038).
+    """Simple battery charge monitor (FR-038).
 
     Decision contract only: determines whether the robot should
     return to a charging station based on state-of-charge. This is

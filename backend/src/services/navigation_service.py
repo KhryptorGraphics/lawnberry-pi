@@ -5,130 +5,61 @@ Path planning, navigation, and sensor fusion with safety constraints
 
 import asyncio
 import logging
-import math
-import os
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
+from ..core.simulation import is_simulation_mode
 from ..models import (
     NavigationMode,
     NavigationState,
-    Obstacle,
     PathStatus,
     Position,
     SensorData,
-    Waypoint,
+)
+from ..nav.fence_limits import FenceLimits
+from ..nav.fix_limits import FixLimitsCache, rtk_max_correction_age_s
+from ..nav.heading_estimator import (
+    HeadingConfig,
+    HeadingEstimate,
+    HeadingEstimator,
 )
 from ..nav.location_features import CoverageMap
 from ..nav.path_planner import PathPlanner
-from .robohat_service import get_robohat_service
+from .navigation_ai import AiDriveMixin
+from .navigation_feed import SensorFeedMixin
+from .navigation_fix import FixGateMixin
+from .navigation_mission import MissionDriveMixin
+from .navigation_obstacle import ObstacleGateMixin
+from .navigation_support import (
+    DeadReckoningSystem,
+    EngineNotRunning,
+    ObstacleDetector,
+    _load_limits,
+)
 
 logger = logging.getLogger(__name__)
 
-
-## Path planning moved to backend.src.nav.path_planner.PathPlanner
-
-
-class ObstacleDetector:
-    """Obstacle detection and avoidance"""
-
-    def __init__(self, safety_distance: float = 1.0):
-        self.safety_distance = safety_distance
-        self.detected_obstacles: list[Obstacle] = []
-
-    def update_obstacles_from_sensors(self, sensor_data: SensorData) -> list[Obstacle]:
-        """Update obstacle list from sensor data"""
-        obstacles = []
-        obstacle_id_counter = 0
-
-        # ToF sensor obstacles
-        if sensor_data.tof_left and sensor_data.tof_left.distance:
-            if sensor_data.tof_left.distance < 1000:  # Less than 1 meter
-                obstacles.append(
-                    Obstacle(
-                        id=f"tof_left_{obstacle_id_counter}",
-                        position=Position(latitude=0, longitude=0),  # Relative position
-                        confidence=0.8,
-                        obstacle_type="static",
-                        detection_source="tof",
-                    )
-                )
-                obstacle_id_counter += 1
-
-        if sensor_data.tof_right and sensor_data.tof_right.distance:
-            if sensor_data.tof_right.distance < 1000:  # Less than 1 meter
-                obstacles.append(
-                    Obstacle(
-                        id=f"tof_right_{obstacle_id_counter}",
-                        position=Position(latitude=0, longitude=0),  # Relative position
-                        confidence=0.8,
-                        obstacle_type="static",
-                        detection_source="tof",
-                    )
-                )
-                obstacle_id_counter += 1
-
-        self.detected_obstacles = obstacles
-        return obstacles
-
-    def is_path_clear(self, current_pos: Position, target_pos: Position) -> bool:
-        """Check if path to target is clear of obstacles"""
-        # Simple obstacle checking - would be more sophisticated in real implementation
-        for obstacle in self.detected_obstacles:
-            if obstacle.confidence > 0.5:
-                # Check if obstacle is near the path
-                return False
-        return True
+# The service is one class assembled from cohesive parts, each under the 800-line limit:
+#   navigation_support.py  limits file, ObstacleDetector, DeadReckoningSystem, EngineNotRunning
+#   navigation_fix.py      FixGateMixin: fix expiry, loss gate, heading
+#   navigation_mission.py  MissionDriveMixin: path check, waypoint loop, lever commands
+#   navigation_ai.py       AiDriveMixin: the AI drive loop
+#   navigation_feed.py     SensorFeedMixin: the fixed-rate sensor feed
+#   navigation_obstacle.py ObstacleGateMixin: the obstacle stop's cap and hold
+__all__ = [
+    "DeadReckoningSystem",
+    "EngineNotRunning",
+    "NavigationService",
+    "ObstacleDetector",
+    "_load_limits",
+]
 
 
-class DeadReckoningSystem:
-    """Dead reckoning navigation fallback"""
-
-    def __init__(self):
-        self.last_gps_position: Position | None = None
-        self.last_gps_time: datetime | None = None
-        self.estimated_position: Position | None = None
-        self.drift_estimate: float = 0.0
-        self.active = False
-
-    def update_gps_reference(self, gps_position: Position):
-        """Update GPS reference for dead reckoning"""
-        self.last_gps_position = gps_position
-        self.last_gps_time = datetime.now(UTC)
-        self.estimated_position = gps_position
-        self.active = False
-        self.drift_estimate = 0.0
-
-    def estimate_position(self, heading: float, distance_traveled: float) -> Position | None:
-        """Estimate current position using dead reckoning"""
-        if not self.last_gps_position:
-            # Initialize a local frame at origin if no GPS reference exists yet.
-            # This enables dead-reckoning operation even before first GPS fix.
-            self.last_gps_position = Position(latitude=0.0, longitude=0.0, accuracy=10.0)
-            self.last_gps_time = datetime.now(UTC)
-            self.estimated_position = self.last_gps_position
-
-        self.active = True
-
-        # Simple dead reckoning calculation
-        lat_offset = distance_traveled * math.cos(math.radians(heading)) / 111000
-        lon_offset = distance_traveled * math.sin(math.radians(heading)) / (111000 * 0.7)
-
-        self.estimated_position = Position(
-            latitude=self.last_gps_position.latitude + lat_offset,
-            longitude=self.last_gps_position.longitude + lon_offset,
-            accuracy=max(3.0, distance_traveled * 0.1),  # Increasing uncertainty
-        )
-
-        # Update drift estimate
-        time_since_gps = (datetime.now(UTC) - self.last_gps_time).total_seconds()
-        self.drift_estimate = min(distance_traveled * 0.05, time_since_gps * 0.1)
-
-        return self.estimated_position
-
-
-class NavigationService:
+class NavigationService(
+    FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFeedMixin, ObstacleGateMixin
+):
     """Main navigation service with sensor fusion and path planning"""
 
     def __init__(self, weather=None):
@@ -142,7 +73,7 @@ class NavigationService:
         # Navigation parameters
         self.max_speed = 0.8  # m/s
         self.cruise_speed = 0.5  # m/s
-        self.waypoint_tolerance = 0.5  # meters
+        self.waypoint_tolerance = 0.5  # meters; set from the fence limits below
         self.obstacle_avoidance_distance = 1.0  # meters
         # Tractor: steady engine RPM held during autonomous mowing (not driven
         # by this controller). ponytail: bench/field value, tune on hardware.
@@ -157,6 +88,90 @@ class NavigationService:
         self._coverage: CoverageMap | None = None
         self._ai_datum: tuple[float, float] | None = None
         self._ai_loop_hz = 5.0  # inference cadence (Hz)
+        # True while execute_mission owns the waypoint index, so the sensor-fed
+        # _update_path_execution does not advance it a second time.
+        self._mission_driving = False
+        # Fix freshness (config/limits.yaml). A heading / position whose last
+        # real sample is older than its limit is MISSING, everywhere.
+        limits = _load_limits()
+        self.heading_max_age_s = float(limits.get("heading_max_age_s", 1.0))
+        self.position_max_age_s = float(limits.get("position_max_age_s", 2.0))
+        # A mission holds neutral while the fix is missing; once the time lost
+        # inside the last fix_loss_window_s adds up to sensor_loss_grace_s it
+        # safe-stops and pauses. After any loss it drives again only when the
+        # fix has been continuously good for fix_holdoff_s.
+        self.sensor_loss_grace_s = float(limits.get("sensor_loss_grace_s", 2.0))
+        self.fix_holdoff_s = float(limits.get("fix_holdoff_s", 3.0))
+        self.fix_loss_window_s = float(limits.get("fix_loss_window_s", 30.0))
+        # A reported accuracy worse than this is too degraded to drive on, and a lost or
+        # degraded position is held at neutral for sensor_loss_grace_s before the pause.
+        # A saved, enabled GPS policy overrides both (nav/fix_limits.py).
+        # Neither can exceed nav/fix_limits.MAX_ACCURACY_CAP_M.
+        self.position_max_accuracy_m = float(limits.get("position_max_accuracy_m", 2.0))
+        # Autonomous motion (missions and the AI loop) needs an RTK FIXED position. The
+        # only relaxation is rtk_float; DGPS, single, none and unknown are a MISSING
+        # position whatever accuracy they report (review 4: a single-point fix reporting
+        # 0.9 m finished a mission 3.9 m off). Anything else in the file means rtk_fixed.
+        min_fix = str(limits.get("autonomy_min_fix", "rtk_fixed")).strip().lower()
+        self.autonomy_min_fix = min_fix if min_fix in ("rtk_fixed", "rtk_float") else "rtk_fixed"
+        # Per-tick containment: the position must stay this far inside the saved boundary
+        # and off every exclusion zone, plus the distance covered in geofence_reaction_s
+        # at the commanded speed (nav/fence_limits.py: one helper for every fence check).
+        self.fence = FenceLimits.from_limits(limits)
+        self.geofence_margin_m = self.fence.margin_m
+        self.waypoint_tolerance = self.fence.arrival_radius_m
+        # A large heading change (a row end) is a pivot on the spot when coverage_turn is
+        # "pivot": entered above pivot_enter_deg, left below pivot_exit_deg, the levers at
+        # most +-pivot_lever. Every leg slows towards its waypoint: the commanded speed is
+        # at most distance / approach_slowdown_s, never under approach_min_speed_mps.
+        # All UNVERIFIED on the mower (docs/heading-and-fix-rules.md).
+        self.pivot_enter_deg = float(limits.get("pivot_enter_deg", 25.0))
+        self.pivot_exit_deg = float(limits.get("pivot_exit_deg", 6.0))
+        self.pivot_lever = float(limits.get("pivot_lever", 0.3))
+        self.approach_slowdown_s = float(limits.get("approach_slowdown_s", 6.0))
+        self.approach_min_speed = float(limits.get("approach_min_speed_mps", 0.1))
+        # A heading more uncertain (1-sigma) than this is a missing heading.
+        self.heading_max_uncertainty_deg = float(limits.get("heading_max_uncertainty_deg", 8.0))
+        # Levers held neutral for a lost fix this long: the blade is disengaged too. Longer
+        # than the shortest hold there is (fix_holdoff_s after any blip), so a blip does
+        # not cycle the PTO clutch. A blade that is off comes back only after this much
+        # accepted lever motion: never in the tick the mower starts to move.
+        self.hold_blade_off_s = float(limits.get("hold_blade_off_s", 6.0))
+        self.blade_reengage_delay_s = float(limits.get("blade_reengage_delay_s", 1.0))
+        self._moving_since: float | None = None
+        self._position_rtk: str | None = None  # rtk_status of the last fix
+        # An RTK fix whose corrections are KNOWN to be older than this is a missing position
+        # (fix_blocker). A reading that does not report the age is judged as before.
+        self.rtk_max_correction_age_s = rtk_max_correction_age_s(limits)
+        self._position_correction_age: float | None = None  # of the last fix's corrections
+        self._containment = None  # nav.geofence_validator.Containment of the current run
+        self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look
+        self._ai_hold_since: float | None = None
+        # AI loop: ticks that apply no fresh prediction (no frame, failed inference, low
+        # confidence) command neutral; a run of them this long ends AI mode, blade off.
+        self.ai_no_prediction_stop_s = float(limits.get("ai_no_prediction_stop_s", 2.0))
+        self._ai_idle_since: float | None = None
+        # The AI run's speed scale, set when it starts. Not ``target_velocity``: every neutral
+        # (a hold, a low-confidence tick) goes through set_speed(0, 0), which reports 0 there,
+        # and the run would then drive at 0 for the rest of its life.
+        self._ai_velocity: float | None = None
+        self._unusable_predictions = 0  # consecutive AI ticks with a non-finite model output
+        self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
+        self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
+        self._fix_limits_cache = FixLimitsCache()
+        self._position_accuracy: float | None = None  # as reported with the last fix
+        self._clock: Callable[[], float] = time.monotonic  # injectable for tests
+        self._fed = False  # update_navigation_state has run at least once
+        self._heading_at: float | None = None  # clock time the heading was last valid
+        self._position_at: float | None = None
+        self._imu_stamp: datetime | None = None  # the samples' own timestamps
+        self._gps_stamp: datetime | None = None
+        # The only source of ``navigation_state.heading``: GPS course and the IMU's yaw,
+        # joined by nav/heading_estimator.py. Built from config/limits.yaml ``heading_*`` keys.
+        self._heading = HeadingEstimator(HeadingConfig.from_limits(limits))
+        self._heading_est: HeadingEstimate = self._heading.estimate(0.0)
+        self._ai_holding = False
+        self._reset_fix_gate()
 
     _instance: Optional["NavigationService"] = None
 
@@ -172,284 +187,101 @@ class NavigationService:
         self.navigation_state.navigation_mode = NavigationMode.IDLE
         return True
 
-    async def execute_mission(self, mission: "Mission"):  # noqa: F821
-        """Execute a mission by navigating to each waypoint."""
-        from .mission_service import get_mission_service
+    def engine_blocker(self) -> str | None:
+        """Why a mission may not drive now because of the engine; None when it may.
+
+        The starter is press-and-hold with a person at the mower (owner
+        decision D6), so a mission never cranks the engine.
+        """
         from .tractor_service import get_tractor_service
 
-        mission_service = get_mission_service()
-
-        # Tractor: auto-start the engine before any state mutation, so a failed
-        # crank aborts the mission cleanly instead of driving an unpowered
-        # vehicle. Guarded on "not already running" so resume_mission()'s
-        # re-invocation of execute_mission() doesn't try to re-crank a running
-        # engine. Never auto-authorizes — an operator must have called
-        # tractor.authorize() already, or this fails loudly with that reason.
         tractor = get_tractor_service()
         if tractor.enabled and not tractor.state.engine_running:
-            result = await tractor.start_engine()
-            if result.get("status") != "ok":
-                reason = result.get("reason", "unknown reason")
-                raise RuntimeError(
-                    f"Cannot start mission: tractor engine failed to start ({reason})"
-                )
+            return "the engine is not running (crank it with the press-and-hold starter first)"
+        return None
 
-        logger.info(f"Starting mission execution: {mission.id} - {mission.name}")
-        self.navigation_state.navigation_mode = NavigationMode.AUTO
-        self.navigation_state.path_status = PathStatus.EXECUTING
+    def authorization_blocker(self) -> str | None:
+        """Why autonomy may not drive now for lack of authorisation; None when it may.
 
-        # Convert MissionWaypoints to Navigation Waypoints
-        self.navigation_state.planned_path = [
-            Waypoint(
-                position=Position(latitude=wp.lat, longitude=wp.lon),
-                target_speed=(wp.speed / 100.0 * self.max_speed),
-            )
-            for wp in mission.waypoints
-        ]
-
-        self.navigation_state.current_waypoint_index = 0
-        self.navigation_state.operation_start_time = datetime.now(UTC)
-
-        while self.navigation_state.current_waypoint_index < len(
-            self.navigation_state.planned_path
-        ):
-            status = mission_service.mission_statuses.get(mission.id)
-            if not status or status.status != "running":
-                logger.warning(
-                    f"Mission {mission.id} interrupted. Status: {status.status if status else 'N/A'}"  # noqa: E501
-                )
-                self.navigation_state.path_status = PathStatus.INTERRUPTED
-                self.navigation_state.navigation_mode = NavigationMode.IDLE
-                return
-
-            current_mission_waypoint = mission.waypoints[
-                self.navigation_state.current_waypoint_index
-            ]
-            await self.go_to_waypoint(current_mission_waypoint)
-
-            # The go_to_waypoint method is blocking until the waypoint is reached or interrupted.
-            # The loop will then proceed to the next waypoint.
-            # We add a small sleep to prevent a tight loop if go_to_waypoint returns immediately.
-            await asyncio.sleep(0.1)
-
-        if self.navigation_state.navigation_mode == NavigationMode.AUTO:
-            self.navigation_state.path_status = PathStatus.COMPLETED
-            self.navigation_state.navigation_mode = NavigationMode.IDLE
-            logger.info(f"Mission {mission.id} completed.")
-
-    async def go_to_waypoint(self, waypoint: "MissionWaypoint"):  # noqa: F821
-        """Navigate to a single waypoint and block until arrival."""
-        from ..models.tractor_control import TractorCommand
-        from .mission_service import get_mission_service
-        from .tractor_service import get_tractor_service
-
-        mission_service = get_mission_service()
-        tractor = get_tractor_service()
-
-        target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
-        logger.info(f"Navigating to waypoint: {target_pos.latitude}, {target_pos.longitude}")
-
-        # Engage/disengage blade for this leg when hardware is available.
-        # Gated off for the tractor platform: its blade/PTO is driven per-tick
-        # below through tractor.apply()'s blade_engaged field, so running both
-        # paths at once would have them fighting over the same blade state.
-        try:
-            if os.getenv("SIM_MODE", "0") == "0" and not tractor.enabled:
-                robohat = get_robohat_service()
-                if robohat is not None and robohat.running and robohat.status.serial_connected:
-                    await robohat.send_blade_command(bool(waypoint.blade_on))
-        except Exception:
-            # Blade command failures should not abort navigation
-            logger.warning("Blade command failed or unavailable; continuing movement")
-
-        while True:
-            if not self.navigation_state.current_position:
-                await asyncio.sleep(0.5)
-                continue
-
-            # Check for interruptions (pause/abort)
-            mission_id = next(
-                (
-                    mid
-                    for mid, m in mission_service.missions.items()
-                    if waypoint.id in [w.id for w in m.waypoints]
-                ),
-                None,
-            )
-            if mission_id:
-                status = mission_service.mission_statuses.get(mission_id)
-                if not status or status.status != "running":
-                    logger.info("Waypoint navigation interrupted.")
-                    await self._stop_platform()
-                    return
-
-            distance_to_target = self.path_planner.calculate_distance(
-                self.navigation_state.current_position, target_pos
-            )
-
-            if distance_to_target <= self.waypoint_tolerance:
-                logger.info(f"Waypoint reached: {waypoint.lat}, {waypoint.lon}")
-                await self._stop_platform()  # Stop at waypoint
-                if self.navigation_state.advance_waypoint():
-                    logger.info(
-                        f"Advanced to next waypoint index: {self.navigation_state.current_waypoint_index}"  # noqa: E501
-                    )
-                else:
-                    logger.info("Final waypoint in path reached.")
-                break
-
-            # Calculate heading and apply motor commands
-            heading_to_target = self.path_planner.calculate_bearing(
-                self.navigation_state.current_position, target_pos
-            )
-
-            current_heading = self.navigation_state.heading
-            if current_heading is None:
-                logger.warning("No heading data, cannot navigate.")
-                await asyncio.sleep(1)
-                continue
-
-            heading_error = (heading_to_target - current_heading + 180) % 360 - 180
-
-            # Proportional controller for turning
-            turn_effort = max(
-                -1.0, min(1.0, heading_error / 45.0)
-            )  # Normalize error to [-1, 1] over a 90 degree arc
-
-            # Set speed (scale by waypoint speed preference when provided)
-            base_speed = self.cruise_speed
-            try:
-                if hasattr(waypoint, "speed") and isinstance(waypoint.speed, int):
-                    base_speed = max(
-                        0.1, min(self.max_speed, (waypoint.speed / 100.0) * self.max_speed)
-                    )
-            except Exception:
-                base_speed = self.cruise_speed
-
-            forward_speed = base_speed
-            if abs(heading_error) > 30:
-                forward_speed *= 0.5  # Slow down for sharp turns
-
-            # Same differential math for every platform: a zero-turn mower's
-            # twin drive levers and a differential-drive mower's wheel motors
-            # both just take independent left/right speed commands -- reuse it
-            # rather than inventing per-platform control math.
-            # ponytail: proportional heading-error control, not pure pursuit
-            # (this codebase has no wheelbase/steering-angle config that would
-            # make curvature math meaningful); revisit if field testing on
-            # either platform shows oscillation.
-            left_speed = forward_speed * (1 - turn_effort)
-            right_speed = forward_speed * (1 + turn_effort)
-
-            # Clamp speeds
-            left_speed = max(-self.max_speed, min(self.max_speed, left_speed))
-            right_speed = max(-self.max_speed, min(self.max_speed, right_speed))
-
-            if tractor.enabled:
-                # TractorCommand's ge=/le= fields reject out-of-range values
-                # instead of clamping, so normalize onto the lever range and
-                # clamp here before construction.
-                left_lever = max(-1.0, min(1.0, left_speed / self.max_speed))
-                right_lever = max(-1.0, min(1.0, right_speed / self.max_speed))
-                cmd = TractorCommand(
-                    left_lever=left_lever,
-                    right_lever=right_lever,
-                    throttle=self.tractor_engine_throttle,
-                    blade_engaged=bool(waypoint.blade_on),
-                )
-                try:
-                    await tractor.apply(cmd)
-                except Exception as e:
-                    logger.error(f"Failed to apply tractor command: {e}")
-                    try:
-                        await tractor.emergency_stop()
-                    except Exception:
-                        pass
-                    return
-
-                # Simulation of movement
-                await asyncio.sleep(0.2)  # Control loop at 5Hz
-                continue
-
-            try:
-                await self.set_speed(left_speed, right_speed)
-            except Exception as e:
-                logger.error(f"Failed to set motor speed: {e}")
-                try:
-                    await self.set_speed(0.0, 0.0)
-                except Exception:
-                    pass
-                return
-
-            # Simulation of movement
-            await asyncio.sleep(0.2)  # Control loop at 5Hz
-
-    async def set_speed(self, left_speed: float, right_speed: float) -> None:
-        """Drive command helper integrating with the RoboHAT controller.
-
-        - Accepts normalized wheel speeds in m/s-like units scaled to [-1, 1].
-        - In SIM_MODE, updates state without touching hardware.
-        """
-        # Clamp inputs for safety
-        ls = max(-self.max_speed, min(self.max_speed, float(left_speed)))
-        rs = max(-self.max_speed, min(self.max_speed, float(right_speed)))
-
-        # Update desired velocity estimate (magnitude)
-        try:
-            self.navigation_state.target_velocity = float(max(abs(ls), abs(rs)))
-        except Exception:
-            self.navigation_state.target_velocity = None
-
-        # SIM_MODE: don't touch hardware
-        if os.getenv("SIM_MODE", "0") == "1":
-            # Roughly reflect commanded speed in reported velocity for UI
-            try:
-                self.navigation_state.velocity = float((abs(ls) + abs(rs)) / 2.0)
-            except Exception:
-                pass
-            return
-
-        robohat = get_robohat_service()
-        if robohat is None or not robohat.running or not robohat.status.serial_connected:
-            raise RuntimeError("RoboHAT controller unavailable")
-
-        # Normalize to [-1, 1] before mixing to PWM on RoboHAT layer
-        def _normalize(v: float) -> float:
-            if self.max_speed <= 0:
-                return 0.0
-            return max(-1.0, min(1.0, v / self.max_speed))
-
-        accepted = await robohat.send_motor_command(_normalize(ls), _normalize(rs))
-        if not accepted:
-            raise RuntimeError("Motor command not accepted by controller")
-
-    async def _stop_platform(self) -> None:
-        """Soft stop: zero ground speed without revoking tractor authorization.
-
-        Use at *expected* stop points (waypoint reached, mission interrupted/
-        paused). Unlike ``emergency_stop()``, this never revokes authorization
-        or blade state and needs no operator ``clear_emergency()`` afterward —
-        reserve the hard stop for an actual command failure.
+        Authorisation is the operator's act: autonomy checks it and never sets it.
         """
         from .tractor_service import get_tractor_service
 
         tractor = get_tractor_service()
-        if tractor.enabled:
-            await tractor.set_levers(0.0, 0.0)
-        else:
-            await self.set_speed(0.0, 0.0)
+        if tractor.enabled and not tractor.state.authorized:
+            return "the tractor is not authorised (authorise it on the Tractor page first)"
+        return None
+
+    def ai_driving(self) -> bool:
+        """True while the AI drive loop task is alive."""
+        return self._ai_task is not None and not self._ai_task.done()
+
+    async def safe_stop(self, source: str = "navigation") -> None:
+        """Levers neutral, PTO off, throttle idle: the end state of every stop-like path.
+
+        No latch and no revoke. A write that could not be confirmed is
+        escalated to the E-stop, which retries it and latches. Runs in its own
+        task: a caller cancelled again while it waits (abort after pause, in a
+        task's ``finally``) is re-raised only after the stop AND its escalation.
+        """
+        from ..safety.estop_handler import run_to_completion
+
+        await run_to_completion(self._safe_stop(source))
+
+    async def _safe_stop(self, source: str) -> None:
+        from ..safety.estop_handler import estop_active, trigger_emergency_stop
+        from .tractor_service import get_tractor_service
+
+        self.navigation_state.target_velocity = 0.0
+        tractor = get_tractor_service()
+        if not tractor.enabled and is_simulation_mode():
+            self.navigation_state.velocity = 0.0  # SIM reflects the commanded speed
+        if not (tractor.enabled or tractor.initialized):
+            return  # outputs never brought up: nothing to write (as the shutdown park)
+        failed = await tractor.safe_stop(source)
+        if failed and not estop_active():
+            await trigger_emergency_stop(f"safe_stop_not_confirmed:{source}")
 
     async def update_navigation_state(self, sensor_data: SensorData) -> NavigationState:
         """Update navigation state with sensor fusion"""
 
-        # Update position from GPS or dead reckoning
-        current_position = await self._update_position(sensor_data)
-        if current_position:
-            self.navigation_state.current_position = current_position
+        self._fed = True
+        now = self._clock()
+        self._note_levers(now)
 
-        # Update heading from IMU
-        if sensor_data.imu and sensor_data.imu.yaw is not None:
-            self.navigation_state.heading = sensor_data.imu.yaw
+        # Position: a real GPS fix only (never an estimate). The fix type is taken from
+        # EVERY fresh sample: one without coordinates (GGA quality 0) is the receiver
+        # saying it has no position, and the last fix does not outlive that by its age limit.
+        gps = sensor_data.gps
+        fresh = gps is not None and self._newer("_gps_stamp", gps.timestamp)
+        current_position = self._update_position(gps) if fresh else None
+        if fresh and current_position is None:
+            self._position_rtk = gps.rtk_status
+            self._position_correction_age = gps.correction_age_s
+            self._position_accuracy = None
+            self.navigation_state.current_position = None
+        if current_position:
+            fix_at = now - max(0.0, gps.age_s or 0.0)
+            self.navigation_state.current_position = current_position
+            self._position_at = fix_at
+            self._position_accuracy = gps.accuracy
+            self._position_rtk = gps.rtk_status
+            self._position_correction_age = gps.correction_age_s
+            self._heading.add_fix(fix_at, gps.latitude, gps.longitude, gps.accuracy, gps.rtk_status)
+
+        # IMU: only a sample that is new -- one whose own timestamp has not advanced
+        # is the previous reading handed out again. The heading is the estimator's.
+        imu = sensor_data.imu
+        if (
+            imu
+            and (imu.yaw is not None or imu.yaw_relative is not None)
+            and self._newer("_imu_stamp", imu.timestamp)
+        ):
+            self._heading.add_imu(
+                now - max(0.0, imu.age_s or 0.0), imu.yaw, imu.yaw_relative, imu.heading_reference
+            )
+        self._refresh_heading(now)
+        self._expire_fix()  # whatever was not refreshed in time is now unknown
 
         # Update obstacles
         obstacles = self.obstacle_detector.update_obstacles_from_sensors(sensor_data)
@@ -475,45 +307,41 @@ class NavigationService:
 
         return self.navigation_state
 
-    async def _update_position(self, sensor_data: SensorData) -> Position | None:
-        """Update position using sensor fusion"""
+    def _newer(self, attr: str, stamp: datetime) -> bool:
+        """True (and remembered) when a sample's own timestamp has advanced."""
+        last = getattr(self, attr)
+        if last is not None and stamp <= last:
+            return False
+        setattr(self, attr, stamp)
+        return True
 
-        # Primary: GPS position
-        if sensor_data.gps and sensor_data.gps.latitude and sensor_data.gps.longitude:
-            gps_position = Position(
-                latitude=sensor_data.gps.latitude,
-                longitude=sensor_data.gps.longitude,
-                altitude=sensor_data.gps.altitude,
-                accuracy=sensor_data.gps.accuracy,
-            )
+    def _update_position(self, gps: Any) -> Position | None:
+        """The position a NEW GPS sample carries, else None (no coordinates: no fix).
 
-            # Update dead reckoning reference
-            self.dead_reckoning.update_gps_reference(gps_position)
-            self.navigation_state.dead_reckoning_active = False
-            self.navigation_state.last_gps_fix = datetime.now(UTC)
-
-            return gps_position
-
-        # Fallback: Dead reckoning
-        elif self.navigation_state.heading is not None:
-            # Estimate distance traveled since last update (placeholder)
-            distance_traveled = 0.1  # meters, would be calculated from wheel encoders
-
-            dead_reckoning_pos = self.dead_reckoning.estimate_position(
-                self.navigation_state.heading, distance_traveled
-            )
-
-            if dead_reckoning_pos:
-                self.navigation_state.dead_reckoning_active = True
-                self.navigation_state.dead_reckoning_drift = self.dead_reckoning.drift_estimate
-                return dead_reckoning_pos
-
-        return None
+        There is no fallback: the dead-reckoned "position" this used to return
+        without GPS was a placeholder 0.1 m step per call, not a measurement,
+        and it satisfied the fix requirement of a mission.
+        """
+        if not (gps.latitude and gps.longitude):
+            return None
+        gps_position = Position(
+            latitude=gps.latitude,
+            longitude=gps.longitude,
+            altitude=gps.altitude,
+            accuracy=gps.accuracy,
+        )
+        self.dead_reckoning.update_gps_reference(gps_position)
+        self.navigation_state.dead_reckoning_active = False
+        self.navigation_state.last_gps_fix = datetime.now(UTC)
+        return gps_position
 
     async def _update_path_execution(self):
         """Update path execution for autonomous navigation"""
         if not self.navigation_state.planned_path:
             return
+
+        if self._mission_driving:
+            return  # execute_mission advances the index; twice would skip a waypoint
 
         current_waypoint = self.navigation_state.get_current_waypoint()
         if not current_waypoint or not self.navigation_state.current_position:
@@ -597,6 +425,7 @@ class NavigationService:
             logger.error("Cannot start navigation: no planned path")
             return False
 
+        self._expire_fix()
         if not self.navigation_state.current_position:
             logger.error("Cannot start navigation: no current position")
             return False
@@ -656,256 +485,37 @@ class NavigationService:
         logger.info("Navigation stopped")
         return True
 
-    async def start_ai_navigation(self) -> bool:
-        """Start AI-controlled autonomous navigation.
-
-        Enables the AI inference service to control steering, throttle,
-        and blade based on VLA model predictions.
-
-        Returns:
-            True if AI mode started successfully.
-        """
-        from .ai_inference_service import get_ai_inference_service
-
-        ai_service = get_ai_inference_service()
-
-        # Initialize AI service if needed
-        if not ai_service.initialized:
-            await ai_service.initialize()
-            await ai_service.start()
-
-        # Safety: never drive real motors from placeholder/simulated inference.
-        # On hardware, require a real VLA model to be loaded before autonomy.
-        sim_mode = os.getenv("SIM_MODE", "0") != "0"
-        if not sim_mode and not getattr(ai_service, "_model_loaded", False):
-            logger.error(
-                "Refusing AI navigation: no VLA model loaded (would drive motors "
-                "from placeholder inference). Deploy a model first."
-            )
-            return False
-
-        # Enable AI control
-        success = await ai_service.enable()
-        if not success:
-            logger.error("Failed to enable AI inference service")
-            return False
-
-        self.navigation_state.navigation_mode = NavigationMode.AI
-        self.navigation_state.target_velocity = 0.6  # Default AI velocity
-        self.navigation_state.operation_start_time = datetime.now(UTC)
-
-        # Establish the local frame (yard datum) and a fresh coverage map for
-        # this run, then start the inference loop.
-        self._ai_datum = self._select_ai_datum()
-        self._coverage = CoverageMap(self._ai_datum)
-        self._ai_task = asyncio.create_task(self._ai_inference_loop())
-
-        logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
-        return True
-
-    def _select_ai_datum(self) -> tuple[float, float]:
-        """Local-frame origin: home position, else geofence origin, else current
-        position. Must match the training datum (config/training.yaml yard_datum)
-        for the location features to be in the same frame."""
-        hp = self.navigation_state.home_position
-        if hp is not None:
-            return (hp.latitude, hp.longitude)
-        boundaries = self.navigation_state.safety_boundaries
-        if boundaries and boundaries[0]:
-            return (boundaries[0][0].latitude, boundaries[0][0].longitude)
-        cp = self.navigation_state.current_position
-        if cp is not None:
-            return (cp.latitude, cp.longitude)
-        return (0.0, 0.0)
-
-    async def _ai_inference_loop(self) -> None:
-        """Drive autonomous mowing from the VLA model.
-
-        Each tick: build a live multi-modal frame, run inference with the current
-        location features + causal coverage snapshot, apply the prediction, then
-        (causally, after applying) mark the just-mowed cell. Every iteration is
-        gated by the existing safety checks in ``apply_ai_prediction`` and stops
-        on E-stop / mode change.
-        """
-        from .ai_inference_service import get_ai_inference_service
-        from .perimeter_recorder import get_perimeter_recorder
-
-        ai_service = get_ai_inference_service()
-        recorder = get_perimeter_recorder()
-        interval = 1.0 / max(self._ai_loop_hz, 0.1)
-        logger.info("AI inference loop started at %.1f Hz", self._ai_loop_hz)
-
-        try:
-            while self.navigation_state.navigation_mode == NavigationMode.AI:
-                loop_start = time.perf_counter()
-                try:
-                    frame = await recorder.capture_frame()
-                    if frame is not None:
-                        snapshot = self._coverage.snapshot() if self._coverage is not None else None
-                        prediction = await ai_service.infer(
-                            frame, coverage_grid=snapshot, datum=self._ai_datum
-                        )
-                        applied = await self.apply_ai_prediction(prediction)
-                        # Causally record coverage only after the action is applied,
-                        # when the blade is cutting and we have a usable RTK fix.
-                        if (
-                            applied
-                            and self._coverage is not None
-                            and prediction.blade
-                            and frame.gps is not None
-                            and frame.gps.latitude != 0.0
-                            and frame.gps.longitude != 0.0
-                        ):
-                            self._coverage.mark(frame.gps.latitude, frame.gps.longitude)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # never let one bad tick kill the loop
-                    logger.warning("AI inference tick failed: %s", exc)
-
-                elapsed = time.perf_counter() - loop_start
-                await asyncio.sleep(max(0.0, interval - elapsed))
-        except asyncio.CancelledError:
-            logger.info("AI inference loop cancelled")
-            raise
-        finally:
-            # Make sure motors are stopped if the loop exits for any reason.
-            try:
-                await self.set_speed(0.0, 0.0)
-            except Exception:
-                pass
-
-    async def stop_ai_navigation(self) -> bool:
-        """Stop AI-controlled navigation and return to manual.
-
-        Returns:
-            True if AI mode stopped successfully.
-        """
-        from .ai_inference_service import get_ai_inference_service
-
-        # Flip mode first so the loop's while-condition exits, then cancel it.
-        self.navigation_state.navigation_mode = NavigationMode.MANUAL
-        self.navigation_state.target_velocity = 0.0
-
-        if self._ai_task is not None:
-            self._ai_task.cancel()
-            try:
-                await self._ai_task
-            except (asyncio.CancelledError, Exception):
-                pass
-            self._ai_task = None
-        self._coverage = None
-        self._ai_datum = None
-
-        ai_service = get_ai_inference_service()
-        await ai_service.disable()
-
-        # Stop motion: tractor (pedal off + blade off) or differential motors.
-        try:
-            from .tractor_service import get_tractor_service
-
-            tractor = get_tractor_service()
-            if tractor.enabled:
-                await tractor.set_levers(0.0, 0.0)
-                await tractor.engage_blade(False)
-            else:
-                await self.set_speed(0.0, 0.0)
-        except Exception:
-            pass
-
-        logger.info("Stopped AI navigation, returning to manual mode")
-        return True
-
-    async def apply_ai_prediction(self, prediction: "ActionPrediction") -> bool:  # noqa: F821
-        """Apply an AI action prediction to motor control.
-
-        Called by the AI inference loop to execute predicted actions.
-        Respects safety overrides and confidence thresholds.
-
-        Args:
-            prediction: ActionPrediction from VLA model.
-
-        Returns:
-            True if prediction was applied successfully.
-        """
-        if self.navigation_state.navigation_mode not in (
-            NavigationMode.AI,
-            NavigationMode.AI_ASSISTED,
-        ):
-            return False
-
-        # Check confidence threshold
-        if prediction.confidence < 0.5:
-            logger.warning(f"AI prediction confidence too low: {prediction.confidence:.2f}")
-            return False
-
-        from .tractor_service import get_tractor_service
-
-        tractor = get_tractor_service()
-
-        # Check for safety override
-        if prediction.safety_override:
-            logger.warning("AI prediction has safety override - stopping")
-            if tractor.enabled:
-                await tractor.emergency_stop()
-            else:
-                await self.set_speed(0.0, 0.0)
-            return True
-
-        if tractor.enabled:
-            # Zero-turn mower: twin drive levers + blade PTO. Interlocks (engine
-            # running, authorized) in the service gate actual motion.
-            cmd = prediction.to_tractor_command()
-            scale = self.navigation_state.target_velocity
-            # TractorCommand's ge=/le= fields reject out-of-range values instead
-            # of clamping, and assignment isn't re-validated, so clamp by hand.
-            cmd.left_lever = max(-1.0, min(1.0, cmd.left_lever * scale))
-            cmd.right_lever = max(-1.0, min(1.0, cmd.right_lever * scale))
-            await tractor.apply(cmd)
-            return True
-
-        # Differential-drive path: convert prediction to left/right motor speeds.
-        motor_commands = prediction.to_motor_commands()
-        scale = self.navigation_state.target_velocity
-        left_speed = motor_commands["left_speed"] * scale
-        right_speed = motor_commands["right_speed"] * scale
-
-        await self.set_speed(left_speed, right_speed)
-
-        return True
-
     async def emergency_stop(self) -> bool:
         """Emergency stop navigation"""
         self.navigation_state.navigation_mode = NavigationMode.EMERGENCY_STOP
         self.navigation_state.target_velocity = 0.0
         self.navigation_state.path_status = PathStatus.INTERRUPTED
 
-        # Try to invoke controller-level emergency stop when available
-        try:
-            if os.getenv("SIM_MODE", "0") == "0":
-                robohat = get_robohat_service()
-                if robohat is not None:
-                    await robohat.emergency_stop()
-        except Exception:
-            pass
+        # Latch the one shared E-stop; it safes the tractor.
+        from ..safety.estop_handler import trigger_emergency_stop
 
-        # Tractor platform: cut drive/blade and revoke authorization too.
-        try:
-            from .tractor_service import get_tractor_service
-
-            tractor = get_tractor_service()
-            if tractor.enabled:
-                await tractor.emergency_stop()
-        except Exception:
-            pass
+        await trigger_emergency_stop("navigation")
 
         logger.critical("Emergency stop activated")
         return True
 
     async def return_home(self) -> bool:
-        """Navigate back to home position"""
+        """Plan the way back to the home position. False without a home or a position.
+
+        Raises ``MissionRefused`` (HTTP 409, ``position_unavailable`` /
+        ``heading_unavailable``) when the fix gate every mission start passes would refuse:
+        a path planned from a single-point or float fix is planned from the wrong place.
+        """
         if not self.navigation_state.home_position:
             logger.error("No home position set")
             return False
+
+        blocker = self.fix_blocker()  # also expires a stale fix
+        if blocker is not None:
+            from .mission_service import MissionRefused
+
+            reason, detail = blocker
+            raise MissionRefused(reason, f"Cannot return to base: {detail}.")
 
         # Plan path (with avoidance and boundary constraints if available)
         if self.navigation_state.current_position:
@@ -951,7 +561,22 @@ class NavigationService:
 
     async def get_navigation_status(self) -> dict[str, Any]:
         """Get current navigation status"""
+        self._expire_fix()  # a stale heading / position is reported as None
+        now = self._clock()
         return {
+            **self.heading_report(),
+            "position_accuracy_m": self._position_accuracy,
+            "position_rtk_status": self._position_rtk,
+            "position_correction_age_s": self._position_correction_age,
+            "autonomy_min_fix": self.autonomy_min_fix,
+            "geofence_margin_m": self.geofence_margin_m,
+            "geofence_reaction_s": self.fence.reaction_s,
+            "ai_stop_reason": self.ai_stop_reason,
+            "fix_limits": self.fix_limits().__dict__,
+            "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
+            "position_age_s": None
+            if self._position_at is None
+            else round(now - self._position_at, 2),
             "mode": self.navigation_state.navigation_mode,
             "path_status": self.navigation_state.path_status,
             "current_position": self.navigation_state.current_position,

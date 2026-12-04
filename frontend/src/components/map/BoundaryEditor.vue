@@ -62,10 +62,6 @@
         🧹 Simplify
       </button>
       
-      <label class="follow-toggle">
-        <input v-model="showCoveragePlan" type="checkbox" @change="toggleCoveragePlan">
-        Preview Coverage
-      </label>
       <label class="follow-toggle" title="Snap new/dragged vertices to boundary">
         <input v-model="snapToBoundary" type="checkbox">
         Snap to Boundary
@@ -88,7 +84,7 @@
       </button>
     </div>
 
-    <div ref="canvasContainer" class="editor-canvas" :class="{'cursor-crosshair': mode==='boundary' || mode==='exclusion' || mode==='mowing', 'cursor-pin': mode==='marker', 'google-active': useGoogleMutant}">
+    <div ref="canvasContainer" class="editor-canvas" :class="{'cursor-crosshair': mode==='boundary' || mode==='exclusion' || mode==='mowing', 'cursor-pin': mode==='marker'}">
       <div v-if="mode === 'boundary'" class="editor-instructions">
         Click on the map to add boundary points. Close the polygon by clicking near the first point.
       </div>
@@ -102,8 +98,6 @@
         Click on the map to place a marker.
         <select v-model="markerType" class="marker-type-select">
           <option value="home">🏠 Home</option>
-          <option value="am_sun">☀️ AM Sun</option>
-          <option value="pm_sun">🌅 PM Sun</option>
           <option value="custom">📍 Custom</option>
         </select>
       </div>
@@ -138,10 +132,6 @@
         </button>
       </div>
 
-      <div v-if="useGoogleMutant" class="provider-badge">
-        Google Maps imagery · Leaflet editing controls remain active
-      </div>
-
       <!-- Tile transition overlay -->
       <div v-if="tileLoadingState === 'loading'" class="tile-transition-overlay" />
 
@@ -155,8 +145,8 @@
       <div v-if="tileErrorMessage" class="tile-error-message">
         <span class="error-icon">⚠️</span>
         <span>{{ tileErrorMessage }}</span>
-        <button v-if="fallbackToStandard" class="retry-btn" @click="retryOriginalTiles">
-          Retry Original
+        <button class="retry-btn" @click="retryOriginalTiles">
+          Retry
         </button>
       </div>
 
@@ -165,34 +155,28 @@
         ref="mapRef"
         :zoom="zoom"
         :center="centerLatLng"
-        :use-global-leaflet="useGlobalLeaflet"
-        :options="leafletOptions"
+        :use-global-leaflet="false"
         style="height: 100%; width: 100%"
         @click="onMapClick"
       >
         <!-- Dynamic tiles based on provider/style -->
         <LTileLayer
-          v-if="showTiles && tileLayerConfig && !googleLayerActive"
+          v-if="showTiles && tileLayerConfig"
           :key="`base-${tileLayerKey}`"
           :url="tileLayerConfig.url"
           :attribution="tileLayerConfig.attribution"
           :subdomains="tileLayerConfig.subdomains"
           :max-zoom="tileLayerConfig.maxZoom"
+          :options="{ maxNativeZoom: tileLayerConfig.maxNativeZoom }"
           @loading="onTileLoading"
           @load="onTileLoaded"
           @tileerror="onTileError"
         />
-        <LTileLayer
-          v-if="showTiles && tileLayerConfig?.overlay && !googleLayerActive"
+        <!-- The mower's own 0.3 to 0.6 m imagery, where it has been downloaded. -->
+        <LocalAerialTiles
+          v-if="showTiles && tileLayerConfig?.overlay?.local"
           :key="`overlay-${tileLayerKey}`"
-          :url="tileLayerConfig.overlay.url"
-          :attribution="tileLayerConfig.overlay.attribution || tileLayerConfig.attribution"
-          :subdomains="tileLayerConfig.overlay.subdomains"
-          :max-zoom="tileLayerConfig.overlay.maxZoom"
-          :options="{ zIndex: 5 }"
-          @loading="onTileLoading"
-          @load="onTileLoaded"
-          @tileerror="onTileError"
+          :layer="tileLayerConfig.overlay"
         />
 
         <!-- Existing boundary polygon -->
@@ -282,15 +266,32 @@
           :fill-opacity="0.15"
         />
 
-        <!-- Coverage plan polyline -->
-        <LPolyline
-          v-if="coverageLatLngs.length > 1"
-          :lat-lngs="coverageLatLngs"
-          :color="'#ffaa00'"
-          :weight="2"
-          :dash-array="'8 6'"
-        />
+        <!-- Coverage plan preview: drawn only, never clickable, so the drawing tools keep every click -->
+        <template v-if="plannedPath.length > 1">
+          <LPolyline
+            :lat-lngs="plannedPath"
+            :color="planColor"
+            :weight="3"
+            :opacity="0.9"
+            :dash-array="'6 8'"
+            :interactive="false"
+          />
+          <LMarker
+            :lat-lng="plannedPath[0]"
+            :icon="planEndIcon('start')"
+            :options="{ interactive: false, keyboard: false }"
+          />
+          <LMarker
+            :lat-lng="plannedPath[plannedPath.length - 1]"
+            :icon="planEndIcon('end')"
+            :options="{ interactive: false, keyboard: false }"
+          />
+        </template>
       </LMap>
+      <div v-if="plannedPath.length > 1" class="plan-legend" data-testid="plan-legend">
+        <span class="plan-legend__line" aria-hidden="true" />Planned path (preview)
+        <span class="plan-legend__tag plan-legend__tag--start">Start</span><span class="plan-legend__tag">End</span>
+      </div>
       <div v-if="!showTiles" class="offline-overlay">Offline: drawing without tiles</div>
     </div>
 
@@ -308,11 +309,9 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { LMap, LTileLayer, LMarker, LPolygon } from '@vue-leaflet/vue-leaflet';
+import LocalAerialTiles from './LocalAerialTiles.vue';
 import { LPolyline } from '@vue-leaflet/vue-leaflet';
 import L from 'leaflet';
-// Bundled (not CDN) so GoogleMutant works offline; registers L.gridLayer.googleMutant
-// as a side effect onto the same L instance leaflet's own bundle exposes via window.L.
-import 'leaflet.gridlayer.googlemutant/dist/Leaflet.GoogleMutant.js';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
@@ -321,7 +320,7 @@ import { useMapStore } from '../../stores/map';
 import type { Point } from '../../stores/map';
 import { useToastStore } from '@/stores/toast';
 import { useConfirmStore } from '@/stores/confirm';
-import { shouldUseGoogleProvider, getOsmTileLayer, type TileLayerConfig } from '@/utils/mapProviders';
+import { getOsmTileLayer, type TileLayerConfig } from '@/utils/mapProviders';
 
 const mapStore = useMapStore();
 const toast = useToastStore();
@@ -330,25 +329,26 @@ const confirmStore = useConfirmStore();
 // Props
 interface Props {
   configId?: string;
-  mapProvider?: 'google' | 'osm' | 'none';
+  mapProvider?: 'osm' | 'none';
   mapStyle?: 'standard' | 'satellite' | 'hybrid' | 'terrain';
-  googleApiKey?: string;
   // When true, a single map click will emit a pin coordinate instead of editing geometry
   pickForPin?: boolean;
+  // A coverage-plan preview's path as [lat, lon]; drawn read-only, empty when there is none
+  plannedPath?: Array<[number, number]>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   configId: 'default',
   mapProvider: 'osm',
-  mapStyle: 'standard',
-  googleApiKey: '',
-  pickForPin: false
+  mapStyle: 'satellite',
+  pickForPin: false,
+  plannedPath: () => []
 });
 
 // State
 const mode = computed(() => mapStore.editMode);
 const currentPolygon = ref<Point[]>([]);
-const markerType = ref<'home' | 'am_sun' | 'pm_sun' | 'custom'>('home');
+const markerType = ref<'home' | 'custom'>('home');
 const hasUnsavedChanges = ref(false);
 const error = ref<string | null>(null);
 const successMessage = ref<string | null>(null);
@@ -367,151 +367,23 @@ const zoom = ref(18);
 const centerLatLng = ref<[number, number]>([37.7749, -122.4194]);
 const showTiles = computed(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
-// Dynamic Leaflet tile layer when NOT using Google Mutant
-const tileLayerConfig = computed<TileLayerConfig | null>(() => {
-  if (props.mapProvider === 'none') return null;
-  if (useGoogleMutant.value) return null;
-  if (props.mapProvider === 'osm') {
-    // If satellite tiles failed and we're in satellite mode, fallback to standard
-    const requestedStyle = fallbackToStandard.value && props.mapStyle === 'satellite' ? 'standard' : props.mapStyle;
-    return getOsmTileLayer(requestedStyle);
-  }
-  // Google provider without a usable API key falls back to a basic OSM layer for editing
-  return getOsmTileLayer('standard');
-});
-
-const useGoogleMutant = computed(() => shouldUseGoogleProvider(
-  props.mapProvider,
-  props.googleApiKey,
-  typeof window !== 'undefined' ? window.location : null
-));
-let googleBaseLayer: any = null;
-let googleLayerHandlers: {
-  tileerror?: (e: any) => void;
-  loading?: () => void;
-  load?: () => void;
-} = {};
-const googleLayerActive = ref(false);
+// Free and open tile sources only (utils/mapProviders.ts). Aerial stays aerial: no silent
+// switch to a road map.
+const tileLayerConfig = computed<TileLayerConfig | null>(() =>
+  props.mapProvider === 'none' ? null : getOsmTileLayer(props.mapStyle)
+);
 
 // Reactive key to force tile layer re-rendering when style changes
 const tileLayerKey = ref(0);
 
-// When using Google Mutant, prefer global Leaflet to allow plugin to attach to window.L
-const useGlobalLeaflet = computed(() => useGoogleMutant.value);
-const leafletOptions = computed(() => ({ attributionControl: !useGoogleMutant.value }));
-
 async function ensureBaseLayer() {
   await nextTick();
-  const map: L.Map | undefined = mapRef.value?.leafletObject as L.Map | undefined;
-  if (!map) return;
-
-  // Show loading state when switching base layers
+  if (!mapRef.value?.leafletObject) return;
+  // The tile layer raises its own loading/load events; this only covers a layer that raises none.
   tileLoadingState.value = 'loading';
-
-  // Always remove existing Google base layer first to ensure clean switching
-  if (googleBaseLayer) {
-    try {
-      if (typeof googleBaseLayer.off === 'function') {
-        if (googleLayerHandlers.tileerror) {
-          googleBaseLayer.off('tileerror', googleLayerHandlers.tileerror);
-        }
-        if (googleLayerHandlers.loading) {
-          googleBaseLayer.off('loading', googleLayerHandlers.loading);
-        }
-        if (googleLayerHandlers.load) {
-          googleBaseLayer.off('load', googleLayerHandlers.load);
-        }
-      }
-
-      const layer = googleBaseLayer;
-      const hasLeafletId = typeof (layer as any)._leaflet_id !== 'undefined';
-      const mapHasLayer = typeof (map as any).hasLayer === 'function' ? (map as any).hasLayer(layer) : false;
-      if (hasLeafletId && typeof map.removeLayer === 'function' && mapHasLayer) {
-        map.removeLayer(layer);
-      } else if (typeof layer.remove === 'function') {
-        layer.remove();
-      }
-    } catch {
-      // Non-fatal: layer may already be removed
-    }
-    googleLayerHandlers = {};
-    googleBaseLayer = null;
-    googleLayerActive.value = false;
-  }
-
-  // If not using Google, set inactive and return
-  if (!useGoogleMutant.value) {
-    googleLayerActive.value = false;
-    googleLayerHandlers = {};
-    // Set loaded state for OSM tiles (they'll trigger their own events)
-    setTimeout(() => {
-      if (tileLoadingState.value === 'loading') {
-        tileLoadingState.value = 'loaded';
-      }
-    }, 500);
-    return;
-  }
-
-  // Load Google JS API using official loader (GoogleMutant itself is bundled,
-  // not CDN-loaded - see the top-of-file import)
-  try {
-    const { Loader } = await import('@googlemaps/js-api-loader');
-    if (!(window as any).google?.maps) {
-      const loader = new Loader({ apiKey: String(props.googleApiKey), version: 'weekly' });
-      await loader.load();
-    }
-  } catch (e) {
-    console.warn('Google Maps JS API failed to load. Falling back to standard tiles.', e)
-    googleLayerActive.value = false
-    return
-  }
-
-  // Create the Google Mutant layer for current style
-  const style = props.mapStyle || 'standard';
-  const typeMap: Record<string, string> = { standard: 'roadmap', satellite: 'satellite', hybrid: 'hybrid', terrain: 'terrain' };
-  const gmType = (typeMap[style] || 'roadmap') as any;
-  const Lref: any = (window as any).L || L;
-  
-  try {
-    // Lref is `any`; the GoogleMutant plugin augments L.gridLayer at runtime
-    googleBaseLayer = Lref.gridLayer.googleMutant({ type: gmType });
-    
-    // Add error handling for Google Maps tiles
-    const handleTileError = (e: any) => {
-      console.warn('Google Maps tile error:', e);
-      tileLoadingState.value = 'error';
-      tileErrorMessage.value = 'Google Maps imagery failed to load. Check your API key and internet connection.';
-      toast.show('Google Maps tiles failed to load', 'error', 4000);
-    };
-
-    const handleLoading = () => {
-      tileLoadingState.value = 'loading';
-      tileErrorMessage.value = null;
-    };
-
-    const handleLoad = () => {
-      tileLoadingState.value = 'loaded';
-      tileErrorMessage.value = null;
-    };
-
-    googleBaseLayer.on('tileerror', handleTileError);
-    googleBaseLayer.on('loading', handleLoading);
-    googleBaseLayer.on('load', handleLoad);
-    googleLayerHandlers = {
-      tileerror: handleTileError,
-      loading: handleLoading,
-      load: handleLoad
-    };
-    
-    googleBaseLayer.addTo(map);
-    googleLayerActive.value = true;
-  } catch (e) {
-    console.error('Error creating Google Maps layer:', e);
-    googleLayerActive.value = false;
-    tileErrorMessage.value = 'Failed to initialize Google Maps. Check your API key.';
-    toast.show('Google Maps initialization failed', 'error', 4000);
-    googleLayerHandlers = {};
-  }
+  setTimeout(() => {
+    if (tileLoadingState.value === 'loading') tileLoadingState.value = 'loaded';
+  }, 500);
 }
 
 // Live mower marker (GPS position)
@@ -525,8 +397,21 @@ const firstLockCentered = ref(false);
 const followMower = ref(false);
 const gpsAccuracyMeters = ref<number | null>(null);
 const accuracyCircleLatLngs = ref<Array<[number, number]>>([]);
-const showCoveragePlan = ref(false);
-const coverageLatLngs = ref<Array<[number, number]>>([]);
+// Leaflet paths take a colour string, not a CSS variable: read the token when a path arrives.
+// jsdom has no custom properties; then Leaflet's own default is used, never a literal here.
+const planColor = computed(() => {
+  if (!props.plannedPath.length || typeof document === 'undefined') return undefined;
+  return getComputedStyle(document.documentElement).getPropertyValue('--signal-cyan').trim() || undefined;
+});
+function planEndIcon(which: 'start' | 'end'): L.Icon<L.IconOptions> {
+  // Same divIcon cast as markerDivIcon below. A zero-size icon sits on the point and the
+  // CSS draws a dot there with a text label above it (not an emoji).
+  return L.divIcon({
+    className: `lb-plan-end lb-plan-end--${which}`,
+    html: `<span>${which === 'start' ? 'Start' : 'End'}</span>`,
+    iconSize: [0, 0],
+  }) as unknown as L.Icon<L.IconOptions>;
+}
 const restPollTimer = ref<number | null>(null);
 const snapToBoundary = ref(false);
 
@@ -562,12 +447,7 @@ const canDeleteCurrent = computed(() => Boolean(editingZoneId.value) && (mode.va
 
 // Loading message based on current provider and style
 const loadingMessage = computed(() => {
-  if (useGoogleMutant.value) {
-    const styleText = props.mapStyle === 'satellite' ? 'satellite imagery' : 
-                     props.mapStyle === 'hybrid' ? 'hybrid map' :
-                     props.mapStyle === 'terrain' ? 'terrain map' : 'map tiles';
-    return `Loading Google ${styleText}...`;
-  } else {
+  {
     const styleText = props.mapStyle === 'satellite' ? 'satellite imagery' : 
                      props.mapStyle === 'hybrid' ? 'hybrid map' :
                      props.mapStyle === 'terrain' ? 'terrain map' : 'map tiles';
@@ -577,7 +457,7 @@ const loadingMessage = computed(() => {
 
 // Methods
 function markerDivIcon(m: any): L.Icon<L.IconOptions> {
-  const emoji = m.marker_type === 'home' ? '🏠' : m.marker_type === 'am_sun' ? '☀️' : m.marker_type === 'pm_sun' ? '🌅' : '📍'
+  const emoji = m.marker_type === 'home' ? '🏠' : '📍'
   const cls = `lb-marker ${m.marker_type}`
   // @vue-leaflet/vue-leaflet's <l-marker :icon> prop is typed as L.Icon<L.IconOptions>
   // only, but Leaflet's real Marker.options.icon accepts Icon | DivIcon at runtime.
@@ -876,7 +756,7 @@ function editZoneOnMap(zoneId: string, type: 'mowing' | 'exclusion' | 'boundary'
   hasUnsavedChanges.value = false
 }
 
-defineExpose({ focusMarker, editZoneOnMap })
+defineExpose({ focusMarker, editZoneOnMap, hasUnsavedChanges })
 
 function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000; // Earth radius
@@ -1097,7 +977,6 @@ onMounted(async () => {
   // Prepare mower icon: try custom LawnBerry pin, fallback to Leaflet default
     await loadMowerIcon();
 
-  // Setup base layer (Google when available)
   await ensureBaseLayer();
 
     // Connect to telemetry and track navigation updates
@@ -1159,8 +1038,8 @@ onUnmounted(() => {
   }
 })
 
-// React to provider/style/key changes
-watch(() => [props.mapProvider, props.mapStyle, props.googleApiKey], async () => {
+// React to provider/style changes
+watch(() => [props.mapProvider, props.mapStyle], async () => {
   // Reset error states when switching providers/styles
   tileLoadingState.value = 'idle';
   tileErrorMessage.value = null;
@@ -1244,24 +1123,6 @@ function recenterToMower() {
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 3000 }
     )
-  }
-}
-
-async function toggleCoveragePlan() {
-  if (!showCoveragePlan.value) {
-    coverageLatLngs.value = [];
-    return;
-  }
-  try {
-    const res = await fetch(`/api/v2/nav/coverage-plan?config_id=default&spacing_m=0.6`);
-    if (!res.ok) throw new Error('Failed to fetch coverage plan');
-    const data = await res.json();
-    const coords: [number, number][] = (data?.plan?.geometry?.coordinates || []).map((c: number[]) => [c[1], c[0]]);
-    coverageLatLngs.value = coords;
-  } catch (e) {
-    // silent fail; UI remains unchanged
-    coverageLatLngs.value = [];
-    showCoveragePlan.value = false;
   }
 }
 
@@ -1361,19 +1222,11 @@ function onTileError(event: any) {
     loadingTimeout.value = null;
   }
   
-  // Check if we're trying to load satellite tiles and can fallback
-  if (props.mapStyle === 'satellite' && !fallbackToStandard.value && props.mapProvider === 'osm') {
-    fallbackToStandard.value = true;
-    tileErrorMessage.value = 'Satellite imagery unavailable. Switched to standard map view.';
-    toast.show('Satellite imagery unavailable, using standard map', 'warning', 4000);
-    
-    // Force tile layer re-render with fallback
-    tileLayerKey.value++;
-  } else {
-    // Generic tile error
-    tileErrorMessage.value = 'Map tiles failed to load. Check your internet connection.';
-    toast.show('Map tiles failed to load', 'error', 3000);
-  }
+  // Aerial stays aerial: a failed tile is reported, never swapped for a road map.
+  const aerial = props.mapStyle === 'satellite' || props.mapStyle === 'hybrid';
+  tileErrorMessage.value = aerial
+    ? 'Some aerial imagery did not load from the USGS server. Check the internet connection; imagery already downloaded to the mower still shows when you zoom in.'
+    : 'Map tiles failed to load. Check your internet connection.';
 }
 
 function retryOriginalTiles() {
@@ -1381,13 +1234,52 @@ function retryOriginalTiles() {
   tileErrorMessage.value = null;
   tileLoadingState.value = 'idle';
   tileLayerKey.value++;
-  toast.show('Retrying original tiles...', 'info', 2000);
+  toast.show('Loading the map tiles again', 'info', 2000);
 }
 </script>
 
 <style>
 /* Include Leaflet base styles */
 @import url('leaflet/dist/leaflet.css');
+
+/* Coverage preview start/end: Leaflet builds these nodes, so scoped styles do not reach them. */
+.lb-plan-end {
+  position: relative;
+  pointer-events: none;
+}
+.lb-plan-end::after {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--signal-cyan);
+  background: var(--surface-0);
+}
+.lb-plan-end--start::after {
+  background: var(--signal-cyan);
+}
+.lb-plan-end span {
+  position: absolute;
+  left: 0;
+  bottom: 9px;
+  transform: translateX(-50%);
+  padding: 1px var(--space-xs);
+  border: 1px solid var(--signal-cyan);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  color: var(--signal-cyan);
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.lb-plan-end--start span {
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
+}
 </style>
 
 <style scoped>
@@ -1441,7 +1333,7 @@ function retryOriginalTiles() {
 
 .btn-warning {
   background: var(--warning);
-  color: #000;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -1485,7 +1377,7 @@ function retryOriginalTiles() {
   bottom: 1rem;
   left: 1rem;
   background: rgba(0, 0, 0, 0.65);
-  color: #fff;
+  color: var(--text);
   padding: 0.4rem 0.75rem;
   border-radius: 4px;
   font-size: 0.78rem;
@@ -1493,6 +1385,41 @@ function retryOriginalTiles() {
   pointer-events: none;
   z-index: 205;
   backdrop-filter: blur(2px);
+}
+
+/* Legend for the coverage preview; it never takes a click meant for the map. */
+.plan-legend {
+  position: absolute;
+  left: var(--space-sm);
+  bottom: var(--space-sm);
+  z-index: 400;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  max-width: calc(100% - 2 * var(--space-sm));
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--text-small);
+  pointer-events: none;
+}
+.plan-legend__line {
+  width: 28px;
+  border-top: 3px dashed var(--signal-cyan);
+}
+.plan-legend__tag {
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--signal-cyan);
+  border-radius: var(--radius-sm);
+  color: var(--signal-cyan);
+  font-weight: 700;
+}
+.plan-legend__tag--start {
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
 }
 
 .mini-btn {
@@ -1525,7 +1452,7 @@ function retryOriginalTiles() {
 
 .mini-btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--text);
 }
 
 .cursor-crosshair { cursor: crosshair; }
@@ -1536,10 +1463,6 @@ function retryOriginalTiles() {
   width: 100%;
   height: 100%;
   pointer-events: auto;
-}
-
-.editor-canvas.google-active :deep(.leaflet-control-attribution) {
-  display: none;
 }
 
 .editor-instructions {
@@ -1577,8 +1500,8 @@ function retryOriginalTiles() {
   gap: .25rem;
   padding: .25rem .5rem;
   border-radius: 999px;
-  background: rgba(255,200,0,0.15);
-  color: #ffd166;
+  background: rgb(var(--amber-rgb) / 0.15);
+  color: var(--warning);
   font-weight: 700;
   margin-left: .5rem;
 }
@@ -1591,14 +1514,12 @@ function retryOriginalTiles() {
   border-radius: 50%;
   background: rgba(0,0,0,0.7);
   border: 2px solid rgba(255,255,255,0.8);
-  color: #fff;
+  color: var(--text);
   font-size: 16px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.4);
 }
-:deep(.lb-marker.home) { border-color: #00ff92; }
-:deep(.lb-marker.am_sun) { border-color: #ffd166; }
-:deep(.lb-marker.pm_sun) { border-color: #ffa3ff; }
-:deep(.lb-marker.custom) { border-color: #66d9ff; }
+:deep(.lb-marker.home) { border-color: var(--accent-green); }
+:deep(.lb-marker.custom) { border-color: var(--signal-cyan); }
 
 .alert {
   padding: 0.75rem 1rem;
@@ -1607,13 +1528,13 @@ function retryOriginalTiles() {
 }
 
 .alert-success {
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
   border: 1px solid var(--accent-green);
   color: var(--accent-green);
 }
 
 .alert-danger {
-  background: rgba(255, 67, 67, 0.1);
+  background: rgb(var(--danger-rgb) / 0.1);
   border: 1px solid var(--danger);
   color: var(--danger);
 }
@@ -1635,7 +1556,7 @@ function retryOriginalTiles() {
   font-size: 0.875rem;
   backdrop-filter: blur(6px);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(0, 255, 146, 0.2);
+  border: 1px solid rgb(var(--mint-rgb) / 0.2);
   animation: fadeIn 0.3s ease-out;
 }
 
@@ -1681,8 +1602,8 @@ function retryOriginalTiles() {
   bottom: 4rem;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(255, 67, 67, 0.9);
-  color: white;
+  background: rgb(var(--danger-rgb) / 0.9);
+  color: var(--text);
   padding: 0.75rem 1rem;
   border-radius: 6px;
   z-index: 220;
@@ -1704,7 +1625,7 @@ function retryOriginalTiles() {
 .retry-btn {
   background: rgba(255, 255, 255, 0.2);
   border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
+  color: var(--text);
   padding: 0.25rem 0.5rem;
   min-height: 44px;
   min-width: 44px;

@@ -42,9 +42,9 @@ defineProps<{
  * onto a child's ROOT element, not nested elements). Keep in sync.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -55,8 +55,8 @@ defineProps<{
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -67,9 +67,10 @@ defineProps<{
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #666;
+  background: var(--status-unknown);
   box-shadow: 0 0 15px currentColor;
   animation: pulse 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes pulse {
@@ -79,12 +80,12 @@ defineProps<{
 
 /* Event-card-specific rules (moved verbatim from DashboardView.vue). */
 .events-terminal {
-  background: #000;
-  border: 2px solid #00ffff;
+  background: var(--surface-0);
+  border: 2px solid var(--signal-cyan);
   padding: 1rem;
   max-height: 300px;
   overflow-y: auto;
-  font-family: 'Courier New', monospace;
+  font-family: var(--font-mono);
 }
 
 .log-entry {
@@ -95,7 +96,7 @@ defineProps<{
 }
 
 .log-time {
-  color: #666;
+  color: var(--text-muted);
   margin-right: 1rem;
   min-width: 80px;
 }
@@ -107,19 +108,19 @@ defineProps<{
 }
 
 .log-entry.info .log-level {
-  color: #00ffff;
+  color: var(--signal-cyan);
 }
 
 .log-entry.success .log-level {
-  color: #00ff00;
+  color: var(--status-ok);
 }
 
 .log-entry.warning .log-level {
-  color: #ffff00;
+  color: var(--status-warn);
 }
 
 .log-entry.error .log-level {
-  color: #ff0040;
+  color: var(--status-fault);
   animation: errorBlink 2s ease-in-out infinite;
 }
 
@@ -130,6 +131,6 @@ defineProps<{
 
 .log-message {
   flex: 1;
-  color: #00ffff;
+  color: var(--signal-cyan);
 }
 </style>

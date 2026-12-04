@@ -72,3 +72,67 @@ def test_gps_driver_fix_quality_mapping_handles_unknown():
     assert drv._map_fix_quality(5) == "RTK_FLOAT"
     # Unknown codes should return None
     assert drv._map_fix_quality(42) is None
+
+
+class _FakeSerialModule:
+    def __init__(self):
+        self.calls = []
+
+    def Serial(self, dev, baud, timeout, exclusive=False):  # noqa: N802 - mirrors pyserial
+        self.calls.append(("serial", dev, baud, exclusive))
+        return "tty"
+
+    def serial_for_url(self, url, timeout):
+        self.calls.append(("url", url))
+        return "net"
+
+
+def test_a_network_feed_is_opened_by_url_and_a_device_node_by_serial():
+    from backend.src.drivers.sensors.gps_driver import is_port_url, open_port
+
+    fake = _FakeSerialModule()
+    assert open_port(fake, "socket://127.0.0.1:5015", 115200) == "net"
+    assert open_port(fake, "/dev/ttyAMA0", 115200) == "tty"
+    assert fake.calls == [
+        ("url", "socket://127.0.0.1:5015"),
+        ("serial", "/dev/ttyAMA0", 115200, True),
+    ]
+    assert is_port_url("socket://127.0.0.1:5015") and not is_port_url("/dev/ttyAMA0")
+    assert not is_port_url(None)
+
+
+def test_a_failed_read_drops_the_port_so_the_next_read_reopens_it():
+    from backend.src.drivers.sensors.nmea_feed import NmeaFeed
+
+    class Dead:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    feed = NmeaFeed(lambda: None, GpsMode.LC29H_UART)  # the feed owns the port now
+    dead = Dead()
+    feed._port = dead
+    feed._drop_port()
+    assert feed._port is None and dead.closed
+    feed._drop_port()  # nothing open: must not raise
+
+
+def test_a_network_feed_is_the_only_candidate_so_the_raw_port_is_never_opened(monkeypatch):
+    monkeypatch.setenv("GPS_DEVICE", "socket://127.0.0.1:5015")
+    drv = GPSDriver({"mode": GpsMode.LC29H_UART.value})
+    assert drv._device_candidates() == ["socket://127.0.0.1:5015"]
+    monkeypatch.setenv("GPS_DEVICE", "/dev/ttyACM7")
+    candidates = GPSDriver({"mode": GpsMode.LC29H_UART.value})._device_candidates()
+    assert candidates[0] == "/dev/ttyACM7" and "/dev/ttyAMA0" in candidates
+
+
+@pytest.mark.asyncio
+async def test_sim_mode_opens_no_port_and_starts_no_reader(monkeypatch):
+    monkeypatch.setenv("SIM_MODE", "1")
+    drv = GPSDriver({"mode": GpsMode.LC29H_UART.value})
+    await drv.initialize()
+    await drv.start()
+    reading = await drv.read_position()
+    assert reading.rtk_status == "RTK_FIXED" and drv._feed is None
+    assert drv.fix_status()["state"] == "simulated"

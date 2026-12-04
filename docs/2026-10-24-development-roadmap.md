@@ -1,4 +1,7 @@
 # LawnBerry-pi — integrated development roadmap and acceptance gates
+
+> **Superseded 2026-11-21 on three points:** the physical E-stop and independent safety hardware in the roadmap are not provided, because failsafe is software-only (constitution 6.0.0 change log); the four ultrasonic sensors are withdrawn; the 50-inch deck is now the 60 in model 77603. See `docs/tractor-platform.md`.
+
 Date: 2026-10-24. **Planning document**; no claim that physical validation has occurred.
 
 ## Target architecture and authority

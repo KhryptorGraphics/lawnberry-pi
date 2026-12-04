@@ -1,0 +1,12 @@
+Connected to a8:dd:9f:4d:c6:17 (on wlan0)
+	SSID: giggahalow
+	freq: 5520
+	RX: 27180669 bytes (246473 packets)
+	TX: 62497 bytes (974 packets)
+	signal: -2 dBm
+	rx bitrate: 87.8 MBit/s VHT-MCS 2 80MHz VHT-NSS 1
+	tx bitrate: 325.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 1
+
+	bss flags:	short-slot-time
+	dtim period:	2
+	beacon int:	100

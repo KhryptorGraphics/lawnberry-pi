@@ -24,7 +24,6 @@ def _write_hardware_config(path: Path) -> None:
         "imu": {"type": "BNO085"},
         "sensors": {"tof": ["left", "right"]},
         "power_monitor": True,
-        "motor_controller": "robohat-rp2040",
     }
     path.write_text(yaml.safe_dump(payload, sort_keys=False))
 

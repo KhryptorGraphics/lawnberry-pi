@@ -1,3 +1,7 @@
+"""Driver registry: builds driver instances from config/hardware.yaml (mocks in SIM_MODE) and
+supports marking drivers failed and restarting them.
+"""
+
 from __future__ import annotations
 
 import os
@@ -56,8 +60,6 @@ class DriverRegistry:
                 return object()
         if name == "power" and (cfg.get("power_monitor", {}) or {}).get("type"):
             return object()
-        if name == "motor" and (cfg.get("motor_controller", {}) or {}).get("type"):
-            return object()
         return None
 
     def load(self) -> dict[str, object]:
@@ -74,13 +76,12 @@ class DriverRegistry:
                     "tof_left": _make_mock("tof_left"),
                     "tof_right": _make_mock("tof_right"),
                     "power": _make_mock("power"),
-                    "motor": _make_mock("motor"),
                 }
             )
             return dict(self._drivers)
 
         cfg = self._load_config()
-        for name in ("gps", "imu", "tof_left", "tof_right", "power", "motor"):
+        for name in ("gps", "imu", "tof_left", "tof_right", "power"):
             inst = self._instantiate(name, cfg)
             if inst is not None:
                 self._drivers[name] = inst

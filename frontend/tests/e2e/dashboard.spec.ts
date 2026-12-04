@@ -5,15 +5,24 @@ import { launchApp } from './utils/test-setup'
 test.describe('Dashboard telemetry', () => {
   test('streams live updates via mocked WebSocket', async ({ page }) => {
     const backend = new MockBackend()
+    // The battery card (PowerCard) only renders while the platform is not
+    // reported as the zero-turn; it is still in the code pending the F2 power panel.
+    backend.setTractorState({ enabled: false })
 
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     const battery = page.getByTestId('battery-percentage')
@@ -27,7 +36,6 @@ test.describe('Dashboard telemetry', () => {
         topic: 'telemetry.power',
         data: {
           battery: { percentage: 63.2, voltage: 12.1 },
-          solar: { power: 142.4, voltage: 27.9, current: 5.2 },
         },
       })
       emit({
@@ -44,9 +52,7 @@ test.describe('Dashboard telemetry', () => {
       })
     })
 
-    await expect
-      .poll(async () => (await battery.textContent())?.trim())
-      .toBe('63.2%')
+    await expect.poll(async () => (await battery.textContent())?.trim()).toBe('63.2%')
 
     await expect(page.getByTestId('temperature-value')).toContainText('29.5')
     await expect(page.getByTestId('humidity-value')).toContainText('61.2')
@@ -59,11 +65,17 @@ test.describe('Dashboard telemetry', () => {
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     const gpsStatus = page.getByTestId('gps-status')
@@ -83,6 +95,8 @@ test.describe('Dashboard telemetry', () => {
             hdop: 3.2,
             satellites: 6,
             rtk_status: null,
+            // Speed comes on this topic only: GET /dashboard/telemetry does not carry it.
+            speed: 0.6,
           },
         },
       })
@@ -98,26 +112,26 @@ test.describe('Dashboard telemetry', () => {
 
   test('renders hardware sensor snapshots for diagnostics', async ({ page }) => {
     const backend = new MockBackend()
-    backend.setHardwareSnapshot({
-      telemetry_source: 'hardware',
-      battery: { percentage: 78.8, voltage: 12.3 },
-      position: { latitude: 37.7751, longitude: -122.4192 },
-      velocity: { linear: { x: 0.82 } },
-      safety_state: 'nominal',
-    })
+    backend.setTractorState({ enabled: false }) // battery card: see the first test
     backend.setTelemetry({
       battery: { percentage: 78.8, voltage: 12.3 },
-      position: { latitude: 37.7751, longitude: -122.4192, speed: 0.82 },
+      position: { latitude: 37.7751, longitude: -122.4192 },
     })
 
     await launchApp(page, backend)
 
     await expect
-      .poll(async () => page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage))
+      .poll(async () =>
+        page.evaluate(() => typeof (window as any).__APP_TEST_HOOKS__?.emitTelemetryMessage)
+      )
       .toBe('function')
 
     await expect
-      .poll(async () => page.evaluate(() => Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)))
+      .poll(async () =>
+        page.evaluate(() =>
+          Boolean((window as any).__APP_TEST_HOOKS__?.telemetrySubscriptionsReady)
+        )
+      )
       .toBeTruthy()
 
     await page.evaluate(() => {
@@ -126,13 +140,23 @@ test.describe('Dashboard telemetry', () => {
       emit({
         event: 'telemetry.data',
         topic: 'telemetry.sensors',
+        data: { imu: { roll: 1.2, pitch: -0.8, yaw: 114, gyro_z: null, calibration: 2, calibration_status: 'warning' } },
+      })
+      // The backend's topics, with its field names: ToF has its own topic, speed rides on navigation.
+      emit({
+        event: 'telemetry.data',
+        topic: 'telemetry.tof',
         data: {
-          imu: { calibration: 2, calibration_status: 'warning' },
           tof: {
-            left: { distance_mm: 280, status: 'valid' },
-            right: { distance_mm: 140, status: 'wrap_around' },
+            left: { distance_mm: 280, range_status: 'valid', signal_strength: null },
+            right: { distance_mm: 140, range_status: 'wrap_around', signal_strength: null },
           },
         },
+      })
+      emit({
+        event: 'telemetry.data',
+        topic: 'telemetry.navigation',
+        data: { position: { latitude: 37.7751, longitude: -122.4192, accuracy: 0.7, hdop: 0.9, satellites: 14, rtk_status: 'RTK_FIXED', speed: 0.82 } },
       })
     })
 

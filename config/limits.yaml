@@ -11,7 +11,174 @@ watchdog_timeout_ms: 1000
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
+# Mission: seconds without heading or position before it safe-stops and pauses.
+# Counted as the time lost inside the last fix_loss_window_s, so a fix that
+# flaps faster than this still pauses.
+sensor_loss_grace_s: 2.0
+# A heading / position whose last real sample is older than this is treated as
+# missing everywhere (mission start/resume, the drive loop, the reported state).
+# Chosen under sensor_loss_grace_s and above the 5 Hz telemetry feed period
+# (0.2 s): worst case from the last good sample to the pause is 1.0 + 2.0 s for
+# the heading and 2.0 + 2.0 s for the position, levers neutral from the first
+# stale tick. Position gets the longer limit for a 1 Hz GPS epoch.
+heading_max_age_s: 1.0
+position_max_age_s: 2.0
+# After any loss the fix must be continuously good this long before a mission moves again.
+fix_holdoff_s: 3.0
+# Sliding window over which lost time is added up towards sensor_loss_grace_s.
+fix_loss_window_s: 30.0
 
-# Ultrasonic sensor safety thresholds (HC-SR04)
-ultrasonic_obstacle_distance_cm: 30.0  # Trigger e-stop if any sensor reads below this
-ultrasonic_enabled: false  # Heltec HaLow HAT owns GPIO4/9/10/11 on this Pi
+
+# --- GPS policy and the position fix --------------------------------------------------
+# A position whose reported accuracy is worse than this is too degraded to drive on: the
+# mission holds neutral, then pauses (and refuses to start / resume). A saved, enabled
+# GPS policy (Settings > GPS policy) overrides this and sensor_loss_grace_s for the
+# position; it never loosens position_max_age_s, heading_max_age_s or fix_holdoff_s.
+# Capped at 2.0 m in code (nav/fix_limits.py MAX_ACCURACY_CAP_M) for both this key and the
+# policy: the policy's old 50 m bound switched the gate off on a machine with blades.
+# The accuracy limit only tightens the gate; it never admits a non-RTK fix (next key).
+position_max_accuracy_m: 2.0
+# The fix type autonomous motion (missions and the AI loop) requires: rtk_fixed (default)
+# or rtk_float. Anything else here means rtk_fixed. DGPS, single-point, no fix and an
+# unknown type are a MISSING position whatever accuracy they report: review 4 drove a
+# single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
+autonomy_min_fix: rtk_fixed
+# An RTK fix whose corrections are KNOWN to be older than this (GGA field 13, the age of the
+# differential data) is treated as no RTK fix: refused at start, held then paused mid-run. A
+# receiver that does not report the age is judged by its fix type alone. Range 0-120 s.
+rtk_max_correction_age_s: 30.0
+# Per-tick containment (missions and the AI loop): the RTK position must stay this far
+# inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.
+# The margin in force grows with the commanded ground speed: geofence_margin_m plus the
+# distance covered in geofence_reaction_s (0.9 m at coverage speed 0.4 m/s, 1.3 m at the
+# full 0.8 m/s; 0.5 m for a pivot on the spot). The start check refuses a mission whose
+# path comes inside the margin at each leg's speed. Both values are ASSUMED: measure the
+# stop (lever lag, hydrostat run-on) on the mower. nav/fence_limits.py.
+geofence_margin_m: 0.5
+geofence_reaction_s: 1.0
+# How a mission makes a large heading change (a row end, the start of a transit): pivot
+# (counter-rotate on the spot; needs an IMU heading) or arc. The coverage planner keeps
+# its passes the margin at coverage speed plus the worst simulated turn overshoot inside
+# the boundary and off every exclusion zone: 0.9 + 0.2 = 1.1 m with pivots, 1.6 m with arcs.
+coverage_turn: pivot
+coverage_turn_overshoot_m: 0.2
+coverage_turn_overshoot_arc_m: 0.7
+# Pivot: entered above pivot_enter_deg of heading error, left below pivot_exit_deg, the
+# levers at most +-pivot_lever. Every leg slows towards its waypoint: at most
+# distance / approach_slowdown_s, never under approach_min_speed_mps. UNVERIFIED.
+pivot_enter_deg: 25.0
+pivot_exit_deg: 6.0
+pivot_lever: 0.3
+approach_slowdown_s: 6.0
+approach_min_speed_mps: 0.1
+# How close counts as a reached waypoint is not set here: 0.2 m with pivot turns (the
+# mower stops on the spot), 0.5 m with arcs. Set waypoint_tolerance_m to override it.
+# Levers held neutral for a lost fix or heading this long: the blade is disengaged too.
+# Longer than the shortest hold there is (fix_holdoff_s after any blip), so a blip does
+# not cycle the PTO clutch. A blade that is off comes back only after
+# blade_reengage_delay_s of accepted lever motion, never in the tick the mower moves off.
+hold_blade_off_s: 6.0
+blade_reengage_delay_s: 1.0
+# AI loop: a tick with no fresh prediction (no camera frame, a failed inference, low
+# confidence) commands neutral; a run of them this long ends AI mode, blade off.
+ai_no_prediction_stop_s: 2.0
+# A heading whose 1-sigma uncertainty is above this is a missing heading (levers neutral,
+# pause after sensor_loss_grace_s). 8 degrees is 14 cm of cross-track per metre driven;
+# a GPS course is accepted at 5; an offset at its 60 s expiry and 6 deg/min reaches 6.
+heading_max_uncertainty_deg: 8.0
+# Rate at which NavigationService.start_sensor_feed reads GPS and IMU for navigation,
+# independent of any telemetry client. Above 1 / heading_max_age_s with a wide margin.
+nav_feed_hz: 5.0
+
+# --- Heading (backend/src/nav/heading_estimator.py; docs/heading-and-fix-rules.md) ----
+# Every value is UNVERIFIED on the mower: nothing has been driven. Reasoning per value is
+# in docs/heading-and-fix-rules.md; change them there and here together.
+# Levers: |lever| at or below the deadband is neutral; two same-sign levers whose ratio
+# is below straight_ratio are an arc (turning), not a straight line.
+heading_lever_deadband: 0.05
+heading_straight_ratio: 0.85
+# GPS course: the 1-sigma heading error the baseline must buy. Error = accuracy /
+# baseline, so the baseline needed is accuracy / tan(error); never under the minimum,
+# and a fix needing more than the maximum is refused (DGPS and single GPS always are).
+heading_course_max_error_deg: 5.0
+heading_course_min_baseline_m: 0.5
+heading_course_max_baseline_m: 10.0
+# Position-derived speed over the speed window must exceed this (noise dominates below).
+heading_course_min_speed_mps: 0.15
+heading_course_speed_window_s: 1.0
+# The fix track kept for the chord, and the settle time after any lever change.
+heading_course_window_s: 20.0
+heading_course_settle_s: 1.0
+# Largest sagitta / chord for a track to count as straight (0.025 is about 11 degrees of turn).
+heading_course_straight_tol_ratio: 0.025
+# An implied speed above this between two fixes is a position jump: restart the track.
+heading_course_max_step_mps: 3.0
+heading_course_gap_s: 2.0
+# After the last refresh a GPS course stays usable this long if the mower has not turned.
+heading_course_hold_s: 10.0
+# RTK never claimed better than this, whatever the receiver reports.
+heading_fixed_accuracy_floor_m: 0.03
+# RTK float gives NO course unless allowed here: its error wanders by decimetres over tens
+# of seconds, and review 4 (sim4_estimator.py) measured 17-42% of float runs more than
+# 10 degrees off while 5 was reported. When allowed it is never trusted under 0.5 m
+# (5.7 m of straight travel for a 5 degree course).
+heading_course_allow_float: false
+heading_float_accuracy_floor_m: 0.5
+# Only commanded FORWARD motion yields a course; reverse is off unless allowed.
+heading_course_allow_reverse: false
+# The chord must cover at least this share of the distance the levers commanded
+# (lever x 0.8 m/s, NavigationService.max_speed, UNCALIBRATED): a stuck mower whose fix
+# creeps is not a course. Lower it if the real mower is much slower than the lever says.
+heading_course_min_progress_ratio: 0.5
+# IMU: silence longer than imu_gap_s, a yaw faster than imu_max_rate_dps, or a changed
+# reference means it may have restarted: the learned offset is dropped.
+heading_imu_gap_s: 2.0
+heading_imu_max_rate_dps: 180.0
+heading_imu_absolute_sigma_deg: 2.0
+# Assumed gyro drift of the learned offset (UNVERIFIED; widens the uncertainty with age).
+# The pessimistic end of the 1-6 deg/min review 4 measured: at 1, a parked IMU drifting 6
+# was 24 degrees off while 4.1 was reported (review 5).
+heading_imu_drift_deg_per_min: 6.0
+# Direction the IMU's yaw turns: 1 clockwise, -1 counter-clockwise, 0 learn it from GPS
+# course either side of a turn (nothing has verified it on this mount).
+heading_yaw_sign: 0
+heading_pair_max_dt_s: 0.7
+heading_sign_min_turn_deg: 30.0
+heading_sign_max_turn_deg: 150.0
+heading_offset_min_samples: 3
+heading_offset_window_s: 60.0
+# Without a GPS-course refresh for this long the offset expires, standing or driving: the
+# gyro drifts while parked too. 1-6 deg/min is 1-6 degrees at 60 s (5-30 at 300 s). A
+# mower parked longer needs a short straight run by hand before a mission starts.
+heading_offset_max_age_s: 60.0
+# A course this far from the fused heading is an outlier; this many in a row drop the offset.
+heading_offset_disagree_deg: 20.0
+heading_offset_reject_limit: 3
+
+# --- Obstacle stop (backend/src/safety/obstacle_stop.py, stopping_distance.py) ---------
+# Autonomous motion (missions and the AI loop) may only drive as fast as the free distance the
+# ToF sensors prove lets it stop in; a required sensor that is stale, unknown or frozen, or an
+# obstacle inside the stopping envelope, holds the mower (levers neutral, blade off). This is a
+# hold, not the E-stop; an obstacle at tof_obstacle_distance_meters during a run also raises the
+# obstacle interlock, which latches the E-stop.
+#   stop_distance(v) = v*(reaction + sensor_age + actuation) + v^2/(2*deceleration)
+#                      + sensor_uncertainty + margin
+# EVERY VALUE IN THIS BLOCK IS UNVALIDATED (validated: false): conservative guesses, not
+# measurements. They are replaced only from the stopping distance measured at several speeds and
+# slopes (audit M-43) with a reviewer's sign-off, and validated becomes true in that change.
+obstacle_stop:
+  validated: false
+  full_lever_speed_mps: 0.8   # ground speed at lever 1.0 (== NavigationService.max_speed) UNMEASURED
+  reaction_latency_s: 0.3     # compute + command issue; the reading's age is added at run time
+  actuation_latency_s: 0.5    # command issued -> levers neutral (acceptance criteria s.2: 500 ms)
+  deceleration_mps2: 0.5      # after neutral; hydrostatic self-braking only; the worst slope
+  sensor_uncertainty_m: 0.10  # range error + mount offset
+  margin_m: 0.20
+  slow_zone_m: 0.30           # speed is tapered over this band beyond the stop distance
+  min_motion_speed_mps: 0.10  # below this the machine is held rather than allowed to creep
+  detection_range_m: 1.0      # reach beyond which a sensor proves nothing; caps speed when clear
+  max_reading_age_s: 1.0      # older than this = unusable = hold
+  clear_dwell_s: 2.0          # clear this long before a hold is released (0 = no hysteresis)
+  frozen_reading_count: 50    # one in-range ToF distance this many readings in a row = frozen
+  apply_to_manual: false      # operator/teleop commands are not limited unless true
+  ignored_sources: []         # e.g. [tof_left]: REMOVES a safety input, logged CRITICAL

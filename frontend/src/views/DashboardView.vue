@@ -28,25 +28,16 @@
         :engine="tractorEngine"
         :emergency-stop-active="tractorEmergencyStopActive"
         :moving="tractorMoving"
+        :engine-kill-output="tractorKillOutput"
       />
       <PowerCard
         v-else
-        :battery-icon-class="batteryIconClass"
-        :battery-bar-class="batteryBarClass"
+        :reading="batteryReading"
         :battery-level-display="batteryLevelDisplay"
         :battery-voltage-display="batteryVoltageDisplay"
         :battery-current-display="batteryCurrentDisplay"
         :battery-power-display="batteryPowerDisplay"
         :battery-charge-state-display="batteryChargeStateDisplay"
-        :solar-voltage-display="solarVoltageDisplay"
-        :solar-current-display="solarCurrentDisplay"
-        :solar-power-display="solarPowerDisplay"
-        :solar-yield-today-display="solarYieldTodayDisplay"
-        :load-state-display="loadStateDisplay"
-        :load-current-display="loadCurrentDisplay"
-        :load-power-display="loadPowerDisplay"
-        :solar-status-class="solarStatusClass"
-        :solar-status="solarStatus"
       />
 
       <!-- Speed -->
@@ -119,7 +110,9 @@ import { systemApi, telemetryApi, weatherApi, maintenanceApi } from '@/services/
 import { useWebSocket } from '@/services/websocket'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useSystemStore } from '@/stores/system'
-import PowerCard from '@/components/dashboard/PowerCard.vue'
+import { usePowerStore } from '@/stores/power'
+import { powerChannelView } from '@/utils/controllerView'
+import PowerCard, { type BatteryReading } from '@/components/dashboard/PowerCard.vue'
 import EngineCard from '@/components/dashboard/EngineCard.vue'
 import StatusCard from '@/components/dashboard/StatusCard.vue'
 import SpeedCard from '@/components/dashboard/SpeedCard.vue'
@@ -157,6 +150,7 @@ const dataStreamText = ref('>>> INITIALIZING SYSTEM CONNECTION...')
 const tractorEngine = ref<'off' | 'starting' | 'running'>('off')
 const tractorEmergencyStopActive = ref(false)
 const tractorMoving = ref(false)
+const tractorKillOutput = ref<boolean | undefined>(undefined)
 
 // Preferences
 const preferences = usePreferencesStore()
@@ -179,18 +173,16 @@ const gpsHdop = ref<number | null>(null)
 const gpsSatellites = ref<number | null>(null)
 const gpsRtkStatus = ref<string | null>(null)
 
-const batteryLevel = ref(0)
-const batteryVoltage = ref(0)
+// null is "no reading", never 0: the backend reports 0.0 V and 0.0 % when it has none.
+const batteryLevel = ref<number | null>(null)
+const batteryVoltage = ref<number | null>(null)
+// telemetry.power says the last INA3221 read failed and these are the last good numbers
+// (06-backend-state-additions.md section 7). null: not said.
+const batteryHeld = ref<boolean | null>(null)
+const batteryHeldAgeS = ref<number | null>(null)
 const batteryCurrent = ref<number | null>(null)
 const batteryPower = ref<number | null>(null)
 const batteryChargeState = ref<string | null>(null)
-const solarVoltage = ref<number | null>(null)
-const solarCurrent = ref<number | null>(null)
-const solarPower = ref<number | null>(null)
-const solarYieldTodayWh = ref<number | null>(null)
-const loadState = ref<string | null>(null)
-const loadCurrent = ref<number | null>(null)
-const loadPower = ref<number | null>(null)
 const speed = ref(0)
 const speedTrend = ref(0)
 
@@ -271,20 +263,8 @@ const gpsAccuracySummary = computed(() => {
   return `Accuracy ±${gpsAccuracyDisplay.value} ${gpsAccuracyUnit.value}`
 })
 
-const batteryIconClass = computed(() => {
-  if (batteryLevel.value > 50) return 'battery-high'
-  if (batteryLevel.value > 20) return 'battery-medium'
-  return 'battery-low'
-})
-
-const batteryBarClass = computed(() => {
-  if (batteryLevel.value > 50) return 'battery-good'
-  if (batteryLevel.value > 20) return 'battery-warning'
-  return 'battery-critical'
-})
-
-const batteryLevelDisplay = computed(() => batteryLevel.value.toFixed(1))
-const batteryVoltageDisplay = computed(() => batteryVoltage.value.toFixed(1))
+const batteryLevelDisplay = computed(() => (batteryLevel.value === null ? '--' : batteryLevel.value.toFixed(1)))
+const batteryVoltageDisplay = computed(() => (batteryVoltage.value === null ? '--' : batteryVoltage.value.toFixed(1)))
 const batteryCurrentDisplay = computed(() => {
   if (batteryCurrent.value === null || Number.isNaN(batteryCurrent.value)) return '--'
   const val = batteryCurrent.value
@@ -297,71 +277,78 @@ const batteryPowerDisplay = computed(() => {
 })
 const batteryChargeStateDisplay = computed(() => batteryChargeState.value ? batteryChargeState.value.toUpperCase() : 'UNKNOWN')
 
-const solarVoltageDisplay = computed(() => {
-  if (solarVoltage.value === null) return '--'
-  return solarVoltage.value.toFixed(1)
-})
-
-const solarCurrentDisplay = computed(() => {
-  if (solarCurrent.value === null) return '--'
-  const val = Math.abs(solarCurrent.value)
-  return val.toFixed(2)
-})
-
-const solarPowerDisplay = computed(() => {
-  if (solarPower.value === null) return '--'
-  const value = Math.abs(solarPower.value)
-  return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1)
-})
-
-const solarYieldTodayDisplay = computed(() => {
-  if (solarYieldTodayWh.value === null) return '--'
-  const v = Math.max(0, solarYieldTodayWh.value)
-  return v >= 1000 ? v.toFixed(0) : v.toFixed(0)
-})
-
-const loadStateDisplay = computed(() => {
-  if (!loadState.value) return 'UNKNOWN'
-  const s = loadState.value.toLowerCase()
-  if (s === 'on' || s === 'enabled' || s === 'active') return 'ON'
-  if (s === 'off' || s === 'disabled') return 'OFF'
-  return loadState.value.toUpperCase()
-})
-
-const loadCurrentDisplay = computed(() => {
-  if (loadCurrent.value === null) return '--'
-  return Math.abs(loadCurrent.value).toFixed(2)
-})
-
-const loadPowerDisplay = computed(() => {
-  if (loadPower.value === null) return '--'
-  const v = Math.abs(loadPower.value)
-  return v >= 100 ? v.toFixed(0) : v.toFixed(1)
-})
-
-const solarStatus = computed(() => {
-  const value = solarPower.value
-  if (value === null) return 'NO DATA'
-  if (value > 150) return 'PEAK OUTPUT'
-  if (value > 50) return 'HARVESTING'
-  if (value > 5) return 'TRICKLE'
-  if (value > 0.5) return 'IDLE'
-  return 'DARK'
-})
-
-const solarStatusClass = computed(() => {
-  switch (solarStatus.value) {
-    case 'PEAK OUTPUT':
-    case 'HARVESTING':
-      return 'status-active'
-    case 'TRICKLE':
-    case 'IDLE':
-      return 'status-warning'
-    case 'DARK':
-      return 'status-error'
-    default:
-      return 'status-unknown'
+// --- what the battery card may claim about its own reading ---------------------
+// GET /power/channels says whether channel 3 is measured, simulated or unavailable,
+// and how old the last read is. The numbers still come from the telemetry feeds.
+const power = usePowerStore()
+const batteryReading = computed<BatteryReading>(() => {
+  const channel = power.battery
+  const haveNumbers = batteryVoltage.value !== null
+  if (channel?.state === 'unavailable') {
+    return {
+      available: false,
+      tone: 'unknown',
+      text: 'Unavailable',
+      held: false,
+      detail: channel.detail ?? 'The power sensor reported no reading and gave no reason.',
+    }
   }
+  if (channel && (channel.state === 'real' || channel.state === 'simulated')) {
+    if (!haveNumbers) {
+      return {
+        available: false,
+        tone: 'unknown',
+        text: 'No data',
+        held: false,
+        detail: 'The power sensor reports a reading, but none has reached this page yet.',
+      }
+    }
+    const view = powerChannelView(channel, power.receivedAgeS ?? 0, power.data?.simulated === true)
+    const held = view.stale || batteryHeld.value === true
+    const age = batteryHeldAgeS.value ?? view.ageS
+    return {
+      available: true,
+      tone: held && view.tone === 'ok' ? 'warn' : view.tone,
+      text: held && view.tone === 'ok' ? 'Held' : view.text,
+      held,
+      detail: held ? `Held last reading, ${age === null ? 'age unknown' : `${age.toFixed(0)} s old`}. The last power read failed or stopped; it is not live.` : null,
+    }
+  }
+  // Channel status not known: not loaded yet, or the request failed.
+  if (!haveNumbers) {
+    return {
+      available: false,
+      tone: 'unknown',
+      text: 'No data',
+      held: false,
+      detail: power.error ? power.error.text : 'Waiting for the first power reading.',
+    }
+  }
+  return {
+    available: true,
+    tone: 'unknown',
+    text: 'Status unknown',
+    held: false,
+    detail: power.error ? `Could not confirm this reading is live. ${power.error.text}` : 'Not yet confirmed as live.',
+  }
+})
+
+// The battery card is not shown on the tractor platform; do not poll for it there.
+let stopPowerWatch: (() => void) | null = null
+watch(
+  () => platform.value !== 'tractor',
+  (needed) => {
+    if (needed && !stopPowerWatch) stopPowerWatch = power.watch()
+    if (!needed && stopPowerWatch) {
+      stopPowerWatch()
+      stopPowerWatch = null
+    }
+  },
+  { immediate: true }
+)
+onUnmounted(() => {
+  stopPowerWatch?.()
+  stopPowerWatch = null
 })
 
 const speedTrendClass = computed(() => (speedTrend.value > 0 ? 'trend-up' : speedTrend.value < 0 ? 'trend-down' : 'trend-stable'))
@@ -506,226 +493,30 @@ const estimateBatteryFromVoltage = (voltage: unknown): number | null => {
   return Number.isFinite(pct) ? Number(pct.toFixed(1)) : null
 }
 
-const applySolarMetrics = (payload: any) => {
-  if (payload === null || payload === undefined) return
-
-  if (typeof payload === 'number' || typeof payload === 'string') {
-    const numeric = coerceFiniteNumber(payload)
-    if (numeric !== undefined) {
-      solarVoltage.value = numeric
-    }
-    return
-  }
-
-  const sources: any[] = []
-  if (payload && typeof payload === 'object') {
-    const powerBlock = typeof payload.power === 'object' ? payload.power : undefined
-    if (powerBlock && typeof powerBlock.solar === 'object') {
-      sources.push(powerBlock.solar)
-    }
-    if (typeof payload.solar === 'object') {
-      sources.push(payload.solar)
-    }
-    if (powerBlock) {
-      sources.push(powerBlock)
-    }
-    sources.push(payload)
-  }
-
-  let voltageValue: number | undefined
-  let currentValue: number | undefined
-  let powerValue: number | undefined
-  let yieldTodayValue: number | undefined
-  let voltageExplicitNull = false
-  let currentExplicitNull = false
-  let powerExplicitNull = false
-
-  const extractMetric = (candidate: unknown, markNull: () => void): number | undefined => {
-    if (candidate === null) {
-      markNull()
-      return undefined
-    }
-    return coerceFiniteNumber(candidate)
-  }
-
-  for (const source of sources) {
-    if (!source || typeof source !== 'object') continue
-
-    if (voltageValue === undefined) {
-      const voltageCandidates = [
-        (source as any).voltage,
-        (source as any).solar_voltage,
-        (source as any).panel_voltage,
-        (source as any).input_voltage,
-        (source as any).solar_input_voltage,
-      ]
-      for (const candidate of voltageCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          voltageExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          voltageValue = numeric
-          break
-        }
-      }
-    }
-
-    if (currentValue === undefined) {
-      const currentCandidates = [
-        (source as any).current,
-        (source as any).solar_current,
-        (source as any).panel_current,
-        (source as any).input_current,
-        (source as any).solar_input_current,
-      ]
-      for (const candidate of currentCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          currentExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          currentValue = numeric
-          break
-        }
-      }
-    }
-
-    if (powerValue === undefined) {
-      const powerCandidates = [
-        (source as any).power,
-        (source as any).solar_power,
-        (source as any).power_w,
-        (source as any).watts,
-      ]
-      for (const candidate of powerCandidates) {
-        const numeric = extractMetric(candidate, () => {
-          powerExplicitNull = true
-        })
-        if (numeric !== undefined) {
-          powerValue = numeric
-          break
-        }
-      }
-    }
-
-    if (yieldTodayValue === undefined) {
-      const yieldCandidates = [
-        (source as any).solar_yield_today_wh,
-        (source as any).yield_today_wh,
-        (source as any).yield_today,
-      ]
-      for (const candidate of yieldCandidates) {
-        const numeric = extractMetric(candidate, () => {})
-        if (numeric !== undefined) {
-          // Assume values <= 10 are kWh and convert to Wh
-          yieldTodayValue = numeric <= 10 ? numeric * 1000 : numeric
-          break
-        }
-      }
-    }
-  }
-
-  if (voltageValue !== undefined) {
-    solarVoltage.value = voltageValue
-  } else if (voltageExplicitNull) {
-    solarVoltage.value = null
-  }
-
-  if (currentValue !== undefined) {
-    solarCurrent.value = Math.abs(currentValue)
-  } else if (currentExplicitNull) {
-    solarCurrent.value = null
-  }
-
-  if (powerValue === undefined && voltageValue !== undefined && currentValue !== undefined) {
-    powerValue = voltageValue * currentValue
-  }
-
-  // If voltage is missing but we have current and power, derive V = P / I
-  if (
-    voltageValue === undefined &&
-    powerValue !== undefined &&
-    currentValue !== undefined &&
-    Math.abs(currentValue) > 1e-6
-  ) {
-    voltageValue = powerValue / currentValue
-  }
-
-  if (powerValue !== undefined) {
-    solarPower.value = Math.abs(powerValue)
-  } else if (powerExplicitNull) {
-    solarPower.value = null
-  }
-
-  if (yieldTodayValue !== undefined) {
-    solarYieldTodayWh.value = Math.max(0, yieldTodayValue)
-  }
-}
-
+// The two shapes the backend sends, nothing else (websocket_hub.py
+// `telemetry.power`, api/dashboard.py `/dashboard/telemetry`):
+//   battery: { percentage, voltage, current, power, charging_state }
+//   power:   { battery_voltage, battery_current, battery_power, timestamp }
+// The INA3221 reads the battery on channel 3; no other channel, and no solar or
+// charger figure, is reported.
 const applyBatteryMetrics = (payload: any) => {
-  if (payload === null || payload === undefined) return
-  if (typeof payload === 'number') {
-    const estimated = estimateBatteryFromVoltage(payload)
-    if (estimated !== null) {
-      batteryLevel.value = Math.max(0, Math.min(100, estimated))
-    }
-    batteryVoltage.value = payload
-    return
-  }
-  if (typeof payload === 'string') {
-    const numeric = coerceFiniteNumber(payload)
-    if (numeric !== undefined) {
-      const estimated = estimateBatteryFromVoltage(numeric)
-      if (estimated !== null) {
-        batteryLevel.value = Math.max(0, Math.min(100, estimated))
-      }
-      batteryVoltage.value = numeric
-    }
-    return
-  }
-  if (typeof payload !== 'object') return
-  const battery = payload?.battery ?? payload?.power?.battery ?? payload
-  const percentCandidates = [
-    battery?.percentage,
-    battery?.soc,
-    battery?.soc_percent,
-    battery?.percent,
-    battery?.charge_percent,
-    battery?.level,
-    payload?.battery_percentage,
-    payload?.battery_soc_percent,
-    payload?.power?.battery_percentage,
-    payload?.power?.battery_soc_percent,
-  ]
-  const voltageCandidates = [
-    battery?.voltage,
-    battery?.battery_voltage,
-    battery?.pack_voltage,
-    payload?.battery_voltage,
-    payload?.power?.battery_voltage,
-  ]
-  const currentCandidates = [
-    battery?.current,
-    payload?.battery_current,
-    payload?.power?.battery_current,
-  ]
-  const powerCandidates = [
-    battery?.power,
-    payload?.battery_power,
-    payload?.power?.battery_power,
-  ]
-  const chargeStateCandidates = [
-    battery?.charging_state,
-    battery?.state,
-    payload?.battery_charging_state,
-    payload?.power?.battery_charging_state,
-  ]
+  if (payload === null || typeof payload !== 'object') return
+  const battery = payload.battery
+  const power = payload.power
+  const percentCandidates = [battery?.percentage]
+  const voltageCandidates = [battery?.voltage, power?.battery_voltage]
+  const currentCandidates = [battery?.current, power?.battery_current]
+  const powerCandidates = [battery?.power, power?.battery_power]
+  const chargeStateCandidates = [battery?.charging_state]
 
   let percent = percentCandidates
     .map((value) => coerceFiniteNumber(value))
     .find((value) => value !== undefined)
+  // The INA3221 sits on the battery, so a bus voltage of 0 V (or less) is "no reading",
+  // which the backend writes as 0.0 when the sensor has not answered. Not a flat battery.
   const voltage = voltageCandidates
     .map((value) => coerceFiniteNumber(value))
-    .find((value) => value !== undefined)
+    .find((value) => value !== undefined && value > 0)
   const cur = currentCandidates
     .map((value) => coerceFiniteNumber(value))
     .find((value) => value !== undefined)
@@ -735,6 +526,10 @@ const applyBatteryMetrics = (payload: any) => {
   const chg = chargeStateCandidates
     .map((v) => (typeof v === 'string' ? v : null))
     .find((v) => v !== undefined && v !== null) as string | undefined
+  if (typeof battery?.stale === 'boolean') batteryHeld.value = battery.stale
+  const heldAge = coerceFiniteNumber(battery?.age_s ?? power?.age_s)
+  if (heldAge !== undefined) batteryHeldAgeS.value = heldAge
+  if (voltage === undefined) percent = undefined // a percentage with no voltage behind it is the zero fill
   if ((percent === undefined || percent === null) && voltage !== undefined) {
     const estimated = estimateBatteryFromVoltage(voltage)
     if (estimated !== null) {
@@ -761,46 +556,6 @@ const applyBatteryMetrics = (payload: any) => {
     batteryChargeState.value = chg
   } else if (typeof cur === 'number') {
     batteryChargeState.value = cur > 0.05 ? 'charging' : cur < -0.05 ? 'discharging' : 'idle'
-  }
-
-  if (typeof payload === 'object') {
-    applySolarMetrics(payload)
-    // Load metrics
-    const loadSrc = payload?.load ?? payload
-    const loadCurrentCandidates = [
-      loadSrc?.current,
-      loadSrc?.load_current,
-      payload?.power?.load_current,
-    ]
-    const loadPowerCandidates = [
-      loadSrc?.power,
-      loadSrc?.load_power,
-      payload?.power?.load_power,
-    ]
-    const loadStateCandidates = [
-      loadSrc?.state,
-      loadSrc?.load_state,
-    ]
-    const lcur = loadCurrentCandidates
-      .map((v) => coerceFiniteNumber(v))
-      .find((v) => v !== undefined)
-    const lpwr = loadPowerCandidates
-      .map((v) => coerceFiniteNumber(v))
-      .find((v) => v !== undefined)
-    const lst = loadStateCandidates
-      .map((v) => (typeof v === 'string' ? v : null))
-      .find((v) => v !== undefined && v !== null) as string | undefined
-    if (lcur !== undefined) loadCurrent.value = lcur
-    if (lpwr !== undefined) {
-      loadPower.value = lpwr
-    } else if (lcur !== undefined && typeof batteryVoltage.value === 'number') {
-      loadPower.value = batteryVoltage.value * lcur
-    }
-    if (lst) {
-      loadState.value = lst
-    } else if (lcur !== undefined) {
-      loadState.value = Math.abs(lcur) > 0.05 ? 'on' : 'off'
-    }
   }
 }
 
@@ -907,13 +662,6 @@ watch(unitSystem, () => {
     gpsStatus.value = gpsAccuracySummary.value
   }
 })
-
-// NOTE: Dashboard previously had local start/pause/stop/e-stop mow controls
-// here. They were repointed to useAutonomyStore in 203c174, but no template
-// button has ever called them in this file's git history (Dashboard's only
-// <button> is the IMU calibration control) - mow control lives in
-// ControlView.vue. Removed as dead code (Tier 3.10). Do not confuse with
-// ControlView.vue's live, template-wired emergencyStop (the real E-stop path).
 
 // Utility methods
 const formatTime = (timestamp: Date) => {
@@ -1145,10 +893,10 @@ function registerTelemetrySubscriptions() {
 
   subscribe('telemetry.power', (data) => {
     applyBatteryMetrics(data)
-    const solarText = solarPowerDisplay.value === '--'
-      ? 'SOLAR --'
-      : `SOLAR ${solarPowerDisplay.value}W`
-    dataStreamText.value = `>>> POWER: ${batteryLevelDisplay.value}% | ${batteryVoltageDisplay.value}V | ${solarText}`
+    dataStreamText.value =
+      batteryVoltage.value === null
+        ? '>>> POWER: NO READING'
+        : `>>> POWER: ${batteryVoltageDisplay.value}V | EST. ${batteryLevelDisplay.value}%`
   })
 
   subscribe('telemetry.navigation', (data) => {
@@ -1181,13 +929,6 @@ function registerTelemetrySubscriptions() {
       const newSpeed = navSpeed
       speedTrend.value = speed.value > 0.1 ? ((newSpeed - speed.value) / speed.value) * 100 : 0
       speed.value = newSpeed
-    }
-  })
-
-  subscribe('telemetry.motors', (data) => {
-    if (data.motor_status) {
-      currentMode.value = data.motor_status.toUpperCase()
-      addLogEntry(`Motor status: ${data.motor_status}`, 'info')
     }
   })
 
@@ -1267,6 +1008,8 @@ function registerTelemetrySubscriptions() {
     tractorEngine.value = tractor.engine
     tractorEmergencyStopActive.value = tractor.emergency_stop_active
     tractorMoving.value = tractor.moving
+    tractorKillOutput.value =
+      typeof tractor.engine_kill_output === 'boolean' ? tractor.engine_kill_output : undefined
   })
 
   if (typeof window !== 'undefined') {
@@ -1355,7 +1098,6 @@ onMounted(async () => {
     stopCalibrationPolling()
     unsubscribe('telemetry.power')
     unsubscribe('telemetry.navigation')
-    unsubscribe('telemetry.motors')
     unsubscribe('telemetry.system')
     unsubscribe('telemetry.weather')
     unsubscribe('telemetry.environmental')
@@ -1378,20 +1120,20 @@ onMounted(async () => {
 /* 1980s Retro Dashboard Styling */
 .retro-dashboard {
   padding: 0;
-  background: #0a0a0a;
-  color: #00ffff;
-  font-family: 'Courier New', 'Consolas', monospace;
+  background: var(--surface-0);
+  color: var(--signal-cyan);
+  font-family: var(--font-mono);
   min-height: 100vh;
 }
 
 /* Retro Header */
 .retro-header {
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d1b69 30%, #8b0057 70%, #0d0d0d 100%);
+  background: linear-gradient(135deg, var(--surface-2) 0%, var(--void-violet) 30%, color-mix(in srgb, var(--reactor-magenta) 55%, var(--void-black)) 70%, var(--surface-0) 100%);
   padding: 2rem;
   margin-bottom: 2rem;
-  border: 2px solid #00ffff;
-  border-left: 5px solid #ff00ff;
-  border-right: 5px solid #ffff00;
+  border: 2px solid var(--signal-cyan);
+  border-left: 5px solid var(--reactor-magenta);
+  border-right: 5px solid var(--status-warn);
   position: relative;
   overflow: hidden;
 }
@@ -1402,8 +1144,9 @@ onMounted(async () => {
   left: -100%;
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(0, 255, 255, 0.3), rgba(255, 0, 255, 0.3), transparent);
+  background: linear-gradient(90deg, transparent, rgb(var(--cyan-rgb) / 0.3), rgb(var(--magenta-rgb) / 0.3), transparent);
   animation: scanline 4s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes scanline {
@@ -1418,14 +1161,15 @@ onMounted(async () => {
   text-transform: uppercase;
   letter-spacing: 8px;
   margin: 0 0 0.5rem 0;
-  font-family: 'Orbitron', 'Courier New', monospace;
-  background: linear-gradient(45deg, #00ffff, #ff00ff, #ffff00, #00ffff);
+  font-family: var(--font-display);
+  background: linear-gradient(45deg, var(--signal-cyan), var(--reactor-magenta), var(--status-warn), var(--signal-cyan));
   background-size: 400% 400%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   animation: titleGlow 4s ease-in-out infinite;
-  text-shadow: 0 0 30px rgba(0, 255, 255, 0.8), 0 0 60px rgba(255, 0, 255, 0.4);
+  animation-play-state: var(--ambient-motion);
+  text-shadow: 0 0 30px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 60px rgb(var(--magenta-rgb) / calc(0.4 * var(--glow-alpha)));
   position: relative;
 }
 
@@ -1435,11 +1179,12 @@ onMounted(async () => {
   top: 2px;
   left: 2px;
   z-index: -1;
-  background: linear-gradient(45deg, #ff00ff, #00ffff);
+  background: linear-gradient(45deg, var(--reactor-magenta), var(--signal-cyan));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   opacity: 0.3;
   animation: glitchShadow 5s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes glitchShadow {
@@ -1460,10 +1205,10 @@ onMounted(async () => {
   font-size: 1.1rem;
   font-weight: 600;
   letter-spacing: 4px;
-  color: #ffff00;
+  color: var(--status-warn);
   margin: 0 0 1.5rem 0;
-  font-family: 'Orbitron', 'Courier New', monospace;
-  text-shadow: 0 0 15px rgba(255, 255, 0, 0.8), 0 0 30px rgba(255, 255, 0, 0.4);
+  font-family: var(--font-display);
+  text-shadow: 0 0 15px rgb(var(--yellow-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 30px rgb(var(--yellow-rgb) / calc(0.4 * var(--glow-alpha)));
   text-transform: uppercase;
   position: relative;
 }
@@ -1476,8 +1221,9 @@ onMounted(async () => {
   transform: translateX(-50%);
   width: 200px;
   height: 2px;
-  background: linear-gradient(90deg, transparent, #ffff00, transparent);
+  background: linear-gradient(90deg, transparent, var(--status-warn), transparent);
   animation: subtitleLine 3s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes subtitleLine {
@@ -1488,16 +1234,17 @@ onMounted(async () => {
 .data-stream {
   font-size: 0.95rem;
   text-align: center;
-  color: #00ff00;
-  font-family: 'Courier New', monospace;
+  color: var(--status-ok);
+  font-family: var(--font-mono);
   font-weight: 600;
   letter-spacing: 2px;
   text-transform: uppercase;
   animation: dataStream 3s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
   position: relative;
-  background: rgba(0, 255, 0, 0.05);
+  background: rgb(var(--green-rgb) / 0.05);
   padding: 0.5rem 1rem;
-  border: 1px solid rgba(0, 255, 0, 0.3);
+  border: 1px solid rgb(var(--green-rgb) / 0.3);
   border-radius: 4px;
   backdrop-filter: blur(5px);
 }
@@ -1515,11 +1262,11 @@ onMounted(async () => {
 @keyframes dataStream {
   0%, 100% { 
     opacity: 0.8; 
-    text-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+    text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.5 * var(--glow-alpha)));
   }
   50% { 
     opacity: 1; 
-    text-shadow: 0 0 20px rgba(0, 255, 0, 0.8), 0 0 30px rgba(0, 255, 0, 0.4);
+    text-shadow: 0 0 20px rgb(var(--green-rgb) / calc(0.8 * var(--glow-alpha))), 0 0 30px rgb(var(--green-rgb) / calc(0.4 * var(--glow-alpha)));
   }
 }
 
@@ -1538,28 +1285,28 @@ onMounted(async () => {
 
 /* Retro Cards */
 .retro-card {
-  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 30%, #16213e 70%, #0a0a0a 100%);
-  border: 2px solid #00ffff;
+  background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
+  border: 2px solid var(--signal-cyan);
   border-radius: 8px;
   position: relative;
   overflow: hidden;
   backdrop-filter: blur(10px);
   box-shadow: 
-    0 8px 32px rgba(0, 255, 255, 0.3),
-    0 0 20px rgba(0, 255, 255, 0.2),
+    0 8px 32px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 0 30px rgba(0, 255, 255, 0.05);
+    inset 0 0 30px rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha)));
   transition: all 0.3s ease;
 }
 
 .retro-card:hover {
   transform: translateY(-4px);
   box-shadow: 
-    0 12px 40px rgba(0, 255, 255, 0.4),
-    0 0 30px rgba(0, 255, 255, 0.3),
+    0 12px 40px rgb(var(--cyan-rgb) / calc(0.4 * var(--glow-alpha))),
+    0 0 30px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 0 40px rgba(0, 255, 255, 0.1);
-  border-color: #00ffff;
+    inset 0 0 40px rgb(var(--cyan-rgb) / calc(0.1 * var(--glow-alpha)));
+  border-color: var(--signal-cyan);
 }
 
 .retro-card::before {
@@ -1569,8 +1316,9 @@ onMounted(async () => {
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   animation: borderScan 3s linear infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes borderScan {

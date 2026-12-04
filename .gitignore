@@ -205,6 +205,13 @@ mempalace.yaml
 entities.json
 agentdb.rvf
 agentdb.rvf.lock
+.agents/
+.ccg/
+.cline/
+.kiro/skills/
+.memdb/
+.reports/
+.swarm/
 
 # Runtime state (SQLite DB, saved configs, upload queues, PIDs)
 data/

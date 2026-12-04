@@ -102,8 +102,8 @@ log "verify"
 hailortcli --version | head -1
 ident="$(hailortcli fw-control identify)"
 echo "$ident"
-echo "$ident" | grep -q "Firmware Version: $VER" || die "firmware did not switch to $VER"
-ldd /usr/local/bin/hailortcli | grep -q "libhailort.so.$VER" || die "hailortcli not on $VER lib"
+grep -q "Firmware Version: $VER" <<<"$ident" || die "firmware did not switch to $VER"
+grep -q "libhailort.so.$VER" < <(ldd /usr/local/bin/hailortcli) || die "hailortcli not on $VER lib"
 su_ dmesg | grep -i hailo | tail -10 || true
 
 # Copy pi_install_hailo_python.sh next to this script. A failure here must not

@@ -1,5 +1,5 @@
 [Unit]
-Description=LawnBerry Pi v2 Backend API Service
+Description=LawnBerry Pi Backend API Service
 Documentation=https://github.com/acredsfan/lawnberry_pi
 After=network-online.target
 Wants=network-online.target
@@ -7,33 +7,55 @@ Requires=lawnberry-database.service
 
 [Service]
 Type=exec
-User=pi
-Group=pi
-WorkingDirectory=/apps/lawnberry-pi
-Environment=PYTHONPATH=/apps/lawnberry-pi
+User=@LB_USER@
+Group=@LB_GROUP@
+WorkingDirectory=@LB_ROOT@
+Environment=PYTHONPATH=@LB_ROOT@
 Environment=LAWNBERRY_ENV=production
-Environment=LAWNBERRY_CONFIG_DIR=/apps/lawnberry-pi/config
-Environment=LAWNBERRY_LOG_DIR=/apps/lawnberry-pi/logs
-Environment=LAWNBERRY_DATA_DIR=/apps/lawnberry-pi/data
+Environment=LAWNBERRY_CONFIG_DIR=@LB_ROOT@/config
+Environment=LAWNBERRY_LOG_DIR=@LB_ROOT@/logs
+Environment=LAWNBERRY_DATA_DIR=@LB_ROOT@/data
 Environment=SIM_MODE=0
 Environment=PYTHONUNBUFFERED=1
 # Auth disabled project-wide (LAN-only single-operator deployment, no
 # internet exposure): login, operator-auth-gated writes, and the manual
 # control unlock step are all bypassed. See api/deps.py::require_operator_auth
-# and api/routers/auth.py's manual-unlock handlers.
+# and api/routers/auth.py's manual-unlock handlers. Whether auth is turned on is owner decision
+# D-15 (open). @LB_ROOT@/.env (EnvironmentFile below) overrides this line. While the effective
+# value is not 1, systemd/install_services.sh does not ask for an operator credential; when it is
+# 1 the installer refuses to finish until LAWN_BERRY_OPERATOR_CREDENTIAL in @LB_ROOT@/.env is set
+# (>= 12 characters, not a known default). It always generates the persistent
+# LAWN_BERRY_AUTH_SECRET (token signing key) there.
 Environment=OPERATOR_AUTH_REQUIRED=0
+# Forwarders whose X-Forwarded-For is believed, ADDRESS=SHAPE (docs/authentication-config.md):
+# 127.0.0.2 is the web UI server (it connects from there, BACKEND_SOURCE_ADDRESS, and replaces the
+# header with exactly ONE hop: single); 127.0.0.3 is the repo's nginx (proxy_bind, appends the
+# address it saw: last). The loopback as a whole is NOT trusted: a tunnel agent, ssh -R or socat
+# connects from 127.0.0.1 and could let its client choose its identity. An invalid value trusts
+# nobody (ERROR at start-up). uvicorn's own proxy handling is off (--no-proxy-headers below): it
+# believes any X-Forwarded-For string from FORWARDED_ALLOW_IPS before this list is consulted.
+Environment=LAWN_BERRY_TRUSTED_PROXIES=127.0.0.2=single,127.0.0.3=last
 # Auto-upload recorded mowing sessions to the Thor training server.
 # Set THOR_UPLOAD_ENABLED=1 and THOR_BASE_URL to Thor's receiver (host:port).
 Environment=THOR_UPLOAD_ENABLED=0
 Environment=THOR_BASE_URL=http://192.168.1.64:15454
 # Load runtime secrets and configuration (e.g., NTRIP_*) from .env if present
-EnvironmentFile=-/apps/lawnberry-pi/.env
+EnvironmentFile=-@LB_ROOT@/.env
 
 # Main service command
-ExecStart=/apps/lawnberry-pi/.venv/bin/uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --workers 1
+# Connection limits (docs/deployment-guide.md, "Connection limits and the E-stop"): --http reaps
+# sockets that never send a request, caps open connections below LimitNOFILE and keeps the E-stop
+# reachable (backend/src/core/uvicorn_protocol.py); --ws-max-size bounds one WebSocket frame;
+# --limit-concurrency stays UNSET on purpose (it would answer the E-stop POST with 503).
+ExecStart=@LB_ROOT@/.venv/bin/uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --workers 1 \
+    --no-proxy-headers --http backend.src.core.uvicorn_protocol:LawnBerryHttpProtocol \
+    --ws-max-size 65536 --timeout-keep-alive 5 --backlog 128
 
-# Health checks and monitoring
-ExecReload=/bin/kill -HUP $MAINPID
+# Shutdown and monitoring
+# There is deliberately NO ExecReload: uvicorn --workers 1 exits with status 129 on SIGHUP WITHOUT
+# running the lifespan shutdown, so a `systemctl reload` skipped the shutdown that stops autonomy
+# and parks the tractor. `systemctl restart` (SIGTERM, then the lifespan shutdown) is the only way
+# to apply a change; `reload` is refused.
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=30
@@ -49,8 +71,8 @@ PrivateTmp=true
 ProtectHome=false
 ProtectSystem=strict
 # App root must be writable: lgpio creates its .lgd-nfy-* notification FIFO in the
-# process CWD; with only subdirs writable, ultrasonic GPIO init fails (ENOENT).
-ReadWritePaths=/apps/lawnberry-pi
+# process CWD; with only subdirs writable, GPIO init fails (ENOENT).
+ReadWritePaths=@LB_ROOT@
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -58,6 +80,22 @@ UMask=007
 
 # Hardware access (required for GPIO, I2C, SPI)
 SupplementaryGroups=gpio i2c spi dialout
+
+# CAP_NET_RAW is required for the HaLow link monitor's ICMP probe.
+#
+# Without it the probe cannot open a raw socket and the link would be
+# reported DOWN permanently. It is the narrowest capability that works:
+# raw sockets cannot reconfigure the radio, so it carries none of the risk
+# that CAP_NET_ADMIN would. AmbientCapabilities (rather than the ping
+# binary's file capabilities) is what works here, because
+# NoNewPrivileges=true suppresses file capabilities on execve - verified:
+# without this grant ping exits 2 with "socket: Operation not permitted".
+#
+# CAP_NET_ADMIN is deliberately NOT granted: it would let the whole API
+# surface reconfigure the network. The privileged half of the HaLow
+# recovery ladder belongs to the root halow-link unit, not to this one.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 
 # Resource limits
 LimitNOFILE=4096

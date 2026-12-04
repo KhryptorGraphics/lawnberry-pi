@@ -1,19 +1,20 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
+  clearEmergencyStop,
+  emergencyStop as postEmergencyStop,
   getTractorState,
   tractorAuthorize,
   tractorBlade,
-  tractorClearEmergency,
-  tractorEmergencyStop,
   tractorLeftLever,
   tractorRightLever,
-  tractorStart,
   tractorStopEngine,
   tractorThrottle,
 } from '../services/api'
 import { useWebSocket } from '../services/websocket'
-import type { TractorActuatorResponse, TractorState } from '../types/control'
+import type { StarterReply, TractorActuatorResponse, TractorState } from '../types/control'
+import { useSystemStore } from './system'
+import { describeApiFailure } from '../utils/apiError'
 
 // How long to distrust incoming telemetry.tractor WS ticks after a local
 // emergency-stop/revoke: long enough to bridge an in-flight, pre-action tick
@@ -28,6 +29,10 @@ export const useTractorStore = defineStore('tractor', () => {
   const state = ref<TractorState | null>(null)
   const isLoading = ref(false)
   const error = ref<string | null>(null)
+  // Client-clock time the tractor state last arrived (a telemetry.tractor tick,
+  // whether or not the ordering guard kept it, or a REST read). This is "is the
+  // link alive", never "is it newer".
+  const lastSeenAt = ref<number | null>(null)
 
   // Ordering guard for ordinary WS ticks: only ever compares two server-issued
   // last_updated timestamps against each other, never against the client clock —
@@ -49,9 +54,14 @@ export const useTractorStore = defineStore('tractor', () => {
   /** Apply an incoming telemetry.tractor WS tick, fail-closed. */
   function applyIncomingTick(tick: TractorState | null | undefined) {
     if (!tick) return
+    lastSeenAt.value = Date.now()
     const tickTs = parseTimestamp(tick.last_updated)
     if (Number.isNaN(tickTs)) return // can't verify ordering: drop it
-    if (tickTs <= lastAppliedServerTs) return // stale/out-of-order: drop it
+    // Strictly older is stale. EQUAL is not: the backend bumps last_updated only
+    // on an actuator call, a crank end and an E-stop, so authorize/revoke and
+    // crank_elapsed_s change under an unchanged timestamp. Ticks arrive in order
+    // on one socket, so an equal-timestamp tick is the newer reading.
+    if (tickTs < lastAppliedServerTs) return
     if (Date.now() < emergencySuppressUntil) return // just issued a local e-stop/revoke: distrust all incoming ticks
     state.value = tick
     lastAppliedServerTs = tickTs
@@ -65,6 +75,7 @@ export const useTractorStore = defineStore('tractor', () => {
       // A direct REST fetch is ground truth, not a "tick" — it always wins,
       // suppress window or not, and re-anchors the ordering guard.
       state.value = result
+      lastSeenAt.value = Date.now()
       const ts = parseTimestamp(result.last_updated)
       if (!Number.isNaN(ts)) lastAppliedServerTs = ts
       return result
@@ -89,21 +100,30 @@ export const useTractorStore = defineStore('tractor', () => {
     return result
   }
 
-  async function setLeftLever(value: number) {
-    return mergeOkFields(await tractorLeftLever(value))
+  // `holdMs`: how long the mower keeps the command in force (its command deadman).
+  async function setLeftLever(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorLeftLever(value, holdMs))
   }
-  async function setRightLever(value: number) {
-    return mergeOkFields(await tractorRightLever(value))
+  async function setRightLever(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorRightLever(value, holdMs))
   }
-  async function setThrottle(value: number) {
-    return mergeOkFields(await tractorThrottle(value))
+  async function setThrottle(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorThrottle(value, holdMs))
   }
   async function setBlade(engaged: boolean) {
     return mergeOkFields(await tractorBlade(engaged))
   }
-  async function startEngine() {
-    return mergeOkFields(await tractorStart())
+  /** Fold a starter reply (start / keepalive / stop) into local state. Never on a refusal. */
+  function applyStarterReply(reply: StarterReply) {
+    if (reply.status !== 'ok' || !state.value) return
+    const s = state.value
+    if (typeof reply.cranking === 'boolean') s.cranking = reply.cranking
+    if (typeof reply.crank_id === 'number') s.crank_id = reply.crank_id
+    if (typeof reply.crank_elapsed_s === 'number') s.crank_elapsed_s = reply.crank_elapsed_s
+    if (reply.crank_end_reason !== undefined) s.crank_end_reason = reply.crank_end_reason
+    if (reply.engine) s.engine = reply.engine
   }
+  /** Marks the engine off in software; the backend has no engine-kill output. */
   async function stopEngine() {
     return mergeOkFields(await tractorStopEngine())
   }
@@ -126,24 +146,110 @@ export const useTractorStore = defineStore('tractor', () => {
     return result
   }
 
+  // --- Emergency stop: the one state owner -------------------------------
+  // The app-shell E-stop control and the Tractor page both call emergencyStop()
+  // here, which calls the single emergencyStop() in services/api.
+  //   idle     nothing in flight
+  //   sending  POST in flight
+  //   failed   the POST did not succeed: the stop is NOT confirmed
+  const estopRequest = ref<'idle' | 'sending' | 'failed'>('idle')
+  // Latch as last confirmed by the backend when no TractorState is loaded.
+  const estopFallback = ref<boolean | null>(null)
+  // The latch is set but the backend could not confirm every actuator safe: it
+  // answers HTTP 500 with a `detail` naming them. null: none, or not reported.
+  // Read from the backend's working tree; see the report. Never hidden behind "latched".
+  const estopPartial = ref<string | null>(null)
+
+  /** true latched, false clear, null not known. Never guessed. */
+  const estopLatched = computed<boolean | null>(() => {
+    if (state.value) return state.value.emergency_stop_active
+    if (estopFallback.value !== null) return estopFallback.value
+    const safety = useSystemStore().safetyState
+    if (safety === 'emergency_stop') return true
+    if (safety === 'nominal') return false
+    return null
+  })
+
+  /**
+   * A stop that has not been confirmed on every output. The HTTP state says so directly; the WebSocket
+   * payload carries the same fact only as the `stop_confirmed` interlock, so read both.
+   */
+  const stopConfirmedInterlock = computed(() =>
+    state.value?.interlocks?.find((i) => i.id === 'stop_confirmed') ?? null
+  )
+  const stopUnconfirmed = computed<boolean>(
+    () => state.value?.stop_unconfirmed === true || stopConfirmedInterlock.value?.state === 'unmet'
+  )
+  const stopUnconfirmedFor = computed<string[]>(() => state.value?.stop_unconfirmed_for ?? [])
+  const stopUnconfirmedDetail = computed<string | null>(() => stopConfirmedInterlock.value?.detail ?? null)
+
+  // What the latch and authorisation were before the first unanswered press.
+  // Taken once per burst: a second press while one is in flight must not
+  // snapshot the first press's optimistic "latched".
+  let preStop: { emergency_stop_active: boolean; authorized: boolean } | null = null
+  let stopsInFlight = 0
+  let stopSeq = 0
+
   async function emergencyStop() {
-    // Instant local write in the safe direction (stopped/unauthorized), then
-    // reconcile the rest of the fields (blade/levers/throttle) from a REST
-    // fetch once the command lands — see fetchState()'s ground-truth note.
+    const seq = ++stopSeq
+    stopsInFlight++
+    estopRequest.value = 'sending'
     if (state.value) {
+      if (!preStop) {
+        preStop = {
+          emergency_stop_active: state.value.emergency_stop_active,
+          authorized: state.value.authorized,
+        }
+      }
+      // Lock the local controls at once (safe direction). This is not shown as
+      // a confirmed latch: estopRequest stays 'sending' until the backend answers.
       state.value.emergency_stop_active = true
       state.value.authorized = false
     }
     emergencySuppressUntil = Date.now() + EMERGENCY_SUPPRESS_WINDOW_MS
-    const result = await tractorEmergencyStop()
-    await fetchState().catch(() => undefined)
-    return result
+    try {
+      const result = await postEmergencyStop()
+      stopsInFlight--
+      preStop = null
+      estopFallback.value = true
+      estopPartial.value = null
+      if (seq === stopSeq) estopRequest.value = 'idle'
+      await fetchState().catch(() => undefined)
+      return result
+    } catch (e) {
+      stopsInFlight--
+      // Only the last press of a burst decides: an earlier failure must not
+      // undo a later press that is still in flight or already confirmed.
+      if (seq === stopSeq && stopsInFlight === 0) {
+        // The stop did not land. Never leave a latch on screen that the backend
+        // has not confirmed: put back what we had, then ask for the truth.
+        emergencySuppressUntil = 0
+        if (preStop && state.value) {
+          state.value.emergency_stop_active = preStop.emergency_stop_active
+          state.value.authorized = preStop.authorized
+        }
+        preStop = null
+        estopRequest.value = 'failed'
+        const failure = describeApiFailure(e)
+        const partial = failure.status === 500 ? failure.detail : null
+        const truth = await fetchState().catch(() => null)
+        // The POST may have landed although its answer was lost.
+        if (truth?.emergency_stop_active && seq === stopSeq) {
+          estopRequest.value = 'idle'
+          estopPartial.value = partial // latched, but not everything is confirmed safe
+        }
+      }
+      throw e
+    }
   }
 
   async function clearEmergency() {
     // Unwinding direction: wait for real confirmation before showing "cleared".
-    const result = await tractorClearEmergency()
+    const result = await clearEmergencyStop()
     if (result.status === 'ok') {
+      estopFallback.value = false
+      estopPartial.value = null
+      estopRequest.value = 'idle'
       await fetchState().catch(() => undefined)
     }
     return result
@@ -175,17 +281,24 @@ export const useTractorStore = defineStore('tractor', () => {
     state,
     isLoading,
     error,
+    lastSeenAt,
     fetchState,
     setLeftLever,
     setRightLever,
     setThrottle,
     setBlade,
-    startEngine,
+    applyStarterReply,
     stopEngine,
     authorize,
     revoke,
     emergencyStop,
     clearEmergency,
+    estopRequest,
+    estopPartial,
+    estopLatched,
+    stopUnconfirmed,
+    stopUnconfirmedFor,
+    stopUnconfirmedDetail,
     initWebSocket,
     cleanup,
   }

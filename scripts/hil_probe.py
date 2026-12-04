@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-
 """Hardware-in-the-Loop probe script (HIL) (T122).
 
 Collects safety and system health snapshots periodically and writes CSV.
@@ -10,6 +8,8 @@ Guard rails:
 - REAL_HW only when REAL_HW=1
 - Will never enable motors or blades; RUN_ENABLE must be 1 to allow any actuation (not used)
 """
+
+from __future__ import annotations
 
 import argparse  # noqa: E402
 import csv  # noqa: E402
@@ -48,11 +48,10 @@ def probe_once(client, base_url: str) -> dict:
         pass
 
     try:
-        r = client.get(f"{base_url}/api/v2/hardware/robohat", timeout=2.0)
+        r = client.get(f"{base_url}/api/v2/tractor/state", timeout=2.0)
         if r.status_code < 400:
-            rp = r.json() or {}
-            row["safety_state"] = rp.get("safety_state")
-            row["watchdog_ms"] = rp.get("watchdog_heartbeat_ms")
+            latched = bool((r.json() or {}).get("emergency_stop_active"))
+            row["safety_state"] = "emergency_stop" if latched else "nominal"
     except Exception:
         pass
 

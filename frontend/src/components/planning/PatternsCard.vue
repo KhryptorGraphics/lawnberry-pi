@@ -1,195 +1,122 @@
 <template>
-  <div class="patterns-card">
-    <div class="card">
-      <div class="card-header">
-        <h3>Mowing Patterns</h3>
-      </div>
-      <div class="card-body">
-        <div class="patterns-grid">
-          <div
-            v-for="pattern in patterns"
-            :key="pattern.id"
-            class="pattern-card"
-            :class="{ selected: selectedPattern === pattern.id }"
-            tabindex="0"
-            role="button"
-            :aria-pressed="selectedPattern === pattern.id"
-            :aria-label="`Select ${pattern.name} pattern`"
-            @click="$emit('update:selectedPattern', pattern.id)"
-            @keydown.enter="$emit('update:selectedPattern', pattern.id)"
-            @keydown.space.prevent="$emit('update:selectedPattern', pattern.id)"
-          >
-            <div class="pattern-preview">
-              <div class="pattern-visual" :class="`pattern-${pattern.id}`" />
-            </div>
-            <div class="pattern-info">
-              <h4>{{ pattern.name }}</h4>
-              <p>{{ pattern.description }}</p>
-              <div class="pattern-stats">
-                <span>Efficiency: {{ pattern.efficiency }}%</span>
-                <span>Coverage: {{ pattern.coverage }}%</span>
-              </div>
-            </div>
-          </div>
+  <section class="t-panel patterns-card" aria-labelledby="patterns-title" data-testid="patterns-card">
+    <header class="t-panel__head">
+      <h3 id="patterns-title" class="t-panel__title">Mowing patterns</h3>
+    </header>
+    <div class="t-panel__body">
+      <p
+        v-if="error"
+        class="t-alert"
+        data-tone="fault"
+        role="alert"
+        data-testid="patterns-error"
+      >
+        {{ error }}
+        <button type="button" class="t-btn" @click="load">Retry</button>
+      </p>
+      <p
+        v-else-if="!registry"
+        class="t-muted t-text"
+        role="status"
+        data-testid="patterns-loading"
+      >
+        Reading the planner's patterns…
+      </p>
+
+      <template v-if="registry">
+        <p v-if="registry.note" class="t-text" data-testid="patterns-note">{{ registry.note }}</p>
+        <p v-if="!registry.patterns.length" class="t-text" data-testid="patterns-empty">
+          The planner lists no patterns.
+        </p>
+
+        <div
+          v-for="p in registry.patterns"
+          :key="p.id"
+          class="t-sub"
+          :data-testid="`pattern-${p.id}`"
+        >
+          <h4 class="t-sub__title">{{ p.name }}</h4>
+          <dl class="t-kv">
+            <dt>Missions</dt>
+            <dd :data-testid="`pattern-${p.id}-missions`">
+              {{ p.used_by_missions ? 'Every mission uses this pattern.' : 'Not used by missions.' }}
+            </dd>
+            <dt>Preview</dt>
+            <dd :data-testid="`pattern-${p.id}-preview`">
+              <template v-if="canPreview(p)">Can be previewed on the Maps page.</template>
+              <NotAvailable v-else-if="!p.available" compact kind="not-available" what="Preview" :reason="p.reason || 'No reason given.'" />
+              <template v-else>The preview cannot compute this pattern.</template>
+            </dd>
+            <dt>Parameters</dt>
+            <dd>
+              <ul v-if="p.parameters.length" class="t-list">
+                <li v-for="param in p.parameters" :key="param.name">
+                  <strong>{{ param.name }}</strong> ({{ param.unit }}): {{ param.min }} to {{ param.max }},
+                  default {{ param.default }}. {{ param.description }}
+                </li>
+              </ul>
+              <span v-else class="t-muted">None.</span>
+            </dd>
+          </dl>
         </div>
-      </div>
+
+        <ul v-if="registry.unsupported_parameters.length" class="t-list t-muted" data-testid="patterns-unsupported">
+          <li v-for="u in registry.unsupported_parameters" :key="u.name">
+            Not supported by the planner: {{ u.name }} - {{ u.reason }}
+          </li>
+        </ul>
+
+        <p v-if="!registry.patterns.some(isRecordedPattern)" class="t-text" data-testid="patterns-recorded">
+          {{ RECORDED_PATH_UNAVAILABLE }}
+        </p>
+
+        <p class="t-text">
+          <router-link to="/maps" class="t-btn" data-testid="patterns-maps-link">Preview a plan on the Maps page</router-link>
+        </p>
+      </template>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
-// Presentational card for the "Patterns" tab. State/logic lives in
-// PlanningView.vue; selection is two-way via v-model:selected-pattern.
-interface MowPattern {
-  id: string
-  name: string
-  description: string
-  efficiency: number
-  coverage: number
+import NotAvailable from '@/components/ui/NotAvailable.vue'
+import { onMounted, ref } from 'vue'
+import { failureMessage } from '@/utils/apiError'
+import {
+  RECORDED_PATH_UNAVAILABLE,
+  canPreview,
+  fetchPatterns,
+  isRecordedPattern,
+  type CoveragePatterns,
+} from '@/composables/useCoveragePreview'
+
+const registry = ref<CoveragePatterns | null>(null)
+const error = ref<string | null>(null)
+
+async function load() {
+  error.value = null
+  try {
+    registry.value = await fetchPatterns()
+  } catch (e) {
+    registry.value = null
+    error.value = failureMessage(e, "Could not read the planner's patterns")
+  }
 }
 
-defineProps<{
-  patterns: MowPattern[]
-  selectedPattern: string
-}>()
-
-defineEmits<{
-  'update:selectedPattern': [id: string]
-}>()
+onMounted(load)
 </script>
 
 <style scoped>
-/*
- * Shared card-shell primitives duplicated from PlanningView.vue — see
- * JobsCard.vue for why (Vue scoped CSS only stamps the parent scope-id onto a
- * child's ROOT element). Keep in sync with PlanningView.vue and sibling cards.
- */
-.card {
-  background: var(--secondary-dark);
-  border: 1px solid var(--primary-light);
-  border-radius: 8px;
-  margin-bottom: 2rem;
+.patterns-card {
+  margin-bottom: var(--space-md);
 }
-
-.card-header {
-  background: var(--primary-dark);
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--primary-light);
-  border-radius: 8px 8px 0 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.t-sub__title {
+  text-transform: none;
 }
-
-.card-header h3 {
-  margin: 0;
-  color: var(--accent-green);
-  font-size: 1.25rem;
+.t-alert .t-btn {
+  margin-left: var(--space-sm);
 }
-
-.card-body {
-  padding: 1.5rem;
-}
-
-/* Patterns-card-specific rules (moved verbatim from PlanningView.vue). */
-.patterns-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 1rem;
-}
-
-.pattern-card {
-  background: var(--primary-dark);
-  border: 1px solid var(--primary-light);
-  border-radius: 8px;
-  padding: 1rem;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.pattern-card:hover {
-  border-color: var(--accent-green);
-}
-
-.pattern-card.selected {
-  border-color: var(--accent-green);
-  background: rgba(0, 255, 146, 0.1);
-}
-
-.pattern-card:focus-visible {
-  border-color: var(--accent-green);
-  outline: 2px solid var(--accent-green);
-  outline-offset: 2px;
-}
-
-.pattern-preview {
-  height: 100px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 1rem;
-  background: var(--secondary-dark);
-  border-radius: 4px;
-}
-
-.pattern-visual {
-  width: 60px;
-  height: 60px;
-  border-radius: 4px;
-}
-
-.pattern-parallel {
-  background: linear-gradient(to right, var(--accent-green) 0%, transparent 0%, transparent 20%, var(--accent-green) 20%, var(--accent-green) 40%, transparent 40%, transparent 60%, var(--accent-green) 60%, var(--accent-green) 80%, transparent 80%);
-}
-
-.pattern-spiral {
-  background: radial-gradient(circle, transparent 30%, var(--accent-green) 30%, var(--accent-green) 40%, transparent 40%);
-  border: 2px solid var(--accent-green);
-  border-radius: 50%;
-}
-
-.pattern-random {
-  background: var(--accent-green);
-  clip-path: polygon(20% 0%, 80% 0%, 100% 20%, 80% 40%, 100% 60%, 75% 100%, 25% 100%, 0% 80%, 20% 60%, 0% 40%);
-}
-
-.pattern-edge {
-  border: 3px solid var(--accent-green);
-  position: relative;
-}
-
-.pattern-edge::after {
-  content: '';
-  position: absolute;
-  top: 20%;
-  left: 20%;
-  right: 20%;
-  bottom: 20%;
-  background: var(--accent-green);
-  opacity: 0.5;
-}
-
-.pattern-info h4 {
-  margin: 0 0 0.5rem 0;
-  color: var(--text-color);
-}
-
-.pattern-info p {
-  font-size: 0.875rem;
-  color: var(--text-muted);
-  margin-bottom: 1rem;
-}
-
-.pattern-stats {
-  display: flex;
-  gap: 1rem;
-  font-size: 0.875rem;
-  color: var(--text-muted);
-}
-
-@media (max-width: 768px) {
-  .patterns-grid {
-    grid-template-columns: 1fr;
-  }
+.t-text .t-btn {
+  text-decoration: none;
 }
 </style>

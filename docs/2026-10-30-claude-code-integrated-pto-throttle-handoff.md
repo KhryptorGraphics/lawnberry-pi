@@ -1,4 +1,7 @@
 # Claude Code integrated handoff — Toro model 77603 throttle CAD and PTO control
+
+> **Superseded 2026-11-21 on one point:** the open question below of whether the controllers can only disable the blade clutch or can also request it ON is decided: software engages and disengages the blades. No engaging contact is designed yet; that is conflict C1, an open electrical-design item. See `docs/tractor-platform.md` ("Blade (PTO) wiring: conflict C1" and "Open decisions").
+
 Date: 2026-10-30
 Target repository: https://github.com/KhryptorGraphics/lawnberry-pi
 Read-requirements branch: `docs/2026-10-30-throttle-servo-linkage`

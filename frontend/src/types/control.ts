@@ -1,142 +1,84 @@
-// Types mirroring real backend response shapes for control/hardware/tractor/autonomy
-// endpoints. See backend/src/api/rest.py, backend/src/services/robohat_service.py,
-// backend/src/services/tractor_service.py, backend/src/models/tractor_control.py,
-// backend/src/services/autonomy_service.py, backend/src/api/routers/maintenance.py.
+// Types mirroring real backend response shapes for the tractor, autonomy and
+// maintenance endpoints. Sources of truth (read them, do not guess):
+// backend/src/api/routers/tractor.py, backend/src/services/tractor_service.py,
+// backend/src/models/tractor_control.py, backend/src/services/autonomy_service.py,
+// backend/src/api/routers/maintenance.py.
 
-// POST /control/drive, /control/emergency (declared response_model=ControlResponseV2)
-export interface ControlResponseV2 {
-  accepted: boolean
-  audit_id: string
-  result: string
-  status_reason?: string | null
-  watchdog_echo?: string | null
-  watchdog_latency_ms?: number | null
-  safety_checks: string[]
-  active_interlocks: string[]
-  remediation?: Record<string, string> | null
-  telemetry_snapshot?: Record<string, unknown> | null
-  timestamp: string
-}
-
-// POST /control/blade — no response_model; runtime-branches between these two shapes
-export interface BladeAcceptedResponse {
-  accepted: boolean
-  audit_id: string
-  result: 'accepted' | 'rejected'
-  timestamp: string
-}
-
-export interface BladeBlockedResponse {
-  accepted: false
-  audit_id: string
-  result: 'blocked'
-  status_reason: string
-  remediation_url: string
-  safety_checks: string[]
-  active_interlocks: string[]
-  timestamp: string
-}
-
-export type BladeCommandResponse = BladeAcceptedResponse | BladeBlockedResponse
-
-// POST /control/emergency-stop (general mower E-stop alias, distinct from /tractor/emergency-stop)
-export interface EmergencyStopResult {
-  emergency_stop_active: boolean
-  motors_stopped: boolean
-  blade_disabled: boolean
-  remediation: { message: string; docs_link: string }
-}
-
-// GET /hardware/robohat — loosely-typed union at the network boundary by design: the
-// dataclass-only fields are present when the service is initialized and absent from
-// the smaller "not initialized" fallback shape; the last two fields are injected by
-// the route handler on top of the dataclass.
-export interface RoboHATStatus {
-  firmware_version: string
-  uptime_seconds: number
-  watchdog_active: boolean
-  serial_connected: boolean
-  health_status: string
-  timestamp: string | null
-  watchdog_heartbeat_ms: number | null
-  safety_state: 'emergency_stop' | 'nominal'
-  last_watchdog_echo?: string | null
-  watchdog_latency_ms?: number
-  error_count?: number
-  last_error?: string | null
-  motor_controller_ok?: boolean
-  encoder_feedback_ok?: boolean
-  // Bolted on by GET /api/v2/hardware/robohat (backend/src/api/rest.py get_robohat_status)
-  // from a hardware telemetry snapshot; only present once that snapshot succeeds.
-  telemetry_source?: 'hardware' | 'simulated' | 'unknown'
-  velocity?: {
-    linear: { x: number | null; y: number | null; z: number | null }
-    angular: { x: number | null; y: number | null; z: number | null }
-  }
-  camera?: {
-    active: boolean
-    mode: string
-    fps?: number
-    frame_count?: number
-    client_count?: number
-    last_frame?: string | null
-  }
-}
-
-// Autonomy/navigation surface — autonomy_service.py methods return dict[str, Any], not
-// Pydantic models; these mirror the concrete shape each one actually returns.
+// Autonomy/navigation surface: autonomy_service.py methods return dict[str, Any], not
+// Pydantic models. `start` answers HTTP 200 with status 'rejected' (and a `detail`)
+// when the run is refused (E-stop latched); it never answers an error status.
 export interface AutonomyStartResult {
   status: 'started'
   mode: 'autonomous'
   mission_id: string
   waypoint_count: number
 }
-export interface AutonomyStopResult {
-  status: 'stopped'
-  mode: 'idle'
+export interface AutonomyRejected {
+  status: 'rejected'
+  mode: string
   mission_id: string | null
+  detail: string
 }
-export interface AutonomyPauseResult {
-  status: 'idle' | 'paused'
-  mode: 'idle' | 'paused'
-  mission_id: string | null
+/** pause / resume / stop / start, as autonomy_service answers them. */
+export interface AutonomyResult {
+  status: string
+  mode?: string
+  mission_id?: string | null
+  detail?: string | null
+  waypoint_count?: number
 }
-export interface AutonomyResumeResult {
-  status: 'idle' | 'running'
-  mode: 'idle' | 'autonomous'
-  mission_id: string | null
-}
-export interface AutonomyReturnResult {
-  status: 'returning' | 'error'
-  mode: 'return_home' | 'idle'
-  mission_id: string | null
-  detail: string | null
-}
-export interface AutonomyStatusResult {
-  mode: 'autonomous' | 'paused' | 'idle'
-  active: boolean
-  mission_id: string | null
-  mission_status: string | null
-  completion_percentage: number
-}
-// POST /control/mode — delegates to the autonomy service then overwrites `mode`
-export type ControlModeResult = { status: string; mode: 'manual' | 'autonomous' | 'idle' } & Record<
-  string,
-  unknown
->
 
-// 50" zero-turn mower platform: twin-lever hydrostatic drive (two servos
-// actuate the mower's existing drive levers), engine stays stock.
+// Zero-turn mower: twin-lever hydrostatic drive (two servos push the mower's
+// existing drive levers), the engine stays stock.
 export type EngineState = 'off' | 'starting' | 'running'
 
-// GET /tractor/state — Pydantic model, serialized 1:1 via model_dump(mode="json").
-// engine_running/moving/reversing are @computed_field properties (derived
-// server-side, not independently settable); enabled reflects
-// TractorControlService.enabled (fixed at backend process start from
-// config/tractor.yaml, not live-repolled). left_lever/right_lever: -1 (full
-// reverse) .. 0 (neutral/stopped) .. +1 (full forward), one per drive wheel.
-// reversing is true only when BOTH levers are negative — a single lever
-// negative is a routine pivot turn, not reverse.
+/** Why the starter relay last dropped (TractorState.crank_end_reason). */
+export type CrankEndReason =
+  | 'released'
+  | 'keepalive_timeout'
+  | 'max_time'
+  | 'emergency_stop'
+  | 'interlock'
+  | 'stop_engine'
+  // Added by the backend (06-backend-state-additions.md section 2).
+  | 'too_short'
+  | 'revoked'
+  | 'shutdown'
+
+// GET /tractor/state: a Pydantic model serialised 1:1 via model_dump(mode="json").
+// engine_running / moving / reversing are computed fields (derived server-side).
+// `enabled` is fixed at backend start from config/tractor.yaml. left_lever /
+// right_lever run -1 (full reverse) .. 0 (neutral) .. +1 (full forward).
+// Reverse is BOTH levers negative; one lever negative is a pivot turn.
+// There is NO engine-run sensor: `engine === 'running'` is assumed from the
+// operator releasing the starter, it is never measured.
+// last_updated is bumped only by an accepted/rejected actuator call, a crank
+// end and an E-stop; authorize/revoke and crank_elapsed_s change without it.
+/** The engine mark without the claim (06-backend-state-additions.md section 1). */
+export type EngineMark = 'off' | 'cranking' | 'assumed_running'
+
+/** One gate the backend enforces. `inactive` gates nothing: not working, or off in config. */
+export interface TractorInterlockItem {
+  id: string
+  label: string
+  state: 'met' | 'unmet' | 'inactive'
+  met: boolean
+  /** Commands refused while unmet: levers, throttle, blade_on, starter, authorize, clear_emergency. */
+  blocks: string[]
+  detail: string
+}
+
+/** Roll and pitch as the tilt cutoff sees them. Values are null, never 0.0, when there is no reading. */
+export interface TiltStatus {
+  source: 'real' | 'simulated' | 'unavailable'
+  roll_deg: number | null
+  pitch_deg: number | null
+  limit_deg: number | null
+  age_s: number | null
+  tilt_protection_active: boolean
+  detail: string | null
+}
+
 export interface TractorState {
   left_lever: number
   right_lever: number
@@ -147,19 +89,59 @@ export interface TractorState {
   emergency_stop_active: boolean
   authorized: boolean
   interlock_reason: string | null
+  cranking: boolean
+  crank_id: number
+  crank_elapsed_s: number
+  last_crank_s: number | null
+  crank_end_reason: CrankEndReason | null
   last_updated: string
   engine_running: boolean
   moving: boolean
   reversing: boolean
+  // Backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md).
+  // Optional: an older backend does not send them, and every consumer has a
+  // fallback (client-derived interlocks, the safety chain's own roll and pitch).
+  interlocks?: TractorInterlockItem[]
+  tilt?: TiltStatus
+  tilt_protection_active?: boolean
+  engine_state?: EngineMark
+  /** Always false: nothing measures whether the engine runs. */
+  engine_run_sensor?: boolean
+  /** Always false: nothing can stop the engine from software. */
+  engine_kill_output?: boolean
+  min_crank_s?: number
+  max_crank_s?: number
+  keepalive_timeout_s?: number
+  rest_s?: number
+  rest_remaining_s?: number
+  /** GET /tractor/state only: a stop could not confirm every output (the `stop_confirmed` interlock). */
+  stop_unconfirmed?: boolean
+  /** The outputs that are not confirmed safe, e.g. ["left_lever"]. */
+  stop_unconfirmed_for?: string[]
 }
 
-// POST /tractor/{left-lever,right-lever,throttle,blade,starter,stop-engine,
-// emergency-stop,clear-emergency} — all follow tractor_service.py's _reject/_ok pattern
+// POST /tractor/{left-lever,right-lever,throttle,blade,stop-engine,emergency-stop,
+// clear-emergency}: tractor_service.py's _reject/_ok pattern. A rejection is HTTP 200.
 export type TractorActuatorResponse =
   | { status: 'rejected'; reason: string }
   | ({ status: 'ok' } & Record<string, unknown>)
 
-// POST /tractor/authorize, /tractor/revoke — ad-hoc literals, not from the service layer
+// POST /tractor/starter/{start,keepalive,stop}. HTTP 200 for every answer except
+// 503 (platform disabled) and 401 (operator auth). `start` refused by an interlock
+// answers only {status:'rejected', reason}; keepalive's 'not cranking' carries the rest.
+export interface StarterReply {
+  status: 'ok' | 'rejected'
+  reason?: string
+  cranking?: boolean
+  crank_id?: number
+  crank_elapsed_s?: number
+  crank_end_reason?: CrankEndReason | null
+  engine?: EngineState
+  max_crank_s?: number
+  keepalive_timeout_s?: number
+}
+
+// POST /tractor/authorize, /tractor/revoke: ad-hoc literals, not from the service layer
 export interface TractorAuthResult {
   status: 'authorized' | 'revoked'
 }

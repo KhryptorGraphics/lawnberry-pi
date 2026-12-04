@@ -1,5 +1,7 @@
 # GPS RTK with NTRIP Configuration Guide
 
+> **Superseded 2026-11-21 on one point:** this guide was written for the u-blox ZED-F9P (USB, configured with u-center). The mower's receiver is the **Quectel LC29H-DA** on UART (`/dev/ttyAMA0`, 115200 baud). The u-center steps and the ZED-F9P device paths do not apply to the LC29H-DA; the Pi-forwarded NTRIP settings (`.env`, `config/hardware.yaml`) and the verification steps are the parts in use.
+
 This guide provides complete instructions for configuring the u-blox ZED-F9P GPS receiver with NTRIP corrections for centimeter-level RTK positioning on LawnBerry Pi v2.
 
 ## Table of Contents
@@ -1121,3 +1123,93 @@ If you encounter issues not covered in this guide:
 **Last Updated:** 2025-10-24  
 **Document Version:** 1.0  
 **Compatible with:** LawnBerry Pi v2, u-blox ZED-F9P
+
+## Deployed Pi 5: who owns the receiver's serial port (2026-11-22)
+
+On the deployed Pi the corrections do not go through the backend's `NtripForwarder`. Three system
+services (outside this repository, in `/etc/systemd/system`) carry the data, and exactly one
+process may hold `/dev/ttyAMA0`:
+
+| Unit | Does |
+|---|---|
+| `rtk-gps-bridge.service` | the only owner of `/dev/ttyAMA0`. `str2str` serves the receiver's NMEA on TCP 5015 and relays anything arriving on TCP 5016 (localhost only) back to the receiver (`-b 2`) |
+| `rtk-corrections.service` | `str2str` pulls RTCM from the NTRIP caster in `/etc/default/rtk-ntrip` and sends it to TCP 5016 |
+| `gpsd.service` | reads `tcp://127.0.0.1:5015` |
+
+The backend reads the same feed through a drop-in,
+`/etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf`:
+`Environment=GPS_DEVICE=socket://127.0.0.1:5015`. With a URL set, the GPS driver never opens the raw
+port.
+
+Before this, the corrections service and the backend each opened the UART as well. A second reader
+on a serial port takes bytes from the first: about half of the NMEA lines failed their checksum and
+the backend's fix flapped between RTK fixed and nothing. Measured on the bench after the change:
+99 % of lines valid, GGA quality 4 (RTK fixed), correction age 1 to 2 s, caster mountpoint 73 km
+away. Not driven in the field.
+
+Do not set `NTRIP_*` for the backend on this Pi: its forwarder would open the UART again.
+The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-units` on the Pi.
+
+## How the backend reads the feed: one reader, one complete fix per epoch (2026-11-22)
+
+With the port contention gone the dashboard still showed `rtk_status: null, satellites: null`
+on most polls while the receiver sat at RTK fixed. Measured on the Pi against a clean feed:
+
+| What one read returned | 15 polls of `/api/v2/sensors/gps/rtk/diagnostics` |
+|---|---|
+| the GGA: RTK_FIXED, 28-30 satellites, 0.03 m | 2 |
+| the RMC alone: a position, no fix quality, no satellites, no accuracy | 10 |
+| gpsd's TPV: a position, `accuracy == hdop` about 9 m, no RTK status | 3 |
+
+Cause: each read took lines from the socket until the first sentence carrying a position and
+returned that. The receiver sends `GGA, RMC, GLL, VTG, GSA x5, GSV...` once a second, so the read
+after a GGA got the RMC that follows it (position only), and a read that found neither within its
+0.75 s window fell back to gpsd, which has no RTK status. Every caller (the 5 Hz telemetry loop,
+the dashboard route, the RTK diagnostics route) took its turn, and each call blocked the event
+loop while it waited on the socket.
+
+Now (`backend/src/drivers/sensors/nmea_feed.py`, `gps_driver.py`):
+
+- One thread per GPS port, shared by every `GPSDriver` in the process, reads the feed
+  continuously. Nothing else reads the port. (A network feed is shared whatever module type a
+  driver was built for. On a raw serial port, drivers of different module types - the hub's and
+  a bare `SensorManager()`, which defaults to NEO8M - still get a reader each: one more reason
+  to use the bridge.)
+- A fix is published only when it has its GGA: GGA + RMC of the same UTC time, plus that epoch's
+  GST when the receiver sends one (the LC29H feed does not). RTK status is the GGA quality field of
+  that epoch. An RMC alone is never a fix. A GGA with quality 0 is published as `NO_FIX` with no
+  position.
+- Lines with a bad checksum are dropped and counted; they cannot blank the fix.
+- Consumers get the latest fix with its age (`age_s`). Older than 2 s (`GPS_STALE_S`) it is not
+  handed out at all: the position reads null and telemetry `position` carries
+  `fix_state: "stale"`, `stale: true` and the age. `fix_state` is otherwise `fresh`,
+  `unavailable` (no fix since start) or `simulated`.
+- The port is reopened after a read error and after 5 s without a valid sentence (a restarted
+  bridge leaves a half-open socket that reads empty for ever).
+- gpsd is asked only while no NMEA port is delivering, so it can no longer replace an RTK fix.
+
+Checked against the live feed from a scratch copy on the Pi (not the running service): 344 of 344
+reads from three interfaces polling at 20 Hz, 5 Hz, 2.7 Hz and 1 Hz were RTK_FIXED with satellites
+and accuracy, with one reader thread; fix age 0 to 1.03 s. Not checked: a ZED-F9P (it speaks the
+same NMEA; there is no UBX parser in this driver and there was none before), a receiver on a raw
+serial port, and gpsd as the only source.
+
+To verify after a deploy and restart:
+
+```bash
+python3 - <<'EOF'
+import collections, json, time, urllib.request
+c = collections.Counter()
+for _ in range(40):
+    p = json.load(urllib.request.urlopen("http://127.0.0.1:8081/api/v2/dashboard/telemetry"))["position"]
+    c[(p.get("rtk_status"), p.get("satellites") is not None, p.get("accuracy"))] += 1
+    time.sleep(1)
+print(dict(c))
+EOF
+journalctl -u lawnberry-backend --since "-5 min" | grep -E "GPS (read-error|silent|no-device|no-nmea)"
+```
+
+Expected: every one of the 40 is `('RTK_FIXED', True, 0.03)` (or RTK_FLOAT / 0.2 while the
+corrections settle), none is `(None, False, None)`, and the journal shows no GPS warnings. Then
+`sudo systemctl restart rtk-gps-bridge` once: one `GPS read-error` line, and the position is back
+within a few seconds without restarting the backend.

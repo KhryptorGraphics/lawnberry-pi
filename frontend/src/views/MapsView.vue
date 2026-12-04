@@ -7,21 +7,27 @@
 
     <!-- Provider configuration and preview moved to Settings; retained settings load to drive editor tiles. -->
 
-    <!-- Boundary & Zone Editor -->
-    <div v-if="settings.provider !== 'none'" class="card">
-      <div class="card-header">
-        <h3>Boundary & Zone Editor</h3>
+    <ImageryPanel :boundary="mapStore.configuration?.boundary_zone?.polygon ?? []" />
+
+    <div class="editor-layout">
+      <!-- Boundary & Zone Editor -->
+      <div v-if="settings.provider !== 'none'" class="card">
+        <div class="card-header">
+          <h3>Boundary & Zone Editor</h3>
+        </div>
+        <div class="card-body" style="height: 1080px;">
+          <BoundaryEditor
+            ref="editorRef"
+            :map-provider="settings.provider === 'none' ? 'none' : 'osm'"
+            :map-style="settings.style === 'satellite' ? 'satellite' : settings.style === 'hybrid' ? 'hybrid' : settings.style === 'terrain' ? 'terrain' : 'standard'"
+            :pick-for-pin="pickForPin"
+            :planned-path="plannedPath"
+            @pin-picked="onPinPicked"
+          />
+        </div>
       </div>
-      <div class="card-body" style="height: 1080px;">
-        <BoundaryEditor
-          ref="editorRef"
-          :map-provider="settings.provider === 'google' ? 'google' : (settings.provider === 'osm' ? 'osm' : 'none')"
-          :map-style="settings.style === 'satellite' ? 'satellite' : settings.style === 'hybrid' ? 'hybrid' : settings.style === 'terrain' ? 'terrain' : 'standard'"
-          :google-api-key="settings.google_api_key"
-          :pick-for-pin="pickForPin"
-          @pin-picked="onPinPicked"
-        />
-      </div>
+
+      <CoveragePreviewPanel :unsaved="unsavedEdits" @path="plannedPath = $event" />
     </div>
 
     <!-- Pin & Zone Asset Management -->
@@ -155,16 +161,6 @@
             <input v-model="pinForm.name" type="text" class="form-control">
           </div>
 
-          <div class="form-group">
-            <label>Pin Type</label>
-            <select v-model="pinForm.type" class="form-control" :disabled="pinForm.isHome">
-              <option value="custom">Custom</option>
-              <option value="am_sun">AM Sun</option>
-              <option value="pm_sun">PM Sun</option>
-            </select>
-            <small v-if="!pinForm.isHome" class="form-text text-muted">Type helps categorize scheduled visits.</small>
-          </div>
-
           <div class="form-group form-switch">
             <label class="toggle-label">
               <input v-model="pinForm.isHome" type="checkbox">
@@ -261,10 +257,6 @@
             <div class="form-group">
               <label>Triggers</label>
               <label class="form-check-inline">
-                <input v-model="pinForm.schedule.triggers.needs_charge" type="checkbox">
-                Needs charge
-              </label>
-              <label class="form-check-inline">
                 <input v-model="pinForm.schedule.triggers.precipitation" type="checkbox">
                 Dry weather
               </label>
@@ -278,8 +270,6 @@
           <div class="form-group">
             <label>Description</label>
             <textarea v-model="pinForm.description" class="form-control" rows="3" />
-            <small v-if="platform === 'tractor'" class="form-text text-muted">Note: This tractor runs on a gas engine; no charging dock or Sun spots apply.</small>
-            <small v-else class="form-text text-muted">Note: This mower uses solar charging; no dock is required. Use AM/PM Sun spots for optimal charging behavior.</small>
           </div>
         </div>
         <div class="modal-footer">
@@ -328,10 +318,11 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useApiService } from '@/services/api'
 import BoundaryEditor from '@/components/map/BoundaryEditor.vue'
+import ImageryPanel from '@/components/map/ImageryPanel.vue'
+import CoveragePreviewPanel from '@/components/map/CoveragePreviewPanel.vue'
 import { useMapStore } from '@/stores/map'
 import { useToastStore } from '@/stores/toast'
 import { useConfirmStore } from '@/stores/confirm'
-import { useSystemStore } from '@/stores/system'
 import { useFocusTrap } from '@/composables/useFocusTrap'
 import type { MarkerSchedule, MapMarker, Zone } from '@/stores/map'
 
@@ -339,24 +330,23 @@ const api = useApiService()
 const mapStore = useMapStore()
 const toast = useToastStore()
 const confirmStore = useConfirmStore()
-const systemStore = useSystemStore()
-const platform = computed(() => systemStore.platform)
 const editorRef = ref<InstanceType<typeof BoundaryEditor> | null>(null)
+// The coverage preview is computed from the saved map; say so while anything is unsaved.
+const plannedPath = ref<Array<[number, number]>>([])
+const unsavedEdits = computed(() => Boolean(editorRef.value?.hasUnsavedChanges) || mapStore.hasUnsavedChanges)
 const isE2ETestMode = computed(() => typeof window !== 'undefined' && (window.location.search.includes('e2e=1') || window.location.search.includes('e2e=true')))
 
 // State
 const settings = ref({
   provider: 'osm',
-  google_api_key: '',
-  google_billing_warnings: true,
-  style: 'standard'
+  // Aerial by default (owner decision): a picture of the ground, not a road map.
+  style: 'satellite'
 })
 
 type ScheduleForm = {
   windows: Array<{ start: string; end: string }>
   days: number[]
   triggers: {
-    needs_charge: boolean
     precipitation: boolean
     manual_override: boolean
   }
@@ -366,7 +356,6 @@ const defaultScheduleForm = (): ScheduleForm => ({
   windows: [{ start: '08:00', end: '10:00' }],
   days: [],
   triggers: {
-    needs_charge: false,
     precipitation: false,
     manual_override: false
   }
@@ -383,7 +372,6 @@ const editingMarkerId = ref<string | null>(null)
 const selectedPinId = ref<string | null>(null)
 const pinForm = ref({
   name: '',
-  type: 'custom',
   icon: '📍',
   lat: 0,
   lon: 0,
@@ -416,11 +404,10 @@ function toMarkerSchedule(form: ScheduleForm): MarkerSchedule | null {
     .map(w => ({ start: w.start, end: w.end }))
   const days = Array.from(new Set(form.days)).filter(d => d >= 0 && d <= 6).sort((a, b) => a - b)
   const triggers = {
-    needs_charge: Boolean(form.triggers.needs_charge),
     precipitation: Boolean(form.triggers.precipitation),
     manual_override: Boolean(form.triggers.manual_override)
   }
-  if (!windows.length && !days.length && !triggers.needs_charge && !triggers.precipitation && !triggers.manual_override) {
+  if (!windows.length && !days.length && !triggers.precipitation && !triggers.manual_override) {
     return null
   }
   return {
@@ -440,7 +427,6 @@ function scheduleFormFromMarker(marker: MapMarker): ScheduleForm {
     : [{ start: '08:00', end: '10:00' }]
   const days = Array.isArray(schedule.days_of_week) ? [...schedule.days_of_week] : []
   const triggers = {
-    needs_charge: Boolean(schedule.triggers?.needs_charge),
     precipitation: Boolean(schedule.triggers?.precipitation),
     manual_override: Boolean(schedule.triggers?.manual_override)
   }
@@ -497,7 +483,6 @@ function summarizeSchedule(marker: MapMarker): string | null {
     if (winLbl) parts.push(winLbl)
   }
   const triggerParts: string[] = []
-  if (schedule.triggers?.needs_charge) triggerParts.push('needs charge')
   if (schedule.triggers?.precipitation) triggerParts.push('dry weather')
   if (schedule.triggers?.manual_override) triggerParts.push('manual')
   if (triggerParts.length) parts.push(triggerParts.join(', '))
@@ -509,7 +494,9 @@ async function loadSettings() {
   try {
     const response = await api.get('/api/v2/settings/maps', { headers: { 'Cache-Control': 'no-cache' } })
     const payload = response?.data && typeof response.data === 'object' ? response.data : {}
-    settings.value = { ...settings.value, ...payload }
+    // Only provider and style are used here; the stored key (a masked object) is never read.
+    if (typeof payload.provider === 'string') settings.value.provider = payload.provider
+    if (typeof payload.style === 'string') settings.value.style = payload.style
     toast.show('Map settings loaded', 'info', 2000)
   } catch (error) {
     console.error('Failed to load map settings:', error)
@@ -522,7 +509,6 @@ function addPin(_categoryId: string) {
   editingMarkerId.value = null
   pinForm.value = {
     name: '',
-    type: 'custom',
     icon: '📍',
     lat: previewLat.value,
     lon: previewLon.value,
@@ -536,10 +522,8 @@ function addPin(_categoryId: string) {
 function editMarker(m: MapMarker) {
   editingMarkerId.value = m.marker_id
   const isHome = m.marker_type === 'home' || Boolean(m.is_home)
-  const baseType = ['custom', 'am_sun', 'pm_sun'].includes(m.marker_type) ? m.marker_type : 'custom'
   pinForm.value = {
     name: m.label || '',
-    type: isHome ? 'custom' : baseType,
     icon: m.icon || iconForMarker(m.marker_type),
     lat: m.position.latitude,
     lon: m.position.longitude,
@@ -589,7 +573,7 @@ async function savePin() {
   if (pinForm.value.isHome) {
     metadata.is_home = true
   }
-  const markerType = pinForm.value.isHome ? 'home' : (pinForm.value.type as 'custom' | 'am_sun' | 'pm_sun')
+  const markerType = pinForm.value.isHome ? 'home' : 'custom'
   const label = pinForm.value.name || undefined
 
   // Snapshot so a failed save can be rolled back — updateMarker/addMarker
@@ -651,7 +635,6 @@ function closePinEditor() {
   pickForPin.value = false
   pinForm.value = {
     name: '',
-    type: 'custom',
     icon: '📍',
     lat: previewLat.value,
     lon: previewLon.value,
@@ -737,7 +720,7 @@ function displayMarkerName(marker: MapMarker) {
 }
 
 function iconForMarker(type: string) {
-  return type === 'home' ? '🏠' : type === 'am_sun' ? '☀️' : type === 'pm_sun' ? '🌅' : '📍'
+  return type === 'home' ? '🏠' : '📍'
 }
 
 async function removeMow(z: Zone) {
@@ -805,6 +788,26 @@ function editBoundaryOnMap() {
 
 .page-header {
   margin-bottom: 2rem;
+}
+
+/* The preview sits beside the map where there is room, so a changed spacing is seen on the map. */
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 2rem;
+}
+.editor-layout > .card {
+  margin-bottom: var(--space-md);
+}
+@media (min-width: 1200px) {
+  .editor-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 24rem);
+    gap: var(--space-md);
+    align-items: start;
+  }
+  .editor-layout > .card {
+    margin-bottom: 0;
+  }
 }
 
 .page-header h1 {
@@ -878,7 +881,7 @@ function editBoundaryOnMap() {
 .form-control:focus, .form-control-sm:focus {
   outline: none;
   border-color: var(--accent-green);
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .form-text {
@@ -908,12 +911,12 @@ function editBoundaryOnMap() {
 
 .btn-info {
   background: var(--info);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn-danger {
   background: var(--danger);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -987,7 +990,7 @@ function editBoundaryOnMap() {
 }
 
 .pin-item.active {
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
   border: 1px solid var(--accent-green);
 }
 
@@ -1017,7 +1020,7 @@ function editBoundaryOnMap() {
   padding: 0.1rem 0.4rem;
   margin-left: 0.5rem;
   border-radius: 999px;
-  background: rgba(0, 255, 146, 0.15);
+  background: rgb(var(--mint-rgb) / 0.15);
   color: var(--accent-green);
   font-size: 0.75rem;
   font-weight: 600;
@@ -1052,7 +1055,7 @@ function editBoundaryOnMap() {
   top: 0;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--dock-height); /* stop above the E-stop dock */
   background: rgba(0, 0, 0, 0.7);
   display: flex;
   align-items: center;
@@ -1124,7 +1127,7 @@ function editBoundaryOnMap() {
 }
 
 .day-toggle.active {
-  background: rgba(0, 255, 146, 0.15);
+  background: rgb(var(--mint-rgb) / 0.15);
   border-color: var(--accent-green);
   color: var(--accent-green);
 }
@@ -1189,7 +1192,7 @@ function editBoundaryOnMap() {
 
 .icon-button.active {
   border-color: var(--accent-green);
-  background: rgba(0, 255, 146, 0.1);
+  background: rgb(var(--mint-rgb) / 0.1);
 }
 
 @media (max-width: 768px) {

@@ -17,7 +17,19 @@
       <button class="btn btn-primary" :disabled="isLoading" @click="exportDiagnostic">Export</button>
     </div>
 
-    <p v-if="error" class="error-banner">{{ error }}</p>
+    <TiltWarning
+      class="tilt-top"
+      dialect="terminal"
+      :roll="imuOrientation?.roll_deg ?? null"
+      :pitch="imuOrientation?.pitch_deg ?? null"
+      :protection-active="tractor.state?.tilt_protection_active ?? null"
+      :backend-detail="tractor.state?.tilt?.detail ?? null"
+    />
+
+    <p v-if="error" class="error-banner" role="alert">
+      {{ error }} The last good readings stay on screen, marked by their age.
+      <button class="btn btn-secondary" type="button" :disabled="isLoading" @click="refresh">Retry</button>
+    </p>
 
     <div class="metric-grid">
       <MetricWidget
@@ -25,16 +37,18 @@
         :value="rtkFixLabel"
         icon="🛰️"
         :variant="rtkVariant"
+        v-bind="cardFreshness('gps')"
       />
-      <MetricWidget label="Satellites" :value="rtkStatus?.satellites ?? '—'" icon="📡" />
+      <MetricWidget label="Satellites" :value="rtkStatus?.satellites ?? '—'" icon="📡" v-bind="cardFreshness('gps')" />
       <MetricWidget
         label="HDOP"
         :value="hdopDisplay"
         icon="🎯"
         :variant="hdopVariant"
+        v-bind="cardFreshness('gps')"
       />
       <MetricWidget
-        label="Battery"
+        label="Battery (est. from voltage)"
         :value="batterySoc"
         unit="%"
         icon="🔋"
@@ -42,36 +56,35 @@
         :show-progress="batterySoc !== '—'"
         :max-value="100"
         progress-label="charge"
+        v-bind="cardFreshness('power')"
       />
       <MetricWidget
         label="Battery Voltage"
         :value="fmt(powerMetrics?.battery?.voltage)"
         unit="V"
         icon="⚡"
-      />
-      <MetricWidget
-        label="Solar Power"
-        :value="fmt(powerMetrics?.solar?.power)"
-        unit="W"
-        icon="☀️"
+        v-bind="cardFreshness('power')"
       />
       <MetricWidget
         label="Roll"
         :value="fmt(imuOrientation?.roll_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
       <MetricWidget
         label="Pitch"
         :value="fmt(imuOrientation?.pitch_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
       <MetricWidget
         label="Yaw"
         :value="fmt(imuOrientation?.yaw_deg)"
         unit="°"
         icon="🧭"
+        v-bind="cardFreshness('imu')"
       />
     </div>
 
@@ -80,36 +93,15 @@
       <RtkDiagnosticsPanel />
     </section>
 
-    <section v-if="imuOrientation" class="panel-section">
+    <section v-if="imuOrientation && imuOrientation.calibration !== null" class="panel-section">
       <h2>IMU calibration</h2>
       <div class="metric-grid">
         <MetricWidget
-          label="System"
-          :value="imuOrientation.calibration_sys"
+          label="Overall"
+          :value="imuOrientation.calibration"
           :max-value="3"
           show-progress
-          :variant="calVariant(imuOrientation.calibration_sys)"
-        />
-        <MetricWidget
-          label="Gyro"
-          :value="imuOrientation.calibration_gyro"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_gyro)"
-        />
-        <MetricWidget
-          label="Accel"
-          :value="imuOrientation.calibration_accel"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_accel)"
-        />
-        <MetricWidget
-          label="Mag"
-          :value="imuOrientation.calibration_mag"
-          :max-value="3"
-          show-progress
-          :variant="calVariant(imuOrientation.calibration_mag)"
+          :variant="calVariant(imuOrientation.calibration)"
         />
       </div>
     </section>
@@ -140,13 +132,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSystemStore } from '@/stores/system'
 import MetricWidget from '@/components/MetricWidget.vue'
 import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
+import TiltWarning from '@/components/TiltWarning.vue'
+import { useTractorStore } from '@/stores/tractor'
 
 const system = useSystemStore()
+// The tilt cutoff's own verdict (TractorState.tilt_protection_active) beats roll and pitch from telemetry.
+const tractor = useTractorStore()
 const {
   connectionStatus,
   isLoading,
@@ -156,7 +152,23 @@ const {
   imuOrientation,
   powerMetrics,
   hardwareStreams,
+  streamAgesS,
+  streamsLoadedAt,
 } = storeToRefs(system)
+
+// Per-card freshness: each reading is as old as its own stream was when the server answered,
+// plus the time since this page received the answer. A component with no stream is said so.
+// ponytail: 10 s is chosen, not documented; it is a few poll intervals (the page polls every 3 s).
+const CARD_STALE_S = 10
+const nowMs = ref(Date.now())
+const clock = setInterval(() => (nowMs.value = Date.now()), 1000)
+function cardFreshness(component: string): { ageS: number | null; stale: boolean; note: string | null } {
+  if (streamsLoadedAt.value === null) return { ageS: null, stale: false, note: error.value ? 'Not read' : 'Reading…' }
+  const base = streamAgesS.value[component]
+  if (base === undefined) return { ageS: null, stale: true, note: 'No stream reported' }
+  const age = base + Math.max(0, nowMs.value - streamsLoadedAt.value) / 1000
+  return { ageS: age, stale: age > CARD_STALE_S, note: null }
+}
 
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -238,6 +250,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  clearInterval(clock)
 })
 </script>
 
@@ -257,48 +270,49 @@ onUnmounted(() => {
 .panel-section h2 { font-size: 1.1rem; margin-bottom: 0.75rem; }
 .text-muted { color: var(--text-muted); }
 .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
-.badge-healthy { background: rgba(0,255,0,0.15); color: #00ff00; border: 1px solid #00ff00; text-shadow: 0 0 10px rgba(0,255,0,0.7); }
-.badge-warning { background: rgba(255,255,0,0.15); color: #ffff00; border: 1px solid #ffff00; text-shadow: 0 0 10px rgba(255,255,0,0.7); }
-.badge-critical { background: rgba(255,0,64,0.15); color: #ff0040; border: 1px solid #ff0040; text-shadow: 0 0 10px rgba(255,0,64,0.7); }
-.error-banner { background: rgba(255,0,64,0.12); color: #ff0040; border: 1px solid rgba(255,0,64,0.35); padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
+.badge-healthy { background: rgb(var(--green-rgb) / 0.15); color: var(--status-ok); border: 1px solid var(--status-ok); text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha))); }
+.badge-warning { background: rgb(var(--yellow-rgb) / 0.15); color: var(--status-warn); border: 1px solid var(--status-warn); text-shadow: 0 0 10px rgb(var(--yellow-rgb) / calc(0.7 * var(--glow-alpha))); }
+.badge-critical { background: rgb(var(--red-rgb) / 0.15); color: var(--status-fault); border: 1px solid var(--status-fault); text-shadow: 0 0 10px rgb(var(--red-rgb) / calc(0.7 * var(--glow-alpha))); }
+.error-banner { background: rgb(var(--red-rgb) / 0.12); color: var(--status-fault); border: 1px solid rgb(var(--red-rgb) / 0.35); padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
 .empty { padding: 1rem 0; }
+.tilt-top { margin-bottom: 1rem; }
 .card {
-  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 30%, #16213e 70%, #0a0a0a 100%);
-  border: 2px solid #00ffff;
+  background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
+  border: 2px solid var(--signal-cyan);
   border-radius: 8px;
   backdrop-filter: blur(10px);
-  box-shadow: 0 8px 32px rgba(0,255,255,0.3), 0 0 20px rgba(0,255,255,0.2), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 30px rgba(0,255,255,0.05);
+  box-shadow: 0 8px 32px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))), 0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 30px rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha)));
   padding: 1.5rem;
 }
 .stream-table { width: 100%; border-collapse: collapse; }
-.stream-table th, .stream-table td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid rgba(0,255,255,0.15); }
-.stream-table th { font-weight: 600; color: var(--text-muted, #6c757d); }
+.stream-table th, .stream-table td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.15); }
+.stream-table th { font-weight: 600; color: var(--text-muted); }
 .btn {
   padding: 0.75rem 1.5rem;
   border-radius: 6px;
   font-weight: 700;
   cursor: pointer;
-  background: linear-gradient(135deg, #1a1a2e, #16213e, #0f0f23);
-  border: 2px solid #00ffff;
-  color: #00ffff;
+  background: linear-gradient(135deg, var(--panel-navy-hi), var(--panel-navy), var(--panel-navy-lo));
+  border: 2px solid var(--signal-cyan);
+  color: var(--signal-cyan);
   font-family: inherit;
   text-transform: uppercase;
   letter-spacing: 2px;
   backdrop-filter: blur(10px);
-  box-shadow: 0 4px 15px rgba(0,255,255,0.2), inset 0 1px 0 rgba(255,255,255,0.1);
+  box-shadow: 0 4px 15px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))), inset 0 1px 0 rgba(255,255,255,0.1);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #00ffff, #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 20px rgba(0,255,255,0.8);
+  background: linear-gradient(135deg, var(--signal-cyan), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha)));
 }
-.btn:focus-visible { outline: 2px solid #00ff92; outline-offset: 2px; }
+.btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-secondary { border-color: var(--text-muted); color: var(--text-muted); box-shadow: none; }
 .btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--text-muted), #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 15px rgba(157,176,198,0.5);
+  background: linear-gradient(135deg, var(--text-muted), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 15px rgb(var(--ink-rgb) / 0.5);
 }
 </style>

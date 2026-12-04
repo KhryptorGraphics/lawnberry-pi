@@ -1,28 +1,42 @@
 <template>
   <div class="planning-view">
-    <div class="page-header">
+    <header class="page-header">
       <h1>Mow Planning</h1>
-      <p class="text-muted">Schedule mowing jobs, manage zones, and optimize operations</p>
-    </div>
+      <p class="text-muted">Start and track mowing jobs, and pick zones to mow.</p>
+    </header>
 
     <!-- Quick Start Actions -->
     <div class="quick-actions">
-      <button class="btn btn-primary quick-btn" :disabled="busy" @click="startQuickMow">
-        ⚡ Quick Mow
-      </button>
-      <button class="btn btn-success quick-btn" :disabled="busy" @click="openScheduleModal">
-        📅 Schedule Job
+      <button
+        class="btn btn-primary quick-btn"
+        :disabled="busy || !!startRefusal"
+        :aria-describedby="startRefusal ? 'quick-why' : undefined"
+        data-testid="quick-mow"
+        @click="startQuickMow"
+      >
+        Quick Mow
       </button>
       <button class="btn btn-info quick-btn" @click="activeTab = 'zones'">
-        🗺️ Manage Zones
+        Manage Zones
       </button>
     </div>
+    <p
+      v-if="startRefusal"
+      id="quick-why"
+      class="start-why"
+      data-testid="quick-why"
+    >
+      {{ startRefusal }}
+    </p>
 
     <!-- Planning Tabs -->
-    <div class="planning-tabs">
+    <div class="planning-tabs" role="tablist" aria-label="Planning sections">
       <button
         v-for="tab in tabs"
+        :id="`tab-${tab.id}`"
         :key="tab.id"
+        role="tab"
+        :aria-selected="activeTab === tab.id"
         :class="{ active: activeTab === tab.id }"
         class="tab-button"
         @click="activeTab = tab.id"
@@ -32,49 +46,68 @@
     </div>
 
     <!-- Current Jobs -->
-    <div v-if="activeTab === 'current'" class="tab-content">
+    <div
+      v-if="activeTab === 'current'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-current"
+    >
+      <DueCard
+        :busy="busy"
+        :start-refusal="startRefusal"
+        :jobs="jobs"
+        :zones="zones"
+        :focus-id="focusDueId"
+        @start="startDue"
+      />
       <JobsCard
         :jobs="jobs"
-        :completed-jobs="completedJobs"
-        :area-unit="areaUnit"
         :busy="busy"
+        :loaded="jobsLoaded"
+        :error="jobsError"
+        :state-note="stateNote"
+        :start-refusal="startRefusal"
+        :resume-refusal="resumeRefusal"
+        :estop-latched="tractor.estopLatched"
         :format-job-status="formatJobStatus"
         :format-date-time="formatDateTime"
-        :format-area="formatArea"
         @refresh="refreshJobs"
-        @schedule="openScheduleModal"
         @start="startJob"
         @pause="pauseJob"
         @resume="resumeJob"
-        @cancel="cancelJob"
+        @stop="stopJob"
+        @delete="deleteJob"
       />
     </div>
 
     <!-- Scheduling -->
-    <div v-if="activeTab === 'schedule'" class="tab-content">
-      <SchedulesCard
-        :schedules="schedules"
-        :busy="busy"
-        :current-weather="currentWeather"
-        :weather-class="weatherClass"
-        :weather-temperature-display="weatherTemperatureDisplay"
-        :temperature-unit="temperatureUnit"
-        :recommendation="recommendation"
-        :recommendation-class="recommendationClass"
-        :ground-class="groundClass"
-        :ground-condition="groundCondition"
-        :last-rain="lastRain"
-        :format-frequency="formatFrequency"
-        :format-date-time="formatDateTime"
-        @add="openScheduleModal"
-        @toggle="toggleSchedule"
-        @edit="editSchedule"
-        @delete="deleteSchedule"
-      />
+    <div
+      v-if="activeTab === 'schedule'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-schedule"
+    >
+      <SchedulesCard :jobs="rawJobs" :zones="zones" />
+      <WeatherCard />
+    </div>
+
+    <!-- Job history -->
+    <div
+      v-if="activeTab === 'history'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-history"
+    >
+      <HistoryCard :zones="zones" />
     </div>
 
     <!-- Zone Management -->
-    <div v-if="activeTab === 'zones'" class="tab-content">
+    <div
+      v-if="activeTab === 'zones'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-zones"
+    >
       <ZonesCard
         :zones="zones"
         :busy="busy"
@@ -94,167 +127,66 @@
     </div>
 
     <!-- Patterns -->
-    <div v-if="activeTab === 'patterns'" class="tab-content">
-      <PatternsCard
-        v-model:selected-pattern="selectedPattern"
-        :patterns="patterns"
-      />
-    </div>
-
-    <!-- Schedule Job Modal -->
-    <div v-if="showScheduleModal" class="modal-overlay" @click="closeScheduleModal">
-      <div ref="scheduleModalRef" class="modal-content" @click.stop>
-        <div class="modal-header">
-          <h3>{{ editingSchedule ? 'Edit Schedule' : 'Schedule Mowing Job' }}</h3>
-          <button class="btn btn-sm btn-secondary" aria-label="Close" @click="closeScheduleModal">✖️</button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>Job Name *</label>
-            <input
-              v-model="scheduleForm.name"
-              type="text"
-              class="form-control"
-              required
-            >
-          </div>
-
-          <div class="form-group">
-            <label>Zones to Mow</label>
-            <div class="zone-checkboxes">
-              <label v-for="zone in zones" :key="zone.id" class="checkbox-label">
-                <input
-                  v-model="scheduleForm.zones"
-                  type="checkbox"
-                  :value="zone.id"
-                >
-                {{ zone.name }}
-              </label>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label>Mowing Pattern</label>
-            <select v-model="scheduleForm.pattern" class="form-control">
-              <option v-for="pattern in patterns" :key="pattern.id" :value="pattern.id">
-                {{ pattern.name }}
-              </option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label>Schedule Type</label>
-            <select v-model="scheduleForm.type" class="form-control">
-              <option value="once">One-time job</option>
-              <option value="recurring">Recurring schedule</option>
-            </select>
-          </div>
-
-          <div v-if="scheduleForm.type === 'once'" class="form-group">
-            <label>Start Time</label>
-            <input
-              v-model="scheduleForm.startTime"
-              type="datetime-local"
-              class="form-control"
-            >
-          </div>
-
-          <div v-if="scheduleForm.type === 'recurring'" class="recurring-options">
-            <div class="form-group">
-              <label>Frequency</label>
-              <select v-model="scheduleForm.frequency" class="form-control">
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="biweekly">Every 2 weeks</option>
-                <option value="monthly">Monthly</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label>Time of Day</label>
-              <input
-                v-model="scheduleForm.timeOfDay"
-                type="time"
-                class="form-control"
-              >
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" :disabled="busy" @click="closeScheduleModal">Cancel</button>
-          <button class="btn btn-primary" :disabled="busy" @click="saveSchedule">
-            {{ busy ? 'Saving…' : (editingSchedule ? 'Update' : 'Schedule') }}
-          </button>
-        </div>
-      </div>
+    <div
+      v-if="activeTab === 'patterns'"
+      class="tab-content"
+      role="tabpanel"
+      aria-labelledby="tab-patterns"
+    >
+      <PatternsCard />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useApiService, startAutonomous } from '@/services/api'
+import { useApiService, startAutonomous, getNavigationStatus } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useMapStore } from '@/stores/map'
 import type { Zone } from '@/stores/map'
 import { useConfirmStore } from '@/stores/confirm'
 import { useToastStore } from '@/stores/toast'
-import { useFocusTrap } from '@/composables/useFocusTrap'
-import { useRouter } from 'vue-router'
+import { useTractorStore } from '@/stores/tractor'
+import { ENGINE_NOT_RUNNING_REASON, ESTOP_LATCHED_REASON, FAILED_WITHOUT_REASON } from '@/stores/mission'
+import { failureMessage } from '@/utils/apiError'
+import {
+  RESUME_CONFIRM_BUTTON,
+  RESUME_CONFIRM_CANCEL,
+  RESUME_CONFIRM_TITLE,
+  RESUME_DONE,
+  resumeConfirmMessage,
+} from '@/utils/missionText'
+import type { AutonomyResult } from '@/types/control'
+import { useRoute, useRouter } from 'vue-router'
+import { useSchedulesStore, type DueItem } from '@/stores/schedules'
 import JobsCard from '@/components/planning/JobsCard.vue'
+import DueCard from '@/components/planning/DueCard.vue'
 import SchedulesCard from '@/components/planning/SchedulesCard.vue'
+import WeatherCard from '@/components/planning/WeatherCard.vue'
+import HistoryCard from '@/components/planning/HistoryCard.vue'
 import ZonesCard from '@/components/planning/ZonesCard.vue'
 import PatternsCard from '@/components/planning/PatternsCard.vue'
 
-// Backend contract: GET/POST/DELETE /api/v2/planning/jobs
-// (backend/src/api/routers/planning.py). On create, the backend only ever
-// writes id/name/zones/schedule/priority/enabled/created_at — `pattern` and
-// `scheduled_start`, sent in the create payload by mowZone()/saveSchedule()
-// below, are silently dropped (never read back). `status`/`mission_id` are
-// added only once a lifecycle action (start/pause/resume/cancel) has run —
-// a freshly created job has NO `status` at all, so the template's
-// `job.status === 'scheduled'` Start-button check never matches it against
-// real data (flagged, not fixed — out of scope for this typing pass).
-// `progress`/`estimated_remaining` are never sent by the REST endpoints;
-// they arrive only via the `jobs.progress` WS topic subscribed in onMounted.
+// Backend contract: GET/POST/DELETE /api/v2/planning/jobs and
+// POST /api/v2/planning/jobs/{id}/{start,pause,resume,cancel}
+// (backend/src/api/routers/planning.py). A job is {id, name, zones, schedule,
+// priority, enabled, created_at}; `status`/`mission_id` appear only after a
+// lifecycle action has run, so a fresh job has NO status ("scheduled").
+// A lifecycle action answers HTTP 200 {job, autonomy}; a refused one carries
+// autonomy.status === 'rejected' and autonomy.detail, and the job's own status
+// is then written as if it ran: it is never trusted, the autonomy result is.
+// `progress`/`estimated_remaining` come only from the `jobs.progress` WS topic.
 interface MowJob {
   id: string
   name: string
   zones: string[]
-  status?: 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'
-  pattern?: string
+  status?: 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed' | 'idle'
+  mission_id?: string | null
   scheduled_start?: string
   progress?: number
   estimated_remaining?: number | null
-}
-
-// Job History card. Nothing ever refreshes this from the backend — it stays
-// fixed at its seed value. UI-only mock data, not a backend contract.
-interface CompletedJob {
-  id: number
-  name: string
-  completed_at: string
-  actual_duration: number
-  area_covered: number
-}
-
-// NOTE: no `/api/v2/schedules` route exists on the backend (confirmed via
-// `grep -rn schedules backend/src/` — only an internal
-// `_update_recurring_schedules()` job-service method, not an HTTP route).
-// refreshSchedules/saveSchedule/toggleSchedule/deleteSchedule below all call
-// this nonexistent endpoint and will always fail into their catch blocks;
-// this tab runs on mock seed data only. Typed to that seed/mock shape, not a
-// real backend contract.
-interface MowSchedule {
-  id: number
-  name: string
-  frequency: string
-  zones: string[]
-  pattern: string
-  enabled: boolean
-  next_run: string
 }
 
 interface ZoneCard {
@@ -266,23 +198,14 @@ interface ZoneCard {
   last_mowed: string | null
 }
 
-// Local-only shape for the schedule-job modal (not a backend contract —
-// see saveSchedule/MowSchedule above).
-interface ScheduleForm {
-  name: string
-  zones: string[]
-  pattern: string
-  type: string
-  startTime: string
-  frequency: string
-  timeOfDay: string
-}
-
 const api = useApiService()
 const router = useRouter()
+const route = useRoute()
+const schedules = useSchedulesStore()
 const mapStore = useMapStore()
 const confirmStore = useConfirmStore()
 const toast = useToastStore()
+const tractor = useTractorStore()
 const { connect, subscribe } = useWebSocket()
 const preferences = usePreferencesStore()
 
@@ -291,86 +214,47 @@ const { unitSystem } = storeToRefs(preferences)
 
 // State
 const activeTab = ref('current')
-const showScheduleModal = ref(false)
-const editingSchedule = ref<MowSchedule | null>(null)
 const selectedZone = ref<ZoneCard | null>(null)
-const selectedPattern = ref('parallel')
-// Single flag guarding every mowing/schedule/job action below: this page can
-// trigger real autonomous motion, so any concurrent action while one is
-// already in flight is a double-submit risk, not just a UX nicety.
+// Single flag guarding every mowing/job action below: this page can trigger
+// real autonomous motion, so any concurrent action while one is already in
+// flight is a double-submit risk, not just a UX nicety.
 const busy = ref(false)
-const scheduleModalRef = ref<HTMLElement | null>(null)
-useFocusTrap(scheduleModalRef, showScheduleModal, closeScheduleModal)
 
 // Tabs
 const tabs = [
   { id: 'current', label: 'Current Jobs' },
   { id: 'schedule', label: 'Scheduling' },
+  { id: 'history', label: 'History' },
   { id: 'zones', label: 'Zones' },
-  { id: 'patterns', label: 'Patterns' }
+  { id: 'patterns', label: 'Patterns' },
 ]
 
-// Data
-const jobs = ref<MowJob[]>([
-  {
-    id: '1',
-    name: 'Front Lawn Weekly',
-    status: 'running',
-    zones: ['Front Lawn', 'Side Lawn'],
-    pattern: 'parallel',
-    progress: 45,
-    estimated_remaining: 25,
-    scheduled_start: '2024-09-28T10:00:00'
-  },
-  {
-    id: '2',
-    name: 'Back Lawn Maintenance',
-    status: 'scheduled',
-    zones: ['Back Lawn'],
-    pattern: 'spiral',
-    progress: 0,
-    estimated_remaining: null,
-    scheduled_start: '2024-09-28T14:00:00'
-  }
-])
+// Data: everything below is what the backend returned, or nothing.
+// The job record's `status` is not a state: the backend writes "running" when a
+// start is refused and never moves a job to paused, failed or completed. What
+// the mower is actually doing comes from GET /navigation/status, and a job is
+// running or paused only if that mission is the job's own.
+const rawJobs = ref<MowJob[]>([])
+const nav = ref<{ active: boolean; mission_id: string | null; mission_status: string | null } | null>(null)
+const stateNote = ref<string | null>(null)
+const progress = ref<Record<string, { progress: number; remaining: number | null }>>({})
+const jobsLoaded = ref(false)
+const jobsError = ref<string | null>(null)
 
-const completedJobs = ref<CompletedJob[]>([
-  {
-    id: 3,
-    name: 'Full Property Mow',
-    completed_at: '2024-09-27T16:30:00',
-    actual_duration: 180,
-    area_covered: 450
-  },
-  {
-    id: 4,
-    name: 'Front Lawn Touch-up',
-    completed_at: '2024-09-26T11:15:00',
-    actual_duration: 45,
-    area_covered: 150
-  }
-])
+function liveStatus(job: MowJob): MowJob['status'] {
+  if (job.status !== 'running' && job.status !== 'paused') return job.status
+  if (!nav.value) return job.status // not readable: the stored status, and a note says so
+  if (!nav.value.active || !job.mission_id || nav.value.mission_id !== job.mission_id) return 'idle'
+  return nav.value.mission_status === 'paused' ? 'paused' : 'running'
+}
 
-const schedules = ref<MowSchedule[]>([
-  {
-    id: 1,
-    name: 'Weekly Full Property',
-    frequency: 'weekly',
-    zones: ['Front Lawn', 'Back Lawn', 'Side Lawn'],
-    pattern: 'parallel',
-    enabled: true,
-    next_run: '2024-09-30T10:00:00'
-  },
-  {
-    id: 2,
-    name: 'Bi-weekly Edge Trim',
-    frequency: 'biweekly',
-    zones: ['Perimeter'],
-    pattern: 'edge',
-    enabled: false,
-    next_run: '2024-10-05T09:00:00'
-  }
-])
+const jobs = computed<MowJob[]>(() =>
+  rawJobs.value.map((job) => {
+    const status = liveStatus(job)
+    const p = progress.value[job.name]
+    return { ...job, status, ...(status === 'running' && p ? { progress: p.progress, estimated_remaining: p.remaining } : {}) }
+  })
+)
 
 // Real mowing zones come from the saved map configuration (the polygon editor
 // lives in the Maps view). Boundary is shown as the implicit full-yard zone
@@ -417,56 +301,6 @@ const zones = computed<ZoneCard[]>(() => {
   return []
 })
 
-const patterns = ref([
-  {
-    id: 'parallel',
-    name: 'Parallel Lines',
-    description: 'Straight parallel lines across the area',
-    efficiency: 95,
-    coverage: 98
-  },
-  {
-    id: 'spiral',
-    name: 'Spiral',
-    description: 'Spiral pattern from outside to center',
-    efficiency: 85,
-    coverage: 95
-  },
-  {
-    id: 'random',
-    name: 'Random',
-    description: 'Random movement pattern',
-    efficiency: 70,
-    coverage: 92
-  },
-  {
-    id: 'edge',
-    name: 'Edge First',
-    description: 'Cut edges first, then fill interior',
-    efficiency: 90,
-    coverage: 99
-  }
-])
-
-const currentWeather = ref({
-  temperature_c: 22,
-  humidity_percent: 65,
-  condition: 'Partly Cloudy'
-})
-
-const temperatureUnit = computed(() => (unitSystem.value === 'imperial' ? '°F' : '°C'))
-const weatherTemperatureDisplay = computed(() => {
-  const raw = Number(currentWeather.value.temperature_c)
-  if (!Number.isFinite(raw)) {
-    return '--'
-  }
-  const converted = unitSystem.value === 'imperial' ? (raw * 9) / 5 + 32 : raw
-  const formatter = new Intl.NumberFormat(undefined, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })
-  return formatter.format(converted)
-})
 
 const areaUnit = computed(() => (unitSystem.value === 'imperial' ? 'ft²' : 'm²'))
 const cuttingHeightUnit = computed(() => (unitSystem.value === 'imperial' ? 'in' : 'mm'))
@@ -504,147 +338,164 @@ const formatCuttingHeight = (value: unknown): string => {
   return formatter.format(numeric)
 }
 
-const recommendation = ref({
-  advice: 'Proceed',
-  reason: 'Good weather conditions for mowing'
-})
 
-const scheduleForm = ref<ScheduleForm>({
-  name: '',
-  zones: [],
-  pattern: 'parallel',
-  type: 'once',
-  startTime: '',
-  frequency: 'weekly',
-  timeOfDay: '10:00'
+// What stops a job from starting right now, as far as the tractor state shows it.
+// The backend is the authority: a refused start answers HTTP 200 with
+// autonomy.status 'rejected' and its sentence in `detail` (see refusalOf).
+const startRefusal = computed<string | null>(() => {
+  if (tractor.estopLatched === true) return ESTOP_LATCHED_REASON
+  const s = tractor.state
+  if (s && s.enabled && !s.engine_running) return ENGINE_NOT_RUNNING_REASON
+  return null
 })
+const resumeRefusal = computed<string | null>(() =>
+  tractor.estopLatched === true ? ESTOP_LATCHED_REASON : null
+)
 
-// Computed
-const weatherClass = computed(() => {
-  const condition = currentWeather.value.condition?.toLowerCase()
-  if (condition?.includes('rain') || condition?.includes('storm')) return 'condition-bad'
-  if (condition?.includes('cloud') || condition?.includes('overcast')) return 'condition-warn'
-  return 'condition-good'
-})
+/** Ask the backend whether the run it just accepted is actually running. */
+async function confirmRunning(): Promise<{ ok: boolean; reason: string | null }> {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const nav = await getNavigationStatus()
+      if (nav.mission_status === 'running') return { ok: true, reason: null }
+      if (nav.mission_status === 'failed') return { ok: false, reason: FAILED_WITHOUT_REASON }
+    } catch {
+      /* try again */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700))
+  }
+  return { ok: false, reason: 'The backend has not reported the run as running.' }
+}
 
-const recommendationClass = computed(() => {
-  const advice = recommendation.value.advice?.toLowerCase()
-  if (advice === 'proceed') return 'condition-good'
-  if (advice === 'caution') return 'condition-warn'
-  return 'condition-bad'
-})
-
-const groundClass = computed(() => 'condition-good')
-const groundCondition = computed(() => 'Dry')
-const lastRain = computed(() => '2 days ago')
+/** The refusal in an autonomy result, if any (HTTP 200 with status 'rejected'). */
+function refusalOf(result: { autonomy?: AutonomyResult } | AutonomyResult | undefined): string | null {
+  const a = (result && 'autonomy' in result ? result.autonomy : result) as AutonomyResult | undefined
+  return a?.status === 'rejected' ? (a.detail ?? 'The mower refused.') : null
+}
 
 // Methods
 async function startQuickMow() {
   if (busy.value) return
+  if (startRefusal.value) {
+    toast.show(startRefusal.value, 'error', 6000)
+    return
+  }
   busy.value = true
   try {
     // Begin an autonomous mowing run over all boundary zones immediately.
-    await startAutonomous()
-    toast.show('Autonomous mowing started!', 'success')
+    const result = await startAutonomous()
+    const refused = refusalOf(result)
+    if (refused) {
+      toast.show(`Not started: ${refused}`, 'error', 6000)
+      return
+    }
+    const run = await confirmRunning()
+    if (run.ok) toast.show('Autonomous mowing is running', 'success')
+    else toast.show(`Not running: ${run.reason}`, 'error', 7000)
     await refreshJobs()
   } catch (error) {
-    toast.show('Failed to start autonomous mowing', 'error')
+    toast.show(failureMessage(error, 'Quick Mow not started'), 'error', 6000)
   } finally {
     busy.value = false
   }
 }
 
-function openScheduleModal() {
-  editingSchedule.value = null
-  scheduleForm.value = {
-    name: '',
-    zones: [],
-    pattern: 'parallel',
-    type: 'once',
-    startTime: '',
-    frequency: 'weekly',
-    timeOfDay: '10:00'
-  }
-  showScheduleModal.value = true
-}
-
-function closeScheduleModal() {
-  showScheduleModal.value = false
-  editingSchedule.value = null
-}
-
-async function saveSchedule() {
-  if (!scheduleForm.value.name.trim()) {
-    toast.show('Give this schedule a name before saving', 'error')
-    return
-  }
-  if (busy.value) return
-  busy.value = true
+async function refreshNav() {
   try {
-    const endpoint = editingSchedule.value
-      ? `/api/v2/schedules/${editingSchedule.value.id}`
-      : '/api/v2/schedules'
-
-    const method = editingSchedule.value ? 'put' : 'post'
-
-    await api[method](endpoint, scheduleForm.value)
-
-    toast.show(
-      editingSchedule.value ? 'Schedule updated!' : 'Schedule created!',
-      'success'
-    )
-
-    closeScheduleModal()
-    await refreshSchedules()
+    const status = await getNavigationStatus()
+    nav.value = { active: !!status.active, mission_id: status.mission_id, mission_status: status.mission_status }
+    stateNote.value = null
   } catch (error) {
-    toast.show('Failed to save schedule', 'error')
-  } finally {
-    busy.value = false
+    nav.value = null
+    stateNote.value = `${failureMessage(error, 'Could not read what the mower is running')} Job statuses shown are the stored ones.`
   }
 }
 
 async function refreshJobs() {
+  jobsError.value = null
   try {
     // Backend contract: GET /api/v2/planning/jobs -> plain list of jobs
     const response = await api.get<MowJob[] | { active?: MowJob[] }>('/api/v2/planning/jobs')
-    jobs.value = Array.isArray(response.data) ? response.data : (response.data?.active || [])
+    rawJobs.value = Array.isArray(response.data) ? response.data : (response.data?.active || [])
   } catch (error) {
-    console.error('Failed to refresh jobs:', error)
+    jobsError.value = failureMessage(error, 'Could not load jobs')
+  } finally {
+    jobsLoaded.value = true
   }
+  await refreshNav()
 }
 
-async function refreshSchedules() {
-  try {
-    const response = await api.get<MowSchedule[]>('/api/v2/schedules')
-    schedules.value = response.data || []
-  } catch (error) {
-    console.error('Failed to refresh schedules:', error)
-  }
+/** A start the backend accepted (autonomy not 'rejected'): what /schedules/due/{id}/started records. */
+interface AcceptedStart {
+  jobId: string
+  missionId: string | null
 }
 
-async function startJob(job: MowJob) {
-  if (busy.value) return
+/** Only ever called from the operator's Start press (JobsCard, DueCard). Returns the accepted start, or null. */
+async function startJob(job: MowJob): Promise<AcceptedStart | null> {
+  if (busy.value) return null
+  if (startRefusal.value) {
+    toast.show(startRefusal.value, 'error', 6000)
+    return null
+  }
   busy.value = true
   try {
-    await api.post(`/api/v2/planning/jobs/${job.id}/start`)
-    job.status = 'running'
-    toast.show('Job started!', 'success')
+    const response = await api.post<{ job?: MowJob; autonomy?: AutonomyResult }>(
+      `/api/v2/planning/jobs/${job.id}/start`
+    )
+    const refused = refusalOf(response.data)
+    if (refused) {
+      toast.show(`Job not started: ${refused}`, 'error', 6000)
+      await refreshJobs() // the backend wrote "running" even though it refused
+      return null
+    }
+    const run = await confirmRunning()
+    if (run.ok) toast.show('Job is running', 'success')
+    else toast.show(`Job not running: ${run.reason}`, 'error', 7000)
+    await refreshJobs()
+    return { jobId: job.id, missionId: response.data?.autonomy?.mission_id ?? null }
   } catch (error) {
-    toast.show('Failed to start job', 'error')
+    toast.show(failureMessage(error, 'Job not started'), 'error', 6000)
+    return null
   } finally {
     busy.value = false
   }
+}
+
+/**
+ * The operator pressed Start on a due reminder: start its job through the same
+ * route and checks as any Start, then record it on the reminder. Nothing else
+ * calls this; a reminder by itself never starts anything.
+ */
+async function startDue(item: DueItem) {
+  const id = item.job.planning_job_id
+  const job = id ? jobs.value.find((j) => j.id === id) : null
+  if (id && !job) {
+    toast.show(`Not started: the planning job ${id} is no longer on the mower.`, 'error', 6000)
+    return
+  }
+  // Running or paused already: Start would bypass Resume's confirmation. Its own controls do this.
+  if (job?.status === 'running' || job?.status === 'paused') {
+    toast.show(`Not started: the job is already ${job.status}. Use its controls in the list.`, 'error', 6000)
+    return
+  }
+  const accepted = job ? await startJob(job) : await createAndStart(item.schedule_name, item.job.zones, item.schedule_name)
+  if (!accepted) return
+  const error = await schedules.markStarted(item.id, accepted.jobId, accepted.missionId)
+  if (error) toast.show(error, 'error', 7000)
 }
 
 async function pauseJob(job: MowJob) {
   if (busy.value) return
   busy.value = true
   try {
-    await api.post(`/api/v2/planning/jobs/${job.id}/pause`)
-    job.status = 'paused'
-    toast.show('Job paused', 'success')
+    const response = await api.post<{ autonomy?: AutonomyResult }>(`/api/v2/planning/jobs/${job.id}/pause`)
+    // autonomy.pause() answers 'idle' when it holds no mission, and 'paused' whatever happened inside.
+    if (response.data?.autonomy?.status === 'paused') toast.show('Pause sent', 'success')
+    else toast.show('Nothing was paused: the backend holds no running mission.', 'error', 6000)
+    await refreshJobs()
   } catch (error) {
-    toast.show('Failed to pause job', 'error')
+    toast.show(failureMessage(error, 'Job not paused'), 'error', 6000)
   } finally {
     busy.value = false
   }
@@ -652,75 +503,70 @@ async function pauseJob(job: MowJob) {
 
 async function resumeJob(job: MowJob) {
   if (busy.value) return
+  // A resume drives the mower again: always ask first (wording: utils/missionText.ts).
+  const ok = await confirmStore.ask({
+    title: RESUME_CONFIRM_TITLE,
+    message: resumeConfirmMessage('job'),
+    confirmLabel: RESUME_CONFIRM_BUTTON,
+    cancelLabel: RESUME_CONFIRM_CANCEL,
+    danger: true,
+  })
+  if (!ok) return
   busy.value = true
   try {
-    await api.post(`/api/v2/planning/jobs/${job.id}/resume`)
-    job.status = 'running'
-    toast.show('Job resumed!', 'success')
+    const response = await api.post<{ job?: MowJob; autonomy?: AutonomyResult }>(
+      `/api/v2/planning/jobs/${job.id}/resume`
+    )
+    const refused = refusalOf(response.data)
+    if (refused) {
+      toast.show(`Job not resumed: ${refused}`, 'error', 6000)
+      await refreshJobs()
+      return
+    }
+    if (response.data?.autonomy?.status === 'running') toast.show(`Job ${RESUME_DONE}`, 'success')
+    else toast.show('Nothing to resume: the backend holds no paused mission.', 'error', 6000)
+    await refreshJobs()
   } catch (error) {
-    toast.show('Failed to resume job', 'error')
+    toast.show(failureMessage(error, 'Job not resumed'), 'error', 6000)
   } finally {
     busy.value = false
   }
 }
 
-async function cancelJob(job: MowJob) {
-  if (!(await confirmStore.ask(`Cancel job "${job.name}"?`))) return
+// Stops the run (POST .../cancel -> aborts the mission). Deleting the record
+// does NOT stop a run, so a running job is never "cancelled" by deleting it.
+async function stopJob(job: MowJob) {
+  if (busy.value) return
+  const ok = await confirmStore.ask({
+    title: `Stop "${job.name}"?`,
+    message: 'The mower stops this run and the mission is aborted. It cannot be resumed afterwards.',
+    confirmLabel: 'Stop job',
+    cancelLabel: 'Keep running',
+    danger: true,
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await api.post(`/api/v2/planning/jobs/${job.id}/cancel`)
+    toast.show('Job stopped', 'success')
+    await refreshJobs()
+  } catch (error) {
+    toast.show(failureMessage(error, 'Job not stopped'), 'error', 7000)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteJob(job: MowJob) {
+  if (!(await confirmStore.ask({ message: `Delete job "${job.name}"? This removes the record only.`, confirmLabel: 'Delete job', cancelLabel: 'Keep it' }))) return
   if (busy.value) return
   busy.value = true
-
   try {
     await api.delete(`/api/v2/planning/jobs/${job.id}`)
-    const index = jobs.value.findIndex(j => j.id === job.id)
-    if (index > -1) jobs.value.splice(index, 1)
-    toast.show('Job cancelled', 'success')
+    rawJobs.value = rawJobs.value.filter((j) => j.id !== job.id)
+    toast.show('Job deleted', 'success')
   } catch (error) {
-    toast.show('Failed to cancel job', 'error')
-  } finally {
-    busy.value = false
-  }
-}
-
-async function toggleSchedule(schedule: MowSchedule) {
-  if (busy.value) return
-  busy.value = true
-  try {
-    await api.put(`/api/v2/schedules/${schedule.id}`, {
-      ...schedule,
-      enabled: !schedule.enabled
-    })
-    schedule.enabled = !schedule.enabled
-    toast.show(
-      schedule.enabled ? 'Schedule enabled' : 'Schedule disabled',
-      'success'
-    )
-  } catch (error) {
-    toast.show('Failed to toggle schedule', 'error')
-  } finally {
-    busy.value = false
-  }
-}
-
-function editSchedule(schedule: MowSchedule) {
-  editingSchedule.value = schedule
-  // MowSchedule has no type/startTime/timeOfDay (schedule-form-only fields) —
-  // merge over the existing form rather than dropping them to undefined.
-  scheduleForm.value = { ...scheduleForm.value, ...schedule }
-  showScheduleModal.value = true
-}
-
-async function deleteSchedule(schedule: MowSchedule) {
-  if (!(await confirmStore.ask(`Delete schedule "${schedule.name}"?`))) return
-  if (busy.value) return
-  busy.value = true
-
-  try {
-    await api.delete(`/api/v2/schedules/${schedule.id}`)
-    const index = schedules.value.findIndex(s => s.id === schedule.id)
-    if (index > -1) schedules.value.splice(index, 1)
-    toast.show('Schedule deleted', 'success')
-  } catch (error) {
-    toast.show('Failed to delete schedule', 'error')
+    toast.show(failureMessage(error, 'Job not deleted'), 'error', 6000)
   } finally {
     busy.value = false
   }
@@ -730,20 +576,43 @@ function selectZone(zone: ZoneCard) {
   selectedZone.value = selectedZone.value?.id === zone.id ? null : zone
 }
 
-async function mowZone(zone: ZoneCard) {
-  if (busy.value) return
+function mowZone(zone: ZoneCard) {
+  return createAndStart(`${zone.name} - Quick Mow`, [zone.id], zone.name)
+}
+
+/**
+ * Create a planning job for `zones`, then start it through the one lifecycle
+ * route (Mow on a zone, or Start on a reminder that names zones). Operator
+ * presses only. Returns the accepted start, or null.
+ */
+async function createAndStart(name: string, zoneIds: string[], label: string): Promise<AcceptedStart | null> {
+  if (busy.value) return null
+  if (startRefusal.value) {
+    toast.show(startRefusal.value, 'error', 6000)
+    return null
+  }
   busy.value = true
   try {
-    await api.post('/api/v2/planning/jobs', {
-      name: `${zone.name} - Quick Mow`,
-      zones: [zone.id],
-      pattern: 'parallel',
-      start_immediately: true
-    })
-    toast.show(`Started mowing ${zone.name}`, 'success')
+    // Create the job on the backend, then start it through the one lifecycle route.
+    const created = await api.post<MowJob>('/api/v2/planning/jobs', { name, zones: zoneIds })
+    const response = await api.post<{ job?: MowJob; autonomy?: AutonomyResult }>(
+      `/api/v2/planning/jobs/${created.data.id}/start`
+    )
+    const refused = refusalOf(response.data)
+    let accepted: AcceptedStart | null = null
+    if (refused) {
+      toast.show(`${label} not started: ${refused}`, 'error', 6000)
+    } else {
+      accepted = { jobId: created.data.id, missionId: response.data?.autonomy?.mission_id ?? null }
+      const run = await confirmRunning()
+      if (run.ok) toast.show(`Mowing ${label}`, 'success')
+      else toast.show(`${label} is not running: ${run.reason}`, 'error', 7000)
+    }
     await refreshJobs()
+    return accepted
   } catch (error) {
-    toast.show(`Failed to start mowing ${zone.name}`, 'error')
+    toast.show(failureMessage(error, `${label} not started`), 'error', 6000)
+    return null
   } finally {
     busy.value = false
   }
@@ -771,22 +640,13 @@ function formatJobStatus(status: string | undefined): string {
     paused: 'Paused',
     completed: 'Completed',
     cancelled: 'Cancelled',
-    failed: 'Failed'
+    failed: 'Failed',
+    idle: 'Not running'
   }
   // A job with no status yet (real backend, before any lifecycle action has
   // run — see MowJob's status comment) is effectively still "scheduled".
   if (!status) return statusMap.scheduled
   return statusMap[status as keyof typeof statusMap] || status
-}
-
-function formatFrequency(frequency: string): string {
-  const freqMap = {
-    daily: 'Daily',
-    weekly: 'Weekly',
-    biweekly: 'Every 2 weeks',
-    monthly: 'Monthly'
-  }
-  return freqMap[frequency as keyof typeof freqMap] || frequency
 }
 
 function formatPriority(priority: string): string {
@@ -819,6 +679,35 @@ function formatRelativeTime(dateString: string | null | undefined): string {
   }
 }
 
+
+let unsubscribers: Array<() => void> = []
+
+// ?due=<id> (the banner's "Open in Planning"): show that reminder. It only moves focus; it starts nothing.
+const focusDueId = computed(() => (typeof route?.query?.due === 'string' ? route.query.due : null))
+let focusedFor: string | null = null
+watch(
+  focusDueId,
+  (id) => {
+    focusedFor = null
+    if (id) activeTab.value = 'current'
+  },
+  { immediate: true }
+)
+// Once per link: the reminder may arrive with the next poll, so wait for it, then focus it once.
+watch(
+  [focusDueId, () => schedules.due.length, activeTab],
+  async ([id]) => {
+    if (!id || focusedFor === id) return
+    await nextTick()
+    const el = document.getElementById(`due-item-${id}`)
+    if (!el) return
+    focusedFor = id
+    el.scrollIntoView?.({ block: 'center' })
+    el.focus({ preventScroll: true })
+  },
+  { immediate: true }
+)
+
 onMounted(async () => {
   await connect()
 
@@ -828,72 +717,97 @@ onMounted(async () => {
   } catch {
     /* zones tab will show an empty state */
   }
+  void tractor.fetchState().catch(() => undefined)
 
-  // Subscribe to job progress updates
-  subscribe('jobs.progress', (data) => {
-    const job = jobs.value.find(j => j.name === data.current_job)
-    if (job) {
-      job.progress = data.progress_percent
-      job.estimated_remaining = data.remaining_time_min
-    }
-  })
+  // Job progress from the live mission (the mission name, not the job id).
+  unsubscribers.push(
+    subscribe('jobs.progress', (data) => {
+      progress.value = {
+        ...progress.value,
+        [data.current_job]: { progress: data.progress_percent, remaining: data.remaining_time_min || null },
+      }
+    })
+  )
 
-  // Subscribe to weather updates
-  subscribe('telemetry.weather', (data) => {
-    currentWeather.value = {
-      ...currentWeather.value,
-      temperature_c: data.temperature_c ?? currentWeather.value.temperature_c,
-      humidity_percent: data.humidity_percent ?? currentWeather.value.humidity_percent
-    }
-  })
-
+  void schedules.poll() // a fresh read of the reminders on arrival; the shell keeps polling
   await refreshJobs()
-  await refreshSchedules()
+  // An E-stop parks a running mission as paused; the page learns it from here, not from the job record.
+  navPoll = setInterval(() => void refreshNav(), 3000)
+})
+
+let navPoll: ReturnType<typeof setInterval> | null = null
+
+onBeforeUnmount(() => {
+  if (navPoll) clearInterval(navPoll)
+  unsubscribers.forEach((off) => off())
+  unsubscribers = []
 })
 </script>
 
 <style scoped>
 .planning-view {
   padding: 0;
+  min-width: 0;
 }
 
 .page-header {
-  margin-bottom: 2rem;
+  margin-bottom: var(--space-md);
 }
 
 .page-header h1 {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-xs);
+}
+
+.page-header p {
+  margin: 0;
 }
 
 .quick-actions {
   display: flex;
-  gap: 1rem;
-  margin-bottom: 2rem;
+  gap: var(--space-md);
+  margin-bottom: var(--space-md);
   flex-wrap: wrap;
 }
 
 .quick-btn {
   padding: 1rem 1.5rem;
   font-size: 1.1rem;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
+}
+
+.start-why {
+  margin: 0 0 var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: rgb(var(--amber-rgb) / 0.12);
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}
+
+.tab-content {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
 }
 
 .planning-tabs {
   display: flex;
   border-bottom: 2px solid var(--primary-dark);
-  margin-bottom: 2rem;
+  margin-bottom: var(--space-lg);
   overflow-x: auto;
 }
 
 .tab-button {
   background: none;
   border: none;
-  padding: 1rem 2rem;
+  padding: 0 var(--space-lg);
+  min-height: var(--touch-min);
   color: var(--text-color);
   font-weight: 500;
   cursor: pointer;
   border-bottom: 3px solid transparent;
-  transition: all 0.3s ease;
+  transition: all var(--dur-base) ease;
   white-space: nowrap;
 }
 
@@ -908,31 +822,15 @@ onMounted(async () => {
   background-color: var(--primary-dark);
 }
 
-.tab-content {
-  animation: slideIn 0.3s ease;
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* Button primitives — still used by the quick-actions bar and the schedule
- * modal below. The planning cards carry their own copies (Vue scoped CSS
- * doesn't reach into child components); keep those in sync with these. */
+/* Button primitives; the planning cards carry their own copies (Vue scoped CSS
+ * doesn't reach into child components). */
 .btn {
   padding: 0.75rem 1.5rem;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all var(--dur-base) ease;
 }
 
 .btn-primary {
@@ -940,19 +838,9 @@ onMounted(async () => {
   color: var(--primary-dark);
 }
 
-.btn-secondary {
-  background: var(--primary-light);
-  color: var(--text-color);
-}
-
-.btn-success {
-  background: var(--accent-green);
-  color: var(--primary-dark);
-}
-
 .btn-info {
   background: var(--info);
-  color: white;
+  color: var(--text-on-accent);
 }
 
 .btn:hover:not(:disabled) {
@@ -964,130 +852,14 @@ onMounted(async () => {
   cursor: not-allowed;
 }
 
-.btn-sm {
-  padding: 0.5rem 1rem;
-  font-size: 0.875rem;
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: var(--secondary-dark);
-  border: 1px solid var(--primary-light);
-  border-radius: 8px;
-  width: 90%;
-  max-width: 600px;
-  max-height: 90vh;
-  overflow-y: auto;
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem;
-  border-bottom: 1px solid var(--primary-light);
-}
-
-.modal-header h3 {
-  margin: 0;
-  color: var(--accent-green);
-}
-
-.modal-body {
-  padding: 1.5rem;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 1rem;
-  padding: 1rem;
-  border-top: 1px solid var(--primary-light);
-}
-
-.form-group {
-  margin-bottom: 1.5rem;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: var(--text-color);
-  font-weight: 500;
-}
-
-.form-control {
-  width: 100%;
-  padding: 0.75rem;
-  background: var(--primary-dark);
-  border: 1px solid var(--primary-light);
-  border-radius: 4px;
-  color: var(--text-color);
-  font-size: 1rem;
-}
-
-.form-control:focus {
-  outline: none;
-  border-color: var(--accent-green);
-  box-shadow: 0 0 0 2px rgba(0, 255, 146, 0.2);
-}
-
-.zone-checkboxes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
-
-.checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  background: var(--primary-dark);
-  border-radius: 4px;
-  cursor: pointer;
-  transition: background-color 0.3s ease;
-}
-
-.checkbox-label:hover {
-  background: var(--secondary-dark);
-}
-
-.recurring-options {
-  margin-left: 1rem;
-  padding-left: 1rem;
-  border-left: 3px solid var(--accent-green);
-}
-
 @media (max-width: 768px) {
-  .quick-actions {
-    flex-direction: column;
-  }
-
-  .planning-tabs {
-    flex-direction: column;
+  .quick-actions .btn {
+    flex: 1 1 100%;
+    margin-bottom: 0;
   }
 
   .tab-button {
-    padding: 0.75rem 1rem;
-    text-align: left;
-  }
-
-  .zone-checkboxes {
-    grid-template-columns: 1fr;
+    padding: 0 var(--space-md);
   }
 }
 </style>

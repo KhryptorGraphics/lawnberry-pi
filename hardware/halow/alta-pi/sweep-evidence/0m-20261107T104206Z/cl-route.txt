@@ -1,0 +1,2 @@
+10.41.254.1 dev halow0 src 10.41.254.3 uid 1000 
+    cache 

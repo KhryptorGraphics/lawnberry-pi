@@ -1,11 +1,11 @@
 """INA3221 triple-channel current/voltage monitor driver (T048).
 
 Channels per deployed wiring (FR-024 hardware rev B):
-    - Channel 1: Solar input
     - Channel 3: Battery pack
-Channel 2 unused. Uses smbus2 to read shunt/bus voltage registers and compute
-approximate currents with configurable shunt resistors. Falls back to the last
-known reading if hardware access fails so higher layers remain resilient.
+Channels 1 and 2 unused. Uses smbus2 to read the battery channel's shunt/bus
+voltage registers and compute approximate current with a configurable shunt
+resistor. Falls back to the last known reading if hardware access fails so
+higher layers remain resilient.
 """
 
 from __future__ import annotations
@@ -20,16 +20,18 @@ from typing import Any
 from ...core.simulation import is_simulation_mode
 from ..base import HardwareDriver
 
+# The battery is wired to INA3221 channel 3; channels 1 and 2 are unused.
+# Models and exports that name the battery channel must agree with this
+# (tests/unit/test_ina3221_battery_channel.py).
+BATTERY_CHANNEL = 3
+
 
 @dataclass(slots=True)
 class _Ina3221Config:
     address: int = 0x40
     bus: int = 1
     # Ohmic values for each channel shunt resistor; tune via config if wiring differs
-    # Defaults tuned for recent hardware changes:
-    #  - Solar side: 30 A / 75 mV -> R = 0.075 V / 30 A = 0.0025 ohm
-    #  - Battery side: 50 A / 75 mV -> R = 0.075 V / 50 A = 0.0015 ohm
-    shunt_ohms_ch1: float = 0.0025  # Solar input (default for new hardware)
+    # Battery side: 50 A / 75 mV -> R = 0.075 V / 50 A = 0.0015 ohm
     shunt_ohms_ch2: float = 0.01  # Reserved
     shunt_ohms_ch3: float = 0.0015  # Battery pack (default for new hardware)
 
@@ -91,16 +93,14 @@ class INA3221Driver(HardwareDriver):
         self._cfg = _Ina3221Config(
             address=int(address) if address is not None else base_cfg.address,
             bus=int(bus) if bus is not None else base_cfg.bus,
-            shunt_ohms_ch1=_resolve_shunt(1, base_cfg.shunt_ohms_ch1),
             shunt_ohms_ch2=_resolve_shunt(2, base_cfg.shunt_ohms_ch2),
             shunt_ohms_ch3=_resolve_shunt(3, base_cfg.shunt_ohms_ch3),
         )
         # Allow environment overrides. Two forms are supported:
-        #  - Direct ohms value: INA3221_SHUNT_OHMS_CH1=0.0025
-        #  - Shunt spec: INA3221_SHUNT_SPEC_CH1="30A/75mV" (will be parsed to ohms)
-        # Channel mapping: ch1 = solar, ch3 = battery (per driver wiring)
+        #  - Direct ohms value: INA3221_SHUNT_OHMS_CH3=0.0015
+        #  - Shunt spec: INA3221_SHUNT_SPEC_CH3="50A/75mV" (will be parsed to ohms)
+        # Channel mapping: ch3 = battery (per driver wiring)
         env_mappings = [
-            (1, "INA3221_SHUNT_OHMS_CH1", "INA3221_SHUNT_SPEC_CH1"),
             (2, "INA3221_SHUNT_OHMS_CH2", "INA3221_SHUNT_SPEC_CH2"),
             (3, "INA3221_SHUNT_OHMS_CH3", "INA3221_SHUNT_SPEC_CH3"),
         ]
@@ -113,11 +113,17 @@ class INA3221Driver(HardwareDriver):
                 setattr(self._cfg, f"shunt_ohms_ch{ch}", val)
         self._last_power: dict[str, float] | None = None
         self._last_read_ts: float | None = None
+        # The age of the last read is measured on the monotonic clock: a wall-clock step
+        # (NTP, chrony) must not make a dead sensor look fresh (audit SAF-05).
+        self._last_read_mono: float | None = None
+        # False after a read that returned the previous value because the bus
+        # read failed; ``_last_read_ts`` then still says when that value was taken.
+        self.last_read_ok: bool = False
         self._cycle: int = 0  # retained for SIM_MODE behaviour
 
     async def initialize(self) -> None:  # noqa: D401
         self.initialized = True
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             return
         try:
             from smbus2 import SMBus  # type: ignore
@@ -144,32 +150,35 @@ class INA3221Driver(HardwareDriver):
             "initialized": self.initialized,
             "running": self.running,
             "last_power": self._last_power,
-            "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
+            "last_read_age_s": (
+                (time.monotonic() - self._last_read_mono)
+                if self._last_read_mono is not None
+                else None
+            ),
             "simulation": is_simulation_mode(),
         }
 
     async def read_power(self) -> dict[str, float] | None:
         if not self.initialized:
             return None
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             # Retain previous deterministic simulation for CI
             base_voltage = 12.6 - (self._cycle * 0.005)
             if base_voltage < 11.0:
                 base_voltage = 12.6
                 self._cycle = 0
-            solar_voltage = 18.0 + (self._cycle % 10) * 0.05
             battery_current = -2.0 + (self._cycle % 5) * 0.1
-            solar_current = 1.5 + (self._cycle % 7) * 0.05
             self._cycle += 1
             self._last_power = {
                 "battery_voltage": round(base_voltage, 2),
                 "battery_current_amps": round(battery_current, 2),
-                "solar_voltage": round(solar_voltage, 2),
-                "solar_current_amps": round(solar_current, 2),
             }
             self._last_read_ts = time.time()
+            self._last_read_mono = time.monotonic()
+            self.last_read_ok = True
             return self._last_power
 
+        self.last_read_ok = False  # until this read has actually succeeded
         try:
             from smbus2 import SMBus  # type: ignore
         except Exception:
@@ -192,38 +201,19 @@ class INA3221Driver(HardwareDriver):
                             raw -= 1 << 16
                         return raw * 0.00004  # 40 µV per bit
 
-                    bus_voltages = [_decode_bus(_read_word(reg)) for reg in self._REG_BUS_VOLTAGES]
-                    shunt_voltages = [
-                        _decode_shunt(_read_word(reg)) for reg in self._REG_SHUNT_VOLTAGES
-                    ]
+                    # Battery is channel 3 (bus register 0x06, shunt register 0x05)
+                    ch = BATTERY_CHANNEL - 1
+                    battery_voltage = _decode_bus(_read_word(self._REG_BUS_VOLTAGES[ch]))
+                    shunt_voltage = _decode_shunt(_read_word(self._REG_SHUNT_VOLTAGES[ch]))
 
-                currents = []
-                shunts = [
-                    self._cfg.shunt_ohms_ch1,
-                    self._cfg.shunt_ohms_ch2,
-                    self._cfg.shunt_ohms_ch3,
-                ]
-                for sv, sh in zip(shunt_voltages, shunts, strict=False):
-                    if sh <= 0.0:
-                        currents.append(None)
-                    else:
-                        currents.append(sv / sh)
-
-                battery_voltage = bus_voltages[2]
-                battery_current = currents[2] if currents[2] is not None else None
-                solar_voltage = bus_voltages[0]
-                solar_current = currents[0] if currents[0] is not None else None
+                shunt = self._cfg.shunt_ohms_ch3
+                battery_current = shunt_voltage / shunt if shunt > 0.0 else None
 
                 return {
                     "battery_voltage": battery_voltage,
                     "battery_current_amps": battery_current,
                     "battery_power_w": (battery_voltage * battery_current)
                     if battery_current is not None
-                    else None,
-                    "solar_voltage": solar_voltage,
-                    "solar_current_amps": solar_current,
-                    "solar_power_w": (solar_voltage * solar_current)
-                    if solar_current is not None
                     else None,
                 }
 
@@ -233,6 +223,8 @@ class INA3221Driver(HardwareDriver):
                     k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.items()
                 }
                 self._last_read_ts = time.time()
+                self._last_read_mono = time.monotonic()
+                self.last_read_ok = True
             return self._last_power
         except Exception:
             return self._last_power

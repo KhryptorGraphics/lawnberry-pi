@@ -71,7 +71,7 @@ class ControlCommand(BaseModel):
     safety_interlocks_active: list[SafetyInterlock] = Field(default_factory=list)
 
     # Watchdog acknowledgement
-    watchdog_echo: str | None = None  # RoboHAT watchdog response
+    watchdog_echo: str | None = None  # watchdog response, when a controller reports one
     watchdog_latency_ms: float | None = None
 
     # Timestamps

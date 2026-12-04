@@ -2,11 +2,11 @@
 
 **Version:** 1.0  
 **Purpose:** Comprehensive hardware configuration guide and capability matrix  
-**Last Updated:** December 2024
+**Last Updated:** December 2026 (documentation reconciliation, constitution 7.0.0)
 
 ## Overview
 
-This document provides a complete matrix of hardware components, their capabilities, configuration options, and compatibility information. Use this guide to understand what features are available with different hardware configurations and plan system deployments.
+This document provides a matrix of hardware components, their capabilities, configuration options, and compatibility information for the mower: a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, with a Raspberry Pi 5 primary controller and a Libre Alta backup controller. Hardware removed by owner decisions D4 and D7 is listed only in "Removed from the design (D4/D7)"; hardware outside the baseline is listed only in "Not in baseline". A status mark in this document means the component or code exists in the project; **nothing here has been validated on the mower**. Items not yet decided are listed once in `tractor-platform.md` ("Open decisions"); the bench checks are in `tractor-acceptance-criteria.md`.
 
 ---
 
@@ -19,9 +19,9 @@ This document provides a complete matrix of hardware components, their capabilit
 | **CPU** | ARM Cortex-A76 Quad-core 2.4GHz | ✅ Implemented | Sufficient for all processing needs |
 | **RAM** | 8GB LPDDR4X | ✅ Implemented | Supports advanced computer vision |
 | **Storage** | MicroSD 64GB+ Class 10 | ✅ Implemented | High-speed card recommended |
-| **GPIO** | 40-pin header | ✅ Fully Utilized | Pin mapping 100% compliant |
+| **GPIO** | 40-pin header | ⚠️ Used | Header pin 32 has two claimed roles (open decision 16); the HaLow card owns seven pins |
 | **Camera Interface** | CSI connector | ✅ Implemented | 1920x1080@30fps capability |
-| **USB Ports** | 4x USB 3.0 | ✅ Utilized | GPS, TPU, external devices |
+| **USB Ports** | 4x USB 3.0 | ✅ Utilized | Stereo camera, external devices |
 | **Network** | Gigabit Ethernet + WiFi | ✅ Implemented | Dual connectivity options |
 
 **Performance Capabilities:**
@@ -39,9 +39,9 @@ This document provides a complete matrix of hardware components, their capabilit
 
 | Component | Model | Interface | Status | Accuracy | Features |
 |-----------|-------|-----------|--------|----------|----------|
-| **Primary GPS** | SparkFun GPS-RTK-SMA | USB (/dev/ttyACM0) | ✅ Implemented | <10cm RTK | Real-time corrections |
-| **RTK Corrections** | Ohio DOT Network | Internet | ✅ Active | <2cm | Professional grade |
-| **Backup GPS** | Pi Hat GPS (optional) | GPIO UART | ⚠️ Optional | 3-5m | Fallback capability |
+| **Primary GPS** | Quectel LC29H-DA | UART (/dev/ttyAMA0, 115200) | ✅ Implemented | RTK with corrections | Real-time corrections |
+| **RTK Corrections** | NTRIP caster (configured in `.env`) | Internet | ⚠️ Configured per deployment | RTK | Forwarded by the Pi |
+| **Backup GPS** | u-blox NEO-8M (non-RTK) | UART | ⚠️ Optional, listed in `spec/hardware.yaml` | 3-5m | Not fitted |
 
 **GPS Feature Matrix:**
 - ✅ Real-time positioning
@@ -55,18 +55,19 @@ This document provides a complete matrix of hardware components, their capabilit
 
 | Component | Model | Interface | Status | Capabilities |
 |-----------|-------|-----------|--------|--------------|
-| **IMU** | BNO085 9-DOF | UART (/dev/ttyAMA4) | ✅ Implemented | Full orientation |
-| **Accelerometer** | Built-in 3-axis | Hardware | ✅ Active | ±16g range |
-| **Gyroscope** | Built-in 3-axis | Hardware | ✅ Active | ±2000°/s |
-| **Magnetometer** | Built-in 3-axis | Hardware | ✅ Active | Compass heading |
+| **IMU** | BNO085 9-DOF | UART (/dev/ttyAMA4) | ❌ Not fitted to the deployed Pi; driver returns no reading off simulation | Full orientation (when fitted) |
+| **Accelerometer** | Built-in 3-axis | Hardware | ❌ Not fitted | ±16g range |
+| **Gyroscope** | Built-in 3-axis | Hardware | ❌ Not fitted | ±2000°/s |
+| **Magnetometer** | Built-in 3-axis | Hardware | ❌ Not fitted | Compass heading |
 
-**IMU Capabilities:**
-- ✅ Tilt and slope detection
-- ✅ Collision impact detection
-- ✅ Heading determination
-- ✅ Motion detection
-- ✅ Stability monitoring
-- ✅ Drop detection
+**IMU Capabilities** (designed; none active on the deployed Pi, `tractor-platform.md` open
+decisions 9 and 16):
+- ⚠️ Tilt and slope detection (the tilt cutoff cannot trip without a reading)
+- ⚠️ Collision impact detection
+- ⚠️ Heading determination
+- ⚠️ Motion detection
+- ⚠️ Stability monitoring
+- ⚠️ Drop detection
 
 ---
 
@@ -80,7 +81,6 @@ This document provides a complete matrix of hardware components, their capabilit
 | **ToF Right** | VL53L0X | I2C (0x30) | 30-2000mm | ✅ Implemented | Right side obstacles |
 | **Mono Vision** | Raspberry Pi Camera 2 | CSI | Visual range | ✅ Implemented | RGB scene capture |
 | **Stereo Vision** | ELP-USB960P2CAM-V90 | USB | Visual range with depth cues | ✅ Implemented | Stereo depth and recording |
-| **Ultrasonic** | Planned side sensors | GPIO/I2C TBD | Near-field deck clearance | ⚠️ Planned | Deck-overhang obstacle detection |
 
 **Sensor Fusion Matrix:**
 - ✅ Multi-sensor obstacle detection
@@ -96,7 +96,6 @@ This document provides a complete matrix of hardware components, their capabilit
 | **Temperature** | BME280 | I2C (0x76) | -40°C to +85°C | ✅ Implemented | Operating limits |
 | **Humidity** | BME280 | I2C (0x76) | 0-100% RH | ✅ Implemented | Moisture detection |
 | **Pressure** | BME280 | I2C (0x76) | 300-1100 hPa | ✅ Implemented | Weather prediction |
-| **Light Level** | Optional sensor | I2C/ADC | Variable | ⚠️ Optional | Dawn/dusk detection |
 
 ---
 
@@ -109,30 +108,27 @@ This document provides a complete matrix of hardware components, their capabilit
 | **Mono Camera** | Raspberry Pi Camera 2 8MP | ✅ Implemented | RGB capture and operator video |
 | **Stereo Camera** | ELP-USB960P2CAM-V90 | ✅ Implemented | Left/right synchronized capture |
 | **Lens** | Fixed focus | ✅ Standard | Baseline field of view |
-| **Night Vision / Pan-Tilt** | Not in baseline | ❌ Not in Baseline | Future work only if spec changes |
 
 **Vision Processing Capabilities:**
 - ✅ Real-time object detection
 - ✅ Obstacle identification
 - ✅ Edge detection for boundaries
 - ✅ Color-based grass detection
-- ⚠️ Advanced AI with TPU (optional)
+- ✅ Hailo-8L inference (installed on the Pi 5)
 
-### AI Acceleration (Optional)
+### AI Acceleration
 
 | Component | Model | Interface | Status | Performance Gain |
 |-----------|-------|-----------|--------|------------------|
-| **Hailo-8L** | M.2 AI accelerator | PCIe/M.2 | ⚠️ Optional Baseline | Edge inference target |
-| **Google Coral TPU** | USB Accelerator | USB 3.0 | ⚠️ Optional Baseline | Alternate edge acceleration |
-| **Neural Compute Stick** | Intel Movidius | USB 3.0 | ❌ Not in Baseline | Not supported |
-| **Jetson Nano** | NVIDIA | GPIO/USB | ❌ Not in Baseline | Not supported |
+| **Hailo-8L** | M.2 AI accelerator | PCIe/M.2 | ✅ Installed on the deployed Pi 5 | Measured on HailoRT 4.24.0: YOLO26s 41.7 FPS, YOLO26m 20.6 FPS; HEFs compiled for `hailo8l` |
+| **Google Coral TPU** | USB Accelerator | USB 3.0 | ⚠️ Optional, isolated venv-coral only | Alternate edge acceleration |
 
 **AI Enhancement Matrix:**
-- ❌ TPU-accelerated object detection
-- ❌ Advanced computer vision models  
+- ✅ Object detection on the Hailo-8L (benchmarked, not validated on the mower)
+- ❌ TPU-accelerated object detection (no Coral fitted)
 - ❌ Real-time semantic segmentation
-- ❌ Custom lawn-specific AI models
-- ✅ CPU-based OpenCV processing (current)
+- ❌ Custom lawn-specific AI models (trained on the Thor; none deployed)
+- ✅ CPU-based OpenCV processing (fallback)
 
 ---
 
@@ -142,97 +138,46 @@ This document provides a complete matrix of hardware components, their capabilit
 
 | Component | Specification | Status | Capabilities |
 |-----------|---------------|--------|--------------|
-| **Primary Battery** | 30Ah LiFePO4 12V | ✅ Implemented | 8-12 hours operation |
-| **Chemistry** | Lithium Iron Phosphate | ✅ Confirmed | Safe, long-life |
-| **BMS** | Built-in protection | ✅ Active | Overcurrent, thermal |
-| **Backup Battery** | Optional 12V SLA | ⚠️ Optional | Emergency power |
+| **Primary Battery** | The mower's own 12V nominal starting battery | Mower component | Charging and cranking transients; chemistry and capacity not recorded |
 
-**Battery Management Features:**
-- ✅ Real-time voltage/current monitoring
-- ✅ State of charge calculation
-- ✅ Health monitoring
-- ✅ Temperature protection
-- ✅ Low voltage cutoff
-- ⚠️ Automatic shutdown (requires RP2040 enhancement)
-
-### Solar Charging System
-
-| Component | Specification | Status | Performance |
-|-----------|---------------|--------|-------------|
-| **Solar Panel** | 30W Monocrystalline | ✅ Implemented | Peak 30W output |
-| **Charge Controller** | 20A MPPT | ✅ Implemented | 95%+ efficiency |
-| **Mounting** | Adjustable tilt | ✅ Physical | Seasonal optimization |
-| **Tracking** | Optional sun tracking | ❌ Not Implemented | 20-30% gain potential |
-
-**Solar Capabilities:**
-- ✅ Maximum Power Point Tracking
-- ✅ Battery protection during charging
-- ✅ Efficiency monitoring
-- ✅ Weather-based optimization
-- ❌ Automatic sun tracking (future enhancement)
+**Battery Monitoring Features:**
+- ✅ Real-time voltage/current monitoring (INA3221 channel 3)
+- ⚠️ Low-voltage thresholds in `config/limits.yaml` (10.0 V / 9.5 V); they were written alongside the removed LiFePO4 pack and are not yet reviewed for a starting battery with cranking dips (register C-29)
 
 ### Power Monitoring
 
 | Channel | Monitor Point | Sensor | Status | Purpose |
 |---------|---------------|--------|--------|---------|
-| **Channel 1** | Solar Input | INA3221 | ✅ Active | Generation monitoring |
-| **Channel 2** | Reserved | INA3221 | ⚠️ Available | Future expansion |
-| **Channel 3** | Battery Bank | INA3221 | ✅ Active | Consumption monitoring |
+| **Channel 1** | Unused | INA3221 | ⚠️ Available | Not connected |
+| **Channel 2** | Unused | INA3221 | ⚠️ Available | Not connected |
+| **Channel 3** | Battery | INA3221 | ✅ Active | Consumption monitoring (50 A / 75 mV shunt, 0.0015 Ω) |
 
 ---
 
-## Motor and Drive Systems
+## Mower Actuation (Toro 77603 conversion)
 
-### Drive Motors
-
-| Component | Specification | Status | Control Method |
-|-----------|---------------|--------|----------------|
-| **Left Motor** | 12V Worm Gear DC | ✅ Implemented | PWM via RoboHAT → MDDRC10 |
-| **Right Motor** | 12V Worm Gear DC | ✅ Implemented | PWM via RoboHAT → MDDRC10 |
-| **Motor Driver (Drive)** | Cytron MDDRC10 | ✅ Implemented | Dual H-bridge (via RoboHAT) |
-| **Encoders** | Hall Effect | ✅ Implemented | Speed feedback |
-
-**Drive Capabilities:**
-- ✅ Variable speed control (0-100%)
-- ✅ Precise directional control
-- ✅ Speed feedback monitoring
-- ✅ Stall detection
-- ✅ Emergency stop capability
-
-### Cutting System
-
-| Component | Specification | Status | Safety Features |
-|-----------|---------------|--------|-----------------|
-| **Blade Motor** | 997 DC Motor | ✅ Implemented | High-speed cutting |
-| **Blade Driver** | IBT-4 H-Bridge | ✅ Implemented | Bidirectional control (GPIO24/25) |
-| **Safety Switch** | Tilt cutoff | ✅ Implemented | Auto-disable on tilt |
-| **Blade Guard** | Physical protection | ✅ Required | User safety |
-
-### Ride-On Tractor Platform (Alternate Configuration)
-
-A second, constitutionally-recognized platform (Constitution Principle V):
-a converted 50" Toro TimeCutter zero-turn mower (gas engine, twin-lever
-hydrostatic drive) instead of the differential-drive chassis above. No
-steering, gas pedal, clutch, or gear selector — each drive lever's position
-sets that side's speed/direction directly. Enabled via `config/tractor.yaml`
-`enabled: true`; see `docs/tractor-platform.md` and `docs/tractor-acceptance-criteria.md`.
+The mower is a converted Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn (gas engine, twin-lever
+hydrostatic drive). There is no steering, gas pedal, clutch, or gear selector — each drive lever's
+position sets that side's speed/direction directly. Enabled via `config/tractor.yaml`
+`enabled: true`; see `docs/tractor-platform.md`. Acceptance criteria are in
+`docs/tractor-acceptance-criteria.md`; none is met.
 
 | Component | Specification | Status | Notes |
 |-----------|---------------|--------|-------|
-| **left_lever** | Positional, PCA9685 I2C PWM (ch 0) | ⚠️ PCA9685 transport implemented; lever actuation logic in rework (platform swap) | −1 (full reverse)..0 (neutral)..+1 (full forward) |
-| **throttle** | Positional, PCA9685 I2C PWM (ch 1) | ⚠️ PCA9685 transport implemented; actuation logic in rework (platform swap) | 0 (idle)..1 (full RPM) |
-| **right_lever** | Positional, PCA9685 I2C PWM (ch 2) | ⚠️ PCA9685 transport implemented; lever actuation logic in rework (platform swap) | −1 (full reverse)..0 (neutral)..+1 (full forward) |
-| **Starter** | Momentary GPIO relay | ✅ Functional on hardware | Crank pulse |
-| **Blade PTO** | Latching GPIO relay | ✅ Functional on hardware, GPIO 26 | Reassigned off GPIO 6 (ToF Left Interrupt conflict); verified conflict-free by `scripts/check_hardware_pin_conflicts.py` |
+| **left_lever** | Positional, Pi PCA9685 I2C PWM (ch 0), through the servo multiplexer | ⚠️ Code exists; actuation logic in rework; not validated on the mower | −1 (full reverse)..0 (neutral)..+1 (full forward) |
+| **throttle** | Positional, **Alta** PCA9685 I2C PWM (ch 1) | ⚠️ Code exists; actuation logic in rework; not validated on the mower | 0 (idle)..1 (full RPM); `config/tractor.yaml` still puts it on the Pi |
+| **right_lever** | Positional, Pi PCA9685 I2C PWM (ch 2), through the servo multiplexer | ⚠️ Code exists; actuation logic in rework; not validated on the mower | −1 (full reverse)..0 (neutral)..+1 (full forward) |
+| **Starter** | Momentary GPIO relay, press-and-hold with a maximum crank time | ⚠️ Code and config exist; not validated on the mower | Stops on release or link loss; needs a person at the mower (OEM PARK interlock); relay GPIO pin is an open decision |
+| **Blade (PTO)** | Software on/off requirement | ❌ No engaging contact designed (conflict C1) | The carrier wires two permission contacts in series; the relay GPIO is an open decision |
+| **Tilt cutoff** | BNO085 IMU | ❌ Inactive: no IMU fitted to the deployed Pi; not wired to the mower's actuator service | Constitution Principle VI open gap |
 
-**Known gap** (verified, not speculative): the actuation transport has moved
-from RC-PWM (RoboHAT — not parsed by firmware, silently dropped) to PCA9685
-I2C PWM. That transport swap has landed, but `tractor_service.py`'s actuator
-*logic* is still mid-rework — from the superseded 7-actuator (steering/
-throttle/gas-pedal/clutch/gear) set to the 5-actuator (`left_lever`/
-`throttle`/`right_lever`/`starter`/`blade_pto`) set described here — in a
-parallel workstream. Do not treat lever actuation as field-ready until
-`docs/tractor-acceptance-criteria.md` is satisfied on real hardware.
+**Known gaps** (verified, not speculative): the actuation transport is PCA9685 I2C PWM; the earlier
+serial RC-PWM transport is gone. `tractor_service.py`'s actuator logic is still being reworked from
+the superseded 7-actuator set to the 5-actuator
+(`left_lever`/`throttle`/`right_lever`/`starter`/`blade_pto`) set described here. The software-only
+peer heartbeat (Pi 5 and Libre Alta) is observe-only in the backend and absent on the Alta. Do not
+treat lever actuation as field-ready: every item in `docs/tractor-acceptance-criteria.md` is
+unchecked and nothing has been tested on the mower.
 
 ---
 
@@ -244,16 +189,17 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |-----------|----------|--------|-------|
 | **WiFi** | 802.11n/ac | ✅ Implemented | Primary connectivity |
 | **Ethernet** | Gigabit | ✅ Available | Backup/setup |
-| **Bluetooth** | 5.0 | ⚠️ Available | Optional RC/maintenance |
+| **Bluetooth** | 5.0 | ⚠️ Available | Maintenance only |
+| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta each have their own link to an access point (both on the Pi Zero access point today; a second access point on a different channel is planned) |
 
 ### Internal Communication
 
 | Interface | Protocol | Devices | Status |
 |-----------|----------|---------|--------|
-| **I2C Bus** | 400kHz | Sensors, Display | ✅ Implemented |
-| **UART** | Various baud | GPS, IMU | ✅ Implemented |
-| **USB** | USB 3.0 | GPS, TPU | ✅ Implemented |
-| **GPIO** | Digital I/O | Motors, switches | ✅ Implemented |
+| **I2C Bus** | 400kHz | Sensors, Display, PCA9685 | ⚠️ Configured on bus 1, which is switched off on the deployed Pi (`tractor-platform.md`, open decision 17) |
+| **UART** | Various baud | GPS (IMU planned) | ✅ GPS implemented |
+| **USB** | USB 3.0 | Stereo camera | ✅ Implemented |
+| **GPIO** | Digital I/O | Relays, switches | ✅ Implemented |
 
 ---
 
@@ -263,8 +209,8 @@ parallel workstream. Do not treat lever actuation as field-ready until
 
 | Component | Specification | Status | Capabilities |
 |-----------|---------------|--------|--------------|
-| **OLED Display** | SSD1306 128x64 | ✅ Implemented | Status information |
-| **Interface** | I2C (0x3c) | ✅ Active | Real-time updates |
+| **OLED Display** | SSD1306 128x64 | ⚠️ Driver exists; fitting on the mower not recorded | Status information |
+| **Interface** | I2C (0x3c) | ⚠️ Listed in spec; not on a reachable bus on the deployed Pi | Real-time updates |
 | **Backlight** | None (OLED) | ✅ Self-lit | Day/night readable |
 
 **Display Information:**
@@ -285,24 +231,24 @@ parallel workstream. Do not treat lever actuation as field-ready until
 
 ---
 
-## Optional and Future Hardware
+## Not in baseline
 
-### Remote Control (Optional)
+None of the following is part of the baseline, implemented or supported. Each would need a
+`spec/hardware.yaml` entry and an owner decision first. Not validated for the Pi 5.
 
-| Component | Interface | Status | Capabilities |
-|-----------|-----------|--------|--------------|
-| **RC Receiver** | PPM/PWM | ❌ Not in Baseline | Not implemented |
-| **Emergency Remote** | 2.4GHz | ⚠️ Optional | Safety backup |
-| **Range** | 100-500m | ⚠️ Dependent | Line of sight |
-
-### Advanced Sensors (Optional)
-
-| Sensor Type | Purpose | Interface | Status |
-|-------------|---------|-----------|--------|
-| **LiDAR** | 360° obstacle detection | USB/Serial | ❌ Not in Baseline |
-| **Radar** | Weather-resistant detection | GPIO/SPI | ⚠️ Compatible |
-| **Ground sensors** | Soil moisture, pH | I2C/ADC | ⚠️ Expandable |
-| **Weather station** | Local micro-climate | I2C/1-Wire | ⚠️ Compatible |
+| Component | Interface | Status | Note |
+|-----------|-----------|--------|------|
+| **RC receiver** (PPM/PWM manual override) | PPM/PWM | ❌ Not in baseline | Changes the control and safety model |
+| **Emergency remote / handset E-stop** | 2.4GHz | ❌ Not in baseline | Owner decision D3: no added physical E-stop; the E-stop is the software path |
+| **LiDAR** | USB/Serial | ❌ Not in baseline | Model unspecified |
+| **Radar** | GPIO/SPI | ❌ Not in baseline | — |
+| **Ground sensors** (soil moisture, pH) | I2C/ADC | ❌ Not in baseline | — |
+| **Physical weather station** | I2C/1-Wire | ❌ Not in baseline | Weather comes from the weather API service; the BME280 is the only environmental sensor in the spec |
+| **Light-level sensor** | I2C/ADC | ❌ Not in baseline | — |
+| **Backup battery** (12V SLA) | — | ❌ Not in baseline | The mower's own starting battery is the only supply |
+| **Night-vision IR camera, pan/tilt mount** | — | ❌ Not in baseline | — |
+| **Intel Movidius Neural Compute Stick** | USB 3.0 | ❌ Not in baseline | Not supported |
+| **NVIDIA Jetson Nano** | GPIO/USB | ❌ Not in baseline | Not supported |
 
 ---
 
@@ -313,21 +259,18 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | System | Components | Status | Capability Level |
 |--------|------------|--------|------------------|
 | **Processing** | Pi 5 8GB | ✅ Complete | Professional |
-| **Navigation** | RTK GPS + IMU | ✅ Complete | Sub-centimeter |
+| **Navigation** | RTK GPS (IMU not fitted) | ⚠️ GPS only on the deployed Pi | RTK when corrections are received |
 | **Sensors** | ToF + Camera + Environmental | ✅ Complete | Comprehensive |
-| **Power** | 30Ah LiFePO4 + 30W Solar | ✅ Complete | Full-day operation |
+| **Power** | Mower 12V starting battery | Mower component | Chemistry and capacity not recorded |
 | **Communication** | WiFi + I2C + UART | ✅ Complete | Fully connected |
-| **Safety** | Multi-sensor fusion | ✅ Complete | Professional grade |
+| **Safety** | Software chain only (D3) | ⚠️ Not validated on the mower | See `tractor-acceptance-criteria.md` |
 
 ### Enhanced Configuration (With Optional Components)
 
 | System | Additional Components | Status | Capability Gain |
 |--------|----------------------|--------|-----------------|
-| **AI Processing** | Google Coral TPU | ❌ Available | 10x vision performance |
-| **Remote Control** | RC receiver system | ❌ Not in Baseline | Not implemented |
+| **AI Processing** | Google Coral TPU (isolated venv) | ⚠️ Optional | Alternate accelerator; the Hailo-8L is already installed |
 | **Advanced Sensors** | Additional ToF only | ⚠️ Compatible | Per spec |
-| **Power Expansion** | Backup battery | ⚠️ Compatible | Extended operation |
-| **Weather Station** | Local sensors | ⚠️ Compatible | Micro-climate data |
 
 ### Minimal Configuration (Cost-Optimized)
 
@@ -336,7 +279,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | **Processing** | Pi 5 8GB | Moderate | 20% reduction |
 | **GPS** | Standard GPS (no RTK) | Reduced accuracy | 40% GPS cost |
 | **Sensors** | Single ToF sensor | Reduced safety | 30% sensor cost |
-| **Power** | Smaller battery/panel | Shorter operation | 25% power cost |
 
 ---
 
@@ -348,14 +290,21 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |--------------|------|----------|--------|--------|
 | 15 | 22 | Output | Left ToF Shutdown | ✅ Used |
 | 16 | 23 | Output | Right ToF Shutdown | ✅ Used |
-| 18 | 24 | Output | Blade Controller IN1 | ✅ Used |
-| 22 | 25 | Output | Blade Controller IN2 | ✅ Used |
 | 31 | 6 | Input | Left ToF Interrupt | ✅ Used |
-| 32 | 12 | Input | Right ToF Interrupt | ✅ Used |
-| 19 | 10 | - | **Available** | ⚠️ Free |
-| 23 | 11 | - | **Available** | ⚠️ Free |
+| 32 | 12 | Input / TX | Right ToF Interrupt **and** BNO085 TX (UART4) | ⚠️ Two claimed roles; nothing may be wired (open decision 16) |
+| 33 | 13 | RX | BNO085 RX (UART4) | ⚠️ Planned; IMU not fitted |
+| 5 | 3 | - | HaLow card WAKE (also SCL1: I2C1 switched off) | ✅ Used |
+| 7 | 4 | - | HaLow card | ✅ Used |
+| 29 | 5 | - | HaLow card RESET | ✅ Used (never a relay pin) |
+| 21 | 9 | - | HaLow card SPI0 MISO | ✅ Used |
+| 19 | 10 | - | HaLow card SPI0 MOSI | ✅ Used |
+| 23 | 11 | - | HaLow card SPI0 SCLK | ✅ Used |
+| 22 | 25 | - | HaLow card | ✅ Used |
+| 18 | 24 | - | **Available** | ⚠️ Free |
 | 26 | 7 | - | **Available** | ⚠️ Free |
-| 29 | 5 | - | **Available** | ⚠️ Free |
+
+Relay GPIO pins (starter, blade PTO) are unassigned; they are an open decision
+(`tractor-platform.md`, open decision 5) and must pass `scripts/check_hardware_pin_conflicts.py`.
 
 ### I2C Device Addresses
 
@@ -363,8 +312,9 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |---------|--------|--------|-------|
 | 0x29 | Left ToF Sensor | ✅ Used | Default address |
 | 0x30 | Right ToF Sensor | ✅ Used | Reprogrammed address |
-| 0x3c | OLED Display | ✅ Used | Standard SSD1306 |
+| 0x3c | OLED Display | ⚠️ In spec; fitting not recorded | Standard SSD1306 |
 | 0x40 | Power Monitor | ✅ Used | INA3221 |
+| 0x41 | Pi PCA9685 | ✅ Used | Set in `config/tractor.yaml`; the Alta's board is not yet registered |
 | 0x76 | Environmental Sensor | ✅ Used | BME280 |
 | 0x48 | **Available** | ⚠️ Free | ADC expansion |
 | 0x50-0x57 | **Available** | ⚠️ Free | EEPROM range |
@@ -372,7 +322,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 ### Expansion Capabilities
 
 **Available Interfaces:**
-- 5x GPIO pins available for expansion
+- Free GPIO pins: see the table above (the HaLow card owns GPIO 3, 4, 5, 9, 10, 11 and 25)
 - 3x I2C addresses available  
 - 2x USB 3.0 ports available
 - SPI interface available
@@ -381,7 +331,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 **Potential Expansions:**
 - Additional ToF sensors (front/rear)
 - Soil moisture sensors
-- Weather station integration
 - Advanced lighting systems
 - Security cameras
 - Emergency beacons
@@ -393,7 +342,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 ### Hardware Setup Sequence
 
 1. **Core Assembly:**
-   - Mount Raspberry Pi and RoboHAT
+   - Mount the Raspberry Pi 5 and the Libre Alta (computer-box carrier, `hardware/mounts/carrier_77603`)
    - Install sensors per pin mapping
    - Connect power distribution
 
@@ -405,8 +354,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 
 3. **Power System:**
    - Install battery in weatherproof enclosure
-   - Mount solar panel with optimal exposure
-   - Connect charge controller and monitoring
+   - Connect power monitoring
 
 4. **Verification:**
    - Test all sensor connections
@@ -425,7 +373,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 **Hardware Configuration:**
 - GPS antenna positioning for sky view
 - Camera angle and focus adjustment
-- Solar panel optimal positioning
 - Sensor mounting and protection
 
 ---
@@ -467,7 +414,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |-----------|-----------|------------------|----------------|
 | **Camera** | Weekly | Clean lens | Soft cloth |
 | **ToF Sensors** | Weekly | Clean sensor face | Cotton swabs |
-| **Solar Panel** | Monthly | Clean surface | Water, soft brush |
 | **Connections** | Monthly | Inspect and tighten | Screwdrivers |
 | **Battery** | Quarterly | Performance test | Multimeter |
 | **Mechanical** | Seasonally | Lubricate, inspect | Lubricants |
@@ -492,10 +438,10 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |------------|----------------------|---------------------|------------------|
 | **Positioning Accuracy** | <10cm RTK | <2cm with base station | mm-level precision |
 | **Obstacle Detection** | 0.03-2m ToF + vision | — | — |
-| **Operation Time** | 8-12 hours | 16+ hours with backup | 24/7 with tracking |
-| **AI Processing** | CPU OpenCV | TPU acceleration | Edge AI integration |
+| **Operation Time** | Not recorded (petrol mower) | — | — |
+| **AI Processing** | Hailo-8L (benchmarked) | Coral USB (isolated) | Edge AI integration |
 | **Connectivity** | WiFi primary | — | — |
-| **Weather Resistance** | IP54 rating | IP67 upgrade | Extreme weather |
+| **Weather Resistance** | Not rated (printed enclosure, see `hardware.md`) | Rated commercial enclosure | — |
 
 **Performance Benchmarks:**
 - Sensor processing: 100Hz update rate
@@ -503,7 +449,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 - Navigation accuracy: Sub-centimeter positioning
 - Power efficiency: 45-60W typical consumption
 - Communication latency: <50ms local network
-- Safety response time: <100ms emergency stop
+- Safety response time: E-stop latency is tiered by actuator class (constitution Principle VI); not measured on the mower
 
 ---
 
@@ -515,8 +461,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 |---------|---------|--------|--------------|
 | **TelemetryHub** | Real-time data aggregation | ✅ Implemented | WebSocket streaming, persistence, export |
 | **SensorManager** | Hardware sensor coordination | ✅ Implemented | Multi-sensor fusion, calibration |
-| **RoboHATService** | Serial bridge to RP2040 | ✅ Implemented | Command translation, status monitoring |
-| **MotorService** | Motor control coordination | ✅ Implemented | Safety interlocks, speed control |
+| **TractorService** | Mower actuation (levers, throttle, starter, blade) | ⚠️ In rework; not validated on the mower | Safety interlocks, authorization, E-stop |
 | **MapsService** | Map provider management | ✅ Implemented | GeoJSON validation, fallback support |
 | **SettingsService** | Configuration management | ✅ Implemented | Profile versioning, validation |
 
@@ -528,7 +473,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | **ControlStore** | Control command management | ✅ Implemented | Lockout handling, command queuing |
 | **MapStore** | Map configuration state | ✅ Implemented | Boundary editing, marker management |
 | **DashboardView** | System overview UI | ✅ Implemented | Telemetry display, status cards |
-| **ControlView** | Motor control interface | ✅ Implemented | Command buttons, safety indicators |
 | **MapView** | Interactive map UI | ✅ Implemented | Boundary editor, zone management |
 | **SettingsView** | Configuration UI | ✅ Implemented | Profile management, validation |
 | **DocsHubView** | Documentation browser | ✅ Implemented | Offline bundle support |
@@ -538,7 +482,6 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | Endpoint Category | Count | Status | Features |
 |------------------|-------|--------|----------|
 | **Telemetry** | 3 | ✅ Complete | Stream, export, subscribe |
-| **Control** | 4 | ✅ Complete | Drive, blade, stop, status |
 | **Maps** | 4 | ✅ Complete | Configuration CRUD, fallback |
 | **Settings** | 2 | ✅ Complete | Profile GET/PUT, validation |
 | **Documentation** | 2 | ✅ Complete | Bundle generation, artifacts |
@@ -549,7 +492,7 @@ parallel workstream. Do not treat lever actuation as field-ready until
 
 | Topic | Purpose | Update Rate | Status |
 |-------|---------|-------------|--------|
-| **telemetry** | Sensor data streaming | 1-10Hz | ✅ Active |
+| **telemetry** | Sensor data streaming | 5Hz default and constitutional minimum (7.0.0); a client may request 1-10Hz | ✅ Active |
 | **control** | Command echoes, lockouts | On event | ✅ Active |
 | **maps** | Map updates | On change | ✅ Active |
 | **ai** | Processing results | On completion | ✅ Active |
@@ -575,10 +518,26 @@ parallel workstream. Do not treat lever actuation as field-ready until
 | **SIM Mode Coverage** | All hardware operations | ✅ Implemented | Test suite verification |
 | **Offline Documentation** | Bundle generation | ✅ Implemented | Archive creation script |
 
+## Removed from the design (D4/D7)
+
+Owner decisions D4 and D7 (2026-11-21) removed the earlier push-mower platform and the panel
+charging hardware. Listed here so older references can be recognized; none is a feature.
+
+| Item | What it was | Status |
+|------|-------------|--------|
+| RoboHAT RP2040 drive controller, Cytron MDDRC10, L298N fallback, Hall encoders, worm-gear drive motors | Push-mower differential drive | Removed (D4) |
+| IBT-4 H-bridge blade driver (GPIO 24/25) and 997 blade motor | Push-mower blade | Removed (D4) |
+| HC-SR04 ultrasonic sensors (and the later four-JSN-SR04T target) | Obstacle sensing | Removed (D4) |
+| RoboHATService / MotorService | Push-mower drive bridge | Removed (D4); code scheduled for deletion |
+| ControlView (`/control` joystick page) | Push-mower control page | Removed (D4); `/control` redirects to `/tractor` |
+| `/api/v2/control/drive`, `/api/v2/control/blade` | Push-mower control endpoints | Removed (D4) |
+| 24V servo power (ASMC-04B, 12V-to-24V boost) | Superseded lever-servo supply | Removed |
+| LiFePO4 30 Ah pack, solar panel, Victron charge controller | Push-mower energy system | Removed (D7, constitution 5.0.0) |
+| u-blox ZED-F9P as the rover receiver | GNSS | Not in baseline: the LC29H-DA is the rover receiver; a ZED-F9P is only a base-station comparison candidate (register D-11) |
+
 ---
 
-**Document Version:** 2.0  
-**Last Updated:** October 2025  
-**Next Review:** January 2026
+**Document Version:** 2.2  
+**Last Updated:** December 2026 (documentation reconciliation, constitution 7.0.0)
 
 This hardware feature matrix provides comprehensive information for planning, deploying, and maintaining LawnBerryPi systems across different hardware configurations and use cases. For V2 API details and operational procedures, see [OPERATIONS.md](OPERATIONS.md).

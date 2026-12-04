@@ -1,6 +1,7 @@
-// Hollow ASA camera mast with bottom-loading enclosed cameras.
-// Pi Camera 2 is lower; a 304.8 mm tube ABOVE its housing carries the stereo housing.
-// camera_stack.scad adds the housings/trays/cameras to this structural column.
+// Hollow ASA camera mast below the cameras, plus the closed terminal cap.
+// The Pi bay (pi_camera_case.scad) sits on the last segment; the integrated upper
+// stereo tower (stereo_camera_case.scad) spans 304.8 mm above it and carries the cap.
+// camera_stack.scad adds both camera prints to this structure.
 //
 // PARTS (select with -D tower_part=...):
 //   base      L-foot on the tongue + wall flange + first 160 mm of column with the
@@ -11,8 +12,7 @@
 //   segment   Flanged column length; N identical pieces (tower_seg_count()).
 //             Prints LYING FLAT along the bed on one tube face. Bottom flange is
 //             plain; top flange carries the spigot into the next piece.
-//   extension  304.8 mm flange-to-flange tube BETWEEN the two camera housings.
-//   cap        Closed roof over the upper housing's rear cable spine.
+//   cap        Closed roof on top of the integrated upper stereo tower.
 //   backing   Drilling template for a metal strip INSIDE the box behind the wall
 //             flange: spreads the six M5 loads over the 4 mm ASA wall.
 //
@@ -21,7 +21,7 @@
 // use metal washers, inspect joints, and bench-test the mast before mower use.
 // tower_height specifies the lower Pi lens centre, not the cap or the upper lens.
 include <enclosure_common.scad>
-tower_part = "base";               // base | segment | extension | cap | backing
+tower_part = "base";               // base | segment | cap | backing
 
 tower_bore = tower_od - 2 * tower_wall;
 spigot_od = tower_bore - 2 * tower_spigot_clear;
@@ -153,16 +153,6 @@ module tower_segment_print() {
     translate([0, 0, tower_flange / 2]) rotate([0, 90, 0]) tower_segment();
 }
 
-// Separate extension: no redundant brace holes in the exposed upper mast.
-module tower_camera_extension() {
-    tower_joint_flange();
-    tower_tube(camera_extension_mm);
-    translate([0,0,camera_extension_mm-tower_flange_t]) tower_joint_flange();
-    translate([0,0,camera_extension_mm]) tower_spigot();
-}
-module tower_camera_extension_print() {
-    translate([0,0,tower_flange/2]) rotate([0,90,0]) tower_camera_extension();
-}
 
 // ---- cap, local: flange underside at z=0 ----
 module tower_cap() {
@@ -192,18 +182,17 @@ module camera_tower_assembly() {
     tower_base_assembly();
     for (i = [0 : tower_seg_count() - 1])
         translate([0, tower_y, tower_flange_z(i)]) tower_segment();
-    translate([0,tower_y,camera_lower_z()+camera_housing_h]) tower_camera_extension();
     translate([0,tower_y,tower_upper_cap_z()]) tower_cap();
 }
 function tower_cap_top_z() = tower_upper_cap_z() + tower_cap_t;
 assert(tower_cap_t >= tower_spigot_len + 3 + 6, "Closed cap roof must be at least 6 mm thick");
-assert(camera_extension_mm + tower_spigot_len <= 420, "Camera extension exceeds the printer bed");
+assert(camera_extension_mm + camera_stereo_housing_h_mm + tower_spigot_len <= 420,
+       "Integrated stereo tower exceeds the printer bed");
 
 echo(str("camera_tower: segments=", tower_seg_count(), " x ", tower_seg_len(), " mm; cap top z=", tower_cap_top_z()));
 
 if (tower_part == "base") tower_base_print();
 else if (tower_part == "segment") tower_segment_print();
-else if (tower_part == "extension") tower_camera_extension_print();
 else if (tower_part == "cap") tower_cap();
 else if (tower_part == "backing") tower_backing();
-else assert(false, "tower_part must be base, segment, extension, cap or backing");
+else assert(false, "tower_part must be base, segment, cap or backing");

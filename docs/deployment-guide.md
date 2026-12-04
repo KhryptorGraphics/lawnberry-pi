@@ -13,14 +13,14 @@ This guide covers deploying and running the LawnBerry Pi autonomous mowing syste
 | Stereo Camera | ELP-USB960P2CAM-V90 | Depth perception |
 | Pi Camera 2 | IMX219 | RGB vision |
 | GPS Module | LC29H(DA) | RTK positioning |
-| Ultrasonic | HC-SR04 x3 | Obstacle detection |
-| IMU | BNO085 | Orientation sensing |
+| ToF | VL53L0X x2 | Obstacle detection |
+| IMU | BNO085 (planned; not fitted to the deployed Pi) | Orientation sensing |
 
 ### Software Requirements
 
-- Raspberry Pi OS Bookworm (64-bit)
-- Python 3.11+
-- HailoRT 4.20.0+ (matching kernel driver version)
+- Ubuntu 24.04 (64-bit), as deployed on the Pi 5
+- Python 3.12 as deployed (3.11 and 3.12 supported)
+- HailoRT 4.20.0+ (matching kernel driver version; the deployed Pi runs 4.24.0)
 
 ## Installation
 
@@ -311,30 +311,38 @@ sudo systemctl status serial-getty@ttyAMA0
 
 Before autonomous operation:
 
-1. [ ] Emergency stop button accessible
+1. [ ] Dashboard E-STOP reachable on the operator's device (there is no physical E-stop, D3)
 2. [ ] Boundary geofence configured
 3. [ ] Obstacle detection verified
 4. [ ] GPS fix obtained (RTK preferred)
-5. [ ] Battery charge > 50%
+5. [ ] Mower 12V battery voltage above the `config/limits.yaml` low threshold (its 10.0 V / 9.5 V values were written alongside the removed LiFePO4 pack and are not yet reviewed for a starting battery; register C-29)
 6. [ ] Clear weather conditions
-7. [ ] Safety observer present
+7. [ ] Safety observer present; a person starts the engine (D6) and attests the area is clear
 
 ### Safety Interlocks
 
-The system automatically stops if:
-- Ultrasonic detects obstacle < 30cm
-- IMU detects excessive tilt (> 25°)
-- GPS fix lost for > 30 seconds
-- AI confidence drops below threshold
-- Battery voltage critical
+What the documents require, and what is known about it on this branch:
+- ToF detects an obstacle inside the configured distance (`tof_obstacle_distance_meters`). The
+  obstacle stop is triggered only from a simulation debug route (`tractor-platform.md`, open
+  decision 12).
+- IMU tilt above `tilt_threshold_degrees` (30° in `config/limits.yaml`) cuts the blade within
+  200 ms. **Not active**: no IMU is fitted to the deployed Pi.
+- Loss of heading or position: the mission holds neutral, then safe-stops and pauses after
+  `sensor_loss_grace_s` (2 s in `config/limits.yaml`).
+- AI confidence below threshold and critical battery voltage: not verified for this guide.
 
 ### Emergency Stop
 
 Methods to stop the mower:
-1. Physical e-stop button
-2. Web interface "Stop" button
-3. API call: `POST /api/v2/control/emergency_stop`
-4. Loss of network connection (failsafe)
+1. The dashboard E-STOP control
+2. API: `POST /api/v2/tractor/emergency-stop` or `POST /api/v2/control/emergency-stop`
+
+Loss of a link is not a stop on this branch: the Thor-link safe hold is not wired into `main.py`,
+and the Pi-Alta peer heartbeat is observe-only (it acts on nothing when the peer is lost).
+
+There is no physical e-stop button (owner decision D3, constitution 6.0.0). On an E-stop the engine
+keeps idling (D5); it is shut off only on a controller fault. The bench checks are in
+`tractor-acceptance-criteria.md`; none has been run.
 
 ## Updating the System
 

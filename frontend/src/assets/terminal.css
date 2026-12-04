@@ -1,0 +1,218 @@
+/*
+ * Neon Field Terminal primitives for pages that are not the Dashboard card grid
+ * (Controllers first). Tokens only (assets/theme.css): no colour, glow or
+ * duration literal lives here, so the Sunlight variant keeps working.
+ *
+ *   .t-panel   a content container: 2px cyan border, small radius, glow
+ *   .t-alert   an inline statement of a state, with its own tone
+ *   .t-kv      label / value rows
+ *   .t-btn     a control, same grammar as the Terminal's primary button
+ *
+ * Chamfer is chrome-only (status pills, nav), so panels and buttons use a small
+ * radius. `data-tone` takes ok | warn | fault | unknown | sim | signal and sets
+ * --tone; a tone is never the only carrier of meaning (every one has words).
+ */
+
+[data-tone] {
+  --tone: var(--status-unknown);
+}
+[data-tone='ok'] { --tone: var(--status-ok); }
+[data-tone='warn'] { --tone: var(--status-warn); }
+[data-tone='fault'] { --tone: var(--status-fault); }
+[data-tone='signal'] { --tone: var(--signal-cyan); }
+[data-tone='sim'] { --tone: var(--status-sim); }
+
+.t-panel {
+  position: relative;
+  min-width: 0;
+  background: var(--surface-panel);
+  color: var(--text);
+  border: 2px solid var(--signal-cyan);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 8px 32px rgb(var(--cyan-rgb) / calc(0.25 * var(--glow-alpha))),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.15 * var(--glow-alpha)));
+}
+
+/* A panel that must be read first takes its state colour on the border. */
+.t-panel[data-tone='fault'],
+.t-panel[data-tone='warn'] {
+  border-color: var(--tone);
+  box-shadow:
+    0 8px 32px rgb(var(--cyan-rgb) / calc(0.12 * var(--glow-alpha))),
+    0 0 0 1px var(--tone);
+}
+
+.t-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  background: rgb(var(--cyan-rgb) / 0.1);
+  border-bottom: 1px solid var(--signal-cyan);
+}
+
+.t-panel__title {
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: 700;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.5 * var(--glow-alpha)));
+  overflow-wrap: anywhere;
+}
+
+.t-panel__body {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  min-width: 0;
+}
+
+.t-sub {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.t-sub + .t-sub {
+  padding-top: var(--space-md);
+  border-top: 1px solid rgb(var(--cyan-rgb) / 0.25);
+}
+
+.t-sub__title {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.t-muted {
+  color: var(--text-muted);
+}
+
+.t-small {
+  font-size: var(--text-small);
+}
+
+.t-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.t-list {
+  margin: 0;
+  padding-left: var(--space-lg);
+  display: grid;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+/* label / value rows; stacks on a phone so long values keep the full width */
+.t-kv {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, max-content) minmax(0, 1fr);
+  gap: var(--space-xs) var(--space-md);
+  margin: 0;
+}
+.t-kv dt {
+  color: var(--text-muted);
+}
+.t-kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+/* a badge followed by prose in a value cell */
+.t-kv dd > [data-tone].badge,
+.t-kv dd > [data-tone][class*='badge'] {
+  margin-inline-end: var(--space-sm);
+  vertical-align: middle;
+}
+@media (max-width: 480px) {
+  .t-kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .t-kv dd {
+    margin-bottom: var(--space-sm);
+  }
+}
+
+.t-alert {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  color: var(--text);
+  background: color-mix(in srgb, var(--tone) 12%, var(--surface-0));
+  border: 1px solid var(--tone);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.t-alert > * + * {
+  margin-top: var(--space-xs);
+}
+.t-alert__lead {
+  margin: 0;
+  font-weight: 700;
+}
+.t-alert[data-tone='unknown'] {
+  border-style: dashed;
+}
+.t-alert[data-tone='sim'] {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--void-black) 18%, transparent) 0 6px, transparent 6px 12px),
+    color-mix(in srgb, var(--status-sim) 22%, var(--surface-0));
+}
+
+.t-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 0 var(--space-md);
+  color: var(--signal-cyan);
+  background: var(--surface-panel);
+  border: 2px solid var(--signal-cyan);
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+.t-btn:hover:not(:disabled) {
+  color: var(--text-on-accent);
+  background: var(--signal-cyan);
+}
+.t-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.t-btn[data-tone='warn'] {
+  color: var(--status-warn);
+  border-color: var(--status-warn);
+}
+.t-btn[data-tone='warn']:hover:not(:disabled) {
+  color: var(--text-on-accent);
+  background: var(--status-warn);
+}
+
+.t-skeleton {
+  min-height: 3rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: rgb(var(--cyan-rgb) / 0.04);
+}

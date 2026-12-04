@@ -1,26 +1,30 @@
 # LawnBerry Pi v2 - Hardware Integration Guide
 
-This guide documents wiring, pin assignments, and integration steps for Raspberry Pi 5 and Raspberry Pi 4B. Always disconnect power before wiring. Refer to `spec/hardware.yaml` for canonical configuration.
+This guide documents the computer-side wiring, pin assignments, and integration steps for the Raspberry Pi 5 (primary controller; Raspberry Pi 4B is listed as compatible). The mower is a Toro TimeCutter 77603 (60 in) zero-turn conversion; its actuation (drive levers, throttle, starter, blade) is described in `tractor-platform.md`, and the items not yet decided (relay GPIO pins, the Alta's I2C bus and address, converter models, the blade engaging contact) are listed once in its "Open decisions" section. Always disconnect power before wiring. Refer to `spec/hardware.yaml` for canonical configuration. Nothing here has been validated on the mower.
 
 ## Platform Notes
-- Supported: Raspberry Pi OS Bookworm (64-bit) only
-- Python 3.11.x required
+- Operating system as deployed: Ubuntu 24.04 (64-bit) on the Pi 5
+- Python 3.12 as deployed (the package supports >=3.11,<3.13)
 - GPIO differences: Some UART pins differ between Pi 4B and Pi 5; use alternatives noted below.
 
 ## Pin Assignments (from spec/hardware.yaml)
 
-### Blade Driver (IBT-4 H-Bridge)
-- GPIO 24 → IN1 (Blade IN1)
-- GPIO 25 → IN2 (Blade IN2)
-- Power: 12V from battery through appropriate fuse
-- Ground: Common ground with Raspberry Pi
+### Mower actuation (not a Pi-GPIO blade driver)
+The blade is the mower's electric PTO clutch, switched by relays, not a motor driver. Relay GPIO
+pins are an open decision, and the wiring on record gives software no contact that can engage the
+PTO (conflict C1 in `tractor-platform.md`). The earlier blade driver is listed under "Removed from
+the design (D4)" below.
 
 Safety:
-- Ensure E-stop physically cuts blade power path.
-- Software interlocks: tilt, obstacle, watchdog enforced.
+- Failsafe is software-only (constitution 6.0.0): the Pi 5 and the Libre Alta monitor each other by
+  heartbeat. There is no external hardware watchdog and no added physical E-stop.
+- Software interlocks: tilt, watchdog and the interlocks in `tractor-platform.md`.
 
 ### Time-of-Flight Sensors (VL53L0X x2)
-- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3)
+- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3). On the deployed Pi 5, I2C1 is switched off
+  (`dtparam=i2c_arm=off`) because GPIO 3 is the HaLow card's WAKE line; the ToF sensors, BME280,
+  INA3221 and PCA9685 cannot be reached there until a bus is chosen (`tractor-platform.md`, open
+  decision 17).
 - Left Sensor Address: 0x29
 - Right Sensor Address: 0x30
 - Optional shutdown pins:
@@ -52,24 +56,21 @@ Verification steps:
 ### Power Monitor (INA3221)
 - I2C Bus 1: Address 0x40
 - Channel mapping per spec:
-  - CH1: Battery
+  - CH1: Unused
   - CH2: Unused
-  - CH3: Solar Input
+  - CH3: Battery (50 A / 75 mV shunt, 0.0015 Ω, `shunt_ohms_ch3`)
 
-### Victron SmartSolar BLE telemetry
-- Optional replacement or supplement for INA3221 readings.
-- Follow `docs/victron-ble-integration.md` to install the `victron-ble` CLI, patch the upstream scanner guard, and register the Instant Readout key.
-- Configure the `victron` block in `config/hardware.yaml`; set `prefer_battery`, `prefer_solar`, and `prefer_load` to prioritize SmartSolar data when both sources are available. Keep secrets in the untracked `config/hardware.local.yaml` override so the repository never stores live keys.
-- Backend automatically falls back to INA3221 values if Victron telemetry is temporarily unavailable.
-
-### IMU (BNO085)
+### IMU (BNO085) — planned; not fitted to the deployed Pi
+- No IMU is fitted to the deployed Pi 5, and off simulation the driver returns no reading, so the
+  tilt cutoff cannot trip (`tractor-platform.md`, open decision 9).
 - Preferred: UART4 at 3,000,000 baud
-- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4)
+- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4). GPIO 12 (header pin 32) is also listed as
+  the right ToF interrupt; nothing may be wired to it until one role is moved (open decision 16).
 - Pi 4B: Alternative pins may be required; map to rpi4_alt_pin as specified (e.g., TXD4 on GPIO 24, RXD4 on GPIO 21). Verify with `dtoverlay=uart4` and `gpioinfo`.
 
 ### GPS
-- Preferred: USB (ZED-F9P RTK) → /dev/ttyACM*
-- Alternative: UART0 for NEO-8M → /dev/serial0 at 115200 baud
+- Receiver: Quectel LC29H-DA on UART (`/dev/ttyAMA0`, 115200 baud, as configured in `config/hardware.yaml`)
+- Optional non-RTK alternative listed in `spec/hardware.yaml`: u-blox NEO-8M on UART0
 
 #### RTK Positioning with NTRIP Corrections
 
@@ -78,15 +79,9 @@ For centimeter-level accuracy, configure RTK corrections via NTRIP. **See the co
 
 **Quick Setup Summary:**
 
-Two methods are supported:
+The Pi forwards corrections to the receiver (the method used with the LC29H-DA):
 
-1. **Method 1: Direct GPS Configuration** (Recommended)
-   - Configure NTRIP in the ZED-F9P using u-blox u-center (Windows)
-   - GPS connects directly to NTRIP caster
-   - More reliable, no Pi dependency
-   - Set `gps_ntrip_enabled: true` in `config/hardware.yaml`
-
-2. **Method 2: Pi-Forwarded NTRIP**
+1. **Pi-Forwarded NTRIP**
    - Pi connects to NTRIP caster and forwards corrections to GPS
    - Set `gps_ntrip_enabled: true` in `config/hardware.yaml`
    - Configure `.env` with: `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USERNAME`, `NTRIP_PASSWORD`, `NTRIP_SERIAL_DEVICE`
@@ -101,15 +96,14 @@ curl http://localhost:8081/api/v2/sensors/health | jq '.gps'
 # Target accuracy: < 0.05 meters (5cm)
 ```
 
-### Drive Controller: RoboHAT RP2040 → Cytron MDDRC10 (preferred)
-- Serial link: /dev/serial0 or /dev/ttyACM0
-- PWM and direction handled on RoboHAT; Pi communicates via serial API
-- Encoders wired to RoboHAT for real-time counting
+### Drive levers, throttle, starter and blade
+The mower's drive levers are moved by two servos from the Pi's PCA9685 (I2C), the throttle servo
+is designed for the Alta's PCA9685, and the starter and blade are relays. See
+`tractor-platform.md` for the actuator table and the open items; the Pi's PCA9685 address is set in
+`config/tractor.yaml` and checked by `scripts/check_hardware_pin_conflicts.py`.
 
-Alternative drive controller (fallback): L298N dual H-Bridge (basic PWM/dir via Pi GPIO, no encoder feedback).
-
-## UART Configuration (Pi OS)
-1. Enable UARTs in `raspi-config` (disable login shell on serial)
+## UART Configuration
+1. Enable the UARTs (disable the login shell on serial)
 2. For Pi 5 IMU on UART4:
    - Add to `/boot/firmware/config.txt`:
      ```
@@ -128,22 +122,33 @@ sudo i2cdetect -y 1
 ```
 
 ## Emergency Stop Wiring
-- Hardware E-stop must cut power to blade driver and optionally signal RoboHAT input.
-- Software API complements hardware E-stop for remote control.
+- No physical E-stop is added (owner decision D3, constitution 6.0.0). The E-stop is the software
+  path: blade off, levers to neutral, throttle to idle, with the engine left idling (D5); the
+  engine is shut off only on a controller fault.
+- The software stop path is the only stop path; a hung controller is caught only by its peer.
+- The bench measurements of the stop and of the peer failsafe are in
+  `tractor-acceptance-criteria.md` (sections 1 to 4).
 
 ## Testing Checklist
 - Sensors health: GET /api/v2/sensors/health
 - Telemetry: GET /api/v2/dashboard/telemetry (SIM_MODE=1 allowed)
-- Blade control: POST /api/v2/control/blade (expect safety lockout by default)
-- Drive control: POST /api/v2/control/drive (simulation or with RoboHAT)
+- Mower state: GET /api/v2/tractor/state (SIM_MODE=1 allowed)
+- E-stop: POST /api/v2/tractor/emergency-stop, then clear-emergency
 
 ## Troubleshooting
 - No I2C devices: Check 3.3V and pull-ups; confirm I2C enabled
 - UART not present: Ensure dtoverlay is set; verify no console on serial
-- GPS not detected: Try different USB cable/port; check `dmesg`
-- Blade doesn’t stop: Verify E-stop wiring and IBT-4 enable path; check software interlocks
+- GPS not detected: Check the UART device and baud rate in `config/hardware.yaml`; check `dmesg`
+- Blade doesn’t stop: check the software interlocks; the blade's electrical path is an open design item (conflict C1 in `tractor-platform.md`), so do not assume a relay stops it
 
 ## References
 - spec/hardware.yaml (pin map and device list)
 - docs/hardware-overview.md (system diagram)
 - docs/OPERATIONS.md (operational procedures)
+- docs/tractor-acceptance-criteria.md (bench sign-off)
+
+## Removed from the design (D4)
+Owner decision D4 (2026-11-21) removed the push-mower hardware. None of it is wired on this mower:
+- The IBT-4 H-bridge blade driver (GPIO 24/25). GPIO 24 and 25 are no longer registered for it in
+  `spec/hardware.yaml`; GPIO 25 is now listed for the HaLow card.
+- The RoboHAT RP2040 drive controller with the Cytron MDDRC10, or an L298N fallback.

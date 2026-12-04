@@ -3,6 +3,7 @@
  * Hardware telemetry data structures for frontend consumption
  */
 import type { TractorState } from './control'
+import type { ControllersStatus } from './controllers'
 
 export interface TelemetryLatencyBadge {
   latency_ms: number
@@ -20,34 +21,26 @@ export interface RTKStatus {
   remediation_link?: string
 }
 
+/** From the `imu` block of GET /api/v2/dashboard/telemetry. Null means no reading, never 0. */
 export interface IMUOrientation {
-  roll_deg: number
-  pitch_deg: number
-  yaw_deg: number
-  quaternion_w: number
-  quaternion_x: number
-  quaternion_y: number
-  quaternion_z: number
-  calibration_sys: number
-  calibration_gyro: number
-  calibration_accel: number
-  calibration_mag: number
-  health_status: 'healthy' | 'warning' | 'fault'
-  remediation_link?: string
+  roll_deg: number | null
+  pitch_deg: number | null
+  yaw_deg: number | null
+  /** One overall level, 0 (uncalibrated) to 3; the backend reports no per-sensor levels. */
+  calibration: number | null
+  health_status: string | null
 }
 
+/** From the `battery` and `power` blocks of GET /api/v2/dashboard/telemetry. */
 export interface PowerMetrics {
   battery: {
-    voltage: number
-    current: number
-    power: number
+    voltage: number | null
+    current: number | null
+    power: number | null
+    /** Read off the pack voltage (battery.percent_source 'voltage_estimate'), not counted. */
     soc_percent: number | null
-    health: 'healthy' | 'warning' | 'fault'
-  }
-  solar: {
-    voltage: number
-    current: number
-    power: number
+    /** True: the last INA3221 read failed and these are the last good numbers. */
+    stale: boolean | null
   }
   timestamp: string
 }
@@ -92,9 +85,6 @@ export interface HardwareTelemetryStream {
     battery_voltage: number
     battery_current: number
     battery_power: number
-    solar_voltage: number
-    solar_current: number
-    solar_power: number
     battery_soc_percent: number | null
     battery_health: 'healthy' | 'warning' | 'fault'
   }
@@ -107,18 +97,56 @@ export interface HardwareTelemetryStream {
   verification_artifact_id?: string | null
 }
 
-export interface TelemetryStreamResponse {
-  streams: HardwareTelemetryStream[]
-  count: number
-  latency_stats: {
-    avg_latency_ms: number
-    max_latency_ms: number
-    min_latency_ms: number
-    stream_count: number
-  }
-  rtk_status?: RTKStatus
-  imu_orientation?: IMUOrientation
+/** One row of GET /api/v2/telemetry/stream `items`. `metadata` holds placeholders and is not shown. */
+export interface TelemetryStreamItem {
   timestamp: string
+  component_id: string
+  latency_ms: number
+  status: string
+  metadata?: Record<string, unknown>
+}
+
+/** GET /api/v2/telemetry/stream as the backend answers it (checked against the SIM backend). */
+export interface TelemetryStreamResponse {
+  items: TelemetryStreamItem[]
+  latency_summary_ms: { avg: number; min: number; max: number }
+  next_since: string | null
+}
+
+/**
+ * GET /api/v2/dashboard/telemetry: the one REST read that carries sensor values.
+ * Only the fields the Telemetry page reads are typed.
+ */
+export interface TelemetrySnapshot {
+  timestamp?: string
+  simulated?: boolean
+  source?: string
+  battery?: {
+    percentage?: number | null
+    voltage?: number | null
+    stale?: boolean | null
+    age_s?: number | null
+  } | null
+  power?: {
+    battery_current?: number | null
+    battery_power?: number | null
+    timestamp?: string
+  } | null
+  position?: {
+    latitude?: number | null
+    longitude?: number | null
+    satellites?: number | null
+    hdop?: number | null
+    rtk_status?: string | null
+    rtk_fallback_message?: string | null
+  } | null
+  imu?: {
+    roll?: number | null
+    pitch?: number | null
+    yaw?: number | null
+    calibration?: number | null
+    orientation_health?: string | null
+  } | null
 }
 
 export interface TelemetryExportData {
@@ -217,26 +245,11 @@ export interface TelemetryPowerBattery {
   charging_state?: 'charging' | 'discharging' | 'idle'
 }
 
-export interface TelemetryPowerSolar {
-  voltage: number | null
-  current: number | null
-  power: number | null
-  timestamp?: unknown
-}
-
-export interface TelemetryPowerLoad {
-  state: 'on' | 'off' | null
-  current: number | null
-  power: number | null
-}
-
 export interface TelemetryPowerMessage {
   source: string
   // Raw power-sensor readings; shape depends on the active driver (hardware or simulated).
   power?: Record<string, unknown>
   battery?: TelemetryPowerBattery
-  solar?: TelemetryPowerSolar
-  load?: TelemetryPowerLoad
   timestamp?: unknown
 }
 
@@ -277,11 +290,6 @@ export interface TelemetryTofMessage {
   source: string
 }
 
-export interface TelemetryMotorsMessage {
-  motor_status: string
-  source: string
-}
-
 export interface TelemetrySystemMessage {
   safety_state: string
   uptime_seconds: number
@@ -298,8 +306,9 @@ export interface TelemetryWeatherMessage {
   source: string
 }
 
-// jobs.progress is currently a stub on the backend (random values, hardcoded job name),
-// not real mission telemetry. Typed as it's actually sent today.
+// jobs.progress comes from the live MissionService (mission_service.build_jobs_progress_payload):
+// the running (else paused) mission's name and completion, or an idle payload.
+// `current_job` is the mission name; it is not a Planning job id.
 export interface JobsProgressMessage {
   current_job: string
   progress_percent: number
@@ -339,10 +348,11 @@ export interface TelemetryTopicPayloadMap {
   'telemetry.sensors': TelemetrySensorsMessage
   'telemetry.environmental': TelemetryEnvironmentalMessage
   'telemetry.tof': TelemetryTofMessage
-  'telemetry.motors': TelemetryMotorsMessage
   'telemetry.system': TelemetrySystemMessage
   'telemetry.weather': TelemetryWeatherMessage
   'jobs.progress': JobsProgressMessage
   'system.safety': SystemSafetyMessage
   'telemetry.tractor': TelemetryTractorMessage
+  // `data` is exactly the body of GET /api/v2/controllers (05-controller-api.md, section 5).
+  'telemetry.controllers': ControllersStatus
 }

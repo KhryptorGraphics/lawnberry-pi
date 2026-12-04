@@ -1,5 +1,7 @@
 # AI Architecture - LawnBerry Pi Autonomous Mowing System
 
+> **Note 2026-11-21:** the ultrasonic input and the ultrasonic proximity override below describe the earlier push-mower design. The ultrasonic sensors are removed from the mower (owner decision D4); treat those inputs as legacy until the model and code are updated. The model's single steering output still has to be mixed into the twin drive levers (`tractor-platform.md`, "Configuration").
+
 ## Overview
 
 The LawnBerry Pi AI system enables autonomous mowing through a Vision-Language-Action (VLA) model architecture. The system combines multi-modal sensor fusion with edge inference on the Hailo 8L accelerator.

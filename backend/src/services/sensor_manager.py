@@ -6,7 +6,6 @@ Hardware sensor interfaces with I2C/UART coordination and validation
 import asyncio
 import logging
 import math
-import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -34,9 +33,11 @@ from ..models import (
 
 logger = logging.getLogger(__name__)
 
+IMU_FIRST_SAMPLE_WAIT_S = 1.0  # start-up only: how long to wait for the IMU's first sample
+
 
 def _sim() -> bool:
-    return is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
+    return is_simulation_mode()
 
 
 def _i2c_ack(bus: int | None, addresses: list[int]) -> bool:
@@ -132,17 +133,39 @@ class GPSSensorInterface:
             self.status = SensorStatus.ERROR
             return False
 
+    async def shutdown(self) -> None:
+        """Stop the driver: release the shared NMEA reader (and the port's exclusive lock).
+
+        A throwaway manager must not keep the receiver's reader alive behind the long-lived
+        one's back (audit GPS-04). After it ``read_gps()`` returns ``None``.
+        """
+        self.status = SensorStatus.OFFLINE
+        self.last_reading = None
+        driver = getattr(self, "_driver", None)
+        if driver is not None:
+            await driver.stop()
+
+    def fix_status(self) -> dict[str, Any]:
+        """fresh / stale / unavailable and the age of the driver's latest fix."""
+        getter = getattr(getattr(self, "_driver", None), "fix_status", None)
+        return getter() if callable(getter) else {"state": "unavailable", "age_s": None}
+
+    def get_last_nmea(self) -> dict[str, str]:
+        getter = getattr(getattr(self, "_driver", None), "get_last_nmea", None)
+        return getter() if callable(getter) else {}
+
     async def read_gps(self) -> GpsReading | None:
-        """Read GPS data"""
-        if self.status != SensorStatus.ONLINE:
+        """The current fix, or None when there is none or it is stale.
+
+        Never the previous reading: ``last_reading`` goes None with it, so a
+        consumer of either cannot take an old position for the current one.
+        """
+        if self.status == SensorStatus.OFFLINE:
             return None
 
         try:
             if getattr(self, "_driver", None) is not None:
                 reading = await self._driver.read_position()
-                if reading is None:
-                    # Keep last_reading if available
-                    reading = self.last_reading
             else:
                 # Placeholder data
                 reading = GpsReading(
@@ -155,39 +178,56 @@ class GPSSensorInterface:
                 )
 
             self.last_reading = reading
+            self.status = SensorStatus.ONLINE
             return reading
 
         except Exception as e:
             logger.error(f"GPS reading failed: {e}")
-            self.status = SensorStatus.ERROR
+            self.last_reading = None
+            self.status = SensorStatus.ERROR  # not latched: the next read tries again
             return None
 
 
 class IMUSensorInterface:
-    """BNO085 IMU sensor interface"""
+    """BNO085 IMU sensor interface.
 
-    def __init__(self, coordinator: SensorCoordinator):
+    ``imu_config`` is the ``imu:`` section of config/hardware.yaml. Without it
+    the driver opens nothing and (off SIM) there is no reading.
+    """
+
+    def __init__(self, coordinator: SensorCoordinator, imu_config: dict | None = None):
         self.coordinator = coordinator
         self.last_reading: ImuReading | None = None
         self.status = SensorStatus.OFFLINE
         try:
             from ..drivers.sensors.bno085_driver import BNO085Driver  # type: ignore
 
-            self._driver = BNO085Driver({})
+            self._driver = BNO085Driver(imu_config or {})
         except Exception:  # pragma: no cover
+            logger.exception("BNO085 driver could not be created")
             self._driver = None
 
+    def driver_status(self) -> dict[str, Any]:
+        """The driver's own account: source real/simulated/unavailable, detail, age."""
+        getter = getattr(self._driver, "status", None)
+        if callable(getter):
+            return getter()
+        return {"source": "unavailable", "detail": "no IMU driver"}
+
     async def initialize(self) -> bool:
-        """Initialize BNO085 IMU"""
+        """Start the driver. True only when a reading is available right now."""
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-            # BNO085 lives on I2C at 0x4a/0x4b; the driver is a sim stub that
-            # never reads real hardware, so confirm presence on the bus directly.
-            detected = _i2c_ack(1, [0x4A, 0x4B])
-            self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
-            return detected
+            if self._driver is None:
+                return False
+            await self._driver.initialize()
+            await self._driver.start()
+            if _sim():
+                self.status = SensorStatus.ONLINE
+                return True
+            # Give the reader its first sample, off the event loop. The driver logs why
+            # there is none (once per cause); a manager with no IMU section stays silent.
+            await asyncio.to_thread(self._driver.wait_settled, IMU_FIRST_SAMPLE_WAIT_S)
+            return (await self.read_imu()) is not None
 
         except Exception as e:
             logger.error(f"Failed to initialize IMU: {e}")
@@ -195,34 +235,42 @@ class IMUSensorInterface:
             return False
 
     async def read_imu(self) -> ImuReading | None:
-        """Read IMU data"""
-        if self.status != SensorStatus.ONLINE:
-            return None
-
+        """A fresh sample, or None. Never the previous one: the tilt cutoff reads
+        this, and a frozen roll/pitch would look like a level mower."""
         try:
-            if getattr(self, "_driver", None) is not None:
-                o = await self._driver.read_orientation()
-                if o is not None:
-                    reading = ImuReading(
-                        roll=o.get("roll"),
-                        pitch=o.get("pitch"),
-                        yaw=o.get("yaw"),
-                        accel_z=9.8,  # minimal gravity placeholder
-                        calibration_status=o.get("calibration_status") or "unknown",
-                    )
-                else:
-                    reading = self.last_reading
-            else:
-                reading = ImuReading(roll=0.0, pitch=0.0, yaw=0.0, calibration_status="unknown")
-
-            if reading is not None:
-                self.last_reading = reading
-            return reading
-
+            o = await self._driver.read_orientation() if self._driver is not None else None
         except Exception as e:
             logger.error(f"IMU reading failed: {e}")
-            self.status = SensorStatus.ERROR
+            o = None
+        if o is None:
+            self.last_reading = None
+            self.status = SensorStatus.OFFLINE
             return None
+        accel = o.get("accel") or (None, None, None)
+        reading = ImuReading(
+            roll=o.get("roll"),
+            pitch=o.get("pitch"),
+            yaw=o.get("yaw"),  # None unless it is a real heading
+            accel_x=accel[0],
+            accel_y=accel[1],
+            accel_z=accel[2],
+            calibration_status=o.get("calibration_status"),
+            source=o.get("source"),
+            yaw_relative=o.get("yaw_relative"),
+            heading_reference=o.get("heading_reference"),
+            age_s=o.get("age_s"),
+        )
+        self.last_reading = reading
+        self.status = SensorStatus.ONLINE
+        return reading
+
+
+def _tof_range_status(driver: Any, distance_mm: Any) -> str:
+    """``valid`` for a fresh distance, ``stale`` for the previous value a failed read handed
+    back (still shown, never trusted by the obstacle stop), ``unknown`` for no distance."""
+    if not distance_mm:
+        return "unknown"
+    return "stale" if getattr(driver, "last_read_ok", True) is False else "valid"
 
 
 class ToFSensorInterface:
@@ -293,13 +341,13 @@ class ToFSensorInterface:
                 left_reading = TofReading(
                     distance=float(dl) if dl is not None else None,
                     signal_strength=None,
-                    range_status="valid" if dl else "unknown",
+                    range_status=_tof_range_status(self._left, dl),
                     sensor_side="left",
                 )
                 right_reading = TofReading(
                     distance=float(dr) if dr is not None else None,
                     signal_strength=None,
-                    range_status="valid" if dr else "unknown",
+                    range_status=_tof_range_status(self._right, dr),
                     sensor_side="right",
                 )
                 self.left_reading = left_reading
@@ -378,7 +426,7 @@ class EnvironmentalSensorInterface:
 
 
 class PowerSensorInterface:
-    """Aggregated power monitoring interface (INA3221 + optional Victron)."""
+    """Power monitoring interface (INA3221 battery channel)."""
 
     def __init__(self, coordinator: SensorCoordinator, driver_config: dict[str, Any] | None = None):
         self.coordinator = coordinator
@@ -386,13 +434,8 @@ class PowerSensorInterface:
         self.status = SensorStatus.OFFLINE
         self._driver_config = driver_config or {}
         self._ina_driver = None
-        self._victron_driver = None
-        self._prefer_battery = False
-        self._prefer_solar = False
-        self._prefer_load = False
 
         ina_cfg = self._extract_ina_config(self._driver_config)
-        victron_cfg = self._extract_victron_config(self._driver_config)
 
         if ina_cfg is not None:
             try:
@@ -403,47 +446,24 @@ class PowerSensorInterface:
                 logger.warning("INA3221 driver unavailable: %s", exc)
                 self._ina_driver = None
 
-        if victron_cfg is not None and bool(victron_cfg.get("enabled", True)):
-            try:
-                from ..drivers.sensors.victron_vedirect import VictronVeDirectDriver  # type: ignore
-
-                self._victron_driver = VictronVeDirectDriver(victron_cfg)
-                self._prefer_battery = bool(victron_cfg.get("prefer_battery", False))
-                self._prefer_solar = bool(victron_cfg.get("prefer_solar", False))
-                self._prefer_load = bool(victron_cfg.get("prefer_load", False))
-            except Exception as exc:  # pragma: no cover - optional hardware
-                logger.warning("Victron VE.Direct driver unavailable: %s", exc)
-                self._victron_driver = None
-
-        self._drivers = [d for d in (self._ina_driver, self._victron_driver) if d is not None]
-
     async def initialize(self) -> bool:
         """Initialize INA3221 power monitor"""
-        if not self._drivers:
+        if self._ina_driver is None:
             self.status = SensorStatus.OFFLINE
             return False
 
-        any_success = False
-        for driver in self._drivers:
-            try:
-                await driver.initialize()
-                await driver.start()
-                any_success = True
-            except Exception as exc:  # pragma: no cover - hardware dependent
-                logger.error(
-                    "Failed to initialize power driver %s: %s", driver.__class__.__name__, exc
-                )
+        try:
+            await self._ina_driver.initialize()
+            await self._ina_driver.start()
+        except Exception as exc:  # pragma: no cover - hardware dependent
+            logger.error("Failed to initialize INA3221 power driver: %s", exc)
 
-        # A missing INA3221 can be swallowed during init; when it is configured
-        # it is the primary monitor, so require it to ACK on the bus. A BLE-only
-        # Victron rig (no INA) can't be cheaply probed here, so fall back to
-        # whether its driver started.
-        detected = any_success
-        if self._ina_driver is not None:
-            cfg = getattr(self._ina_driver, "_cfg", None)
-            bus = getattr(cfg, "bus", 1)
-            addr = getattr(cfg, "address", 0x40)
-            detected = _i2c_ack(bus, [addr])
+        # A missing INA3221 can be swallowed during init, so require it to ACK
+        # on the bus.
+        cfg = getattr(self._ina_driver, "_cfg", None)
+        bus = getattr(cfg, "bus", 1)
+        addr = getattr(cfg, "address", 0x40)
+        detected = _i2c_ack(bus, [addr])
         self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
         return detected
 
@@ -454,49 +474,38 @@ class PowerSensorInterface:
 
         try:
             ina_payload: dict[str, Any] | None = None
-            victron_payload: dict[str, Any] | None = None
+            read_failed = False
 
             if self._ina_driver is not None:
                 try:
                     ina_payload = await self._ina_driver.read_power()
                 except Exception as exc:  # pragma: no cover - hardware dependent
                     logger.error("INA3221 read failed: %s", exc)
+                    read_failed = True
 
-            if self._victron_driver is not None:
-                try:
-                    victron_payload = await self._victron_driver.read_power()
-                except Exception as exc:  # pragma: no cover - optional hardware
-                    logger.error("Victron VE.Direct read failed: %s", exc)
-
-            merged = self._merge_power_payload(
-                ina_payload,
-                victron_payload,
-                prefer_battery=self._prefer_battery,
-                prefer_solar=self._prefer_solar,
-                prefer_load=self._prefer_load,
-            )
-
-            if merged is None:
-                reading = self.last_reading
-            else:
-                reading = merged
+            driver = self._ina_driver
+            if read_failed or (driver is not None and not getattr(driver, "last_read_ok", True)):
+                # The driver handed back its previous value: keep the reading we
+                # already have, with its original timestamp, and flag it.
                 if isinstance(self.last_reading, PowerReading):
-                    # Carry forward stable values when current sample omits them.
-                    if reading.battery_voltage is None:
-                        reading.battery_voltage = self.last_reading.battery_voltage
-                    if reading.battery_current is None:
-                        reading.battery_current = self.last_reading.battery_current
-                    if reading.solar_voltage is None:
-                        reading.solar_voltage = self.last_reading.solar_voltage
-                    if reading.solar_current is None:
-                        reading.solar_current = self.last_reading.solar_current
-                    if (
-                        reading.battery_power is None
-                        and self.last_reading.battery_power is not None
-                    ):
-                        reading.battery_power = self.last_reading.battery_power
-                    if reading.solar_power is None and self.last_reading.solar_power is not None:
-                        reading.solar_power = self.last_reading.solar_power
+                    self.last_reading.stale = True
+                return self.last_reading
+
+            reading = self._reading_from_payload(ina_payload)
+            read_ts = getattr(driver, "_last_read_ts", None)
+            if reading is not None and read_ts is not None:
+                reading.timestamp = datetime.fromtimestamp(read_ts, UTC)  # when it was measured
+
+            if reading is None:
+                reading = self.last_reading
+            elif isinstance(self.last_reading, PowerReading):
+                # Carry forward stable values when current sample omits them.
+                if reading.battery_voltage is None:
+                    reading.battery_voltage = self.last_reading.battery_voltage
+                if reading.battery_current is None:
+                    reading.battery_current = self.last_reading.battery_current
+                if reading.battery_power is None:
+                    reading.battery_power = self.last_reading.battery_power
 
             self.last_reading = reading
             return reading
@@ -513,27 +522,14 @@ class PowerSensorInterface:
         direct_keys = {
             "address",
             "bus",
-            "shunt_ohms_ch1",
             "shunt_ohms_ch2",
             "shunt_ohms_ch3",
-            "shunt_spec_ch1",
             "shunt_spec_ch2",
             "shunt_spec_ch3",
         }
         if any(key in config for key in direct_keys):
             return {k: config[k] for k in config if k in direct_keys or k.startswith("shunt_")}
         candidate = config.get("ina3221") or config.get("ina") or config.get("ina_config")
-        if isinstance(candidate, dict):
-            return candidate
-        return None
-
-    @staticmethod
-    def _extract_victron_config(config: dict[str, Any]) -> dict[str, Any] | None:
-        if not config:
-            return None
-        candidate = (
-            config.get("victron") or config.get("victron_vedirect") or config.get("victron_config")
-        )
         if isinstance(candidate, dict):
             return candidate
         return None
@@ -559,237 +555,22 @@ class PowerSensorInterface:
         return None
 
     @classmethod
-    def _merge_power_payload(
-        cls,
-        ina: dict[str, Any] | None,
-        victron: dict[str, Any] | None,
-        *,
-        prefer_battery: bool = False,
-        prefer_solar: bool = False,
-        prefer_load: bool = False,
-    ) -> PowerReading | None:
-        if not ina and not victron:
+    def _reading_from_payload(cls, ina: dict[str, Any] | None) -> PowerReading | None:
+        """Convert an INA3221 driver payload into a PowerReading."""
+        if not ina:
             return None
 
-        battery_voltage = cls._pick(
-            victron.get("battery_voltage") if victron else None,
-            ina.get("battery_voltage") if ina else None,
-            min_abs=0.05,
-        )
-        battery_current_sources: list[Any] = []
-        if prefer_battery:
-            battery_current_sources.extend(
-                [
-                    victron.get("battery_current_amps") if victron else None,
-                    victron.get("battery_current") if victron else None,
-                ]
-            )
-        battery_current_sources.extend(
-            [
-                ina.get("battery_current") if ina else None,
-                ina.get("battery_current_amps") if ina else None,
-            ]
-        )
-        if not prefer_battery:
-            battery_current_sources.extend(
-                [
-                    victron.get("battery_current_amps") if victron else None,
-                    victron.get("battery_current") if victron else None,
-                ]
-            )
-        battery_current = cls._pick(*battery_current_sources)
-        solar_voltage = cls._pick(
-            victron.get("solar_voltage") if victron else None,
-            ina.get("solar_voltage") if ina else None,
-            min_abs=0.05,
-        )
-        # Capture per-source solar current/power to avoid cross-source derivations
-        victron_solar_current = victron.get("solar_current_amps") if victron else None
-        ina_solar_current = ina.get("solar_current_amps") if ina else None
-        solar_current_sources: list[Any] = []
-        # Prefer Victron for PV-side semantics when present
-        solar_current_sources.append(victron_solar_current)
-        solar_current_sources.append(ina_solar_current)
-        solar_current = cls._pick(*solar_current_sources)
-
-        victron_solar_power = (
-            (victron.get("solar_power_w") if victron else None) if victron else None
-        )
-        if victron_solar_power is None and victron:
-            victron_solar_power = victron.get("solar_power")
-        ina_solar_power = ina.get("solar_power_w") if ina else None
-        solar_power_sources: list[Any] = []
-        # Prefer Victron for PV-side power as well
-        solar_power_sources.append(victron_solar_power)
-        solar_power_sources.append(ina_solar_power)
-        solar_power = cls._pick(*solar_power_sources)
-
-        battery_power_sources: list[Any] = []
-        if prefer_battery:
-            battery_power_sources.extend(
-                [
-                    victron.get("battery_power_w") if victron else None,
-                    victron.get("battery_power") if victron else None,
-                ]
-            )
-        battery_power_sources.append(ina.get("battery_power_w") if ina else None)
-        if not prefer_battery:
-            battery_power_sources.extend(
-                [
-                    victron.get("battery_power_w") if victron else None,
-                    victron.get("battery_power") if victron else None,
-                ]
-            )
-        battery_power = cls._pick(*battery_power_sources)
-
+        battery_voltage = cls._pick(ina.get("battery_voltage"), min_abs=0.05)
+        battery_current = cls._pick(ina.get("battery_current"), ina.get("battery_current_amps"))
+        battery_power = cls._pick(ina.get("battery_power_w"))
         if battery_power is None and battery_voltage is not None and battery_current is not None:
             battery_power = round(battery_voltage * battery_current, 3)
-        # Prefer computing missing solar metrics only when both operands come from the same source
-        if solar_power is None and solar_voltage is not None and solar_current is not None:
-            # Derive power only when voltage/current share origin
-            same_origin = False
-            try:
-                same_origin = (
-                    # Both from Victron
-                    (
-                        victron is not None
-                        and victron.get("solar_voltage") is not None
-                        and victron_solar_current is not None
-                    )
-                    # Or both from INA
-                    or (
-                        victron is None
-                        and ina is not None
-                        and ina.get("solar_voltage") is not None
-                        and ina_solar_current is not None
-                    )
-                )
-            except Exception:
-                same_origin = False
-            if same_origin:
-                solar_power = round(solar_voltage * solar_current, 3)
 
-        if (
-            solar_voltage is None
-            and solar_power is not None
-            and solar_current is not None
-            and abs(solar_current) > 1e-6
-        ):
-            # Derive voltage from power/current only when both came from Victron or both from INA
-            derived = None
-            try:
-                if victron_solar_power is not None and victron_solar_current is not None:
-                    derived = float(victron_solar_power) / float(victron_solar_current)
-                elif (
-                    ina_solar_power is not None
-                    and ina_solar_current is not None
-                    and abs(float(ina_solar_current)) > 1e-6
-                ):
-                    derived = float(ina_solar_power) / float(ina_solar_current)
-            except Exception:
-                derived = None
-            if derived is not None:
-                solar_voltage = round(derived, 3)
-
-        load_current_sources: list[Any] = []
-        if prefer_load:
-            load_current_sources.append(victron.get("load_current_amps") if victron else None)
-        load_current_sources.append(ina.get("load_current_amps") if ina else None)
-        if not prefer_load:
-            load_current_sources.append(victron.get("load_current_amps") if victron else None)
-        load_current = cls._pick(*load_current_sources)
-
-        # Daily solar yield (Wh) when available from Victron
-        solar_yield_today_wh = None
-        try:
-            if victron and isinstance(victron, dict):
-                solar_yield_today_wh = cls._pick(victron.get("solar_yield_today_wh"))
-        except Exception:
-            solar_yield_today_wh = None
-
-        reading = PowerReading(
+        return PowerReading(
             battery_voltage=battery_voltage,
             battery_current=battery_current,
             battery_power=battery_power,
-            solar_voltage=solar_voltage,
-            solar_current=solar_current,
-            solar_power=solar_power,
-            solar_yield_today_wh=solar_yield_today_wh,
-            load_current=load_current,
         )
-
-        return reading
-
-
-class UltrasonicSensorInterface:
-    """HC-SR04 Ultrasonic sensor array interface (BEAD-050)."""
-
-    def __init__(self, coordinator: SensorCoordinator):
-        self.coordinator = coordinator
-        self.last_readings: list[Any] = []
-        self.status = SensorStatus.OFFLINE
-        try:
-            from ..drivers.sensors.ultrasonic_driver import UltrasonicDriver
-
-            self._driver = UltrasonicDriver()
-        except Exception:  # pragma: no cover
-            self._driver = None
-
-    async def initialize(self) -> bool:
-        """Initialize ultrasonic sensors."""
-        try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                if _sim():
-                    detected = True
-                else:
-                    # HC-SR04 has no bus identity: presence = a valid echo.
-                    try:
-                        readings = await self._driver.read_all()
-                        detected = any(getattr(r, "valid", False) for r in readings)
-                    except Exception:
-                        detected = False
-            else:
-                detected = _sim()
-            self.status = SensorStatus.ONLINE if detected else SensorStatus.OFFLINE
-            return detected
-        except Exception as e:
-            logger.error(f"Failed to initialize ultrasonic sensors: {e}")
-            self.status = SensorStatus.ERROR
-            return False
-
-    async def read_ultrasonic(self) -> list[dict[str, Any]]:
-        """Read all ultrasonic sensors."""
-        if self.status != SensorStatus.ONLINE:
-            return []
-
-        try:
-            if self._driver is not None:
-                readings = await self._driver.read_all()
-                self.last_readings = [
-                    {
-                        "sensor_id": r.sensor_id,
-                        "distance_cm": r.distance_cm,
-                        "valid": r.valid,
-                        "timestamp": r.timestamp.isoformat()
-                        if hasattr(r.timestamp, "isoformat")
-                        else str(r.timestamp),
-                    }
-                    for r in readings
-                ]
-            return self.last_readings
-        except Exception as e:
-            logger.error(f"Ultrasonic reading failed: {e}")
-            self.status = SensorStatus.ERROR
-            return []
-
-    def get_minimum_distance(self) -> float | None:
-        """Return minimum distance from any sensor."""
-        if self._driver is not None:
-            return self._driver.get_minimum_distance()
-        valid = [r["distance_cm"] for r in self.last_readings if r.get("valid")]
-        return min(valid) if valid else None
 
 
 class StereoCameraSensorInterface:
@@ -830,7 +611,11 @@ class StereoCameraSensorInterface:
 
         try:
             if self._driver is not None:
-                frame = await self._driver.capture()
+                # SIM: telemetry only needs the shape, and a synthetic frame costs
+                # ~50 ms of event-loop CPU, so reuse the driver's last one.
+                frame = getattr(self._driver, "last_frame", None) if _sim() else None
+                if frame is None:
+                    frame = await self._driver.capture()
                 if frame is not None:
                     self.frame_count += 1
                     return {
@@ -855,35 +640,17 @@ class SensorManager:
         tof_config: dict | None = None,
         power_config: dict | None = None,
         stereo_config: dict | None = None,
-        ultrasonic_enabled: bool | None = None,
+        imu_config: dict | None = None,
     ):
         self.coordinator = SensorCoordinator()
 
         # Initialize sensor interfaces
         self.gps = GPSSensorInterface(gps_mode, self.coordinator)
-        self.imu = IMUSensorInterface(self.coordinator)
+        self.imu = IMUSensorInterface(self.coordinator, imu_config=imu_config)
         self.tof = ToFSensorInterface(self.coordinator, tof_config=tof_config)
         self.environmental = EnvironmentalSensorInterface(self.coordinator)
         self.power = PowerSensorInterface(self.coordinator, driver_config=power_config)
-        self.ultrasonic = UltrasonicSensorInterface(self.coordinator)
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
-
-        if ultrasonic_enabled is None:
-            try:
-                from ..core.config_loader import ConfigLoader
-
-                loader = ConfigLoader(config_dir=os.environ.get("LAWNBERRY_CONFIG_DIR") or None)
-                ultrasonic_enabled = bool(loader.get()[1].ultrasonic_enabled)
-            except Exception as exc:
-                # Fail closed. On this robot GPIO4/9/10/11 carry the HaLow HAT (the Pi's only
-                # link from the shed); driving them as HC-SR04 TRIG/ECHO lines glitches the
-                # radio and has taken it down on a backend restart. An unreadable config must
-                # leave the array off, never on.
-                logger.warning(
-                    "ultrasonic_enabled unreadable (%s); keeping the ultrasonic array off", exc
-                )
-                ultrasonic_enabled = False
-        self.ultrasonic_enabled = ultrasonic_enabled
 
         self.initialized = False
         self.validation_enabled = True
@@ -898,7 +665,6 @@ class SensorManager:
             self.tof.initialize(),
             self.environmental.initialize(),
             self.power.initialize(),
-            self.ultrasonic.initialize() if self.ultrasonic_enabled else self._skip_ultrasonic(),
             self.stereo_camera.initialize(),
             return_exceptions=True,
         )
@@ -915,11 +681,6 @@ class SensorManager:
         # re-initialize (re-opening the camera) on every call → timeouts.
         self.initialized = True
         return self.initialized
-
-    async def _skip_ultrasonic(self) -> bool:
-        self.ultrasonic.status = SensorStatus.OFFLINE
-        logger.info("Ultrasonic sensors disabled by safety limits configuration")
-        return False
 
     async def read_all_sensors(self) -> SensorData:
         """Read data from all sensors"""
@@ -952,7 +713,6 @@ class SensorManager:
             SensorType.TOF_RIGHT: self.tof.status,
             SensorType.ENVIRONMENTAL: self.environmental.status,
             SensorType.POWER: self.power.status,
-            SensorType.ULTRASONIC: self.ultrasonic.status,
             SensorType.STEREO_CAMERA: self.stereo_camera.status,
         }
 
@@ -1007,7 +767,6 @@ class SensorManager:
             "tof_status": self.tof.status,
             "environmental_status": self.environmental.status,
             "power_status": self.power.status,
-            "ultrasonic_status": self.ultrasonic.status,
             "stereo_camera_status": self.stereo_camera.status,
             "active_sensors": list(self.coordinator._active_sensors),
             "validation_enabled": self.validation_enabled,
@@ -1016,7 +775,11 @@ class SensorManager:
     async def shutdown(self):
         """Shutdown sensor manager"""
         logger.info("Shutting down sensor manager")
-        # Sensor shutdown logic would go here
+        # The GNSS driver holds a share of the receiver's reader thread and its port: release it.
+        try:
+            await self.gps.shutdown()
+        except Exception as exc:
+            logger.warning("Shutting down the GPS interface failed: %r", exc)
         self.initialized = False
 
     async def generate_telemetry_streams(self) -> list[HardwareTelemetryStream]:
@@ -1066,7 +829,11 @@ class SensorManager:
             imu_data = IMUData(
                 roll_deg=imu_reading.roll,
                 pitch_deg=imu_reading.pitch,
-                yaw_deg=imu_reading.yaw,
+                # IMUData has no "unknown": a yaw that is not a heading is sent as the
+                # relative yaw it is (see ImuReading.heading_reference).
+                yaw_deg=imu_reading.yaw
+                if imu_reading.yaw is not None
+                else (imu_reading.yaw_relative or 0.0),
                 accel_x=imu_reading.accel_x,
                 accel_y=imu_reading.accel_y,
                 accel_z=imu_reading.accel_z,
@@ -1093,9 +860,6 @@ class SensorManager:
                 battery_voltage=power_reading.battery_voltage,
                 battery_current=power_reading.battery_current,
                 battery_power=power_reading.battery_power,
-                solar_voltage=power_reading.solar_voltage,
-                solar_current=power_reading.solar_current,
-                solar_power=power_reading.solar_power,
                 battery_soc_percent=self._estimate_battery_soc(power_reading.battery_voltage),
                 battery_health=ComponentStatus.HEALTHY
                 if power_reading.battery_voltage > 11.0

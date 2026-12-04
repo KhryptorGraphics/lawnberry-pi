@@ -20,7 +20,6 @@ class SensorType(StrEnum):
     ENVIRONMENTAL = "environmental"
     POWER = "power"
     CAMERA = "camera"
-    ULTRASONIC = "ultrasonic"
     STEREO_CAMERA = "stereo_camera"
 
 
@@ -61,14 +60,23 @@ class GpsReading(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     altitude: float | None = None
-    accuracy: float | None = None  # meters
+    accuracy: float | None = None  # meters; None = unknown (never derived from HDOP)
+    # Where ``accuracy`` came from: "gst" (the receiver's own estimate), "assumed_rtk" (a
+    # typical figure for the RTK state, not a measurement) or "unknown" (no figure).
+    accuracy_source: str | None = None
     heading: float | None = None  # degrees
     speed: float | None = None  # m/s
     satellites: int | None = None
     hdop: float | None = None  # horizontal dilution of precision
     mode: GpsMode = GpsMode.NEO8M_UART
     rtk_status: str | None = None  # RTK correction status
+    # Age of the differential (RTK) corrections in seconds, GGA field 13; None when the
+    # receiver does not report it.
+    correction_age_s: float | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # Seconds since the receiver's epoch was read, when the driver knows it. A fix
+    # past the driver's stale threshold is never handed out, so this stays small.
+    age_s: float | None = None
 
 
 class ImuReading(BaseModel):
@@ -88,6 +96,14 @@ class ImuReading(BaseModel):
     mag_z: float | None = None  # µT
     calibration_status: str | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # "real" | "simulated". There is no "unavailable" reading: that is None.
+    source: str | None = None
+    # ``yaw`` is only ever a north-referenced heading. A yaw that is not (the
+    # BNO085's is relative to power-up, or magnetic and unverified) goes here,
+    # with what it is relative to, so nothing can steer by it as a heading.
+    yaw_relative: float | None = None
+    heading_reference: str | None = None  # "power_on" | "magnetic_unverified" | "simulated"
+    age_s: float | None = None  # seconds since the sample was read from the sensor
 
 
 class TofReading(BaseModel):
@@ -117,13 +133,10 @@ class PowerReading(BaseModel):
     battery_voltage: float | None = None  # V
     battery_current: float | None = None  # A
     battery_power: float | None = None  # W
-    solar_voltage: float | None = None  # V
-    solar_current: float | None = None  # A
-    solar_power: float | None = None  # W
-    solar_yield_today_wh: float | None = None  # Wh (daily yield from Victron)
-    load_voltage: float | None = None  # V (if applicable)
-    load_current: float | None = None  # A (if applicable)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # True when the last bus read failed: the values and ``timestamp`` are those
+    # of the last good reading, not a fresh measurement.
+    stale: bool = False
 
 
 class SensorData(BaseModel):

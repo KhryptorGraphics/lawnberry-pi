@@ -55,9 +55,9 @@ defineEmits<{
  * behavior — only the nested .card-header override needs duplicating.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -68,8 +68,8 @@ defineEmits<{
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -85,51 +85,51 @@ defineEmits<{
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #666;
+  background: var(--status-unknown);
   box-shadow: 0 0 15px currentColor;
 }
 
 .calibration-indicator.status-active {
-  background: #00ff00;
-  color: #00ff00;
+  background: var(--status-ok);
+  color: var(--status-ok);
 }
 
 .calibration-indicator.status-warning {
-  background: #ffff00;
-  color: #ffff00;
+  background: var(--status-warn);
+  color: var(--status-warn);
 }
 
 .calibration-indicator.status-error {
-  background: #ff0040;
-  color: #ff0040;
+  background: var(--status-fault);
+  color: var(--status-fault);
 }
 
 .calibration-indicator.status-unknown {
-  background: #888;
-  color: #888;
+  background: var(--status-unknown);
+  color: var(--text-muted);
 }
 
 .calibration-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-family: 'Courier New', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 1px;
   margin-bottom: 0.75rem;
   text-transform: uppercase;
 }
 
 .calibration-row .metric-value {
-  color: #ffff00;
+  color: var(--status-warn);
   font-weight: 700;
 }
 
 .retro-btn {
-  background: linear-gradient(135deg, #1a1a2e, #16213e, #0f0f23);
-  border: 2px solid #00ffff;
-  color: #00ffff;
+  background: linear-gradient(135deg, var(--panel-navy-hi), var(--panel-navy), var(--panel-navy-lo));
+  border: 2px solid var(--signal-cyan);
+  color: var(--signal-cyan);
   padding: 1.2rem 1.5rem;
-  font-family: 'Orbitron', 'Courier New', monospace;
+  font-family: var(--font-display);
   font-weight: 700;
   font-size: 0.9rem;
   text-transform: uppercase;
@@ -141,7 +141,7 @@ defineEmits<{
   overflow: hidden;
   backdrop-filter: blur(10px);
   box-shadow:
-    0 4px 15px rgba(0, 255, 255, 0.2),
+    0 4px 15px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
@@ -161,15 +161,15 @@ defineEmits<{
 }
 
 .retro-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #00ffff, #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 20px rgba(0, 255, 255, 0.8);
+  background: linear-gradient(135deg, var(--signal-cyan), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha)));
   text-shadow: none;
 }
 
 .retro-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px #0a0a0a, 0 0 0 4px #00ffff, 0 0 20px rgba(0, 255, 255, 0.8);
+  box-shadow: 0 0 0 2px var(--surface-0), 0 0 0 4px rgb(var(--cyan-rgb) / var(--glow-alpha)), 0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha)));
 }
 
 .retro-btn:disabled {
@@ -185,12 +185,12 @@ defineEmits<{
 .calibrate-btn {
   margin-top: 1rem;
   width: 100%;
-  background: rgba(0, 255, 255, 0.1);
-  border: 1px solid #00ffff;
+  background: rgb(var(--cyan-rgb) / 0.1);
+  border: 1px solid var(--signal-cyan);
 }
 
 .calibrate-btn:hover:not(:disabled) {
-  background: rgba(0, 255, 255, 0.2);
+  background: rgb(var(--cyan-rgb) / 0.2);
 }
 
 .calibration-error {
@@ -203,12 +203,12 @@ defineEmits<{
 .calibration-note {
   margin-top: 0.75rem;
   font-size: 0.85rem;
-  color: rgba(0, 255, 255, 0.7);
+  color: rgb(var(--cyan-rgb) / 0.7);
   letter-spacing: 1px;
 }
 
 .calibration-note.unsupported {
-  color: rgba(255, 255, 0, 0.9);
+  color: rgb(var(--yellow-rgb) / 0.9);
   text-transform: uppercase;
 }
 </style>

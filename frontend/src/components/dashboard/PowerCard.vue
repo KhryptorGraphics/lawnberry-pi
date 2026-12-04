@@ -1,92 +1,84 @@
 <template>
-  <div class="retro-card power-card">
+  <div class="retro-card power-card" :class="{ 'power-card--held': reading.held }">
     <div class="card-header">
       <h4>POWER SYSTEM</h4>
-      <div class="power-indicator" :class="batteryIconClass" />
+      <StatusBadge :tone="reading.tone" :text="reading.text" prefix="Battery reading" :stale="reading.held" />
     </div>
     <div class="card-content power-content">
-      <div class="battery-panel">
-        <div class="battery-shell" :class="batteryBarClass">
-          <span class="battery-percentage" data-testid="battery-percentage">{{ batteryLevelDisplay }}%</span>
+      <!-- No reading is not zero: the card says so and why, instead of 0.0% and 0.0V. -->
+      <NotAvailable
+        v-if="!reading.available"
+        class="no-reading"
+        kind="not-available"
+        what="Battery reading"
+        :reason="reading.detail"
+        action="Check the power sensor wiring and that the I2C bus is enabled on the controller."
+        data-testid="battery-unavailable"
+      />
+      <template v-else>
+        <div class="battery-panel">
+          <div class="battery-shell">
+            <span class="battery-percentage" data-testid="battery-percentage">{{ batteryLevelDisplay }}%</span>
+          </div>
+          <div class="battery-terminal" />
+          <p class="battery-caption" data-testid="battery-estimate">Estimated from voltage</p>
         </div>
-        <div class="battery-terminal" />
-      </div>
-      <div class="power-metrics">
-        <div class="metric-line">
-          <span class="metric-label">Battery Voltage</span>
-          <span class="metric-value" data-testid="battery-voltage">{{ batteryVoltageDisplay }}V</span>
+        <div class="power-metrics">
+          <div class="metric-line">
+            <span class="metric-label">Battery Voltage</span>
+            <span class="metric-value" data-testid="battery-voltage">{{ batteryVoltageDisplay }}V</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery Current</span>
+            <span class="metric-value">{{ batteryCurrentDisplay }}A</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery Power</span>
+            <span class="metric-value">{{ batteryPowerDisplay }}W</span>
+          </div>
+          <div class="metric-line">
+            <span class="metric-label">Battery State</span>
+            <span class="metric-value">{{ batteryChargeStateDisplay }}</span>
+          </div>
         </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery Current</span>
-          <span class="metric-value">{{ batteryCurrentDisplay }}A</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery Power</span>
-          <span class="metric-value">{{ batteryPowerDisplay }}W</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Battery State</span>
-          <span class="metric-value">{{ batteryChargeStateDisplay }}</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Voltage</span>
-          <span class="metric-value">{{ solarVoltageDisplay }}V</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Current</span>
-          <span class="metric-value">{{ solarCurrentDisplay }}A</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Output</span>
-          <span class="metric-value">{{ solarPowerDisplay }}W</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Solar Yield (Today)</span>
-          <span class="metric-value">{{ solarYieldTodayDisplay }}Wh</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load State</span>
-          <span class="metric-value">{{ loadStateDisplay }}</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load Current</span>
-          <span class="metric-value">{{ loadCurrentDisplay }}A</span>
-        </div>
-        <div class="metric-line">
-          <span class="metric-label">Load Power</span>
-          <span class="metric-value">{{ loadPowerDisplay }}W</span>
-        </div>
-      </div>
+        <p v-if="reading.detail" class="reading-note" data-testid="battery-note">{{ reading.detail }}</p>
+      </template>
     </div>
-    <div class="metric-status solar-status" :class="solarStatusClass">{{ solarStatus }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import StatusBadge from '@/components/controllers/StatusBadge.vue'
+import NotAvailable from '@/components/ui/NotAvailable.vue'
+import type { Tone } from '@/utils/controllerView'
+
+// What the card knows about the reading itself: is there one, how far to trust
+// it, and when there is none, why. The percentage is always an estimate from
+// voltage (the backend has no coulomb counter), and says so on the card.
+export interface BatteryReading {
+  available: boolean
+  tone: Tone
+  text: string
+  /** Why there is no reading, or a caveat about the one shown. */
+  detail: string | null
+  /** The numbers are a held last reading, not live. */
+  held: boolean
+}
+
 defineProps<{
-  batteryIconClass: string
-  batteryBarClass: string
+  reading: BatteryReading
   batteryLevelDisplay: string
   batteryVoltageDisplay: string
   batteryCurrentDisplay: string
   batteryPowerDisplay: string
   batteryChargeStateDisplay: string
-  solarVoltageDisplay: string
-  solarCurrentDisplay: string
-  solarPowerDisplay: string
-  solarYieldTodayDisplay: string
-  loadStateDisplay: string
-  loadCurrentDisplay: string
-  loadPowerDisplay: string
-  solarStatusClass: string
-  solarStatus: string
 }>()
 </script>
 
 <style scoped>
 /*
  * Shared card-shell primitives (.card-header, .card-content, indicators,
- * .metric-value/.metric-status) are duplicated here from DashboardView.vue
+ * .metric-value) are duplicated here from DashboardView.vue
  * rather than left there, since Vue's scoped CSS only stamps the parent's
  * scope-id onto a child component's ROOT element — nested elements inside
  * this template (card-header, card-content, metric-value spans) need their
@@ -94,9 +86,9 @@ defineProps<{
  * DashboardView.vue if either changes.
  */
 .card-header {
-  background: rgba(0, 255, 255, 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #00ffff;
+  border-bottom: 1px solid var(--signal-cyan);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -107,8 +99,8 @@ defineProps<{
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  color: #00ffff;
-  text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+  color: var(--signal-cyan);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .card-content {
@@ -119,9 +111,10 @@ defineProps<{
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #666;
+  background: var(--status-unknown);
   box-shadow: 0 0 15px currentColor;
   animation: pulse 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes pulse {
@@ -130,18 +123,18 @@ defineProps<{
 }
 
 .status-indicator.active, .power-indicator.active {
-  background: #00ff00;
-  color: #00ff00;
+  background: var(--status-ok);
+  color: var(--status-ok);
 }
 
 .metric-value {
   font-size: 2rem;
   font-weight: 900;
-  color: #00ffff;
-  font-family: 'Orbitron', 'Courier New', monospace;
+  color: var(--signal-cyan);
+  font-family: var(--font-display);
   text-shadow:
-    0 0 20px rgba(0, 255, 255, 0.8),
-    0 0 40px rgba(0, 255, 255, 0.4),
+    0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha))),
+    0 0 40px rgb(var(--cyan-rgb) / calc(0.4 * var(--glow-alpha))),
     0 2px 4px rgba(0, 0, 0, 0.8);
   margin-bottom: 0.8rem;
   letter-spacing: 3px;
@@ -156,9 +149,10 @@ defineProps<{
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #00ffff, transparent);
+  background: linear-gradient(90deg, transparent, var(--signal-cyan), transparent);
   opacity: 0.6;
   animation: metricUnderline 2s ease-in-out infinite;
+  animation-play-state: var(--ambient-motion);
 }
 
 @keyframes metricUnderline {
@@ -168,14 +162,7 @@ defineProps<{
 
 .metric-value .unit {
   font-size: 1.5rem;
-  color: #ffff00;
-}
-
-.metric-status {
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  color: var(--status-warn);
 }
 
 /* Power-card-specific rules (moved verbatim from DashboardView.vue). */
@@ -190,13 +177,13 @@ defineProps<{
   position: relative;
   width: 160px;
   height: 70px;
-  border: 2px solid rgba(0, 255, 255, 0.6);
+  border: 2px solid rgb(var(--cyan-rgb) / 0.6);
   border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: rgba(0, 20, 40, 0.6);
-  box-shadow: inset 0 0 20px rgba(0, 255, 255, 0.2);
+  box-shadow: inset 0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 
 .battery-shell {
@@ -207,7 +194,7 @@ defineProps<{
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  background: linear-gradient(135deg, rgba(0, 255, 255, 0.1), rgba(0, 100, 150, 0.3));
+  background: linear-gradient(135deg, rgb(var(--cyan-rgb) / 0.1), rgba(0, 100, 150, 0.3));
 }
 
 .battery-shell::after {
@@ -215,16 +202,16 @@ defineProps<{
   position: absolute;
   inset: 6px;
   border-radius: 4px;
-  background: rgba(0, 255, 255, 0.08);
+  background: rgb(var(--cyan-rgb) / 0.08);
 }
 
 .battery-percentage {
   position: relative;
   font-size: 1.8rem;
   font-weight: 700;
-  color: #00ffff;
+  color: var(--signal-cyan);
   z-index: 1;
-  text-shadow: 0 0 12px rgba(0, 255, 255, 0.7);
+  text-shadow: 0 0 12px rgb(var(--cyan-rgb) / calc(0.7 * var(--glow-alpha)));
 }
 
 .battery-terminal {
@@ -234,9 +221,9 @@ defineProps<{
   transform: translateY(-50%);
   width: 12px;
   height: 24px;
-  background: rgba(0, 255, 255, 0.6);
+  background: rgb(var(--cyan-rgb) / 0.6);
   border-radius: 3px;
-  box-shadow: 0 0 12px rgba(0, 255, 255, 0.5);
+  box-shadow: 0 0 12px rgb(var(--cyan-rgb) / calc(0.5 * var(--glow-alpha)));
 }
 
 .power-metrics {
@@ -255,37 +242,51 @@ defineProps<{
 }
 
 .power-metrics .metric-label {
-  color: rgba(0, 255, 255, 0.7);
+  color: rgb(var(--cyan-rgb) / 0.7);
   text-transform: uppercase;
 }
 
 .power-metrics .metric-value {
-  color: #ffff00;
+  color: var(--status-warn);
   font-weight: 600;
   font-size: 1.25rem;
 }
 
-.solar-status {
-  margin-top: 0.25rem;
+/* Held reading: the numbers stay, dimmed, so they cannot pass for live. */
+.power-card--held .power-metrics,
+.power-card--held .battery-panel {
+  opacity: 0.6;
 }
 
-.solar-status.status-active {
-  color: #00ff00;
-  text-shadow: 0 0 10px rgba(0, 255, 0, 0.7);
+.battery-caption {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  margin: 0;
+  font-size: var(--text-small);
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-transform: uppercase;
 }
 
-.solar-status.status-warning {
-  color: #ffff00;
-  text-shadow: 0 0 10px rgba(255, 255, 0, 0.7);
+.power-card .battery-panel {
+  margin-bottom: 1.5rem;
 }
 
-.solar-status.status-error {
-  color: #ff6600;
-  text-shadow: 0 0 10px rgba(255, 102, 0, 0.7);
+.no-reading {
+  flex: 1;
 }
 
-.solar-status.status-unknown {
-  color: #888;
+.reading-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reading-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-small);
 }
 
 @media (max-width: 768px) {

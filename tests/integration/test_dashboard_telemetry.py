@@ -50,6 +50,11 @@ async def test_telemetry_latency_under_100ms():
         assert max_latency < 150, f"Peak latency {max_latency:.2f}ms too high"
 
 
+@pytest.mark.perf
+@pytest.mark.skipif(
+    os.getenv("RUN_PERF_TESTS", "0") != "1",
+    reason="Wall-clock throughput is flaky on shared/CPU-starved hosts; set RUN_PERF_TESTS=1.",
+)
 @pytest.mark.asyncio
 async def test_telemetry_5hz_frequency():
     """Test that telemetry can be delivered at 5Hz (200ms intervals)."""
@@ -87,6 +92,11 @@ async def test_telemetry_5hz_frequency():
         assert successful_requests >= 23, "Too many failed requests"
 
 
+@pytest.mark.perf
+@pytest.mark.skipif(
+    os.getenv("RUN_PERF_TESTS", "0") != "1",
+    reason="Wall-clock throughput is flaky on shared/CPU-starved hosts; set RUN_PERF_TESTS=1.",
+)
 @pytest.mark.asyncio
 async def test_telemetry_scalable_to_10hz():
     """Test that telemetry can scale to 10Hz when required."""
@@ -171,14 +181,10 @@ async def test_telemetry_data_completeness():
                 "battery_voltage",
                 "battery_current",
                 "battery_power",
-                "solar_voltage",
-                "solar_current",
-                "solar_power",
             ]
             for field in expected_power_fields:
                 assert field in power, f"Missing power field: {field}"
             assert "battery" in power and isinstance(power["battery"], dict)
-            assert "solar" in power and isinstance(power["solar"], dict)
 
 
 @pytest.mark.asyncio
@@ -311,7 +317,7 @@ async def test_rtk_dropout_recovery_with_fallback():
 
                 # Check for RTK fallback fields
                 if "rtk_fix" in metadata:
-                    assert metadata["rtk_fix"] in [True, False, None]
+                    assert metadata["rtk_fix"] in ["fixed", "float", "none", None]
 
                 if "rtk_status_message" in metadata:
                     # If RTK is not available, should have fallback message

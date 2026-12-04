@@ -1,0 +1,46 @@
+#!/bin/sh
+# Restore the radio's TX power whenever the HaLow (morse) phy appears. The
+# 8 MHz RTS setting is applied separately, by /etc/init.d/halow-txcap.
+#
+# The radio re-enumerates its wiphy at least twice during a boot -- once when
+# the SPI chip is reset ("Morse SPI device removed" -> kmodloader reload,
+# observed at ~32 s) and again after any health-check restart (observed at
+# ~68 s). Each re-enumeration can change the phy index (observed phy0 ->
+# phy3 -> phy4 in one session) and resets the power setting, so the setting
+# must be re-applied whenever the wiphy appears.
+#
+# No route is pinned here. AP->client traffic on the HaLow subnet is routed by
+# the uci rule network.halow_peers (10.41.0.0/16 -> main, ahead of relayd's
+# tables), and the clients' 192.168.1.x addresses are DHCP leases from the
+# house router, which relayd learns from each client's DHCP request - repeated
+# on every reassociation. The host route this script used to pin hard-coded
+# the Alta's lease and went stale when the router moved it (.184 -> .117).
+#
+# The write is unconditional: iw phy set txpower is idempotent, and an
+# "is it already set?" guard is unsafe because the debugfs power node reports
+# the regulatory ceiling rather than the applied value, so it cannot tell
+# whether the applied power was re-derived upward.
+#
+# Only morse phys are touched -- the Broadcom 2.4 GHz radios on this board
+# (phy1/phy2) are never capped.
+
+ACTION="${ACTION:-}"
+[ "${ACTION}" = "add" ] || exit 0
+
+TX_MBM=2700
+
+for d in /sys/kernel/debug/ieee80211/*/morse; do
+	[ -d "${d}" ] || continue
+	idx=$(basename "$(dirname "${d}")")
+	phy="phy${idx#phy}"
+
+	# The netdev that owns this phy (e.g. phy3 -> wlh0). iw dev <netdev> info
+	# is the only place this driver reports the applied txpower.
+	ifd=$(basename "$(ls -d /sys/kernel/debug/ieee80211/${idx}/netdev:* 2>/dev/null | head -1 | sed 's/.*netdev://')" 2>/dev/null)
+
+	iw phy "${phy}" set txpower fixed "${TX_MBM}" >/dev/null 2>&1
+	applied=$(iw dev "$ifd" info 2>/dev/null | grep -o 'txpower [0-9.]* dBm' | awk '{print $2}')
+	logger -t halow-txcap "set ${phy} txpower to ${TX_MBM} mBm (applied: ${applied} dBm on ${ifd})"
+done
+
+exit 0

@@ -10,31 +10,39 @@
       <div class="card">
         <div class="card-header">
           <h3>Autonomous AI Control</h3>
-          <span class="badge" :class="status ? (status.enabled ? 'badge-on' : 'badge-off') : 'badge-off'">
-            {{ status ? (status.enabled ? 'ENABLED' : 'DISABLED') : 'LOADING…' }}
-          </span>
+          <span class="badge" :class="statusBadge.cls" data-testid="ai-status-badge">{{ statusBadge.text }}</span>
         </div>
         <div class="card-body">
+          <!-- A failed read is said out loud: no "LOADING…" forever, no default that looks like an answer. -->
+          <p v-if="statusError" class="health-warn" role="alert" data-testid="ai-status-error">
+            Could not read the AI status ({{ statusError }}).
+            <span v-if="status">What is shown is the last reading, {{ statusAgeText }} old.</span>
+            <button class="link-btn" type="button" data-testid="ai-status-retry" @click="refreshAll">Retry</button>
+          </p>
           <div class="status-rows">
-            <div class="row"><span>Mode</span><strong>{{ status?.mode ?? '—' }}</strong></div>
-            <div class="row"><span>Model loaded</span><strong>{{ yn(status?.model_loaded) }}</strong></div>
+            <div class="row"><span>Mode</span><strong>{{ status?.mode ?? 'not reported' }}</strong></div>
+            <div class="row"><span>Model loaded</span><strong data-testid="ai-model-loaded">{{ yn(status?.model_loaded) }}</strong></div>
             <div class="row">
               <span>Hailo accelerator</span>
-              <strong>{{ yn(status?.hailo_available) }}<template v-if="status?.using_hardware"> (active)</template></strong>
+              <strong data-testid="ai-hailo">{{ hailoText }}</strong>
             </div>
             <div v-if="status?.hailo_temperature != null" class="row">
               <span>Hailo temp</span><strong>{{ status?.hailo_temperature?.toFixed(1) }} °C</strong>
             </div>
+            <div class="row">
+              <span>Inference</span>
+              <strong data-testid="ai-inference">{{ inferenceText }}</strong>
+            </div>
             <div class="row" :class="{ warn: status?.safety_engaged }">
               <span>Safety</span>
-              <strong>{{ status?.safety_engaged ? (status?.safety_reason || 'engaged') : 'clear' }}</strong>
+              <strong>{{ safetyText }}</strong>
             </div>
           </div>
           <div class="actions">
             <button class="btn btn-success" :disabled="busy || !status || status.enabled" @click="enableAI">Enable AI</button>
             <button class="btn btn-secondary" :disabled="busy || !status || !status.enabled" @click="disableAI">Disable AI</button>
           </div>
-          <p v-if="!status?.model_loaded" class="hint">
+          <p v-if="status && !status.model_loaded" class="hint">
             No model is loaded — deploy a <code>.hef</code> below before autonomous mowing.
           </p>
           <p v-if="health && !health.healthy" class="health-warn">⚠️ {{ health.message }}</p>
@@ -46,11 +54,11 @@
         <div class="card-header"><h3>Deployed Model</h3></div>
         <div class="card-body">
           <div class="status-rows">
-            <div class="row"><span>Name</span><strong>{{ metrics?.model_name ?? '—' }}</strong></div>
-            <div class="row"><span>Version</span><strong>{{ metrics?.model_version ?? '—' }}</strong></div>
+            <div class="row"><span>Name</span><strong>{{ metrics?.model_name ?? 'not reported' }}</strong></div>
+            <div class="row"><span>Version</span><strong>{{ metrics?.model_version ?? 'not reported' }}</strong></div>
             <div class="row">
               <span>Acceleration</span>
-              <strong>{{ metrics?.hardware_accelerated ? 'Hailo INT8' : 'CPU / simulation' }}</strong>
+              <strong>{{ metrics ? (metrics.hardware_accelerated ? 'Hailo INT8' : 'CPU / simulation') : 'not reported' }}</strong>
             </div>
           </div>
           <div class="load-model">
@@ -74,8 +82,13 @@
           <button class="btn btn-xs btn-secondary" :disabled="busy" @click="resetMetrics">Reset</button>
         </div>
         <div class="card-body">
+          <p v-if="metricsError" class="health-warn" role="alert" data-testid="ai-metrics-error">
+            Could not read the inference metrics ({{ metricsError }}).
+            <span v-if="metrics">These are the last ones read.</span>
+            <button class="link-btn" type="button" @click="loadMetrics">Retry</button>
+          </p>
           <div class="metric-grid">
-            <MetricWidget label="Inferences" :value="metrics?.total_inferences ?? 0" icon="🔁" />
+            <MetricWidget label="Inferences" :value="metrics?.total_inferences ?? '—'" icon="🔁" />
             <MetricWidget
               label="Success rate"
               :value="pct(metrics?.success_rate)"
@@ -104,7 +117,7 @@
             />
             <MetricWidget
               label="Safety overrides"
-              :value="metrics?.safety_overrides ?? 0"
+              :value="metrics?.safety_overrides ?? '—'"
               icon="🛡️"
               :variant="(metrics?.safety_overrides ?? 0) > 0 ? 'warning' : 'info'"
             />
@@ -141,6 +154,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
+import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
 
 interface AIStatus {
@@ -205,6 +219,33 @@ function detail(e: unknown): string {
   return (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || ''
 }
 
+// What the card says about each reported fact. Nothing here is a default: a fact that was not
+// read is "not reported", and "inference running" is derived only from enabled, model_loaded and current_fps.
+const statusBadge = computed<{ text: string; cls: string }>(() => {
+  if (statusError.value && !status.value) return { text: 'UNAVAILABLE', cls: 'badge-unknown' }
+  if (!status.value) return { text: 'LOADING…', cls: 'badge-unknown' }
+  if (statusError.value) return { text: status.value.enabled ? 'ENABLED (STALE)' : 'DISABLED (STALE)', cls: 'badge-unknown' }
+  return status.value.enabled ? { text: 'ENABLED', cls: 'badge-on' } : { text: 'DISABLED', cls: 'badge-off' }
+})
+const hailoText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  if (!s.hailo_available) return 'Not present'
+  return s.using_hardware ? 'Present, in use' : 'Present, not in use'
+})
+const inferenceText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  if (!s.enabled) return 'Not running: AI is disabled'
+  if (!s.model_loaded) return 'Not running: no model loaded'
+  return s.current_fps > 0 ? `Running, ${s.current_fps.toFixed(1)} per second` : 'Enabled, model loaded, no inferences yet'
+})
+const safetyText = computed(() => {
+  const s = status.value
+  if (!s) return 'not reported'
+  return s.safety_engaged ? s.safety_reason || 'engaged' : 'clear'
+})
+
 const rateVariant = computed(() => {
   const r = metrics.value?.success_rate
   if (r == null) return 'info'
@@ -216,18 +257,42 @@ const latVariant = computed(() => {
   return l <= 100 ? 'success' : l <= 200 ? 'warning' : 'danger'
 })
 
+// A failed read keeps the last good one on screen, marked, and says so.
+const statusError = ref<string | null>(null)
+const metricsError = ref<string | null>(null)
+const statusAt = ref<number | null>(null)
+const nowMs = ref(Date.now())
+const clock = setInterval(() => (nowMs.value = Date.now()), 1000)
+const statusAgeText = computed(() => (statusAt.value === null ? 'never read' : formatAge(nowMs.value - statusAt.value)))
+
+const reason = (e: unknown) => detail(e) || (e as { message?: string })?.message || 'no answer'
+
 async function loadStatus() {
   try {
-    status.value = (await api.get('/api/v2/ai/status')).data
-  } catch {
-    /* keep last known status */
+    const body = (await api.get('/api/v2/ai/status')).data
+    if (!body || typeof body !== 'object' || typeof body.enabled !== 'boolean') {
+      statusError.value = 'the answer was not an AI status'
+      return
+    }
+    status.value = body
+    statusAt.value = Date.now()
+    nowMs.value = statusAt.value
+    statusError.value = null
+  } catch (e) {
+    statusError.value = reason(e)
   }
 }
 async function loadMetrics() {
   try {
-    metrics.value = (await api.get('/api/v2/ai/metrics')).data
-  } catch {
-    /* keep last known metrics */
+    const body = (await api.get('/api/v2/ai/metrics')).data
+    if (!body || typeof body !== 'object' || typeof body.total_inferences !== 'number') {
+      metricsError.value = 'the answer was not AI metrics'
+      return
+    }
+    metrics.value = body
+    metricsError.value = null
+  } catch (e) {
+    metricsError.value = reason(e)
   }
 }
 async function loadHealth() {
@@ -319,6 +384,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  clearInterval(clock)
 })
 </script>
 
@@ -333,79 +399,80 @@ onUnmounted(() => {
 }
 .metrics-card { grid-column: 1 / -1; }
 .card {
-  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 30%, #16213e 70%, #0a0a0a 100%);
-  border: 2px solid #00ffff;
+  background: linear-gradient(135deg, var(--surface-0) 0%, var(--panel-navy-hi) 30%, var(--panel-navy) 70%, var(--surface-0) 100%);
+  border: 2px solid var(--signal-cyan);
   border-radius: 8px;
   backdrop-filter: blur(10px);
-  box-shadow: 0 8px 32px rgba(0,255,255,0.3), 0 0 20px rgba(0,255,255,0.2), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 30px rgba(0,255,255,0.05);
+  box-shadow: 0 8px 32px rgb(var(--cyan-rgb) / calc(0.3 * var(--glow-alpha))), 0 0 20px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 30px rgb(var(--cyan-rgb) / calc(0.05 * var(--glow-alpha)));
 }
-.card-header { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; border-bottom: 1px solid #00ffff; background: rgba(0,255,255,0.1); }
-.card-header h3 { margin: 0; font-size: 1.05rem; color: #00ffff; text-shadow: 0 0 10px rgba(0,255,255,0.5); text-transform: uppercase; letter-spacing: 2px; }
+.card-header { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; border-bottom: 1px solid var(--signal-cyan); background: rgb(var(--cyan-rgb) / 0.1); }
+.card-header h3 { margin: 0; font-size: 1.05rem; color: var(--signal-cyan); text-shadow: 0 0 10px rgb(var(--cyan-rgb) / calc(0.5 * var(--glow-alpha))); text-transform: uppercase; letter-spacing: 2px; }
 .card-body { padding: 1.25rem; }
 .status-rows { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; }
 .status-rows .row { display: flex; justify-content: space-between; gap: 1rem; }
-.status-rows .row span { color: var(--text-muted, #6c757d); }
-.status-rows .row.warn strong { color: #ff0040; }
+.status-rows .row span { color: var(--text-muted); }
+.status-rows .row.warn strong { color: var(--status-fault); }
 .actions { display: flex; gap: 0.75rem; }
-.hint { margin-top: 0.75rem; color: var(--text-muted, #6c757d); font-size: 0.9rem; }
-.hint code { background: rgba(0,255,255,0.08); color: #00ffff; padding: 0.05rem 0.3rem; border-radius: 4px; }
-.health-warn { margin-top: 0.75rem; color: #ff0040; }
-.link-btn { background: none; border: none; padding: 0; color: #ff0040; cursor: pointer; text-decoration: underline; font: inherit; }
+.hint { margin-top: 0.75rem; color: var(--text-muted); font-size: 0.9rem; }
+.hint code { background: rgb(var(--cyan-rgb) / 0.08); color: var(--signal-cyan); padding: 0.05rem 0.3rem; border-radius: 4px; }
+.health-warn { margin-top: 0.75rem; color: var(--status-fault); }
+.link-btn { background: none; border: none; padding: 0; color: var(--status-fault); cursor: pointer; text-decoration: underline; font: inherit; }
 .text-muted { color: var(--text-muted); }
 .load-model { display: flex; flex-direction: column; gap: 0.5rem; }
-.load-model label { font-size: 0.9rem; color: var(--text-muted, #6c757d); }
+.load-model label { font-size: 0.9rem; color: var(--text-muted); }
 .load-model .form-control {
   padding: 0.75rem;
-  background: #0a0a0a;
-  border: 1px solid #2d3748;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6f0ff;
+  color: var(--text);
   font-family: inherit;
 }
 .load-model .form-control:focus {
   outline: none;
-  border-color: #00ff92;
-  box-shadow: 0 0 0 2px rgba(0,255,146,0.2);
+  border-color: var(--accent-green);
+  box-shadow: 0 0 0 2px rgb(var(--mint-rgb) / calc(0.2 * var(--glow-alpha)));
 }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 1rem; }
 .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
-.badge-on { background: rgba(0,255,0,0.15); color: #00ff00; border: 1px solid #00ff00; text-shadow: 0 0 10px rgba(0,255,0,0.7); }
-.badge-off { background: rgba(157,176,198,0.15); color: var(--text-muted); border: 1px solid var(--text-muted); }
+.badge-on { background: rgb(var(--green-rgb) / 0.15); color: var(--status-ok); border: 1px solid var(--status-ok); text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha))); }
+.badge-off { background: rgb(var(--ink-rgb) / 0.15); color: var(--text-muted); border: 1px solid var(--text-muted); }
+.badge-unknown { background: transparent; color: var(--status-unknown); border: 1px dashed var(--status-unknown); }
 .ds-table { width: 100%; border-collapse: collapse; }
-.ds-table th, .ds-table td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid rgba(0,255,255,0.15); }
-.ds-table th { color: var(--text-muted, #6c757d); font-weight: 600; }
+.ds-table th, .ds-table td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.15); }
+.ds-table th { color: var(--text-muted); font-weight: 600; }
 .btn {
   padding: 0.75rem 1.5rem;
   border-radius: 6px;
   font-weight: 700;
   cursor: pointer;
-  background: linear-gradient(135deg, #1a1a2e, #16213e, #0f0f23);
-  border: 2px solid #00ffff;
-  color: #00ffff;
+  background: linear-gradient(135deg, var(--panel-navy-hi), var(--panel-navy), var(--panel-navy-lo));
+  border: 2px solid var(--signal-cyan);
+  color: var(--signal-cyan);
   font-family: inherit;
   text-transform: uppercase;
   letter-spacing: 2px;
   backdrop-filter: blur(10px);
-  box-shadow: 0 4px 15px rgba(0,255,255,0.2), inset 0 1px 0 rgba(255,255,255,0.1);
+  box-shadow: 0 4px 15px rgb(var(--cyan-rgb) / calc(0.2 * var(--glow-alpha))), inset 0 1px 0 rgba(255,255,255,0.1);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #00ffff, #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 20px rgba(0,255,255,0.8);
+  background: linear-gradient(135deg, var(--signal-cyan), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 20px rgb(var(--cyan-rgb) / calc(0.8 * var(--glow-alpha)));
 }
-.btn:focus-visible { outline: 2px solid #00ff92; outline-offset: 2px; }
+.btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-secondary { border-color: var(--text-muted); color: var(--text-muted); box-shadow: none; }
 .btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--text-muted), #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 15px rgba(157,176,198,0.5);
+  background: linear-gradient(135deg, var(--text-muted), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 15px rgb(var(--ink-rgb) / 0.5);
 }
 .btn-success:hover:not(:disabled) {
-  background: linear-gradient(135deg, #00ff00, #0a0a0a);
-  color: #000;
-  box-shadow: 0 0 20px rgba(0,255,0,0.8);
+  background: linear-gradient(135deg, var(--status-ok), var(--surface-0));
+  color: var(--text-on-accent);
+  box-shadow: 0 0 20px rgb(var(--green-rgb) / calc(0.8 * var(--glow-alpha)));
 }
 .btn-xs { padding: 0.25rem 0.5rem; font-size: 0.75rem; min-height: 44px; min-width: 44px; }
 </style>

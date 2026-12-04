@@ -1,3 +1,8 @@
+"""FastAPI application entrypoint: builds the app, mounts the API routers and middleware, and runs
+service startup and shutdown in the lifespan handler.
+"""
+
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -9,7 +14,6 @@ from .api.fusion import router as fusion_router
 from .api.health import router as health_router
 from .api.metrics import router as metrics_router
 from .api.mission import router as mission_router
-from .api.motors import router as motors_router
 from .api.navigation import router as navigation_router
 from .api.rest import legacy_router as rest_legacy_router
 from .api.rest import router as rest_router
@@ -19,12 +23,20 @@ from .api.routers import auth as auth_router
 from .api.routers import autonomy as autonomy_router
 from .api.routers import camera as camera_router
 from .api.routers import capture as capture_router
+from .api.routers import controllers as controllers_router
+from .api.routers import coverage as coverage_router
+from .api.routers import diagnostics as diagnostics_router
+from .api.routers import halow as halow_router
+from .api.routers import history as history_router
 from .api.routers import maintenance as maintenance_router
+from .api.routers import map_imagery as map_imagery_router
 from .api.routers import maps as maps_router
 from .api.routers import planning as planning_router
 from .api.routers import recording as recording_router
+from .api.routers import schedules as schedules_router
 from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
+from .api.routers import teach as teach_router
 from .api.routers import telemetry as telemetry_router
 from .api.routers import tractor as tractor_router
 from .api.routers import weather as weather_router
@@ -32,22 +44,37 @@ from .api.safety import router as safety_router
 from .api.status import router as status_router
 from .core.config_loader import ConfigLoader
 from .core.env_validation import validate_environment
+from .core.network_posture import log_network_posture
+from .core.simulation import is_simulation_mode
 from .middleware.api_key_auth import register_api_key_auth_middleware
+from .middleware.body_limit import register_body_limit_middleware
 from .middleware.correlation import register_correlation_middleware
 from .middleware.input_validation import register_input_validation_middleware
 from .middleware.rate_limiting import register_global_rate_limiter
 from .middleware.sanitization import register_sanitization_middleware
 from .middleware.security import register_security_middleware
 from .nav.gps_degradation import GPSDegradationMonitor
-from .safety.estop_handler import EstopHandler
-from .safety.motor_authorization import MotorAuthorization
+from .safety.estop_handler import restore_latch, warm_up_latch_writer
+from .safety.obstacle_stop import configure_obstacle_guard, get_obstacle_guard
 from .safety.safety_monitor import get_safety_monitor
 from .safety.safety_triggers import set_safety_event_handler
 from .safety.safety_validator import validate_on_start
-from .safety.tractor_safety_monitor import TractorSafetyMonitor
-from .safety.watchdog import Watchdog
+from .safety.tractor_safety_monitor import (
+    TractorSafety,
+    fail_tractor_closed,
+    start_tractor_safety,
+    stop_tractor_safety,
+)
+from .scheduler.history_recorder import get_history_recorder
+from .scheduler.schedule_runner import get_schedule_runner
+from .services import controller_link_report
 from .services.camera_stream_service import camera_service
-from .services.robohat_service import initialize_robohat_service, shutdown_robohat_service
+from .services.controller_link_service import get_controller_link_service
+from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
+from .services.navigation_service import NavigationService
+from .services.teach_quality import sensor_manager_provider
+from .services.teach_service import get_teach_service
+from .services.thor_link_wiring import start_thor_link_for_app, stop_thor_link_for_app
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -63,10 +90,75 @@ except Exception:
 
 _log = logging.getLogger(__name__)
 
+# Longest the shutdown may wait for the tractor outputs to be parked.
+SHUTDOWN_PARK_TIMEOUT_S = 3.0
+
+
+async def _park_tractor_for_shutdown() -> None:
+    """Leave the actuators safe when the process stops.
+
+    The PCA9685 holds its last pulse and systemd restarts the backend only
+    after 10 s or more, so a shutdown that wrote nothing would leave the levers
+    where they were. Written directly, not through the E-stop latch, so a
+    deploy does not need an operator clear. Bounded: shutdown must not hang.
+    """
+    try:
+        from .safety.estop_handler import halt_autonomy
+
+        halt_autonomy("shutdown")  # nothing may command the levers again after the park
+        tractor = get_tractor_service()
+        if not (tractor.enabled or tractor.initialized):
+            return
+        failed = await asyncio.wait_for(tractor.park(), timeout=SHUTDOWN_PARK_TIMEOUT_S)
+        if failed:
+            _log.error("Shutdown: tractor outputs NOT confirmed safe: %s", ", ".join(failed))
+        else:
+            _log.info(
+                "Shutdown: tractor outputs parked (levers neutral, throttle idle, relays off)"
+            )
+    except Exception:
+        _log.exception("Shutdown: parking the tractor outputs failed")
+
+
+def _halow_link_config() -> HaLowLinkConfig:
+    """Build the HaLow link monitor's configuration from the environment.
+
+    Every value has a working default, so the monitor runs without any
+    configuration. The environment exists so a deployment can point it at a
+    different AP or interface without a code change.
+
+    ``HALOW_LOCAL_ADDR`` is the one exception: it has **no default**. It is
+    the address this host holds on the HaLow subnet, and it is specific to
+    the board - a hard-coded one would be wrong on any other board, and
+    adding a duplicate address to a shared /16 creates an ARP conflict
+    while appearing to succeed. When it is unset, address re-application is
+    disabled and the service only reports and recovers the association.
+    """
+    iface = os.getenv("HALOW_IFACE") or None
+    peer = os.getenv("HALOW_PEER_ADDR") or "10.41.254.1"
+    local = os.getenv("HALOW_LOCAL_ADDR") or None
+    interval = os.getenv("HALOW_CHECK_INTERVAL_S")
+    # Recovery actuates privileged operations (`ip addr add` needs
+    # CAP_NET_ADMIN; restarting the supplicant needs a polkit grant). The
+    # backend's unit grants neither, and the address and the supplicant are
+    # already owned by the privileged halow-link ladder - so this is off by
+    # default and the status reports which mode is active.
+    enable_recovery = os.getenv("HALOW_ENABLE_RECOVERY", "0") == "1"
+    return HaLowLinkConfig(
+        interface=iface,
+        peer_addr=peer,
+        local_addr=local,
+        enable_recovery=enable_recovery,
+        check_interval_s=float(interval) if interval else 10.0,
+    )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    # Say who is believed to name the client address (trusted forwarders, uvicorn's own proxy
+    # handling): a typo in LAWN_BERRY_TRUSTED_PROXIES must be visible, not silently widening.
+    log_network_posture()
     # Load configuration (hardware + safety limits) and attach to app.state
     loader = ConfigLoader()
     hardware_cfg, safety_limits = loader.get()
@@ -74,10 +166,14 @@ async def lifespan(app: FastAPI):
     app.state.hardware_config = hardware_cfg
     app.state.safety_limits = safety_limits
     websocket_hub.bind_app_state(app.state)
+    warm_up_latch_writer()  # the latch writer's thread exists before any stop can need it
+    # A restart must not silently drop an E-stop: come up latched if we went down latched.
+    if restore_latch():
+        _log.warning("E-stop latch restored from the previous run; an operator clear is required")
 
     # Small boot hook: ensure dual VL53L0X are addressed uniquely via XSHUT (left 0x29, right default 0x30)  # noqa: E501
     try:
-        if os.getenv("SIM_MODE", "0") == "0":
+        if not is_simulation_mode():
             tc = getattr(hardware_cfg, "tof_config", None)
             if (
                 tc
@@ -109,6 +205,23 @@ async def lifespan(app: FastAPI):
     app.state.gps_deg_monitor = GPSDegradationMonitor()
     await app.state.gps_deg_monitor.start()
 
+    # Start the HaLow link monitor. The mower's link to the outside world is
+    # a HaLow radio, and its failures are silent: the station can stay
+    # associated while the traffic is not crossing the radio. This service
+    # watches that path and recovers the link when it drops.
+    #
+    # It is started unconditionally (not only in SIM_MODE) because the whole
+    # point is to watch the real link. On a host with no HaLow radio it
+    # simply reports UNKNOWN and does nothing.
+    halow_link = HaLowLinkService(_halow_link_config())
+    try:
+        await halow_link.start()
+        app.state.halow_link = halow_link
+        halow_router.bind_halow_link_service(halow_link)
+        controller_link_report.bind_halow_link_service(halow_link)
+    except Exception:
+        _log.exception("HaLow link service failed to start")
+
     # Validate safety limits at startup and attach report
     try:
         ok, report = validate_on_start(loader)
@@ -137,68 +250,139 @@ async def lifespan(app: FastAPI):
 
     set_safety_event_handler(_handler)
     # Initialize hardware services (best-effort; keep SIM-safe)
-    try:
-        await initialize_robohat_service()
-    except Exception:
-        pass
+    app.state.tractor_safety = TractorSafety()
+    tractor = None
     try:
         tractor = get_tractor_service()
+        tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
+        navigation = NavigationService.get_instance()
+        navigation.sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
+        # Navigation hooks at the tractor's chokepoints (F18/F26): while an autonomous run's
+        # obstacle gate holds, blade-on is refused from every source; non-manual lever
+        # commands are capped by the obstacle guard (a hold: neutral and blade off). The
+        # guard is configured here once; the obstacle monitor below reuses the same object.
+        tractor.attach_blade_permit("navigation", navigation.blade_permit)
+        tractor.attach_motion_limiter(configure_obstacle_guard(safety_limits))
         if tractor.enabled:
             await tractor.initialize()
-            # Constitution Principle VI follow-up (Sync Impact Report, v3.0.0):
-            # IMU tilt-cutoff and a motor-watchdog heartbeat were never wired to
-            # tractor_service.py. Both close here: a dedicated EstopHandler (not
-            # tied to the tractor's own authorize()/revoke(), which is already
-            # live via the API) so a timeout still calls tractor.emergency_stop()
-            # through the watchdog's on_timeout hook, and a 20Hz monitor task
-            # whose own liveness doubles as the heartbeat source.
-            tractor_watchdog = Watchdog(
-                EstopHandler(MotorAuthorization()),
-                timeout_ms=safety_limits.watchdog_timeout_ms,
-                on_timeout=tractor.emergency_stop,
-            )
-            tractor_safety_monitor = TractorSafetyMonitor(
+            # Two-source watchdog (F08): the actuation self-check (the PCA9685 read back on
+            # its writer thread) and the tilt monitor's completed cycle. A trip latches the
+            # E-stop and drives tractor.emergency_stop("watchdog"), repeated while a source
+            # is silent. Fails closed if anything does not start.
+            app.state.tractor_safety = await start_tractor_safety(
                 tractor,
-                tractor_watchdog,
+                watchdog_timeout_ms=safety_limits.watchdog_timeout_ms,
                 tilt_threshold_degrees=safety_limits.tilt_threshold_degrees,
             )
-            await tractor_watchdog.start()
-            await tractor_safety_monitor.start()
-            app.state.tractor_watchdog = tractor_watchdog
-            app.state.tractor_safety_monitor = tractor_safety_monitor
     except Exception:
         _log.exception("Tractor service initialization failed")
+        if tractor is not None and tractor.enabled:
+            await fail_tractor_closed(tractor)
+    app.state.tractor_watchdog = app.state.tractor_safety.watchdog
+    app.state.tractor_safety_monitor = app.state.tractor_safety.monitor
+    # Obstacle stop (F26): fail-closed ToF guard caps/holds autonomous motion; the monitor
+    # samples the cached ToF readings at 20 Hz and stands an autonomous run down on a hold.
+    try:
+        from .safety.obstacle_stop import ObstacleStopMonitor
+
+        nav = NavigationService.get_instance()
+        guard = get_obstacle_guard()  # the one the tractor's limiter holds
+        nav.attach_obstacle_guard(guard)
+        app.state.obstacle_monitor = ObstacleStopMonitor(
+            guard,
+            lambda: getattr(app.state, "sensor_manager", None),
+            hold_handlers=(nav.hold_for_obstacle,),
+            autonomy_active=nav.autonomy_active,
+        )
+        await app.state.obstacle_monitor.start()
+    except Exception:
+        _log.exception("Obstacle stop monitor start failed")
+    # Thor link (W7): OFF unless config/thor_link.yaml enables it. After the tractor safety and
+    # the obstacle monitor, which it requires; never raises (a refusal is logged and kept in
+    # app.state.thor_link_error, and the mower stays on local control only).
+    await start_thor_link_for_app(app)
+    # Peer heartbeat between the two controllers. Observe-only, and a no-op
+    # until config/controllers.yaml and the shared key are set (never in SIM).
+    try:
+        await get_controller_link_service().start()
+    except Exception:
+        _log.exception("Controller link start failed")
     # camera-stream.service is the sole camera owner in production (the
     # constitution reserves the camera to it; the backend consumes frames
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
     # instance here in SIM_MODE, where there's no real device to contend
     # for and other code paths expect simulated telemetry.camera data.
-    if os.getenv("SIM_MODE", "0") == "1":
+    if is_simulation_mode():
         try:
             await camera_service.initialize()
             await camera_service.start_streaming()
         except Exception:
             pass
+    # Schedules only raise reminders and the recorder only reads mission state:
+    # neither starts, resumes or drives anything.
+    try:
+        await get_schedule_runner().start()
+    except Exception:
+        _log.exception("Schedule runner start failed")
+    try:
+        await get_history_recorder().start()
+    except Exception:
+        _log.exception("Job history recorder start failed")
+    # Teach-and-repeat only reads the GPS. A recording left active by the last
+    # run comes back paused; nothing samples until the operator resumes it.
+    try:
+        teach = get_teach_service()
+        teach.set_provider(
+            sensor_manager_provider(lambda: getattr(app.state, "sensor_manager", None))
+        )
+        await teach.startup()
+    except Exception:
+        _log.exception("Teach service start failed")
     await websocket_hub.start_telemetry_loop()
     yield
-    # Shutdown
+    # Shutdown. The Thor link first: nothing that can command motion may outlive the park.
+    await stop_thor_link_for_app(app)
+    # Park first, while the watchdog is still being fed: stopping the
+    # monitor first would let the watchdog time out and latch across the restart.
+    await _park_tractor_for_shutdown()
+    if getattr(app.state, "obstacle_monitor", None):
+        await app.state.obstacle_monitor.stop()
+        NavigationService.get_instance().attach_obstacle_guard(None)
     set_safety_event_handler(None)
     if getattr(app.state, "gps_deg_monitor", None):
         await app.state.gps_deg_monitor.stop()
-    if getattr(app.state, "tractor_safety_monitor", None):
-        await app.state.tractor_safety_monitor.stop()
-    if getattr(app.state, "tractor_watchdog", None):
-        await app.state.tractor_watchdog.stop()
+    if getattr(app.state, "halow_link", None):
+        await app.state.halow_link.stop()
+    halow_router.bind_halow_link_service(None)
+    controller_link_report.bind_halow_link_service(None)
+    # Watchdog before its heartbeat sources (actuation self-check, tilt monitor), or it
+    # could time out and latch on the way down.
+    try:
+        await stop_tractor_safety(get_tractor_service(), app.state.tractor_safety)
+    except Exception:
+        _log.exception("Stopping the tractor safety wiring failed")
+    try:
+        await get_schedule_runner().stop()
+    except Exception:
+        _log.exception("Schedule runner stop failed")
+    try:
+        await get_history_recorder().stop()
+    except Exception:
+        _log.exception("Job history recorder stop failed")
+    try:
+        await get_teach_service().shutdown()
+    except Exception:
+        _log.exception("Teach service stop failed")
     await websocket_hub.stop_telemetry_loop()
-    if os.getenv("SIM_MODE", "0") == "1":
+    try:
+        await get_controller_link_service().stop()
+    except Exception:
+        _log.exception("Controller link stop failed")
+    if is_simulation_mode():
         try:
             await camera_service.shutdown()
         except Exception:
             pass
-    try:
-        await shutdown_robohat_service()
-    except Exception:
-        pass
 
 
 app = FastAPI(
@@ -217,13 +401,17 @@ try:
 except Exception:
     _log.exception("Environment validation crashed")
 
-# Middleware order: global limit -> input validation -> security -> API key -> correlation -> sanitization  # noqa: E501
+# Middleware order, innermost first: global limit -> input validation -> security -> API key ->
+# correlation -> sanitization -> body limit. The body limit is added LAST, so it is the OUTERMOST
+# layer: every request body is bounded (413/408) before any middleware or route can buffer it; the
+# E-stop POSTs pass through it capped, never refused (middleware/body_limit.py).
 register_global_rate_limiter(app)
-register_input_validation_middleware(app)
+register_input_validation_middleware(app, body_limit=False)
 register_security_middleware(app)
 register_api_key_auth_middleware(app)
 register_correlation_middleware(app)
 register_sanitization_middleware(app)
+register_body_limit_middleware(app)
 
 app.include_router(rest_router, prefix="/api/v2")
 app.include_router(auth_router.router, prefix="/api/v2")
@@ -234,17 +422,24 @@ app.include_router(recording_router.router, prefix="/api/v2/recording", tags=["r
 app.include_router(camera_router.router, prefix="/api/v2/camera", tags=["camera"])
 app.include_router(ai_control_router.router, prefix="/api/v2/ai", tags=["ai"])
 app.include_router(maps_router.router, prefix="/api/v2", tags=["maps"])
+app.include_router(map_imagery_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])
 app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
+app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
+app.include_router(halow_router.router, prefix="/api/v2", tags=["halow"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
+app.include_router(teach_router.router, prefix="/api/v2", tags=["teach"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])
 app.include_router(planning_router.router, prefix="/api/v2", tags=["planning"])
+app.include_router(schedules_router.router, prefix="/api/v2", tags=["schedules"])
+app.include_router(history_router.router, prefix="/api/v2", tags=["history"])
+app.include_router(coverage_router.router, prefix="/api/v2", tags=["coverage"])
+app.include_router(diagnostics_router.router, prefix="/api/v2", tags=["diagnostics"])
 app.include_router(rest_legacy_router)
 app.include_router(metrics_router)
 app.include_router(status_router)
 app.include_router(navigation_router)
-app.include_router(motors_router, prefix="/api/v2")
 app.include_router(safety_router, prefix="/api/v2")
 app.include_router(fusion_router)
 app.include_router(dashboard_router)

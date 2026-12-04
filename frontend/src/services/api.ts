@@ -1,158 +1,14 @@
-// Control API methods
-export async function sendControlCommand(
-  command: 'drive' | 'emergency',
-  payload?: Record<string, unknown>
-): Promise<ControlResponseV2>
-export async function sendControlCommand(
-  command: 'blade',
-  payload?: Record<string, unknown>
-): Promise<BladeCommandResponse>
-export async function sendControlCommand(
-  command: string,
-  payload?: Record<string, unknown>
-): Promise<ControlResponseV2 | BladeCommandResponse>
-export async function sendControlCommand(command: string, payload: Record<string, unknown> = {}) {
-  // Map command to endpoint
-  let url = ''
-  switch (command) {
-    case 'drive':
-      url = '/api/v2/control/drive'
-      break
-    case 'blade':
-      url = '/api/v2/control/blade'
-      break
-    case 'emergency':
-      url = '/api/v2/control/emergency'
-      break
-    default:
-      throw new Error(`Unknown control command: ${command}`)
-  }
-  const response = await apiService.post(url, payload)
-  return response.data
-}
-
-export async function getRoboHATStatus(): Promise<RoboHATStatus> {
-  const response = await apiService.get<RoboHATStatus>('/api/v2/hardware/robohat')
-  return response.data
-}
-
-// Map API methods
-export async function getMapConfiguration(configId: string = 'default') {
-  const response = await apiService.get(`/api/v2/map/configuration?config_id=${configId}`)
-  return response.data
-}
-
-export async function saveMapConfiguration(configId: string, config: any) {
-  const response = await apiService.put(`/api/v2/map/configuration?config_id=${configId}`, config)
-  return response.data
-}
-
-// Autonomous navigation control
-export async function startAutonomous(zones?: string[]): Promise<AutonomyStartResult> {
-  const response = await apiService.post<AutonomyStartResult>(
-    '/api/v2/navigation/start',
-    zones ? { zones } : {}
-  )
-  return response.data
-}
-
-export async function stopAutonomous(): Promise<AutonomyStopResult> {
-  const response = await apiService.post<AutonomyStopResult>('/api/v2/navigation/stop', {})
-  return response.data
-}
-
-export async function pauseAutonomous(): Promise<AutonomyPauseResult> {
-  const response = await apiService.post<AutonomyPauseResult>('/api/v2/navigation/pause', {})
-  return response.data
-}
-
-export async function resumeAutonomous(): Promise<AutonomyResumeResult> {
-  const response = await apiService.post<AutonomyResumeResult>('/api/v2/navigation/resume', {})
-  return response.data
-}
-
-export async function returnToBase(): Promise<AutonomyReturnResult> {
-  const response = await apiService.post<AutonomyReturnResult>('/api/v2/navigation/return', {})
-  return response.data
-}
-
-export async function getNavigationStatus(): Promise<AutonomyStatusResult> {
-  const response = await apiService.get<AutonomyStatusResult>('/api/v2/navigation/status')
-  return response.data
-}
-
-export async function setControlMode(
-  mode: 'manual' | 'autonomous' | 'idle',
-  zones?: string[]
-): Promise<ControlModeResult> {
-  const payload: Record<string, unknown> = { mode }
-  if (zones) payload.zones = zones
-  const response = await apiService.post<ControlModeResult>('/api/v2/control/mode', payload)
-  return response.data
-}
-
-// Planning job lifecycle
-export async function planningJobAction(
-  jobId: string,
-  action: 'start' | 'pause' | 'resume' | 'cancel'
-) {
-  const response = await apiService.post(`/api/v2/planning/jobs/${jobId}/${action}`, {})
-  return response.data
-}
-
-// --- 50" zero-turn mower: twin-lever hydrostatic drive actuation ---
-
-export async function getTractorState(): Promise<TractorState> {
-  return (await apiService.get<TractorState>('/api/v2/tractor/state')).data
-}
-export async function tractorLeftLever(value: number): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/left-lever', { value })).data
-}
-export async function tractorRightLever(value: number): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/right-lever', { value })).data
-}
-export async function tractorThrottle(value: number): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/throttle', { value })).data
-}
-export async function tractorBlade(engaged: boolean): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/blade', { engaged })).data
-}
-export async function tractorStart(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/starter', {})).data
-}
-export async function tractorStopEngine(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/stop-engine', {})).data
-}
-export async function tractorEmergencyStop(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/emergency-stop', {})).data
-}
-export async function tractorClearEmergency(): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/clear-emergency', {})).data
-}
-export async function tractorAuthorize(authorized: boolean): Promise<TractorAuthResult> {
-  const path = authorized ? '/api/v2/tractor/authorize' : '/api/v2/tractor/revoke'
-  return (await apiService.post<TractorAuthResult>(path, {})).data
-}
 import axios from 'axios'
 import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 import { useAuthStore } from '@/stores/auth'
 import type { AuthResponse, RefreshResponse, LoginCredentials, User } from '@/types/auth'
-import type { MowerStatus } from '@/types/system'
+import type { MowerStatus, StatusV2 } from '@/types/system'
 import type {
-  ControlResponseV2,
-  BladeCommandResponse,
-  EmergencyStopResult,
-  RoboHATStatus,
-  AutonomyStartResult,
-  AutonomyStopResult,
-  AutonomyPauseResult,
-  AutonomyResumeResult,
-  AutonomyReturnResult,
-  AutonomyStatusResult,
-  ControlModeResult,
+  AutonomyResult,
   TractorState,
   TractorActuatorResponse,
   TractorAuthResult,
+  StarterReply,
   IMUCalibrationResult,
   IMUCalibrationStatus,
 } from '@/types/control'
@@ -197,8 +53,8 @@ class ApiService {
       timeout: 10000,
       headers: {
         'Content-Type': 'application/json',
-        'X-Client-Id': clientId
-      }
+        'X-Client-Id': clientId,
+      },
     })
 
     // Request interceptor to add auth token
@@ -220,7 +76,8 @@ class ApiService {
       (response) => response,
       async (error) => {
         const originalRequest = error.config
-        const isRefreshCall = typeof originalRequest?.url === 'string' && originalRequest.url.includes('/auth/refresh')
+        const isRefreshCall =
+          typeof originalRequest?.url === 'string' && originalRequest.url.includes('/auth/refresh')
         if (error.response?.status === 401 && !isRefreshCall && !originalRequest?._retried) {
           const authStore = useAuthStore()
           const refreshed = await authStore.refreshToken()
@@ -240,7 +97,11 @@ class ApiService {
     return this.client.get<T>(url, config)
   }
 
-  async post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+  async post<T = any>(
+    url: string,
+    data?: any,
+    config?: AxiosRequestConfig
+  ): Promise<AxiosResponse<T>> {
     return this.client.post<T>(url, data, config)
   }
 
@@ -256,14 +117,10 @@ class ApiService {
     return this.client.patch<T>(url, data)
   }
 
-  // Telemetry API methods
-  async getTelemetryStream(params?: {
-    page?: number
-    per_page?: number
-    component_id?: string
-    start_time?: string
-    end_time?: string
-  }) {
+  // Telemetry API methods.
+  // GET /api/v2/telemetry/stream takes `limit` (1..500) and `since`, and answers
+  // {items, latency_summary_ms, next_since}. Checked against the SIM backend.
+  async getTelemetryStream(params?: { limit?: number; since?: string }) {
     const query = new URLSearchParams()
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -276,11 +133,8 @@ class ApiService {
     return this.get(`/api/v2/telemetry/stream${queryString ? `?${queryString}` : ''}`)
   }
 
-  async exportTelemetryDiagnostic(params?: {
-    component_id?: string
-    start_time?: string
-    end_time?: string
-  }) {
+  // GET /api/v2/telemetry/export takes `component`, `start`, `end` and `format` (csv by default).
+  async exportTelemetryDiagnostic(params?: { component?: string; start?: string; end?: string }) {
     const query = new URLSearchParams()
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -291,15 +145,8 @@ class ApiService {
     }
     const queryString = query.toString()
     return this.client.get(`/api/v2/telemetry/export${queryString ? `?${queryString}` : ''}`, {
-      responseType: 'blob'
+      responseType: 'blob',
     })
-  }
-
-  async pingTelemetry(data: {
-    component_id: string
-    sample_count?: number
-  }) {
-    return this.post('/api/v2/telemetry/ping', data)
   }
 }
 
@@ -322,12 +169,6 @@ export const authApi = {
 export const systemApi = {
   getStatus: async (): Promise<MowerStatus> =>
     (await apiService.get<MowerStatus>('/api/v2/dashboard/status')).data,
-}
-
-// General mower emergency stop (distinct from /tractor/emergency-stop, the ride-on platform's own E-stop)
-export const controlApi = {
-  emergencyStop: async (): Promise<EmergencyStopResult> =>
-    (await apiService.post<EmergencyStopResult>('/api/v2/control/emergency-stop')).data,
 }
 
 export const settingsApi = {
@@ -371,7 +212,8 @@ export const maintenanceApi = {
         )
       ).data
     } catch (error: any) {
-      if (error?.response?.status === 404) {
+      // 404: no route. 501: the backend has the route but not the routine on hardware.
+      if (error?.response?.status === 404 || error?.response?.status === 501) {
         const unsupported = new Error('IMU calibration endpoint not available')
         ;(unsupported as any).unsupported = true
         throw unsupported
@@ -389,6 +231,205 @@ export const maintenanceApi = {
       throw error
     }
   },
+}
+
+// ---------------------------------------------------------------------------
+// Autonomy, E-stop and the zero-turn mower. Every path here is checked against
+// backend/src/api/routers/{autonomy,tractor}.py; there is no other copy of a
+// tractor endpoint name in the frontend.
+// ---------------------------------------------------------------------------
+
+/** HTTP 200 whatever happens; a refusal is `status: 'rejected'` with `detail`. */
+export async function startAutonomous(zones?: string[]): Promise<AutonomyResult> {
+  return (await apiService.post<AutonomyResult>('/api/v2/navigation/start', zones ? { zones } : {}))
+    .data
+}
+
+export async function getNavigationStatus(): Promise<{
+  mode: string
+  active: boolean
+  mission_id: string | null
+  mission_status: string | null
+  completion_percentage: number
+}> {
+  return (await apiService.get('/api/v2/navigation/status')).data
+}
+
+// --- Emergency stop: the ONE place the endpoints are named -----------------
+// Every E-stop control in the UI (app-shell button, Tractor page, stores) goes
+// through these two functions, so the endpoint can be changed here only.
+export const EMERGENCY_STOP_ENDPOINT = '/api/v2/tractor/emergency-stop'
+export const EMERGENCY_CLEAR_ENDPOINT = '/api/v2/tractor/clear-emergency'
+
+/** Latch the shared E-stop. Always available on the backend (no auth, no platform gate). */
+export async function emergencyStop(): Promise<TractorActuatorResponse> {
+  // Short timeout: an operator must learn quickly that the stop was NOT confirmed.
+  return (
+    await apiService.post<TractorActuatorResponse>(EMERGENCY_STOP_ENDPOINT, {}, { timeout: 4000 })
+  ).data
+}
+
+/**
+ * Clear the latched E-stop. The backend refuses with 503 while the platform is
+ * disabled in config and with 409 while a tilt or obstacle interlock is still
+ * active; both carry a `detail` the caller must show.
+ */
+export async function clearEmergencyStop(): Promise<TractorActuatorResponse> {
+  return (await apiService.post<TractorActuatorResponse>(EMERGENCY_CLEAR_ENDPOINT, {})).data
+}
+
+// --- Zero-turn mower: twin-lever hydrostatic drive actuation ---
+
+// Lever and throttle writes are serialised by the caller (stores/leverSender);
+// a short timeout keeps a dead link from holding the queue for the 10 s default.
+const ACTUATOR_TIMEOUT_MS = 2500
+
+// `durationMs`: how long the mower keeps the command in force (the backend's
+// command deadman; clamped to config/tractor.yaml command_deadman.max_hold_ms).
+export async function getTractorState(): Promise<TractorState> {
+  return (await apiService.get<TractorState>('/api/v2/tractor/state')).data
+}
+export async function tractorLeftLever(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
+  return (
+    await apiService.post<TractorActuatorResponse>(
+      '/api/v2/tractor/left-lever',
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
+      { timeout: ACTUATOR_TIMEOUT_MS }
+    )
+  ).data
+}
+export async function tractorRightLever(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
+  return (
+    await apiService.post<TractorActuatorResponse>(
+      '/api/v2/tractor/right-lever',
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
+      { timeout: ACTUATOR_TIMEOUT_MS }
+    )
+  ).data
+}
+export async function tractorThrottle(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
+  return (
+    await apiService.post<TractorActuatorResponse>(
+      '/api/v2/tractor/throttle',
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
+      { timeout: ACTUATOR_TIMEOUT_MS }
+    )
+  ).data
+}
+export async function tractorBlade(engaged: boolean): Promise<TractorActuatorResponse> {
+  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/blade', { engaged })).data
+}
+/** Marks the engine off in software. No engine-kill output exists yet. Always accepted. */
+export async function tractorStopEngine(): Promise<TractorActuatorResponse> {
+  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/stop-engine', {})).data
+}
+export async function tractorAuthorize(authorized: boolean): Promise<TractorAuthResult> {
+  const path = authorized ? '/api/v2/tractor/authorize' : '/api/v2/tractor/revoke'
+  return (await apiService.post<TractorAuthResult>(path, {})).data
+}
+
+// --- Press-and-hold starter (owner decision D6) -----------------------------
+// The relay is on only while start + keepalive keep arriving. These calls use a
+// short timeout on purpose: an unanswered keepalive is a lost link, and the
+// caller treats it as one.
+export const STARTER_START_ENDPOINT = '/api/v2/tractor/starter/start'
+export const STARTER_KEEPALIVE_ENDPOINT = '/api/v2/tractor/starter/keepalive'
+export const STARTER_STOP_ENDPOINT = '/api/v2/tractor/starter/stop'
+const STARTER_REQUEST_TIMEOUT_MS = 1500
+
+export async function tractorStarterStart(): Promise<StarterReply> {
+  return (
+    await apiService.post<StarterReply>(
+      STARTER_START_ENDPOINT,
+      {},
+      { timeout: STARTER_REQUEST_TIMEOUT_MS }
+    )
+  ).data
+}
+
+export async function tractorStarterKeepalive(
+  crankId?: number,
+  timeoutMs: number = STARTER_REQUEST_TIMEOUT_MS
+): Promise<StarterReply> {
+  return (
+    await apiService.post<StarterReply>(
+      STARTER_KEEPALIVE_ENDPOINT,
+      crankId === undefined ? {} : { crank_id: crankId },
+      { timeout: timeoutMs }
+    )
+  ).data
+}
+
+/**
+ * Release the starter. Always accepted by the backend.
+ * `beacon: true` is for a page that is going away (hidden, closing): a
+ * keepalive `fetch` is the one request the browser still delivers after the
+ * page is gone, which an axios call is not.
+ */
+export async function tractorStarterStop(opts?: {
+  beacon?: boolean
+}): Promise<StarterReply | null> {
+  if (opts?.beacon && typeof fetch === 'function') {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Client-Id': generateClientId(),
+    }
+    try {
+      const token = localStorage.getItem('auth_token')
+      if (token) headers.Authorization = `Bearer ${token}`
+    } catch {
+      /* storage unavailable: the stop route needs no auth anyway */
+    }
+    await fetch(STARTER_STOP_ENDPOINT, { method: 'POST', keepalive: true, headers, body: '{}' })
+    return null
+  }
+  return (
+    await apiService.post<StarterReply>(
+      STARTER_STOP_ENDPOINT,
+      {},
+      { timeout: STARTER_REQUEST_TIMEOUT_MS }
+    )
+  ).data
+}
+
+// --- Dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ---
+// These return `unknown` on purpose: the store validates the body with the
+// guards in types/controllers.ts before anything is shown, so a proxy error
+// page or an empty `{}` can never be mistaken for a status.
+export const CONTROLLERS_ENDPOINT = '/api/v2/controllers'
+export const CONTROLLERS_REARM_ENDPOINT = '/api/v2/controllers/rearm'
+export const POWER_CHANNELS_ENDPOINT = '/api/v2/power/channels'
+
+export async function getControllers(): Promise<unknown> {
+  return (await apiService.get<unknown>(CONTROLLERS_ENDPOINT, { timeout: 5000 })).data
+}
+
+/**
+ * Clear the latched failover fault the backend reports. It changes the
+ * reported state and nothing on the machine. 409 carries the reason in
+ * `detail`; 400 means operator_confirmed was not true.
+ */
+export async function rearmControllers(): Promise<unknown> {
+  return (await apiService.post<unknown>(CONTROLLERS_REARM_ENDPOINT, { operator_confirmed: true }))
+    .data
+}
+
+export async function getPowerChannels(): Promise<unknown> {
+  return (await apiService.get<unknown>(POWER_CHANNELS_ENDPOINT, { timeout: 5000 })).data
+}
+
+/** Safety chain state (tilt and obstacle interlocks). GET /api/v2/status. */
+export async function getSafetyStatus(): Promise<StatusV2> {
+  return (await apiService.get<StatusV2>('/api/v2/status')).data
 }
 
 // Composable for use in Vue components

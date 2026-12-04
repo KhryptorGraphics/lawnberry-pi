@@ -1,3 +1,5 @@
+"""Pydantic model and enums describing a safety interlock, its type and its state."""
+
 from __future__ import annotations
 
 from enum import StrEnum
@@ -13,7 +15,6 @@ class InterlockType(StrEnum):
     WATCHDOG_TIMEOUT = "watchdog_timeout"
     HIGH_TEMPERATURE = "high_temperature"
     OBSTACLE_DETECTED = "obstacle_detected"  # ToF sensors
-    ULTRASONIC_OBSTACLE = "ultrasonic_obstacle"  # HC-SR04 sensors
 
 
 class InterlockState(StrEnum):

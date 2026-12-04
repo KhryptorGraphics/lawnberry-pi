@@ -1,3 +1,7 @@
+"""Maintenance router: system self-test, liveness/readiness probes, system timezone, and IMU
+calibration.
+"""
+
 import logging
 import time
 from typing import Any
@@ -8,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...core.persistence import persistence
 from ...services.calibration_service import (
     CalibrationInProgressError,
-    DriveControllerUnavailableError,
+    CalibrationNotAvailableError,
     imu_calibration_service,
 )
 from ...services.hw_selftest import run_selftest
@@ -126,7 +130,8 @@ def get_system_timezone() -> TimezoneResponse:
 
 @router.post("/maintenance/imu/calibrate", response_model=IMUCalibrationResultPayload)
 async def post_calibrate_imu(request: Request) -> IMUCalibrationResultPayload:
-    """Execute the IMU calibration routine and return the resulting summary."""
+    """Run IMU calibration. SIM returns a simulated result; hardware answers 501
+    (not available on this platform) until a tractor routine exists."""
     hub = getattr(request.app.state, "websocket_hub", websocket_hub)
 
     if hub._calibration_lock.locked() or imu_calibration_service.is_running():
@@ -148,8 +153,8 @@ async def post_calibrate_imu(request: Request) -> IMUCalibrationResultPayload:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="IMU calibration already in progress"
             ) from None
-        except DriveControllerUnavailableError as exc:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except CalibrationNotAvailableError as exc:
+            raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
         except Exception as exc:  # pragma: no cover - hardware dependent
             logger.exception("IMU calibration routine failed: %s", exc)
             raise HTTPException(

@@ -6,7 +6,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.asyncio
 async def test_map_configuration_markers_persistence():
-    """Test Map Setup scenario: placing Home, AM Sun, PM Sun markers."""
+    """Test Map Setup scenario: placing the Home marker."""
     from backend.src.main import app
 
     transport = httpx.ASGITransport(app=app)
@@ -15,8 +15,6 @@ async def test_map_configuration_markers_persistence():
         config = {
             "markers": {
                 "home": {"lat": 40.7128, "lng": -74.0060, "type": "home"},
-                "am_sun": {"lat": 40.7130, "lng": -74.0058, "type": "am_sun"},
-                "pm_sun": {"lat": 40.7132, "lng": -74.0062, "type": "pm_sun"},
             }
         }
 
@@ -251,7 +249,8 @@ async def test_maps_api_key_management_and_bypass():
         assert put2.status_code == 200
         body2 = put2.json()
         assert body2["provider"] == "google"
-        assert body2["api_key"] == "dummy"
+        # The key is stored but never returned (tests/unit/test_settings_secrets.py).
+        assert body2["api_key"] == {"configured": True, "hint": None}
 
         # Enable bypass mode
         put3 = await client.put("/api/v2/settings/maps", json={"bypass_external": True})

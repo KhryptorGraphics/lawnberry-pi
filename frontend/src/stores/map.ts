@@ -17,7 +17,6 @@ export interface MarkerTimeWindow {
 }
 
 export interface MarkerTriggers {
-  needs_charge: boolean;
   precipitation: boolean;
   manual_override: boolean;
 }
@@ -50,7 +49,7 @@ export interface MarkerMetadata {
 
 export interface MapMarker {
   marker_id: string;
-  marker_type: 'home' | 'am_sun' | 'pm_sun' | 'custom';
+  marker_type: 'home' | 'custom';
   position: Point;
   label?: string | null;
   icon?: string | null;
@@ -160,7 +159,6 @@ function cloneSchedule(schedule: MarkerSchedule | null | undefined): MarkerSched
     time_windows: (schedule.time_windows || []).map(w => ({ start: w.start, end: w.end })),
     days_of_week: [...(schedule.days_of_week || [])],
     triggers: {
-      needs_charge: Boolean(schedule.triggers?.needs_charge),
       precipitation: Boolean(schedule.triggers?.precipitation),
       manual_override: Boolean(schedule.triggers?.manual_override),
     },
@@ -180,7 +178,6 @@ function normalizeSchedule(schedule: MarkerSchedule | null | undefined): MarkerS
   )).sort((a, b) => a - b);
 
   cloned.triggers = {
-    needs_charge: Boolean(cloned.triggers?.needs_charge),
     precipitation: Boolean(cloned.triggers?.precipitation),
     manual_override: Boolean(cloned.triggers?.manual_override),
   };
@@ -188,7 +185,6 @@ function normalizeSchedule(schedule: MarkerSchedule | null | undefined): MarkerS
   if (
     !cloned.time_windows.length &&
     !cloned.days_of_week.length &&
-    !cloned.triggers.needs_charge &&
     !cloned.triggers.precipitation &&
     !cloned.triggers.manual_override
   ) {
@@ -207,11 +203,9 @@ interface RawSchedulePayload {
   days_of_week?: number[];
   days?: number[];
   triggers?: {
-    needs_charge?: boolean;
     precipitation?: boolean;
     manual_override?: boolean;
   };
-  needs_charge?: boolean;
   precipitation?: boolean;
   manual_override?: boolean;
 }
@@ -235,7 +229,8 @@ function scheduleFromPayload(raw: RawSchedulePayload | null | undefined): Marker
         ? raw.days
         : [],
     triggers: {
-      needs_charge: Boolean(raw.triggers?.needs_charge || raw.needs_charge),
+      // needs_charge (battery push-mower trigger) is dropped on load: the machine is a
+      // gas zero-turn, so a stored value from an old config is not carried forward.
       precipitation: Boolean(raw.triggers?.precipitation || raw.precipitation),
       manual_override: Boolean(raw.triggers?.manual_override || raw.manual_override),
     },
@@ -278,11 +273,6 @@ export const useMapStore = defineStore('map', () => {
   const currentProvider = computed(() => configuration.value?.provider || 'google_maps');
   const homeMarker = computed(() => 
     configuration.value?.markers.find(m => m.marker_type === 'home' || m.is_home) || null
-  );
-  const sunMarkers = computed(() => 
-    configuration.value?.markers.filter(m => 
-      m.marker_type === 'am_sun' || m.marker_type === 'pm_sun'
-    ) || []
   );
 
   // Actions
@@ -397,7 +387,7 @@ export const useMapStore = defineStore('map', () => {
 
 
   function addMarker(
-    markerType: 'home' | 'am_sun' | 'pm_sun' | 'custom',
+    markerType: 'home' | 'custom',
     position: Point,
     labelOrOptions?: string | MarkerCreateOptions
   ) {
@@ -781,7 +771,7 @@ export const useMapStore = defineStore('map', () => {
       for (const m of env.markers) {
         try {
           const rawType = String(m.marker_type);
-          const mt = (['home', 'am_sun', 'pm_sun', 'custom'].includes(rawType) ? rawType : 'custom') as MapMarker['marker_type'];
+          const mt = (['home', 'custom'].includes(rawType) ? rawType : 'custom') as MapMarker['marker_type'];
           const position = m.position || {};
           const latNum = Number(position.latitude);
           const lonNum = Number(position.longitude);
@@ -841,7 +831,6 @@ export const useMapStore = defineStore('map', () => {
     exclusionZoneCount,
     currentProvider,
     homeMarker,
-    sunMarkers,
     
     // Actions
     loadConfiguration,

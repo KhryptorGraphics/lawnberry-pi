@@ -1,8 +1,15 @@
+"""Pydantic models for mowing zones, zone settings and statistics, map markers with schedules, and
+map provider configuration.
+"""
+
+import logging
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+logger = logging.getLogger(__name__)
 
 
 class ZoneType(StrEnum):
@@ -151,8 +158,6 @@ class MarkerType(StrEnum):
     """Special marker types for map configuration"""
 
     HOME = "home"
-    AM_SUN = "am_sun"
-    PM_SUN = "pm_sun"
     CUSTOM = "custom"
 
 
@@ -206,6 +211,21 @@ class MapConfiguration(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(use_enum_values=True)
+
+    @field_validator("markers", mode="before")
+    def drop_unknown_marker_types(cls, value: Any) -> Any:
+        """Drop stored markers whose type was removed, so old configs still load."""
+        if not isinstance(value, list):
+            return value
+        known = {t.value for t in MarkerType}
+        kept = []
+        for marker in value:
+            marker_type = marker.get("marker_type") if isinstance(marker, dict) else None
+            if marker_type is not None and marker_type not in known:
+                logger.warning("Dropping map marker with unknown type %r", marker_type)
+                continue
+            kept.append(marker)
+        return kept
 
     def add_marker(
         self, marker_type: MarkerType, position: Point, label: str | None = None

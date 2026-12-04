@@ -16,6 +16,12 @@
         :attribution="tileLayerConfig.attribution"
         :subdomains="tileLayerConfig.subdomains"
         :max-zoom="tileLayerConfig.maxZoom"
+        :options="{ maxNativeZoom: tileLayerConfig.maxNativeZoom }"
+      />
+      <LocalAerialTiles
+        v-if="tileLayerConfig?.overlay?.local"
+        :key="`overlay-${tileLayerKey}`"
+        :layer="tileLayerConfig.overlay"
       />
       <LLayerGroup ref="overlayGroupRef">
         <!-- Waypoints and Path -->
@@ -28,6 +34,18 @@
           :icon="waypointIcon(idx + 1)"
           @dragend="(e) => onWaypointDragEnd(wp, e)"
           @contextmenu="() => onWaypointContextMenu(wp)"
+        />
+
+        <!-- Coverage plan preview (the Maps page's panel): drawn only, never clickable, so a
+             click on it still adds a waypoint. Its colour is a token (see the style below). -->
+        <LPolyline
+          v-if="plannedPath.length > 1"
+          :lat-lngs="plannedPath"
+          class-name="planned-path"
+          :weight="3"
+          :opacity="0.9"
+          :dash-array="'6 8'"
+          :interactive="false"
         />
 
         <!-- Mower Position -->
@@ -50,6 +68,9 @@
       </LLayerGroup>
     </LMap>
     <div v-if="providerBadge" class="provider-badge">{{ providerBadge }}</div>
+    <div v-if="plannedPath.length > 1" class="plan-legend" data-testid="mission-plan-legend">
+      <span class="plan-legend__line" aria-hidden="true" />Planned path (preview only)
+    </div>
   </div>
 </template>
 
@@ -66,21 +87,24 @@ import {
 } from '@vue-leaflet/vue-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-// Bundled (not CDN) so GoogleMutant works offline; registers L.gridLayer.googleMutant
-// as a side effect onto the same L instance leaflet's own bundle exposes via window.L.
-import 'leaflet.gridlayer.googlemutant/dist/Leaflet.GoogleMutant.js';
 
+import LocalAerialTiles from '@/components/map/LocalAerialTiles.vue';
 import { useMapStore } from '@/stores/map';
-import { getOsmTileLayer, shouldUseGoogleProvider } from '@/utils/mapProviders';
+import { getOsmTileLayer } from '@/utils/mapProviders';
 import type { TileLayerConfig } from '@/utils/mapProviders';
 import type { Waypoint } from '@/stores/mission';
 
 // Props
-const props = defineProps<{
-  waypoints: Waypoint[];
-  mowerPosition: { lat: number; lon: number; accuracy: number } | null;
-  followMower: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    waypoints: Waypoint[];
+    mowerPosition: { lat: number; lon: number; accuracy: number } | null;
+    followMower: boolean;
+    /** A coverage-plan preview's path as [lat, lon]; read-only, empty when there is none. */
+    plannedPath?: Array<[number, number]>;
+  }>(),
+  { plannedPath: () => [] }
+);
 
 // Emits
 const emit = defineEmits<{
@@ -103,7 +127,6 @@ const isDrawing = ref(true); // Or some other logic to control cursor
 const tileLayerConfig = ref<TileLayerConfig | null>(null);
 const tileLayerKey = ref(0);
 const providerBadge = ref('');
-let googleLayer: any = null;
 
 // Computed properties for rendering
 const waypointLatLngs = computed(() => props.waypoints.map((wp): [number, number] => [wp.lat, wp.lon]));
@@ -132,10 +155,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  if (googleLayer && map) {
-    map.removeLayer(googleLayer);
-  }
-  googleLayer = null;
   map = null;
 });
 
@@ -149,67 +168,27 @@ async function onMapReady() {
 async function initializeBaseLayer() {
   if (!map) return;
 
-  // Fetch latest map display settings (provider/style/api key)
-  const settings = await loadMapsSettings();
-  const apiKey = settings.google_api_key || '';
-  const usingGoogle = shouldUseGoogleProvider(settings.provider, apiKey, window.location);
-
-  // Cleanup previous Google layer if it exists
-  if (googleLayer) {
-    map.removeLayer(googleLayer);
-    googleLayer = null;
-  }
-  tileLayerConfig.value = null;
-
-  if (usingGoogle) {
-    providerBadge.value = 'Google Maps';
-    try {
-      await loadGoogleMapsApi(apiKey);
-      const style = settings.style || 'standard';
-      const typeMap: Record<string, string> = { standard: 'roadmap', satellite: 'satellite', hybrid: 'hybrid', terrain: 'terrain' };
-      const gmType = (typeMap[style] || 'roadmap') as any;
-      
-      // @ts-expect-error - Leaflet.GoogleMutant is loaded globally
-      googleLayer = L.gridLayer.googleMutant({ type: gmType });
-      googleLayer.addTo(map);
-    } catch (error) {
-      console.warn('Failed to load Google Maps, falling back to OSM.', error);
-      providerBadge.value = 'OSM (fallback)';
-      const style = settings.style || 'standard';
-      tileLayerConfig.value = getOsmTileLayer(style);
-    }
-  } else {
-    providerBadge.value = 'OpenStreetMap';
-    const style = settings.style || 'standard';
-    tileLayerConfig.value = getOsmTileLayer(style);
-  }
+  // Free and open sources only (utils/mapProviders.ts); the saved style picks between them.
+  const style = await loadMapStyle();
+  providerBadge.value = style === 'standard' ? 'OpenStreetMap' : style === 'terrain' ? 'OpenTopoMap' : 'USGS / NAIP aerial';
+  tileLayerConfig.value = getOsmTileLayer(style);
   tileLayerKey.value++;
 }
 
-async function loadGoogleMapsApi(apiKey: string) {
-  // GoogleMutant itself is bundled, not CDN-loaded - see the top-of-file import.
-  const { Loader } = await import('@googlemaps/js-api-loader');
-  if (!(window as any).google?.maps) {
-    const loader = new Loader({ apiKey, version: 'weekly' });
-    await loader.load();
-  }
-}
+type MapStyle = 'standard' | 'satellite' | 'hybrid' | 'terrain';
 
-// Load map provider/style settings from backend (same contract as MapsView)
-async function loadMapsSettings(): Promise<{ provider: 'google'|'osm'|'none'; style: 'standard'|'satellite'|'hybrid'|'terrain'; google_api_key: string }> {
+// The map style from the backend (same contract as MapsView). No key is read: none is used.
+async function loadMapStyle(): Promise<MapStyle> {
   try {
     const res = await fetch('/api/v2/settings/maps', { headers: { 'Cache-Control': 'no-cache' } });
     if (res && res.ok) {
       const data = await res.json();
-      const provider = (data?.provider === 'google' || data?.provider === 'osm') ? data.provider : 'osm';
-      const style = (['standard','satellite','hybrid','terrain'].includes(String(data?.style))) ? data.style : 'standard';
-      const key = typeof data?.google_api_key === 'string' ? data.google_api_key : '';
-      return { provider, style, google_api_key: key } as any;
+      if (['standard', 'satellite', 'hybrid', 'terrain'].includes(String(data?.style))) return data.style;
     }
   } catch (e) {
-    console.warn('Failed to load /api/v2/settings/maps; defaulting to OSM standard', e);
+    console.warn('Failed to load /api/v2/settings/maps; defaulting to open aerial imagery', e);
   }
-  return { provider: 'osm', style: 'standard', google_api_key: '' };
+  return 'satellite';
 }
 
 // --- Event Handlers ---
@@ -281,17 +260,42 @@ defineExpose({ recenter });
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #00ffff;
-  color: #001018;
+  background: var(--signal-cyan);
+  color: var(--text-on-accent);
   font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 8px rgba(0, 255, 255, 0.6);
-  border: 2px solid #001018;
+  box-shadow: 0 0 8px rgb(var(--cyan-rgb) / calc(0.6 * var(--glow-alpha)));
+  border: 2px solid var(--surface-0);
 }
 .wp-pin span {
   font-size: 12px;
   line-height: 1;
+}
+
+/* The preview path: stroke from a token, so the Sunlight theme keeps it readable. */
+.mission-map-editor :deep(.planned-path) {
+  stroke: var(--warning);
+}
+.plan-legend {
+  position: absolute;
+  top: var(--space-sm);
+  right: var(--space-sm);
+  z-index: 205;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: var(--text-small);
+  pointer-events: none;
+}
+.plan-legend__line {
+  width: 24px;
+  border-top: 3px dashed var(--warning);
 }
 </style>

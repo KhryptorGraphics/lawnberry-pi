@@ -1,0 +1,2 @@
+4: wlan0    inet 10.41.254.2/16 scope global wlan0\       valid_lft forever preferred_lft forever
+4: wlan0    inet 192.168.1.117/24 metric 700 brd 192.168.1.255 scope global dynamic wlan0\       valid_lft 5756sec preferred_lft 5756sec

@@ -1,0 +1,18 @@
+# Switches off the Alta's USB hub port 3 (1-1-port3). The USB keyboard on it is reset by the
+# hub every 10-30 s ("usb 1-1-port3: disabled by hub (EMI?), re-enabling..."), about 1300 kernel
+# lines an hour, on the same hub as the WiFi dongle (port 1, never touched here).
+# Install: install -m644 alta-usb-port3-off.service /etc/systemd/system/
+#          systemctl daemon-reload && systemctl enable --now alta-usb-port3-off.service
+# Undo (the keyboard works again): systemctl disable --now alta-usb-port3-off.service
+[Unit]
+Description=Switch off the Alta's flapping USB keyboard port (hub 1-1, port 3)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The hub enumerates after early boot: wait up to 30 s for the port to appear.
+ExecStart=/bin/sh -c 'p=/sys/bus/usb/devices/1-1:1.0/1-1-port3/disable; for i in $(seq 30); do if [ -e "$p" ]; then echo 1 > "$p"; exit 0; fi; sleep 1; done; echo "$p not found" >&2; exit 1'
+ExecStop=/bin/sh -c 'echo 0 > /sys/bus/usb/devices/1-1:1.0/1-1-port3/disable'
+
+[Install]
+WantedBy=multi-user.target

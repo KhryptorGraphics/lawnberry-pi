@@ -41,7 +41,7 @@ if [[ ! -f "$CFG_DIR/hardware.yaml" ]]; then
 # - imu.type: BNO085
 # - sensors.tof: [left, right] using VL53L0X
 # - env_sensor: BME280
-# - power_monitor: INA3221 (ch1=battery, ch3=solar)
+# - power_monitor: INA3221 (ch3=battery, 50A/75mV shunt; ch1 and ch2 unused)
 gps:
   type: ZED-F9P
   # NTRIP corrections are typically enabled on the ZED-F9P via u-center (on-device)
@@ -57,13 +57,7 @@ sensors:
 power_monitor:
   type: INA3221
   channels:
-    battery: 1
-    solar: 3
-motor_controller:
-  type: RoboHAT_RP2040
-blade_controller:
-  # Blade uses IBT-4 H-Bridge (GPIO 24 -> IN1, GPIO 25 -> IN2)
-  type: IBT_4
+    battery: 3
 camera:
   enabled: false
 YAML
@@ -196,11 +190,11 @@ enable_cert_renew_timer() {
   echo "[setup][https] Enabling certificate renewal/validation timer"
   sudo systemctl enable --now lawnberry-cert-renewal.timer || true
   # Prefer our new timer over legacy ACME timer if present
-  if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.timer'; then
+  if grep -q '^lawnberry-acme-renew.timer' < <(systemctl list-unit-files); then
     echo "[setup][https] Disabling legacy lawnberry-acme-renew.timer"
     sudo systemctl disable --now lawnberry-acme-renew.timer || true
   fi
-  if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.service'; then
+  if grep -q '^lawnberry-acme-renew.service' < <(systemctl list-unit-files); then
     echo "[setup][https] Disabling legacy lawnberry-acme-renew.service"
     sudo systemctl disable --now lawnberry-acme-renew.service || true
   fi

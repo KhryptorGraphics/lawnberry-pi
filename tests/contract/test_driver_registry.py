@@ -18,8 +18,6 @@ sensors:
     - right
 power_monitor:
   type: INA3221
-motor_controller:
-  type: RoboHAT_RP2040
 """
     )
 
@@ -32,5 +30,5 @@ motor_controller:
     drivers = registry.load()
 
     # Expect known keys present and no unexpected modules
-    expected = {"gps", "imu", "tof_left", "tof_right", "power", "motor"}
+    expected = {"gps", "imu", "tof_left", "tof_right", "power"}
     assert expected.issubset(set(drivers.keys()))

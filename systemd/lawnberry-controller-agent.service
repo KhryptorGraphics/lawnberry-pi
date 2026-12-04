@@ -1,0 +1,73 @@
+# LawnBerry backup-controller heartbeat agent. Installs on the LIBRE ALTA, not on the Pi.
+#
+# OBSERVE-ONLY: exchanges the heartbeat with the Pi 5 and reports. It commands
+# no output. PrivateDevices=yes and DevicePolicy=closed below also make it
+# unable to open a GPIO, I2C or serial device even if the code ever tried.
+#
+# Install steps and the files this unit expects: docs/controller-link-setup.md
+#   /opt/lawnberry/controller_agent/        the package (copied from the repository)
+#   /etc/lawnberry/controller-agent.json    config (addresses, port, transport)
+#   /etc/lawnberry/controller-agent.env     LAWNBERRY_CONTROLLER_LINK_KEY=... (root, 0600)
+
+[Unit]
+Description=LawnBerry backup-controller heartbeat agent (observe-only)
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=network.target
+# No dependency on network-online or on an interface: the agent retries its own
+# socket bind with backoff, so it survives the link coming up late or flapping.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lawnberry-agent
+Group=lawnberry-agent
+WorkingDirectory=/opt/lawnberry
+EnvironmentFile=/etc/lawnberry/controller-agent.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m controller_agent --config /etc/lawnberry/controller-agent.json
+
+# /run/lawnberry-controller-agent: status.json and the re-arm request/answer files.
+RuntimeDirectory=lawnberry-controller-agent
+RuntimeDirectoryMode=0755
+
+Restart=always
+RestartSec=1
+# Exit status 2 = unusable config or missing key: restarting cannot fix that.
+RestartPreventExitStatus=2
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+# Hardening for a network-only daemon.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+SupplementaryGroups=
+
+MemoryMax=64M
+LimitNOFILE=64
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-controller-agent
+
+[Install]
+WantedBy=multi-user.target

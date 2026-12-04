@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useTractorStore } from '@/stores/tractor'
 import * as api from '@/services/api'
+import { makeTractorState } from './helpers/tractorFixtures'
 
 function getTractorWsEntry() {
   const instances = (globalThis as any).__wsMockInstances as Array<{
@@ -37,22 +38,7 @@ function emitTractorTick(wsEntry: ReturnType<typeof getTractorWsEntry>, tractor:
 }
 
 function makeState(overrides: Record<string, any> = {}) {
-  return {
-    left_lever: 0,
-    right_lever: 0,
-    throttle: 0,
-    blade_engaged: false,
-    engine: 'off',
-    enabled: true,
-    emergency_stop_active: false,
-    authorized: false,
-    interlock_reason: null,
-    last_updated: new Date(2026, 0, 1, 12, 0, 0).toISOString(),
-    engine_running: false,
-    moving: false,
-    reversing: false,
-    ...overrides,
-  }
+  return makeTractorState(overrides)
 }
 
 describe('Tractor Store', () => {
@@ -106,6 +92,29 @@ describe('Tractor Store', () => {
 
       expect(store.state?.left_lever).toBe(0)
     })
+
+    // Command deadman (F06): the hold travels with every write off neutral / idle.
+    it.each([
+      ['setLeftLever', 'tractorLeftLever'],
+      ['setRightLever', 'tractorRightLever'],
+      ['setThrottle', 'tractorThrottle'],
+    ] as const)('%s passes the hold to the API as its second argument', async (action, call) => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api[call]).mockResolvedValue({ status: 'ok', hold_ms: 2000 })
+
+      await store[action](0.5, 2000)
+
+      expect(api[call]).toHaveBeenCalledWith(0.5, 2000)
+    })
+
+    it('sends neutral without a hold', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.tractorLeftLever).mockResolvedValue({ status: 'ok' })
+
+      await store.setLeftLever(0)
+
+      expect(api.tractorLeftLever).toHaveBeenCalledWith(0, undefined)
+    })
   })
 
   describe('fail-closed WS conflict resolution', () => {
@@ -128,6 +137,35 @@ describe('Tractor Store', () => {
       expect(store.state?.left_lever).toBe(0.9) // stale tick dropped, newer state kept
     })
 
+    it('applies a tick whose last_updated EQUALS the last applied one (the backend does not bump it for authorize, revoke or crank time)', () => {
+      const { store, wsEntry } = createStoreWithWs()
+      const stamp = new Date(2026, 0, 1, 12, 0, 5).toISOString()
+      emitTractorTick(wsEntry, makeState({ cranking: true, crank_elapsed_s: 0.5, last_updated: stamp }))
+      expect(store.state?.crank_elapsed_s).toBe(0.5)
+
+      emitTractorTick(wsEntry, makeState({ cranking: true, crank_elapsed_s: 1.5, last_updated: stamp }))
+
+      expect(store.state?.crank_elapsed_s).toBe(1.5)
+    })
+
+    it('still drops a strictly older tick', () => {
+      const { store, wsEntry } = createStoreWithWs()
+      emitTractorTick(wsEntry, makeState({ left_lever: 0.9, last_updated: new Date(2026, 0, 1, 12, 0, 5).toISOString() }))
+      emitTractorTick(wsEntry, makeState({ left_lever: 0.1, last_updated: new Date(2026, 0, 1, 12, 0, 4).toISOString() }))
+      expect(store.state?.left_lever).toBe(0.9)
+    })
+
+    it('notes when a tick arrived even if it was dropped, so a stale link is told from an old tick', () => {
+      const { store, wsEntry } = createStoreWithWs()
+      expect(store.lastSeenAt).toBeNull()
+      emitTractorTick(wsEntry, makeState({ last_updated: new Date(2026, 0, 1, 12, 0, 5).toISOString() }))
+      const first = store.lastSeenAt
+      expect(first).not.toBeNull()
+
+      emitTractorTick(wsEntry, makeState({ last_updated: new Date(2026, 0, 1, 12, 0, 1).toISOString() })) // dropped
+      expect(store.lastSeenAt).toBeGreaterThanOrEqual(first as number)
+    })
+
     it('keeps a local emergency-stop applied against an in-flight tick that lands before the reconciling fetch resolves (suppress-window guard, isolated from timestamp ordering)', async () => {
       const { store, wsEntry } = createStoreWithWs()
       const baseline = makeState({
@@ -138,7 +176,7 @@ describe('Tractor Store', () => {
       vi.mocked(api.getTractorState).mockResolvedValueOnce(baseline)
       await store.fetchState()
 
-      vi.mocked(api.tractorEmergencyStop).mockResolvedValue({
+      vi.mocked(api.emergencyStop).mockResolvedValue({
         status: 'emergency_stop',
         engine: 'running',
       } as any)
@@ -191,6 +229,34 @@ describe('Tractor Store', () => {
     })
   })
 
+  describe('starter replies', () => {
+    it('merges an ok reply (cranking state, crank id, end reason, engine) into local state', () => {
+      const { store } = createStoreWithWs()
+      store.state = makeState({ authorized: true }) as any
+
+      store.applyStarterReply({
+        status: 'ok',
+        cranking: false,
+        crank_id: 3,
+        crank_elapsed_s: 0,
+        crank_end_reason: 'released',
+        engine: 'running',
+      })
+
+      expect(store.state?.cranking).toBe(false)
+      expect(store.state?.crank_id).toBe(3)
+      expect(store.state?.crank_end_reason).toBe('released')
+      expect(store.state?.engine).toBe('running')
+    })
+
+    it('does not touch state on a refusal', () => {
+      const { store } = createStoreWithWs()
+      store.state = makeState({ engine: 'off' }) as any
+      store.applyStarterReply({ status: 'rejected', reason: 'starter resting (3.0 s left)', engine: 'running' })
+      expect(store.state?.engine).toBe('off')
+    })
+  })
+
   describe('cleanup', () => {
     it('unsubscribes from WebSocket on cleanup', () => {
       const { store, wsEntry } = createStoreWithWs()
@@ -201,6 +267,68 @@ describe('Tractor Store', () => {
       store.cleanup()
 
       expect(unsubscribeSpy).toHaveBeenCalled()
+    })
+  })
+
+  describe('emergency stop state ownership', () => {
+    it('never shows a latch the backend did not confirm when the stop POST fails', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValue(makeState({ authorized: true }))
+      await store.fetchState()
+      vi.mocked(api.emergencyStop).mockRejectedValue(new Error('timeout'))
+
+      await expect(store.emergencyStop()).rejects.toThrow('timeout')
+
+      expect(store.estopRequest).toBe('failed')
+      expect(store.estopLatched).toBe(false)
+      expect(store.state?.emergency_stop_active).toBe(false)
+    })
+
+    it('two overlapping failed presses still leave no unconfirmed latch', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValue(makeState({ authorized: true }))
+      await store.fetchState()
+      const rejecters: Array<(e: Error) => void> = []
+      vi.mocked(api.emergencyStop).mockImplementation(
+        () => new Promise((_, reject) => rejecters.push(reject)) as any
+      )
+
+      const first = store.emergencyStop().catch(() => undefined)
+      const second = store.emergencyStop().catch(() => undefined) // pressed again while pending
+      rejecters[0](new Error('timeout'))
+      rejecters[1](new Error('timeout'))
+      await Promise.all([first, second])
+
+      expect(store.estopRequest).toBe('failed')
+      expect(store.estopLatched).toBe(false)
+      expect(store.state?.authorized).toBe(true)
+    })
+
+    it('trusts the backend when the stop landed but its answer was lost', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockResolvedValueOnce(makeState({ authorized: true }))
+      await store.fetchState()
+      vi.mocked(api.emergencyStop).mockRejectedValue(new Error('timeout'))
+      vi.mocked(api.getTractorState).mockResolvedValue(
+        makeState({ emergency_stop_active: true, last_updated: new Date(2026, 0, 1, 12, 0, 9).toISOString() })
+      )
+
+      await store.emergencyStop().catch(() => undefined)
+
+      expect(store.estopLatched).toBe(true)
+      expect(store.estopRequest).toBe('idle')
+    })
+
+    it('reports the latch from the POST answer when no state could be loaded', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.getTractorState).mockRejectedValue(new Error('down'))
+      vi.mocked(api.emergencyStop).mockResolvedValue({ status: 'emergency_stop' } as any)
+
+      expect(store.estopLatched).toBeNull() // unknown is not "clear"
+      await store.emergencyStop()
+
+      expect(store.estopRequest).toBe('idle')
+      expect(store.estopLatched).toBe(true)
     })
   })
 })

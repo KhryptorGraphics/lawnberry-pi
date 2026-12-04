@@ -491,3 +491,449 @@ reboots after 10 min, at most once per 4 h, and never touches `morse`. `systemd/
 this board did not have. Both state machines were exercised against stubbed `iw`/`ping`/`arping`/
 `systemctl` (healthy, mute, lost, cooldown, recovery), and the Pi script's reboot path was checked in
 dry-run so nothing rebooted. Installing them is the first thing to do when the link is back.
+
+Alta watchdog incident (2026-10-28 ~22:40 UTC): I tried to obtain the cold power cycle
+remotely by arming `/dev/watchdog` (Meson GXBB Watchdog). The board was then unreachable: the
+AP's station `rx bytes` froze at 101,538,060, `inactive time` climbed past 188 s, `ip neigh` went
+STALE on br-lan and FAILED on phy1-sta0, and both the IPv6 link-local and IPv4 SSH paths stopped
+answering. What is established is "armed, then unreachable"; whether the watchdog fired is still
+unconfirmed, but the balance of evidence now points at *not* firing. `status` read 0x8000, which
+is WDIOF_KEEPALIVEPING alone - the WDIOF_ACTIVE bit (0x0001) was clear and WDIOF_MAGICCLOSE
+(0x0100) was absent, so the driver's watchdog_release() stopped the timer when the fd closed. I
+also wrote `1` to the `timeout` attribute intending to disable magic close; `timeout` is the
+timeout, not `magicclose`, so that write would have set a 1 s timeout and was silently refused
+(it stayed at 30). Magic close was never disabled. The AP's station entry kept its original
+association stamp on every probe, so the Alta never re-associated and a reset is not visible from
+the AP side. The leading candidate is therefore the traffic wedge: the full dry run had just
+pushed ~160 s of sustained traffic (120 s warm-up plus a 40 s upload) through the pre-port
+module, and a wedge after sustained traffic is exactly the failure this investigation exists to
+fix - so it would be a reproduction of the bug, not a side effect. The decisive check is
+`cat /sys/class/watchdog/watchdog0/bootstatus` (bit 0x0020 WDIOF_CARDRESET proves a watchdog
+reset, zero disproves it), which must be the first command after the board returns. Regardless
+of cause there is no remote reset path: the Alta's only route in is the HaLow link through the AP.
+Two lessons worth keeping: read watchdog attributes back after writing them, and check *which*
+attribute you are writing. The backport is unaffected - installed on disk (morse.ko srcversion
+44F8DA60, busy-poll params in the active `/etc/modprobe.d/morse-debug.conf`), so the power cycle
+loads it; the pre-port modules are backed up at
+`~/halow/alta-pi/morse-before-busy-poll-20261028-222127.ko` and
+`~/halow/alta-pi/spicc-before-busy-poll-20261028-222127.ko`. The board's copy of
+`halow-busy-poll-apply.sh` is frozen at sha a7e5c3fe and must be re-pushed (repo is now
+e8118dfd) before measuring: the stale copy maps an absent counter to 0 and would report a false
+"waits == 0, hypothesis falsified" on a boot where the module never loaded.
+
+HaLow uplink, post-cycle result (2026-10-28 ~23:40): the board was power-cycled at the
+bench and came back on a new boot id (f74ca13f-58f2-4a0b-af2f-c4061f2864bd) with the
+chip-BUSY backport LOADED (running srcversion 44F8DA60 = installed srcversion, all five
+spi_chip_busy_* parameters present). The measure script on the board was re-pushed and
+hash-verified at 6957fa3e, so repo and board are in sync. The backport RAN for the first
+time: over a 40 s upload the chip-BUSY delta was waits=9,317, polls=9,319, timeouts=0,
+and in every later reading polls == waits exactly - the chip released MISO on the first
+8-byte burst every time. So the protocol violation was real and the backport fixes it at
+~0.1 % of the write path. But it is throughput-NEUTRAL: the A/B sign is unstable across
+runs and the magnitude sits inside the link's own 2.67-3.11 Mbit/s spread on a fixed
+configuration. Keep the patch (correct, cheap), spend no more cycles on it.
+
+The real finding is that frame loss belongs to the RATE, not the link. On the carrier
+(idx 17, MCS2 4 MHz SGI) the retry gap is 4.5 % with 13 MPDU successes and 0 failures,
+and the controller's own Average column reads 96 against an observed 95.5 % - so the
+controller's view is accurate on the rate it carries. MCS3 rows (idx 22 LGI, idx 23 SGI)
+show ~20-22 % unsuccessful attempts and DO record MPDU failures (21/6 on idx 22). The
+carrier oscillates between MCS3 and MCS2 and the guard interval switches LGI/SGI
+mid-session; if the MCS3 loss drives that oscillation then the oscillation IS the
+run-to-run throughput spread. That is the open question.
+
+Methodological notes that cost real time and must not be repeated: the A/B/B/L selection
+markers in mmrc_abridged_table are NOT a stable selector for the carried row - find it by
+DEFINITION, the row whose total_sent increments fastest during traffic. The column map
+must be read from mmrc_debugfs.c's seq_printf order: fields 7/8 = Evidence/Average,
+12/13 = total_success/total_sent, 14/15 = back_mpdu_success/back_mpdu_failure. The gap
+between 12 and 13 is the RETRY ratio, not an MPDU failure rate, and the MPDU counters
+read 0 on rows that are not carrying traffic. And a percentage must never be paired with
+bytes counted on a different row - today's 2.67-3.11 Mbit/s is 62-72 % of the MCS2 SGI
+model average (4.32), not 94 % and not "the radio is at its ceiling".
+
+Also recorded: the outage's cause was never adjudicated. bootstatus read 0 after the
+power cycle, but a physical power cycle clears the reset-reason latch, so that reading
+describes the new boot, not the 22:40 outage. The register-level inference stands
+(status 0x8000 = WDIOF_KEEPALIVEPING alone, ACTIVE clear, MAGICCLOSE absent, so the core
+stopped the timer at fd close), and the leading candidate for the outage is the traffic
+wedge after the dry run - which would be a reproduction of the bug under investigation.
+
+HaLow uplink, oscillation and the contention trap (2026-10-28 ~23:55): sampling
+mmrc_abridged_table before/after each 35 s upload showed the carrier OSCILLATING between
+rate rows - idx 17 (MCS2 4MHz SGI), idx 22 (MCS3 4MHz LGI) and idx 23 (MCS3 4MHz SGI) -
+with the guard interval switching LGI/SGI mid-session. Crucially the LOSSY row delivered
+the session's BEST number: idx 23 at 3.10 Mbit/s with a 16.8 % retry gap and
+back_mpdu_fail=6, while the MCS2 rows at 4.5 % never exceeded ~3.1 either. So the causal
+claim "the MCS3 loss causes the throughput dips" is WITHDRAWN - it was a proxy the data
+rejects. What survives: the carrier oscillates, the loss is rate-dependent (MCS2 ~4.5 %,
+MCS3 ~17-22 %), and the link's own spread is 2.67-3.11 Mbit/s on a FIXED configuration -
+wider than any effect being chased.
+
+A measurement trap worth remembering: several iperf3 runs failed with "unable to send
+control message: Connection reset by peer" and "the server is busy running a test". Those
+were iperf3 SERVER CONTENTION on the AP from my own parallel scripts, not a link wedge -
+the link stayed up (connected time rose monotonically, wlan0 Connected, ICMP 0 % loss at
+4-12 ms), the AP's server was listening throughout, and a loopback client against the
+AP's own server ran at 3.41 Gbit/s. A single clean 10 s transfer immediately afterwards
+gave 3.29 Mbit/s sender / 2.87 receiver with 0 retransmits on the same boot. Two of the
+session's A/B campaigns had that contention present, so the busy-poll's effect is reported
+as inconclusive-to-neutral (below the link's own spread), NOT as a clean null. Lesson:
+never run overlapping transfers against the AP's single iperf3 server, and a failed iperf3
+run is not evidence of a wedge - check connected time, the AP's server and an ICMP ping
+before reading anything into it.
+
+HaLow uplink, the shared deficit (2026-10-28 ~23:55-00:15): the biggest correction of
+the session, and it came from reading the live mmrc_table rather than from more traffic.
+The table's columns are BW Guard Sel MCS SS Index max avg - so the model AVERAGE IS THE
+LAST NUMBER on the row, not what I had been quoting. Read live: idx 23 (MCS3 4MHz SGI) max
+7.32 avg 5.98; idx 22 (MCS3 LGI) max 6.69 avg 5.39; idx 17 (MCS2 SGI) max 5.40 avg 4.49;
+idx 16 (MCS2 LGI) max 4.86 avg 4.04. The README's older "MCS3 4MHz SGI max 8.52 / avg 5.66"
+does not match the live row and was stale.
+
+With the correct denominators, the decisive point: today BOTH directions deliver ~3.1-3.3
+Mbit/s (uplink 3.08-3.16, downlink 3.19-3.28), each on a different rate row and each short
+of its own model average. The old framing - "the historical 5.67 Mbit/s downlink is already
+at the model's average so the downlink is near-optimal and the uplink is the outlier" - is
+superseded: 5.67 was measured on MCS6-7, not MCS3, so that comparison was never like-for-like.
+The deficit is SHARED, which means a TX-path-only defect (one skb per page) cannot explain a
+downlink that is equally degraded - so the TX page path is DEMOTED and the shared SPI-bus
+cause (the ~16,500/s IRQ storm contending for the same bus mutex the TX path needs) is
+PROMOTED. Also worth noting: the uplink has not changed (3.09 pre-port, 3.08-3.16 today) while
+the downlink is well below its historical 5.67 - a downlink-side regression of unknown cause.
+
+Method notes that cost real time: (1) the mmrc_abridged_table prints only a SUBSET of rows
+and the set changes between reads, so diffing two snapshots by index pairs different rows and
+produces impossible negative deltas - read the table WITHIN a single snapshot instead, and
+identify the carrier by Last Attempt (field 11) being non-zero and moving; cumulative
+total_sent must NOT be used, because an idle row can hold the largest cumulative count (idx
+23 read 264,476 while carrying nothing). (2) The columns, verified against mmrc_debugfs.c's
+seq_printf order: 7=Evidence, 8=Average, 9=Retry, 10/11=last Success/Attempt, 12/13=Total
+Success/Sent, 14/15=back_mpdu_success/back_mpdu_failure. The gap between 12 and 13 is the
+RETRY ratio, not an MPDU failure rate. (3) Never run overlapping transfers against the AP's
+single-threaded iperf3 server.
+
+HaLow uplink, the BUSY pin is unreadable from Linux (2026-10-29 ~00:20): free measurement
+that changes the GPIOA_9 plan. The DTS maps BUSY to GPIOA_9 (gpio 58) and the debugfs GPIO
+dump lists gpio-567 (mm610x_spi_irq_gpio) - but there is NO gpio-570. Line 58 of the periphs
+bank (base 512) is not exported by any driver, so /sys/class/gpio/gpiochip512/gpio58/value and
+.../direction do not exist, and the pin is absent from the pinmux/pinconf debugfs as GPIOA_9.
+So the "read the BUSY pin before trying the pull-up" test is NOT executable - the pull-up has
+to be tried and the boot watched, or the pin read with a scope. What IS readable already
+points the same way: the DTS comment says these pads default to a 60 kOhm pull-DOWN, the
+overlay's pull-up group covers GPIOA_1 (RESET_N) and GPIOA_6 (SPI_INT) but NOT GPIOA_9
+(BUSY), and gpio-567 still idles LO despite being in the pull-up group - the card is holding
+the open-drain line asserted while its own status registers read 0. That is the storm's
+signature. The goal prompt's step 3 said to read BUSY first; that instruction was impossible
+to execute and has been corrected to say so.
+
+HaLow uplink, the bus-duty measurement (2026-10-29 ~00:30): decisive and free. One 40 s
+upload on boot f74ca13f with page_stats sampled either side: Data Tx +9,119 pages over
+40.18 s = 227 pages/s at 1,360 B per page (one skb per page, no aggregation) - the cross
+check is exact, 227 x 1360 x 8 = 2.47 Mbit/s against 2.47 measured. Queue stop +147 =
+1.61 % of page writes, Page write fail 0. Bus time per page is 1,360 B at 16 MHz = 688 us
+against a 4,406 us page interval = 15.6 % SPI bus duty. Reaching MCS3-SGI's 5.98 Mbit/s
+would need 550 pages/s, only 38 % duty. So the 16 MHz clock has ~6x headroom and the TX
+queue is not full - the one-skb-per-page handoff is NOT the binding constraint, retired by
+arithmetic rather than inference, and the older "the TX page path sets the ceiling" claim
+is now superseded in the README.
+
+But the remaining ~84 % of wall clock is UNMEASURED and must not be attributed. The 15.6 %
+counts only payload pages; the storm's ~16,500 IRQ/s drive small reads on the same bus and
+16,500 x ~53 us would be ~87 %, which cannot be added to 15.6 % - so one of those figures is
+wrong (most likely the IRQ count double-counts level-triggered re-fires). The split decides
+the investigation: payload idle gaps dominate -> the host waits on the AIR and the
+rate-dependent retry gap is the cause; small IRQ-driven reads dominate -> the STORM is
+starving the payload path and is the shared cause. That measurement is the next task and
+needs no AP cooperation and no power cycle: pair spi_transfer_start/stop, bucket by len=,
+sum durations over one 40 s upload.
+
+HaLow uplink, SECOND wedge (2026-10-29 ~00:45): the most reproducible observation of the
+session. The board went unreachable again after a continuous 40 s upload. AP-side fingerprint:
+station entry STILL PRESENT with connected time CLIMBING (2845 -> 2862 s, so NO
+re-association), rx bytes/rx packets FROZEN at 600,601,158 / 390,801, tx failed frozen at 347,
+inactive time climbing 22 -> 40 s, ICMP 100 % loss, ip neigh STALE on br-lan and FAILED on
+phy1-sta0, SSH failing. Both outages (2026-10-28 ~22:40 and now) followed continuous uploads,
+neither was caused by a reset attempt, neither happened at idle, and the poll was ON (8) both
+times. So the wedge follows SUSTAINED TRAFFIC, not the poll setting, not idle, and not any
+command - it is now a reproducible failure mode (2 of 2). The association survives while the
+radio stops carrying traffic.
+
+One thing NOT to overstate: "TCP connects but the banner never arrives" is not established -
+the ssh ProxyCommand's own failure also surfaces as a banner timeout, so a 15 s timeout cannot
+distinguish "host alive but starved" from "radio path dead". That distinction matters (a
+starved host means the storm is starving userspace, a shared-path cause; a dead path means the
+radio failed), and it needs a test from the board side or the AP's iptables counters.
+
+Good news for the next step: the spi_transfer_start / spi_transfer_stop tracepoints EXIST on
+this board (/sys/kernel/debug/tracing/events/spi/, the kernel's generic SPI provider, so they
+fire for the morse driver's transfers too, with available_filter_functions listing
+spi_transfer_start). So the bus-occupancy split - small IRQ-driven reads vs payload transfers,
+bucketed by len= - IS measurable, and it is the measurement that decides whether the host waits
+on the air or on the storm. It needs no AP cooperation and no power cycle, but it does need a
+board that stays up, so it must be run FIRST on the next fresh cycle, before any other
+experiment.
+
+Correction to the wedge record (2026-10-29 ~01:05): I had written that "the poll was ON (8) both times" for
+the two outages. That is false and it inverted the strongest evidence. The FIRST outage (2026-10-28
+~22:40) ran the PRE-PORT build - srcversion F6FAF26B - which has no spi_chip_busy_poll_bytes
+parameter at all; the backport was installed on disk but not loaded until the bench power cycle. The
+second outage ran the ported build with poll_bytes=8. So the poll setting DIFFERED between the two
+outages, which is stronger support for the traffic-driven reading, not weaker: two different driver
+builds, the same wedge, both after sustained upload, neither caused by a reset. Corrected in README
+and GOAL.
+
+Also corrected: the durations. The first outage followed ~160 s of continuous upload; the second
+followed ~90 MINUTES of near-continuous upload (repeated 40 s windows at 227 pages/s) - not "a
+continuous 40 s upload" as I wrote. The actionable part of a 2-of-2 failure mode is how much traffic
+it takes, and it tells the next session to budget load and run the decisive measurement FIRST.
+
+Also softened: the tracepoints. Listing events/spi/ shows the kernel's generic SPI provider exposes
+spi_transfer_start/stop; it does NOT by itself show they fire for the morse driver's transfers. The
+evidence that they do is the README's earlier transfer-duration histograms, which were built from
+these same tracepoints and their len= field. Both documents now say that, and add the sanity check
+for the first capture: the count of PAIRED transfers must be in the thousands, not zero - a provider
+that does not fire yields an empty histogram that would be misread as "no bus contention".
+
+Also: the goal prompt's step-2 heading said "Move the retry gap ... primary target" while its body
+said the split must be measured first and the 84 % must not be attributed to either. Retitled to
+"Decide what occupies the ~84 % - the storm, or airtime", with the retry gap and the page handoff
+as the outcomes of that decision rather than the starting assumption. The decision table now has
+the MCS3 retry-gap row back (the retry gap IS the primary target, once the split says the loss is
+in the air), and a row recording that the TX page path and the 16 MHz clock are RULED OUT by
+arithmetic and must not be re-tested.
+## 2026-10-30 — Toro 77603 throttle CAD, electronics packaging and dual-controller shutdown model
+
+Branch `feat/2026-10-30-throttle-dual-controller-hardware` (from requirements
+`docs/2026-10-30-throttle-servo-linkage`, pinned `3fb138ab`). Additive only: 199 of 200 legacy
+CAD files are byte-identical; the sole legacy edit is an added `hardware_77603` profile in
+`hardware/mounts/build_printables.py` (the no-argument legacy build is unchanged).
+
+Delivered: five complete printable throttle variants (A direct horn eye, B horn reinforcement
+shell, C continuously variable horn radius, D captured ball with replaceable wear socket,
+E double-shear clevis), three interchangeable all-printed continuous locks (wedge/cam, split
+collet, lead screw) on a segmented rod with printed spindles and an end-stop collar, the
+31.75 x 12.70 mm inverted-U lever capture with a fit gauge, a capacity-based electronics
+sidecar (Pi 5, Alta, 2 x PCA9685, one Pololu 2806, 2 x HiLetGo, converters, harness), and an
+offline Pi/Alta shutdown model with 53 behavioural tests.
+
+Generated and verified: 51 STLs + 51 3MFs (each one watertight, bed-zero solid inside a
+400 x 400 x 490 mm envelope), 18 PNG views, 5 annotated SVG section drawings, 18 CSG probes,
+and a manifest. The early count of 58/19 included seven orphan pieces from the abandoned
+column-wrap saddle and the vacuous flange-hook probe, all since removed. STEP is unavailable — OpenSCAD 2021.01 has no writer, no FreeCAD/CadQuery present.
+
+Two structural revisions were forced by geometry, not preference. The throttle bracket first
+hung off the lower arm column; `mount_vs_steering` showed the cradle sitting inside the right
+steering servo's case, and lengthening the riser made it worse because the column rakes
+outboard with height. It now extends the *existing right steering servo bracket* as the
+requirement asks, anchored on the servo land with the foot verified against the real
+`arm_head_assembly()` solid (X 187.3..209.6, Y 141..157), tower ~186 mm outboard to clear the
+pushrod sweep (X 273.8..370.1) and cradle ~180 mm above `arm_tip_z`.
+
+`hardware/mounts/probe_77603.py` treats any openscad WARNING as a probe failure. That exists
+because three silent defects produced plausible but meaningless output: a 1 mm3 keeper from an
+undefined variable, every rod piece rendering the whole 1 m assembly from a wrong `-D` key, and
+a 255-warning "pass" on the steering-clearance probe. None of those would have been caught by
+exit codes alone.
+
+Unverified and stated as such: all fits are prototype geometry from owner-provisional
+dimensions; no load, creep, fatigue, heat, UV or vibration qualification; the lever pivot, arc,
+cross-section and lean are unmeasured; the electrical model is functional-only with the second
+PTO contact and both engine-stop contacts conditional. No physical testing was performed.
+
+## 2026-11-22 - Carrier redesign, solar removal, alignment branch
+
+- Computer-box carrier redesigned as `hardware/mounts/carrier_77603/` (fold-flat, print-in-place);
+  `control_77603/` removed. Geometry checks only; nothing printed.
+- Solar panel, Victron SmartSolar driver, solar and load telemetry keys and the AM/PM sun map
+  markers removed. Battery telemetry comes from the INA3221 channel 3 only. Constitution 5.0.0.
+- `feat/project-alignment` created from `main` and the hardware branch merged into it; the only
+  conflict was this journal (both sides kept).
+- Not verified: battery current sign on the mower, the browser end-to-end tests.
+
+
+## 2026-11-22 - Documentation and governance alignment (documents only)
+
+Applied the owner's decisions D1-D7 to the living documents. Only `docs/`, `spec/`,
+`.specify/memory/`, `README.md`, `PRODUCT.md` and this journal were edited; no code, config, CI or
+test file was touched. Nothing here was validated on the mower.
+
+- **Constitution 5.0.0 -> 6.0.0 (major).** The NON-NEGOTIABLE independent bus-fault failsafe is
+  removed and replaced by a software-only failsafe (Pi 5 and Libre Alta monitor each other by
+  heartbeat; no external hardware watchdog, no added physical E-stop). The residual risk is stated
+  in Principle VI and in the change log: the software stop path is the only stop path, a hung
+  controller is caught only by its peer, and a surviving controller cannot neutralize a peer's
+  frozen PCA9685. Same amendment: one recognized platform (Toro 77603, 60 in), the push-mower
+  platform and RoboHAT/Cytron/L298N removed, GNSS = LC29H-DA, OS as deployed (Ubuntu 24.04,
+  Python 3.11), E-stop leaves the engine running, press-and-hold starter with a person present,
+  "return-to-charging-station" removed. `docs/constitution.md` (a 7-line bootstrap pointer that
+  still said Bookworm and carried no version) was aligned to it.
+- **`docs/tractor-platform.md`** rewritten: 77603, controllers and per-controller HaLow, throttle
+  on the Alta's PCA9685 ch 1, conflict C1 (the carrier wires two permission contacts in series and
+  no engaging contact is designed, so software blade engagement has no electrical path), D5/D6
+  behaviour, and ONE "Open decisions" section that other documents point to. The citations of
+  `docs/tractor-acceptance-criteria.md` (the file does not exist) were replaced by a plain
+  statement that acceptance criteria are not written.
+- **`spec/hardware.yaml`**: removed the RoboHAT/Cytron/L298N drive, IBT-4 blade driver, ZED-F9P USB
+  GPS, LiFePO4 battery and the UART1 RoboHAT entry; added a `controllers:` block; GPIO 24/25 are
+  no longer registered. `scripts/check_hardware_pin_conflicts.py` still passes. **This breaks
+  `.github/workflows/hardware-guard.yml` lines 22, 23, 30, 31, 32** (greps for GPS-RTK-SMA, ZED-F9P,
+  IBT-4, MDDRC10, RoboHAT) until another phase updates them.
+- Operator dashboard doc describes the intended routes (`/control` redirects to `/tractor`, a
+  persistent E-stop and status bar, and six panels) marked "planned in this upgrade".
+- Hardware overview / integration / feature matrix, README, PRODUCT.md, CODEMAPS and the install,
+  deploy, operations, testing and field-validation guides were corrected; push-mower hardware is
+  shown as removed or legacy, not as features. Dated design records got "Superseded 2026-11-21"
+  notes only where a decision overrides them. The README's invented `config/safety.yaml` sample
+  (a GPIO E-stop pin) was replaced with the real `config/limits.yaml` values.
+- Left alone because not ruled: Principle II's Coral-first hierarchy, the blade-versus-drive
+  interlock sentence, the 5 Hz versus 1 Hz telemetry wording, the Neo-8M alternative, Python 3.11
+  versus the 3.12.3 recorded as deployed, the journal path (`.specify/memory/AGENT_JOURNAL.md` in the
+  constitution, `memory/agent_journal.md` in CI), and the RTK base-station receiver.
+
+## 2026-11-22 - Alignment branch: stop path, tractor, controllers, dashboard (close-out)
+
+Branch `feat/project-alignment`, nine commits on top of the hardware merge `5c8a4d8`. Nothing was
+validated on the mower, and nothing was pushed or deployed.
+
+Commits:
+
+- `f4353df` fix(safety): one E-stop latch owned by `safety/estop_handler.py`; the tractor obeys it;
+  tractor command routes answer 503 while `config/tractor.yaml` has `enabled: false`.
+- `b87002e` docs: documents aligned to owner decisions D1-D7; constitution 6.0.0.
+- `6463688` feat(ui): design tokens, Sunlight theme, shell E-stop and status bar, one shared
+  WebSocket; `/control` removed and redirected to `/tractor`.
+- `cbc5eed` feat(tractor): an E-stop parks missions as paused and the latch persists across a
+  restart; press-and-hold starter routes; RoboHAT, motor, IBT-4 blade and ultrasonic code removed.
+- `fb37ee9` feat(controllers): observe-only controller link service, `GET /api/v2/controllers`,
+  `GET /api/v2/power/channels`, `config/controllers.yaml`.
+- `262db65` fix(safety): safing survives self-cancellation; stop routes exempt from rate limiting;
+  shutdown parks the outputs; partial stops are reported; resume continues from the saved waypoint.
+- `2f92d86` feat(ui): tractor page rework, hold-to-crank starter, mission pause and resume state.
+- `b7bf60f` feat(tractor): the interlock list is served as state; tilt reported inactive; engine
+  marked assumed; mission refusals are 409 with a reason.
+- `607ca9e` feat(ui): Controllers page, HaLow and power panels, tilt warning.
+
+Close-out (this entry, documents only): `docs/operator-dashboard.md` rewritten to describe the
+dashboard as built, with a "Not available yet" section; `docs/code_structure_overview.md` and
+`docs/CODEMAPS/*` brought up to the code (deleted modules removed, new ones added, each path
+checked); `CLAUDE.md` Architecture section corrected; the `README.md` project tree no longer lists the deleted
+`drivers/blade` and `drivers/motor`; seven items added to "Open decisions" in
+`docs/tractor-platform.md`.
+
+Verified:
+
+- Backend tests in `SIM_MODE=1` and frontend type-check, unit tests, build and Playwright tests
+  against a mocked backend, as recorded in the commit messages (the last frontend commit records 431
+  unit and 108 Playwright tests). They were not re-run for this entry.
+- Re-run for this entry: `ruff check .` passes; `ruff format --check .` reports one file,
+  `workshop/isaac_sdg.py`, which this branch does not touch;
+  `scripts/check_hardware_pin_conflicts.py` passes; the grep steps of the hardware-guard and
+  pr-hygiene workflows pass against `main`.
+
+Not verified:
+
+- Anything on hardware: the mower, the servos, the relays, the IMU, the Alta.
+- A live backend: the dashboard was only run against mocks.
+- Real touch devices and Safari.
+- The controller heartbeat between two real controllers.
+
+Open decisions (the full list is in `docs/tractor-platform.md`):
+
+- A real BNO085 read. Without it tilt protection is inactive and a mission has no heading.
+- Engine-run sensing and an engine-kill output. Neither exists.
+- The PTO engaging contact (conflict C1).
+- The obstacle and geofence stops have no hardware trigger: the obstacle trigger is called only
+  from a SIM-only debug route, and the geofence check runs only inside three API routes.
+- The Alta-side heartbeat must match the 52-byte packet format in
+  `plan/2026-11-22-alignment/05-controller-api.md`.
+- Schedules, GPS-policy and coverage-plan routes do not exist.
+- Whether lever and throttle commands should require authorisation. The backend gates only
+  blade-on and the starter on it; the dashboard also locks the levers and throttle.
+
+Found and left unchanged (code is outside this entry's scope):
+
+- `/api/v2/debug/gps/inject` and `/api/v2/debug/geofence` in `backend/src/api/navigation.py` have no
+  simulation check, although `262db65` says the debug inject routes exist only in SIM. Only the two
+  in `api/routers/sensors.py` are guarded.
+- The hint beside the Authorise button in `frontend/src/views/TractorControlView.vue` says
+  authorising allows drive and throttle; the backend does not require it for those.
+- The comment in `frontend/src/utils/tilt.ts` says the IMU driver returns constant zeros; the driver
+  now returns no reading off simulation.
+
+## 2026-11-22 - Alignment branch, second entry: field fixes, reviews and a backend clean-up
+
+Covers `2f92d86..ee24915` on `feat/project-alignment` plus the uncommitted clean-up described at
+the end. Sources: the commit messages and the code. This entry's author ran in `SIM_MODE=1` on the
+workstation only and did not log in to the Pi, the Alta or the Orange Pi; anything said about those
+machines is quoted from the commits, not re-observed.
+
+What the commits did:
+
+- **Tractor state and authorisation.** `b7bf60f` serves the interlock list as state, reports tilt
+  as inactive and the engine as assumed. `56ccc22` makes authorisation gate lever, throttle,
+  blade-on and starter commands for the operator, missions and the AI loop.
+- **Three safety reviews.** `a2ea01e` (second review plus a live SIM smoke test): one driver at a
+  time, every stop drops blade and throttle, safe-direction commands always accepted. `8c857fd`
+  (third review): neutral stays queued through a stalled I2C bus, a stale heading or position
+  counts as missing. `5c51213`: a test judged by the service's own flag after it flaked on the Pi.
+  The first review is `262db65`, before this range.
+- **GPS / RTK on the deployed Pi 5.** `b9b37f1` reports the separate corrections service instead of
+  "no corrections"; `dec6d26` reads the receiver through the network feed that the `str2str` bridge
+  serves (the bridge owns the UART); `489df69` reopens the port after a read error; `93cdd8a` uses
+  one reader per port that publishes only complete, checksum-verified fixes (the commit records 13
+  of 15 polls incomplete before, and RTK fixed on 344 of 344 reads from a scratch copy after);
+  `4d1f90a` documents the port sharing.
+- **Deploys to the Pi 5.** The GPS commits and `5c51213` cite runs on the Pi, so builds of this
+  branch were run there. Which commit is deployed now, and whether the Pi still has uncommitted
+  local changes, is not recorded in the repository and was not checked for this entry.
+- **Base station.** `74202c1` adds the service and set-up for the LC29H(BS) on the Orange Pi. Per
+  its message the module has never replied on the port: prepared, not working.
+- **IMU.** `93cdd8a` adds a real BNO085 driver (UART-RVC, SH-2 over UART or I2C). It has never
+  read the sensor.
+- **Controller agent.** `17028c8` adds `controller_agent/`, the heartbeat agent for the Libre
+  Alta. Observe-only, tested against the Pi-side service over loopback, not deployed.
+- **Dashboard.** `607ca9e` Controllers page, per-controller HaLow and power panels, tilt warning;
+  `ae52ff3` fixes found by a live SIM smoke test; `ee24915` schedules, coverage preview, GPS
+  policy, history, diagnostics, offline map imagery.
+
+Backend clean-up (uncommitted at the time of writing; SIM only):
+
+- Settings routes no longer return a stored secret. Every settings group answers
+  `{"configured": bool, "hint": last 4 or null}` for a key whose name marks it as a secret, and a
+  write that omits it, or sends null, an empty string or that object back, keeps the stored value.
+- The E-stop handler writes an `estop.latch` and an `estop.clear` audit row on each edge of the
+  latch; diagnostics lists them. A storage failure is logged and never blocks the latch or clear.
+- Relay pins in `config/tractor.yaml` are unassigned (`null`). GPIO 5, the old starter placeholder,
+  is the HaLow card's RESET line on the Pi. The service does not enable the platform on a real
+  machine while a pin is unassigned; the pin checker knows the HaLow card's pins and catches a
+  header pin with two roles. Header pin 32 (ToF Right Interrupt versus BNO085 TX) is undecided:
+  it is listed in `spec/hardware.yaml` `pins.known_conflicts` with its open decision, so the
+  checker prints it as KNOWN and **hardware-guard stays green**; the waiver is exact (those two
+  roles on that pin), and any new conflict, or a stale entry, fails.
+- A missing `/dev/i2c-N` is reported as "I2C bus N is not enabled on this computer" in the tractor
+  interlocks, the power status and diagnostics.
+- Controller link: `wifi-bench` transport, sequence wrap at 2^32, fault-latch persistence on both
+  sides (see `plan/2026-11-22-alignment/05-controller-api.md`). The Pi-side role, transport,
+  addresses and port can be set with `LAWNBERRY_CONTROLLER_*` environment variables in the
+  git-ignored `.env`, so the tracked `config/controllers.yaml` is not edited on the device
+  (`docs/controller-link-setup.md`).
+- `tractor_service.py` split by pure moves into `tractor_stop.py` and `tractor_starter.py` (every
+  function body is unchanged except `__init__` and `initialize`, which gained the relay-pin and
+  I2C-bus checks in the new `tractor_wiring.py`).
+
+Not verified on hardware (none of it):
+
+- The mower: servos, relays, starter, PTO, every stop path. All stop-path work is fake-bus and SIM.
+- The I2C devices on the Pi 5. I2C1 is off there (`dtparam=i2c_arm=off`; GPIO3 is the HaLow WAKE
+  line), so the PCA9685 and the INA3221 cannot be reached as configured. The new "bus not enabled"
+  report has not been seen on the Pi.
+- The BNO085: no UART4 overlay, strapping unchecked, mounting axes unmeasured. Tilt protection is
+  inactive and missions have no heading on hardware.
+- The base station's LC29H(BS).
+- The controller heartbeat between the Pi and the Alta, over HaLow or any other link.
+- The HaLow pin list in `spec/hardware.yaml`: copied from documents that quote the Pi's
+  `config.txt`, not re-read from the Pi.
+
+Open decisions added to `docs/tractor-platform.md`: relay GPIO pins (item 5, rewritten), header
+pin 32 (item 16), I2C1 switched off on the Pi (item 17).

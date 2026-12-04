@@ -253,13 +253,11 @@ class HealthService:
 
         existing_manager: Any | None = None
         try:
-            from ..api import rest as api_rest  # type: ignore
+            from ..services.websocket_hub import websocket_hub  # type: ignore
         except Exception:
-            api_rest = None  # type: ignore
+            pass
         else:
-            existing_manager = getattr(
-                getattr(api_rest, "websocket_hub", None), "_sensor_manager", None
-            )
+            existing_manager = getattr(websocket_hub, "_sensor_manager", None)
 
         if existing_manager is not None:
             manager = existing_manager
@@ -551,25 +549,6 @@ class HealthService:
                     "component": "power_monitor",
                     "status": "disabled",
                     "detail": "Power monitoring disabled; battery telemetry limited",
-                }
-            )
-            status = _merge_status(status, HealthLevel.DEGRADED)
-
-        motor_controller = config.get("motor_controller")
-        if motor_controller:
-            checks.append(
-                {
-                    "component": "motor_controller",
-                    "status": "configured",
-                    "detail": motor_controller,
-                }
-            )
-        else:
-            checks.append(
-                {
-                    "component": "motor_controller",
-                    "status": "missing",
-                    "detail": "Motor controller not declared",
                 }
             )
             status = _merge_status(status, HealthLevel.DEGRADED)

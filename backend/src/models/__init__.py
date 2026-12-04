@@ -41,7 +41,6 @@ from .geofence import Geofence, LatLng
 from .hardware_baseline import (
     AIAcceleratorType,
     ComponentStatus,
-    DriveControllerType,
     GPIOPinAssignment,
     GpsModuleType,
     HardwareBaseline,
@@ -52,16 +51,6 @@ from .hardware_baseline import (
     UARTAssignment,
 )
 from .log_bundle import LogBundle
-from .motor_control import (
-    BladeCommand,
-    ControlMode,
-    DriveCommand,
-    DriveController,
-    EncoderFeedback,
-    MotorControl,
-    MotorDiagnostics,
-    MotorStatus,
-)
 from .navigation_state import (
     CoverageCell,
     NavigationMode,
@@ -91,7 +80,6 @@ from .power_management import (
     PowerBudget,
     PowerManagement,
     PowerMode,
-    SolarStatus,
 )
 from .scheduled_job import JobState, RetryPolicy, ScheduledJob
 from .sensor_data import (
@@ -113,7 +101,6 @@ from .system_configuration import (
     BrandingReference,
     CameraSettings,
     ControlSettings,
-    DriveControllerConfig,
     GpsModeConfig,
     LogLevel,
     MapsSettings,
@@ -230,18 +217,9 @@ __all__ = [
     "NavigationMode",
     "PathStatus",
     # Motor Control
-    "MotorControl",
-    "DriveCommand",
-    "BladeCommand",
-    "EncoderFeedback",
-    "MotorDiagnostics",
-    "DriveController",
-    "ControlMode",
-    "MotorStatus",
     # Power Management
     "PowerManagement",
     "BatteryStatus",
-    "SolarStatus",
     "INA3221Reading",
     "PowerBudget",
     "PowerMode",
@@ -351,7 +329,6 @@ __all__ = [
     "PowerSpecification",
     "RaspberryPiModel",
     "GpsModuleType",
-    "DriveControllerType",
     "AIAcceleratorType",
     "ComponentStatus",
     # System Configuration
@@ -364,7 +341,6 @@ __all__ = [
     "NetworkConfiguration",
     "OperationalMode",
     "GpsModeConfig",
-    "DriveControllerConfig",
     "AIRunnerPreference",
     "LogLevel",
     "SettingsProfile",

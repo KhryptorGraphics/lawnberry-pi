@@ -1,3 +1,11 @@
+"""Telemetry routes: the telemetry and control WebSockets, the SSE stream, export, ping and the
+dashboard telemetry read.
+
+Every WebSocket is admitted through ``admit_bounded_websocket`` before it is accepted: the
+handshake budget, then the credential (``_authorize_websocket``), then a slot in the connection
+budget (``core/ws_policy.py``).
+"""
+
 import asyncio
 import base64
 import datetime
@@ -5,17 +13,29 @@ import hashlib
 import io
 import json
 import logging
-import os
 import time
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, status
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from ...core.context import get_correlation_id
+from ...core.peer_address import request_peer_key
 from ...core.persistence import persistence
-from ...services.websocket_hub import websocket_hub
+from ...core.simulation import is_simulation_mode
+from ...core.ws_policy import (
+    MAX_MESSAGE_BYTES,
+    MAX_TOPICS_PER_CLIENT,
+    MessageBudget,
+    WsLimitError,
+    WsSlot,
+    valid_topic,
+    ws_registry,
+)
+from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
+from ...services.websocket_hub import POSITION_TRUST_KEYS, websocket_hub
 from .auth import _authorize_websocket, _extract_bearer_token
 
 logger = logging.getLogger(__name__)
@@ -25,7 +45,8 @@ router = APIRouter()
 # Telemetry V2 Models
 class TelemetryPingRequest(BaseModel):
     component_id: str
-    sample_count: int = 10
+    # The handler sleeps 1 ms per sample: an unbounded count was a one-request resource hog.
+    sample_count: int = Field(default=10, ge=1, le=100)
 
 
 class TelemetryPingResponse(BaseModel):
@@ -106,9 +127,82 @@ def _require_bearer_auth(request: Request) -> None:
 
     logger.warning(
         "Rejected WebSocket handshake without bearer token",
-        extra={"correlation_id": request.headers.get("X-Correlation-ID")},
+        extra={"correlation_id": get_correlation_id()},
     )
     raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+# WebSocket admission and bounds
+
+
+def _log_ws_refusal(peer: str, reason: str) -> None:
+    """At most one line per peer a minute, saying how many refusals it stands for."""
+    stands_for = ws_registry.refusals.note(peer)
+    if stands_for is not None:
+        logger.warning(
+            "Refused WebSocket from %s: %s (%d refusal(s) since the last line)",
+            peer,
+            reason,
+            stands_for,
+        )
+
+
+async def admit_bounded_websocket(
+    websocket: WebSocket, *, authorize: bool = True
+) -> tuple[Any, WsSlot]:
+    """``(session or None, slot)`` for a socket that may open; raises ``HTTPException`` if not.
+
+    In this order: (1) the handshake budget of this client, BEFORE any credential is looked at:
+    429 + ``Retry-After`` when it is empty; (2) when ``authorize``, ``_authorize_websocket``
+    (unchanged: who may open a socket is not decided here); (3) the connection budget: 503 +
+    ``Retry-After`` when too many sockets are open overall or for this client. Every refusal is
+    logged at most once per peer per minute. The handler MUST hand the slot back
+    (``ws_registry.release(slot)``) in its ``finally``.
+    """
+    peer = request_peer_key(websocket)
+    retry_after = ws_registry.check_handshake(peer)
+    if retry_after is not None:
+        _log_ws_refusal(peer, "handshake rate limit")
+        raise HTTPException(
+            status_code=429,
+            detail="Too many WebSocket handshakes",
+            headers={"Retry-After": str(retry_after)},
+        )
+    session = None
+    if authorize:
+        try:
+            session = await _authorize_websocket(websocket)
+        except HTTPException as exc:
+            _log_ws_refusal(peer, f"{exc.status_code} {exc.detail}")
+            raise
+    try:
+        slot = ws_registry.acquire(peer=peer)
+    except WsLimitError as exc:
+        _log_ws_refusal(peer, str(exc))
+        raise HTTPException(
+            status_code=503, detail="Too many WebSocket connections", headers={"Retry-After": "5"}
+        ) from exc
+    return session, slot
+
+
+def _forget_empty_topics(topics: set[str]) -> None:
+    """Drop the hub's entries for ``topics`` that no client holds any more (bounded memory)."""
+    for topic in topics:
+        if not websocket_hub.subscriptions.get(topic, True):
+            websocket_hub.subscriptions.pop(topic, None)
+
+
+async def _refuse_subscription(websocket: WebSocket, topic: str, reason: str) -> None:
+    await websocket.send_text(
+        json.dumps(
+            {
+                "event": "subscription.refused",
+                "topic": topic[:64],
+                "reason": reason,
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            }
+        )
+    )
 
 
 # WebSocket Endpoints
@@ -116,29 +210,53 @@ def _require_bearer_auth(request: Request) -> None:
 
 @router.websocket("/ws/telemetry")
 async def ws_telemetry(websocket: WebSocket):
-    """Primary WebSocket endpoint for telemetry topics."""
-    session = await _authorize_websocket(websocket)
+    """Primary WebSocket endpoint for telemetry topics.
+
+    Admitted through ``admit_bounded_websocket`` and bounded per socket: a frame over
+    ``MAX_MESSAGE_BYTES`` (1009) or faster than ``MESSAGE_RATE_HZ`` (1008) ends the connection,
+    and a socket holds at most ``MAX_TOPICS_PER_CLIENT`` topics with valid names
+    (``core/ws_policy.valid_topic``); anything else is answered ``subscription.refused`` and
+    creates nothing.
+    """
+    session, slot = await admit_bounded_websocket(websocket)
     client_id = "ws-" + uuid.uuid4().hex
     session.add_websocket_connection(client_id, endpoint="/api/v2/ws/telemetry")
+    budget = MessageBudget()
+    topics: set[str] = set()
     try:
         await websocket_hub.connect(websocket, client_id)
         # Ensure telemetry loop is running
         await websocket_hub.start_telemetry_loop()
         while True:
             msg = await websocket.receive_text()
+            if len(msg) > MAX_MESSAGE_BYTES:
+                await websocket.close(code=1009)  # message too big
+                break
+            if not budget.allow():
+                await websocket.close(code=1008)  # policy violation: too many frames
+                break
             try:
                 payload = json.loads(msg)
             except Exception:
                 continue
+            if not isinstance(payload, dict):
+                continue
             mtype = str(payload.get("type", "")).lower()
             if mtype == "subscribe":
                 topic = str(payload.get("topic", "")).strip()
-                if topic:
+                if not valid_topic(topic):
+                    await _refuse_subscription(websocket, topic, "invalid topic name")
+                elif topic not in topics and len(topics) >= MAX_TOPICS_PER_CLIENT:
+                    await _refuse_subscription(websocket, topic, "too many subscriptions")
+                else:
+                    topics.add(topic)
                     await websocket_hub.subscribe(client_id, topic)
             elif mtype == "unsubscribe":
                 topic = str(payload.get("topic", "")).strip()
-                if topic:
+                if topic in topics:
+                    topics.discard(topic)
                     await websocket_hub.unsubscribe(client_id, topic)
+                    _forget_empty_topics({topic})
             elif mtype == "set_cadence":
                 try:
                     hz = float(payload.get("cadence_hz", 5))
@@ -169,15 +287,18 @@ async def ws_telemetry(websocket: WebSocket):
         pass
     finally:
         websocket_hub.disconnect(client_id)
+        _forget_empty_topics(topics)
         session.remove_websocket_connection(client_id)
+        ws_registry.release(slot)
 
 
 @router.websocket("/ws/control")
 async def ws_control(websocket: WebSocket):
-    """Secondary WebSocket endpoint for control channel events."""
-    session = await _authorize_websocket(websocket)
+    """Secondary WebSocket endpoint for control channel events (acknowledges, changes nothing)."""
+    session, slot = await admit_bounded_websocket(websocket)
     client_id = "ctrl-" + uuid.uuid4().hex
     session.add_websocket_connection(client_id, endpoint="/api/v2/ws/control")
+    budget = MessageBudget()
     try:
         await websocket.accept()
         await websocket.send_text(
@@ -191,7 +312,13 @@ async def ws_control(websocket: WebSocket):
         )
         while True:
             # Drain and ignore messages for now (future: control echo/lockout)
-            _ = await websocket.receive_text()
+            msg = await websocket.receive_text()
+            if len(msg) > MAX_MESSAGE_BYTES:
+                await websocket.close(code=1009)
+                break
+            if not budget.allow():
+                await websocket.close(code=1008)
+                break
             await websocket.send_text(
                 json.dumps(
                     {
@@ -204,6 +331,7 @@ async def ws_control(websocket: WebSocket):
         pass
     finally:
         session.remove_websocket_connection(client_id)
+        ws_registry.release(slot)
 
 
 # HTTP Handshake Endpoints (for tests/clients that do manual handshake)
@@ -260,6 +388,40 @@ async def websocket_notifications_handshake(request: Request):
 # Telemetry V2 Endpoints
 
 
+def _live_stream_metadata() -> dict[str, Any]:
+    """RTK and orientation as the sensor manager last read them; null where it has no reading.
+
+    ``rtk_fix`` is ``fixed`` / ``float`` / ``none`` (a reading without RTK) or
+    null (no GPS reading at all). Nothing here is a placeholder.
+    """
+    gps = imu = None
+    try:
+        manager = websocket_hub._sensor_manager
+        gps, imu = manager.gps.last_reading, manager.imu.last_reading
+    except Exception:  # no sensor manager yet
+        pass
+    fix = message = reason = None
+    if gps is not None:
+        status = str(getattr(gps, "rtk_status", None) or "").upper()
+        fix = "fixed" if "FIXED" in status else "float" if "FLOAT" in status else "none"
+        message = {"fixed": "RTK fixed", "float": "RTK float"}.get(
+            fix, "RTK fallback: no RTK corrections, standard GPS"
+        )
+        reason = None if fix != "none" else (status.lower() or "no_rtk_status")
+    return {
+        "rtk_fix": fix,
+        "rtk_fallback_reason": reason,
+        "rtk_status_message": message,
+        "simulated": is_simulation_mode(),
+        "orientation": {
+            "type": "euler",
+            "roll": getattr(imu, "roll", None),
+            "pitch": getattr(imu, "pitch", None),
+            "yaw": getattr(imu, "yaw", None),
+        },
+    }
+
+
 @router.get("/telemetry/stream")
 async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str | None = None):
     """Contract-shaped telemetry stream: items + latency_summary_ms + next_since"""
@@ -271,7 +433,8 @@ async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str |
             persistence.seed_simulated_streams(count=limit)
             streams = persistence.load_telemetry_streams(limit=limit)
 
-        # Project to items with required fields and metadata placeholders
+        # Every item carries the RTK / orientation context as it is NOW.
+        metadata = _live_stream_metadata()
         items = []
         for s in streams:
             items.append(
@@ -281,18 +444,7 @@ async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str |
                     "component_id": s.get("component_id", "power"),
                     "latency_ms": s.get("latency_ms", 0.0),
                     "status": s.get("status", "healthy"),
-                    "metadata": {
-                        "rtk_fix": "fallback",
-                        "rtk_fallback_reason": (
-                            "SIMULATED" if os.environ.get("SIM_MODE") == "1" else None
-                        ),
-                        "rtk_status_message": (
-                            "RTK fallback active"
-                            if os.environ.get("SIM_MODE") == "1"
-                            else "RTK stable"
-                        ),
-                        "orientation": {"type": "euler", "roll": 0, "pitch": 0, "yaw": 0},
-                    },
+                    "metadata": metadata,
                 }
             )
 
@@ -345,7 +497,6 @@ async def export_telemetry_diagnostic(
             "status",
             "latency_ms",
             "battery_channel",
-            "solar_channel",
         ]
         writer = csv.DictWriter(output, fieldnames=fieldnames)
         writer.writeheader()
@@ -359,8 +510,7 @@ async def export_telemetry_diagnostic(
                     "value": str(stream.get("value")),
                     "status": stream.get("status"),
                     "latency_ms": stream.get("latency_ms"),
-                    "battery_channel": "ina3221_ch1",
-                    "solar_channel": "ina3221_ch2",
+                    "battery_channel": f"ina3221_ch{BATTERY_CHANNEL}",
                 }
             )
 
@@ -412,13 +562,23 @@ async def telemetry_ping(request: TelemetryPingRequest):
     }
 
 
+def _battery_trust(battery: dict[str, Any] | None) -> dict[str, Any]:
+    """The hub's freshness keys for a battery block (see websocket_hub._battery_freshness)."""
+    battery = battery if isinstance(battery, dict) else {}
+    return {
+        "percent_source": battery.get("percent_source", "voltage_estimate"),
+        "stale": battery.get("stale"),
+        "age_s": battery.get("age_s"),
+    }
+
+
 @router.get("/dashboard/telemetry")
 async def dashboard_telemetry():
     """Get real-time telemetry from hardware sensors with RTK/IMU orientation states"""
     start_time = time.perf_counter()
 
     # Get hardware telemetry data from the WebSocket hub
-    telemetry_data = await websocket_hub._generate_telemetry()
+    telemetry_data = await websocket_hub.current_telemetry()
 
     latency_ms = (time.perf_counter() - start_time) * 1000
     now = datetime.datetime.now(datetime.UTC).isoformat()
@@ -450,64 +610,11 @@ async def dashboard_telemetry():
         )
         if battery_power is None and battery_voltage is not None and battery_current is not None:
             battery_power = battery_voltage * battery_current
-        solar_voltage = _coerce_float(
-            payload.get("solar_voltage") or payload.get("solar_input_voltage")
-        )
-        solar_current = _coerce_float(
-            payload.get("solar_current")
-            or payload.get("solar_current_amps")
-            or payload.get("solar_input_current")
-        )
-        solar_power = _coerce_float(payload.get("solar_power") or payload.get("solar_power_w"))
-        if solar_power is None and solar_voltage is not None and solar_current is not None:
-            solar_power = solar_voltage * solar_current
-        # Normalize sign for display semantics (ensure non-negative)
-        if isinstance(solar_voltage, (int, float)):
-            solar_voltage = abs(float(solar_voltage))
-        if isinstance(solar_current, (int, float)):
-            solar_current = abs(float(solar_current))
-        if isinstance(solar_power, (int, float)):
-            solar_power = abs(float(solar_power))
-
-        # Daily solar yield in Wh (convert from kWh if value appears small)
-        solar_yield_today_wh = _coerce_float(
-            payload.get("solar_yield_today_wh")
-            or payload.get("yield_today_wh")
-            or payload.get("yield_today")
-        )
-        if isinstance(solar_yield_today_wh, (int, float)):
-            if solar_yield_today_wh <= 10.0:
-                solar_yield_today_wh = solar_yield_today_wh * 1000.0
-
-        # Load metrics (external_device_load is Victron's load current)
-        load_current = _coerce_float(
-            payload.get("load_current")
-            or payload.get("load_current_amps")
-            or payload.get("external_device_load")
-        )
-        load_power = _coerce_float(payload.get("load_power"))
-        if load_power is None and load_current is not None and battery_voltage is not None:
-            try:
-                load_power = float(battery_voltage) * float(load_current)
-            except Exception:
-                load_power = None
-        load_state = (
-            payload.get("load_state") if isinstance(payload.get("load_state"), str) else None
-        )
-        if load_state is None and isinstance(load_current, (int, float)):
-            load_state = "on" if abs(load_current) > 0.05 else "off"
         timestamp = payload.get("timestamp")
         return {
             "battery_voltage": battery_voltage,
             "battery_current": battery_current,
             "battery_power": battery_power,
-            "solar_voltage": solar_voltage,
-            "solar_current": solar_current,
-            "solar_power": solar_power,
-            "solar_yield_today_wh": solar_yield_today_wh,
-            "load_current": load_current,
-            "load_power": load_power,
-            "load_state": load_state,
             "timestamp": timestamp,
             "battery": {
                 "voltage": battery_voltage,
@@ -516,11 +623,6 @@ async def dashboard_telemetry():
                 "soc_percent": _coerce_float(
                     payload.get("battery_percentage") or payload.get("battery_soc_percent")
                 ),
-            },
-            "solar": {
-                "voltage": solar_voltage,
-                "current": solar_current,
-                "power": solar_power,
             },
         }
 
@@ -560,6 +662,7 @@ async def dashboard_telemetry():
             "battery": {
                 "percentage": battery_data.get("percentage", 0.0),
                 "voltage": battery_data.get("voltage", None),
+                **_battery_trust(battery_data),
             },
             "power": power_payload,
             "temperatures": {
@@ -576,6 +679,7 @@ async def dashboard_telemetry():
                 "hdop": position_data.get("hdop", None),
                 "rtk_status": rtk_status,
                 "rtk_fallback_message": rtk_fallback_message,
+                **{k: position_data.get(k) for k in POSITION_TRUST_KEYS},
             },
             "imu": {
                 "roll": imu_data.get("roll", None),
@@ -618,6 +722,7 @@ async def dashboard_telemetry():
             "battery": {
                 "percentage": telemetry_data.get("battery", {}).get("percentage", 85.2),
                 "voltage": telemetry_data.get("battery", {}).get("voltage", 12.6),
+                **_battery_trust(fallback_battery),
             },
             "power": power_payload,
             "temperatures": {
@@ -634,6 +739,7 @@ async def dashboard_telemetry():
                 "hdop": telemetry_data.get("position", {}).get("hdop", None),
                 "rtk_status": telemetry_data.get("position", {}).get("rtk_status", "simulated"),
                 "rtk_fallback_message": None,
+                **{k: telemetry_data.get("position", {}).get(k) for k in POSITION_TRUST_KEYS},
             },
             "imu": {
                 "roll": None,

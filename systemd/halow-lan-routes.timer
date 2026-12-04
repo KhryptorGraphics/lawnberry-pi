@@ -1,0 +1,15 @@
+# Re-applies the HaLow lease's source rule and table every 5 s (the kernel flushes the table
+# when the HaLow link or its lease goes; networkd removes foreign rules when it starts), and
+# restarts DHCP when the station is associated without a lease (scripts/halow_dhcp_kick.sh).
+# 5 s so the mower is reachable again within seconds of reconnecting. See
+# scripts/halow_lan_routes.sh.
+[Unit]
+Description=Check the HaLow lease, its source rule and table every 5 s
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
