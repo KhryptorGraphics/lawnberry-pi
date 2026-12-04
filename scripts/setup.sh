@@ -190,11 +190,11 @@ enable_cert_renew_timer() {
   echo "[setup][https] Enabling certificate renewal/validation timer"
   sudo systemctl enable --now lawnberry-cert-renewal.timer || true
   # Prefer our new timer over legacy ACME timer if present
-  if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.timer'; then
+  if grep -q '^lawnberry-acme-renew.timer' < <(systemctl list-unit-files); then
     echo "[setup][https] Disabling legacy lawnberry-acme-renew.timer"
     sudo systemctl disable --now lawnberry-acme-renew.timer || true
   fi
-  if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.service'; then
+  if grep -q '^lawnberry-acme-renew.service' < <(systemctl list-unit-files); then
     echo "[setup][https] Disabling legacy lawnberry-acme-renew.service"
     sudo systemctl disable --now lawnberry-acme-renew.service || true
   fi

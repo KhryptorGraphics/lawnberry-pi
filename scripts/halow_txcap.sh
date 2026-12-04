@@ -6,7 +6,7 @@
 # every run; halow-txcap.service re-runs this whenever halow0 reappears. The applied value is
 # only readable while halow0 is associated. Nothing here reloads the morse module.
 CAP_MBM=2700
-for attempt in $(seq 1 24); do
+for _ in $(seq 1 24); do
 	for d in /sys/kernel/debug/ieee80211/*/morse; do
 		[ -d "$d" ] || continue
 		phy=$(basename "$(dirname "$d")")

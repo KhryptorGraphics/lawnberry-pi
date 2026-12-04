@@ -337,11 +337,11 @@ echo "Running certbot renew --dry-run to verify auto-renew works..."
 sudo certbot renew --dry-run || true
 
 # Prefer certbot timers over any custom ACME renew timers bundled with LawnBerry
-if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.timer'; then
+if grep -q '^lawnberry-acme-renew.timer' < <(systemctl list-unit-files); then
   echo "Disabling legacy lawnberry-acme-renew.timer in favor of certbot timers"
   sudo systemctl disable --now lawnberry-acme-renew.timer || true
 fi
-if systemctl list-unit-files | grep -q '^lawnberry-acme-renew.service'; then
+if grep -q '^lawnberry-acme-renew.service' < <(systemctl list-unit-files); then
   echo "Disabling legacy lawnberry-acme-renew.service"
   sudo systemctl disable --now lawnberry-acme-renew.service || true
 fi
