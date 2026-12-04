@@ -16,6 +16,10 @@ from ..nav.location_features import CoverageMap
 
 logger = logging.getLogger(__name__)
 
+#: A model output that is not a finite number (``ActionPrediction.unusable``) stands the platform
+#: down at once (blade off, levers neutral); this many in a row end the AI run (audit NAV-07).
+MAX_CONSECUTIVE_UNUSABLE_PREDICTIONS = 5
+
 
 class AiDriveMixin:
     """start/stop_ai_navigation, the inference loop and apply_ai_prediction."""
@@ -101,6 +105,7 @@ class AiDriveMixin:
         self._ai_hold_since = None
         self._ai_idle_since = None
         self.ai_stop_reason = None
+        self._unusable_predictions = 0
         self._ai_task = asyncio.create_task(self._ai_inference_loop())
 
         logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
@@ -306,21 +311,30 @@ class AiDriveMixin:
             self.halt_for_estop()
             return False
 
-        # Check confidence threshold
-        if prediction.confidence < 0.5:
-            logger.warning(f"AI prediction confidence too low: {prediction.confidence:.2f}")
-            await self._stop_platform()  # not applied: never leave the last command standing
-            return False
+        # A model run whose output is not a finite number is not a prediction: the confidence
+        # gate below would drop it as "low confidence" with only the levers neutral, and the PTO
+        # the last tick engaged would stay on (audit NAV-07). It is checked before the safety
+        # override, which such a prediction also carries: a broken model is a hold, not a latch.
+        if getattr(prediction, "unusable", False) is True:
+            return await self._stand_down_for_unusable_prediction()
+        self._unusable_predictions = 0
 
         from .tractor_service import get_tractor_service
 
         tractor = get_tractor_service()
 
-        # Check for safety override
+        # A safety override is a stop, not a suggestion: it is honoured whatever the model's
+        # confidence is (a low-confidence tick used to drop it with the rest).
         if prediction.safety_override:
             logger.warning("AI prediction has safety override - stopping")
             await tractor.emergency_stop()
             return True
+
+        # Check confidence threshold
+        if prediction.confidence < 0.5:
+            logger.warning(f"AI prediction confidence too low: {prediction.confidence:.2f}")
+            await self._stop_platform()  # not applied: never leave the last command standing
+            return False
 
         # Motion needs a position and a heading, like a mission. The stops above
         # (authorisation, the model's own safety override) never wait for it.
@@ -349,3 +363,38 @@ class AiDriveMixin:
         await self.set_speed(left_speed, right_speed)
 
         return True
+
+    async def _stand_down_for_unusable_prediction(self) -> bool:
+        """A NaN or infinite model output: blade off, then levers neutral; the run ends if it
+        goes on.
+
+        A prediction that could not be read says nothing about what the last command should
+        have been: neither its blade nor its levers may stay in force. A single bad tick is a
+        hold; ``MAX_CONSECUTIVE_UNUSABLE_PREDICTIONS`` of them in a row end the run (the
+        operator starts it again once the model is fixed). It is not an E-stop: nothing latches
+        and no clear is needed. Returns ``False``: nothing was applied.
+        """
+        from .tractor_service import get_tractor_service
+
+        self._unusable_predictions += 1
+        count = self._unusable_predictions
+        logger.error(
+            "AI model output is not a finite number (%d in a row): standing the platform down",
+            count,
+        )
+        tractor = get_tractor_service()
+        if tractor.enabled and tractor.state.blade_engaged:
+            result = await tractor.engage_blade(False, source="navigation")
+            if not isinstance(result, dict) or result.get("status") != "ok":
+                # An unconfirmed blade-off is escalated like every other stop-like path.
+                await self.safe_stop("ai_unusable_prediction")
+        await self._stop_platform()  # levers neutral; an unconfirmed neutral is escalated
+        if count >= MAX_CONSECUTIVE_UNUSABLE_PREDICTIONS:
+            self._unusable_predictions = 0
+            self.ai_stop_reason = (
+                f"the AI model output was not a finite number {count} times in a row"
+            )
+            logger.error("AI navigation: %s; stopping AI mode.", self.ai_stop_reason)
+            self.halt_for_estop()  # the loop's finally is the safe stop
+            await self.safe_stop("ai_unusable_prediction")
+        return False

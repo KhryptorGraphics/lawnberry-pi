@@ -143,6 +143,7 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         # confidence) command neutral; a run of them this long ends AI mode, blade off.
         self.ai_no_prediction_stop_s = float(limits.get("ai_no_prediction_stop_s", 2.0))
         self._ai_idle_since: float | None = None
+        self._unusable_predictions = 0  # consecutive AI ticks with a non-finite model output
         self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
         self._fix_limits_cache = FixLimitsCache()
