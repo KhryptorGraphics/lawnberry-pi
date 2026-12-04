@@ -15,13 +15,17 @@ the starter keepalive) can neither be starved by, nor starve, the rest of the
 dashboard's requests.
 
 Notes:
+- The client key is NEVER a header the client writes (``X-Client-Id``...): rotating such a
+  header used to mint a fresh bucket per request and let ``_buckets`` grow without bound.
+  Every request is counted against the address of its client (``core/peer_address.py``: the TCP
+  peer, or what a DECLARED forwarder recorded; IPv6 global unicast per /64).
+- The bucket table is bounded: a bucket idle long enough to be full again is indistinguishable
+  from a new one and is dropped, and the table never holds more than ``MAX_BUCKETS``.
 - In-memory store suitable for single-process deployment on Pi.
-- Hooks defined to plug a distributed backend (e.g., Redis) if needed.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import time
@@ -31,6 +35,9 @@ from dataclasses import dataclass
 from fastapi import FastAPI, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
+
+from ..core.peer_address import request_peer_key
+from .emergency_paths import is_emergency_stop_scope
 
 # Never rate limited, and not configurable. Exact paths (the mower's stop routes
 # and their aliases that still exist); a prefix would also exempt e.g. the clear.
@@ -68,9 +75,15 @@ async def _is_stop_by_body(request: Request) -> bool:
 class Bucket:
     tokens: float
     last_refill: float
+    # The parameters of the last request that used it: what "full again" means for pruning.
+    rate: float = 1.0
+    burst: float = 1.0
 
 
 class GlobalRateLimiter(BaseHTTPMiddleware):
+    MAX_BUCKETS = 4096
+    PRUNE_INTERVAL_SECONDS = 30.0
+
     def __init__(
         self,
         app: FastAPI,
@@ -87,14 +100,19 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         # List of (prefix, rate, burst) to override defaults per path
         self._overrides = tuple(strict_prefix_overrides or ())
         self._buckets: dict[str, Bucket] = {}
-        self._lock = asyncio.Lock()
+        self._last_prune = time.monotonic()
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
-        if path.rstrip("/") in SAFE_DIRECTION_PATHS or self._is_exempt(path):
+        # The routed path too, so a root_path prefix cannot hide an E-stop from the exemption.
+        if (
+            path.rstrip("/") in SAFE_DIRECTION_PATHS
+            or is_emergency_stop_scope(request.scope)
+            or self._is_exempt(path)
+        ):
             return await call_next(request)
 
-        client_key = self._client_key(request)
+        client_key = request_peer_key(request)
         rate, burst = self._rate, self._burst
         override = self._match_override(path)
         if override is not None:
@@ -122,38 +140,47 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         prefix, rate, burst = max(matches, key=lambda o: len(o[0]))
         return (prefix, max(0.1, float(rate)), max(1, int(burst)))
 
-    def _client_key(self, request: Request) -> str:
-        # Prefer explicit client id, fall back to remote IP
-        client_id = request.headers.get("X-Client-Id")
-        if client_id:
-            return f"id:{client_id}"
-        client = request.client
-        if client:
-            return f"ip:{client.host}"
-        return "anon"
+    def _prune(self, now: float) -> None:
+        """Drop buckets that are full again, then the least recently used beyond the cap."""
+        if (
+            len(self._buckets) <= self.MAX_BUCKETS
+            and now - self._last_prune < self.PRUNE_INTERVAL_SECONDS
+        ):
+            return
+        self._last_prune = now
+        for key, bucket in list(self._buckets.items()):
+            if bucket.tokens + (now - bucket.last_refill) * bucket.rate >= bucket.burst:
+                del self._buckets[key]
+        excess = len(self._buckets) - int(self.MAX_BUCKETS * 0.9)
+        if len(self._buckets) > self.MAX_BUCKETS and excess > 0:
+            for key in sorted(self._buckets, key=lambda k: self._buckets[k].last_refill)[:excess]:
+                del self._buckets[key]
 
     async def _consume_token(self, key: str, rate: float, burst: int) -> tuple[bool, int]:
-        now = time.time()
-        async with self._lock:
-            bucket = self._buckets.get(key)
-            if bucket is None:
-                bucket = Bucket(tokens=float(burst), last_refill=now)
-                self._buckets[key] = bucket
+        # No await between the read and the write of a bucket, so the event loop already makes
+        # this atomic; there is no lock to hold.
+        now = time.monotonic()
+        self._prune(now)
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            bucket = Bucket(tokens=float(burst), last_refill=now)
+            self._buckets[key] = bucket
+        bucket.rate, bucket.burst = rate, float(burst)
 
-            # Refill
-            elapsed = now - bucket.last_refill
-            if elapsed > 0:
-                bucket.tokens = min(float(burst), bucket.tokens + elapsed * rate)
-                bucket.last_refill = now
+        # Refill
+        elapsed = now - bucket.last_refill
+        if elapsed > 0:
+            bucket.tokens = min(float(burst), bucket.tokens + elapsed * rate)
+            bucket.last_refill = now
 
-            if bucket.tokens >= 1.0:
-                bucket.tokens -= 1.0
-                return True, 0
+        if bucket.tokens >= 1.0:
+            bucket.tokens -= 1.0
+            return True, 0
 
-            # Compute Retry-After seconds
-            needed = 1.0 - bucket.tokens
-            retry_after = int(max(1, needed / rate))
-            return False, retry_after
+        # Compute Retry-After seconds
+        needed = 1.0 - bucket.tokens
+        retry_after = int(max(1, needed / rate))
+        return False, retry_after
 
 
 def register_global_rate_limiter(app: FastAPI) -> None:
