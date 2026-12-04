@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import random
 import time
 from typing import Any
 
@@ -152,20 +151,23 @@ class VL53L0XDriver(HardwareDriver):
     async def read_distance_mm(self) -> int | None:
         """Return latest distance in millimeters.
 
-        Simulation mode generates a deterministic oscillating pattern around
-        1500mm with occasional obstacle (<180mm) every ~20 cycles for contract
-        test development. Real hardware would perform an I2C read sequence.
+        Simulation mode reports a clear path: a deterministic pattern between 1.5 and 1.9 m.
+        It never makes up an obstacle by itself (the obstacle monitor would hold every SIM run
+        and latch the E-stop at the stop line); an obstacle comes only from the debug injection
+        (``POST /debug/sensors/inject-tof``, ``core.globals._debug_overrides``), which is
+        returned with a 1 mm alternation so a held value still reads as a live sensor.
         """
         if not self.initialized:
             return None
 
         if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
-            # Deterministic pattern to keep tests stable
-            base = 1500
-            if self._sim_distance_cycle % 20 == 5:
-                simulated = random.randint(120, 180)  # simulate obstacle event
+            from ...core.globals import _debug_overrides
+
+            injected = _debug_overrides.get(f"tof_{self.sensor_side}_distance_m")
+            if injected is not None:
+                simulated = max(0, round(float(injected) * 1000)) + self._sim_distance_cycle % 2
             else:
-                simulated = base + (self._sim_distance_cycle % 40) * 10
+                simulated = 1500 + (self._sim_distance_cycle % 40) * 10
             self._sim_distance_cycle += 1
             self._last_distance_mm = simulated
             self._last_read_ts = time.time()
