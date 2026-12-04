@@ -95,6 +95,32 @@ def _isolate_shared_backend_state():
     reset_shared_backend_state()
 
 
+def _clear_network_budgets() -> None:
+    """Empty the global limiter's buckets and refill the WebSocket handshake budget.
+
+    Every test client is the same peer, so one test's requests and handshakes must not spend the
+    next one's budget (a route's own tests drain its bucket and the next test gets a 429). Only
+    modules the run has already imported are touched.
+    """
+    policy = sys.modules.get("backend.src.core.ws_policy")
+    if policy is not None:
+        policy.ws_registry.reset_budgets()
+    main = sys.modules.get("backend.src.main")
+    layer = getattr(getattr(main, "app", None), "middleware_stack", None)
+    for _ in range(64):  # the middleware stack is a linked chain: walk it, bounded
+        if layer is None:
+            return
+        buckets = getattr(layer, "_buckets", None)
+        if type(layer).__name__ == "GlobalRateLimiter" and isinstance(buckets, dict):
+            buckets.clear()
+        layer = getattr(layer, "app", None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_network_budgets():
+    _clear_network_budgets()
+
+
 @pytest.fixture
 def reset_shared_state():
     """The reset the autouse fixture above runs, for a test that wants to call it itself."""
