@@ -9,6 +9,13 @@ from backend.src.models.sensor_data import PowerReading, SensorData
 from backend.src.services.websocket_hub import websocket_hub
 
 
+@pytest.fixture(autouse=True)
+def _no_shared_telemetry_sample_from_another_test(monkeypatch):
+    """The dashboard reads the hub's shared sample (``current_telemetry``); a test that swaps
+    the telemetry source must not get the previous test's sample from that cache."""
+    monkeypatch.setattr(websocket_hub, "_telemetry_cache", None)
+
+
 async def _power_topic(monkeypatch, manager) -> dict:
     async def ensure():
         return manager
@@ -77,6 +84,7 @@ async def test_dashboard_snapshot_carries_the_same_battery_keys(monkeypatch):
 
         monkeypatch.setattr(websocket_hub, "_ensure_sensor_manager", ensure)
         monkeypatch.setattr(websocket_hub, "_gps_warm_done", True)
+        monkeypatch.setattr(websocket_hub, "_telemetry_cache", None)  # a fresh read per case
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             battery = (await client.get("/api/v2/dashboard/telemetry")).json()["battery"]

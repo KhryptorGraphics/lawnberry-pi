@@ -15,6 +15,14 @@ from backend.src.services import websocket_hub as hub_module
 from backend.src.services.navigation_service import NavigationService
 from backend.src.services.websocket_hub import POSITION_TRUST_KEYS, WebSocketHub
 
+
+@pytest.fixture(autouse=True)
+def _no_shared_telemetry_sample_from_another_test(monkeypatch):
+    """The dashboard reads the hub's shared sample (``current_telemetry``); a test that swaps
+    the telemetry source must not get the previous test's sample from that cache."""
+    monkeypatch.setattr(hub_module.websocket_hub, "_telemetry_cache", None)
+
+
 EVERY_KEY = {
     "latitude",
     "longitude",
