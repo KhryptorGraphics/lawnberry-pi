@@ -231,6 +231,9 @@
           </p>
           <p class="hint">
             Commands are sent at most every {{ SEND_INTERVAL_S }} s, latest value only. Neutral goes out at once.
+            Hold to run: a lever or the throttle stays in force only while you hold its slider (re-sent every
+            {{ RESEND_S }} s); let go, close the page or lose the link and the mower returns it to neutral / idle
+            within {{ HOLD_S }} s.
           </p>
         </div>
       </section>
@@ -372,7 +375,13 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useTractorStore } from '@/stores/tractor'
 import { useConfirmStore } from '@/stores/confirm'
 import { useCameraFeed } from '@/composables/useCameraFeed'
-import { createCommandSender, type Channel } from '@/composables/useCommandSender'
+import {
+  HOLD_MS,
+  RESEND_MS,
+  SEND_INTERVAL_MS,
+  createCommandSender,
+  type Channel,
+} from '@/composables/useCommandSender'
 import { useSafetyChain } from '@/composables/useSafetyChain'
 import { useWebSocket } from '@/services/websocket'
 import { STALE_AFTER_MS, formatAge } from '@/utils/freshness'
@@ -521,10 +530,12 @@ async function onBladeClick() {
 
 // --- levers and throttle ---------------------------------------------------
 // The sliders show what the operator commanded. Values go out through ONE
-// queue (see useCommandSender): coalesced under the backend's 2 requests/s
-// limit, serial so two lever writes never cross, neutral first and at once.
-const SEND_INTERVAL_MS = 650
+// queue (see useCommandSender): coalesced under the backend's request-rate
+// limit, serial so two lever writes never cross, neutral first and at once, and
+// a held slider re-sent inside the mower's command deadman (hold to run).
 const SEND_INTERVAL_S = (SEND_INTERVAL_MS / 1000).toFixed(2)
+const RESEND_S = (RESEND_MS / 1000).toFixed(1)
+const HOLD_S = (HOLD_MS / 1000).toFixed(0)
 
 const cmd = reactive({ left: 0, right: 0, throttle: 0 })
 const editing = reactive({ left: false, right: false, throttle: false })
@@ -563,12 +574,13 @@ function report(channel: Channel, message: string) {
 
 const sender = createCommandSender({
   minIntervalMs: SEND_INTERVAL_MS,
-  send: (channel, value) =>
+  holding: (channel) => editing[channel],
+  send: (channel, value, holdMs) =>
     channel === 'left'
-      ? tractor.setLeftLever(value)
+      ? tractor.setLeftLever(value, holdMs)
       : channel === 'right'
-        ? tractor.setRightLever(value)
-        : tractor.setThrottle(value),
+        ? tractor.setRightLever(value, holdMs)
+        : tractor.setThrottle(value, holdMs),
   onAccepted: (channel) => {
     refusal[channel] = null
   },

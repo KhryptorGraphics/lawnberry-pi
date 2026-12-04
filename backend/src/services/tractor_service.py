@@ -64,6 +64,11 @@ from ..safety.estop_handler import (
     unlatch_estop,
 )
 from ..safety.tractor_safety_monitor import unmonitored_tilt
+from .tractor_config import (
+    ServoSettings,
+    TractorConfigError,
+    validate_tractor_config,
+)
 from .tractor_gates import (
     ALL_COMMANDS,
     NOT_AUTHORIZED,
@@ -77,6 +82,7 @@ from .tractor_wiring import i2c_bus_fault, make_relay
 
 __all__ = [
     "ALL_COMMANDS",
+    "TractorConfigError",
     "NOT_AUTHORIZED",
     "PLATFORM_DISABLED",
     "THROTTLE_IDLE_EPS",
@@ -92,8 +98,13 @@ STOP_REQUESTED = "a stop was requested"
 THROTTLE_IDLE_EPS = 0.01
 
 
-def _load_tractor_config() -> dict[str, Any]:
-    """Load ``config/tractor.yaml`` if present; otherwise return {} (use defaults)."""
+def _load_tractor_config() -> Any:
+    """Parse ``config/tractor.yaml``; {} when there is no file (the defaults: disabled).
+
+    A file that cannot be parsed raises ``TractorConfigError``: falling back to the
+    defaults would hide the mistake (``get_tractor_service`` turns it into a
+    disabled service that names it).
+    """
     config_dir = os.getenv("LAWNBERRY_CONFIG_DIR", "config")
     path = os.path.join(config_dir, "tractor.yaml")
     try:
@@ -101,20 +112,33 @@ def _load_tractor_config() -> dict[str, Any]:
             return yaml.safe_load(fh) or {}
     except FileNotFoundError:
         return {}
-    except Exception as exc:  # pragma: no cover - malformed config
-        logger.warning("Failed to load %s: %s; using defaults", path, exc)
-        return {}
+    except Exception as exc:
+        raise TractorConfigError([f"{path} cannot be read: {exc}"]) from exc
 
 
-def _servo_cal(raw: dict | None, channel: int, bidirectional: bool) -> ServoCalibration:
-    raw = raw or {}
+def _servo_cal(s: ServoSettings) -> ServoCalibration:
     return ServoCalibration(
-        channel=int(raw.get("channel", channel)),
-        us_min=int(raw.get("us_min", 1000)),
-        us_center=int(raw.get("us_center", 1500)),
-        us_max=int(raw.get("us_max", 2000)),
-        bidirectional=bool(raw.get("bidirectional", bidirectional)),
+        channel=s.channel,
+        us_min=s.us_min,
+        us_center=s.us_center,
+        us_max=s.us_max,
+        bidirectional=s.bidirectional,
     )
+
+
+def _limit_pair(a: float, b: float, cap: float) -> tuple[float, float]:
+    """Scale ``(a, b)`` so the larger forward component does not exceed ``cap``.
+
+    The ratio is kept (a curve stays the same curve, slower). Pure reverse is not
+    limited. A ``cap`` of 0 is neutral for both.
+    """
+    top = max(a, b)
+    if top <= 0.0 or top <= cap:
+        return a, b
+    if cap <= 0.0:
+        return 0.0, 0.0
+    f = cap / top
+    return a * f, b * f
 
 
 class TractorControlService(TractorStopMixin, TractorStarterMixin):
@@ -131,48 +155,65 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
+        """Raises ``TractorConfigError`` (every problem listed) for an invalid config;
+        ``get_tractor_service`` turns that into a disabled service (``misconfigured``)."""
         cfg = config if config is not None else _load_tractor_config()
-        self._pca9685 = PCA9685Driver(cfg.get("pca9685", {}) or {})
+        s = self.settings = validate_tractor_config(cfg)
+        # Why the file was refused (set only by ``misconfigured_service``).
+        self.misconfigured: str | None = None
+        self._pca9685 = PCA9685Driver(dict(s.pca9685))
         # The servo board's bus (config/tractor.yaml pca9685.bus); checked in initialize().
-        self.servo_bus = int((cfg.get("pca9685", {}) or {}).get("bus", 1))
+        self.servo_bus = int(s.pca9685.get("bus", 1))
         self.i2c_fault: str | None = None
 
         # PCA9685 channels are 0-indexed.
-        act = cfg.get("actuators", {}) or {}
-        self.left_lever = ServoActuator("left_lever", _servo_cal(act.get("left_lever"), 0, True))
-        self.throttle = ServoActuator("throttle", _servo_cal(act.get("throttle"), 1, False))
-        self.right_lever = ServoActuator("right_lever", _servo_cal(act.get("right_lever"), 2, True))
+        self.left_lever = ServoActuator("left_lever", _servo_cal(s.left_lever))
+        self.throttle = ServoActuator("throttle", _servo_cal(s.throttle))
+        self.right_lever = ServoActuator("right_lever", _servo_cal(s.right_lever))
 
-        relays = cfg.get("relays", {}) or {}
-        starter_cfg = relays.get("starter", {}) or {}
-        blade_cfg = relays.get("blade_pto", {}) or {}
         # No default pins: an unassigned relay never opens a GPIO (tractor_wiring).
-        self.starter = make_relay("starter", starter_cfg)
-        self.blade_pto = make_relay("blade_pto", blade_cfg)
+        self.starter = make_relay(
+            "starter", {"gpio": s.starter.gpio, "active_high": s.starter.active_high}
+        )
+        self.blade_pto = make_relay(
+            "blade_pto", {"gpio": s.blade_pto.gpio, "active_high": s.blade_pto.active_high}
+        )
         self.unassigned_relays = {
             r.name: r for r in (self.starter, self.blade_pto) if hasattr(r, "fault")
         }
         # Enforced on a real machine only: simulation drives no GPIO at all.
         self.not_wired = {n: r.fault for n, r in self.unassigned_relays.items() if not r.simulated}
         # The platform is not enabled while a relay it would drive has no pin.
-        self.configured_enabled = bool(cfg.get("enabled", False))
+        self.configured_enabled = s.enabled
         self.enabled = self.configured_enabled and not self.not_wired
         # Press-and-hold starter limits (seconds). Tune on the machine.
-        self.crank_max_s = float(starter_cfg.get("max_crank_s", 5.0))
-        self.crank_keepalive_timeout_s = float(starter_cfg.get("keepalive_timeout_s", 0.6))
-        self.crank_rest_s = float(starter_cfg.get("rest_s", 10.0))
+        self.crank_max_s = s.max_crank_s
+        self.crank_keepalive_timeout_s = s.keepalive_timeout_s
+        self.crank_rest_s = s.rest_s
         # A release sooner than this is a tap, not a start: the engine mark is
         # left as it was. Tune on the machine.
-        self.crank_min_s = float(starter_cfg.get("min_crank_s", 0.5))
+        self.crank_min_s = s.min_crank_s
         # Longest one safing PWM write may take before it counts as failed, so a
         # hung I2C bus cannot hold up the other channels. Tune on the machine.
-        self.safing_write_timeout_s = float(cfg.get("safing_write_timeout_s", 0.5))
+        self.safing_write_timeout_s = s.safing_write_timeout_s
         # A stop that was not confirmed is re-asserted this often, for this long.
-        self.stop_retry_interval_s = float(cfg.get("stop_retry_interval_s", 1.0))
-        self.stop_retry_max_s = float(cfg.get("stop_retry_max_s", 120.0))
+        self.stop_retry_interval_s = s.stop_retry_interval_s
+        self.stop_retry_max_s = s.stop_retry_max_s
         # A park (shutdown) waits this long for a slow neutral to land.
-        self.park_drain_s = float(cfg.get("park_drain_s", 2.0))
+        self.park_drain_s = s.park_drain_s
         self._safing_tasks: set[asyncio.Task] = set()
+        # Command deadman (config/tractor.yaml command_deadman): a lever or throttle
+        # command off neutral is in force for its hold only, then back to neutral/idle.
+        self.default_hold_s = s.default_hold_s
+        self.max_hold_s = s.max_hold_s
+        self._lever_deadline: float | None = None  # time.monotonic()
+        self._throttle_deadline: float | None = None
+        self._deadman_task: asyncio.Task | None = None
+        self._deadman_wake: asyncio.Event | None = None
+        # Hooks the navigation / obstacle layers attach (see attach_blade_permit,
+        # attach_motion_limiter).
+        self._blade_permits: list[tuple[str, Callable[[], str | None]]] = []
+        self.motion_limiter: Any = None
         # Counts every loss of authorisation, so a write that straddles a
         # revoke-then-authorise still sees that it was revoked.
         self._revoke_epoch = 0
@@ -197,13 +238,10 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         self._crank_task: asyncio.Task | None = None
         self._crank_backstop: threading.Timer | None = None
 
-        il = cfg.get("interlocks", {}) or {}
-        self.require_levers_neutral_to_start = bool(il.get("require_levers_neutral_to_start", True))
-        self.require_blade_off_to_start = bool(il.get("require_blade_off_to_start", True))
-        self.require_engine_running_for_blade = bool(
-            il.get("require_engine_running_for_blade", True)
-        )
-        self.disengage_blade_in_reverse = bool(il.get("disengage_blade_in_reverse", True))
+        self.require_levers_neutral_to_start = s.require_levers_neutral_to_start
+        self.require_blade_off_to_start = s.require_blade_off_to_start
+        self.require_engine_running_for_blade = s.require_engine_running_for_blade
+        self.disengage_blade_in_reverse = s.disengage_blade_in_reverse
 
         # Safe initial state: both levers neutral, blade off, engine off.
         self._state = TractorState(
@@ -221,6 +259,9 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         # Capture-stream hook; called on_change(kind, values, source) after every
         # accepted actuation. None when nothing subscribed.
         self.on_change: Callable[[str, dict[str, Any], str], None] | None = None
+        # Why blade-on stays refused after an E-stop clear the tilt monitor could
+        # not vouch for (see clear_emergency); None while nothing holds it.
+        self.blade_hold: str | None = None
         self.initialized = False
 
     @property
@@ -381,25 +422,42 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
     # --------------------------- actuator API ----------------------------
 
     async def set_levers(
-        self, left: float, right: float, source: str = "operator"
+        self,
+        left: float,
+        right: float,
+        source: str = "operator",
+        duration_ms: int | None = None,
     ) -> dict[str, Any]:
-        """Command both drive levers together.
+        """Command both drive levers together, for a bounded hold.
 
         The single chokepoint for lever commands: ``set_left_lever``,
         ``set_right_lever`` and ``apply()`` all funnel through here, so the
-        e-stop guard and the reverse-entry blade auto-disengage exist in
-        exactly one place instead of being duplicated per entry point.
+        e-stop guard, the command deadman and the reverse-entry blade
+        auto-disengage exist in exactly one place instead of being duplicated
+        per entry point.
+
+        A command off neutral stays in force for ``duration_ms`` (clamped to
+        ``command_deadman.max_hold_ms``; default ``default_hold_ms``): unless it
+        is refreshed, the deadman returns both levers to neutral (``hold_ms`` in
+        the reply says how long it holds).
         """
         if not (math.isfinite(left) and math.isfinite(right)):
             return self._reject(NON_FINITE)  # NaN would clamp to full travel
         # A lever inside the neutral band is commanded to exactly neutral.
         left = 0.0 if abs(left) <= LEVER_NEUTRAL_EPS else left
         right = 0.0 if abs(right) <= LEVER_NEUTRAL_EPS else right
+        limit = self._assess_limit(source)
+        limited = False
+        if limit is not None:
+            capped = _limit_pair(left, right, limit[0])
+            limited = capped != (left, right)
+            left, right = (0.0 if abs(v) <= LEVER_NEUTRAL_EPS else v for v in capped)
         neutral = left == 0.0 and right == 0.0
         blocker = self._blocker("levers", safe=neutral)
         if blocker is not None:
             return self._reject(blocker[1])
         epoch = self._epoch()
+        hold_s = self._hold_s(duration_ms)
         self._note_lever_command(left, right)  # at acceptance: the servos move from here on
         # Reverse Operation System: if this command would put both levers back
         # (reverse) while the blade is engaged, drop the blade first -- before
@@ -409,20 +467,36 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         if would_reverse and self.state.blade_engaged and self.disengage_blade_in_reverse:
             logger.info("ROS: disengaging blade before entering reverse")
             await self.engage_blade(False)
+        if neutral:
+            self._lever_deadline = None
+        else:
+            # Armed BEFORE the writes: if the second write fails the first lever
+            # may already have moved, and the deadman must still bring it back.
+            self._arm_deadman("levers", hold_s)
         await self._apply_servo(self.left_lever, left, "left_lever")
         await self._apply_servo(self.right_lever, right, "right_lever")
         # The PWM writes yield on hardware; an E-stop or a revoke that landed
         # meanwhile must win, so re-assert neutral after our own last write.
         # (A revoke followed by an authorise inside the write still counts.)
         if not neutral and (stopped := self._stopped_since(epoch)):
+            self._lever_deadline = None
             await self._apply_servo(self.left_lever, 0.0, "left_lever")
             await self._apply_servo(self.right_lever, 0.0, "right_lever")
             return self._reject(stopped)
         self._notify("levers", source, left=self.state.left_lever, right=self.state.right_lever)
+        extra: dict[str, Any] = {}
+        if limit is not None:
+            extra = {
+                "limited": limited,
+                "speed_cap_mps": limit[2],
+                "limit_reason": limit[1] if limited else None,
+            }
         return self._ok(
             left_lever=self.state.left_lever,
             right_lever=self.state.right_lever,
             moving=self.state.moving,
+            hold_ms=None if neutral else round(hold_s * 1000),
+            **extra,
         )
 
     def _note_lever_command(self, left: float, right: float) -> None:
@@ -438,7 +512,9 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
             self.non_straight_seq = self.lever_command_seq
             self.last_non_straight_command_at = time.monotonic()
 
-    async def _set_one_lever(self, field: str, value: float, source: str) -> dict[str, Any]:
+    async def _set_one_lever(
+        self, field: str, value: float, source: str, duration_ms: int | None
+    ) -> dict[str, Any]:
         """One lever. Neutral for ONE lever is the safe direction whatever the other
         is doing, so it is written in every gate state (a stop that failed on both
         levers must not leave each waiting for the other)."""
@@ -446,6 +522,8 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
             st = self.state  # one lever to neutral with the other still driving is a pivot
             pair = (0.0, st.right_lever) if field == "left_lever" else (st.left_lever, 0.0)
             self._note_lever_command(*pair)
+            if pair == (0.0, 0.0):
+                self._lever_deadline = None  # nothing left for the deadman to return
             failed = await self._servos_neutral((field,))
             if failed:  # the neutral stays queued; the E-stop holds and retries it
                 if estop_active():
@@ -459,13 +537,17 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
             return self._ok(left_lever=st.left_lever, right_lever=st.right_lever, moving=st.moving)
         st = self.state
         pair = (value, st.right_lever) if field == "left_lever" else (st.left_lever, value)
-        return await self.set_levers(*pair, source=source)
+        return await self.set_levers(*pair, source=source, duration_ms=duration_ms)
 
-    async def set_left_lever(self, value: float, source: str = "operator") -> dict[str, Any]:
-        return await self._set_one_lever("left_lever", value, source)
+    async def set_left_lever(
+        self, value: float, source: str = "operator", duration_ms: int | None = None
+    ) -> dict[str, Any]:
+        return await self._set_one_lever("left_lever", value, source, duration_ms)
 
-    async def set_right_lever(self, value: float, source: str = "operator") -> dict[str, Any]:
-        return await self._set_one_lever("right_lever", value, source)
+    async def set_right_lever(
+        self, value: float, source: str = "operator", duration_ms: int | None = None
+    ) -> dict[str, Any]:
+        return await self._set_one_lever("right_lever", value, source, duration_ms)
 
     def _epoch(self) -> tuple[int, int]:
         return self._revoke_epoch, self._stop_epoch
@@ -480,7 +562,10 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
             return STOP_REQUESTED
         return None
 
-    async def set_throttle(self, value: float, source: str = "operator") -> dict[str, Any]:
+    async def set_throttle(
+        self, value: float, source: str = "operator", duration_ms: int | None = None
+    ) -> dict[str, Any]:
+        """Command the throttle for a bounded hold (see ``set_levers``), then back to idle."""
         if not math.isfinite(value):
             return self._reject(NON_FINITE)
         idle = value <= THROTTLE_IDLE_EPS
@@ -489,24 +574,196 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         if blocker is not None:
             return self._reject(blocker[1])
         epoch = self._epoch()
+        hold_s = self._hold_s(duration_ms)
+        if idle:
+            self._throttle_deadline = None
+        else:
+            self._arm_deadman("throttle", hold_s)
         await self._apply_servo(self.throttle, value, "throttle")
         if not idle and (stopped := self._stopped_since(epoch)):  # idle wins
+            self._throttle_deadline = None
             await self._apply_servo(self.throttle, 0.0, "throttle")
             return self._reject(stopped)
         self._notify("throttle", source, throttle=self.state.throttle)
-        return self._ok(throttle=self.state.throttle)
+        return self._ok(
+            throttle=self.state.throttle, hold_ms=None if idle else round(hold_s * 1000)
+        )
+
+    # ----------------------------- command deadman -----------------------------
+
+    def _hold_s(self, duration_ms: int | None) -> float:
+        """Effective hold of a command: its ``duration_ms`` clamped to the maximum."""
+        if duration_ms is None or duration_ms <= 0:
+            return self.default_hold_s
+        return min(duration_ms / 1000.0, self.max_hold_s)
+
+    def _arm_deadman(self, which: str, hold_s: float) -> None:
+        deadline = time.monotonic() + hold_s
+        if which == "levers":
+            self._lever_deadline = deadline
+        else:
+            self._throttle_deadline = deadline
+        if self._deadman_task is None or self._deadman_task.done():
+            self._deadman_wake = asyncio.Event()
+            self._deadman_task = asyncio.get_running_loop().create_task(self._deadman_loop())
+        elif self._deadman_wake is not None:
+            self._deadman_wake.set()  # an earlier deadline may just have been armed
+
+    def _disarm_deadman(self) -> None:
+        """A stop writes neutral/idle itself: nothing is left for the deadman."""
+        self._lever_deadline = None
+        self._throttle_deadline = None
+
+    @property
+    def deadman_armed(self) -> bool:
+        return self._lever_deadline is not None or self._throttle_deadline is not None
+
+    async def _deadman_loop(self) -> None:
+        """Sleep until the earliest hold runs out, then return it to neutral / idle."""
+        try:
+            while self.deadman_armed:
+                deadlines = [d for d in (self._lever_deadline, self._throttle_deadline) if d]
+                wait = min(deadlines) - time.monotonic()
+                if wait > 0:
+                    wake = self._deadman_wake
+                    assert wake is not None
+                    wake.clear()
+                    try:
+                        await asyncio.wait_for(wake.wait(), timeout=wait)
+                    except TimeoutError:
+                        pass
+                    continue
+                await self._expire_due()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # A dead deadman is a silent hazard: fail safe instead.
+            logger.exception("Command deadman crashed -> emergency stop")
+            await self.emergency_stop("deadman")
+
+    async def _expire_due(self) -> None:
+        """Return whatever ran past its hold to neutral / idle; escalate if it will not go."""
+        now = time.monotonic()
+        names: tuple[str, ...] = ()
+        if self._lever_deadline is not None and now >= self._lever_deadline:
+            self._lever_deadline = None  # act once, then escalate rather than retry
+            names += ("left_lever", "right_lever")
+            self._note_lever_command(0.0, 0.0)
+            logger.warning("Command deadman: lever command expired -> neutral")
+        if self._throttle_deadline is not None and now >= self._throttle_deadline:
+            self._throttle_deadline = None
+            names += ("throttle",)
+            logger.warning("Command deadman: throttle command expired -> idle")
+        if not names:
+            return
+        failed = await self._servos_neutral(names)
+        st = self.state
+        if "throttle" in names:
+            self._notify("throttle", "deadman", throttle=st.throttle)
+        if "left_lever" in names:
+            self._notify("levers", "deadman", left=st.left_lever, right=st.right_lever)
+        self._touch()
+        if failed:  # the neutral stays queued; the E-stop holds and retries it
+            logger.critical("Command deadman could not neutralise %s -> emergency stop", failed)
+            if estop_active():
+                self._begin_stop()
+                self._end_stop(failed)
+            else:
+                await self.emergency_stop("deadman:" + ",".join(failed))
 
     async def engage_blade(self, on: bool, source: str = "operator") -> dict[str, Any]:
         if on:  # off is the safe direction: never gated
             blocker = self._blocker("blade_on")
             if blocker is not None:
                 return self._reject(blocker[1])
+            if (hold := self._motion_hold(source)) is not None:
+                # Refuse AND drop: an obstacle can appear while the blade already turns.
+                return self._refuse_blade(f"motion held: {hold}", source)
+            if (standing := self._blade_permit_refusal()) is not None:
+                # Refuse AND drop, for every source (NAV-05): an operator's repeated ON
+                # must not undo the stand-down an autonomous run made.
+                return self._refuse_blade(f"blade not permitted: {standing}", source)
         self.blade_pto.set(on)
         self.state.blade_engaged = bool(on)
         if not on:
             self._confirmed("blade_pto")
         self._notify("blade", source, blade=self.state.blade_engaged)
         return self._ok(blade_engaged=self.state.blade_engaged)
+
+    def _refuse_blade(self, reason: str, source: str) -> dict[str, Any]:
+        """Reject a blade-on request and make sure the blade is off."""
+        if self.state.blade_engaged:
+            self._blade_off([])
+            self._notify("blade", source, blade=self.state.blade_engaged)
+        return self._reject(reason)
+
+    # ------------------- hooks for navigation / obstacle layers -------------------
+
+    def attach_blade_permit(self, name: str, permit: Callable[[], str | None]) -> None:
+        """Add a standing reason the PTO must stay off: ``permit()`` is why, else ``None``.
+
+        Read before every blade ON from EVERY source, a person's included (NAV-05).
+        The navigation gate's permit is ``None`` unless an autonomous run owns the
+        machine and its gate holds. A permit that raises forbids the blade.
+        Attaching a name that is already attached replaces it.
+        """
+        self._blade_permits = [(n, p) for n, p in self._blade_permits if n != name]
+        self._blade_permits.append((name, permit))
+
+    def detach_blade_permit(self, name: str) -> None:
+        """Remove the permit attached under ``name`` (a stopped navigation must not veto)."""
+        self._blade_permits = [(n, p) for n, p in self._blade_permits if n != name]
+
+    def _blade_permit_refusal(self) -> str | None:
+        for name, permit in self._blade_permits:
+            try:
+                reason = permit()
+            except Exception as exc:
+                logger.exception("Blade permit %s failed: forbidding the PTO", name)
+                return f"permit {name} failed: {exc!r}"
+            if reason:
+                return f"{name}: {reason}"
+        return None
+
+    def attach_motion_limiter(self, limiter: Any) -> None:
+        """Install the speed cap applied at the lever chokepoint (``set_levers``).
+
+        ``limiter.applies_to(source) -> bool`` says whether a command source is
+        limited; ``limiter.assess()`` returns an object with ``lever_cap`` (0..1
+        forward lever cap; 0 is a hold), ``speed_cap_mps`` and ``reasons``. A
+        limited source's forward demand is scaled to the cap with the curve kept;
+        neutral and reverse are never limited; a held source cannot turn the blade
+        on. A limiter that raises is a hold, never a free pass.
+        """
+        self.motion_limiter = limiter
+
+    def detach_motion_limiter(self, limiter: Any) -> None:
+        if self.motion_limiter is limiter:
+            self.motion_limiter = None
+
+    def _assess_limit(self, source: str) -> tuple[float, str | None, float | None] | None:
+        """``(lever_cap, reason, speed_cap_mps)`` for ``source``; None when not limited."""
+        limiter = self.motion_limiter
+        if limiter is None:
+            return None
+        try:
+            if not limiter.applies_to(source):
+                return None
+            a = limiter.assess()
+            cap = float(a.lever_cap)
+            if not math.isfinite(cap):
+                raise ValueError(f"non-finite lever cap {a.lever_cap!r}")
+        except Exception as exc:
+            logger.exception("Motion limiter failed: holding %s motion", source)
+            return 0.0, f"motion limiter failed: {exc!r}", 0.0
+        reason = "; ".join(a.reasons) if a.reasons else None
+        return max(0.0, min(1.0, cap)), reason, a.speed_cap_mps
+
+    def _motion_hold(self, source: str) -> str | None:
+        assessed = self._assess_limit(source)
+        if assessed is None or assessed[0] > 0.0:
+            return None
+        return assessed[1] or "motion held"
 
     async def stop_engine(self) -> dict[str, Any]:
         # Starter off first, then the safe stop (PTO off, levers neutral,
@@ -529,23 +786,65 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         return self._ok(**reply)
 
     async def clear_emergency(self) -> dict[str, Any]:
+        """Release the E-stop; never while a stop is still driving the outputs (SEC-12).
+
+        A clear never restores the authorisation. While the tilt monitor is attached
+        but cannot vouch for the machine (no fresh valid reading, or a reading over
+        the limit), the drive is freed for recovery but blade-on stays refused
+        (``blade_hold``, the ``tilt_verified`` gate) until a clear made on a fresh
+        level reading (SEC-06): a tilted machine never gets its blade path back
+        on the strength of a reading that stopped arriving.
+        """
+        if self.stop_pending:
+            return self._reject(STOP_NOT_CONFIRMED)
         unlatch_estop()
         self._deauthorize()  # a clear never restores the authorisation
+        self.blade_hold = self._tilt_clear_veto()
+        if self.blade_hold is not None:
+            logger.warning("E-stop cleared; blade-on stays refused: %s", self.blade_hold)
+            self.state.interlock_reason = self.blade_hold
+            self._touch()
+            return {"status": "ok", "cleared": ["emergency_stop"], "blade_hold": self.blade_hold}
         self.state.interlock_reason = None
-        return self._ok()
+        return self._ok(cleared=["emergency_stop"], blade_hold=None)
+
+    def _tilt_clear_veto(self) -> str | None:
+        """Why the tilt monitor cannot vouch for a level machine now; None when it can.
+
+        No monitor attached (platform not armed, or stopped): no veto. Fails closed.
+        """
+        if self.tilt_provider is None:
+            return None
+        try:
+            tilt = self.tilt_status()
+            if not tilt.tilt_protection_active:
+                return f"tilt reading unavailable ({tilt.detail or 'no fresh reading'})"
+            limit = tilt.limit_deg
+            if limit is not None and max(abs(tilt.roll_deg), abs(tilt.pitch_deg)) >= limit:
+                return (
+                    f"tilt reading over the limit (roll {tilt.roll_deg:.1f}, "
+                    f"pitch {tilt.pitch_deg:.1f}, limit {limit:g} deg)"
+                )
+            return None
+        except Exception as exc:
+            logger.exception("tilt veto could not be evaluated")
+            return f"tilt state cannot be read ({exc!r})"
 
     async def apply(self, command: TractorCommand, source: str = "operator") -> dict[str, Any]:
         """Apply a full command, honoring interlocks (rejections are collected)."""
         results: dict[str, Any] = {}
         epoch = self._stop_epoch
-        results["throttle"] = await self.set_throttle(command.throttle, source=source)
+        hold = command.duration_ms
+        results["throttle"] = await self.set_throttle(
+            command.throttle, source=source, duration_ms=hold
+        )
         # A stop that landed meanwhile outranks the rest of this command.
         neutral = max(abs(command.left_lever), abs(command.right_lever)) <= LEVER_NEUTRAL_EPS
         if self._stop_epoch != epoch and not neutral:
             results["levers"] = self._reject(STOP_REQUESTED)
         else:
             results["levers"] = await self.set_levers(
-                command.left_lever, command.right_lever, source=source
+                command.left_lever, command.right_lever, source=source, duration_ms=hold
             )
         # Blade last: a reverse+blade-on command surfaces as a visible
         # "rejected" here rather than engaging then immediately auto-dropping.
@@ -577,8 +876,24 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
 _tractor_service: TractorControlService | None = None
 
 
+def misconfigured_service(error: TractorConfigError) -> TractorControlService:
+    """A disabled service that names why ``config/tractor.yaml`` was refused (SF-11).
+
+    Built from the defaults (no relay pin, no enable), so nothing a file that cannot
+    be trusted names is ever driven; the E-stop route keeps answering and every
+    command is refused with the reason until the file is fixed and the backend restarts.
+    """
+    svc = TractorControlService(config={})
+    svc.misconfigured = "; ".join(error.problems)
+    return svc
+
+
 def get_tractor_service() -> TractorControlService:
     global _tractor_service
     if _tractor_service is None:
-        _tractor_service = TractorControlService()
+        try:
+            _tractor_service = TractorControlService()
+        except TractorConfigError as exc:
+            logger.critical("Tractor platform DISABLED: %s", exc)
+            _tractor_service = misconfigured_service(exc)
     return _tractor_service

@@ -78,7 +78,9 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             svc.enabled,
             ALL_COMMANDS,
             "enabled in config/tractor.yaml",
-            f"Tractor platform is not enabled: {not_wired}"
+            f"Tractor platform is disabled: config/tractor.yaml was refused: {svc.misconfigured}"
+            if svc.misconfigured
+            else f"Tractor platform is not enabled: {not_wired}"
             if svc.configured_enabled and not_wired
             else PLATFORM_DISABLED,
         ),
@@ -179,6 +181,19 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             active=tilt_tripped or tilt.tilt_protection_active,
             inactive=TILT_NOT_READING,
             unmet_detail="tilt limit exceeded: the E-stop is latched and cannot be cleared",
+        ),
+        # After an E-stop clear the tilt monitor could not vouch for (no fresh
+        # reading, or a reading over the limit): the drive is free for recovery,
+        # the blade is not, until a clear made on a fresh level reading.
+        gate(
+            "tilt_verified",
+            "Tilt verified at the last clear",
+            svc.blade_hold is None,
+            ["blade_on"],
+            "the last E-stop clear was made on a fresh level tilt reading",
+            f"blade held off: {svc.blade_hold}",
+            unmet_detail=f"blade held off since the E-stop clear: {svc.blade_hold}; clear "
+            "again once the tilt sensor reads level",
         ),
         gate(
             "obstacle",

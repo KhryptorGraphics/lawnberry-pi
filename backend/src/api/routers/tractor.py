@@ -10,11 +10,13 @@ read are always accepted.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ...core.persistence import persistence
 from ...models.tractor_control import LEVER_NEUTRAL_EPS, TractorCommand
 from ...safety.estop_handler import (
     EstopClearRefused,
@@ -26,6 +28,7 @@ from ...services.tractor_service import THROTTLE_IDLE_EPS, get_tractor_service
 from ..deps import require_operator_auth
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def require_tractor_enabled() -> None:
@@ -55,6 +58,9 @@ def _neutral(value: float) -> bool:
 
 class ValueBody(BaseModel):
     value: float = Field(..., ge=-1.0, le=1.0)
+    # How long the command stays in force without a refresh (the command deadman;
+    # clamped to config/tractor.yaml command_deadman.max_hold_ms; default default_hold_ms).
+    duration_ms: int | None = Field(None, ge=1, le=60_000)
 
 
 class BladeBody(BaseModel):
@@ -91,7 +97,8 @@ async def tractor_state() -> dict[str, Any]:
 async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
     return _not_confirmed(
-        await get_tractor_service().set_left_lever(body.value), "Neutral requested"
+        await get_tractor_service().set_left_lever(body.value, duration_ms=body.duration_ms),
+        "Neutral requested",
     )
 
 
@@ -99,14 +106,15 @@ async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
 async def tractor_right_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
     return _not_confirmed(
-        await get_tractor_service().set_right_lever(body.value), "Neutral requested"
+        await get_tractor_service().set_right_lever(body.value, duration_ms=body.duration_ms),
+        "Neutral requested",
     )
 
 
 @router.post("/tractor/throttle", dependencies=_MAYBE_SAFE)
 async def tractor_throttle(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(body.value <= THROTTLE_IDLE_EPS)
-    return await get_tractor_service().set_throttle(body.value)
+    return await get_tractor_service().set_throttle(body.value, duration_ms=body.duration_ms)
 
 
 @router.post("/tractor/blade", dependencies=_MAYBE_SAFE)
@@ -186,27 +194,74 @@ async def tractor_revoke() -> dict[str, Any]:
 
 
 @router.post("/tractor/emergency-stop")
-async def tractor_emergency_stop() -> dict[str, Any]:
+async def tractor_emergency_stop(request: Request) -> dict[str, Any]:
     """Disengage the blade and center/idle the drive immediately (always available).
 
     Latches the shared E-stop, so the legacy drive/blade routes refuse too.
     Answers 500 (latch set, ``detail`` names the actuators) when a relay or
     servo write could not be confirmed, so the dashboard never shows a stop
-    that did not fully happen as done.
+    that did not fully happen as done. No body is read (none is needed), and
+    the audit row names the connection's peer address: the route is open, so
+    that address is the only record of who stopped the mower.
     """
     result = await trigger_emergency_stop("tractor_api")
     detail = stop_failure_detail(result)
+    reply = {"status": "emergency_stop", "engine": get_tractor_service().state.engine.value}
+    _audit_stop(request, {"response": reply if not detail else {"detail": detail, **result}})
     if detail:
         raise HTTPException(status_code=500, detail=detail)
-    return {"status": "emergency_stop", "engine": get_tractor_service().state.engine.value}
+    return reply
+
+
+def _peer(request: Request) -> str | None:
+    """The connection's peer address (never a client-written header); never raises."""
+    try:
+        return request.client.host if request.client else None
+    except Exception:
+        return None
+
+
+def _audit_stop(request: Request, details: dict[str, Any]) -> None:
+    """A failing audit store never changes a stop's response."""
+    try:
+        persistence.add_audit_log(
+            "tractor.emergency_stop",
+            client_id=_peer(request),
+            resource="tractor_emergency_stop",
+            details=details,
+        )
+    except Exception:
+        logger.exception("Tractor E-stop audit row could not be written")
 
 
 @router.post("/tractor/clear-emergency", dependencies=_COMMAND)
-async def tractor_clear_emergency() -> dict[str, Any]:
+async def tractor_clear_emergency(request: Request) -> dict[str, Any]:
+    """Clear the shared E-stop (the tractor stays de-authorised).
+
+    409 while a stop-class interlock is active or a stop is still driving the
+    outputs. ``blade_hold`` names what the clear did not release. Audited with
+    the caller's peer address, refusals included.
+    """
+    peer = _peer(request)
     try:
-        await clear_emergency_stop()
+        result = await clear_emergency_stop(cleared_by=f"api:/tractor/clear-emergency ({peer})")
     except EstopClearRefused as exc:
+        _audit_clear(request, "refused", refused_because=str(exc))
         raise HTTPException(
             status_code=409, detail=f"Cannot clear: interlock still active ({exc})"
         ) from exc
-    return {"status": "ok"}
+    hold = result.get("blade_hold")
+    _audit_clear(request, "cleared", blade_hold=hold)
+    return {"status": "ok", "blade_hold": hold}
+
+
+def _audit_clear(request: Request, outcome: str, **details: Any) -> None:
+    try:
+        persistence.add_audit_log(
+            "tractor.clear_emergency",
+            client_id=_peer(request),
+            resource="emergency_stop",
+            details={"outcome": outcome, **details},
+        )
+    except Exception:
+        logger.exception("Tractor E-stop clear audit row could not be written")

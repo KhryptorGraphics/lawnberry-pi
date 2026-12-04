@@ -10,6 +10,7 @@ import apiClient from '@/services/api'
 import * as api from '@/services/api'
 import type { TractorState } from '@/types/control'
 import { makeTractorState } from './helpers/tractorFixtures'
+import { HOLD_MS } from '@/composables/useCommandSender'
 
 let wrapper: VueWrapper | null = null
 // The pinia this test's page was mounted with. Stores are read from it by name, never from "whichever
@@ -273,12 +274,14 @@ describe('TractorControlView', () => {
         await drag('left-lever-slider', i / 20)
         await vi.advanceTimersByTimeAsync(10)
       }
-      expect(api.tractorLeftLever).toHaveBeenCalledTimes(1)
-      expect(api.tractorLeftLever).toHaveBeenLastCalledWith(0.05)
+      // One request per 150 ms at most: 20 input events in 200 ms are two requests.
+      expect(api.tractorLeftLever).toHaveBeenCalledTimes(2)
+      expect(api.tractorLeftLever).toHaveBeenNthCalledWith(1, 0.05, HOLD_MS)
 
       await vi.advanceTimersByTimeAsync(700)
-      expect(api.tractorLeftLever).toHaveBeenCalledTimes(2)
-      expect(api.tractorLeftLever).toHaveBeenLastCalledWith(1) // the final value, intermediates dropped
+      // the final value, intermediates dropped, then re-sent while the slider is held
+      expect(api.tractorLeftLever).toHaveBeenLastCalledWith(1, HOLD_MS)
+      expect(vi.mocked(api.tractorLeftLever).mock.calls.length).toBeLessThanOrEqual(5)
     })
 
     it('shows the backend reason next to the lever when a command is refused, and shows what the mower holds', async () => {
@@ -311,8 +314,8 @@ describe('TractorControlView', () => {
       await byId('left-lever-slider').trigger('blur') // release
       await flushPromises()
 
-      expect(api.tractorLeftLever).toHaveBeenNthCalledWith(1, 0.6)
-      expect(api.tractorLeftLever).toHaveBeenNthCalledWith(2, 0)
+      expect(api.tractorLeftLever).toHaveBeenNthCalledWith(1, 0.6, HOLD_MS)
+      expect(api.tractorLeftLever).toHaveBeenNthCalledWith(2, 0, undefined)
       expect(Number(slider('left-lever-slider').value)).toBe(0)
     })
 
@@ -325,8 +328,10 @@ describe('TractorControlView', () => {
       await byId('left-lever-slider').trigger('blur')
       await flushPromises()
 
+      // Sent once, with its hold, and not re-sent after the release: the mower's command
+      // deadman returns it to neutral within HOLD_MS (hold to run).
       expect(api.tractorLeftLever).toHaveBeenCalledTimes(1)
-      expect(api.tractorLeftLever).toHaveBeenCalledWith(0.6)
+      expect(api.tractorLeftLever).toHaveBeenCalledWith(0.6, HOLD_MS)
     })
 
     it('spring-to-neutral is on by default and clearly labelled', async () => {
@@ -342,7 +347,7 @@ describe('TractorControlView', () => {
       await drag('right-lever-slider', -0.4)
       await byId('right-lever-slider').trigger('keydown', { key: 'Escape' })
       await flushPromises()
-      expect(api.tractorRightLever).toHaveBeenLastCalledWith(0)
+      expect(api.tractorRightLever).toHaveBeenLastCalledWith(0, undefined)
     })
 
     it('"Both levers to neutral" sends left then right, one request at a time', async () => {
@@ -359,8 +364,8 @@ describe('TractorControlView', () => {
       await flushPromises()
 
       expect(order).toEqual(['left', 'right'])
-      expect(api.tractorLeftLever).toHaveBeenCalledWith(0)
-      expect(api.tractorRightLever).toHaveBeenCalledWith(0)
+      expect(api.tractorLeftLever).toHaveBeenCalledWith(0, undefined)
+      expect(api.tractorRightLever).toHaveBeenCalledWith(0, undefined)
     })
 
     it('shows the reason next to "Both levers to neutral" when the backend refuses it', async () => {
@@ -387,7 +392,7 @@ describe('TractorControlView', () => {
       wrapper = null
       await flushPromises()
 
-      expect(api.tractorLeftLever).toHaveBeenCalledWith(0)
+      expect(api.tractorLeftLever).toHaveBeenCalledWith(0, undefined)
     })
 
     it('sends nothing when no lever was being held, even if the mower\'s levers are off-centre (a mission may be driving)', async () => {

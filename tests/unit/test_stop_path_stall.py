@@ -232,7 +232,9 @@ async def test_a_neutral_on_a_hung_bus_returns_and_escalates_to_the_estop(rig, c
     result = await asyncio.wait_for(call(svc), 3.5)
     assert estop_active()
     assert result is False or result["status"] == "partial"
-    assert svc.stop_unconfirmed
+    # Running or unconfirmed: the command deadman may have started this stop first (its own
+    # neutral hung too), so the stop can still be in flight when the call returns.
+    assert svc.stop_pending
     chip.release()
     await asyncio.gather(hung, return_exceptions=True)
     await _settled(svc, chip)

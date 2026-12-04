@@ -25,7 +25,9 @@ def _gate(svc, gid):
 
 @pytest.mark.parametrize(
     "relays",
-    [{}, {"starter": {"gpio": None}, "blade_pto": {"gpio": None}}, {"starter": {"gpio": "x"}}],
+    # A junk pin ("x") is no longer read as "unassigned": config/tractor.yaml refuses it
+    # outright (test_tractor_config_validation).
+    [{}, {"starter": {"gpio": None}, "blade_pto": {"gpio": None}}],
 )
 def test_no_relay_pin_means_the_platform_does_not_enable(on_the_mower, relays):
     svc = TractorControlService(config={"enabled": True, "relays": relays})  # never raises
