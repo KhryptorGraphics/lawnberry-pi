@@ -245,3 +245,19 @@ def test_the_estop_exemption_holds_under_a_root_path(monkeypatch):
     client = TestClient(app, root_path="/lawnberry")
     codes = [client.post("/lawnberry/api/v2/tractor/emergency-stop").status_code for _ in range(5)]
     assert codes == [200] * 5
+
+
+def test_the_deadman_resend_pace_is_never_throttled(monkeypatch):
+    """F06: the tractor page sends one write per 150 ms per client, held channels re-sent inside
+    the command-deadman hold; a 429 on a refresh lets the hold lapse. A minute of that pace, on
+    a client whose general budget is spent, must never be refused."""
+    clock = [1000.0]
+    client = _tractor_app(monkeypatch, clock)
+    _exhaust(client)
+    refused = []
+    for n in range(400):  # 60 s at one write per 150 ms
+        path = DRIVE_PATHS[n % 3]
+        if client.post(path).status_code != 200:
+            refused.append((clock[0], path))
+        clock[0] += 0.15
+    assert refused == []

@@ -208,8 +208,10 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     # Driving allowances, each in its own bucket (the stop routes are not here:
     # SAFE_DIRECTION_PATHS are exempt outright). Tune with GLOBAL_RATE_LIMIT_OVERRIDES.
     manual_overrides = [
-        # Lever, throttle, blade, authorize, state: the dashboard coalesces to one
-        # write per 650 ms per channel, three channels, plus neutral retries.
+        # Lever, throttle, blade, authorize, state: the tractor page sends at most one
+        # write per 150 ms (useCommandSender), held sliders re-sent every 500 ms inside
+        # the 2 s command-deadman hold. Never below 10/s burst 30, or a refresh is refused
+        # and the hold lapses (the mower returns to neutral).
         ("/api/v2/tractor", 10.0, 30),
         # Starter hold keepalive arrives every ~250 ms; the default 2 req/s bucket
         # would starve it and the deadman would cut every crank short.
