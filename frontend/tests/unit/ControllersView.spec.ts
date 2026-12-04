@@ -104,8 +104,7 @@ describe('ControllersView', () => {
       expect(text('peer-status')).toContain('Not configured')
       expect(text('failover-state')).toContain('Not running')
       expect(text('mux-detail')).toContain('The select line cannot be read')
-      expect(text('halow-unavailable')).toContain('not on this branch')
-      expect(text('halow-local')).toContain('No link report for this controller')
+      expect(text('halow-peer')).toContain('No link report for this controller')
       expect(text('last-heard')).toContain('none received')
       expect(wrapper!.text()).not.toContain('0 ms before the report')
     })
@@ -113,6 +112,53 @@ describe('ControllersView', () => {
     it('does not tell the owner to restart the backend casually', async () => {
       await mountPage(controllersExample('unconfigured'))
       expect(text('not-configured')).toContain('only with physical access to the mower')
+    })
+  })
+
+  describe('HaLow link', () => {
+    it('shows this controller’s link from the backend and says why the peer’s is absent', async () => {
+      const status = controllersExample('unconfigured')
+      await mountPage(status)
+      expect(has('halow-unavailable')).toBe(false)
+      expect(text('halow-detail')).toContain('not observable from this controller')
+      expect(text('halow-local')).toContain('Up')
+      expect(text('halow-local')).toContain(String(status.halow.links.local.interface))
+      expect(text('halow-local')).toContain('observe only')
+      expect(text('halow-local')).toContain('not determined yet')
+      expect(text('halow-peer')).toContain('No link report for this controller')
+      expect(wrapper!.get('[aria-labelledby="halow-title"]').text()).toContain('This controller up, peer not reported')
+    })
+
+    it('a degraded local link is the panel’s verdict, not hidden by the unreported peer', async () => {
+      await mountPage(controllersExample('peer-lost'))
+      expect(text('halow-local')).toContain('Degraded')
+      expect(wrapper!.get('[aria-labelledby="halow-title"]').text()).toContain('Degraded')
+    })
+
+    it('no radio on this host is unknown, never down, and nothing is shown as probed', async () => {
+      await mountPage(controllersExample('sim-ok'))
+      expect(text('halow-local')).toContain('Unknown')
+      expect(text('halow-local')).not.toContain('Down')
+      expect(text('halow-local')).toContain('no HaLow interface found')
+    })
+
+    it('a backend without the link service is unavailable, with the backend’s reason', async () => {
+      const status = controllersExample('unconfigured')
+      status.halow.state = 'unavailable'
+      status.halow.detail = 'The HaLow link service is not running in this backend, so no link is reported.'
+      status.halow.links.local = structuredClone(status.halow.links.peer)
+      await mountPage(status)
+      expect(text('halow-unavailable')).toContain('not running in this backend')
+      expect(text('halow-local')).toContain('No link report for this controller')
+    })
+
+    it('a backend that predates the recovery fields still renders, and says they are not reported', async () => {
+      const status = controllersExample('unconfigured')
+      delete status.halow.links.local.recovery_mode
+      delete status.halow.links.local.recovery_permitted
+      await mountPage(status)
+      expect(text('halow-local')).toContain('Up')
+      expect(text('halow-recovery-mode')).toContain('not reported')
     })
   })
 

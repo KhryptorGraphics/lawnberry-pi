@@ -191,19 +191,37 @@ class RelayChain(BaseModel):
 
 
 class HalowLink(BaseModel):
-    """Per-controller HaLow link. Field names follow the HaLow link model of the other branch."""
+    """Per-controller HaLow link, mapped from ``models/halow_link.py`` HaLowLinkStatus."""
 
-    state: str = Field(description="'unavailable' until the HaLow link service is merged.")
+    state: str = Field(
+        description="up, degraded, down or unknown from the link service; 'unavailable' when "
+        "nothing reports this link (no service running, or the peer's link)."
+    )
     interface: str | None = Field(None, description="HaLow network interface name.")
-    associated: bool | None = Field(None, description="Associated with its access point.")
-    peer_reachable: bool | None = Field(None, description="The probed address answers.")
+    associated: bool | None = Field(
+        None, description="Associated with its access point. null = not probed."
+    )
+    peer_reachable: bool | None = Field(
+        None, description="The probed address answered over the radio. null = not probed."
+    )
     peer_addr: str | None = Field(None, description="Address the link check probes.")
     rtt_ms: float | None = Field(None, description="Round-trip time of the last probe.")
     consecutive_failures: int | None = Field(None, description="Failed probes in a row.")
-    reconnect_attempts: int | None = Field(None, description="Reconnects tried since start.")
+    reconnect_attempts: int | None = Field(
+        None, description="Recovery attempts by this process since the link was last up."
+    )
     last_error: str | None = Field(None, description="Last link error.")
     last_change: datetime | None = Field(None, description="When the state last changed.")
     last_checked: datetime | None = Field(None, description="When the link was last checked.")
+    recovery_mode: str | None = Field(
+        None,
+        description="observe (report only; the privileged halow-link ladder repairs) or "
+        "actuate (this process runs the recovery ladder). null = not reported.",
+    )
+    recovery_permitted: bool | None = Field(
+        None,
+        description="Whether this process may perform recovery. null = not yet determined.",
+    )
 
 
 class HalowLinks(BaseModel):
@@ -212,8 +230,13 @@ class HalowLinks(BaseModel):
 
 
 class Halow(BaseModel):
-    state: str = Field(description="'unavailable' until the HaLow link service is merged.")
-    detail: str = Field(description="Why the block is unavailable.")
+    state: str = Field(
+        description="This controller's link state (up, degraded, down, unknown), or "
+        "'unavailable' when the HaLow link service is not running."
+    )
+    detail: str = Field(
+        description="One sentence on the local link, staleness, and why the peer's is absent."
+    )
     links: HalowLinks = Field(description="One link per controller: local and peer.")
 
 
@@ -237,7 +260,7 @@ class ControllersStatus(BaseModel):
     failover: Failover = Field(description="Failover state machine (observe-only).")
     mux: ServoMux = Field(description="Steering-source multiplexer (Pololu #2806).")
     relays: RelayChain = Field(description="Blade (PTO) and engine-stop outputs per controller.")
-    halow: Halow = Field(description="HaLow link per controller (not available on this branch).")
+    halow: Halow = Field(description="HaLow link per controller (local from the link service).")
 
 
 class PowerChannel(BaseModel):

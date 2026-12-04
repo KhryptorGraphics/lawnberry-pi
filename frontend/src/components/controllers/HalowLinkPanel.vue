@@ -16,7 +16,7 @@
       kind="not-available"
       what="HaLow link status"
       :reason="halow.detail"
-      action="Run a backend that includes the HaLow link service."
+      action="Check the backend log for &quot;HaLow link service failed to start&quot;."
       data-testid="halow-unavailable"
     />
     <p v-else class="t-text t-muted" data-testid="halow-detail">{{ halow.detail }}</p>
@@ -62,6 +62,10 @@
           <dd>{{ when(link.link.last_change) }}</dd>
           <dt>Last checked</dt>
           <dd>{{ when(link.link.last_checked) }}</dd>
+          <dt>Recovery</dt>
+          <dd data-testid="halow-recovery-mode">{{ recoveryMode(link.link.recovery_mode) }}</dd>
+          <dt>Recovery allowed</dt>
+          <dd>{{ recoveryPermitted(link.link.recovery_permitted) }}</dd>
         </dl>
       </section>
     </div>
@@ -97,7 +101,8 @@ interface LinkRow {
 
 function hasAnyValue(l: HalowLink): boolean {
   return [l.interface, l.associated, l.peer_reachable, l.peer_addr, l.rtt_ms, l.consecutive_failures,
-    l.reconnect_attempts, l.last_error, l.last_change, l.last_checked].some((v) => v !== null)
+    l.reconnect_attempts, l.last_error, l.last_change, l.last_checked, l.recovery_mode ?? null,
+    l.recovery_permitted ?? null].some((v) => v !== null)
 }
 
 const links = computed<LinkRow[]>(() =>
@@ -110,11 +115,27 @@ const links = computed<LinkRow[]>(() =>
 )
 
 const overall = computed<Badge>(() => {
-  const views = links.value.map((l) => l.view)
-  if (views.every((v) => v.text === 'Unavailable')) return { tone: 'unknown', text: 'Unavailable', short: 'Unavailable' }
-  const worst = views.find((v) => v.tone === 'fault') ?? views.find((v) => v.tone === 'warn') ?? views.find((v) => v.tone === 'unknown')
-  return worst ?? { tone: 'ok', text: 'Both links up', short: 'Up' }
+  // A link nothing reports (the peer's, always) cannot pull a reported link's verdict down to
+  // "Unavailable", nor can it count as up.
+  const reported = links.value.filter((l) => l.link.state !== 'unavailable').map((l) => l.view)
+  if (reported.length === 0) return { tone: 'unknown', text: 'Unavailable', short: 'Unavailable' }
+  const worst = reported.find((v) => v.tone === 'fault') ?? reported.find((v) => v.tone === 'warn') ?? reported.find((v) => v.tone === 'unknown')
+  if (worst) return worst
+  return reported.length === links.value.length
+    ? { tone: 'ok', text: 'Both links up', short: 'Up' }
+    : { tone: 'ok', text: 'This controller up, peer not reported', short: 'Up' }
 })
+
+function recoveryMode(mode: string | null | undefined): string {
+  if (mode === 'observe') return 'observe only: the privileged link service repairs it'
+  if (mode === 'actuate') return 'this backend repairs it'
+  return mode ?? 'not reported'
+}
+
+function recoveryPermitted(v: boolean | null | undefined): string {
+  if (v === undefined) return 'not reported'
+  return v === null ? 'not determined yet' : v ? 'yes' : 'no'
+}
 
 function when(iso: string | null): string {
   if (iso === null) return 'not reported'
