@@ -1,3 +1,5 @@
+"""Pydantic models for mowing zones, zone settings and statistics, map markers with schedules, and map provider configuration."""
+
 import logging
 from datetime import UTC, datetime
 from enum import StrEnum

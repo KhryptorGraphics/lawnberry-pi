@@ -1,3 +1,5 @@
+"""Pydantic models for missions: waypoints, mission records, creation requests, status and status reasons."""
+
 import uuid
 from enum import StrEnum
 

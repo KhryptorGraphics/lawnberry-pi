@@ -1,3 +1,5 @@
+"""Fusion API: serves the fused EKF position estimate and sensor health at /api/v2/fusion/state."""
+
 from __future__ import annotations
 
 import time

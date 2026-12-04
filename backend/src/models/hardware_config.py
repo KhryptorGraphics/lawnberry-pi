@@ -1,3 +1,5 @@
+"""Pydantic models for config/hardware.yaml: GPS, IMU, INA3221 and ToF sensor settings."""
+
 from __future__ import annotations
 
 from enum import StrEnum
