@@ -14,7 +14,12 @@ import types
 import pytest
 
 from backend.src.drivers.sensors import bno085_driver
-from backend.src.drivers.sensors.bno085_driver import BNO085Driver, ImuSample, load_imu_config
+from backend.src.drivers.sensors.bno085_driver import (
+    BNO085Driver,
+    ImuConfig,
+    ImuSample,
+    load_imu_config,
+)
 from backend.src.drivers.sensors.bno085_rvc import (
     IDENTITY,
     RvcParser,
@@ -604,9 +609,10 @@ async def test_tractor_state_reports_real_tilt_from_the_driver(real, monkeypatch
     assert await tsm._default_imu_reader() is None
 
 
-def test_the_shipped_config_names_a_transport_and_an_exact_device():
+def test_the_shipped_config_names_the_sense_hat_at_its_own_address():
     cfg = load_imu_config("config")
-    assert cfg["type"] == "BNO085"
-    assert cfg["transport"] in bno085_driver.TRANSPORTS
-    assert cfg["device"] == "/dev/ttyAMA4"  # UART4; never the GPS port
+    assert cfg["type"] == "LSM9DS1"
+    imu = ImuConfig.from_dict(cfg)
+    assert (imu.transport, imu.i2c_bus, imu.i2c_address) == ("lsm9ds1-i2c", 1, 0x6A)
+    assert imu.device is None  # no serial port is opened, the GPS port least of all
     assert parse_mounting(cfg.get("mounting")) == IDENTITY

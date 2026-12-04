@@ -1,13 +1,16 @@
-"""BNO085 IMU driver (T046).
+"""IMU driver (T046): the BNO085, or the LSM9DS1 of a Raspberry Pi Sense HAT.
 
 Transports, chosen by the ``imu:`` section of config/hardware.yaml:
 
-- ``uart-rvc``  the chip's UART-RVC mode: 115200 8N1, 100 Hz, parsed here
+- ``uart-rvc``  the BNO085's UART-RVC mode: 115200 8N1, 100 Hz, parsed here
   (``bno085_rvc``). Roll, pitch, a yaw relative to power-up, acceleration.
 - ``uart-shtp`` SH-2 over UART (3 Mbaud) and ``i2c`` SH-2 over I2C 0x4A/0x4B,
   through ``adafruit_bno08x`` (imported lazily; not installed -> unavailable).
+- ``lsm9ds1-i2c`` the Sense HAT's accelerometer and gyroscope at I2C 0x6A, read with
+  ``smbus2`` and fused here (``lsm9ds1.TiltFilter``). Roll, pitch, acceleration, and a
+  yaw relative to start-up once the gyroscope's offset has been learned at rest.
 
-Which UART mode the chip speaks is decided by its PS0/PS1 pins, not by this
+Which UART mode a BNO085 speaks is decided by its PS0/PS1 pins, not by this
 file. Nothing here falls back from one transport to another.
 
 A reading is a sample younger than ``stale_after_s``. Anything else - no
@@ -41,6 +44,7 @@ from typing import Any
 
 from ...core.simulation import is_simulation_mode
 from ..base import HardwareDriver
+from . import lsm9ds1
 from .bno085_rvc import (
     Matrix,
     RvcParser,
@@ -53,11 +57,12 @@ from .bno085_rvc import (
 
 logger = logging.getLogger(__name__)
 
-TRANSPORTS = ("uart-rvc", "uart-shtp", "i2c")
+TRANSPORTS = ("uart-rvc", "uart-shtp", "i2c", "lsm9ds1-i2c")
 RVC_BAUD = 115200
 SHTP_BAUD = 3000000
 RETRY_S = 2.0  # between attempts to reach a sensor that is not answering
 SILENCE_REOPEN_S = 2.0  # an open port with no valid sample this long is reopened
+BNO085_SILENCE_HINT = "check the PS0/PS1 strapping, wiring and baud"
 
 
 class ImuUnavailable(Exception):
@@ -68,7 +73,7 @@ class ImuUnavailable(Exception):
 class ImuSample:
     roll: float  # degrees, mower axes
     pitch: float
-    yaw: float  # degrees; see ``heading_reference`` - not a compass heading
+    yaw: float | None  # degrees; see ``heading_reference`` - not a compass heading
     accel: tuple[float, float, float] | None  # m/s^2, mower axes
     heading_reference: str
     calibration_status: str | None = None
@@ -177,6 +182,82 @@ class _ShtpSource:
             self._port.close()
 
 
+class _Lsm9ds1Source:
+    """The Sense HAT's LSM9DS1 over I2C: raw rates and specific force, fused here."""
+
+    # Gyroscope-integrated: relative to where the board pointed when its offset was learned.
+    heading_reference = "power_on"
+    silence_hint = "the chip answers but reports no new sample"
+
+    def __init__(self, cfg: ImuConfig, clock: Callable[[], float] = time.monotonic) -> None:
+        try:
+            from smbus2 import SMBus  # type: ignore
+        except Exception as exc:
+            raise ImuUnavailable("smbus2 not installed") from exc
+        node = f"/dev/i2c-{cfg.i2c_bus}"
+        if not os.path.exists(node):
+            raise ImuUnavailable(f"{node} not present")
+        self._addr = cfg.i2c_address
+        self._mounting = cfg.mounting
+        self._clock = clock
+        self._filter = lsm9ds1.TiltFilter()
+        self._last: float | None = None
+        try:
+            self._bus = SMBus(cfg.i2c_bus)
+        except OSError as exc:
+            raise ImuUnavailable(f"{node} cannot be opened ({exc})") from exc
+        try:
+            who = self._bus.read_byte_data(self._addr, lsm9ds1.WHO_AM_I)
+            if who != lsm9ds1.WHO_AM_I_VALUE:
+                raise ImuUnavailable(
+                    f"no LSM9DS1 at 0x{self._addr:02x} on {node} "
+                    f"(WHO_AM_I reads 0x{who:02x}, expected 0x{lsm9ds1.WHO_AM_I_VALUE:02x})"
+                )
+            for register, value in lsm9ds1.SETUP:
+                self._bus.write_byte_data(self._addr, register, value)
+        except ImuUnavailable:
+            self.close()
+            raise
+        except OSError as exc:
+            self.close()
+            raise ImuUnavailable(
+                f"the LSM9DS1 at 0x{self._addr:02x} on {node} does not answer ({exc})"
+            ) from exc
+
+    def poll(self) -> list[ImuSample]:
+        status = self._bus.read_byte_data(self._addr, lsm9ds1.STATUS_REG)
+        if not status & lsm9ds1.STATUS_GYRO_READY:
+            time.sleep(0.002)
+            return []
+        gyro_raw = bytes(self._bus.read_i2c_block_data(self._addr, lsm9ds1.OUT_X_L_G, 6))
+        accel_raw = bytes(self._bus.read_i2c_block_data(self._addr, lsm9ds1.OUT_X_L_XL, 6))
+        now = self._clock()
+        dt = 1.0 / lsm9ds1.ODR_HZ if self._last is None else now - self._last
+        self._last = now
+        gyro, accel = lsm9ds1.decode(gyro_raw, accel_raw)
+        self._filter.update(gyro, accel, dt)
+        up = self._filter.up
+        if up is None:
+            return []  # gravity not seen yet (or the reading is not near 1 g): no angle to give
+        roll, pitch = lsm9ds1.tilt_angles(rotate(self._mounting, up))
+        return [
+            ImuSample(
+                roll,
+                pitch,
+                self._filter.yaw_deg,
+                rotate(self._mounting, tuple(a * lsm9ds1.G_MS2 for a in accel)),  # type: ignore[arg-type]
+                self.heading_reference,
+                "gyro_offset_estimated" if self._filter.bias_known else "gyro_offset_unknown",
+            )
+        ]
+
+    def close(self) -> None:
+        try:
+            self._bus.close()
+        except Exception:
+            pass
+
+
 @dataclass(frozen=True)
 class ImuConfig:
     transport: str | None
@@ -196,12 +277,13 @@ class ImuConfig:
             if transport not in TRANSPORTS:
                 raise ValueError(f"imu.transport {transport!r} is not one of {TRANSPORTS}")
         default_baud = RVC_BAUD if transport == "uart-rvc" else SHTP_BAUD
+        default_address = lsm9ds1.ADDRESS if transport == "lsm9ds1-i2c" else 0x4A
         return cls(
             transport=transport,
             device=cfg.get("device") or None,
             baud=int(cfg.get("baud") or default_baud),
             i2c_bus=int(cfg.get("i2c_bus", 1)),
-            i2c_address=int(cfg.get("i2c_address", 0x4A)),
+            i2c_address=int(cfg.get("i2c_address", default_address)),
             stale_after_s=float(cfg.get("stale_after_s", 0.5)),
             mounting=parse_mounting(cfg.get("mounting")),
         )
@@ -285,6 +367,8 @@ class BNO085Driver(HardwareDriver):
         assert cfg is not None
         if cfg.transport == "uart-rvc":
             return _RvcSource(str(cfg.device), cfg.baud, cfg.mounting)
+        if cfg.transport == "lsm9ds1-i2c":
+            return _Lsm9ds1Source(cfg)
         return _ShtpSource(cfg)
 
     def _close_source(self) -> None:
@@ -314,9 +398,9 @@ class BNO085Driver(HardwareDriver):
                     self._detail = ""
                     self._settled.set()
                 elif self._clock() - last_valid > SILENCE_REOPEN_S:
+                    hint = getattr(self._source, "silence_hint", BNO085_SILENCE_HINT)
                     raise ImuUnavailable(
-                        f"no valid {self._cfg.transport} data from the sensor "  # type: ignore[union-attr]
-                        "(check the PS0/PS1 strapping, wiring and baud)"
+                        f"no valid {self._cfg.transport} data from the sensor ({hint})"  # type: ignore[union-attr]
                     )
             except ImuUnavailable as exc:
                 self._fail(str(exc))
@@ -325,7 +409,7 @@ class BNO085Driver(HardwareDriver):
 
     def _fail(self, detail: str) -> None:
         if detail != self._detail:
-            logger.warning("BNO085 unavailable: %s", detail)
+            logger.warning("IMU unavailable: %s", detail)
         self._detail = detail
         self._settled.set()
         self._close_source()
@@ -393,7 +477,7 @@ class BNO085Driver(HardwareDriver):
         self._last_orientation = {
             "roll": sample.roll,
             "pitch": sample.pitch,
-            # Not a heading: relative to power-up (RVC) or unverified magnetic (SH-2).
+            # Not a heading: relative to power-up (RVC, LSM9DS1) or unverified magnetic (SH-2).
             "yaw": None,
             "yaw_relative": sample.yaw,
             "heading_reference": sample.heading_reference,

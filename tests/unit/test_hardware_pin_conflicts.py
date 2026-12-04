@@ -45,28 +45,57 @@ def test_a_tractor_relay_on_a_halow_pin_is_a_conflict(checker, hardware, gpio):
 def test_the_earlier_placeholder_assignment_fails_the_check(checker, hardware):
     """starter GPIO 5 / blade PTO GPIO 26, as config/tractor.yaml had them."""
     tractor = {"relays": {"starter": {"gpio": 5}, "blade_pto": {"gpio": 26}}}
-    conflicts = checker.find_conflicts(checker.collect_gpio_claims(hardware, tractor))
+    conflicts = checker.remaining_gpio_conflicts(hardware, tractor)
     assert list(conflicts) == [5]
     assert conflicts[5][0] == "spec/hardware.yaml: HaLow card RESET"
 
 
 def test_the_shipped_config_claims_no_gpio_and_lists_both_relays_unassigned(checker, hardware):
     tractor = checker._load_yaml(checker.TRACTOR_YAML)
-    assert checker.find_conflicts(checker.collect_gpio_claims(hardware, tractor)) == {}
+    assert checker.remaining_gpio_conflicts(hardware, tractor) == {}
     assert checker.unassigned_relays(tractor) == ["starter", "blade_pto"]
 
 
 PIN_32 = {32: ["spec/hardware.yaml: ToF Right Interrupt", "spec/hardware.yaml: BNO085 TX"]}
+SENSE_HAT_PINS = {
+    5: ["HaLow card WAKE (GPIO3 is also SCL1)", "Sense HAT I2C1 SCL"],
+    16: ["ToF Right Shutdown", "Sense HAT joystick interrupt (keys-int)"],
+    22: [
+        "HaLow card (halow-dw overlay, per docs/imu-bno085.md)",
+        "Sense HAT ATtiny88 programming reset",
+    ],
+    24: ["HaLow card SPI0 CE0", "Sense HAT ATtiny88 programming chip select"],
+}
 
 
-def test_header_pin_32_is_reported_as_known_and_does_not_fail_the_check(checker, hardware, capsys):
+def test_the_sense_hat_pins_are_reported_as_known_and_do_not_fail_the_check(
+    checker, hardware, capsys
+):
     conflicts = checker.find_conflicts(checker.collect_header_pin_claims(hardware))
-    assert conflicts == PIN_32  # still detected
+    found = {pin: sorted(c.split(": ", 1)[1] for c in roles) for pin, roles in conflicts.items()}
+    # still detected; pin 32 has one role since ruling R24
+    assert found == {pin: sorted(roles) for pin, roles in SENSE_HAT_PINS.items()}
     known, remaining, bad = checker.split_known_pin_conflicts(hardware, conflicts)
-    assert list(known) == [32] and "row 16" in known[32]
+    assert sorted(known) == [5, 16, 22, 24] and all("row 18" in d for d in known.values())
     assert remaining == {} and bad == []
-    assert checker.main() == 0  # CI stays green on the one open decision
-    assert "KNOWN conflict, not failing: header pin 32" in capsys.readouterr().out
+    assert checker.main() == 0  # CI stays green on the open decision
+    out = capsys.readouterr().out
+    assert "KNOWN conflict, not failing: header pin 16" in out
+
+
+@pytest.mark.parametrize("gpio", [3, 8, 23, 25])
+def test_a_relay_on_a_sense_hat_pin_still_fails(checker, hardware, gpio):
+    relay = {"relays": {"blade_pto": {"gpio": gpio}}}
+    conflicts = checker.remaining_gpio_conflicts(hardware, relay)
+    assert list(conflicts) == [gpio]
+    assert "config/tractor.yaml relays.blade_pto" in conflicts[gpio]
+
+
+def test_an_xshut_on_the_sense_hat_joystick_line_is_refused(checker, hardware):
+    """The deployed backend drove GPIO23 low as an XSHUT while the HAT used it as an input."""
+    hwcfg = {"sensors": {"tof_config": {"right_shutdown_gpio": 23}}}
+    problems = checker.cross_check_hardware_config(hardware, hwcfg)
+    assert any("header pin 16" in p and "open conflict" in p for p in problems), problems
 
 
 def test_a_new_conflict_still_fails_beside_the_known_one(checker, hardware, monkeypatch):

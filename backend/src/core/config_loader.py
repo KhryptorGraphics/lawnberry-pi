@@ -220,6 +220,8 @@ class ConfigLoader:
             t = str(imu.get("type")).strip().lower()
             if t in {"bno085", "bno080", "bno085-uart", "bno 085 uart"}:
                 mapped["imu_type"] = "bno085-uart"
+            elif t in {"lsm9ds1", "lsm9ds1-i2c", "sense-hat", "sense hat"}:
+                mapped["imu_type"] = "lsm9ds1-i2c"
             else:
                 mapped["imu_type"] = imu.get("type")
 

@@ -33,6 +33,7 @@ class GPSType(StrEnum):
 
 class IMUType(StrEnum):
     BNO085_UART = "bno085-uart"
+    LSM9DS1_I2C = "lsm9ds1-i2c"  # Raspberry Pi Sense HAT
 
 
 class HardwareConfig(BaseModel):

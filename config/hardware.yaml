@@ -10,21 +10,21 @@ gps:
   uart_device: /dev/ttyAMA0
   baudrate: 115200
 imu:
-  type: BNO085
-  # See docs/imu-bno085.md. NOTHING below has been run against the sensor.
-  # transport: uart-shtp (SH-2 over UART, 3 Mbaud; needs the adafruit_bno08x library)
-  #          | uart-rvc  (the chip's UART-RVC mode, 115200 baud; no library needed)
-  #          | i2c       (SH-2 over I2C 0x4A/0x4B; this Pi has I2C1 switched off)
-  # The chip's PS0/PS1 pins decide which UART mode it speaks; nobody has checked how
-  # this board is strapped. uart-shtp is what spec/hardware.yaml's 3 Mbaud implies.
-  transport: uart-shtp
-  # Only this exact node is opened, and only if it exists. /dev/ttyAMA4 appears once
-  # dtoverlay=uart4-pi5 is in /boot/firmware/config.txt and the Pi has been power cycled.
-  device: /dev/ttyAMA4
-  baud: 3000000          # uart-rvc ignores this unless set to 115200 there
+  # The Raspberry Pi Sense HAT fitted to the Pi 5 (2026-12-04): its LSM9DS1 accelerometer and
+  # gyroscope at I2C 0x6A on bus 1. The HAT's ID EEPROM loads the rpi-sense overlay, which turns
+  # I2C1 on although config.txt has dtparam=i2c_arm=off. See docs/imu-bno085.md, "Sense HAT".
+  type: LSM9DS1
+  # transport: lsm9ds1-i2c (Sense HAT; smbus2, already a dependency)
+  #          | uart-shtp   (BNO085, SH-2 over UART at 3 Mbaud; needs the adafruit_bno08x library)
+  #          | uart-rvc    (BNO085 UART-RVC mode, 115200 baud; no library needed)
+  #          | i2c         (BNO085, SH-2 over I2C 0x4A/0x4B)
+  # The BNO085 on UART4 (/dev/ttyAMA4) is the alternative; it has never been read.
+  transport: lsm9ds1-i2c
+  i2c_bus: 1
+  i2c_address: 0x6A
   stale_after_s: 0.5     # a sample older than this is not a reading
   # Which sensor axis points along each mower axis (x forward, y left, z up).
-  # UNVERIFIED: identity is a placeholder until the owner tilts the mower and checks.
+  # UNVERIFIED: identity is a placeholder until the HAT is on the mower and the owner tilts it.
   mounting: { x: "+x", y: "+y", z: "+z" }
 sensors:
   tof:
@@ -37,8 +37,12 @@ sensors:
     left_address: 0x29
     right_address: 0x30
     ranging_mode: best_accuracy   # options: short|better_accuracy|best_accuracy|long_range|high_speed
-    left_shutdown_gpio: 22       # optional XSHUT pin to assign unique address at boot
-    right_shutdown_gpio: 23
+    # XSHUT pins: none while the Sense HAT is fitted. GPIO23 (pin 16) is the HAT's joystick
+    # interrupt, an input the backend must not drive; spec/hardware.yaml lists the pin as a known
+    # conflict (docs/tractor-platform.md, Open decisions, row 18). No ToF sensor answers on the
+    # bus. Assign both pins again when the ToF pair is fitted.
+    # left_shutdown_gpio: 22
+    # right_shutdown_gpio: 23
     timing_budget_us: 200000     # optional: improve accuracy, adjust if needed
 power_monitor: true
 ina3221:
