@@ -134,6 +134,18 @@ class GPSSensorInterface:
             self.status = SensorStatus.ERROR
             return False
 
+    async def shutdown(self) -> None:
+        """Stop the driver: release the shared NMEA reader (and the port's exclusive lock).
+
+        A throwaway manager must not keep the receiver's reader alive behind the long-lived
+        one's back (audit GPS-04). After it ``read_gps()`` returns ``None``.
+        """
+        self.status = SensorStatus.OFFLINE
+        self.last_reading = None
+        driver = getattr(self, "_driver", None)
+        if driver is not None:
+            await driver.stop()
+
     def fix_status(self) -> dict[str, Any]:
         """fresh / stale / unavailable and the age of the driver's latest fix."""
         getter = getattr(getattr(self, "_driver", None), "fix_status", None)
@@ -756,7 +768,11 @@ class SensorManager:
     async def shutdown(self):
         """Shutdown sensor manager"""
         logger.info("Shutting down sensor manager")
-        # Sensor shutdown logic would go here
+        # The GNSS driver holds a share of the receiver's reader thread and its port: release it.
+        try:
+            await self.gps.shutdown()
+        except Exception as exc:
+            logger.warning("Shutting down the GPS interface failed: %r", exc)
         self.initialized = False
 
     async def generate_telemetry_streams(self) -> list[HardwareTelemetryStream]:
