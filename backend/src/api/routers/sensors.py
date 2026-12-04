@@ -105,9 +105,55 @@ class PowerSummary(BaseModel):
 
 
 @router.get("/dashboard/status", response_model=MowerStatus)
-def dashboard_status():
-    # Placeholder data; will be wired to services later
-    return MowerStatus()
+async def dashboard_status():
+    from ...core.globals import _blade_state, _safety_state
+    from ...core.robot_state_manager import get_robot_state_manager
+    from ...services.blade_service import get_blade_service
+    from ...services.navigation_service import NavigationService
+
+    nav = NavigationService.get_instance()
+    blade_svc = get_blade_service()
+    state = get_robot_state_manager().get_state()
+
+    pos = None
+    if nav.last_position is not None:
+        pos = Position(
+            latitude=nav.last_position.latitude,
+            longitude=nav.last_position.longitude,
+            altitude=nav.last_position.altitude,
+            accuracy=nav.last_position.accuracy,
+        )
+
+    battery = 0.0
+    try:
+        battery = float(state.battery.percentage or 0.0)
+    except Exception:
+        logger.debug("dashboard_status: battery state unavailable", exc_info=True)
+
+    blade_active = bool(_blade_state.get("active", False))
+    try:
+        if getattr(blade_svc, "_initialized", False):
+            driver = getattr(blade_svc, "_driver", None)
+            blade_active = bool(getattr(driver, "_blade_active", False))
+    except Exception:
+        logger.debug("dashboard_status: blade driver state unavailable", exc_info=True)
+
+    nav_mode = "IDLE"
+    try:
+        nav_mode = nav.navigation_state.navigation_mode.value
+    except Exception:
+        logger.debug("dashboard_status: navigation mode unavailable", exc_info=True)
+
+    return MowerStatus(
+        position=pos,
+        battery_percentage=battery,
+        navigation_state=nav_mode,
+        safety_status=SafetyStatus(
+            emergency_stop_active=bool(_safety_state.get("emergency_stop_active", False)),
+        ),
+        blade_active=blade_active,
+        last_updated=datetime.now(UTC),
+    )
 
 
 @router.get("/sensors/health")
