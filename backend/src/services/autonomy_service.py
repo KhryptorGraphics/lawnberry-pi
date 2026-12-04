@@ -12,9 +12,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from fastapi import HTTPException
+
 from ..models.mission import MissionReason, MissionWaypoint
 from ..nav.zone_coverage import waypoints_from_map_config
-from .mission_service import MissionRefused, get_mission_service
+from .mission_service import AI_DRIVER, MissionRefused, get_mission_service
 from .navigation_service import NavigationService
 
 logger = logging.getLogger(__name__)
@@ -136,9 +138,24 @@ class AutonomyService:
         return {"status": "running", "mode": "autonomous", "mission_id": self._mission_id}
 
     async def return_to_base(self) -> dict[str, Any]:
-        """Command the mower to navigate back to its home/dock position."""
+        """Command the mower to navigate back to its home/dock position.
+
+        Refused (HTTP 409) while a mission or the AI loop is driving: it used to replace
+        the running mission's path, which then ended "completed" part-way. The route
+        module is not this service's, so the refusal is raised here.
+        """
+        driver = self._mission_service().driver()
+        if driver is not None:
+            what = "the AI drive loop" if driver == AI_DRIVER else f"mission {driver}"
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot return to base: {what} is driving - stop it first.",
+            )
         nav = NavigationService.get_instance()
-        ok = await nav.return_home()
+        try:
+            ok = await nav.return_home()
+        except MissionRefused as exc:  # no RTK fix or no heading: the start gate's reason
+            return self._rejected(self._mission_id, "idle", exc)
         return {
             "status": "returning" if ok else "error",
             "mode": "return_home" if ok else "idle",

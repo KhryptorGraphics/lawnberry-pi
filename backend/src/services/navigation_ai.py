@@ -99,6 +99,8 @@ class AiDriveMixin:
         self._reset_fix_gate()
         self._ai_holding = False
         self._ai_hold_since = None
+        self._ai_idle_since = None
+        self.ai_stop_reason = None
         self._ai_task = asyncio.create_task(self._ai_inference_loop())
 
         logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
@@ -126,7 +128,9 @@ class AiDriveMixin:
         location features + causal coverage snapshot, apply the prediction, then
         (causally, after applying) mark the just-mowed cell. Every iteration is
         gated by the existing safety checks in ``apply_ai_prediction`` and stops
-        on E-stop / mode change.
+        on E-stop / mode change. A tick that applies no fresh prediction (no frame, a
+        failed inference, low confidence, a hold) commands neutral: the PCA9685 holds
+        its last pulse, so the last command must never outlive the tick that made it.
         """
         from .ai_inference_service import get_ai_inference_service
         from .perimeter_recorder import get_perimeter_recorder
@@ -139,6 +143,7 @@ class AiDriveMixin:
         try:
             while self.navigation_state.navigation_mode == NavigationMode.AI:
                 loop_start = time.perf_counter()
+                applied = drive = False
                 try:
                     if self.authorization_blocker():  # also on ticks with no frame
                         await self._stop_platform()
@@ -167,6 +172,10 @@ class AiDriveMixin:
                     raise
                 except Exception as exc:  # never let one bad tick kill the loop
                     logger.warning("AI inference tick failed: %s", exc)
+                if applied:
+                    self._ai_idle_since = None
+                else:
+                    await self._ai_no_fresh_prediction(held_by_gate=not drive)
 
                 elapsed = time.perf_counter() - loop_start
                 await asyncio.sleep(max(0.0, interval - elapsed))
@@ -176,6 +185,31 @@ class AiDriveMixin:
         finally:
             # However the loop ends: levers neutral, PTO off, throttle idle.
             await self.safe_stop("ai_loop")
+
+    async def _ai_no_fresh_prediction(self, held_by_gate: bool) -> None:
+        """A tick that applied no fresh prediction: neutral levers now, and AI mode ends
+        when such ticks have run for ``ai_no_prediction_stop_s``.
+
+        A hold by the fix gate is not counted: it has its own grace and blade rule
+        (``_ai_may_drive``). Ending AI mode cancels this loop, whose ``finally`` is the
+        safe stop: levers neutral, PTO off, throttle idle. Starting again is the
+        operator's act; ``ai_stop_reason`` (in the navigation status) says why it ended.
+        """
+        await self._stop_platform()
+        now = self._clock()
+        if held_by_gate:
+            self._ai_idle_since = None
+            return
+        if self._ai_idle_since is None:
+            self._ai_idle_since = now
+        if now - self._ai_idle_since < self.ai_no_prediction_stop_s:
+            return
+        self.ai_stop_reason = (
+            f"no usable prediction for {self.ai_no_prediction_stop_s:g} s "
+            "(no camera frame, a failed inference or low confidence)"
+        )
+        logger.error("AI navigation: %s; stopping AI mode.", self.ai_stop_reason)
+        self.halt_for_estop()
 
     async def _ai_may_drive(self) -> bool:
         """The mission fix gate for AI motion: False means no motion this tick.
@@ -275,6 +309,7 @@ class AiDriveMixin:
         # Check confidence threshold
         if prediction.confidence < 0.5:
             logger.warning(f"AI prediction confidence too low: {prediction.confidence:.2f}")
+            await self._stop_platform()  # not applied: never leave the last command standing
             return False
 
         from .tractor_service import get_tractor_service
@@ -301,6 +336,7 @@ class AiDriveMixin:
             # of clamping, and assignment isn't re-validated, so clamp by hand.
             cmd.left_lever = max(-1.0, min(1.0, cmd.left_lever * scale))
             cmd.right_lever = max(-1.0, min(1.0, cmd.right_lever * scale))
+            cmd.blade_engaged = self._blade_now(tractor, cmd.blade_engaged)
             await tractor.apply(cmd)
             return True
 

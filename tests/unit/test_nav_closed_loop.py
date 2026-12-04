@@ -254,6 +254,8 @@ async def test_with_only_a_relative_imu_the_operator_drives_forward_then_the_mis
 
 
 async def test_without_an_imu_a_mission_that_has_to_turn_pauses_and_does_not_guess(world):
+    """A GPS course ends with a turn on the spot, so the mission pauses BEFORE the pivot
+    (review 5: pivot turns) and says an IMU heading is needed; it never turns blind."""
     mower = world.build(imu="off", heading=300.0)
     await mower.hand_drive(8.0, 0.5, 0.5)
     assert world.nav.fix_blocker() is None  # a course is enough to START
@@ -262,8 +264,8 @@ async def test_without_an_imu_a_mission_that_has_to_turn_pauses_and_does_not_gue
     assert await _run_to_end(world, mission.id) == "paused"
     assert status.status == "paused" and status.pause_reason == "heading_unavailable"
     await world.bus.assert_safe()  # levers neutral, blade off
-    assert world.nav.navigation_state.heading is None
-    assert "Drive the mower forward" in status.reason_detail
+    assert "turn on the spot" in status.reason_detail
+    assert "IMU heading is needed" in status.reason_detail
 
 
 async def test_no_heading_at_all_means_the_mission_is_refused_with_what_to_do(world):

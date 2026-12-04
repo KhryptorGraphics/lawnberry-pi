@@ -80,6 +80,28 @@ vi.mock('@/components/MissionWaypointList.vue', () => ({
   },
 }))
 
+// The map is Leaflet's business; these tests read what the view hands it.
+vi.mock('@/components/mission/MissionMap.vue', () => ({
+  default: {
+    name: 'MissionMap',
+    props: ['waypoints', 'mowerPosition', 'followMower', 'plannedPath'],
+    template: '<div class="mission-map-stub" />',
+  },
+}))
+
+// The telemetry socket: tests push position blocks through the handlers the view subscribes.
+const socketHandlers = new Map<string, (payload: unknown) => void>()
+vi.mock('@/services/websocket', () => ({
+  useWebSocket: () => ({
+    connect: vi.fn(async () => undefined),
+    disconnect: vi.fn(),
+    subscribe: vi.fn((topic: string, handler: (payload: unknown) => void) => {
+      socketHandlers.set(topic, handler)
+    }),
+    unsubscribe: vi.fn(),
+  }),
+}))
+
 const mockedApi = apiService as unknown as {
   get: ReturnType<typeof vi.fn>
   post: ReturnType<typeof vi.fn>
@@ -144,6 +166,30 @@ describe('MissionPlannerView.vue', () => {
     await createButton.trigger('click')
 
     expect(createMissionSpy).toHaveBeenCalledWith('Test Mission')
+  })
+
+  describe('GPS accuracy', () => {
+    async function showPosition(accuracy: unknown) {
+      const wrapper = mount(MissionPlannerView)
+      await flushPromises()
+      const position: Record<string, unknown> = { latitude: 40.0, longitude: -75.0 }
+      if (accuracy !== undefined) position.accuracy = accuracy
+      socketHandlers.get('telemetry.navigation')!({ position })
+      await flushPromises()
+      return wrapper
+    }
+
+    it.each([null, undefined, '', 'n/a'])('shows %s as unknown, never 0 m', async (accuracy) => {
+      const wrapper = await showPosition(accuracy)
+      const text = wrapper.get('[data-testid="gps-accuracy"]').text()
+      expect(text).toContain('unknown')
+      expect(text).not.toContain('0 m')
+    })
+
+    it('shows a reported accuracy in metres, a real 0 included', async () => {
+      expect((await showPosition(0.03)).get('[data-testid="gps-accuracy"]').text()).toContain('0.03 m')
+      expect((await showPosition(0)).get('[data-testid="gps-accuracy"]').text()).toContain('0.00 m')
+    })
   })
 
   describe('with a mission on the mower', () => {

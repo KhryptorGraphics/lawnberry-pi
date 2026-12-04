@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from shapely.geometry import Polygon  # type: ignore
 
 from ..models import Geofence, LatLng
+from .fence_limits import fence_margin_m
 
 
 @dataclass(frozen=True)
@@ -80,11 +81,15 @@ def contains(shape: GeofenceShape, point: LatLng, use_buffer: bool = True) -> bo
 class Containment:
     """Where the mower may be while it drives itself: checked on every drive tick.
 
-    Inside the union of the saved boundary polygons shrunk by ``margin_m`` (so a breach
-    is caught, and the mower stopped, while it is still that far inside the line) and
-    outside every exclusion zone as drawn. Built once per run; a check is one
-    point-in-polygon test. Without a usable boundary it cannot be built: nothing is
-    driven unchecked.
+    Inside the union of the saved boundary polygons and at least the margin from its
+    edge (so a breach is caught, and the mower stopped, while it is still that far
+    inside the line), and at least the same margin outside every exclusion zone. The
+    margin in force is ``margin_m`` plus the distance covered in ``reaction_s`` at the
+    commanded ground speed (``fence_limits.fence_margin_m``). Built once per run; a
+    check is a few point-to-polygon distances. Without a usable boundary it cannot be
+    built: nothing is driven unchecked.
+
+    The position is the GPS antenna's: how far the deck reaches past it is NOT modelled.
     """
 
     def __init__(
@@ -92,6 +97,7 @@ class Containment:
         boundaries: Sequence[Sequence[LatLng]],
         exclusions: Sequence[Sequence[LatLng]],
         margin_m: float,
+        reaction_s: float = 0.0,
     ) -> None:
         from shapely.geometry import Polygon  # type: ignore
         from shapely.ops import unary_union  # type: ignore
@@ -101,6 +107,7 @@ class Containment:
             raise ValueError("no usable mowing boundary")
         self._olat, self._olon = rings[0][0].latitude, rings[0][0].longitude
         self.margin_m = max(0.0, float(margin_m))
+        self.reaction_s = max(0.0, float(reaction_s))
 
         def _poly(points: Sequence[LatLng]):
             poly = Polygon(
@@ -108,24 +115,28 @@ class Containment:
             )
             return poly if poly.is_valid else poly.buffer(0)
 
-        self._allowed = unary_union([_poly(b) for b in rings]).buffer(-self.margin_m)
-        if self._allowed.is_empty:
+        self._yard = unary_union([_poly(b) for b in rings])
+        if self._yard.buffer(-self.margin_m).is_empty:
             raise ValueError(f"the mowing boundary is narrower than its {self.margin_m:g} m margin")
         self._excluded = [_poly(z) for z in exclusions if len(z) >= 3]
 
-    def breach(self, lat: float, lon: float) -> str | None:
-        """Why this position is out of bounds; None while it is inside."""
+    def breach(self, lat: float, lon: float, speed_mps: float = 0.0) -> str | None:
+        """Why this position is out of bounds at this commanded speed; None while inside."""
         from shapely.geometry import Point as SPoint  # type: ignore
 
+        margin = fence_margin_m(self.margin_m, speed_mps, self.reaction_s)
         point = SPoint(_to_xy(lat, lon, self._olat, self._olon))
-        if not self._allowed.covers(point):
+        if not self._yard.covers(point) or self._yard.boundary.distance(point) < margin:
             return (
                 "outside the mowing boundary"
-                if self.margin_m == 0.0
-                else f"within {self.margin_m:g} m of the mowing boundary or outside it"
+                if margin == 0.0
+                else f"within {round(margin, 2):g} m of the mowing boundary or outside it"
             )
-        if any(zone.intersects(point) for zone in self._excluded):
-            return "inside an exclusion zone"
+        for zone in self._excluded:
+            if zone.intersects(point):
+                return "inside an exclusion zone"
+            if zone.distance(point) < margin:
+                return f"within {round(margin, 2):g} m of an exclusion zone"
         return None
 
 
@@ -140,8 +151,9 @@ def transit_blocker(
 
     The whole segment must lie inside the union of the boundary polygons shrunk by
     ``margin_m`` (never enlarged: a buffer outwards would add allowed area) and must
-    not touch any exclusion zone. ``margin_m`` is the per-tick containment margin, so a
-    mission the start check accepts is not one the drive loop will latch on.
+    stay ``margin_m`` clear of every exclusion zone. ``margin_m`` is the per-tick
+    containment margin at the speed the leg is driven at, so a mission the start check
+    accepts is not one the drive loop will latch on.
     """
     from shapely.geometry import LineString, Polygon  # type: ignore
     from shapely.geometry import Point as SPoint
@@ -165,12 +177,19 @@ def transit_blocker(
         if margin_m > 0:
             return (
                 "the transit to the saved waypoint leaves the mowing boundary "
-                f"or comes within {margin_m:g} m of it"
+                f"or comes within {round(margin_m, 2):g} m of it"
             )
         return "the transit to the saved waypoint leaves the mowing boundary"
     for zone in exclusions:
-        if len(zone) >= 3 and _poly(zone).intersects(path):
+        if len(zone) < 3:
+            continue
+        if _poly(zone).intersects(path):
             return "the transit to the saved waypoint crosses an exclusion zone"
+        if _poly(zone).distance(path) < margin_m:
+            return (
+                "the transit to the saved waypoint comes within "
+                f"{round(margin_m, 2):g} m of an exclusion zone"
+            )
     return None
 
 

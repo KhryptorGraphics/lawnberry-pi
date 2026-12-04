@@ -95,13 +95,16 @@ been checked on the mower.
 
 The offset is dropped when the IMU may have restarted: samples stop for `heading_imu_gap_s`,
 the reference string changes, or the yaw jumps faster than a mower can turn. It ages (the
-reported uncertainty grows with assumed gyro drift) and expires without a course refresh:
-after `heading_offset_max_age_s` (300 s) of time, or `heading_offset_max_age_moving_s`
-(60 s) of commanded driving, whichever comes first. Review 4 (`sim6_drift.py`) ran 1–6°/min
-of gyro drift: at 300 s that is 5–30° of heading error and 5–32 m of cross-track; at 60 s
-it is 1–6°. Standing still does not count towards the 60 s, so a mower parked for minutes
-can still start; a mission that drives straight on RTK fixed refreshes the offset about
-every second and never reaches it.
+reported uncertainty grows with the assumed gyro drift, `heading_imu_drift_deg_per_min`,
+6°/min) and expires after `heading_offset_max_age_s` (60 s) without a course refresh,
+standing or driving alike. Review 4 (`sim6_drift.py`) ran 1–6°/min of gyro drift: at 300 s
+that is 5–30° of heading error and 5–32 m of cross-track; at 60 s it is 1–6°. Review 5
+(`r4b_drift.py`, `r4c_parked_start.py`) found that the gyro drifts while parked too: with
+the old 1°/min assumption and a separate driving-time expiry, an IMU parked four minutes
+at 6°/min was 24° off while 4.1° was reported, and a mission started on it. A mower parked
+for more than a minute therefore needs a short straight run by hand before a mission
+starts; a mission that drives straight on RTK fixed refreshes the offset about every
+second and never reaches the expiry.
 
 Every fix of one straight run re-measures the same chord from the same first point, so
 those samples are not independent. The offset's uncertainty is never reported better than
@@ -157,14 +160,13 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `heading_imu_gap_s` | 2.0 | Silence this long may be a restart, which re-zeroes `yaw_relative`. |
 | `heading_imu_max_rate_dps` | 180.0 | Assumed upper bound of a zero-turn pivot. Faster is a reset, not a turn. |
 | `heading_imu_absolute_sigma_deg` | 2.0 | Uncertainty reported for `imu_absolute`. |
-| `heading_imu_drift_deg_per_min` | 1.0 | Assumed gyro drift; widens the reported uncertainty with offset age. |
+| `heading_imu_drift_deg_per_min` | 6.0 | Assumed gyro drift; widens the reported uncertainty with offset age. The pessimistic end of the measured 1–6°/min: at 1, a parked IMU drifting 6 was reported four times better than it was. |
 | `heading_yaw_sign` | 0 | 0 = learn the IMU's turn direction from GPS. |
 | `heading_pair_max_dt_s` | 0.7 | A course and an IMU sample further apart are not paired. Several periods of the 5 Hz feed. |
 | `heading_sign_min_turn_deg` / `max` | 30 / 150 | A smaller turn is within noise; near 180° the direction is ambiguous. |
 | `heading_offset_min_samples` | 3 | One pair is not an offset. |
 | `heading_offset_window_s` | 60.0 | Samples older than this leave the mean. |
-| `heading_offset_max_age_s` | 300.0 | At the assumed 1°/min drift, five minutes without a straight run is 5°: the course error limit. |
-| `heading_offset_max_age_moving_s` | 60.0 | Driving without a course refresh. Measured drift of 1–6°/min gives 1–6° here against 5–30° at 300 s. |
+| `heading_offset_max_age_s` | 60.0 | Without a course refresh the offset expires, standing or driving. 1–6°/min of drift is 1–6° here (5–30° at the old 300 s). The old `heading_offset_max_age_moving_s` is gone: standing time counts the same. |
 | `heading_offset_disagree_deg` | 20.0 | A course this far from the fused heading is an outlier. |
 | `heading_offset_reject_limit` | 3 | This many outliers in a row drop the offset. |
 
@@ -177,8 +179,11 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `position_max_age_s` | 2.0 | Likewise a GPS fix. |
 | `autonomy_min_fix` | `rtk_fixed` | The fix type a mission and AI mode need. `rtk_float` is the only relaxation. Anything else (DGPS, single, none, unknown) is a missing position whatever accuracy it reports. |
 | `position_max_accuracy_m` | 2.0 | A fix reporting worse accuracy is missing. Overridden by a saved GPS policy. Capped at 2.0 m in code for both. |
-| `geofence_margin_m` | 0.5 | Per-tick containment margin inside the saved boundary. |
-| `hold_blade_off_s` | 3.0 | A neutral hold this long also disengages the blade. |
+| `geofence_margin_m` | 0.5 | Containment margin of a mower that stands still: inside the saved boundary and outside every exclusion zone. |
+| `geofence_reaction_s` | 1.0 | ASSUMED time from the stop command to standstill. The margin in force is `geofence_margin_m` plus the distance covered in this time at the commanded ground speed. |
+| `hold_blade_off_s` | 6.0 | A neutral hold this long also disengages the blade. Longer than the shortest hold there is (`fix_holdoff_s`, 3 s, after any blip). |
+| `blade_reengage_delay_s` | 1.0 | A blade that is off comes back only after this much accepted lever motion. |
+| `ai_no_prediction_stop_s` | 2.0 | AI loop: ticks without a fresh prediction command neutral; a run of them this long ends AI mode. |
 | `sensor_loss_grace_s` | 2.0 | Lost time (added up over the window) before the mission pauses. For the position, overridden by a saved GPS policy. |
 | `fix_holdoff_s` | 3.0 | After a loss the fix must stay good this long before motion resumes. |
 | `fix_loss_window_s` | 30.0 | Sliding window for the lost time (at least three times the grace in force). |
@@ -207,10 +212,18 @@ their source (`fix_limits.source`: `policy` or `config`).
 
 Note that the policy's own default for `max_fix_age_s` is 10 s: saving a policy without
 changing it lengthens the position hold from 2 s to 10 s (up to 120 s). The levers are
-neutral for the whole hold, and after `hold_blade_off_s` (3 s) the blade is disengaged
-too. Three seconds is longer than a one-epoch GPS dropout, so a blip does not cycle the
-PTO clutch. Nothing re-engages it during the hold: the mission's own waypoint rule does
-on the first tick that drives again.
+neutral for the whole hold, and after `hold_blade_off_s` (6 s) the blade is disengaged
+too. Every loss, however short, holds the levers for at least `fix_holdoff_s` (3 s): with
+the old 3 s blade limit a 0.2 s blip dropped the blade at +3.1 s and engaged it again in
+the tick the levers moved (review 5, `r1c_timeline.py`). Six seconds keeps the PTO clutch
+on through a blip. Nothing re-engages the blade during the hold; once driving again the
+waypoint rule does, after `blade_reengage_delay_s` (1 s) of accepted lever motion, never
+in the tick the mower moves off.
+
+A GGA with quality 0 (no coordinates) is the receiver saying it has no position. The fix
+type is taken from every fresh sample, so such a sample makes the position missing at
+once: it used to leave the last RTK-fixed position standing for its 2 s age limit, and a
+mission drove 1.9 s (0.86 m) on it (review 5, `r1f_nmea_nofix.py`).
 
 ### Reported accuracy
 
@@ -221,6 +234,11 @@ as the accuracy of a non-RTK fix, which made a single-point fix look like 0.6–
 `assumed_rtk` (0.03 m fixed / 0.20 m float: typical values, not measurements) or
 `unknown`. Position payloads carry `accuracy_source`; an unknown accuracy is `null`,
 never 0, and the WebSocket hub no longer tops it (or `rtk_status`) up from the last fix.
+The simulated sources follow the same rule: the SIM GPS driver reports RTK fixed at the
+feed's assumed 0.03 m (`assumed_rtk`) and a non-RTK fix as `null` (`unknown`), and the
+SIM debug position (`POST /api/v2/debug/gps/inject`) reports an injection without an
+accuracy as `null`, not 5 m. The mission planner shows an unknown accuracy as "unknown",
+never "0 m", and draws no accuracy circle for it.
 
 `GPSDegradationMonitor` still exists and still only changes the `navigation_mode` status
 label. The mission gate does not depend on it.
@@ -228,34 +246,70 @@ label. The mission gate does not depend on it.
 ## The fence, every tick
 
 `mission_path_blocker` checks the planned legs at a start and a resume. While driving,
-both the mission loop and the AI loop now check the current RTK position on every tick
-(`nav/geofence_validator.Containment`): it must be inside the saved boundary shrunk by
-`geofence_margin_m` (0.5 m) and outside every exclusion zone as drawn. A breach latches
-the shared E-stop through the normal path (`trigger_emergency_stop("geofence: ...")`):
-levers neutral, blade off, throttle idle, mission paused with reason `geofence`. It is not
-a soft pause; the operator clears the latch and moves the mower back inside before a
-resume is accepted.
+both the mission loop and the AI loop check the current RTK position on every tick
+(`nav/geofence_validator.Containment`): it must be inside the saved boundary and at least
+the margin in force from its edge, and at least the same margin outside every exclusion
+zone (review 5, `r2_fence.py`: a position 0.01 m outside a flower bed used to pass). A
+breach latches the shared E-stop through the normal path
+(`trigger_emergency_stop("geofence: ...")`): levers neutral, blade off, throttle idle,
+mission paused with reason `geofence`. It is not a soft pause; the operator clears the
+latch and moves the mower back inside before a resume is accepted.
 
-- The margin is half a metre because the stop must land before the line: one 5 Hz tick at
-  full speed is 0.16 m, and the deck reaches about half a metre past the antenna.
-- The start and resume checks use the same shrunk boundary, so an accepted mission is not
-  one the loop will latch on. A waypoint or a parked mower within the margin is refused
-  (409 `geofence`).
-- `coverage_planner.plan_coverage` keeps its passes 1.0 m (`EDGE_INSET_M`: the margin
-  plus the 0.5 m waypoint tolerance) inside the boundary and off every exclusion zone.
-  Without that, every mission generated from the map ran to the edge and was refused at
-  start. The inset is in the planner itself, so the coverage preview still shows the path
-  the mission drives. A strip 1 m wide along the boundary is therefore not mowed; a zone
-  narrower than 2 m yields no path.
+- **The margin in force** is `geofence_margin_m` (0.5 m) plus the distance covered in
+  `geofence_reaction_s` (1.0 s, ASSUMED) at the ground speed the levers command: 0.5 m
+  standing or pivoting, 0.9 m at the coverage speed of 0.4 m/s, 1.3 m at the full
+  0.8 m/s. With a fixed 0.5 m and 1–1.5 s of lever lag the stopped antenna ended up to
+  0.55 m past the line (review 5, `r2b_breach.py`). One helper
+  (`nav/fence_limits.FenceLimits`) gives every check the same figure.
+- The start and resume checks use the margin at each leg's own speed, so an accepted
+  mission is not one the loop will latch on. A leg, a waypoint or a parked mower within it
+  is refused (409 `geofence`), the detail naming the boundary or the exclusion zone.
+- The position is the GPS antenna's. How far the deck reaches past it is not modelled.
 - The fence is read once per run. A map edited while the mower drives applies from the
   next start or resume.
-- No saved boundary: a mission is refused at start as before, and AI mode is now refused
-  too. `go_to_waypoint`, `execute_mission` and `_ai_inference_loop` called directly, past
+- No saved boundary: a mission is refused at start, and AI mode is refused too.
+  `go_to_waypoint`, `execute_mission` and `_ai_inference_loop` called directly, past
   those two entry points and without a map, run unfenced (an error is logged); only older
   unit tests do that.
 - The fence sees only the **reported** position. A wrong heading drives the mower to the
   margin and stops it there. A position error that stays inside the fence is invisible to
   it: that case is caught by requiring RTK, not by the fence.
+
+## Coverage missions from the map
+
+`nav/coverage_planner.plan_zones` (used by `zone_coverage.waypoints_from_map_config` and
+the coverage preview) plans one path over the selected boundary zones. Review 5
+(`r3b_coverage_drive.py`) found plain rectangles latching the E-stop by themselves: the
+row-end turns were arcs that swung the antenna 0.5 m past the pass line onto the margin,
+and with lever lag the mower overran its waypoints.
+
+- **Inset.** Passes stay `FenceLimits.coverage_inset_m` inside the boundary and off every
+  exclusion zone: the margin at coverage speed plus the worst turn overshoot simulated
+  for the turn in use, 0.9 + 0.2 = 1.1 m with pivots (1.6 m with arcs). A strip that wide
+  along the boundary is not mowed; a zone narrower than twice the inset is refused,
+  naming it (`Zone 'x' is too narrow to mow ...`).
+- **Turns.** `coverage_turn: pivot` (default): a heading change above `pivot_enter_deg`
+  (25°) is made on the spot, the levers counter-rotating at most `pivot_lever` (0.3),
+  until the error is under `pivot_exit_deg` (6°). No ground speed, so no room towards the
+  fence is needed. A pivot needs an IMU heading (`imu_fused` / `imu_absolute`): a GPS
+  course ends with the pivot, so on a GPS-only heading the mission stops and pauses
+  `heading_unavailable` before the turn, saying so. Every leg slows towards its waypoint
+  (at most distance / `approach_slowdown_s`, never under `approach_min_speed_mps`), and a
+  waypoint counts as reached within 0.2 m with pivots (0.5 m with arcs).
+- **Joins.** Passes are mowed in serpentine order. A join that would leave the mowable
+  region (the boundary less the inset, less every exclusion zone grown by it) is routed
+  inside it round the obstacle (`nav/coverage_route.TransitRouter`, a shortest path whose
+  corners keep the arrival radius clear), with the blade off. So is the way to the first
+  pass and every join longer than two pass spacings. A flower bed, an L-shaped lawn and
+  two lawns joined by grass are one mission.
+- **Refusals.** When a part cannot be reached without leaving that region (two lawns that
+  do not touch, a lawn split by a bed), the plan is refused with the operator's next step:
+  `Zone 'b' cannot be reached from zone 'a' without leaving the mowing boundary ... Mow it
+  as a separate job, or redraw the map so the parts connect.` The coverage start returns
+  `status: rejected` with that detail; nothing moves.
+- Closed-loop simulations on `tests/unit/nav_rig5.py` (lever lag 0–1.5 s) complete these
+  plans without a latch and keep the antenna more than the standing margin inside the
+  boundary and off a bed (`tests/unit/test_coverage_mission.py`). They are simulations.
 
 ## What a mission and AI mode do
 
@@ -272,7 +326,17 @@ resume is accepted.
   never mowed as zones instead.
 - **AI mode** uses the same gate. It is refused without a fix. A loss holds neutral; a
   loss that reaches the grace ends AI mode. A direct `apply_ai_prediction` without a fix
-  is not applied. Stops are never gated.
+  is not applied. Stops are never gated. A tick that applies no fresh prediction (no
+  camera frame, a failed inference, low confidence) commands neutral: the PCA9685 holds
+  its last pulse, and the loop used to leave the last lever command standing (review 5,
+  `r1d_ai_noframe.py`: 15 s, 7.3 m, blade on). A run of such ticks lasting
+  `ai_no_prediction_stop_s` (2 s) ends AI mode; `ai_stop_reason` in the navigation status
+  says why.
+- **Return to base** is refused while a mission or the AI loop drives (409: it used to
+  replace the running mission's path, which then ended "completed" part-way), and refused
+  without the fix a mission start needs (`status: rejected`, `position_unavailable` /
+  `heading_unavailable`): a path planned from a single-point or float fix is planned from
+  the wrong place.
 
 ## What the operator sees and does
 
@@ -290,12 +354,15 @@ refilled from the last good one.
 | `GPS is not RTK` / `GPS is RTK float, not fixed` | Wait for RTK fixed; check the NTRIP corrections. |
 | `the GPS fix is ..., not RTK fixed: driving itself needs RTK` | The position gate. Wait for RTK fixed. |
 | `not moving as commanded` | The mower is stuck or slipping, or far slower than the levers ask. |
-| `heading is too uncertain` / `N s of driving without a GPS course` | Drive straight forward on RTK fixed again. |
+| `heading is too uncertain` / `the IMU offset has gone N s without a GPS course` | Drive straight forward on RTK fixed again. |
 | E-stop latched, mission paused `geofence` | The mower reached the boundary margin or an exclusion zone. Find out why (heading, map), move it back inside by hand, clear the E-stop, resume. |
 | `GPS accuracy ... would need N m of straight travel` | The fix is too poor for a course. Wait for a better one. |
 | `the mower turned since its heading was last measured` | Drive straight forward again. |
 | `the IMU went silent` / `yaw jumped` / `reference changed` | The offset was dropped. Drive straight forward again. |
 | mission paused, `heading_unavailable` / `position_unavailable` | Fix the cause above, then press resume. |
+| mission paused, `the next leg needs a turn on the spot and the heading in use (gps_course) would not survive it` | The mission needs an IMU heading to pivot. Drive straight, turn, drive straight again by hand so the IMU offset is learned, then resume. |
+| coverage start rejected, `Zone ... is too narrow to mow` / `... cannot be reached from ...` | Mow the zones as separate jobs, or redraw the map so the parts connect with room to drive. |
+| AI mode ended, `ai_stop_reason: no usable prediction for 2 s ...` | Check the camera and the model; start AI mode again. |
 
 ## The sensor feed
 
@@ -307,8 +374,9 @@ carries the obstacle sensors); a sample seen twice is ignored.
 
 ## Not done, not verified
 
-- Nothing has been driven. Sign conventions, the hold time, the pivot rate bound and the
-  drift figure are assumptions.
+- Nothing has been driven. Sign conventions, the hold time, the pivot rate bound, the
+  drift figure, `geofence_reaction_s`, the turn overshoots and the pivot settings are
+  assumptions.
 - The steering sign in `go_to_waypoint` was corrected in this work (a target clockwise of
   the heading now speeds up the left lever). The closed-loop simulation converges with
   it; the mower has not confirmed it.

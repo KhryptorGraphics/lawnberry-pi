@@ -5,6 +5,7 @@ Moved unchanged out of ``navigation_service.py``; the methods run on NavigationS
 
 import asyncio
 import logging
+import math
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,9 @@ from ..safety.estop_handler import (
 from .navigation_support import EngineNotRunning
 
 logger = logging.getLogger(__name__)
+
+# Heading sources that stay valid through a turn on the spot (nav/heading_estimator.py).
+PIVOT_HEADINGS = ("imu_fused", "imu_absolute")
 
 
 class MissionDriveMixin:
@@ -43,17 +47,38 @@ class MissionDriveMixin:
             [[LatLng(latitude=lat, longitude=lng) for lat, lng in ring] for ring in rings]
             for rings in load_zone_rings()
         )
-        return Containment(boundaries, exclusions, self.geofence_margin_m)
+        return Containment(boundaries, exclusions, self.fence.margin_m, self.fence.reaction_s)
+
+    def _leg_speed(self, waypoint: Any) -> float:
+        """Ground speed (m/s) a leg to ``waypoint`` is driven at: its speed percentage."""
+        speed = getattr(waypoint, "speed", None)
+        if not isinstance(speed, int):
+            return self.cruise_speed
+        return max(0.1, min(self.max_speed, speed / 100.0 * self.max_speed))
+
+    def _commanded_ground_speed(self) -> float:
+        """Ground speed (m/s) the levers command now: their signed mean, so a pivot is 0.
+
+        An unreadable lever state is taken as full speed: the larger margin.
+        """
+        from .tractor_service import get_tractor_service
+
+        try:
+            state = get_tractor_service().state
+            return abs(state.left_lever + state.right_lever) / 2.0 * self.max_speed
+        except Exception:
+            return self.max_speed
 
     async def _geofence_breach(self) -> bool:
         """One drive tick of containment: latch the E-stop on a breach. True when latched.
 
         The current (RTK, fresh: the fix gate ran first) position must be inside the
-        saved boundary less ``geofence_margin_m`` and outside every exclusion zone. A
-        breach is not a soft pause: the shared E-stop latches (levers neutral, blade off,
-        throttle idle), which parks the mission with reason ``geofence``. The latch
-        cancels the calling task, so the stop runs in its own task and the cancellation
-        is re-raised after it.
+        saved boundary and clear of every exclusion zone by the margin in force:
+        ``geofence_margin_m`` plus the distance covered in ``geofence_reaction_s`` at
+        the ground speed the levers command. A breach is not a soft pause: the shared
+        E-stop latches (levers neutral, blade off, throttle idle), which parks the
+        mission with reason ``geofence``. The latch cancels the calling task, so the
+        stop runs in its own task and the cancellation is re-raised after it.
 
         ponytail: with no fence loaded there is no check. ``MissionService`` refuses a
         mission without a boundary and ``start_ai_navigation`` refuses AI mode, so only a
@@ -67,7 +92,7 @@ class MissionDriveMixin:
             why = (
                 "at an unknown position"
                 if here is None
-                else fence.breach(here.latitude, here.longitude)
+                else fence.breach(here.latitude, here.longitude, self._commanded_ground_speed())
             )
         except Exception as exc:
             why = f"where the boundary could not be checked ({exc})"
@@ -81,7 +106,8 @@ class MissionDriveMixin:
         """Disengage the blade once a neutral hold has lasted ``hold_blade_off_s``.
 
         Returns the hold start still to watch (None once the blade has been dropped).
-        Nothing re-engages it here: the mission's own waypoint rule does, with motion.
+        Nothing re-engages it here: the waypoint rule does, once the mower has been
+        moving again for ``blade_reengage_delay_s`` (``_blade_now``).
         """
         if held_since is None or self._clock() - held_since < self.hold_blade_off_s:
             return held_since
@@ -95,16 +121,35 @@ class MissionDriveMixin:
             await tractor.engage_blade(False, source="navigation")
         return None
 
+    def _blade_now(self, tractor: Any, wanted: bool) -> bool:
+        """Whether this drive tick commands the blade on.
+
+        A blade that is already on stays on (a short hold does not cycle the clutch).
+        One that is off is switched on only after ``blade_reengage_delay_s`` of lever
+        motion the tractor accepted, so never in the tick the mower starts to move.
+        """
+        now = self._clock()
+        if not tractor.state.moving:
+            self._moving_since = None
+        elif self._moving_since is None:
+            self._moving_since = now
+        if not wanted:
+            return False
+        if tractor.state.blade_engaged:
+            return True
+        since = self._moving_since
+        return since is not None and now - since >= self.blade_reengage_delay_s
+
     def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
         """Why a mission may not be driven from waypoint ``index`` on; None when it may.
 
         Used for a start (index 0) and a resume (the saved index). The mower
         can be anywhere (it was stopped, perhaps moved by hand), so the straight
         leg from where it is now to waypoint ``index``, and every leg after it,
-        is checked against the operator's saved boundary (less the containment
-        margin the drive loop enforces every tick) and exclusion zones before
-        anything moves. Anything that prevents the check is itself a reason to
-        refuse: never drive unchecked.
+        is checked against the operator's saved boundary and exclusion zones,
+        each with the containment margin the drive loop enforces every tick at
+        that leg's speed, before anything moves. Anything that prevents the check
+        is itself a reason to refuse: never drive unchecked.
         """
         if not mission.waypoints:
             return None  # nothing to drive
@@ -133,9 +178,8 @@ class MissionDriveMixin:
                 LatLng(latitude=wp.lat, longitude=wp.lon) for wp in mission.waypoints[index:]
             ]
             for leg, (start, end) in enumerate(zip(points, points[1:], strict=False)):
-                blocker = transit_blocker(
-                    boundaries, exclusions, start, end, self.geofence_margin_m
-                )
+                margin = self.fence.margin_at(self._leg_speed(mission.waypoints[index + leg]))
+                blocker = transit_blocker(boundaries, exclusions, start, end, margin)
                 if blocker is None:
                     continue
                 if leg == 0:
@@ -267,6 +311,7 @@ class MissionDriveMixin:
         # blade_engaged field; there is no other blade actuator.
         holding = False
         held_since: float | None = None
+        pivoting = False
         while True:
             # Check for interruptions (pause/abort)
             if mission_id:
@@ -344,17 +389,22 @@ class MissionDriveMixin:
                 -1.0, min(1.0, heading_error / 45.0)
             )  # Normalize error to [-1, 1] over a 90 degree arc
 
-            # Set speed (scale by waypoint speed preference when provided)
-            base_speed = self.cruise_speed
-            try:
-                if hasattr(waypoint, "speed") and isinstance(waypoint.speed, int):
-                    base_speed = max(
-                        0.1, min(self.max_speed, (waypoint.speed / 100.0) * self.max_speed)
-                    )
-            except Exception:
-                base_speed = self.cruise_speed
+            # A large heading change (a row end, the start of a transit): turn on the
+            # spot before driving on, so the turn needs no room towards the fence.
+            pivoting = self.fence.turn == "pivot" and abs(heading_error) > (
+                self.pivot_exit_deg if pivoting else self.pivot_enter_deg
+            )
+            if pivoting and not self._heading_survives_a_pivot():
+                await self._pause_for_turn(mission_id, mission_service)
+                return
 
-            forward_speed = base_speed
+            # Set speed (scale by waypoint speed preference when provided), slowing
+            # towards the waypoint so the lagging wheels do not carry the mower past it.
+            base_speed = self._leg_speed(waypoint)
+            forward_speed = min(
+                base_speed,
+                max(self.approach_min_speed, distance_to_target / self.approach_slowdown_s),
+            )
             if abs(heading_error) > 30:
                 forward_speed *= 0.5  # Slow down for sharp turns
 
@@ -372,6 +422,14 @@ class MissionDriveMixin:
             # sign would turn away from the target and spin the mower in place.
             left_speed = forward_speed * (1 + turn_effort)
             right_speed = forward_speed * (1 - turn_effort)
+            if pivoting:
+                # Counter-rotate: no ground speed. Proportional, so the lagging wheels
+                # settle on the bearing; never under 0.1 lever (a real lever's dead band).
+                lever = max(
+                    0.1, min(self.pivot_lever, abs(heading_error) / 90.0 * self.pivot_lever)
+                )
+                left_speed = math.copysign(lever * self.max_speed, heading_error)
+                right_speed = -left_speed
 
             # Clamp speeds
             left_speed = max(-self.max_speed, min(self.max_speed, left_speed))
@@ -387,7 +445,9 @@ class MissionDriveMixin:
                     left_lever=left_lever,
                     right_lever=right_lever,
                     throttle=self.tractor_engine_throttle,
-                    blade_engaged=bool(waypoint.blade_on) and blade_allowed,
+                    blade_engaged=self._blade_now(
+                        tractor, bool(waypoint.blade_on) and blade_allowed
+                    ),
                 )
                 try:
                     await tractor.apply(cmd)
@@ -416,6 +476,33 @@ class MissionDriveMixin:
 
             # Simulation of movement
             await asyncio.sleep(0.2)  # Control loop at 5Hz
+
+    def _heading_survives_a_pivot(self) -> bool:
+        """True when the heading in use stays valid through a turn on the spot.
+
+        The IMU sources do. A GPS course is the direction of TRAVEL: a pivot ends it, and
+        an arc would end it too while needing the larger arc inset the plan was not made
+        with. A service that was never fed (the older test rigs) is not judged.
+        """
+        return not self._fed or self.navigation_state.heading_source in PIVOT_HEADINGS
+
+    async def _pause_for_turn(self, mission_id: str | None, mission_service: Any) -> None:
+        """A turn on the spot is needed and the heading would not survive it: stop, pause."""
+        from ..models.mission import MissionReason
+
+        source = self.navigation_state.heading_source or "none"
+        logger.error(
+            "Mission: a turn on the spot is needed but the heading is %s; pausing.", source
+        )
+        if mission_id:
+            mission_service.pause_for(
+                mission_id,
+                MissionReason.HEADING_UNAVAILABLE,
+                f"Paused: the next leg needs a turn on the spot and the heading in use "
+                f"({source}) would not survive it. An IMU heading is needed: drive straight, "
+                "turn, drive straight again by hand so it is learned, then resume.",
+            )
+        await self.safe_stop("turn_needs_imu_heading")
 
     async def set_speed(self, left_speed: float, right_speed: float) -> None:
         """Drive helper: left/right ground speeds onto the tractor's twin drive levers.

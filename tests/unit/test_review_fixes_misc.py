@@ -138,11 +138,13 @@ async def test_halt_saves_the_waypoint_and_resume_continues_from_it(paused, yard
     # Back on the path at the saved waypoint: the blade follows the waypoints again.
     nav.navigation_state.current_position = Position(latitude=40.0005, longitude=-75.0005)
     seen.clear()
-    for _ in range(40):
+    for _ in range(80):  # the blade comes back after a second of motion, not with it
         await asyncio.sleep(0.05)
-        if any(index == 2 for index, _ in seen):
+        if any(index == 2 and blade for index, blade in seen):
             break
     assert any(index == 2 and blade for index, blade in seen)
+    first = next(blade for index, blade in seen if index == 2)
+    assert first is False  # never in the tick the levers move again
 
 
 async def test_resume_is_refused_without_a_saved_boundary(paused, tmp_path, monkeypatch):

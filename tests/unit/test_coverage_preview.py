@@ -103,9 +103,9 @@ def test_square_zone_path_rows_length_and_area(client, tmp_path):
     assert plan["zone_ids"] == ["lawn"] and plan["pattern"] == "serpentine"
     assert plan["parameters"]["spacing_m"] == pytest.approx(0.54)
     assert plan["parameters"]["spacing_source"] == "swath_m x (1 - overlap)"
-    # Passes stay 1.0 m (coverage_planner.EDGE_INSET_M) inside the boundary: 18 m x 8 m.
-    assert 14 <= plan["rows"] <= 16  # 8 m / 0.54 m
-    assert plan["length_m"] == pytest.approx(plan["rows"] * 18, rel=0.02)
+    # Passes stay 1.1 m (FenceLimits.coverage_inset_m) inside the boundary: 17.8 m x 7.8 m.
+    assert 14 <= plan["rows"] <= 16  # 7.8 m / 0.54 m
+    assert plan["length_m"] == pytest.approx(plan["rows"] * 17.8, rel=0.01)
     assert plan["area_m2"] == pytest.approx(200, rel=0.01)
     assert plan["estimated_time_s"] == pytest.approx(plan["length_m"] / 0.8, rel=0.01)
     assert plan["travel_length_m"] > plan["length_m"]
@@ -153,10 +153,14 @@ def test_matches_mission_path_for_defaults_and_really_is_that_path(client, tmp_p
     _save(
         tmp_path, [_zone("a", "boundary", _rect(20, 10)), _zone("b", "boundary", _rect(8, 8, 40))]
     )
-    plan = _preview(client).json()["plan"]
+    plan = _preview(client, zone_id="a").json()["plan"]
     assert plan["matches_mission_path"] is True
-    mission = zc.waypoints_from_map_config(None)
+    mission = zc.waypoints_from_map_config(["a"])
     assert [[w.lat, w.lon] for w in mission] == plan["path"]
+    assert [w.blade_on for w in mission[:3]] == [False, True, True]  # the way there: blade off
+    # Two lawns that do not touch cannot be one mission, and the refusal says which.
+    with pytest.raises(zc.CoverageError, match="'b' cannot be reached from zone 'a'"):
+        zc.waypoints_from_map_config(None)
     assert _preview(client, zone_id="b").json()["plan"]["zone_ids"] == ["b"]
     assert _preview(client, spacing_m=0.7).json()["plan"]["matches_mission_path"] is False
 

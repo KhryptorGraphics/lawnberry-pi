@@ -126,7 +126,9 @@ class FixGateMixin:
 
         self._expire_fix()
         if self.navigation_state.current_position is None:
-            return MissionReason.POSITION_UNAVAILABLE, "the mower's position is unknown"
+            rtk = self._position_rtk
+            said = f" (the GPS reports {rtk})" if rtk and rtk not in _FIX_OK["rtk_float"] else ""
+            return MissionReason.POSITION_UNAVAILABLE, f"the mower's position is unknown{said}"
         # ponytail: like _expire_fix, a position set by hand on a service that was never
         # fed (the test rigs) has no fix type; drop the ``_fed`` test with that branch.
         if self._fed and self._position_rtk not in _FIX_OK[self.autonomy_min_fix]:

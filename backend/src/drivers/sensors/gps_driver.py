@@ -31,6 +31,7 @@ from ...core.simulation import is_simulation_mode
 from ...models.sensor_data import GpsMode, GpsReading
 from ..base import HardwareDriver
 from .nmea_feed import (
+    _RTK_ACCURACY_M,
     MAX_LINE_BYTES,
     NmeaFeed,
     map_fix_quality,
@@ -185,7 +186,9 @@ class GPSDriver(HardwareDriver):
             lon = base_lon - d
             self._sim_counter += 1
             is_rtk = self.cfg.mode in (GpsMode.F9P_USB, GpsMode.F9P_UART, GpsMode.LC29H_UART)
-            acc = 0.6 if is_rtk else 3.0
+            # RTK fixed carries the NMEA feed's assumed figure, labelled so; a non-RTK fix
+            # has no estimate (HDOP is not metres): None and "unknown", never a number.
+            acc = _RTK_ACCURACY_M["RTK_FIXED"] if is_rtk else None
             sats = 18 if is_rtk else 8
             rtk = "RTK_FIXED" if is_rtk else None
             hdop = 0.5 if is_rtk else 2.5
