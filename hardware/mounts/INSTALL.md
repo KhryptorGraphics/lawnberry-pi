@@ -7,7 +7,7 @@ Read `README.md` first for the dimensional evidence and the print inventory.
 
 **Colour legend for every `view_*.png`:** teal = printed part · silver = steel hardware ·
 grey = machine structure (schematic) · amber = reserved envelope or placeholder ·
-red/yellow = E-stop mushroom · blue = removable cover / tray.
+red/yellow = E-stop mushroom · blue = removable E-stop cover · pale teal = removable camera cover.
 
 **The mower and hitch plate are not modeled.** Grey body and hitch-plate envelopes, lap bars and motor
 positions are placeholders. The layer/arms/clamp/rods are CAD parts, but their relation to the mower is
@@ -308,44 +308,37 @@ move together.
 ## 7. Camera tower
 
 ![tower base on the tongue: wall flange, foot, drain, joint flange with the first segment offered up](view_tower_base.png)
-![full tower: lower Pi enclosure, extension, upper stereo enclosure and terminal cap](view_tower_full.png)
-![close camera stack: Pi below the 12-inch extension and stereo above it](view_camera_stack.png)
+![Full tower with the lower Pi bay and integrated upper stereo print](view_tower_full.png)
+![Front-service Pi Camera 2 below the one-piece upper stereo tower](view_camera_stack.png)
 
 ### Parts and height
 
-Print one `camera_tower_base`, N `camera_tower_segment` parts, one `camera_tower_backing` drilling
-template, one `camera_tower_extension` and one `camera_tower_cap`. Print one each of
-`camera_pi_housing`, `camera_pi_bottom`, `camera_pi_carrier`, `camera_pi_retainer`,
-`camera_stereo_housing`, `camera_stereo_bottom`, `camera_stereo_carrier`,
-`camera_stereo_retainer`. Also print lens inserts and gaskets per station: `camera_pi_lens_insert`,
-`camera_pi_face_gasket`, `camera_pi_floor_gasket`, `camera_pi_insert_gasket`,
-`camera_pi_rim_gasket`, plus `camera_stereo_lens_insert_left`, `camera_stereo_lens_insert_right`,
-`camera_stereo_face_gasket`, `camera_stereo_floor_gasket`, `camera_stereo_insert_gasket_left`,
-`camera_stereo_insert_gasket_right`, `camera_stereo_rim_gasket_left`, `camera_stereo_rim_gasket_right`.
-The old exposed camera carrier, stereo clamp bracket, **four `camera_stereo_clip` parts, and
-nonprinted panes are not part of this stack**.
+Print the base, required lower `camera_tower_segment` pieces, backing template and terminal cap.
+For the cameras print only `camera_pi_housing`, `camera_pi_front_cover`, `camera_stereo_housing`
+and `camera_stereo_rear_cover`. The stereo housing includes the former 304.8 mm extension and
+34 mm upper station; do not add either former separate print.
 
-Supply a measured ≥2 mm metal backing strip, six M5 wall bolts/nuts, two M5 foot bolts through
-foot/tongue/8 mm sandwich layer, and four M4 bolts/nuts at each flange joint. Select bolt lengths
-from actual grip and nut engagement. Each camera needs four M3 tray screws/nuts, two M3 cassette
-bolts, and two M2 retainer through-bolts/nuts; each lens insert needs two M3 bolts with **20 mm OD**
-metal plus compliant sealing washers. Neither camera uses a tilt foot.
+The upper stereo body is **100 × 353.8 × 105 mm** in its exported print orientation, including
+the cap spigot. The flange-to-flange span is **338.8 mm**. The Pi body is **70 × 95 × 97.6 mm**;
+its front cover is **42 × 40 × 3.2 mm**. The existing 70 mm flange and four-M4 pattern are retained.
+The two optical axes face −Y, with **368.8 mm** vertical separation.
 
-**No nonprinted panes are supplied or used.** The closing face is opaque and integral to the tray.
-Each lens looks through its own round flared aperture in a printed insert. Measure the actual SVPRO
-PCB, lens projection and component clearances before fitting; **no stereo baseline is assumed**.
+Use a measured ≥2 mm metal backing strip, six M5 wall fasteners, two M5 foot fasteners and
+four M4 bolts/nuts with washers per tower joint. Select lengths from the actual grip.
 
-Set `tower_height` in `enclosure_common.scad` to the required **lower Pi lens-centre datum**
+Set `tower_height` in `enclosure_common.scad` to the required lower Pi lens-centre datum
 (default 900 mm), based on your seated sightline. Segment count and length derive from that datum.
-The order is lower mast → **80 mm Pi housing → 304.8 mm extension → 80 mm stereo housing → closed
-terminal cap**. Optical centres are **384.8 mm apart**, not 304.8 mm. Both face −Y.
 
 ### Print and structural limits
 
-Print the base flange-down with support beneath the horizontal column/joint as needed. Print mast
-segments and the extension lying on a tube face, not standing upright. Use the exported cap/backing
-orientations. Inspect bridge quality, nut-pocket access, spigot fits and unobstructed cable paths.
-Housing/tray/carrier exports use their dedicated print orientations; do not print assembly scenes.
+Use the exported orientations. Print the integrated upper tower flat, not standing on a flange.
+The wide tapered buttress under the stereo bay is part of `camera_stereo_housing`; it replaces
+the two thin ties to the mast. Re-slice the updated STL or 3MF rather than reusing old G-code.
+Check slicer support under the raised tube, camera bay, gussets and local lugs; keep support off
+socket mating faces, lens apertures, gasket tracks and insert pilots wherever possible.
+Keep slicer-generated support out of the enclosed USB duct. Inspect the duct bridges in preview
+and verify that the actual plug threads through the print before installing the mast.
+Check the length against the actual usable bed before printing. Do not print assembly scenes.
 
 The previous **3.7 MPa / FOS 11 / cross-layer FOS 2.9** estimates do **not** apply to the added
 height and mass. No stress, fatigue or vibration margin is qualified for this tower. Physically
@@ -355,88 +348,66 @@ validate mounting strength and engine-speed vibration before operation, and insp
 
 1. With the box open, put the metal backing strip inside the +Y wall and the base flange outside.
    Fit six M5 wall bolts and two M5 foot bolts through the tongue and sandwich layer.
-2. Thread the stereo USB-A connector through the mast/base/box **before fitting camera
-   cassettes, lens inserts or deck payloads**; the connector route is not through installed PCBs.
-   Route the Pi CSI cable before loading its cassette as well. The mast has a **32.2 mm square minimum throat**;
-   each housing rear port and the base/box entry are **30 × 50 mm**. The design uses a
-   **24 × 14 × 45 mm connector gauge** and an elevated 90° base bend through the closed duct's
-   flared relief, above the M4 brace shafts at z=110 mm. This bend includes installed brace bolts
-   in the geometric gate, which passed in the full CAD build. Check the real plug and respect cable
-   bend radii: capacity for this gauge does not guarantee every USB overmould fits.
-3. Seat each lower segment's socket over the preceding spigot without force and bolt each flange
-   joint with four M4 bolts/nuts. Install the **lower Pi shell first**, then the **304.8 mm extension**,
-   then the **upper stereo shell**, then the closed cap. Fasten every flange joint. The cap has
-   neither a camera-foot fixing nor a side cable slit.
-4. Thread each camera cable through its rear housing port into the mast before inserting its
-   carrier. Leave controlled service slack without fouling the optical bay or blocking the bore.
-   Route the flexible base cable into the box near **z=122 mm within the closed duct**, and restrain
-   it clear of bolt shafts. Keep the upper-column cable centred between the y=±14 mm brace bolts.
-   This initial threading order does not change bottom-tray servicing with the mast installed.
-5. After connector threading, seal **every mast flange joint** with a removable gasket or compatible
-   sealant; a closed roof and seated spigots do not seal the flange water path. The extension is
-   **304.8 mm printed flange-to-flange**; compressed gasket thickness adds to actual stack height.
-   Seal the rectangular box entry using a split gasket or compatible sealant. Keep the base sump
-   drain and separate lower web-pocket weep vent clear; do not seal water into the column.
+2. Before joining the upper mast to the Pi housing, feed a pull line from the open rear camera bay
+   through the enclosed duct and out of the upper mast's lower flange. Use it to draw the camera-end
+   plug up through the mast and into the bay. Route the other end down to the electronics box.
+   Feed the Pi CSI ribbon separately through its 20 × 8 mm passage.
+3. Fit the Pi housing, combined upper stereo tower, then terminal cap. Fit four M4 fasteners per
+   flange. Keep wiring and service slack clear of the spigots and bolt shafts.
+4. Seal tower joints and the electronics-box entry with removable gaskets or compatible sealant.
+   Leave the base sump drain and web-pocket weep vent open.
 
 Camera Module 2 is **CSI, not USB**. Pi 5 needs a compatible **22-to-15-pin camera cable/extension**.
 A passive approximately 1 m CSI run is not proven reliable: demonstrate installed signal integrity
 or use a suitable active CSI extender with verified compatibility, power and environmental protection.
 The stereo camera uses USB. Geometric clearance is not electrical qualification.
 
-### Load and service each camera from below
+### Install the Pi and stereo cameras
 
-![Pi shell remains stationary while the bottom tray, cassette, retainer, inserts and gaskets drop down](view_camera_pi_exploded.png)
-![stereo shell remains stationary while the bottom tray, cassette, retainer, inserts and gaskets drop down](view_camera_stereo_exploded.png)
+![Pi Camera 2 board mounts to its removable front plate](view_camera_pi_exploded.png)
+![Stereo board loads from the rear of the fused upper tower](view_camera_stereo_exploded.png)
 
-1. **Bench load the cassette.** Slide the PCB from +X into the cassette's shallow top/bottom edge
-   grooves toward the fixed left stop; never bend a populated board over a lip. The grooves hold a
-   **3.2 mm maximum PCB + pad stack** with **0.8 mm edge engagement**; fill the gap for the real
-   board from the groove-pad kit (0.4–2.4 mm) or thin insulating compliant tape, then screw on the
-   removable right-edge retainer with two M2 through-bolts and nuts. Pi contact spans x −13.6…3 mm;
-   the middle of its CSI edge stays open behind a rear-bridged retainer with 12 mm chosen connector
-   clearance. Stereo's 24 mm upper-centre gap clears its 9 mm USB-C connector. Confirm on the
-   actual board that those narrow lands are free of components.
-2. Bolt the cassette to the tray through its two fore/aft M3 slots. The slots give **Pi −11.8…+10 mm**
-   and **stereo −8…+10 mm** board travel, so the board front can sit at y −107.8…−86 (Pi) or
-   −104…−86 (stereo). Set it from the actual lens projection; the 2.2–24 mm (Pi) and 7–25 mm (stereo)
-   projection ranges are **capacities**, not measurements.
-3. Lay the floor gasket in the tray recess and lift the tray + cassette straight **up (+Z)** through
-   the shell's bottom-open broad PCB/lens key and narrow upper-nut keys. Retain it with the four
-   original M3 bottom fixings into side-access steel nuts.
-4. **Fit the lens inserts from the front**, along +Y, each over its face gasket and insert gasket,
-   with its rim gasket on the lens's non-optical rim. Never sweep a closed round hole vertically
-   across a protruding lens, and never press on the glass. Two M3 bolts per insert, each with a
-   **20 mm OD** metal plus compliant sealing washer. Inserts may stay fitted for later bottom
-   servicing, because the camera, closing face and inserts travel together.
+**Pi Camera Module 2:** Mount the PCB to the back of the lens plate using its four vendor-pattern
+holes. The blind Ø1.6 mm pilots are for plastic-compatible M2 fasteners; select length so the screws
+do not bottom out (try M2 × 3 mm with the actual PCB). Plug in the CSI ribbon and stow a loose
+service loop. Seat a joined loop of **1.5 mm silicone cord** in the **2.1 × 1.15 mm** track. Secure
+the front plate with four M3 × 7 mm screws and washers into matching 5 mm heat-set inserts
+(Ø4.0 mm pilot). Verify lens clearance and seal around the barrel, not the glass.
 
-**Choosing a bore and centre.** Offer the real lens to `camera_<kind>_lens_gauge` and choose the smallest
-loose bore (prototype default Pi Ø8, stereo Ø14). Set `camera_insert_bore_mm`, then try the opaque
-tiles in `camera_<kind>_tile_fit_kit` with the lens behind them, using the actual camera as the
-jig. Enter the winning coarse offset (`camera_insert_offset_x_mm`/`_z_mm` for Pi;
-`camera_stereo_lens_offsets_mm = [[left_dx,left_dz],[right_dx,right_dz]]` for stereo) and rebuild;
-fine slot travel closes the 2 mm gaps between tiles. An assert refuses any bore/offset whose aperture,
-front flare and full fine travel would leave the opaque port window (centre capacity =
-window edge + bore/2 + thickness × tan(FOV/2) + 0.5 mm). For the defaults that is Pi x −15.2…15.2,
-z 26.8…53.2 mm and stereo x ±(15.3…33.7), z 33.3…46.7 mm: **capacities, not a measured stereo
-baseline or lens position**.
+For the ELP stereo, install the matching heat-set inserts before loading the board:
 
-For service, release cable strain, remove the four bottom M3 fixings and lower the whole service set
-straight down **without removing the mast or shell**. Gaskets are TPU solids or foam cutting templates
-and need compliant stock, preload or adhesive as appropriate.
+| Joint | Hardware |
+|---|---|
+| Rear cover | Six M3 × 8 mm bolts, washers, and matching 5 mm long M3 inserts (Ø4.0 pilot) |
+| Case to tower | No screws: the case, gussets and upper tube are one solid |
+| Cover seal | Closed loop of 2 mm silicone cord in the 2.7 × 1.55 mm groove |
 
-The roof/hood and seals do not establish an IP rating, rain-tightness or fog resistance. Keep
-sealant removable at service joints and qualify ingress, condensation, vibration and optical performance
-physically. The 110° (Pi) and 85° (stereo) per-lens cones are design capacities for the insert flare,
-not camera calibration.
+1. With the rear cover off and the cable threaded, insert the camera lenses first with the USB
+   socket facing down. Press the board by the lens bases until the spring
+   fingers grip both plastic bases and the barrels seat through the openings. The holes are **Ø10.2 mm**
+   at **60 mm** spacing; the nominal protrusion is **0.5 mm**. Never press on the glass.
+2. Grip the overmold through the rear service pocket and slide it straight up into the socket.
+   The full duct accommodates a **12 × 8 × 24 mm** rigid plug envelope, including the strain
+   relief. Check actual dimensions before printing, and leave slack without loading the socket.
+   Fit the joined silicone cord and tighten all six rear bolts evenly, alternating sides.
+3. Seal the front barrel gaps with removable, electronics-compatible sealant, clear of the glass
+   and focus threads. To service, remove the rear cover and pull the plug straight down into the
+   pocket before withdrawing the camera. Leak-test unpowered; no IP rating is asserted.
+
+First articles: verify actual lens-base geometry, snap retention, cover insert fit, cable routing,
+and the image from each camera. Do not force a jammed board or a tight tower socket.
+
+![Integrated stereo camera case and upper tower](view_stereo_case.png)
 
 ## 8. Camera, sensors, antenna
 
-For the enclosed cameras, use the bottom-loading steps and exploded views in §7.
+Use the Pi front-service and stereo rear-service instructions in §7.
 ![sensor carrier on tilt foot](view_sensor_tilt.png)
 
 | Part | Where | Notes |
 |---|---|---|
-| `camera_pi_housing` / `camera_stereo_housing` | Pi at the lower station; stereo above the 12-inch extension | Bottom-loaded tray/cassette/retainer/inserts, gaskets, service screws (§7). CSI for Pi; USB for stereo. |
+| `camera_pi_housing` / `camera_pi_front_cover` | Lower camera station | Front lens/PCB plate and internal CSI passage. |
+| `camera_stereo_housing` / `camera_stereo_rear_cover` | Upper tower from Pi flange to cap | Integral tower, snap seats and gasketed rear service cover. |
 | `sensor_carrier` (+ `camera_foot` if tilt is appropriate) | ToF: front corners, aimed forward, apertures unobstructed. BME280: shaded, ventilated, away from exhaust. IMU: rigid on the chassis near the middle of the machine, away from servos and high-current wiring. INA3221: not on this carrier — it sits inside the enclosure in `ina_cradle`, snapped onto the compute tower's cap frame (`carrier_77603/README.md`): board flat, parts up, its long edges on printed plastic lips (no drilling, no metal contact), terminals reached from above with the lid off. Adafruit #6062: terminal-block edge on the fixed jaw, header edge under the shoe, I2C through the soldered header with a plugged Dupont lead (its STEMMA QT sockets are blocked in the cradle). Sense leads enter by the −X floor gland and climb the −X box corner to the cradle; the I2C lead goes to the Pi PCA9685's free chain header; both carry enough slack to lift the cradle out over the −Y wall for tower service without unplugging (lengths, routes and disconnect order in `carrier_77603/README.md`) | Blank carrier: drill for the real board, board on insulating spacers, then fix the carrier |
 | `antenna_deck` | Highest practical point with a clear sky view — behind/above the seat or on a mast | Strap the antenna through the edge slots; add a ≥100 mm metal ground plane under a patch antenna. Keep the RTK antenna away from the engine ignition lead |
 

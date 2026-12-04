@@ -20,15 +20,15 @@
     "antenna_checks.scad": "a14c06a6260a1bffe482cc82b25b62acf371fb8423c8e3dd7a736562b971ae7c",
     "antenna_mount.scad": "7c29a0fe493422f7084b39eeb2ac1ce717fbc3cd9ea612cc4c5976bcc454aa87",
     "arm_support.scad": "e6b92555d41b3dc0704dc06995f2697ee5a70f7fa9ad665ca23cedd3849a4c3f",
-    "assemblies.scad": "1f044a299099d8d19f52abb220ef83d4c3b52b2b21a06f78749596e9b5e3d526",
-    "build_printables.py": "500964858bd84807f6149d640051c8a87b3b02198d455a6f931641d2ca987993",
-    "camera_mount.scad": "25bc5a57aa4ef9984a498e995b4932dceef7673deccb9deeebcbdf785cde93fe",
-    "camera_stack.scad": "22b95de314e4f9ca7700aabf42d0df4f18247ced61b145137aa6d37b035979f1",
-    "camera_tower.scad": "120ff620e5732a45b4f03737139c54646749ecf7f095d53c70f5f62cd6fa74d1",
+    "assemblies.scad": "cd699a2443c14f49d940bc03b14c6f14b66793108552654c279a6327d2680987",
+    "build_printables.py": "fb3c0d67129815fde0d692a2630229d1c8d66be438b5d14de952fa582b7a7c29",
+    "camera_mount.scad": "350b9cb162b5df3db7606bf4b5caabccc7a1f051aa3d48365a2463dd0eb5650f",
+    "camera_stack.scad": "07c1d7cf798556fbfa4af8756fa76386833a70c80839cda93da71069b2ce868b",
+    "camera_tower.scad": "99a3aebd6dd3500ac0e8dc9513efcf76e7f7cae7354ee7a2146342a573ef5b4e",
     "carrier_77603/carrier_inset.scad": "1405478fa417e1b4575ff77834b109cf52ec68683eaa88a12b9b10912e7685cc",
     "common.scad": "2a0f359d5644435f41328f5b137b85b175e604646dc85bec6dcc45a2b0322648",
     "enclosure_body.scad": "46e43183eed45114fbe0300311b85611d8dc232990a74224596cb08d39b01be9",
-    "enclosure_common.scad": "d7ac801fb7a25e6f26ed115e548fb0a1e28df2fd69284b299931c66219f1454d",
+    "enclosure_common.scad": "4883a0614759eac7e99cf9e711e8af5221db915755a704b78e2799ca216049db",
     "enclosure_lid.scad": "373e827ada46a48500076a7f07d0969d1df2d113ab6144c1e008b804d7ce009d",
     "estop_bracket.scad": "ee007ceb2bf31e109cc799e1b025250d833401b048209d2e2d1f259f8ae0b7b2",
     "estop_contact_cover.scad": "1524aa425ecbe415b1f7f2b09144cb3fdf0c8e4519e523a2a258c5a40438c8f3",
@@ -76,7 +76,7 @@
         403.396
       ],
       "volume_mm3": 671903.528,
-      "stl_sha256": "55b03b0b7ce35665049970447f0aeccccba1e3da3e36f443403ae54f970374c2",
+      "stl_sha256": "a046fddbdb6bb379bd92d2db2e0c1ee9121566a6308d98896c3f917a1c3e7396",
       "mesh_sha256": "0795845f9c92fc23d400ea5f99fb93ecb3a8a95ec266246f86b13b092127c014",
       "source": "throttle_77603/throttle_arm_head.scad",
       "parameters": {},
@@ -162,7 +162,7 @@
         3.0
       ],
       "volume_mm3": 5382.851,
-      "stl_sha256": "28aae38fd5e0366f4dd3c65b8bade8b70c50807c8e1858625892009c2ffa5179",
+      "stl_sha256": "aa0e680be88ba9f5fbd1a0f6ded88924b6812ba75da28cfb09261de3ea3f018c",
       "mesh_sha256": "5630ddc3cfbbdfaf9a2219354f32b0270e6d152c7e52f7096fa09b399126cb5c",
       "source": "throttle_77603/mg995_throttle_mount.scad",
       "parameters": {
@@ -206,7 +206,7 @@
         336.138
       ],
       "volume_mm3": 168718.205,
-      "stl_sha256": "a7dc1f96f93c5a27183c7b80f7a67dec5be11fb1461f0a8a4cdabd5d217a4b2b",
+      "stl_sha256": "a2114c9d2e397fc9f84b2952697b003d69f167a4af2c5b391b1d44824d0f4019",
       "mesh_sha256": "e71e40c9ce54590e9db27e248f5d420c7c20397fd41cbf9ba1ad535df8c253a8",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
@@ -253,7 +253,7 @@
         268.3
       ],
       "volume_mm3": 202528.176,
-      "stl_sha256": "9c13956b672f6e52e721a00224695b9b35d49c8a244427e4ea6176ce09078463",
+      "stl_sha256": "d191458e847848073d2678936fe5acc401990543be347bf56a51e4effc382cc0",
       "mesh_sha256": "31838af70fe3bb2a28a19ce2c843fe5fa9c9a87c4102310d6f0c2c34e2311399",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
@@ -300,7 +300,7 @@
         380.138
       ],
       "volume_mm3": 328072.828,
-      "stl_sha256": "fc6214e6cc034193ba927c4011e8db6209108a857f7757032d37fd2705bd0b3c",
+      "stl_sha256": "caa2d8abb9d66d242f84eb7bcab8b11c3015648f2de9abf3c7512630b7b69948",
       "mesh_sha256": "31275aa4f0d78c78ee20435b8cfe0866d76500e70248c9ac52e3e4a5975a0920",
       "pip_bodies": 3,
       "pip_min_gap_mm": 0.399,
@@ -347,7 +347,7 @@
         72.0
       ],
       "volume_mm3": 94926.921,
-      "stl_sha256": "170d956897fa6aaa6eabfddd658ca7ffafb65291e2010915fe5ffb35da6302eb",
+      "stl_sha256": "c6d71ad83682ce251df106c13a81046c7bce4c65abfe63e2d67dbe56f2494189",
       "mesh_sha256": "9a855637b775e891b4b0129e88fbafa41b0870273f67983382e36055f702f54b",
       "pip_bodies": 3,
       "pip_min_gap_mm": 0.399,
@@ -394,7 +394,7 @@
         60.0
       ],
       "volume_mm3": 61791.429,
-      "stl_sha256": "deb1779467c4dae541be5e1a152c9de949194c7b13acaae7c0b12a2236583d8a",
+      "stl_sha256": "4e75926f4d1b8131f3fe6220be3e10d2d7693a516453496cdbd6c865ec31be0a",
       "mesh_sha256": "a85682c56e33fac058d889e3d22dbff7873ab3dd47798144452e8d79a21e0cd8",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
@@ -485,7 +485,7 @@
         70.0
       ],
       "volume_mm3": 66188.26,
-      "stl_sha256": "6d35bb914e2acd47d2de8ac02cb228e34ce5ef3418699fd3096ca48e2555bd2f",
+      "stl_sha256": "88a5ae844058229669cb09cf714ea8aba45a6191339456b95af8611991f20489",
       "mesh_sha256": "0d83785de19fca5496ee34fc4c93c2efd3b1889a4fa25e2f8cbdb77d2a160215",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
@@ -532,7 +532,7 @@
         60.0
       ],
       "volume_mm3": 25449.155,
-      "stl_sha256": "fc8f89365c59efeb03bb7e2f276ea3a64ca37fa05069c6f8642f409e3f7d3b5a",
+      "stl_sha256": "5949a01c424c61d9e58e4e5e3e26082c13816df480d55b9645ed8e1b22e66c5d",
       "mesh_sha256": "d586d570d1d135a2e0196436f5a04a1e74f3fdd9623c466237819f292fc49b3d",
       "source": "throttle_77603/throttle_pushrod.scad",
       "parameters": {
@@ -620,7 +620,7 @@
         48.991
       ],
       "volume_mm3": 20154.128,
-      "stl_sha256": "cd68340b1a876aea61f44e44285a1a56d91b90b2771e5a28a9744f8d6ba8c926",
+      "stl_sha256": "1943e207e23c1adbbc8737615720c85d51f542810443bb13dd024d5daa4eb684",
       "mesh_sha256": "50dcd64cc4b4806cbce923019676e1f9c494db0dc100d8f22bdee4a42fdc78cf",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.399,
@@ -711,7 +711,7 @@
         17.09
       ],
       "volume_mm3": 4535.003,
-      "stl_sha256": "845616b8558768d63c1b57189135e067473d70a4a622bdc78dc6635e3c8ed16a",
+      "stl_sha256": "14c506aeecf0d7ca61694f1ac1b22903ea0cb100fca6627625f19a1030d9e0b5",
       "mesh_sha256": "aa0ec80e5c6a7d7a51869c7fbd6a0a89cad1de396ccf55ee057900d481f26afa",
       "source": "throttle_77603/throttle_horn_variants.scad",
       "parameters": {
@@ -756,7 +756,7 @@
         17.09
       ],
       "volume_mm3": 5366.128,
-      "stl_sha256": "1613e05263697897ba616a2b59d849c6db4e86f747df7dc96cd75a90f7ca648f",
+      "stl_sha256": "1ade680f3f16da31345b8bf281f60551e7206da7c6ef5252b372550e2c9c73e9",
       "mesh_sha256": "f0751312d9c16398ac945441b2748b8e556301fd8b2c317857e2f699724b3fc0",
       "source": "throttle_77603/throttle_horn_variants.scad",
       "parameters": {
@@ -801,7 +801,7 @@
         27.8
       ],
       "volume_mm3": 11148.459,
-      "stl_sha256": "c9121f62515b370e5cf3bbf04f694a95cc5b54d7f0e8ccb528374984e12dfeac",
+      "stl_sha256": "8fa58a3d05dd905f6291542c3cb22c2b72ae7e3764f7614c808180dbd6ae9b9d",
       "mesh_sha256": "39eb53ba022c2f2d1d54ae0293f9551529862952b3de56a3eefb9dbc402661b0",
       "pip_bodies": 3,
       "pip_min_gap_mm": 0.399,
@@ -850,7 +850,7 @@
         18.5
       ],
       "volume_mm3": 5407.15,
-      "stl_sha256": "8b27eff5eb3675c4bfcda2c8ed6c51b0b79f706952e8af317ad4826ca98dda82",
+      "stl_sha256": "87cf202ac7f906c618bd9a8fa996e898bb7686be9896c50fad9a9bf34c9e19b5",
       "mesh_sha256": "6238921614d24349764e8c3e06d19ed178b7a6f54a8ab8ad951b3be8e9cf1bd0",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.599,
@@ -898,7 +898,7 @@
         15.4
       ],
       "volume_mm3": 8983.813,
-      "stl_sha256": "38ac6d6b08c8bc6ad7c61e48314cc883d61bc4342b5057bba2bc1656e550c3c5",
+      "stl_sha256": "18bd806860d0b4a3cd346bd8d61446884a460781adf65dc59fd5fa3463b51ec5",
       "mesh_sha256": "d57815d83d7b8672b43db4a1a22f1046756137a8226367c6b0c469a74ac2d26f",
       "source": "throttle_77603/throttle_horn_variants.scad",
       "parameters": {
@@ -988,7 +988,7 @@
         4.0
       ],
       "volume_mm3": 50.157,
-      "stl_sha256": "72641199f301fbd1958c1db287111cfb0ef893013e08261465e9ab54b497af24",
+      "stl_sha256": "02a347085b5bbf36630604645eeddb92a0bbe693bda61f2dc3a776e84360167e",
       "mesh_sha256": "0b089f9c5fb75c67443ee9fb0a281399cd03994ec1e6df84e78988800f962689",
       "source": "throttle_77603/throttle_horn_variants.scad",
       "parameters": {
@@ -1078,7 +1078,7 @@
         140.8
       ],
       "volume_mm3": 322582.241,
-      "stl_sha256": "b1aa1eca50f54df4e1b45b6ea7f44d240c91c3e2ba9456e1edaf6b9274eaa9fc",
+      "stl_sha256": "93c5a0c5a0e1ab77e08624df31ada57f80499b392a4621a037830765104228fd",
       "mesh_sha256": "59766a84057136b8269e103037edefb86e29b2a8606e83e263d1520fb0ddff8a",
       "pip_bodies": 4,
       "pip_min_gap_mm": 0.5,
@@ -1125,7 +1125,7 @@
         19.5
       ],
       "volume_mm3": 21812.24,
-      "stl_sha256": "7ff5d20e8452903e76465cbc6292a6d69cb2d67dd56db0f58780d2708ecdf175",
+      "stl_sha256": "4e3d1a76e3780b325e51a985ed337b990039694be723d1c83da80b6538889bd6",
       "mesh_sha256": "f3c1cb50dd4ab0d26b7d8947821dda72392e6cabdc231715bf4130963455fc29",
       "pip_bodies": 2,
       "pip_min_gap_mm": 0.5,
@@ -1172,7 +1172,7 @@
         1.8
       ],
       "volume_mm3": 19843.686,
-      "stl_sha256": "7f5fb92e9bf8410d9c7e39f20e23923da40e3101d8f7ceae7691cd75e0c389c1",
+      "stl_sha256": "0239df618235465399fa7b580c5e0aabab007db06786e4a38c4ccb525ab5e27b",
       "mesh_sha256": "44f74e5df84fe69c2995aadd36ffb856ee1e2218256f64c99b8d1b8ef97c98a6",
       "source": "carrier_77603/carrier_inset.scad",
       "parameters": {
@@ -1306,7 +1306,7 @@
         25.99
       ],
       "volume_mm3": 21003.136,
-      "stl_sha256": "670fddff00859daf476c59dfb90246b88c3bec16ab1765dc4d8ec7364c810996",
+      "stl_sha256": "7920753494caef7e1ce14ad3d58165e58935ed62f2b9ac8d466b2981f0538289",
       "mesh_sha256": "a676d7de6e97d239cf925a7de2b75c6c0a60420c73c4434c7b56517726a5a594",
       "source": "antenna_mount.scad",
       "parameters": {
@@ -1332,7 +1332,7 @@
   "print_files": {
     "antenna_grip": {
       "path": "3mf/antenna_grip.3mf",
-      "sha256": "a87deb65a541c19501b1ed3eb3552b8c82327825b5368f47825f3d02bebc62b1"
+      "sha256": "b348d095b7df8951453d32368a0be0087729da9d55339041e32a73a6a0eed69a"
     },
     "antenna_post_left": {
       "path": "3mf/antenna_post_left.3mf",
@@ -1344,15 +1344,15 @@
     },
     "carrier_coupon": {
       "path": "3mf/carrier_coupon.3mf",
-      "sha256": "a312a096df4ea87103f46dc6be51a87775f9def39efbac7c8b0136a380b6e3b4"
+      "sha256": "cf8255d86f4c0fcdfe54e4aa9bdf95d974679143f2eedbf1ddcf29e194fb5def"
     },
     "carrier_fit_plate": {
       "path": "3mf/carrier_fit_plate.3mf",
-      "sha256": "cddc00880c7ac80f9939abccd90c57877864577c66245bf48223ca17fd178dd8"
+      "sha256": "5c5969d496e12fda469068a37bd84accc6c63ebe79caa3e75e2b83dcede5197b"
     },
     "carrier_inset_print": {
       "path": "3mf/carrier_inset_print.3mf",
-      "sha256": "7b3885365300fd7dc4afa8742794e7b185abae5181ed76bba9d1be3faacebe5b"
+      "sha256": "f1160503f353e6a23aa596aa630230abf3d2867c2687716a203c2fc05d881531"
     },
     "eye_snap_clip": {
       "path": "3mf/eye_snap_clip.3mf",
@@ -1360,23 +1360,23 @@
     },
     "mg995_lug_gauge": {
       "path": "3mf/mg995_lug_gauge.3mf",
-      "sha256": "ad8d962bc413bf208e8f0de82ac59fa80d2296f18056b4ae0fc8bf2ab4d15139"
+      "sha256": "19837497faeda90df08c04194bbb836acd448da6538a6d85cffa7df5e155a5f6"
     },
     "rod_bar_joint_coupon": {
       "path": "3mf/rod_bar_joint_coupon.3mf",
-      "sha256": "9374a18baa417eacf9249388af2be647855df729619693c43f89407054862a4f"
+      "sha256": "3cace2756d73907f4c7ccf6fc0375fb80fcac37bcd6731aa021d9bc0869cab4b"
     },
     "rod_bar_joint_coupon_bar": {
       "path": "3mf/rod_bar_joint_coupon_bar.3mf",
-      "sha256": "fb8d0ab9409d0a3c88018e22404d7b954fea067ac25b80c9f99c03d75b5837a2"
+      "sha256": "1635449811a707d81db7c7d384eab022182acb8501dc4eb605efd243e2b72842"
     },
     "rod_cam_coupon": {
       "path": "3mf/rod_cam_coupon.3mf",
-      "sha256": "e49f91d1a5b0c8bf39253eafbb22cb5cb24011da11d7bace1ef35d0ee843a529"
+      "sha256": "001057f631322bc80093ccd6122afc0c21c57aa32952136e22bd4742fe13ea15"
     },
     "rod_capture_assembly": {
       "path": "3mf/rod_capture_assembly.3mf",
-      "sha256": "c0dd3cd78f93641074f8a69b1072cd51968ff01ec15f59ca26670e18c5d72fd6"
+      "sha256": "da1805a188f7dea1bb704120eda12ac083118cb7863bb8e47ab4dfd9c902147a"
     },
     "rod_fit_gauge": {
       "path": "3mf/rod_fit_gauge.3mf",
@@ -1384,7 +1384,7 @@
     },
     "rod_joint_coupon": {
       "path": "3mf/rod_joint_coupon.3mf",
-      "sha256": "01a7248d9158f1d0da346acb797083f5462321362557520c0cdaafd8762da684"
+      "sha256": "70a2c4e0fe7eee8917e429166f77e681b6cc28ca0bdb5e161f356cc52d752cd3"
     },
     "rod_joint_coupon_spigot": {
       "path": "3mf/rod_joint_coupon_spigot.3mf",
@@ -1392,11 +1392,11 @@
     },
     "rod_segment_lower": {
       "path": "3mf/rod_segment_lower.3mf",
-      "sha256": "0b4a1a8640d787635d18bc0feb7b6b835cf9e3ceba92178a0ff089c77f321ff9"
+      "sha256": "c1f59971241eff7224a4851044f3b79238737a6715af8e619fc5539804d08c4d"
     },
     "rod_segment_middle": {
       "path": "3mf/rod_segment_middle.3mf",
-      "sha256": "bdba8e3a6718d54d53b7efe413e3215e4dc7ccdb8ec1134925989316a0bda805"
+      "sha256": "c52f75c26b1a19c82911a573037bf23de7c3f9b4510b332973ac4fde0190fa2c"
     },
     "servo_keeper": {
       "path": "3mf/servo_keeper.3mf",
@@ -1404,11 +1404,11 @@
     },
     "throttle_arm_head": {
       "path": "3mf/throttle_arm_head.3mf",
-      "sha256": "bc7ec5348a5cdeacb9ae4251ccf68ee0e42664ca99bf477aa3767eb6d2dedb79"
+      "sha256": "c26f5e22606c7473121748aa4829eabf12dba52014d24412e13ba63292b221b8"
     },
     "throttle_u_fitting": {
       "path": "3mf/throttle_u_fitting.3mf",
-      "sha256": "c9365f91a295e981b5b5572a3ad2cfae66c4422e82a765e48058ceb1261c32a1"
+      "sha256": "c25949ba6693b8a642bf68b1b7e70d14a2fa8ba06a136bb49e290ecfe70c8ab6"
     },
     "throttle_u_gauge": {
       "path": "3mf/throttle_u_gauge.3mf",
@@ -1416,27 +1416,27 @@
     },
     "variant_a_carrier": {
       "path": "3mf/variant_a_carrier.3mf",
-      "sha256": "f027dfdff3aaa738f9779a5f23b596d7f2f5c196295efaa1e73c46694b4329de"
+      "sha256": "5e01dc94b4da0952fa3b57a9298159c705112125379a55d2607df734e82632de"
     },
     "variant_b_carrier": {
       "path": "3mf/variant_b_carrier.3mf",
-      "sha256": "61d73a91cfe280ae416334a9f5363a0d602953ae22445a4199cd3ec4bcf6356f"
+      "sha256": "1ba0ca8d5fbf369e731b0386abcc1934fbc5fddbef3adb0aec0dfcf285075130"
     },
     "variant_c_pip": {
       "path": "3mf/variant_c_pip.3mf",
-      "sha256": "eddd4c736aef54043c709226ef6858c43534daa62f527029617d8be42bd08b33"
+      "sha256": "d4098620cf53e27841057782ccd45ef427654f27cdf9da961b02f5f89493cd28"
     },
     "variant_d_pip": {
       "path": "3mf/variant_d_pip.3mf",
-      "sha256": "9dc4648e52b0710f2c964a45126ad2a328865a2e94353f21fe5413e72ec9cc00"
+      "sha256": "1a527f8fe231b253f7e889ca211cd9ec43096fd6d2dbe2d53444d7640395ed17"
     },
     "variant_e_bushing": {
       "path": "3mf/variant_e_bushing.3mf",
-      "sha256": "50af7816009ada79b0cea68a3e064cf6716b0a5806f9c73599daae75d60170b1"
+      "sha256": "f49360d852a94cb3a1d6e457c9ae889c04073b66b871998633a14349cbf6a2df"
     },
     "variant_e_carrier": {
       "path": "3mf/variant_e_carrier.3mf",
-      "sha256": "827412845194ed0592ffefb9680cb2042d1bfdd7761ebd47f236918fc0657fb9"
+      "sha256": "faaee5bfbe175824ab22ba5af33aacee39e15260af19522c2a826380bf8b380b"
     },
     "variant_e_pin_plate": {
       "path": "3mf/variant_e_pin_plate.3mf",
