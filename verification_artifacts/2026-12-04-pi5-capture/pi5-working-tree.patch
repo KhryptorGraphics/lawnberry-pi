@@ -1,0 +1,838 @@
+diff --git a/PROMPT.md b/PROMPT.md
+index 17c3c40..5e83fb3 100644
+--- a/PROMPT.md
++++ b/PROMPT.md
+@@ -225,7 +225,7 @@ sudo raspi-config nonint do_camera 0         # Enable camera
+ **Description**: Verify USB stereo camera is detected
+ **Completed**: 2026-01-08 - Camera detected and verified:
+ - USB: Bus 002 Device 002: ID 32e4:9750 3D USB Camera
+-- Video device: /dev/video0
++- Video device: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0 (currently resolves to /dev/video8)
+ - Resolution: 2560x960 combined (1280x960 per eye)
+ - Test images saved to /tmp/stereo_*.jpg
+ ```bash
+@@ -237,7 +237,7 @@ lsusb | grep -i "3D USB Camera"
+ ls -la /dev/video*
+ v4l2-ctl --list-devices
+ ```
+-**Acceptance**: Camera detected as /dev/videoN
++**Acceptance**: Camera detected through the configured stable by-id image-node path; index1 is metadata-only
+ 
+ ---
+ 
+@@ -245,47 +245,9 @@ v4l2-ctl --list-devices
+ **Status**: complete
+ **Priority**: high
+ **Description**: Test stereo camera frame capture
+-**Completed**: 2026-01-08 - Created scripts/test_stereo_camera.py with:
+-- Auto-detection of stereo camera device
+-- Resolution setting to 2560x960
+-- Left/right frame splitting
+-- Test image saving
+-- Frame rate measurement (5.5 FPS at full res via USB 2.0)
+-```python
+-#!/usr/bin/env python3
+-"""Test ELP-USB960P2CAM-V90 stereo camera capture."""
+-import cv2
+-import sys
+-
+-def test_stereo_camera():
+-    # Find stereo camera device
+-    for idx in range(10):
+-        cap = cv2.VideoCapture(idx)
+-        if cap.isOpened():
+-            ret, frame = cap.read()
+-            if ret and frame.shape[1] == 2560:  # Combined stereo width
+-                print(f"Stereo camera found at /dev/video{idx}")
+-                print(f"Frame shape: {frame.shape}")
+-
+-                # Split into left/right
+-                left = frame[:, :1280]
+-                right = frame[:, 1280:]
+-                print(f"Left: {left.shape}, Right: {right.shape}")
+-
+-                # Save test images
+-                cv2.imwrite("/tmp/stereo_left.jpg", left)
+-                cv2.imwrite("/tmp/stereo_right.jpg", right)
+-                print("Saved test images to /tmp/")
+-
+-                cap.release()
+-                return True
+-        cap.release()
+-
+-    print("ERROR: Stereo camera not found")
+-    return False
+-
+-if __name__ == "__main__":
+-    sys.exit(0 if test_stereo_camera() else 1)
++**Completed**: `scripts/test_stereo_camera.py` uses the configured by-id image node directly. It does not probe unrelated `/dev/video*` nodes.
++```bash
++python scripts/test_stereo_camera.py
+ ```
+ **Acceptance**: Test images saved, left/right frames 1280x960
+ 
+@@ -300,7 +262,7 @@ if __name__ == "__main__":
+ - SIM_MODE support with synthetic gradient frames
+ - Left/right frame splitting (1280x960 each)
+ - StereoFrame dataclass with timestamp and frame_id
+-- Auto-detection of stereo camera device
++- Opens the configured stable by-id image path directly; it never scans `/dev/video*`.
+ - Health check with frame count and capture age
+ - Unit tests passing (tests/unit/test_stereo_camera_driver.py)
+ - Hardware tests verified working
+diff --git a/README.md b/README.md
+index 9a8ac99..22741cd 100644
+--- a/README.md
++++ b/README.md
+@@ -363,17 +363,20 @@ pytest tests/hil/ -v            # Hardware-in-loop tests
+ 
+ ### Hardware Configuration (`config/hardware.yaml`)
+ ```yaml
+-sensors:
+-  gps:
+-    uart_device: /dev/ttyAMA0   # Quectel LC29H-DA
+-    baudrate: 115200
+-  imu:
+-    port: /dev/ttyAMA4
+-    baud: 115200
+-  stereo_camera:
+-    device: /dev/video0
+-    resolution: [960, 540]
+-
++camera:
++  # Primary camera dimensions and framerate seed the service at startup.
++  primary:
++    type: picamera2
++    width: 1920
++    height: 1080
++    framerate: 30
++  stereo:
++    enabled: true
++    type: usb-stereo
++    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
++    width: 2560
++    height: 960
++    framerate: 30
+ ai:
+   model_path: /opt/hailo/models/lawnmower_vla.hef
+   inference_fps: 10
+diff --git a/backend/src/core/config_loader.py b/backend/src/core/config_loader.py
+index bbcb396..dca8c89 100644
+--- a/backend/src/core/config_loader.py
++++ b/backend/src/core/config_loader.py
+@@ -143,6 +143,10 @@ class ConfigLoader:
+                     continue
+                 mapped[key] = cfg[key]
+ 
++        camera = cfg.get("camera")
++        if isinstance(camera, dict):
++            mapped["camera"] = camera
++
+         # Nested mapping compatibility (from tests/driver_registry style)
+         gps = cfg.get("gps") or {}
+         if isinstance(gps, dict) and "type" in gps and "gps_type" not in mapped:
+diff --git a/backend/src/drivers/sensors/stereo_camera_driver.py b/backend/src/drivers/sensors/stereo_camera_driver.py
+index dc7975e..9ee1a8e 100644
+--- a/backend/src/drivers/sensors/stereo_camera_driver.py
++++ b/backend/src/drivers/sensors/stereo_camera_driver.py
+@@ -10,6 +10,7 @@ from __future__ import annotations
+ 
+ import time
+ from dataclasses import dataclass
++from pathlib import Path
+ from typing import Any
+ 
+ import numpy as np
+@@ -48,15 +49,20 @@ class StereoCameraDriver(HardwareDriver):
+     DEFAULT_WIDTH = 2560
+     DEFAULT_HEIGHT = 960
+     DEFAULT_FPS = 30
++    DEFAULT_DEVICE_PATH = (
++        "/dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0"
++    )
+ 
+     def __init__(self, config: dict[str, Any] | None = None):
+         super().__init__(config=config)
+-        self._device_index: int = config.get("device_index", 0) if config else 0
++        self._device_path = str(
++            (config or {}).get("device_path") or self.DEFAULT_DEVICE_PATH
++        )
+         self._width: int = config.get("width", self.DEFAULT_WIDTH) if config else self.DEFAULT_WIDTH
+         self._height: int = (
+             config.get("height", self.DEFAULT_HEIGHT) if config else self.DEFAULT_HEIGHT
+         )
+-        self._fps: int = config.get("fps", self.DEFAULT_FPS) if config else self.DEFAULT_FPS
++        self._fps: int = config.get("framerate", self.DEFAULT_FPS) if config else self.DEFAULT_FPS
+ 
+         self._cap: Any = None  # cv2.VideoCapture
+         self._frame_count: int = 0
+@@ -73,54 +79,43 @@ class StereoCameraDriver(HardwareDriver):
+         if not OPENCV_AVAILABLE:
+             raise RuntimeError("OpenCV not available for stereo camera")
+ 
+-        # Find stereo camera
+-        device_idx = self._find_stereo_camera()
+-        if device_idx is None:
+-            raise RuntimeError("Stereo camera not found")
++        if not self._device_path or not Path(self._device_path).exists():
++            raise RuntimeError(f"Stereo camera not found at {self._device_path}")
+ 
+-        self._device_index = device_idx
+-        self._cap = cv2.VideoCapture(device_idx)
++        api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
++        self._cap = cv2.VideoCapture(self._device_path, api_preference)
+ 
+         if not self._cap.isOpened():
+-            raise RuntimeError(f"Cannot open stereo camera at /dev/video{device_idx}")
++            raise RuntimeError(f"Cannot open stereo camera at {self._device_path}")
+ 
+-        # Configure camera
+         self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._width)
+         self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._height)
+         self._cap.set(cv2.CAP_PROP_FPS, self._fps)
+ 
+-        # Verify resolution
+         actual_w = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+         actual_h = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+-
+         if actual_w != self._width or actual_h != self._height:
++            self._cap.release()
++            self._cap = None
+             raise RuntimeError(
+                 f"Stereo camera resolution mismatch: expected {self._width}x{self._height}, "
+                 f"got {actual_w}x{actual_h}"
+             )
+ 
+-        self.initialized = True
+-
+-    def _find_stereo_camera(self, max_index: int = 10) -> int | None:
+-        """Find the stereo camera device index."""
+-        if not OPENCV_AVAILABLE:
+-            return None
+-
+-        for idx in range(max_index):
+-            cap = cv2.VideoCapture(idx)
+-            if not cap.isOpened():
+-                continue
+-
+-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._width)
+-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._height)
+-
+-            ret, frame = cap.read()
+-            cap.release()
+-
+-            if ret and frame is not None and frame.shape[1] >= self._width:
+-                return idx
++        ret, frame = self._cap.read()
++        if (
++            not ret
++            or frame is None
++            or frame.shape[1] < self._width
++            or frame.shape[0] < self._height
++        ):
++            self._cap.release()
++            self._cap = None
++            raise RuntimeError(
++                f"Stereo camera at {self._device_path} failed its {self._width}x{self._height} probe"
++            )
+ 
+-        return None
++        self.initialized = True
+ 
+     async def start(self) -> None:
+         """Start camera capture."""
+@@ -142,7 +137,7 @@ class StereoCameraDriver(HardwareDriver):
+             "model": "ELP-USB960P2CAM-V90",
+             "initialized": self.initialized,
+             "running": self.running,
+-            "device_index": self._device_index,
++            "device_path": self._device_path,
+             "resolution": f"{self._width}x{self._height}",
+             "frame_count": self._frame_count,
+             "last_capture_age_s": (
+diff --git a/backend/src/models/hardware_config.py b/backend/src/models/hardware_config.py
+index 9ec9306..2f996ce 100644
+--- a/backend/src/models/hardware_config.py
++++ b/backend/src/models/hardware_config.py
+@@ -33,6 +33,20 @@ class IMUType(StrEnum):
+     BNO085_UART = "bno085-uart"
+ 
+ 
++class CameraDeviceConfig(BaseModel):
++    type: str | None = None
++    enabled: bool | None = None
++    device_path: str | None = None
++    width: int | None = None
++    height: int | None = None
++    framerate: int | None = None
++
++
++class CameraConfig(BaseModel):
++    primary: CameraDeviceConfig | None = None
++    stereo: CameraDeviceConfig | None = None
++
++
+ class HardwareConfig(BaseModel):
+     """Declares physical hardware modules present in the system.
+ 
+@@ -48,6 +62,7 @@ class HardwareConfig(BaseModel):
+     env_sensor: bool = Field(default=False, description="BME280 present")
+     power_monitor: bool = Field(default=False, description="INA3221 present")
+     camera_enabled: bool = Field(default=False)
++    camera: CameraConfig = Field(default_factory=CameraConfig)
+     # Optional typed ToF configuration (sensors.tof_config in hardware.yaml)
+     tof_config: ToFConfig | None = Field(default=None)
+     # Optional INA3221 configuration overrides (ina3221 block in hardware.yaml)
+diff --git a/backend/src/models/mower_data_frame.py b/backend/src/models/mower_data_frame.py
+index d0d0134..2ffa06b 100644
+--- a/backend/src/models/mower_data_frame.py
++++ b/backend/src/models/mower_data_frame.py
+@@ -171,7 +171,7 @@ class MowerDataFrame:
+     # Camera data (stored as numpy arrays, dtype=uint8, shape=[H,W,3] BGR)
+     stereo_left: np.ndarray | None = None  # 1280x960 or 960x540
+     stereo_right: np.ndarray | None = None  # 1280x960 or 960x540
+-    stereo_depth: np.ndarray | None = None  # Computed disparity map
++    stereo_depth: np.ndarray | None = None  # Not produced until stereo calibration is available.
+     pi_camera_rgb: np.ndarray | None = None  # 1920x1080 or 1280x720
+ 
+     # Sensor data
+diff --git a/backend/src/services/camera_stream_service.py b/backend/src/services/camera_stream_service.py
+index a43b6d7..4db2a83 100644
+--- a/backend/src/services/camera_stream_service.py
++++ b/backend/src/services/camera_stream_service.py
+@@ -139,6 +139,7 @@ class CameraStreamService:
+ 
+             # Initialize camera backend
+             if not self.sim_mode:
++                self._apply_hardware_primary_config()
+                 success = await self._initialize_camera()
+                 if not success:
+                     logger.warning("Camera initialization failed; enabling simulation fallback")
+@@ -159,6 +160,27 @@ class CameraStreamService:
+             logger.error(f"Camera service initialization failed: {e}")
+             return False
+ 
++
++    def _apply_hardware_primary_config(self) -> None:
++        """Apply hardware.yaml primary capture settings before opening the camera."""
++        try:
++            from ..core.config_loader import ConfigLoader
++
++            hardware, _ = ConfigLoader().load()
++            primary = hardware.camera.primary
++        except Exception as exc:
++            logger.warning("Could not load primary camera hardware settings: %s", exc)
++            return
++
++        if primary is None:
++            return
++
++        for name in ("width", "height", "framerate"):
++            value = getattr(primary, name, None)
++            if value is not None:
++                setattr(self.stream.configuration, name, value)
++
++
+     async def _initialize_camera(self) -> bool:
+         """Initialize camera hardware."""
+         try:
+@@ -201,7 +223,17 @@ class CameraStreamService:
+                             )
+ 
+                     # Update capabilities from camera
+-                    self.stream.capabilities.sensor_type = "Pi Camera v3"
++                    camera_properties = getattr(self.camera, "camera_properties", {})
++                    camera_model = (
++                        camera_properties.get("Model")
++                        if isinstance(camera_properties, dict)
++                        else None
++                    )
++                    self.stream.capabilities.sensor_type = (
++                        f"Picamera2 ({camera_model})"
++                        if camera_model
++                        else "Picamera2 camera (model unavailable)"
++                    )
+                     self.stream.device_path = "picamera2"
+                     self.hardware_available = True
+                     return True
+diff --git a/backend/src/services/hw_selftest.py b/backend/src/services/hw_selftest.py
+index d893821..d57f3f5 100644
+--- a/backend/src/services/hw_selftest.py
++++ b/backend/src/services/hw_selftest.py
+@@ -33,12 +33,6 @@ GPS_SERIAL_CONFIGS = [
+     {"device": "/dev/ttyACM0", "baudrate": 115200},  # ZED-F9P USB
+ ]
+ 
+-# Camera device candidates
+-CAMERA_DEVICES = {
+-    "stereo": ["/dev/video0", "/dev/video2"],  # ELP USB stereo camera
+-    "picamera": None,  # Detected via libcamera
+-}
+-
+ 
+ def _group_names() -> list[str]:
+     try:
+@@ -183,7 +177,7 @@ def gps_probe() -> dict[str, Any]:
+ 
+ 
+ def stereo_camera_probe() -> dict[str, Any]:
+-    """Probe for ELP USB stereo camera."""
++    """Probe only the configured USB stereo image node."""
+     report: dict[str, Any] = {
+         "available": False,
+         "device": None,
+@@ -197,30 +191,57 @@ def stereo_camera_probe() -> dict[str, Any]:
+         report["error"] = f"OpenCV unavailable: {e}"
+         return report
+ 
+-    for device_path in CAMERA_DEVICES["stereo"]:
+-        if not os.path.exists(device_path):
+-            continue
++    try:
++        from ..core.config_loader import ConfigLoader
+ 
+-        try:
+-            # Extract device index from path
+-            idx = int(device_path.split("video")[-1])
+-            cap = cv2.VideoCapture(idx)
+-            if cap.isOpened():
+-                # Set stereo resolution
+-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
+-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
+-                ret, frame = cap.read()
+-                if ret and frame is not None:
+-                    h, w = frame.shape[:2]
+-                    if w >= 2560:  # Stereo camera has combined 2560x960
+-                        report["available"] = True
+-                        report["device"] = device_path
+-                        report["resolution"] = f"{w}x{h}"
+-                cap.release()
+-                if report["available"]:
+-                    break
+-        except Exception:
+-            continue
++        hardware, _ = ConfigLoader().load()
++        stereo = hardware.camera.stereo
++    except Exception as e:
++        report["error"] = f"Stereo camera configuration unavailable: {e}"
++        return report
++
++    if stereo is None or stereo.enabled is False:
++        report["error"] = "Stereo camera is disabled or not configured"
++        return report
++    device_path = stereo.device_path
++    if not device_path:
++        report["error"] = "Stereo camera device_path is not configured"
++        return report
++    if not os.path.exists(device_path):
++        report["error"] = f"Stereo camera not found at {device_path}"
++        return report
++
++    cap = None
++    try:
++        api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
++        cap = cv2.VideoCapture(device_path, api_preference)
++        if not cap.isOpened():
++            report["error"] = f"Cannot open stereo camera at {device_path}"
++            return report
++
++        width = stereo.width or 2560
++        height = stereo.height or 960
++        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
++        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
++        ok, frame = cap.read()
++        if ok and frame is not None:
++            frame_height, frame_width = frame.shape[:2]
++            if frame_width >= width and frame_height >= height:
++                report["available"] = True
++                report["device"] = device_path
++                report["resolution"] = f"{frame_width}x{frame_height}"
++            else:
++                report["error"] = (
++                    f"Stereo frame is {frame_width}x{frame_height}; "
++                    f"expected at least {width}x{height}"
++                )
++        else:
++            report["error"] = "Stereo camera failed its capture probe"
++    except Exception as e:
++        report["error"] = str(e)
++    finally:
++        if cap is not None:
++            cap.release()
+ 
+     return report
+ 
+diff --git a/backend/src/services/sensor_manager.py b/backend/src/services/sensor_manager.py
+index 97bbff6..6722ad5 100644
+--- a/backend/src/services/sensor_manager.py
++++ b/backend/src/services/sensor_manager.py
+@@ -562,6 +562,10 @@ class StereoCameraSensorInterface:
+         self.config = config or {}
+         self.status = SensorStatus.OFFLINE
+         self.frame_count = 0
++        self.enabled = self.config.get("enabled", True) is not False
++        self._driver = None
++        if not self.enabled:
++            return
+         try:
+             from ..drivers.sensors.stereo_camera_driver import StereoCameraDriver
+ 
+@@ -571,6 +575,9 @@ class StereoCameraSensorInterface:
+ 
+     async def initialize(self) -> bool:
+         """Initialize stereo camera."""
++        if not self.enabled:
++            self.status = SensorStatus.OFFLINE
++            return False
+         try:
+             if self._driver is not None:
+                 await self._driver.initialize()
+diff --git a/backend/src/services/websocket_hub.py b/backend/src/services/websocket_hub.py
+index d330f5f..c58d300 100644
+--- a/backend/src/services/websocket_hub.py
++++ b/backend/src/services/websocket_hub.py
+@@ -149,6 +149,14 @@ class WebSocketHub:
+                 tof_cfg = None
+                 power_cfg = None
+ 
++        camera_cfg = getattr(hw_cfg, "camera", None) if hw_cfg is not None else None
++        stereo_entry = getattr(camera_cfg, "stereo", None)
++        stereo_cfg = (
++            stereo_entry.model_dump(exclude_none=True)
++            if stereo_entry is not None
++            else None
++        )
++
+         # The IMU transport/device/mounting: HardwareConfig does not carry the section.
+         imu_cfg: dict | None = None
+         try:
+@@ -162,6 +170,7 @@ class WebSocketHub:
+             gps_mode=gps_mode,
+             tof_config=tof_cfg,
+             power_config=power_cfg,
++            stereo_config=stereo_cfg,
+             imu_config=imu_cfg,
+         )
+         await self._sensor_manager.initialize()
+diff --git a/config/hardware.yaml b/config/hardware.yaml
+index d7b3ee7..e8ef264 100644
+--- a/config/hardware.yaml
++++ b/config/hardware.yaml
+@@ -54,11 +54,11 @@ camera:
+     width: 1920
+     height: 1080
+     framerate: 30
+-  # Stereo camera for depth perception (USB ELP stereo camera)
++  # Stereo image pair; metric depth needs calibration data and is not produced yet.
+   stereo:
+     enabled: true
+     type: usb-stereo     # usb-stereo | simulated
+-    device_index: 0      # /dev/video0 typically
++    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
+     width: 2560          # Combined stereo width
+     height: 960
+     framerate: 30
+diff --git a/docs/2026-10-24-development-roadmap.md b/docs/2026-10-24-development-roadmap.md
+index 983cdbe..0a00995 100644
+--- a/docs/2026-10-24-development-roadmap.md
++++ b/docs/2026-10-24-development-roadmap.md
+@@ -51,10 +51,11 @@ INDEPENDENT: physical E-stop, safety watchdog, OEM protections, safe actuator me
+ - Reconcile differential-style AI action output with twin hydrostatic lever mixing, as identified in `docs/tractor-platform.md`.
+ - **Acceptance:** replay/simulation, adversarial sensor loss, manual override, and gated supervised tests with blades disabled before mowing.
+ 
+-## P5 — optional stereo VR/manual driving
+-- Specify pan/tilt mechanics, stereo USB camera formats, calibrated intrinsics/extrinsics, video codec and HaLow bandwidth budget, head-tracking, motion sickness/latency bounds and local fail-safe.
+-- Keep manual VR command authority behind authenticated operator controls, heartbeat, dead-man input and local obstacle interlocks; **never use the video path as the sole safety feedback**.
+-- **Acceptance:** measured end-to-end latency/jitter, loss-of-video and loss-of-control tests; no motion on dead-man release.
++## P5 — Meta Quest 3 stereo remote mowing vision
++- Stream synchronized USB left/right frames to the corresponding Quest 3 eyes; calibrate and rectify the stereo images for comfortable geometry, then select a low-latency transport within the HaLow bandwidth budget.
++- Treat metric depth as a separate capability: it requires measured baseline and calibrated intrinsics/extrinsics, but is not a prerequisite for stereo video in the headset.
++- Keep remote motion behind authenticated operator controls, heartbeat, dead-man input, and local obstacle interlocks; **never use video as the sole safety feedback**.
++- **Acceptance:** correct eye assignment and comfortable rectification in the headset, measured end-to-end latency/jitter, video/control-loss failsafe tests, and no motion after dead-man release. Metric-depth acceptance requires a validated disparity-to-distance result.
+ 
+ ## P6 — field validation and operations
+ - Supervised, engine-off and PTO-off commissioning; then controlled operating tests only after safety sign-off.
+diff --git a/docs/RELEASE_NOTES.md b/docs/RELEASE_NOTES.md
+index 4f1eb6a..ec5966f 100644
+--- a/docs/RELEASE_NOTES.md
++++ b/docs/RELEASE_NOTES.md
+@@ -2,6 +2,14 @@
+ 
+ This release replaces version 1 with a unified v2 backend and frontend, contract-tested APIs, and on-device readiness for Raspberry Pi (ARM64, Bookworm).
+ 
++## Fixes (2026-11-25)
++
++- Apply `camera.primary` dimensions/rate as camera-service startup defaults; pass typed stereo settings to `SensorManager`, including its disabled flag and stable by-id device path.
++- Stereo capture honors YAML `framerate` and opens only the configured by-id image node; it no longer scans video nodes.
++- Report the active Picamera2 model from camera metadata instead of a fixed version label.
++- Stereo depth remains unavailable until camera intrinsics, extrinsics, and baseline are calibrated; current capture provides the synchronized left/right image pair.
++
++
+ ## Maintenance (2025-10-22)
+ 
+ - Hardened backend authentication by switching to a direct bcrypt-based password manager that safely handles operator credentials longer than 72 bytes.
+diff --git a/docs/deployment-guide.md b/docs/deployment-guide.md
+index 29d09a3..6813be7 100644
+--- a/docs/deployment-guide.md
++++ b/docs/deployment-guide.md
+@@ -119,17 +119,19 @@ gps:
+ 
+ # Camera Configuration
+ camera:
++  # Primary dimensions and framerate are applied at camera-service startup.
+   primary:
+-    backend: picamera2
++    type: picamera2
+     width: 1920
+     height: 1080
+-    fps: 30
++    framerate: 30
+   stereo:
+-    backend: opencv
+-    device: /dev/video0
++    enabled: true
++    type: usb-stereo
++    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
+     width: 2560
+     height: 960
+-    fps: 30
++    framerate: 30
+ 
+ # AI Configuration
+ ai:
+diff --git a/scripts/test_stereo_camera.py b/scripts/test_stereo_camera.py
+index ff1cb36..897312e 100755
+--- a/scripts/test_stereo_camera.py
++++ b/scripts/test_stereo_camera.py
+@@ -1,10 +1,10 @@
+ #!/usr/bin/env python3
+ """Test ELP-USB960P2CAM-V90 stereo camera capture.
+ 
+-This script verifies the stereo camera is working correctly by:
+-1. Finding the stereo camera device
+-2. Capturing a frame at full resolution (2560x960)
+-3. Splitting into left/right frames
++This script verifies the configured stereo image node by:
++1. Opening its stable by-id path without scanning other video devices
++2. Capturing a frame at the configured combined resolution
++3. Splitting the synchronized left/right views
+ 4. Saving test images
+ """
+ 
+@@ -16,32 +16,11 @@ from pathlib import Path
+ 
+ import cv2
+ 
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
+ 
+-def find_stereo_camera(max_index: int = 10) -> int | None:
+-    """Find the stereo camera device index.
+-
+-    Args:
+-        max_index: Maximum device index to check
+-
+-    Returns:
+-        Device index if found, None otherwise
+-    """
+-    for idx in range(max_index):
+-        cap = cv2.VideoCapture(idx)
+-        if not cap.isOpened():
+-            continue
+-
+-        # Try to set stereo resolution
+-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
+-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
+-
+-        ret, frame = cap.read()
+-        cap.release()
+-
+-        if ret and frame.shape[1] >= 2560:
+-            return idx
+-
+-    return None
++from backend.src.core.config_loader import ConfigLoader  # noqa: E402
+ 
+ 
+ def test_stereo_camera() -> bool:
+@@ -50,25 +29,35 @@ def test_stereo_camera() -> bool:
+     Returns:
+         True if test passed, False otherwise
+     """
+-    print("Searching for stereo camera...")
+-    device_idx = find_stereo_camera()
+-
+-    if device_idx is None:
+-        print("ERROR: Stereo camera not found")
+-        print("Make sure the ELP-USB960P2CAM-V90 is connected")
++    try:
++        hardware, _ = ConfigLoader(config_dir=str(ROOT / "config")).load()
++        stereo = hardware.camera.stereo
++    except Exception as exc:
++        print(f"ERROR: Cannot load stereo camera configuration: {exc}")
+         return False
+ 
+-    print(f"Stereo camera found at /dev/video{device_idx}")
++    if stereo is None or stereo.enabled is False:
++        print("ERROR: Stereo camera is disabled or not configured")
++        return False
++    device_path = stereo.device_path
++    if not device_path or not Path(device_path).exists():
++        print(f"ERROR: Stereo camera path is missing or unavailable: {device_path}")
++        return False
+ 
+-    # Open camera
+-    cap = cv2.VideoCapture(device_idx)
++    width = stereo.width or 2560
++    height = stereo.height or 960
++    fps = stereo.framerate or 30
++    print(f"Opening configured stereo camera: {device_path}")
++    api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
++    cap = cv2.VideoCapture(device_path, api_preference)
+     if not cap.isOpened():
+-        print(f"ERROR: Cannot open /dev/video{device_idx}")
++        print(f"ERROR: Cannot open stereo camera at {device_path}")
+         return False
+ 
+     # Set resolution
+-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
+-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
++    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
++    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
++    cap.set(cv2.CAP_PROP_FPS, fps)
+ 
+     # Capture frame
+     ret, frame = cap.read()
+@@ -80,8 +69,8 @@ def test_stereo_camera() -> bool:
+     print(f"Frame shape: {frame.shape}")
+ 
+     # Verify resolution
+-    if frame.shape[1] != 2560 or frame.shape[0] != 960:
+-        print(f"WARNING: Expected 2560x960, got {frame.shape[1]}x{frame.shape[0]}")
++    if frame.shape[1] != width or frame.shape[0] != height:
++        print(f"WARNING: Expected {width}x{height}, got {frame.shape[1]}x{frame.shape[0]}")
+ 
+     # Split into left/right
+     mid = frame.shape[1] // 2
+@@ -120,7 +109,7 @@ def test_stereo_camera() -> bool:
+ 
+     # Summary
+     print("\n=== TEST SUMMARY ===")
+-    print(f"Device: /dev/video{device_idx}")
++    print(f"Device: {device_path}")
+     print(f"Resolution: {frame.shape[1]}x{frame.shape[0]}")
+     print(f"Left/Right: {left.shape[1]}x{left.shape[0]} each")
+     print(f"Frame rate: {fps:.1f} FPS")
+diff --git a/tests/unit/test_camera_stream_service.py b/tests/unit/test_camera_stream_service.py
+index d6cafba..23e55f5 100644
+--- a/tests/unit/test_camera_stream_service.py
++++ b/tests/unit/test_camera_stream_service.py
+@@ -90,6 +90,7 @@ def test_picamera_rgb888_frames_encode_with_true_colours(monkeypatch):
+     assert abs(r - 200) <= 3 and abs(g - 30) <= 3 and abs(b - 20) <= 3
+ 
+ 
++
+ @pytest.mark.asyncio
+ async def test_second_instance_cannot_steal_a_live_socket(tmp_path):
+     """A CLI or test that starts a second service must not unlink the live socket."""
+@@ -128,3 +129,28 @@ async def test_stale_socket_is_replaced(tmp_path):
+ 
+     await service.shutdown()
+     assert not path.exists()
++
++
++@pytest.mark.asyncio
++async def test_picamera_status_uses_camera_model_metadata(monkeypatch):
++    class FakePicamera2:
++        camera_properties = {"Model": "imx219"}
++
++        def create_video_configuration(self, **_kwargs):
++            return {}
++
++        def configure(self, _config):
++            pass
++
++        def start(self):
++            pass
++
++        def set_controls(self, _controls):
++            pass
++
++    monkeypatch.setattr(camera_module, "PICAMERA_AVAILABLE", True)
++    monkeypatch.setattr(camera_module, "Picamera2", FakePicamera2)
++    service = CameraStreamService(sim_mode=False)
++
++    assert await service._initialize_camera()
++    assert service.stream.capabilities.sensor_type == "Picamera2 (imx219)"
+diff --git a/tests/unit/test_stereo_camera_driver.py b/tests/unit/test_stereo_camera_driver.py
+index b4e513a..73b92c2 100644
+--- a/tests/unit/test_stereo_camera_driver.py
++++ b/tests/unit/test_stereo_camera_driver.py
+@@ -87,3 +87,66 @@ async def test_stereo_camera_driver_multiple_captures():
+     assert driver.frame_count == 5
+ 
+     await driver.stop()
++
++
++@pytest.mark.asyncio
++async def test_stereo_driver_uses_configured_path_and_framerate(tmp_path, monkeypatch):
++    import backend.src.drivers.sensors.stereo_camera_driver as camera_module
++
++    class FakeFrame:
++        shape = (960, 2560, 3)
++
++    class FakeCapture:
++        def __init__(self):
++            self.properties = {}
++
++        def isOpened(self):
++            return True
++
++        def set(self, prop, value):
++            self.properties[prop] = value
++            return True
++
++        def get(self, prop):
++            return self.properties.get(prop, 0)
++
++        def read(self):
++            return True, FakeFrame()
++
++        def release(self):
++            pass
++
++    class FakeCV2:
++        CAP_PROP_FRAME_WIDTH = 1
++        CAP_PROP_FRAME_HEIGHT = 2
++        CAP_PROP_FPS = 3
++        CAP_V4L2 = 4
++        CAP_ANY = 0
++
++        def __init__(self):
++            self.capture = None
++            self.device_path = None
++            self.opened_paths = []
++
++        def VideoCapture(self, device_path, _api_preference):
++            self.device_path = device_path
++            self.opened_paths.append(device_path)
++            self.capture = FakeCapture()
++            return self.capture
++
++    device = tmp_path / "stereo-video"
++    device.touch()
++    fake_cv2 = FakeCV2()
++    monkeypatch.setattr(camera_module, "cv2", fake_cv2)
++    monkeypatch.setattr(camera_module, "OPENCV_AVAILABLE", True)
++    monkeypatch.setattr(camera_module, "is_simulation_mode", lambda: False)
++    driver = camera_module.StereoCameraDriver(
++        {"device_path": str(device), "width": 2560, "height": 960, "framerate": 60}
++    )
++
++    await driver.initialize()
++
++    assert fake_cv2.device_path == str(device)
++    assert fake_cv2.opened_paths == [str(device)]
++    assert fake_cv2.capture.properties[FakeCV2.CAP_PROP_FPS] == 60
++    await driver.stop()

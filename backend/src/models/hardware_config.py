@@ -33,6 +33,21 @@ class GPSType(StrEnum):
 
 class IMUType(StrEnum):
     BNO085_UART = "bno085-uart"
+    LSM9DS1_I2C = "lsm9ds1-i2c"  # Raspberry Pi Sense HAT
+
+
+class CameraDeviceConfig(BaseModel):
+    type: str | None = None
+    enabled: bool | None = None
+    device_path: str | None = None
+    width: int | None = None
+    height: int | None = None
+    framerate: int | None = None
+
+
+class CameraConfig(BaseModel):
+    primary: CameraDeviceConfig | None = None
+    stereo: CameraDeviceConfig | None = None
 
 
 class HardwareConfig(BaseModel):
@@ -50,6 +65,7 @@ class HardwareConfig(BaseModel):
     env_sensor: bool = Field(default=False, description="BME280 present")
     power_monitor: bool = Field(default=False, description="INA3221 present")
     camera_enabled: bool = Field(default=False)
+    camera: CameraConfig = Field(default_factory=CameraConfig)
     # Optional typed ToF configuration (sensors.tof_config in hardware.yaml)
     tof_config: ToFConfig | None = Field(default=None)
     # Optional INA3221 configuration overrides (ina3221 block in hardware.yaml)

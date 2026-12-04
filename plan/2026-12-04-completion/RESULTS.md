@@ -46,3 +46,128 @@ entry that names the one it corrects.
   Pi, the Pi 5's reset pull state on GPIO16/20/26, the relay modules' trigger polarity, the GNSS
   card's own header pins, and which I2C bus the Alta can offer.
 - Phase 1 has not started. It starts when the Phase 0 answers are recorded and step 0.6 is merged.
+
+## 2026-12-04 - Phase 0 answers received
+
+- The owner answered the Phase 0 form. Every answer is recorded, dated, in
+  `plan/2026-11-22-alignment/00-decisions.md` ("Owner rulings 2026-12-04", R1-R30).
+- Gate status after the answers:
+
+  | Step | Acceptance | State |
+  |---|---|---|
+  | 0.1 | answers recorded, constitution amended | **not met**: C-12 overruled with no replacement rule; C-07 and C-10 ratified |
+  | 0.2 | one recorded answer per item | met (R3-R13) |
+  | 0.3 | one answer per item, or a named owner action with a date | **not met**: the mower inspections are deferred without a date; the attestation distance is missing |
+  | 0.4 | answers recorded; pin plan passes with no waiver | **not met**: the software bus has no pins yet |
+  | 0.5 | thresholds recorded | **not met**: the mowing area is missing; all numeric thresholds are set (R25-R29) |
+  | 0.6 | every answer encoded, PR merged | not started |
+
+- Phase 1 has not started.
+
+## 2026-12-04 - Owner-directed work on the Pi 5 (outside the phase order, by owner instruction)
+
+The owner gave the Pi's address and instructed: set up the rover's RTK on a free public base near
+the yard, bring the new accelerometer HAT into service, work on the Pi 5 only, leave HaLow aside.
+
+### Device state as found (read-only)
+
+Captured to `verification_artifacts/2026-12-04-pi5-capture/` (credentials, the rover's position,
+MAC and global IPv6 addresses removed).
+
+| Item | Found |
+|---|---|
+| Host | `pi5`, Raspberry Pi 5 Model B Rev 1.0, Ubuntu 24.04.5, kernel 6.12.21-morse+, Python 3.12.3, on wlan0 |
+| Checkout | `/apps/lawnberry-pi` on `feat/project-alignment` at `ee24915`, 17 modified files and 4 untracked paths (`pi5-working-tree.patch`, `04-git-state.txt`). `STATUS.md` and issue #15 describe an older state (`8547cb1`, 16 changes). |
+| Services | backend, frontend, camera, sensors, database active; `rtk-gps-bridge`, `rtk-corrections` and `gpsd` active |
+| HATs | ID EEPROMs: "Sense HAT" (Raspberry Pi, product 0x0001 version 0x0001) and "M.2 HAT+ M Key" |
+| I2C1 | present although `config.txt` has `dtparam=i2c_arm=off`: 0x1c and 0x6a (LSM9DS1), 0x46 (Sense HAT controller), 0x5c (LPS25H), 0x5f (HTS221, bound to a kernel driver) |
+| HaLow | the Morse driver's probe failed at boot (`morse_spi_find_token failed`, probe error -5); there is no `halow0` interface. Not worked on, by owner instruction. |
+
+### RTK correction source
+
+**Order of work, recorded as it happened:** the unit files and the keys of `/etc/default/rtk-ntrip`
+were read before the change, and the original file is kept on the Pi as
+`/etc/default/rtk-ntrip.bak-20261204`. The capture was committed to the repository only after the
+change, which is the wrong order under the goal's device rule. No other device change was made
+before the capture was committed.
+
+| Step | Result |
+|---|---|
+| Before | mountpoint `deepsouth` on rtk2go.com; GGA quality 2, 30 satellites, HDOP 0.6, age field empty. The GGA uplink position in the file was about 170 km from where the rover is. |
+| Distance to `deepsouth` | 194 km (rover GGA position against the caster table) |
+| Nearest free base | `WardFontaine`, 8.5 km by the caster table; next nearest 147 km. Source: the public RTK2go table (726 mountpoints with a position). |
+| Change | `NTRIP_MOUNT=WardFontaine`, GGA uplink position set to the rover's own (3 decimals), comment block rewritten; `systemctl restart rtk-corrections` once. Caster, port and credentials unchanged. |
+| Base stream, decoded on the Pi for 12 s | RTCM 1006, 1033, 1074, 1084, 1094, 1124, 1230, each at 1 Hz, 0 CRC failures. Receiver "SEPT MOSAIC-X5", firmware 4.14.10.1. Baseline from message 1006: **8.11 km**. Signals: GPS 1C+2W, GLONASS 1C+2C, Galileo 1C+5Q+7Q, BeiDou 2I+6I. |
+| After, first 7 minutes | GGA quality **5 (RTK float)** on 420 of 420 epochs; no fixed epoch. Correction age mean 1.1 s, maximum 3.0 s. 31-32 satellites, HDOP 0.5-0.6. |
+
+Not yet met: Objective 5 asks for quality 4 (fixed) at every corner of the mowing area. The base
+sends no GPS L5 and no BeiDou B2a, so for the rover (an L1/L5 receiver) only Galileo is common on
+two frequencies.
+
+### RTK correction source, continued
+
+| Step | Result |
+|---|---|
+| Next 30 minutes (17:22-17:52 UTC) | GGA quality **5 (RTK float)** on 1800 of 1800 epochs; no fixed epoch. Correction age mean 1.0 s, maximum 2.0 s; 33-34 satellites, HDOP about 0.8. In all, 37 minutes of float and no fix. |
+| Other free bases | The Centipede network (open-source bases, `crtk.net` / `caster.centipede.fr`, 1334 mountpoints with a position) has none closer than 1102 km. RTK2go's next nearest after `WardFontaine` is 147 km. `WardFontaine` stays. |
+| Corrections stalled | At 18:09 UTC the corrections stopped (str2str logged 0 bps for 15 minutes) and the receiver fell back to quality 2 with no age, while the base stayed up on the caster (`SNIP::STATUS`: up 3.5 h) and a fresh connection received data at once. |
+| Cause, reproduced | str2str counts its own GGA writes as activity, so its 30 s inactivity timeout never fires while a GGA goes out every 10 s. Against a caster stand-in on the Pi that goes silent after 5 s: GGA every 2 s with a 5 s timeout, one connection held for 45 s; GGA every 20 s, a reconnect after each silence (4 connections in 45 s). |
+| Change | `rtk-corrections.service` on the Pi: GGA every 60 s (`-n 60000`) instead of 10 s, timeout and reconnect unchanged (30 s); the original unit is in `~/lawnberry-backups/2026-12-04/` on the Pi. `/etc/default/rtk-ntrip` and its backup made root-only (0600; they hold the caster login). Restarted at 18:27 UTC: data again within 5 s. |
+| Kept in the repository | `systemd/rtk-rover/`: both units, `/etc/default/gpsd` and the backend's GPS drop-in, as deployed (sha256 equal to the Pi's files), and `rtk-ntrip.example` with the login and the position left empty. Goal step 2.1's "rover correction unit added to `systemd/`" is met by this. |
+
+Still not met: quality 4 (fixed). The base sends GPS L1 C/A and L2 P(Y) only, so of the rover's
+L1/L5 signals GPS and BeiDou have one frequency in common with the base and Galileo two. Where the
+antenna sits on the Pi bench (sky view, multipath) is not recorded. The next step is the owner's:
+the antenna outdoors with a clear sky, then the same watch.
+
+### IMU: the Sense HAT
+
+| Step | Result |
+|---|---|
+| Identified | Sense HAT (ID EEPROM product 0x0001 version 0x0001). On bus 1: LSM9DS1 accelerometer/gyroscope 0x6a (`WHO_AM_I` 0x68) and magnetometer 0x1c (0x3d), LPS25H 0x5c (0xbd), HTS221 0x5f, LED/joystick controller 0x46. The HAT's `rpi-sense` overlay turned I2C1 on although `config.txt` has `dtparam=i2c_arm=off`. |
+| Driver | `imu.transport: lsm9ds1-i2c` in the existing IMU driver: `WHO_AM_I` checked before any write; 119 Hz, 500 dps, +/-4 g, block data update; a tilt filter (gyroscope propagation, gravity correction only near 1 g, gyroscope offset learned at rest). 26 unit tests (`tests/unit/test_lsm9ds1.py`). |
+| Read on the Pi, 75 s, through the repository's driver (not the deployed backend) | first reading after 0.06 s; offset learned after 2.0 s, (3.55, 4.19, -1.88) dps; roll 103.8 deg (sd 0.19), pitch -46.8 deg (sd 0.04), the board's own pose with no mounting set; 9.51 m/s^2; worst sample age 0.012 s; relative yaw drift 0.15 deg/min over 73 s; 0 samples refused. |
+| Pin conflict found | The deployed backend held GPIO22 and GPIO23 as outputs, low (`tof_config` XSHUT pins), and GPIO23 is the HAT's joystick interrupt, an input from the HAT. With no ToF sensor on the bus, both XSHUT lines were commented out of the Pi's `config/hardware.yaml` (original in `~/lawnberry-backups/2026-12-04/`) and the backend restarted: both lines are free, all services active. |
+| Registry | `spec/hardware.yaml`: the Sense HAT's pins and addresses added; it shares GPIO3, GPIO8 and GPIO25 with the HaLow card and GPIO23 with the ToF right XSHUT, listed as known conflicts against `docs/tractor-platform.md` row 18. The two ToF interrupt rows removed (ruling R24). |
+
+Not yet done: the deployed backend still runs `ee24915` with local changes, which has no Sense
+HAT support; the HAT feeds the dashboard only after `main` with this change is deployed (goal
+step 2.3). Not measured: the HAT on the mower, its mounting, the tilt cutoff on the machine.
+
+### The Pi's uncommitted work (goal step 2.2)
+
+The checkout's 17 modified files and one untracked test (`tests/unit/test_camera_configuration.py`)
+are camera work dated 2026-11-25: the stereo camera opened on its stable
+`/dev/v4l/by-id/...-video-index0` path, `camera.primary` sizes applied at camera-service start, a
+stereo `enabled` flag, and the Picamera2 model in the camera status. None of it is in `main`. It
+applies cleanly onto `main` and is ported in the same PR as one commit (the device diff plus
+formatting: `ruff format` and one long line wrapped; two of its tests patched a module attribute that only exists where picamera2 and
+OpenCV are installed and now pass `raising=False`). Issue #15's list (16 changes at `8547cb1`,
+ultrasonic disabled) no longer describes the device: the ultrasonic code is gone from `main` (D4)
+and the device diff no longer touches it.
+
+### RTK after the reconnect fix
+
+| Step | Result |
+|---|---|
+| 25 minutes from the restart at 18:27 UTC | GGA quality 5 (float) for the first 718 epochs, then **quality 4 (RTK fixed) from 18:39:40 UTC to the end of the watch, 782 epochs, no drop back**. Correction age mean 1.1 s, maximum 11 s (once). 34-35 satellites. |
+| Backend's view | `/api/v2/dashboard/telemetry`: `rtk_status: RTK_FIXED`, accuracy 0.03 m, `fix_state: fresh`. |
+
+This is the rover at rest on the bench, about 12 minutes to the first fix. Objective 5 (fixed at
+every corner of the mowing area) is still to be measured in the yard.
+
+### Deployed to the Pi 5 (part of goal step 2.3)
+
+| Step | Result |
+|---|---|
+| Backups, `~/lawnberry-backups/2026-12-04/` on the Pi | the pre-deploy commit and branch (`ee24915`, `feat/project-alignment`), the working-tree diff, the untracked camera test, `config/` and `data/` (tar), `lawnberry.db` through SQLite's backup API (integrity ok, 9 tables), `frontend/dist` (tar) |
+| Code | the commits of this PR copied to the Pi over the LAN (GitHub was unreachable from the workstation at the time) and checked out on the Pi's branch `deploy/2026-12-04-candidate`: `main` at `3336e2a` plus this PR. Working tree clean apart from three untracked directories that were already there (`.gps-fix-backup-20260707-183638`, `.local-libcamera`, `wifi-admin`). |
+| Before the switch | the same code booted in a sandbox on the Pi (port 8091, its own config, data and log directories, stereo camera off): up in 6 s, IMU reading, GPS RTK fixed. |
+| Frontend | `npm ci` and `npm run build` (type-check included) on the Pi, `dist` and `node_modules` replaced. |
+| Python | the existing `.venv` (uvicorn 0.50.2, fastapi 0.139.0, pydantic 2.13.4, smbus2 0.6.1) runs it; nothing installed. |
+| After `systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend` | backend healthy 6 s after restart; every unit active (backend, frontend, camera, database, `rtk-corrections`, `rtk-gps-bridge`, gpsd, `wifi-halow-admin`). Telemetry: IMU `source: real`, roll 103.3, pitch -46.5, `calibration: 2`, `orientation_health: healthy`; GPS RTK fixed, 33 satellites, 0.03 m. The Telemetry page shows the same (screenshot taken from the workstation). Tractor state: tilt `unavailable`, protection inactive, detail "the IMU reads, but the tilt monitor is not running (tractor platform disabled)". Overall health `critical` because the ToF, environmental and power sensors are offline (none is fitted or reachable), as before the switch. |
+
+Not done in step 2.3: the Pi runs the PR's head, not a tagged `main`; `install_services.sh` was not
+run, so the units are the hand-installed ones (the placeholder `lawnberry-sensors.service` is still
+enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout feat/project-alignment`,
+`git apply` the saved diff, restore `frontend/dist` from the tar, restart the three units.

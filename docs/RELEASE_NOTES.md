@@ -2,6 +2,14 @@
 
 This release replaces version 1 with a unified v2 backend and frontend, contract-tested APIs, and on-device readiness for Raspberry Pi (ARM64, Bookworm).
 
+## Fixes (2026-11-25)
+
+- Apply `camera.primary` dimensions/rate as camera-service startup defaults; pass typed stereo settings to `SensorManager`, including its disabled flag and stable by-id device path.
+- Stereo capture honors YAML `framerate` and opens only the configured by-id image node; it no longer scans video nodes.
+- Report the active Picamera2 model from camera metadata instead of a fixed version label.
+- Stereo depth remains unavailable until camera intrinsics, extrinsics, and baseline are calibrated; current capture provides the synchronized left/right image pair.
+
+
 ## Maintenance (2025-10-22)
 
 - Hardened backend authentication by switching to a direct bcrypt-based password manager that safely handles operator credentials longer than 72 bytes.

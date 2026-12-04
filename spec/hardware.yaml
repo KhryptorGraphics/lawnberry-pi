@@ -41,11 +41,14 @@ sensors:
   display:
     oled: { model: "SSD1306 128x64", bus: "I2C", address: 0x3C }
   orientation:
-    # Driver, owner steps and bench check: docs/imu-bno085.md. As of 2026-11-22 the Pi 5 has no
-    # UART4 overlay enabled (needs dtoverlay=uart4-pi5 + a cold power cycle), the board's PS0/PS1
-    # strapping (UART-RVC at 115200 vs SH-2 at 3000000) is unchecked, and the mounting
-    # orientation is unmeasured. config/hardware.yaml `imu:` selects the transport.
-    bno085: { model: "BNO085", uart: "UART4", optional: false, preferred_baud: 3000000 }
+    # Fitted 2026-12-04: a Raspberry Pi Sense HAT. Its LSM9DS1 (accelerometer + gyroscope at 0x6A,
+    # magnetometer at 0x1C) is the IMU the backend reads (config/hardware.yaml `imu:`,
+    # transport lsm9ds1-i2c); first read on the Pi 5 on 2026-12-04, not yet on the mower.
+    # Its ID EEPROM loads the rpi-sense overlay, which turns I2C1 (GPIO2/3) on.
+    sense_hat: { model: "Raspberry Pi Sense HAT (LSM9DS1)", bus: "I2C", address: 0x6A }
+    # The alternative, not fitted: docs/imu-bno085.md. It needs dtoverlay=uart4-pi5 + a cold
+    # power cycle, and its PS0/PS1 strapping (UART-RVC at 115200 vs SH-2 at 3000000) is unchecked.
+    bno085: { model: "BNO085", uart: "UART4", optional: true, preferred_baud: 3000000 }
 
 ai_acceleration:
   priority: ["coral", "hailo", "cpu"]
@@ -146,37 +149,54 @@ pins:
   gpio_used:
     - { pin: 15, gpio: 22, role: "ToF Left Shutdown" }
     - { pin: 16, gpio: 23, role: "ToF Right Shutdown" }
-    - { pin: 31, gpio: 6,  role: "ToF Left Interrupt" }
-    - { pin: 32, gpio: 12, role: "ToF Right Interrupt" }
-    # Pi 5 uart4-pi5 puts TXD4 on GPIO12 (pin 32) and RXD4 on GPIO13 (pin 33). Pin 32 is also
-    # claimed two rows up as "ToF Right Interrupt" (gpio 12). UNRESOLVED on purpose: no winner
-    # is picked here (docs/tractor-platform.md, "Open decisions"; docs/imu-bno085.md).
-    # scripts/check_hardware_pin_conflicts.py reports it as KNOWN through known_conflicts
-    # below, so CI stays green on this one open decision and fails on any new conflict.
+    # The two ToF interrupt rows (pin 31 / GPIO6, pin 32 / GPIO12) were removed by owner ruling
+    # R24 (plan/2026-11-22-alignment/00-decisions.md): no driver used them, and pin 32 now has
+    # one role, the BNO085's TXD4 (Pi 5 uart4-pi5: TXD4 on GPIO12, RXD4 on GPIO13).
     - { pin: 33, rxd: 4,  role: "BNO085 RX", rpi4_alt_pin: 21 }
     - { pin: 32, txd: 4,  role: "BNO085 TX", rpi4_alt_pin: 24 }
     # HaLow card on the Pi 5 (halow-dw overlay in /boot/firmware/config.txt on the deployed Pi;
     # recorded from that file's comments as quoted in docs/imu-bno085.md and
-    # docs/tractor-platform.md, not re-read from the Pi in this change). GPIO 3 is SCL1, which is
-    # why the Pi runs with dtparam=i2c_arm=off (no /dev/i2c-1). GPIO 9/10/11 are SPI0.
-    - { pin: 5,  gpio: 3,  role: "HaLow card WAKE (also SCL1: I2C1 is switched off)" }
+    # docs/tractor-platform.md). GPIO 3 is SCL1, which is why config.txt has
+    # dtparam=i2c_arm=off. GPIO 8-11 are SPI0 (spi0-1cs: the Pi showed GPIO8 held as "spi0 CS0").
+    - { pin: 5,  gpio: 3,  role: "HaLow card WAKE (GPIO3 is also SCL1)" }
     - { pin: 7,  gpio: 4,  role: "HaLow card (halow-dw overlay)" }
     - { pin: 29, gpio: 5,  role: "HaLow card RESET" }
+    - { pin: 24, gpio: 8,  role: "HaLow card SPI0 CE0" }
     - { pin: 21, gpio: 9,  role: "HaLow card SPI0 MISO" }
     - { pin: 19, gpio: 10, role: "HaLow card SPI0 MOSI" }
     - { pin: 23, gpio: 11, role: "HaLow card SPI0 SCLK" }
     - { pin: 22, gpio: 25, role: "HaLow card (halow-dw overlay, per docs/imu-bno085.md)" }
+    # Sense HAT (fitted 2026-12-04). Pins from the pinout.xyz Sense HAT board file; GPIO23 is the
+    # joystick interrupt the Pi's device tree names (rpi-sense node, keys-int-gpios). The HAT's
+    # I2C1 and the HaLow card's WAKE share GPIO3, and its ATtiny88 programming lines share GPIO25
+    # and GPIO8 with the HaLow card: the two cannot both work as wired (known_conflicts below).
+    - { pin: 3,  gpio: 2,  role: "Sense HAT I2C1 SDA" }
+    - { pin: 5,  gpio: 3,  role: "Sense HAT I2C1 SCL" }
+    - { pin: 16, gpio: 23, role: "Sense HAT joystick interrupt (keys-int)" }
+    - { pin: 18, gpio: 24, role: "Sense HAT IMU interrupt (pinout.xyz; no driver uses it)" }
+    - { pin: 22, gpio: 25, role: "Sense HAT ATtiny88 programming reset" }
+    - { pin: 24, gpio: 8,  role: "Sense HAT ATtiny88 programming chip select" }
     # Tractor relays: no rows. Their GPIO numbers are owned by config/tractor.yaml
     # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry;
     # they are unassigned (null) until the owner decides (docs/tractor-platform.md).
   # Conflicts in gpio_used that are known and wait on an owner decision. The checker waives
-  # exactly the listed roles on the listed pin (a third role, another pin, or a missing
-  # `decision` fails), and fails on an entry that no longer matches a conflict. Remove the
-  # entry when the decision is made. Nothing is wired on a waived pin until then.
+  # exactly the listed roles on the listed pin (a third role, another pin, a tractor relay on
+  # the pin, or a missing `decision` fails), and fails on an entry that no longer matches a
+  # conflict. Remove the entry when the decision is made. Nothing is wired on a waived pin, and
+  # config/hardware.yaml may not drive one, until then.
   known_conflicts:
-    - pin: 32
-      roles: ["ToF Right Interrupt", "BNO085 TX"]
-      decision: "docs/tractor-platform.md, Open decisions, row 16 (header pin 32 / GPIO12 has two roles)"
+    - pin: 5
+      roles: ["HaLow card WAKE (GPIO3 is also SCL1)", "Sense HAT I2C1 SCL"]
+      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
+    - pin: 16
+      roles: ["ToF Right Shutdown", "Sense HAT joystick interrupt (keys-int)"]
+      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
+    - pin: 22
+      roles: ["HaLow card (halow-dw overlay, per docs/imu-bno085.md)", "Sense HAT ATtiny88 programming reset"]
+      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
+    - pin: 24
+      roles: ["HaLow card SPI0 CE0", "Sense HAT ATtiny88 programming chip select"]
+      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
 
   i2c_addresses:
     "0x29": "VL53L0X Left"
@@ -184,6 +204,12 @@ pins:
     "0x3C": "SSD1306 OLED"
     "0x40": "INA3221"
     "0x76": "BME280"
+    # Sense HAT, all answering on the Pi 5's bus 1 on 2026-12-04
+    "0x1C": "Sense HAT LSM9DS1 magnetometer"
+    "0x46": "Sense HAT LED matrix and joystick controller (ATtiny88)"
+    "0x5C": "Sense HAT LPS25H pressure"
+    "0x5F": "Sense HAT HTS221 humidity"
+    "0x6A": "Sense HAT LSM9DS1 accelerometer and gyroscope"
 
   serial_uart_used:
     - { uart: "UART0", role: "GPS", preferred_baud: 115200 }

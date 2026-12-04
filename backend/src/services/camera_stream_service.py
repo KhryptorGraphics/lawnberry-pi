@@ -140,6 +140,7 @@ class CameraStreamService:
 
             # Initialize camera backend
             if not self.sim_mode:
+                self._apply_hardware_primary_config()
                 success = await self._initialize_camera()
                 if not success:
                     logger.warning("Camera initialization failed; enabling simulation fallback")
@@ -159,6 +160,25 @@ class CameraStreamService:
         except Exception as e:
             logger.error(f"Camera service initialization failed: {e}")
             return False
+
+    def _apply_hardware_primary_config(self) -> None:
+        """Apply hardware.yaml primary capture settings before opening the camera."""
+        try:
+            from ..core.config_loader import ConfigLoader
+
+            hardware, _ = ConfigLoader().load()
+            primary = hardware.camera.primary
+        except Exception as exc:
+            logger.warning("Could not load primary camera hardware settings: %s", exc)
+            return
+
+        if primary is None:
+            return
+
+        for name in ("width", "height", "framerate"):
+            value = getattr(primary, name, None)
+            if value is not None:
+                setattr(self.stream.configuration, name, value)
 
     async def _initialize_camera(self) -> bool:
         """Initialize camera hardware."""
@@ -202,7 +222,17 @@ class CameraStreamService:
                             )
 
                     # Update capabilities from camera
-                    self.stream.capabilities.sensor_type = "Pi Camera v3"
+                    camera_properties = getattr(self.camera, "camera_properties", {})
+                    camera_model = (
+                        camera_properties.get("Model")
+                        if isinstance(camera_properties, dict)
+                        else None
+                    )
+                    self.stream.capabilities.sensor_type = (
+                        f"Picamera2 ({camera_model})"
+                        if camera_model
+                        else "Picamera2 camera (model unavailable)"
+                    )
                     self.stream.device_path = "picamera2"
                     self.hardware_available = True
                     return True

@@ -187,6 +187,10 @@ class ConfigLoader:
                     continue
                 mapped[key] = cfg[key]
 
+        camera = cfg.get("camera")
+        if isinstance(camera, dict):
+            mapped["camera"] = camera
+
         # Nested mapping compatibility (from tests/driver_registry style)
         gps = cfg.get("gps") or {}
         if isinstance(gps, dict) and "type" in gps and "gps_type" not in mapped:
@@ -220,6 +224,8 @@ class ConfigLoader:
             t = str(imu.get("type")).strip().lower()
             if t in {"bno085", "bno080", "bno085-uart", "bno 085 uart"}:
                 mapped["imu_type"] = "bno085-uart"
+            elif t in {"lsm9ds1", "lsm9ds1-i2c", "sense-hat", "sense hat"}:
+                mapped["imu_type"] = "lsm9ds1-i2c"
             else:
                 mapped["imu_type"] = imu.get("type")
 

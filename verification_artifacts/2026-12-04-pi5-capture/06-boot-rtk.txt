@@ -1,0 +1,44 @@
+# /etc/default/rtk-ntrip BEFORE the 2026-12-04 change (from the on-device backup; credentials and position hidden)
+# RTK correction source: RTK2go community caster (free)
+# Base: "deepsouth" — Sugartown, LA (position), ~73 km baseline.
+#   RTCM 3.2 MSM7 GPS+GLO+GAL+QZSS+BDS @1Hz + 1005. Requires GGA uplink (str2str -n/-p).
+#   73 km is a long baseline: expect RTK-FLOAT (dm) routinely, RTK-FIXED (cm) in good
+#   ionospheric conditions. A closer base or a paid VRS gives reliable cm.
+# RTK2go: username = your email (literal @ works with str2str), any password.
+NTRIP_CASTER=rtk2go.com
+NTRIP_PORT=2101
+NTRIP_MOUNT=deepsouth
+NTRIP_USER=<hidden>
+NTRIP_PASS=<hidden>
+# Approximate rover position for the GGA uplink (deg, deg, meters)
+RTK_LAT=<hidden>
+RTK_LON=<hidden>
+RTK_HGT=<hidden>
+
+# sha256 of the backup and of the file now
+6c1690caa448e6b3  /etc/default/rtk-ntrip.bak-20261204
+49510ecb74071ad0  /etc/default/rtk-ntrip
+
+# /boot/firmware/cmdline.txt
+multipath=off dwc_otg.lpm_enable=0 console=tty1 root=LABEL=writable rootfstype=ext4 rootwait fixrtc cfg80211.ieee80211_regdom=US ds=nocloud;i=<imager-id># runtime overlays (dtoverlay -l)
+DTOVERLAY[warn]: no matching platform found
+No overlays loaded
+# /boot/firmware overlays named in config.txt present
+793 Sep 2 halow-dw.dtbo
+937 Sep 1 halow-minimal.dtbo
+1289 Sep 1 halow-spi-gpio.dtbo
+937 Oct 15 i2c3-pi5.dtbo
+937 Oct 7 i2c3-pi5.dtbo.bak
+727 Oct 15 midi-uart4-pi5.dtbo
+727 Oct 7 midi-uart4-pi5.dtbo.bak
+897 Oct 15 rpi-sense-v2.dtbo
+897 Oct 7 rpi-sense-v2.dtbo.bak
+893 Oct 15 rpi-sense.dtbo
+893 Oct 7 rpi-sense.dtbo.bak
+1169 Jul 28 spi0-1cs-inverted.dtbo
+1045 Oct 15 spi0-1cs.dtbo
+1045 Oct 7 spi0-1cs.dtbo.bak
+627 Oct 15 uart4-pi5.dtbo
+627 Oct 7 uart4-pi5.dtbo.bak
+# keys-int of the Sense HAT node
+# pinctrl header pins

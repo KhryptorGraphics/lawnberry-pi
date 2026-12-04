@@ -172,6 +172,9 @@ class TelemetryMixin:
                     "calibrating": 2,
                     "partial": 2,
                     "unknown": 1,
+                    # Sense HAT (LSM9DS1): the gyroscope offset is all it calibrates.
+                    "gyro_offset_estimated": 2,
+                    "gyro_offset_unknown": 1,
                     None: 0,
                 }
                 cal_score = _cal_map.get(cal_status, 1 if cal_status else 0)

@@ -128,3 +128,28 @@ async def test_stale_socket_is_replaced(tmp_path):
 
     await service.shutdown()
     assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_picamera_status_uses_camera_model_metadata(monkeypatch):
+    class FakePicamera2:
+        camera_properties = {"Model": "imx219"}
+
+        def create_video_configuration(self, **_kwargs):
+            return {}
+
+        def configure(self, _config):
+            pass
+
+        def start(self):
+            pass
+
+        def set_controls(self, _controls):
+            pass
+
+    monkeypatch.setattr(camera_module, "PICAMERA_AVAILABLE", True)
+    monkeypatch.setattr(camera_module, "Picamera2", FakePicamera2, raising=False)
+    service = CameraStreamService(sim_mode=False)
+
+    assert await service._initialize_camera()
+    assert service.stream.capabilities.sensor_type == "Picamera2 (imx219)"

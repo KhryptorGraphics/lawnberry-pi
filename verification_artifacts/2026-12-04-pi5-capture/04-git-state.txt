@@ -1,0 +1,65 @@
+# branch
+feat/project-alignment
+# head
+ee2491510059c44c3a39949cf041be83ebb9f692
+ee24915 feat(ui): schedules, coverage preview, GPS policy, history, diagnostics, offline map imagery
+5c51213 test(safety): judge 'during the stop' by the service's own flag
+8c857fd fix(safety): neutral is sticky through a stalled bus; stale heading and position expire
+93cdd8a fix(gps): one reader assembles complete fixes; feat(imu): real BNO085 driver
+17028c8 feat(controllers): backup-controller heartbeat agent for the Libre Alta
+# remotes
+origin	https://github.com/khryptorgraphics/lawnberry-pi.git (fetch)
+origin	https://github.com/khryptorgraphics/lawnberry-pi.git (push)
+# upstream state
+## feat/project-alignment
+# stash
+# status
+ M PROMPT.md
+ M README.md
+ M backend/src/core/config_loader.py
+ M backend/src/drivers/sensors/stereo_camera_driver.py
+ M backend/src/models/hardware_config.py
+ M backend/src/models/mower_data_frame.py
+ M backend/src/services/camera_stream_service.py
+ M backend/src/services/hw_selftest.py
+ M backend/src/services/sensor_manager.py
+ M backend/src/services/websocket_hub.py
+ M config/hardware.yaml
+ M docs/2026-10-24-development-roadmap.md
+ M docs/RELEASE_NOTES.md
+ M docs/deployment-guide.md
+ M scripts/test_stereo_camera.py
+ M tests/unit/test_camera_stream_service.py
+ M tests/unit/test_stereo_camera_driver.py
+?? .gps-fix-backup-20260707-183638/
+?? .local-libcamera/
+?? tests/unit/test_camera_configuration.py
+?? wifi-admin/
+# untracked sizes
+132K	.gps-fix-backup-20260707-183638/
+88M	.local-libcamera/
+8.0K	tests/unit/test_camera_configuration.py
+248K	wifi-admin/
+# config dir
+total 64
+drwxrwxr-x  3 kp kp 4096 Nov 22 15:40 .
+drwxrwxr-x 36 kp kp 4096 Dec  4 11:59 ..
+-rw-rw-r--  1 kp kp   72 Apr 21  2026 .gitignore
+-rw-rw-r--  1 kp kp 1584 Nov 22 11:29 controllers.yaml
+-rw-rw-r--  1 kp kp 1090 Nov 22 11:29 default.json
+-rw-rw-r--  1 kp kp 3078 Nov 25 06:31 hardware.yaml
+-rw-rw-r--  1 kp kp 1326 Nov 22 15:40 limits.yaml
+-rw-rw-r--  1 kp kp  579 Apr 21  2026 logging.yaml
+-rw-rw-r--  1 kp kp  167 Apr 21  2026 maps_settings.example.json
+-rw-rw-r--  1 kp kp 4606 Apr 21  2026 nginx.conf
+-rw-rw-r--  1 kp kp  321 Apr 21  2026 remote_access.json
+-rw-rw-r--  1 kp kp  119 Apr 21  2026 secrets.example.json
+-rw-------  1 kp kp  177 Apr 21  2026 secrets.json
+drwxrwxr-x  3 kp kp 4096 Apr 28  2026 ssl
+-rw-rw-r--  1 kp kp 3496 Nov 22 15:40 tractor.yaml
+# config diff vs HEAD
+ config/hardware.yaml | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+# .env key names (values never read)
+# config/secrets.json keys
+['JWT_SECRET']

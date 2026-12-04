@@ -45,6 +45,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
+#: Off simulation, the IMU reads but no tilt monitor runs (the tractor platform is disabled).
+TILT_UNMONITORED = (
+    "the IMU reads, but the tilt monitor is not running (tractor platform disabled) — "
+    "tilt protection inactive"
+)
 #: Command-source label of the tilt cutoff's blade-off (capture logs): a safety action, never a
 #: person's (not in ``obstacle_stop.MANUAL_SOURCES``). Blade-off is never gated, whatever label.
 TILT_CUTOFF_SOURCE = "tilt_cutoff"
@@ -77,11 +82,10 @@ def unmonitored_tilt(limit_deg: float | None) -> TiltStatus:
     """Tilt while no monitor is running (platform disabled): it never protects.
 
     In SIM the roll/pitch that telemetry reports are shown, marked simulated,
-    so the two read-outs agree; off SIM it is unavailable.
+    so the two read-outs agree. Off SIM there is never a value: the detail says
+    whether the IMU is not reading at all or only nothing acts on its reading.
     """
     status = TiltStatus(limit_deg=limit_deg, detail=TILT_NOT_READING)
-    if not is_simulation_mode():
-        return status
     try:
         from ..services.websocket_hub import websocket_hub
 
@@ -89,6 +93,8 @@ def unmonitored_tilt(limit_deg: float | None) -> TiltStatus:
         roll, pitch = float(reading.roll), float(reading.pitch)
     except Exception:  # no sensor manager yet, or no reading
         return status
+    if not is_simulation_mode():
+        return status.model_copy(update={"detail": TILT_UNMONITORED})
     return status.model_copy(
         update={
             "source": TiltSource.SIMULATED,

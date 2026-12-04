@@ -155,6 +155,12 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
                 tof_cfg = None
                 power_cfg = None
 
+        camera_cfg = getattr(hw_cfg, "camera", None) if hw_cfg is not None else None
+        stereo_entry = getattr(camera_cfg, "stereo", None)
+        stereo_cfg = (
+            stereo_entry.model_dump(exclude_none=True) if stereo_entry is not None else None
+        )
+
         # The IMU transport/device/mounting: HardwareConfig does not carry the section.
         imu_cfg: dict | None = None
         try:
@@ -168,6 +174,7 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             gps_mode=gps_mode,
             tof_config=tof_cfg,
             power_config=power_cfg,
+            stereo_config=stereo_cfg,
             imu_config=imu_cfg,
         )
         await self._sensor_manager.initialize()

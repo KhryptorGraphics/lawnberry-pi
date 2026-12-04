@@ -51,10 +51,11 @@ INDEPENDENT: physical E-stop, safety watchdog, OEM protections, safe actuator me
 - Reconcile differential-style AI action output with twin hydrostatic lever mixing, as identified in `docs/tractor-platform.md`.
 - **Acceptance:** replay/simulation, adversarial sensor loss, manual override, and gated supervised tests with blades disabled before mowing.
 
-## P5 — optional stereo VR/manual driving
-- Specify pan/tilt mechanics, stereo USB camera formats, calibrated intrinsics/extrinsics, video codec and HaLow bandwidth budget, head-tracking, motion sickness/latency bounds and local fail-safe.
-- Keep manual VR command authority behind authenticated operator controls, heartbeat, dead-man input and local obstacle interlocks; **never use the video path as the sole safety feedback**.
-- **Acceptance:** measured end-to-end latency/jitter, loss-of-video and loss-of-control tests; no motion on dead-man release.
+## P5 — Meta Quest 3 stereo remote mowing vision
+- Stream synchronized USB left/right frames to the corresponding Quest 3 eyes; calibrate and rectify the stereo images for comfortable geometry, then select a low-latency transport within the HaLow bandwidth budget.
+- Treat metric depth as a separate capability: it requires measured baseline and calibrated intrinsics/extrinsics, but is not a prerequisite for stereo video in the headset.
+- Keep remote motion behind authenticated operator controls, heartbeat, dead-man input, and local obstacle interlocks; **never use video as the sole safety feedback**.
+- **Acceptance:** correct eye assignment and comfortable rectification in the headset, measured end-to-end latency/jitter, video/control-loss failsafe tests, and no motion after dead-man release. Metric-depth acceptance requires a validated disparity-to-distance result.
 
 ## P6 — field validation and operations
 - Supervised, engine-off and PTO-off commissioning; then controlled operating tests only after safety sign-off.

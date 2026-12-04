@@ -119,17 +119,19 @@ gps:
 
 # Camera Configuration
 camera:
+  # Primary dimensions and framerate are applied at camera-service startup.
   primary:
-    backend: picamera2
+    type: picamera2
     width: 1920
     height: 1080
-    fps: 30
+    framerate: 30
   stereo:
-    backend: opencv
-    device: /dev/video0
+    enabled: true
+    type: usb-stereo
+    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
     width: 2560
     height: 960
-    fps: 30
+    framerate: 30
 
 # AI Configuration
 ai:

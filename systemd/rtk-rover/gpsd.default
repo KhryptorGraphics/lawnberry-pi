@@ -1,0 +1,7 @@
+# gpsd reads NMEA from the rtk-gps-bridge TCP relay, NOT the serial port.
+# (str2str owns /dev/ttyAMA0: reads NMEA out, writes NTRIP RTCM3 in.
+#  gpsd on the tty conflicts with the correction writer — don't put it back.)
+START_DAEMON="true"
+USBAUTO="false"
+DEVICES="tcp://127.0.0.1:5015"
+GPSD_OPTIONS="-n"

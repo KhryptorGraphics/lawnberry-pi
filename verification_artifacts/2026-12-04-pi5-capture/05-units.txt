@@ -1,0 +1,331 @@
+##### lawnberry-backend (enabled / active)
+# /etc/systemd/system/lawnberry-backend.service
+[Unit]
+Description=LawnBerry Pi v2 Backend API Service
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=network-online.target
+Wants=network-online.target
+Requires=lawnberry-database.service
+
+[Service]
+Type=exec
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+Environment=LAWNBERRY_ENV=production
+Environment=LAWNBERRY_CONFIG_DIR=/apps/lawnberry-pi/config
+Environment=LAWNBERRY_LOG_DIR=/apps/lawnberry-pi/logs
+Environment=LAWNBERRY_DATA_DIR=/apps/lawnberry-pi/data
+Environment=SIM_MODE=0
+Environment=PYTHONUNBUFFERED=1
+# Require operator authentication on config-changing write endpoints.
+Environment=OPERATOR_AUTH_REQUIRED=0
+# Auto-upload recorded mowing sessions to the Thor training server.
+# Set THOR_UPLOAD_ENABLED=1 and THOR_BASE_URL to Thor's receiver (host:port).
+Environment=THOR_UPLOAD_ENABLED=0
+Environment=THOR_BASE_URL=http://192.168.1.64:15454
+# Load runtime secrets and configuration (e.g., NTRIP_*) from .env if present
+EnvironmentFile=-/apps/lawnberry-pi/.env
+
+# Main service command
+ExecStart=/apps/lawnberry-pi/.venv/bin/uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --workers 1
+
+# Health checks and monitoring
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Process management
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=2
+
+# Security restrictions (ARM64/Pi OS specific)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+UMask=007
+
+# Hardware access (required for GPIO, I2C, SPI)
+SupplementaryGroups=gpio i2c spi dialout
+
+# Resource limits
+LimitNOFILE=4096
+MemoryMax=512M
+CPUQuota=80%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-backend
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf
+[Service]
+# The rtk-gps-bridge unit owns /dev/ttyAMA0; read NMEA from its TCP feed, never the raw port.
+Environment=GPS_DEVICE=socket://127.0.0.1:5015
+
+# /etc/systemd/system/lawnberry-backend.service.d/thor-upload.conf
+[Service]
+Environment=THOR_UPLOAD_ENABLED=1
+
+##### lawnberry-frontend (enabled / active)
+# /etc/systemd/system/lawnberry-frontend.service
+[Unit]
+Description=LawnBerry Pi v2 Frontend Web UI
+After=network-online.target lawnberry-backend.service
+Wants=network-online.target lawnberry-backend.service
+
+[Service]
+Type=simple
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi/frontend
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=BACKEND_URL=http://127.0.0.1:8081
+ExecStart=/usr/bin/node /apps/lawnberry-pi/frontend/server.mjs
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi/frontend
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-frontend
+
+[Install]
+WantedBy=multi-user.target
+
+##### lawnberry-camera (enabled / active)
+# /etc/systemd/system/lawnberry-camera.service
+[Unit]
+Description=LawnBerry Pi Camera Stream Service
+After=network-online.target
+Wants=network-online.target
+PartOf=lawnberry-backend.service
+
+[Service]
+Type=simple
+User=kp
+Group=video
+WorkingDirectory=/apps/lawnberry-pi
+Environment=SIM_MODE=0
+Environment=LD_LIBRARY_PATH=/apps/lawnberry-pi/.local-libcamera/lib/aarch64-linux-gnu
+Environment=LIBCAMERA_IPA_MODULE_PATH=/apps/lawnberry-pi/.local-libcamera/lib/aarch64-linux-gnu/libcamera/ipa
+Environment=LIBCAMERA_IPA_CONFIG_PATH=/apps/lawnberry-pi/.local-libcamera/etc/libcamera/ipa:/apps/lawnberry-pi/.local-libcamera/share/libcamera/ipa
+Environment=PYTHONPATH=/apps/lawnberry-pi/.local-libcamera/lib/python3/dist-packages
+ExecStart=/bin/bash -lc "PY='./.venv/bin/python'; if [ ! -x \"$PY\" ]; then PY='python3'; fi; cd /apps/lawnberry-pi && \"$PY\" -m backend.src.services.camera_stream_service"
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Permissions for camera access
+SupplementaryGroups=video render
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi /var/lib/lawnberry /tmp
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-camera
+
+[Install]
+WantedBy=multi-user.target
+
+##### lawnberry-sensors (enabled / active)
+# /etc/systemd/system/lawnberry-sensors.service
+[Unit]
+Description=LawnBerry Pi v2 Sensor Manager Service
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=network.target lawnberry-database.service
+Requires=lawnberry-database.service
+
+[Service]
+Type=simple
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+Environment=LAWNBERRY_ENV=production
+Environment=LAWNBERRY_CONFIG_DIR=/apps/lawnberry-pi/config
+
+# Sensor manager service (placeholder - will be implemented in integration phase)
+ExecStart=/bin/bash -c 'echo "Sensor manager service placeholder - starting..." && sleep infinity'
+
+# Health and process management
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=2
+
+# Security with hardware access
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi/logs /apps/lawnberry-pi/data /apps/lawnberry-pi/config
+
+# Hardware access for sensors
+SupplementaryGroups=gpio i2c spi dialout
+
+# Resource limits
+LimitNOFILE=1024
+MemoryMax=256M
+CPUQuota=50%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-sensors
+
+[Install]
+WantedBy=multi-user.target
+
+##### lawnberry-database (enabled / active)
+# /etc/systemd/system/lawnberry-database.service
+[Unit]
+Description=LawnBerry Pi v2 Database Service
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=local-fs.target
+Before=lawnberry-backend.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+User=kp
+Group=kp
+
+# Database initialization and migration
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+ExecStart=/bin/bash -lc 'mkdir -p ./data ./logs ./config && \
+    ./.venv/bin/python ./scripts/init_database.py'
+
+# Permissions and directory setup
+ExecStartPre=/bin/mkdir -p /apps/lawnberry-pi/data
+ExecStartPre=/bin/mkdir -p /apps/lawnberry-pi/logs
+ExecStartPre=/bin/mkdir -p /apps/lawnberry-pi/config
+PermissionsStartOnly=true
+ExecStartPre=/bin/chown -R kp:kp /apps/lawnberry-pi
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-database
+
+[Install]
+WantedBy=multi-user.target
+
+##### lawnberry-health (disabled / inactive)
+# /etc/systemd/system/lawnberry-health.service
+[Unit]
+Description=LawnBerry Pi v2 System Health Monitor
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=lawnberry-backend.service
+Wants=lawnberry-backend.service
+
+[Service]
+Type=simple
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+
+# Health monitoring script
+ExecStart=/bin/bash -c 'while true; do \
+    echo "$(date): Health check - Backend API, Database, Sensors" >> ./logs/health.log; \
+    curl -f http://localhost:8081/health >/dev/null 2>&1 || echo "$(date): Backend API health check failed" >> ./logs/health.log; \
+    sleep 30; \
+done'
+
+# Process management
+Restart=always
+RestartSec=10
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi/logs
+
+# Resource limits
+LimitNOFILE=64
+MemoryMax=32M
+CPUQuota=10%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-health
+
+[Install]
+WantedBy=multi-user.target
+
+##### rtk-corrections (enabled / active)
+# /etc/systemd/system/rtk-corrections.service
+[Unit]
+Description=NTRIP RTCM3 corrections -> GNSS receiver UART (str2str)
+After=network-online.target gpsd.service rtk-gps-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/rtk-ntrip
+# GGA uplink every 10 s from the configured position; 30 s reconnect so we
+# never trip rtk2go's anti-hammering block.
+ExecStart=/bin/sh -c 'exec /usr/bin/str2str \
+  -in "ntrip://<redacted>@${NTRIP_CASTER}:${NTRIP_PORT}/${NTRIP_MOUNT}" \
+  -out tcpcli://127.0.0.1:5016 \
+  -p ${RTK_LAT} ${RTK_LON} ${RTK_HGT} -n 10000 -s 30000 -r 30000'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+
+##### rtk-gps-bridge (enabled / active)
+# /etc/systemd/system/rtk-gps-bridge.service
+[Unit]
+Description=GNSS receiver UART -> TCP NMEA bridge (str2str), keeps gpsd off the tty
+Before=gpsd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://127.0.0.1:5016 -b 2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+

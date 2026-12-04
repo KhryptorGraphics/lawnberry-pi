@@ -33,12 +33,6 @@ GPS_SERIAL_CONFIGS = [
     {"device": "/dev/ttyACM0", "baudrate": 115200},  # ZED-F9P USB
 ]
 
-# Camera device candidates
-CAMERA_DEVICES = {
-    "stereo": ["/dev/video0", "/dev/video2"],  # ELP USB stereo camera
-    "picamera": None,  # Detected via libcamera
-}
-
 
 def _group_names() -> list[str]:
     try:
@@ -183,7 +177,7 @@ def gps_probe() -> dict[str, Any]:
 
 
 def stereo_camera_probe() -> dict[str, Any]:
-    """Probe for ELP USB stereo camera."""
+    """Probe only the configured USB stereo image node."""
     report: dict[str, Any] = {
         "available": False,
         "device": None,
@@ -197,30 +191,57 @@ def stereo_camera_probe() -> dict[str, Any]:
         report["error"] = f"OpenCV unavailable: {e}"
         return report
 
-    for device_path in CAMERA_DEVICES["stereo"]:
-        if not os.path.exists(device_path):
-            continue
+    try:
+        from ..core.config_loader import ConfigLoader
 
-        try:
-            # Extract device index from path
-            idx = int(device_path.split("video")[-1])
-            cap = cv2.VideoCapture(idx)
-            if cap.isOpened():
-                # Set stereo resolution
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    h, w = frame.shape[:2]
-                    if w >= 2560:  # Stereo camera has combined 2560x960
-                        report["available"] = True
-                        report["device"] = device_path
-                        report["resolution"] = f"{w}x{h}"
-                cap.release()
-                if report["available"]:
-                    break
-        except Exception:
-            continue
+        hardware, _ = ConfigLoader().load()
+        stereo = hardware.camera.stereo
+    except Exception as e:
+        report["error"] = f"Stereo camera configuration unavailable: {e}"
+        return report
+
+    if stereo is None or stereo.enabled is False:
+        report["error"] = "Stereo camera is disabled or not configured"
+        return report
+    device_path = stereo.device_path
+    if not device_path:
+        report["error"] = "Stereo camera device_path is not configured"
+        return report
+    if not os.path.exists(device_path):
+        report["error"] = f"Stereo camera not found at {device_path}"
+        return report
+
+    cap = None
+    try:
+        api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
+        cap = cv2.VideoCapture(device_path, api_preference)
+        if not cap.isOpened():
+            report["error"] = f"Cannot open stereo camera at {device_path}"
+            return report
+
+        width = stereo.width or 2560
+        height = stereo.height or 960
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            frame_height, frame_width = frame.shape[:2]
+            if frame_width >= width and frame_height >= height:
+                report["available"] = True
+                report["device"] = device_path
+                report["resolution"] = f"{frame_width}x{frame_height}"
+            else:
+                report["error"] = (
+                    f"Stereo frame is {frame_width}x{frame_height}; "
+                    f"expected at least {width}x{height}"
+                )
+        else:
+            report["error"] = "Stereo camera failed its capture probe"
+    except Exception as e:
+        report["error"] = str(e)
+    finally:
+        if cap is not None:
+            cap.release()
 
     return report
 

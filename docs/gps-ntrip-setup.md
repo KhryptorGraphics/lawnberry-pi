@@ -1150,6 +1150,15 @@ away. Not driven in the field.
 Do not set `NTRIP_*` for the backend on this Pi: its forwarder would open the UART again.
 The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-units` on the Pi.
 
+**2026-12-04:** the three files above, `/etc/default/gpsd` and the backend drop-in are now kept in
+the repository, as deployed, in `systemd/rtk-rover/` (its README says where each goes;
+`rtk-ntrip.example` has the login and the rover position left empty). The mountpoint moved from
+`deepsouth` (194 km away) to `WardFontaine`, the nearest public RTK2go base (8.1 km baseline by
+its own message 1006); the measured fix quality is in `plan/2026-12-04-completion/RESULTS.md`.
+The GGA uplink now goes out every 60 s instead of 10 s: str2str counts its own GGA writes as
+activity, so with a GGA every 10 s its 30 s timeout never fired and a caster that went silent
+left the rover without corrections (15 minutes at 0 bps the same day, until a restart).
+
 ## How the backend reads the feed: one reader, one complete fix per epoch (2026-11-22)
 
 With the port contention gone the dashboard still showed `rtk_status: null, satellites: null`

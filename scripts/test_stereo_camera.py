@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Test ELP-USB960P2CAM-V90 stereo camera capture.
 
-This script verifies the stereo camera is working correctly by:
-1. Finding the stereo camera device
-2. Capturing a frame at full resolution (2560x960)
-3. Splitting into left/right frames
+This script verifies the configured stereo image node by:
+1. Opening its stable by-id path without scanning other video devices
+2. Capturing a frame at the configured combined resolution
+3. Splitting the synchronized left/right views
 4. Saving test images
 """
 
@@ -16,32 +16,11 @@ from pathlib import Path
 
 import cv2
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-def find_stereo_camera(max_index: int = 10) -> int | None:
-    """Find the stereo camera device index.
-
-    Args:
-        max_index: Maximum device index to check
-
-    Returns:
-        Device index if found, None otherwise
-    """
-    for idx in range(max_index):
-        cap = cv2.VideoCapture(idx)
-        if not cap.isOpened():
-            continue
-
-        # Try to set stereo resolution
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
-
-        ret, frame = cap.read()
-        cap.release()
-
-        if ret and frame.shape[1] >= 2560:
-            return idx
-
-    return None
+from backend.src.core.config_loader import ConfigLoader  # noqa: E402
 
 
 def test_stereo_camera() -> bool:
@@ -50,25 +29,35 @@ def test_stereo_camera() -> bool:
     Returns:
         True if test passed, False otherwise
     """
-    print("Searching for stereo camera...")
-    device_idx = find_stereo_camera()
-
-    if device_idx is None:
-        print("ERROR: Stereo camera not found")
-        print("Make sure the ELP-USB960P2CAM-V90 is connected")
+    try:
+        hardware, _ = ConfigLoader(config_dir=str(ROOT / "config")).load()
+        stereo = hardware.camera.stereo
+    except Exception as exc:
+        print(f"ERROR: Cannot load stereo camera configuration: {exc}")
         return False
 
-    print(f"Stereo camera found at /dev/video{device_idx}")
+    if stereo is None or stereo.enabled is False:
+        print("ERROR: Stereo camera is disabled or not configured")
+        return False
+    device_path = stereo.device_path
+    if not device_path or not Path(device_path).exists():
+        print(f"ERROR: Stereo camera path is missing or unavailable: {device_path}")
+        return False
 
-    # Open camera
-    cap = cv2.VideoCapture(device_idx)
+    width = stereo.width or 2560
+    height = stereo.height or 960
+    fps = stereo.framerate or 30
+    print(f"Opening configured stereo camera: {device_path}")
+    api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
+    cap = cv2.VideoCapture(device_path, api_preference)
     if not cap.isOpened():
-        print(f"ERROR: Cannot open /dev/video{device_idx}")
+        print(f"ERROR: Cannot open stereo camera at {device_path}")
         return False
 
     # Set resolution
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2560)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 960)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
 
     # Capture frame
     ret, frame = cap.read()
@@ -80,8 +69,8 @@ def test_stereo_camera() -> bool:
     print(f"Frame shape: {frame.shape}")
 
     # Verify resolution
-    if frame.shape[1] != 2560 or frame.shape[0] != 960:
-        print(f"WARNING: Expected 2560x960, got {frame.shape[1]}x{frame.shape[0]}")
+    if frame.shape[1] != width or frame.shape[0] != height:
+        print(f"WARNING: Expected {width}x{height}, got {frame.shape[1]}x{frame.shape[0]}")
 
     # Split into left/right
     mid = frame.shape[1] // 2
@@ -120,7 +109,7 @@ def test_stereo_camera() -> bool:
 
     # Summary
     print("\n=== TEST SUMMARY ===")
-    print(f"Device: /dev/video{device_idx}")
+    print(f"Device: {device_path}")
     print(f"Resolution: {frame.shape[1]}x{frame.shape[0]}")
     print(f"Left/Right: {left.shape[1]}x{left.shape[0]} each")
     print(f"Frame rate: {fps:.1f} FPS")

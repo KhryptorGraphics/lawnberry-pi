@@ -1,0 +1,12 @@
+[Unit]
+Description=GNSS receiver UART -> TCP NMEA bridge (str2str), keeps gpsd off the tty
+Before=gpsd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://127.0.0.1:5016 -b 2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -171,7 +171,7 @@ class MowerDataFrame:
     # Camera data (stored as numpy arrays, dtype=uint8, shape=[H,W,3] BGR)
     stereo_left: np.ndarray | None = None  # 1280x960 or 960x540
     stereo_right: np.ndarray | None = None  # 1280x960 or 960x540
-    stereo_depth: np.ndarray | None = None  # Computed disparity map
+    stereo_depth: np.ndarray | None = None  # Not produced until stereo calibration is available.
     pi_camera_rgb: np.ndarray | None = None  # 1920x1080 or 1280x720
 
     # Sensor data

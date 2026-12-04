@@ -225,7 +225,7 @@ sudo raspi-config nonint do_camera 0         # Enable camera
 **Description**: Verify USB stereo camera is detected
 **Completed**: 2026-01-08 - Camera detected and verified:
 - USB: Bus 002 Device 002: ID 32e4:9750 3D USB Camera
-- Video device: /dev/video0
+- Video device: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0 (currently resolves to /dev/video8)
 - Resolution: 2560x960 combined (1280x960 per eye)
 - Test images saved to /tmp/stereo_*.jpg
 ```bash
@@ -237,7 +237,7 @@ lsusb | grep -i "3D USB Camera"
 ls -la /dev/video*
 v4l2-ctl --list-devices
 ```
-**Acceptance**: Camera detected as /dev/videoN
+**Acceptance**: Camera detected through the configured stable by-id image-node path; index1 is metadata-only
 
 ---
 
@@ -245,47 +245,9 @@ v4l2-ctl --list-devices
 **Status**: complete
 **Priority**: high
 **Description**: Test stereo camera frame capture
-**Completed**: 2026-01-08 - Created scripts/test_stereo_camera.py with:
-- Auto-detection of stereo camera device
-- Resolution setting to 2560x960
-- Left/right frame splitting
-- Test image saving
-- Frame rate measurement (5.5 FPS at full res via USB 2.0)
-```python
-#!/usr/bin/env python3
-"""Test ELP-USB960P2CAM-V90 stereo camera capture."""
-import cv2
-import sys
-
-def test_stereo_camera():
-    # Find stereo camera device
-    for idx in range(10):
-        cap = cv2.VideoCapture(idx)
-        if cap.isOpened():
-            ret, frame = cap.read()
-            if ret and frame.shape[1] == 2560:  # Combined stereo width
-                print(f"Stereo camera found at /dev/video{idx}")
-                print(f"Frame shape: {frame.shape}")
-
-                # Split into left/right
-                left = frame[:, :1280]
-                right = frame[:, 1280:]
-                print(f"Left: {left.shape}, Right: {right.shape}")
-
-                # Save test images
-                cv2.imwrite("/tmp/stereo_left.jpg", left)
-                cv2.imwrite("/tmp/stereo_right.jpg", right)
-                print("Saved test images to /tmp/")
-
-                cap.release()
-                return True
-        cap.release()
-
-    print("ERROR: Stereo camera not found")
-    return False
-
-if __name__ == "__main__":
-    sys.exit(0 if test_stereo_camera() else 1)
+**Completed**: `scripts/test_stereo_camera.py` uses the configured by-id image node directly. It does not probe unrelated `/dev/video*` nodes.
+```bash
+python scripts/test_stereo_camera.py
 ```
 **Acceptance**: Test images saved, left/right frames 1280x960
 
@@ -300,7 +262,7 @@ if __name__ == "__main__":
 - SIM_MODE support with synthetic gradient frames
 - Left/right frame splitting (1280x960 each)
 - StereoFrame dataclass with timestamp and frame_id
-- Auto-detection of stereo camera device
+- Opens the configured stable by-id image path directly; it never scans `/dev/video*`.
 - Health check with frame count and capture age
 - Unit tests passing (tests/unit/test_stereo_camera_driver.py)
 - Hardware tests verified working

@@ -19,6 +19,8 @@ A header pin with two roles that the owner has not decided yet is listed in
 stays green, so CI is not permanently red on an open decision. The waiver is exact:
 a different or extra role on that pin, any other pin, or an entry with no `decision`
 text still fails, and so does an entry that no longer matches a conflict (remove it).
+Two registry rows on a waived pin also share its GPIO; that GPIO conflict is waived with
+the pin, but a tractor relay on the same GPIO is not.
 
 Values are validated before anything is compared (a wrong value would make a conflict
 invisible): a header pin is 1..40 and a `gpio` row's pin and GPIO describe the same header pin,
@@ -28,7 +30,8 @@ board's power-on default 0x40, which is what the driver uses). I2C addresses con
 the same bus: the registry's devices are on the header bus (REGISTRY_I2C_BUS) and the PCA9685 on
 `pca9685.bus`. config/hardware.yaml `sensors.tof_config` (bus, addresses, XSHUT GPIOs) must
 agree with the registry rows it names, so the registry cannot drift from what the backend
-initialises.
+initialises, and may not name an XSHUT GPIO on a pin with an open known conflict (the backend
+would drive a line another part also uses).
 
 Exit codes: 0 = no new conflicts, 1 = conflict(s) or an invalid value found, or a file failed
 to parse.
@@ -61,6 +64,7 @@ HEADER_PIN_TO_GPIO: dict[int, int | None] = {
     33: 13, 35: 19, 36: 16, 37: 26, 38: 20, 40: 21,
 }  # fmt: skip
 HEADER_GPIOS = frozenset(g for g in HEADER_PIN_TO_GPIO.values() if g is not None)
+GPIO_TO_HEADER_PIN = {g: pin for pin, g in HEADER_PIN_TO_GPIO.items() if g is not None}
 # GPIO0/1 are ID_SD/ID_SC, the HAT ID EEPROM bus: not for a relay or a signal.
 USABLE_GPIOS = HEADER_GPIOS - {0, 1}
 
@@ -185,6 +189,7 @@ def cross_check_hardware_config(hardware: dict[str, Any], hwcfg: dict[str, Any])
         for addr, device in (pins.get("i2c_addresses") or {}).items()
     }
     gpios = {row.get("role"): row.get("gpio") for row in pins.get("gpio_used") or []}
+    known_pins = {entry.get("pin") for entry in pins.get("known_conflicts") or []}
     problems: list[str] = []
     bus = tof.get("bus", REGISTRY_I2C_BUS)
     if bus != REGISTRY_I2C_BUS:
@@ -207,6 +212,13 @@ def cross_check_hardware_config(hardware: dict[str, Any], hwcfg: dict[str, Any])
                 f"config/hardware.yaml sensors.tof_config.{side}_shutdown_gpio={xshut!r}, but "
                 f"spec/hardware.yaml pins.gpio_used has ToF {label} Shutdown on GPIO "
                 f"{gpios.get(f'ToF {label} Shutdown')}"
+            )
+        if xshut is not None and GPIO_TO_HEADER_PIN.get(xshut) in known_pins:
+            problems.append(
+                f"config/hardware.yaml sensors.tof_config.{side}_shutdown_gpio={xshut!r} is on "
+                f"header pin {GPIO_TO_HEADER_PIN[xshut]}, which spec/hardware.yaml "
+                "pins.known_conflicts lists as an open conflict: nothing may drive it until "
+                "that decision is made"
             )
     return problems
 
@@ -297,6 +309,35 @@ def split_known_pin_conflicts(
     return known, remaining, bad
 
 
+def unwaived_gpio_conflicts(
+    gpio_conflicts: dict[int, list[str]],
+    known: dict[int, str],
+    all_pin_conflicts: dict[int, list[str]],
+) -> dict[int, list[str]]:
+    """GPIO conflicts that still fail once the known header-pin conflicts are waived.
+
+    A GPIO conflict is waived only when every claim on it is a registry row of a waived
+    pin: two rows on one pin collide on its GPIO too. A tractor relay on that GPIO is not
+    covered by the waiver and still fails.
+    """
+    return {
+        gpio: sources
+        for gpio, sources in gpio_conflicts.items()
+        if not (
+            GPIO_TO_HEADER_PIN.get(gpio) in known
+            and set(sources) <= set(all_pin_conflicts[GPIO_TO_HEADER_PIN[gpio]])
+        )
+    }
+
+
+def remaining_gpio_conflicts(hardware: dict[str, Any], tractor: dict[str, Any]) -> dict:
+    """The GPIO conflicts the check fails on, for the given registry and tractor config."""
+    all_pin_conflicts = find_conflicts(collect_header_pin_claims(hardware))
+    known, _, _ = split_known_pin_conflicts(hardware, all_pin_conflicts)
+    gpio_conflicts = find_conflicts(collect_gpio_claims(hardware, tractor))
+    return unwaived_gpio_conflicts(gpio_conflicts, known, all_pin_conflicts)
+
+
 def main() -> int:
     hardware = _load_yaml(HARDWARE_YAML)
     tractor = _load_yaml(TRACTOR_YAML)
@@ -309,9 +350,11 @@ def main() -> int:
             print(f"  {text}", file=sys.stderr)
         return 1
 
-    gpio_conflicts = find_conflicts(collect_gpio_claims(hardware, tractor))
     all_pin_conflicts = find_conflicts(collect_header_pin_claims(hardware))
     known, pin_conflicts, bad_entries = split_known_pin_conflicts(hardware, all_pin_conflicts)
+    gpio_conflicts = unwaived_gpio_conflicts(
+        find_conflicts(collect_gpio_claims(hardware, tractor)), known, all_pin_conflicts
+    )
     i2c_conflicts = find_conflicts(collect_i2c_claims(hardware, tractor))
 
     for pin, decision in sorted(known.items()):
@@ -400,6 +443,22 @@ if __name__ == "__main__":
         assert _split({"pin": 32, "roles": pair, "decision": "d"}, {})[2]  # stale entry fails
         other = {7: ["spec/hardware.yaml: A", "spec/hardware.yaml: B"]}
         assert _split({"pin": 32, "roles": pair, "decision": "d"}, {**found, **other})[1] == other
+
+        # Two rows on a waived pin share its GPIO: waived. A relay on that GPIO is not.
+        shared = {
+            "pins": {
+                "gpio_used": [
+                    {"pin": 5, "gpio": 3, "role": "A"},
+                    {"pin": 5, "gpio": 3, "role": "B"},
+                ],
+                "known_conflicts": [{"pin": 5, "roles": ["A", "B"], "decision": "d"}],
+            }
+        }
+        assert remaining_gpio_conflicts(shared, {}) == {}
+        assert list(remaining_gpio_conflicts(shared, {"relays": {"x": {"gpio": 3}}})) == [3]
+        xshut = {"sensors": {"tof_config": {"left_shutdown_gpio": 3}}}
+        shared["pins"]["gpio_used"].append({"pin": 5, "gpio": 3, "role": "ToF Left Shutdown"})
+        assert any("open conflict" in p for p in cross_check_hardware_config(shared, xshut))
 
         # A relay on the HaLow card's RESET line collides; GPIO 0 counts; null claims nothing.
         halow = {"pins": {"gpio_used": [{"pin": 29, "gpio": 5, "role": "HaLow card RESET"}]}}

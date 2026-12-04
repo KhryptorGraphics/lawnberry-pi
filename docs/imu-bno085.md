@@ -1,14 +1,16 @@
-# BNO085 IMU
+# IMU: Sense HAT (LSM9DS1), and the BNO085
 
-**Nothing on this page has been run against the sensor.** On the mower's Pi 5 the
-IMU cannot be reached today (see "What only the owner can do"). The driver is
-correct by construction and by test against the datasheet's example frame and
-hand-built frames; every statement below that depends on the real board is
-marked UNVERIFIED.
+The IMU fitted to the Pi 5 (2026-12-04) is the LSM9DS1 of a Raspberry Pi Sense HAT, read
+over I2C (`imu.transport: lsm9ds1-i2c`). What was measured on it is in "Sense HAT
+(LSM9DS1)" below. The rest of this page is about the BNO085, the alternative on UART4:
+**nothing about the BNO085 has been run against the sensor.** Its driver is correct by
+construction and by test against the datasheet's example frame and hand-built frames;
+every BNO085 statement that depends on the real board is marked UNVERIFIED.
 
 Code: `backend/src/drivers/sensors/bno085_driver.py` (transports, staleness,
-reader thread), `backend/src/drivers/sensors/bno085_rvc.py` (UART-RVC parser,
-mounting math). Tests: `tests/unit/test_bno085_driver.py`.
+reader thread), `backend/src/drivers/sensors/lsm9ds1.py` (LSM9DS1 registers and the tilt
+filter), `backend/src/drivers/sensors/bno085_rvc.py` (UART-RVC parser, mounting math).
+Tests: `tests/unit/test_bno085_driver.py`, `tests/unit/test_lsm9ds1.py`.
 
 ## What the backend reports
 
@@ -20,12 +22,68 @@ mounting math). Tests: `tests/unit/test_bno085_driver.py`.
 
 There is never a 0.0 standing in for a missing value, and a stale sample is
 never handed out again: the tilt cutoff would read a frozen level mower.
-The `detail` is in the journal (`BNO085 unavailable: ...`, one line each time
+The `detail` is in the journal (`IMU unavailable: ...`, one line each time
 the cause changes; the tilt monitor adds its own single `Tilt sensor is not
 reading` line) and in the telemetry `imu.detail` field.
 
 The tractor state shows `real` only while the tractor safety monitor is running
 (tractor platform enabled); the monitor polls the IMU at 20 Hz.
+
+## Sense HAT (LSM9DS1)
+
+The HAT's LSM9DS1 answers at I2C 0x6A (accelerometer and gyroscope) and 0x1C
+(magnetometer) on bus 1. The HAT's ID EEPROM loads the `rpi-sense` overlay, which turns
+I2C1 on although `config.txt` has `dtparam=i2c_arm=off`. The driver checks `WHO_AM_I`
+(0x68) before writing anything, then sets 119 Hz, 500 dps, +/-4 g and block data update.
+The magnetometer is not used: next to an engine and a steel deck, uncalibrated, it is not
+a heading.
+
+The chip gives rates and specific force, not angles; `lsm9ds1.TiltFilter` turns them into
+roll, pitch and a relative yaw:
+
+- the gyroscope carries the tilt from one sample to the next, so a tip-over shows at once;
+- the accelerometer, low-passed and used only while it reads within 0.1 g of 1 g, pulls
+  the tilt back to gravity (time constant 2 s once the gyroscope offset is known, 0.1 s
+  before), so a second of braking moves the estimate by about 2 deg, not 6;
+- the gyroscope's zero-rate offset is learned from any 1 s window in which the board is
+  still. Until then `calibration_status` is `gyro_offset_unknown` and there is no yaw;
+  after it, `gyro_offset_estimated` and a `yaw_relative` (`heading_reference:
+  "power_on"`), never a `yaw`.
+
+Measured on the Pi 5 bench, 2026-12-04, the HAT at rest in whatever pose the Pi stands in on
+the bench (no mounting set), 75 s through the repository's driver
+(`plan/2026-12-04-completion/RESULTS.md`):
+
+| Quantity | Value |
+|---|---|
+| first reading after start | 0.06 s |
+| gyroscope offset learned after | 2.0 s; offset (3.55, 4.19, -1.88) dps |
+| roll, pitch | 103.8 deg (sd 0.19), -46.8 deg (sd 0.04): the board's own pose, no mounting set |
+| specific force | 9.51 m/s^2 (0.97 g) |
+| sample age, worst | 0.012 s |
+| relative yaw drift | 0.15 deg/min over 73 s |
+| samples refused as "not gravity" | 0 |
+
+Not measured, all of it on the mower: the mounting (`imu.mounting` is the identity
+placeholder), the tilt cutoff on the machine, and whether an idling engine leaves a still
+window at all. If it does not, the offset is never learned: roll and pitch are still
+reported, corrected toward gravity with the short 0.1 s constant (30 dps of offset then
+costs about 3 deg), and there is no yaw. A smooth, steady rotation through the first still
+window would be learned as offset.
+
+The HAT shares GPIO3, GPIO8, GPIO23 and GPIO25 with the HaLow card and the ToF XSHUT
+(`docs/tractor-platform.md`, Open decisions, row 18). Bench check on the Pi:
+
+```bash
+journalctl -u lawnberry-backend -b | grep -i -E "imu unavailable|tilt sensor is not reading"
+i2cdetect -y 1   # 1c, 46, 5c, 5f and 6a answer
+```
+
+Expected: no `IMU unavailable` line, and the telemetry `imu` block with `source: "real"`,
+roll and pitch, `calibration_status: "gyro_offset_estimated"` a few seconds after start.
+`no LSM9DS1 at 0x6a on /dev/i2c-1 (WHO_AM_I reads ...)` means another chip answers there;
+`/dev/i2c-1 not present` means the HAT's overlay did not load (HAT not seated, or its ID
+EEPROM not read at boot).
 
 ## Transports
 
@@ -208,7 +266,7 @@ All of this is UNVERIFIED on the mower's board.
 After the overlay, the power cycle and a backend start:
 
 ```bash
-journalctl -u lawnberry-backend -b | grep -i -E "bno085|tilt sensor is not reading"
+journalctl -u lawnberry-backend -b | grep -i -E "imu unavailable|tilt sensor is not reading"
 curl -s http://127.0.0.1:8081/api/v2/tractor/state | python3 -m json.tool | grep -A8 '"tilt"'
 ```
 

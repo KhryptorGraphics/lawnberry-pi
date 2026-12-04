@@ -1,0 +1,22 @@
+[Unit]
+Description=NTRIP RTCM3 corrections -> GNSS receiver UART (str2str)
+After=network-online.target gpsd.service rtk-gps-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/rtk-ntrip
+# GGA uplink every 60 s from the configured position; 30 s reconnect so we
+# never trip rtk2go's anti-hammering block. The GGA interval must stay longer than
+# the -s timeout: str2str counts its own GGA writes as activity, so with a GGA every
+# 10 s a caster that stopped sending was never noticed (2026-12-04: 15 min at 0 bps,
+# reproduced against a silent caster stand-in). At 60 s a stall reconnects within 60 s.
+ExecStart=/bin/sh -c 'exec /usr/bin/str2str \
+  -in "ntrip://${NTRIP_USER}:${NTRIP_PASS}@${NTRIP_CASTER}:${NTRIP_PORT}/${NTRIP_MOUNT}" \
+  -out tcpcli://127.0.0.1:5016 \
+  -p ${RTK_LAT} ${RTK_LON} ${RTK_HGT} -n 60000 -s 30000 -r 30000'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
