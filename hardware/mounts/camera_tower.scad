@@ -1,6 +1,7 @@
-// Hollow ASA camera mast; Pi is bottom-service, the compact ELP stereo shell rear-loads.
-// A 304.8 mm extension above the Pi housing carries the stereo housing and closed cap.
-// camera_stack.scad adds the Pi service set and the stereo board to this structure.
+// Hollow ASA camera mast below the cameras, plus the closed terminal cap.
+// The Pi bay (pi_camera_case.scad) sits on the last segment; the integrated upper
+// stereo tower (stereo_camera_case.scad) spans 304.8 mm above it and carries the cap.
+// camera_stack.scad adds both camera prints to this structure.
 //
 // PARTS (select with -D tower_part=...):
 //   base      L-foot on the tongue + wall flange + first 160 mm of column with the
@@ -11,8 +12,7 @@
 //   segment   Flanged column length; N identical pieces (tower_seg_count()).
 //             Prints LYING FLAT along the bed on one tube face. Bottom flange is
 //             plain; top flange carries the spigot into the next piece.
-//   extension  304.8 mm flange-to-flange tube BETWEEN the two camera housings.
-//   cap        Closed roof over the upper housing's rear cable spine.
+//   cap        Closed roof on top of the integrated upper stereo tower.
 //   backing   Drilling template for a metal strip INSIDE the box behind the wall
 //             flange: spreads the six M5 loads over the 4 mm ASA wall.
 //
@@ -21,7 +21,7 @@
 // use metal washers, inspect joints, and bench-test the mast before mower use.
 // tower_height specifies the lower Pi lens centre, not the cap or the upper lens.
 include <enclosure_common.scad>
-tower_part = "base";               // base | segment | extension | cap | backing
+tower_part = "base";               // base | segment | cap | backing
 
 tower_bore = tower_od - 2 * tower_wall;
 spigot_od = tower_bore - 2 * tower_spigot_clear;
