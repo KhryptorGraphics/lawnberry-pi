@@ -40,7 +40,9 @@ from .api.safety import router as safety_router
 from .api.status import router as status_router
 from .core.config_loader import ConfigLoader
 from .core.env_validation import validate_environment
+from .core.network_posture import log_network_posture
 from .middleware.api_key_auth import register_api_key_auth_middleware
+from .middleware.body_limit import register_body_limit_middleware
 from .middleware.correlation import register_correlation_middleware
 from .middleware.input_validation import register_input_validation_middleware
 from .middleware.rate_limiting import register_global_rate_limiter
@@ -144,6 +146,9 @@ def _halow_link_config() -> HaLowLinkConfig:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    # Say who is believed to name the client address (trusted forwarders, uvicorn's own proxy
+    # handling): a typo in LAWN_BERRY_TRUSTED_PROXIES must be visible, not silently widening.
+    log_network_posture()
     # Load configuration (hardware + safety limits) and attach to app.state
     loader = ConfigLoader()
     hardware_cfg, safety_limits = loader.get()
@@ -357,13 +362,17 @@ try:
 except Exception:
     _log.exception("Environment validation crashed")
 
-# Middleware order: global limit -> input validation -> security -> API key -> correlation -> sanitization  # noqa: E501
+# Middleware order, innermost first: global limit -> input validation -> security -> API key ->
+# correlation -> sanitization -> body limit. The body limit is added LAST, so it is the OUTERMOST
+# layer: every request body is bounded (413/408) before any middleware or route can buffer it; the
+# E-stop POSTs pass through it capped, never refused (middleware/body_limit.py).
 register_global_rate_limiter(app)
-register_input_validation_middleware(app)
+register_input_validation_middleware(app, body_limit=False)
 register_security_middleware(app)
 register_api_key_auth_middleware(app)
 register_correlation_middleware(app)
 register_sanitization_middleware(app)
+register_body_limit_middleware(app)
 
 app.include_router(rest_router, prefix="/api/v2")
 app.include_router(auth_router.router, prefix="/api/v2")
