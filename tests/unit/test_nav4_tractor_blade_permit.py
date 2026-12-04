@@ -9,9 +9,10 @@ ported separately):
   it again on its next tick: the relay followed whoever wrote last. A refused ON also drops a
   PTO that is already turning, and a permit that raises forbids the blade.
 * ``attach_motion_limiter(limiter)``: the speed cap at the actuation chokepoint. A limited
-  source's forward lever demand is scaled to the limiter's cap (the curve kept), a cap of 0 is
-  neutral, reverse and neutral are never limited, and a held source cannot turn the blade on.
-  A limiter that raises is a hold, never a free pass.
+  source's forward lever demand is scaled to the limiter's cap (the curve kept; reverse is not
+  scaled), a cap of 0 is a hold (levers neutral, reverse included, blade off), a held source
+  cannot turn the blade on, and manual sources are never capped. A limiter that raises is a
+  hold, never a free pass.
 
 The navigation loop and the mission rig are not in this file (the nav half); the permits and
 limiters here are the test's.
@@ -134,9 +135,9 @@ async def test_a_limited_source_has_its_forward_demand_scaled_and_the_curve_kept
     assert "test obstacle" in reply["limit_reason"]
 
 
-async def test_reverse_and_neutral_are_never_limited():
+async def test_reverse_and_neutral_are_not_scaled_by_a_cap():
     tractor, _chip = mowing_tractor()
-    tractor.attach_motion_limiter(StubLimiter(cap=0.0))
+    tractor.attach_motion_limiter(StubLimiter(cap=0.4))
 
     reverse = await tractor.set_levers(-0.5, -0.5, source="mission")
     neutral = await tractor.set_levers(0.0, 0.0, source="mission")
@@ -159,16 +160,18 @@ async def test_a_cap_of_zero_is_neutral_and_holds_the_blade_for_that_source():
     assert blade["status"] == "rejected" and "motion held" in blade["reason"]
 
 
-async def test_the_limiter_decides_which_sources_it_applies_to():
+async def test_manual_sources_are_never_capped_whatever_the_limiter_says():
     tractor, _chip = mowing_tractor()
-    limiter = StubLimiter(cap=0.0)
+    limiter = StubLimiter(cap=0.0, manual_exempt=False)  # it would hold every source
     tractor.attach_motion_limiter(limiter)
 
     manual = await tractor.set_levers(0.6, 0.6, source="operator")
+    mission = await tractor.set_levers(0.6, 0.6, source="mission")
 
     assert manual["status"] == "ok" and manual["left_lever"] == pytest.approx(0.6)
-    assert "limited" not in manual or manual["limited"] is False
-    assert "operator" in limiter.calls
+    assert "limited" not in manual
+    assert mission["limited"] is True and tractor.state.left_lever == 0.0
+    assert limiter.calls == ["mission"], "only the autonomous source is put to the limiter"
 
 
 async def test_a_limiter_that_raises_is_a_hold_never_a_free_pass():

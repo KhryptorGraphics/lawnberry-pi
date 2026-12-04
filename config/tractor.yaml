@@ -46,6 +46,15 @@ command_deadman:
   default_hold_ms: 500
   max_hold_ms: 2000
 
+# Actuation self-check (SIM-validated only; the register read-back follows the PCA9685
+# datasheet and is not bench-confirmed). Every interval_ms the backend reads the servo board
+# back over its own I2C writer: MODE1 (awake, no pending RESTART), PRESCALE and each channel's
+# last written pulse. Only a clean check feeds the watchdog's actuation heartbeat
+# (config/limits.yaml watchdog_timeout_ms, at least 3 intervals); a board that reset, lost its
+# mode or stopped answering trips the watchdog, which latches the E-stop. 20-5000 ms.
+actuation_supervision:
+  interval_ms: 250
+
 actuators:
   # Left drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   left_lever:  { channel: 0, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }
