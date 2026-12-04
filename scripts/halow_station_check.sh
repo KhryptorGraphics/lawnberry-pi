@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2317  # the helper functions run through check(), which ShellCheck cannot see
+# shellcheck disable=SC2317,SC2329  # the helper functions run through check(), which ShellCheck cannot see
 # halow-station-check.sh - does this HaLow station still have its reconnect settings?
 #
 # Run as root on the Pi 5 or the Alta after a cold power cycle, a reflash, or wificommand's Apply
