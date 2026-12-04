@@ -62,6 +62,16 @@ function fakeClock() {
   })
 }
 
+// Leaving the page still sends neutral for a held lever, and the sender keeps retrying a neutral
+// that failed (NEUTRAL_RETRY_MS) after the page is gone. Those retries call the shared `api`
+// mocks, so one left on a clock would land in the NEXT test's call counts (seen under CPU
+// load: a stray `tractorLeftLever(0)` inside the re-send test). Settle the unmount's
+// promises on the test's own fake clock, then drop what that clock still holds.
+async function drainUnmountedSender() {
+  await flushPromises()
+  if (vi.isFakeTimers()) vi.clearAllTimers()
+}
+
 async function drag(id: string, value: number) {
   const el = byId(id)
   ;(el.element as HTMLInputElement).value = String(value)
@@ -79,9 +89,10 @@ describe('TractorControlView', () => {
     vi.mocked(api.tractorThrottle).mockResolvedValue({ status: 'ok' })
     vi.mocked(api.tractorBlade).mockResolvedValue({ status: 'ok' })
   })
-  afterEach(() => {
+  afterEach(async () => {
     wrapper?.unmount()
     wrapper = null
+    await drainUnmountedSender()
     const instances = (globalThis as any).__wsMockInstances as Array<any>
     if (instances) instances.length = 0
     vi.useRealTimers()
