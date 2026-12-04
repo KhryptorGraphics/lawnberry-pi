@@ -1,0 +1,14 @@
+# RTK correction source: RTK2go community caster (free)
+# Base: "WardFontaine" (rtk2go table position 30.46, -91.14), about 8.5 km from the yard.
+#   RTCM 3.2 MSM4 GPS+GLO+GAL+BDS at 1 Hz + 1006 + 1033 + 1230.
+#   Chosen 2026-12-04 as the nearest free base; "deepsouth" (the previous one) is about 194 km away.
+# RTK2go: username = your email (literal @ works with str2str), any password.
+NTRIP_CASTER=rtk2go.com
+NTRIP_PORT=2101
+NTRIP_MOUNT=WardFontaine
+NTRIP_USER=
+NTRIP_PASS=
+# Approximate rover position for the GGA uplink (deg, deg, meters)
+RTK_LAT=
+RTK_LON=
+RTK_HGT=

@@ -951,3 +951,26 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
 - No device answered over SSH on 2026-12-04 (Pi, Alta, access point). Nothing was deployed.
 - Next: the owner's answers, then step 0.6 (encode them, one test per answer). Phase 1 does not
   start before that PR is merged.
+
+## 2026-12-04 - Pi 5: Sense HAT as the IMU, rover RTK units in the repository
+
+- Owner instruction: work on the Pi 5 only, set up the rover's RTK on a free public base near the
+  yard, bring the newly fitted accelerometer HAT into service, leave HaLow aside.
+- The HAT is a Raspberry Pi Sense HAT (LSM9DS1 at 0x6a/0x1c). New transport `lsm9ds1-i2c` in the
+  existing IMU driver (`bno085_driver.py`), maths in `drivers/sensors/lsm9ds1.py` (`TiltFilter`):
+  `WHO_AM_I` checked before any write, gravity correction only near 1 g, gyroscope offset learned
+  at rest, yaw only as `yaw_relative`. The shipped `config/hardware.yaml` selects it. Read on the
+  Pi through the repository's driver for 75 s (numbers in RESULTS.md); not on the mower.
+- The deployed backend held GPIO23 (ToF right XSHUT) low while it is the HAT's joystick interrupt;
+  the XSHUT pins were taken out of the Pi's config and out of the shipped one. The pin checker now
+  refuses an XSHUT on a pin with an open known conflict, and waives a GPIO conflict between two
+  registry rows of a waived pin (never a relay on it).
+- `spec/hardware.yaml`: Sense HAT pins and addresses; it shares GPIO3/8/25 with the HaLow card and
+  GPIO23 with the ToF XSHUT (known conflicts, `docs/tractor-platform.md` row 18). The ToF interrupt
+  rows go (ruling R24); row 16 resolved.
+- RTK: 37 minutes of float, no fix, on `WardFontaine` (8.1 km). Corrections stalled for 15 minutes:
+  str2str counts its own GGA writes as activity, so a 10 s GGA hid a silent caster from the 30 s
+  timeout (reproduced against a stand-in). GGA now every 60 s on the Pi; the rover units are kept
+  as deployed in `systemd/rtk-rover/`.
+- Not done: deploying `main` to the Pi (step 2.3); until then the running backend has no Sense HAT
+  support.

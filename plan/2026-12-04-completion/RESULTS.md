@@ -104,3 +104,32 @@ Not yet met: Objective 5 asks for quality 4 (fixed) at every corner of the mowin
 sends no GPS L5 and no BeiDou B2a, so for the rover (an L1/L5 receiver) only Galileo is common on
 two frequencies.
 
+### RTK correction source, continued
+
+| Step | Result |
+|---|---|
+| Next 30 minutes (17:22-17:52 UTC) | GGA quality **5 (RTK float)** on 1800 of 1800 epochs; no fixed epoch. Correction age mean 1.0 s, maximum 2.0 s; 33-34 satellites, HDOP about 0.8. In all, 37 minutes of float and no fix. |
+| Other free bases | The Centipede network (open-source bases, `crtk.net` / `caster.centipede.fr`, 1334 mountpoints with a position) has none closer than 1102 km. RTK2go's next nearest after `WardFontaine` is 147 km. `WardFontaine` stays. |
+| Corrections stalled | At 18:09 UTC the corrections stopped (str2str logged 0 bps for 15 minutes) and the receiver fell back to quality 2 with no age, while the base stayed up on the caster (`SNIP::STATUS`: up 3.5 h) and a fresh connection received data at once. |
+| Cause, reproduced | str2str counts its own GGA writes as activity, so its 30 s inactivity timeout never fires while a GGA goes out every 10 s. Against a caster stand-in on the Pi that goes silent after 5 s: GGA every 2 s with a 5 s timeout, one connection held for 45 s; GGA every 20 s, a reconnect after each silence (4 connections in 45 s). |
+| Change | `rtk-corrections.service` on the Pi: GGA every 60 s (`-n 60000`) instead of 10 s, timeout and reconnect unchanged (30 s); the original unit is in `~/lawnberry-backups/2026-12-04/` on the Pi. `/etc/default/rtk-ntrip` and its backup made root-only (0600; they hold the caster login). Restarted at 18:27 UTC: data again within 5 s. |
+| Kept in the repository | `systemd/rtk-rover/`: both units, `/etc/default/gpsd` and the backend's GPS drop-in, as deployed (sha256 equal to the Pi's files), and `rtk-ntrip.example` with the login and the position left empty. Goal step 2.1's "rover correction unit added to `systemd/`" is met by this. |
+
+Still not met: quality 4 (fixed). The base sends GPS L1 C/A and L2 P(Y) only, so of the rover's
+L1/L5 signals GPS and BeiDou have one frequency in common with the base and Galileo two. Where the
+antenna sits on the Pi bench (sky view, multipath) is not recorded. The next step is the owner's:
+the antenna outdoors with a clear sky, then the same watch.
+
+### IMU: the Sense HAT
+
+| Step | Result |
+|---|---|
+| Identified | Sense HAT (ID EEPROM product 0x0001 version 0x0001). On bus 1: LSM9DS1 accelerometer/gyroscope 0x6a (`WHO_AM_I` 0x68) and magnetometer 0x1c (0x3d), LPS25H 0x5c (0xbd), HTS221 0x5f, LED/joystick controller 0x46. The HAT's `rpi-sense` overlay turned I2C1 on although `config.txt` has `dtparam=i2c_arm=off`. |
+| Driver | `imu.transport: lsm9ds1-i2c` in the existing IMU driver: `WHO_AM_I` checked before any write; 119 Hz, 500 dps, +/-4 g, block data update; a tilt filter (gyroscope propagation, gravity correction only near 1 g, gyroscope offset learned at rest). 26 unit tests (`tests/unit/test_lsm9ds1.py`). |
+| Read on the Pi, 75 s, through the repository's driver (not the deployed backend) | first reading after 0.06 s; offset learned after 2.0 s, (3.55, 4.19, -1.88) dps; roll 103.8 deg (sd 0.19), pitch -46.8 deg (sd 0.04), the board's own pose with no mounting set; 9.51 m/s^2; worst sample age 0.012 s; relative yaw drift 0.15 deg/min over 73 s; 0 samples refused. |
+| Pin conflict found | The deployed backend held GPIO22 and GPIO23 as outputs, low (`tof_config` XSHUT pins), and GPIO23 is the HAT's joystick interrupt, an input from the HAT. With no ToF sensor on the bus, both XSHUT lines were commented out of the Pi's `config/hardware.yaml` (original in `~/lawnberry-backups/2026-12-04/`) and the backend restarted: both lines are free, all services active. |
+| Registry | `spec/hardware.yaml`: the Sense HAT's pins and addresses added; it shares GPIO3, GPIO8 and GPIO25 with the HaLow card and GPIO23 with the ToF right XSHUT, listed as known conflicts against `docs/tractor-platform.md` row 18. The two ToF interrupt rows removed (ruling R24). |
+
+Not yet done: the deployed backend still runs `ee24915` with local changes, which has no Sense
+HAT support; the HAT feeds the dashboard only after `main` with this change is deployed (goal
+step 2.3). Not measured: the HAT on the mower, its mounting, the tilt cutoff on the machine.
