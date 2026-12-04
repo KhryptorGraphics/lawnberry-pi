@@ -23,7 +23,7 @@ An autonomous lawn mower: a Toro TimeCutter 77603 (60 in) zero-turn conversion c
 ### Safety Systems
 - **Multi-Layer Obstacle Detection**: ToF (VL53L0X), stereo vision
 - **Emergency Stop**: Software E-STOP with watchdog timer and a Pi 5 / Libre Alta peer heartbeat. There is no external hardware watchdog and no added physical E-stop (constitution 6.0.0), so the software stop path is the only stop path. On E-stop the engine keeps running; it is shut off only on a controller fault.
-- **Tilt Protection**: BNO085 IMU for rollover protection — planned; no IMU is fitted to the deployed Pi, so the tilt cutoff is not active
+- **Tilt Protection**: rollover cutoff from the IMU (a Raspberry Pi Sense HAT's LSM9DS1 on the deployed Pi 5) — not active yet: the IMU reads, but the tilt monitor runs only with the tractor platform enabled, and the cutoff has not been tested on the mower
 - **Safety Interlocks**: Motor authorization, blade guards, perimeter enforcement
 
 ### Professional Dashboard
@@ -95,7 +95,7 @@ An autonomous lawn mower: a Toro TimeCutter 77603 (60 in) zero-turn conversion c
 | Stereo Camera | ELP-USB960P2CAM-V90 | USB 2.0 | Depth perception |
 | Pi Camera | Raspberry Pi Camera 2 | CSI | High-res analysis |
 | GPS/RTK | LC29H(DA) HAT | UART | Centimeter positioning |
-| IMU | BNO085 (planned; not fitted) | UART | Orientation sensing |
+| IMU | Raspberry Pi Sense HAT (LSM9DS1); BNO085 alternative, not fitted | I2C (BNO085: UART) | Roll and pitch for the tilt cutoff |
 | ToF | VL53L0X x2 | I2C | Blade height sensing |
 
 ### Mower Actuation (Toro TimeCutter 77603, 60 in zero-turn)

@@ -172,9 +172,9 @@ neutral and idles the throttle. The engine keeps idling (D5).
 ## 7. Tilt cutoff and watchdog
 
 - [ ] IMU tilt cutoff (< 200 ms from threshold breach to blade stop) is wired to the mower's
-      blade/PTO path and measured on the machine. **Blocked**: no IMU is fitted to the deployed
-      Pi and the BNO085 driver returns no reading off simulation (`tractor-platform.md`, open
-      decision 9); header pin 32 has two claimed roles (open decision 16).
+      blade/PTO path and measured on the machine. **Blocked**: the Sense HAT's LSM9DS1 reads on
+      the Pi 5 bench, but it is not on the mower, its mounting is unmeasured, and the tilt monitor
+      runs only with the tractor platform enabled (`tractor-platform.md`, open decision 9).
 - [ ] The motor-watchdog heartbeat, with an automatic emergency stop on timeout, is wired to the
       mower's actuator loop, and the stop is measured as in section 2 when the loop is stalled.
 
@@ -267,7 +267,7 @@ instrumented, on-hardware observation, logged with the date, the operator and th
 | 4. Per-actuator latency (left_lever / right_lever / throttle / blade relay / starter relay) | — | | | | |
 | 5. Interlocked-path-only | — | | | | |
 | 6. Operator-attestation gate | D-05 | | | | |
-| 7. Tilt cutoff and watchdog | open decisions 9 and 16 | | | | |
+| 7. Tilt cutoff and watchdog | open decision 9 | | | | |
 | 8. Seat / OPC circuit | D-04 | | | | |
 | 9. Blade interlocks and reverse | D-08 | | | | |
 | 10. Lever self-centring (gates item 1) | D-07 | | | | |

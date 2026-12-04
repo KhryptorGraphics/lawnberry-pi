@@ -32,8 +32,9 @@ This comprehensive guide covers the complete setup process for LawnBerry Pi v2, 
 - **GPS Module**: GPIO UART module
    - Baseline: Quectel LC29H-DA via UART (`/dev/ttyAMA0`, 115200 baud)
    - Alternative listed in `spec/hardware.yaml`: u-blox NEO-8M via UART (non-RTK)
-- **IMU**: BNO085 on UART4 (`/dev/ttyAMA4`) — planned; not fitted to the deployed Pi, and off
-  simulation the driver returns no reading (`tractor-platform.md`, open decision 9)
+- **IMU**: Raspberry Pi Sense HAT, fitted to the deployed Pi 5: its LSM9DS1 on I2C1 at 0x6A
+  (`imu.transport: lsm9ds1-i2c`); its pins overlap the HaLow card's (`tractor-platform.md`, open
+  decision 18). Alternative, not fitted: BNO085 on UART4 (`/dev/ttyAMA4`). See `imu-bno085.md`.
 
 #### Camera System
 - **Pi Camera Module v2** (baseline primary)

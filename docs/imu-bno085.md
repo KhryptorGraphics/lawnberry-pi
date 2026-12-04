@@ -206,12 +206,11 @@ the sensor's Z axis vertical (up or down), or use SH-2.
 - BNO085 on UART4: header pin 32 = TXD4 (GPIO12, Pi -> sensor RX), header pin
   33 = RXD4 (GPIO13, sensor TX -> Pi). `preferred_baud: 3000000`.
 - UART-RVC only needs sensor TX -> Pi RXD4 (pin 33); the sensor ignores its RX.
-- The same spec file also lists header pin 32 / GPIO12 as "ToF Right
-  Interrupt". Both cannot be true; this conflict is unresolved (the ToF sensors
-  are on I2C1, which is switched off on this Pi).
-- I2C is not an option on this Pi as wired: `/boot/firmware/config.txt` has
-  `dtparam=i2c_arm=off` (GPIO3 is the HaLow card's WAKE line), so there is no
-  `/dev/i2c-1`.
+- Header pin 32 / GPIO12 has this one role since ruling R24 (2026-12-04) removed the unused
+  ToF interrupt rows from the spec.
+- I2C (SH-2 at 0x4A/0x4B) would use I2C1, which exists on this Pi only because the Sense
+  HAT's overlay turns it on: `/boot/firmware/config.txt` has `dtparam=i2c_arm=off`, because
+  GPIO3 is the HaLow card's WAKE line (`tractor-platform.md`, open decision 18).
 
 ## What only the owner can do
 
