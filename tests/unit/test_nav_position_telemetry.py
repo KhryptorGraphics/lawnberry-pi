@@ -148,15 +148,15 @@ async def test_a_lost_fix_is_not_refilled_from_the_cache():
     assert EVERY_KEY <= set(gone)
 
 
-async def test_a_live_fix_still_fills_a_field_missing_from_one_sentence():
+async def test_a_live_fix_shows_only_its_own_fields_never_an_earlier_readings():
+    """A fix is one GGA-anchored epoch (``nmea_feed``): a field it lacks is unknown, not the
+    previous reading's (audit GPS-05)."""
     hub = _Spy()
     await hub._broadcast_telemetry_topics({"source": "hardware", "position": dict(FRESH)})
     partial = dict(FRESH, altitude=None, accuracy=None, hdop=None)
     await hub._broadcast_telemetry_topics({"source": "hardware", "position": partial})
     second = [d["position"] for t, d in hub.sent if t == "telemetry.navigation"][1]
-    assert second["hdop"] == 0.6 and second["altitude"] == 10.0
-    # ...but never the accuracy or the fix type: those describe one fix, and a fix that
-    # dropped from RTK to single-point must not show the last RTK figure.
+    assert second["hdop"] is None and second["altitude"] is None
     assert second["accuracy"] is None
     assert second["fix_state"] == "fresh"  # the trust fields are the latest, never cached
 
