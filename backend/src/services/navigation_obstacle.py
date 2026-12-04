@@ -44,11 +44,16 @@ class ObstacleGateMixin:
         self._obstacle_stood_down = False
 
     def autonomy_active(self) -> bool:
-        """True while a loop that drives by itself exists: a mission leg loop or the AI task.
+        """True while a loop that drives by itself exists: a mission leg loop, a caller leg
+        (``drive_caller_leg``, the Thor plan follower) or the AI task.
 
         A navigation mode field is not a run: nothing that only set a mode counts.
         """
-        return bool(getattr(self, "_mission_driving", False)) or self.ai_driving()
+        return (
+            bool(getattr(self, "_mission_driving", False))
+            or bool(getattr(self, "_caller_leg_driving", False))
+            or self.ai_driving()
+        )
 
     def obstacle_gate(self) -> ObstacleGate:
         """The guard's verdict now; a guard that raises is a hold, never a free pass."""

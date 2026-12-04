@@ -7,6 +7,7 @@ import asyncio
 import logging
 import math
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,6 +33,8 @@ PIVOT_HEADINGS = ("imu_fused", "imu_absolute")
 
 class MissionDriveMixin:
     """execute_mission / go_to_waypoint / set_speed for NavigationService."""
+
+    _caller_leg_driving = False  # a drive_caller_leg leg is running (autonomy_active)
 
     def load_containment(self):
         """The saved boundary and exclusion zones as this run's per-tick fence.
@@ -286,23 +289,80 @@ class MissionDriveMixin:
             self.navigation_state.navigation_mode = NavigationMode.IDLE
             logger.info(f"Mission {mission.id} completed.")
 
+    async def drive_caller_leg(
+        self,
+        waypoint: "MissionWaypoint",  # noqa: F821
+        should_continue: Callable[[], bool],
+        *,
+        blade_allowed: bool = True,
+        source: str = "caller_leg",
+    ) -> str | None:
+        """Drive one leg that belongs to no mission (the Thor plan follower), every gate on.
+
+        Returns why the leg was refused before anything moved, or None once it has been driven
+        (arrived, or ended by a gate). Refused while a mission or the AI loop drives, without
+        authorisation or a running engine, without a usable saved boundary, or when the
+        straight leg from here leaves it or crosses an exclusion zone (the mission start check,
+        with the per-tick margin at the leg's speed). While the leg runs it counts as an
+        autonomous run (``autonomy_active``: the obstacle monitor and the blade permit see it)
+        and the saved boundary is its per-tick fence (a breach latches the E-stop), exactly as
+        for a mission leg; ``should_continue`` is polled at the top of every tick.
+        """
+        from types import SimpleNamespace
+
+        if self.autonomy_active():
+            return "a mission or the AI loop is driving"
+        blocker = self.authorization_blocker() or self.engine_blocker()
+        if blocker is not None:
+            return blocker
+        try:
+            fence = self.load_containment()
+        except Exception as exc:
+            return f"the mowing boundary cannot be used: {exc}"
+        blocker = self.mission_path_blocker(SimpleNamespace(waypoints=[waypoint]))
+        if blocker is not None:
+            return blocker
+        previous = self._containment
+        self._containment = fence
+        self._caller_leg_driving = True
+        try:
+            await self.go_to_waypoint(
+                waypoint, blade_allowed, should_continue=should_continue, source=source
+            )
+        finally:
+            self._caller_leg_driving = False
+            self._containment = previous
+        return None
+
     async def go_to_waypoint(
         self,
         waypoint: "MissionWaypoint",  # noqa: F821
         blade_allowed: bool = True,
         mission_id: str | None = None,
+        *,
+        should_continue: Callable[[], bool] | None = None,
+        source: str = "operator",
     ):
         """Navigate to a single waypoint and block until arrival.
 
         ``blade_allowed=False`` is a transit leg: the blade stays off whatever
         the waypoint says. ``mission_id`` is the mission this leg belongs to;
         it is never looked up by waypoint id (clients reuse those).
+
+        ``should_continue`` is the caller's gate for a leg that belongs to no mission
+        (``drive_caller_leg``): polled at the top of every tick, before anything is
+        commanded; the first False soft-stops the platform and returns without arriving.
+        Such a leg never reads the mission service and never moves the path's waypoint
+        index. ``source`` labels the tractor commands.
         """
         from ..models.tractor_control import TractorCommand
         from .mission_service import get_mission_service
         from .tractor_service import get_tractor_service
 
-        mission_service = get_mission_service()
+        caller_leg = should_continue is not None
+        if caller_leg and mission_id is not None:
+            raise ValueError("a caller-gated leg belongs to no mission")
+        mission_service = None if caller_leg else get_mission_service()
         tractor = get_tractor_service()
 
         target_pos = Position(latitude=waypoint.lat, longitude=waypoint.lon)
@@ -314,6 +374,11 @@ class MissionDriveMixin:
         held_since: float | None = None
         pivoting = False
         while True:
+            if caller_leg and not should_continue():
+                logger.info("Waypoint navigation halted by the caller's gate.")
+                await self._stop_platform()
+                return
+
             # Check for interruptions (pause/abort)
             if mission_id:
                 status = mission_service.mission_statuses.get(mission_id)
@@ -376,7 +441,9 @@ class MissionDriveMixin:
             if distance_to_target <= self.waypoint_tolerance:
                 logger.info(f"Waypoint reached: {waypoint.lat}, {waypoint.lon}")
                 await self._stop_platform()  # Stop at waypoint
-                if self.navigation_state.advance_waypoint():
+                if caller_leg:
+                    pass  # a leg of no mission: the path's index is not its to move
+                elif self.navigation_state.advance_waypoint():
                     logger.info(
                         f"Advanced to next waypoint index: {self.navigation_state.current_waypoint_index}"  # noqa: E501
                     )
@@ -460,7 +527,9 @@ class MissionDriveMixin:
                     ),
                 )
                 try:
-                    await tractor.apply(cmd)
+                    # A caller leg's commands carry its label, so the chokepoint's obstacle
+                    # limiter (non-manual sources) caps them too; a mission's are unchanged.
+                    await (tractor.apply(cmd, source=source) if caller_leg else tractor.apply(cmd))
                 except Exception as e:
                     logger.error(f"Failed to apply tractor command: {e}")
                     try:
