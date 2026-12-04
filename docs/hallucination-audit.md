@@ -1,6 +1,53 @@
-# LawnBerry Pi v2 – Hallucination Audit (Hardware/Features)
+# LawnBerry Pi – Hallucination Audit (Hardware/Features)
 
-> **Note 2026-11-21:** this audit is a snapshot of the repository before the alignment pass. Its findings about RoboHAT, Cytron, IBT-4, ultrasonic sensors and the ZED-F9P describe `spec/hardware.yaml` as it then stood; those items are removed from the spec (owner decisions D1-D7, constitution 6.0.0) and the audit's recommendations to keep them are withdrawn.
+## Status on 2026-12-04 (closed)
+
+Every finding of the 2025-10-05 audit is closed against the owner decisions D1-D8
+(`plan/2026-11-22-alignment/00-decisions.md`) and constitution 7.0.0. "Closed" means the
+documents named below no longer present the item as current hardware; it does not mean anything
+was built or validated. Grounding is now `spec/hardware.yaml`, `config/*.yaml` and
+`plan/2026-11-22-alignment/01-requirements-register.md`.
+
+| # | Item | Status | Where it stands now |
+|---|------|--------|---------------------|
+| 1 | Secondary USB cameras | Closed | Removed from `installation-setup-guide.md`. The ELP USB stereo camera is baseline (`config/hardware.yaml`); no other USB camera is. |
+| 2 | Ultrasonic sensors | Closed — removed (D4) | Listed only under "Removed from the design (D4/D7)" in `hardware-overview.md` and `hardware-feature-matrix.md`; `ultrasonic-wiring-guide.md` is labelled removed. The later four-sensor target (register D-13) is superseded by D4. |
+| 3 | LiDAR | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`; absent from the install guide and the overview. |
+| 4 | Physical weather station | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`; weather comes from the weather API service. |
+| 5 | Cellular modem | Closed | Absent from every reconciled document. |
+| 6 | RC receiver | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`, with the handset E-stop (no added physical E-stop, D3). |
+| 7 | Jetson Nano / Movidius NCS | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`. |
+| 8 | Night-vision camera, pan/tilt mount | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`. |
+| 9 | Perimeter wire sensors | Closed | Absent from every reconciled document. |
+| 10 | u-blox NEO-9M | Closed — not in baseline | Kept only as a doc-level suggestion under "Not in baseline" in `installation-setup-guide.md`. |
+| 11 | Non-BNO085 IMUs | Closed — not in baseline | BNO055 and MPU-9250 listed as unsupported backups under "Not in baseline"; LSM9DS1 withdrawn. Note: the BNO085 itself is not fitted to the deployed Pi and its driver returns no reading off simulation (C-28). |
+| 12 | Pi Camera Module v3 as primary | Closed | The install guide names the Pi Camera v2. |
+| 13 | BTS7960 driver | Closed | Absent; the push-mower drive it was compared with is removed (D4). |
+| N1 | OLED SSD1306 (former non-finding) | Open fact, not a hallucination | In `spec/hardware.yaml`; fitting on the mower is not recorded, and its I2C bus 1 is switched off on the deployed Pi (`tractor-platform.md`, open decision 17). |
+| N2 | L298N fallback (former non-finding) | Closed — removed (D4) | No longer baseline; listed only under "Removed" sections. |
+| N3 | Coral USB / Hailo (former non-finding) | Corrected | The accelerator is the Hailo-8L (M.2, PCIe), installed and benchmarked (C-23); Coral USB stays optional in its isolated venv. |
+
+Findings added by the 2026-11-22 requirements register and closed in the same reconciliation:
+
+| Register | Item | Status | Where it stands now |
+|---|---|---|---|
+| C-01 | Mower model | Closed (D1) | Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603; the earlier model appears only under "Legacy references" in `tractor-platform.md` and `hardware.md`. |
+| C-08 | Rover GNSS | Closed | Quectel LC29H-DA on UART; the other receiver appears only under "Not in baseline" or as a base-station candidate (register D-11, open). |
+| C-10 | Operating system | Closed | Ubuntu 24.04, Python 3.12 as deployed (constitution 7.0.0, Principle I). |
+| C-22 | Missing acceptance criteria | Closed | `tractor-acceptance-criteria.md` restored and rewritten to D1-D8. |
+| C-23 | AI accelerator | Closed | Hailo-8L, measured on HailoRT 4.24.0. |
+| C-28 | IMU status | Closed (documented) | "Planned; not fitted to the deployed Pi" in every reconciled document; tilt cutoff inactive. |
+| C-29 | Battery | Closed (documented) | The mower's 12 V starting battery; the `config/limits.yaml` thresholds are flagged as not yet reviewed for it. |
+| L-01..L-08 | Push-mower and charging hardware | Closed (D4, D7) | Listed only in "Removed from the design" sections. |
+| minor | Pi 5 RAM | Closed | 8 GB as deployed (`autonomy-toolchain-matrix.md`). |
+
+---
+
+## Historical audit snapshot (2025-10-05) — legacy, not current guidance
+
+Everything below is the original audit, kept as history. Its grounding (`spec/hardware.yaml` as it
+then stood) listed the removed push-mower hardware as baseline, so its remediation advice to keep
+those parts is withdrawn.
 
 This audit lists hardware and feature mentions introduced in this repository that are not present in the canonical hardware baseline and integration docs. Source of truth used for grounding:
 - spec/hardware.yaml (canonical hardware baseline)
