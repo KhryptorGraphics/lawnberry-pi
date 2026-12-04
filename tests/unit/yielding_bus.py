@@ -45,6 +45,30 @@ class YieldingBus:
             assert late == [], f"non-safe writes after the stop: {late}"
 
 
+async def settled(*tasks, timeout: float = 10.0) -> None:
+    """Wait until each drive task has ended (its safe stop included); fail if one does not.
+
+    A loop that pauses itself marks the mission paused BEFORE its safe stop has landed
+    (``pause_for`` then ``safe_stop``, by design: ``MissionService._settle`` waits for the
+    task the same way). A check of the bus right after the status flips raced that stop.
+    """
+    live = {t for t in tasks if t is not None and not t.done()}
+    if live:
+        _, pending = await asyncio.wait(live, timeout=timeout)
+        assert not pending, f"{len(pending)} drive task(s) never finished their stop"
+
+
+async def finish(*tasks, timeout: float = 10.0) -> None:
+    """Teardown: cancel what a test left running and wait for it, so no task outlives its
+    rig. A cancelled drive loop still runs its safe stop; on the session event loop it used
+    to do so during the NEXT test, on whatever tractor that test had patched in."""
+    live = {t for t in tasks if t is not None and not t.done()}
+    for task in live:
+        task.cancel()
+    if live:
+        await asyncio.wait(live, timeout=timeout)
+
+
 # ------------------- review 3: a bus that stalls, a sensor feed -------------------
 
 import sys  # noqa: E402

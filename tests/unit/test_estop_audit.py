@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+import types
 from datetime import datetime
 
 import pytest
@@ -45,9 +47,14 @@ def test_a_latch_writes_one_row_with_reason_entry_point_and_time(store):
 
 
 def test_a_clear_writes_one_row_with_who_when_and_how_long(store, monkeypatch):
-    clock = iter([1000.0, 1012.5])
-    monkeypatch.setattr(estop_handler.time, "time", lambda: next(clock))
+    # The handler's own clock only: patching the shared ``time.time`` also fed logging and
+    # asyncio, which used up a two-value iterator (StopIteration) before the clear read it.
+    now = [1000.0]
+    clock = types.SimpleNamespace(**{n: getattr(time, n) for n in dir(time) if not n[0] == "_"})
+    clock.time = lambda: now[0]
+    monkeypatch.setattr(estop_handler, "time", clock)
     latch_estop("operator")
+    now[0] = 1012.5
     unlatch_estop(cleared_by="operator at the dashboard")
     unlatch_estop()  # already clear: no row
     latch, clear = _rows(store)

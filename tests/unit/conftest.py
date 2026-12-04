@@ -26,7 +26,7 @@ import json  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
-from yielding_bus import YieldingBus  # noqa: E402
+from yielding_bus import YieldingBus, finish  # noqa: E402
 
 
 @pytest.fixture
@@ -65,11 +65,7 @@ async def drive_rig(monkeypatch, tmp_path):
             await asyncio.sleep(0.02)
 
     yield SimpleNamespace(tractor=tractor, bus=bus, nav=nav, missions=missions, driving=driving)
-    for task in list(missions.mission_tasks.values()):
-        task.cancel()
-    if nav._ai_task is not None:
-        nav._ai_task.cancel()
-    await asyncio.sleep(0.05)
+    await finish(*missions.mission_tasks.values(), nav._ai_task)
 
 
 @pytest.fixture
@@ -85,8 +81,4 @@ async def rig5(monkeypatch, tmp_path):
 
     yield make
     for sim in built:
-        for task in list(sim.missions.mission_tasks.values()):
-            task.cancel()
-        if sim.nav._ai_task is not None:
-            sim.nav._ai_task.cancel()
-    await asyncio.sleep(0.05)
+        await finish(*sim.missions.mission_tasks.values(), sim.nav._ai_task)

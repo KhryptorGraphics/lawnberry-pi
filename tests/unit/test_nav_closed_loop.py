@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from yielding_bus import YieldingBus
+from yielding_bus import YieldingBus, finish, settled
 
 from backend.src.models import NavigationMode, SensorData
 from backend.src.models.mission import MissionWaypoint
@@ -154,9 +154,7 @@ async def world(monkeypatch, tmp_path):
         return mower
 
     yield SimpleNamespace(nav=nav, tractor=tractor, bus=bus, missions=missions, build=build)
-    for task in list(missions.mission_tasks.values()):
-        task.cancel()
-    await asyncio.sleep(0.05)
+    await finish(*missions.mission_tasks.values(), nav._ai_task)
 
 
 async def _run_to_end(world, mission_id: str, limit_s: float = 8.0) -> str:
@@ -165,6 +163,8 @@ async def _run_to_end(world, mission_id: str, limit_s: float = 8.0) -> str:
         if status.status != "running":
             break
         await asyncio.sleep(0.01)
+    if status.status != "running":  # paused or ended: wait for the loop's own safe stop
+        await settled(world.missions.mission_tasks.get(mission_id))
     return status.status
 
 
