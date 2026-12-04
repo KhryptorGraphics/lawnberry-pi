@@ -21,18 +21,18 @@ Safety:
 - Software interlocks: tilt, watchdog and the interlocks in `tractor-platform.md`.
 
 ### Time-of-Flight Sensors (VL53L0X x2)
-- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3). On the deployed Pi 5, I2C1 is switched off
-  (`dtparam=i2c_arm=off`) because GPIO 3 is the HaLow card's WAKE line; the ToF sensors, BME280,
-  INA3221 and PCA9685 cannot be reached there until a bus is chosen (`tractor-platform.md`, open
-  decision 17).
+- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3). On the deployed Pi 5, `config.txt` switches I2C1 off
+  (`dtparam=i2c_arm=off`) because GPIO 3 is the HaLow card's WAKE line, but the Sense HAT fitted
+  on 2026-12-04 turns it back on through its overlay. No ToF sensor, BME280, INA3221 or PCA9685
+  answered there. The owner chose a software I2C bus (`i2c-gpio`) on two free pins for these
+  devices; the pins are not named yet (`tractor-platform.md`, open decisions 17 and 18).
 - Left Sensor Address: 0x29
 - Right Sensor Address: 0x30
-- Optional shutdown pins:
+- Optional shutdown pins (the shipped `config/hardware.yaml` names none):
   - ToF Left Shutdown: GPIO 22
-  - ToF Right Shutdown: GPIO 23
-- Optional interrupts:
-  - ToF Left IRQ: GPIO 6
-  - ToF Right IRQ: GPIO 12
+  - ToF Right Shutdown: GPIO 23, which is also the Sense HAT's joystick interrupt (open
+    decision 18)
+- No interrupt pins: no driver used them, and ruling R24 removed them from `spec/hardware.yaml`.
 
 Driver behavior (backend/src/drivers/sensors/vl53l0x_driver.py):
 - Uses Python VL53L0X bindings if present (modules: `VL53L0X` or `vl53l0x`).
@@ -60,12 +60,19 @@ Verification steps:
   - CH2: Unused
   - CH3: Battery (50 A / 75 mV shunt, 0.0015 Ω, `shunt_ohms_ch3`)
 
-### IMU (BNO085) — planned; not fitted to the deployed Pi
-- No IMU is fitted to the deployed Pi 5, and off simulation the driver returns no reading, so the
-  tilt cutoff cannot trip (`tractor-platform.md`, open decision 9).
+### IMU: Raspberry Pi Sense HAT (LSM9DS1), fitted to the Pi 5
+- The Sense HAT fitted on 2026-12-04 carries the IMU the backend reads: the LSM9DS1's
+  accelerometer and gyroscope on I2C1 at 0x6A (`imu.transport: lsm9ds1-i2c` in
+  `config/hardware.yaml`). Its magnetometer (0x1C) is not used.
+- Read on the bench only: the HAT is not on the mower, its mounting is unmeasured, and the tilt
+  cutoff has not run on the machine (`tractor-platform.md`, open decision 9; `imu-bno085.md`,
+  "Sense HAT (LSM9DS1)").
+- Its pins overlap the HaLow card's (GPIO 3, 8 and 25) and the ToF right shutdown (GPIO 23):
+  open decision 18.
+
+### IMU alternative: BNO085 on UART4 (not fitted)
 - Preferred: UART4 at 3,000,000 baud
-- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4). GPIO 12 (header pin 32) is also listed as
-  the right ToF interrupt; nothing may be wired to it until one role is moved (open decision 16).
+- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4).
 - Pi 4B: Alternative pins may be required; map to rpi4_alt_pin as specified (e.g., TXD4 on GPIO 24, RXD4 on GPIO 21). Verify with `dtoverlay=uart4` and `gpioinfo`.
 
 ### GPS

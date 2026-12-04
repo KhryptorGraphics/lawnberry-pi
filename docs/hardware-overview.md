@@ -26,9 +26,11 @@ This guide provides an overview of the LawnBerryPi hardware components and their
                                       ▼  two lever servos push/pull the OEM drive levers
 
     I2C (3.3V):  VL53L0X ToF 0x29 / 0x30, BME280 0x76, INA3221 0x40, SSD1306 0x3C,
-                 Pi PCA9685 0x41   (I2C1 is switched off on the deployed Pi: GPIO3 is the
-                 HaLow card's WAKE line; bus choice is open, tractor-platform.md item 17)
-    Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU planned on /dev/ttyAMA4 (not fitted)
+                 Pi PCA9685 0x41 (none of these answered on the deployed Pi's bus 1);
+                 Sense HAT: LSM9DS1 IMU 0x6A (magnetometer 0x1C), LPS25H 0x5C, HTS221 0x5F,
+                 LED matrix 0x46. The HAT's overlay turns I2C1 on, but GPIO3 (SCL1) is the
+                 HaLow card's WAKE line (tractor-platform.md items 17 and 18)
+    Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU (alternative, not fitted) /dev/ttyAMA4
     Camera:      Pi Camera (CSI), ELP stereo camera (USB)
     Relays:      starter (press-and-hold), blade PTO permission (see tractor-platform.md, C1)
 ```
@@ -74,9 +76,13 @@ This guide provides an overview of the LawnBerryPi hardware components and their
 - **Standard GPS**: 3-5 meter accuracy
 - **With RTK corrections**: centimeter-level accuracy
 
-### BNO085 9-Axis IMU (planned; not fitted to the deployed Pi)
+### Raspberry Pi Sense HAT: LSM9DS1 IMU (fitted to the Pi 5, 2026-12-04)
+**Function**: roll and pitch for the tilt cutoff, and a yaw relative to start-up (not a heading)
+**Status**: read on the Pi 5 bench by the backend (`imu.transport: lsm9ds1-i2c`, I2C1 at 0x6A); not yet on the mower, its mounting is unmeasured, and the tilt cutoff has not run on the machine (`tractor-platform.md`, open decision 9). The HAT's pins overlap the HaLow card's (open decision 18). Details: `imu-bno085.md`, "Sense HAT (LSM9DS1)".
+
+### BNO085 9-Axis IMU (alternative; not fitted)
 **Function**: Orientation sensing and compass heading
-**Status**: no IMU is fitted to the deployed Pi 5, and off simulation the BNO085 driver returns no reading, so tilt protection is inactive and the heading-dependent behaviour described in `tractor-platform.md`, open decision 9, applies; header pin 32 is claimed both as ToF interrupt and as UART4 TX (open decision 16). The specifications below are the part's, not a measurement.
+**Status**: not fitted; the alternative to the Sense HAT, on UART4. The specifications below are the part's, not a measurement.
 **Specifications**:
 - 3-axis accelerometer, gyroscope, and magnetometer
 - Built-in sensor fusion algorithms
@@ -301,7 +307,7 @@ controller has its own.
 ### Hardware Safety Features
 **Mechanical Safety**:
 - The mower's OEM guards and interlocks (PARK, seat, PTO), which are not bypassed
-- Tilt sensing (BNO085) for rollover protection — **not active**: no IMU is fitted to the deployed Pi
+- Tilt sensing (the Sense HAT's LSM9DS1 on the Pi 5) for rollover protection — **not active**: the IMU reads, but the tilt monitor runs only with the tractor platform enabled, and the cutoff has not been tested on the mower
 - No added physical E-stop and no external hardware watchdog (owner decision, constitution 6.0.0)
 
 **Electrical Safety**:
@@ -449,10 +455,10 @@ The u-blox ZED-F9P is not the rover receiver; the LC29H-DA is (decision of 2026-
 C-08). A ZED-F9P appears only as a comparison candidate for the RTK base station, which is open
 (register D-11).
 
-### BNO085 IMU (planned; not fitted)
+### BNO085 IMU (alternative; not fitted)
 **Function**: 9-axis orientation and motion sensing
 **Specifications**:
-- Interface: UART4 (GPIO12/13); GPIO12 is also claimed as the right ToF interrupt (open decision 16)
+- Interface: UART4 (GPIO12/13)
 - Axes: 3-axis accelerometer, gyroscope, magnetometer
 - Features: Sensor fusion, game rotation vector
 

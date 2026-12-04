@@ -139,10 +139,9 @@ The system will return status EMERGENCY_CLEARED.
 The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running condition has no sensor yet. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
 
 ## IMU Calibration
-No IMU is fitted to the deployed Pi, and off simulation the driver returns no reading (`tractor-platform.md`, open decision 9). Once one is fitted, calibrate it after installation:
-- Warm up system for 2 minutes
-- Perform figure-eight motions and gentle tilts on all axes
-- In simulation (SIM_MODE=1), calibration is bypassed; in hardware mode, verify orientation health in /api/v2/dashboard/telemetry
+The IMU on the deployed Pi 5 is the Sense HAT's LSM9DS1 (`imu-bno085.md`, "Sense HAT (LSM9DS1)"). Its only calibration is the gyroscope's zero-rate offset, which the driver learns by itself whenever the board is still for a whole one-second window (about 2 s after start on the bench); until then the calibration status is `gyro_offset_unknown` and there is no yaw. After starting the backend, keep the mower still for a few seconds, then check that `orientation_health` is `healthy` in /api/v2/dashboard/telemetry. The magnetometer is not used, so there is no figure-eight. The mounting orientation is not yet measured (`imu-bno085.md`, "Mounting calibration procedure").
+- BNO085 (alternative, not fitted): warm up the system for 2 minutes, then perform figure-eight motions and gentle tilts on all axes
+- In simulation (SIM_MODE=1), calibration is bypassed
 
 ## GPS Setup
 - Receiver: Quectel LC29H-DA via UART; optional non-RTK alternative: Neo-8M via UART

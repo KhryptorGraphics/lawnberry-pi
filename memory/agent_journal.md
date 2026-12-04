@@ -982,3 +982,11 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   `main` and `install_services.sh` not run: step 2.3 is not complete.
 - The tractor state and its interlock list said "tilt sensor not reading" while the IMU read;
   both now give the same reason (the tilt monitor is not running, platform disabled).
+- Thirteen documents still said no IMU was fitted, that I2C1 was off on the Pi and that
+  header pin 32 had two roles (resolved by R24). They now name the Sense HAT, its bench-only
+  status, its shared pins (open decision 18), the HAT's I2C addresses and pin 18 (GPIO24) as
+  taken by the HAT; the address table records an unidentified device at 0x50 on bus 1.
+- `SensorManager.generate_telemetry_streams` scores IMU calibration with its own table (1 for
+  anything but `fully_calibrated`, the HAT's learned gyro offset included), unlike the
+  dashboard's. Nothing calls it (GitNexus impact: no callers; text search: only its
+  definition), so it was left alone.

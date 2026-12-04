@@ -17,9 +17,11 @@ pca9685:
   # 0x41 is reached by bridging the board's A0 solder-jumper.
   address: 0x41
   # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on. The deployed Pi 5 has
-  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), so bus 1 does not
-  # exist there: the backend then reports "I2C bus 1 is not enabled on this computer" and
-  # refuses lever and throttle commands. Open decision: docs/tractor-platform.md.
+  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), but its Sense HAT's
+  # overlay turns bus 1 back on, and no servo board answered there (2026-12-04). Where the
+  # bus does not exist the backend reports "I2C bus 1 is not enabled on this computer" and
+  # refuses lever and throttle commands. The owner chose a software I2C bus (ruling R22, pins
+  # not named yet): docs/tractor-platform.md, open decisions 17 and 18.
   bus: 1
   frequency_hz: 50
 

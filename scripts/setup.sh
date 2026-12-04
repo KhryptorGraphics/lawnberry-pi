@@ -38,7 +38,7 @@ if [[ ! -f "$CFG_DIR/hardware.yaml" ]]; then
 # Example hardware configuration for LawnBerry Pi v2
 # Documented options:
 # - gps.type: ZED-F9P | Neo-8M
-# - imu.type: BNO085
+# - imu.type: BNO085 | LSM9DS1 (Raspberry Pi Sense HAT, with imu.transport: lsm9ds1-i2c)
 # - sensors.tof: [left, right] using VL53L0X
 # - env_sensor: BME280
 # - power_monitor: INA3221 (ch3=battery, 50A/75mV shunt; ch1 and ch2 unused)

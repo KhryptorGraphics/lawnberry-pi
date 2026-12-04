@@ -19,7 +19,7 @@ This document provides a matrix of hardware components, their capabilities, conf
 | **CPU** | ARM Cortex-A76 Quad-core 2.4GHz | ✅ Implemented | Sufficient for all processing needs |
 | **RAM** | 8GB LPDDR4X | ✅ Implemented | Supports advanced computer vision |
 | **Storage** | MicroSD 64GB+ Class 10 | ✅ Implemented | High-speed card recommended |
-| **GPIO** | 40-pin header | ⚠️ Used | Header pin 32 has two claimed roles (open decision 16); the HaLow card owns seven pins |
+| **GPIO** | 40-pin header | ⚠️ Used | The HaLow card owns eight pins; the Sense HAT shares GPIO 3, 8 and 25 with it, and GPIO 23 with the ToF right shutdown (open decision 18) |
 | **Camera Interface** | CSI connector | ✅ Implemented | 1920x1080@30fps capability |
 | **USB Ports** | 4x USB 3.0 | ✅ Utilized | Stereo camera, external devices |
 | **Network** | Gigabit Ethernet + WiFi | ✅ Implemented | Dual connectivity options |
@@ -55,14 +55,15 @@ This document provides a matrix of hardware components, their capabilities, conf
 
 | Component | Model | Interface | Status | Capabilities |
 |-----------|-------|-----------|--------|--------------|
-| **IMU** | BNO085 9-DOF | UART (/dev/ttyAMA4) | ❌ Not fitted to the deployed Pi; driver returns no reading off simulation | Full orientation (when fitted) |
-| **Accelerometer** | Built-in 3-axis | Hardware | ❌ Not fitted | ±16g range |
-| **Gyroscope** | Built-in 3-axis | Hardware | ❌ Not fitted | ±2000°/s |
-| **Magnetometer** | Built-in 3-axis | Hardware | ❌ Not fitted | Compass heading |
+| **IMU** | Raspberry Pi Sense HAT (LSM9DS1) | I2C1, 0x6A | ⚠️ Read on the Pi 5 bench (2026-12-04); not yet on the mower | Roll and pitch; a yaw relative to start-up, not a heading |
+| **Accelerometer** | LSM9DS1 (Sense HAT) | I2C1 | ⚠️ Bench only | ±4 g; gravity direction for roll and pitch |
+| **Gyroscope** | LSM9DS1 (Sense HAT) | I2C1 | ⚠️ Bench only | ±500°/s; zero-rate offset learned while still |
+| **Magnetometer** | LSM9DS1 (Sense HAT, 0x1C) | I2C1 | ❌ Not used | No compass heading |
+| **IMU (alternative)** | BNO085 9-DOF | UART (/dev/ttyAMA4) | ❌ Not fitted | Full orientation (when fitted) |
 
-**IMU Capabilities** (designed; none active on the deployed Pi, `tractor-platform.md` open
-decisions 9 and 16):
-- ⚠️ Tilt and slope detection (the tilt cutoff cannot trip without a reading)
+**IMU Capabilities** (designed; on the deployed Pi only roll and pitch are read, on the bench,
+and nothing acts on them yet: `tractor-platform.md`, open decision 9):
+- ⚠️ Tilt and slope detection (the tilt monitor runs only with the tractor platform enabled)
 - ⚠️ Collision impact detection
 - ⚠️ Heading determination
 - ⚠️ Motion detection
@@ -169,7 +170,7 @@ position sets that side's speed/direction directly. Enabled via `config/tractor.
 | **right_lever** | Positional, Pi PCA9685 I2C PWM (ch 2), through the servo multiplexer | ⚠️ Code exists; actuation logic in rework; not validated on the mower | −1 (full reverse)..0 (neutral)..+1 (full forward) |
 | **Starter** | Momentary GPIO relay, press-and-hold with a maximum crank time | ⚠️ Code and config exist; not validated on the mower | Stops on release or link loss; needs a person at the mower (OEM PARK interlock); relay GPIO pin is an open decision |
 | **Blade (PTO)** | Software on/off requirement | ❌ No engaging contact designed (conflict C1) | The carrier wires two permission contacts in series; the relay GPIO is an open decision |
-| **Tilt cutoff** | BNO085 IMU | ❌ Inactive: no IMU fitted to the deployed Pi; not wired to the mower's actuator service | Constitution Principle VI open gap |
+| **Tilt cutoff** | Sense HAT LSM9DS1 IMU | ❌ Inactive: the IMU reads on the Pi 5 bench, but the tilt monitor runs only with the tractor platform enabled; not wired to the mower's actuator service | Constitution Principle VI open gap |
 
 **Known gaps** (verified, not speculative): the actuation transport is PCA9685 I2C PWM; the earlier
 serial RC-PWM transport is gone. `tractor_service.py`'s actuator logic is still being reworked from
@@ -196,8 +197,8 @@ unchecked and nothing has been tested on the mower.
 
 | Interface | Protocol | Devices | Status |
 |-----------|----------|---------|--------|
-| **I2C Bus** | 400kHz | Sensors, Display, PCA9685 | ⚠️ Configured on bus 1, which is switched off on the deployed Pi (`tractor-platform.md`, open decision 17) |
-| **UART** | Various baud | GPS (IMU planned) | ✅ GPS implemented |
+| **I2C Bus** | 400kHz | Sensors, Display, PCA9685, Sense HAT | ⚠️ Bus 1 is on only because the Sense HAT's overlay enables it, and SCL1 is the HaLow card's WAKE line; only the HAT's chips and an unidentified device at 0x50 answered (`tractor-platform.md`, open decisions 17 and 18) |
+| **UART** | Various baud | GPS; BNO085 (alternative IMU, not fitted) | ✅ GPS implemented |
 | **USB** | USB 3.0 | Stereo camera | ✅ Implemented |
 | **GPIO** | Digital I/O | Relays, switches | ✅ Implemented |
 
@@ -259,7 +260,7 @@ None of the following is part of the baseline, implemented or supported. Each wo
 | System | Components | Status | Capability Level |
 |--------|------------|--------|------------------|
 | **Processing** | Pi 5 8GB | ✅ Complete | Professional |
-| **Navigation** | RTK GPS (IMU not fitted) | ⚠️ GPS only on the deployed Pi | RTK when corrections are received |
+| **Navigation** | RTK GPS + Sense HAT IMU | ⚠️ On the Pi 5 bench: RTK float and fixed; the IMU gives roll and pitch, no heading | RTK when corrections are received |
 | **Sensors** | ToF + Camera + Environmental | ✅ Complete | Comprehensive |
 | **Power** | Mower 12V starting battery | Mower component | Chemistry and capacity not recorded |
 | **Communication** | WiFi + I2C + UART | ✅ Complete | Fully connected |
@@ -288,19 +289,21 @@ None of the following is part of the baseline, implemented or supported. Each wo
 
 | Physical Pin | GPIO | Function | Device | Status |
 |--------------|------|----------|--------|--------|
-| 15 | 22 | Output | Left ToF Shutdown | ✅ Used |
-| 16 | 23 | Output | Right ToF Shutdown | ✅ Used |
-| 31 | 6 | Input | Left ToF Interrupt | ✅ Used |
-| 32 | 12 | Input / TX | Right ToF Interrupt **and** BNO085 TX (UART4) | ⚠️ Two claimed roles; nothing may be wired (open decision 16) |
-| 33 | 13 | RX | BNO085 RX (UART4) | ⚠️ Planned; IMU not fitted |
-| 5 | 3 | - | HaLow card WAKE (also SCL1: I2C1 switched off) | ✅ Used |
+| 15 | 22 | Output | Left ToF Shutdown | ⚠️ Registered; the shipped config names no shutdown pin |
+| 16 | 23 | Output / Input | Right ToF Shutdown **and** Sense HAT joystick interrupt | ⚠️ Two roles (open decision 18); the shipped config names no shutdown pin |
+| 32 | 12 | TX | BNO085 TX (UART4) | ⚠️ Alternative IMU; not fitted |
+| 33 | 13 | RX | BNO085 RX (UART4) | ⚠️ Alternative IMU; not fitted |
+| 3 | 2 | SDA1 | Sense HAT (I2C1) | ✅ Used |
+| 5 | 3 | SCL1 | HaLow card WAKE **and** Sense HAT I2C1 SCL | ⚠️ Two roles (open decision 18) |
 | 7 | 4 | - | HaLow card | ✅ Used |
 | 29 | 5 | - | HaLow card RESET | ✅ Used (never a relay pin) |
 | 21 | 9 | - | HaLow card SPI0 MISO | ✅ Used |
 | 19 | 10 | - | HaLow card SPI0 MOSI | ✅ Used |
 | 23 | 11 | - | HaLow card SPI0 SCLK | ✅ Used |
-| 22 | 25 | - | HaLow card | ✅ Used |
-| 18 | 24 | - | **Available** | ⚠️ Free |
+| 24 | 8 | - | HaLow card SPI0 CE0 **and** Sense HAT ATtiny88 chip select | ⚠️ Two roles (open decision 18) |
+| 22 | 25 | - | HaLow card **and** Sense HAT ATtiny88 programming reset | ⚠️ Two roles (open decision 18) |
+| 18 | 24 | - | Sense HAT IMU interrupt (pinout.xyz; no driver uses it) | ⚠️ Taken by the HAT |
+| 31 | 6 | - | **Available** (its ToF interrupt row was removed, ruling R24) | ⚠️ Free |
 | 26 | 7 | - | **Available** | ⚠️ Free |
 
 Relay GPIO pins (starter, blade PTO) are unassigned; they are an open decision
@@ -316,13 +319,19 @@ Relay GPIO pins (starter, blade PTO) are unassigned; they are an open decision
 | 0x40 | Power Monitor | ✅ Used | INA3221 |
 | 0x41 | Pi PCA9685 | ✅ Used | Set in `config/tractor.yaml`; the Alta's board is not yet registered |
 | 0x76 | Environmental Sensor | ✅ Used | BME280 |
+| 0x1c | Sense HAT LSM9DS1 magnetometer | ✅ Answers on the Pi 5 | Not used by the backend |
+| 0x46 | Sense HAT LED matrix and joystick (ATtiny88) | ✅ Answers on the Pi 5 | Not used by the backend |
+| 0x5c | Sense HAT LPS25H pressure | ✅ Answers on the Pi 5 | Not used by the backend |
+| 0x5f | Sense HAT HTS221 humidity | ✅ Answers on the Pi 5 | Held by the kernel's hts221 driver |
+| 0x6a | Sense HAT LSM9DS1 accelerometer and gyroscope | ✅ Read by the backend | The IMU (`imu.transport: lsm9ds1-i2c`) |
 | 0x48 | **Available** | ⚠️ Free | ADC expansion |
-| 0x50-0x57 | **Available** | ⚠️ Free | EEPROM range |
+| 0x50 | Not identified | ⚠️ Answered on the Pi 5's bus 1 (2026-12-04) | Not in `spec/hardware.yaml` |
+| 0x51-0x57 | **Available** | ⚠️ Free | EEPROM range |
 
 ### Expansion Capabilities
 
 **Available Interfaces:**
-- Free GPIO pins: see the table above (the HaLow card owns GPIO 3, 4, 5, 9, 10, 11 and 25)
+- Free GPIO pins: see the table above (the HaLow card owns GPIO 3, 4, 5, 8, 9, 10, 11 and 25; the Sense HAT uses GPIO 2, 3, 8, 23, 24 and 25)
 - 3x I2C addresses available  
 - 2x USB 3.0 ports available
 - SPI interface available

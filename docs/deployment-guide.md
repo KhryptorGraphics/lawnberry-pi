@@ -14,7 +14,7 @@ This guide covers deploying and running the LawnBerry Pi autonomous mowing syste
 | Pi Camera 2 | IMX219 | RGB vision |
 | GPS Module | LC29H(DA) | RTK positioning |
 | ToF | VL53L0X x2 | Obstacle detection |
-| IMU | BNO085 (planned; not fitted to the deployed Pi) | Orientation sensing |
+| IMU | Raspberry Pi Sense HAT (LSM9DS1), fitted to the Pi 5; BNO085 on UART4 is the alternative | Orientation sensing (roll, pitch) |
 
 ### Software Requirements
 
@@ -328,7 +328,8 @@ What the documents require, and what is known about it on this branch:
   obstacle stop is triggered only from a simulation debug route (`tractor-platform.md`, open
   decision 12).
 - IMU tilt above `tilt_threshold_degrees` (30° in `config/limits.yaml`) cuts the blade within
-  200 ms. **Not active**: no IMU is fitted to the deployed Pi.
+  200 ms. **Not active**: the Sense HAT's IMU reads on the Pi 5, but the tilt monitor runs only
+  with the tractor platform enabled, and the cutoff has not been measured on the mower.
 - Loss of heading or position: the mission holds neutral, then safe-stops and pauses after
   `sensor_loss_grace_s` (2 s in `config/limits.yaml`).
 - AI confidence below threshold and critical battery voltage: not verified for this guide.
