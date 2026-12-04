@@ -16,9 +16,9 @@ Where it is enforced (all of them read the same guard):
 * ``NavigationService`` (missions and the AI loop: ``set_speed`` and ``apply_ai_prediction``)
   scales its forward lever demand down to the cap and holds (blade off, levers neutral) on a
   STOP, once a guard is attached (``attach_obstacle_guard``, from the lifespan);
-* the tractor service's actuation chokepoint is to read the same guard for every non-manual
-  source (a seam left for the tractor package: ``guard.applies_to(source)`` and
-  ``guard.assess().lever_cap``);
+* the tractor service's actuation chokepoint (``attach_motion_limiter``) reads the same guard
+  for every command it is asked about: ``guard.applies_to(source)`` decides whether the source
+  is limited, ``guard.assess().lever_cap`` by how much;
 * :class:`ObstacleStopMonitor` samples the sensors at a fixed rate, publishes the obstacle
   interlock (``SafetyTriggerManager.trigger_obstacle``, previously called only by the SIM
   debug injector) for a measured obstacle at the static stop line during an autonomous run,
@@ -27,8 +27,9 @@ Where it is enforced (all of them read the same guard):
 
 Manual commands (sources ``operator``/``teleop``) are not limited unless
 ``apply_to_manual`` is set: a human at the machine, or a bench test with the sensors
-disconnected, must still be able to move the levers. Anything else, including an unlabeled
-caller, is treated as autonomous and limited.
+disconnected, must still be able to move the levers. With it unset a guard fault never holds
+them either; with it set they are held on a fault like any limited source. Anything else,
+including an unlabeled caller, is treated as autonomous and limited.
 
 Ages are monotonic. ToF readings carry a wall-clock stamp; the sampler turns it
 into a time on the guard's own monotonic clock ONCE, when the reading is first seen

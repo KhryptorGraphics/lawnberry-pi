@@ -6,7 +6,7 @@
   interlock list the dashboard shows.
 * Speed cap: a non-manual source's lever command is scaled to the obstacle guard's lever cap; a
   hold is levers neutral (reverse too) and the blade off. Manual sources (``MANUAL_SOURCES``) are
-  never capped and never ask the guard.
+  capped only when the limiter says it applies to them (``apply_to_manual``; shipped false).
 
 The guard is ``safety.obstacle_stop``'s real ``ObstacleGuard``; the navigation side is its real
 ``ObstacleGateMixin.blade_permit`` on a minimal host. The lifespan attaches both (main.py).
@@ -56,16 +56,19 @@ class Limit:
 
 @dataclass
 class Limiter:
-    """A limiter that claims every source, manual ones included."""
+    """A limiter that claims every autonomous source, and manual ones when ``manual``."""
 
     cap: float
+    manual: bool = True
     calls: list[str | None] = field(default_factory=list)
+    assessed: int = 0
 
     def applies_to(self, source: str | None) -> bool:
         self.calls.append(source)
-        return True
+        return self.manual if source in MANUAL_SOURCES else True
 
     def assess(self) -> Limit:
+        self.assessed += 1
         return Limit(self.cap, 0.4 * self.cap, ("test obstacle at 1.2 m",))
 
 
@@ -150,13 +153,26 @@ async def test_apply_from_an_autonomous_source_is_held_by_the_guard():
 
 
 @pytest.mark.parametrize("source", sorted(MANUAL_SOURCES))
-async def test_manual_sources_are_never_capped_and_never_ask_the_limiter(source):
+async def test_a_manual_source_the_limiter_does_not_claim_is_never_capped(source):
     tractor, _chip = mowing_tractor()
-    limiter = Limiter(cap=0.0)  # it would hold every source it is asked about
+    limiter = Limiter(cap=0.0, manual=False)  # it would hold every source it claims
     tractor.attach_motion_limiter(limiter)
 
     reply = await tractor.set_levers(0.6, 0.6, source=source)
 
     assert reply["status"] == "ok" and reply["left_lever"] == pytest.approx(0.6)
-    assert "limited" not in reply and limiter.calls == []
+    assert "limited" not in reply
     assert (await tractor.engage_blade(True, source=source))["status"] == "ok"
+    assert set(limiter.calls) == {source} and limiter.assessed == 0  # asked; the answer decides
+
+
+@pytest.mark.parametrize("source", sorted(MANUAL_SOURCES))
+async def test_a_manual_source_the_limiter_claims_is_held_like_any_other(source):
+    tractor, _chip = mowing_tractor()
+    tractor.attach_motion_limiter(Limiter(cap=0.0, manual=True))
+
+    reply = await tractor.set_levers(0.6, 0.6, source=source)
+
+    assert reply["status"] == "ok" and reply["limited"] is True
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+    assert (await tractor.engage_blade(True, source=source))["status"] == "rejected"

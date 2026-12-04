@@ -1,17 +1,20 @@
-"""Autonomous drive commands are capped at the tractor's lever chokepoint (WP3 follow-up).
+"""Who the obstacle limiter at the tractor's lever chokepoint caps (WP3 follow-ups).
 
 The obstacle limiter the lifespan attaches to the tractor (``attach_motion_limiter``) caps every
-non-manual command source; ``MANUAL_SOURCES`` (a person at the controls) are never capped. A
-mission leg and the AI loop used to send their commands unlabelled, i.e. as ``operator``, so only
-the navigation's own per-tick guard capped them: one layer, not two. Here the per-tick guard is
-left unattached (bypassed) and the real tractor service carries a real guard that sees an
-obstacle inside the cap distance; the levers that land must respect the cap. An operator's lever
-command from the UI routes keeps today's behaviour: manual, uncapped, the limiter not asked.
+autonomous command source. A mission leg and the AI loop used to send their commands unlabelled,
+i.e. as ``operator``, so only the navigation's own per-tick guard capped them: one layer, not two.
+Here the per-tick guard is left unattached (bypassed) and the real tractor service carries a real
+guard that sees an obstacle inside the cap distance; the levers that land must respect the cap.
+
+A person's commands (``MANUAL_SOURCES``, e.g. the UI routes) are capped only when the limiter
+says so: ``apply_to_manual`` in config/limits.yaml, shipped false. With it false an operator is
+uncapped and the blade is not refused, and a limiter fault never holds an operator (a human at the
+machine, or a bench test with the sensors disconnected, must still move the levers). With it true
+the operator is capped and held like an autonomous source, a limiter fault included.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -35,12 +38,19 @@ class _Clock:
         return self.t
 
 
-def _slow_guard() -> ObstacleGuard:
-    """A real guard that has seen something 0.9 m ahead for longer than the dwell: SLOW."""
-    clock = _Clock()
-    guard = ObstacleGuard(ObstacleStopLimits(), clock=clock)
+def _guard(*, apply_to_manual: bool = False) -> ObstacleGuard:
+    """A real guard with its ToF sources registered and no reading yet: no data is a hold."""
+    guard = ObstacleGuard(ObstacleStopLimits(apply_to_manual=apply_to_manual), clock=_Clock())
     guard.register_source("tof_left", "tof")
     guard.register_source("tof_right", "tof")
+    assert guard.assess().status is ObstacleStatus.STOP
+    return guard
+
+
+def _slow_guard(*, apply_to_manual: bool = False) -> ObstacleGuard:
+    """A real guard that has seen something 0.9 m ahead for longer than the dwell: SLOW."""
+    guard = _guard(apply_to_manual=apply_to_manual)
+    clock = guard._clock
     for _ in range(25):
         clock.t += 0.1
         guard.observe_range("tof_left", 0.9, clock.t)
@@ -126,36 +136,99 @@ async def test_the_navigation_drive_helper_is_capped_at_the_chokepoint(monkeypat
     assert tractor.state.right_lever == pytest.approx(cap)
 
 
-@dataclass
-class _HoldEverything:
-    """A limiter that would hold any source it were asked about."""
-
-    calls: list[str | None] = field(default_factory=list)
-
-    def applies_to(self, source):
-        self.calls.append(source)
-        return True
-
-    def assess(self):
-        return SimpleNamespace(lever_cap=0.0, speed_cap_mps=0.0, reasons=("test hold",))
+# ------------------------------------------------------------- the operator (UI routes)
 
 
-async def test_an_operator_lever_command_from_the_ui_stays_manual_and_uncapped(monkeypatch):
+def _ui(monkeypatch, limiter):
     tractor, _chip = mowing_tractor()
-    limiter = _HoldEverything()
     tractor.attach_motion_limiter(limiter)
     monkeypatch.setattr(tractor_routes, "get_tractor_service", lambda: tractor)
+    return tractor
 
+
+async def _ui_drive(tractor, left: float = 0.6) -> dict:
     reply = await tractor_routes.tractor_command(
-        TractorCommand(left_lever=0.6, right_lever=0.6, throttle=0.0, blade_engaged=True)
+        TractorCommand(left_lever=left, right_lever=left, throttle=0.0, blade_engaged=False)
     )
-    assert reply["results"]["levers"]["status"] == "ok"
-    assert "limited" not in reply["results"]["levers"]
+    return reply["results"]["levers"]
+
+
+async def _ui_blade_on() -> dict:
+    return await tractor_routes.tractor_blade(tractor_routes.BladeBody(engaged=True))
+
+
+def _broken(guard: ObstacleGuard, where: str) -> ObstacleGuard:
+    def fail(*_a, **_k):
+        raise RuntimeError("guard bug")
+
+    setattr(guard, where, fail)
+    return guard
+
+
+@pytest.mark.parametrize("guard", [_guard, _slow_guard], ids=["holding", "slow"])
+async def test_with_the_shipped_default_an_operator_is_uncapped_and_the_blade_not_refused(
+    monkeypatch, guard
+):
+    tractor = _ui(monkeypatch, guard())
+
+    levers = await _ui_drive(tractor)
+    assert levers["status"] == "ok" and "limited" not in levers
     assert tractor.state.left_lever == pytest.approx(0.6)
     assert tractor.state.right_lever == pytest.approx(0.6)
-    assert tractor.state.blade_engaged is True
-
     one = await tractor_routes.tractor_left_lever(tractor_routes.ValueBody(value=0.4))
     assert one["status"] == "ok" and "limited" not in one
     assert tractor.state.left_lever == pytest.approx(0.4)
-    assert limiter.calls == []  # a person driving never asks the limiter
+    assert (await _ui_blade_on())["status"] == "ok" and tractor.state.blade_engaged is True
+
+
+async def test_with_apply_to_manual_an_operator_command_is_capped(monkeypatch):
+    guard = _slow_guard(apply_to_manual=True)
+    cap = guard.assess().lever_cap
+    tractor = _ui(monkeypatch, guard)
+
+    levers = await _ui_drive(tractor, 1.0)
+
+    assert levers["status"] == "ok" and levers["limited"] is True
+    assert tractor.state.left_lever == pytest.approx(cap)
+    assert tractor.state.right_lever == pytest.approx(cap)
+    assert (await _ui_blade_on())["status"] == "ok"  # a slow-down is not a hold
+
+
+async def test_with_apply_to_manual_a_hold_holds_the_operator_and_refuses_the_blade(monkeypatch):
+    guard = _guard(apply_to_manual=True)
+    tractor = _ui(monkeypatch, None)
+    assert (await tractor.engage_blade(True, source="operator"))["status"] == "ok"  # no guard yet
+    tractor.attach_motion_limiter(guard)
+
+    levers = await _ui_drive(tractor)
+
+    assert levers["status"] == "ok" and levers["limited"] is True
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+    assert tractor.state.blade_engaged is False and tractor.blade_pto.state is False
+    refused = await _ui_blade_on()
+    assert refused["status"] == "rejected" and "motion held" in refused["reason"]
+    assert tractor.state.blade_engaged is False
+
+
+@pytest.mark.parametrize("where", ["assess", "applies_to"])
+async def test_with_the_shipped_default_a_limiter_fault_never_holds_an_operator(monkeypatch, where):
+    tractor = _ui(monkeypatch, _broken(_slow_guard(), where))
+
+    levers = await _ui_drive(tractor)
+    assert levers["status"] == "ok" and "limited" not in levers
+    assert tractor.state.left_lever == pytest.approx(0.6)
+    assert (await _ui_blade_on())["status"] == "ok" and tractor.state.blade_engaged is True
+
+    # The same fault holds an autonomous source: a fault is never its free pass.
+    held = await tractor.set_levers(0.6, 0.6, source="mission")
+    assert held["limited"] is True and tractor.state.left_lever == 0.0
+
+
+async def test_with_apply_to_manual_a_limiter_fault_holds_the_operator(monkeypatch):
+    tractor = _ui(monkeypatch, _broken(_slow_guard(apply_to_manual=True), "assess"))
+
+    levers = await _ui_drive(tractor)
+
+    assert levers["limited"] is True and "motion limiter failed" in levers["limit_reason"]
+    assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+    assert (await _ui_blade_on())["status"] == "rejected"

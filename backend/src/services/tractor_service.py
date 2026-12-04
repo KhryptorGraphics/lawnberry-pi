@@ -735,13 +735,21 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         """Install the speed cap applied at the lever chokepoint (``set_levers``).
 
         ``limiter.applies_to(source) -> bool`` says whether a command source is
-        limited (asked only for non-manual sources: ``MANUAL_SOURCES`` are never capped);
+        limited; it is asked for every source, and its answer decides. The obstacle guard
+        claims every autonomous source, and the manual ones (``MANUAL_SOURCES``, a person at
+        the controls) only with ``apply_to_manual`` (config/limits.yaml, shipped false).
         ``limiter.assess()`` returns an object with ``lever_cap`` (0..1
         forward lever cap; 0 is a hold), ``speed_cap_mps`` and ``reasons``. A
         limited source's forward demand is scaled to the cap with the curve kept (reverse
         is not); a cap of 0 is a hold: levers neutral, reverse included, the blade
-        dropped, and blade-on refused for that source. A limiter that raises is a hold,
-        never a free pass. The lifespan attaches the obstacle guard
+        dropped, and blade-on refused for that source.
+
+        A limiter that raises is a hold for every source it limits, never a free pass. A
+        manual source the limiter did not claim is never asked for an assessment, so a
+        broken assessment never holds it; a limiter that cannot even say whether it limits
+        a manual source does not hold it either: a person at the machine, or a bench test
+        with the sensors disconnected, must still be able to move the levers. An autonomous
+        source is held in both cases. The lifespan attaches the obstacle guard
         (``safety.obstacle_stop.get_obstacle_guard()``).
         """
         self.motion_limiter = limiter
@@ -753,11 +761,19 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
     def _assess_limit(self, source: str) -> tuple[float, str | None, float | None] | None:
         """``(lever_cap, reason, speed_cap_mps)`` for ``source``; None when not limited."""
         limiter = self.motion_limiter
-        if limiter is None or source in MANUAL_SOURCES:  # a person driving is never capped
+        if limiter is None:
             return None
         try:
-            if not limiter.applies_to(source):
+            applies = bool(limiter.applies_to(source))
+        except Exception as exc:
+            if source in MANUAL_SOURCES:  # never hold a person on a limiter's fault
+                logger.exception("Motion limiter failed: %s (a person) is not limited", source)
                 return None
+            logger.exception("Motion limiter failed: holding %s motion", source)
+            return 0.0, f"motion limiter failed: {exc!r}", 0.0
+        if not applies:
+            return None
+        try:
             a = limiter.assess()
             cap = float(a.lever_cap)
             if not math.isfinite(cap):
