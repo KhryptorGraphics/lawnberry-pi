@@ -49,6 +49,7 @@ class TractorStopMixin:
         """
         self._stops_running += 1
         self._stop_epoch += 1
+        self._disarm_deadman()  # the stop writes neutral/idle itself
         hold = getattr(self._pca9685, "hold", None)  # a test double has no write queue
         for name, us in self._safe_us.items() if hold else ():
             hold(getattr(self, name).cal.channel, us)

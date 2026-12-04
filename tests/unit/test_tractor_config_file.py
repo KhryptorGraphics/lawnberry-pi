@@ -45,3 +45,10 @@ async def test_the_service_pca9685_config_matches_the_file():
     assert health["address"] == hex(cfg["address"]) == "0x41"
     assert health["bus"] == cfg["bus"]
     assert health["frequency_hz"] == float(cfg["frequency_hz"])
+
+
+def test_the_service_deadman_config_matches_the_file():
+    deadman = SHIPPED["command_deadman"]
+    service = TractorControlService()
+    assert service.default_hold_s == deadman["default_hold_ms"] / 1000.0 == 0.5
+    assert service.max_hold_s == deadman["max_hold_ms"] / 1000.0 == 2.0

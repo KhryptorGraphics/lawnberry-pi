@@ -91,6 +91,9 @@ class TractorCommand(BaseModel):
     right_lever: float = Field(0.0, ge=-1.0, le=1.0)
     throttle: float = Field(0.0, ge=0.0, le=1.0)
     blade_engaged: bool = False
+    # How long the levers and the throttle stay in force without a refresh (the
+    # command deadman; clamped to config/tractor.yaml command_deadman.max_hold_ms).
+    duration_ms: int | None = Field(None, ge=1, le=60_000)
 
 
 class TractorState(BaseModel):

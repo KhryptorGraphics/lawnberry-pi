@@ -92,6 +92,29 @@ describe('Tractor Store', () => {
 
       expect(store.state?.left_lever).toBe(0)
     })
+
+    // Command deadman (F06): the hold travels with every write off neutral / idle.
+    it.each([
+      ['setLeftLever', 'tractorLeftLever'],
+      ['setRightLever', 'tractorRightLever'],
+      ['setThrottle', 'tractorThrottle'],
+    ] as const)('%s passes the hold to the API as its second argument', async (action, call) => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api[call]).mockResolvedValue({ status: 'ok', hold_ms: 2000 })
+
+      await store[action](0.5, 2000)
+
+      expect(api[call]).toHaveBeenCalledWith(0.5, 2000)
+    })
+
+    it('sends neutral without a hold', async () => {
+      const { store } = createStoreWithWs()
+      vi.mocked(api.tractorLeftLever).mockResolvedValue({ status: 'ok' })
+
+      await store.setLeftLever(0)
+
+      expect(api.tractorLeftLever).toHaveBeenCalledWith(0, undefined)
+    })
   })
 
   describe('fail-closed WS conflict resolution', () => {

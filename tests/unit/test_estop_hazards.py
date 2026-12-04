@@ -60,8 +60,8 @@ class _LeverLog:
         self.moves: list[tuple[float, float]] = []
         original = svc.set_levers
 
-        async def spy(left, right, source="operator"):
-            result = await original(left, right, source=source)
+        async def spy(left, right, source="operator", **kwargs):
+            result = await original(left, right, source=source, **kwargs)
             if result["status"] == "ok" and (left or right):
                 self.moves.append((left, right))
             return result

@@ -100,14 +100,15 @@ export const useTractorStore = defineStore('tractor', () => {
     return result
   }
 
-  async function setLeftLever(value: number) {
-    return mergeOkFields(await tractorLeftLever(value))
+  // `holdMs`: how long the mower keeps the command in force (its command deadman).
+  async function setLeftLever(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorLeftLever(value, holdMs))
   }
-  async function setRightLever(value: number) {
-    return mergeOkFields(await tractorRightLever(value))
+  async function setRightLever(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorRightLever(value, holdMs))
   }
-  async function setThrottle(value: number) {
-    return mergeOkFields(await tractorThrottle(value))
+  async function setThrottle(value: number, holdMs?: number) {
+    return mergeOkFields(await tractorThrottle(value, holdMs))
   }
   async function setBlade(engaged: boolean) {
     return mergeOkFields(await tractorBlade(engaged))

@@ -36,6 +36,16 @@ stop_retry_max_s: 120.0
 # exits (main.py bounds the whole park at 3 s).
 park_drain_s: 2.0
 
+# Command deadman (SIM-validated only; tune on the machine). A lever or throttle
+# command off neutral/idle stays in force for its hold only: unless it is
+# refreshed, the backend returns the levers to neutral and the throttle to idle.
+# A client may ask for its own hold (duration_ms) up to max_hold_ms. The tractor
+# page holds for 2 s and re-sends a held slider every 0.5 s; the navigation loop
+# re-commands at 5 Hz. A closed tab or a dropped link stops the mower within one hold.
+command_deadman:
+  default_hold_ms: 500
+  max_hold_ms: 2000
+
 actuators:
   # Left drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   left_lever:  { channel: 0, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }

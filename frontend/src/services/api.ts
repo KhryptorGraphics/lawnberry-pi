@@ -284,32 +284,43 @@ export async function clearEmergencyStop(): Promise<TractorActuatorResponse> {
 // a short timeout keeps a dead link from holding the queue for the 10 s default.
 const ACTUATOR_TIMEOUT_MS = 2500
 
+// `durationMs`: how long the mower keeps the command in force (the backend's
+// command deadman; clamped to config/tractor.yaml command_deadman.max_hold_ms).
 export async function getTractorState(): Promise<TractorState> {
   return (await apiService.get<TractorState>('/api/v2/tractor/state')).data
 }
-export async function tractorLeftLever(value: number): Promise<TractorActuatorResponse> {
+export async function tractorLeftLever(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
   return (
     await apiService.post<TractorActuatorResponse>(
       '/api/v2/tractor/left-lever',
-      { value },
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
       { timeout: ACTUATOR_TIMEOUT_MS }
     )
   ).data
 }
-export async function tractorRightLever(value: number): Promise<TractorActuatorResponse> {
+export async function tractorRightLever(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
   return (
     await apiService.post<TractorActuatorResponse>(
       '/api/v2/tractor/right-lever',
-      { value },
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
       { timeout: ACTUATOR_TIMEOUT_MS }
     )
   ).data
 }
-export async function tractorThrottle(value: number): Promise<TractorActuatorResponse> {
+export async function tractorThrottle(
+  value: number,
+  durationMs?: number
+): Promise<TractorActuatorResponse> {
   return (
     await apiService.post<TractorActuatorResponse>(
       '/api/v2/tractor/throttle',
-      { value },
+      durationMs === undefined ? { value } : { value, duration_ms: durationMs },
       { timeout: ACTUATOR_TIMEOUT_MS }
     )
   ).data

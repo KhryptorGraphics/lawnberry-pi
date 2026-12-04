@@ -84,8 +84,13 @@ class StallablePCA9685:
 def mowing_tractor(
     *, pca: StallablePCA9685 | None = None, config: dict | None = None
 ) -> tuple[TractorControlService, StallablePCA9685]:
-    """An enabled, authorized tractor with its engine 'running' on a stallable PCA9685."""
-    svc = TractorControlService(config={"enabled": True, **(config or {})})
+    """An enabled, authorized tractor with its engine 'running' on a stallable PCA9685.
+
+    The command deadman holds for 10 s unless ``config`` says otherwise: these tests are
+    about the stops, not about a command lapsing under them.
+    """
+    long_hold = {"command_deadman": {"default_hold_ms": 10_000, "max_hold_ms": 10_000}}
+    svc = TractorControlService(config={"enabled": True, **long_hold, **(config or {})})
     chip = pca or StallablePCA9685()
     svc._pca9685 = chip
     svc.authorize()

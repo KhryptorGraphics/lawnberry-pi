@@ -58,6 +58,9 @@ def _neutral(value: float) -> bool:
 
 class ValueBody(BaseModel):
     value: float = Field(..., ge=-1.0, le=1.0)
+    # How long the command stays in force without a refresh (the command deadman;
+    # clamped to config/tractor.yaml command_deadman.max_hold_ms; default default_hold_ms).
+    duration_ms: int | None = Field(None, ge=1, le=60_000)
 
 
 class BladeBody(BaseModel):
@@ -94,7 +97,8 @@ async def tractor_state() -> dict[str, Any]:
 async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
     return _not_confirmed(
-        await get_tractor_service().set_left_lever(body.value), "Neutral requested"
+        await get_tractor_service().set_left_lever(body.value, duration_ms=body.duration_ms),
+        "Neutral requested",
     )
 
 
@@ -102,14 +106,15 @@ async def tractor_left_lever(body: ValueBody) -> dict[str, Any]:
 async def tractor_right_lever(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(_neutral(body.value))
     return _not_confirmed(
-        await get_tractor_service().set_right_lever(body.value), "Neutral requested"
+        await get_tractor_service().set_right_lever(body.value, duration_ms=body.duration_ms),
+        "Neutral requested",
     )
 
 
 @router.post("/tractor/throttle", dependencies=_MAYBE_SAFE)
 async def tractor_throttle(body: ValueBody) -> dict[str, Any]:
     _require_enabled_unless(body.value <= THROTTLE_IDLE_EPS)
-    return await get_tractor_service().set_throttle(body.value)
+    return await get_tractor_service().set_throttle(body.value, duration_ms=body.duration_ms)
 
 
 @router.post("/tractor/blade", dependencies=_MAYBE_SAFE)
