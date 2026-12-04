@@ -21,13 +21,22 @@
 // printed) in the floor, facing down. The two HaLow jacks point UP from the tops of two antenna
 // towers on the end walls, so the antennas stand vertical (owner, 2026-11-09).
 // Mount: a hanger plate on the back that drops onto the post mount's saddle (no tools).
-// 2026-11-24: 0.6 mm hinge cone/axial gaps and stronger window-clip rails, pegs and finger tabs.
+// 2026-11-25: 0.8 mm cone/axial gaps, larger seal groove, and 0.7 mm latch underlap after fused hinges.
 //
 // part = "print" | "closed" | "open" | "section" | "fit_plate" | "mast_print" | "mast_assembly"
 //        | "base" | "lid" | "ghosts" | probe_* (see the bottom; run by probe_base_station.py)
 part = "print";
 open_deg = 110;              // "open" view
 mast_lid_test_angle = 0;    // probe_mast_lid_clear: sampled lid angle in degrees
+// probe_dock_vs_base: what of the dock's tube half, moved how (box frame; see the probe below)
+dock_rail = true;
+dock_finger = true;
+dock_shift = [0, 0, 0];
+dock_deg = 0;               // latch finger turned down about its root
+dock_sweep = 0;             // pieces dragged this far forward: an insertion or release path
+mast_lever_test_deg = -1;    // probe_mast_lever_cover: -1 = closed; 0 = open (negative control)
+mast_lever_swing_sign = 1;   // probe_mast_lever_swing_clear: -1 swings the wrong way (negative control)
+mast_lever_test_site = -1;   // probe_mast_lever_captive: one index into mast_switch_sites
 coupon = false;              // true: the 77 x 79 test box (hinge, clips, seal, lid relief, hanger)
 relief = true;               // false: the as-printed constant skirt gap (probe self-test only)
 clip_flex = 0;               // probe only: straps moved this far outward, as when they ride the pegs
@@ -36,7 +45,7 @@ include <mount_interface.scad>
 $fn = 64;
 
 // ---- print process ---------------------------------------------------------------------------
-gap = 0.6;                   // PIP normal gap: 0.4 mm fused on the printed hinges
+gap = 0.8;                   // knuckle-to-front-wall clearance; sets the hinge axis (was the PIP gap)
 flank = 50;                  // overhang faces near the other body: 50 deg from horizontal (> 45)
 print_volume = [400, 400, 490];   // ../mounts/hardware_77603_catalog.py USABLE_VOLUME_MM
 
@@ -51,18 +60,18 @@ t_w = 3.5;                   // walls
 t_f = 3.5;                   // floor
 r_o = 6;                     // base outer corner radius
 Hb = 46;                     // base rim top (closed frame)
-rim_w = 6;                   // rim width from the outer face: wall 3.5 + inward flange 2.5
-groove_w = 3.6;              // cord groove, centred in the rim (1.2 mm lips)
-groove_d = 1.5;
-cord_d = 3.0;                // SPONGE silicone/EPDM cord; solid cord needs ~10x the latch force
+rim_w = 7.2;                 // 3.5 mm wall + 3.7 mm inward flange; keeps 1.2 mm groove lips
+groove_w = 4.8;              // cord groove, centred in the rim (1.2 mm lips)
+groove_d = 2.0;
+cord_d = 4.0;                 // 4 mm sponge silicone/EPDM cord; solid cord needs ~10x the latch force
 proud = cord_d - groove_d;   // cord above the rim before the lid lands
 flange_t = groove_d + 1.6;   // rim flange under the groove floor
 
 // ---- lid -------------------------------------------------------------------------------------
 t_l = 4;                     // lid plate
 // Skirt clearance = hinge radial play + 0.3 mm print tolerance. The BACK gets more: see "lid relief".
-c_s = 1.35;                  // skirt clearance = hinge radial play + 0.3 mm
-t_s = 3.15;                  // 0.35 mm to the added clearance: outer envelope and mounts unchanged
+c_s = 1.7;                   // 1.396 mm hinge play + 0.3 mm print margin
+t_s = 2.8;                   // keeps so = c_s + t_s at 4.5 mm; front/side envelope unchanged
 t_s_min = 2.5;               // back skirt wall at its thinnest (its bottom edge)
 ch_s = 0.8;                  // 45 deg lead-in chamfer on the skirt's inner bottom edge
 so = c_s + t_s;              // skirt outer offset from the base outer face (front and sides)
@@ -70,95 +79,127 @@ rib_h = 6;                   // lid stiffening ribs (hang into the base)
 rib_t = 2.5;
 rib_y0 = 16;                 // front rib edge: clears the rim's swing arc (asserted below)
 
-// ---- hinge: three base | lid | base knuckle sets on the front edge ----------------------------
-// Strengthened 2026-11-13: knuckle radius 5 -> 7, knuckles 12/14 -> 16/18 mm, cone pins 3.3 -> 5.5 mm
-// base radius (2.8x the shear area, 1.7x the engagement depth), three sets instead of two, and each
+// ---- hinge: three base | lid | base knuckle sets on the front edge, one assembled pin ----------
+// Strengthened 2026-11-13: knuckle radius 5 -> 7, knuckles 12/14 -> 16/18 mm, three sets, and each
 // lid knuckle tied straight to the lid plate by a solid leaf instead of hanging off the skirt.
-r_k = 7;                     // knuckle radius
+// 2026-11-27 (owner): the lid carries an antenna hood, so it prints top-up on supports and can no
+// longer print in place with the base. The cone pins are gone: one printed pin runs through all
+// nine knuckles (the sets are 10.4 mm apart, too close to insert a pin per set).
+r_k = 7.2;                   // knuckle radius
 y_a = -(r_k + gap);          // axis in front of the base front face
-z_a = (Hb + t_l) / 2;        // print constraint: flipped about the axis, the lid's top lands at z = 0
+z_a = (Hb + t_l) / 2;        // axis height (kept from the print-in-place layout)
 z_sb = z_a + r_k + 0.5;      // skirt bottom: just above the knuckles
 drop = Hb - z_sb;            // skirt depth below the seam
 kb_len = 16;                 // base knuckle length
 kl_len = 18;                 // lid knuckle length
-g_ax = 0.6;                  // axial gap between knuckle faces: widened with the cone clearance
-pin_r = 5.5;                 // cone pin base radius unchanged; socket rim stays 1.31 mm
-pin_beta = 55;               // cone half-angle to the axis = flank angle from horizontal
-pin_h = pin_r / tan(pin_beta);
-d_ax = gap / sin(pin_beta);  // axial offset that gives a normal gap `gap` on the cone
+g_ax = 0.8;                  // axial gap between knuckle faces
 td = r_k / sin(90 - flank);  // teardrop tip distance (flank 50 deg)
 R_n = td + 0.6;              // lid notch radius over the base knuckles
 // Each lid knuckle is the hull of the knuckle and a leaf of the lid plate reaching forward to
-// lk_leaf_y0. Flipped for printing, that leaf stands on the bed and carries the knuckle, and its
-// front stays 4 mm off the base front wall. Opened past level, the leaves' top corners land on
-// the base front wall: that is the open stop (~190 deg), so the open lid rests on three solid
-// leaves rather than on the knuckle pins.
+// lk_leaf_y0. Opened past level, the leaves' top corners land on the base front wall: that is the
+// open stop (~190 deg), so the open lid rests on three solid leaves rather than on the pin.
 lk_leaf_y0 = 2 * y_a + 4;
-sock_rim = r_k - (pin_h + d_ax - g_ax) * tan(pin_beta);   // knuckle wall round the cone socket
 notch_cover = Hb - (z_a + sqrt(pow(R_n, 2) - pow(-so - y_a, 2)));   // skirt left over the seam where notched
-hinge_play = gap / cos(pin_beta);   // radial play the cones allow
+// Radial play the lid's clearances (skirt, ribs, clips, rear posts) are sized for: the 2026-11-25
+// cone hinge's. The pin hinge's play (hp_bore - hp_d) must stay inside it (asserted).
+hinge_play = 0.8 / cos(55);
 
 // ---- clips: a window strap on the lid over a peg on the base ----------------------------------
 // The first print's clips were 26 mm tabs with a 0.8 mm lip on their INNER face: the gasket load
 // acted 2.3 mm off the tab's centre line, bent the tab outward and peeled the lip off its catch.
-// Now each clip is a flat strap hanging from an eave of the lid plate, outside the skirt, with a
-// window that drops over a peg which pokes right through it. The load is on the strap's centre
-// line, so the strap is in tension and nothing pushes it off the peg.
-// Printability, traced bottom-up:
-//  lid (flipped, plate on the bed): eave on the bed; strap rises from it; the window's bearing edge
-//   is a 5 mm bridge between two 50 deg flanks; the strap ends in a plain top edge.
-//  base (floor down): the pad grows from the wall on a 50 deg corbel; the peg stands on the pad
-//   face; its underside is a V (50 deg flanks running ALONG the wall, so they cannot cam the strap
-//   outward) with a 2 mm flat keel. The widened peg and rails increase retention without changing
-//   the 2 mm strap's flexibility or its swept envelope.
-st_w = 24;                   // strap width, y: unchanged, so its antenna sweep stays unchanged
-st_t = 2.0;                  // strap thickness unchanged: thicker would raise its closing strain
-st_gap = 0.7;                // skirt-to-strap flex gap; keeps 0.1 mm extra antenna sweep margin
-pad_c = 0.5;                 // pad face -> strap inner face
-cl_win = 12;                 // window width: 6 mm tension rails, up from 5 mm
-trough_w = 5;                // flat bottom of the window's bearing edge
-peg_w = 9;                   // peg width, y: wider shear root and bearing face
+// A strap on each side of the lid snaps over a base peg. The bearing crossbar below the window
+// takes the lift load; the beveled toe lets the strap ride the peg on closing.
+// The lid prints top-up on supports. The base peg grows from a 50 deg corbel and ends in a
+// 2 mm flat keel. Its flanks run ALONG the wall so they cannot cam the strap outward under load.
+// 2026-11-27 (owner, option A): about 1.5x hold. 2.8 mm straps from raised roots (a longer spring
+// keeps the release strain down), a taller peg, and the side antenna posts 0.65 mm further out.
+st_w = 25;                   // keeps the front edge 1.8 mm radially clear of the post gussets
+st_t = 2.8;                  // thickness normal to the side wall
+st_gap = 0.7;                // lower strap offset; preserves the existing base catch interface
+cl_win = 10.8;               // 1.9 mm fore-aft each side of the peg; a shorter crossbar span
+trough_w = 5.8;              // 1.9 mm fore-aft clearance each side of the 2 mm keel
+peg_w = 7;                   // peg width, y: narrower shortens the crossbar span; the land restores its root
 keel_w = 2.0;                // peg's flat keel: wider than the fragile 1.2 mm printed strip
-peg_over = 0.2;              // peg tip beyond the strap's outer face
-peg_zb = 12.5;               // keel height: room for the deeper finger tab
-peg_land = 1.0;              // flat on the peg tip above the keel
+peg_zb = 12.5;               // keel height
+peg_land = 8.3;              // vertical land at the peg tip: the tallest root the window allows
 peg_ramp = 60;               // peg top: lead-in ramp, degrees from horizontal
-latch_play = 0.5;            // window edge this far under the keel with the lid pressed on the rim
-bar_h = 6;                   // strap crossbar under the window
-tab_h = 5;                   // deeper finger tab; bar + tab stays 11 mm to preserve strap flexibility
+latch_play = 0.7;            // 0.7 mm window underlap: more positive clip engagement
+st_z0 = 1.0;                 // toe height above the base floor
+st_tab_bevel = 2.2;          // rises to z = 3.2; leaves an 8.6 mm full-thickness crossbar
+st_tab_flat = 0.6;           // printable toe land
+st_rib_t = 3.35;             // inward rib thickness on each outer rail
+st_rib_y0 = 9.2;             // nearest rib edge to the window centre, |y|
+// The strap occupies the old outer edge of the lid. Its running clearance is a recess behind
+// it, outside the seal. Keep the long spring and reinforce its upper span and return.
+st_flush_xi = so - 0.1;      // solid strap overlaps the old side edge, x = so
+st_relief = 0.65;            // clearance behind and at the ends of the strap
+st_recess_x = st_flush_xi - st_relief;
+st_root_z = Hb + 32;
+st_cap_t = 6.4;              // raised return bridge thickness
+st_anchor_in = so - 23;      // broader foot on top of the lid
+st_anchor_out = st_recess_x;
+st_fit = 0.3;                // print allowance for lateral engagement and release
 pad_z0 = 5;                  // the pad's corbel starts here: finger room behind the tab below it
 st_xi = so + st_gap;         // strap inner face, outboard of the base outer face
+st_blend_z = z_sb - (st_xi - st_flush_xi); // 45 deg transition from the unchanged catch section
 st_xo = st_xi + st_t;        // strap outer face
-pad_x = st_xi - pad_c;       // pad face
-peg_x = st_xo + peg_over;    // peg tip
+pad_x = st_xi - 0.5;         // pad face, 0.5 mm inside the strap
+peg_x = st_xo + 0.2;         // the peg pokes through the strap
 peg_cant = peg_x - pad_x;    // peg length beyond the pad
 st_edge = peg_zb - latch_play;        // window bearing edge (lid seated on the rim)
-st_z0 = st_edge - bar_h - tab_h;      // strap bottom
+bar_h = st_edge - st_z0 - st_tab_bevel;  // credit only the full-thickness section below the window
 flank_rise = (cl_win - trough_w) / 2 * tan(flank);
 hop_rise = (peg_w - keel_w) / 2 * tan(flank);
 peg_zt = peg_zb + peg_land + peg_cant * tan(peg_ramp);
 win_zt = peg_zt + 1.2;       // window top
-pad_w = st_w - 6;            // the strap overhangs the pad 3 mm each side
+pad_w = peg_w + 2;           // 1 mm of pad each side of the peg; the rail ribs pass beside it
 pad_z1 = win_zt + 2;
-// Strap as a cantilever from the eave, pushed st_defl outward at the window edge (worst case: the
-// edge is the last thing to slide off the peg tip).
-st_L = Hb - st_edge;
-st_defl = peg_x - st_xi;     // = the engagement: what the strap must move outward to let go
-st_strain = 1.5 * st_t * st_defl / pow(st_L, 2);
-st_push = 3 * mi_E * (st_w * pow(st_t, 3) / 12) * st_defl / pow(st_L, 3);   // sideways, per clip
-rail_w = (st_w - cl_win) / 2;
-// Retention per clip: the weakest of the two rails in tension ACROSS layers (mi_s_il), the crossbar
-// as a fixed-ended beam loaded at mid-span (along layers), and the peg root in shear across layers.
-ret_rails = 2 * rail_w * st_t * mi_s_il;
-ret_bar = mi_s_in * st_t * pow(bar_h, 2) / 6 * 8 / cl_win;
-ret_peg = mi_t_il * ((keel_w + peg_w) / 2 * hop_rise + peg_w * (peg_zt - peg_zb - hop_rise));
-retention = min(ret_rails, ret_bar, ret_peg);
-// Peel: the keel bears on the full strap thickness; worst case its pressure is triangular, i.e. the
-// load sits st_t / 6 off the centre line. Outward movement of the window edge under 40 N:
-st_ecc = st_t / 6;
+st_rib_z0 = st_edge - st_rib_t - 2;      // lower chamfer ends 2 mm below the bearing edge
+st_rib_z1 = win_zt + st_rib_t / 2;       // taper only above the window so neither rail necks down
+// Cantilever loaded at the window bearing edge, the last part to clear the peg. Bound the
+// deflection force using the stiffness of a solid strap with both ribs through their tapered end.
+st_L = st_root_z - st_edge;
+st_defl = peg_x - st_xi;      // nominal release travel at the bearing edge
+st_release = st_defl + g_ax + st_fit;
 st_Lw = win_zt - st_edge;    // the part of the strap that is two rails only
-st_peel = 40 * st_ecc / mi_E * ((pow(st_L, 2) - pow(st_Lw, 2)) / (2 * st_w * pow(st_t, 3) / 12)
-    + pow(st_Lw, 2) / (2 * 2 * rail_w * pow(st_t, 3) / 12));
+rail_w = (st_w - cl_win) / 2;
+st_rib_w = st_w / 2 - st_rib_y0;
+st_ra = rail_w * st_t;       // one rail's strap area ...
+st_rb = st_rib_w * st_rib_t; // ... and its rib's
+st_rxc = (st_ra * st_t / 2 - st_rb * st_rib_t / 2) / (st_ra + st_rb);   // rail centroid from the inner face
+st_I1 = st_w * pow(st_t, 3) / 12;
+st_I2 = 2 * (rail_w * pow(st_t, 3) / 12 + st_ra * pow(st_t / 2 - st_rxc, 2)
+    + st_rib_w * pow(st_rib_t, 3) / 12 + st_rb * pow(st_rib_t / 2 + st_rxc, 2));
+st_Lb = st_rib_z1 - st_edge;
+st_Imax = st_I2 + cl_win * (pow(st_t, 3) / 12 + st_t * pow(st_t / 2 - st_rxc, 2));
+st_high_t = st_xo - st_flush_xi;
+st_Ihi = st_w * pow(st_high_t, 3) / 12;
+st_Lh = st_blend_z - st_edge; // count the blend as full thickness to bound release force
+st_k = 3 * mi_E / ((pow(st_L, 3) - pow(st_Lh, 3)) / st_Ihi
+                  + (pow(st_Lh, 3) - pow(st_Lb, 3)) / st_I1 + pow(st_Lb, 3) / st_Imax);
+st_strain = st_k * st_release / mi_E * max(st_L * st_high_t / (2 * st_Ihi),
+    (z_sb - st_edge) * st_t / (2 * st_I1), st_Lw * max(st_t - st_rxc, st_rib_t + st_rxc) / st_I2);
+// Lid and base limits stay separate: an unchanged peg can govern after the lid is strengthened.
+ret_strap = st_w * st_t * mi_s_il;
+ret_rails = 2 * (st_ra + st_rb) * mi_s_il;
+ret_bar = mi_s_in * st_t * pow(bar_h, 2) / 6 * 8 / cl_win;  // fixed-ended beam, centre load
+st_foot_w = st_anchor_out - st_anchor_in;
+st_foot_arm = st_xo - (st_anchor_in + st_anchor_out) / 2;
+ret_root = min(mi_s_in * st_w * pow(st_cap_t, 2) / (6 * (st_xo - st_anchor_out)),
+               mi_t_il * st_w * st_cap_t,
+               mi_s_il * st_w * st_foot_w / (1 + 6 * st_foot_arm / st_foot_w));
+ret_lid = min(ret_strap, ret_rails, ret_bar, ret_root);
+ret_peg = mi_t_il * ((keel_w + peg_w) / 2 * hop_rise + peg_w * (peg_zt - peg_zb - hop_rise));
+retention = min(ret_lid, ret_peg);
+// Peel: the keel bears on the full strap thickness; worst case its pressure is triangular, i.e. the
+// load sits st_t / 6 outboard of the strap's centre line, and further outboard of the ribbed
+// rails' centroid. Outward movement of the window edge under 40 N:
+st_ecc = st_t / 6;
+st_ecc_r = st_t / 2 + st_ecc - st_rxc;
+st_ecc_hi = st_ecc + (st_high_t - st_t) / 2;
+st_peel = 40 / mi_E * (st_ecc_hi * (pow(st_L, 2) - pow(z_sb - st_edge, 2)) / (2 * st_Ihi)
+    + st_ecc * (pow(z_sb - st_edge, 2) - pow(st_Lw, 2)) / (2 * st_I1)
+    + st_ecc_r * pow(st_Lw, 2) / (2 * st_I2));
 
 // ---- SMA-F D-flat bulkhead (../mounts/antenna_mount.scad gn_* data) ---------------------------
 sma_hole_d = 6.5;
@@ -200,6 +241,11 @@ standoffs = coupon ? [] : concat(
 so_d = 6;
 pilot_d = 2.2;               // M2.5 self-tapping, or a brass M2.5 standoff's male thread
 function pilot_depth(h) = min(h + t_f - 1.5, 9);
+// Over the mast dock channel a pilot stops 2.2 mm above the channel roof.
+function over_dock(p) = !coupon && ib(p)[0] > mast_dock_pad_x0_mm && ib(p)[0] < mast_dock_pad_x1_mm
+    && ib(p)[1] < mast_dock_pad_y1_mm;
+function pilot_depth_at(p) = over_dock(p) ? min(pilot_depth(p[2]), t_f + p[2] - mast_dock_pilot_floor_mm)
+                                          : pilot_depth(p[2]);
 
 // Floor ports (interior x, y): the RTK antenna jack and the power gland. The two HaLow jacks are
 // in the antenna towers on the end walls (below), pointing up.
@@ -214,6 +260,7 @@ ufl_zero_card = [170, 50, 24];
 // ---- derived ----------------------------------------------------------------------------------
 Lo = Li + 2 * t_w;
 Do = Di + 2 * t_w;
+function enclosure_depth_mm() = Do; // outside wall to outside wall, excluding projections
 hinge_x = coupon ? [0] : [-62, 0, 62];
 set_half = kb_len + g_ax + kl_len / 2;   // half a knuckle set, along x
 // ---- lid relief: the back skirt must clear the base's top back edge over the whole closing arc -
@@ -237,7 +284,8 @@ include <base_station_mast.scad>
 // Owner 2026-11-09: HaLow antennas "on the side with weather protection", in "an aperture to allow
 // the antenna base to fit within them snugly". Owner 2026-11-13: "completely rainproof and no water
 // that goes down into them will end up inside the enclosure".
-// One post per end wall, just outside the lid skirt. The antenna base sits in a snug bore in the
+// Two end-wall posts plus three rear-wall posts on the full-size enclosure.
+// Each sits outside the lid skirt. The antenna base sits in a snug bore in the
 // post top; its SMA jack points up through a 2.5 mm panel at the bore floor, held by its nut (and an
 // O-ring) there; a weep hole drains the bore floor out through the outer wall.
 // The post below the panel is NOT part of the box: it is a shaft open at the bottom, so water that
@@ -246,7 +294,7 @@ include <base_station_mast.scad>
 // hangs in a drip loop below the slot and the slot itself rises 13 mm: water cannot run up it.
 // The slot is in the dry zone; seal the cable in it with RTV for insects and damp air only.
 // With the box mounted floor-down (as designed), no water path into the box exists.
-tw_gap = 1.0;                // unchanged: so + tw_gap stays 5.5, so the posts and cable paths do not move
+tw_gap = 1.9;                // the 2.8 mm straps pass 1.5 mm (axial play + 0.7) inside the antennas
 tw_wall = 3;
 tw_cav = 14;                 // shaft: jack hex 9.3 and heat-shrink; the jack goes in from below
 tw_ch = 1.5;                 // 45 deg chamfer round the top
@@ -258,7 +306,7 @@ ant_fit = 0.4;               // diametral: snug, and the antenna still turns to 
 ant_bore_d = ant_base_d + ant_fit;
 ant_bore_depth = 15;         // bore floor to post top: the jack thread + ~7 mm of antenna base
 tw_drain_d = 2.5;            // weep hole from the bore floor out through the outer wall
-tw_y = coupon ? 27 : 68;     // post centre, y: behind the boards, clear of the latch
+tw_y = coupon ? 27 : 66.1;  // 1.9 mm forward for a 0.35 mm clip/antenna margin at full hinge play
 tw_sides = coupon ? [-1] : [-1, 1];
 tw_gus = 6;                  // root gussets on the post's front and back faces, over the bridge
 tw_x0 = Lo / 2 + so + tw_gap;             // post inner face, |x|
@@ -271,7 +319,7 @@ tw_neck_z = z_sb - 2.5;                   // bridge block top, under the lid ski
 // under the mouth -> jack panel -> bore -> post top.
 cab_h = 4.5;                 // across the slot, in the slope plane: the U.FL plug passes (MEASURE)
 cab_w = 6.5;                 // along y
-cab_slope = 45;
+cab_slope = 44;              // keeps the heat-shrink end above 7 mm with the posts 0.65 mm further out
 cab_x_shaft = tw_x0 + tw_wall + 0.5;      // slot end in the shaft, |x|
 cab_x_box = Lo / 2 - t_w - 0.5;           // slot end in the box, |x|
 cab_run = cab_x_shaft - cab_x_box;
@@ -282,6 +330,18 @@ cab_z_shaft = cab_z_box - cab_rise;       // slot centre at the shaft end (the m
 tw_hs_bot = cab_z_shaft - cab_vhalf - 1.5;   // jack heat-shrink end: under the mouth = drip loop
 tw_panel_z = tw_hs_bot + sma_shrink_len + sma_hex_t + 0.5 + sma_land;   // panel top = bore floor
 tw_top = tw_panel_z + ant_bore_depth;     // post top
+// Keep the full rear saddle installation path open; one post fits on its right. The post that
+// stood at x = 56, beside x = 81, moved to the lid (owner 2026-11-27).
+rear_post_x = coupon ? [] : [-72, 81];
+rear_post_inner_x = sd_w / 2 + 1 + tw_gus; // the post's root gussets clear the saddle by >= 1 mm
+rear_post_outer_x = Lo / 2 - r_o;
+rear_post_offset = max(0, so_b + hinge_play + 0.5 - (tw_x0 - Lo / 2));
+rear_post_cable_slope = atan2(cab_rise, cab_run + rear_post_offset);
+for (x = rear_post_x)
+    assert(abs(x) - tw_w >= rear_post_inner_x && abs(x) + tw_w <= rear_post_outer_x,
+           "rear antenna post outside clear rear-wall span");
+for (i = [1:1:len(rear_post_x)-1])
+    assert(rear_post_x[i] - rear_post_x[i-1] > 2 * tw_w, "rear antenna post shafts overlap");
 jack_above = sma_thread - 0.5 - sma_land; // jack thread above the panel (O-ring, nut, antenna nut)
 // Clips sit midway between the antenna post's bridge block and the back corner radius.
 clip_y = (tw_y + tw_w + tw_gus + Do - r_o) / 2;
@@ -298,18 +358,113 @@ function route(a, b, kind) = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[
     + sma_hex_t + sma_shrink_len
     + (kind == "post" ? cab_run / cos(cab_slope) + (cab_z_shaft - tw_hs_bot) + 10 : 0);
 
+// ---- lid antenna port (owner 2026-11-27) --------------------------------------------------------
+// The hinge-side hood is centered on the lid. Its bore has a raised SMA sealing land and
+// separate overflow drains. The chamber below it is a wet zone: its floor slopes outside.
+// The only passage from that chamber into the enclosure is a raised, keyed potting well.
+// Install the panel O-ring and fill the well around the cable; the open print is not a seal.
+// The pigtail moves with the lid: the pipe's inner mouth is 29 mm from the hinge axis (52.6 mm of
+// travel at the 130 deg mast stop, ~58 mm fully open), so leave ~65 mm slack.
+lp_x = 0;
+lp_pipe_d = 6;               // pipe bore: passes the U.FL plug (MEASURE, as the tower slot)
+lp_pipe_wall = 1.6;
+lp_pipe_y = 12;              // pipe axis: inside the seal line, clear of the front lid rib
+lp_offset = 13;              // jack axis this far in front of the pipe axis
+lp_jack_y = lp_pipe_y - lp_offset;
+lp_floor_z = Hb + t_l;       // chamber floor = the lid top
+lp_hs_z = lp_floor_z + 7;    // jack heat-shrink end
+// Pipe lip 16 mm above the chamber floor (was 9): the drip loop rises 9 mm to it, and the front
+// curtain below shades its mouth from wind-driven rain.
+lp_rim_z = lp_floor_z + 16;
+lp_panel_z = lp_hs_z + sma_shrink_len + sma_hex_t + 0.5 + sma_land;   // panel top = bore floor
+lp_roof_z = lp_panel_z - sma_land;       // roof underside (chamber ceiling)
+lp_top = lp_panel_z + ant_bore_depth;    // hood top
+lp_boss = tw_cav + 2 * tw_wall;          // square boss round the bore, as the side posts
+lp_wall = 2.5;
+lp_in_hw = 10;               // chamber interior half-width, x
+lp_back_y = lp_pipe_y + lp_pipe_d / 2 + lp_pipe_wall + 2.4;   // back wall inner face
+lp_front_y = lp_jack_y - lp_boss / 2;   // boss and roof front: overhangs the hinge edge
+lp_sump_z = lp_panel_z - 0.8; // drain the annulus below the flat SMA O-ring land
+lp_weep_w = 4;
+lp_weep_drop = 0.4;           // downward fall through each of the three radial outlets
+lp_spill_y = lp_front_y + 0.2;
+lp_tray_rise = 2.4;           // back-to-front fall across the chamber floor
+function lp_tray_z(y) = lp_floor_z + lp_tray_rise * (y - lp_spill_y) / (lp_back_y - lp_spill_y);
+lp_pot_d = 8.4;               // sealant well; retain the smaller U.FL passage below it
+lp_pot_od = 12;
+lp_pot_depth = 6;
+lp_pot_key_h = 1;             // rim narrows by 0.4 mm per side to retain the cured sealant
+lp_pot_throat = 7.6;
+lp_pot_filled = true;         // seal bypass probe only; no sealant in the exported print
+// Front curtain (was a 3 mm drip lip): hangs from the roof's front edge to 3.5 mm above the pipe
+// lip. Rain moving downward through the front opening at up to 75 deg from vertical then meets
+// the pipe's outside wall below its mouth; the 19.5 mm opening under it drains the floor and lets
+// the jack in.
+lp_curtain_z = lp_rim_z + 3.5;
+lp_curtain_t = 2;
+lp_curtain = true;           // false: the old 3 mm drip lip (wind-gate self-test only)
+// Wind-driven rain directions for the wind gate, [x, y] travel per mm of fall: from the front at
+// 45, 60 and 75 deg from vertical, and from either front corner at 60 deg.
+lp_rain = [[0, tan(45)], [0, tan(60)], [0, tan(75)],
+           [tan(60) * sin(30), tan(60) * cos(30)], [-tan(60) * sin(30), tan(60) * cos(30)]];
+lp_cable_d = 2.5;            // pigtail envelope for the cable-path gate (RG178 is 1.8)
+
+// ---- hinge pin --------------------------------------------------------------------------------
+// One printed pin through every knuckle, head at the -x end, split barbed tip past the +x end.
+// It prints lying on a 0.5 mm D-flat; the slot splits it into two side-by-side prongs.
+hp_d = 5;                    // pin
+hp_bore = 5.6;               // knuckle bores: 0.3 mm radial each, teardrop roof up
+hp_flat = 0.5;
+hp_head_d = 10;
+hp_head_t = 2.5;
+hp_ax = 0.3;                 // axial clearance at the head and at the barb
+hp_slot = 1.8;
+hp_slot_len = 14;
+hp_barb = 1.0;               // radial, over the pin
+hp_barb_len = 3;             // lead-in ramp to the tip
+hp_x0 = base_segs(hinge_x[0])[0][0];                  // first knuckle's outer face
+hp_x1 = base_segs(hinge_x[len(hinge_x) - 1])[1][1];   // last knuckle's outer face
+hp_len = hp_x1 - hp_x0 + 2 * hp_ax + hp_head_t + hp_barb_len;
+hp_prong_t = (hp_d - hp_slot) / 2;
+hp_defl = (hp_d + 2 * hp_barb - hp_bore) / 2;         // each prong, through a bore
+hp_strain = 1.5 * hp_prong_t * hp_defl / pow(hp_slot_len, 2);
+lid_low = min(st_z0, z_a - r_k);   // lowest lid point: the top-up print pose stands on it
+
 // ---- checks -----------------------------------------------------------------------------------
 assert(sma_land <= sma_panel_max && sma_land < t_f, "SMA jack panel too thick");
 assert(sma_thread - sma_land - sma_stack >= sma_plug_need, "antenna plug nut short of thread");
-assert(abs(2 * z_a - Hb - t_l) < 1e-9, "flipped lid must land on the bed");
+assert(hp_bore - hp_d <= hinge_play, "pin hinge play exceeds the clearance allowance");
 assert(z_sb < Hb - 6 && drop >= 12, "skirt too shallow for a rain shield");
 assert(proud > hinge_play + 0.3,
        "cord must stand proud by more than the hinge play + 0.3 at the hinge edge");
 assert(proud - latch_play >= 0.6, "too little cord squeeze left at the latches");
-assert(sock_rim >= 1.2, "knuckle wall round the cone socket under 1.2 mm");
+assert(r_k - hp_bore / 2 * sqrt(2) >= 2.5, "knuckle wall over the pin bore's teardrop under 2.5 mm");
+assert(hp_strain <= 0.012 && hp_defl <= hp_slot / 2 - 0.1, "pin prongs overstrained or close up");
+assert(hp_slot_len - hp_ax - hp_barb_len < kb_len - 1, "pin slot runs out of the last knuckle");
+// lid antenna port: drip loop, seal line, ribs, jack and pipe room, mast carrier
+assert(lp_hs_z - lp_tray_z(lp_jack_y) >= 6 && lp_rim_z >= lp_hs_z + 1.5,
+       "lid port: no drip loop below the pipe lip");
+// front curtain: shades the pipe mouth from rain at 75 deg from vertical; leaves the jack's way in
+assert(lp_curtain_z <= lp_rim_z + (lp_pipe_y - lp_pot_od / 2
+       - (lp_front_y + lp_curtain_t)) / tan(75)
+       && lp_curtain_z - lp_tray_z(lp_front_y + lp_curtain_t) >= 18
+       && lp_curtain_z <= lp_roof_z - 3, "lid port: rain shade or jack access too small");
+assert(lp_rim_z + lp_cable_d + 1 <= lp_roof_z - 5, "lid port pipe lip leaves no room for the cable");
+assert(lp_pipe_y - lp_pipe_d / 2 >= rim_w + 1 && lp_pipe_y + lp_pipe_d / 2 <= rib_y0 - 0.5,
+       "lid port pipe on the seal line or on the front lid rib");
+assert(lp_offset >= sma_hex_d / cos(30) / 2 + lp_pipe_d / 2 + lp_pipe_wall + 2
+       && lp_in_hw >= sma_hex_d / cos(30) / 2 + 3, "lid port chamber too tight round the jack");
+assert(lp_pot_d > lp_pot_throat && lp_pot_throat > lp_pipe_d
+       && (lp_pot_od - lp_pot_d) / 2 >= 1.6 && lp_back_y - lp_pipe_y - lp_pot_od / 2 >= 1
+       && lp_rim_z - lp_pot_depth > lp_tray_z(lp_pipe_y) + 2,
+       "lid port: keyed well too thin, obstructed, or too low");
+assert(lp_sump_z - lp_weep_drop - lp_roof_z >= 1.2 && lp_weep_w >= 3
+       && lp_spill_y < -so && lp_tray_z(-so) > lp_floor_z,
+       "lid port: weak sump or tray does not drain off the lid");
+assert(lp_x - lp_in_hw - lp_wall > mast_dock_pad_x1_mm + 1, "lid port hood would meet the mast dock");
 for (x = hinge_x) assert(abs(x) + set_half <= Lo / 2 - r_o, "hinge set runs onto the corner radius");
 assert(notch_cover >= 9.5, "skirt covers the seam by under 9.5 mm where notched round the knuckles");
-assert(2 * y_a - lk_leaf_y0 <= -3.5, "lid leaf within 3.5 mm of the base front wall in the print pose");
+assert(lp_back_y + lp_wall < Do - rim_w, "lid port hood runs past the box");
 // Sponge cord gives up volume as it squeezes, so the solid O-ring fill rule (<= ~85 %) is not the
 // limit here; its sideways bulge is (Poisson 0.3, conservative for closed-cell foam).
 squeeze = proud / cord_d;    // worst case: lid pressed shut on the rim
@@ -320,10 +475,26 @@ assert(!relief || (so_b - relief_bot >= t_s_min - 1e-6 && so_b - relief_top >= t
        "back skirt wall too thin");
 assert(tw_gap >= g_ax + 0.4, "antenna post gap under the hinge's axial play + 0.4");
 // clips (each number is echoed below)
-assert(st_strain <= 0.006, "clip strap strain over 0.6 % (bends across layers)");
-assert(retention >= 150, "clip retention under 150 N");
+assert(st_strain <= 0.006, "clip root over 0.6 % strain at design release travel");
+assert(st_blend_z > st_rib_z1 && st_recess_x - c_s - ch_s >= 1.2,
+       "clip relief weakens the rain skirt or intersects its keeper ribs");
+assert(ret_lid >= 700 && retention >= 700, "clip below the 700 N model target (about 1.5x the 484 N clip)");
 assert(st_peel < 0.25 * st_defl, "clip edge moves over 25 % of its engagement under 40 N");
-assert(peg_over > 0 && pad_c >= 0.4, "peg must poke right through the strap, clear of the pad");
+assert(peg_x >= st_xo && st_xi - pad_x >= 0.4, "peg must reach through the clip, clear of the pad");
+assert(st_defl - g_ax - st_fit - st_peel >= 0.5, "clip loses bearing overlap under play and gasket load");
+assert(st_xi - st_rib_t >= g_ax + 1 && pad_w >= peg_w + 2 && st_rib_z1 < z_sb
+       && st_rib_y0 > cl_win / 2 && st_rib_w > 0,
+       "clip rail ribs: too near the base wall, pad, window or skirt");
+assert(st_tab_flat >= 0.4 && st_tab_bevel >= st_t - st_tab_flat && bar_h > 0,
+       "clip toe overhang or missing bearing crossbar");
+// Rotation preserves hinge radius. The peg lies inside the pad's y/z bounds; each rib must
+// stay outside that entire radial band, even with the hinge displaced. Inboard of the rib (less the
+// axial play) the pad's 50 deg corbel is higher than pad_z0.
+st_rib_dz = max(abs(st_rib_z0 - z_a), abs(st_rib_z1 - z_a));
+pad_dz = max(abs(pad_z0 + max(0, st_xi - st_rib_t - g_ax) * tan(flank) - z_a), abs(pad_z1 - z_a));
+assert(clip_y - pad_w / 2 - y_a - norm([clip_y - st_rib_y0 - y_a, st_rib_dz]) >= hinge_play + 0.3
+       && clip_y + st_rib_y0 - y_a - norm([clip_y + pad_w / 2 - y_a, pad_dz]) >= hinge_play + 0.3,
+       "clip ribs sweep into the pad or peg");
 // fore-aft fit: with the lid seated the keel sits on the trough flat with this much room each way;
 // it must cover the hinge play, print tolerance and the arc's fore-aft travel over latch_play
 // (higher up the strap rides OUTSIDE the peg: probe_swing with clip_flex shows that)
@@ -335,9 +506,9 @@ assert(pad_z1 <= tw_neck_z, "clip pad must stay under the lid skirt");
 // swinging open, the strap must pass outside the post's top and inside the antenna itself
 assert(clip_y - st_w / 2 >= tw_y + tw_w + tw_gus + 1 && clip_y + st_w / 2 <= Do - r_o - 1,
        "clip on an antenna post or on the corner radius");
-assert(clip_y - st_w / 2 - y_a > 1 + max(norm([tw_y + tw_w + tw_gus - y_a, tw_neck_z - z_a]),
+assert(clip_y - st_w / 2 - y_a > hinge_play + 0.3 + max(norm([tw_y + tw_w + tw_gus - y_a, tw_neck_z - z_a]),
        norm([tw_y + tw_w - y_a, tw_top - z_a])), "open lid's strap would sweep the antenna post");
-assert(tw_jx - ant_base_d / 2 - (Lo / 2 + st_xo) >= g_ax + 0.7,
+assert(tw_jx - ant_base_d / 2 - (Lo / 2 + st_xo) >= g_ax + 0.7 - 1e-6,
        "open lid's strap would brush the antenna (axial play + 0.7)");
 // hanger: on the flat of the back wall, under the lid skirt
 assert(hg_w / 2 <= Lo / 2 - r_o && hg_h <= z_sb - 6, "hanger off the back wall's flat or too tall");
@@ -363,21 +534,25 @@ if (!coupon) {
         p[0] > 6 && p[0] < Li - 6 && p[1] > 6 && p[1] < Di - 6, "port too close to a wall");
     assert(norm([port_power[0] - port_rtk[0], port_power[1] - port_rtk[1]]) > gland_keep_d / 2 + 7);
 }
-print_x = 2 * max(Lo / 2 + st_xo, tw_out);
-print_y = (Do + hg_off + hg_t + lug_p) - (2 * y_a - (Do + so_b));
-print_z = max(Hb, tw_top, 2 * z_a - st_z0);
-assert(print_x <= print_volume[0] && print_y <= print_volume[1] && print_z <= print_volume[2],
-       "print pose exceeds the printer");
+lid_print_z = lp_top - lid_low;
+assert(max(Hb, tw_top) <= print_volume[2] && lid_print_z <= print_volume[2]
+       && hp_len <= print_volume[0] && Lo + 2 * so <= print_volume[0], "a print exceeds the printer");
 echo(str("BOX outer ", Lo, " x ", Do, " x ", Hb + t_l, "; lid ", Lo + 2 * so, " x ", Do + 2 * so,
-         "; with towers ", 2 * tw_out, " wide; print pose <= ", print_x, " x ", print_y, " x ",
-         print_z, "; HaLow antennas ", 2 * tw_jx, " mm apart"));
+         "; with towers ", 2 * tw_out, " wide; lid prints top-up on supports, ", lid_print_z,
+         " mm tall; hinge pin ", hp_len, " mm; HaLow antennas ", 2 * tw_jx, " mm apart"));
+echo(str("LID PORT jack at y=", lp_jack_y, ", panel z=", lp_panel_z, ", hood top ", lp_top,
+         " (", lp_top - lp_floor_z, " above the lid); heat-shrink end z=", lp_hs_z, ", pipe lip z=",
+         lp_rim_z, " (", lp_rim_z - lp_floor_z, " above the floor), pipe bore ", lp_pipe_d, " at y=",
+         lp_pipe_y, "; keyed seal well ", lp_pot_d, " x ", lp_pot_depth, "; three ", lp_weep_w,
+         " mm weeps; tray fall ", lp_tray_rise, " mm; front curtain down to z=", lp_curtain_z));
 echo(str("ANTENNA POST bore ", ant_bore_d, " x ", ant_bore_depth, " deep for a ", ant_base_d,
          " mm base; base inside the post ", ant_bore_depth - jack_above, " mm; post top ", tw_top,
          "; open shaft below the panel; cable slot climbs ", round(cab_rise * 10) / 10,
          " mm from z=", round(cab_z_shaft * 10) / 10, " to ", round(cab_z_box * 10) / 10,
          "; heat-shrink end z=", round(tw_hs_bot * 10) / 10));
 echo(str("HINGE axis y=", y_a, " z=", z_a, "; skirt drop ", drop, "; radial play=", hinge_play,
-         "; ", len(hinge_x), " sets; socket rim ", round(sock_rim * 100) / 100, "; skirt over the seam ",
+         "; ", len(hinge_x), " sets; pin ", hp_d, " in ", hp_bore, " bores, barb strain ",
+         round(hp_strain * 10000) / 100, " %; skirt over the seam ",
          drop, " (", round(notch_cover * 10) / 10, " where notched); cord proud ", proud, " (",
          round(100 * (proud - latch_play) / cord_d), "% squeeze at the latches, >= ",
          round(100 * (proud - hinge_play) / cord_d), "% at the hinge edge, ",
@@ -386,13 +561,14 @@ echo(str("RELIEF skirt gap to the back wall ", round(relief_top * 100) / 100, " 
          round(relief_bot * 100) / 100, " at the bottom edge (front and sides ", c_s,
          "); back skirt wall ", round((so_b - relief_top) * 100) / 100, " .. ",
          round((so_b - relief_bot) * 100) / 100, "; swept ", round(sw_deg * 10) / 10, " deg"));
-echo(str("CLIP strap ", st_w, " x ", st_t, ", free length ", st_L, ", rides out ", st_defl,
-         " at strain ", round(st_strain * 10000) / 100, " %, side push ", round(st_push * 10) / 10,
-         " N; retention ", round(retention), " N (rails ", round(ret_rails), ", crossbar ",
-         round(ret_bar), ", peg root ", round(ret_peg), "); edge moves ",
-         round(st_peel * 100) / 100, " mm out under 40 N = ", round(100 * st_peel / st_defl),
-         " % of the ", st_defl, " engagement; keel bearing ", round(400 / (keel_w * st_t)) / 10,
-         " MPa at 40 N; keel overhang ", peg_cant, "; SMA thread left for the antenna nut ",
+echo(str("CLIP strap ", st_w, " x ", st_t, ", flush upper span ", st_high_t, ", rail ribs ",
+         st_rib_t, ", free length ", st_L, "; release ", st_defl, " nominal / ", st_release,
+         " with allowances (root strain ",
+         round(st_strain * 10000) / 100, " %); nominal push ", round(st_k * st_defl * 10) / 10,
+         " N; lid ", round(ret_lid), " N (strap ", round(ret_strap), ", rails ", round(ret_rails),
+         ", crossbar ", round(ret_bar), ", anchor ", round(ret_root), "); peg root ", round(ret_peg),
+         " N; assembled ", round(retention), " N; edge moves ", round(st_peel * 100) / 100,
+         " mm under 40 N; keel overhang ", peg_cant, "; SMA thread left for the antenna nut ",
          sma_thread - sma_land - sma_stack, " of ", sma_plug_need, " mm"));
 // probe_swing.py / probe_base_station.py: the clip zone (straps flex there) and the knuckle zone
 echo(str("LATCHZONE x=", Lo / 2 + so, " y=", clip_y, " w=", st_w));
@@ -446,12 +622,10 @@ module base_knuckle_2d() hull() {
 }
 module base_hinge(xc) {
     s = base_segs(xc);
-    for (k = s) along_x(k[0], k[1] - k[0]) base_knuckle_2d();
-    // cone pins pointing into the lid knuckle
-    translate([s[0][1] - 0.01, y_a, z_a]) rotate([0, 90, 0])
-        cylinder(r1 = pin_r, r2 = 0, h = pin_h + 0.01);
-    translate([s[1][0] + 0.01, y_a, z_a]) rotate([0, -90, 0])
-        cylinder(r1 = pin_r, r2 = 0, h = pin_h + 0.01);
+    for (k = s) difference() {
+        along_x(k[0], k[1] - k[0]) base_knuckle_2d();
+        along_x(k[0] - 1, k[1] - k[0] + 2) hinge_bore_2d();
+    }
 }
 // Clip, base half: a pad on the side wall (50 deg corbel underneath, finger room below it) and the
 // peg on the pad face. Peg = (V-keeled section along x) cut by (tip land + lead-in ramp profile).
@@ -470,16 +644,44 @@ module clip_pad(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
             [X + pad_x - 0.5, peg_zt]]);
     }
 }
-// Mount, box half: hanger plate on three webs, and the latch lug (mount_interface.scad).
+// Mount, box half: floor-tied rear wall backing, hanger plate and latch lug.
 module hanger() {
     v1 = Do + hg_off + hg_t;
-    translate([-hg_w / 2, Do + hg_off, 0]) cube([hg_w, hg_t, hg_h]);
+    tie_cap_t = 2;
+    translate([-hg_w / 2, Do + hg_off, 0]) cube([hg_w, hg_t, hg_h + tie_cap_t]);
+    // Spread the web roots into the box floor. Keep the floor gland's
+    // locknut and tool envelope clear without changing the outer wall.
+    backer_extra = 3;
+    backer_w = hg_w + 8;
+    difference() {
+        translate([-backer_w / 2, Do - t_w - backer_extra, 0])
+            cube([backer_w, t_w - 0.2 + backer_extra, hg_h + tie_cap_t]);
+        if (!coupon)
+            at_i(port_power, t_f - 0.02)
+                cylinder(d = gland_keep_d, h = hg_h + tie_cap_t, $fn = 48);
+    }
+    // Tie the webs together above the 20 mm tongue tips. Opposing 45°
+    // ramps grow off the rear wall and plate, closing the 6 mm span.
+    along_x(-hg_w / 2, hg_w) {
+        polygon([[Do - 0.3, hg_h - hg_off / 2 - 0.2],
+                 [Do, hg_h - hg_off / 2 - 0.2],
+                 [Do + hg_off / 2 + 0.2, hg_h], [Do - 0.3, hg_h]]);
+        polygon([[Do + hg_off, hg_h - hg_off / 2 - 0.2],
+                 [Do + hg_off + 0.3, hg_h - hg_off / 2 - 0.2],
+                 [Do + hg_off + 0.3, hg_h], [Do + hg_off / 2 - 0.2, hg_h]]);
+    }
+    translate([-hg_w / 2, Do - 0.3, hg_h - 0.05])
+        cube([hg_w, hg_off + 0.6, tie_cap_t + 0.05]);
     for (x = [-hg_w / 2, -hg_web / 2, hg_w / 2 - hg_web])
         translate([x, Do - 0.5, 0]) cube([hg_web, hg_off + 0.51, hg_h]);
     along_x(-lug_w / 2, lug_w) polygon([[v1 - 0.01, 0], [v1 + lug_p, lug_p * tan(lug_lead)],
         [v1 + lug_p, lug_h], [v1 - 0.01, lug_h]]);
 }
-module tower_solid(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
+module rear_post_pose(x) {
+    translate([x + tw_y, Do - Lo / 2 + rear_post_offset, 0])
+        rotate([0, 0, 90]) children();
+}
+module tower_solid(s, rear_offset = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
     translate([tw_x0, tw_y - tw_w, 0]) cube([tw_out - tw_x0, 2 * tw_w, tw_top - tw_ch]);
     hull() {   // chamfered top: rain runs off
         translate([tw_x0, tw_y - tw_w, tw_top - tw_ch - 0.01]) cube([tw_out - tw_x0, 2 * tw_w, 0.01]);
@@ -487,15 +689,15 @@ module tower_solid(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
             cube([tw_out - tw_x0 - 2 * tw_ch, 2 * tw_w - 2 * tw_ch, 0.01]);
     }
     // bridge block to the end wall, under the lid skirt, wider than the post
-    translate([Lo / 2 - 0.5, tw_y - tw_w - tw_gus, 0])
-        cube([tw_out - Lo / 2 + 0.5, 2 * (tw_w + tw_gus), tw_neck_z]);
+    translate([Lo / 2 - 0.5 - rear_offset, tw_y - tw_w - tw_gus, 0])
+        cube([tw_out - Lo / 2 + 0.5 + rear_offset, 2 * (tw_w + tw_gus), tw_neck_z]);
     // 45 deg root gussets on the post's front and back faces, standing on the bridge
     for (m = [0, 1]) translate([0, 2 * tw_y * m, 0]) mirror([0, m, 0])   // reflect about y = tw_y
         multmatrix([[0, 0, 1, tw_x0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]])   // (y, z) 2D, along x
             linear_extrude(tw_out - tw_x0) polygon([[tw_y + tw_w - 0.01, tw_neck_z - 0.01],
                 [tw_y + tw_w + tw_gus, tw_neck_z - 0.01], [tw_y + tw_w - 0.01, tw_neck_z + tw_gus]]);
 }
-module tower_void(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
+module tower_void(s, rear_offset = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
     c = tw_cav / 2;
     // drained shaft, open at the bottom: the jack goes in from below, water falls out
     translate([tw_x0 + tw_wall, tw_y - c, -1]) cube([tw_cav, tw_cav, tw_panel_z - sma_land + 1]);
@@ -503,12 +705,13 @@ module tower_void(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
     translate([tw_jx, tw_y, tw_panel_z]) cylinder(d = ant_bore_d, h = ant_bore_depth + 1, $fn = 96);
     translate([tw_jx, tw_y, tw_panel_z + tw_drain_d / 2]) rotate([0, 90, 0])   // weep, outward
         cylinder(d = tw_drain_d, h = tw_out - tw_jx + 1, $fn = 24);
-    // cable slot: climbs cab_slope from the shaft wall to the box, overshooting both ends 1.5 mm
+    // Keep the same vertical rise at rear posts while reaching the rear wall.
+    slope = rear_offset > 0 ? rear_post_cable_slope : cab_slope;
     e = 1.5;
     hull() for (yo = [-1, 1] * (cab_w - cab_h) / 2, end = [0, 1])
         translate(end == 0
-            ? [cab_x_shaft + e * cos(cab_slope), tw_y + yo, cab_z_shaft - e * sin(cab_slope)]
-            : [cab_x_box - e * cos(cab_slope), tw_y + yo, cab_z_box + e * sin(cab_slope)])
+            ? [cab_x_shaft + e * cos(slope), tw_y + yo, cab_z_shaft - e * sin(slope)]
+            : [cab_x_box - rear_offset - e * cos(slope), tw_y + yo, cab_z_box + e * sin(slope)])
             sphere(d = cab_h, $fn = 24);
 }
 module sma_hole_2d() intersection() {
@@ -526,15 +729,24 @@ module base() {
             for (x = hinge_x) base_hinge(x);
             for (s = [-1, 1]) clip_pad(s);
             for (s = tw_sides) tower_solid(s);
+            for (x = rear_post_x) intersection() {
+                rear_post_pose(x) tower_solid(1, rear_post_offset);
+                // Trim only the bridge wings; leave the full post and shaft.
+                translate([x < 0 ? -rear_post_outer_x : rear_post_inner_x, Do - 1, 0])
+                    cube([rear_post_outer_x - rear_post_inner_x,
+                          tw_out - Lo / 2 + rear_post_offset + 2, tw_top + 1]);
+            }
             hanger();
-            mast_box_lugs();
+            mast_box_dock_pad();
             for (p = standoffs)
                 translate([ib(p)[0], ib(p)[1], t_f - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
         }
         cord_groove();
         for (s = tw_sides) tower_void(s);
-        for (p = standoffs) translate([ib(p)[0], ib(p)[1], t_f + p[2] - pilot_depth(p[2])])
-            cylinder(d = pilot_d, h = pilot_depth(p[2]) + 1, $fn = 24);
+        for (x = rear_post_x) rear_post_pose(x) tower_void(1, rear_post_offset);
+        for (p = standoffs) translate([ib(p)[0], ib(p)[1], t_f + p[2] - pilot_depth_at(p)])
+            cylinder(d = pilot_d, h = pilot_depth_at(p) + 1, $fn = 24);
+        mast_box_dock_cuts();
         for (p = sma_ports) translate([ib(p)[0], ib(p)[1], -1]) linear_extrude(t_f + 2) sma_hole_2d();
         for (p = sma_ports) translate([ib(p)[0], ib(p)[1], sma_land]) cylinder(d = sma_seat_d, h = t_f, $fn = 48);
         if (!coupon)
@@ -550,7 +762,9 @@ module lid_knuckle_2d() hull() {
 module lid_ribs() {
     x0 = -Lo / 2 + rim_w + 1;
     x1 = Lo / 2 - rim_w - 1;
-    y1 = Do - rim_w - 1;
+    y1 = Do - rim_w - max(1, hinge_play + 0.3); // back rib clears the rim flange through hinge play
+    assert(Do - rim_w - y1 >= hinge_play + 0.3 - 1e-6,
+           "rear lid rib must clear the back rim flange through hinge play");
     z0 = Hb - rib_h;
     difference() {
         translate([x0, rib_y0, z0]) cube([x1 - x0, y1 - rib_y0, rib_h + 0.01]);
@@ -559,24 +773,38 @@ module lid_ribs() {
     for (x = [-Lo / 6, Lo / 6]) translate([x - rib_t / 2, rib_y0, z0]) cube([rib_t, y1 - rib_y0, rib_h + 0.01]);
     translate([x0, (rib_y0 + y1) / 2 - rib_t / 2, z0]) cube([x1 - x0, rib_t, rib_h + 0.01]);
 }
-// Clip, lid half: the eave (a tab of the lid plate, outside the skirt) and the strap hanging from
-// it. clip_flex moves the strap outward for the swing probe (as when it rides the peg).
+// The fixed foot grows from the lid edge. The thick spring occupies that edge over the skirt;
+// only the spring moves in the clip_flex clearance probe.
 module clip_strap(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
     X = Lo / 2;
     y0 = clip_y - st_w / 2;
-    translate([X + so - 0.5, y0, Hb]) cube([st_xo - so + 0.5, st_w, t_l]);          // eave
-    along_y(y0, st_w) polygon([[X + so - 0.01, Hb + 0.01], [X + st_xi + 0.01, Hb + 0.01],
-        [X + st_xi + 0.01, Hb - st_gap], [X + so - 0.01, Hb - 0.01]]);              // root fillet
-    translate([clip_flex, 0, 0]) difference() {
-        translate([X + st_xi, y0, st_z0]) cube([st_t, st_w, Hb - st_z0 + 0.01]);
-        // window: bearing edge = trough_w flat between two flanks (a short bridge between two
-        // self-supporting slopes in the lid's flipped print pose)
-        along_x(X + st_xi - 1, st_t + 2) polygon([[clip_y - trough_w / 2, st_edge],
-            [clip_y + trough_w / 2, st_edge], [clip_y + cl_win / 2, st_edge + flank_rise],
-            [clip_y + cl_win / 2, win_zt], [clip_y - cl_win / 2, win_zt],
-            [clip_y - cl_win / 2, st_edge + flank_rise]]);
-        // lead-in on the tab's inner bottom edge: it lands on the peg's ramp
-        translate([X + st_xi, clip_y, st_z0]) rotate([0, 45, 0]) cube([1.4, st_w + 2, 1.4], center = true);
+    top = Hb + t_l;
+    along_y(y0, st_w) polygon([
+        [X + st_anchor_in, top - 0.3], [X + st_anchor_out, top - 0.3],
+        [X + st_anchor_out, st_root_z + 1], [X + st_flush_xi - 0.25, st_root_z + 1],
+        [X + st_flush_xi, st_root_z], [X + st_xo, st_root_z],
+        [X + st_xo, st_root_z + 1 + st_cap_t], [X + st_anchor_in + 5, st_root_z + 1 + st_cap_t],
+        [X + st_anchor_in, top + 1]]);
+    translate([clip_flex, 0, 0]) {
+        difference() {
+            along_y(y0, st_w) polygon([[X + st_xi, st_z0], [X + st_xo, st_z0],
+                [X + st_xo, st_root_z + 0.01], [X + st_flush_xi, st_root_z + 0.01],
+                [X + st_flush_xi, z_sb], [X + st_xi, st_blend_z]]);
+            // Window bearing edge: a flat between two self-supporting slopes.
+            along_x(X + st_xi - 1, st_t + 2) polygon([[clip_y - trough_w / 2, st_edge],
+                [clip_y + trough_w / 2, st_edge], [clip_y + cl_win / 2, st_edge + flank_rise],
+                [clip_y + cl_win / 2, win_zt], [clip_y - cl_win / 2, win_zt],
+                [clip_y - cl_win / 2, st_edge + flank_rise]]);
+            // Taper the inside of the free end so it clears the peg before the strap is relaxed.
+            along_y(y0 - 1, st_w + 2) polygon([
+                [X + st_xi - 0.1, st_z0 - 1], [X + st_xo - st_tab_flat, st_z0 - 1],
+                [X + st_xo - st_tab_flat, st_z0], [X + st_xi, st_z0 + st_tab_bevel],
+                [X + st_xi - 0.1, st_z0 + st_tab_bevel]]);
+        }
+        for (yy = [y0, clip_y + st_rib_y0])
+            along_y(yy, st_rib_w) polygon([[X + st_xi + 0.01, st_rib_z0],
+                [X + st_xi - st_rib_t, st_rib_z0 + st_rib_t],
+                [X + st_xi - st_rib_t, win_zt], [X + st_xi + 0.01, st_rib_z1]]);
     }
 }
 // The base outline grown by c, as a prism over the skirt's height and below it
@@ -596,28 +824,137 @@ module lid_outline(z0, z1) rbox(-Lo / 2 - so, -so, Lo / 2 + so, Do + so_b, r_o +
 module lid() {
     difference() {
         union() {
-            lid_outline(Hb, Hb + t_l);
             difference() {
-                lid_outline(z_sb, Hb + 0.01);
-                skirt_cavity();
+                union() {
+                    lid_outline(Hb, Hb + t_l);
+                    difference() {
+                        lid_outline(z_sb, Hb + 0.01);
+                        skirt_cavity();
+                    }
+                }
+                for (s = [-1, 1]) mirror([s < 0 ? 1 : 0, 0, 0])
+                    translate([Lo / 2 + st_recess_x, clip_y - st_w / 2 - st_relief, z_sb - 0.01])
+                        cube([so - st_recess_x + 1, st_w + 2 * st_relief, drop + t_l + 0.02]);
             }
             lid_ribs();
             for (xc = hinge_x) along_x(xc - kl_len / 2, kl_len) lid_knuckle_2d();
             for (s = [-1, 1]) clip_strap(s);
+            lid_port_solid();
         }
         for (xc = hinge_x) {
             s = base_segs(xc);
-            // cone sockets: the pin cones pushed d_ax along their axes (normal gap = `gap`)
-            translate([s[0][1] - 0.5, y_a, z_a]) rotate([0, 90, 0])
-                cylinder(r1 = (pin_h + d_ax + 0.5) * tan(pin_beta), r2 = 0, h = pin_h + d_ax + 0.5);
-            translate([s[1][0] + 0.5, y_a, z_a]) rotate([0, -90, 0])
-                cylinder(r1 = (pin_h + d_ax + 0.5) * tan(pin_beta), r2 = 0, h = pin_h + d_ax + 0.5);
+            along_x(xc - kl_len / 2 - 1, kl_len + 2) hinge_bore_2d();
             // clear the base knuckles over their whole swing
             for (k = s) translate([k[0] - g_ax, y_a, z_a]) rotate([0, 90, 0])
                 cylinder(r = R_n, h = k[1] - k[0] + 2 * g_ax - 0.01);
         }
+        lid_port_void();
     }
 }
+
+// Pin bore in the (y, z) plane, teardrop roof up: base and lid both print in their installed pose.
+module hinge_bore_2d() translate([y_a, z_a]) hull() {
+    circle(d = hp_bore, $fn = 48);
+    translate([0, hp_bore / 2 * sqrt(2)]) square(0.02, center = true);
+}
+
+// The wet chamber drains forward under the curtain. Only the potted passage pierces the deck.
+module lid_port_solid() {
+    x0 = lp_x - lp_in_hw - lp_wall;
+    w = 2 * (lp_in_hw + lp_wall);
+    yl = lp_back_y + lp_wall - lp_front_y;
+    hw = lp_roof_z - lp_floor_z + 0.02;
+    translate([x0, lp_front_y, lp_roof_z]) cube([w, yl, sma_land]);                     // roof
+    for (x = [x0, lp_x + lp_in_hw]) translate([x, lp_front_y, lp_floor_z - 0.01]) cube([lp_wall, yl, hw]);
+    translate([x0, lp_back_y, lp_floor_z - 0.01]) cube([w, lp_wall, hw]);              // back wall
+    curtain_z = lp_curtain ? lp_curtain_z : lp_roof_z - 3;                             // front curtain
+    translate([x0, lp_front_y, curtain_z])
+        cube([w, lp_curtain ? lp_curtain_t : 1.2, lp_roof_z - curtain_z + 0.01]);
+    hull() {                                                                           // bore boss
+        translate([lp_x - lp_boss / 2, lp_jack_y - lp_boss / 2, lp_roof_z])
+            cube([lp_boss, lp_boss, lp_top - tw_ch - lp_roof_z]);
+        translate([lp_x - lp_boss / 2 + tw_ch, lp_jack_y - lp_boss / 2 + tw_ch, lp_top - 0.01])
+            cube([lp_boss - 2 * tw_ch, lp_boss - 2 * tw_ch, 0.01]);
+    }
+    along_x(lp_x - lp_in_hw - 0.01, 2 * lp_in_hw + 0.02) polygon([
+        [lp_spill_y, lp_floor_z - 1.6], [lp_back_y + 0.01, lp_floor_z - 1.6],
+        [lp_back_y + 0.01, lp_tray_z(lp_back_y + 0.01)], [lp_spill_y, lp_floor_z]]);
+    neck_z = lp_rim_z - lp_pot_depth;
+    pipe_od = lp_pipe_d + 2 * lp_pipe_wall;
+    flare_h = (lp_pot_od - pipe_od) / 2;
+    translate([lp_x, lp_pipe_y, lp_floor_z - 0.01]) rotate_extrude($fn = 48)
+        polygon([[0, 0], [pipe_od / 2, 0], [pipe_od / 2, neck_z - flare_h - lp_floor_z],
+            [lp_pot_od / 2, neck_z - lp_floor_z], [lp_pot_od / 2, lp_rim_z - lp_floor_z + 0.01],
+            [0, lp_rim_z - lp_floor_z + 0.01]]);
+}
+// The shoulder under the well and tapered rim retain the sealant around the cable.
+module lid_port_pot_well() {
+    translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth]) rotate_extrude($fn = 48)
+        polygon([[0, 0], [lp_pot_d / 2, 0], [lp_pot_d / 2, lp_pot_depth - lp_pot_key_h],
+            [lp_pot_throat / 2, lp_pot_depth], [lp_pot_throat / 2, lp_pot_depth + 0.1],
+            [0, lp_pot_depth + 0.1]]);
+}
+module lid_port_seal_cable() {
+    translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth - 1])
+        cylinder(d = lp_cable_d, h = lp_pot_depth + 2, $fn = 48);
+}
+// Show the installed elastomer in the section, never in the print.
+module lid_port_potting() difference() {
+    intersection() {
+        lid_port_pot_well();
+        translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth])
+            cylinder(d = lp_pot_d + 1, h = lp_pot_depth, $fn = 48);
+    }
+    lid_port_seal_cable();
+}
+module lid_port_void() {
+    translate([lp_x, lp_jack_y, lp_panel_z]) cylinder(d = ant_bore_d, h = ant_bore_depth + 1, $fn = 96);
+    translate([lp_x, lp_jack_y, lp_roof_z - 1]) linear_extrude(sma_land + 2) sma_hole_2d();
+    difference() {
+        translate([lp_x, lp_jack_y, lp_sump_z]) cylinder(d = ant_bore_d, h = 1, $fn = 96);
+        translate([lp_x, lp_jack_y, lp_sump_z - 0.1]) cylinder(d = sma_seat_d, h = 2, $fn = 96);
+    }
+    for (a = [-90, 0, 90]) {
+        mouth = (a == 0 ? lp_boss / 2 : lp_in_hw + lp_wall) + 1;
+        translate([lp_x, lp_jack_y, 0]) rotate([0, 0, a])
+            along_x(-lp_weep_w / 2, lp_weep_w) polygon([
+                [-mouth, lp_sump_z - lp_weep_drop], [-sma_seat_d / 2 - 0.1, lp_sump_z - 0.02],
+                [-sma_seat_d / 2 - 0.1, lp_sump_z + 3.5], [-mouth, lp_sump_z + 3.5]]);
+    }
+    lid_port_pot_well();
+    translate([lp_x, lp_pipe_y, Hb - 1]) cylinder(d = lp_pipe_d, h = lp_rim_z - Hb + 2, $fn = 48);
+}
+// The pigtail as fitted: from the heat-shrink end down into a sag, up over the pipe lip, then down
+// the pipe into the box. Its low point is below the lip: the drip loop.
+module lid_port_cable() {
+    r = lp_cable_d / 2;
+    pts = [[lp_x, lp_jack_y, lp_hs_z], [lp_x, lp_jack_y + 2, lp_floor_z + 3],
+           [lp_x, lp_pipe_y - lp_pot_od / 2 - r - 0.6, lp_rim_z + r + 1],
+           [lp_x, lp_pipe_y, lp_rim_z + r + 1], [lp_x, lp_pipe_y, Hb - 5]];
+    for (i = [0 : len(pts) - 2]) hull() {
+        translate(pts[i]) sphere(r = r, $fn = 16);
+        translate(pts[i + 1]) sphere(r = r, $fn = 16);
+    }
+}
+
+// Hinge pin, installed frame shifted to the axis: x as installed, (y, z) about the axis.
+module hinge_pin() intersection() {
+    difference() {
+        union() {
+            translate([hp_x0 - hp_ax - hp_head_t, 0, 0]) rotate([0, 90, 0])
+                cylinder(d = hp_head_d, h = hp_head_t + 0.01, $fn = 48);
+            translate([hp_x0 - hp_ax, 0, 0]) rotate([0, 90, 0])
+                cylinder(d = hp_d, h = hp_x1 - hp_x0 + 2 * hp_ax + 0.01, $fn = 48);
+            translate([hp_x1 + hp_ax, 0, 0]) rotate([0, 90, 0])   // barb: catch face, then lead-in
+                cylinder(d1 = hp_d + 2 * hp_barb, d2 = hp_d - 0.6, h = hp_barb_len, $fn = 48);
+        }
+        translate([hp_x1 + hp_ax + hp_barb_len - hp_slot_len, -hp_slot / 2, -hp_d])
+            cube([hp_slot_len + 1, hp_slot, 2 * hp_d]);
+    }
+    translate([hp_x0 - hp_head_t - 5, -hp_head_d, -(hp_d / 2 - hp_flat)])   // the D-flat
+        cube([hp_len + 10, 2 * hp_head_d, hp_head_d]);
+}
+module hinge_pin_installed(dx = 0) translate([dx, y_a, z_a]) hinge_pin();
 
 // ---- ghosts: what goes inside, for the clearance probes and the renders ----------------------
 module at_i(p, z) translate([ib(p)[0], ib(p)[1], z]) children();
@@ -643,22 +980,28 @@ module ghost_zero() {
     at_i(zero_xy + [11 - 5.25, 30 - 1], zt) cube([10.5, 19, 7]);           // micro-USB power plug
     at_i(zero_xy + [11, 30 + 18], zt + 3.5) rotate([-90, 0, 0]) cylinder(d = 4, h = 12);
 }
-module ghost_ports() {
+// lid_angle swings the lid port's jack and antenna with the lid (0 = closed, for every probe).
+module ghost_ports(lid_angle = 0) {
     for (p = sma_ports) at_i(p, t_f + 0.02) {
         cylinder(d = sma_hex_d, h = sma_hex_t);
         cylinder(d = sma_shrink_d, h = sma_hex_t + sma_shrink_len);
     }
     at_i(port_power, t_f + 0.02) { cylinder(d = 25.4, h = 5); cylinder(d = 16, h = 8); }
-    for (s = tw_sides) translate([s * tw_jx, tw_y, tw_panel_z]) {
-        translate([0, 0, -sma_land - 0.5 - 0.02]) mirror([0, 0, 1]) {
-            cylinder(d = sma_hex_d, h = sma_hex_t);                     // jack hex under the panel
-            cylinder(d = sma_shrink_d, h = sma_hex_t + sma_shrink_len); // pigtail heat-shrink
-        }
-        translate([0, 0, 0.02]) cylinder(d = 10.2, h = 2.5);            // O-ring + panel nut
-        translate([0, 0, 2.6]) cylinder(d = ant_base_d, h = ant_bore_depth + 20);  // antenna base
-    }
+    for (p = concat([for (s = tw_sides) [s * tw_jx, tw_y, tw_panel_z]],
+                    [for (x = rear_post_x) [x, Do + tw_jx - Lo / 2 + rear_post_offset, tw_panel_z]]))
+        translate(p) ghost_post_jack();
+    swing(lid_angle) translate([lp_x, lp_jack_y, lp_panel_z]) ghost_post_jack();
 }
-module ghosts() if (!coupon) { ghost_opi(); ghost_zero(); ghost_ports(); }
+// One post's jack, nut and antenna base, with the panel top at the origin.
+module ghost_post_jack() {
+    translate([0, 0, -sma_land - 0.5 - 0.02]) mirror([0, 0, 1]) {
+        cylinder(d = sma_hex_d, h = sma_hex_t);                     // jack hex under the panel
+        cylinder(d = sma_shrink_d, h = sma_hex_t + sma_shrink_len); // pigtail heat-shrink
+    }
+    translate([0, 0, 0.02]) cylinder(d = 10.2, h = 2.5);            // O-ring + panel nut
+    translate([0, 0, 2.6]) cylinder(d = ant_base_d, h = ant_bore_depth + 20);  // antenna base
+}
+module ghosts(lid_angle = 0) if (!coupon) { ghost_opi(); ghost_zero(); ghost_ports(lid_angle); }
 
 // ---- fit plate: floor footprint, standoffs and port holes, 1.6 mm thick -----------------------
 fp_t = 1.6;
@@ -670,6 +1013,8 @@ module fit_plate() difference() {
             rbox(-Li / 2 + 2, t_w + 2, Li / 2 - 2, t_w + Di - 2, r_o - t_w, fp_t - 0.5, fp_t + 3);
         }
         for (p = standoffs) translate([ib(p)[0], ib(p)[1], fp_t - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
+        // the mast dock's floor pad, so the board's underside can be checked against it
+        if (!coupon) translate([0, 0, fp_t - t_f]) mast_box_dock_pad();
     }
     for (p = standoffs) translate([ib(p)[0], ib(p)[1], fp_t + p[2] - 8]) cylinder(d = pilot_d, h = 9, $fn = 24);
     for (p = sma_ports) translate([ib(p)[0], ib(p)[1], -1]) linear_extrude(fp_t + 4) sma_hole_2d();
@@ -703,11 +1048,16 @@ module hanger_stub() {
 }
 
 // ---- parts ------------------------------------------------------------------------------------
-if (part == "print") { base(); swing(180) lid(); }
+// Three prints: the base (floor down), the lid (top-up, on supports) and the hinge pin (on its flat).
+if (part == "print") base();
+else if (part == "lid_print") translate([0, 0, -lid_low]) lid();
+else if (part == "pins_print") translate([0, 0, hp_d / 2 - hp_flat]) hinge_pin();
 else if (part == "base") base();
 else if (part == "lid") lid();
-else if (part == "closed") { color("white") base(); color("lightblue", 0.6) lid(); color("green") ghosts(); }
-else if (part == "open") { color("white") base(); color("lightblue") swing(open_deg) lid(); color("green") ghosts(); }
+else if (part == "closed") { color("white") base(); color("lightblue", 0.6) lid(); color("green") ghosts();
+    color("orange") hinge_pin_installed(); }
+else if (part == "open") { color("white") base(); color("lightblue") swing(open_deg) lid(); color("green") ghosts(open_deg);
+    color("orange") hinge_pin_installed(); }
 else if (part == "section") intersection() {
     union() { color("white") base(); color("lightblue") lid(); color("green") ghosts(); }
     translate([hinge_x[len(hinge_x) - 1], -50, -10]) cube([200, 300, 100]);
@@ -717,6 +1067,8 @@ else if (part == "tower_section") intersection() {   // cut through the right to
     translate([0, tw_y, -10]) cube([300, 200, 100]);
 }
 else if (part == "mast_print") mast_print();
+// the mast alone as installed, back wall outer face at y = 0 (the mount's dead-load cross-check)
+else if (part == "mast_installed") translate([0, -Do, 0]) mast_assembly();
 else if (part == "mast_assembly") {
     color("white") base();
     color("lightblue") lid();
@@ -728,8 +1080,185 @@ else if (part == "probe_mast_ports_clear")
     intersection() { mast_assembly(); ghost_ports(); }
 else if (part == "probe_mast_lid_clear")
     intersection() { mast_assembly(); swing(mast_lid_test_angle) lid(); }
-else if (part == "probe_mast_lugs_pip_clear")
-    intersection() { mast_box_lugs(); swing(180) lid(); }
+// ---- box-to-mast dock gates (box frame) ----------------------------------------------------------
+// The dock's tube half against the base: seated, moved by dock_shift, with the latch turned down
+// dock_deg about its root, and dragged dock_sweep forward (insertion and release paths).
+else if (part == "probe_dock_vs_base") intersection() {
+    base();
+    translate(dock_shift) {
+        if (dock_rail) mast_dock_rail(dock_sweep);
+        if (dock_finger) mast_latch_finger(dock_deg, dock_sweep);
+    }
+}
+// Nothing of the dock inside any knuckle set's span or on the pin's path; the old lugs were.
+else if (part == "probe_dock_knuckle_clear")
+    intersection() { mast_dock_installed(); mast_dock_hinge_keepout(); }
+else if (part == "probe_dock_knuckle_old_lugs")
+    intersection() { mast_old_box_lugs(); mast_dock_hinge_keepout(); }
+// Nothing of the dock (finger pressed or at rest) in the lid at mast_lid_test_angle, sampled over
+// the whole 0-184 deg swing the hinge allows without the mast.
+else if (part == "probe_dock_lid_clear") intersection() {
+    union() { mast_dock_installed(); mast_latch_finger_swept(mast_latch_full_deg); }
+    swing(mast_lid_test_angle) lid();
+}
+// The channel keeps 2 mm of solid between itself and the air inside the box.
+else if (part == "probe_dock_roof_sealed") intersection() {
+    translate([0, 0, 2]) mast_box_dock_cuts();
+    difference() { rbox(-Li / 2, t_w, Li / 2, t_w + Di, r_o - t_w, t_f, Hb); base(); mast_box_dock_cuts(); }
+}
+// Latch finger: its free span clears the tube through its full press, its root is bonded, the
+// rabbet keeps 1.8 mm under its floor over the lumen, and the rabbet floor drains to the -x face.
+else if (part == "probe_dock_finger_free") intersection() {
+    mast_latch_finger_swept(mast_latch_full_deg);
+    mast_place(0) mast_lower_tube_piece(false);
+}
+else if (part == "probe_dock_finger_rooted")
+    intersection() { mast_latch_root(); mast_place(0) mast_lower_tube_piece(false); }
+else if (part == "probe_dock_pocket_floor") difference() {
+    for (s = [[mast_latch_rabbet_y0_mm, 0, mast_latch_floor_tab_mm],
+              [0, mast_latch_root_y_mm, mast_latch_floor_box_mm]])
+        translate([mast_tube_x_mm - mast_tube_bore_mm / 2 + 0.05, s[0] + 0.05, s[2] - 1.9])
+            cube([mast_latch_xi_mm - 0.05 - (mast_tube_x_mm - mast_tube_bore_mm / 2 + 0.05),
+                  s[1] - s[0] - 0.1, 1.8]);
+    mast_place(0) mast_lower_tube_piece();
+}
+else if (part == "probe_dock_pocket_drains") intersection() {
+    mast_place(0) mast_lower_tube_piece();
+    for (s = [[mast_latch_rabbet_y0_mm, 0, mast_latch_floor_tab_mm],
+              [0, mast_latch_root_y_mm, mast_latch_floor_box_mm]])
+        translate([mast_latch_x0_mm - 1, s[0] + 0.05, s[2] + 0.05])
+            cube([mast_latch_xi_mm - 0.2 - (mast_latch_x0_mm - 1), s[1] - s[0] - 0.1, 0.45]);
+}
+// exports for the swept-lid gate in probe_base_station.py (box frame)
+else if (part == "dock_installed") mast_dock_installed();
+else if (part == "dock_lid_stop") mast_stop_horn();
+// Exposed horizontal sockets have no installed-top (+y) window; the bottom window remains.
+else if (part == "probe_mast_exposed_tops_closed") union() {
+    difference() {
+        translate([-mast_socket_window_w_mm / 2 + 0.1, mast_tube_bore_mm / 2 + 0.1,
+                   mast_segment_len_mm - 8 - mast_socket_window_h_mm + 0.1])
+            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
+        mast_lower_tube_piece();
+    }
+    difference() {
+        translate([-mast_socket_window_w_mm / 2 + 0.1, mast_tube_bore_mm / 2 + 0.1,
+                   mast_extension_body_len_mm - 8 - mast_socket_window_h_mm + 0.1])
+            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
+        mast_horizontal_extension_piece();
+    }
+}
+// Both exposed bottom windows stay open: the extension's window void is shifted onto the lower
+// tube's, so the result is solid only if both voids exist.
+else if (part == "probe_mast_exposed_bottom_windows_open") intersection() {
+    difference() {
+        translate([-mast_socket_window_w_mm / 2 + 0.1, -mast_tube_w_mm / 2 + 0.1,
+                   mast_segment_len_mm - 8 - mast_socket_window_h_mm + 0.1])
+            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
+        mast_lower_tube_piece();
+    }
+    translate([0, 0, mast_segment_len_mm - mast_extension_body_len_mm]) difference() {
+        translate([-mast_socket_window_w_mm / 2 + 0.1, -mast_tube_w_mm / 2 + 0.1,
+                   mast_extension_body_len_mm - 8 - mast_socket_window_h_mm + 0.1])
+            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
+        mast_horizontal_extension_piece();
+    }
+}
+// Single-tooth exposed joints (tube frames): seated 0.05 mm off the seam they are clear; pulled
+// 1 mm the bottom tooth catches its window.
+else if (part == "probe_mast_joints_seated_clear") union() {
+    intersection() {
+        translate([0, 0, mast_segment_len_mm + 0.05]) mast_horizontal_extension_piece();
+        mast_lower_tube_piece();
+    }
+    intersection() {
+        translate([0, 0, mast_extension_body_len_mm + 0.05]) mast_elbow90();
+        mast_horizontal_extension_piece();
+    }
+}
+else if (part == "probe_mast_extension_hold_1mm") intersection() {
+    translate([0, 0, mast_segment_len_mm + 1]) mast_horizontal_extension_piece();
+    mast_lower_tube_piece();
+}
+else if (part == "probe_mast_elbow_hold_1mm") intersection() {
+    translate([0, 0, mast_extension_body_len_mm + 1]) mast_elbow90();
+    mast_horizontal_extension_piece();
+}
+// The elbow stays inside the riser footprint for 1.5 mm below its outlet seat face (elbow frame).
+else if (part == "probe_mast_riser_drip_seat") intersection() {
+    mast_elbow90();
+    translate([0, mast_elbow_shoulder[1] - 1.5, mast_elbow_shoulder[2]]) difference() {
+        translate([-40, 0, -40]) cube([80, 1.55, 80]);
+        translate([-mast_tube_w_mm / 2 + 0.05, -1, -mast_tube_w_mm / 2 + 0.05])
+            cube([mast_tube_w_mm - 0.1, 4, mast_tube_w_mm - 0.1]);
+    }
+}
+// Hat gates, riser frame: the plate covers the whole riser from above; the skirt and duct keep
+// >= 2 mm off the riser walls; the plate is the seat; the tabs catch after a 0.2 mm lift and
+// need their deflection to pass the bumps; the largest duct-sized cable clears every part.
+else if (part == "probe_mast_hat_sky_closed") difference() {
+    translate([-mast_tube_w_mm / 2, -mast_tube_w_mm / 2, 0]) cube([mast_tube_w_mm, mast_tube_w_mm, 1]);
+    linear_extrude(height = 3, center = true) projection() mast_top_hat();
+}
+else if (part == "probe_mast_hat_skirt_gap") intersection() {
+    mast_top_hat();
+    difference() {
+        translate([-mast_tube_w_mm / 2 - 2, -mast_tube_w_mm / 2 - 2, mast_segment_len_mm - 40])
+            cube([mast_tube_w_mm + 4, mast_tube_w_mm + 4, 40 - 0.01]);
+        translate([-mast_tube_bore_mm / 2, -mast_tube_bore_mm / 2, mast_segment_len_mm - 41])
+            cube([mast_tube_bore_mm, mast_tube_bore_mm, 42]);
+    }
+}
+else if (part == "probe_mast_hat_seated_clear")
+    intersection() { mast_top_hat(); translate([0, 0, -0.05]) mast_riser_piece(); }
+else if (part == "probe_mast_hat_seated_contact")
+    intersection() { mast_top_hat(); translate([0, 0, 0.1]) mast_riser_piece(); }
+else if (part == "probe_mast_hat_hold")
+    intersection() { translate([0, 0, 0.5]) mast_top_hat(); mast_riser_piece(); }
+else if (part == "probe_mast_hat_insert_clear") intersection() {
+    for (s = [-1, 1]) hull() {
+        mast_hat_tab_bar(s, mast_hat_tab_defl_mm);
+        mast_hat_tab_bar(s, mast_hat_tab_defl_mm, 12);
+    }
+    mast_riser_piece();
+}
+else if (part == "probe_mast_hat_insert_needs_flex") intersection() {
+    for (s = [-1, 1]) hull() { mast_hat_tab_bar(s); mast_hat_tab_bar(s, 0, 12); }
+    mast_riser_piece();
+}
+else if (part == "probe_mast_hat_cable_path")
+    intersection() { mast_hat_cable_envelope(); union() { mast_riser_piece(); mast_top_hat(); } }
+// Window levers: closed, each cover pad spans its socket window; open, each window keeps a clear
+// sight line for the pen-tip release; swung open -> closed the free way they clear every host;
+// slid 2.3 mm along its pin (gap + head height + 0.2), each lever meets its capture head.
+else if (part == "probe_mast_lever_cover")
+    difference() {
+        mast_window_cover_slabs();
+        mast_levers(mast_lever_test_deg < 0 ? mast_switch_closed_deg : mast_lever_test_deg);
+    }
+else if (part == "probe_mast_lever_open_windows")
+    intersection() { mast_window_sight_prisms(); mast_levers(mast_switch_open_deg); }
+else if (part == "probe_mast_lever_swing_clear")
+    intersection() { mast_levers_swept(mast_lever_swing_sign); mast_hosts(); }
+else if (part == "probe_mast_lever_captive") intersection() {
+    mast_levers(shift_mm = mast_switch_head_gap_mm + mast_switch_head_h_mm + 0.2,
+                only = mast_lever_test_site);
+    mast_hosts();
+}
+// views: the hat and riser top cut at y = 0; the front carrier and its two docks, from below
+else if (part == "mast_hat_section") intersection() {
+    union() { color("orange") mast_riser_piece(); color("lightblue") mast_top_hat(); }
+    translate([-60, 0, mast_segment_len_mm - 50]) cube([120, 60, 70]);
+}
+// the box's front-left corner with the mast docked, from front-left-below; the same cut through
+// the rail 30 mm behind the front face, seen from the front
+else if (part == "mast_dock_view") intersection() {
+    union() { color("white") base(); color("lightblue") lid(); color("orange") mast_place(0) mast_lower_tube_piece(); }
+    translate([-112, -60, -55]) cube([80, 110, 110]);
+}
+else if (part == "mast_dock_section") intersection() {
+    union() { color("white") base(); color("lightblue") lid(); color("orange") mast_place(0) mast_lower_tube_piece(); }
+    translate([-112, 30, -55]) cube([80, 60, 110]);
+}
 else if (part == "ghosts") ghosts();
 else if (part == "fit_plate") fit_plate();
 else if (part == "bore_gauge") bore_gauge();
@@ -737,6 +1266,19 @@ else if (part == "bore_gauge") bore_gauge();
 else if (part == "probe_closed_clear") intersection() { base(); translate([0, 0, 0.01]) lid(); }
 else if (part == "probe_closed_contact") intersection() { base(); translate([0, 0, -0.1]) lid(); }
 else if (part == "probe_latch") intersection() { base(); translate([0, 0, latch_play + 0.05]) lid(); }
+// At rest the tab occupies the side-edge plane. Its separate relief gauge detects a fused spring.
+else if (part == "probe_clip_edge_gap") difference() {
+    union() for (s = [-1, 1]) mirror([s < 0 ? 1 : 0, 0, 0])
+        translate([Lo / 2 + so - 0.04, clip_y - st_w / 2 + 0.1, z_sb + 0.1])
+            cube([0.08, st_w - 0.2, drop + t_l - 0.2]);
+    lid();
+}
+else if (part == "probe_clip_relief_open") intersection() {
+    lid();
+    union() for (s = [-1, 1]) mirror([s < 0 ? 1 : 0, 0, 0])
+        translate([Lo / 2 + st_recess_x + 0.05, clip_y - st_w / 2 + 0.1, z_sb + 0.1])
+            cube([st_relief - 0.1, st_w - 0.2, drop + t_l - 0.2]);
+}
 // views of the 2026-11-23 changes
 else if (part == "back_section") intersection() {     // side cut through the relieved back skirt
     union() { color("white") base(); color("lightblue") lid(); color("orange") saddle(Do); }
@@ -761,3 +1303,84 @@ else if (part == "probe_ghost_pairs_clear") union() {
     intersection() { ghost_opi(); ghost_ports(); }
     intersection() { ghost_zero(); ghost_ports(); }
 }
+// ---- lid antenna port and hinge pin gates ------------------------------------------------------
+// The roof covers the cable pipe's whole footprint from above: no rain falls into its mouth.
+else if (part == "probe_lid_port_sky_closed") difference() {
+    translate([lp_x, lp_pipe_y, 0]) cylinder(d = lp_pot_od, h = 1, $fn = 48);
+    translate([0, 0, -1]) linear_extrude(3) projection() intersection() {
+        lid();
+        translate([-500, -500, lp_rim_z + 1]) cube([1000, 1000, 500]);
+    }
+}
+// Wind-driven rain: along each of lp_rain (up to 75 deg from vertical from the open front, 60 from
+// either front corner) lid material above the pipe lip shades the pipe's whole footprint. Sheared
+// so each rain direction is vertical, then projected as in the sky gate.
+else if (part == "probe_lid_port_wind_closed") for (d = lp_rain) difference() {
+    translate([lp_x, lp_pipe_y, 0]) cylinder(d = lp_pot_od, h = 1, $fn = 48);
+    translate([0, 0, -1]) linear_extrude(3) projection()
+        multmatrix([[1, 0, d[0], -d[0] * lp_rim_z], [0, 1, d[1], -d[1] * lp_rim_z],
+                    [0, 0, 1, 0], [0, 0, 0, 1]])
+            intersection() {
+                lid();
+                translate([lp_x - 60, lp_jack_y - 80, lp_rim_z + 1]) cube([120, 160, lp_top - lp_rim_z]);
+            }
+}
+// Two floor-level paths run beside the well and discharge beyond the lid's front edge.
+else if (part == "probe_lid_port_drain_open") intersection() {
+    lid();
+    union() for (s = [-1, 1]) mirror([s < 0 ? 1 : 0, 0, 0])
+        along_x(lp_pot_od / 2 + 0.4, lp_in_hw - lp_pot_od / 2 - 0.8) polygon([
+            [lp_spill_y - 1, lp_floor_z + 0.1], [lp_back_y - 0.1, lp_tray_z(lp_back_y - 0.1) + 0.1],
+            [lp_back_y - 0.1, lp_tray_z(lp_back_y - 0.1) + 1], [lp_spill_y - 1, lp_floor_z + 1]]);
+}
+else if (part == "probe_lid_port_bore_drains_open") intersection() {
+    lid();
+    union() for (a = [-90, 0, 90])
+        translate([lp_x, lp_jack_y, lp_sump_z + 0.15]) rotate([0, 0, a])
+            translate([-lp_weep_w / 2 + 0.3, -lp_in_hw - lp_wall - 1, 0])
+                cube([lp_weep_w - 0.6, lp_in_hw + lp_wall + 1 - sma_seat_d / 2 - 0.2, 1]);
+}
+// Except for the cable bore, there is a solid lid deck beneath the entire wet chamber.
+else if (part == "probe_lid_port_deck_bypass") difference() {
+    translate([lp_x - lp_in_hw - lp_wall, -so + 0.05, Hb + 1])
+        cube([2 * (lp_in_hw + lp_wall), lp_back_y + lp_wall + so - 0.05, 1]);
+    lid();
+    translate([lp_x, lp_pipe_y, Hb]) cylinder(d = lp_pipe_d, h = t_l, $fn = 48);
+}
+// Test the actual wet/dry section; omit the sealant to show the original leak path.
+else if (part == "probe_lid_port_seal_bypass") difference() {
+    translate([lp_x, lp_pipe_y, lp_rim_z - 3]) cylinder(d = lp_pot_od - 0.4, h = 1, $fn = 48);
+    lid();
+    if (lp_pot_filled) { lid_port_potting(); lid_port_seal_cable(); }
+}
+// U.FL plug through the shaft, socket to the SMA nut, and slim sealant nozzle through the curtain.
+else if (part == "probe_lid_port_service_clear") intersection() {
+    lid();
+    union() {
+        translate([lp_x, lp_pipe_y, Hb - 1]) cylinder(d = 4.2, h = lp_rim_z - Hb + 2, $fn = 48);
+        translate([lp_x, lp_jack_y, lp_panel_z + 0.05])
+            cylinder(d = 13.7, h = ant_bore_depth + 1, $fn = 96);
+        translate([lp_x + 3.1, lp_front_y - 1, lp_rim_z + 1.7]) rotate([-90, 0, 0])
+            cylinder(d = 1.6, h = lp_pipe_y - lp_front_y + 1, $fn = 24);
+    }
+}
+else if (part == "probe_lid_port_cable_path") intersection() { lid_port_cable(); lid(); }
+// Negative control for the drain gate: the chamber's side walls do stand round that path.
+else if (part == "probe_lid_port_chamber_walls") intersection() {
+    lid();
+    translate([lp_x - lp_in_hw - lp_wall + 0.2, lp_jack_y, lp_floor_z + 5])
+        cube([2 * (lp_in_hw + lp_wall) - 0.4, 0.5, lp_roof_z - lp_floor_z]);
+}
+// The installed pin clears every knuckle; pulled out 1 mm its barb catches the last base knuckle,
+// pushed in 1 mm its head lands on the first.
+else if (part == "probe_hinge_pin_clear") intersection() { hinge_pin_installed(); union() { base(); lid(); } }
+else if (part == "probe_hinge_pin_hold_1mm") intersection() { hinge_pin_installed(-1); base(); }
+else if (part == "probe_hinge_pin_seat_1mm") intersection() { hinge_pin_installed(1); base(); }
+// view: the lid port cut at x = 0
+else if (part == "lid_port_section") intersection() {
+    union() { color("white") base(); color("lightblue") lid(); color("green") ghosts();
+        color("orange") hinge_pin_installed(); color("gold") lid_port_potting(); }
+    translate([lp_x, -60, -10]) cube([120, 160, 160]);
+}
+// A misspelled or renamed part must fail loudly, never render empty and pass as "clear".
+else assert(false, str("Unknown part: ", part));

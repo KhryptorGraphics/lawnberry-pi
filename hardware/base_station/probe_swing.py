@@ -2,7 +2,7 @@
 """Full-swing interference check for the base-station lid.
 
 Usage: python3 probe_swing.py [--scad FILE] [--coupon] [--min-deg 0] [--max-deg 15] [--step 0.25]
-                              [-D name=value ...] [--include-clips] [--min-gap 0.35]
+                              [-D name=value ...] [--include-clips] [--min-gap 0.35] [--axial 0]
 
 Why this exists: the hinge sweep in probe_base_station.py samples only the surfaces within
 42 mm of the hinge axis, so it never saw the back skirt, which is the part that travels
@@ -12,23 +12,26 @@ enclosure catches").
 What it does: exports the base and the lid (closed frame) from the SCAD, turns the lid about the
 hinge axis from closed to --max-deg in --step steps, and at every step measures how far any lid
 surface point lies INSIDE the base solid. It repeats the swing with the lid displaced by the
-hinge's radial play toward the back, toward the front and downward, because a print-in-place
-hinge lets the lid sit anywhere inside that play.
+hinge's radial play toward the back, toward the front and downward, because the hinge lets the
+lid sit anywhere inside its play (the SCAD's clearance allowance, larger than the pin's own play).
+With --axial A, every case runs twice instead, with the lid also shifted A mm to either side along
+the hinge axis (the knuckles' axial play).
 
 Three lid zones are left out, each for a stated reason:
 * the clip zone (outboard of the skirt, by the straps): the straps flex over their pegs by
-  design. --include-clips keeps it in; use that with `-D clip_flex=2.5`, which moves the straps
+  design. --include-clips keeps it in; use that with `-D clip_flex=3.3`, which moves the straps
   outward as they are when they ride the pegs, to show that nothing else in the clip binds;
 * the plate's underside over the rim: it SITS on the rim/cord when closed (probe_closed_contact
   checks that), so "gap" and "lid pushed down" mean nothing there;
-* the knuckles and cone sockets: they run at the print-in-place gap by design, and in the three
-  displaced cases the cones touch by construction. They are left out of the gap always and out of
-  the penetration in the displaced cases (the nominal case still checks them).
+* the knuckles and pin bores: they run at the knuckle clearances by design, and in the three
+  displaced cases (the allowance exceeds the notch clearance) they touch by construction. They are
+  left out of the gap always and out of the penetration in the displaced cases (the nominal case
+  still checks them); a case with an axial shift counts as displaced.
 
-Pass: no penetration deeper than --tol at any angle in any of the four cases, and (nominal case
+Pass: no penetration deeper than --tol at any angle in any case, and (nominal case
 only) an exact clearance of at least --min-gap everywhere else while the lid is moving (>= 1 deg).
 
-A wide run (`--min-deg 18 --max-deg 184 --step 2 --include-clips --min-gap 0`) follows the lid,
+A wide run (`--min-deg 24 --max-deg 184 --step 2 --include-clips --min-gap 0`) follows the lid,
 straps included as drawn, the rest of the way to its open stop: ribs past the rim, skirt and
 straps past the antenna posts.
 
@@ -103,13 +106,14 @@ def swing(
     axis: tuple[float, float],
     shift: tuple[float, float],
     degs: np.ndarray,
+    displaced: bool | None = None,
 ) -> list[tuple[float, float, np.ndarray, float]]:
     """Per angle: (deg, deepest penetration, where, smallest exact gap outside the knuckles).
 
-    `knuckle` marks the lid points in the knuckle zone; with a non-zero `shift` they are left out
-    of the penetration too.
+    `knuckle` marks the lid points in the knuckle zone; in a displaced case (by default, a non-zero
+    radial `shift`) they are left out of the penetration too.
     """
-    shifted = shift != (0.0, 0.0)
+    shifted = shift != (0.0, 0.0) if displaced is None else displaced
     rows = []
     for deg in degs:
         pts = rotate(lid_pts, float(deg), axis)
@@ -125,10 +129,10 @@ def swing(
         )
         pen, where, gap = 0.0, np.zeros(3), float("inf")
         # the knuckle zone and the rest are tested separately, so that the many knuckle points
-        # (always at the print-in-place gap) cannot crowd the rest out of the KEEP closest
+        # (always at the knuckle clearance) cannot crowd the rest out of the KEEP closest
         for zone_is_knuckle in (False, True):
             if zone_is_knuckle and shifted:
-                continue  # cones touch by construction once the lid is displaced
+                continue  # knuckles touch by construction once the lid is displaced
             sel = idx[knuckle[idx] == zone_is_knuckle]
             if len(sel) == 0:
                 continue
@@ -155,8 +159,9 @@ def run(
     tol: float = 0.05,
     min_gap: float = 0.35,
     label: str = "",
+    axial: float = 0.0,
 ) -> bool:
-    """Run the four swings; print one line per case; True if all pass."""
+    """Run the swings (four, or eight with an axial shift), one line per case; True if all pass."""
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         log = export(scad, t / "echo.csg", "print", coupon, defines)
@@ -189,7 +194,7 @@ def run(
         xs = kz["x0"] + kz["hs"] * np.arange(int(kz["n"]))
         near_set = np.abs(p[:, [0]] - xs[None, :]).min(axis=1) < kz["half"] + 1
         # the knuckle barrels and notches, and the knuckle-to-plate leaf's back face, which runs at
-        # the print-in-place gap from the base front wall
+        # the knuckle clearance from the base front wall
         leaf_back = (p[:, 1] < kz["d0"] + 0.7) & (p[:, 2] < kz["rimz"]) & (radial < 25.0)
         knuckle = near_set & ((radial < kz["r"] + 1.5) | leaf_back)
     else:  # as-printed model: the old coarse rule
@@ -199,16 +204,23 @@ def run(
     base_tree = cKDTree(base_pts)
     degs = np.arange(min_deg, max_deg + 1e-9, step)
 
-    cases = {
+    radial_cases = {
         "nominal": (0.0, 0.0),
         f"lid {play:.2f} back": (play, 0.0),
         f"lid {play:.2f} forward": (-play, 0.0),
         f"lid {play:.2f} down": (0.0, -play),
     }
+    # (name, axial shift along x, radial shift)
+    cases = [(name, 0.0, shift) for name, shift in radial_cases.items()]
+    if axial:
+        cases = [(f"{name}, lid {dx:+.1f} axially", dx, shift)
+                 for dx in (-axial, axial) for name, shift in radial_cases.items()]
     label = label or ("coupon" if coupon else "enclosure")
     ok = True
-    for name, shift in cases.items():
-        rows = swing(base, base_tree, base_normals, p, knuckle, axis, shift, degs)
+    for name, dx, shift in cases:
+        moved = p + [dx, 0.0, 0.0] if dx else p
+        rows = swing(base, base_tree, base_normals, moved, knuckle, axis, shift, degs,
+                     displaced=bool(dx) or shift != (0.0, 0.0))
         deg, pen, where, _ = max(rows, key=lambda r: r[1])
         moving = [r[3] for r in rows if r[0] >= 1.0]
         gap = min(moving) if moving else float("inf")
@@ -236,6 +248,7 @@ def main() -> int:
     ap.add_argument("--min-gap", type=float, default=0.35, help="nominal moving clearance, mm")
     ap.add_argument("-D", dest="defines", action="append", default=[], help="OpenSCAD override")
     ap.add_argument("--include-clips", action="store_true")
+    ap.add_argument("--axial", type=float, default=0.0, help="lid shift +-A along the hinge")
     args = ap.parse_args()
     ok = run(
         args.scad,
@@ -247,6 +260,7 @@ def main() -> int:
         args.min_deg,
         args.tol,
         args.min_gap,
+        axial=args.axial,
     )
     return 0 if ok else 1
 

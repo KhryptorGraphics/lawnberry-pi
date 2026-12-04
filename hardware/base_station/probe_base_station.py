@@ -3,25 +3,48 @@
 
 Usage: python3 probe_base_station.py
 
-1. Exports the print STLs: the enclosure (one print-in-place job, 2 bodies), the 77 x 79 coupon
-   box (same rim, seal, hinge, lid relief, clips, a short hanger), the 1.6 mm fit plate, the bore
-   gauge, and the mount saddle (full and the small test piece for the coupon).
+1. Exports the print STLs: the enclosure base, the lid (top-up, printed on supports) and its
+   hinge pin; the 77 x 79 coupon box (same rim, seal, pin hinge, lid relief, clips, lid antenna
+   port, a short hanger) as base, lid and pin; the 1.6 mm fit plate, the bore gauge, and the mount
+   saddle (full and the small test piece for the coupon).
 2. Runs ../mounts/check_mesh.py on them: closed solids, bed contact, printer volume, and for the
-   2-body prints the print-in-place gate (gap >= 0.35 mm, no flat overhang over the other body).
+   multi-body prints the print-in-place gate (gap >= 0.35 mm, no flat overhang over the other body).
 3. Sweeps the lid open about the hinge axis in 2-degree steps, measuring closest approach within
    40 mm of the axis and excluding the latch zones (opened by hand first). The hinge must stay clear
    (> 0.3 mm) from 6 degrees until 6 degrees before the base hinge stop. Without the mast installed,
-   the base stop must lie past the 180-degree print pose.
-4. CSG probes: closed-box contacts/latches, board/plug/jack clearance, hinge lugs clear in print pose,
-   mast clearance versus saddle/ports and lid every 2 degrees through 128, then stop contact at 130/132.
-5. Island check on every print STL: sliced every 0.2 mm, each region of a layer must overlap the
-   layer below. A region that does not starts in mid-air (the PIP gate only checks faces over
-   the OTHER body, not a body's own unsupported starts).
-6. Full-swing check (probe_swing.py) for the enclosure and coupon without the mast installed: the lid must close
-   without touching the base in four hinge-play cases, and again with the clip straps moved outward as they ride their pegs.
+   the base stop must lie past 184 degrees.
+4. CSG probes: closed-box contacts/latches, board/plug/jack clearance, the hinge pin (clear when
+   installed, caught 1 mm out and 1 mm in), the lid port (rain shadow, drains, cable and service
+   access, no bypass with the potted seal), flush clip edges and free spring relief.
+   Box-to-mast dock (rail in a floor channel, thumb latch): nothing of it inside any hinge knuckle
+   set's span or on the hinge pin's path (the old wall lugs fail this gate: negative control), nor
+   in the lid anywhere over its 0-184 deg swing; seated it is clear of the base; it slides in the
+   whole way with the latch pressed, but not with the latch at rest; pulled 0.6 mm forward the
+   latch holds, and 1 mm down or sideways, or 0.6 mm back, the rail bears; pressed, the latch
+   slides out clear. The channel keeps 2 mm of floor under the box's air; the finger's free span
+   clears its rabbet through the full press and its root is bonded; the rabbet keeps a floor over
+   the lumen and drains sideways.
+   Mast weather gates: exposed horizontal sockets have no top window; the riser drips clear of
+   the elbow seat; the hat covers the riser from above, keeps a 2 mm skirt gap, seats on its
+   plate, catches after 0.2 mm, needs tab flex to pass the bumps, and clears the largest
+   duct-sized cable.
+   Window levers: closed, each cover pad spans its socket window (open: solid, negative control);
+   open, each window keeps a clear release sight line; swung open -> closed the free way they clear
+   every host (the wrong way hits); slid along its pin, each lever meets its capture head.
+5. Island check on every print STL except the two lids, which print top-up on supports: sliced
+   every 0.2 mm, each region of a layer must overlap the layer below. A region that does not
+   starts in mid-air (the PIP gate only checks faces over the OTHER body, not a body's own starts).
+6. Full-swing check (probe_swing.py) for the enclosure and coupon without the mast installed: the
+   lid must close without touching the base in four hinge-play cases, and again with the clip
+   straps moved outward as they ride their pegs.
+   The release and open-arc runs repeat with the lid at either end of its 0.8 mm axial play:
+   released straps are held out by the model's full design travel, and relaxed straps ride
+   0.35 mm out where they rest on their pads. The strap offsets must cover the release travel
+   the model echoes.
 7. Mount interface: the hanger stub and the saddle each pass the mesh gate and the island check
    in their print poses; the box drops 30 mm onto the saddle without touching anything but the
-   spring leaf; seated, it is clear, and moving it 0.6 mm in +-x, +-y or +z hits solid.
+   spring leaf; seated, it is clear, and moving it 0.6 mm in +-x, +-y or +z hits solid. The
+   installed mast's CAD weight and centroid stay within the dead load the mount is sized for.
 8. Renders the previews.
 
 Exit status 1 if any check fails. Not a substitute for the coupon print: the gate is geometric.
@@ -46,9 +69,15 @@ SCAD = HERE / "base_station_enclosure.scad"
 SADDLE = HERE / "mount_saddle.scad"
 SWING = HERE / "probe_swing.py"
 CHECK_MESH = HERE.parent / "mounts" / "check_mesh.py"
-Y_A, Z_A = -7.6, 25.0  # hinge axis (scad: y_a, z_a); checked against the echo
-MAST_LID_STOP_DEG = 130  # The installed front carrier physically stops the lid at this angle.
+Y_A, Z_A = -8.0, 25.0  # hinge axis (scad: y_a, z_a); checked against the echo
+MAST_LID_STOP_DEG = 130  # The installed mast's lid stop physically stops the lid at this angle.
+LID_SWING_DEG = 184  # without the mast the base hinge stop lies past this; the dock must clear it
 SPACING = 0.15  # surface sample spacing for the sweep
+
+
+INVALID_RUN = re.compile(
+    r"^(?:WARNING: (?:Ignoring unknown|undefined operation)|ERROR:).*$", re.MULTILINE
+)
 
 
 def scad(
@@ -75,6 +104,12 @@ def scad(
         str(src),
     ]
     done = subprocess.run(cmd, capture_output=True, text=True)
+    # A stale name resolves to undef with only a warning and can silently drop geometry, and a
+    # failed assertion (including an unknown part) still prints "top level object is empty":
+    # either would turn a *_clear probe into a vacuous pass. Report them as failed runs instead.
+    invalid = INVALID_RUN.findall(done.stderr)
+    if invalid:
+        return 97, "HARNESS: invalid OpenSCAD run; result rejected\n" + "\n".join(invalid)
     return done.returncode, done.stderr
 
 
@@ -86,12 +121,111 @@ def echo_fields(log: str, key: str) -> dict[str, float]:
 
 def mast_section_lengths_ok(stl_path: Path) -> bool:
     parts = trimesh.load(stl_path, force="mesh").split(only_watertight=False)
-    lengths = sorted(
-        float(max(part.extents)) for part in parts if float(max(part.extents)) > 300
-    )
-    good = len(lengths) == 2 and all(abs(length - 381.0) < 0.1 for length in lengths)
-    print(f'{"OK  " if good else "FAIL"} mast tube lengths: {lengths} mm; expected 2 x 381')
+    lengths = sorted(float(max(part.extents)) for part in parts if float(max(part.extents)) > 300)
+    good = len(lengths) == 3 and all(abs(length - 381.0) < 0.15 for length in lengths)
+    print(f"{'OK  ' if good else 'FAIL'} mast tube lengths: {lengths} mm; expected 3 x 381")
     return good
+
+
+def mast_tubes_on_bed(stl_path: Path, min_area_mm2: float = 14000.0) -> bool:
+    """Each 381 mm tube must rest on a full face: no long tube may float above the bed."""
+    parts = trimesh.load(stl_path, force="mesh").split(only_watertight=False)
+    areas = []
+    for part in parts:
+        if float(max(part.extents)) <= 300:
+            continue
+        down = (part.face_normals[:, 2] < -0.99) & (part.triangles_center[:, 2] < 0.05)
+        areas.append(round(float(part.area_faces[down].sum())))
+    good = len(areas) == 3 and min(areas) >= min_area_mm2
+    print(
+        f"{'OK  ' if good else 'FAIL'} mast tube bed contact: {sorted(areas)} mm2; "
+        f"each >= {min_area_mm2:.0f}"
+    )
+    return good
+
+
+def mast_dead_load_ok(stl_path: Path, load: dict[str, float]) -> bool:
+    """The mast's CAD weight and centroid must stay within mount_interface.scad's dead load."""
+    mesh = trimesh.load(stl_path, force="mesh")
+    weight_n = mesh.volume * 1.27e-6 * 9.81  # solid PETG, 1.27 g/cm3
+    ahead_mm = -float(mesh.center_mass[1])  # exported with the back wall's outer face at y = 0
+    good = weight_n <= load["N"] and ahead_mm <= load["v"]
+    print(
+        f"{'OK  ' if good else 'FAIL'} mast dead load: {weight_n:.1f} N at {ahead_mm:.0f} mm "
+        f"ahead of the back wall; the mount is sized for {load['N']:g} N at {load['v']:g} mm"
+    )
+    return good
+
+
+def mast_lever_count() -> int:
+    """Window levers in the installed mast (len(mast_switch_sites), echoed by the scad)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, log = scad(Path(tmp) / "levers.csg", "pins_print")
+    if rc:
+        raise RuntimeError(log)
+    return int(echo_fields(log, "MASTLEVERS")["n"])
+
+
+def dock_cases(gate: dict[str, float]) -> list[tuple[str, tuple[str, ...], bool]]:
+    """probe_dock_vs_base cases: (label, defines, expect solid). `gate` is the DOCKGATE echo."""
+    press = f"dock_deg={gate['press']}"
+    clear = [
+        ("seated clear", ()),
+        ("inserts with the latch pressed", (press, f"dock_sweep={gate['insert']}")),
+        (
+            "releases with the latch pressed",
+            ("dock_rail=false", press, f"dock_sweep={gate['release']}"),
+        ),
+    ]
+    # 3 mm forward the resting latch is in the channel's way: insertion needs the press.
+    held = [
+        ("needs the press to insert", ("dock_rail=false", "dock_shift=[0,-3,0]")),
+        ("latch holds pulled 0.6 mm forward", ("dock_rail=false", "dock_shift=[0,-0.6,0]")),
+        ("rail stops pushed 0.6 mm back", ("dock_finger=false", "dock_shift=[0,0.6,0]")),
+        ("rail holds pulled 1 mm down", ("dock_finger=false", "dock_shift=[0,0,-1]")),
+        ("rail holds pushed 1 mm +x", ("dock_finger=false", "dock_shift=[1,0,0]")),
+        ("rail holds pushed 1 mm -x", ("dock_finger=false", "dock_shift=[-1,0,0]")),
+    ]
+    return [(n, d, False) for n, d in clear] + [(n, d, True) for n, d in held]
+
+
+def mast_lever_cases(levers: int) -> list[tuple[str, str, tuple[str, ...], bool]]:
+    """(label, part, defines, expect_solid): the window-lever gates and their negative controls."""
+    return [
+        ("closed levers cover their windows", "probe_mast_lever_cover", (), False),
+        (
+            "open levers leave the cover gate solid",
+            "probe_mast_lever_cover",
+            ("mast_lever_test_deg=0",),
+            True,
+        ),
+        (
+            "open levers keep each window's release sight line clear",
+            "probe_mast_lever_open_windows",
+            (),
+            False,
+        ),
+        (
+            "levers swing open -> closed clear of every host",
+            "probe_mast_lever_swing_clear",
+            (),
+            False,
+        ),
+        (
+            "levers swung the wrong way hit",
+            "probe_mast_lever_swing_clear",
+            ("mast_lever_swing_sign=-1",),
+            True,
+        ),
+    ] + [
+        (
+            f"lever {i} slid along its pin meets its capture head",
+            "probe_mast_lever_captive",
+            (f"mast_lever_test_site={i}",),
+            True,
+        )
+        for i in range(levers)
+    ]
 
 
 def samples_near_axis(
@@ -106,9 +240,32 @@ def samples_near_axis(
     return np.vstack([pts, sub.vertices])
 
 
-# straps moved out as on the pegs, to 20 deg (they are clear of the pegs by 18); then as drawn
-FLEX = ["-D", "clip_flex=2.5", "--include-clips", "--min-gap", "0", "--max-deg", "20"]
-WIDE = ["--min-deg", "18", "--max-deg", "184", "--step", "2", "--include-clips", "--min-gap", "0"]
+# straps held out as when released (3.0 mm nominal, 0.3 mm more) until the toe clears the 14.4 mm
+# peg (about 22 deg on the coupon), to 26 deg; then relaxed, as drawn, from 24 deg to the open stop
+FLEX = ["-D", "clip_flex=3.3", "--include-clips", "--min-gap", "0", "--max-deg", "26"]
+WIDE = ["--min-deg", "24", "--max-deg", "184", "--step", "2", "--include-clips", "--min-gap", "0"]
+# The same with the lid at either end of its 0.8 mm axial play. The strap the lid slid away from is
+# held out by the full 4.1 mm design travel (3.0 + 0.8 axial + 0.3), 0.3 mm clear of the peg tip;
+# the other strap sits 0.8 mm further out, toward its antenna. Let go, the first strap rests on its
+# pad (0.5 mm gap), bent 0.3 mm out, so the wide run holds both straps 0.35 mm out.
+FLEX_AXIAL = [
+    "-D",
+    "clip_flex=4.1",
+    "--include-clips",
+    "--min-gap",
+    "0",
+    "--max-deg",
+    "26",
+    "--axial",
+    "0.8",
+]
+WIDE_AXIAL = ["-D", "clip_flex=0.35", "--axial", "0.8", *WIDE]
+
+
+def clip_flex(args: list[str]) -> float:
+    return float(next(a for a in args if a.startswith("clip_flex=")).split("=")[1])
+
+
 # Mount interface CSG probes: (name, box shift, saddle leaf present, expect a solid = contact)
 MOUNT_PROBES = [
     ("seated clear", (0, 0, 0.01), True, False),
@@ -187,8 +344,10 @@ def insertion(stub_stl: Path, saddle_stl: Path, label: str) -> bool:
         if pen > worst:
             worst, at = pen, float(dz)
     good = worst <= 0.05
-    print(f"{'OK  ' if good else 'FAIL'} insertion {label}: deepest penetration {worst:.2f} mm"
-          f" (at {at:.1f} mm above the seat)")
+    print(
+        f"{'OK  ' if good else 'FAIL'} insertion {label}: deepest penetration {worst:.2f} mm"
+        f" (at {at:.1f} mm above the seat)"
+    )
     return good
 
 
@@ -199,10 +358,17 @@ def main() -> int:
         "coupon": ["--coupon"],
         "enclosure, straps riding the pegs": [*FLEX],
         "coupon, straps riding the pegs": ["--coupon", *FLEX],
-        "enclosure, 18 deg to the open stop, straps as drawn": [*WIDE],
-        "coupon, 18 deg to the open stop, straps as drawn": ["--coupon", *WIDE],
+        "enclosure, 24 deg to the open stop, straps as drawn": [*WIDE],
+        "coupon, 24 deg to the open stop, straps as drawn": ["--coupon", *WIDE],
+        "enclosure, straps released, lid at either end of its axial play": [*FLEX_AXIAL],
+        "coupon, straps released, lid at either end of its axial play": ["--coupon", *FLEX_AXIAL],
+        "enclosure, 24 deg to the open stop, lid at either end of its axial play": [*WIDE_AXIAL],
+        "coupon, 24 deg to the open stop, lid at either end of its axial play": [
+            "--coupon",
+            *WIDE_AXIAL,
+        ],
     }
-    swing_pool = ThreadPoolExecutor(max_workers=6)
+    swing_pool = ThreadPoolExecutor(max_workers=10)
     swings = {
         label: swing_pool.submit(
             subprocess.run, [sys.executable, str(SWING), *args], capture_output=True, text=True
@@ -225,9 +391,24 @@ def main() -> int:
             latch[coupon] = (zone["x"], zone["y"])
             if not coupon:
                 print("\n".join(x for x in log.splitlines() if x.startswith("ECHO")))
+                mast_load = echo_fields(log, "MOUNTMAST")
+                mast_levers = int(echo_fields(log, "MASTLEVERS")["n"])
+                dock_gate = echo_fields(log, "DOCKGATE")
+                release = re.search(r"release (\S+) nominal / (\S+) with allowances", log)
+                nominal, design = (float(v) for v in release.groups())
+                if clip_flex(FLEX) < nominal + 0.3 - 1e-6 or clip_flex(FLEX_AXIAL) < design - 1e-6:
+                    ok = False
+                    print(
+                        f"FAIL swing strap offsets {clip_flex(FLEX)} / {clip_flex(FLEX_AXIAL)} "
+                        f"mm under the model's release travel {nominal} + 0.3 / {design} mm"
+                    )
         exports = {
             HERE / "base_station_print.stl": ("print", False),
+            HERE / "base_station_lid_print.stl": ("lid_print", False),
+            HERE / "base_station_pin_print.stl": ("pins_print", False),
             HERE / "base_station_coupon_print.stl": ("print", True),
+            HERE / "base_station_coupon_lid_print.stl": ("lid_print", True),
+            HERE / "base_station_coupon_pin_print.stl": ("pins_print", True),
             HERE / "base_station_fit_plate.stl": ("fit_plate", False),
             HERE / "base_station_bore_gauge.stl": ("bore_gauge", False),
             HERE / "base_station_saddle_print.stl": ("saddle_print", False),
@@ -237,16 +418,51 @@ def main() -> int:
             t / "lid.stl": ("lid", False),
             t / "cbase.stl": ("base", True),
             t / "clid.stl": ("lid", True),
+            t / "mast_installed.stl": ("mast_installed", False),
         }
         probes = {  # name: [(coupon, expect_solid)]
             "probe_closed_clear": [(False, False), (True, False)],
             "probe_closed_contact": [(False, True), (True, True)],
             "probe_latch": [(False, True), (True, True)],
+            "probe_clip_edge_gap": [(False, False), (True, False)],
+            "probe_clip_relief_open": [(False, False), (True, False)],
             "probe_ghosts_clear": [(False, False)],
             "probe_ghost_pairs_clear": [(False, False)],
             "probe_mast_saddle_clear": [(False, False)],
             "probe_mast_ports_clear": [(False, False)],
-            "probe_mast_lugs_pip_clear": [(False, False)],
+            "probe_dock_knuckle_clear": [(False, False)],
+            "probe_dock_knuckle_old_lugs": [(False, True)],  # negative control: old wall lugs
+            "probe_dock_roof_sealed": [(False, False)],
+            "probe_dock_finger_free": [(False, False)],
+            "probe_dock_finger_rooted": [(False, True)],
+            "probe_dock_pocket_floor": [(False, False)],
+            "probe_dock_pocket_drains": [(False, False)],
+            "probe_mast_exposed_tops_closed": [(False, False)],
+            "probe_mast_exposed_bottom_windows_open": [(False, True)],
+            "probe_mast_riser_drip_seat": [(False, False)],
+            "probe_mast_hat_sky_closed": [(False, False)],
+            "probe_mast_hat_skirt_gap": [(False, False)],
+            "probe_mast_hat_seated_clear": [(False, False)],
+            "probe_mast_hat_seated_contact": [(False, True)],
+            "probe_mast_hat_hold": [(False, True)],
+            "probe_mast_hat_insert_clear": [(False, False)],
+            "probe_mast_hat_insert_needs_flex": [(False, True)],
+            "probe_mast_hat_cable_path": [(False, False)],
+            "probe_mast_joints_seated_clear": [(False, False)],
+            "probe_mast_extension_hold_1mm": [(False, True)],
+            "probe_mast_elbow_hold_1mm": [(False, True)],
+            "probe_lid_port_sky_closed": [(False, False), (True, False)],
+            "probe_lid_port_wind_closed": [(False, False), (True, False)],
+            "probe_lid_port_drain_open": [(False, False), (True, False)],
+            "probe_lid_port_bore_drains_open": [(False, False), (True, False)],
+            "probe_lid_port_deck_bypass": [(False, False), (True, False)],
+            "probe_lid_port_seal_bypass": [(False, False), (True, False)],
+            "probe_lid_port_service_clear": [(False, False), (True, False)],
+            "probe_lid_port_cable_path": [(False, False), (True, False)],
+            "probe_lid_port_chamber_walls": [(False, True), (True, True)],
+            "probe_hinge_pin_clear": [(False, False), (True, False)],
+            "probe_hinge_pin_hold_1mm": [(False, True), (True, True)],
+            "probe_hinge_pin_seat_1mm": [(False, True), (True, True)],
         }
         jobs = {}
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -265,24 +481,87 @@ def main() -> int:
                     jobs[("export", out)] = pool.submit(scad, out, part, coupon, (), SCAD, defs)
                 for name, shift, leaf, expect in MOUNT_PROBES:
                     out = t / f"mount_{c}{name.replace(' ', '_')}.stl"
-                    defs = (f"mount_shift=[{shift[0]},{shift[1]},{shift[2]}]",
-                            f"mount_leaf={'true' if leaf else 'false'}")
+                    defs = (
+                        f"mount_shift=[{shift[0]},{shift[1]},{shift[2]}]",
+                        f"mount_leaf={'true' if leaf else 'false'}",
+                    )
                     jobs[("probe", "mount " + name, coupon, expect)] = pool.submit(
-                        scad, out, "probe_mount", coupon, (), SCAD, defs)
+                        scad, out, "probe_mount", coupon, (), SCAD, defs
+                    )
             for name, cases in probes.items():
                 for coupon, expect in cases:
                     out = t / f"{name}_{coupon}.stl"
                     jobs[("probe", name, coupon, expect)] = pool.submit(scad, out, name, coupon)
+            for i, (label, part, defs, expect) in enumerate(mast_lever_cases(mast_levers)):
+                out = t / f"probe_mast_lever_{i}.stl"
+                jobs[("probe", f"mast {label}", False, expect)] = pool.submit(
+                    scad, out, part, False, (), SCAD, defs
+                )
+            jobs[
+                (
+                    "probe",
+                    "lid port wind gate with the old 3 mm drip lip (negative control)",
+                    False,
+                    True,
+                )
+            ] = pool.submit(
+                scad,
+                t / "probe_lid_port_wind_old.stl",
+                "probe_lid_port_wind_closed",
+                False,
+                (),
+                SCAD,
+                ("lp_curtain=false",),
+            )
+            jobs[("probe", "lid port unfilled seal well (negative control)", False, True)] = (
+                pool.submit(
+                    scad,
+                    t / "probe_lid_port_unfilled.stl",
+                    "probe_lid_port_seal_bypass",
+                    False,
+                    (),
+                    SCAD,
+                    ("lp_pot_filled=false",),
+                )
+            )
+            # Dock: seated, inserted and released (pressed latch dragged its whole travel), and
+            # retained (latch at rest in the way of insertion; each shift a hold contact).
+            for label, defs, expect in dock_cases(dock_gate):
+                out = t / f"probe_dock_{label.replace(' ', '_')}.stl"
+                jobs[("probe", f"dock {label}", False, expect)] = pool.submit(
+                    scad, out, "probe_dock_vs_base", False, (), SCAD, defs
+                )
+            for angle in range(0, LID_SWING_DEG + 1, 4):
+                out = t / f"probe_dock_lid_{angle}.stl"
+                jobs[("probe", f"dock/lid clearance at {angle} deg", False, False)] = pool.submit(
+                    scad,
+                    out,
+                    "probe_dock_lid_clear",
+                    False,
+                    (),
+                    SCAD,
+                    (f"mast_lid_test_angle={angle}",),
+                )
             for angle in range(0, MAST_LID_STOP_DEG, 2):
                 out = t / f"probe_mast_lid_{angle}.stl"
                 jobs[("probe", f"mast/lid clearance at {angle} deg", False, False)] = pool.submit(
-                    scad, out, "probe_mast_lid_clear", False, (), SCAD,
+                    scad,
+                    out,
+                    "probe_mast_lid_clear",
+                    False,
+                    (),
+                    SCAD,
                     (f"mast_lid_test_angle={angle}",),
                 )
             for angle in (MAST_LID_STOP_DEG, MAST_LID_STOP_DEG + 2):
                 out = t / f"probe_mast_lid_stop_{angle}.stl"
                 jobs[("probe", f"mast/lid stop contact at {angle} deg", False, True)] = pool.submit(
-                    scad, out, "probe_mast_lid_clear", False, (), SCAD,
+                    scad,
+                    out,
+                    "probe_mast_lid_clear",
+                    False,
+                    (),
+                    SCAD,
                     (f"mast_lid_test_angle={angle}",),
                 )
         for key, job in jobs.items():
@@ -300,13 +579,17 @@ def main() -> int:
             what = "solid (contact)" if solid else ("empty" if empty else f"error:\n{log}")
             print(f"{'OK  ' if good else 'FAIL'} {name}{' coupon' if coupon else ''}: {what}")
         for stl, bodies in [
-            (HERE / "base_station_print.stl", 2),
-            (HERE / "base_station_coupon_print.stl", 2),
+            (HERE / "base_station_print.stl", 1),
+            (HERE / "base_station_lid_print.stl", 1),
+            (HERE / "base_station_pin_print.stl", 1),
+            (HERE / "base_station_coupon_print.stl", 1),
+            (HERE / "base_station_coupon_lid_print.stl", 1),
+            (HERE / "base_station_coupon_pin_print.stl", 1),
             (HERE / "base_station_fit_plate.stl", 1),
             (HERE / "base_station_bore_gauge.stl", 1),
             (HERE / "base_station_saddle_print.stl", 1),
             (HERE / "base_station_saddle_test_print.stl", 1),
-            (HERE / "base_station_mast_print.stl", 4),
+            (HERE / "base_station_mast_print.stl", 10),
             (t / "stub.stl", 1),  # the hanger as it prints with the base, floor down
             (t / "cstub.stl", 1),
         ]:
@@ -318,6 +601,9 @@ def main() -> int:
             )
             ok &= done.returncode == 0
             print(done.stdout.strip() or done.stderr.strip())
+            if stl.endswith("lid_print.stl"):  # top-up on supports by design (owner 2026-11-27)
+                print(f"SKIP islands {stl}: prints on supports")
+                continue
             starts = islands(stl_path)
             ok &= not starts
             print(
@@ -327,13 +613,21 @@ def main() -> int:
                 )
             )
         ok &= mast_section_lengths_ok(HERE / "base_station_mast_print.stl")
+        ok &= mast_tubes_on_bed(HERE / "base_station_mast_print.stl")
+        ok &= mast_dead_load_ok(t / "mast_installed.stl", mast_load)
         ok &= sweep(t / "base.stl", t / "lid.stl", latch[False], "enclosure")
         ok &= sweep(t / "cbase.stl", t / "clid.stl", latch[True], "coupon")
         for c, what in (("", "enclosure"), ("c", "coupon")):
-            ok &= insertion(t / f"{c}stub.stl", t / f"{c}saddle_noleaf.stl",
-                            f"{what} hanger onto the saddle without its leaf")
-            ok &= insertion(t / f"{c}stub_nolug.stl", t / f"{c}saddle.stl",
-                            f"{what} hanger without its lug onto the whole saddle")
+            ok &= insertion(
+                t / f"{c}stub.stl",
+                t / f"{c}saddle_noleaf.stl",
+                f"{what} hanger onto the saddle without its leaf",
+            )
+            ok &= insertion(
+                t / f"{c}stub_nolug.stl",
+                t / f"{c}saddle.stl",
+                f"{what} hanger without its lug onto the whole saddle",
+            )
     for label, job in swings.items():
         done = job.result()
         ok &= done.returncode == 0
@@ -348,14 +642,27 @@ def main() -> int:
         # cut through the right antenna tower and its tunnel, seen from the front
         "prev_base_station_tower.png": ("tower_section", False, "102,-220,32,102,68,24", ()),
         "prev_base_station_print.png": ("print", False, "0,0,0,55,0,25,0", fit),
+        "prev_base_station_lid_print.png": ("lid_print", False, "0,0,0,55,0,25,0", fit),
+        # the lid antenna port cut at x = 0, seen from -x (the cut face)
+        "prev_base_station_lid_port.png": ("lid_port_section", False, "-260,15,60,0,15,60", ()),
         "prev_base_station_fit_plate.png": ("fit_plate", False, "0,0,0,40,0,20,0", fit),
         "prev_base_station_mast_print.png": ("mast_print", False, "0,0,0,55,0,25,0", fit),
         "prev_base_station_mast_assembly.png": ("mast_assembly", False, "0,0,0,65,0,25,0", fit),
+        # hat and riser top cut at y = 0, seen from -y; the dock from front-left-above, and the
+        # same cut 30 mm behind the box front face, seen from the front
+        "prev_base_station_mast_hat.png": ("mast_hat_section", False, "0,-260,365,0,0,365", ()),
+        "prev_base_station_mast_dock.png": ("mast_dock_view", False, "-230,-220,110,-65,20,-5", ()),
+        "prev_base_station_mast_dock_section.png": (
+            "mast_dock_section",
+            False,
+            "-72,-200,-5,-72,30,-5",
+            (),
+        ),
         "prev_base_station_bore_gauge.png": ("bore_gauge", False, "0,0,0,45,0,20,0", fit),
         "prev_base_station_coupon.png": ("print", True, "0,0,0,55,0,25,0", fit),
         # 2026-11-23: a clip cut across (seen from the back), the box on its saddle from behind,
         # a side cut through the relieved back skirt + hanger + saddle, and the saddle print
-        "prev_base_station_clip.png": ("clip_section", False, "112,230,22,104,97,24", ()),
+        "prev_base_station_clip.png": ("clip_section", False, "112,330,54,104,97,44", ()),
         "prev_base_station_mounted.png": ("mounted", False, "0,0,0,70,0,150,0", fit),
         "prev_base_station_relief.png": ("back_section", False, "-170,122,22,3,122,20", ()),
         "prev_base_station_saddle.png": ("saddle_print", False, "0,0,0,55,0,205,0", fit),
