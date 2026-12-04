@@ -22,6 +22,7 @@ import jwt
 import pyotp
 
 from ..core.context import get_correlation_id
+from ..core.simulation import is_simulation_mode
 from ..models import (
     AuthenticationMethod,
     Permission,
@@ -247,7 +248,7 @@ class AuthService:
         self.session_timeout_hours = 8
         self.require_https = False  # Would be True in production
         self.audit_logging_enabled = True
-        self._simulation_mode = os.getenv("SIM_MODE", "0") == "1"
+        self._simulation_mode = is_simulation_mode()
 
     def _hash_credential(self, credential: str) -> str:
         """Hash the operator credential"""

@@ -75,7 +75,7 @@ class ImuSample:
 
 
 def _sim() -> bool:
-    return is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
+    return is_simulation_mode()
 
 
 class _RvcSource:

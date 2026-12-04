@@ -6,11 +6,11 @@ Moved unchanged out of ``navigation_service.py``; the methods run on NavigationS
 import asyncio
 import logging
 import math
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.simulation import is_simulation_mode
 from ..models import (
     NavigationMode,
     PathStatus,
@@ -621,7 +621,7 @@ class MissionDriveMixin:
             self._refresh_heading(self._clock())
             return
 
-        if os.getenv("SIM_MODE", "0") == "1":
+        if is_simulation_mode():
             # Roughly reflect commanded speed in reported velocity for UI
             try:
                 self.navigation_state.velocity = float((abs(ls) + abs(rs)) / 2.0)

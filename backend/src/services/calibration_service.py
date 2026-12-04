@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import UTC, datetime
 from typing import Any
+
+from ..core.simulation import is_simulation_mode
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class IMUCalibrationService:
 
     async def _execute(self, sensor_manager=None) -> dict[str, Any]:
         # Short-circuit in simulation to avoid hardware requirements.
-        if os.getenv("SIM_MODE", "0") == "1":
+        if is_simulation_mode():
             await asyncio.sleep(0.5)
             ts = datetime.now(UTC).isoformat()
             return {

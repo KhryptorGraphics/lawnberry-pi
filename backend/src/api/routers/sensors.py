@@ -245,7 +245,7 @@ async def get_tof_status() -> ToFStatusResponse:
     Returns per-sensor backend info (binding name), bus/address, and last reading.
     Safe on systems without the VL53L0X binding: fields will be None.
     """
-    sim_mode = _ = os.getenv("SIM_MODE", "0") != "0"
+    sim_mode = _ = is_simulation_mode()
     left_probe: ToFProbe | None = None
     right_probe: ToFProbe | None = None
     try:
@@ -297,7 +297,7 @@ async def get_tof_status() -> ToFStatusResponse:
 
 @router.get("/sensors/gps/status", response_model=GPSSummary)
 async def get_gps_status() -> GPSSummary:
-    _ = os.getenv("SIM_MODE", "0") != "0"
+    _ = is_simulation_mode()
     try:
         # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
         sm = await websocket_hub._ensure_sensor_manager()

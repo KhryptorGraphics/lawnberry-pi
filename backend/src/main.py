@@ -41,6 +41,7 @@ from .api.status import router as status_router
 from .core.config_loader import ConfigLoader
 from .core.env_validation import validate_environment
 from .core.network_posture import log_network_posture
+from .core.simulation import is_simulation_mode
 from .middleware.api_key_auth import register_api_key_auth_middleware
 from .middleware.body_limit import register_body_limit_middleware
 from .middleware.correlation import register_correlation_middleware
@@ -168,7 +169,7 @@ async def lifespan(app: FastAPI):
 
     # Small boot hook: ensure dual VL53L0X are addressed uniquely via XSHUT (left 0x29, right default 0x30)  # noqa: E501
     try:
-        if os.getenv("SIM_MODE", "0") == "0":
+        if not is_simulation_mode():
             tc = getattr(hardware_cfg, "tof_config", None)
             if (
                 tc
@@ -307,7 +308,7 @@ async def lifespan(app: FastAPI):
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
     # instance here in SIM_MODE, where there's no real device to contend
     # for and other code paths expect simulated telemetry.camera data.
-    if os.getenv("SIM_MODE", "0") == "1":
+    if is_simulation_mode():
         try:
             await camera_service.initialize()
             await camera_service.start_streaming()
@@ -373,7 +374,7 @@ async def lifespan(app: FastAPI):
         await get_controller_link_service().stop()
     except Exception:
         _log.exception("Controller link stop failed")
-    if os.getenv("SIM_MODE", "0") == "1":
+    if is_simulation_mode():
         try:
             await camera_service.shutdown()
         except Exception:

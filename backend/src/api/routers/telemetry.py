@@ -13,7 +13,6 @@ import hashlib
 import io
 import json
 import logging
-import os
 import time
 import uuid
 from typing import Any
@@ -25,6 +24,7 @@ from pydantic import BaseModel, Field
 from ...core.context import get_correlation_id
 from ...core.peer_address import request_peer_key
 from ...core.persistence import persistence
+from ...core.simulation import is_simulation_mode
 from ...core.ws_policy import (
     MAX_MESSAGE_BYTES,
     MAX_TOPICS_PER_CLIENT,
@@ -412,7 +412,7 @@ def _live_stream_metadata() -> dict[str, Any]:
         "rtk_fix": fix,
         "rtk_fallback_reason": reason,
         "rtk_status_message": message,
-        "simulated": os.environ.get("SIM_MODE") == "1",
+        "simulated": is_simulation_mode(),
         "orientation": {
             "type": "euler",
             "roll": getattr(imu, "roll", None),

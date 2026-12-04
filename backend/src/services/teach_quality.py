@@ -8,10 +8,10 @@ replaces one with a number.
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 
+from ..core.simulation import is_simulation_mode
 from ..models.teach import REJECTION_REASONS, PositionSample
 
 PositionProvider = Callable[[], Awaitable[PositionSample | None]]
@@ -176,7 +176,7 @@ def status_payload(
         "warning": warning,
         "settings": dict(settings),
         "resumed_after_restart": bool(rec and rec["resumed_after_restart"]),
-        "simulated": live.simulated if live else os.getenv("SIM_MODE") == "1",
+        "simulated": live.simulated if live else is_simulation_mode(),
         "track_from": since,
         "track": [[p["lat"], p["lon"], p.get("q", "fixed")] for p in points[since:]],
     }
