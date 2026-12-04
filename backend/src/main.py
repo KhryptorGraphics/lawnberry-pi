@@ -49,7 +49,7 @@ from .middleware.rate_limiting import register_global_rate_limiter
 from .middleware.sanitization import register_sanitization_middleware
 from .middleware.security import register_security_middleware
 from .nav.gps_degradation import GPSDegradationMonitor
-from .safety.estop_handler import EstopHandler, restore_latch
+from .safety.estop_handler import EstopHandler, restore_latch, warm_up_latch_writer
 from .safety.motor_authorization import MotorAuthorization
 from .safety.safety_monitor import get_safety_monitor
 from .safety.safety_triggers import set_safety_event_handler
@@ -156,6 +156,7 @@ async def lifespan(app: FastAPI):
     app.state.hardware_config = hardware_cfg
     app.state.safety_limits = safety_limits
     websocket_hub.bind_app_state(app.state)
+    warm_up_latch_writer()  # the latch writer's thread exists before any stop can need it
     # A restart must not silently drop an E-stop: come up latched if we went down latched.
     if restore_latch():
         _log.warning("E-stop latch restored from the previous run; an operator clear is required")
