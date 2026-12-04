@@ -14,7 +14,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from ..safety.estop_handler import latch_durable, latch_estop, run_to_completion
+from ..safety.estop_handler import (
+    latch_durable,
+    latch_estop,
+    latch_persist_error,
+    run_to_completion,
+)
 
 # The service's logger, so log records keep their name across the move.
 logger = logging.getLogger(__package__ + ".tractor_service")
@@ -231,10 +236,13 @@ class TractorStopMixin:
         self.state.interlock_reason = "emergency_stop"
         failed = await self._finish_stop("EMERGENCY STOP", source, failed)
         await latch_durable()  # after the actuators: the commit must not delay them
+        error = latch_persist_error()
+        latch = {"latch_persisted": error is None, "latch_error": error}
+        engine = self.state.engine.value
         if failed:
-            return {"status": "partial", "failed": failed, "engine": self.state.engine.value}
+            return {"status": "partial", "failed": failed, "engine": engine, **latch}
         logger.warning("Tractor EMERGENCY STOP: blade off, levers neutral, throttle idle")
-        return {"status": "emergency_stop", "failed": [], "engine": self.state.engine.value}
+        return {"status": "emergency_stop", "failed": [], "engine": engine, **latch}
 
     async def park(self) -> list[str]:
         """Safe outputs for a graceful shutdown: same writes as a stop, no latch.

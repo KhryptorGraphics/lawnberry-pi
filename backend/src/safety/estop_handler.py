@@ -17,6 +17,7 @@ import logging  # noqa: E402
 import sys  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from datetime import UTC, datetime  # noqa: E402
 from typing import Any  # noqa: E402
 
@@ -40,6 +41,13 @@ AUDIT_CLEAR = "estop.clear"
 _persist_lock = threading.Lock()
 # The off-loop write started by the last latch edge; stop flows await it.
 _persist_future: asyncio.Future | None = None
+# One dedicated writer thread for the latch rows (created lazily, started at boot by
+# ``warm_up_latch_writer``), so a stop never needs a new thread. Tests replace it.
+_writer: ThreadPoolExecutor | None = None
+# An edge whose write could not be handed to the writer: ``latch_durable`` writes it.
+_pending_edge: tuple[str, dict[str, Any]] | None = None
+# Why the last latch write did not land (None when it did).
+_persist_error: str | None = None
 
 
 class EstopClearRefused(RuntimeError):
@@ -64,20 +72,24 @@ def _store():
     return persistence
 
 
-def _persist_latch(store: Any) -> None:
+def _persist_latch(store: Any) -> str | None:
     """Write the CURRENT latch state so a backend restart comes up in the same state.
 
     Writes what is true when it runs, not what was true when it was queued, so a
     late write from the worker thread can never overwrite a newer state. Called
-    after the in-memory latch is set: a database error is logged and must never
-    stop a stop.
+    after the in-memory latch is set: a database error is logged and returned,
+    never raised, because it must never stop a stop.
     """
     with _persist_lock:
         active = estop_active()
         try:
+            if store is None:
+                store = _store()
             store.save_estop_latch(active, _latch_reason if active else None)
-        except Exception:
+            return None
+        except Exception as exc:
             logger.exception("E-stop: could not persist the latch (active=%s)", active)
+            return repr(exc)
 
 
 def _entry_point() -> str:
@@ -102,35 +114,88 @@ def _write_edge(store: Any, action: str, details: dict[str, Any]) -> None:
     """The latch row, then one audit row for the edge. Never raises.
 
     ``details`` was captured at the edge (the latch row is the CURRENT state, the
-    audit row is the event). A store that cannot take the row is logged: the
+    audit row is the event). ``store`` None resolves the store here. A store that
+    cannot take the row is logged and recorded (``latch_persist_error``): the
     audit trail must never stop a stop or a clear.
     """
-    _persist_latch(store)
+    global _persist_error
+    error = _persist_latch(store)
     try:
-        store.add_audit_log(action, resource="estop", details=details)
+        (store if store is not None else _store()).add_audit_log(
+            action, resource="estop", details=details
+        )
     except Exception:
         logger.exception("E-stop: could not write the %s audit row (%s)", action, details)
+    _persist_error = error
+
+
+def _latch_writer() -> ThreadPoolExecutor:
+    global _writer
+    if _writer is None:
+        _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="estop-latch")
+    return _writer
+
+
+def warm_up_latch_writer() -> bool:
+    """Start the latch writer's thread now (lifespan start-up). Never raises.
+
+    The first stop of a process would otherwise be the first submit, and a process
+    out of threads (``MemoryMax``) cannot start one then. With the thread made at
+    start-up the stop reuses it. Returns False (and records why) when it cannot.
+    """
+    global _persist_error
+    try:
+        _latch_writer().submit(lambda: None).result(timeout=5.0)
+        return True
+    except Exception as exc:
+        _persist_error = f"latch writer could not start: {exc!r}"
+        logger.exception("E-stop: the latch writer could not be started")
+        return False
+
+
+def latch_persist_error() -> str | None:
+    """Why the last latch write did not land; None when it did."""
+    return _persist_error
 
 
 def _persist_latch_off_loop(action: str, details: dict[str, Any]) -> None:
     """Persist without blocking the event loop (the SQLite commit can take seconds).
 
-    With a running loop the writes go to a worker thread, started here at the
-    latch edge so no caller can forget it; ``latch_durable`` waits for them.
-    Without a loop (CLI, sync tests) they are written before returning.
+    With a running loop the writes go to the latch writer's thread, started here
+    at the latch edge so no caller can forget it; ``latch_durable`` waits for
+    them. Without a loop (CLI, sync tests) they are written before returning.
+
+    Never raises (NAV-01): this runs inside ``latch_estop``, BEFORE the relays.
+    A writer that cannot take the job (no thread can be started, executor shut
+    down) or a store that cannot be resolved leaves the edge pending, and
+    ``latch_durable`` writes it on the loop once the outputs are safe.
     """
-    global _persist_future
-    store = _store()  # resolved on the caller's thread
+    global _persist_future, _pending_edge
+    _persist_future = None
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        _write_edge(store, action, details)
-        return
-    _persist_future = loop.run_in_executor(None, _write_edge, store, action, details)
+        store = _store()  # resolved on the caller's thread
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _write_edge(store, action, details)
+            return
+        _persist_future = loop.run_in_executor(_latch_writer(), _write_edge, store, action, details)
+        _pending_edge = None
+    except Exception as exc:
+        _record_unstarted_write(action, details, exc)
 
 
 async def latch_durable() -> None:
-    """Wait until the write started by the last latch edge has finished."""
+    """Wait until the write started by the last latch edge has finished.
+
+    An edge the writer could not take is written here, on the loop: callers await
+    this after the outputs are safe, so the commit cannot delay them.
+    """
+    global _pending_edge
+    pending, _pending_edge = _pending_edge, None
+    if pending is not None:
+        _write_edge(None, *pending)
+        return
     fut = _persist_future
     if fut is None or fut.done() or fut.get_loop() is not asyncio.get_running_loop():
         return
@@ -229,7 +294,17 @@ def latch_estop(reason: str = "unknown") -> None:
         logger.warning("EMERGENCY STOP latched (reason=%s)", reason)
         _latched_at = time.time()
         details = {"reason": reason, "source": _entry_point(), "at": _iso(_latched_at)}
-        _persist_latch_off_loop(AUDIT_LATCH, details)
+        try:  # the latch is set; nothing here may keep the caller from its outputs
+            _persist_latch_off_loop(AUDIT_LATCH, details)
+        except Exception as exc:
+            _record_unstarted_write(AUDIT_LATCH, details, exc)
+
+
+def _record_unstarted_write(action: str, details: dict[str, Any], exc: Exception) -> None:
+    global _pending_edge, _persist_error
+    _persist_error = f"latch write not started: {exc!r}"
+    _pending_edge = (action, details)
+    logger.exception("E-stop: the latch write could not be started; written after the stop")
 
 
 def unlatch_estop(cleared_by: str | None = None) -> None:
@@ -256,7 +331,7 @@ def unlatch_estop(cleared_by: str | None = None) -> None:
             "latched_s": round(now - since, 3) if since is not None else None,
         }
         # Synchronous: a clear is not time-critical.
-        _write_edge(_store(), AUDIT_CLEAR, details)
+        _write_edge(None, AUDIT_CLEAR, details)
     try:
         from ..core.robot_state_manager import get_robot_state_manager
         from ..models.robot_state import NavigationMode
