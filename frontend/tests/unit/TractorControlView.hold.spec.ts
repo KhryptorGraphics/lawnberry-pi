@@ -63,9 +63,13 @@ describe('TractorControlView hold to run', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
   })
-  afterEach(() => {
+  afterEach(async () => {
     wrapper?.unmount()
     wrapper = null
+    // A held lever is neutralised on unmount and a failed neutral is retried after the page is
+    // gone; settle that on this test's fake clock and drop it, so it never reaches the next test.
+    await flushPromises()
+    vi.clearAllTimers()
     // vitest.setup.ts keeps every WebSocket mock it made here; start each test empty.
     const mocks = globalThis as unknown as { __wsMockInstances?: unknown[] }
     if (mocks.__wsMockInstances) mocks.__wsMockInstances.length = 0
