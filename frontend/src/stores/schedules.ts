@@ -74,7 +74,9 @@ export const dueSentence = (item: DueItem) =>
 /** "Mon 23 Nov, 07:30 Europe/London": an instant in the schedule's own timezone, named. */
 export function inZone(utc: string, tz: string): string {
   try {
-    const text = new Intl.DateTimeFormat('en-GB', {
+    // Assembled from the parts: ICU versions punctuate the joined text differently ("Mon, 23 Nov"
+    // vs "Mon 23 Nov"), and the browser's ICU decides which one a user would see.
+    const parts = new Intl.DateTimeFormat('en-GB', {
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -82,8 +84,11 @@ export function inZone(utc: string, tz: string): string {
       minute: '2-digit',
       hourCycle: 'h23',
       timeZone: tz,
-    }).format(new Date(utc))
-    return `${text} ${tz}`
+    }).formatToParts(new Date(utc))
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? ''
+    const date = `${part('weekday')} ${part('day')} ${part('month')}`
+    return `${date}, ${part('hour')}:${part('minute')} ${tz}`
   } catch {
     return `${utc} (UTC)`
   }
