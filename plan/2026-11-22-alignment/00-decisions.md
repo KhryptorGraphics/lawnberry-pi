@@ -55,3 +55,56 @@ electrical design before the project can be called aligned.
 - Starter: D6 (press-and-hold, 2026-11-22) contradicts the 2026-10-31 scope update on `origin/main`
   (manual key start only, no starter relay). The trunk keeps D6 with the relay pin unassigned;
   the owner must rule which one stands.
+
+## Owner rulings 2026-12-04 (Phase 0 of `plan/2026-12-04-completion/GOAL-working-mower.md`)
+
+Given by the owner on 2026-12-04 through the Phase 0 form; the options and their consequences are
+in `plan/2026-12-04-completion/PHASE0-decision-brief.md`. Where a ruling differs from an earlier
+one, this section governs. None of it is built yet.
+
+| # | Topic | Ruling | Consequence |
+|---|---|---|---|
+| R1 | Telemetry rate (C-07) | **5 Hz minimum everywhere**, ratified | The WebSocket cadence floor and the controllers topic rise to 5 Hz. |
+| R2 | Python runtime (C-10) | **3.12 as deployed**, ratified | CI gains a 3.12 job. |
+| R3 | Authentication (D-15) | **Off** | Finish rows F54-F60 are not ported. Anyone who can reach the mower's network can authorise, drive and engage the blade. |
+| R4 | Starter | **Manual key only** | Supersedes D6. The starter relay, its dashboard control and its config are removed; acceptance section 11 becomes "software cannot crank"; D-06 is moot. The constitution's engine-start paragraph is amended. |
+| R5 | Blade engagement (C1, D2) | **Parallel engaging contact**: software engages with the OEM PTO switch OFF | Needs an owner-approved electrical design (acceptance section 12). The OEM switch stops being an OFF control. |
+| R6 | Throttle when the Pi dies | **Stays on the Pi's PCA9685** | A dead Pi holds the last throttle; acceptance section 1 records that outcome as not safe. Only R14 (engine kill) stops the engine in that case. |
+| R7 | `RETURN_HOME` | **Port finish F32** | Return-to-base drives home through every gate. |
+| R8 | Thor link blip (SD-3) | **Operator re-authorises** | No change. |
+| R9 | `apply_to_manual` and a command already in force | **An obstacle hold stands it down at once** | Code change; the shipped default `apply_to_manual: false` stays. |
+| R10 | Obstacle hold in reverse | **Keep**: the hold neutralises reverse too | No change. |
+| R11 | PCA9685 brown-out | **Re-initialise automatically; the E-stop stays latched** until an operator clears and re-authorises | Code change; no backend restart needed. |
+| R12 | RTK correction age | **Require a known-fresh age** | A GGA without the age field blocks autonomy. Needs a rover NMEA capture; returns to the owner if the receiver never reports the field. |
+| R13 | Battery thresholds (C-29) | **12.0 V low, 11.5 V critical, each sustained 10 s** | Replaces 10.0 / 9.5 V. |
+| R14 | Engine off on a controller fault (D-01) | **Kill relays**: one energise-to-run contact per controller | D5 stands; the 2026-10-31 "no engine kill interface" is withdrawn. Two more relays; the kill lead's contact form is confirmed by inspection first. |
+| R15 | Missing relays (D-03) | **Inspect the automotive harness first**, buy only what is missing | Owner action, no date yet (see below). |
+| R16 | Seat / operator-presence (D-04) | **Measure it first, then rule** | Owner action, no date yet. Empty-seat autonomy stays undecided. |
+| R17 | Attestation (D-05) | **The proposed wording and log** | The clear distance N in the sentence is not given yet (see below). |
+| R18 | Starter rest (D-06) | 15 s | Moot under R4; recorded as answered. |
+| R19 | Engine-running signal (D-08) | **Charging voltage on the INA3221** | Thresholds come from a measurement on the mower. |
+| R20 | Pi-Alta transport (D-09) | **Direct Ethernet** | `spec/hardware.yaml` loses "bench only" for that link. |
+| R21 | Relay, multiplexer and MG995 supply (D-10) | **From a controller's 5 V header** | The owner accepts the brown-out risk named in the brief: a relay or a stalled servo can pull the controller's 5 V down. |
+| R22 | I2C bus for the Pi's devices | **A software bus (`i2c-gpio`) on two free pins** | The two pins are not named yet (see below). |
+| R23 | Relay pins | **Blade PTO GPIO26 (pin 37); engine kill GPIO20 (pin 38)** | The starter pin is not needed under R4. |
+| R24 | GPIO12 / header pin 32 | **Drop the two unused ToF interrupt rows** | Pin 32 has one role; the `known_conflicts` waiver goes. |
+| R25 | Failsafe threshold (acceptance section 1) | **Detection at most 0.7 s; safe state at most 1.2 s** from fault injection | Fixed before measurement. |
+| R26 | Per-actuator latency (acceptance section 4) | **The constitution's tiers** | Relay off under 100 ms; safe value issued under 100 ms; each lever and the throttle settled under 500 ms. |
+| R27 | Field: coverage | **97 %** of the mowable area | |
+| R28 | Field: position error | **0.10 m** taught boundary; **0.25 m** cross-track, 95th percentile | |
+| R29 | Field: injected faults | **All seven**: GNSS loss, stale corrections, IMU loss, obstacle, HaLow loss, Pi-Alta link loss, E-stop | |
+| R30 | RTK correction source | **Own base station** (form). The same day the owner also instructed: set the rover up now on a free public base near the yard. | The rover runs on the nearest free RTK2go base until the own base is installed. Which source the field acceptance uses is to be confirmed. |
+
+### Not resolved by the 2026-12-04 answers
+
+| Item | State |
+|---|---|
+| C-12, the blade interlocks that replace "no blade while the drive motors are active" | The owner chose **overrule** and gave no replacement rule. Nothing is ratified and nothing is restored: the 7.0.0 text stays marked as pending until the owner states the rule. |
+| Attestation clear distance N (R17) | Not given. |
+| Mowing area and first zone (step 0.5) | Not given. |
+| The two pins of the software I2C bus (R22) | Not named. Found on the Pi the same day: a Sense HAT is fitted and its ID EEPROM overlay has turned I2C1 (GPIO2/3) back on, although `config.txt` still has `dtparam=i2c_arm=off`. |
+| Mower inspections: serial number, engine suffix, converter labels, kill lead, PTO switch type, relay harness, lever self-centring, seat circuit (D-01, D-03, D-04, D-07) | Deferred by the owner on 2026-12-04, in the owner's words: "We are not to the point of development yet that requires this". No date. |
+
+Scope instructions given with the answers (2026-12-04): work on the Pi 5 only, the Alta is not
+powered; leave the HaLow radio aside for now; set up the rover's RTK on a free public base near the
+yard; bring the newly fitted accelerometer HAT into service.

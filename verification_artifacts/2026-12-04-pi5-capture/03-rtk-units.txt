@@ -1,0 +1,71 @@
+===== rtk-corrections
+# /etc/systemd/system/rtk-corrections.service
+[Unit]
+Description=NTRIP RTCM3 corrections -> GNSS receiver UART (str2str)
+After=network-online.target gpsd.service rtk-gps-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/rtk-ntrip
+# GGA uplink every 10 s from the configured position; 30 s reconnect so we
+# never trip rtk2go's anti-hammering block.
+ExecStart=/bin/sh -c 'exec /usr/bin/str2str \
+  -in "ntrip://<redacted>@${NTRIP_CASTER}:${NTRIP_PORT}/${NTRIP_MOUNT}" \
+  -out tcpcli://127.0.0.1:5016 \
+  -p <redacted> ${RTK_LON} ${RTK_HGT} -n 10000 -s 30000 -r 30000'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+===== rtk-gps-bridge
+# /etc/systemd/system/rtk-gps-bridge.service
+[Unit]
+Description=GNSS receiver UART -> TCP NMEA bridge (str2str), keeps gpsd off the tty
+Before=gpsd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://127.0.0.1:5016 -b 2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+===== gpsd
+# /usr/lib/systemd/system/gpsd.service
+[Unit]
+Description=GPS (Global Positioning System) Daemon
+Documentation=man:gpsd
+Requires=gpsd.socket
+# Needed with chrony SOCK refclock
+After=chronyd.service
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/default/gpsd
+ExecStart=/usr/sbin/gpsd $GPSD_OPTIONS $OPTIONS $DEVICES
+
+[Install]
+WantedBy=multi-user.target
+Also=gpsd.socket
+===== gpsd defaults
+# gpsd reads NMEA from the rtk-gps-bridge TCP relay, NOT the serial port.
+# (str2str owns /dev/ttyAMA0: reads NMEA out, writes NTRIP RTCM3 in.
+#  gpsd on the tty conflicts with the correction writer — don't put it back.)
+START_DAEMON="true"
+USBAUTO="false"
+DEVICES="tcp://127.0.0.1:5015"
+GPSD_OPTIONS="-n"
+===== scripts referenced
+--- /etc/default/rtk-ntrip
+Unicode text, UTF-8 text
+--- /etc/systemd/system/rtk-corrections.service
+ASCII text
+--- /etc/systemd/system/rtk-gps-bridge.service
+ASCII text
+/usr/bin/str2str
+
+ usage: str2str [-in stream] [-out stream [-out stream...]] [options]
+

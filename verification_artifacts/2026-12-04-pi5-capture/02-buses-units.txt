@@ -1,0 +1,101 @@
+== i2cdetect 1
+     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+00:                         -- -- -- -- -- -- -- -- 
+10: -- -- -- -- -- -- -- -- -- -- -- -- 1c -- -- -- 
+20: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+30: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- 
+40: -- -- -- -- -- -- 46 -- -- -- -- -- -- -- -- -- 
+50: 50 -- -- -- -- -- -- -- -- -- -- -- 5c -- -- UU 
+60: -- -- -- -- -- -- -- -- -- -- 6a -- -- -- -- -- 
+70: -- -- -- -- -- -- -- --                         
+20(dialout) 27(sudo) 1001(gpio) 1002(i2c) 1003(spi) 
+== sudo -n
+sudo_n_exit=0
+== iio
+/sys/bus/iio/devices/iio:device0 hts221
+== modules
+morse                 507904  0
+dot11ah               118784  1 morse
+crc7                   12288  1 morse
+mac80211             1101824  1 morse
+hts221_spi             12288  0
+regmap_spi             12288  1 hts221_spi
+cfg80211             1036288  4 dot11ah,brcmfmac,mac80211,morse
+hts221_i2c             12288  0
+hts221                 20480  2 hts221_i2c,hts221_spi
+industrialio_triggered_buffer    12288  1 hts221
+hailo_pci             102400  2
+industrialio          110592  3 industrialio_triggered_buffer,hts221,kfifo_buf
+regmap_i2c             12288  2 hts221_i2c,v4l2_cci
+== overlays loaded
+[    0.583059] /axi/pcie@1000120000/rp1/csi@128000: Fixed dependency cycle(s) with /axi/pcie@1000120000/rp1/i2c@80000/imx219@10
+[    0.584681] usb usb1: Manufacturer: Linux 6.12.21-morse+ xhci-hcd
+[    0.584915] usb usb2: Manufacturer: Linux 6.12.21-morse+ xhci-hcd
+[    0.585756] usb usb3: Manufacturer: Linux 6.12.21-morse+ xhci-hcd
+[    0.585922] usb usb4: Manufacturer: Linux 6.12.21-morse+ xhci-hcd
+[    0.897587] brcmstb-i2c 107d508200.i2c:  @97500hz registered in interrupt mode
+[    0.897758] brcmstb-i2c 107d508280.i2c:  @97500hz registered in interrupt mode
+[    1.091797] usb usb5: Manufacturer: Linux 6.12.21-morse+ dwc2_hsotg
+[    3.845491] systemd[1]: Expecting device sys-subsystem-net-devices-halow0.device - /sys/subsystem/net/devices/halow0...
+[    3.921815] i2c_dev: i2c /dev entries driver
+[    4.619258] rp1-cfe 1f00128000.csi: found subdevice /axi/pcie@1000120000/rp1/i2c@80000/imx219@10
+[    4.694190] hts221_i2c 1-005f: supply vdd not found, using dummy regulator
+[   11.740427] Morse Micro Dot11ah driver registration. Version 0-rel_mm6108_2_0_1_2026_Jun_11
+[   11.760467] morse micro driver registration. Version 0-rel_mm6108_2_0_1_2026_Jun_11
+[   11.760554] morse_spi spi0.0: morse_of_probe: Reading gpio pins configuration from device tree
+[   11.760560] morse_spi spi0.0: morse_of_probe: optional property power-gpios incomplete, powersave won't be supported
+[   11.760584] Resetting Morse Chip
+[   11.860916] morse_spi_find_token failed
+[   11.860924] morse_spi_cmd53_read failed
+[   11.860927] morse_spi spi0.0: spi: cmd53_read fn=1 0x00004d20:4 r=0x10050002 b=0xffffffff (ret:-71)
+[   11.860933] morse_spi spi0.0: morse_spi_reg32_read failed (errno=-71)
+[   11.860936] morse_spi spi0.0: morse_chip_cfg_set_and_validate: Failed to access HW (errno:-5)
+[   11.860940] morse_spi spi0.0: morse_chip_cfg_set_and_validate failed: -5
+[   11.860956] morse_spi_probe: probe failed (ret:-5)
+[   11.860959] morse_spi spi0.0: probe with driver morse_spi failed with error -5
+== net
+lo               UNKNOWN        <mac> <LOOPBACK,UP,LOWER_UP> 
+eth0             DOWN           <mac> <NO-CARRIER,BROADCAST,MULTICAS
+wlan0            UP             <mac> <BROADCAST,MULTICAST,UP,LOWER_
+== units
+gpsd.service                                             loaded    active   running GPS (Global Positioning System) Daemon
+halow-bringup.service                                    loaded    active   exited  Seeed WM6108 Wi-Fi HaLow bring-up (preflight + driver lo
+halow-failover.service                                   loaded    active   running Prefer HaLow when WiFi is associated but dead
+halow-lan-routes.service                                 loaded    inactive dead    Keep traffic from the HaLow lease on HaLow (source rule 
+halow-preferred-scan.service                             loaded    inactive dead    Look for the preferred Orange Pi HaLow AP while on the P
+halow-txcap.service                                      loaded    inactive dead    Set the HaLow radio TX power to 27 dBm (operator authori
+lawnberry-backend.service                                loaded    active   running LawnBerry Pi v2 Backend API Service
+lawnberry-camera.service                                 loaded    active   running LawnBerry Pi Camera Stream Service
+lawnberry-database.service                               loaded    active   exited  LawnBerry Pi v2 Database Service
+lawnberry-frontend.service                               loaded    active   running LawnBerry Pi v2 Frontend Web UI
+lawnberry-sensors.service                                loaded    active   running LawnBerry Pi v2 Sensor Manager Service
+rtk-corrections.service                                  loaded    active   running NTRIP RTCM3 corrections -> GNSS receiver UART (str2str)
+rtk-gps-bridge.service                                   loaded    active   running GNSS receiver UART -> TCP NMEA bridge (str2str), keeps g
+wifi-halow-admin.service                                 loaded    active   running Wi-Fi and Wi-Fi HaLow Administration UI
+wifi-halow-dnsmasq.service                               loaded    inactive dead    Wi-Fi HaLow access point DHCP/DNS (dnsmasq on halow0)
+wifi-halow-hostapd.service                               loaded    inactive dead    Wi-Fi HaLow access point (hostapd on halow0)
+wificommand-dnsmasq.service                              loaded    inactive dead    HaLow Command DHCP/DNS (dnsmasq on the HaLow radio)
+wificommand-hostapd.service                              loaded    inactive dead    HaLow Command access point (hostapd on the HaLow radio)
+wificommand.service                                      loaded    active   running HaLow Command Center (Wi-Fi HaLow web console on :1377)
+wpa_supplicant@halow0.service                            loaded    inactive dead    WPA supplicant daemon (interface-specific version)
+gpsd.service                                 enabled         enabled
+gpsdctl@.service                             static          -
+halow-bringup.service                        enabled         enabled
+halow-failover.service                       enabled         enabled
+halow-lan-routes.service                     static          -
+halow-preferred-scan.service                 static          -
+halow-txcap.service                          enabled         enabled
+lawnberry-backend.service                    enabled         enabled
+lawnberry-camera.service                     enabled         enabled
+lawnberry-database.service                   enabled         enabled
+lawnberry-frontend.service                   enabled         enabled
+lawnberry-health.service                     disabled        enabled
+lawnberry-sensors.service                    enabled         enabled
+rtk-corrections.service                      enabled         enabled
+rtk-gps-bridge.service                       enabled         enabled
+wifi-halow-admin.service                     enabled         enabled
+wifi-halow-dnsmasq.service                   enabled         enabled
+wifi-halow-hostapd.service                   enabled         enabled
+gpsd.socket                                  enabled         enabled
+halow-lan-routes.timer                       enabled         enabled
+halow-preferred-scan.timer                   enabled         enabled
