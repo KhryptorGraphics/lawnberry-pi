@@ -42,10 +42,10 @@ _FIX_QUALITY = {
     8: "SIMULATION",
 }
 # ASSUMED 1-sigma without a GST sentence: typical for the RTK state, not a measurement. It is
-# used only while the GGA reports RTK corrections at most RTK_MAX_CORRECTION_AGE_S old: an RTK
-# digit with stale or no corrections behind it has no accuracy at all (audit GPS-06).
+# used only while the GGA reports RTK corrections at most ``limits.yaml``
+# ``rtk_max_correction_age_s`` old (the limit the autonomy gate uses too, ``nav/fix_limits``):
+# an RTK digit with stale or no corrections behind it has no accuracy at all (audit GPS-06).
 _RTK_ACCURACY_M = {"RTK_FIXED": 0.03, "RTK_FLOAT": 0.20}
-RTK_MAX_CORRECTION_AGE_S = 30.0
 # Only these GGA qualities carry a position this machine can use: single, DGPS, RTK fixed,
 # RTK float. 0 is no fix; 3 (PPS), 6 (dead reckoning), 7 (manual), 8 (simulation) and any
 # value outside the table are no position whatever coordinates the sentence holds (GPS-07).
@@ -220,10 +220,14 @@ class EpochAssembler:
     def __init__(
         self,
         mode: GpsMode,
-        max_correction_age_s: float = RTK_MAX_CORRECTION_AGE_S,
+        max_correction_age_s: float | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._mode = mode
+        if max_correction_age_s is None:
+            from ...nav.fix_limits import rtk_max_correction_age_s
+
+            max_correction_age_s = rtk_max_correction_age_s()
         self._max_correction_age_s = max_correction_age_s
         self._clock = clock
         self._time: str | None = None
@@ -465,7 +469,6 @@ class NmeaFeed:
 
 
 __all__ = [
-    "RTK_MAX_CORRECTION_AGE_S",
     "EpochAssembler",
     "NmeaFeed",
     "gga_correction_age",

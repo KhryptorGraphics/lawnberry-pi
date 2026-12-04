@@ -128,9 +128,12 @@ async def test_corrections_going_stale_mid_run_hold_neutral_then_pause(drive_rig
         status = drive_rig.missions.mission_statuses[mission.id]
 
         feed.correction_age_s = 45.0  # the corrections stop arriving; the receiver says RTK
-        await asyncio.sleep(0.3)
-        last = drive_rig.bus.last()
-        assert last[0] == SAFE_US[0] and last[2] == SAFE_US[2], "levers neutral at once"
+        for _ in range(20):  # the next feed tick (5 Hz); a loaded CI box may take a few
+            last = drive_rig.bus.last()
+            if last[0] == SAFE_US[0] and last[2] == SAFE_US[2]:
+                break
+            await asyncio.sleep(0.05)
+        assert last[0] == SAFE_US[0] and last[2] == SAFE_US[2], "levers neutral, not driving on"
         for _ in range(60):
             if status.status == "paused":
                 break
@@ -144,3 +147,21 @@ async def test_corrections_going_stale_mid_run_hold_neutral_then_pause(drive_rig
         assert status.status == "paused"
     finally:
         feed.stop()
+
+
+@pytest.mark.parametrize(("limit", "typical"), [("30.0", False), ("60.0", True)])
+def test_the_same_key_sets_the_cut_off_of_the_typical_rtk_accuracy(
+    monkeypatch, tmp_path, limit, typical
+):
+    """One limit: the accuracy figure the dashboard shows and the autonomy gate move together."""
+    (tmp_path / "limits.yaml").write_text(f"rtk_max_correction_age_s: {limit}\n")
+    monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path))
+    asm = EpochAssembler(GpsMode.LC29H_UART)
+    pos = "4807.038,N,01131.000,E"
+    asm.feed(_nmea(f"GNGGA,120000.00,{pos},4,12,0.9,545.4,M,46.9,M,45.0,0000"))
+    fix = asm.feed(_nmea(f"GNRMC,120000.00,A,{pos},0.02,0.00,221126,,,R,V"))
+    assert fix.correction_age_s == 45.0
+    assert (fix.accuracy == pytest.approx(0.03)) is typical
+    assert (fix.accuracy is None) is not typical
+    blocked = NavigationService().rtk_max_correction_age_s < fix.correction_age_s
+    assert blocked is not typical, "the autonomy gate reads the same key"

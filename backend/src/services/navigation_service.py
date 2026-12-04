@@ -19,7 +19,7 @@ from ..models import (
     SensorData,
 )
 from ..nav.fence_limits import FenceLimits
-from ..nav.fix_limits import FixLimitsCache
+from ..nav.fix_limits import FixLimitsCache, rtk_max_correction_age_s
 from ..nav.heading_estimator import (
     HeadingConfig,
     HeadingEstimate,
@@ -142,7 +142,7 @@ class NavigationService(
         self._position_rtk: str | None = None  # rtk_status of the last fix
         # An RTK fix whose corrections are KNOWN to be older than this is a missing position
         # (fix_blocker). A reading that does not report the age is judged as before.
-        self.rtk_max_correction_age_s = float(limits.get("rtk_max_correction_age_s", 30.0))
+        self.rtk_max_correction_age_s = rtk_max_correction_age_s(limits)
         self._position_correction_age: float | None = None  # of the last fix's corrections
         self._containment = None  # nav.geofence_validator.Containment of the current run
         self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look

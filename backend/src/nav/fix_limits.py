@@ -25,6 +25,19 @@ POLICY_CACHE_S = 1.0
 # The loosest accuracy limit any source may set. This is a mower with blades: a fix worse
 # than 2 m cannot keep it on a lawn, and the old 50 m bound switched the gate off.
 MAX_ACCURACY_CAP_M = 2.0
+# ``limits.yaml`` ``rtk_max_correction_age_s`` when the file does not set it: RTK corrections
+# known to be older than this back neither the typical RTK accuracy figure (``nmea_feed``) nor
+# autonomous motion (``navigation_fix.fix_blocker``).
+RTK_MAX_CORRECTION_AGE_S = 30.0
+
+
+def rtk_max_correction_age_s(limits: dict | None = None) -> float:
+    """The one RTK correction-age limit, from ``limits`` or ``config/limits.yaml``."""
+    if limits is None:
+        from .fence_limits import load_limits
+
+        limits = load_limits()
+    return float(limits.get("rtk_max_correction_age_s", RTK_MAX_CORRECTION_AGE_S))
 
 
 @dataclass(frozen=True)
