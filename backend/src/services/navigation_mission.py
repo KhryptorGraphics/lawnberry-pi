@@ -22,7 +22,7 @@ from ..safety.estop_handler import (
     run_to_completion,
     trigger_emergency_stop,
 )
-from .navigation_obstacle import limit_speeds
+from .navigation_obstacle import MISSION_SOURCE, NAVIGATION_SOURCE, limit_speeds
 from .navigation_support import EngineNotRunning
 
 logger = logging.getLogger(__name__)
@@ -122,7 +122,7 @@ class MissionDriveMixin:
             logger.warning(
                 "Holding neutral for over %.1f s: disengaging the blade.", self.hold_blade_off_s
             )
-            await tractor.engage_blade(False, source="navigation")
+            await tractor.engage_blade(False, source=NAVIGATION_SOURCE)
         return None
 
     def _blade_now(self, tractor: Any, wanted: bool) -> bool:
@@ -341,7 +341,7 @@ class MissionDriveMixin:
         mission_id: str | None = None,
         *,
         should_continue: Callable[[], bool] | None = None,
-        source: str = "operator",
+        source: str = MISSION_SOURCE,
     ):
         """Navigate to a single waypoint and block until arrival.
 
@@ -353,7 +353,8 @@ class MissionDriveMixin:
         (``drive_caller_leg``): polled at the top of every tick, before anything is
         commanded; the first False soft-stops the platform and returns without arriving.
         Such a leg never reads the mission service and never moves the path's waypoint
-        index. ``source`` labels the tractor commands.
+        index. ``source`` labels the tractor commands: never a manual source, so the tractor's
+        chokepoint limiter caps every leg (a mission's as well as a caller's).
         """
         from ..models.tractor_control import TractorCommand
         from .mission_service import get_mission_service
@@ -527,9 +528,9 @@ class MissionDriveMixin:
                     ),
                 )
                 try:
-                    # A caller leg's commands carry its label, so the chokepoint's obstacle
-                    # limiter (non-manual sources) caps them too; a mission's are unchanged.
-                    await (tractor.apply(cmd, source=source) if caller_leg else tractor.apply(cmd))
+                    # Labelled autonomous, so the chokepoint's obstacle limiter caps the
+                    # command too, independently of the per-tick gate above.
+                    await tractor.apply(cmd, source=source)
                 except Exception as e:
                     logger.error(f"Failed to apply tractor command: {e}")
                     try:
@@ -613,9 +614,12 @@ class MissionDriveMixin:
 
             if not (ls or rs):
                 # A neutral that is refused or fails is never swallowed.
-                await levers_neutral_or_estop(tractor, "navigation")
+                await levers_neutral_or_estop(tractor, NAVIGATION_SOURCE)
                 return
-            result = await tractor.set_levers(_normalize(ls), _normalize(rs))
+            # Autonomous (missions and the AI loop): the chokepoint limiter caps it.
+            result = await tractor.set_levers(
+                _normalize(ls), _normalize(rs), source=NAVIGATION_SOURCE
+            )
             if result.get("status") != "ok":  # the caller must see a refused motion command
                 raise RuntimeError(f"Lever command not accepted: {result.get('reason')}")
             self._refresh_heading(self._clock())
