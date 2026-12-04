@@ -61,7 +61,7 @@ def _tractor_app(monkeypatch, clock, exempt=None):
     else:
         monkeypatch.setenv("GLOBAL_RATE_LIMIT_EXEMPT", exempt)
     monkeypatch.delenv("GLOBAL_RATE_LIMIT_OVERRIDES", raising=False)
-    monkeypatch.setattr(rate_limiting.time, "time", lambda: clock[0])
+    monkeypatch.setattr(rate_limiting.time, "monotonic", lambda: clock[0])
     app = create_app()
     for path in [*SAFE_PATHS, *DRIVE_PATHS, KEEPALIVE]:
         app.post(path)(lambda: {"ok": True})
@@ -170,3 +170,78 @@ def test_nav_mode_emergency_stop_is_never_rate_limited_other_modes_are(monkeypat
     # Not JSON: refused (the real stack answers 415 before the limiter's 429) and no stop.
     assert client.post(NAV_MODE, content=b"not json").status_code in (415, 429)
     assert not estop_active()
+
+
+# ---- SEC-03 / SEC3-15 M15: the client cannot choose its bucket; the table is bounded ----
+
+
+async def test_the_bucket_table_never_grows_past_its_shipped_cap_and_keeps_the_newest():
+    """M15: distinct clients, each with a bucket that is not full again, were kept for ever."""
+    from backend.src.middleware.rate_limiting import GlobalRateLimiter
+
+    cap = GlobalRateLimiter.MAX_BUCKETS
+    assert cap <= 10_000  # a bound that is small enough to mean something on a Pi
+    limiter = GlobalRateLimiter(FastAPI(), refill_rate_per_sec=0.1, burst=20)
+    peers = cap + cap // 2
+    for i in range(peers):
+        allowed, _ = await limiter._consume_token(f"peer-{i}|", 0.1, 20)
+        assert allowed
+    assert len(limiter._buckets) <= cap + 1
+    assert f"peer-{peers - 1}|" in limiter._buckets and "peer-0|" not in limiter._buckets
+
+
+def _peer_client(monkeypatch, peer: str, *, burst: str = "3") -> TestClient:
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_RATE", "0.1")
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_BURST", burst)
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_EXEMPT", "/health")
+    monkeypatch.delenv("GLOBAL_RATE_LIMIT_OVERRIDES", raising=False)
+    monkeypatch.delenv("LAWN_BERRY_TRUSTED_PROXIES", raising=False)
+    return TestClient(create_app(), client=(peer, 40000))
+
+
+def test_a_rotating_client_id_header_does_not_mint_fresh_buckets(monkeypatch):
+    """SEC-03: the bucket was keyed on the client-chosen ``X-Client-Id``."""
+    client = _peer_client(monkeypatch, "203.0.113.9")
+    codes = [
+        client.get("/ping", headers={"X-Client-Id": f"fresh-{n}"}).status_code for n in range(6)
+    ]
+    assert codes == [200, 200, 200, 429, 429, 429], codes
+
+
+def test_an_undeclared_forwarded_for_header_does_not_mint_fresh_buckets(monkeypatch):
+    client = _peer_client(monkeypatch, "127.0.0.1")
+    codes = [
+        client.get("/ping", headers={"X-Forwarded-For": f"198.51.100.{n}"}).status_code
+        for n in range(6)
+    ]
+    assert codes.count(429) == 3, codes
+
+
+def test_two_peers_do_not_share_a_bucket(monkeypatch):
+    first = _peer_client(monkeypatch, "203.0.113.9", burst="2")
+    second = TestClient(first.app, client=("203.0.113.10", 40000))
+    a = [first.get("/ping").status_code for _ in range(4)]
+    b = [second.get("/ping").status_code for _ in range(2)]
+    assert a == [200, 200, 429, 429] and b == [200, 200], (a, b)
+
+
+def test_a_global_ipv6_client_is_one_bucket_per_64(monkeypatch):
+    first = _peer_client(monkeypatch, "2606:4700:4700:1::9", burst="2")
+    rotated = TestClient(first.app, client=("2606:4700:4700:1::a", 40000))
+    assert [first.get("/ping").status_code for _ in range(2)] == [200, 200]
+    assert rotated.get("/ping").status_code == 429
+
+
+def test_the_estop_exemption_holds_under_a_root_path(monkeypatch):
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_RATE", "0.1")
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_BURST", "1")
+    app = FastAPI()
+    register_global_rate_limiter(app)
+
+    @app.post("/api/v2/tractor/emergency-stop")
+    def stop():
+        return {"stopped": True}
+
+    client = TestClient(app, root_path="/lawnberry")
+    codes = [client.post("/lawnberry/api/v2/tractor/emergency-stop").status_code for _ in range(5)]
+    assert codes == [200] * 5
