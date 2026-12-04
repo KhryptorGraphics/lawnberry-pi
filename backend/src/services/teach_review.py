@@ -1,4 +1,5 @@
-"""Turn a recorded track into reviewed geometry and a list of problems. Pure: no I/O.
+"""Turn a recorded track into reviewed geometry and a list of problems. No I/O, apart
+from reading the fence limits for the start margin when the caller does not give it.
 
 ``review_track`` is what ``POST /api/v2/teach/recordings/{id}/review`` returns and
 what a save re-runs before it writes anything. A blocking problem refuses the save.
@@ -10,8 +11,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..nav.fence_limits import MAX_SPEED_MPS, FenceLimits
+from ..nav.path_clearance import closest_approach
 from . import teach_geometry as geo
 from .teach_geometry import LatLon
+from .teach_store import PATH_WAYPOINT_SPEED
 
 Ring = Sequence[LatLon]
 
@@ -45,6 +49,36 @@ def _problem(code: str, message: str, where: LatLon | None = None, blocking: boo
         "where": None if where is None else [where[0], where[1]],
         "blocking": blocking,
     }
+
+
+def path_start_margin_m() -> float:
+    """The margin the mission start check applies to a taught path's legs: the fence
+    margin at the speed a taught path is driven at (``nav/fence_limits.py``)."""
+    return FenceLimits.load().margin_at(PATH_WAYPOINT_SPEED / 100.0 * MAX_SPEED_MPS)
+
+
+def _margin_warnings(
+    points: list[LatLon], boundaries: Sequence[Ring], exclusions: Sequence[Ring], margin_m: float
+) -> list[dict]:
+    """Non-blocking: a path inside the start margin saves, and every start is refused."""
+    edge, zone = closest_approach(points, boundaries, exclusions)
+    warnings = []
+    for code, what, near in (
+        ("near_boundary", "the edge of the mowing boundary", edge),
+        ("near_exclusion", "an exclusion zone", zone),
+    ):
+        if near is not None and near.distance_m < margin_m:
+            warnings.append(
+                _problem(
+                    code,
+                    f"The path comes {near.distance_m:.2f} m from {what}. A mission start "
+                    f"refuses a leg within {margin_m:.1f} m of it, so a mission on this "
+                    "path will be refused. Record it further from the edge.",
+                    near.where,
+                    blocking=False,
+                )
+            )
+    return warnings
 
 
 def _containment_problems(
@@ -127,6 +161,7 @@ def review_track(
     exclusions: Sequence[Ring] = (),
     map_error: str | None = None,
     limits: ReviewLimits | None = None,
+    start_margin_m: float | None = None,
 ) -> dict[str, Any]:
     """Outliers out, simplify, measure, and list everything that is wrong.
 
@@ -139,6 +174,8 @@ def review_track(
         boundaries, exclusions: rings (lat, lon) of the saved map, for containment.
         map_error: why the saved map could not be read, if it could not.
         limits: thresholds; the defaults when omitted.
+        start_margin_m: a path closer than this to the boundary's edge or an exclusion
+            zone gets a non-blocking warning; default ``path_start_margin_m()``.
 
     Returns:
         The review dict of the contract. ``can_save`` is true when no problem is blocking.
@@ -258,9 +295,13 @@ def review_track(
                 )
             )
 
-    problems.extend(_containment_problems(kind, points, boundaries, exclusions, map_error))
+    contained = _containment_problems(kind, points, boundaries, exclusions, map_error)
+    problems.extend(contained)
+    if kind == "path" and boundaries and not contained:  # outside or through: already said
+        margin = path_start_margin_m() if start_margin_m is None else start_margin_m
+        problems.extend(_margin_warnings(points, boundaries, exclusions, margin))
     result["can_save"] = not any(p["blocking"] for p in problems)
     return result
 
 
-__all__ = ["ReviewLimits", "TrackPoint", "review_track"]
+__all__ = ["ReviewLimits", "TrackPoint", "path_start_margin_m", "review_track"]
