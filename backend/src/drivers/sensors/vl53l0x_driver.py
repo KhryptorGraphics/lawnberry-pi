@@ -49,6 +49,9 @@ class VL53L0XDriver(HardwareDriver):
         super().__init__(config=config)
         self.sensor_side = sensor_side
         self._last_distance_mm: int | None = None
+        # False when the last read failed and ``read_distance_mm`` handed back the previous
+        # value: a replay, not a measurement (the obstacle stop must not take it as one).
+        self.last_read_ok = False
         self._last_read_ts: float | None = None
         # The age of the last read is measured on the monotonic clock: a wall-clock step
         # (NTP, chrony) must not make a dead sensor look fresh (audit SAF-05).
@@ -167,6 +170,7 @@ class VL53L0XDriver(HardwareDriver):
             self._last_distance_mm = simulated
             self._last_read_ts = time.time()
             self._last_read_mono = time.monotonic()
+            self.last_read_ok = True
             return simulated
 
         # Real hardware path
@@ -204,11 +208,12 @@ class VL53L0XDriver(HardwareDriver):
             self._last_read_ts = time.time()
             self._last_read_mono = time.monotonic()
             self._fail_count = 0
+            self.last_read_ok = True
             return distance
 
-        # No driver or read failed; keep previous value to avoid churn
-        self._last_read_ts = time.time()
-        self._last_read_mono = time.monotonic()
+        # No driver or read failed: the previous value is handed back to avoid churn, but it
+        # is not a new measurement, so its read time is not renewed (audit SAF-05).
+        self.last_read_ok = False
         self._fail_count += 1
         # If repeated failures and not in SIM, try to reinitialize backend in the background
         await _reinit_if_needed(self)

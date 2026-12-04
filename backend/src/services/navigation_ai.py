@@ -13,6 +13,7 @@ from ..models import (
     NavigationMode,
 )
 from ..nav.location_features import CoverageMap
+from .navigation_obstacle import limit_speeds
 
 logger = logging.getLogger(__name__)
 
@@ -340,6 +341,13 @@ class AiDriveMixin:
         # (authorisation, the model's own safety override) never wait for it.
         if not await self._ai_may_drive():
             return False
+        # The obstacle stop (an attached guard): a hold applies nothing, blade off and levers
+        # neutral; otherwise the forward lever demand is capped below.
+        obstacle = self.obstacle_gate()
+        if obstacle.hold:
+            await self._obstacle_stand_down(obstacle)
+            return False
+        self._obstacle_released()
 
         if tractor.enabled:
             # Zero-turn mower: twin drive levers + blade PTO. Interlocks (engine
@@ -350,6 +358,9 @@ class AiDriveMixin:
             # of clamping, and assignment isn't re-validated, so clamp by hand.
             cmd.left_lever = max(-1.0, min(1.0, cmd.left_lever * scale))
             cmd.right_lever = max(-1.0, min(1.0, cmd.right_lever * scale))
+            cmd.left_lever, cmd.right_lever = limit_speeds(
+                cmd.left_lever, cmd.right_lever, obstacle.lever_cap
+            )
             cmd.blade_engaged = self._blade_now(tractor, cmd.blade_engaged)
             await tractor.apply(cmd)
             return True
@@ -359,6 +370,7 @@ class AiDriveMixin:
         scale = self.navigation_state.target_velocity
         left_speed = motor_commands["left_speed"] * scale
         right_speed = motor_commands["right_speed"] * scale
+        left_speed, right_speed = limit_speeds(left_speed, right_speed, obstacle.cap_mps)
 
         await self.set_speed(left_speed, right_speed)
 

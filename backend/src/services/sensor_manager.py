@@ -266,6 +266,14 @@ class IMUSensorInterface:
         return reading
 
 
+def _tof_range_status(driver: Any, distance_mm: Any) -> str:
+    """``valid`` for a fresh distance, ``stale`` for the previous value a failed read handed
+    back (still shown, never trusted by the obstacle stop), ``unknown`` for no distance."""
+    if not distance_mm:
+        return "unknown"
+    return "stale" if getattr(driver, "last_read_ok", True) is False else "valid"
+
+
 class ToFSensorInterface:
     """VL53L0X Time-of-Flight sensor interface"""
 
@@ -334,13 +342,13 @@ class ToFSensorInterface:
                 left_reading = TofReading(
                     distance=float(dl) if dl is not None else None,
                     signal_strength=None,
-                    range_status="valid" if dl else "unknown",
+                    range_status=_tof_range_status(self._left, dl),
                     sensor_side="left",
                 )
                 right_reading = TofReading(
                     distance=float(dr) if dr is not None else None,
                     signal_strength=None,
-                    range_status="valid" if dr else "unknown",
+                    range_status=_tof_range_status(self._right, dr),
                     sensor_side="right",
                 )
                 self.left_reading = left_reading
