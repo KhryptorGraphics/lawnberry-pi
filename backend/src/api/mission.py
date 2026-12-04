@@ -1,3 +1,7 @@
+"""Mission API: create, start, pause, resume, abort, list and report status of missions under
+/api/v2/missions.
+"""
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 

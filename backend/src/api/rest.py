@@ -1,3 +1,7 @@
+"""Core REST router mounted at /api/v2: map zones and locations, emergency stop, documentation
+listing and bundles, and verification artifacts.
+"""
+
 import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import JSONResponse, PlainTextResponse

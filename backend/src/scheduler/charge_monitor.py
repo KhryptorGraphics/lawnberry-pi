@@ -1,3 +1,7 @@
+"""Charge monitor: decides from battery state of charge whether the mower should return to its
+charging station.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Callable

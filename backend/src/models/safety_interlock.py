@@ -1,3 +1,5 @@
+"""Pydantic model and enums describing a safety interlock, its type and its state."""
+
 from __future__ import annotations
 
 from enum import StrEnum

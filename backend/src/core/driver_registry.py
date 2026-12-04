@@ -1,3 +1,7 @@
+"""Driver registry: builds driver instances from config/hardware.yaml (mocks in SIM_MODE) and
+supports marking drivers failed and restarting them.
+"""
+
 from __future__ import annotations
 
 import os

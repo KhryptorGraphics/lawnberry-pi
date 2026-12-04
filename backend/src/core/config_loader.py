@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Configuration loader for hardware and safety limits (T003).
 
 Loads YAML from config/hardware.yaml and config/limits.yaml, validates via
@@ -14,6 +12,8 @@ unreadable or empty file raises :class:`ConfigFileError` instead of silently bec
 built-in defaults, which are not the shipped limits. In ``SIM_MODE`` the defaults are used,
 with a WARNING. A file that exists but cannot be read or parsed is an error in every mode.
 """
+
+from __future__ import annotations
 
 import logging  # noqa: E402
 import os  # noqa: E402

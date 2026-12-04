@@ -1,3 +1,5 @@
+"""Health API: liveness endpoints at /health, /healthz and /api/v2/health via HealthService."""
+
 from fastapi import APIRouter
 
 from ..core.health import HealthService

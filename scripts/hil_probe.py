@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-
 """Hardware-in-the-Loop probe script (HIL) (T122).
 
 Collects safety and system health snapshots periodically and writes CSV.
@@ -10,6 +8,8 @@ Guard rails:
 - REAL_HW only when REAL_HW=1
 - Will never enable motors or blades; RUN_ENABLE must be 1 to allow any actuation (not used)
 """
+
+from __future__ import annotations
 
 import argparse  # noqa: E402
 import csv  # noqa: E402

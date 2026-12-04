@@ -1,3 +1,7 @@
+"""Maintenance router: system self-test, liveness/readiness probes, system timezone, and IMU
+calibration.
+"""
+
 import logging
 import time
 from typing import Any

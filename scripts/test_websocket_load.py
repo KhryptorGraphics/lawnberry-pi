@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Manual check: subscribes to telemetry.power on the backend WebSocket and prints the first few
+power frames.
+"""
+
 import asyncio
 import json
 

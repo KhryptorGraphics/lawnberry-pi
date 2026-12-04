@@ -1,3 +1,7 @@
+"""Navigation API: waypoint, mode and status endpoints under /api/v2/nav, plus simulation-only GPS
+and geofence injection under /api/v2/debug.
+"""
+
 from __future__ import annotations
 # ruff: noqa: I001
 

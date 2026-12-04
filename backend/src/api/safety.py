@@ -1,3 +1,7 @@
+"""Safety API: clears a latched emergency stop via /control/emergency_clear, with audit logging and
+a blade-hold check.
+"""
+
 from __future__ import annotations
 
 import logging

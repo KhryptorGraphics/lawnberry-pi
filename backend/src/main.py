@@ -1,3 +1,7 @@
+"""FastAPI application entrypoint: builds the app, mounts the API routers and middleware, and runs
+service startup and shutdown in the lifespan handler.
+"""
+
 import asyncio
 import logging
 import os
