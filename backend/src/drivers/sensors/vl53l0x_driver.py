@@ -103,7 +103,7 @@ class VL53L0XDriver(HardwareDriver):
         higher layers can proceed while we gracefully no-op on reads.
         """
         self.initialized = True
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             return
 
         # Try Adafruit CircuitPython backend first (most common on Pi via Blinka)
@@ -119,9 +119,7 @@ class VL53L0XDriver(HardwareDriver):
 
     async def stop(self) -> None:  # noqa: D401
         self.running = False
-        if self._driver is not None and not (
-            is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
-        ):
+        if self._driver is not None and not is_simulation_mode():
             try:
                 stop_fn = getattr(self._driver, "stop_ranging", None)
                 if callable(stop_fn):
@@ -160,7 +158,7 @@ class VL53L0XDriver(HardwareDriver):
         if not self.initialized:
             return None
 
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             from ...core.globals import _debug_overrides
 
             injected = _debug_overrides.get(f"tof_{self.sensor_side}_distance_m")
@@ -471,7 +469,7 @@ async def _reinit_if_needed(self: VL53L0XDriver) -> None:
 
     Avoids tight loops by spacing attempts at least 2 seconds apart.
     """
-    if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+    if is_simulation_mode():
         return
     now = time.monotonic()  # the spacing must survive a wall-clock step
     # Only try after a few consecutive failures

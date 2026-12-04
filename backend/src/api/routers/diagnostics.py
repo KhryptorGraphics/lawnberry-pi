@@ -25,6 +25,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ...core.log_redaction import redact_text
+from ...core.simulation import is_simulation_mode
 from ...safety.estop_handler import estop_active, latch_reason
 
 router = APIRouter()
@@ -277,7 +278,7 @@ def _backend_block(request: Request) -> dict[str, Any]:
         "commit": sha,
         "uptime_s": uptime,
         "uptime_source": uptime_source,
-        "sim_mode": os.getenv("SIM_MODE", "0") in ("1", "true", "True"),
+        "sim_mode": is_simulation_mode(),
         "pid": os.getpid(),
         "python": platform.python_version(),
     }

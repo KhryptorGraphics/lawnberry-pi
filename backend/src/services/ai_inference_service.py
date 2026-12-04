@@ -149,7 +149,7 @@ class AIInferenceService(HardwareDriver):
 
     async def initialize(self) -> None:
         """Initialize the AI inference service."""
-        is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
+        is_simulation_mode()
 
         # Check if VLA model exists
         model_path = self.config.get("model_path") or self.default_model_path()

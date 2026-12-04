@@ -8,11 +8,11 @@ reading can be trusted.
 import asyncio
 import logging
 import math
-import os
 import time
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.simulation import is_simulation_mode
 from ..core.system_metrics import uptime_seconds
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ class TelemetryMixin:
 
         Safe on CI: imports and hardware init are lazy and wrapped in try/except.
         """
-        sim_mode = os.getenv("SIM_MODE", "0") != "0"
+        sim_mode = is_simulation_mode()
 
         manager: Any | None = None
         try:

@@ -120,7 +120,7 @@ class GPSDriver(HardwareDriver):
 
     async def initialize(self) -> None:  # noqa: D401
         # In SIM_MODE, we don't touch hardware
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             self.initialized = True
             return
         # Lazy import serial only when needed
@@ -154,7 +154,7 @@ class GPSDriver(HardwareDriver):
             "running": self.running,
             "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
             "fix": self.fix_status(),
-            "simulation": is_simulation_mode() or os.environ.get("SIM_MODE") == "1",
+            "simulation": is_simulation_mode(),
         }
 
     def _diag(self, reason: str, message: str) -> None:
@@ -182,7 +182,7 @@ class GPSDriver(HardwareDriver):
         if not self.initialized:
             return None
 
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             # Deterministic walking pattern near Googleplex-like coords
             base_lat = 37.4220
             base_lon = -122.0841
@@ -232,7 +232,7 @@ class GPSDriver(HardwareDriver):
 
     def fix_status(self) -> dict[str, Any]:
         """Whether there is a current fix: fresh / stale / unavailable, with its age."""
-        if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
+        if is_simulation_mode():
             return {"state": "simulated", "age_s": 0.0, "stale": False}
         reading, age = self._feed.snapshot() if self._feed is not None else (None, None)
         if reading is None or age is None:

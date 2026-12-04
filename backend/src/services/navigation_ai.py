@@ -5,10 +5,10 @@ Moved unchanged out of ``navigation_service.py``; the methods run on NavigationS
 
 import asyncio
 import logging
-import os
 import time
 from datetime import UTC, datetime
 
+from ..core.simulation import is_simulation_mode
 from ..models import (
     NavigationMode,
 )
@@ -79,7 +79,7 @@ class AiDriveMixin:
 
         # Safety: never drive real motors from placeholder/simulated inference.
         # On hardware, require a real VLA model to be loaded before autonomy.
-        sim_mode = os.getenv("SIM_MODE", "0") != "0"
+        sim_mode = is_simulation_mode()
         if not sim_mode and not getattr(ai_service, "_model_loaded", False):
             logger.error(
                 "Refusing AI navigation: no VLA model loaded (would drive motors "

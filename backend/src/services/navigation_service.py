@@ -5,12 +5,12 @@ Path planning, navigation, and sensor fusion with safety constraints
 
 import asyncio
 import logging
-import os
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
+from ..core.simulation import is_simulation_mode
 from ..models import (
     NavigationMode,
     NavigationState,
@@ -234,7 +234,7 @@ class NavigationService(
 
         self.navigation_state.target_velocity = 0.0
         tractor = get_tractor_service()
-        if not tractor.enabled and os.getenv("SIM_MODE", "0") == "1":
+        if not tractor.enabled and is_simulation_mode():
             self.navigation_state.velocity = 0.0  # SIM reflects the commanded speed
         if not (tractor.enabled or tractor.initialized):
             return  # outputs never brought up: nothing to write (as the shutdown park)

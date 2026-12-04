@@ -20,6 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from ..core.context import sanitize_correlation_id, set_correlation_id
+from ..core.simulation import is_simulation_mode
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):
@@ -99,7 +100,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         header_client = request.headers.get("X-Client-Id")
         if header_client:
             return header_client
-        if os.getenv("SIM_MODE", "0") == "1":
+        if is_simulation_mode():
             return f"sim:{uuid.uuid4().hex}"
         client = request.client
         if client:

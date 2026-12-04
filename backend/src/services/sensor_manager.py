@@ -6,7 +6,6 @@ Hardware sensor interfaces with I2C/UART coordination and validation
 import asyncio
 import logging
 import math
-import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -38,7 +37,7 @@ IMU_FIRST_SAMPLE_WAIT_S = 1.0  # start-up only: how long to wait for the IMU's f
 
 
 def _sim() -> bool:
-    return is_simulation_mode() or os.environ.get("SIM_MODE") == "1"
+    return is_simulation_mode()
 
 
 def _i2c_ack(bus: int | None, addresses: list[int]) -> bool:

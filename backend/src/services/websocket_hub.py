@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
 
+from ..core.simulation import is_simulation_mode
 from ..core.ws_policy import SEND_TIMEOUT_S
 from ..models.hardware_config import GPSType
 from ..models.sensor_data import GpsMode
@@ -183,7 +184,7 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
         """Start the NTRIP client when hardware requests RTK corrections."""
         if self._ntrip_forwarder is not None:
             return
-        if os.getenv("SIM_MODE", "0") == "1":
+        if is_simulation_mode():
             return
         forwarder = NtripForwarder.from_environment(gps_mode=gps_mode)
         if forwarder is None:
