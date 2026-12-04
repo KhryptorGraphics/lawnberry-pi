@@ -95,6 +95,7 @@ class AiDriveMixin:
 
         self.navigation_state.navigation_mode = NavigationMode.AI
         self.navigation_state.target_velocity = 0.6  # Default AI velocity
+        self._ai_velocity = 0.6
         self.navigation_state.operation_start_time = datetime.now(UTC)
 
         # Establish the local frame (yard datum) and a fresh coverage map for
@@ -156,6 +157,13 @@ class AiDriveMixin:
                         self.halt_for_estop()
                         continue
                     drive = await self._ai_may_drive()  # also on ticks with no frame
+                    if drive:
+                        # The obstacle stop: a hold drives nothing and runs no inference, and
+                        # (like a fix-gate hold) it is not the model going silent.
+                        obstacle = self.obstacle_gate()
+                        if obstacle.hold:
+                            await self._obstacle_stand_down(obstacle)
+                            drive = False
                     frame = await recorder.capture_frame() if drive else None
                     if frame is not None:
                         snapshot = self._coverage.snapshot() if self._coverage is not None else None
@@ -181,7 +189,10 @@ class AiDriveMixin:
                 if applied:
                     self._ai_idle_since = None
                 else:
-                    await self._ai_no_fresh_prediction(held_by_gate=not drive)
+                    # A hold that began between the loop's check and apply_ai_prediction's
+                    # own (the guard stood the run down) counts as a hold too.
+                    held = not drive or self._obstacle_stood_down
+                    await self._ai_no_fresh_prediction(held_by_gate=held)
 
                 elapsed = time.perf_counter() - loop_start
                 await asyncio.sleep(max(0.0, interval - elapsed))
@@ -196,10 +207,12 @@ class AiDriveMixin:
         """A tick that applied no fresh prediction: neutral levers now, and AI mode ends
         when such ticks have run for ``ai_no_prediction_stop_s``.
 
-        A hold by the fix gate is not counted: it has its own grace and blade rule
-        (``_ai_may_drive``). Ending AI mode cancels this loop, whose ``finally`` is the
-        safe stop: levers neutral, PTO off, throttle idle. Starting again is the
-        operator's act; ``ai_stop_reason`` (in the navigation status) says why it ended.
+        A hold by the fix gate or the obstacle stop is not counted and restarts the count
+        when it ends: the fix gate has its own grace and blade rule (``_ai_may_drive``), an
+        obstacle hold lasts as long as the obstacle (blade off, levers neutral). Ending AI
+        mode cancels this loop, whose ``finally`` is the safe stop: levers neutral, PTO off,
+        throttle idle. Starting again is the operator's act; ``ai_stop_reason`` (in the
+        navigation status) says why it ended.
         """
         await self._stop_platform()
         now = self._clock()
@@ -243,6 +256,13 @@ class AiDriveMixin:
         # breach latches the E-stop, which cancels this loop.
         return not await self._geofence_breach()
 
+    def _ai_scale(self) -> float:
+        """The speed the AI run was started with (``target_velocity`` for a rig that set the
+        mode by hand): a hold's neutral must not leave the run driving at 0."""
+        if self._ai_velocity is not None:
+            return self._ai_velocity
+        return self.navigation_state.target_velocity or 0.0
+
     def halt_for_estop(self) -> None:
         """Cancel the AI drive loop; called synchronously from the E-stop latch.
 
@@ -253,6 +273,7 @@ class AiDriveMixin:
         if self.navigation_state.navigation_mode in (NavigationMode.AI, NavigationMode.AI_ASSISTED):
             self.navigation_state.navigation_mode = NavigationMode.MANUAL
             self.navigation_state.target_velocity = 0.0
+            self._ai_velocity = None
         if self._ai_task is not None and not self._ai_task.done():
             self._ai_task.cancel()
 
@@ -267,6 +288,7 @@ class AiDriveMixin:
         # Flip mode first so the loop's while-condition exits, then cancel it.
         self.navigation_state.navigation_mode = NavigationMode.MANUAL
         self.navigation_state.target_velocity = 0.0
+        self._ai_velocity = None
 
         if self._ai_task is not None:
             self._ai_task.cancel()
@@ -353,7 +375,7 @@ class AiDriveMixin:
             # Zero-turn mower: twin drive levers + blade PTO. Interlocks (engine
             # running, authorized) in the service gate actual motion.
             cmd = prediction.to_tractor_command()
-            scale = self.navigation_state.target_velocity
+            scale = self._ai_scale()
             # TractorCommand's ge=/le= fields reject out-of-range values instead
             # of clamping, and assignment isn't re-validated, so clamp by hand.
             cmd.left_lever = max(-1.0, min(1.0, cmd.left_lever * scale))
@@ -367,7 +389,7 @@ class AiDriveMixin:
 
         # Differential-drive path: convert prediction to left/right motor speeds.
         motor_commands = prediction.to_motor_commands()
-        scale = self.navigation_state.target_velocity
+        scale = self._ai_scale()
         left_speed = motor_commands["left_speed"] * scale
         right_speed = motor_commands["right_speed"] * scale
         left_speed, right_speed = limit_speeds(left_speed, right_speed, obstacle.cap_mps)
