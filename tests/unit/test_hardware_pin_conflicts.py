@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -93,33 +92,95 @@ def test_the_waiver_is_exact(checker, entry):
     assert known == {} and remaining == PIN_32 and len(bad) == 1
 
 
-def _ina_step() -> str:
-    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["manifest-check"]["steps"]
-    run = next(s["run"] for s in steps if "INA3221" in s.get("name", ""))
-    lines = run.splitlines()
-    assert lines[0].startswith("python3 - <<") and lines[-1].strip() == "PY"
-    return textwrap.dedent("\n".join(lines[1:-1]))
+# The INA3221 channel step of hardware-guard.yml is exercised by
+# tests/unit/test_hardware_guard_workflow.py, which runs the workflow's own steps.
 
 
-def _run_ina_step(tmp_path, channels) -> subprocess.CompletedProcess:
-    (tmp_path / "spec").mkdir(exist_ok=True)
-    spec = {"power": {"monitoring": {"ina3221": {"channels": channels}}}}
-    (tmp_path / "spec" / "hardware.yaml").write_text(yaml.safe_dump(spec))
-    return subprocess.run([sys.executable, "-c", _ina_step()], cwd=tmp_path, capture_output=True)
+# ---- values are validated before anything is compared ------------------------------------
 
 
-def test_the_ina3221_step_passes_on_the_current_spec():
-    done = subprocess.run([sys.executable, "-c", _ina_step()], cwd=ROOT, capture_output=True)
-    assert done.returncode == 0, done.stderr.decode()
+def _tractor() -> dict:
+    return yaml.safe_load((ROOT / "config" / "tractor.yaml").read_text())
 
 
-def test_the_ina3221_step_fails_when_the_battery_is_not_on_channel_3(tmp_path):
-    good = {
-        "channel_1": {"name": "Unused"},
-        "channel_2": {"name": "Unused"},
-        "channel_3": {"name": "Battery"},
-    }
-    assert _run_ina_step(tmp_path, good).returncode == 0
-    swapped = {**good, "channel_1": {"name": "Battery"}, "channel_3": {"name": "Unused"}}
-    done = _run_ina_step(tmp_path, swapped)  # the old grep step passed on this
-    assert done.returncode != 0 and b"INA3221 channel mapping" in done.stderr
+def _hwcfg() -> dict:
+    return yaml.safe_load((ROOT / "config" / "hardware.yaml").read_text())
+
+
+def test_the_shipped_files_are_valid_and_agree(checker, hardware):
+    assert checker.validate(hardware, _tractor()) == []
+    assert checker.cross_check_hardware_config(hardware, _hwcfg()) == []
+
+
+@pytest.mark.parametrize("gpio", [0, 1, 28, -1, "5", True, 4.0])
+def test_a_relay_gpio_that_cannot_be_a_usable_header_gpio_is_refused(checker, hardware, gpio):
+    tractor = {**_tractor(), "relays": {"starter": {"gpio": gpio}}}
+    assert any("relays.starter.gpio" in p for p in checker.validate(hardware, tractor))
+
+
+def test_a_registry_row_whose_pin_and_gpio_disagree_is_refused(checker, hardware):
+    rows = [dict(row) for row in hardware["pins"]["gpio_used"]]
+    rows[0]["gpio"] = 24  # ToF Left Shutdown is header pin 15 = GPIO22
+    bad = {**hardware, "pins": {**hardware["pins"], "gpio_used": rows}}
+    assert any("header pin 15 is GPIO22" in p for p in checker.validate(bad, _tractor()))
+
+
+@pytest.mark.parametrize(
+    "actuators",
+    [
+        {"left_lever": {"channel": 0}, "right_lever": {"channel": 0}},
+        {"left_lever": {"channel": 16}},
+        {"left_lever": {"channel": None}},
+    ],
+)
+def test_a_pca9685_channel_out_of_range_or_shared_is_refused(checker, hardware, actuators):
+    assert checker.validate(hardware, {**_tractor(), "actuators": actuators})
+
+
+def test_a_missing_pca9685_address_is_the_default_0x40_and_collides_with_the_ina3221(
+    checker, hardware
+):
+    tractor = _tractor()
+    tractor["pca9685"] = {k: v for k, v in tractor["pca9685"].items() if k != "address"}
+    conflicts = checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor))
+    assert "config/tractor.yaml pca9685.address" in conflicts["bus1:0x40"]
+
+
+def test_i2c_addresses_conflict_only_on_the_same_bus(checker, hardware):
+    tractor = _tractor()
+    tractor["pca9685"] = {**tractor["pca9685"], "address": 0x40, "bus": 3}
+    assert checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor)) == {}
+    tractor["pca9685"]["bus"] = 1
+    assert checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor))
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "needle"),
+    [
+        ("left_address", 0x2A, "VL53L0X Left at 0x29"),
+        ("right_shutdown_gpio", 24, "ToF Right Shutdown on GPIO 23"),
+        ("bus", 3, "sensors.tof_config.bus=3"),
+    ],
+)
+def test_config_hardware_yaml_must_agree_with_the_registry(checker, hardware, key, value, needle):
+    hwcfg = _hwcfg()
+    assert checker.cross_check_hardware_config(hardware, hwcfg) == []
+    hwcfg["sensors"]["tof_config"] = {**hwcfg["sensors"]["tof_config"], key: value}
+    problems = checker.cross_check_hardware_config(hardware, hwcfg)
+    assert any(needle in p for p in problems), problems
+
+
+def test_an_invalid_value_fails_the_script_before_any_comparison(checker, monkeypatch, capsys):
+    monkeypatch.setattr(checker, "_load_yaml", _bad_loader(checker._load_yaml))
+    assert checker.main() == 1
+    assert "INVALID VALUES" in capsys.readouterr().err
+
+
+def _bad_loader(real):
+    def load(path):
+        data = real(path)
+        if path.name == "tractor.yaml":
+            data = {**data, "relays": {"starter": {"gpio": 1}}}
+        return data
+
+    return load

@@ -69,6 +69,64 @@ os.environ.setdefault("AUTH_LOCKOUT_FAILURES", "1000")
 os.environ.setdefault("AUTH_LOCKOUT_SECONDS", "0")
 
 
+# ---- process-wide state that one test must not leave for the next ----------------------------
+# `auth_service` (backend/src/services/auth_service.py, the facade the auth-level unit tests use)
+# counts failed logins per user in `_failed_attempts`; five failures lock the user out ("Too many
+# attempts"), so test_password_authentication_* failed whenever the tests that fail logins ran
+# before them (found with scripts/run_tests_shuffled.py, which is how to check this still holds).
+#
+# Only modules the test run has already imported are touched: a reset must not import the
+# backend for a test that never uses it. tests/unit/test_conftest_isolation.py proves the reset
+# and fails when the facade grows state this does not reset.
+def reset_shared_backend_state() -> None:
+    """Put the auth facade's counters and sessions back to their start."""
+    auth = sys.modules.get("backend.src.services.auth_service")
+    if auth is not None:
+        facade = auth.auth_service
+        facade._failed_attempts.clear()
+        facade.active_sessions.clear()
+        facade._invalidated_session_ids.clear()
+        facade._initialized = False
+        facade.config = auth.AuthSecurityConfig()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shared_backend_state():
+    reset_shared_backend_state()
+
+
+def _clear_network_budgets() -> None:
+    """Empty the global limiter's buckets and refill the WebSocket handshake budget.
+
+    Every test client is the same peer, so one test's requests and handshakes must not spend the
+    next one's budget (a route's own tests drain its bucket and the next test gets a 429). Only
+    modules the run has already imported are touched.
+    """
+    policy = sys.modules.get("backend.src.core.ws_policy")
+    if policy is not None:
+        policy.ws_registry.reset_budgets()
+    main = sys.modules.get("backend.src.main")
+    layer = getattr(getattr(main, "app", None), "middleware_stack", None)
+    for _ in range(64):  # the middleware stack is a linked chain: walk it, bounded
+        if layer is None:
+            return
+        buckets = getattr(layer, "_buckets", None)
+        if type(layer).__name__ == "GlobalRateLimiter" and isinstance(buckets, dict):
+            buckets.clear()
+        layer = getattr(layer, "app", None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_network_budgets():
+    _clear_network_budgets()
+
+
+@pytest.fixture
+def reset_shared_state():
+    """The reset the autouse fixture above runs, for a test that wants to call it itself."""
+    return reset_shared_backend_state
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create an instance of the default event loop for the test session."""
@@ -119,6 +177,9 @@ def _reset_estop_latch(_estop_latch_store):
 
     def _reset():
         estop_handler.unlatch_estop()
+        estop_handler._pending_edge = None  # F15: an edge the latch writer could not take
+        estop_handler._persist_error = None  # F15: why the last latch write did not land
+        estop_handler._persist_future = None
         triggers = get_safety_trigger_manager()
         triggers._active.clear()
         triggers._sync_robot_state()  # RobotState.active_interlocks is process-global too

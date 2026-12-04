@@ -1,4 +1,9 @@
-"""Integration test for map cost adaptive use and OSM fallback."""
+"""Integration tests for the map provider settings.
+
+The adaptive-throttling, cost-threshold, tile-caching, key-validation and provider-performance
+placeholders were deleted: no code implements them (the tile service went with the alignment
+line), so they could only skip or fail by design.
+"""
 
 import httpx
 import pytest
@@ -19,19 +24,7 @@ async def test_open_aerial_imagery_is_the_default_provider(tmp_path, monkeypatch
         maps = response.json()
         assert maps["provider"] == "osm", "Open imagery should be the default provider"
         assert maps["style"] == "satellite", "Maps should open on aerial imagery"
-        assert maps["api_key"] is None and maps["bypass_external"] is False
-
-
-@pytest.mark.asyncio
-async def test_adaptive_map_usage_throttling():
-    """Test that map usage is adaptively throttled to control costs."""
-    # This test verifies FR-010 adaptive map usage:
-    # 1. Map tile requests are throttled based on usage
-    # 2. Update frequency is reduced when cost thresholds approached
-    # 3. Caching is used to minimize API calls
-
-    # This is a contract test - implementation will come later
-    pytest.skip("Adaptive map usage throttling not yet implemented - TDD test")
+        assert maps["api_key"]["configured"] is False and maps["bypass_external"] is False
 
 
 @pytest.mark.asyncio
@@ -60,31 +53,6 @@ async def test_osm_fallback_when_google_unavailable():
         updated_settings = verify_response.json()
         ui_settings = updated_settings.get("ui", {})
         assert ui_settings.get("map_provider") == "osm"
-
-
-@pytest.mark.asyncio
-async def test_map_cost_threshold_monitoring():
-    """Test that map API costs are monitored against thresholds."""
-    # This test verifies that:
-    # 1. Map API usage is tracked
-    # 2. Cost estimates are calculated
-    # 3. Thresholds trigger adaptive behavior
-    # 4. Usage metrics are available for monitoring
-
-    pytest.fail("Map cost monitoring not yet implemented")
-
-
-@pytest.mark.asyncio
-async def test_map_tile_caching():
-    """Test that map tiles are cached to reduce API calls."""
-
-    # This test should verify:
-    # 1. Frequently accessed tiles are cached locally
-    # 2. Cache expiration is managed appropriately
-    # 3. Cache hit rates are monitored
-    # 4. Storage usage is bounded
-
-    pytest.skip("Map tile caching not yet implemented - TDD test")
 
 
 @pytest.mark.asyncio
@@ -125,28 +93,3 @@ async def test_map_provider_switching_preserves_zones():
         zones = zones_response.json()
         test_zone_exists = any(z["id"] == "provider-test-zone" for z in zones)
         assert test_zone_exists, "Zone should persist across provider changes"
-
-
-@pytest.mark.asyncio
-async def test_google_maps_api_key_validation():
-    """Test that Google Maps API key validation works properly."""
-
-    # This test should verify:
-    # 1. API key format validation
-    # 2. Key permissions checking
-    # 3. Quota limit detection
-    # 4. Graceful degradation when key invalid
-
-    pytest.skip("Google Maps API key validation not yet implemented - TDD test")
-
-
-@pytest.mark.asyncio
-async def test_map_provider_performance_comparison():
-    """Test that map provider performance is monitored."""
-    # This test should verify:
-    # 1. Response times are measured for each provider
-    # 2. Availability/reliability is tracked
-    # 3. User can see provider performance metrics
-    # 4. Automatic failover based on performance
-
-    pytest.fail("Map provider performance monitoring not yet implemented")
