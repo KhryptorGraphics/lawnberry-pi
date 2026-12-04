@@ -10,7 +10,7 @@ import apiClient from '@/services/api'
 import * as api from '@/services/api'
 import type { TractorState } from '@/types/control'
 import { makeTractorState } from './helpers/tractorFixtures'
-import { HOLD_MS } from '@/composables/useCommandSender'
+import { HOLD_MS, RESEND_MS } from '@/composables/useCommandSender'
 
 let wrapper: VueWrapper | null = null
 // The pinia this test's page was mounted with. Stores are read from it by name, never from "whichever
@@ -51,6 +51,16 @@ const byId = (id: string) => wrapper!.get(`[data-testid="${id}"]`)
 const slider = (id: string) => byId(id).element as HTMLInputElement
 const sliderDisabled = (id: string) => slider(id).disabled
 const text = (id: string) => byId(id).text()
+
+// Lever and throttle writes are re-sent while a slider is held (the mower's command deadman,
+// useCommandSender RESEND_MS). Every test that drags runs on a fake clock installed before the
+// page mounts, so a re-send happens only when the test advances time, never because the
+// machine was slow (flushPromises uses setImmediate, which is not faked).
+function fakeClock() {
+  vi.useFakeTimers({
+    toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'],
+  })
+}
 
 async function drag(id: string, value: number) {
   const el = byId(id)
@@ -264,11 +274,11 @@ describe('TractorControlView', () => {
   })
 
   describe('levers: rate, final value, neutral', () => {
+    // Faked before mounting: no timer of this page runs unless the test advances time.
+    beforeEach(fakeClock)
+
     it('sends the first value at once and coalesces a drag to the final value', async () => {
       await mountView({ authorized: true })
-      vi.useFakeTimers({
-        toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'],
-      })
 
       for (let i = 1; i <= 20; i++) {
         await drag('left-lever-slider', i / 20)
@@ -323,15 +333,36 @@ describe('TractorControlView', () => {
       await mountView({ authorized: true })
       await byId('spring-toggle').setValue(false)
       expect(localStorage.getItem('lb_lever_spring')).toBe('0')
-
       await drag('left-lever-slider', 0.6)
       await byId('left-lever-slider').trigger('blur')
       await flushPromises()
+      await vi.advanceTimersByTimeAsync(3 * HOLD_MS)
 
       // Sent once, with its hold, and not re-sent after the release: the mower's command
       // deadman returns it to neutral within HOLD_MS (hold to run).
       expect(api.tractorLeftLever).toHaveBeenCalledTimes(1)
       expect(api.tractorLeftLever).toHaveBeenCalledWith(0.6, HOLD_MS)
+    })
+
+    it('re-sends a held slider once the resend interval passes, and never after it is released', async () => {
+      await mountView({ authorized: true })
+      await byId('spring-toggle').setValue(false)
+
+      await drag('left-lever-slider', 0.6)
+      await flushPromises()
+      expect(api.tractorLeftLever).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(RESEND_MS - 1)
+      expect(api.tractorLeftLever).toHaveBeenCalledTimes(1) // not before the interval
+      await vi.advanceTimersByTimeAsync(2)
+      expect(api.tractorLeftLever).toHaveBeenCalledTimes(2) // held: re-sent with its hold
+      expect(api.tractorLeftLever).toHaveBeenLastCalledWith(0.6, HOLD_MS)
+
+      await byId('left-lever-slider').trigger('blur') // release
+      await flushPromises()
+      const sent = vi.mocked(api.tractorLeftLever).mock.calls.length
+      await vi.advanceTimersByTimeAsync(4 * HOLD_MS)
+      expect(api.tractorLeftLever).toHaveBeenCalledTimes(sent) // released: never re-sent
     })
 
     it('spring-to-neutral is on by default and clearly labelled', async () => {
@@ -383,6 +414,9 @@ describe('TractorControlView', () => {
   })
 
   describe('leaving the page', () => {
+    // Faked before mounting: no timer of this page runs unless the test advances time.
+    beforeEach(fakeClock)
+
     it('sends neutral for a lever the operator was still holding (spring on)', async () => {
       await mountView({ authorized: true })
       await drag('left-lever-slider', 0.6)
