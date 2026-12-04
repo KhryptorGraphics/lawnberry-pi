@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +25,23 @@ SCRIPT = REPO / "scripts" / "hailo_compile.sh"
 TAG = "t"
 
 
+@pytest.fixture(scope="session")
+def checksum_ok(tmp_path_factory) -> Path:
+    """A ``sha256sum`` that reads its whole input and succeeds.
+
+    It must read stdin: the script runs ``echo ... | sha256sum -c`` under ``pipefail``, and a fake
+    that exits without reading (a link to ``true``) lets ``echo`` die of SIGPIPE now and then,
+    which reads as a checksum mismatch. Written once per session, long before anything executes
+    it (an exec of a file that was just written can fail with "Text file busy").
+    """
+    path = tmp_path_factory.mktemp("fake_checksum") / "sha256sum_ok"
+    path.write_text("#!/bin/sh\ncat >/dev/null\n")
+    path.chmod(0o755)
+    return path
+
+
 @pytest.fixture
-def box(tmp_path):
+def box(tmp_path, checksum_ok):
     """A fake workshop: $LB and $HOME in tmp, the wheel and ONNX present, sha256sum always ok."""
     lb, home, fake = tmp_path / "lb", tmp_path / "home", tmp_path / "fakebin"
     (home / "Downloads").mkdir(parents=True)
@@ -41,7 +55,7 @@ def box(tmp_path):
     # Symlinks to existing programs, never a script written and run at once: exec of a file that
     # was just written fails with "Text file busy" when another thread of this process forks in
     # between (seen once in a shuffled full run, where it read as a sha256 mismatch).
-    (fake / "sha256sum").symlink_to(shutil.which("true"))  # `sha256sum -c` always succeeds
+    (fake / "sha256sum").symlink_to(checksum_ok)  # `sha256sum -c` always succeeds
     (fake / "python3").symlink_to(sys.executable)
     return {"lb": lb, "home": home, "fake": fake}
 
