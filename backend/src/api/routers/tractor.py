@@ -230,11 +230,33 @@ def _audit_stop(request: Request, details: dict[str, Any]) -> None:
 
 
 @router.post("/tractor/clear-emergency", dependencies=_COMMAND)
-async def tractor_clear_emergency() -> dict[str, Any]:
+async def tractor_clear_emergency(request: Request) -> dict[str, Any]:
+    """Clear the shared E-stop (the tractor stays de-authorised).
+
+    409 while a stop-class interlock is active or a stop is still driving the
+    outputs. ``blade_hold`` names what the clear did not release. Audited with
+    the caller's peer address, refusals included.
+    """
+    peer = _peer(request)
     try:
-        await clear_emergency_stop()
+        result = await clear_emergency_stop(cleared_by=f"api:/tractor/clear-emergency ({peer})")
     except EstopClearRefused as exc:
+        _audit_clear(request, "refused", refused_because=str(exc))
         raise HTTPException(
             status_code=409, detail=f"Cannot clear: interlock still active ({exc})"
         ) from exc
-    return {"status": "ok"}
+    hold = result.get("blade_hold")
+    _audit_clear(request, "cleared", blade_hold=hold)
+    return {"status": "ok", "blade_hold": hold}
+
+
+def _audit_clear(request: Request, outcome: str, **details: Any) -> None:
+    try:
+        persistence.add_audit_log(
+            "tractor.clear_emergency",
+            client_id=_peer(request),
+            resource="emergency_stop",
+            details={"outcome": outcome, **details},
+        )
+    except Exception:
+        logger.exception("Tractor E-stop clear audit row could not be written")

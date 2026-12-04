@@ -307,15 +307,15 @@ def _record_unstarted_write(action: str, details: dict[str, Any], exc: Exception
     logger.exception("E-stop: the latch write could not be started; written after the stop")
 
 
-def unlatch_estop(cleared_by: str | None = None) -> None:
+def unlatch_estop(cleared_by: str | None = None, note: str | None = None) -> None:
     """Clear the latch; the RobotState label drops back to IDLE.
 
     Unconditional. Operator-facing clears go through ``clear_emergency_stop``,
-    which refuses while a stop-class interlock is still active. On an edge one
-    ``estop.clear`` audit row is written: ``cleared_by`` (the calling
-    ``module.function`` when the caller does not say), the time, the reason that
-    was latched and how long it was latched (None for a latch restored after a
-    restart, whose start is not known).
+    which refuses while a stop-class interlock is still active or a stop is still
+    driving the outputs. On an edge one ``estop.clear`` audit row is written:
+    ``cleared_by`` (the calling ``module.function`` when the caller does not say),
+    the operator's ``note``, the time, the reason that was latched and how long it
+    was latched (None for a latch restored after a restart, whose start is not known).
     """
     global _latched_at
     was_active = estop_active()
@@ -330,6 +330,8 @@ def unlatch_estop(cleared_by: str | None = None) -> None:
             "reason": reason,
             "latched_s": round(now - since, 3) if since is not None else None,
         }
+        if note:
+            details["note"] = note
         # Synchronous: a clear is not time-critical.
         _write_edge(None, AUDIT_CLEAR, details)
     try:
@@ -438,23 +440,51 @@ def clear_blockers() -> list[str]:
         return ["interlock_state_unavailable"]
 
 
-async def clear_emergency_stop(cleared_by: str | None = None) -> None:
-    """Explicit operator clear of the one latch (tractor stays de-authorized).
+def stop_in_flight() -> str | None:
+    """Why a clear would undo a stop that is still driving the outputs, else None.
 
-    Raises ``EstopClearRefused`` while a stop-class interlock is still active:
-    its trigger is edge-based, so clearing under it would never re-latch.
-    ``cleared_by`` goes into the audit row; without it the row names the caller.
+    A stop that is running (or that could not confirm an output and is being
+    re-asserted) has just set the latch; a clear arriving in that window would
+    release it while the outputs are still moving (SEC-12). Fails closed.
     """
-    blockers = clear_blockers()
-    if blockers:
-        raise EstopClearRefused(", ".join(blockers))
-    unlatch_estop(cleared_by or _entry_point())
     try:
         from ..services.tractor_service import get_tractor_service
 
-        await get_tractor_service().clear_emergency()
+        tractor = get_tractor_service()
+        if not tractor.stop_pending:
+            return None
+        outputs = ", ".join(sorted(tractor._unconfirmed)) or "the stop that is running"
+        return f"a stop is still driving the outputs ({outputs})"
     except Exception:
+        logger.exception("E-stop clear: could not read the tractor stop state; refusing")
+        return "the tractor stop state cannot be read"
+
+
+async def clear_emergency_stop(
+    cleared_by: str | None = None, note: str | None = None
+) -> dict[str, Any]:
+    """Explicit operator clear of the one latch (tractor stays de-authorized).
+
+    Raises ``EstopClearRefused`` while a stop-class interlock is still active
+    (its trigger is edge-based, so clearing under it would never re-latch) and
+    while a stop is still driving the outputs. ``cleared_by`` and the operator's
+    ``note`` go into the audit row; without ``cleared_by`` the row names the
+    caller. Returns the tractor's clear result (``blade_hold`` says what the
+    clear did not release).
+    """
+    blockers = clear_blockers()
+    if (pending := stop_in_flight()) is not None:
+        blockers.append(pending)
+    if blockers:
+        raise EstopClearRefused(", ".join(blockers))
+    unlatch_estop(cleared_by or _entry_point(), note)
+    try:
+        from ..services.tractor_service import get_tractor_service
+
+        return await get_tractor_service().clear_emergency()
+    except Exception as exc:
         logger.exception("E-stop clear: tractor clear failed")
+        return {"status": "ok", "blade_hold": None, "tractor_clear_error": repr(exc)}
 
 
 class EstopHandler:

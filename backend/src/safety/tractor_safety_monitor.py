@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
@@ -135,6 +136,9 @@ class TractorSafetyMonitor:
         self._stop_evt.set()
         if self._task:
             await self._task
+        # A stopped monitor vouches for nothing and must not veto a clear for ever.
+        if self._tractor.tilt_provider == self.tilt_status:
+            self._tractor.tilt_provider = None
 
     async def _run(self) -> None:
         while not self._stop_evt.is_set():
@@ -153,6 +157,8 @@ class TractorSafetyMonitor:
 
     async def _check_tilt(self) -> None:
         reading = await self._imu_reader()
+        if reading is not None and not all(math.isfinite(v) for v in reading):
+            reading = None  # NaN/inf is no reading: it proves nothing and must not latch
         if reading is None:
             if not self._warned_no_tilt:
                 self._warned_no_tilt = True

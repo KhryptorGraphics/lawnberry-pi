@@ -221,6 +221,9 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         # Capture-stream hook; called on_change(kind, values, source) after every
         # accepted actuation. None when nothing subscribed.
         self.on_change: Callable[[str, dict[str, Any], str], None] | None = None
+        # Why blade-on stays refused after an E-stop clear the tilt monitor could
+        # not vouch for (see clear_emergency); None while nothing holds it.
+        self.blade_hold: str | None = None
         self.initialized = False
 
     @property
@@ -529,10 +532,49 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         return self._ok(**reply)
 
     async def clear_emergency(self) -> dict[str, Any]:
+        """Release the E-stop; never while a stop is still driving the outputs (SEC-12).
+
+        A clear never restores the authorisation. While the tilt monitor is attached
+        but cannot vouch for the machine (no fresh valid reading, or a reading over
+        the limit), the drive is freed for recovery but blade-on stays refused
+        (``blade_hold``, the ``tilt_verified`` gate) until a clear made on a fresh
+        level reading (SEC-06): a tilted machine never gets its blade path back
+        on the strength of a reading that stopped arriving.
+        """
+        if self.stop_pending:
+            return self._reject(STOP_NOT_CONFIRMED)
         unlatch_estop()
         self._deauthorize()  # a clear never restores the authorisation
+        self.blade_hold = self._tilt_clear_veto()
+        if self.blade_hold is not None:
+            logger.warning("E-stop cleared; blade-on stays refused: %s", self.blade_hold)
+            self.state.interlock_reason = self.blade_hold
+            self._touch()
+            return {"status": "ok", "cleared": ["emergency_stop"], "blade_hold": self.blade_hold}
         self.state.interlock_reason = None
-        return self._ok()
+        return self._ok(cleared=["emergency_stop"], blade_hold=None)
+
+    def _tilt_clear_veto(self) -> str | None:
+        """Why the tilt monitor cannot vouch for a level machine now; None when it can.
+
+        No monitor attached (platform not armed, or stopped): no veto. Fails closed.
+        """
+        if self.tilt_provider is None:
+            return None
+        try:
+            tilt = self.tilt_status()
+            if not tilt.tilt_protection_active:
+                return f"tilt reading unavailable ({tilt.detail or 'no fresh reading'})"
+            limit = tilt.limit_deg
+            if limit is not None and max(abs(tilt.roll_deg), abs(tilt.pitch_deg)) >= limit:
+                return (
+                    f"tilt reading over the limit (roll {tilt.roll_deg:.1f}, "
+                    f"pitch {tilt.pitch_deg:.1f}, limit {limit:g} deg)"
+                )
+            return None
+        except Exception as exc:
+            logger.exception("tilt veto could not be evaluated")
+            return f"tilt state cannot be read ({exc!r})"
 
     async def apply(self, command: TractorCommand, source: str = "operator") -> dict[str, Any]:
         """Apply a full command, honoring interlocks (rejections are collected)."""
