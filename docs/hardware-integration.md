@@ -4,16 +4,16 @@ This guide documents the computer-side wiring, pin assignments, and integration 
 
 ## Platform Notes
 - Operating system as deployed: Ubuntu 24.04 (64-bit) on the Pi 5
-- Python 3.11.x required
+- Python 3.12 as deployed (the package supports >=3.11,<3.13)
 - GPIO differences: Some UART pins differ between Pi 4B and Pi 5; use alternatives noted below.
 
 ## Pin Assignments (from spec/hardware.yaml)
 
 ### Mower actuation (not a Pi-GPIO blade driver)
-The earlier IBT-4 H-bridge blade driver (GPIO 24/25) is removed from the design; GPIO 24 and 25 are
-no longer registered in `spec/hardware.yaml`. The blade is the mower's electric PTO clutch,
-switched by relays, not a motor driver. Relay GPIO pins are an open decision, and the wiring on
-record gives software no contact that can engage the PTO (conflict C1 in `tractor-platform.md`).
+The blade is the mower's electric PTO clutch, switched by relays, not a motor driver. Relay GPIO
+pins are an open decision, and the wiring on record gives software no contact that can engage the
+PTO (conflict C1 in `tractor-platform.md`). The earlier blade driver is listed under "Removed from
+the design (D4)" below.
 
 Safety:
 - Failsafe is software-only (constitution 6.0.0): the Pi 5 and the Libre Alta monitor each other by
@@ -21,7 +21,10 @@ Safety:
 - Software interlocks: tilt, watchdog and the interlocks in `tractor-platform.md`.
 
 ### Time-of-Flight Sensors (VL53L0X x2)
-- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3)
+- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3). On the deployed Pi 5, I2C1 is switched off
+  (`dtparam=i2c_arm=off`) because GPIO 3 is the HaLow card's WAKE line; the ToF sensors, BME280,
+  INA3221 and PCA9685 cannot be reached there until a bus is chosen (`tractor-platform.md`, open
+  decision 17).
 - Left Sensor Address: 0x29
 - Right Sensor Address: 0x30
 - Optional shutdown pins:
@@ -57,9 +60,12 @@ Verification steps:
   - CH2: Unused
   - CH3: Battery (50 A / 75 mV shunt, 0.0015 Ω, `shunt_ohms_ch3`)
 
-### IMU (BNO085)
+### IMU (BNO085) — planned; not fitted to the deployed Pi
+- No IMU is fitted to the deployed Pi 5, and off simulation the driver returns no reading, so the
+  tilt cutoff cannot trip (`tractor-platform.md`, open decision 9).
 - Preferred: UART4 at 3,000,000 baud
-- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4)
+- Pi 5: /dev/ttyAMA4 → GPIO 12 (TXD4), GPIO 13 (RXD4). GPIO 12 (header pin 32) is also listed as
+  the right ToF interrupt; nothing may be wired to it until one role is moved (open decision 16).
 - Pi 4B: Alternative pins may be required; map to rpi4_alt_pin as specified (e.g., TXD4 on GPIO 24, RXD4 on GPIO 21). Verify with `dtoverlay=uart4` and `gpioinfo`.
 
 ### GPS
@@ -91,9 +97,8 @@ curl http://localhost:8081/api/v2/sensors/health | jq '.gps'
 ```
 
 ### Drive levers, throttle, starter and blade
-The earlier drive controller (RoboHAT RP2040 with Cytron MDDRC10, or an L298N fallback) is removed
-from the design. The mower's drive levers are moved by two servos from the Pi's PCA9685 (I2C), the
-throttle servo is on the Alta's PCA9685, and the starter and blade are relays. See
+The mower's drive levers are moved by two servos from the Pi's PCA9685 (I2C), the throttle servo
+is designed for the Alta's PCA9685, and the starter and blade are relays. See
 `tractor-platform.md` for the actuator table and the open items; the Pi's PCA9685 address is set in
 `config/tractor.yaml` and checked by `scripts/check_hardware_pin_conflicts.py`.
 
@@ -117,10 +122,12 @@ sudo i2cdetect -y 1
 ```
 
 ## Emergency Stop Wiring
-- No physical E-stop is added (owner decision, constitution 6.0.0). The E-stop is the software
-  path: blade off, levers to neutral, throttle to idle, with the engine left running; the engine is
-  shut off only on a controller fault.
+- No physical E-stop is added (owner decision D3, constitution 6.0.0). The E-stop is the software
+  path: blade off, levers to neutral, throttle to idle, with the engine left idling (D5); the
+  engine is shut off only on a controller fault.
 - The software stop path is the only stop path; a hung controller is caught only by its peer.
+- The bench measurements of the stop and of the peer failsafe are in
+  `tractor-acceptance-criteria.md` (sections 1 to 4).
 
 ## Testing Checklist
 - Sensors health: GET /api/v2/sensors/health
@@ -138,3 +145,10 @@ sudo i2cdetect -y 1
 - spec/hardware.yaml (pin map and device list)
 - docs/hardware-overview.md (system diagram)
 - docs/OPERATIONS.md (operational procedures)
+- docs/tractor-acceptance-criteria.md (bench sign-off)
+
+## Removed from the design (D4)
+Owner decision D4 (2026-11-21) removed the push-mower hardware. None of it is wired on this mower:
+- The IBT-4 H-bridge blade driver (GPIO 24/25). GPIO 24 and 25 are no longer registered for it in
+  `spec/hardware.yaml`; GPIO 25 is now listed for the HaLow card.
+- The RoboHAT RP2040 drive controller with the Cytron MDDRC10, or an L298N fallback.

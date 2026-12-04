@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Primary user: the builder/owner, operating the mower on their own property. Single-operator today — the dashboard has no auth gate (`OPERATOR_AUTH_REQUIRED=0`) by deliberate decision, not oversight. Not designed yet for multi-tenant or third-party operators.
+Primary user: the builder/owner, operating the mower on their own property. Single-operator today — the dashboard runs with no auth gate (`OPERATOR_AUTH_REQUIRED=0`). Whether authentication stays off is an open owner decision (register D-15, contradiction C-18 with `docs/operator-dashboard.md`); do not describe it as settled either way. Not designed yet for multi-tenant or third-party operators.
 
 ## Product Purpose
 
@@ -22,14 +22,14 @@ Combines a trained Vision-Language-Action model running on dedicated edge AI sil
 
 - Outdoor deployment on a physical mower chassis; the Pi runs the stack via systemd (`SIM_MODE=0`), off-device dev/CI runs simulated (`SIM_MODE=1`).
 - Core operator workflows: draw/edit mow boundaries and exclusion zones (Maps), plan jobs and schedules (Planning), monitor live telemetry and RTK/IMU/power diagnostics, drive manually with the lever, throttle, blade and starter controls plus emergency stop (Tractor Control), enable/deploy the AI model and watch inference metrics (AI & Model Control).
-- The mower is a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, converted with servos on its drive levers. The actuation code, telemetry and the Tractor Control view exist, but the platform is dormant (`config/tractor.yaml` `enabled: false`) pending physical bring-up. Nothing has been validated on the mower, and acceptance criteria are not yet written (`docs/tractor-platform.md`, "Open decisions").
+- The mower is a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, converted with servos on its drive levers. The actuation code, telemetry and the Tractor Control view exist, but the platform is dormant (`config/tractor.yaml` `enabled: false`) pending physical bring-up. Nothing has been validated on the mower; the bench acceptance criteria are in `docs/tractor-acceptance-criteria.md`, and none is met.
 - Training (VLA model authoring) happens separately on an NVIDIA Thor server; the Pi only ever runs INT8 inference, never trains.
 
 ## Capabilities and Constraints
 
-- Safety is software-only (owner decision, constitution 6.0.0): software E-stop and watchdog, a heartbeat between the Pi 5 and the Libre Alta, tilt/rollover protection, motor authorization interlocks, geofence enforcement. There is no external hardware watchdog and no added physical E-stop, so the software stop path is the only stop path; a hung controller is caught only by its peer. On E-stop the engine keeps running (levers neutral, blades off, engine idles); it is shut off only on a controller fault. Treat safety-chain changes as high-risk.
+- Safety is software-only (owner decision D3, constitution 6.0.0; current version 7.0.0): software E-stop and watchdog, a heartbeat between the Pi 5 and the Libre Alta, tilt/rollover protection (inactive until an IMU is fitted), motor authorization interlocks, geofence enforcement. There is no external hardware watchdog and no added physical E-stop, so the software stop path is the only stop path; a hung controller is caught only by its peer. On E-stop the engine keeps running (levers neutral, blades off, engine idles); it is shut off only on a controller fault. Treat safety-chain changes as high-risk.
 - Camera ownership is exclusive to `camera-stream.service`; other services consume frames via IPC, per the project constitution.
-- Ultrasonic obstacle sensing and the earlier push-mower hardware (RoboHAT drive controller, IBT-4 blade driver) are removed from the design by owner decision; any code that still refers to them is legacy and scheduled for deletion.
+- Removed from the design (owner decision D4): ultrasonic obstacle sensing and the earlier push-mower hardware (RoboHAT drive controller, IBT-4 blade driver). Any code that still refers to them is legacy and scheduled for deletion.
 - Multi-sensor fusion (stereo depth, RGB, GPS, IMU, ToF) feeds both the safety chain and the VLA policy.
 - Never assume hardware is present in code paths — hardware libraries are imported lazily so the stack stays testable under `SIM_MODE=1`.
 
@@ -39,7 +39,7 @@ Existing dashboard identity, already implemented in `frontend/src/` (Orbitron fo
 
 ## Evidence on Hand
 
-Real hardware specs and architecture are documented and current: `README.md` (hardware tables, system architecture diagram), `docs/hardware-overview.md`, `docs/hardware-feature-matrix.md`, `docs/hardware-integration.md`, `docs/operator-dashboard.md` (route-by-route dashboard reference), `docs/tractor-platform.md` (acceptance criteria are not yet written; see its "Open decisions"). No fabricated customer testimonials, pricing, or third-party benchmarks exist or should be invented — this is a single-owner deployed system, not a marketed product.
+Real hardware specs and architecture are documented and current: `README.md` (hardware tables, system architecture diagram), `docs/hardware-overview.md`, `docs/hardware-feature-matrix.md`, `docs/hardware-integration.md`, `docs/operator-dashboard.md` (route-by-route dashboard reference), `docs/tractor-platform.md` (open decisions), `docs/tractor-acceptance-criteria.md` (bench sign-off; nothing measured yet). No fabricated customer testimonials, pricing, or third-party benchmarks exist or should be invented — this is a single-owner deployed system, not a marketed product.
 
 ## Product Principles
 

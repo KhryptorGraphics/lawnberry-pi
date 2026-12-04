@@ -14,9 +14,10 @@ the owner or the constitution has ruled; it does not mean built, wired or bench-
 The older ASMC-04B **24 V** servo power design is superseded. The mower's 12 V starting battery
 feeds each steering servo through its own owned converter, and the owner-reported "150 kg-class"
 servos' make, rated voltage and current are still to be inspected
-(`2026-10-30-integrated-hardware-and-control-decisions.md`). `hardware.md` and
-`hardware/mounts/TORO_77502_LINKAGE.md` were written for the earlier model 77502 (50 in) and are
-sourcing and estimate references only, not an order sheet or a fit for the 77603.
+(`2026-10-30-integrated-hardware-and-control-decisions.md`). `hardware.md` and the linkage
+estimate under `hardware/mounts/` were written for the earlier 50 in model (see "Legacy
+references" at the end) and are sourcing and estimate references only, not an order sheet or a
+fit for the 77603.
 
 The platform exposes the five discrete actuators below, driven by two controllers.
 
@@ -85,7 +86,8 @@ still to be verified) is what engages the blade.
   **a person at the mower**: the OEM interlock requires the levers in PARK (see "Physical
   integration decisions", item 3). There is no autonomous start. (See "Configuration"
   for the state of `config/tractor.yaml`.)
-- **Blade/PTO** engages only with the *engine running* and *not in reverse*;
+- **Blade/PTO** engages only when *authorized*, with the *engine running*, *not in reverse* and
+  after the operator attestation (constitution 7.0.0, Principle VI);
   entering reverse (both levers negative — see the actuator table above)
   **auto-disengages the blade** (Reverse Operation System). A one-lever pivot
   turn is not reverse and does not, by itself, disengage the blade. Note the
@@ -115,7 +117,9 @@ Residual risk, in plain words: the software stop path is the only stop path. A c
 hangs but stays powered is caught only by its peer. A surviving controller cannot neutralize a
 peer's frozen PCA9685 outputs, and engine-off or PTO-off does not return the levers to neutral.
 Loss of both controllers, shared power loss, a stuck relay and a jammed linkage are not covered.
-Acceptance criteria that would test any of this are **not yet written** (see "Open decisions").
+The bench tests for all of this, including the measured time from a controller fault to a safe
+state, are in [`tractor-acceptance-criteria.md`](tractor-acceptance-criteria.md) (section 1); none
+has been run.
 
 ## Physical integration decisions
 
@@ -188,10 +192,9 @@ weight, rated slope and 60 in cutting width are not recorded here. Do not treat 
 77603's limit.
 
 **Model**: the deployment target is the **Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603**
-(owner ruling, 2026-11-21). Earlier work targeted the 50 in model 77502; its pushrod estimate
-(`hardware/mounts/TORO_77502_LINKAGE.md`) is that earlier model's estimate and is kept as a path
-only. Toro publishes no lap-bar coordinates, so measure the serial plate and linkage on the
-77603 before fabricating.
+(owner decision D1, 2026-11-21). Earlier work targeted a 50 in model (see "Legacy references").
+Toro publishes no lap-bar coordinates, so measure the serial plate and linkage on the 77603 before
+fabricating.
 
 ## Configuration
 
@@ -240,9 +243,9 @@ downlink carries waypoint windows (at most 16 per datagram, indexed by
 slow loop. It is separate from `TractorSafetyMonitor` and the watchdog, and never
 feeds them. When no valid downlink arrives within 0.5 s, or on `pause`, it enters
 **safe hold**: blade off, then both levers neutral through the interlocked
-`TractorControlService` methods, without revoking authorization (a soft stop; acceptance
-criteria for it are not yet written). It re-asserts neutral if anything moves the mower
-while held, and resumes only on a fresh plan.
+`TractorControlService` methods, without revoking authorization (a soft stop; its acceptance check
+is section 5 of [`tractor-acceptance-criteria.md`](tractor-acceptance-criteria.md)). It re-asserts
+neutral if anything moves the mower while held, and resumes only on a fresh plan.
 
 On the Thor, `backend/src/nav/thor_strategist.py` answers each uplink with the next
 waypoint window. It pauses unless the fix is `rtk_fixed`, adds confident detections
@@ -287,9 +290,10 @@ configuration; none is an owner ruling.
 
 Also unresolved, noted during the alignment (not owner rulings):
 
-- **Acceptance criteria are not yet written.** The file `docs/tractor-acceptance-criteria.md`
-  was cited by several documents and does not exist; no criteria exist to test the E-stop,
-  starter, failsafe or latency requirements against.
+- **Acceptance criteria are written but none is met.** [`tractor-acceptance-criteria.md`](tractor-acceptance-criteria.md)
+  (restored 2026-12-04 with constitution 7.0.0) lists the bench measurements for the E-stop,
+  starter, failsafe and latency requirements; every item is unchecked, and the items blocked on
+  an owner decision are marked with its register ID.
 - The 77603's own weight, rated slope and cutting width (above).
 - The starter's crank and rest times. The engine manufacturer's limit is a 5 s crank and a 15 s rest
   after a failed start; the owner asked for 5 s between attempts
@@ -302,3 +306,10 @@ Also unresolved, noted during the alignment (not owner rulings):
 
 - `models/tractor_control.py`, `drivers/actuators/tractor_actuators.py`,
   `services/tractor_service.py`, `api/routers/tractor.py`.
+
+## Legacy references (earlier model, not in baseline)
+
+Earlier work targeted the Toro TimeCutter MAX 50 in MyRIDE, **model 77502**. It is not the
+deployment target (owner decision D1). Its pushrod estimate,
+`hardware/mounts/TORO_77502_LINKAGE.md`, is that model's estimate and is kept as a path only; the
+machine-data table above is also from that model's manual (form 3465-589).

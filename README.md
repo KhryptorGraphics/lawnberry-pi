@@ -23,7 +23,7 @@ An autonomous lawn mower: a Toro TimeCutter 77603 (60 in) zero-turn conversion c
 ### Safety Systems
 - **Multi-Layer Obstacle Detection**: ToF (VL53L0X), stereo vision
 - **Emergency Stop**: Software E-STOP with watchdog timer and a Pi 5 / Libre Alta peer heartbeat. There is no external hardware watchdog and no added physical E-stop (constitution 6.0.0), so the software stop path is the only stop path. On E-stop the engine keeps running; it is shut off only on a controller fault.
-- **Tilt Protection**: BNO085 IMU monitors orientation for rollover prevention
+- **Tilt Protection**: BNO085 IMU for rollover protection — planned; no IMU is fitted to the deployed Pi, so the tilt cutoff is not active
 - **Safety Interlocks**: Motor authorization, blade guards, perimeter enforcement
 
 ### Professional Dashboard
@@ -95,7 +95,7 @@ An autonomous lawn mower: a Toro TimeCutter 77603 (60 in) zero-turn conversion c
 | Stereo Camera | ELP-USB960P2CAM-V90 | USB 2.0 | Depth perception |
 | Pi Camera | Raspberry Pi Camera 2 | CSI | High-res analysis |
 | GPS/RTK | LC29H(DA) HAT | UART | Centimeter positioning |
-| IMU | BNO085 | UART | Orientation sensing |
+| IMU | BNO085 (planned; not fitted) | UART | Orientation sensing |
 | ToF | VL53L0X x2 | I2C | Blade height sensing |
 
 ### Mower Actuation (Toro TimeCutter 77603, 60 in zero-turn)
@@ -127,7 +127,7 @@ pins, the Alta's I2C address, converter models, the PTO engaging contact) are li
 ### Prerequisites
 - Raspberry Pi 5 (8GB+ recommended)
 - Ubuntu 24.04 64-bit (as deployed)
-- Python 3.11.x
+- Python 3.12 as deployed (3.11 and 3.12 supported)
 - Node.js 18+ (for frontend)
 
 ### Installation
@@ -321,7 +321,7 @@ lawnberry-pi/
 | Pi Camera | 720x1280x3 | ResNet50 features |
 | GPS | 4 (lat, lon, alt, accuracy) | Linear projection |
 | IMU | 9 (accel, gyro, mag) | Linear projection |
-| Ultrasonic | 3 (front, left, right) | Legacy input; the ultrasonic sensors are removed from the mower |
+| Ultrasonic | 3 (front, left, right) | Legacy input only: the sensors are removed from the design (D4) and nothing feeds it |
 
 ### Output Actions
 | Output | Range | Description |
@@ -396,8 +396,10 @@ geofence_buffer_meters: 0.5
 tof_obstacle_distance_meters: 0.2
 ```
 
-There is no GPIO E-stop pin: no physical E-stop is added (constitution 6.0.0). The E-stop is the
-software path.
+There is no GPIO E-stop pin: no physical E-stop is added (owner decision D3, constitution 6.0.0).
+The E-stop is the software path; the engine keeps idling (D5). The bench measurements for the stop,
+the Pi-Alta peer failsafe and the latency tiers are in
+[docs/tractor-acceptance-criteria.md](docs/tractor-acceptance-criteria.md); none has been run.
 
 ---
 
@@ -412,6 +414,7 @@ software path.
 | [Hardware Overview](docs/hardware-overview.md) | Sensor specifications |
 | [Operations Guide](docs/OPERATIONS.md) | Day-to-day operations |
 | [Field Validation](docs/field-validation-protocol.md) | Testing protocols |
+| [Tractor Acceptance Criteria](docs/tractor-acceptance-criteria.md) | Bench sign-off checklist (constitution 7.0.0) |
 
 ---
 
