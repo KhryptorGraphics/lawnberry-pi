@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
+from backend.src.api import status as status_api
 from backend.src.api.routers import telemetry as telemetry_router
 from backend.src.core.peer_address import TRUSTED_PROXIES_ENV
 from backend.src.core.ws_policy import MAX_TOPICS_PER_CLIENT, HandshakeLimiter, WsRegistry
@@ -28,6 +29,7 @@ from backend.src.services.websocket_hub import websocket_hub
 
 TELEMETRY = "/api/v2/ws/telemetry"
 CONTROL = "/api/v2/ws/control"
+STATUS = "/api/v2/ws/status"
 
 
 @pytest.fixture
@@ -37,6 +39,7 @@ def registry(monkeypatch):
     monkeypatch.delenv(TRUSTED_PROXIES_ENV, raising=False)
     fresh = WsRegistry()
     monkeypatch.setattr(telemetry_router, "ws_registry", fresh)
+    monkeypatch.setattr(status_api, "ws_registry", fresh)  # acquires and releases in one budget
     monkeypatch.setattr(websocket_hub, "_telemetry_task", None)
     monkeypatch.setattr(websocket_hub, "telemetry_cadence_hz", 5.0)
     websocket_hub.clients.clear()
@@ -72,6 +75,18 @@ def test_a_client_cannot_open_more_sockets_than_its_budget(registry):
         with _client("203.0.113.10").websocket_connect(CONTROL) as other:
             assert json.loads(other.receive_text())["event"] == "connection.established"
     assert registry.snapshot()["open"] == 0, "every slot was handed back"
+
+
+def test_the_status_socket_spends_the_same_budget_and_gives_its_slot_back(registry):
+    registry.max_per_peer = 1
+    client = _client()
+    with client.websocket_connect(STATUS) as ws:
+        assert "battery_percentage" in ws.receive_json()
+        refused = _refused(client, STATUS)
+        assert refused.status_code == 503 and refused.headers["retry-after"] == "5"
+        assert _refused(client, CONTROL).status_code == 503  # one budget for every socket
+    with client.websocket_connect(STATUS) as ws:  # closing it handed the slot back
+        assert "battery_percentage" in ws.receive_json()
 
 
 def test_the_total_budget_holds_across_clients(registry):
