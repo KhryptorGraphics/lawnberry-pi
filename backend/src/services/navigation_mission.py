@@ -21,6 +21,7 @@ from ..safety.estop_handler import (
     run_to_completion,
     trigger_emergency_stop,
 )
+from .navigation_obstacle import limit_speeds
 from .navigation_support import EngineNotRunning
 
 logger = logging.getLogger(__name__)
@@ -359,6 +360,14 @@ class MissionDriveMixin:
             holding = False
             if await self._geofence_breach():
                 return
+            # The obstacle stop (an attached guard): a hold drives nothing this tick, blade
+            # off and levers neutral; otherwise the forward speed is capped below.
+            obstacle = self.obstacle_gate()
+            if obstacle.hold:
+                await self._obstacle_stand_down(obstacle)
+                await asyncio.sleep(0.1)
+                continue
+            self._obstacle_released()
 
             distance_to_target = self.path_planner.calculate_distance(
                 self.navigation_state.current_position, target_pos
@@ -434,6 +443,7 @@ class MissionDriveMixin:
             # Clamp speeds
             left_speed = max(-self.max_speed, min(self.max_speed, left_speed))
             right_speed = max(-self.max_speed, min(self.max_speed, right_speed))
+            left_speed, right_speed = limit_speeds(left_speed, right_speed, obstacle.cap_mps)
 
             if tractor.enabled:
                 # TractorCommand's ge=/le= fields reject out-of-range values

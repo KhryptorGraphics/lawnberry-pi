@@ -41,8 +41,28 @@ _FIX_QUALITY = {
     7: "MANUAL",
     8: "SIMULATION",
 }
-# ASSUMED 1-sigma without a GST sentence: typical for the RTK state, not a measurement.
+# ASSUMED 1-sigma without a GST sentence: typical for the RTK state, not a measurement. It is
+# used only while the GGA reports RTK corrections at most RTK_MAX_CORRECTION_AGE_S old: an RTK
+# digit with stale or no corrections behind it has no accuracy at all (audit GPS-06).
 _RTK_ACCURACY_M = {"RTK_FIXED": 0.03, "RTK_FLOAT": 0.20}
+RTK_MAX_CORRECTION_AGE_S = 30.0
+# Only these GGA qualities carry a position this machine can use: single, DGPS, RTK fixed,
+# RTK float. 0 is no fix; 3 (PPS), 6 (dead reckoning), 7 (manual), 8 (simulation) and any
+# value outside the table are no position whatever coordinates the sentence holds (GPS-07).
+_POSITION_QUALITIES = frozenset({1, 2, 4, 5})
+# RMC mode indicators (NMEA 2.3+) that veto a GGA fix: the receiver says the epoch is not a
+# real fix. A blank mode (NMEA < 2.3) is judged by the status field alone (GPS-09).
+_RMC_VETO_MODE = {
+    "N": "NO_FIX",
+    "E": "DEAD_RECKONING",
+    "M": "MANUAL",
+    "S": "SIMULATION",
+}
+_RMC_FIX_MODES = frozenset({"A", "D", "F", "P", "R"})
+# After a backwards UTC (a receiver reset), a new time line is believed only once no epoch has
+# been accepted for this long: a stream that replays old epochs never looks like a fresh one.
+TIMELINE_RESET_S = 10.0
+_DAY_S = 86400.0
 
 
 def nmea_checksum_ok(line: str) -> bool:
@@ -56,18 +76,52 @@ def nmea_checksum_ok(line: str) -> bool:
 
 
 def _num(parts: list[str], i: int) -> float | None:
-    return float(parts[i]) if len(parts) > i and parts[i] else None
-
-
-def parse_nmea_coord(val: str, hemi: str) -> float | None:
-    """NMEA ddmm.mmmm / dddmm.mmmm plus hemisphere to decimal degrees."""
+    """A finite number from field ``i``; None when absent, garbled, NaN or infinite."""
+    if len(parts) <= i or not parts[i]:
+        return None
     try:
-        if not val or not hemi or "." not in val:
+        value = float(parts[i])
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def parse_nmea_coord(val: str, hemi: str, axis: str | None = None) -> float | None:
+    """NMEA ddmm.mmmm / dddmm.mmmm plus hemisphere to decimal degrees.
+
+    None for anything that is not a coordinate (audit GPS-10): minutes of 60 or more, a
+    latitude beyond 90 or longitude beyond 180 degrees, a non-finite number, or a hemisphere
+    letter of the wrong axis (``axis`` ``"lat"`` takes N/S, ``"lon"`` E/W; None takes either).
+    """
+    allowed = {"lat": ("N", "S"), "lon": ("E", "W")}.get(axis or "", ("N", "S", "E", "W"))
+    try:
+        if not val or hemi not in allowed or "." not in val:
             return None
         deg_len = val.find(".") - 2  # two digits of minutes before the dot
-        dec = int(val[:deg_len]) + float(val[deg_len:]) / 60.0
+        if deg_len < 1 or not val[:deg_len].isdigit():
+            return None
+        degrees, minutes = int(val[:deg_len]), float(val[deg_len:])
+        if not (math.isfinite(minutes) and 0.0 <= minutes < 60.0):
+            return None
+        dec = degrees + minutes / 60.0
+        limit = 90.0 if (axis == "lat" or hemi in ("N", "S")) else 180.0
+        if dec > limit:
+            return None
         return -dec if hemi in ("S", "W") else dec
     except Exception:
+        return None
+
+
+def parse_utc_seconds(utc: str) -> float | None:
+    """hhmmss(.ss) to seconds of the day; None when the field is not a time."""
+    try:
+        if len(utc) < 6 or not utc[:6].isdigit():
+            return None
+        h, m, s = int(utc[0:2]), int(utc[2:4]), float(utc[4:])
+        if h > 23 or m > 59 or not (math.isfinite(s) and 0.0 <= s < 61.0):
+            return None
+        return h * 3600.0 + m * 60.0 + s
+    except ValueError:
         return None
 
 
@@ -77,8 +131,8 @@ def parse_gga(
     """GGA -> (lat, lon, altitude_m, satellites, hdop, fix_quality)."""
     try:
         parts = line.split("*")[0].split(",")
-        lat = parse_nmea_coord(parts[2], parts[3]) if len(parts) > 4 else None
-        lon = parse_nmea_coord(parts[4], parts[5]) if len(parts) > 6 else None
+        lat = parse_nmea_coord(parts[2], parts[3], "lat") if len(parts) > 4 else None
+        lon = parse_nmea_coord(parts[4], parts[5], "lon") if len(parts) > 6 else None
         try:
             fix = int(parts[6]) if len(parts) > 6 else 0
         except ValueError:
@@ -93,11 +147,46 @@ def parse_rmc(line: str) -> tuple[float | None, float | None, float | None, floa
     """RMC -> (lat, lon, speed_knots, course_deg)."""
     try:
         parts = line.split("*")[0].split(",")
-        lat = parse_nmea_coord(parts[3], parts[4]) if len(parts) > 4 else None
-        lon = parse_nmea_coord(parts[5], parts[6]) if len(parts) > 6 else None
+        lat = parse_nmea_coord(parts[3], parts[4], "lat") if len(parts) > 4 else None
+        lon = parse_nmea_coord(parts[5], parts[6], "lon") if len(parts) > 6 else None
         return (lat, lon, _num(parts, 7), _num(parts, 8))
     except Exception:
         return None
+
+
+def gga_correction_age(line: str) -> float | None:
+    """GGA field 13: age of the differential (RTK) corrections in seconds; None when absent."""
+    try:
+        age = _num(line.split("*")[0].split(","), 13)
+    except Exception:
+        return None
+    return age if age is not None and age >= 0.0 else None
+
+
+def rmc_status(line: str) -> tuple[str, str | None]:
+    """RMC -> (status A/V, mode indicator or None before NMEA 2.3)."""
+    parts = line.split("*")[0].split(",")
+    status = parts[2] if len(parts) > 2 else ""
+    mode = parts[12] if len(parts) > 12 and parts[12] else None
+    return status, mode
+
+
+def rmc_veto(line: str) -> str | None:
+    """The status an RMC forces on its epoch's fix, or None when it agrees with a GGA fix.
+
+    Void (``V``) or a status that is not ``A`` is no fix; a mode of N/E/M/S says what the epoch
+    is instead; an undefined mode letter is no fix. A lower but real mode (A/D/F/P/R) is no
+    veto: the GGA is authoritative for the fix level.
+    """
+    try:
+        status, mode = rmc_status(line)
+    except Exception:
+        return "NO_FIX"
+    if status != "A":
+        return "NO_FIX"
+    if mode is None or mode in _RMC_FIX_MODES:
+        return None
+    return _RMC_VETO_MODE.get(mode, "NO_FIX")
 
 
 def parse_gst(line: str) -> float | None:
@@ -119,14 +208,42 @@ def map_fix_quality(fix_quality: int | None) -> str | None:
 
 
 class EpochAssembler:
-    """Turns a sentence stream into one GpsReading per epoch, anchored on the GGA."""
+    """Turns a sentence stream into one GpsReading per epoch, anchored on the GGA.
 
-    def __init__(self, mode: GpsMode) -> None:
+    An epoch is new only when its UTC moves forward (audit GPS-03). The same time again is the
+    same epoch: a sentence kind it already has is a repeat and is dropped, so a receiver that
+    keeps sending one frozen epoch publishes it once and the fix then ages out. An older time
+    (midnight is forward) is refused until no epoch has been accepted for ``TIMELINE_RESET_S``,
+    when it starts a new time line (a receiver that really reset its clock).
+    """
+
+    def __init__(
+        self,
+        mode: GpsMode,
+        max_correction_age_s: float = RTK_MAX_CORRECTION_AGE_S,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._mode = mode
+        self._max_correction_age_s = max_correction_age_s
+        self._clock = clock
         self._time: str | None = None
+        self._seconds: float | None = None  # seconds of the day of the current epoch
+        self._accepted_at: float | None = None  # clock time the current epoch started
         self._sent: dict[str, str] = {}
         self._published = False
         self.last_nmea: dict[str, str] = {}
+        self.refused = 0  # sentences dropped as a repeat or an older time (frozen stream)
+
+    def _forward(self, seconds: float | None) -> bool:
+        """True when an epoch at ``seconds`` may follow the current one."""
+        if self._seconds is None or seconds is None:
+            return True
+        delta = (seconds - self._seconds) % _DAY_S
+        if 0.0 < delta < _DAY_S / 2:
+            return True  # forward, the midnight wrap included
+        return (
+            self._accepted_at is not None and self._clock() - self._accepted_at > TIMELINE_RESET_S
+        )
 
     def feed(self, line: str) -> GpsReading | None:
         """Take one checksum-valid sentence; return a fix when it completes or refines one."""
@@ -137,10 +254,18 @@ class EpochAssembler:
         utc = line.split(",", 2)[1] if "," in line else ""
         flushed = None
         if utc != self._time:
+            seconds = parse_utc_seconds(utc)
+            if not self._forward(seconds):
+                self.refused += 1
+                return None
             # A new epoch. A previous one that had a GGA but never an RMC is a fix too.
             if "GGA" in self._sent and not self._published:
                 flushed = self._build()
-            self._time, self._sent, self._published = utc, {}, False
+            self._time, self._seconds, self._sent, self._published = utc, seconds, {}, False
+            self._accepted_at = self._clock()
+        elif kind in self._sent:
+            self.refused += 1  # the same sentence of the same epoch again: not a new fix
+            return None
         self._sent[kind] = line
         if "GGA" in self._sent and "RMC" in self._sent:
             self._published = True
@@ -152,8 +277,21 @@ class EpochAssembler:
         if gga is None:
             return None
         lat, lon, alt, sats, hdop, quality = gga
-        status = map_fix_quality(quality)
-        if not quality:  # 0 or unreadable: whatever position is in the sentence is not a fix
+        status = map_fix_quality(quality) or "NO_FIX"  # a quality outside the table: no fix
+        veto = rmc_veto(self._sent["RMC"]) if "RMC" in self._sent else None
+        if veto is not None:
+            status = veto  # the RMC says this epoch is not a fix (GPS-09)
+        if (
+            veto is not None
+            or quality not in _POSITION_QUALITIES
+            or lat is None
+            or lon is None
+            or parse_utc_seconds(self._time or "") is None
+        ):
+            # No fix, a fix the receiver itself disowns, half a position (or a coordinate that
+            # is not one), or no time: whatever coordinates the sentences hold are not a fix.
+            if status in _RTK_ACCURACY_M or status in ("GPS_FIX", "DGPS"):
+                status = "NO_FIX"
             lat = lon = alt = None
         gst = parse_gst(self._sent["GST"]) if "GST" in self._sent else None
         # HDOP is a unitless multiplier, never metres: without a real estimate (GST) a
@@ -161,10 +299,14 @@ class EpochAssembler:
         # look like 0.6-0.9 m and passed the mission's accuracy gate.
         accuracy: float | None = None
         source = "unknown"
-        if gst is not None:
+        if lat is None:
+            pass  # no position, no accuracy of one
+        elif gst is not None:
             accuracy, source = max(0.005, gst), "gst"
-        elif status in _RTK_ACCURACY_M and lat is not None:
-            accuracy, source = _RTK_ACCURACY_M[status], "assumed_rtk"
+        elif status in _RTK_ACCURACY_M:
+            age = gga_correction_age(self._sent["GGA"])
+            if age is not None and age <= self._max_correction_age_s:
+                accuracy, source = _RTK_ACCURACY_M[status], "assumed_rtk"
         rmc = parse_rmc(self._sent["RMC"]) if "RMC" in self._sent else None
         knots = rmc[2] if rmc else None
         return GpsReading(
@@ -203,7 +345,7 @@ class NmeaFeed:
         self._fallback = fallback
         self._diag = diag or (lambda reason, msg: logger.warning("GPS %s: %s", reason, msg))
         self._clock = clock
-        self._assembler = EpochAssembler(mode)
+        self._assembler = EpochAssembler(mode, clock=clock)
         self._lock = threading.Lock()
         self._fix: GpsReading | None = None
         self._fix_at = 0.0
@@ -299,9 +441,18 @@ class NmeaFeed:
         line = raw.decode("ascii", errors="ignore").strip() if raw else ""
         if line and nmea_checksum_ok(line):
             self._last_valid = self._clock()
+            refused = self._assembler.refused
             reading = self._assembler.feed(line)
             if reading is not None:
                 self._publish(reading)
+            elif self._assembler.refused > refused and self._fix_at:
+                if self._clock() - self._fix_at > SILENCE_REOPEN_S:
+                    # Valid sentences, but only repeats or older times: the receiver is frozen.
+                    # Its last fix ages out on its own; reopening would not thaw it.
+                    self._diag(
+                        "frozen",
+                        f"NMEA arrives but its time has not moved for {SILENCE_REOPEN_S:.0f} s",
+                    )
             return
         if line.startswith("$"):
             self.rejected += 1
@@ -313,12 +464,17 @@ class NmeaFeed:
 
 
 __all__ = [
+    "RTK_MAX_CORRECTION_AGE_S",
     "EpochAssembler",
     "NmeaFeed",
+    "gga_correction_age",
     "map_fix_quality",
     "nmea_checksum_ok",
     "parse_gga",
     "parse_gst",
     "parse_nmea_coord",
     "parse_rmc",
+    "parse_utc_seconds",
+    "rmc_status",
+    "rmc_veto",
 ]

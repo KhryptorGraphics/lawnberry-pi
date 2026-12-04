@@ -3,6 +3,7 @@ import inspect
 import json
 import logging
 import os
+import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
 
+from ..core.ws_policy import SEND_TIMEOUT_S
 from ..models.hardware_config import GPSType
 from ..models.sensor_data import GpsMode
 from ..services.ntrip_client import NtripForwarder
@@ -44,8 +46,12 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
         # Hardware integration
         self._sensor_manager = None  # lazy init to avoid hardware deps on CI
         self._gps_warm_done = False
-        # Cache last known position to smooth fields missing on alternating NMEA sentences
-        self._last_position: dict[str, Any] = {}
+        # One shared, single-flight telemetry sample for every reader that needs "the latest"
+        # (``current_telemetry``); the telemetry loop reads under the same lock (HW-06).
+        self._telemetry_cache: tuple[float, dict] | None = None
+        self._telemetry_lock = asyncio.Lock()
+        # Background closes of dropped slow clients (kept so the tasks are not garbage collected)
+        self._closing: set[asyncio.Task] = set()
         # Optional link back to FastAPI app state so other endpoints can reuse services
         self._app_state: Any | None = None
         # Prevent concurrent calibration runs
@@ -294,18 +300,9 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             "data": data,
         }
         message = json.dumps(jsonable_encoder(payload), default=str)
-
-        disconnected_clients = []
-        for client_id in self.subscriptions[topic]:
-            if client_id in self.clients:
-                try:
-                    await self.clients[client_id].send_text(message)
-                except Exception:
-                    disconnected_clients.append(client_id)
-
-        # Clean up disconnected clients
-        for client_id in disconnected_clients:
-            self.disconnect(client_id)
+        # A snapshot: a client that (un)subscribes or disconnects while a send is awaited must
+        # not change the set being iterated ("Set changed size during iteration").
+        await self._fan_out(list(self.subscriptions.get(topic, ())), message)
 
     async def broadcast(self, message: Any) -> None:
         """Send a message to every connected client, regardless of topic.
@@ -314,16 +311,52 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
         """
         if not isinstance(message, str):
             message = json.dumps(jsonable_encoder(message), default=str)
+        await self._fan_out(list(self.clients), message)
 
-        disconnected_clients = []
-        for client_id, client in list(self.clients.items()):
+    def _close_in_background(self, websocket: WebSocket) -> None:
+        async def close() -> None:
             try:
-                await client.send_text(message)
+                async with asyncio.timeout(1.0):
+                    await websocket.close(code=1013)  # try again later
             except Exception:
-                disconnected_clients.append(client_id)
+                pass
 
-        for client_id in disconnected_clients:
-            self.disconnect(client_id)
+        task = asyncio.get_running_loop().create_task(close())
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    async def _send(self, client_id: str, websocket: WebSocket, message: str) -> bool:
+        """Send one frame; ``False`` (and the socket is closed) when the client is not taking it.
+
+        Bounded by ``SEND_TIMEOUT_S``: the fan-out awaits every client, so one client that stops
+        reading (a full TCP window) would otherwise stall the telemetry of all the others.
+        """
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT_S):
+                await websocket.send_text(message)
+            return True
+        except TimeoutError:
+            logger.warning(
+                "WebSocket client %s dropped: a frame was not accepted within %.1f s",
+                client_id,
+                SEND_TIMEOUT_S,
+            )
+            self._close_in_background(websocket)
+        except Exception:
+            pass
+        return False
+
+    async def _fan_out(self, client_ids: list[str], message: str) -> None:
+        """Send ``message`` to every listed connected client concurrently; drop those that fail."""
+        targets = [(cid, self.clients[cid]) for cid in client_ids if cid in self.clients]
+        if not targets:
+            return
+        results = await asyncio.gather(*(self._send(cid, ws, message) for cid, ws in targets))
+        for (client_id, websocket), delivered in zip(targets, results, strict=True):
+            # Only the socket that failed: a client that reconnected under the same id meanwhile
+            # keeps its new socket.
+            if not delivered and self.clients.get(client_id) is websocket:
+                self.disconnect(client_id)
 
     async def start_telemetry_loop(self):
         if self._telemetry_task is not None:
@@ -365,10 +398,33 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
                 pass
             self._telemetry_task = None
 
+    async def current_telemetry(self, max_age_s: float = 0.5) -> dict:
+        """The latest telemetry sample, at most ``max_age_s`` old; one sensor read for all readers.
+
+        For every reader that needs "the latest" (the ``/api/v2/ws/status`` socket, the dashboard
+        route): concurrent callers wait for the single read in flight (single flight) instead of
+        starting their own, and the telemetry loop's own samples count too (HW-06).
+        """
+        cached = self._telemetry_cache
+        if cached is not None and time.monotonic() - cached[0] <= max_age_s:
+            return cached[1]
+        async with self._telemetry_lock:
+            cached = self._telemetry_cache
+            if cached is not None and time.monotonic() - cached[0] <= max_age_s:
+                return cached[1]
+            sample = await self._generate_telemetry()
+            self._telemetry_cache = (time.monotonic(), sample)
+            return sample
+
     async def _telemetry_loop(self):
         while True:
             try:
-                telemetry_data = await self._generate_telemetry()
+                # The reader lock of ``current_telemetry`` too: one sensor read at a time, whoever
+                # asks (the I2C and serial drivers are not built for overlapping callers). A reader
+                # that arrives mid-read waits here and then takes this very sample from the cache.
+                async with self._telemetry_lock:
+                    telemetry_data = await self._generate_telemetry()
+                    self._telemetry_cache = (time.monotonic(), telemetry_data)
                 # Broadcast to topic-specific channels immediately
                 await self._broadcast_telemetry_topics(telemetry_data)
 

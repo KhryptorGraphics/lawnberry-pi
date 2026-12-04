@@ -49,7 +49,13 @@ class VL53L0XDriver(HardwareDriver):
         super().__init__(config=config)
         self.sensor_side = sensor_side
         self._last_distance_mm: int | None = None
+        # False when the last read failed and ``read_distance_mm`` handed back the previous
+        # value: a replay, not a measurement (the obstacle stop must not take it as one).
+        self.last_read_ok = False
         self._last_read_ts: float | None = None
+        # The age of the last read is measured on the monotonic clock: a wall-clock step
+        # (NTP, chrony) must not make a dead sensor look fresh (audit SAF-05).
+        self._last_read_mono: float | None = None
         cfg = config or {}
         # Address/bus from config or env, with sensible defaults for dual-sensor setups
         env_addr = os.environ.get("TOF_LEFT_ADDR" if sensor_side == "left" else "TOF_RIGHT_ADDR")
@@ -130,7 +136,11 @@ class VL53L0XDriver(HardwareDriver):
             "initialized": self.initialized,
             "running": self.running,
             "last_distance_mm": self._last_distance_mm,
-            "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
+            "last_read_age_s": (
+                (time.monotonic() - self._last_read_mono)
+                if self._last_read_mono is not None
+                else None
+            ),
             "simulation": is_simulation_mode(),
             "i2c_bus": self._i2c_bus,
             "i2c_address": hex(self._i2c_address),
@@ -159,6 +169,8 @@ class VL53L0XDriver(HardwareDriver):
             self._sim_distance_cycle += 1
             self._last_distance_mm = simulated
             self._last_read_ts = time.time()
+            self._last_read_mono = time.monotonic()
+            self.last_read_ok = True
             return simulated
 
         # Real hardware path
@@ -194,11 +206,14 @@ class VL53L0XDriver(HardwareDriver):
         if isinstance(distance, int) and distance >= 0:
             self._last_distance_mm = distance
             self._last_read_ts = time.time()
+            self._last_read_mono = time.monotonic()
             self._fail_count = 0
+            self.last_read_ok = True
             return distance
 
-        # No driver or read failed; keep previous value to avoid churn
-        self._last_read_ts = time.time()
+        # No driver or read failed: the previous value is handed back to avoid churn, but it
+        # is not a new measurement, so its read time is not renewed (audit SAF-05).
+        self.last_read_ok = False
         self._fail_count += 1
         # If repeated failures and not in SIM, try to reinitialize backend in the background
         await _reinit_if_needed(self)
@@ -456,7 +471,7 @@ async def _reinit_if_needed(self: VL53L0XDriver) -> None:
     """
     if is_simulation_mode() or os.environ.get("SIM_MODE") == "1":
         return
-    now = time.time()
+    now = time.monotonic()  # the spacing must survive a wall-clock step
     # Only try after a few consecutive failures
     if self._fail_count < 3:
         return

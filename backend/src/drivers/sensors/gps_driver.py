@@ -52,10 +52,16 @@ def is_port_url(dev: str | None) -> bool:
 
 
 def open_port(serial_mod: Any, dev: str, baud: int) -> Any:
-    """Open a device node, or a pyserial URL (baud does not apply to a network feed)."""
+    """Open a device node, or a pyserial URL (baud does not apply to a network feed).
+
+    A device node is opened exclusively (pyserial's ``flock``): a second GNSS reader in another
+    process, which would steal bytes from this one and corrupt both streams, fails to open it
+    instead (audit GPS-12). Writers that do not ask for the lock (the NTRIP forwarder writing
+    RTCM to the receiver) are not affected.
+    """
     if is_port_url(dev):
         return serial_mod.serial_for_url(dev, timeout=0.25)
-    return serial_mod.Serial(dev, baud, timeout=0.25)
+    return serial_mod.Serial(dev, baud, timeout=0.25, exclusive=True)
 
 
 @dataclass
