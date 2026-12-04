@@ -401,6 +401,7 @@ async def test_ai_motion_needs_the_fix_and_a_lost_one_ends_ai_mode(world, ai_fak
     mower.gps = False  # the position stops arriving
     assert await _until(lambda: not world.tractor.state.moving)  # neutral at the first stale tick
     assert await _until(lambda: world.nav.navigation_state.navigation_mode != NavigationMode.AI)
+    await settled(world.nav._ai_task)  # the mode flips before the loop's own safe stop lands
     await world.bus.assert_safe()  # AI mode left, outputs safe
 
     mower.gps = True  # it comes back: AI mode does not restart itself
