@@ -142,7 +142,7 @@ decisions 9 and 16):
 
 **Battery Monitoring Features:**
 - ✅ Real-time voltage/current monitoring (INA3221 channel 3)
-- ✅ Low-voltage thresholds in `config/limits.yaml`
+- ⚠️ Low-voltage thresholds in `config/limits.yaml` (10.0 V / 9.5 V); they were written alongside the removed LiFePO4 pack and are not yet reviewed for a starting battery with cranking dips (register C-29)
 
 ### Power Monitoring
 
