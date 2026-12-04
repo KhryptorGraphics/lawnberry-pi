@@ -2,11 +2,9 @@ import os
 import subprocess
 from pathlib import Path
 
-
-SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / "hardware/halow/alta-pi/halow-link.sh"
-).read_text(encoding="utf-8")
+SCRIPT = (Path(__file__).resolve().parents[2] / "hardware/halow/alta-pi/halow-link.sh").read_text(
+    encoding="utf-8"
+)
 
 
 def run_supervisor(tmp_path, interface_present):
@@ -19,8 +17,8 @@ def run_supervisor(tmp_path, interface_present):
     shims = {
         "ip": "#!/bin/sh\nexit 0\n",
         "iw": "#!/bin/sh\nexit 1\n",
-        "logger": "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$CALL_LOG\"\n",
-        "systemctl": "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$CALL_LOG\"\n",
+        "logger": '#!/bin/sh\nprintf \'%s\\n\' "$*" >>"$CALL_LOG"\n',
+        "systemctl": '#!/bin/sh\nprintf \'%s\\n\' "$*" >>"$CALL_LOG"\n',
         "sleep": "#!/bin/sh\nexit 0\n",
     }
     for name, content in shims.items():
