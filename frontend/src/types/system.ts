@@ -24,7 +24,10 @@ export interface MowerStatus {
   power_mode: string
   navigation_state: string
   safety_status: SafetyStatus
-  blade_active: boolean
+  /** Observed blade state; null: the PTO relay has no contact readback. */
+  blade_active: boolean | null
+  /** The PTO relay's last commanded state, not proof the clutch engaged. */
+  blade_commanded: boolean
   last_updated: string
 }
 

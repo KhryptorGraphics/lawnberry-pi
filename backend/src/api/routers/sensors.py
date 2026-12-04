@@ -41,7 +41,11 @@ class MowerStatus(BaseModel):
     power_mode: str = "NORMAL"
     navigation_state: str = "IDLE"
     safety_status: SafetyStatus = SafetyStatus()
-    blade_active: bool = False
+    # Observed blade state. The PTO relay has no contact readback, so this is unknown (null);
+    # it is never inferred from the command.
+    blade_active: bool | None = None
+    # The PTO relay's last commanded state (the tractor service), not proof the clutch engaged.
+    blade_commanded: bool = False
     # A factory: a plain default is evaluated once, at import (it froze at startup).
     last_updated: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -167,7 +171,7 @@ async def dashboard_status():
         navigation_state=nav.navigation_state.navigation_mode.value,
         safety_status=SafetyStatus(emergency_stop_active=estop_active()),
         # The blade is the tractor's PTO relay (D4 removed the push-mower blade driver).
-        blade_active=get_tractor_service().state.blade_engaged,
+        blade_commanded=get_tractor_service().state.blade_engaged,
         last_updated=datetime.now(UTC),
     )
 
