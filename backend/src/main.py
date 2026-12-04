@@ -49,13 +49,17 @@ from .middleware.rate_limiting import register_global_rate_limiter
 from .middleware.sanitization import register_sanitization_middleware
 from .middleware.security import register_security_middleware
 from .nav.gps_degradation import GPSDegradationMonitor
-from .safety.estop_handler import EstopHandler, restore_latch, warm_up_latch_writer
-from .safety.motor_authorization import MotorAuthorization
+from .safety.estop_handler import restore_latch, warm_up_latch_writer
+from .safety.obstacle_stop import configure_obstacle_guard, get_obstacle_guard
 from .safety.safety_monitor import get_safety_monitor
 from .safety.safety_triggers import set_safety_event_handler
 from .safety.safety_validator import validate_on_start
-from .safety.tractor_safety_monitor import TractorSafetyMonitor
-from .safety.watchdog import Watchdog
+from .safety.tractor_safety_monitor import (
+    TractorSafety,
+    fail_tractor_closed,
+    start_tractor_safety,
+    stop_tractor_safety,
+)
 from .scheduler.history_recorder import get_history_recorder
 from .scheduler.schedule_runner import get_schedule_runner
 from .services import controller_link_report
@@ -240,42 +244,43 @@ async def lifespan(app: FastAPI):
 
     set_safety_event_handler(_handler)
     # Initialize hardware services (best-effort; keep SIM-safe)
+    app.state.tractor_safety = TractorSafety()
+    tractor = None
     try:
         tractor = get_tractor_service()
         tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
-        NavigationService.get_instance().sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
+        navigation = NavigationService.get_instance()
+        navigation.sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
+        # Navigation hooks at the tractor's chokepoints (F18/F26): while an autonomous run's
+        # obstacle gate holds, blade-on is refused from every source; non-manual lever
+        # commands are capped by the obstacle guard (a hold: neutral and blade off). The
+        # guard is configured here once; the obstacle monitor below reuses the same object.
+        tractor.attach_blade_permit("navigation", navigation.blade_permit)
+        tractor.attach_motion_limiter(configure_obstacle_guard(safety_limits))
         if tractor.enabled:
             await tractor.initialize()
-            # Constitution Principle VI follow-up (Sync Impact Report, v3.0.0):
-            # IMU tilt-cutoff and a motor-watchdog heartbeat were never wired to
-            # tractor_service.py. Both close here: a dedicated EstopHandler (not
-            # tied to the tractor's own authorize()/revoke(), which is already
-            # live via the API) so a timeout still calls tractor.emergency_stop()
-            # through the watchdog's on_timeout hook, and a 20Hz monitor task
-            # whose own liveness doubles as the heartbeat source.
-            tractor_watchdog = Watchdog(
-                EstopHandler(MotorAuthorization()),
-                timeout_ms=safety_limits.watchdog_timeout_ms,
-                on_timeout=tractor.emergency_stop,
-            )
-            tractor_safety_monitor = TractorSafetyMonitor(
+            # Two-source watchdog (F08): the actuation self-check (the PCA9685 read back on
+            # its writer thread) and the tilt monitor's completed cycle. A trip latches the
+            # E-stop and drives tractor.emergency_stop("watchdog"), repeated while a source
+            # is silent. Fails closed if anything does not start.
+            app.state.tractor_safety = await start_tractor_safety(
                 tractor,
-                tractor_watchdog,
+                watchdog_timeout_ms=safety_limits.watchdog_timeout_ms,
                 tilt_threshold_degrees=safety_limits.tilt_threshold_degrees,
             )
-            await tractor_watchdog.start()
-            await tractor_safety_monitor.start()
-            app.state.tractor_watchdog = tractor_watchdog
-            app.state.tractor_safety_monitor = tractor_safety_monitor
     except Exception:
         _log.exception("Tractor service initialization failed")
+        if tractor is not None and tractor.enabled:
+            await fail_tractor_closed(tractor)
+    app.state.tractor_watchdog = app.state.tractor_safety.watchdog
+    app.state.tractor_safety_monitor = app.state.tractor_safety.monitor
     # Obstacle stop (F26): fail-closed ToF guard caps/holds autonomous motion; the monitor
     # samples the cached ToF readings at 20 Hz and stands an autonomous run down on a hold.
     try:
-        from .safety.obstacle_stop import ObstacleStopMonitor, configure_obstacle_guard
+        from .safety.obstacle_stop import ObstacleStopMonitor
 
         nav = NavigationService.get_instance()
-        guard = configure_obstacle_guard(safety_limits)
+        guard = get_obstacle_guard()  # the one the tractor's limiter holds
         nav.attach_obstacle_guard(guard)
         app.state.obstacle_monitor = ObstacleStopMonitor(
             guard,
@@ -338,11 +343,12 @@ async def lifespan(app: FastAPI):
         await app.state.halow_link.stop()
     halow_router.bind_halow_link_service(None)
     controller_link_report.bind_halow_link_service(None)
-    # Watchdog before its heartbeat source, or it could time out and latch on the way down.
-    if getattr(app.state, "tractor_watchdog", None):
-        await app.state.tractor_watchdog.stop()
-    if getattr(app.state, "tractor_safety_monitor", None):
-        await app.state.tractor_safety_monitor.stop()
+    # Watchdog before its heartbeat sources (actuation self-check, tilt monitor), or it
+    # could time out and latch on the way down.
+    try:
+        await stop_tractor_safety(get_tractor_service(), app.state.tractor_safety)
+    except Exception:
+        _log.exception("Stopping the tractor safety wiring failed")
     try:
         await get_schedule_runner().stop()
     except Exception:
