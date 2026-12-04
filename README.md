@@ -363,17 +363,20 @@ pytest tests/hil/ -v            # Hardware-in-loop tests
 
 ### Hardware Configuration (`config/hardware.yaml`)
 ```yaml
-sensors:
-  gps:
-    uart_device: /dev/ttyAMA0   # Quectel LC29H-DA
-    baudrate: 115200
-  imu:
-    port: /dev/ttyAMA4
-    baud: 115200
-  stereo_camera:
-    device: /dev/video0
-    resolution: [960, 540]
-
+camera:
+  # Primary camera dimensions and framerate seed the service at startup.
+  primary:
+    type: picamera2
+    width: 1920
+    height: 1080
+    framerate: 30
+  stereo:
+    enabled: true
+    type: usb-stereo
+    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
+    width: 2560
+    height: 960
+    framerate: 30
 ai:
   model_path: /opt/hailo/models/lawnmower_vla.hef
   inference_fps: 10

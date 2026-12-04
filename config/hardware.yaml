@@ -58,11 +58,11 @@ camera:
     width: 1920
     height: 1080
     framerate: 30
-  # Stereo camera for depth perception (USB ELP stereo camera)
+  # Stereo image pair; metric depth needs calibration data and is not produced yet.
   stereo:
     enabled: true
     type: usb-stereo     # usb-stereo | simulated
-    device_index: 0      # /dev/video0 typically
+    device_path: /dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0
     width: 2560          # Combined stereo width
     height: 960
     framerate: 30

@@ -972,5 +972,10 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   str2str counts its own GGA writes as activity, so a 10 s GGA hid a silent caster from the 30 s
   timeout (reproduced against a stand-in). GGA now every 60 s on the Pi; the rover units are kept
   as deployed in `systemd/rtk-rover/`.
+- The Pi's 17 uncommitted files (stereo camera on a stable by-id path, `camera.primary` startup
+  settings, a disabled-stereo flag, Picamera2 model in the status) are ported as one commit,
+  the device diff plus formatting (ruff format, one long line wrapped); two of its tests needed `raising=False`
+  to run where picamera2 and OpenCV are not installed. After this lands, the Pi can run `main`
+  from a clean tree without losing that work.
 - Not done: deploying `main` to the Pi (step 2.3); until then the running backend has no Sense HAT
   support.

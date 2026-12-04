@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -48,15 +49,16 @@ class StereoCameraDriver(HardwareDriver):
     DEFAULT_WIDTH = 2560
     DEFAULT_HEIGHT = 960
     DEFAULT_FPS = 30
+    DEFAULT_DEVICE_PATH = "/dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0"
 
     def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(config=config)
-        self._device_index: int = config.get("device_index", 0) if config else 0
+        self._device_path = str((config or {}).get("device_path") or self.DEFAULT_DEVICE_PATH)
         self._width: int = config.get("width", self.DEFAULT_WIDTH) if config else self.DEFAULT_WIDTH
         self._height: int = (
             config.get("height", self.DEFAULT_HEIGHT) if config else self.DEFAULT_HEIGHT
         )
-        self._fps: int = config.get("fps", self.DEFAULT_FPS) if config else self.DEFAULT_FPS
+        self._fps: int = config.get("framerate", self.DEFAULT_FPS) if config else self.DEFAULT_FPS
 
         self._cap: Any = None  # cv2.VideoCapture
         self._frame_count: int = 0
@@ -73,54 +75,44 @@ class StereoCameraDriver(HardwareDriver):
         if not OPENCV_AVAILABLE:
             raise RuntimeError("OpenCV not available for stereo camera")
 
-        # Find stereo camera
-        device_idx = self._find_stereo_camera()
-        if device_idx is None:
-            raise RuntimeError("Stereo camera not found")
+        if not self._device_path or not Path(self._device_path).exists():
+            raise RuntimeError(f"Stereo camera not found at {self._device_path}")
 
-        self._device_index = device_idx
-        self._cap = cv2.VideoCapture(device_idx)
+        api_preference = getattr(cv2, "CAP_V4L2", getattr(cv2, "CAP_ANY", 0))
+        self._cap = cv2.VideoCapture(self._device_path, api_preference)
 
         if not self._cap.isOpened():
-            raise RuntimeError(f"Cannot open stereo camera at /dev/video{device_idx}")
+            raise RuntimeError(f"Cannot open stereo camera at {self._device_path}")
 
-        # Configure camera
         self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._width)
         self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._height)
         self._cap.set(cv2.CAP_PROP_FPS, self._fps)
 
-        # Verify resolution
         actual_w = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_h = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
         if actual_w != self._width or actual_h != self._height:
+            self._cap.release()
+            self._cap = None
             raise RuntimeError(
                 f"Stereo camera resolution mismatch: expected {self._width}x{self._height}, "
                 f"got {actual_w}x{actual_h}"
             )
 
+        ret, frame = self._cap.read()
+        if (
+            not ret
+            or frame is None
+            or frame.shape[1] < self._width
+            or frame.shape[0] < self._height
+        ):
+            self._cap.release()
+            self._cap = None
+            raise RuntimeError(
+                f"Stereo camera at {self._device_path} failed its "
+                f"{self._width}x{self._height} probe"
+            )
+
         self.initialized = True
-
-    def _find_stereo_camera(self, max_index: int = 10) -> int | None:
-        """Find the stereo camera device index."""
-        if not OPENCV_AVAILABLE:
-            return None
-
-        for idx in range(max_index):
-            cap = cv2.VideoCapture(idx)
-            if not cap.isOpened():
-                continue
-
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._height)
-
-            ret, frame = cap.read()
-            cap.release()
-
-            if ret and frame is not None and frame.shape[1] >= self._width:
-                return idx
-
-        return None
 
     async def start(self) -> None:
         """Start camera capture."""
@@ -142,7 +134,7 @@ class StereoCameraDriver(HardwareDriver):
             "model": "ELP-USB960P2CAM-V90",
             "initialized": self.initialized,
             "running": self.running,
-            "device_index": self._device_index,
+            "device_path": self._device_path,
             "resolution": f"{self._width}x{self._height}",
             "frame_count": self._frame_count,
             "last_capture_age_s": (

@@ -581,6 +581,10 @@ class StereoCameraSensorInterface:
         self.config = config or {}
         self.status = SensorStatus.OFFLINE
         self.frame_count = 0
+        self.enabled = self.config.get("enabled", True) is not False
+        self._driver = None
+        if not self.enabled:
+            return
         try:
             from ..drivers.sensors.stereo_camera_driver import StereoCameraDriver
 
@@ -590,6 +594,9 @@ class StereoCameraSensorInterface:
 
     async def initialize(self) -> bool:
         """Initialize stereo camera."""
+        if not self.enabled:
+            self.status = SensorStatus.OFFLINE
+            return False
         try:
             if self._driver is not None:
                 await self._driver.initialize()

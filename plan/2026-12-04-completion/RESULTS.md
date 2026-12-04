@@ -133,3 +133,15 @@ the antenna outdoors with a clear sky, then the same watch.
 Not yet done: the deployed backend still runs `ee24915` with local changes, which has no Sense
 HAT support; the HAT feeds the dashboard only after `main` with this change is deployed (goal
 step 2.3). Not measured: the HAT on the mower, its mounting, the tilt cutoff on the machine.
+
+### The Pi's uncommitted work (goal step 2.2)
+
+The checkout's 17 modified files and one untracked test (`tests/unit/test_camera_configuration.py`)
+are camera work dated 2026-11-25: the stereo camera opened on its stable
+`/dev/v4l/by-id/...-video-index0` path, `camera.primary` sizes applied at camera-service start, a
+stereo `enabled` flag, and the Picamera2 model in the camera status. None of it is in `main`. It
+applies cleanly onto `main` and is ported in the same PR as one commit (the device diff plus
+formatting: `ruff format` and one long line wrapped; two of its tests patched a module attribute that only exists where picamera2 and
+OpenCV are installed and now pass `raising=False`). Issue #15's list (16 changes at `8547cb1`,
+ultrasonic disabled) no longer describes the device: the ultrasonic code is gone from `main` (D4)
+and the device diff no longer touches it.

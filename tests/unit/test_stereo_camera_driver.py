@@ -87,3 +87,66 @@ async def test_stereo_camera_driver_multiple_captures():
     assert driver.frame_count == 5
 
     await driver.stop()
+
+
+@pytest.mark.asyncio
+async def test_stereo_driver_uses_configured_path_and_framerate(tmp_path, monkeypatch):
+    import backend.src.drivers.sensors.stereo_camera_driver as camera_module
+
+    class FakeFrame:
+        shape = (960, 2560, 3)
+
+    class FakeCapture:
+        def __init__(self):
+            self.properties = {}
+
+        def isOpened(self):
+            return True
+
+        def set(self, prop, value):
+            self.properties[prop] = value
+            return True
+
+        def get(self, prop):
+            return self.properties.get(prop, 0)
+
+        def read(self):
+            return True, FakeFrame()
+
+        def release(self):
+            pass
+
+    class FakeCV2:
+        CAP_PROP_FRAME_WIDTH = 1
+        CAP_PROP_FRAME_HEIGHT = 2
+        CAP_PROP_FPS = 3
+        CAP_V4L2 = 4
+        CAP_ANY = 0
+
+        def __init__(self):
+            self.capture = None
+            self.device_path = None
+            self.opened_paths = []
+
+        def VideoCapture(self, device_path, _api_preference):
+            self.device_path = device_path
+            self.opened_paths.append(device_path)
+            self.capture = FakeCapture()
+            return self.capture
+
+    device = tmp_path / "stereo-video"
+    device.touch()
+    fake_cv2 = FakeCV2()
+    monkeypatch.setattr(camera_module, "cv2", fake_cv2, raising=False)
+    monkeypatch.setattr(camera_module, "OPENCV_AVAILABLE", True)
+    monkeypatch.setattr(camera_module, "is_simulation_mode", lambda: False)
+    driver = camera_module.StereoCameraDriver(
+        {"device_path": str(device), "width": 2560, "height": 960, "framerate": 60}
+    )
+
+    await driver.initialize()
+
+    assert fake_cv2.device_path == str(device)
+    assert fake_cv2.opened_paths == [str(device)]
+    assert fake_cv2.capture.properties[FakeCV2.CAP_PROP_FPS] == 60
+    await driver.stop()

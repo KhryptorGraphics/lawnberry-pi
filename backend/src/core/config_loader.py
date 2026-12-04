@@ -187,6 +187,10 @@ class ConfigLoader:
                     continue
                 mapped[key] = cfg[key]
 
+        camera = cfg.get("camera")
+        if isinstance(camera, dict):
+            mapped["camera"] = camera
+
         # Nested mapping compatibility (from tests/driver_registry style)
         gps = cfg.get("gps") or {}
         if isinstance(gps, dict) and "type" in gps and "gps_type" not in mapped:
