@@ -128,6 +128,10 @@ def _nav_singleton_carries_no_samples_or_guard_into_the_next_test():
     if nav is not None:
         nav._imu_stamp = nav._gps_stamp = None
         nav.obstacle_guard = None
+    hub_module = sys.modules.get("backend.src.services.websocket_hub")
+    hub = getattr(hub_module, "websocket_hub", None)
+    if hub is not None:
+        hub._telemetry_cache = None  # current_telemetry() serves a 0.5 s shared sample
     yield
 
 
