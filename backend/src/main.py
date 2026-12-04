@@ -56,6 +56,7 @@ from .safety.tractor_safety_monitor import TractorSafetyMonitor
 from .safety.watchdog import Watchdog
 from .scheduler.history_recorder import get_history_recorder
 from .scheduler.schedule_runner import get_schedule_runner
+from .services import controller_link_report
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
 from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
@@ -201,6 +202,7 @@ async def lifespan(app: FastAPI):
         await halow_link.start()
         app.state.halow_link = halow_link
         halow_router.bind_halow_link_service(halow_link)
+        controller_link_report.bind_halow_link_service(halow_link)
     except Exception:
         _log.exception("HaLow link service failed to start")
 
@@ -309,6 +311,7 @@ async def lifespan(app: FastAPI):
     if getattr(app.state, "halow_link", None):
         await app.state.halow_link.stop()
     halow_router.bind_halow_link_service(None)
+    controller_link_report.bind_halow_link_service(None)
     # Watchdog before its heartbeat source, or it could time out and latch on the way down.
     if getattr(app.state, "tractor_watchdog", None):
         await app.state.tractor_watchdog.stop()

@@ -244,7 +244,7 @@ missing backend or hardware capability, not a display fault.
 
 | What the dashboard shows | Where | Why |
 |---|---|---|
-| "HaLow link status is not available." | `/controllers`, HaLow panel | The HaLow link service is not on this branch (it is on `feat/halow-reconnect-resilience`). The backend reports `unavailable` for both controllers. |
+| "HaLow link status is not available." | `/controllers`, HaLow panel | The HaLow link service did not start in this backend (see the backend log). The peer controller's link is never observable from this side, so its block always reads `unavailable`. |
 | "Controller link not configured", with the missing settings listed | `/controllers`; status bar Controllers item | `config/controllers.yaml` ships with role, addresses, transport and port unset, and the shared key comes from `LAWNBERRY_CONTROLLER_LINK_KEY`. No socket is opened until all are set. |
 | "The software does not yet act on a lost peer." | `/controllers`, failover section | The controller link is observe-only: on peer loss nothing is stopped, switched or driven. |
 | Engine "running" is assumed | `/tractor`, machine card | There is no engine-run sensor. The mark is set by a starter hold of at least 0.5 s. |

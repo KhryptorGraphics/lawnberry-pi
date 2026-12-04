@@ -314,16 +314,14 @@ export function relayContactBadge(v: RelayContact | string): Badge {
 // --- HaLow ---------------------------------------------------------------------
 
 export interface HalowView extends Badge {
-  /** The state string is one the contract documents. Only 'unavailable' is. */
+  /** The state string is one the contract documents (05-controller-api.md, HaLow states). */
   documented: boolean
 }
 
 /**
- * The contract documents one state, 'unavailable'. The other branch's model
- * (feat/halow-reconnect-resilience) names up, degraded, down and unknown; they
- * are mapped here because that service is what will fill this block, but "up"
- * is trusted only when the link's own fields agree. Any other string is shown
- * verbatim in the unknown treatment.
+ * The contract documents unavailable, up, degraded, down and unknown (filled from the
+ * HaLow link service). "Up" is trusted only when the link's own fields agree. Any other
+ * string is shown verbatim in the unknown treatment.
  */
 export function halowBadge(link: HalowLink): HalowView {
   const s = link.state
@@ -332,14 +330,14 @@ export function halowBadge(link: HalowLink): HalowView {
       return { ...badge('unknown', 'Unavailable'), documented: true }
     case 'up':
       return link.associated === true && link.peer_reachable === true
-        ? { ...badge('ok', 'Up'), documented: false }
-        : { ...badge('warn', 'Reports up, not confirmed'), documented: false }
+        ? { ...badge('ok', 'Up'), documented: true }
+        : { ...badge('warn', 'Reports up, not confirmed'), documented: true }
     case 'degraded':
-      return { ...badge('warn', 'Degraded'), documented: false }
+      return { ...badge('warn', 'Degraded'), documented: true }
     case 'down':
-      return { ...badge('fault', 'Down'), documented: false }
+      return { ...badge('fault', 'Down'), documented: true }
     case 'unknown':
-      return { ...badge('unknown', 'Unknown'), documented: false }
+      return { ...badge('unknown', 'Unknown'), documented: true }
     default:
       return { ...badge('unknown', s === '' ? 'Unknown' : s), documented: false }
   }

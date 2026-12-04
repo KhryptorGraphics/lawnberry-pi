@@ -138,7 +138,7 @@ describe('HaLow state', () => {
   })
 
   it('degraded, down, unknown and an undocumented word', () => {
-    expect(halowBadge(link({ state: 'degraded' }))).toMatchObject({ tone: 'warn' })
+    expect(halowBadge(link({ state: 'degraded' }))).toMatchObject({ tone: 'warn', documented: true })
     expect(halowBadge(link({ state: 'down' }))).toMatchObject({ tone: 'fault' })
     expect(halowBadge(link({ state: 'unknown' }))).toMatchObject({ tone: 'unknown' })
     expect(halowBadge(link({ state: 'flapping' }))).toMatchObject({ tone: 'unknown', text: 'flapping', documented: false })
