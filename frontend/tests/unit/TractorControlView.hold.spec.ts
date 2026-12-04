@@ -58,6 +58,11 @@ describe('TractorControlView hold to run', () => {
     vi.mocked(api.tractorRightLever).mockResolvedValue({ status: 'ok' })
     vi.mocked(api.tractorThrottle).mockResolvedValue({ status: 'ok' })
   })
+  // Every timer of the page is fake from before it mounts: a re-send happens only when a test
+  // advances time (flushPromises uses setImmediate, which is not faked).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  })
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
@@ -69,7 +74,6 @@ describe('TractorControlView hold to run', () => {
 
   it('re-sends a held lever inside its hold for as long as it is held', async () => {
     await mountView({ authorized: true })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
 
     await drag('left-lever-slider', 0.6)
     await vi.advanceTimersByTimeAsync(3 * HOLD_MS)
@@ -81,7 +85,6 @@ describe('TractorControlView hold to run', () => {
 
   it('keeps both levers and the throttle refreshed together', async () => {
     await mountView({ authorized: true, engine: 'running' })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     const at: Record<string, number[]> = { left: [], right: [], throttle: [] }
     vi.mocked(api.tractorLeftLever).mockImplementation(async () => (at.left.push(Date.now()), { status: 'ok' }))
     vi.mocked(api.tractorRightLever).mockImplementation(async () => (at.right.push(Date.now()), { status: 'ok' }))
@@ -102,7 +105,6 @@ describe('TractorControlView hold to run', () => {
   it('stops re-sending the moment the slider is let go (spring off): the mower times it out', async () => {
     await mountView({ authorized: true })
     await byId('spring-toggle').setValue(false)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
 
     await drag('left-lever-slider', 0.6)
     await vi.advanceTimersByTimeAsync(RESEND_MS + 50)
@@ -115,7 +117,6 @@ describe('TractorControlView hold to run', () => {
 
   it('stops re-sending a lever the mower refused', async () => {
     await mountView({ authorized: true })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     vi.mocked(api.tractorLeftLever).mockResolvedValue({
       status: 'rejected',
       reason: 'emergency stop active',
