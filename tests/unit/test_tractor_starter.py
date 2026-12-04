@@ -275,6 +275,6 @@ def test_keepalive_rate_limit_allows_a_250ms_cadence():
     from backend.src.middleware.rate_limiting import GlobalRateLimiter
 
     limiter = next(m for m in app.user_middleware if m.cls is GlobalRateLimiter)
-    overrides = {p: (r, b) for p, r, b in limiter.kwargs["strict_prefix_overrides"]}
+    overrides = {o[0]: (o[1], o[2]) for o in limiter.kwargs["strict_prefix_overrides"]}
     rate, _burst = overrides["/api/v2/tractor/starter"]
     assert rate >= 8.0  # two clients' worth of 4 Hz keepalives

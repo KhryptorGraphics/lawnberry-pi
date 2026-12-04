@@ -261,3 +261,174 @@ def test_the_deadman_resend_pace_is_never_throttled(monkeypatch):
             refused.append((clock[0], path))
         clock[0] += 0.15
     assert refused == []
+
+
+# ---- One tractor-command bucket per peer; GET polling stays in the default bucket ----
+#
+# The tractor page sends every lever and throttle write through one serial queue
+# (frontend useCommandSender): at most one write per SEND_INTERVAL (150 ms), and a held
+# channel is re-sent every RESEND (500 ms) inside the backend's command deadman. A 429 on a
+# re-send lets the hold lapse and the mower returns to neutral: driving stalls.
+
+SEND_INTERVAL_S = 0.15
+RESEND_S = 0.5
+TRACTOR_STATE = "/api/v2/tractor/state"
+COMMAND_PATHS = [
+    *DRIVE_PATHS,
+    "/api/v2/tractor/command",
+    "/api/v2/tractor/blade",
+    "/api/v2/tractor/authorize",
+    "/api/v2/tractor/starter/start",
+    KEEPALIVE,
+]
+
+
+def _command_app(monkeypatch, clock):
+    """Production defaults (2 req/s, burst 20) in front of stand-in tractor routes."""
+    client = _tractor_app(monkeypatch, clock)
+    app = client.app
+    for path in COMMAND_PATHS:
+        if path not in (*DRIVE_PATHS, KEEPALIVE):
+            app.post(path)(lambda: {"ok": True})
+    app.get(TRACTOR_STATE)(lambda: {"ok": True})
+    return client
+
+
+def _held_levers_and_throttle(client, clock, seconds, *, poll_every_s=None, also=None):
+    """Both levers and the throttle held: each channel re-sent every RESEND_S, the queue
+    sending at most one write per SEND_INTERVAL_S. Returns every refused request."""
+    refused = []
+    due = {path: clock[0] for path in DRIVE_PATHS}
+    next_send = next_poll = clock[0]
+    end = clock[0] + seconds
+    step = 0.05
+    while clock[0] < end:
+        if clock[0] >= next_send:
+            path = min(due, key=due.get)
+            if due[path] <= clock[0]:
+                if client.post(path).status_code != 200:
+                    refused.append((round(clock[0], 2), path))
+                due[path] = clock[0] + RESEND_S
+                next_send = clock[0] + SEND_INTERVAL_S
+        if poll_every_s is not None and clock[0] >= next_poll:
+            for poll in (TRACTOR_STATE, "/ping"):
+                if client.get(poll).status_code != 200:
+                    refused.append((round(clock[0], 2), poll))
+            next_poll = clock[0] + poll_every_s
+        if also is not None:
+            refused += also(clock[0])
+        clock[0] += step
+    return refused
+
+
+def test_holding_both_levers_and_the_throttle_while_polling_is_never_refused(monkeypatch):
+    """(1) Ten seconds of the page's real worst case: three held channels re-sent at RESEND,
+    tractor state and a dashboard endpoint polled every second. No command may get a 429."""
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    refused = _held_levers_and_throttle(client, clock, 10.0, poll_every_s=1.0)
+    assert refused == []
+
+
+def test_driving_at_the_queue_ceiling_with_the_starter_hold_is_never_refused(monkeypatch):
+    """The ceiling of one page: a write every SEND_INTERVAL (the queue never goes faster) and
+    the starter keepalive every 250 ms on top, for a minute. Margin, not the typical case."""
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    refused = []
+    next_keepalive = clock[0]
+    for n in range(int(60 / SEND_INTERVAL_S)):
+        if client.post(DRIVE_PATHS[n % 3]).status_code != 200:
+            refused.append((clock[0], "lever"))
+        while next_keepalive <= clock[0]:
+            if client.post(KEEPALIVE).status_code != 200:
+                refused.append((clock[0], KEEPALIVE))
+            next_keepalive += 0.25
+        clock[0] += SEND_INTERVAL_S
+    assert refused == []
+
+
+def test_a_command_flood_is_still_refused_with_retry_after(monkeypatch):
+    """(2) An allowance, not an exemption: far beyond the sized rate, commands get 429."""
+    from backend.src.middleware.rate_limiting import TRACTOR_COMMAND_BURST, TRACTOR_COMMAND_RATE
+
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    # All at one instant: the burst and not one more.
+    codes = [client.post(DRIVE_PATHS[n % 3]).status_code for n in range(TRACTOR_COMMAND_BURST + 5)]
+    assert codes.count(200) == TRACTOR_COMMAND_BURST and codes[-1] == 429
+    refused = client.post("/api/v2/tractor/command")
+    assert refused.status_code == 429  # every command route draws on the same bucket
+    assert int(refused.headers["Retry-After"]) >= 1
+    # Sustained at four times the sized rate: most of it is refused.
+    sent = refused_n = 0
+    for _ in range(int(TRACTOR_COMMAND_RATE * 4 * 10)):  # 10 s
+        sent += 1
+        refused_n += client.post(DRIVE_PATHS[0]).status_code == 429
+        clock[0] += 1 / (TRACTOR_COMMAND_RATE * 4)
+    assert refused_n >= sent // 2
+
+
+def test_polling_cannot_starve_commands(monkeypatch):
+    """(3a) A client that has used up its polling budget (tractor state included) can still
+    drive: polling and commands do not share a bucket."""
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    while client.get(TRACTOR_STATE).status_code == 200:
+        pass
+    assert client.get("/ping").status_code == 429  # state polling is the default bucket
+    for path in COMMAND_PATHS:
+        assert client.post(path).status_code == 200, path
+
+
+def test_commands_cannot_drain_polling(monkeypatch):
+    """(3b) A client that has used up its command budget still reads the mower's state."""
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    while client.post(DRIVE_PATHS[0]).status_code == 200:
+        pass
+    assert client.post(KEEPALIVE).status_code == 429  # one command bucket, starter included
+    assert client.get(TRACTOR_STATE).status_code == 200
+    assert client.get("/ping").status_code == 200
+
+
+def test_the_command_bucket_is_per_peer(monkeypatch):
+    clock = [1000.0]
+    first = _command_app(monkeypatch, clock)
+    second = TestClient(first.app, client=("203.0.113.10", 40000))
+    while first.post(DRIVE_PATHS[0]).status_code == 200:
+        pass
+    assert second.post(DRIVE_PATHS[0]).status_code == 200
+
+
+def test_the_stop_exemptions_are_unchanged(monkeypatch):
+    """(4) Exactly the same exempt stop routes, and they pass with the command bucket spent."""
+    from backend.src.middleware.rate_limiting import SAFE_DIRECTION_PATHS
+
+    assert set(SAFE_PATHS) == SAFE_DIRECTION_PATHS
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    _exhaust(client)
+    while client.post(DRIVE_PATHS[0]).status_code == 200:
+        pass
+    for path in SAFE_PATHS:
+        for _ in range(60):
+            assert client.post(path).status_code == 200, path
+
+
+def test_an_env_override_still_replaces_a_command_route(monkeypatch):
+    """GLOBAL_RATE_LIMIT_OVERRIDES keeps working: the operator's entry for a path wins and
+    gives that path its own bucket."""
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    from backend.src.middleware import rate_limiting
+
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_OVERRIDES", "/api/v2/tractor/blade:0.1:2")
+    monkeypatch.setattr(rate_limiting.time, "monotonic", lambda: clock[0])
+    app = create_app()
+    for path in COMMAND_PATHS:
+        app.post(path)(lambda: {"ok": True})
+    client = TestClient(app)
+    codes = [client.post("/api/v2/tractor/blade").status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert client.post(DRIVE_PATHS[0]).status_code == 200  # the group is untouched

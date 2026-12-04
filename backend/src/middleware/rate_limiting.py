@@ -10,9 +10,11 @@ rate limited, whatever the configuration: there is no physical E-stop on this
 machine, so a 429 on one of them is a stop that did not happen. The same holds
 for ``POST /api/v2/nav/mode`` when its body asks for ``EMERGENCY_STOP``.
 
-Each path override has its OWN bucket per client, so driving (lever writes,
-the starter keepalive) can neither be starved by, nor starve, the rest of the
-dashboard's requests.
+Each path override has its OWN bucket per client, unless it names a group: every
+override in a group draws on one bucket per client. The tractor command POSTs
+(levers, throttle, command, blade, authorize, starter) are one such group, so
+driving can neither be starved by, nor starve, the rest of the dashboard's
+requests; GET ``/tractor/state`` polling stays in the default bucket.
 
 Notes:
 - The client key is NEVER a header the client writes (``X-Client-Id``...): rotating such a
@@ -71,6 +73,30 @@ async def _is_stop_by_body(request: Request) -> bool:
         return False
 
 
+# Tractor command POSTs share one bucket per client. Sizing (frontend useCommandSender): every
+# lever and throttle write goes through one serial queue, at most one write per 150 ms
+# (6.7/s), a held channel re-sent every 500 ms inside the backend's 2 s command deadman; the
+# starter hold adds a keepalive every 250 ms (4/s). One page at its ceiling is ~11/s; 30/s
+# burst 90 leaves room for a second page on the same address and for a reload's burst, and
+# still refuses a flood. The stop routes in this list (starter/stop) are exempt outright.
+TRACTOR_COMMAND_GROUP = "tractor-command"
+TRACTOR_COMMAND_PATHS = (
+    "/api/v2/tractor/left-lever",
+    "/api/v2/tractor/right-lever",
+    "/api/v2/tractor/throttle",
+    "/api/v2/tractor/command",
+    "/api/v2/tractor/blade",
+    "/api/v2/tractor/starter",
+    "/api/v2/tractor/authorize",
+)
+TRACTOR_COMMAND_RATE = 30.0
+TRACTOR_COMMAND_BURST = 90
+
+# (prefix, rate, burst) has its own bucket; (prefix, rate, burst, group) shares one bucket with
+# every override of the same group.
+Override = tuple[str, float, int] | tuple[str, float, int, str]
+
+
 @dataclass
 class Bucket:
     tokens: float
@@ -91,14 +117,16 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         refill_rate_per_sec: float = 2.0,  # tokens per second
         burst: int = 20,
         exempt_prefixes: Sequence[str] | None = None,
-        strict_prefix_overrides: Sequence[tuple[str, float, int]] | None = None,
+        strict_prefix_overrides: Sequence[Override] | None = None,
     ) -> None:
         super().__init__(app)
         self._rate = max(0.1, float(refill_rate_per_sec))
         self._burst = max(1, int(burst))
         self._exempt = tuple(exempt_prefixes or ("/health", "/metrics", "/docs", "/openapi.json"))
-        # List of (prefix, rate, burst) to override defaults per path
-        self._overrides = tuple(strict_prefix_overrides or ())
+        # (prefix, rate, burst, bucket name) to override defaults per path
+        self._overrides = tuple(
+            (o[0], o[1], o[2], o[3] if len(o) > 3 else o[0]) for o in strict_prefix_overrides or ()
+        )
         self._buckets: dict[str, Bucket] = {}
         self._last_prune = time.monotonic()
 
@@ -116,9 +144,9 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         rate, burst = self._rate, self._burst
         override = self._match_override(path)
         if override is not None:
-            # One bucket per (client, override): its allowance is its own.
-            prefix, rate, burst = override
-            client_key = f"{client_key}|{prefix}"
+            # One bucket per (client, override or group): its allowance is its own.
+            name, rate, burst = override
+            client_key = f"{client_key}|{name}"
 
         allowed, retry_after = await self._consume_token(client_key, rate, burst)
         if not allowed and not await _is_stop_by_body(request):
@@ -133,12 +161,13 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         return any(path.startswith(p) for p in self._exempt)
 
     def _match_override(self, path: str) -> tuple[str, float, int] | None:
-        """The longest matching override prefix, so a specific one beats a general one."""
+        """(bucket name, rate, burst) of the longest matching override prefix, so a specific
+        one beats a general one."""
         matches = [o for o in self._overrides if path.startswith(o[0])]
         if not matches:
             return None
-        prefix, rate, burst = max(matches, key=lambda o: len(o[0]))
-        return (prefix, max(0.1, float(rate)), max(1, int(burst)))
+        _prefix, rate, burst, name = max(matches, key=lambda o: len(o[0]))
+        return (name, max(0.1, float(rate)), max(1, int(burst)))
 
     def _prune(self, now: float) -> None:
         """Drop buckets that are full again, then the least recently used beyond the cap."""
@@ -194,7 +223,7 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     )
     exempt = os.getenv("GLOBAL_RATE_LIMIT_EXEMPT", exempt_default).split(",")
     override_str = os.getenv("GLOBAL_RATE_LIMIT_OVERRIDES", "")
-    overrides: list[tuple[str, float, int]] = []
+    overrides: list[Override] = []
     if override_str.strip():
         # format: "/api/v2/auth:1:5;/api/v2/ws:5:50"
         parts = [p.strip() for p in override_str.split(";") if p.strip()]
@@ -205,24 +234,23 @@ def register_global_rate_limiter(app: FastAPI) -> None:
             except Exception:
                 continue
 
-    # Driving allowances, each in its own bucket (the stop routes are not here:
-    # SAFE_DIRECTION_PATHS are exempt outright). Tune with GLOBAL_RATE_LIMIT_OVERRIDES.
-    manual_overrides = [
-        # Lever, throttle, blade, authorize, state: the tractor page sends at most one
-        # write per 150 ms (useCommandSender), held sliders re-sent every 500 ms inside
-        # the 2 s command-deadman hold. Never below 10/s burst 30, or a refresh is refused
-        # and the hold lapses (the mower returns to neutral).
-        ("/api/v2/tractor", 10.0, 30),
-        # Starter hold keepalive arrives every ~250 ms; the default 2 req/s bucket
-        # would starve it and the deadman would cut every crank short.
-        ("/api/v2/tractor/starter", 10.0, 30),
-    ]
-    for prefix, rate_override, burst_override in manual_overrides:
-        if not any(existing_prefix == prefix for existing_prefix, *_ in overrides):
+    # Driving allowance: the tractor command POSTs share one bucket per client (sizing at
+    # TRACTOR_COMMAND_RATE). The stop routes are not here: SAFE_DIRECTION_PATHS are exempt
+    # outright. A GLOBAL_RATE_LIMIT_OVERRIDES entry for one of these paths replaces it (and
+    # gives that path its own bucket).
+    for prefix in TRACTOR_COMMAND_PATHS:
+        if not any(existing[0] == prefix for existing in overrides):
             # An allowance, never a restriction: not below the general limit.
-            overrides.append((prefix, max(rate_override, rate), max(burst_override, burst)))
+            overrides.append(
+                (
+                    prefix,
+                    max(TRACTOR_COMMAND_RATE, rate),
+                    max(TRACTOR_COMMAND_BURST, burst),
+                    TRACTOR_COMMAND_GROUP,
+                )
+            )
 
-    camera_overrides = [
+    camera_overrides: list[Override] = [
         ("/api/v2/camera/status", 12.0, 36),
         ("/api/v2/camera/frame", 12.0, 36),
         ("/api/v2/camera/start", 4.0, 12),
@@ -230,9 +258,9 @@ def register_global_rate_limiter(app: FastAPI) -> None:
         ("/api/v2/camera/configuration", 4.0, 12),
         ("/api/v2/camera/statistics", 4.0, 12),
     ]
-    for prefix, rate_override, burst_override in camera_overrides:
-        if not any(existing_prefix == prefix for existing_prefix, *_ in overrides):
-            overrides.append((prefix, rate_override, burst_override))
+    for override in camera_overrides:
+        if not any(existing[0] == override[0] for existing in overrides):
+            overrides.append(override)
 
     app.add_middleware(
         GlobalRateLimiter,
