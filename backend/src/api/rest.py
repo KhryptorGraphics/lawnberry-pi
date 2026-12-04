@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
@@ -15,7 +16,7 @@ import uuid
 from email.utils import format_datetime, parsedate_to_datetime
 
 from ..core.persistence import persistence
-from ..safety.estop_handler import stop_failure_detail, trigger_emergency_stop
+from ..safety.estop_handler import latch_estop, stop_failure_detail, trigger_emergency_stop
 from .routers import telemetry
 from .routers.auth import _resolve_manual_session
 
@@ -160,23 +161,97 @@ def _raise_if_stop_unconfirmed(result: dict[str, Any]) -> None:
         raise HTTPException(status_code=500, detail=detail)
 
 
-@router.post("/control/emergency", response_model=ControlResponseV2, status_code=202)
-async def control_emergency_v2(body: Optional[dict] = None, request: Request = None):
-    """Trigger emergency stop with immediate hardware shutdown"""
-    import uuid
+# Never read more than this of an E-stop request body (the stop does not need it).
+ESTOP_BODY_CAP_BYTES = 64 * 1024
+ESTOP_BODY_READ_TIMEOUT_S = 1.0
+# Strong references: a stop task must outlive a request that gave up (asyncio keeps weak ones).
+_estop_tasks: set[asyncio.Task] = set()
 
+
+def _start_estop(reason: str) -> asyncio.Task:
+    """Latch now (synchronous), then run the hardware stop in a task of its own.
+
+    Callers await it shielded: a request that is cancelled (a client that gave up) cannot
+    cancel a stop that has begun.
+    """
+    latch_estop(reason)
+    task = asyncio.ensure_future(trigger_emergency_stop(reason))
+    _estop_tasks.add(task)
+    task.add_done_callback(_estop_tasks.discard)
+    return task
+
+
+async def _read_estop_body(request: Request | None) -> dict[str, Any]:
+    """Best-effort JSON-object body of an E-stop request; never raises, never blocks long.
+
+    Anything that is not a JSON object (form, text, list, string, invalid JSON, binary,
+    oversized, slow) degrades to ``{}``: the stop never depends on the body.
+    """
+    if request is None:
+        return {}
+    try:
+        declared = request.headers.get("content-length")
+        if declared is not None and int(declared) > ESTOP_BODY_CAP_BYTES:
+            return {}
+        chunks: list[bytes] = []
+        size = 0
+        async with asyncio.timeout(ESTOP_BODY_READ_TIMEOUT_S):
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > ESTOP_BODY_CAP_BYTES:
+                    return {}
+                chunks.append(chunk)
+        data = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _estop_client(request: Request | None) -> Optional[str]:
+    """The connection's peer address, which an open stop route's audit row is attributed to.
+
+    Never a client-written header (``X-Client-Id`` is whatever the caller writes); never raises:
+    a stop waits for no audit detail.
+    """
+    try:
+        return request.client.host if request is not None and request.client else None
+    except Exception:
+        return None
+
+
+def _audit_estop(action: str, details: dict[str, Any], client_id: Optional[str]) -> None:
+    """Audit row for an open stop route; a failing store never changes the stop's response."""
+    try:
+        persistence.add_audit_log(action, client_id=client_id, details=details)
+    except Exception:
+        logger.exception("E-stop audit row %s could not be written", action)
+
+
+@router.post("/control/emergency", response_model=ControlResponseV2, status_code=202)
+async def control_emergency_v2(request: Request):
+    """Trigger emergency stop with immediate hardware shutdown.
+
+    Always available and independent of the request body: there is no body parameter, so
+    FastAPI parses nothing before this runs (an invalid body used to answer 422 without
+    latching). The latch is set and the hardware stop started BEFORE the body is read; the
+    body only picks the reply shape and the audit principal (NAV-04, SEC20-05).
+    """
     audit_id = str(uuid.uuid4())
     timestamp = datetime.now(timezone.utc)
+    client = _estop_client(request)  # a peer read: taken before the first await
+    stop = _start_estop("control_emergency")
+    await asyncio.sleep(0)  # let the stop open the relays before anything else waits
+    payload = await _read_estop_body(request)
+    result = await asyncio.shield(stop)
+    _raise_if_stop_unconfirmed(result)
 
-    # Latch and safe every platform FIRST: a missing/invalid session below
-    # must never prevent the stop.
-    _raise_if_stop_unconfirmed(await trigger_emergency_stop("control_emergency"))
-
-    payload = body or {}
-    is_legacy = isinstance(payload, dict) and payload.get("command")
+    is_legacy = bool(payload.get("command"))
     session_context = None
     if not is_legacy:
-        session_context = _resolve_manual_session(payload.get("session_id"))
+        try:
+            session_context = _resolve_manual_session(payload.get("session_id"))
+        except Exception:
+            session_context = None  # the stop happened; a missing session cannot deny it
 
     # If legacy payload with command field was sent, return 200 with integration-expected shape
     if is_legacy:
@@ -187,7 +262,7 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
             "emergency_stop_active": True,
             "timestamp": timestamp.isoformat(),
         }
-        persistence.add_audit_log("control.emergency_stop", details={"response": legacy_payload})
+        _audit_estop("control.emergency_stop", {"response": legacy_payload}, client)
         return JSONResponse(status_code=200, content=legacy_payload)
 
     response = ControlResponseV2(
@@ -213,7 +288,7 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
     audit_details: dict[str, Any] = {"response": response.model_dump()}
     if session_context and session_context.get("principal"):
         audit_details["principal"] = session_context["principal"]
-    persistence.add_audit_log("control.emergency.triggered", details=audit_details)
+    _audit_estop("control.emergency.triggered", audit_details, client)
 
     return response
 
@@ -221,7 +296,8 @@ async def control_emergency_v2(body: Optional[dict] = None, request: Request = N
 @router.post("/control/emergency-stop")
 async def control_emergency_stop_alias(request: Request = None):
     """Integration-friendly alias that always returns 200 and a simple flag."""
-    _raise_if_stop_unconfirmed(await trigger_emergency_stop("control_emergency_stop"))
+    client = _estop_client(request)
+    _raise_if_stop_unconfirmed(await asyncio.shield(_start_estop("control_emergency_stop")))
     payload = {
         "emergency_stop_active": True,
         "motors_stopped": True,
@@ -231,7 +307,7 @@ async def control_emergency_stop_alias(request: Request = None):
             "docs_link": "/docs/OPERATIONS.md#emergency-stop-recovery",
         },
     }
-    persistence.add_audit_log("control.emergency_stop", details={"response": payload})
+    _audit_estop("control.emergency_stop", {"response": payload}, client)
     return JSONResponse(status_code=200, content=payload)
 
 
@@ -350,7 +426,8 @@ async def docs_get(doc_path: str):
         root_resolved = root.resolve()
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail="Invalid document path") from exc
-    if not str(resolved).startswith(str(root_resolved)):
+    # A path check, not a string prefix: ``docs-private`` starts with ``docs``.
+    if not resolved.is_relative_to(root_resolved):
         raise HTTPException(status_code=403, detail="Path traversal detected")
     if not resolved.is_file():
         raise HTTPException(status_code=404, detail="Document not found")
