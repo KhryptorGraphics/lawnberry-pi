@@ -49,8 +49,8 @@ Features gated on these are shown as "not decided" / "not fitted"; nothing guess
 ## Needs the machine, the bench or the field
 
 - `docs/production-readiness-validation.md` sections 1-10 and `docs/tractor-acceptance-criteria.md` (all bench measurements).
-- Issue #15: the deployed Pi carries 16 uncommitted local changes (ultrasonic safety disabled); reconcile before deploying this trunk.
-- GPIO conflicts recorded in `spec/hardware.yaml` (GPIO5 HaLow RESET vs relays, GPIO25, GPIO12/UART4, I2C bus 1 disabled by the HaLow WAKE line).
+- Issue #15 (the deployed Pi's 16 uncommitted local changes, ultrasonic disabled) is closed: on 2026-12-04 the Pi runs `main` (`eaf88e0`) with no tracked changes, its later camera work was ported in #24 first, and category B is moot under D4 (`RESULTS.md`, goal step 2.2).
+- GPIO conflicts recorded in `spec/hardware.yaml` `known_conflicts`: the Sense HAT shares GPIO3 (the HaLow card's WAKE line, also SCL1), GPIO8 and GPIO25 with the HaLow card, and GPIO23 with the ToF right shutdown (open decision 18). The relay pins of ruling R23 (GPIO26, GPIO20) are not encoded yet (`config/tractor.yaml` has `gpio: null`).
 - The new backend unit (`--http backend.src.core.uvicorn_protocol:...`, trusted-proxy settings) and the UI server unit must be installed together (`systemd/install_services.sh --dry-run` first).
 - PCA9685 read-back/RESTART checked only against a fake bus.
 - Detector HEF compile and deployment gate on the workshop box; Cosmos models HF 403.
@@ -59,10 +59,10 @@ Features gated on these are shown as "not decided" / "not fitted"; nothing guess
 
 ## Found, not fixed
 
-- The rover's correction unit (`rtk-corrections.service`, `str2str` from the RTK2GO caster) exists
-  only on the deployed Pi; the backend's diagnostics name it, but the repository has no copy. The
-  base publishes raw RTCM3 on TCP 5017 for a later rover cutover. The Pi was unreachable on
-  2026-12-04, so the unit was not captured.
+- The rover's correction units are in the repository since #24 (`systemd/rtk-rover/`, as deployed,
+  the caster login left out); `install_services.sh` does not install them. The rover takes
+  corrections from RTK2go `WardFontaine` (about 8 km away) until the own base (ruling R30) is
+  installed; the base publishes raw RTCM3 on TCP 5017 for that cutover.
 - Base-station mast: the 35 m/s gust is calculated only as far as the dock. The box-to-clamp
   interface and the post clamp were not checked for the 41 N m twist; take the mast down ahead of
   high winds. The dock has no separate test print.
@@ -74,3 +74,11 @@ Features gated on these are shown as "not decided" / "not fitted"; nothing guess
   parallel load and passed on rerun; it does not touch the tractor code.
 - Frontend tests: worktrees that share one symlinked `node_modules` can fail with a foreign
   checkout's path when two of them run vitest at the same time. Run them one at a time.
+- `AIInferenceService._postprocess` still gates on the deleted ultrasonic array (D4). Nothing fills
+  `MowerDataFrame.ultrasonic`, so it reads 0 cm: every prediction reports `obstacle_detected` and
+  `safety_override` with throttle 0, on the simulated and the Hailo path alike, and the model's
+  three ultrasonic inputs are fed 0 cm. Reproduced 2026-12-04 in SIM on a default frame (throttle
+  0.0; 0.61 with 500 cm filled in). The fields stayed as the dataset format
+  (`plan/2026-11-22-alignment/04-backend-removed-surface.md`, section 7). What replaces the check
+  (the lever chokepoint's ToF obstacle guard alone, or the ToF readings in the AI check) and what
+  the model's three inputs carry is an owner and training decision.

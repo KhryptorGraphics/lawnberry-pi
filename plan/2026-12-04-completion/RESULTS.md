@@ -171,3 +171,17 @@ Not done in step 2.3: the Pi runs the PR's head, not a tagged `main`; `install_s
 run, so the units are the hand-installed ones (the placeholder `lawnberry-sensors.service` is still
 enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout feat/project-alignment`,
 `git apply` the saved diff, restore `frontend/dist` from the tar, restart the three units.
+
+### The Pi on `main`, and issue #15 (goal step 2.2)
+
+| Step | Result |
+|---|---|
+| PR #24 merged | `main` at `eaf88e0`, the same tree as the PR head the Pi was already running |
+| The Pi's checkout | its `main` fast-forwarded from `23a6e4d` to `eaf88e0` over the LAN and checked out: no file changed, no restart, no tracked changes; every unit still active |
+| Live, after the switch | 65 of 65 GGA epochs RTK fixed (36 satellites, correction age 1.0 s, 0.03 m); IMU `calibration: 2`, `orientation_health: healthy`; tilt `unavailable` (tractor platform disabled) |
+| Issue #15, category A | `main` carries #12; the installed backend unit and the repository's both set `OPERATOR_AUTH_REQUIRED=0` |
+| Issue #15, category B | moot under D4: no ultrasonic driver in the deployed code, no ultrasonic key in `config/limits.yaml` (the two old keys are dropped with a warning), and the obstacle stop reads only `tof_left` and `tof_right`. `/sys/kernel/debug/gpio` shows no header line held apart from GPIO8 (`spi0 CS0`, the HaLow card's SPI). |
+| Left over | the AI inference still reads the deleted array as 0 cm (`STATUS.md`, "Found, not fixed") |
+
+Issue #15 is closed with this evidence. Still not done in step 2.3: no tag, and
+`install_services.sh` was not run.
