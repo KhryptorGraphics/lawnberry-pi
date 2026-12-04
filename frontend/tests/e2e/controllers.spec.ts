@@ -100,9 +100,10 @@ for (const viewport of VIEWPORTS) {
       await expect(tid(page, 'controllers-simulated')).toHaveCount(0)
       // The mux and every relay are named states, not green ticks.
       await expect(tid(page, 'mux-detail')).toContainText('The select line cannot be read')
-      // HaLow: unavailable, with the backend's own reason, once.
-      await expect(tid(page, 'halow-unavailable')).toContainText('not on this branch')
-      await expect(tid(page, 'halow-local')).toContainText('No link report for this controller')
+      // HaLow: this controller's link from the backend; the peer's is not reported, and says why.
+      await expect(tid(page, 'halow-detail')).toContainText('not observable from this controller')
+      await expect(tid(page, 'halow-local')).toContainText('Up')
+      await expect(tid(page, 'halow-peer')).toContainText('No link report for this controller')
       // Tilt protection cannot act on this hardware: said on this page too.
       await expect(tid(page, 'tilt-warning')).toBeVisible()
       await expectEStopReachable(page)

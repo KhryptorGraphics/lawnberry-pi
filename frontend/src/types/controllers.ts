@@ -107,7 +107,10 @@ export interface ControllerRelays {
 }
 
 export interface HalowLink {
-  /** Only 'unavailable' is documented for this contract; anything else is shown verbatim. */
+  /**
+   * 'up' | 'degraded' | 'down' | 'unknown' from the backend's HaLow link service, or
+   * 'unavailable' when nothing reports this link. Anything else is shown verbatim.
+   */
   state: string
   interface: string | null
   associated: boolean | null
@@ -119,6 +122,10 @@ export interface HalowLink {
   last_error: string | null
   last_change: string | null
   last_checked: string | null
+  /** 'observe' | 'actuate'. Optional: a backend older than the HaLow wiring omits it. */
+  recovery_mode?: string | null
+  /** null = not yet determined. Optional: a backend older than the HaLow wiring omits it. */
+  recovery_permitted?: boolean | null
 }
 
 export interface Halow {
@@ -164,8 +171,12 @@ export interface PowerChannels {
 
 // --- guards ---------------------------------------------------------------
 
-type Check = (v: unknown) => boolean
+/** A field check; `optional` checks also pass when the field is absent. */
+type Check = ((v: unknown) => boolean) & { optional?: true }
 type Shape = Record<string, Check>
+
+const optional = (check: Check): Check =>
+  Object.assign((v: unknown) => check(v), { optional: true as const })
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -247,6 +258,8 @@ const HALOW_LINK: Shape = {
   last_error: strN,
   last_change: strN,
   last_checked: strN,
+  recovery_mode: optional(strN),
+  recovery_permitted: optional(boolN),
 }
 const POWER_CHANNEL: Shape = {
   channel: int,
@@ -284,7 +297,10 @@ const POWER_TREE: Tree = { timestamp: str, sensor: str, simulated: bool }
 function checkTree(path: string, value: unknown, tree: Tree): string | null {
   if (!isRec(value)) return `${path} is missing or not an object`
   for (const [key, rule] of Object.entries(tree)) {
-    if (!(key in value)) return `${path}.${key} is missing`
+    if (!(key in value)) {
+      if (typeof rule === 'function' && rule.optional) continue
+      return `${path}.${key} is missing`
+    }
     if (typeof rule === 'function') {
       if (!rule(value[key])) return `${path}.${key} has an unexpected type`
     } else {

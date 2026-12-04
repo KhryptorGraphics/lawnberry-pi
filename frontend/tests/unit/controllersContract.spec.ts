@@ -96,6 +96,16 @@ describe('the guards are not vacuous', () => {
     expect(unknownControllerFields(extended)).toEqual(['response.peer.latency_ms'])
   })
 
+  it('accepts a HaLow link from a backend older than the recovery fields', () => {
+    const older = structuredClone(unconfigured)
+    delete older.halow.links.local.recovery_mode
+    delete older.halow.links.local.recovery_permitted
+    expect(controllersProblem(older)).toBeNull()
+    const wrong = structuredClone(unconfigured)
+    wrong.halow.links.local.recovery_permitted = 'no'
+    expect(controllersProblem(wrong)).toBe('response.halow.links.local.recovery_permitted has an unexpected type')
+  })
+
   it('treats an enum value it does not know as unknown, never ok', () => {
     const odd = structuredClone(sim)
     odd.peer.status = 'degraded'

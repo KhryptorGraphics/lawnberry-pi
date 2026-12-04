@@ -123,7 +123,7 @@ describe('words for the other enumerations', () => {
 
 describe('HaLow state', () => {
   const link = (over: Partial<HalowLink>): HalowLink => ({
-    ...controllersExample('sim-ok').halow.links.local,
+    ...controllersExample('sim-ok').halow.links.peer,
     ...over,
   })
 

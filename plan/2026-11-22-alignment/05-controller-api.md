@@ -73,7 +73,7 @@ produced by the simulated peer when `simulated` is true.
 | `failover` | object |  | Failover state machine (observe-only). | - |
 | `mux` | object |  | Steering-source multiplexer (Pololu #2806). | - |
 | `relays` | object |  | Blade (PTO) and engine-stop outputs per controller. | - |
-| `halow` | object |  | HaLow link per controller (not available on this branch). | - |
+| `halow` | object |  | HaLow link per controller (local from the link service). | - |
 
 #### `local`
 
@@ -159,27 +159,49 @@ produced by the simulated peer when `simulated` is true.
 
 #### `halow`
 
+The local link is read from the backend's HaLow link service (`services/halow_link_service.py`,
+status model `models/halow_link.py`), the same status `GET /api/v2/halow/link` returns, mapped
+field by field. The peer's link is not observable from this controller: the heartbeat does not
+carry it, so `links.peer` is always `unavailable` with every other field null.
+
 | Field | Type | Allowed values | Meaning | Kind |
 |---|---|---|---|---|
-| `state` | string |  | 'unavailable' until the HaLow link service is merged. | placeholder until the HaLow service is merged |
-| `detail` | string |  | Why the block is unavailable. | constant |
+| `state` | string | `up`, `degraded`, `down`, `unknown`, `unavailable` | This controller's link state (`links.local.state`), or 'unavailable' when the HaLow link service is not running. | real |
+| `detail` | string |  | One sentence on the local link, staleness, and why the peer's is absent. | derived |
 | `links` | object |  | One link per controller: local and peer. | - |
 
 #### `halow.links.local`, `halow.links.peer`
 
 | Field | Type | Allowed values | Meaning | Kind |
 |---|---|---|---|---|
-| `state` | string |  | 'unavailable' until the HaLow link service is merged. | placeholder until the HaLow service is merged |
-| `interface` | string or null |  | HaLow network interface name. | placeholder until the HaLow service is merged |
-| `associated` | boolean or null |  | Associated with its access point. | placeholder until the HaLow service is merged |
-| `peer_reachable` | boolean or null |  | The probed address answers. | placeholder until the HaLow service is merged |
-| `peer_addr` | string or null |  | Address the link check probes. | placeholder until the HaLow service is merged |
-| `rtt_ms` | number or null |  | Round-trip time of the last probe. | placeholder until the HaLow service is merged |
-| `consecutive_failures` | integer or null |  | Failed probes in a row. | placeholder until the HaLow service is merged |
-| `reconnect_attempts` | integer or null |  | Reconnects tried since start. | placeholder until the HaLow service is merged |
-| `last_error` | string or null |  | Last link error. | placeholder until the HaLow service is merged |
-| `last_change` | string (ISO 8601, UTC) or null |  | When the state last changed. | placeholder until the HaLow service is merged |
-| `last_checked` | string (ISO 8601, UTC) or null |  | When the link was last checked. | placeholder until the HaLow service is merged |
+| `state` | string | `up`, `degraded`, `down`, `unknown`, `unavailable` | up, degraded, down or unknown from the link service; 'unavailable' when nothing reports this link (no service running, or the peer's link). | real |
+| `interface` | string or null |  | HaLow network interface name. null = no HaLow interface found. | real |
+| `associated` | boolean or null |  | Associated with its access point. null = not probed. | real |
+| `peer_reachable` | boolean or null |  | The probed address answered over the radio. null = not probed. | real |
+| `peer_addr` | string or null |  | Address the link check probes (the access point). | config |
+| `rtt_ms` | number or null |  | Round-trip time of the last probe. | real |
+| `consecutive_failures` | integer or null |  | Failed probes in a row. null = not probed. | real |
+| `reconnect_attempts` | integer or null |  | Recovery attempts by this process since the link was last up. null = not probed. | real |
+| `last_error` | string or null |  | Last link error. | real |
+| `last_change` | string (ISO 8601, UTC) or null |  | When the state last changed. null = it has not changed since the service started. | real |
+| `last_checked` | string (ISO 8601, UTC) or null |  | When the link was last checked. null = not checked yet. | real |
+| `recovery_mode` | string or null | `observe`, `actuate` | observe (report only; the privileged halow-link ladder repairs) or actuate (this process runs the recovery ladder). null = not reported. Optional: an older backend omits it. | config |
+| `recovery_permitted` | boolean or null |  | Whether this process may perform recovery. null = not yet determined. Optional: an older backend omits it. | real |
+
+`halow.links.local.state` (and `halow.state`)
+
+| Value | Meaning |
+|---|---|
+| `up` | The access point answered over the radio and the traffic used the HaLow interface. |
+| `degraded` | Associated, but the probe failed or the traffic took another interface; also held for the first failed checks before `down` (hysteresis). |
+| `down` | Not associated and the probe failed, for `failure_threshold` checks in a row. |
+| `unknown` | Not checked yet, or this host has no HaLow interface. Not the same as `down`. |
+| `unavailable` | The HaLow link service is not running in this backend. |
+
+Before the first check, and when no HaLow interface exists, nothing was probed: `associated`,
+`peer_reachable`, `rtt_ms`, `consecutive_failures` and `reconnect_attempts` are null. When
+`last_checked` is older than three check cycles (3 x (10 s + 3 s) by default) the link monitor has
+stopped refreshing it; the state is the last observation and `detail` says it is stale.
 
 
 ### State meanings
@@ -226,6 +248,9 @@ Hostname, board model, version, commit and uptime in the examples are fixed samp
 so that the file is stable; on a real controller they are measured.
 
 ### 4.1 Simulation, everything healthy (`SIM_MODE=1`)
+
+The `halow` block is what the HaLow link service reports on a host with no HaLow radio (a
+development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing marked as probed.
 
 ```json
 {
@@ -332,21 +357,23 @@ so that the file is stable; on a real controller they are measured.
     }
   },
   "halow": {
-    "state": "unavailable",
-    "detail": "The HaLow link service is not on this branch (it is on feat/halow-reconnect-resilience). Each controller will report its own link here.",
+    "state": "unknown",
+    "detail": "This controller's HaLow link is unknown (no HaLow interface found). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
     "links": {
       "local": {
-        "state": "unavailable",
+        "state": "unknown",
         "interface": null,
         "associated": null,
         "peer_reachable": null,
-        "peer_addr": null,
+        "peer_addr": "10.41.254.1",
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
-        "last_error": null,
+        "last_error": "no HaLow interface found",
         "last_change": null,
-        "last_checked": null
+        "last_checked": "2026-11-22T12:00:03Z",
+        "recovery_mode": "observe",
+        "recovery_permitted": null
       },
       "peer": {
         "state": "unavailable",
@@ -359,7 +386,9 @@ so that the file is stable; on a real controller they are measured.
         "reconnect_attempts": null,
         "last_error": null,
         "last_change": null,
-        "last_checked": null
+        "last_checked": null,
+        "recovery_mode": null,
+        "recovery_permitted": null
       }
     }
   }
@@ -367,6 +396,8 @@ so that the file is stable; on a real controller they are measured.
 ```
 
 ### 4.2 Real hardware with the shipped configuration (nothing configured)
+
+The `halow` block shows the local link up; the interface name and round trip are sample values.
 
 ```json
 {
@@ -480,21 +511,23 @@ so that the file is stable; on a real controller they are measured.
     }
   },
   "halow": {
-    "state": "unavailable",
-    "detail": "The HaLow link service is not on this branch (it is on feat/halow-reconnect-resilience). Each controller will report its own link here.",
+    "state": "up",
+    "detail": "This controller's HaLow link is up. The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
     "links": {
       "local": {
-        "state": "unavailable",
-        "interface": null,
-        "associated": null,
-        "peer_reachable": null,
-        "peer_addr": null,
-        "rtt_ms": null,
-        "consecutive_failures": null,
-        "reconnect_attempts": null,
+        "state": "up",
+        "interface": "wlan1",
+        "associated": true,
+        "peer_reachable": true,
+        "peer_addr": "10.41.254.1",
+        "rtt_ms": 6.9,
+        "consecutive_failures": 0,
+        "reconnect_attempts": 0,
         "last_error": null,
-        "last_change": null,
-        "last_checked": null
+        "last_change": "2026-11-22T11:40:12Z",
+        "last_checked": "2026-11-22T12:00:03Z",
+        "recovery_mode": "observe",
+        "recovery_permitted": null
       },
       "peer": {
         "state": "unavailable",
@@ -507,7 +540,9 @@ so that the file is stable; on a real controller they are measured.
         "reconnect_attempts": null,
         "last_error": null,
         "last_change": null,
-        "last_checked": null
+        "last_checked": null,
+        "recovery_mode": null,
+        "recovery_permitted": null
       }
     }
   }
@@ -518,7 +553,9 @@ so that the file is stable; on a real controller they are measured.
 
 The addresses are the example pair from `docs/2026-10-30-intercontroller-ethernet-alternative.md`
 (line 30); the port and names are sample values, not decisions. The peer sent heartbeats for 3 s
-and then stopped; the status is read 2 s later.
+and then stopped; the status is read 2 s later. In the `halow` block the station is still
+associated but the access point stopped answering two checks ago (sample values), so the link is
+`degraded`, not yet `down`.
 
 ```json
 {
@@ -625,21 +662,23 @@ and then stopped; the status is read 2 s later.
     }
   },
   "halow": {
-    "state": "unavailable",
-    "detail": "The HaLow link service is not on this branch (it is on feat/halow-reconnect-resilience). Each controller will report its own link here.",
+    "state": "degraded",
+    "detail": "This controller's HaLow link is degraded (3 packets transmitted, 0 received). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
     "links": {
       "local": {
-        "state": "unavailable",
-        "interface": null,
-        "associated": null,
-        "peer_reachable": null,
-        "peer_addr": null,
+        "state": "degraded",
+        "interface": "wlan1",
+        "associated": true,
+        "peer_reachable": false,
+        "peer_addr": "10.41.254.1",
         "rtt_ms": null,
-        "consecutive_failures": null,
-        "reconnect_attempts": null,
-        "last_error": null,
-        "last_change": null,
-        "last_checked": null
+        "consecutive_failures": 2,
+        "reconnect_attempts": 0,
+        "last_error": "3 packets transmitted, 0 received",
+        "last_change": "2026-11-22T11:59:53Z",
+        "last_checked": "2026-11-22T12:00:03Z",
+        "recovery_mode": "observe",
+        "recovery_permitted": null
       },
       "peer": {
         "state": "unavailable",
@@ -652,7 +691,9 @@ and then stopped; the status is read 2 s later.
         "reconnect_attempts": null,
         "last_error": null,
         "last_change": null,
-        "last_checked": null
+        "last_checked": null,
+        "recovery_mode": null,
+        "recovery_permitted": null
       }
     }
   }
@@ -772,21 +813,23 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
       }
     },
     "halow": {
-      "state": "unavailable",
-      "detail": "The HaLow link service is not on this branch (it is on feat/halow-reconnect-resilience). Each controller will report its own link here.",
+      "state": "unknown",
+      "detail": "This controller's HaLow link is unknown (no HaLow interface found). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
       "links": {
         "local": {
-          "state": "unavailable",
+          "state": "unknown",
           "interface": null,
           "associated": null,
           "peer_reachable": null,
-          "peer_addr": null,
+          "peer_addr": "10.41.254.1",
           "rtt_ms": null,
           "consecutive_failures": null,
           "reconnect_attempts": null,
-          "last_error": null,
+          "last_error": "no HaLow interface found",
           "last_change": null,
-          "last_checked": null
+          "last_checked": "2026-11-22T12:00:03Z",
+          "recovery_mode": "observe",
+          "recovery_permitted": null
         },
         "peer": {
           "state": "unavailable",
@@ -799,7 +842,9 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
           "reconnect_attempts": null,
           "last_error": null,
           "last_change": null,
-          "last_checked": null
+          "last_checked": null,
+          "recovery_mode": null,
+          "recovery_permitted": null
         }
       }
     }
@@ -1006,7 +1051,10 @@ and address (6).
 - If the heartbeat socket cannot be opened at start (for example the interface is not up yet),
   `heartbeat.state` is `error` and the bind is retried in the background (after 1 s, then
   doubling up to 30 s) until it succeeds.
-- `halow` is a fixed "unavailable" block until the HaLow link service is merged. Its `links.local`
-  and `links.peer` objects already have that service's field names.
+- `halow.links.local` is this controller's HaLow link from the HaLow link service, read when the
+  status is built (the service checks every 10 s). `halow.links.peer` is always `unavailable`: the
+  heartbeat does not carry the peer's link. Each controller's own backend reports its own link.
+- `halow` is `unavailable` only when the HaLow link service is not running in this backend (it
+  failed to start, or the backend predates the wiring in `main.py`).
 - The backend on the Libre Alta is assumed to be this same service with `role: backup`; that has
   not been run.

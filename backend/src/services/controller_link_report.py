@@ -12,10 +12,11 @@ import logging
 import shutil
 import socket
 import subprocess
+from datetime import UTC, datetime
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..models.controller_link import (
     ControllerRelays,
@@ -28,6 +29,9 @@ from ..models.controller_link import (
     RelayState,
     ServoMux,
 )
+
+if TYPE_CHECKING:
+    from .halow_link_service import HaLowLinkService
 
 logger = logging.getLogger(__name__)
 
@@ -168,17 +172,79 @@ def relay_chain() -> RelayChain:
     )
 
 
-def halow_status() -> Halow:
-    """HaLow link block. Empty until the HaLow link service is merged into this branch."""
-    detail = (
-        "The HaLow link service is not on this branch (it is on feat/halow-reconnect-resilience). "
-        "Each controller will report its own link here."
+_halow_link: HaLowLinkService | None = None
+
+_PEER_LINK = (
+    "The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not "
+    "observable from this controller: the heartbeat does not carry it, and each controller "
+    "reports only its own."
+)
+
+
+def bind_halow_link_service(service: HaLowLinkService | None) -> None:
+    """Bind (or unbind, with None) the HaLow link service whose status this report carries."""
+    global _halow_link
+    _halow_link = service
+
+
+def _stale_after_s(service: HaLowLinkService) -> float:
+    """A status not refreshed for three check cycles means the monitor is not running."""
+    return 3 * (service.cfg.check_interval_s + service.cfg.probe_timeout_s)
+
+
+def halow_status(now: datetime | None = None) -> Halow:
+    """HaLow link block: this controller's link from the bound service; the peer's is absent.
+
+    Fields the service has not measured stay null: before the first check, and on a host
+    with no HaLow interface, nothing was probed, so association, reachability, round trip
+    and counters are not reported even though the service's snapshot defaults them.
+    """
+    peer = HalowLink(state="unavailable")
+    service = _halow_link
+    if service is None:
+        return Halow(
+            state="unavailable",
+            detail="The HaLow link service is not running in this backend, so no link is "
+            "reported. " + _PEER_LINK,
+            links=HalowLinks(local=HalowLink(state="unavailable"), peer=peer),
+        )
+
+    st = service.status
+    checked = st.last_checked is not None
+    probed = checked and st.interface is not None
+    local = HalowLink(
+        state=str(st.state),
+        interface=st.interface,
+        associated=st.associated if probed else None,
+        peer_reachable=st.peer_reachable if probed else None,
+        peer_addr=st.peer_addr or service.cfg.peer_addr,
+        rtt_ms=st.rtt_ms if probed else None,
+        consecutive_failures=st.consecutive_failures if probed else None,
+        reconnect_attempts=st.reconnect_attempts if probed else None,
+        last_error=st.last_error,
+        last_change=st.last_change,
+        last_checked=st.last_checked,
+        recovery_mode="actuate" if service.cfg.enable_recovery else "observe",
+        recovery_permitted=st.recovery_permitted,
     )
-    link = HalowLink(state="unavailable")
+
+    if not checked:
+        local_sentence = "This controller's HaLow link has not been checked yet."
+    else:
+        now = now or datetime.now(UTC)
+        age_s = max(0.0, (now - st.last_checked).total_seconds())
+        local_sentence = f"This controller's HaLow link is {st.state}"
+        local_sentence += f" ({st.last_error})." if st.last_error else "."
+        if age_s > _stale_after_s(service):
+            local_sentence += (
+                f" The last check is {age_s:.0f} s old (checks run every "
+                f"{service.cfg.check_interval_s:g} s), so this status is stale: the link "
+                "monitor may have stopped."
+            )
     return Halow(
-        state="unavailable",
-        detail=detail,
-        links=HalowLinks(local=link, peer=link.model_copy()),
+        state=local.state,
+        detail=f"{local_sentence} {_PEER_LINK}",
+        links=HalowLinks(local=local, peer=peer),
     )
 
 
@@ -186,6 +252,7 @@ __all__ = [
     "DOCUMENTED_RESPONSE",
     "FAILOVER_DETAIL",
     "NEEDED_TO_ACT",
+    "bind_halow_link_service",
     "halow_status",
     "measure_identity",
     "mux_status",
