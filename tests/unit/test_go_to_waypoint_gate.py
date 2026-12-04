@@ -150,7 +150,7 @@ async def test_a_gated_leg_that_arrives_ends_the_way_every_leg_does_but_moves_no
     assert nav.navigation_state.current_waypoint_index == 0
 
 
-async def test_an_ungated_leg_is_still_paused_by_its_mission_and_labelled_as_before(monkeypatch):
+async def test_an_ungated_leg_is_still_paused_by_its_mission_and_labelled_autonomous(monkeypatch):
     service = SimpleNamespace(mission_statuses={"m1": SimpleNamespace(status="paused")})
     tractor = _Tractor()
     _wire(monkeypatch, tractor, mission_service=service)
@@ -161,7 +161,7 @@ async def test_an_ungated_leg_is_still_paused_by_its_mission_and_labelled_as_bef
     nav = _nav()
     tractor.on_apply = lambda: setattr(nav.navigation_state, "current_position", TARGET)
     await nav.go_to_waypoint(_leg(), mission_id="m1")
-    assert tractor.sources == ["operator"], "a mission leg's commands are unchanged"
+    assert tractor.sources == ["mission"], "a mission leg is an autonomous source, never manual"
 
 
 def test_a_gated_leg_belongs_to_no_mission_and_the_gate_is_keyword_only():

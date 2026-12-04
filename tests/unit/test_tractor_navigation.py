@@ -62,7 +62,7 @@ class _FakeTractor:
         self.blade_calls: list[bool] = []
         self.emergency_stop_calls = 0
 
-    async def apply(self, cmd):
+    async def apply(self, cmd, source: str = "operator"):
         self.applied.append(cmd)
         return {"status": "applied"}
 
@@ -114,7 +114,7 @@ async def test_go_to_waypoint_tractor_command_sign_and_values(monkeypatch):
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True)
 
-    async def _apply_then_arrive(cmd):
+    async def _apply_then_arrive(cmd, source="operator"):
         tractor.applied.append(cmd)
         await _feed(nav, waypoint.lat, waypoint.lon, heading)  # arrive next tick
         return {"status": "applied"}
@@ -179,7 +179,7 @@ async def test_go_to_waypoint_apply_failure_triggers_hard_stop(monkeypatch):
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True)
 
-    async def _boom(cmd):
+    async def _boom(cmd, source="operator"):
         raise RuntimeError("i2c bus fault")
 
     tractor.apply = _boom
@@ -259,7 +259,7 @@ async def test_go_to_waypoint_drives_the_blade_through_the_tractor_command(monke
     _patch_empty_mission_service(monkeypatch)
     tractor = _FakeTractor(enabled=True)
 
-    async def _apply_then_arrive(cmd):
+    async def _apply_then_arrive(cmd, source="operator"):
         tractor.applied.append(cmd)
         await _feed(nav, 40.001, -83.001)
         return {"status": "applied"}

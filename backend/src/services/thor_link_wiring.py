@@ -446,12 +446,10 @@ def tractor_safety_running(safety: Any) -> bool:
     """
     watchdog = getattr(safety, "watchdog", None)
     monitor = getattr(safety, "monitor", None)
-    task = getattr(monitor, "_task", None)
     return bool(
         watchdog is not None
         and getattr(watchdog, "running", False)
-        and task is not None
-        and not task.done()
+        and getattr(monitor, "running", False)
     )
 
 

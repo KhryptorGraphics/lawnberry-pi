@@ -13,7 +13,7 @@ from ..models import (
     NavigationMode,
 )
 from ..nav.location_features import CoverageMap
-from .navigation_obstacle import limit_speeds
+from .navigation_obstacle import AI_SOURCE, limit_speeds
 
 logger = logging.getLogger(__name__)
 
@@ -384,7 +384,7 @@ class AiDriveMixin:
                 cmd.left_lever, cmd.right_lever, obstacle.lever_cap
             )
             cmd.blade_engaged = self._blade_now(tractor, cmd.blade_engaged)
-            await tractor.apply(cmd)
+            await tractor.apply(cmd, source=AI_SOURCE)  # autonomous: the chokepoint caps it too
             return True
 
         # Differential-drive path: convert prediction to left/right motor speeds.

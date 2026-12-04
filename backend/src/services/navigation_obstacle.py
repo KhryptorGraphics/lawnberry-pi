@@ -18,6 +18,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+#: Command-source labels of the autonomous drive loops (a mission leg, the AI loop, the drive
+#: helper they share). None is in ``safety.obstacle_stop.MANUAL_SOURCES``, so the tractor's own
+#: chokepoint limiter (``attach_motion_limiter``) caps them as well as the per-tick gate here.
+MISSION_SOURCE = "mission"
+AI_SOURCE = "ai"
+NAVIGATION_SOURCE = "navigation"
+
 
 @dataclass(frozen=True, slots=True)
 class ObstacleGate:
@@ -89,7 +96,7 @@ class ObstacleGateMixin:
         self._obstacle_stood_down = True
         tractor = get_tractor_service()
         if tractor.enabled and tractor.state.blade_engaged:
-            result = await tractor.engage_blade(False, source="navigation")
+            result = await tractor.engage_blade(False, source=NAVIGATION_SOURCE)
             if not isinstance(result, dict) or result.get("status") != "ok":
                 await self.safe_stop("obstacle_stop")
         await self._stop_platform()
