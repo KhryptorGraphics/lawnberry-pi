@@ -54,13 +54,14 @@ async def test_fix_without_accuracy_is_never_reported_as_good(api_client, nav_st
     await _inject(api_client, latitude=37.4220, longitude=-122.0841)
 
     position = await _reported_position(api_client)
-    assert position["accuracy_m"] is not None
-    assert position["accuracy_m"] >= ACCURACY_LIMIT_M
+    # Unknown accuracy is reported as null, never as an invented figure, and the fix gate
+    # treats null as a missing position (docs/heading-and-fix-rules.md).
+    assert position["accuracy_m"] is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gps_mode", list(GpsMode), ids=lambda mode: mode.value)
-async def test_sensor_gps_status_serves_a_fix_under_5m(
+async def test_sensor_gps_status_serves_a_fix_with_honest_accuracy(
     api_client, install_sensor_manager, gps_mode
 ):
     await install_sensor_manager(gps_mode=gps_mode)
@@ -73,7 +74,11 @@ async def test_sensor_gps_status_serves_a_fix_under_5m(
     assert -90.0 <= fix["latitude"] <= 90.0
     assert -180.0 <= fix["longitude"] <= 180.0
     assert fix["satellites"] >= 4
-    assert fix["accuracy"] < ACCURACY_LIMIT_M
+    if gps_mode is GpsMode.NEO8M_UART:
+        # No RTK: the receiver gives no measured accuracy, so none is reported.
+        assert fix["accuracy"] is None
+    else:
+        assert fix["accuracy"] < ACCURACY_LIMIT_M
 
     health = (await api_client.get("/api/v2/sensors/health")).json()
     assert health["components"]["gps"] == {"status": "online"}
