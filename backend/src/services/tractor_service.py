@@ -26,6 +26,9 @@ the standard interlocks:
   E-stop state of its own. The servo writes run in their own task, so a stop
   raised by the very task the latch cancels (a mission, the AI loop) still
   completes.
+- **Actuation self-check** (``tractor_supervision``): reads the PCA9685 back every
+  ``actuation_supervision.interval_ms``; only a clean check feeds the watchdog's actuation
+  heartbeat, and a failed one is reported by the ``actuation_verified`` gate.
 - **Shutdown**: ``park()`` writes the same safe outputs without latching; the
   PCA9685 holds its last pulse, so a stopping process must leave it neutral.
 
@@ -78,6 +81,7 @@ from .tractor_gates import (
 )
 from .tractor_starter import TractorStarterMixin
 from .tractor_stop import SERVOS, TractorStopMixin
+from .tractor_supervision import TractorSupervisionMixin
 from .tractor_wiring import i2c_bus_fault, make_relay
 
 __all__ = [
@@ -141,12 +145,13 @@ def _limit_pair(a: float, b: float, cap: float) -> tuple[float, float]:
     return a * f, b * f
 
 
-class TractorControlService(TractorStopMixin, TractorStarterMixin):
+class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSupervisionMixin):
     """Actuation + interlock coordinator for the zero-turn mower.
 
     The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the
     press-and-hold starter in ``tractor_starter.TractorStarterMixin`` (moved out
-    unchanged for the file-size limit); the state they work on is set up here.
+    unchanged for the file-size limit), the actuation self-check in
+    ``tractor_supervision.TractorSupervisionMixin``; the state they work on is set up here.
 
     Every accepted actuation notifies an optional ``on_change`` callback
     (see ``_notify``) so the W1 capture service can log ``commands.jsonl``
@@ -262,6 +267,13 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin):
         # Why blade-on stays refused after an E-stop clear the tilt monitor could
         # not vouch for (see clear_emergency); None while nothing holds it.
         self.blade_hold: str | None = None
+        # Actuation self-check (tractor_supervision): its clean cycle is the watchdog's
+        # actuation heartbeat; required once started.
+        self.supervise_interval_s = s.supervise_interval_s
+        self.supervision_required = False
+        self._heartbeat: Callable[[], None] | None = None
+        self._supervise_task: asyncio.Task | None = None
+        self._supervision_fault: str | None = None
         self.initialized = False
 
     @property

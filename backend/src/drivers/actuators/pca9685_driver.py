@@ -18,9 +18,13 @@ Two distinct failure modes, handled deliberately differently:
   them. Swallowing it here (as the previous RoboHAT-serial ``_send_pwm`` did)
   would make that escalation path unreachable dead code.
 
-A physical bus-fault failsafe (e.g. a watchdog driving the board's ``OE`` pin
-low) is a hardware-phase concern tracked separately and is *not* implemented
-here — this driver only makes the fault observable to its caller.
+A write-only path cannot see a chip that reset after a brown-out (every
+output FULL OFF, the oscillator asleep), a lost MODE1 or PRESCALE, or a read
+path that died: ``verify_outputs`` reads them back on the same writer thread
+(so it is ordered with the writes and a stuck writer shows as a read-back that
+never returns), and ``initialize`` ends with the datasheet RESTART write. The
+tractor's actuation self-check turns a failed read-back into an actuation
+fault; this driver only makes it observable.
 """
 
 from __future__ import annotations
@@ -40,6 +44,18 @@ from ..base import HardwareDriver
 logger = logging.getLogger(__name__)
 
 
+class PCA9685Error(RuntimeError):
+    """Base of the read-back failures (a write failure keeps its transport error)."""
+
+
+class PCA9685UnavailableError(PCA9685Error):
+    """Off SIM the chip never answered ``initialize()``: there is nothing to read back."""
+
+
+class PCA9685ReadbackError(PCA9685Error):
+    """The chip does not hold what was written, or is not emitting pulses (``verify_outputs``)."""
+
+
 @dataclass(slots=True)
 class _Pca9685Config:
     address: int = 0x40  # datasheet default; override in config (0x40 collides with INA3221)
@@ -55,6 +71,8 @@ class PCA9685Driver(HardwareDriver):
     _PRESCALE = 0xFE
     _LED0_ON_L = 0x06  # LED0_ON_L/ON_H/OFF_L/OFF_H, then +4 registers per channel
 
+    _MODE1_RESTART = 0x80  # reads 1 while the channels are halted by a sleep; write 1 to restart
+    _MODE1_EXTCLK = 0x40
     _MODE1_AUTOINCREMENT = 0x20
     _MODE1_SLEEP = 0x10
     _MODE2_OUTDRV = 0x04  # totem-pole output (vs. open-drain)
@@ -86,8 +104,18 @@ class PCA9685Driver(HardwareDriver):
         self._target: dict[int, int] = {}  # channel -> latest commanded pulse (us)
         self._queued: dict[int, Future] = {}  # channel -> its one pending write
         self._hold: dict[int, int] = {}  # channel -> safe pulse while a stop holds it
-        self._jobs: queue.SimpleQueue[int] = queue.SimpleQueue()
+        # A job is a channel to write, or a read-back Future (verify_outputs).
+        self._jobs: queue.SimpleQueue[int | Future] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
+        self._written: dict[int, int] = {}  # channel -> last pulse that reached the chip
+        self._write_errors: dict[int, str] = {}  # channel -> why its last write failed
+        self._readback: Future | None = None  # the one read-back queued or running
+
+    @property
+    def write_faults(self) -> dict[int, str]:
+        """``{channel: error}`` for each channel whose last write failed (until one succeeds)."""
+        with self._lock:
+            return dict(self._write_errors)
 
     def hold(self, channel: int, us: int) -> None:
         """Pin ``channel`` to the safe pulse ``us`` until ``release``. Synchronous.
@@ -107,16 +135,44 @@ class PCA9685Driver(HardwareDriver):
 
     def _run(self) -> None:
         while True:
-            channel = self._jobs.get()
+            job = self._jobs.get()
+            if isinstance(job, Future):  # a read-back, in order with the writes
+                error: BaseException | None = None
+                try:
+                    self._read_back()
+                except BaseException as exc:  # noqa: B036 - handed to the waiting callers
+                    error = exc
+                with self._lock:  # before the result: a later caller must queue a fresh one
+                    if self._readback is job:
+                        self._readback = None
+                if not job.set_running_or_notify_cancel():
+                    continue
+                if error is not None:
+                    job.set_exception(error)
+                else:
+                    job.set_result(None)
+                continue
+            channel = job
             with self._lock:
                 fut = self._queued.pop(channel)
                 us = self._target[channel]
             try:
                 self._write(channel, us)
             except BaseException as exc:  # noqa: B036 - handed to the waiting callers
+                with self._lock:
+                    self._write_errors[channel] = f"{type(exc).__name__}: {exc}"
                 fut.set_exception(exc)
             else:
+                with self._lock:
+                    self._written[channel] = us
+                    self._write_errors.pop(channel, None)
                 fut.set_result(us)
+
+    def _ensure_writer(self) -> None:
+        """Start the writer thread (call with ``_lock`` held)."""
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="pca9685-writer", daemon=True)
+            self._thread.start()
 
     def _write(self, channel: int, us: int) -> None:
         from smbus2 import SMBus  # type: ignore
@@ -166,6 +222,15 @@ class PCA9685Driver(HardwareDriver):
                     bus.write_byte_data(self._cfg.address, self._MODE2, self._MODE2_OUTDRV)
                     bus.write_byte_data(self._cfg.address, self._MODE1, self._MODE1_AUTOINCREMENT)
                     time.sleep(0.0005)  # datasheet: >=500us after waking before further writes
+                    # Datasheet restart sequence (7.3.1.1), last step: write 1 to RESTART. On a
+                    # chip that kept running through a backend restart, the sleep above latched
+                    # RESTART and halted every channel until this write; on a fresh chip it is
+                    # harmless. The bit clears itself, so MODE1 then reads AUTOINCREMENT only.
+                    bus.write_byte_data(
+                        self._cfg.address,
+                        self._MODE1,
+                        self._MODE1_AUTOINCREMENT | self._MODE1_RESTART,
+                    )
 
             await asyncio.to_thread(_setup)
             self._hw_ok = True
@@ -220,15 +285,100 @@ class PCA9685Driver(HardwareDriver):
             if fut is None:
                 fut = self._queued[channel] = Future()
                 self._jobs.put(channel)
-            if self._thread is None:
-                self._thread = threading.Thread(
-                    target=self._run, name="pca9685-writer", daemon=True
-                )
-                self._thread.start()
+            self._ensure_writer()
         write = asyncio.wrap_future(fut)
         write.add_done_callback(lambda f: f.cancelled() or f.exception())  # never "unretrieved"
         # Deliberately unguarded: a fault here must reach the caller.
         return await asyncio.shield(write)
 
+    async def verify_outputs(self) -> None:
+        """Read the chip back: it runs, and every channel holds the last pulse written to it.
 
-__all__ = ["PCA9685Driver"]
+        Checks MODE1 (no SLEEP, no pending RESTART, no EXTCLK, auto-increment kept), PRESCALE
+        (the configured PWM rate) and the LEDn registers of every channel this driver has
+        written (a FULL ON / FULL OFF flag is never a pulse). It reads only, on the writer
+        thread, so it is ordered with the writes and never races one; a writer stuck in a bus
+        write leaves it waiting (the caller bounds it). Callers that time out share the one
+        queued read-back instead of queuing more.
+
+        SIM_MODE has no chip: a simulated success. Off SIM it raises
+        :class:`PCA9685UnavailableError` (the chip never answered ``initialize``), the transport
+        error (the bus failed) or :class:`PCA9685ReadbackError`. The OE pin is not observable
+        over I2C. Register decoding follows the datasheet and is exercised only against a fake
+        ``smbus2``; bench-confirm on the real breakout.
+        """
+        with self._lock:
+            if not self._hw_ok:
+                if is_simulation_mode():
+                    return
+                raise PCA9685UnavailableError(
+                    f"PCA9685 at {self._cfg.address:#x} (bus {self._cfg.bus}) is not initialised: "
+                    "nothing to read back"
+                )
+            fut = self._readback
+            if fut is None:
+                fut = self._readback = Future()
+                self._jobs.put(fut)
+            self._ensure_writer()
+        check = asyncio.wrap_future(fut)
+        check.add_done_callback(lambda f: f.cancelled() or f.exception())  # never "unretrieved"
+        await asyncio.shield(check)
+
+    def _read_back(self) -> None:
+        """The register read-back (writer thread only; ``_written`` cannot change meanwhile)."""
+        from smbus2 import SMBus  # type: ignore
+
+        addr = self._cfg.address
+        with SMBus(self._cfg.bus) as bus:
+            mode1 = int(bus.read_i2c_block_data(addr, self._MODE1, 1)[0]) & 0xFF
+            prescale = int(bus.read_i2c_block_data(addr, self._PRESCALE, 1)[0]) & 0xFF
+            leds = {
+                ch: list(bus.read_i2c_block_data(addr, self._LED0_ON_L + 4 * ch, 4))
+                for ch in sorted(self._written)
+            }
+        # MODE1 bits 7:4 = RESTART, EXTCLK, AI, SLEEP: only auto-increment may be set (bits
+        # 3:0 are SUB1-3 / ALLCALL, which do not stop an output).
+        if mode1 & 0xF0 != self._MODE1_AUTOINCREMENT:
+            raise PCA9685ReadbackError(self._mode1_fault(mode1))
+        if prescale != self._prescale():
+            raise PCA9685ReadbackError(
+                f"PCA9685 PRESCALE is {prescale:#04x} but {self._prescale():#04x} "
+                f"({self._cfg.frequency_hz:g} Hz) was configured: the PWM rate changed"
+            )
+        for channel, raw in leds.items():
+            us = self._written[channel]
+            on, off = self._ticks_for_us(us)
+            # Bit 4 of a high byte is FULL ON / FULL OFF, bits 3:0 count[11:8]; bits 7:5 are
+            # reserved. A set FULL flag therefore never equals the expected high byte.
+            expected = (on & 0xFF, (on >> 8) & 0x1F, off & 0xFF, (off >> 8) & 0x1F)
+            if len(raw) != 4:
+                raise PCA9685ReadbackError(
+                    f"PCA9685 channel {channel}: read {len(raw)} bytes, expected 4"
+                )
+            got = (raw[0] & 0xFF, raw[1] & 0x1F, raw[2] & 0xFF, raw[3] & 0x1F)
+            if got != expected:
+                raise PCA9685ReadbackError(
+                    f"PCA9685 channel {channel} holds {got} but {us} us ({expected}) was "
+                    "written: the chip reset or the register was overwritten"
+                )
+
+    def _mode1_fault(self, mode1: int) -> str:
+        """Why a MODE1 value that is not exactly 'running, auto-increment' stops the outputs."""
+        problems = []
+        if mode1 & self._MODE1_SLEEP:
+            problems.append("SLEEP set: the oscillator is off, no pulse is emitted")
+        if mode1 & self._MODE1_RESTART:
+            problems.append("RESTART pending: the channels are halted until RESTART is written")
+        if mode1 & self._MODE1_EXTCLK:
+            problems.append("EXTCLK set: the chip waits for an external clock")
+        if not mode1 & self._MODE1_AUTOINCREMENT:
+            problems.append("auto-increment lost: the 4-byte pulse writes no longer land")
+        return f"PCA9685 MODE1 is {mode1:#04x}: " + "; ".join(problems)
+
+
+__all__ = [
+    "PCA9685Driver",
+    "PCA9685Error",
+    "PCA9685ReadbackError",
+    "PCA9685UnavailableError",
+]

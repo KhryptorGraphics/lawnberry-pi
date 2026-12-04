@@ -36,6 +36,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     tilt_tripped = "tilt_detected" in stops
     held = ["clear_emergency", "authorize"]  # refused under a stop-class interlock
     rest_left = svc._rest_remaining()
+    actuation_fault = svc.actuation_fault
     not_wired = "; ".join(svc.not_wired.values())
     levers_neutral = (
         abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
@@ -234,5 +235,22 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             f"I2C bus {svc.servo_bus} (config/tractor.yaml pca9685.bus)",
             f"{svc.i2c_fault}: the servo board (config/tractor.yaml pca9685.bus) cannot be "
             "reached, so lever and throttle commands are refused",
+        ),
+        # The actuation self-check (tractor_supervision): a servo board that reset or lost
+        # its mode, a stuck writer, a failed write, a dead deadman or an unconfirmed stop.
+        # The watchdog drives the stop; this refuses new motion while the fault lasts, and
+        # for good once the self-check that was started is no longer running.
+        gate(
+            "actuation_verified",
+            "Actuation self-check",
+            actuation_fault is None,
+            ["levers", "throttle", "blade_on", "starter", "authorize"],
+            "the servo outputs read back as written",
+            f"actuation fault: {actuation_fault}",
+            active=svc.supervision_required or actuation_fault is not None,
+            inactive="the actuation self-check has not been started",
+            unmet_detail=f"actuation fault: {actuation_fault}; the watchdog stops the mower; "
+            "motion beyond neutral, throttle above idle, blade-on, the starter and authorise "
+            "are refused",
         ),
     ]

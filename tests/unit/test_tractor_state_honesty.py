@@ -19,7 +19,7 @@ from backend.src.safety.estop_handler import EstopHandler  # noqa: E402
 from backend.src.safety.motor_authorization import MotorAuthorization  # noqa: E402
 from backend.src.safety.safety_triggers import SafetyTriggerManager  # noqa: E402
 from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor  # noqa: E402
-from backend.src.safety.watchdog import Watchdog  # noqa: E402
+from backend.src.safety.watchdog import SAFETY_MONITOR_SOURCE, Watchdog  # noqa: E402
 from backend.src.services.tractor_service import TractorControlService  # noqa: E402
 
 
@@ -68,6 +68,7 @@ def test_interlock_list_names_what_the_service_enforces():
         "stop_confirmed",
         "relay_pins",
         "servo_bus",
+        "actuation_verified",
     }
     for item in items.values():
         assert item.label and item.detail
@@ -174,7 +175,11 @@ def test_tilt_without_a_monitor_is_unavailable_never_zero(monkeypatch):
 
 
 def _monitor(svc, reader) -> TractorSafetyMonitor:
-    watchdog = Watchdog(EstopHandler(MotorAuthorization()), timeout_ms=1000)
+    watchdog = Watchdog(
+        EstopHandler(MotorAuthorization()),
+        timeout_ms=1000,
+        required_sources=(SAFETY_MONITOR_SOURCE,),
+    )
     return TractorSafetyMonitor(
         svc,
         watchdog,

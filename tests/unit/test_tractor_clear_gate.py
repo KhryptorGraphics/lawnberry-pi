@@ -19,7 +19,7 @@ from backend.src.safety.estop_handler import EstopHandler, latch_estop
 from backend.src.safety.motor_authorization import MotorAuthorization
 from backend.src.safety.safety_triggers import SafetyTriggerManager
 from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor
-from backend.src.safety.watchdog import Watchdog
+from backend.src.safety.watchdog import SAFETY_MONITOR_SOURCE, Watchdog
 
 
 class Imu:
@@ -47,7 +47,11 @@ class Clock:
 
 
 def _monitor(svc, imu: Imu, clock: Clock | None = None) -> TractorSafetyMonitor:
-    wd = Watchdog(EstopHandler(MotorAuthorization()), timeout_ms=60_000)
+    wd = Watchdog(
+        EstopHandler(MotorAuthorization()),
+        timeout_ms=60_000,
+        required_sources=(SAFETY_MONITOR_SOURCE,),
+    )
     monitor = TractorSafetyMonitor(
         svc,
         wd,
@@ -156,7 +160,11 @@ async def test_a_tilt_over_the_limit_still_refuses_the_clear_outright():
     imu = Imu()
     imu.tilted = True
     triggers = SafetyTriggerManager()
-    wd = Watchdog(EstopHandler(MotorAuthorization()), timeout_ms=60_000)
+    wd = Watchdog(
+        EstopHandler(MotorAuthorization()),
+        timeout_ms=60_000,
+        required_sources=(SAFETY_MONITOR_SOURCE,),
+    )
     monitor = TractorSafetyMonitor(svc, wd, 30.0, triggers, imu, poll_interval_s=0.01)
     await monitor.start()
     await asyncio.sleep(0.05)

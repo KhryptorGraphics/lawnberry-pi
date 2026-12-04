@@ -2,9 +2,16 @@
 
 Two gaps the tractor platform inherited from the mower platform's safety
 system but never had wired to it: IMU tilt-cutoff (<200ms, blade/PTO) and a
-software watchdog heartbeat. Both close here in one small periodic task
-rather than inside ``TractorControlService`` itself, so actuation stays a
+software watchdog heartbeat. The tilt-cutoff closes here in one small periodic
+task rather than inside ``TractorControlService`` itself, so actuation stays a
 pure actuation/interlock concern and sensor fusion stays out of it.
+
+This task feeds the watchdog's ``safety_monitor`` source only after a *completed*
+tilt cycle (a hung or failing check is not a heartbeat). It is **not** the
+actuation heartbeat: that one comes from the tractor's own read-back of its
+outputs (``supervise_once``), so a healthy event loop can no longer vouch for a
+broken command path (finish F08, audit N-04). ``start_tractor_safety`` wires the
+two-source watchdog, the self-check and this monitor; the lifespan calls it.
 
 Polls at 50ms (20Hz) -- 4x margin under the 200ms constitutional tilt-cutoff
 deadline, since that deadline is threshold-breach-to-blade-stop, not
@@ -23,12 +30,14 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..core.simulation import is_simulation_mode
 from ..models.tractor_control import TiltSource, TiltStatus
+from .estop_handler import EstopHandler
 from .safety_triggers import SafetyTriggerManager, get_safety_trigger_manager
-from .watchdog import Watchdog
+from .watchdog import ACTUATION_SOURCE, SAFETY_MONITOR_SOURCE, Watchdog
 
 if TYPE_CHECKING:
     from ..services.tractor_service import TractorControlService
@@ -38,6 +47,11 @@ logger = logging.getLogger(__name__)
 TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
 
 ImuReader = Callable[[], Awaitable[tuple[float, float] | None]]
+
+#: How long ``stop()`` waits for the loop (a possibly hung tilt check) before cancelling it.
+_STOP_GRACE_S = 1.0
+#: The watchdog window must cover this many self-check periods, or a healthy machine trips.
+MIN_WINDOW_PERIODS = 3
 
 
 async def _default_imu_reader() -> tuple[float, float] | None:
@@ -84,17 +98,22 @@ def unmonitored_tilt(limit_deg: float | None) -> TiltStatus:
 
 
 class TractorSafetyMonitor:
-    """Periodic tilt-cutoff + watchdog-heartbeat task for the tractor platform."""
+    """Periodic tilt-cutoff task for the tractor platform; feeds the watchdog's monitor source."""
 
     def __init__(
         self,
         tractor: TractorControlService,
-        watchdog: Watchdog,
+        watchdog: Watchdog | None,
         tilt_threshold_degrees: float,
         trigger_manager: SafetyTriggerManager | None = None,
         imu_reader: ImuReader = _default_imu_reader,
         poll_interval_s: float = 0.05,
     ) -> None:
+        if watchdog is not None and SAFETY_MONITOR_SOURCE not in watchdog.required_sources:
+            # Fail at start-up, not by raising inside the loop that protects the blade.
+            raise ValueError(
+                f"the watchdog does not require the {SAFETY_MONITOR_SOURCE!r} heartbeat source"
+            )
         self._tractor = tractor
         self._watchdog = watchdog
         self._threshold = float(tilt_threshold_degrees)
@@ -134,22 +153,28 @@ class TractorSafetyMonitor:
 
     async def stop(self) -> None:
         self._stop_evt.set()
-        if self._task:
-            await self._task
+        task, self._task = self._task, None
+        if task is not None:
+            try:
+                await asyncio.wait_for(task, timeout=_STOP_GRACE_S)
+            except TimeoutError:
+                # A hung IMU read must not hang shutdown; wait_for cancelled the task.
+                logger.warning("Tilt monitor did not stop within %.1f s; cancelled", _STOP_GRACE_S)
         # A stopped monitor vouches for nothing and must not veto a clear for ever.
         if self._tractor.tilt_provider == self.tilt_status:
             self._tractor.tilt_provider = None
 
     async def _run(self) -> None:
         while not self._stop_evt.is_set():
-            # This task's own liveness IS the control-loop heartbeat: it runs
-            # continuously whenever the tractor platform is armed, independent
-            # of whether any drive/blade command happens to be in flight.
-            self._watchdog.heartbeat()
             try:
                 await self._check_tilt()
             except Exception:
+                # No heartbeat: a tilt check that keeps failing is a dead blade protection,
+                # and the watchdog must see that rather than a loop that merely turns.
                 logger.exception("Tractor tilt-cutoff check failed")
+            else:
+                if self._watchdog is not None:
+                    self._watchdog.heartbeat(SAFETY_MONITOR_SOURCE)
             try:
                 await asyncio.wait_for(self._stop_evt.wait(), timeout=self._poll_interval_s)
             except TimeoutError:
@@ -183,3 +208,90 @@ class TractorSafetyMonitor:
         elif not triggered and self._tilted:
             self._tilted = False
             self._triggers.clear_tilt()
+
+
+@dataclass(slots=True)
+class TractorSafety:
+    """What ``start_tractor_safety`` brought up; ``None`` fields did not start."""
+
+    watchdog: Watchdog | None = None
+    monitor: TractorSafetyMonitor | None = None
+
+
+async def start_tractor_safety(
+    tractor: TractorControlService,
+    *,
+    watchdog_timeout_ms: int,
+    tilt_threshold_degrees: float,
+) -> TractorSafety:
+    """Bring up the tractor's watchdog, actuation self-check and tilt monitor (finish F08).
+
+    The watchdog requires two heartbeats, each fed by the code that did the work: the
+    actuation self-check (``supervise_once``: the PCA9685 reads back as written and running, no
+    write fault, deadman running, a stop confirmed) and the tilt monitor's completed cycle. A
+    trip latches the E-stop, revokes the tractor's own authorisation and awaits its
+    ``emergency_stop`` (labelled ``watchdog``), repeated every second while a source is silent.
+
+    Fails closed (audit N-05): if anything does not start, or the window is shorter than
+    ``MIN_WINDOW_PERIODS`` self-check periods (it would trip a healthy machine), whatever started
+    is stopped, the E-stop is driven and the ``actuation_verified`` gate refuses motion,
+    blade-on, the starter and authorise until the backend restarts. Never raises.
+    """
+    safety = TractorSafety()
+    try:
+        min_window_ms = 1000.0 * MIN_WINDOW_PERIODS * tractor.supervise_interval_s
+        if watchdog_timeout_ms < min_window_ms:
+            raise ValueError(
+                f"watchdog_timeout_ms={watchdog_timeout_ms} is shorter than "
+                f"{MIN_WINDOW_PERIODS} actuation self-check periods ({min_window_ms:.0f} ms): "
+                "it would trip a healthy machine"
+            )
+
+        async def _watchdog_stop() -> dict:
+            return await tractor.emergency_stop("watchdog")
+
+        watchdog = Watchdog(
+            EstopHandler(tractor),  # revokes the authorisation the actuation gates read
+            timeout_ms=watchdog_timeout_ms,
+            on_timeout=_watchdog_stop,
+            required_sources=(ACTUATION_SOURCE, SAFETY_MONITOR_SOURCE),
+        )
+        safety.watchdog = watchdog
+        tractor.attach_heartbeat(lambda: watchdog.heartbeat(ACTUATION_SOURCE))
+        safety.monitor = TractorSafetyMonitor(
+            tractor, watchdog, tilt_threshold_degrees=tilt_threshold_degrees
+        )
+        await watchdog.start()
+        await tractor.start_supervision()
+        await safety.monitor.start()
+    except Exception:
+        logger.exception("Tractor safety wiring failed to start: failing closed")
+        await fail_tractor_closed(tractor, safety)
+        return TractorSafety()
+    return safety
+
+
+async def fail_tractor_closed(
+    tractor: TractorControlService, safety: TractorSafety | None = None
+) -> None:
+    """The safety wiring did not come up: stop whatever started, drive the E-stop, and require
+    the self-check, which is not running, so the ``actuation_verified`` gate refuses motion,
+    blade-on, the starter and authorise until the backend restarts. Never raises."""
+    tractor.supervision_required = True  # not running: actuation_verified stays unmet
+    try:
+        await stop_tractor_safety(tractor, safety or TractorSafety())
+        result = await tractor.emergency_stop("startup_failure")
+        if result.get("status") != "emergency_stop":
+            logger.critical("Start-up fail-closed stop NOT confirmed: %s", result.get("failed"))
+    except Exception:
+        logger.exception("Start-up fail-closed stop failed")
+
+
+async def stop_tractor_safety(tractor: TractorControlService, safety: TractorSafety) -> None:
+    """Watchdog first, then its feeders: stopping a feeder under a live watchdog would trip it."""
+    if safety.watchdog is not None:
+        await safety.watchdog.stop()
+    tractor.attach_heartbeat(None)
+    await tractor.stop_supervision()
+    if safety.monitor is not None:
+        await safety.monitor.stop()
