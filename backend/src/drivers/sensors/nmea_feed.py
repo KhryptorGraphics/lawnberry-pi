@@ -320,6 +320,7 @@ class EpochAssembler:
             mode=self._mode,
             rtk_status=status,
             hdop=hdop,
+            correction_age_s=gga_correction_age(self._sent["GGA"]),
             timestamp=datetime.now(UTC),
         )
 

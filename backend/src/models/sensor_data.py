@@ -70,6 +70,9 @@ class GpsReading(BaseModel):
     hdop: float | None = None  # horizontal dilution of precision
     mode: GpsMode = GpsMode.NEO8M_UART
     rtk_status: str | None = None  # RTK correction status
+    # Age of the differential (RTK) corrections in seconds, GGA field 13; None when the
+    # receiver does not report it.
+    correction_age_s: float | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Seconds since the receiver's epoch was read, when the driver knows it. A fix
     # past the driver's stale threshold is never handed out, so this stays small.

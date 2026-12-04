@@ -140,6 +140,10 @@ class NavigationService(
         self.blade_reengage_delay_s = float(limits.get("blade_reengage_delay_s", 1.0))
         self._moving_since: float | None = None
         self._position_rtk: str | None = None  # rtk_status of the last fix
+        # An RTK fix whose corrections are KNOWN to be older than this is a missing position
+        # (fix_blocker). A reading that does not report the age is judged as before.
+        self.rtk_max_correction_age_s = float(limits.get("rtk_max_correction_age_s", 30.0))
+        self._position_correction_age: float | None = None  # of the last fix's corrections
         self._containment = None  # nav.geofence_validator.Containment of the current run
         self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look
         self._ai_hold_since: float | None = None
@@ -249,6 +253,7 @@ class NavigationService(
         current_position = self._update_position(gps) if fresh else None
         if fresh and current_position is None:
             self._position_rtk = gps.rtk_status
+            self._position_correction_age = gps.correction_age_s
             self._position_accuracy = None
             self.navigation_state.current_position = None
         if current_position:
@@ -257,6 +262,7 @@ class NavigationService(
             self._position_at = fix_at
             self._position_accuracy = gps.accuracy
             self._position_rtk = gps.rtk_status
+            self._position_correction_age = gps.correction_age_s
             self._heading.add_fix(fix_at, gps.latitude, gps.longitude, gps.accuracy, gps.rtk_status)
 
         # IMU: only a sample that is new -- one whose own timestamp has not advanced
@@ -557,6 +563,7 @@ class NavigationService(
             **self.heading_report(),
             "position_accuracy_m": self._position_accuracy,
             "position_rtk_status": self._position_rtk,
+            "position_correction_age_s": self._position_correction_age,
             "autonomy_min_fix": self.autonomy_min_fix,
             "geofence_margin_m": self.geofence_margin_m,
             "geofence_reaction_s": self.fence.reaction_s,

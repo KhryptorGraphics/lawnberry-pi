@@ -160,6 +160,7 @@ class SensorFeed:
         self.period_s = period_s
         self.gps = self.imu = True
         self.lat, self.lon, self.yaw = 40.0, -75.0, 0.0
+        self.correction_age_s: float | None = None  # GGA field 13 as the reading carries it
         self._task: asyncio.Task | None = None
 
     async def tick(self) -> None:
@@ -169,7 +170,12 @@ class SensorFeed:
         await self.nav.update_navigation_state(
             SensorData(
                 # RTK fixed: autonomous motion accepts no other fix type by default.
-                gps=GpsReading(latitude=self.lat, longitude=self.lon, rtk_status="RTK_FIXED")
+                gps=GpsReading(
+                    latitude=self.lat,
+                    longitude=self.lon,
+                    rtk_status="RTK_FIXED",
+                    correction_age_s=self.correction_age_s,
+                )
                 if self.gps
                 else None,
                 imu=ImuReading(yaw=self.yaw) if self.imu else None,

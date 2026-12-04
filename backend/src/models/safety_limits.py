@@ -198,6 +198,8 @@ class SafetyLimits(BaseModel):
     # nav/fix_limits.MAX_ACCURACY_CAP_M: a looser value is capped in code anyway.
     position_max_accuracy_m: float | None = _opt(gt=0, le=2.0)
     autonomy_min_fix: Literal["rtk_fixed", "rtk_float"] | None = None
+    # An RTK fix whose corrections are known to be older than this is no RTK fix.
+    rtk_max_correction_age_s: float | None = _opt(gt=0, le=120.0)
     geofence_margin_m: float | None = _opt(ge=0, le=10.0)
     geofence_reaction_s: float | None = _opt(ge=0, le=10.0)
     coverage_turn: Literal["pivot", "arc"] | None = None

@@ -43,6 +43,10 @@ position_max_accuracy_m: 2.0
 # unknown type are a MISSING position whatever accuracy they report: review 4 drove a
 # single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
 autonomy_min_fix: rtk_fixed
+# An RTK fix whose corrections are KNOWN to be older than this (GGA field 13, the age of the
+# differential data) is treated as no RTK fix: refused at start, held then paused mid-run. A
+# receiver that does not report the age is judged by its fix type alone. Range 0-120 s.
+rtk_max_correction_age_s: 30.0
 # Per-tick containment (missions and the AI loop): the RTK position must stay this far
 # inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.
 # The margin in force grows with the commanded ground speed: geofence_margin_m plus the
