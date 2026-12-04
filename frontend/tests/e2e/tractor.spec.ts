@@ -34,17 +34,6 @@ async function openTractor(page: Page, backend: MockBackend) {
 }
 
 /** Set a range input the way a drag ends, without depending on pixel geometry. */
-async function setRange(page: Page, id: string, value: number) {
-  await page.evaluate(
-    ([testid, v]) => {
-      const el = document.querySelector(`[data-testid="${testid}"]`) as HTMLInputElement
-      el.focus() // a drag focuses the slider; blur() later is only an event if it was focused
-      el.value = String(v)
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    },
-    [id, value] as const
-  )
-}
 
 const posts = (backend: MockBackend, suffix: string) =>
   backend.getRequests().filter((r) => r.method === 'POST' && r.path === `/api/v2/tractor/${suffix}`)
@@ -94,12 +83,20 @@ for (const size of SIZES) {
       backend.setTractorState({ authorized: true })
       await openTractor(page, backend)
 
-      // A drag: many input events in a short time.
-      for (let i = 1; i <= 12; i++) {
-        await setRange(page, 'left-lever-slider', i / 20)
-        await page.waitForTimeout(20)
-      }
-      await expect.poll(() => posts(backend, 'left-lever').length).toBeGreaterThanOrEqual(1)
+      // A drag: twelve input events inside one send interval. One browser task fires them all, so
+      // a slow runner cannot spread them over several intervals (each interval may send one).
+      await page.evaluate((testid) => {
+        const el = document.querySelector(`[data-testid="${testid}"]`) as HTMLInputElement
+        el.focus() // a drag focuses the slider; blur() later is only an event if it was focused
+        for (let i = 1; i <= 12; i++) {
+          el.value = String(i / 20)
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+      }, 'left-lever-slider')
+      // The first value goes out at once, the last one after the interval; those between are dropped.
+      await expect
+        .poll(() => posts(backend, 'left-lever').at(-1)?.body.value)
+        .toBeCloseTo(0.6)
       const during = posts(backend, 'left-lever').length
       expect(during, '12 input events become far fewer requests').toBeLessThanOrEqual(3)
 
