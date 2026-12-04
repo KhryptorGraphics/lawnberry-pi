@@ -7,7 +7,7 @@ arriving (or stop being fresh) and the service has to notice by itself.
 import asyncio
 
 import pytest
-from yielding_bus import SAFE_US, SensorFeed
+from yielding_bus import SAFE_US, SensorFeed, settled
 
 from backend.src.models import Position, SensorData
 from backend.src.models.mission import MissionReason, MissionWaypoint
@@ -154,6 +154,8 @@ def _levers_neutral(rig) -> bool:
 async def _paused(rig, limit_s: float = 3.0) -> None:
     for _ in range(int(limit_s / 0.05)):
         if rig.status.status == "paused":
+            # Paused is set before the loop's safe stop lands: wait for the loop to end.
+            await settled(rig.missions.mission_tasks.get(rig.status.mission_id))
             return
         await asyncio.sleep(0.05)
 

@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from yielding_bus import YieldingBus
+from yielding_bus import YieldingBus, finish, settled
 
 from backend.src.api.routers import maps, planning
 from backend.src.models import SensorData
@@ -203,9 +203,7 @@ async def sim(monkeypatch, tmp_path):
     yield SimpleNamespace(
         nav=nav, tractor=tractor, bus=bus, missions=missions, build=build, fence=fence
     )
-    for task in list(missions.mission_tasks.values()):
-        task.cancel()
-    await asyncio.sleep(0.05)
+    await finish(*missions.mission_tasks.values(), nav._ai_task)
 
 
 async def _mission(sim, plant, east: float, north: float, blade: bool = False):
@@ -337,7 +335,7 @@ async def test_a_fix_that_drops_to_single_point_pauses_instead_of_finishing_off_
     assert status.status == "paused" and status.pause_reason == "position_unavailable"
     assert plant.t - t0 < 15.0 + 5.0  # neutral at once, paused after the 2 s grace
     assert plant.x < 12.0  # it stopped where the fix went bad, not 3.9 m off the target
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     await sim.bus.assert_safe()
 
 
@@ -354,7 +352,7 @@ async def test_a_wrong_heading_ends_in_a_latched_stop_inside_the_boundary(sim):
     assert latch_reason().startswith("geofence")
     assert max(abs(plant.x), abs(plant.y)) < 10.0  # stopped inside the real boundary
     assert max(abs(plant.x), abs(plant.y)) > 9.0  # ...because it crossed the 0.5 m margin
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     assert status.status == "paused" and status.pause_reason == "geofence"
     await sim.bus.assert_safe()
     with pytest.raises(MissionRefused):  # latched: no resume until the operator clears it
@@ -371,7 +369,7 @@ async def test_a_position_that_jumps_outside_the_fence_latches_at_once(sim):
     assert await _until(estop_active, plant, 2.0)
     assert latch_reason().startswith("geofence")
     assert plant.x < 3.0
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     assert status.pause_reason == "geofence"
     await sim.bus.assert_safe()
 
@@ -384,7 +382,7 @@ async def test_driving_into_an_exclusion_zone_latches(sim):
     await _mission(sim, plant, 0.0, 15.0)
     assert await _until(estop_active, plant, 120.0)
     assert latch_reason().startswith("geofence") and "exclusion" in latch_reason()
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     await sim.bus.assert_safe()
 
 
@@ -438,7 +436,7 @@ async def test_the_ai_loop_latches_at_the_fence_margin(sim, monkeypatch):
     assert await _until(estop_active, plant, 60.0), "the AI loop drove out of the yard"
     assert latch_reason().startswith("geofence")
     assert 9.0 < plant.x < 10.0  # past the 0.5 m margin, still inside the real boundary
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     assert not sim.nav.ai_driving()
     await sim.bus.assert_safe()
 
@@ -609,7 +607,7 @@ async def test_a_taught_path_starts_through_the_planning_route_and_is_driven(sim
     assert status.status == "completed", status.reason_detail
     assert math.hypot(5.0 - plant.x, 8.0 - plant.y) <= 0.6
     assert not any(blade_seen) and not estop_active()
-    await asyncio.sleep(0.05)
+    await settled(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
     await sim.bus.assert_safe()
 
 
