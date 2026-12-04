@@ -350,13 +350,18 @@ def test_restore_does_not_rewrap_the_stored_reason(tmp_path, monkeypatch):
 
 def _quiet_monitor(monkeypatch):
     """The SIM IMU spikes past the tilt limit every 50 reads; keep it out of these tests."""
-    real = main_module.TractorSafetyMonitor
+    from backend.src.safety import tractor_safety_monitor
+
+    real = tractor_safety_monitor.TractorSafetyMonitor
 
     async def no_imu():
         return None
 
+    # start_tractor_safety (called from the lifespan) builds the monitor from its own module.
     monkeypatch.setattr(
-        main_module, "TractorSafetyMonitor", lambda *a, **k: real(*a, imu_reader=no_imu, **k)
+        tractor_safety_monitor,
+        "TractorSafetyMonitor",
+        lambda *a, **k: real(*a, imu_reader=no_imu, **k),
     )
 
 
