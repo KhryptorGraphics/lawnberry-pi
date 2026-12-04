@@ -69,6 +69,7 @@ from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
 from .services.navigation_service import NavigationService
 from .services.teach_quality import sensor_manager_provider
 from .services.teach_service import get_teach_service
+from .services.thor_link_wiring import start_thor_link_for_app, stop_thor_link_for_app
 from .services.tractor_service import get_tractor_service
 from .services.websocket_hub import websocket_hub
 
@@ -291,6 +292,10 @@ async def lifespan(app: FastAPI):
         await app.state.obstacle_monitor.start()
     except Exception:
         _log.exception("Obstacle stop monitor start failed")
+    # Thor link (W7): OFF unless config/thor_link.yaml enables it. After the tractor safety and
+    # the obstacle monitor, which it requires; never raises (a refusal is logged and kept in
+    # app.state.thor_link_error, and the mower stays on local control only).
+    await start_thor_link_for_app(app)
     # Peer heartbeat between the two controllers. Observe-only, and a no-op
     # until config/controllers.yaml and the shared key are set (never in SIM).
     try:
@@ -330,7 +335,9 @@ async def lifespan(app: FastAPI):
         _log.exception("Teach service start failed")
     await websocket_hub.start_telemetry_loop()
     yield
-    # Shutdown. Park first, while the watchdog is still being fed: stopping the
+    # Shutdown. The Thor link first: nothing that can command motion may outlive the park.
+    await stop_thor_link_for_app(app)
+    # Park first, while the watchdog is still being fed: stopping the
     # monitor first would let the watchdog time out and latch across the restart.
     await _park_tractor_for_shutdown()
     if getattr(app.state, "obstacle_monitor", None):
