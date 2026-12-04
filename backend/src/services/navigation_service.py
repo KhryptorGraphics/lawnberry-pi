@@ -151,6 +151,10 @@ class NavigationService(
         # confidence) command neutral; a run of them this long ends AI mode, blade off.
         self.ai_no_prediction_stop_s = float(limits.get("ai_no_prediction_stop_s", 2.0))
         self._ai_idle_since: float | None = None
+        # The AI run's speed scale, set when it starts. Not ``target_velocity``: every neutral
+        # (a hold, a low-confidence tick) goes through set_speed(0, 0), which reports 0 there,
+        # and the run would then drive at 0 for the rest of its life.
+        self._ai_velocity: float | None = None
         self._unusable_predictions = 0  # consecutive AI ticks with a non-finite model output
         self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
