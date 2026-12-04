@@ -1505,10 +1505,25 @@ static int morse_spi_setup_irq(struct morse_spi *mspi)
 				      SDIO_CCCR_BIC_ECSI, SDIO_CCCR_BIC_ADDR);
 
 	if (!ret)
+		/*
+		 * SPI_INT polarity measured on the Alta (Heltec HT-HC01P HAT).
+		 *
+		 * With GPIOA_6 (pin 55) configured `input bias pull up` the line
+		 * still reads lo at idle, and under traffic it pulses high
+		 * (34 high samples in 56,616 over 3 s, always lo at idle), while
+		 * INT1_STS reads 0. So the signal is active-HIGH on this board:
+		 * idle low, high while an interrupt is pending.
+		 *
+		 * IRQF_TRIGGER_LOW therefore fires on the idle level forever -
+		 * ~17,400 interrupts/s, ~57% of CPU0 - which is the "storm".
+		 * Trigger HIGH instead; the edge equivalent is RISING (the
+		 * earlier FALLING trial delivered zero interrupts because the
+		 * edge is rising, not falling).
+		 */
 		ret = request_threaded_irq(spi->irq, NULL,
 					   (irq_handler_t)morse_spi_irq_handler,
-					   (spi_use_edge_irq ? IRQF_TRIGGER_FALLING :
-					    IRQF_TRIGGER_LOW) | IRQF_ONESHOT, "Morse SPI IRQ",
+					   (spi_use_edge_irq ? IRQF_TRIGGER_RISING :
+					    IRQF_TRIGGER_HIGH) | IRQF_ONESHOT, "Morse SPI IRQ",
 					   mspi);
 
 	return ret;

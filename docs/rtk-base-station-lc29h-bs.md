@@ -1,37 +1,5 @@
 # RTK Base Station Runbook: Waveshare LC29H(BS) HAT on Orange Pi
 
-## As installed on the Orange Pi (2026-11-22)
-
-State: prepared, **not working yet**. The module has never answered on the serial port, so nothing
-below has been exercised with real data.
-
-| Item | Value |
-|---|---|
-| Host | Orange Pi 4 Pro, `orangepi@192.168.1.140` (WiFi) |
-| Serial port | `/dev/ttyS7` = UART7 on header pins 8 and 10, enabled with `uart7` in `/boot/orangepiEnv.txt` (backup beside it) |
-| Service | `rtk-base.service`: `str2str`, the only owner of the port, serving NTRIP mountpoint `LAWNBASE` on port 2101 and a raw copy on port 5015 |
-| Auto set-up | `rtk-base-autoconfig.timer` runs `/usr/local/sbin/rtk-base-configure` every 3 minutes until the module answers, then stops for good (`/var/lib/rtk-base/configured`) |
-| What it sets | survey-in, 3600 s, 15.0 m limit; RTCM MSM7, 1005 and ephemeris on; saved to the module |
-| Files | `systemd/rtk-base/` in this repository |
-
-Measured: zero bytes from the module at 4800 to 921600 baud, and no reply to `$PQTMVERNO*58`. The
-base variant sends nothing until asked and may send no RTCM without an antenna, but it should answer
-a version query. The likely cause is the HAT's jumper block: **B routes the module to the 40-pin
-header, A to USB**. Also check that the HAT's power LED is lit.
-
-Once it answers (`sudo rtk-base-configure --status` prints the module version):
-
-1. Outdoors with the antenna attached, the survey runs by itself. Check for data with
-   `timeout 5 nc 127.0.0.1 5015 | xxd | head` (RTCM frames start `d3 00`).
-2. On the Pi 5: `sudo rtk-source base` switches the mower from the public caster to this base;
-   `sudo rtk-source public` switches back; `sudo rtk-source show` says which is in use.
-3. A surveyed position moves a little on every survey. For a repeatable map, after one long survey
-   lock it: `sudo rtk-base-configure --lock X Y Z` (ECEF metres), then leave the base where it is.
-
-Not decided: survey length (Waveshare shows 3600 s, Quectel staff recommend 43200 s for a permanent
-base). The Orange Pi also needs its HaLow card before it can serve the mower away from WiFi.
-
-
 Goal: centimetre-level RTK on the mower. The base (LC29H(BS)) sends RTCM3 corrections
 to the mower's rover (LC29H(DA)). Status of this document: written from vendor documents
 on 2026-11-22, **not yet run against the hardware**. Items marked UNVERIFIED must be
@@ -66,19 +34,30 @@ Sources:
 
 ## 2. Bench checks (indoors, antenna optional)
 
-1. HAT jumper: yellow jumper at **B** for the 40-pin header UART, **A** for the USB port
-   [WIKI]. Factory position and position C are not described on the wiki: look at the
-   board before powering. Reading [SCH], the 4x2 header J1 can also bridge the USB
-   bridge to the 40-pin header (probably "C"); with the jumper at B the USB port is
-   not connected to the module, so USB and header cannot both talk to it at once.
-   Power: 5 V from header pins 2/4 or USB, under 40 mA [WIKI].
-   Header pins used [SCH]: 8/10 UART, 3/5 I2C, 7 (BCM4) WAKEUP, 12 (BCM18) PPS,
-   13 (BCM27) WI/RES (reserved). Keep those GPIOs free on the Orange Pi. RESET is only
-   on the push button.
+1. HAT jumper: **A** selects the USB receiver path, **B** selects the header UART
+   [WIKI]. This deployment uses **A** with a data-capable USB cable; it is the only
+   path proven against this receiver. On this Orange Pi, B returned only `fb fc fe`
+   instead of a valid receiver reply. Position C remains unverified. Do not use USB
+   and the header as competing receiver paths. Power: 5 V from header pins 2/4 or USB,
+   under 40 mA [WIKI]. Header pins used [SCH]: 8/10 UART, 3/5 I2C, 7 (BCM4) WAKEUP,
+   12 (BCM18) PPS, 13 (BCM27) WI/RES (reserved). Keep those GPIOs free on the Orange Pi.
+   RESET is only on the push button.
 2. Serial: 115200 baud default [WIKI]. Frame format (8N1) is not stated in the
    documents read; 8N1 is assumed.
-3. Orange Pi: enable the UART that lands on header pins 8/10 (board-specific overlay,
-   UNVERIFIED for this board) and make sure no serial console is attached to it.
+3. Orange Pi: with both J1 jumpers at A, connect USB and require exactly one
+   CP2102N `/dev/serial/by-id/...-if00-port0` device. The deployed receiver path is
+   `/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0`.
+   A replacement bridge must be identified and installed explicitly rather than
+   silently substituted. The unit waits up to 60 seconds for the exact by-id
+   path, so it does not depend on enumeration as ttyUSB0 or ttyUSB1. After any
+   USB change, verify that the exact by-id path resolves and the receiver is the
+   intended bridge. The scoped udev rule restarts the service when this exact
+   CP2102N is replugged; do not assume that replugging alone preserves a valid
+   fixed-position record. The header UART7 was enabled separately as a diagnostic:
+   its live DT uses `function=s_uart0` on PL6/PL7 and it has no console, but B did
+   not produce a valid LC29H(BS) reply and is not the deployed receiver path.
+   The `rtk-base.service` unit holds the USB receiver with RTKLIB `str2str` and
+   publishes raw RTCM3 on TCP 5017; it does not run an NTRIP caster or TCP 5015.
 4. Link test, works without a fix: send `$PQTMVERNO*58`, expect
    `$PQTMVERNO,LC29HBS...` [BS-SPEC p.11]. The stream is otherwise binary RTCM, which
    looks like garbage in a terminal; that is normal
@@ -101,9 +80,12 @@ $PQTMSAVEPAR*5A    save to flash
 
 Each PAIR command answers `$PAIR001,<id>,0*..` on success [BS-SPEC p.12-17].
 Then power-cycle and re-read with `$PAIR433*3E`, `$PAIR435*38`, `$PAIR437*3A`.
-Whether the PAIR settings survive a power cycle is UNVERIFIED: [BS-SPEC] says
-`$PQTMSAVEPAR` saves "configurations set via $PQTM commands". If they do not survive,
-have the Orange Pi service re-send the three PAIR commands at start.
+`$PQTMSAVEPAR` saves "configurations set via $PQTM commands". On this receiver the
+required PAIR settings were read back after two reboots; on another start a transient
+firmware-reply failure required the guarded restore path. The service therefore runs
+`--verify-fixed --restore-rtcm` before a final strict `--verify-fixed`, with
+`RTK_BASE_PRE_START=1` so pre-start verification never stops its own unit. A failed
+restore must not be interpreted as proof that the flags persisted.
 
 ## 4. Calibration after the antenna is installed outside
 
@@ -132,12 +114,45 @@ the antenna is physically moved.
 4. Turn the status message off: `$PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1*59`
 5. Lock the position (mode 2), substituting the surveyed values and recomputing the checksum:
    `$PQTMCFGSVIN,W,2,0,0.0,<X>,<Y>,<Z>*<checksum>`
-   Example from the spec: `$PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653*34`
+   Do not paste coordinates from the protocol specification: its example is for a
+   different geographic location. Use only a valid final-mount survey or an
+   independently surveyed antenna-reference-point coordinate.
 6. `$PQTMSAVEPAR*5A`, then power-cycle ("Reset the module after executing this command"
    [BS-SPEC p.9]).
 7. After the power cycle, `$PQTMCFGSVIN,R*26` must return mode 2 with the same X/Y/Z.
-8. Store X/Y/Z in this repo's configuration notes so the base can be restored after a
-   `$PQTMRESTOREPAR*13` or a module replacement.
+   `--status` performs the checksummed firmware/mode/RTCM readback without writing
+   receiver settings or local state. It requires only exclusive serial access (the
+   `dialout` group on the Orange Pi) while the service is inactive; an active service
+   still requires authorized stop/recheck/restore permission. Mutation and fixed-
+   verification evidence requires root-only `/var/lib/rtk-base/`.
+8. Store X/Y/Z only in root-only `/var/lib/rtk-base/` records on the Orange Pi,
+   with firmware, serial path, survey evidence, and cold-cycle verification state.
+   Do not put site coordinates or credentials in Git.
+   `rtk-base-configure --lock X Y Z` requires a fresh `valid: 2` status and an exact
+   match to that survey mean before it saves and reads back an accepted candidate.
+   Use `--lock-arp X Y Z --arp-source 'independent survey reference'` only for an
+   independently surveyed antenna reference point. Accepted candidates record their
+   coordinate source and survey evidence or ARP reference. Older accepted-position
+   records without that provenance are rejected by `--verify-fixed`; relock from a
+   valid survey or independent ARP reference. A failed lock preserves
+   the previous fixed and accepted records.
+   `--verify-fixed --attest-receiver-cold-cycle` promotes it only after the
+   operator has confirmed that both the Orange Pi and receiver lost power, the
+   Linux boot ID changed, and the receiver reports matching mode-2 coordinates.
+   Later startup checks use the promoted `fixed-verified` record. A warm reboot
+   alone is not a receiver power cycle and must not promote the candidate.
+
+The current receiver was reused in mode 2. Its fixed ECEF is read back consistently,
+but it is **not independently confirmed** for the current antenna phase center.
+With the base and rover antennas placed side by side, the rover's independent DGPS
+position differed from the base fixed coordinate by approximately 21 m horizontally
+(and about 26 m in 3D). The cause is **unresolved**: a stale base coordinate, DGPS
+error, or both. The antenna moving during the survey invalidates that survey, but
+does not explain this side-by-side offset. The fixed ECEF is untrusted and must not
+be used for rover RTK. Do not overwrite it from DGPS: keep the mower on its existing external
+corrections and complete a real final-mount base survey or an independently surveyed
+antenna-reference-point coordinate, followed by lock and cold-cycle readback, before
+any rover cutover.
 
 A self-surveyed position is only accurate to roughly a metre in absolute terms (one
 user reported 1.3 m after 24 h on an LC29HEA,
@@ -154,12 +169,34 @@ an outside source (survey data, satellite imagery).
   50 km [WIKI]. A yard is far inside either.
 - Transport from the Orange Pi to the mower (NTRIP caster, TCP, or the HaLow link) is a
   project decision and is not covered by the vendor documents.
+- `systemd/rtk-base/rtk-base.service` is **disabled and inactive intentionally** because
+  the fixed coordinate is unconfirmed and the antenna moved during the survey. Its
+  fixed-position record remains invalidated; do not restart it until a final-mount
+  survey or independent ARP survey supplies a valid coordinate. The unit forwards raw
+  TCP 5017, not a public caster. `systemd/rtk-base/lan.nft` allows loopback only and
+  drops other TCP 5017 input. Add a scoped `br-halow` allow for the measured `BASE_IP`
+  and `192.168.1.0/24` only after wired bridge readiness and LAN capture are proven.
+- The existing external `deepsouth` RTK2GO feed remains the rover's correction source
+  at approximately 73 km. The current table showed no closer candidate; Baton Rouge
+  is about 169.5 km and Houston about 312 km. The external NTRIP client is connected
+  and receiving bytes, but the backend telemetry request timed out, so the rover's
+  current authoritative RTK quality is unknown. Do not infer a DGPS regression from
+  ad-hoc parsing of the mixed NMEA/RTCM stream. A closer independent CORS/VRS requires
+  separate validation.
+- Validate captures with `scripts/validate_rtcm_capture.py` and `pyrtcm==1.2.1`
+  in an isolated environment. The Pi 5 correction cutover is deferred until the
+  reserved bridge address is measured; no base-IP placeholder is deployable.
 
 ## 6. Acceptance test
 
 1. Capture 60 s of base output and decode it (RTKLIB or pyrtcm): 1005 present with the
    locked coordinates, MSM for each constellation (1 Hz per the [HW] feature table),
-   ephemeris present.
+   ephemeris present. On this receiver, validated captures contain station ID 3335,
+   matching ECEF, MSM7 1077/1087/1097/1117/1127 for every supported constellation,
+   and ephemerides 1019/1020/1042/1046. Keep captures and
+   position records root-only; do not copy them into the repository or world-readable
+   temporary files. A time-bounded stream can start or end within an RTCM frame:
+   resynchronize using CRC before parsing and ignore only an incomplete trailing frame.
 2. Rover outdoors: GGA quality goes 1 -> 5 (float) -> 4 (fixed) within a few minutes.
 3. Park the mower on a marked spot, power-cycle **both** base and rover, return to the
    spot: the reported position must repeat within a few centimetres. This is the test
@@ -167,11 +204,11 @@ an outside source (survey data, satellite imagery).
 
 ## 7. Still to confirm on the hardware
 
-- Factory jumper position and what position C does.
-- Default RTCM set out of the box (query with the three PAIR get commands).
+- Position C is unverified; A is the proven receiver path, B returned invalid bytes.
+- Measured defaults before restore: mode 2, 1005 enabled, MSM4 enabled, ephemerides off.
 - Whether 1005 is emitted before the position is valid.
 - Whether mode 1 restarts a survey at every power-up.
-- Whether PAIR settings persist after `$PQTMSAVEPAR`.
+- Whether PAIR settings survive a full receiver power loss, rather than host reboots.
 - A restart command for the BS: `$PAIR023*3B` is used by a forum user [F-43868] but is
   not in [BS-SPEC] or [SERIES]; a power cycle is the documented route.
 - Whether the module emits RTCM with no antenna attached.

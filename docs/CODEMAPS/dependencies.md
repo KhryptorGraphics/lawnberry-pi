@@ -26,7 +26,75 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
   - {acme-renew,cert-renewal,backup} timers
   - Never restart the backend remotely: doing so has taken HaLow down.
 
-## HaLow network (Orange Pi AP, 192.168.1.140 / 192.168.50.1)
+## HaLow network (Orange Pi 4 Pro)
+- **Installed, not yet live:** `LawnBerry-HaLow` (WPA2, US S1G channel 48, 926 MHz centre,
+  4 MHz wide, operating class 3). This is the farthest US 4 MHz channel from the Pi Zero's
+  measured channel 24 (914 MHz centre). `halow-ap.service` adds `halow0` to `br-halow` with
+  `hostapd_s1g` and waits for wired carrier. NetworkManager profiles `halow-lan` and
+  `halow-lan-eth0` create that bridge and attach `eth0`. The bridge has no host IP;
+  `wlan0` still manages the board at `orangepi4pro.local` (`192.168.1.131` at install).
+  Connect Ethernet to the home LAN so `192.168.1.1` serves HaLow clients directly.
+- **Acceptance still pending:** on the current boot the MM6108 probe failed `CMD63` with `-61`
+  and did not create `halow0`; `eth0` had no carrier. Cold power-cycle after checking the adapter,
+  then check `hostapd_cli_s1g -p /run/hostapd -i halow0 status` for `state=ENABLED`, and verify an
+  associated client receives its lease from `192.168.1.1` and reaches another LAN host.
+- **Cutover:** local `dnsmasq`, the old HaLow NAT service, its firewall rules, and the watcher
+  pinned to the former Pi lease were retired. AP settings, previous DHCP config, and a firewall
+  snapshot are on the Orange Pi in `/root/halow-lan-backup.DVRfmR`.
+- **Pi 5:** `wpa_supplicant@halow0` loads `LawnBerry-HaLow` at priority 10 and keeps
+  `giggahalow` as fallback. Both blocks are pinned: the fallback at `scan_freq=5520`, the
+  preferred at `scan_freq=5835 5845 5855 5865 5875`. Those pins are **derived, not guessed**:
+  the Orange Pi's own `hostapd_s1g` prints `s1g mapped ht channel 171` for `channel=48`
+  (and `106` for 24, `155` for 40), and the Pi 5's own driver table
+  (`s1g_channels_rules.c`, `CHANS1GHZ(48, 926, 0, IEEE80211_CHAN_4MHZ, 3000, 171)`) maps
+  the same S1G channel to the same hardware channel. `iw phy phy1 info` on the Pi 5 then
+  lists hardware channel 171 at **5855 MHz** (indices 167/169/171/173/175 = 5835/5845/5855/5865/5875).
+  The neighbour pins cover the 2 MHz and 1 MHz variants of the same US block.
+  The preferred block also sets `scan_ssid=1`, so the station actively probes for that
+  SSID on the pinned frequencies instead of waiting for a passive beacon.
+  **Verified scan semantics (measured, not assumed):** the driver scans the **union** of
+  every block's `scan_freq` list — pinning block 0 to 5855 and block 1 to 5520 still found
+  the 5520 MHz AP, so a pin on one block does not hide another block's frequency. Both
+  boards' `wpa_supplicant` accept `scan_ssid=1` on two blocks without complaint, and the
+  association survives the change.
+  `halow-preferred-scan.timer` triggers a scan every two minutes **only while the fallback
+  is associated**, so it cannot cause deauth/reauth/DHCP churn. Measured over three timer
+  cycles: zero disconnects; the only disconnect in the window came from a manual
+  `wpa_cli reconfigure`, not from a scan. `systemd-networkd` gets DHCP and the existing
+  table 915 rule routes replies over HaLow. The old station profile is in
+  `/root/halow-station-backup.AYOQ1D` on the Pi 5.
+  **Hazard — the wifi-admin UI can undo this file.** `wifi-halow-admin.service` (and
+  `wificommand`) rewrite `/etc/wpa_supplicant/wpa_supplicant-halow0.conf` from their own
+  template on "Apply" (`app/network.py: render_halow_wpa` / `_apply_halow`). That template
+  emits a **single** network block with **no `scan_freq`**, no second block, and
+  `ieee80211w=0`, so applying it drops the preferred `LawnBerry-HaLow` block and its pins
+  (and would also mismatch the Orange Pi AP's PMF-free setup). The working two-block file
+  is preserved at `/var/lib/wifi-halow-admin/wpa_supplicant-halow0.conf.last-good` and at
+  `/etc/wpa_supplicant/wpa_supplicant-halow0.conf.orangepi-pin-*`; restore it if the UI has
+  been used. The UI app itself lives outside this repo (deployed at
+  `/apps/lawnberry-pi/wifi-admin` on the Pi 5), so the template fix belongs to that project.
+- **Alta (Libre Alta, Heltec HT-HC01P):** `wlan0` is the MM6108 station (SPI, `morse.ko`,
+  driver build `mm6108_2_0_1_2026_Jun_11` — the same build and `dot11ah` srcversion as the
+  Pi 5, so its frequency table is identical and 5855 MHz is index 171 there too). It runs
+  the same two blocks at the same pins, so both boards converge on the Orange Pi AP when it
+  comes up. Reach it as `ubuntu@<board>` with the standard key (root has no key installed);
+  the board's current DHCP address is not stable, so identify it by its host key
+  (`SHA256:7LMj5p6j…`, the same key stored for `alta` and for its old lease) or by the
+  `wlx3c330000831e` interface MAC `3c:33:00:00:83:1e`.
+- **Pi Zero OpenMANET AP (rebuilt 2026-11-25):** `giggahalow` on 914 MHz/4 MHz
+  WPA2 and `giggawifi` on the local 2.4 GHz radio with the Dev-2.4 passphrase.
+  Both radios and the Realtek USB Ethernet NIC are in `br-lan`; local DHCP/RA,
+  NAT, relayd, Alfred and openmanetd are disabled, so the router supplies
+  client leases. A forced Pi 5 renewal explicitly identified `192.168.1.1` as
+  DHCP server. `br-lan` retains `10.41.254.1/16` and the Pi 5 keeps its static
+  peer `.3`; the Alta's `.2` is staged. Root SSH is key-only. Default 27 dBm
+  is retained on the Pi Zero and Pi 5, and staged on the Alta through its
+  device-triggered `halow-txcap.service`. The configuration survived a reboot
+  and the Pi 5 rejoined automatically. Later the Pi Zero became unreachable
+  over Ethernet and stopped forwarding to the associated Pi 5; physical
+  power/USB-NIC inspection is required before further acceptance testing.
+
+### Previous NAT topology (historical measurements and tooling notes)
 - **Notes of record:** `~/halow-build/README-STATE.md` on the Orange Pi; tested numbers are in docs/autonomy-toolchain-matrix.md.
 - **Radio:** never reload `morse` live (`rmmod`/`modprobe`, warm reset); that wedges the card and can reset the host. TX cap 20 dBm in `/etc/modprobe.d/halow-morse.conf`; changes need a cold power cycle. `halow-guard` only stops the AP on an SPI error storm; it no longer unloads `morse`.
 - **Failure evidence:** `/var/lib/halow-diag/` (SD card): `health.log` (UP/DOWN/BOOT), `evidence-*.log`, `kernel.log`, `guard.log`, `client-watch.log`.

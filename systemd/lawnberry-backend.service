@@ -59,6 +59,22 @@ UMask=007
 # Hardware access (required for GPIO, I2C, SPI)
 SupplementaryGroups=gpio i2c spi dialout
 
+# CAP_NET_RAW is required for the HaLow link monitor's ICMP probe.
+#
+# Without it the probe cannot open a raw socket and the link would be
+# reported DOWN permanently. It is the narrowest capability that works:
+# raw sockets cannot reconfigure the radio, so it carries none of the risk
+# that CAP_NET_ADMIN would. AmbientCapabilities (rather than the ping
+# binary's file capabilities) is what works here, because
+# NoNewPrivileges=true suppresses file capabilities on execve - verified:
+# without this grant ping exits 2 with "socket: Operation not permitted".
+#
+# CAP_NET_ADMIN is deliberately NOT granted: it would let the whole API
+# surface reconfigure the network. The privileged half of the HaLow
+# recovery ladder belongs to the root halow-link unit, not to this one.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
 # Resource limits
 LimitNOFILE=4096
 MemoryMax=512M

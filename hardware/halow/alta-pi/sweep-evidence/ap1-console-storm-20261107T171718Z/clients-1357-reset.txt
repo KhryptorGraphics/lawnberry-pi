@@ -1,0 +1,10 @@
+2026-11-07T13:57:32+0000 ubuntu-22 wpa_supplicant[868759]: wlan0: CTRL-EVENT-BEACON-LOSS
+2026-11-07T13:57:32+0000 ubuntu-22 systemd-networkd[606]: wlan0: Lost carrier
+2026-11-07T13:57:32+0000 ubuntu-22 wpa_supplicant[868759]: wlan0: CTRL-EVENT-DISCONNECTED bssid=a8:dd:9f:4d:c6:17 reason=4 locally_generated=1
+2026-11-07T13:58:20+0000 ubuntu-22 wpa_supplicant[868759]: wlan0: CTRL-EVENT-CONNECTED - Connection to a8:dd:9f:4d:c6:17 completed [id=0 id_str=]
+2026-11-07T13:58:20+0000 ubuntu-22 systemd-networkd[606]: wlan0: Gained carrier
+2026-11-07T08:57:32-05:00 pi5 wpa_supplicant[728217]: halow0: CTRL-EVENT-BEACON-LOSS
+2026-11-07T08:57:32-05:00 pi5 systemd-networkd[2069268]: halow0: Lost carrier
+2026-11-07T08:57:32-05:00 pi5 wpa_supplicant[728217]: halow0: CTRL-EVENT-DISCONNECTED bssid=a8:dd:9f:4d:c6:17 reason=4 locally_generated=1
+2026-11-07T08:58:20-05:00 pi5 wpa_supplicant[728217]: halow0: CTRL-EVENT-CONNECTED - Connection to a8:dd:9f:4d:c6:17 completed [id=0 id_str=]
+2026-11-07T08:58:20-05:00 pi5 systemd-networkd[2069268]: halow0: Gained carrier

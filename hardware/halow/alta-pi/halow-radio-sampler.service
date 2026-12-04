@@ -1,0 +1,15 @@
+[Unit]
+Description=Sample the HaLow radio's state once a second (IRQ rate, counters, association)
+Documentation=file:///home/ubuntu/halow/alta-pi/halow-radio-sampler.sh
+After=network.target
+
+[Service]
+# "run" is the foreground mode: the loop IS this process, so the unit's
+# lifetime is the sampler's lifetime and systemd restarts it if it dies.
+Type=simple
+ExecStart=/usr/local/sbin/halow-radio-sampler.sh run 1 /var/log/halow-radio-sampler.log
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

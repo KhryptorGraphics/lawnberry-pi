@@ -1,14 +1,19 @@
 [Unit]
-Description=RTK base: LC29H(BS) on /dev/ttyS7 -> NTRIP caster :2101/LAWNBASE (str2str)
+Description=RTK base: verified LC29H(BS) USB -> raw RTCM3 TCP :5017
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# The only process that may hold /dev/ttyS7. Port 5015 is a local-only raw copy for checking.
-ExecStart=/usr/bin/str2str -in serial://ttyS7:115200:8:n:1 -out ntripc://:2101/LAWNBASE -out tcpsvr://127.0.0.1:5015
-Restart=always
-RestartSec=5
+Environment=RTK_BASE_PRE_START=1
+ExecStartPre=/usr/bin/timeout 60 /bin/sh -c 'until [ -e /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0 ]; do sleep 1; done'
+ExecStartPre=-/usr/local/sbin/rtk-base-configure --verify-fixed --restore-rtcm --port /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0
+ExecStartPre=/usr/local/sbin/rtk-base-configure --verify-fixed --port /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0
+ExecStartPre=/usr/sbin/nft -c -f /etc/rtk-base/lan.nft
+ExecStartPre=/usr/sbin/nft -f /etc/rtk-base/lan.nft
+ExecStart=/usr/bin/str2str -in serial://serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0:115200:8:n:1 -out tcpsvr://:5017
+Restart=on-failure
+RestartSec=5s
 
 [Install]
 WantedBy=multi-user.target

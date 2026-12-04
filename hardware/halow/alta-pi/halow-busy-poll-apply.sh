@@ -4,7 +4,7 @@
 # ONE board visit, in two halves separated by a cold power cycle.
 #
 #   Part 1 (before the power cycle):
-#       copy this repo's hardware/halow/alta-pi/morse-spi.c,
+#       copy this repo's hardware/halow/alta-pi/morse-spi.c, morse-hw.c,
 #       morse-debug.conf and spi-meson-spicc-fast.c onto the board,
 #       replacing the files in /home/ubuntu/halow/alta-pi/, then:
 #       sudo sh ~/halow-busy-poll-apply.sh build
@@ -14,23 +14,34 @@
 #   Part 2 (after the power cycle):
 #       sudo sh ~/halow-busy-poll-apply.sh measure <AP_IP>
 #
-# Part 1 refuses to build unless the board's morse-spi.c is byte-identical to
-# the patched file in this repository, because install.sh copies that file
-# over the Morse tree's spi.c before the build. A wrong or unpatched file
-# therefore fails loudly instead of silently installing an unpatched module.
+# Part 1 refuses to build unless the board's morse-spi.c and morse-hw.c are
+# byte-identical to the patched files in this repository, because install.sh
+# copies those files over the Morse tree's spi.c and hw.c before the build. A
+# wrong or unpatched file therefore fails loudly instead of silently
+# installing an unpatched module.
+#
+# morse-hw.c carries upstream mm6108-2.2.2's spurious-interrupt guard: the
+# INT1_STS read's return value is checked, so a failed read no longer leaves
+# a level-triggered SPI_INT re-firing forever. That loop is the leading
+# cause of the radio wedge. See README.md, "THE RADIO WEDGE".
 set -u
 
 TREE=/home/ubuntu/halow/morse-0.20260728-mm6108
 REPO=/home/ubuntu/halow/alta-pi
 
 # sha256 of hardware/halow/alta-pi/morse-spi.c in this repository.
-EXPECT_SHA=3142d3f8a355000f6f1c5cf119e0da2bb9fd78fb4d5fbf7bfbb00fe44fb5e3b2
+EXPECT_SHA=63bb87d85a6dfa6466ed12df5a10aea11f46ec6ebd7286b2302bf37a7f75cfed
 # sha256 of hardware/halow/alta-pi/morse-debug.conf in this repository.
 EXPECT_CONF=b7aa3e1415573dd7aa5b18c47c010f28cd85c10eed4b2a02572f9ee8aa6bc136
 # sha256 of hardware/halow/alta-pi/spi-meson-spicc-fast.c in this repository.
 # install.sh builds this module too, so an unverified copy would silently
 # build the controller driver without the DMA-tail fix.
 EXPECT_SPICC=55d0debd94f25200c31aac19892b3f194a6184eb8584c7062d9f3187389149e1
+# sha256 of hardware/halow/alta-pi/morse-hw.c in this repository.
+# install.sh copies this over the tree's hw.c, so an unverified copy would
+# silently build a morse.ko WITHOUT the spurious-interrupt guard - the
+# leading cause of the radio wedge.
+EXPECT_HW=043c5dabb022f17b125e5362f188fc942908284aa9450c958bd389ae4462841f
 
 say() { printf '\n===== %s =====\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -39,6 +50,7 @@ part_build() {
 say "1. pre-flight"
 [ -d "$TREE" ] || die "Morse tree $TREE missing"
 [ -f "$REPO/morse-spi.c" ] || die "$REPO/morse-spi.c missing"
+[ -f "$REPO/morse-hw.c" ] || die "$REPO/morse-hw.c missing"
 [ -f "$REPO/morse-debug.conf" ] || die "$REPO/morse-debug.conf missing"
 [ -f "$REPO/spi-meson-spicc-fast.c" ] || die "$REPO/spi-meson-spicc-fast.c missing"
 command -v dtc >/dev/null || die "dtc missing"
@@ -52,6 +64,10 @@ got=$(sha256sum "$REPO/morse-spi.c" | awk '{print $1}')
 echo "morse-spi.c      expected $EXPECT_SHA"
 echo "morse-spi.c      on board  $got"
 [ "$got" = "$EXPECT_SHA" ] || die "morse-spi.c does not match the patched file. Copy hardware/halow/alta-pi/morse-spi.c from the repository onto the board (replacing $REPO/morse-spi.c) and re-run."
+goth=$(sha256sum "$REPO/morse-hw.c" | awk '{print $1}')
+echo "morse-hw.c       expected $EXPECT_HW"
+echo "morse-hw.c       on board  $goth"
+[ "$goth" = "$EXPECT_HW" ] || die "morse-hw.c does not match the patched file. Copy hardware/halow/alta-pi/morse-hw.c from the repository onto the board (replacing $REPO/morse-hw.c) and re-run."
 gotc=$(sha256sum "$REPO/morse-debug.conf" | awk '{print $1}')
 echo "morse-debug.conf expected $EXPECT_CONF"
 echo "morse-debug.conf on board  $gotc"
@@ -77,6 +93,33 @@ if [ "$gots" != "$EXPECT_SPICC" ]; then
 fi
 grep -q 'morse_spi_wait_chip_ready' "$REPO/morse-spi.c" || die "morse-spi.c has no chip-BUSY wait"
 grep -q 'spi_chip_busy_poll_bytes=8' "$REPO/morse-debug.conf" || die "morse-debug.conf does not enable the poll"
+# The spurious-interrupt guard must actually be in the hw.c that will be
+# built. Without it the level-triggered SPI_INT re-fires forever and the
+# wedge comes back.
+#
+# The marker is the distinctive comment line, NOT "if (ret)" - that string
+# occurs at many unrelated sites in the driver and would match a file
+# without the guard.
+grep -q 'Check the return value of the INT1_STS read' "$REPO/morse-hw.c" \
+  || die "morse-hw.c has no INT1_STS read guard"
+grep -q 'MORSE_REG_INT1_STS' "$REPO/morse-hw.c" \
+  || die "morse-hw.c does not touch the INT1_STS register"
+# The tree's own hw.c must be the pristine upstream 2.0.1 file, so that
+# replacing it with morse-hw.c is a single known change rather than a
+# rebase onto something already modified. If it has been patched before,
+# the difference between the tree and morse-hw.c is no longer just the
+# guard.
+EXPECT_TREE_HW=0106ff6c1974fd6bceaa4df55d1a85f8ea796e2f752f88154d7458b0ba5fcde7
+gottree=$(sha256sum "$TREE/hw.c" 2>/dev/null | awk '{print $1}')
+echo "tree hw.c     expected $EXPECT_TREE_HW"
+echo "tree hw.c     on board  ${gottree:-MISSING}"
+if [ "${gottree:-}" != "$EXPECT_TREE_HW" ]; then
+	if grep -q 'Check the return value of the INT1_STS read' "$TREE/hw.c" 2>/dev/null; then
+		echo "NOTE: the tree's hw.c already carries the guard (a previous run)."
+	else
+		die "the tree's hw.c is not the pristine upstream 2.0.1 file - replacing it with morse-hw.c would no longer be a single known change. Inspect $TREE/hw.c before continuing."
+	fi
+fi
 
 say "3. back up the tree's spi.c, then build and install"
 [ -f "$TREE/spi.c" ] && cp -n "$TREE/spi.c" "$TREE/spi.c.bak-$(date +%Y%m%d-%H%M%S)" \
@@ -94,6 +137,10 @@ say "4. verify what was actually built and installed"
 grep -q 'morse_spi_wait_chip_ready' "$TREE/spi.c" \
   || die "$TREE/spi.c has no chip-BUSY wait after install.sh - the built module was unpatched"
 echo "built spi.c: $(sha256sum "$TREE/spi.c")"
+# install.sh copies $REPO/morse-hw.c over $TREE/hw.c before the build.
+grep -q 'Check the return value of the INT1_STS read' "$TREE/hw.c" \
+  || die "$TREE/hw.c has no INT1_STS read guard after install.sh - the built module still has the spurious-interrupt loop"
+echo "built hw.c:  $(sha256sum "$TREE/hw.c")"
 KO="/lib/modules/$(uname -r)/updates/morse/morse.ko"
 [ -f "$KO" ] || die "morse.ko not installed at $KO"
 ls -l "$KO"

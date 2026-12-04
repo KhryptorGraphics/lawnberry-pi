@@ -22,6 +22,7 @@ from .api.routers import capture as capture_router
 from .api.routers import controllers as controllers_router
 from .api.routers import coverage as coverage_router
 from .api.routers import diagnostics as diagnostics_router
+from .api.routers import halow as halow_router
 from .api.routers import history as history_router
 from .api.routers import maintenance as maintenance_router
 from .api.routers import map_imagery as map_imagery_router
@@ -57,6 +58,7 @@ from .scheduler.history_recorder import get_history_recorder
 from .scheduler.schedule_runner import get_schedule_runner
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
+from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
 from .services.navigation_service import NavigationService
 from .services.teach_quality import sensor_manager_provider
 from .services.teach_service import get_teach_service
@@ -103,6 +105,39 @@ async def _park_tractor_for_shutdown() -> None:
             )
     except Exception:
         _log.exception("Shutdown: parking the tractor outputs failed")
+
+
+def _halow_link_config() -> HaLowLinkConfig:
+    """Build the HaLow link monitor's configuration from the environment.
+
+    Every value has a working default, so the monitor runs without any
+    configuration. The environment exists so a deployment can point it at a
+    different AP or interface without a code change.
+
+    ``HALOW_LOCAL_ADDR`` is the one exception: it has **no default**. It is
+    the address this host holds on the HaLow subnet, and it is specific to
+    the board - a hard-coded one would be wrong on any other board, and
+    adding a duplicate address to a shared /16 creates an ARP conflict
+    while appearing to succeed. When it is unset, address re-application is
+    disabled and the service only reports and recovers the association.
+    """
+    iface = os.getenv("HALOW_IFACE") or None
+    peer = os.getenv("HALOW_PEER_ADDR") or "10.41.254.1"
+    local = os.getenv("HALOW_LOCAL_ADDR") or None
+    interval = os.getenv("HALOW_CHECK_INTERVAL_S")
+    # Recovery actuates privileged operations (`ip addr add` needs
+    # CAP_NET_ADMIN; restarting the supplicant needs a polkit grant). The
+    # backend's unit grants neither, and the address and the supplicant are
+    # already owned by the privileged halow-link ladder - so this is off by
+    # default and the status reports which mode is active.
+    enable_recovery = os.getenv("HALOW_ENABLE_RECOVERY", "0") == "1"
+    return HaLowLinkConfig(
+        interface=iface,
+        peer_addr=peer,
+        local_addr=local,
+        enable_recovery=enable_recovery,
+        check_interval_s=float(interval) if interval else 10.0,
+    )
 
 
 @asynccontextmanager
@@ -152,6 +187,22 @@ async def lifespan(app: FastAPI):
     # Start GPS degradation monitor
     app.state.gps_deg_monitor = GPSDegradationMonitor()
     await app.state.gps_deg_monitor.start()
+
+    # Start the HaLow link monitor. The mower's link to the outside world is
+    # a HaLow radio, and its failures are silent: the station can stay
+    # associated while the traffic is not crossing the radio. This service
+    # watches that path and recovers the link when it drops.
+    #
+    # It is started unconditionally (not only in SIM_MODE) because the whole
+    # point is to watch the real link. On a host with no HaLow radio it
+    # simply reports UNKNOWN and does nothing.
+    halow_link = HaLowLinkService(_halow_link_config())
+    try:
+        await halow_link.start()
+        app.state.halow_link = halow_link
+        halow_router.bind_halow_link_service(halow_link)
+    except Exception:
+        _log.exception("HaLow link service failed to start")
 
     # Validate safety limits at startup and attach report
     try:
@@ -255,6 +306,9 @@ async def lifespan(app: FastAPI):
     set_safety_event_handler(None)
     if getattr(app.state, "gps_deg_monitor", None):
         await app.state.gps_deg_monitor.stop()
+    if getattr(app.state, "halow_link", None):
+        await app.state.halow_link.stop()
+    halow_router.bind_halow_link_service(None)
     # Watchdog before its heartbeat source, or it could time out and latch on the way down.
     if getattr(app.state, "tractor_watchdog", None):
         await app.state.tractor_watchdog.stop()
@@ -322,6 +376,7 @@ app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])
 app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
 app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
+app.include_router(halow_router.router, prefix="/api/v2", tags=["halow"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
 app.include_router(teach_router.router, prefix="/api/v2", tags=["teach"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])
