@@ -490,8 +490,8 @@ between the bay and mast, but does not confer an IP rating. Qualify ingress and 
 The stereo listing specifies 90° HOV; the Pi lens cone remains a 110° design capacity. Geometry
 clearance does not calibrate optics or prove no vignetting; check the camera image after installation.
 
-[`validation.json`](validation.json) records the full enclosed-duct CAD-suite pass:
-54 meshes, 79 clearance checks, and 58 contact checks, including duct wall continuity and
+[`validation.json`](validation.json) records the full CAD-suite pass for the merged tower:
+53 meshes, 76 clearance checks and 86 contact checks, including duct wall continuity and
 rigid plug threading. See the [installation instructions](INSTALL.md#7-camera-tower).
 
 ## Actuation and E-stop installation
@@ -633,8 +633,8 @@ photographed servo-bracket passages, adapter/rod sweep, brace contacts and the
 remaining enclosure/accessory interfaces. These are geometry checks, not mower fit,
 load, fatigue, creep, ingress or powered-steering certification.
 
-The current full CAD build published **78 STL/preview pairs, 78 matching 3MFs and 17 views**;
-**78 clearance gates and 89 indexed material/contact gates passed**. This is geometry evidence,
+The current full CAD build published **53 STL/preview pairs, 53 matching 3MFs and 18 views**;
+**76 clearance gates and 86 indexed material/contact gates passed**. This is geometry evidence,
 not confirmation that the purchased servo bracket, lens barrels, PCB component edges, mower
 mounting or outdoor sealing fit physically. Trial-fit the coupons before load testing.
 
