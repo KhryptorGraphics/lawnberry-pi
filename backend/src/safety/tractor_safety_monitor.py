@@ -146,6 +146,12 @@ class TractorSafetyMonitor:
             tilt_protection_active=True,
         )
 
+    @property
+    def running(self) -> bool:
+        """True while the tilt-check task exists and has not ended (stopped or crashed)."""
+        task = self._task
+        return task is not None and not task.done()
+
     async def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop_evt.clear()

@@ -432,7 +432,7 @@ async def test_an_enabled_link_without_a_running_safety_monitor_is_refused_and_r
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     # A TractorSafety whose objects exist but did not start is not a running monitor.
     safety = SimpleNamespace(
-        watchdog=SimpleNamespace(running=False), monitor=SimpleNamespace(_task=None)
+        watchdog=SimpleNamespace(running=False), monitor=SimpleNamespace(running=False)
     )
     app = _app(tractor_safety=safety)
     with caplog.at_level(logging.CRITICAL):
@@ -464,23 +464,55 @@ async def test_the_hook_keeps_the_traceback_of_a_bug_but_not_of_a_plain_refusal(
     assert bool(records[0].exc_info) is keeps_traceback
 
 
-def test_a_running_safety_needs_both_the_watchdog_and_the_tilt_monitor():
+async def test_the_running_check_follows_the_tilt_monitors_lifecycle():
+    """Started: running. Stopped: not. A task that crashed: not. The watchdog is needed too."""
+    import contextlib
+
+    from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor
+    from backend.src.safety.watchdog import SAFETY_MONITOR_SOURCE
     from backend.src.services.thor_link_wiring import tractor_safety_running
 
-    class _Task:
-        def __init__(self, done):
-            self._done = done
+    async def level():
+        return 0.0, 0.0
 
-        def done(self):
-            return self._done
-
-    def safety(watchdog_running, task):
-        return SimpleNamespace(
-            watchdog=SimpleNamespace(running=watchdog_running), monitor=SimpleNamespace(_task=task)
+    def monitor(watchdog=None):
+        return TractorSafetyMonitor(
+            TractorControlService(config={"enabled": False}),
+            watchdog,
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SimpleNamespace(trigger_tilt=lambda *_: False, clear_tilt=lambda: 0),
+            imu_reader=level,
+            poll_interval_s=0.005,
         )
 
-    assert tractor_safety_running(safety(True, _Task(False)))
-    assert not tractor_safety_running(safety(False, _Task(False)))
-    assert not tractor_safety_running(safety(True, _Task(True)))
-    assert not tractor_safety_running(safety(True, None))
+    running_watchdog = SimpleNamespace(running=True)
+    tilt = monitor()
+    safety = SimpleNamespace(watchdog=running_watchdog, monitor=tilt)
+    assert not tilt.running and not tractor_safety_running(safety)  # built, not started
+
+    await tilt.start()
+    assert tilt.running and tractor_safety_running(safety)
+    assert not tractor_safety_running(SimpleNamespace(watchdog=None, monitor=tilt))
+    assert not tractor_safety_running(
+        SimpleNamespace(watchdog=SimpleNamespace(running=False), monitor=tilt)
+    )
+
+    await tilt.stop()
+    assert not tilt.running and not tractor_safety_running(safety)
+
+    def broken_heartbeat(_source):
+        raise RuntimeError("the monitor loop died")
+
+    crashing = monitor(
+        SimpleNamespace(required_sources={SAFETY_MONITOR_SOURCE}, heartbeat=broken_heartbeat)
+    )
+    await crashing.start()
+    for _ in range(200):
+        if not crashing.running:
+            break
+        await asyncio.sleep(0.005)
+    assert not crashing.running
+    assert not tractor_safety_running(SimpleNamespace(watchdog=running_watchdog, monitor=crashing))
+    with contextlib.suppress(RuntimeError):  # collect the crashed task
+        await crashing.stop()
     assert not tractor_safety_running(None)
