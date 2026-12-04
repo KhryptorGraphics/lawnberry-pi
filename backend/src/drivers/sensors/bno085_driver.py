@@ -218,6 +218,9 @@ class BNO085Driver(HardwareDriver):
         self._cycle: int = 0  # SIM
         self._last_orientation: dict[str, Any] | None = None
         self._last_read_ts: float | None = None
+        # The age of the last read is measured on the monotonic clock: a wall-clock step
+        # (NTP, chrony) must not make a dead sensor look fresh (audit SAF-05).
+        self._last_read_mono: float | None = None
         self._cfg: ImuConfig | None = None
         self._detail = ""  # why there is no reading; "" while there is nothing to explain
         try:
@@ -368,7 +371,11 @@ class BNO085Driver(HardwareDriver):
             "initialized": self.initialized,
             "running": self.running,
             "last_orientation": self._last_orientation,
-            "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
+            "last_read_age_s": (
+                (time.monotonic() - self._last_read_mono)
+                if self._last_read_mono is not None
+                else None
+            ),
             "simulation": is_simulation_mode(),
             **self.status(),
         }
@@ -396,6 +403,7 @@ class BNO085Driver(HardwareDriver):
             "age_s": round(age or 0.0, 3),
         }
         self._last_read_ts = time.time() - (age or 0.0)
+        self._last_read_mono = time.monotonic() - (age or 0.0)
         return self._last_orientation
 
     def _read_simulated(self) -> dict[str, Any]:
@@ -419,6 +427,7 @@ class BNO085Driver(HardwareDriver):
             "age_s": 0.0,
         }
         self._last_read_ts = time.time()
+        self._last_read_mono = time.monotonic()
         return self._last_orientation
 
 
