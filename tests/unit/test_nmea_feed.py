@@ -133,7 +133,7 @@ def test_a_receiver_that_sends_no_rmc_gets_its_gga_published_at_the_next_epoch()
 def test_rtk_status_comes_from_the_gga_quality_of_that_epoch():
     asm = EpochAssembler(GpsMode.LC29H_UART)
     seen = []
-    for t, q in (("1.000", 4), ("2.000", 5), ("3.000", 1), ("4.000", 2)):
+    for t, q in (("000001.000", 4), ("000002.000", 5), ("000003.000", 1), ("000004.000", 2)):
         gga, rmc = epoch(t, quality=q)[:2]
         asm.feed(gga)
         seen.append(asm.feed(rmc).rtk_status)
@@ -457,15 +457,15 @@ def test_a_non_rtk_fix_without_gst_has_no_accuracy_hdop_is_not_metres(quality):
 
 def test_the_accuracy_says_where_it_came_from():
     asm = EpochAssembler(GpsMode.LC29H_UART)
-    gga, rmc = epoch("1.000", quality=4)[:2]
+    gga, rmc = epoch("000001.000", quality=4)[:2]
     asm.feed(gga)
     fixed = asm.feed(rmc)
     assert fixed.accuracy == pytest.approx(0.03) and fixed.accuracy_source == "assumed_rtk"
-    gga, rmc = epoch("2.000", quality=5)[:2]
+    gga, rmc = epoch("000002.000", quality=5)[:2]
     asm.feed(gga)
     assert asm.feed(rmc).accuracy_source == "assumed_rtk"
-    gga, rmc = epoch("3.000", quality=1)[:2]
+    gga, rmc = epoch("000003.000", quality=1)[:2]
     asm.feed(gga)
     asm.feed(rmc)
-    single = asm.feed(nmea("GNGST,3.000,0.010,0.020,0.030,0.000,1.2,1.6,0.050"))
+    single = asm.feed(nmea("GNGST,000003.000,0.010,0.020,0.030,0.000,1.2,1.6,0.050"))
     assert single.accuracy == pytest.approx(2.0) and single.accuracy_source == "gst"

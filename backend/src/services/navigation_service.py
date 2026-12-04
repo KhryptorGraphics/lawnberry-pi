@@ -31,6 +31,7 @@ from .navigation_ai import AiDriveMixin
 from .navigation_feed import SensorFeedMixin
 from .navigation_fix import FixGateMixin
 from .navigation_mission import MissionDriveMixin
+from .navigation_obstacle import ObstacleGateMixin
 from .navigation_support import (
     DeadReckoningSystem,
     EngineNotRunning,
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 #   navigation_mission.py  MissionDriveMixin: path check, waypoint loop, lever commands
 #   navigation_ai.py       AiDriveMixin: the AI drive loop
 #   navigation_feed.py     SensorFeedMixin: the fixed-rate sensor feed
+#   navigation_obstacle.py ObstacleGateMixin: the obstacle stop's cap and hold
 __all__ = [
     "DeadReckoningSystem",
     "EngineNotRunning",
@@ -55,7 +57,9 @@ __all__ = [
 ]
 
 
-class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFeedMixin):
+class NavigationService(
+    FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFeedMixin, ObstacleGateMixin
+):
     """Main navigation service with sensor fusion and path planning"""
 
     def __init__(self, weather=None):
@@ -143,6 +147,7 @@ class NavigationService(FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFee
         # confidence) command neutral; a run of them this long ends AI mode, blade off.
         self.ai_no_prediction_stop_s = float(limits.get("ai_no_prediction_stop_s", 2.0))
         self._ai_idle_since: float | None = None
+        self._unusable_predictions = 0  # consecutive AI ticks with a non-finite model output
         self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
         self._fix_limits_cache = FixLimitsCache()

@@ -87,44 +87,26 @@ class TopicsMixin:
             await self.broadcast_to_topic("telemetry.power", message)
 
         if "position" in telemetry_data:
-            # Ensure shallow copy to avoid mutation races
             pos = telemetry_data.get("position") or {}
-            # Merge with last known values to avoid transient None for fields (e.g., altitude/accuracy)  # noqa: E501
-            cached = self._last_position
-            # Only a live fix may be topped up from the cache: refilling the latitude and
-            # longitude of a stale or missing fix would publish an old position as current.
-            live = (
-                isinstance(pos, dict) and pos.get("latitude") is not None and not pos.get("stale")
-            )
-
-            def _merge_field(key: str):
-                v = pos.get(key) if isinstance(pos, dict) else None
-                # The fix type and its accuracy describe THIS fix: a fix that has dropped
-                # from RTK to single-point has no accuracy, and must not show the last
-                # RTK figure. Unknown stays unknown (null), never 0 and never a stale value.
-                if key in ("accuracy", "rtk_status"):
-                    return v
-                return v if v is not None or not live else cached.get(key)
-
+            # One GNSS reading is one unit: its position, fix status, accuracy and HDOP describe
+            # the same fix, so nothing is carried over from an earlier reading (audit GPS-05). A
+            # live fix with no altitude, speed or HDOP of its own shows none, never the last
+            # reading's, and a stale or missing fix shows no old coordinates.
             merged = {
-                "latitude": _merge_field("latitude"),
-                "longitude": _merge_field("longitude"),
-                "altitude": _merge_field("altitude"),
-                "accuracy": _merge_field("accuracy"),
-                "gps_mode": _merge_field("gps_mode"),
-                "hdop": _merge_field("hdop"),
-                "speed": _merge_field("speed"),
-                "rtk_status": _merge_field("rtk_status"),
-                "satellites": _merge_field("satellites"),
-                **{k: pos.get(k) if isinstance(pos, dict) else None for k in POSITION_TRUST_KEYS},
+                key: (pos.get(key) if isinstance(pos, dict) else None)
+                for key in (
+                    "latitude",
+                    "longitude",
+                    "altitude",
+                    "accuracy",
+                    "gps_mode",
+                    "hdop",
+                    "speed",
+                    "rtk_status",
+                    "satellites",
+                    *POSITION_TRUST_KEYS,
+                )
             }
-            # Update cache with any newly provided non-None values of a live fix
-            if live:
-                for k, v in merged.items():
-                    if v is not None and k not in POSITION_TRUST_KEYS:
-                        self._last_position[k] = v
-            else:
-                self._last_position.clear()
             nav_payload = {
                 "position": merged,
                 "source": telemetry_data.get("source", "unknown"),

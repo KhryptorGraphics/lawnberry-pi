@@ -113,6 +113,9 @@ class INA3221Driver(HardwareDriver):
                 setattr(self._cfg, f"shunt_ohms_ch{ch}", val)
         self._last_power: dict[str, float] | None = None
         self._last_read_ts: float | None = None
+        # The age of the last read is measured on the monotonic clock: a wall-clock step
+        # (NTP, chrony) must not make a dead sensor look fresh (audit SAF-05).
+        self._last_read_mono: float | None = None
         # False after a read that returned the previous value because the bus
         # read failed; ``_last_read_ts`` then still says when that value was taken.
         self.last_read_ok: bool = False
@@ -147,7 +150,11 @@ class INA3221Driver(HardwareDriver):
             "initialized": self.initialized,
             "running": self.running,
             "last_power": self._last_power,
-            "last_read_age_s": (time.time() - self._last_read_ts) if self._last_read_ts else None,
+            "last_read_age_s": (
+                (time.monotonic() - self._last_read_mono)
+                if self._last_read_mono is not None
+                else None
+            ),
             "simulation": is_simulation_mode(),
         }
 
@@ -167,6 +174,7 @@ class INA3221Driver(HardwareDriver):
                 "battery_current_amps": round(battery_current, 2),
             }
             self._last_read_ts = time.time()
+            self._last_read_mono = time.monotonic()
             self.last_read_ok = True
             return self._last_power
 
@@ -215,6 +223,7 @@ class INA3221Driver(HardwareDriver):
                     k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.items()
                 }
                 self._last_read_ts = time.time()
+                self._last_read_mono = time.monotonic()
                 self.last_read_ok = True
             return self._last_power
         except Exception:

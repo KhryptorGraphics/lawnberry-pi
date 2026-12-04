@@ -269,6 +269,23 @@ async def lifespan(app: FastAPI):
             app.state.tractor_safety_monitor = tractor_safety_monitor
     except Exception:
         _log.exception("Tractor service initialization failed")
+    # Obstacle stop (F26): fail-closed ToF guard caps/holds autonomous motion; the monitor
+    # samples the cached ToF readings at 20 Hz and stands an autonomous run down on a hold.
+    try:
+        from .safety.obstacle_stop import ObstacleStopMonitor, configure_obstacle_guard
+
+        nav = NavigationService.get_instance()
+        guard = configure_obstacle_guard(safety_limits)
+        nav.attach_obstacle_guard(guard)
+        app.state.obstacle_monitor = ObstacleStopMonitor(
+            guard,
+            lambda: getattr(app.state, "sensor_manager", None),
+            hold_handlers=(nav.hold_for_obstacle,),
+            autonomy_active=nav.autonomy_active,
+        )
+        await app.state.obstacle_monitor.start()
+    except Exception:
+        _log.exception("Obstacle stop monitor start failed")
     # Peer heartbeat between the two controllers. Observe-only, and a no-op
     # until config/controllers.yaml and the shared key are set (never in SIM).
     try:
@@ -311,6 +328,9 @@ async def lifespan(app: FastAPI):
     # Shutdown. Park first, while the watchdog is still being fed: stopping the
     # monitor first would let the watchdog time out and latch across the restart.
     await _park_tractor_for_shutdown()
+    if getattr(app.state, "obstacle_monitor", None):
+        await app.state.obstacle_monitor.stop()
+        NavigationService.get_instance().attach_obstacle_guard(None)
     set_safety_event_handler(None)
     if getattr(app.state, "gps_deg_monitor", None):
         await app.state.gps_deg_monitor.stop()

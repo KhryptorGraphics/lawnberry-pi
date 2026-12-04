@@ -578,7 +578,7 @@ async def dashboard_telemetry():
     start_time = time.perf_counter()
 
     # Get hardware telemetry data from the WebSocket hub
-    telemetry_data = await websocket_hub._generate_telemetry()
+    telemetry_data = await websocket_hub.current_telemetry()
 
     latency_ms = (time.perf_counter() - start_time) * 1000
     now = datetime.datetime.now(datetime.UTC).isoformat()

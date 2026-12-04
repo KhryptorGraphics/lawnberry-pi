@@ -150,3 +150,31 @@ heading_offset_max_age_s: 60.0
 # A course this far from the fused heading is an outlier; this many in a row drop the offset.
 heading_offset_disagree_deg: 20.0
 heading_offset_reject_limit: 3
+
+# --- Obstacle stop (backend/src/safety/obstacle_stop.py, stopping_distance.py) ---------
+# Autonomous motion (missions and the AI loop) may only drive as fast as the free distance the
+# ToF sensors prove lets it stop in; a required sensor that is stale, unknown or frozen, or an
+# obstacle inside the stopping envelope, holds the mower (levers neutral, blade off). This is a
+# hold, not the E-stop; an obstacle at tof_obstacle_distance_meters during a run also raises the
+# obstacle interlock, which latches the E-stop.
+#   stop_distance(v) = v*(reaction + sensor_age + actuation) + v^2/(2*deceleration)
+#                      + sensor_uncertainty + margin
+# EVERY VALUE IN THIS BLOCK IS UNVALIDATED (validated: false): conservative guesses, not
+# measurements. They are replaced only from the stopping distance measured at several speeds and
+# slopes (audit M-43) with a reviewer's sign-off, and validated becomes true in that change.
+obstacle_stop:
+  validated: false
+  full_lever_speed_mps: 0.8   # ground speed at lever 1.0 (== NavigationService.max_speed) UNMEASURED
+  reaction_latency_s: 0.3     # compute + command issue; the reading's age is added at run time
+  actuation_latency_s: 0.5    # command issued -> levers neutral (acceptance criteria s.2: 500 ms)
+  deceleration_mps2: 0.5      # after neutral; hydrostatic self-braking only; the worst slope
+  sensor_uncertainty_m: 0.10  # range error + mount offset
+  margin_m: 0.20
+  slow_zone_m: 0.30           # speed is tapered over this band beyond the stop distance
+  min_motion_speed_mps: 0.10  # below this the machine is held rather than allowed to creep
+  detection_range_m: 1.0      # reach beyond which a sensor proves nothing; caps speed when clear
+  max_reading_age_s: 1.0      # older than this = unusable = hold
+  clear_dwell_s: 2.0          # clear this long before a hold is released (0 = no hysteresis)
+  frozen_reading_count: 50    # one in-range ToF distance this many readings in a row = frozen
+  apply_to_manual: false      # operator/teleop commands are not limited unless true
+  ignored_sources: []         # e.g. [tof_left]: REMOVES a safety input, logged CRITICAL
