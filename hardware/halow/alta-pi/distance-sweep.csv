@@ -1,0 +1,4 @@
+distance_m,timestamp,operating_bw_mhz,primary_bw_mhz,primary_index,freq_mhz,rssi_dbm,associated,authenticated,inactive_ms,sta_count,tx_retries,tx_failed,route_dev,client_has_ha_addr,up_client_to_ap_mbit,up_retr,down_ap_to_client_mbit,down_retr,ping_received,ping_loss_pct,ping_avg_ms,ping_max_ms,carrier_index,carrier_max_mbit,carrier_attempts,carrier_successes,carrier_success_ratio,client_mac
+0,20261107T104206Z,4,2,1,914.000,-48,yes,yes,4630,2,1,0,halow0,1,4.86,9,4.89,unavailable,100,0,6.053,22.832,41,15.12,6139,4462,0.7268,ee:a6:45:b0:3b:ff
+0,20261107T170701Z,4,2,1,914.000,-36,yes,yes,1940,2,1,0,halow0,1,4.93,8,4.93,unavailable,99,1,5.675,107.997,47,18.30,8069,6627,0.8213,ee:a6:45:b0:3b:ff
+0,20261107T171112Z,4,2,1,914.000,-7,yes,yes,9210,2,50,5,wlan0,1,5.62,7,6.21,unavailable,100,0,10.482,102.531,47,22.5,10337,8508,0.8231,a8:dd:9f:4d:c6:b1

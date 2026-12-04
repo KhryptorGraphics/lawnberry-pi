@@ -1,0 +1,782 @@
+[11981.350498] ------------[ cut here ]------------
+[11981.406744] deprecated, use hwmon sysfs instead
+[11981.462435] WARNING: CPU: 1 PID: 25077 at drivers/firmware/raspberrypi.c:238 get_throttled_show+0x60/0x68
+[11981.579021] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11981.579366]  nf_log_syslog
+[11981.666915] morse_spi spi0.0: SPI transfer timed out
+[11982.674261]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompre
+[11982.675633] spi_master spi0: failed to transfer one message from queue
+[11982.676906]  libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm
+[11982.680916] spi_master spi0: noqueue transfer failed
+[11982.682283]  dmx_usb(O)
+[11982.886909] morse_spi spi0.0: SPI transfer timed out
+[11983.002779]  crc7 crc_ccitt chaoskey cdc_wdm cdc_ncm cdc_ether cdc_acm brcmutil(O)
+[11983.004174] spi_master spi0: failed to transfer one message from queue
+[11983.005542]  ax88796b
+[11983.006954] spi_master spi0: noqueue transfer failed
+[11983.008312]  ax88179_178a
+[11983.216918] morse_spi spi0.0: SPI transfer timed out
+[11983.239091]  ath9k_pci_owl_loader(O) ath9k_hw(O) ath(O) asix spi_bcm2835aux
+[11983.240419] spi_master spi0: failed to transfer one message from queue
+[11983.241662]  spi_bcm2835
+[11983.242917] spi_master spi0: noqueue transfer failed
+[11983.244165]  sch_tbf
+[11983.446910] morse_spi spi0.0: SPI transfer timed out
+[11983.503884]  sch_ingress sch_htb sch_hfsc em_u32 cls_u32
+[11983.505057] spi_master spi0: failed to transfer one message from queue
+[11983.506183]  cls_route
+[11983.507314] spi_master spi0: noqueue transfer failed
+[11983.508398]  cls_matchall
+[11983.716924] morse_spi spi0.0: SPI transfer timed out
+[11983.771047]  cls_fw cls_flow cls_basic act_skbedit act_mirred act_gact configs snd_bcm2835(C) bcm2835_codec(C) v4l2_mem2mem
+[11983.772196] spi_master spi0: failed to transfer one message from queue
+[11983.773223]  videobuf2_vmalloc
+[11983.775325] spi_master spi0: noqueue transfer failed
+[11983.776403]  bcm2835_unicam
+[11983.986909] morse_spi spi0.0: SPI transfer timed out
+[11984.031655]  bcm2835_isp(C) videobuf2_dma_contig bcm2835_mmal_vchiq(C) videobuf2_v4l2
+[11984.032715] spi_master spi0: failed to transfer one message from queue
+[11984.033737]  videobuf2_memops
+[11984.034795] spi_master spi0: noqueue transfer failed
+[11984.035852]  videobuf2_common
+[11984.246910] morse_spi spi0.0: SPI transfer timed out
+[11984.267145]  vc_sm_cma(C) hid evdev i2c_bcm2835 gpio_pca953x
+[11984.268208] spi_master spi0: failed to transfer one message from queue
+[11984.269236]  regmap_i2c
+[11984.270275] spi_master spi0: noqueue transfer failed
+[11984.271316]  usb_f_acm
+[11984.476910] morse_spi spi0.0: SPI transfer timed out
+[11984.497348]  u_serial usb_f_ncm usb_f_hid usb_f_ecm u_ether i2c_mux_pinctrl i2c_mux i2c_dev libcomposite trelay(O) ppdev parport dot11ah(O)
+[11984.498423] spi_master spi0: failed to transfer one message from queue
+[11984.499451]  cfg80211(O)
+[11984.501586] spi_master spi0: noqueue transfer failed
+[11984.502684]  compat(O)
+[11984.706914] morse_spi spi0.0: SPI transfer timed out
+[11984.712182]  ip_tunnel tun
+[11984.713276] spi_master spi0: failed to transfer one message from queue
+[11984.714305]  snd_rawmidi
+[11984.715313] spi_master spi0: noqueue transfer failed
+[11984.716352]  snd_seq_device
+[11984.926907] morse_spi spi0.0: SPI transfer timed out
+[11984.949683]  snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm
+[11984.950729] spi_master spi0: failed to transfer one message from queue
+[11984.951734]  snd_timer
+[11984.952752] spi_master spi0: noqueue transfer failed
+[11984.953769]  snd
+[11985.156910] morse_spi spi0.0: SPI transfer timed out
+[11985.213109]  soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1
+[11985.214138] spi_master spi0: failed to transfer one message from queue
+[11985.215141]  nls_cp437
+[11985.217212] spi_master spi0: noqueue transfer failed
+[11985.218267]  xhci_plat_hcd
+[11985.327975] morse_spi spi0.0: Command morse_cmd_health_check 19:4da1 timed out
+[11985.387075]  xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl
+[11985.426905] morse_spi spi0.0: SPI transfer timed out
+[11985.476718]  ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_core
+[11985.478852] spi_master spi0: failed to transfer one message from queue
+[11985.479895]  phylink
+[11985.481009] spi_master spi0: noqueue transfer failed
+[11985.482128] 
+[11985.686912] morse_spi spi0.0: SPI transfer timed out
+[11985.713552] CPU: 1 PID: 25077 Comm: cat Tainted: G        WC O       6.6.138 #0
+[11985.714682] spi_master spi0: failed to transfer one message from queue
+[11985.715798] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11985.716950] spi_master spi0: noqueue transfer failed
+[11985.718065] pstate: 60400005 (nZCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11985.846909] mt7601u 1-1.1:1.0: Vendor request req:07 off:1718 failed:-110
+[11985.897437] pc : get_throttled_show+0x60/0x68
+[11985.897451] lr : get_throttled_show+0x60/0x68
+[11985.926904] morse_spi spi0.0: SPI transfer timed out
+[11985.932059] sp : ffffffc087de3b00
+[11985.933205] spi_master spi0: failed to transfer one message from queue
+[11985.934290] x29: ffffffc087de3b00
+[11985.935354] spi_master spi0: noqueue transfer failed
+[11985.936431]  x28: 0000000000400cc0
+[11986.146906] morse_spi spi0.0: SPI transfer timed out
+[11986.198995]  x27: 000000007ffff000
+[11986.199001] x26: ffffff80022e90a0 x25: 0000000000000000
+[11986.200073] spi_master spi0: failed to transfer one message from queue
+[11986.201109]  x24: ffffffc087de3c98
+[11986.202124] spi_master spi0: noqueue transfer failed
+[11986.203124] 
+[11986.203126] x23: ffffff8004b4f000
+[11986.406906] morse_spi spi0.0: SPI transfer timed out
+[11986.449765]  x22: ffffff80046fbcc0 x21: ffffff8001275010
+[11986.449775] x20: ffffff8001259900 x19: ffffff8004b4f000
+[11986.450727] spi_master spi0: failed to transfer one message from queue
+[11986.451664]  x18: 0000000000000529
+[11986.452615] spi_master spi0: noqueue transfer failed
+[11986.453550] 
+[11986.453552] x17: 0000000000000000
+[11986.656907] morse_spi spi0.0: SPI transfer timed out
+[11986.659311]  x16: 0000000000000000
+[11986.660192] spi_master spi0: failed to transfer one message from queue
+[11986.661040]  x15: ffffffc080b5dfe8
+[11986.661929] spi_master spi0: noqueue transfer failed
+[11986.662833] 
+[11986.662835] x14: 0000000000000f7b
+[11986.866903] morse_spi spi0.0: SPI transfer timed out
+[11986.949913]  x13: 0000000000000529 x12: 00000000ffffffea
+[11986.949921] x11: 00000000ffffefff x10: ffffffc080bb5fe8 x9 : ffffffc080b5df90
+[11986.950807] spi_master spi0: failed to transfer one message from queue
+[11986.951676] 
+[11986.951678] x8 : 0000000000017fe8
+[11986.952561] spi_master spi0: noqueue transfer failed
+[11986.953463]  x7 : c0000000ffffefff
+[11987.156907] morse_spi spi0.0: SPI transfer timed out
+[11987.222636]  x6 : 0000000000000001
+[11987.222641] x5 : 0000000000000000 x4 : 0000000000000000 x3 : 0000000000000000
+[11987.222651] x2 : ffffff801bea2590
+[11987.223532] spi_master spi0: failed to transfer one message from queue
+[11987.224415]  x1 : ffffffbf9b368000
+[11987.225297] spi_master spi0: noqueue transfer failed
+[11987.226210]  x0 : 0000000000000023
+[11987.436914] morse_spi spi0.0: SPI transfer timed out
+[11987.470496] 
+[11987.470500] Call trace:
+[11987.471435] spi_master spi0: failed to transfer one message from queue
+[11987.473255] spi_master spi0: noqueue transfer failed
+[11987.476925] morse_spi spi0.0: Command morse_cmd_health_check 19:4db1 timed out
+[11987.520593] morse_spi spi0.0: morse_health_check_work: failed (ret:-110)
+[11987.523216] morse_spi spi0.0: morse_mac_restart: Restarting HW
+[11987.676910] morse_spi spi0.0: SPI transfer timed out
+[11987.715359] spi_master spi0: failed to transfer one message from queue
+[11987.716272]  invoke_syscall.constprop.0+0x5c/0x108
+[11987.717214] spi_master spi0: noqueue transfer failed
+[11987.926907] morse_spi spi0.0: SPI transfer timed out
+[11987.933963] spi_master spi0: failed to transfer one message from queue
+[11987.935781] spi_master spi0: noqueue transfer failed
+[11988.146906] morse_spi spi0.0: SPI transfer timed out
+[11988.167262] ---[ end trace 0000000000000000 ]---
+[11989.832189] spi_master spi0: failed to transfer one message from queue
+[11989.872343] spi_master spi0: noqueue transfer failed
+[11989.923409] morse_spi spi0.0: morse_mac_restart: Generating core-dump (reason:health check failure)
+[11990.077512] morse_spi spi0.0: Loaded firmware from morse/mm6108.bin, size 468304, crc32 0xbe7b5c8f
+[11990.133500] morse_spi spi0.0: Loaded BCF from morse/bcf_fgh100mhaamd.bin, size 1251, crc32 0x941b2a82
+[11990.292092] mt7601u 1-1.1:1.0: Error: MCU resp urb failed:-71
+[11990.327703] mt7601u 1-1.1:1.0: Error: MCU resp evt:0 seq:4-3!
+[11990.363279] mt7601u 1-1.1:1.0: Error: MCU resp urb failed:-71
+[11990.398800] mt7601u 1-1.1:1.0: Error: MCU resp evt:0 seq:4-3!
+[11990.434346] mt7601u 1-1.1:1.0: Error: MCU resp urb failed:-71
+[11990.469875] mt7601u 1-1.1:1.0: Error: MCU resp evt:0 seq:4-3!
+[11990.505454] mt7601u 1-1.1:1.0: Error: MCU resp urb failed:-71
+[11990.540936] mt7601u 1-1.1:1.0: Error: MCU resp evt:0 seq:4-3!
+[11990.576387] mt7601u 1-1.1:1.0: Error: MCU resp urb failed:-71
+[11990.576439] usb 1-1.1: USB disconnect, device number 3
+[11990.577391] mt7601u 1-1.1:1.0: Error: MCU resp evt:0 seq:4-3!
+[11990.579149] 
+[11990.579291] mt7601u 1-1.1:1.0: Error: mt7601u_mcu_wait_resp timed out
+[11990.613670] WARN::dwc_otg_hcd_urb_dequeue:639: Timed out waiting for FSM NP transfer to complete on 5
+[11990.795524] mt7601u 1-1.1:1.0: mt7601u_rxdc_cal timed out
+[11991.258677] ieee80211 phy0: Hardware restart was requested
+[11991.666979] usb 1-1.1: new full-speed USB device number 4 using dwc_otg
+[11991.936975] usb 1-1.1: new high-speed USB device number 5 using dwc_otg
+[11992.235459] usb 1-1.1: New USB device found, idVendor=148f, idProduct=7601, bcdDevice= 0.00
+[11992.262787] usb 1-1.1: New USB device strings: Mfr=1, Product=2, SerialNumber=3
+[11992.285875] usb 1-1.1: Product: 802.11 n WLAN
+[11992.300058] usb 1-1.1: SerialNumber: 1.0
+[11992.411731] usb 1-1.1: reset high-speed USB device number 5 using dwc_otg
+[11992.559509] mt7601u 1-1.1:1.0: ASIC revision: 76010001 MAC revision: 76010500
+[11992.631899] mt7601u 1-1.1:1.0: EEPROM ver:0c fae:00
+[11992.648132] ------------[ cut here ]------------
+[11992.662925] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11992.704399] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11992.704715]  nf_log_syslog
+[11992.856912] morse_spi spi0.0: SPI transfer timed out
+[11992.989612]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O)
+[11992.990985] spi_master spi0: failed to transfer one message from queue
+[11992.992288]  mt76(O)
+[11992.994933] spi_master spi0: noqueue transfer failed
+[11992.996270]  mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O) crc7 crc_ccitt chaoskey cdc_wdm cdc_
+[11993.100152]  ip6_udp_tunnel
+[11993.207666] morse_spi spi0.0: SPI transfer timed out
+[11993.383970]  michael_mic cmac crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd
+[11993.385428] spi_master spi0: failed to transfer one message from queue
+[11993.386727]  gpio_button_hotplug(O)
+[11993.390755] spi_master spi0: noqueue transfer failed
+[11993.392113]  vfat fat phy_generic udc_core ptp pps_core phylink
+[11993.530701] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[11993.555767] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11993.574339] Workqueue: usb_hub_wq hub_event
+[11993.588203] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11993.610407] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11993.626968] lr : mt7601u_eeprom_init+0x398/0x17a0 [mt7601u]
+[11993.645020] sp : ffffffc0892bb530
+[11993.656215] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[11993.678852] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001314
+[11993.701449] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[11993.724024] x20: 0000000000000000 x19: 0000000000000000 x18: 0000000000000000
+[11993.746568] x17: 0000000000000000 x16: 0000000000000000 x15: 0000000000000000
+[11993.769058] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[11993.791506] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb200
+[11993.813953] x8 : 0000000000000000 x7 : 000000000042bfd2 x6 : ffffff8005985b14
+[11993.836362] x5 : ffffff8005985b00 x4 : 00000000f4f40000 x3 : 00000000000000f4
+[11993.858776] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b1a
+[11993.881197] Call trace:
+[11994.290043] ---[ end trace 0000000000000000 ]---
+[11994.304895] ------------[ cut here ]------------
+[11994.319434] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[11994.360361] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11994.360688]  nf_log_syslog
+[11994.506996] morse_spi spi0.0: SPI transfer timed out
+[11994.642611]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O)
+[11994.643851] spi_master spi0: failed to transfer one message from queue
+[11994.644996]  mm6108_sdio(O)
+[11994.647495] spi_master spi0: noqueue transfer failed
+[11994.648767]  mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O) crc7 crc_ccitt chaoskey cdc_wdm cdc_ncm cdc_ether c
+[11994.756426]  cmac
+[11994.857135] morse_spi spi0.0: SPI transfer timed out
+[11995.043349]  crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat
+[11995.044830] spi_master spi0: failed to transfer one message from queue
+[11995.046150] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[11995.050373] spi_master spi0: noqueue transfer failed
+[11995.051746] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11995.051755] Workqueue: usb_hub_wq hub_event
+[11995.229328] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11995.251572] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[11995.256973] morse_spi spi0.0: SPI transfer timed out
+[11995.268142] lr : mt7601u_eeprom_init+0x398/0x17a0 [mt7601u]
+[11995.269555] spi_master spi0: failed to transfer one message from queue
+[11995.270836] sp : ffffffc0892bb530
+[11995.272137] spi_master spi0: noqueue transfer failed
+[11995.273400] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[11995.373119] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001314
+[11995.395725] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[11995.418303] x20: 0000000000000000 x19: 0000000000000000 x18: 0000000000000000
+[11995.440831] x17: 0000000000000000 x16: 0000000000000000 x15: 0000000000000000
+[11995.463315] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[11995.485769] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb200
+[11995.506915] morse_spi spi0.0: SPI transfer timed out
+[11995.508195] x8 : 0000000000000000 x7 : 000000000042bfd2 x6 : ffffff8005985b14
+[11995.509321] spi_master spi0: failed to transfer one message from queue
+[11995.524136] 
+[11995.524138] x5 : ffffff8005985b00 x4 : 00000000f4f40000 x3 : 0000000000000034
+[11995.524149] x2 : 00000000000000f4 x1 : 0000000000000002
+[11995.525258] spi_master spi0: noqueue transfer failed
+[11995.526339]  x0 : ffffff8005985b1a
+[11995.638779] Call trace:
+[11995.757048] morse_spi spi0.0: SPI transfer timed out
+[11995.763461] spi_master spi0: failed to transfer one message from queue
+[11995.765236] spi_master spi0: noqueue transfer failed
+[11996.006919] morse_spi spi0.0: SPI transfer timed out
+[11996.008113] spi_master spi0: failed to transfer one message from queue
+[11996.009671] spi_master spi0: noqueue transfer failed
+[11996.151956] ---[ end trace 0000000000000000 ]---
+[11996.166741] ------------[ cut here ]------------
+[11996.181319] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11996.222363] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11996.222678]  nf_log_syslog
+[11996.406922] morse_spi spi0.0: SPI transfer timed out
+[11996.505299]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O)
+[11996.506519] spi_master spi0: failed to transfer one message from queue
+[11996.507680]  mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O)
+[11996.510137] spi_master spi0: noqueue transfer failed
+[11996.511420]  mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O) crc7 crc_ccitt chaoskey cdc_wdm cdc_ncm cdc_ether c
+[11996.619094]  cmac
+[11996.756925] morse_spi spi0.0: SPI transfer timed out
+[11996.906060]  crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles
+[11996.907510] spi_master spi0: failed to transfer one message from queue
+[11996.908848]  ehci_pci
+[11996.911580] spi_master spi0: noqueue transfer failed
+[11996.912947]  fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_core phylink
+[11997.045827] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[11997.070930] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11997.089505] Workqueue: usb_hub_wq hub_event
+[11997.103373] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11997.125586] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11997.142130] lr : mt7601u_eeprom_init+0x3b4/0x17a0 [mt7601u]
+[11997.156918] morse_spi spi0.0: SPI transfer timed out
+[11997.160171] sp : ffffffc0892bb530
+[11997.160175] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8
+[11997.161505] spi_master spi0: failed to transfer one message from queue
+[11997.162724]  x27: 0000000000000000
+[11997.163943] spi_master spi0: noqueue transfer failed
+[11997.165156] 
+[11997.165158] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001314
+[11997.280448] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[11997.302929] x20: 0000000000000001 x19: 0000000000000000 x18: 0000000000000000
+[11997.325406] x17: 0000000000000000 x16: 0000000000000000 x15: 0000000000000000
+[11997.347869] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[11997.370304] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb200
+[11997.392716] x8 : 0000000000000000 x7 : 000000000042bfd2 x6 : ffffff8005985b14
+[11997.406914] morse_spi spi0.0: SPI transfer timed out
+[11997.415113] x5 : ffffff8005985b00 x4 : 00000000f4f40000 x3 : 00000000000000f4
+[11997.416177] spi_master spi0: failed to transfer one message from queue
+[11997.417193] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b1d
+[11997.417205] Call trace:
+[11997.418247] spi_master spi0: noqueue transfer failed
+[11997.656919] morse_spi spi0.0: SPI transfer timed out
+[11997.661668] spi_master spi0: failed to transfer one message from queue
+[11997.663379] spi_master spi0: noqueue transfer failed
+[11997.906905] morse_spi spi0.0: SPI transfer timed out
+[11997.917437] spi_master spi0: failed to transfer one message from queue
+[11997.918910] spi_master spi0: noqueue transfer failed
+[11998.025483] ---[ end trace 0000000000000000 ]---
+[11998.040269] ------------[ cut here ]------------
+[11998.054850] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[11998.082795] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11998.083113]  nf_log_syslog
+[11998.246999] morse_spi spi0.0: SPI transfer timed out
+[11998.275768]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O)
+[11998.277095] spi_master spi0: failed to transfer one message from queue
+[11998.278282]  mt76_connac_lib(O) mt76(O)
+[11998.280833] spi_master spi0: noqueue transfer failed
+[11998.282134]  mm6108_sdio(O)
+[11998.283440] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[11998.284726]  mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O) crc7 crc_ccitt chaoskey cdc_wdm cdc_ncm cdc_ether c
+[11998.380278]  cmac
+[11998.496929] morse_spi spi0.0: SPI transfer timed out
+[11998.576913]  crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3
+[11998.578311] spi_master spi0: failed to transfer one message from queue
+[11998.579606]  dwc2_pci
+[11998.582315] spi_master spi0: noqueue transfer failed
+[11998.583693]  dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_core phylink
+[11998.674065] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[11998.691282] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11998.704137] Workqueue: usb_hub_wq hub_event
+[11998.713859] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11998.729133] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[11998.740650] lr : mt7601u_eeprom_init+0x3b4/0x17a0 [mt7601u]
+[11998.753121] sp : ffffffc0892bb530
+[11998.761005] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[11998.776545] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001314
+[11998.792049] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[11998.796906] morse_spi spi0.0: SPI transfer timed out
+[11998.807527] x20: 0000000000000001 x19: 0000000000000000 x18: 0000000000000000
+[11998.807539] x17: 0000000000000000 x16: 0000000000000000
+[11998.808753] spi_master spi0: failed to transfer one message from queue
+[11998.809931]  x15: 0000000000000000
+[11998.811081] spi_master spi0: noqueue transfer failed
+[11998.812220] 
+[11998.882712] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[11998.898088] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb200
+[11998.913444] x8 : 0000000000000000 x7 : 000000000042bfd2 x6 : ffffff8005985b14
+[11998.928777] x5 : ffffff8005985b00 x4 : 00000000f4f40000 x3 : 0000000000000034
+[11998.944101] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b1d
+[11998.959429] Call trace:
+[11999.046934] morse_spi spi0.0: SPI transfer timed out
+[11999.054712] spi_master spi0: failed to transfer one message from queue
+[11999.056493] spi_master spi0: noqueue transfer failed
+[11999.277403] ---[ end trace 0000000000000000 ]---
+[11999.288039] ------------[ cut here ]------------
+[11999.298033] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11999.325957] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[11999.326296]  nf_log_syslog
+[11999.496958] morse_spi spi0.0: SPI transfer timed out
+[11999.518337]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O)
+[11999.519561] spi_master spi0: failed to transfer one message from queue
+[11999.520708]  mt7601u(O)
+[11999.523159] spi_master spi0: noqueue transfer failed
+[11999.524426]  mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O) crc7 crc_
+[11999.589886]  vxlan
+[11999.746986] morse_spi spi0.0: SPI transfer timed out
+[11999.786462]  udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1 nls_cp437
+[11999.787895] spi_master spi0: failed to transfer one message from queue
+[11999.789208]  xhci_plat_hcd
+[11999.791882] spi_master spi0: noqueue transfer failed
+[11999.793211]  xhci_pci
+[11999.794552] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[11999.795881]  xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_core phylink
+[11999.916608] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[11999.933865] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[11999.946717] Workqueue: usb_hub_wq hub_event
+[11999.956427] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[11999.971671] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[11999.983198] lr : mt7601u_eeprom_init+0x3f0/0x17a0 [mt7601u]
+[11999.995698] sp : ffffffc0892bb530
+[12000.003562] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12000.019084] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12000.034627] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12000.046967] morse_spi spi0.0: SPI transfer timed out
+[12000.050102] x20: 0000000000000001 x19: 0000000000000000
+[12000.051343] spi_master spi0: failed to transfer one message from queue
+[12000.061207]  x18: ffffffc087eabc90
+[12000.061213] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12000.061224] x14: 0000000000000000 x13: 1ffffff000209da1
+[12000.062386] spi_master spi0: noqueue transfer failed
+[12000.063550]  x12: 0000000000000002
+[12000.140819] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12000.156221] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12000.171603] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12000.186962] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b20
+[12000.202295] Call trace:
+[12000.296908] morse_spi spi0.0: SPI transfer timed out
+[12000.298328] spi_master spi0: failed to transfer one message from queue
+[12000.300027] spi_master spi0: noqueue transfer failed
+[12000.519853] ---[ end trace 0000000000000000 ]---
+[12000.530036] ------------[ cut here ]------------
+[12000.539993] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12000.567959] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12000.568295]  nf_log_syslog
+[12000.736913] morse_spi spi0.0: SPI transfer timed out
+[12000.760109]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O)
+[12000.761320] spi_master spi0: failed to transfer one message from queue
+[12000.762466]  mt7603e(O)
+[12000.764900] spi_master spi0: noqueue transfer failed
+[12000.766180]  mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O
+[12000.829690]  nls_utf8
+[12000.986915] morse_spi spi0.0: SPI transfer timed out
+[12001.026451]  vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac
+[12001.027845] spi_master spi0: failed to transfer one message from queue
+[12001.029169]  crypto_acompress
+[12001.030511] spi_master spi0: noqueue transfer failed
+[12001.031836]  nls_iso8859_1
+[12001.033129] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12001.034417]  nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_c
+[12001.157905] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12001.175120] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12001.187961] Workqueue: usb_hub_wq hub_event
+[12001.197642] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12001.212875] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12001.224379] lr : mt7601u_eeprom_init+0x3f0/0x17a0 [mt7601u]
+[12001.236869] sp : ffffffc0892bb530
+[12001.236961] morse_spi spi0.0: SPI transfer timed out
+[12001.238118] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8
+[12001.239390] spi_master spi0: failed to transfer one message from queue
+[12001.245957]  x27: 0000000000000000
+[12001.247165] spi_master spi0: noqueue transfer failed
+[12001.248326] 
+[12001.304658] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12001.320078] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12001.335493] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12001.350910] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12001.366316] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12001.381695] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12001.397071] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12001.412426] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12001.427752] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b20
+[12001.443052] Call trace:
+[12001.486970] morse_spi spi0.0: SPI transfer timed out
+[12001.493194] spi_master spi0: failed to transfer one message from queue
+[12001.494945] spi_master spi0: noqueue transfer failed
+[12001.736910] morse_spi spi0.0: SPI transfer timed out
+[12001.738393] spi_master spi0: failed to transfer one message from queue
+[12001.739802] spi_master spi0: noqueue transfer failed
+[12001.795489] ---[ end trace 0000000000000000 ]---
+[12001.805680] ------------[ cut here ]------------
+[12001.815654] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12001.843594] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12001.843910]  nf_log_syslog
+[12002.006902] morse_spi spi0.0: SPI transfer timed out
+[12002.036564]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O)
+[12002.037843] spi_master spi0: failed to transfer one message from queue
+[12002.039063]  mt7603e(O)
+[12002.041627] spi_master spi0: noqueue transfer failed
+[12002.042944]  mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompress lzo_compress libcrc32c iwlwifi(O) imx708 imx477 hwmon hid_generic ezusb dw9807_vcm dmx_usb(O
+[12002.106472]  nls_utf8
+[12002.256905] morse_spi spi0.0: SPI transfer timed out
+[12002.303250]  vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1
+[12002.304662] spi_master spi0: failed to transfer one message from queue
+[12002.305998]  nls_cp437
+[12002.308694] spi_master spi0: noqueue transfer failed
+[12002.310022]  xhci_plat_hcd
+[12002.311373] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12002.312704]  xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfat fat phy_generic udc_core ptp pps_core phylink
+[12002.436293] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12002.453496] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12002.466329] Workqueue: usb_hub_wq hub_event
+[12002.476013] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12002.491243] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12002.502727] lr : mt7601u_eeprom_init+0x408/0x17a0 [mt7601u]
+[12002.515177] sp : ffffffc0892bb530
+[12002.523029] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12002.538535] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12002.553999] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12002.556910] morse_spi spi0.0: SPI transfer timed out
+[12002.569442] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12002.570644] spi_master spi0: failed to transfer one message from queue
+[12002.571815] x17: 0000000000000000
+[12002.573023] spi_master spi0: noqueue transfer failed
+[12002.582919]  x16: ffffffc0809072d8 x15: 000000000000000c
+[12002.582928] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12002.656159] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12002.671571] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12002.686976] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12002.702360] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b23
+[12002.717721] Call trace:
+[12002.806910] morse_spi spi0.0: SPI transfer timed out
+[12002.813114] spi_master spi0: failed to transfer one message from queue
+[12002.814906] spi_master spi0: noqueue transfer failed
+[12003.035818] ---[ end trace 0000000000000000 ]---
+[12003.045942] ------------[ cut here ]------------
+[12003.055900] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12003.070670] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12003.070999]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12003.173174]  snd_rawmidi
+[12003.246909] morse_spi spi0.0: SPI transfer timed out
+[12003.280037]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd
+[12003.281580] spi_master spi0: failed to transfer one message from queue
+[12003.283028]  soundcore
+[12003.285952] spi_master spi0: noqueue transfer failed
+[12003.287424]  nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_
+[12003.352495] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12003.361831] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12003.368951] Workqueue: usb_hub_wq hub_event
+[12003.374494] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12003.382826] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12003.389302] lr : mt7601u_eeprom_init+0x408/0x17a0 [mt7601u]
+[12003.396223] sp : ffffffc0892bb530
+[12003.400797] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12003.409217] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12003.417599] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12003.425958] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12003.434284] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12003.442579] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12003.450833] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12003.459091] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12003.467340] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12003.475562] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b23
+[12003.483763] Call trace:
+[12003.496910] morse_spi spi0.0: SPI transfer timed out
+[12003.500432] spi_master spi0: failed to transfer one message from queue
+[12003.502387] spi_master spi0: noqueue transfer failed
+[12003.657337] ---[ end trace 0000000000000000 ]---
+[12003.662824] ------------[ cut here ]------------
+[12003.668120] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12003.682794] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12003.683115]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12003.785213]  snd_rawmidi
+[12003.866911] morse_spi spi0.0: SPI transfer timed out
+[12003.892065]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress
+[12003.893602] spi_master spi0: failed to transfer one message from queue
+[12003.895036]  snd_pcm
+[12003.896515] spi_master spi0: noqueue transfer failed
+[12003.897970]  snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci
+[12003.962949] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12003.972263] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12003.979380] Workqueue: usb_hub_wq hub_event
+[12003.984902] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12003.993219] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12003.999681] lr : mt7601u_eeprom_init+0x420/0x17a0 [mt7601u]
+[12004.006591] sp : ffffffc0892bb530
+[12004.011159] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12004.019564] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12004.027939] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12004.036339] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12004.044670] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12004.052966] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12004.061271] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12004.069509] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12004.077746] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12004.085972] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b26
+[12004.094185] Call trace:
+[12004.131091] morse_spi spi0.0: SPI transfer timed out
+[12004.132503] spi_master spi0: failed to transfer one message from queue
+[12004.134243] spi_master spi0: noqueue transfer failed
+[12004.268487] ---[ end trace 0000000000000000 ]---
+[12004.274045] ------------[ cut here ]------------
+[12004.279371] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12004.294050] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12004.294386]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12004.396602]  snd_rawmidi snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress n
+[12004.516986] morse_spi spi0.0: SPI transfer timed out
+[12004.547141] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12004.547154] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12004.547161] Workqueue: usb_hub_wq hub_event
+[12004.547177] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12004.548751] spi_master spi0: failed to transfer one message from queue
+[12004.550241] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12004.551736] spi_master spi0: noqueue transfer failed
+[12004.553192] lr : mt7601u_eeprom_init+0x420/0x17a0 [mt7601u]
+[12004.612110] sp : ffffffc0892bb530
+[12004.616750] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12004.625227] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12004.633689] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12004.642123] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12004.650523] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12004.658876] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12004.667187] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12004.675470] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12004.683745] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12004.691996] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b26
+[12004.700211] Call trace:
+[12004.766945] morse_spi spi0.0: SPI transfer timed out
+[12004.767927] spi_master spi0: failed to transfer one message from queue
+[12004.769495] spi_master spi0: noqueue transfer failed
+[12004.771120] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12004.885122] ---[ end trace 0000000000000000 ]---
+[12004.890844] ------------[ cut here ]------------
+[12004.896284] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12004.911182] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12004.911522]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12005.014001]  snd_rawmidi
+[12005.096956] morse_spi spi0.0: SPI transfer timed out
+[12005.121045]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd
+[12005.122601] spi_master spi0: failed to transfer one message from queue
+[12005.124046]  soundcore
+[12005.126986] spi_master spi0: noqueue transfer failed
+[12005.128448]  nls_utf8
+[12005.129873] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12005.131272]  vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform 
+[12005.208169] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12005.217483] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12005.224591] Workqueue: usb_hub_wq hub_event
+[12005.230110] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12005.238416] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12005.244864] lr : mt7601u_eeprom_init+0x438/0x17a0 [mt7601u]
+[12005.251754] sp : ffffffc0892bb530
+[12005.256303] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12005.264695] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12005.273044] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12005.281368] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12005.289687] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12005.298011] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12005.306298] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12005.314558] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12005.322787] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12005.331008] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b29
+[12005.339233] Call trace:
+[12005.346929] morse_spi spi0.0: SPI transfer timed out
+[12005.349634] spi_master spi0: failed to transfer one message from queue
+[12005.351643] spi_master spi0: noqueue transfer failed
+[12005.512383] ---[ end trace 0000000000000000 ]---
+[12005.517888] ------------[ cut here ]------------
+[12005.523183] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12005.537850] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12005.538163]  nf_log_syslog
+[12005.576926] morse_spi spi0.0: SPI transfer timed out
+[12005.639972]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompre
+[12005.650263]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1
+[12005.798918] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12005.808320] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12005.815519] Workqueue: usb_hub_wq hub_event
+[12005.821124] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12005.829516] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12005.836046] lr : mt7601u_eeprom_init+0x438/0x17a0 [mt7601u]
+[12005.843064] sp : ffffffc0892bb530
+[12005.847767] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12005.856296] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 0000000000001318
+[12005.864802] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12005.873276] x20: 0000000000000001 x19: 0000000000000000 x18: ffffffc087eabc90
+[12005.881729] x17: 0000000000000000 x16: ffffffc0809072d8 x15: 000000000000000c
+[12005.890149] x14: 0000000000000000 x13: 1ffffff000209da1 x12: 0000000000000002
+[12005.898532] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12005.906882] x8 : 0000000000000000 x7 : 000000000042bfdb x6 : ffffff8004673280
+[12005.915200] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12005.923487] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b29
+[12005.931754] Call trace:
+[12006.085440] ---[ end trace 0000000000000000 ]---
+[12006.091052] spi_master spi0: failed to transfer one message from queue
+[12006.091224] ------------[ cut here ]------------
+[12006.091821] spi_master spi0: noqueue transfer failed
+[12006.092526] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12006.123984] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12006.124302]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12006.226906]  snd_rawmidi
+[12006.296909] morse_spi spi0.0: SPI transfer timed out
+[12006.334125]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd
+[12006.335673] spi_master spi0: failed to transfer one message from queue
+[12006.337115]  soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic
+[12006.340053] spi_master spi0: noqueue transfer failed
+[12006.341519]  cmac crypto_acompress nls_iso8859_1 nls_cp437 xhci_plat_hcd xhci_pci xhci_hcd dwc3 dwc2_pci dwc2 roles ehci_pci fsl_mph_dr_of ehci_platform ehci_fsl ehci_hcd gpio_button_hotplug(O) vfa
+[12006.405272] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12006.414630] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12006.421781] Workqueue: usb_hub_wq hub_event
+[12006.427353] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12006.435695] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12006.442191] lr : mt7601u_eeprom_init+0x5bc/0x17a0 [mt7601u]
+[12006.449135] sp : ffffffc0892bb530
+[12006.453735] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12006.462175] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 000000000000131c
+[12006.470578] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12006.478953] x20: 0000000000000002 x19: 0000000000000000 x18: 0000000000000000
+[12006.487306] x17: 0000000000000000 x16: ffffffc0809072d8 x15: ffffffffffffffff
+[12006.495629] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[12006.503920] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12006.512197] x8 : 0000000000000000 x7 : 000000000042bfe7 x6 : 00000000000000f4
+[12006.520475] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12006.528742] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b2c
+[12006.536992] Call trace:
+[12006.546909] morse_spi spi0.0: SPI transfer timed out
+[12006.548456] spi_master spi0: failed to transfer one message from queue
+[12006.550454] spi_master spi0: noqueue transfer failed
+[12006.552393] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12006.722913] ---[ end trace 0000000000000000 ]---
+[12006.728393] ------------[ cut here ]------------
+[12006.733688] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12006.748361] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12006.748692]  nf_log_syslog
+[12006.786923] morse_spi spi0.0: SPI transfer timed out
+[12006.850455]  nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rle lzo_decompre
+[12006.860756]  snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress nls_iso8859_1
+[12007.009424] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12007.018823] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12007.026022] Workqueue: usb_hub_wq hub_event
+[12007.031629] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12007.040016] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12007.046541] lr : mt7601u_eeprom_init+0x5bc/0x17a0 [mt7601u]
+[12007.053550] sp : ffffffc0892bb530
+[12007.058269] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12007.066815] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 000000000000131c
+[12007.075324] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12007.083804] x20: 0000000000000002 x19: 0000000000000000 x18: 0000000000000000
+[12007.092256] x17: 0000000000000000 x16: ffffffc0809072d8 x15: ffffffffffffffff
+[12007.100685] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[12007.109089] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12007.117475] x8 : 0000000000000000 x7 : 000000000042bfe7 x6 : 00000000000000f4
+[12007.125826] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12007.134142] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b2c
+[12007.142436] Call trace:
+[12007.296489] ---[ end trace 0000000000000000 ]---
+[12007.301906] spi_master spi0: failed to transfer one message from queue
+[12007.302012] ------------[ cut here ]------------
+[12007.302669] spi_master spi0: noqueue transfer failed
+[12007.303372] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12007.320246] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12007.320561]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12007.378120]  snd_rawmidi snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress n
+[12007.465916] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12007.471409] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12007.475804] Workqueue: usb_hub_wq hub_event
+[12007.479390] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12007.484362] pc : mt76_poll_msec+0x1f0/0x220 [mt7601u]
+[12007.488421] lr : mt7601u_eeprom_init+0x5d4/0x17a0 [mt7601u]
+[12007.492686] sp : ffffffc0892bb530
+[12007.495738] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12007.500718] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 000000000000131c
+[12007.505662] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12007.507035] morse_spi spi0.0: SPI transfer timed out
+[12007.510584] x20: 0000000000000002 x19: 0000000000000000
+[12007.511940] spi_master spi0: failed to transfer one message from queue
+[12007.514388]  x18: 0000000000000000
+[12007.515670] spi_master spi0: noqueue transfer failed
+[12007.516955] 
+[12007.516957] x17: 0000000000000000 x16: ffffffc0809072d8 x15: ffffffffffffffff
+[12007.516968] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[12007.540871] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12007.545599] x8 : 0000000000000000 x7 : 000000000042bfe7 x6 : 00000000000000f4
+[12007.550295] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 00000000000000f4
+[12007.554950] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b2f
+[12007.559585] Call trace:
+[12007.649616] ---[ end trace 0000000000000000 ]---
+[12007.652808] ------------[ cut here ]------------
+[12007.655819] WARNING: CPU: 2 PID: 4641 at backports-6.12.61/drivers/net/wireless/mediatek/mt7601u/eeprom.h:118 mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12007.663927] Modules linked in: brcmfmac_wcc(O) qcserial pppoe ppp_async option nft_fib_inet nf_flow_table_inet ipw ath9k(O) usb_wwan usb_serial_simple ti_usb_3410_5052 snd_usb_audio sierra rt2800us
+[12007.664248]  nf_log_syslog nf_defrag_ipv6 nf_defrag_ipv4 mt7915e(O) mt76x2e(O) mt76x2_common(O) mt76x02_lib(O) mt7603e(O) mt7601u(O) mt76_connac_lib(O) mt76(O) mm6108_sdio(O) mhi mac80211(O) lzo_rl
+[12007.721292]  snd_rawmidi snd_seq_device snd_pcm_oss snd_mixer_oss snd_hwdep snd_compress snd_pcm snd_timer snd soundcore nls_utf8 vxlan udp_tunnel ip6_udp_tunnel michael_mic cmac crypto_acompress n
+[12007.808710] CPU: 2 PID: 4641 Comm: kworker/2:1 Tainted: G        WC O       6.6.138 #0
+[12007.814221] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[12007.818598] Workqueue: usb_hub_wq hub_event
+[12007.822182] pstate: 20400005 (nzCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[12007.827159] pc : mt76_poll_msec+0x1fc/0x220 [mt7601u]
+[12007.831223] lr : mt7601u_eeprom_init+0x5d4/0x17a0 [mt7601u]
+[12007.835478] sp : ffffffc0892bb530
+[12007.838533] x29: ffffffc0892bb560 x28: ffffff8004b5f0a8 x27: 0000000000000000
+[12007.843510] x26: ffffffc0790e2200 x25: ffffff8003f76ade x24: 000000000000131c
+[12007.848455] x23: ffffff8003f76a00 x22: 0000000000000002 x21: ffffff800572a060
+[12007.853373] x20: 0000000000000002 x19: 0000000000000000 x18: 0000000000000000
+[12007.856905] morse_spi spi0.0: SPI transfer timed out
+[12007.858264] x17: 0000000000000000 x16: ffffffc0809072d8
+[12007.859588] spi_master spi0: failed to transfer one message from queue
+[12007.862037]  x15: ffffffffffffffff
+[12007.863302] spi_master spi0: noqueue transfer failed
+[12007.864557] 
+[12007.878875] x14: ffffff800104a81c x13: ffffffc080bce358 x12: 0000000000000002
+[12007.883627] x11: 00000000000000c0 x10: 00000000000008a0 x9 : ffffffc0892bb1f0
+[12007.888349] x8 : 0000000000000000 x7 : 000000000042bfe7 x6 : 00000000000000f4
+[12007.893045] x5 : ffffff8005985b00 x4 : 00000000f4f4f4f4 x3 : 0000000000000034
+[12007.897705] x2 : 00000000000000f4 x1 : 0000000000000002 x0 : ffffff8005985b2f
+[12007.902339] Call trace:
+[12007.992443] ---[ end trace 0000000000000000 ]---
+[12007.995623] morse_spi spi0.0: morse_beacon_tasklet: previous beacon not consumed, dropping req [id:0]
+[12008.279268] ieee80211 phy3: Selected rate control algorithm 'minstrel_ht'

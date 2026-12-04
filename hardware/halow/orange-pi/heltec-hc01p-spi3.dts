@@ -1,0 +1,72 @@
+// Heltec HT-HC01P V2 on the Orange Pi 4 Pro 40-pin header.
+// Vendor manual v1.4, printed pages 109-110 (PDF pages 116-117).
+// Physical header mapping, not Raspberry Pi GPIO numbers:
+// MOSI pin19=PE2, MISO pin21=PE3, CLK pin23=PE1, CS0 pin24=PE12,
+// IRQ pin22=PD23, RESET pin29=PD0, WAKE pin5=PL4, BUSY pin26=PE4.
+// PE4 is also SPI3 CS1; a second radio cannot use CS1 while this HAT is fitted.
+// WAKE/BUSY are omitted from power-gpios because power-save is not enabled.
+// LEDC on PE4 is disabled on this image.
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "xunlong,orangepi-4-pro", "arm,sun60iw2p1";
+
+    fragment@0 {
+        target = <&spi3>;
+        __overlay__ {
+            #address-cells = <1>;
+            #size-cells = <0>;
+            status = "okay";
+
+            pinctrl-0 = <&heltec_spi3_cs0 &heltec_irq &heltec_reset>;
+            pinctrl-1 = <&heltec_spi3_cs0_sleep>;
+
+            mm6108: mm6108@0 {
+                compatible = "morse,mm610x-spi";
+                reg = <0>;
+                reset-gpios = <&pio 3 0 0>;
+                spi-irq-gpios = <&pio 3 23 0>;
+                spi-max-frequency = <16000000>;
+                status = "okay";
+            };
+
+            spidev@0 {
+                reg = <0>;
+                status = "disabled";
+            };
+
+            spidev@1 {
+                reg = <1>;
+                status = "disabled";
+            };
+        };
+    };
+
+    fragment@1 {
+        target = <&pio>;
+        __overlay__ {
+            heltec_spi3_cs0: heltec-spi3-cs0 {
+                pins = "PE1", "PE2", "PE3", "PE12";
+                function = "spi3";
+            };
+
+            heltec_spi3_cs0_sleep: heltec-spi3-cs0-sleep {
+                pins = "PE1", "PE2", "PE3", "PE12";
+                function = "gpio_in";
+            };
+
+            heltec_irq: heltec-irq {
+                pins = "PD23";
+                function = "gpio_in";
+                bias-pull-up;
+            };
+
+            heltec_reset: heltec-reset {
+                pins = "PD0";
+                function = "gpio_in";
+                bias-pull-up;
+            };
+        };
+    };
+};

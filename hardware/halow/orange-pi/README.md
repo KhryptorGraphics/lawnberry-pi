@@ -26,7 +26,26 @@ Heltec V2 BCF, full-MAC `mm6108.bin`, and a 20 dBm cap
 (`tx_max_power_mbm=2000`). Its mode is `0644` because it has no credentials
 and unprivileged `modprobe` must be able to read it.
 
-**Radio activation remains blocked.** The Orange Pi 4 Pro 40-pin SPI3 and
-IRQ/RESET/WAKE/BUSY mapping, carrier wiring, RF leads, and antennas must be
-verified before an overlay or AP service is installed. The existing `Dev-2.4`
-profile on `wlan0` and its default route are intentionally untouched.
+`heltec-hc01p-spi3.dts` describes one Heltec HT-HC01P V2 on the Orange 40-pin
+header. The mapping comes from the official Orange Pi 4 Pro manual v1.4,
+printed pages 109-110 (PDF pages 116-117): SPI3 MOSI=PE2, MISO=PE3, CLK=PE1,
+CS0=PE12, IRQ=PD23, RESET=PD0, WAKE=PL4, BUSY=PE4. Its merge was checked
+against the running board's decompiled DTB; SPI3 is enabled, both legacy
+spidev nodes are disabled, and reset/IRQ use the Allwinner bank/pin/flags form.
+The optional power-gpios property is omitted for AP-only operation.
+
+The compiled overlay and source are installed in `/boot/overlay-user/` and
+`user_overlays=heltec-hc01p-spi3` selects them on the next boot. `/boot/boot.cmd`
+loads that token directly and restores the original DTB on apply failure. No
+live module load, hostapd start, or NetworkManager change was made. `Dev-2.4`
+on `wlan0` and its default route are intentionally untouched.
+
+**Radio activation and a second AP remain unverified.** Native SPI3 CS training
+and PD23 interrupt behavior must be qualified on hardware. PE4 is both the
+HAT's BUSY and SPI3 CS1, so a second card cannot use CS1 while this HAT is
+fitted. A second radio requires a carrier with relocated independent
+CS/RESET/IRQ/WAKE/BUSY or a separate supported bus, plus its own antennas.
+The M-key slot is documented as PCIe/NVMe; a passive adapter is not proof of
+SPI/SDIO support. `end0` has no LAN carrier, and final-mount base coordinates
+and RF leads/antennas still require verification before corrections or AP
+service are enabled.

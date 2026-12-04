@@ -45,7 +45,7 @@ command -v "$CC" >/dev/null 2>&1 || { echo "ERROR: compiler $CC not found"; exit
 [ -d "$KBUILD" ] || { echo "no kernel build tree for $KVER"; exit 1; }
 
 for f in spi-meson-spicc-fast.c Makefile halow-hc01p.dts \
-         halow-overlay.service morse-debug.conf morse-spi.c; do
+         halow-overlay.service morse-debug.conf morse-spi.c morse-hw.c; do
   [ -f "$SRC/$f" ] || { echo "ERROR: missing $SRC/$f"; exit 1; }
 done
 
@@ -76,6 +76,26 @@ if [ -n "$MORSEDIR" ]; then
     cp -n "$MORSEDIR/spi.c" "$MORSEDIR/spi.c.bak-$(date +%Y%m%d-%H%M%S)"
   fi
   cp "$SRC/morse-spi.c" "$MORSEDIR/spi.c"
+  # hw.c carries upstream mm6108-2.2.2's spurious-interrupt guard - the
+  # INT1_STS read's return value is checked, so a failed read no longer
+  # leaves a level-triggered SPI_INT re-firing forever. The wedge's leading
+  # cause is that loop (see README.md, "THE RADIO WEDGE").
+  #
+  # This REPLACES the tree's hw.c with a minimally patched copy - it does
+  # NOT upgrade the tree. The tree's spi.c is a deliberate fork (the
+  # chip-BUSY backport, plus a deliberate deviation that does not fail an
+  # acknowledged write on a busy timeout); replacing the tree with upstream
+  # 2.2.2 would delete that fork.
+  #
+  # The same overwrite hazard applies to hw.c: if the tree is ever
+  # upgraded to 2.2.2, this step would replace its hw.c with this
+  # repo's 2.0.1-based copy - an untested mix. A tree upgrade therefore
+  # means re-porting BOTH forks (spi.c and hw.c) onto 2.2.2 and
+  # re-pinning EXPECT_SHA and EXPECT_HW.
+  if [ -f "$MORSEDIR/hw.c" ]; then
+    cp -n "$MORSEDIR/hw.c" "$MORSEDIR/hw.c.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  cp "$SRC/morse-hw.c" "$MORSEDIR/hw.c"
   make -C "$MORSEDIR" -j"$(nproc)" \
     CC="$CC" KERNEL_SRC="$KBUILD" \
     CONFIG_WLAN_VENDOR_MORSE=m CONFIG_MORSE_SPI=y CONFIG_MORSE_USER_ACCESS=y \

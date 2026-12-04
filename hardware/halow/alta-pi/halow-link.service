@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the Alta HaLow link usable (peer address + supplicant recovery)
+After=multi-user.target
+Wants=multi-user.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStart=/usr/local/sbin/halow-link.sh
+
+[Install]
+WantedBy=multi-user.target
