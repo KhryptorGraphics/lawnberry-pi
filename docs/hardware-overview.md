@@ -1,6 +1,6 @@
 # LawnBerryPi Hardware Overview
 
-This guide provides an overview of the LawnBerryPi hardware components and their functions. The mower is a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, controlled by a Raspberry Pi 5 (primary) and a Libre Alta (backup). The earlier push-mower hardware (RoboHAT RP2040, Cytron MDDRC10, IBT-4 blade driver, ultrasonic sensors, 24 V servo power) is removed from the design and is not described here as current hardware. **Nothing here has been validated on the mower**; items not yet decided are listed once in `tractor-platform.md` ("Open decisions").
+This guide provides an overview of the LawnBerryPi hardware components and their functions. The mower is a Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn, model 77603, controlled by a Raspberry Pi 5 (primary) and a Libre Alta (backup). The earlier push-mower hardware is removed from the design and is listed only under "Removed from the design (D4/D7)" near the end. **Nothing here has been validated on the mower**; items not yet decided are listed once in `tractor-platform.md` ("Open decisions"), and the bench checks are in `tractor-acceptance-criteria.md`.
 
 ## System Architecture Diagram
 
@@ -26,19 +26,20 @@ This guide provides an overview of the LawnBerryPi hardware components and their
                                       ▼  two lever servos push/pull the OEM drive levers
 
     I2C (3.3V):  VL53L0X ToF 0x29 / 0x30, BME280 0x76, INA3221 0x40, SSD1306 0x3C,
-                 Pi PCA9685 0x41
-    Serial/UART: LC29H-DA GPS /dev/ttyAMA0, BNO085 IMU /dev/ttyAMA4 (Pi 5 UART4, GPIO12/13)
+                 Pi PCA9685 0x41   (I2C1 is switched off on the deployed Pi: GPIO3 is the
+                 HaLow card's WAKE line; bus choice is open, tractor-platform.md item 17)
+    Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU planned on /dev/ttyAMA4 (not fitted)
     Camera:      Pi Camera (CSI), ELP stereo camera (USB)
     Relays:      starter (press-and-hold), blade PTO permission (see tractor-platform.md, C1)
 ```
 
 ## Core Components
 
-### Raspberry Pi 5 (16GB RAM)
+### Raspberry Pi 5 (8GB RAM, as deployed)
 **Function**: Main computing platform running all software systems
 **Specifications**:
 - Broadcom BCM2712 quad-core Arm Cortex A76 processor @ 2.4GHz
-- 16GB LPDDR4X-4267 RAM for advanced processing
+- 8GB LPDDR4X RAM on the deployed unit (Ubuntu 24.04.4, Python 3.12.3)
 - WiFi 802.11ac and Gigabit Ethernet
 - Multiple I2C, SPI, UART, and GPIO interfaces
 - 2 × 4-lane MIPI camera/display transceivers
@@ -73,8 +74,9 @@ This guide provides an overview of the LawnBerryPi hardware components and their
 - **Standard GPS**: 3-5 meter accuracy
 - **With RTK corrections**: centimeter-level accuracy
 
-### BNO085 9-Axis IMU
+### BNO085 9-Axis IMU (planned; not fitted to the deployed Pi)
 **Function**: Orientation sensing and compass heading
+**Status**: no IMU is fitted to the deployed Pi 5, and off simulation the BNO085 driver returns no reading, so tilt protection is inactive and the heading-dependent behaviour described in `tractor-platform.md`, open decision 9, applies; header pin 32 is claimed both as ToF interrupt and as UART4 TX (open decision 16). The specifications below are the part's, not a measurement.
 **Specifications**:
 - 3-axis accelerometer, gyroscope, and magnetometer
 - Built-in sensor fusion algorithms
@@ -209,7 +211,7 @@ covered only by the peer controller's heartbeat. Nothing has been built or valid
 
 **Computer Vision Capabilities**:
 - TFlite or OpenCV integration for image processing
-- Optional Google Coral or Hailo for offloading vision
+- Hailo-8L (installed on the Pi 5) for offloading vision; Google Coral USB only in its isolated venv
 - Object detection using trained models
 - Edge detection for boundary recognition
 - Motion detection for security monitoring
@@ -221,7 +223,7 @@ covered only by the peer controller's heartbeat. Nothing has been built or valid
 **Specifications**:
 - 128x64 pixel monochrome display
 - I2C interface with 0x3C address
-- Fitting on the mower is not recorded (it was integrated on the RoboHAT in the earlier push-mower build)
+- Fitting on the mower is not recorded
 - High contrast for outdoor visibility
 
 **Display Information**:
@@ -299,7 +301,7 @@ controller has its own.
 ### Hardware Safety Features
 **Mechanical Safety**:
 - The mower's OEM guards and interlocks (PARK, seat, PTO), which are not bypassed
-- Tilt sensing (BNO085) for rollover protection
+- Tilt sensing (BNO085) for rollover protection — **not active**: no IMU is fitted to the deployed Pi
 - No added physical E-stop and no external hardware watchdog (owner decision, constitution 6.0.0)
 
 **Electrical Safety**:
@@ -314,10 +316,9 @@ controller has its own.
 - Safe mode operation capabilities
 
 **Communication Safety**:
-- Watchdog timers for system monitoring
-- Emergency communication protocols
-- Fail-safe defaults for lost communication
-- Remote emergency stop capabilities
+- Software watchdog on motor control
+- Peer heartbeat between the Pi 5 and the Libre Alta (designed; the backend side is observe-only today)
+- Dashboard E-STOP (software); there is no physical or remote-handset E-stop (owner decision D3)
 
 ## Telemetry and Monitoring
 
@@ -335,7 +336,7 @@ The LawnBerryPi v2 system includes a comprehensive telemetry hub that aggregates
 
 **Data Access**:
 - REST API: GET /api/v2/telemetry/stream for JSON snapshots
-- WebSocket: Real-time streaming at configurable intervals (default 1Hz)
+- WebSocket: Real-time streaming, default 5Hz (the constitution's minimum, 7.0.0); a client can request 1-10Hz, and a request below 5Hz falls under the minimum
 - Export: Historical data export in JSON/CSV formats
 - Persistence: SQLite storage with configurable retention periods
 
@@ -377,7 +378,7 @@ The settings service provides profile-based configuration management:
 
 ## AI and Advanced Sensor Hardware
 
-### Hailo 8L AI Accelerator
+### Hailo-8L AI Accelerator (installed on the deployed Pi 5)
 **Function**: Edge AI inference for autonomous mowing control
 **Specifications**:
 - 13 TOPS INT8 compute performance
@@ -389,7 +390,7 @@ The settings service provides profile-based configuration management:
 - Vision-Language-Action (VLA) model inference
 - Real-time obstacle detection
 - Autonomous steering/throttle prediction
-- Target inference time: < 50ms
+- Target inference time: < 50ms (measured on HailoRT 4.24.0: YOLO26s 41.7 FPS, YOLO26m 20.6 FPS; HEFs must be compiled for `hailo8l`)
 
 ### ELP USB Stereo Camera (ELP-USB960P2CAM-V90)
 **Function**: Depth perception and stereo vision for obstacle detection
@@ -434,16 +435,24 @@ The settings service provides profile-based configuration management:
 - NTRIP corrections integration
 - Geofence boundary enforcement
 
-### Removed from the design (2026-11-21)
-The following were part of the earlier push-mower platform and are no longer hardware of this
-mower: the RoboHAT RP2040 drive controller, the Cytron MDDRC10 driver, the joystick differential
-drive, the IBT-4 blade driver and 997 blade motor, the HC-SR04 ultrasonic sensors, and the 24V
-servo power. Code that still refers to them is scheduled for deletion and is not a feature.
+### Removed from the design (D4/D7)
+Owner decisions D4 and D7 (2026-11-21) removed the earlier push-mower platform and the panel
+charging hardware. None of the following is hardware of this mower: the RoboHAT RP2040 drive
+controller, the Cytron MDDRC10 driver and L298N fallback, the joystick differential drive, the
+IBT-4 blade driver and 997 blade motor, the HC-SR04 ultrasonic sensors (and the later four-JSN-SR04T
+target), the 24V servo power (ASMC-04B, 12V-to-24V boost), the LiFePO4 30 Ah pack, and the solar
+panel with its Victron charge controller. Code that still refers to them is scheduled for deletion
+and is not a feature.
 
-### BNO085 IMU
+### Not in baseline
+The u-blox ZED-F9P is not the rover receiver; the LC29H-DA is (decision of 2026-11-21, register
+C-08). A ZED-F9P appears only as a comparison candidate for the RTK base station, which is open
+(register D-11).
+
+### BNO085 IMU (planned; not fitted)
 **Function**: 9-axis orientation and motion sensing
 **Specifications**:
-- Interface: UART4 (GPIO12/13)
+- Interface: UART4 (GPIO12/13); GPIO12 is also claimed as the right ToF interrupt (open decision 16)
 - Axes: 3-axis accelerometer, gyroscope, magnetometer
 - Features: Sensor fusion, game rotation vector
 
