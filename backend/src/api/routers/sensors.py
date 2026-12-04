@@ -144,13 +144,12 @@ def power_bus_fault(power: Any) -> str | None:
 
 @router.get("/dashboard/status", response_model=MowerStatus)
 async def dashboard_status():
-    from ...core.globals import _blade_state, _safety_state
     from ...core.robot_state_manager import get_robot_state_manager
-    from ...services.blade_service import get_blade_service
+    from ...safety.estop_handler import estop_active
     from ...services.navigation_service import NavigationService
+    from ...services.tractor_service import get_tractor_service
 
     nav = NavigationService.get_instance()
-    blade_svc = get_blade_service()
     state = get_robot_state_manager().get_state()
 
     pos = None
@@ -162,34 +161,13 @@ async def dashboard_status():
             accuracy=nav.last_position.accuracy,
         )
 
-    battery = 0.0
-    try:
-        battery = float(state.battery.percentage or 0.0)
-    except Exception:
-        logger.debug("dashboard_status: battery state unavailable", exc_info=True)
-
-    blade_active = bool(_blade_state.get("active", False))
-    try:
-        if getattr(blade_svc, "_initialized", False):
-            driver = getattr(blade_svc, "_driver", None)
-            blade_active = bool(getattr(driver, "_blade_active", False))
-    except Exception:
-        logger.debug("dashboard_status: blade driver state unavailable", exc_info=True)
-
-    nav_mode = "IDLE"
-    try:
-        nav_mode = nav.navigation_state.navigation_mode.value
-    except Exception:
-        logger.debug("dashboard_status: navigation mode unavailable", exc_info=True)
-
     return MowerStatus(
         position=pos,
-        battery_percentage=battery,
-        navigation_state=nav_mode,
-        safety_status=SafetyStatus(
-            emergency_stop_active=bool(_safety_state.get("emergency_stop_active", False)),
-        ),
-        blade_active=blade_active,
+        battery_percentage=float(state.battery.percentage or 0.0),
+        navigation_state=nav.navigation_state.navigation_mode.value,
+        safety_status=SafetyStatus(emergency_stop_active=estop_active()),
+        # The blade is the tractor's PTO relay (D4 removed the push-mower blade driver).
+        blade_active=get_tractor_service().state.blade_engaged,
         last_updated=datetime.now(UTC),
     )
 

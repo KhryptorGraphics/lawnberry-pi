@@ -604,7 +604,7 @@ export class MockBackend {
           }
         }
 
-        ;(FakeWebSocket as any).OPEN = 1
+        (FakeWebSocket as any).OPEN = 1
         ;(window as any).WebSocket = FakeWebSocket
       },
       { messages: this.wsScript, handshakeDelayMs: 25 }
