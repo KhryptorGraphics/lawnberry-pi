@@ -66,6 +66,7 @@ from ..safety.estop_handler import (
     halt_autonomy,
     unlatch_estop,
 )
+from ..safety.obstacle_stop import MANUAL_SOURCES, limit_pair
 from ..safety.tractor_safety_monitor import unmonitored_tilt
 from .tractor_config import (
     ServoSettings,
@@ -128,21 +129,6 @@ def _servo_cal(s: ServoSettings) -> ServoCalibration:
         us_max=s.us_max,
         bidirectional=s.bidirectional,
     )
-
-
-def _limit_pair(a: float, b: float, cap: float) -> tuple[float, float]:
-    """Scale ``(a, b)`` so the larger forward component does not exceed ``cap``.
-
-    The ratio is kept (a curve stays the same curve, slower). Pure reverse is not
-    limited. A ``cap`` of 0 is neutral for both.
-    """
-    top = max(a, b)
-    if top <= 0.0 or top <= cap:
-        return a, b
-    if cap <= 0.0:
-        return 0.0, 0.0
-    f = cap / top
-    return a * f, b * f
 
 
 class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSupervisionMixin):
@@ -461,9 +447,15 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         limit = self._assess_limit(source)
         limited = False
         if limit is not None:
-            capped = _limit_pair(left, right, limit[0])
+            held = limit[0] <= 0.0
+            # A hold is levers neutral, reverse included, and the blade off (obstacle STOP).
+            capped = (0.0, 0.0) if held else limit_pair(left, right, limit[0])
             limited = capped != (left, right)
             left, right = (0.0 if abs(v) <= LEVER_NEUTRAL_EPS else v for v in capped)
+            if held and self.state.blade_engaged:
+                logger.warning("Motion held for %s (%s): blade off", source, limit[1])
+                self._blade_off([])
+                self._notify("blade", source, blade=self.state.blade_engaged)
         neutral = left == 0.0 and right == 0.0
         blocker = self._blocker("levers", safe=neutral)
         if blocker is not None:
@@ -686,15 +678,15 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
     async def engage_blade(self, on: bool, source: str = "operator") -> dict[str, Any]:
         if on:  # off is the safe direction: never gated
             blocker = self._blocker("blade_on")
+            if blocker is not None and blocker[0].id == "blade_permit":
+                # Refuse AND drop, for every source (NAV-05): an operator's repeated ON
+                # must not undo the stand-down an autonomous run made.
+                return self._refuse_blade(blocker[1], source)
             if blocker is not None:
                 return self._reject(blocker[1])
             if (hold := self._motion_hold(source)) is not None:
                 # Refuse AND drop: an obstacle can appear while the blade already turns.
                 return self._refuse_blade(f"motion held: {hold}", source)
-            if (standing := self._blade_permit_refusal()) is not None:
-                # Refuse AND drop, for every source (NAV-05): an operator's repeated ON
-                # must not undo the stand-down an autonomous run made.
-                return self._refuse_blade(f"blade not permitted: {standing}", source)
         self.blade_pto.set(on)
         self.state.blade_engaged = bool(on)
         if not on:
@@ -714,7 +706,8 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
     def attach_blade_permit(self, name: str, permit: Callable[[], str | None]) -> None:
         """Add a standing reason the PTO must stay off: ``permit()`` is why, else ``None``.
 
-        Read before every blade ON from EVERY source, a person's included (NAV-05).
+        Read before every blade ON from EVERY source, a person's included (NAV-05), as the
+        ``blade_permit`` gate (shown in the interlock list).
         The navigation gate's permit is ``None`` unless an autonomous run owns the
         machine and its gate holds. A permit that raises forbids the blade.
         Attaching a name that is already attached replaces it.
@@ -726,7 +719,8 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         """Remove the permit attached under ``name`` (a stopped navigation must not veto)."""
         self._blade_permits = [(n, p) for n, p in self._blade_permits if n != name]
 
-    def _blade_permit_refusal(self) -> str | None:
+    def blade_permit_refusal(self) -> str | None:
+        """Why an attached permit forbids the PTO now (the ``blade_permit`` gate), else None."""
         for name, permit in self._blade_permits:
             try:
                 reason = permit()
@@ -741,11 +735,14 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         """Install the speed cap applied at the lever chokepoint (``set_levers``).
 
         ``limiter.applies_to(source) -> bool`` says whether a command source is
-        limited; ``limiter.assess()`` returns an object with ``lever_cap`` (0..1
+        limited (asked only for non-manual sources: ``MANUAL_SOURCES`` are never capped);
+        ``limiter.assess()`` returns an object with ``lever_cap`` (0..1
         forward lever cap; 0 is a hold), ``speed_cap_mps`` and ``reasons``. A
-        limited source's forward demand is scaled to the cap with the curve kept;
-        neutral and reverse are never limited; a held source cannot turn the blade
-        on. A limiter that raises is a hold, never a free pass.
+        limited source's forward demand is scaled to the cap with the curve kept (reverse
+        is not); a cap of 0 is a hold: levers neutral, reverse included, the blade
+        dropped, and blade-on refused for that source. A limiter that raises is a hold,
+        never a free pass. The lifespan attaches the obstacle guard
+        (``safety.obstacle_stop.get_obstacle_guard()``).
         """
         self.motion_limiter = limiter
 
@@ -756,7 +753,7 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
     def _assess_limit(self, source: str) -> tuple[float, str | None, float | None] | None:
         """``(lever_cap, reason, speed_cap_mps)`` for ``source``; None when not limited."""
         limiter = self.motion_limiter
-        if limiter is None:
+        if limiter is None or source in MANUAL_SOURCES:  # a person driving is never capped
             return None
         try:
             if not limiter.applies_to(source):

@@ -37,6 +37,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     held = ["clear_emergency", "authorize"]  # refused under a stop-class interlock
     rest_left = svc._rest_remaining()
     actuation_fault = svc.actuation_fault
+    blade_refusal = svc.blade_permit_refusal()
     not_wired = "; ".join(svc.not_wired.values())
     levers_neutral = (
         abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
@@ -195,6 +196,19 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             f"blade held off: {svc.blade_hold}",
             unmet_detail=f"blade held off since the E-stop clear: {svc.blade_hold}; clear "
             "again once the tilt sensor reads level",
+        ),
+        # The navigation layer's standing veto on the PTO (NAV-05): while an autonomous run's
+        # obstacle gate holds, blade-on is refused from every source, a person's included,
+        # and a turning PTO is dropped (engage_blade).
+        gate(
+            "blade_permit",
+            "Blade permitted by navigation",
+            blade_refusal is None,
+            ["blade_on"],
+            "no autonomous run holds the blade off",
+            f"blade not permitted: {blade_refusal}",
+            active=bool(svc._blade_permits),
+            inactive="no navigation permit is attached",
         ),
         gate(
             "obstacle",
