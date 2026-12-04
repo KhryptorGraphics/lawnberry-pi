@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from ..core.context import set_correlation_id
+from ..core.context import sanitize_correlation_id, set_correlation_id
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):
@@ -89,9 +89,8 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         return response
 
     def _extract_correlation_id(self, request: Request) -> str:
-        header_names = ("X-Correlation-ID", "X-Request-ID", "X-Amzn-Trace-Id")
-        for name in header_names:
-            value = request.headers.get(name)
+        for name in ("X-Correlation-ID", "X-Request-ID", "X-Amzn-Trace-Id"):
+            value = sanitize_correlation_id(request.headers.get(name))
             if value:
                 return value
         return uuid.uuid4().hex
@@ -189,13 +188,21 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
 
 def _default_allowed_origins() -> list[str]:
+    """Origins allowed by CORS.
+
+    The UI is served and proxied from the mower itself (``frontend/server.mjs`` forwards ``/api``
+    and ``/ws``), so a browser reaches the API from its own origin and needs no CORS at all. The
+    default is therefore just the UI server's own loopback origins; the two external
+    ``lawnberry.ai`` origins it used to name were credentialed cross-origin grants to hosts this
+    repository does not control (SEC20-14). Set ``LAWN_BERRY_ALLOWED_ORIGINS`` (comma-separated)
+    to allow others.
+    """
     env_value = os.getenv("LAWN_BERRY_ALLOWED_ORIGINS")
     if env_value:
         return [origin.strip() for origin in env_value.split(",") if origin.strip()]
     return [
-        "https://app.lawnberry.ai",
-        "https://control.lawnberry.ai",
         "http://localhost:3000",
+        "http://127.0.0.1:3000",
     ]
 
 

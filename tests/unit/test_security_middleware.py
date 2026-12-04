@@ -1,7 +1,9 @@
+import httpx
 import pytest
 from fastapi import FastAPI
 
-from backend.src.middleware.security import SecurityMiddleware
+from backend.src.core.context import MAX_CORRELATION_ID_LENGTH, sanitize_correlation_id
+from backend.src.middleware.security import SecurityMiddleware, _default_allowed_origins
 
 
 class FakeTime:
@@ -102,3 +104,72 @@ async def test_successful_auth_resets_failure_state(monkeypatch):
 
     fake_time.advance(5)
     assert await middleware._preprocess_rate_limit(client_key) is None
+
+
+# ---- SEC20-14: the caller cannot pick a hostile correlation id; CORS names only the UI ----
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("req-123_ABC.xyz:9", True),
+        ("0123456789abcdef0123456789abcdef", True),
+        ("A" * MAX_CORRELATION_ID_LENGTH, True),
+        ("A" * (MAX_CORRELATION_ID_LENGTH + 1), False),
+        ("A" * 5000, False),
+        ("has space", False),
+        ('quote"inside', False),
+        ("<script>alert(1)</script>", False),
+        ("new\nline", False),
+        ("", False),
+        ("   ", False),
+        (None, False),
+    ],
+)
+def test_a_correlation_id_is_kept_only_when_short_and_plain(value, kept):
+    assert (sanitize_correlation_id(value) is not None) is kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", ["X-Correlation-ID", "X-Request-ID"])
+async def test_the_caller_cannot_choose_a_long_or_hostile_correlation_id(header):
+    from backend.src.main import app
+
+    transport = httpx.ASGITransport(app=app, client=("203.0.113.9", 4321))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        long = await client.get("/healthz", headers={header: "A" * 5000})
+        hostile = await client.get("/healthz", headers={header: '<b>"x"</b>'})
+        fine = await client.get("/healthz", headers={header: "req-42"})
+    for response in (long, hostile):
+        echoed = response.headers["X-Correlation-ID"]
+        assert len(echoed) <= MAX_CORRELATION_ID_LENGTH and echoed.isalnum(), echoed
+    assert fine.headers["X-Correlation-ID"] == "req-42"
+
+
+def test_the_default_cors_origins_are_the_uis_own(monkeypatch):
+    monkeypatch.delenv("LAWN_BERRY_ALLOWED_ORIGINS", raising=False)
+    assert _default_allowed_origins() == ["http://localhost:3000", "http://127.0.0.1:3000"]
+    monkeypatch.setenv("LAWN_BERRY_ALLOWED_ORIGINS", "https://a.example, https://b.example ,")
+    assert _default_allowed_origins() == ["https://a.example", "https://b.example"]
+
+
+@pytest.mark.asyncio
+async def test_the_real_app_grants_cors_to_its_own_origin_only():
+    from backend.src.main import app
+
+    preflight = {
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization",
+    }
+    login = "/api/v2/auth/login"
+    transport = httpx.ASGITransport(app=app, client=("203.0.113.9", 4321))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        ours = await client.options(login, headers={"Origin": "http://localhost:3000", **preflight})
+        external = await client.options(
+            login, headers={"Origin": "https://app.lawnberry.ai", **preflight}
+        )
+        evil = await client.options(login, headers={"Origin": "https://evil.example", **preflight})
+    assert ours.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    for refused in (external, evil):
+        assert refused.status_code == 400  # starlette's "Disallowed CORS origin"
+        assert "access-control-allow-origin" not in refused.headers
