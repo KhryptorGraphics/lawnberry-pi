@@ -1,3 +1,11 @@
+"""Telemetry routes: the telemetry and control WebSockets, the SSE stream, export, ping and the
+dashboard telemetry read.
+
+Every WebSocket is admitted through ``admit_bounded_websocket`` before it is accepted: the
+handshake budget, then the credential (``_authorize_websocket``), then a slot in the connection
+budget (``core/ws_policy.py``).
+"""
+
 import asyncio
 import base64
 import datetime
@@ -12,9 +20,20 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, status
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from ...core.context import get_correlation_id
+from ...core.peer_address import request_peer_key
 from ...core.persistence import persistence
+from ...core.ws_policy import (
+    MAX_MESSAGE_BYTES,
+    MAX_TOPICS_PER_CLIENT,
+    MessageBudget,
+    WsLimitError,
+    WsSlot,
+    valid_topic,
+    ws_registry,
+)
 from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
 from ...services.websocket_hub import POSITION_TRUST_KEYS, websocket_hub
 from .auth import _authorize_websocket, _extract_bearer_token
@@ -26,7 +45,8 @@ router = APIRouter()
 # Telemetry V2 Models
 class TelemetryPingRequest(BaseModel):
     component_id: str
-    sample_count: int = 10
+    # The handler sleeps 1 ms per sample: an unbounded count was a one-request resource hog.
+    sample_count: int = Field(default=10, ge=1, le=100)
 
 
 class TelemetryPingResponse(BaseModel):
@@ -107,9 +127,82 @@ def _require_bearer_auth(request: Request) -> None:
 
     logger.warning(
         "Rejected WebSocket handshake without bearer token",
-        extra={"correlation_id": request.headers.get("X-Correlation-ID")},
+        extra={"correlation_id": get_correlation_id()},
     )
     raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+# WebSocket admission and bounds
+
+
+def _log_ws_refusal(peer: str, reason: str) -> None:
+    """At most one line per peer a minute, saying how many refusals it stands for."""
+    stands_for = ws_registry.refusals.note(peer)
+    if stands_for is not None:
+        logger.warning(
+            "Refused WebSocket from %s: %s (%d refusal(s) since the last line)",
+            peer,
+            reason,
+            stands_for,
+        )
+
+
+async def admit_bounded_websocket(
+    websocket: WebSocket, *, authorize: bool = True
+) -> tuple[Any, WsSlot]:
+    """``(session or None, slot)`` for a socket that may open; raises ``HTTPException`` if not.
+
+    In this order: (1) the handshake budget of this client, BEFORE any credential is looked at:
+    429 + ``Retry-After`` when it is empty; (2) when ``authorize``, ``_authorize_websocket``
+    (unchanged: who may open a socket is not decided here); (3) the connection budget: 503 +
+    ``Retry-After`` when too many sockets are open overall or for this client. Every refusal is
+    logged at most once per peer per minute. The handler MUST hand the slot back
+    (``ws_registry.release(slot)``) in its ``finally``.
+    """
+    peer = request_peer_key(websocket)
+    retry_after = ws_registry.check_handshake(peer)
+    if retry_after is not None:
+        _log_ws_refusal(peer, "handshake rate limit")
+        raise HTTPException(
+            status_code=429,
+            detail="Too many WebSocket handshakes",
+            headers={"Retry-After": str(retry_after)},
+        )
+    session = None
+    if authorize:
+        try:
+            session = await _authorize_websocket(websocket)
+        except HTTPException as exc:
+            _log_ws_refusal(peer, f"{exc.status_code} {exc.detail}")
+            raise
+    try:
+        slot = ws_registry.acquire(peer=peer)
+    except WsLimitError as exc:
+        _log_ws_refusal(peer, str(exc))
+        raise HTTPException(
+            status_code=503, detail="Too many WebSocket connections", headers={"Retry-After": "5"}
+        ) from exc
+    return session, slot
+
+
+def _forget_empty_topics(topics: set[str]) -> None:
+    """Drop the hub's entries for ``topics`` that no client holds any more (bounded memory)."""
+    for topic in topics:
+        if not websocket_hub.subscriptions.get(topic, True):
+            websocket_hub.subscriptions.pop(topic, None)
+
+
+async def _refuse_subscription(websocket: WebSocket, topic: str, reason: str) -> None:
+    await websocket.send_text(
+        json.dumps(
+            {
+                "event": "subscription.refused",
+                "topic": topic[:64],
+                "reason": reason,
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            }
+        )
+    )
 
 
 # WebSocket Endpoints
@@ -117,29 +210,53 @@ def _require_bearer_auth(request: Request) -> None:
 
 @router.websocket("/ws/telemetry")
 async def ws_telemetry(websocket: WebSocket):
-    """Primary WebSocket endpoint for telemetry topics."""
-    session = await _authorize_websocket(websocket)
+    """Primary WebSocket endpoint for telemetry topics.
+
+    Admitted through ``admit_bounded_websocket`` and bounded per socket: a frame over
+    ``MAX_MESSAGE_BYTES`` (1009) or faster than ``MESSAGE_RATE_HZ`` (1008) ends the connection,
+    and a socket holds at most ``MAX_TOPICS_PER_CLIENT`` topics with valid names
+    (``core/ws_policy.valid_topic``); anything else is answered ``subscription.refused`` and
+    creates nothing.
+    """
+    session, slot = await admit_bounded_websocket(websocket)
     client_id = "ws-" + uuid.uuid4().hex
     session.add_websocket_connection(client_id, endpoint="/api/v2/ws/telemetry")
+    budget = MessageBudget()
+    topics: set[str] = set()
     try:
         await websocket_hub.connect(websocket, client_id)
         # Ensure telemetry loop is running
         await websocket_hub.start_telemetry_loop()
         while True:
             msg = await websocket.receive_text()
+            if len(msg) > MAX_MESSAGE_BYTES:
+                await websocket.close(code=1009)  # message too big
+                break
+            if not budget.allow():
+                await websocket.close(code=1008)  # policy violation: too many frames
+                break
             try:
                 payload = json.loads(msg)
             except Exception:
                 continue
+            if not isinstance(payload, dict):
+                continue
             mtype = str(payload.get("type", "")).lower()
             if mtype == "subscribe":
                 topic = str(payload.get("topic", "")).strip()
-                if topic:
+                if not valid_topic(topic):
+                    await _refuse_subscription(websocket, topic, "invalid topic name")
+                elif topic not in topics and len(topics) >= MAX_TOPICS_PER_CLIENT:
+                    await _refuse_subscription(websocket, topic, "too many subscriptions")
+                else:
+                    topics.add(topic)
                     await websocket_hub.subscribe(client_id, topic)
             elif mtype == "unsubscribe":
                 topic = str(payload.get("topic", "")).strip()
-                if topic:
+                if topic in topics:
+                    topics.discard(topic)
                     await websocket_hub.unsubscribe(client_id, topic)
+                    _forget_empty_topics({topic})
             elif mtype == "set_cadence":
                 try:
                     hz = float(payload.get("cadence_hz", 5))
@@ -170,15 +287,18 @@ async def ws_telemetry(websocket: WebSocket):
         pass
     finally:
         websocket_hub.disconnect(client_id)
+        _forget_empty_topics(topics)
         session.remove_websocket_connection(client_id)
+        ws_registry.release(slot)
 
 
 @router.websocket("/ws/control")
 async def ws_control(websocket: WebSocket):
-    """Secondary WebSocket endpoint for control channel events."""
-    session = await _authorize_websocket(websocket)
+    """Secondary WebSocket endpoint for control channel events (acknowledges, changes nothing)."""
+    session, slot = await admit_bounded_websocket(websocket)
     client_id = "ctrl-" + uuid.uuid4().hex
     session.add_websocket_connection(client_id, endpoint="/api/v2/ws/control")
+    budget = MessageBudget()
     try:
         await websocket.accept()
         await websocket.send_text(
@@ -192,7 +312,13 @@ async def ws_control(websocket: WebSocket):
         )
         while True:
             # Drain and ignore messages for now (future: control echo/lockout)
-            _ = await websocket.receive_text()
+            msg = await websocket.receive_text()
+            if len(msg) > MAX_MESSAGE_BYTES:
+                await websocket.close(code=1009)
+                break
+            if not budget.allow():
+                await websocket.close(code=1008)
+                break
             await websocket.send_text(
                 json.dumps(
                     {
@@ -205,6 +331,7 @@ async def ws_control(websocket: WebSocket):
         pass
     finally:
         session.remove_websocket_connection(client_id)
+        ws_registry.release(slot)
 
 
 # HTTP Handshake Endpoints (for tests/clients that do manual handshake)
