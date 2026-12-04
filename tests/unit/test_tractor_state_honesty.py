@@ -428,6 +428,8 @@ def test_tilt_agrees_with_telemetry_when_no_monitor_runs(monkeypatch):
     # ... and it says the IMU reads but nothing acts on it, not that the sensor is silent
     assert "IMU reads" in tilt.detail and "tilt protection inactive" in tilt.detail
     assert "not reading" not in tilt.detail
+    item = next(i for i in svc.get_state().interlocks if i.id == "tilt")
+    assert item.state == "inactive" and item.detail == tilt.detail  # the same reason, in both
 
 
 async def test_stream_metadata_status_stamp_and_camera_state_are_honest(monkeypatch):

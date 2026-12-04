@@ -181,7 +181,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             else "within the limit",
             "tilt_detected",
             active=tilt_tripped or tilt.tilt_protection_active,
-            inactive=TILT_NOT_READING,
+            inactive=tilt.detail or TILT_NOT_READING,
             unmet_detail="tilt limit exceeded: the E-stop is latched and cannot be cleared",
         ),
         # After an E-stop clear the tilt monitor could not vouch for (no fresh

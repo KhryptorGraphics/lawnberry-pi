@@ -145,3 +145,29 @@ formatting: `ruff format` and one long line wrapped; two of its tests patched a 
 OpenCV are installed and now pass `raising=False`). Issue #15's list (16 changes at `8547cb1`,
 ultrasonic disabled) no longer describes the device: the ultrasonic code is gone from `main` (D4)
 and the device diff no longer touches it.
+
+### RTK after the reconnect fix
+
+| Step | Result |
+|---|---|
+| 25 minutes from the restart at 18:27 UTC | GGA quality 5 (float) for the first 718 epochs, then **quality 4 (RTK fixed) from 18:39:40 UTC to the end of the watch, 782 epochs, no drop back**. Correction age mean 1.1 s, maximum 11 s (once). 34-35 satellites. |
+| Backend's view | `/api/v2/dashboard/telemetry`: `rtk_status: RTK_FIXED`, accuracy 0.03 m, `fix_state: fresh`. |
+
+This is the rover at rest on the bench, about 12 minutes to the first fix. Objective 5 (fixed at
+every corner of the mowing area) is still to be measured in the yard.
+
+### Deployed to the Pi 5 (part of goal step 2.3)
+
+| Step | Result |
+|---|---|
+| Backups, `~/lawnberry-backups/2026-12-04/` on the Pi | the pre-deploy commit and branch (`ee24915`, `feat/project-alignment`), the working-tree diff, the untracked camera test, `config/` and `data/` (tar), `lawnberry.db` through SQLite's backup API (integrity ok, 9 tables), `frontend/dist` (tar) |
+| Code | the commits of this PR copied to the Pi over the LAN (GitHub was unreachable from the workstation at the time) and checked out on the Pi's branch `deploy/2026-12-04-candidate`: `main` at `3336e2a` plus this PR. Working tree clean apart from three untracked directories that were already there (`.gps-fix-backup-20260707-183638`, `.local-libcamera`, `wifi-admin`). |
+| Before the switch | the same code booted in a sandbox on the Pi (port 8091, its own config, data and log directories, stereo camera off): up in 6 s, IMU reading, GPS RTK fixed. |
+| Frontend | `npm ci` and `npm run build` (type-check included) on the Pi, `dist` and `node_modules` replaced. |
+| Python | the existing `.venv` (uvicorn 0.50.2, fastapi 0.139.0, pydantic 2.13.4, smbus2 0.6.1) runs it; nothing installed. |
+| After `systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend` | backend healthy 6 s after restart; every unit active (backend, frontend, camera, database, `rtk-corrections`, `rtk-gps-bridge`, gpsd, `wifi-halow-admin`). Telemetry: IMU `source: real`, roll 103.3, pitch -46.5, `calibration: 2`, `orientation_health: healthy`; GPS RTK fixed, 33 satellites, 0.03 m. The Telemetry page shows the same (screenshot taken from the workstation). Tractor state: tilt `unavailable`, protection inactive, detail "the IMU reads, but the tilt monitor is not running (tractor platform disabled)". Overall health `critical` because the ToF, environmental and power sensors are offline (none is fitted or reachable), as before the switch. |
+
+Not done in step 2.3: the Pi runs the PR's head, not a tagged `main`; `install_services.sh` was not
+run, so the units are the hand-installed ones (the placeholder `lawnberry-sensors.service` is still
+enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout feat/project-alignment`,
+`git apply` the saved diff, restore `frontend/dist` from the tar, restart the three units.

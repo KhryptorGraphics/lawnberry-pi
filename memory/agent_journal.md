@@ -977,5 +977,8 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   the device diff plus formatting (ruff format, one long line wrapped); two of its tests needed `raising=False`
   to run where picamera2 and OpenCV are not installed. After this lands, the Pi can run `main`
   from a clean tree without losing that work.
-- Not done: deploying `main` to the Pi (step 2.3); until then the running backend has no Sense HAT
-  support.
+- Deployed this PR's head to the Pi over the LAN (GitHub unreachable from the workstation),
+  backups first; the dashboard shows the Sense HAT's roll and pitch and RTK fixed. Not a tagged
+  `main` and `install_services.sh` not run: step 2.3 is not complete.
+- The tractor state and its interlock list said "tilt sensor not reading" while the IMU read;
+  both now give the same reason (the tilt monitor is not running, platform disabled).
