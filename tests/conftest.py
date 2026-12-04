@@ -121,6 +121,16 @@ def _isolate_network_budgets():
     _clear_network_budgets()
 
 
+@pytest.fixture(autouse=True)
+def _nav_singleton_carries_no_samples_or_guard_into_the_next_test():
+    module = sys.modules.get("backend.src.services.navigation_service")
+    nav = getattr(getattr(module, "NavigationService", None), "_instance", None)
+    if nav is not None:
+        nav._imu_stamp = nav._gps_stamp = None
+        nav.obstacle_guard = None
+    yield
+
+
 @pytest.fixture
 def reset_shared_state():
     """The reset the autouse fixture above runs, for a test that wants to call it itself."""
