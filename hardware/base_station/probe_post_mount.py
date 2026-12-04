@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from probe_base_station import islands
@@ -19,9 +19,7 @@ CHECK_MESH = HERE.parent / "mounts" / "check_mesh.py"
 PRINTS = ("frame_print", "mechanisms_print")
 
 
-def export(
-    out: Path, part: str, *options: str, empty: bool = False, source: Path = SCAD
-) -> None:
+def export(out: Path, part: str, *options: str, empty: bool = False, source: Path = SCAD) -> None:
     args = ["openscad", "--hardwarnings", "-o", str(out), "-D", f'part="{part}"', *options]
     if out.suffix == ".stl":
         args.extend(("--export-format", "binstl"))
@@ -77,32 +75,63 @@ def main() -> int:
                 pool.submit(export, stage / f"{i}-{part}.stl", part, *options, empty=empty)
                 for i, (part, options, empty) in enumerate(probes)
             )
-            jobs.append(pool.submit(
-                export, stage / "box_probe.stl", "box_probe", empty=True, source=box_probe
-            ))
-            jobs.append(pool.submit(
-                export, stage / "box_margin.stl", "box_probe",
-                "-D", "box_rear_clearance_mm=31", empty=True, source=box_probe
-            ))
+            jobs.append(
+                pool.submit(
+                    export, stage / "box_probe.stl", "box_probe", empty=True, source=box_probe
+                )
+            )
+            jobs.append(
+                pool.submit(
+                    export,
+                    stage / "box_margin.stl",
+                    "box_probe",
+                    "-D",
+                    "box_rear_clearance_mm=31",
+                    empty=True,
+                    source=box_probe,
+                )
+            )
             # The rear posts project past the box wall. Verify that moving the
             # collar 8 mm closer actually catches that interference.
-            jobs.append(pool.submit(
-                export, stage / "box_collision.stl", "box_probe",
-                "-D", "box_rear_clearance_mm=24", source=box_probe
-            ))
-            jobs.append(pool.submit(
-                export, stage / "box_descent.stl", "box_probe",
-                "-D", "box_drop_mm=30", empty=True, source=box_probe
-            ))
-            jobs.append(pool.submit(
-                export, stage / "box_descent_collision.stl", "box_probe",
-                "-D", "box_drop_mm=30", "-D", "box_rear_clearance_mm=24", source=box_probe
-            ))
+            jobs.append(
+                pool.submit(
+                    export,
+                    stage / "box_collision.stl",
+                    "box_probe",
+                    "-D",
+                    "box_rear_clearance_mm=24",
+                    source=box_probe,
+                )
+            )
+            jobs.append(
+                pool.submit(
+                    export,
+                    stage / "box_descent.stl",
+                    "box_probe",
+                    "-D",
+                    "box_drop_mm=30",
+                    empty=True,
+                    source=box_probe,
+                )
+            )
+            jobs.append(
+                pool.submit(
+                    export,
+                    stage / "box_descent_collision.stl",
+                    "box_probe",
+                    "-D",
+                    "box_drop_mm=30",
+                    "-D",
+                    "box_rear_clearance_mm=24",
+                    source=box_probe,
+                )
+            )
             for job in jobs:
                 job.result()
         for path, part in printed:
-            subprocess.run([sys.executable, str(CHECK_MESH), str(path), part, "1"],
-                           check=True, timeout=30)
+            subprocess.run(
+                [sys.executable, str(CHECK_MESH), str(path), part, "1"], check=True, timeout=30
+            )
             if starts := islands(path):
                 raise ValueError(f"{part}: unsupported layer starts: {starts}")
             print(f"PASS {part}: no unsupported layer starts")
@@ -110,12 +139,21 @@ def main() -> int:
         if not args.no_render:
             for part, suffix in (("assembly", "mounted"), *((p, p) for p in PRINTS)):
                 preview = stage / f"prev_post_mount_{suffix}.png"
-                export(preview, part, "--viewall", "--autocenter", "--imgsize=1200,900",
-                       "--colorscheme=Tomorrow", "--camera=0,0,0,56,0,27,0")
+                export(
+                    preview,
+                    part,
+                    "--viewall",
+                    "--autocenter",
+                    "--imgsize=1200,900",
+                    "--colorscheme=Tomorrow",
+                    "--camera=0,0,0,56,0,27,0",
+                )
                 outputs.append(preview)
         for path in outputs:
             shutil.copyfile(path, HERE / path.name)
-    print("PASS square fit, dovetail capture and wall thickness, latch, box descent and mesh checks")
+    print(
+        "PASS square fit, dovetail capture and wall thickness, latch, box descent and mesh checks"
+    )
     return 0
 
 

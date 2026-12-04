@@ -6,18 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / "systemd"
-    / "rtk-base"
-    / "rtk-base-configure"
-)
+SCRIPT = Path(__file__).resolve().parents[2] / "systemd" / "rtk-base" / "rtk-base-configure"
 
 
 def load_tool():
-    loader = importlib.machinery.SourceFileLoader(
-        "rtk_base_configure", str(SCRIPT)
-    )
+    loader = importlib.machinery.SourceFileLoader("rtk_base_configure", str(SCRIPT))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
@@ -51,9 +44,7 @@ def test_missing_action_fails_before_hardware_access(monkeypatch):
     [("nan", "0", "0"), ("not-a-number", "1", "2"), ("0", "0", "0")],
     ids=["nonfinite", "malformed", "zero"],
 )
-def test_invalid_lock_coordinates_fail_before_hardware_access(
-    monkeypatch, coordinates
-):
+def test_invalid_lock_coordinates_fail_before_hardware_access(monkeypatch, coordinates):
     tool = load_tool()
     service_calls = []
     monkeypatch.setattr(
@@ -133,28 +124,15 @@ class FakePort:
 
 def receiver_responses():
     return {
-        "PQTMVERNO": sentence(
-            "PQTMVERNO,LC29HBSNR11A01S,2023/02/13,15:22:59"
-        ),
-        "PQTMCFGSVIN,R": sentence(
-            "PQTMCFGSVIN,OK,2,0,0.0,"
-            "-2472446.4619,4828304.1363,3343730.2653"
-        ),
-        "PAIR433": (
-            sentence("PAIR001,433,0") + sentence("PAIR433,1")
-        ),
-        "PAIR435": (
-            sentence("PAIR001,435,0") + sentence("PAIR435,1")
-        ),
-        "PAIR437": (
-            sentence("PAIR001,437,0") + sentence("PAIR437,1")
-        ),
+        "PQTMVERNO": sentence("PQTMVERNO,LC29HBSNR11A01S,2023/02/13,15:22:59"),
+        "PQTMCFGSVIN,R": sentence("PQTMCFGSVIN,OK,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653"),
+        "PAIR433": (sentence("PAIR001,433,0") + sentence("PAIR433,1")),
+        "PAIR435": (sentence("PAIR001,435,0") + sentence("PAIR435,1")),
+        "PAIR437": (sentence("PAIR001,437,0") + sentence("PAIR437,1")),
     }
 
 
-def test_status_is_read_only_and_restores_service(
-    monkeypatch, tmp_path, capsys
-):
+def test_status_is_read_only_and_restores_service(monkeypatch, tmp_path, capsys):
     tool = load_tool()
     port = FakePort(receiver_responses())
     service_calls = []
@@ -196,7 +174,11 @@ def test_status_is_read_only_and_restores_service(
 
 def test_status_failure_does_not_write_evidence(monkeypatch, tmp_path, capsys):
     tool = load_tool()
-    monkeypatch.setattr(tool, "_execute_receiver_operation", lambda *args: (_ for _ in ()).throw(tool.ReceiverError("no reply")))
+    monkeypatch.setattr(
+        tool,
+        "_execute_receiver_operation",
+        lambda *args: (_ for _ in ()).throw(tool.ReceiverError("no reply")),
+    )
     monkeypatch.setattr(tool, "_service_was_active", lambda: False)
     monkeypatch.setattr(tool, "_require_unowned_port", lambda path: None)
     monkeypatch.setattr(tool, "STATE_DIR", str(tmp_path / "state"))
@@ -274,15 +256,11 @@ class StatefulPort(FakePort):
         elif command in {"PAIR433", "PAIR435", "PAIR437"}:
             query_id = int(command[4:])
             self._reply(f"PAIR001,{query_id},0")
-            key = {433: "msm_mode", 435: "arp_1005", 437: "ephemeris"}[
-                query_id
-            ]
+            key = {433: "msm_mode", 435: "arp_1005", 437: "ephemeris"}[query_id]
             self._reply(f"{command},{self.pairs[key]}")
 
 
-def patch_execution(
-    monkeypatch, tool, port, tmp_path, active=False, owned=False
-):
+def patch_execution(monkeypatch, tool, port, tmp_path, active=False, owned=False):
     service_calls = []
     clock = [0.0]
     serial_owned = owned
@@ -313,17 +291,13 @@ def patch_execution(
 
 def test_rtcm_only_changes_only_missing_flags(monkeypatch, tmp_path):
     tool = load_tool()
-    port = StatefulPort(
-        pairs={"msm_mode": 0, "arp_1005": 1, "ephemeris": 1}
-    )
+    port = StatefulPort(pairs={"msm_mode": 0, "arp_1005": 1, "ephemeris": 1})
     service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
 
     assert tool.main(["--rtcm-only"]) == 0
 
     assert port.sent.count("PAIR432,1") == 1
-    assert not any(
-        command.startswith("PQTMCFGSVIN,W,") for command in port.sent
-    )
+    assert not any(command.startswith("PQTMCFGSVIN,W,") for command in port.sent)
     assert "PQTMSAVEPAR" not in port.sent
     assert port.pairs == {
         "msm_mode": 1,
@@ -333,17 +307,13 @@ def test_rtcm_only_changes_only_missing_flags(monkeypatch, tmp_path):
     assert ["systemctl", "start", "rtk-base.service"] not in service_calls
 
 
-def test_rtcm_only_rejects_nonfixed_mode_before_writing(
-    monkeypatch, tmp_path
-):
+def test_rtcm_only_rejects_nonfixed_mode_before_writing(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort(
         pairs={"msm_mode": 0, "arp_1005": 0, "ephemeris": 0},
         svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--rtcm-only"]) == 1
 
@@ -355,9 +325,7 @@ def test_rtcm_only_rejects_nonfixed_mode_before_writing(
 def test_receiver_echo_blocks_all_setting_writes(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort(echo_commands={"PQTMVERNO"})
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--survey"]) == 1
 
@@ -366,18 +334,12 @@ def test_receiver_echo_blocks_all_setting_writes(monkeypatch, tmp_path):
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
 
 
-def test_wrong_receiver_model_blocks_configuration_writes(
-    monkeypatch, tmp_path
-):
+def test_wrong_receiver_model_blocks_configuration_writes(monkeypatch, tmp_path):
     tool = load_tool()
     responses = receiver_responses()
-    responses["PQTMVERNO"] = sentence(
-        "PQTMVERNO,LC29HDA,2023/02/13,15:22:59"
-    )
+    responses["PQTMVERNO"] = sentence("PQTMVERNO,LC29HDA,2023/02/13,15:22:59")
     port = FakePort(responses)
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--survey"]) == 1
 
@@ -385,16 +347,12 @@ def test_wrong_receiver_model_blocks_configuration_writes(
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
 
 
-def test_corrupt_firmware_reply_blocks_configuration_writes(
-    monkeypatch, tmp_path
-):
+def test_corrupt_firmware_reply_blocks_configuration_writes(monkeypatch, tmp_path):
     tool = load_tool()
     responses = receiver_responses()
     responses["PQTMVERNO"] = responses["PQTMVERNO"][:-4] + b"00\r\n"
     port = FakePort(responses)
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--survey"]) == 1
 
@@ -408,15 +366,11 @@ def test_failed_rtcm_ack_keeps_forwarder_stopped(monkeypatch, tmp_path):
         pairs={"msm_mode": 0, "arp_1005": 1, "ephemeris": 1},
         failed_commands={"PAIR432,1"},
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--rtcm-only"]) == 1
 
-    result = json.loads(
-        (tmp_path / "state" / "last-operation.json").read_text()
-    )
+    result = json.loads((tmp_path / "state" / "last-operation.json").read_text())
     assert result["write_attempted"] is True
     assert result["rollback"] == "confirmed"
     assert ["systemctl", "start", "rtk-base.service"] not in service_calls
@@ -442,8 +396,7 @@ def write_fixed_record(tool, ecef=None):
     record = {
         "serial_path": "/dev/ttyS7",
         "firmware": "LC29HBSNR11A01S,2023/02/13,15:22:59",
-        "ecef_m": ecef
-        or ["-2472446.4619", "4828304.1363", "3343730.2653"],
+        "ecef_m": ecef or ["-2472446.4619", "4828304.1363", "3343730.2653"],
     }
     path = Path(tool.FIXED_RECORD)
     path.parent.mkdir(mode=0o700)
@@ -453,17 +406,11 @@ def write_fixed_record(tool, ecef=None):
 
 def test_verify_fixed_restores_only_missing_rtcm_flags(monkeypatch, tmp_path):
     tool = load_tool()
-    port = StatefulPort(
-        pairs={"msm_mode": 1, "arp_1005": 0, "ephemeris": 1}
-    )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    port = StatefulPort(pairs={"msm_mode": 1, "arp_1005": 0, "ephemeris": 1})
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
 
-    assert tool.main(
-        ["--verify-fixed", "--restore-rtcm", "--port", "/dev/ttyS7"]
-    ) == 0
+    assert tool.main(["--verify-fixed", "--restore-rtcm", "--port", "/dev/ttyS7"]) == 0
 
     assert port.sent.count("PAIR434,1") == 1
     assert not any(",W," in command for command in port.sent)
@@ -471,9 +418,7 @@ def test_verify_fixed_restores_only_missing_rtcm_flags(monkeypatch, tmp_path):
     assert service_calls == expected_verification_lifecycle(active=True)
 
 
-def test_restore_rtcm_rejects_ecef_mismatch_before_setters(
-    monkeypatch, tmp_path
-):
+def test_restore_rtcm_rejects_ecef_mismatch_before_setters(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort(
         pairs={"msm_mode": 0, "arp_1005": 0, "ephemeris": 0},
@@ -486,14 +431,10 @@ def test_restore_rtcm_rejects_ecef_mismatch_before_setters(
             "3343730.2653",
         ],
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
 
-    assert tool.main(
-        ["--verify-fixed", "--restore-rtcm", "--port", "/dev/ttyS7"]
-    ) == 1
+    assert tool.main(["--verify-fixed", "--restore-rtcm", "--port", "/dev/ttyS7"]) == 1
 
     assert not any(command.startswith("PAIR432,") for command in port.sent)
     assert not any(command.startswith("PAIR434,") for command in port.sent)
@@ -501,23 +442,16 @@ def test_restore_rtcm_rejects_ecef_mismatch_before_setters(
     assert service_calls == expected_verification_lifecycle(active=True)
 
 
-def test_survey_starts_one_long_survey_without_starting_forwarder(
-    monkeypatch, tmp_path
-):
+def test_survey_starts_one_long_survey_without_starting_forwarder(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort()
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
     write_accepted_position(tool, "old-boot")
 
     assert tool.main(["--survey"]) == 0
 
-    assert (
-        "PQTMCFGSVIN,W,1,43200,15.0,0.0,0.0,0.0"
-        in port.sent
-    )
+    assert "PQTMCFGSVIN,W,1,43200,15.0,0.0,0.0,0.0" in port.sent
     assert "PQTMCFGMSGRATE,W,PQTMSVINSTATUS,1,1" in port.sent
     assert "PQTMSAVEPAR" not in port.sent
     assert ["systemctl", "start", "rtk-base.service"] not in service_calls
@@ -526,44 +460,34 @@ def test_survey_starts_one_long_survey_without_starting_forwarder(
     assert not (tmp_path / "state" / "accepted-position.json").exists()
 
 
-def test_lock_saves_verified_ecef_without_creating_ready_record(
-    monkeypatch, tmp_path
-):
+def test_lock_saves_verified_ecef_without_creating_ready_record(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort(
         svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
         passive_status=(
-            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
-            "-2472446.4619,4828304.1363,3343730.2653,0.02"
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,-2472446.4619,4828304.1363,3343730.2653,0.02"
         ),
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
     write_accepted_position(tool, "old-boot")
 
-    assert tool.main(
-        [
-            "--lock",
-            "-2472446.4619",
-            "4828304.1363",
-            "3343730.2653",
-        ]
-    ) == 0
+    assert (
+        tool.main(
+            [
+                "--lock",
+                "-2472446.4619",
+                "4828304.1363",
+                "3343730.2653",
+            ]
+        )
+        == 0
+    )
 
-    lock_command = (
-        "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653"
-    )
-    assert port.sent.index(lock_command) < port.sent.index(
-        "PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1"
-    )
-    assert port.sent.index("PQTMSAVEPAR") > port.sent.index(
-        "PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1"
-    )
-    candidate = json.loads(
-        (tmp_path / "state" / "accepted-position.json").read_text()
-    )
+    lock_command = "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653"
+    assert port.sent.index(lock_command) < port.sent.index("PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1")
+    assert port.sent.index("PQTMSAVEPAR") > port.sent.index("PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1")
+    candidate = json.loads((tmp_path / "state" / "accepted-position.json").read_text())
     assert candidate["cold_boot_verified"] is False
     assert candidate["coordinate_source"] == "survey"
     assert candidate["survey_evidence"]["valid"] == 2
@@ -580,16 +504,13 @@ def test_lock_rejects_incomplete_survey_without_writing(monkeypatch, tmp_path):
     port = StatefulPort(
         svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
         passive_status=(
-            "PQTMSVINSTATUS,1,1200,1,0,0,15,43200,"
-            "-2472446.4619,4828304.1363,3343730.2653,4.7"
+            "PQTMSVINSTATUS,1,1200,1,0,0,15,43200,-2472446.4619,4828304.1363,3343730.2653,4.7"
         ),
     )
     patch_execution(monkeypatch, tool, port, tmp_path, active=False)
     write_fixed_record(tool)
 
-    assert tool.main(
-        ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
-    ) == 1
+    assert tool.main(["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]) == 1
 
     assert not any(
         command.startswith(("PQTMCFGSVIN,W", "PAIR432,", "PAIR434,", "PAIR436,"))
@@ -604,16 +525,13 @@ def test_lock_rejects_mismatched_survey_mean_without_writing(monkeypatch, tmp_pa
     port = StatefulPort(
         svin=["1", "43200", "15.0", "0.0", "0.0", "0.0"],
         passive_status=(
-            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
-            "-250912.8510,-5449614.5848,3293386.3507,0.02"
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,-250912.8510,-5449614.5848,3293386.3507,0.02"
         ),
     )
     patch_execution(monkeypatch, tool, port, tmp_path, active=False)
     write_fixed_record(tool)
 
-    assert tool.main(
-        ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
-    ) == 1
+    assert tool.main(["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]) == 1
 
     assert not any(
         command.startswith(("PQTMCFGSVIN,W", "PAIR432,", "PAIR434,", "PAIR436,"))
@@ -630,21 +548,22 @@ def test_lock_arp_is_explicitly_separate_from_survey_lock(monkeypatch, tmp_path)
     )
     patch_execution(monkeypatch, tool, port, tmp_path, active=False)
 
-    assert tool.main(
-        [
-            "--lock-arp",
-            "-2472446.4619",
-            "4828304.1363",
-            "3343730.2653",
-            "--arp-source",
-            "Registered land survey, monument LB-ARP-01",
-        ]
-    ) == 0
+    assert (
+        tool.main(
+            [
+                "--lock-arp",
+                "-2472446.4619",
+                "4828304.1363",
+                "3343730.2653",
+                "--arp-source",
+                "Registered land survey, monument LB-ARP-01",
+            ]
+        )
+        == 0
+    )
 
     assert "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653" in port.sent
-    candidate = json.loads(
-        (tmp_path / "state" / "accepted-position.json").read_text()
-    )
+    candidate = json.loads((tmp_path / "state" / "accepted-position.json").read_text())
     assert candidate["coordinate_source"] == "arp"
     assert candidate["arp_source"] == "Registered land survey, monument LB-ARP-01"
     assert "survey_evidence" not in candidate
@@ -669,19 +588,14 @@ def test_survey_status_reads_without_sending_commands(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort(
         passive_status=(
-            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
-            "-2472446.4619,4828304.1363,3343730.2653,0.02"
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,-2472446.4619,4828304.1363,3343730.2653,0.02"
         )
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
 
     assert tool.main(["--survey-status"]) == 0
 
-    status = json.loads(
-        (tmp_path / "state" / "survey-status.json").read_text()
-    )
+    status = json.loads((tmp_path / "state" / "survey-status.json").read_text())
     assert status["valid"] == 2
     assert status["ecef_m"] == [
         "-2472446.4619",
@@ -730,43 +644,31 @@ def test_restore_svin_accepts_persisted_string_record():
 
     tool._restore_svin(port, before, mutation, save=True)
 
-    assert (
-        "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653"
-        in port.sent
-    )
+    assert "PQTMCFGSVIN,W,2,0,0.0,-2472446.4619,4828304.1363,3343730.2653" in port.sent
     assert "PQTMSAVEPAR" in port.sent
 
 
-def test_failed_lock_write_restores_mode_and_keeps_service_stopped(
-    monkeypatch, tmp_path
-):
+def test_failed_lock_write_restores_mode_and_keeps_service_stopped(monkeypatch, tmp_path):
     tool = load_tool()
     original_svin = ["1", "43200", "15.0", "0.0", "0.0", "0.0"]
     port = StatefulPort(
         svin=original_svin,
         failed_commands={"PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1"},
         passive_status=(
-            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,"
-            "-2472446.4619,4828304.1363,3343730.2653,0.02"
+            "PQTMSVINSTATUS,1,1200,2,0,0,15,43200,-2472446.4619,4828304.1363,3343730.2653,0.02"
         ),
     )
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
     write_accepted_position(tool, "old-boot")
     previous_fixed = Path(tool.FIXED_RECORD).read_bytes()
     previous_candidate = (tmp_path / "state" / "accepted-position.json").read_bytes()
 
-    assert tool.main(
-        ["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]
-    ) == 1
+    assert tool.main(["--lock", "-2472446.4619", "4828304.1363", "3343730.2653"]) == 1
 
     assert port.svin == original_svin
     assert "PQTMSAVEPAR" not in port.sent
-    result = json.loads(
-        (tmp_path / "state" / "last-operation.json").read_text()
-    )
+    result = json.loads((tmp_path / "state" / "last-operation.json").read_text())
     assert result["write_attempted"] is True
     assert result["rollback"].startswith("unconfirmed:")
     assert (tmp_path / "state" / "accepted-position.json").read_bytes() == previous_candidate
@@ -796,27 +698,26 @@ def write_accepted_position(tool, boot_id):
     path.chmod(0o600)
 
 
-def test_verify_fixed_promotes_candidate_after_cold_boot(
-    monkeypatch, tmp_path
-):
+def test_verify_fixed_promotes_candidate_after_cold_boot(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort()
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     boot_id_path = tmp_path / "boot_id"
     boot_id_path.write_text("new-boot\n")
     monkeypatch.setattr(tool, "BOOT_ID_PATH", str(boot_id_path), raising=False)
     write_accepted_position(tool, "old-boot")
 
-    assert tool.main(
-        [
-            "--verify-fixed",
-            "--attest-receiver-cold-cycle",
-            "--port",
-            "/dev/ttyS7",
-        ]
-    ) == 0
+    assert (
+        tool.main(
+            [
+                "--verify-fixed",
+                "--attest-receiver-cold-cycle",
+                "--port",
+                "/dev/ttyS7",
+            ]
+        )
+        == 0
+    )
 
     fixed = json.loads(Path(tool.FIXED_RECORD).read_text())
     assert set(fixed) == {"serial_path", "firmware", "ecef_m"}
@@ -825,16 +726,12 @@ def test_verify_fixed_promotes_candidate_after_cold_boot(
         "4828304.1363",
         "3343730.2653",
     ]
-    candidate = json.loads(
-        (tmp_path / "state" / "accepted-position.json").read_text()
-    )
+    candidate = json.loads((tmp_path / "state" / "accepted-position.json").read_text())
     assert candidate["cold_boot_verified"] is True
     assert service_calls == expected_verification_lifecycle(active=True)
 
 
-def test_verify_fixed_rejects_mismatched_survey_evidence(
-    monkeypatch, tmp_path, capsys
-):
+def test_verify_fixed_rejects_mismatched_survey_evidence(monkeypatch, tmp_path, capsys):
     tool = load_tool()
     port = StatefulPort()
     patch_execution(monkeypatch, tool, port, tmp_path)
@@ -848,23 +745,24 @@ def test_verify_fixed_rejects_mismatched_survey_evidence(
     candidate_path.write_text(json.dumps(candidate))
     candidate_path.chmod(0o600)
 
-    assert tool.main(
-        [
-            "--verify-fixed",
-            "--attest-receiver-cold-cycle",
-            "--port",
-            "/dev/ttyS7",
-        ]
-    ) == 1
+    assert (
+        tool.main(
+            [
+                "--verify-fixed",
+                "--attest-receiver-cold-cycle",
+                "--port",
+                "/dev/ttyS7",
+            ]
+        )
+        == 1
+    )
 
     assert port.sent == []
     assert not Path(tool.FIXED_RECORD).exists()
     assert "invalid survey evidence" in capsys.readouterr().err
 
 
-def test_verify_fixed_does_not_promote_before_boot_id_changes(
-    monkeypatch, tmp_path, capsys
-):
+def test_verify_fixed_does_not_promote_before_boot_id_changes(monkeypatch, tmp_path, capsys):
     tool = load_tool()
     port = StatefulPort()
     service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
@@ -873,26 +771,25 @@ def test_verify_fixed_does_not_promote_before_boot_id_changes(
     monkeypatch.setattr(tool, "BOOT_ID_PATH", str(boot_id_path), raising=False)
     write_accepted_position(tool, "same-boot")
 
-    assert tool.main(
-        [
-            "--verify-fixed",
-            "--attest-receiver-cold-cycle",
-            "--port",
-            "/dev/ttyS7",
-        ]
-    ) == 1
+    assert (
+        tool.main(
+            [
+                "--verify-fixed",
+                "--attest-receiver-cold-cycle",
+                "--port",
+                "/dev/ttyS7",
+            ]
+        )
+        == 1
+    )
 
     assert port.sent == []
-    assert service_calls == expected_verification_lifecycle(
-        active=False, serial_accessed=False
-    )
+    assert service_calls == expected_verification_lifecycle(active=False, serial_accessed=False)
     assert not Path(tool.FIXED_RECORD).exists()
     assert "cold boot has not occurred" in capsys.readouterr().err
 
 
-def test_warm_boot_id_change_cannot_promote_candidate(
-    monkeypatch, tmp_path, capsys
-):
+def test_warm_boot_id_change_cannot_promote_candidate(monkeypatch, tmp_path, capsys):
     tool = load_tool()
     port = StatefulPort()
     service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
@@ -904,33 +801,32 @@ def test_warm_boot_id_change_cannot_promote_candidate(
     assert tool.main(["--verify-fixed", "--port", "/dev/ttyS7"]) == 1
 
     assert port.sent == []
-    assert service_calls == expected_verification_lifecycle(
-        active=False, serial_accessed=False
-    )
+    assert service_calls == expected_verification_lifecycle(active=False, serial_accessed=False)
     assert not Path(tool.FIXED_RECORD).exists()
     assert "--attest-receiver-cold-cycle" in capsys.readouterr().err
 
 
 def test_restore_rtcm_promotes_only_after_readback(monkeypatch, tmp_path):
     tool = load_tool()
-    port = StatefulPort(
-        pairs={"msm_mode": 1, "arp_1005": 0, "ephemeris": 1}
-    )
+    port = StatefulPort(pairs={"msm_mode": 1, "arp_1005": 0, "ephemeris": 1})
     patch_execution(monkeypatch, tool, port, tmp_path)
     boot_id_path = tmp_path / "boot_id"
     boot_id_path.write_text("new-boot\n")
     monkeypatch.setattr(tool, "BOOT_ID_PATH", str(boot_id_path), raising=False)
     write_accepted_position(tool, "old-boot")
 
-    assert tool.main(
-        [
-            "--verify-fixed",
-            "--restore-rtcm",
-            "--attest-receiver-cold-cycle",
-            "--port",
-            "/dev/ttyS7",
-        ]
-    ) == 0
+    assert (
+        tool.main(
+            [
+                "--verify-fixed",
+                "--restore-rtcm",
+                "--attest-receiver-cold-cycle",
+                "--port",
+                "/dev/ttyS7",
+            ]
+        )
+        == 0
+    )
 
     fixed = json.loads(Path(tool.FIXED_RECORD).read_text())
     assert fixed["ecef_m"][0] == "-2472446.4619"
@@ -951,24 +847,25 @@ def test_failed_fixed_restore_returns_original_flags(monkeypatch, tmp_path):
     monkeypatch.setattr(tool, "BOOT_ID_PATH", str(boot_id_path), raising=False)
     write_accepted_position(tool, "old-boot")
 
-    assert tool.main(
-        [
-            "--verify-fixed",
-            "--restore-rtcm",
-            "--attest-receiver-cold-cycle",
-            "--port",
-            "/dev/ttyS7",
-        ]
-    ) == 1
+    assert (
+        tool.main(
+            [
+                "--verify-fixed",
+                "--restore-rtcm",
+                "--attest-receiver-cold-cycle",
+                "--port",
+                "/dev/ttyS7",
+            ]
+        )
+        == 1
+    )
 
     assert port.pairs == {
         "msm_mode": 0,
         "arp_1005": 0,
         "ephemeris": 1,
     }
-    result = json.loads(
-        (tmp_path / "state" / "last-operation.json").read_text()
-    )
+    result = json.loads((tmp_path / "state" / "last-operation.json").read_text())
     assert result["rollback"] == "confirmed"
     assert not Path(tool.FIXED_RECORD).exists()
     assert "PQTMSAVEPAR" not in port.sent
@@ -977,9 +874,7 @@ def test_failed_fixed_restore_returns_original_flags(monkeypatch, tmp_path):
 def test_verify_fixed_stops_active_serial_owner(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort()
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True, owned=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True, owned=True)
     write_fixed_record(tool)
 
     assert tool.main(["--verify-fixed", "--port", "/dev/ttyS7"]) == 0
@@ -992,9 +887,7 @@ def test_verify_fixed_stops_active_serial_owner(monkeypatch, tmp_path):
 def test_pre_start_verify_never_calls_systemctl(monkeypatch, tmp_path):
     tool = load_tool()
     port = StatefulPort()
-    service_calls = patch_execution(
-        monkeypatch, tool, port, tmp_path, active=True
-    )
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path, active=True)
     write_fixed_record(tool)
     monkeypatch.setenv("RTK_BASE_PRE_START", "1")
 

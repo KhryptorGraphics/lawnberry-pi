@@ -21,9 +21,7 @@ try:
     )
     from pyrtcm.rtcmhelpers import crc2bytes
 except ImportError as exc:
-    raise SystemExit(
-        "install pyrtcm==1.2.1 in an isolated environment"
-    ) from exc
+    raise SystemExit("install pyrtcm==1.2.1 in an isolated environment") from exc
 
 MSM_IDS = {"1077", "1087", "1097", "1117", "1127"}
 EPHEMERIS_IDS = {"1019", "1020", "1042", "1044", "1046"}
@@ -42,16 +40,13 @@ def read_expected_position(path: Path) -> tuple[float, float, float]:
         "firmware",
         "ecef_m",
     }:
-        raise ValueError(
-            "position record must contain exactly three expected keys"
-        )
+        raise ValueError("position record must contain exactly three expected keys")
     coordinates = record["ecef_m"]
     if (
         not isinstance(coordinates, list)
         or len(coordinates) != 3
         or any(
-            not isinstance(value, str)
-            or re.fullmatch(r"-?\d+(?:\.\d+)?", value) is None
+            not isinstance(value, str) or re.fullmatch(r"-?\d+(?:\.\d+)?", value) is None
             for value in coordinates
         )
     ):
@@ -70,18 +65,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-msm",
         action="append",
         choices=sorted(MSM_IDS),
-        help=(
-            "required MSM7 message; may be repeated "
-            "(1077 is always required)"
-        ),
+        help=("required MSM7 message; may be repeated (1077 is always required)"),
     )
     parser.add_argument(
         "--require-ephemeris",
         action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "require supported broadcast ephemerides; "
-            "disable only for a non-acceptance diagnostic"
+            "require supported broadcast ephemerides; disable only for a non-acceptance diagnostic"
         ),
     )
     parser.add_argument(
@@ -113,11 +104,11 @@ EPOCH_FIELDS = {
 def valid_frame_at(data: bytes, offset: int) -> int | None:
     if offset + 3 > len(data) or data[offset] != 0xD3:
         return None
-    payload_length = int.from_bytes(data[offset + 1:offset + 3], "big") & 0x3FF
+    payload_length = int.from_bytes(data[offset + 1 : offset + 3], "big") & 0x3FF
     frame_length = payload_length + 6
     if offset + frame_length > len(data):
         return None
-    frame = data[offset:offset + frame_length]
+    frame = data[offset : offset + frame_length]
     if crc2bytes(frame[:-3]) != frame[-3:]:
         return None
     return frame_length
@@ -139,18 +130,13 @@ def trim_truncated_final_frame(data: bytes) -> bytes:
         frame_length = valid_frame_at(data, offset)
         if frame_length is None:
             payload_length = (
-                int.from_bytes(data[offset + 1:offset + 3], "big") & 0x3FF
+                int.from_bytes(data[offset + 1 : offset + 3], "big") & 0x3FF
                 if offset + 3 <= len(data)
                 else None
             )
-            if (
-                payload_length is not None
-                and offset + payload_length + 6 > len(data)
-            ):
+            if payload_length is not None and offset + payload_length + 6 > len(data):
                 return data[:offset]
-            raise RTCMParseError(
-                "RTCM3 message invalid - failed CRC"
-            )
+            raise RTCMParseError("RTCM3 message invalid - failed CRC")
         offset += frame_length
     return data[start:]
 
@@ -192,23 +178,16 @@ def read_capture(
                         strict=True,
                     )
                 ):
-                    raise ValueError(
-                        "RTCM 1005 position differs from expected ECEF"
-                    )
+                    raise ValueError("RTCM 1005 position differs from expected ECEF")
             if identity in MSM_IDS:
                 epoch_field = EPOCH_FIELDS[identity]
                 if hasattr(message, epoch_field):
-                    result["epochs"].setdefault(identity, set()).add(
-                        getattr(message, epoch_field)
-                    )
+                    result["epochs"].setdefault(identity, set()).add(getattr(message, epoch_field))
     return result
 
 
 def epoch_spans(epochs: dict[str, set[float]]) -> dict[str, float]:
-    return {
-        identity: (max(values) - min(values)) / 1000.0
-        for identity, values in epochs.items()
-    }
+    return {identity: (max(values) - min(values)) / 1000.0 for identity, values in epochs.items()}
 
 
 def validate_capture(
@@ -228,38 +207,25 @@ def validate_capture(
         raise ValueError("capture is missing RTCM 1005 station position")
     if any(
         abs(actual - expected) > 0.001
-        for actual, expected in zip(
-            parsed["position"], expected_position, strict=True
-        )
+        for actual, expected in zip(parsed["position"], expected_position, strict=True)
     ):
         raise ValueError("RTCM 1005 position differs from expected ECEF")
     missing_msm = required_msm - counts.keys()
     if missing_msm:
         raise ValueError(
-            "capture is missing required MSM messages: "
-            + ",".join(sorted(missing_msm))
+            "capture is missing required MSM messages: " + ",".join(sorted(missing_msm))
         )
     if len(station_ids) != 1:
-        raise ValueError(
-            "capture does not have one common reference station ID"
-        )
+        raise ValueError("capture does not have one common reference station ID")
     for identity in required_msm:
         if len(epochs.get(identity, set())) < 2:
-            raise ValueError(
-                f"capture does not show {identity} epoch progression"
-            )
+            raise ValueError(f"capture does not show {identity} epoch progression")
     spans = epoch_spans(epochs)
-    if minimum_span_s is not None and any(
-        span < minimum_span_s for span in spans.values()
-    ):
-        raise ValueError(
-            f"capture span is shorter than {minimum_span_s} seconds"
-        )
+    if minimum_span_s is not None and any(span < minimum_span_s for span in spans.values()):
+        raise ValueError(f"capture span is shorter than {minimum_span_s} seconds")
     ephemeris = sorted(EPHEMERIS_IDS & counts.keys())
     if require_ephemeris and not ephemeris:
-        raise ValueError(
-            "capture has no supported broadcast ephemeris message"
-        )
+        raise ValueError("capture has no supported broadcast ephemeris message")
     return {
         "messages": sum(counts.values()),
         "station_id": next(iter(station_ids)),
@@ -279,11 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         required = {"1077", *(args.require_msm or [])}
         if args.minimum_span_s <= 0:
             raise ValueError("--minimum-span-s must be positive")
-        minimum_span = (
-            None
-            if args.allow_short_diagnostic
-            else max(0.0, args.minimum_span_s - 1.0)
-        )
+        minimum_span = None if args.allow_short_diagnostic else max(0.0, args.minimum_span_s - 1.0)
         result = validate_capture(
             args.capture,
             expected,

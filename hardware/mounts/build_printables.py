@@ -80,12 +80,7 @@ PARTS = [
     ("camera_tower_cap", "camera_tower", {"tower_part": "cap"}),
     ("camera_tower_backing", "camera_tower", {"tower_part": "backing"}),
     ("enclosure_lid", "enclosure_lid", {}),
-    *[
-        (f"camera_{dispatch}", "camera_mount", {"camera_part": dispatch})
-        for dispatch in (
-            "foot",
-        )
-    ],
+    *[(f"camera_{dispatch}", "camera_mount", {"camera_part": dispatch}) for dispatch in ("foot",)],
     ("camera_pi_housing", "pi_camera_case", {"pi_part": "body"}),
     ("camera_pi_front_cover", "pi_camera_case", {"pi_part": "cover"}),
     ("camera_stereo_housing", "stereo_camera_case", {"case_part": "body"}),

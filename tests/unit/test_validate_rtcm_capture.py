@@ -7,11 +7,7 @@ import pytest
 pytest.importorskip("pyrtcm", reason="optional RTCM validator dependency")
 from pyrtcm import RTCMMessage, RTCMParseError
 
-SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / "scripts"
-    / "validate_rtcm_capture.py"
-)
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "validate_rtcm_capture.py"
 SPEC = importlib.util.spec_from_file_location("validate_rtcm_capture", SCRIPT)
 VALIDATOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VALIDATOR)
@@ -121,9 +117,7 @@ def test_rejects_crc_corruption(tmp_path):
 
 def test_rejects_position_mismatch(tmp_path):
     capture = tmp_path / "capture.rtcm"
-    capture.write_bytes(
-        station(x=POSITION[0] + 0.01) + msm(1000) + msm(2000)
-    )
+    capture.write_bytes(station(x=POSITION[0] + 0.01) + msm(1000) + msm(2000))
 
     with pytest.raises(ValueError, match="position differs"):
         VALIDATOR.validate_capture(capture, POSITION, {"1077"}, False)
@@ -139,9 +133,7 @@ def test_rejects_single_epoch(tmp_path):
 
 def test_rejects_any_mismatched_1005(tmp_path):
     capture = tmp_path / "capture.rtcm"
-    capture.write_bytes(
-        station(x=POSITION[0] + 0.01) + station() + msm(1000) + msm(2000)
-    )
+    capture.write_bytes(station(x=POSITION[0] + 0.01) + station() + msm(1000) + msm(2000))
 
     with pytest.raises(ValueError, match="position differs"):
         VALIDATOR.validate_capture(capture, POSITION, {"1077"}, False)
@@ -198,9 +190,7 @@ def test_cli_rejects_missing_ephemeris_and_short_capture(tmp_path):
     capture.write_bytes(station() + b"".join(msm(tow) for tow in (0, 1000)))
     expected = write_position_record(tmp_path)
 
-    assert VALIDATOR.main(
-        [str(capture), "--expected-position", str(expected)]
-    ) == 1
+    assert VALIDATOR.main([str(capture), "--expected-position", str(expected)]) == 1
 
 
 def test_resynchronizes_after_leading_partial_frame(tmp_path):
@@ -254,12 +244,15 @@ def test_cli_diagnostic_opt_out_is_explicit(tmp_path):
     capture.write_bytes(station() + msm(0) + msm(1000))
     expected = write_position_record(tmp_path)
 
-    assert VALIDATOR.main(
-        [
-            str(capture),
-            "--expected-position",
-            str(expected),
-            "--no-require-ephemeris",
-            "--allow-short-diagnostic",
-        ]
-    ) == 0
+    assert (
+        VALIDATOR.main(
+            [
+                str(capture),
+                "--expected-position",
+                str(expected),
+                "--no-require-ephemeris",
+                "--allow-short-diagnostic",
+            ]
+        )
+        == 0
+    )

@@ -213,14 +213,26 @@ def run(
     # (name, axial shift along x, radial shift)
     cases = [(name, 0.0, shift) for name, shift in radial_cases.items()]
     if axial:
-        cases = [(f"{name}, lid {dx:+.1f} axially", dx, shift)
-                 for dx in (-axial, axial) for name, shift in radial_cases.items()]
+        cases = [
+            (f"{name}, lid {dx:+.1f} axially", dx, shift)
+            for dx in (-axial, axial)
+            for name, shift in radial_cases.items()
+        ]
     label = label or ("coupon" if coupon else "enclosure")
     ok = True
     for name, dx, shift in cases:
         moved = p + [dx, 0.0, 0.0] if dx else p
-        rows = swing(base, base_tree, base_normals, moved, knuckle, axis, shift, degs,
-                     displaced=bool(dx) or shift != (0.0, 0.0))
+        rows = swing(
+            base,
+            base_tree,
+            base_normals,
+            moved,
+            knuckle,
+            axis,
+            shift,
+            degs,
+            displaced=bool(dx) or shift != (0.0, 0.0),
+        )
         deg, pen, where, _ = max(rows, key=lambda r: r[1])
         moving = [r[3] for r in rows if r[0] >= 1.0]
         gap = min(moving) if moving else float("inf")
