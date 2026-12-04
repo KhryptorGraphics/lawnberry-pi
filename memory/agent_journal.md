@@ -937,3 +937,17 @@ Not verified on hardware (none of it):
 
 Open decisions added to `docs/tractor-platform.md`: relay GPIO pins (item 5, rewritten), header
 pin 32 (item 16), I2C1 switched off on the Pi (item 17).
+
+## 2026-12-04 - Goal run: from the merged trunk to a signed-off working mower (Phase 0 preparation)
+
+- Goal prompt: `plan/2026-12-04-completion/GOAL-working-mower.md`. Results log (append-only):
+  `plan/2026-12-04-completion/RESULTS.md`.
+- Phase 0 is the owner decision gate. Prepared `plan/2026-12-04-completion/PHASE0-decision-brief.md`:
+  options, consequences and a recommendation for every decision of steps 0.1-0.5. No decision is
+  taken by it; rulings go to `plan/2026-11-22-alignment/00-decisions.md` when the owner gives them.
+- Step 0.4: the recommended bus and pin plan (I2C3 on GPIO22/23, ToF XSHUT on GPIO17/27, relays on
+  GPIO26/16/20) passes `scripts/check_hardware_pin_conflicts.py` on a scratch copy with no waiver.
+  Nothing in `spec/` or `config/` is changed yet.
+- No device answered over SSH on 2026-12-04 (Pi, Alta, access point). Nothing was deployed.
+- Next: the owner's answers, then step 0.6 (encode them, one test per answer). Phase 1 does not
+  start before that PR is merged.
