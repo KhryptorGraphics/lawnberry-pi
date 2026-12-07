@@ -28,10 +28,10 @@ from one list, `frontend/src/router/nav.ts`.
 | `/teach` | `TeachView` | Teach-and-repeat: drive the mower by hand while the backend records RTK positions, review the shape, save it as the boundary, an exclusion zone or a path job. See "Teach". |
 | `/planning` | `PlanningView` | Jobs, zones, schedules (reminders), finished-run history, the planner's patterns and a weather card. See "Planning". |
 | `/mission-planner` | `MissionPlannerView` | Draw waypoints, save them as a mission, start, pause, resume, abort. See "Missions". |
-| `/ai` | `AIView` | Enable/disable AI, deployed model, inference metrics, datasets (`/api/v2/ai/*`). |
-| `/telemetry` | `TelemetryView` | RTK/GPS diagnostics, IMU calibration, hardware streams; carries the tilt banner. |
+| `/ai` | `AIView` | Enable/disable AI, deployed model, inference metrics (`/api/v2/ai/*`); the detectors card (`/api/v2/ai/detectors` and the `telemetry.detections` topic): the Hailo detector (USB stereo camera's left eye, YOLO26s) and the Alta NPU detector (Pi Camera v2 stream, SSDLite MobileDet), each online, offline, never reported or stale with its age, count, model and the backend's reason; zero detections is shown as neither healthy nor broken, because the backend does not report frame brightness; the Thor card: link state, plan age, safe hold and its reason in words, geofence against the saved map, whether detections go up, and the training-upload queue (`/api/v2/thor/{link,uploads}`, read only). |
+| `/telemetry` | `TelemetryView` | RTK/GPS diagnostics, IMU calibration, hardware streams; carries the tilt banner. The IMU source card (`GET /api/v2/sensors/imu/status`) says real, simulated or no reading and, from the driver's own answer, where the IMU is read: the Sense HAT on the Alta over Ethernet, with its last frame's age, the sender's counters and the reason when nothing arrives. A backend that does not report the source reads "Not reported", with no age. |
 | `/rtk` | `RtkDiagnosticsView` | NTRIP and GPS fix diagnostics (`RtkDiagnosticsPanel`). |
-| `/settings` | `SettingsView` | Units, security level, remote-access choice, map style and the GPS policy. Each field says whether it applies immediately or is stored only, taken from `GET /api/v2/settings/schema`. Fields no backend code reads were removed. |
+| `/settings` | `SettingsView` | Units, security level, remote-access choice, map style and the GPS policy: the mission fix gate's accuracy limit and its hold before a pause, used only once it is saved and on (otherwise `config/limits.yaml` applies), which the tab says in its badge. Each field says whether it applies immediately or is stored only, taken from `GET /api/v2/settings/schema`. Fields no backend code reads were removed. |
 | `/diagnostics` | `DiagnosticsView` | Read only: backend version, commit, uptime, SIM flag, service states, the E-stop latch, recent safety events and the backend's log (level filter, search, load older, follow). |
 | `/docs` | `DocsHubView` | In-app documentation browser. |
 | `/login` | `LoginView` | Still routed and linked as "Sign In"; no route requires it. |
@@ -243,9 +243,9 @@ The operator drives the mower by hand; the page starts and stops the recorder, n
 4. **Save or Discard**, each after a confirmation. A boundary or exclusion is added to the map
    as a new zone (an existing boundary is never replaced; one that overlaps it blocks the save);
    a path becomes a planning job (`kind: taught_path`) that carries its waypoints. Saving starts nothing.
-   **A taught path cannot be run from Planning yet**: `POST /planning/jobs/{id}/start` answers
-   `rejected` for it, and the page says so after saving. The start route has to pass the job's
-   waypoints on (see `08-teach-and-repeat.md`).
+   Planning's Start drives a taught path as that path, through the same gated mission start as
+   any other job (`POST /planning/jobs/{id}/start` passes its waypoints on); a path job whose
+   waypoints are missing, empty or malformed is refused, never mowed as zones.
 
 Everything here was exercised against mocks and SIM only; no track was recorded from a real
 drive.
@@ -300,13 +300,10 @@ missing backend or hardware capability, not a display fault.
 | Skip-if-raining and skip-if-windy are disabled, with the reason | `/planning`, Scheduling, schedule form | The weather service reports temperature, humidity and pressure only. There is no rain, wind or forecast source, and OpenWeather is never called. |
 | "Weather not available" | `/planning`, Scheduling, weather card | No environmental sensor reading. A simulated reading is marked "Simulated". |
 | "A pattern recorded from a manual drive is not available yet" | `/planning`, Patterns card | The coverage planner only generates parallel passes. A drive can be recorded on `/teach` and saved as a boundary, an exclusion or a path job, but it is not a coverage pattern. |
-| "Running a taught path from Planning: not available" | `/teach`, after saving a path | The planning start does not pass a job's waypoints to the mission, so it rejects a taught path. |
 | Pattern "not recorded", distance "not reported" | `/planning`, History | A mission does not store a pattern, and navigation has no per-run distance figure. |
-| No "E-stop cleared" events; few "E-stop triggered" events | `/diagnostics`, safety events | Only two of the stop routes write an audit row, without a reason. Clears are not persisted. Interlock events are held in memory and lost on a restart. |
+| Interlock events only since the last restart | `/diagnostics`, safety events | They come from the safety monitor's in-memory list (the last 100). E-stop latches and clears are audit rows (reason, the entry point, the time, and on a clear how long it was latched) and survive a restart. |
 | Services "Not available" | `/diagnostics`, services | The page reads what the backend already holds and never initialises hardware, so a service that was not started reads unknown. |
-| GPS policy "does not stop a mission" wording | `/settings`, GPS Policy | The monitor only relabels a navigation mode that missions do not read, and only when that mode was set through `POST /api/v2/nav/mode`, which the dashboard never calls. The setting is saved and re-read every second, but it has no effect on a normal mow. |
 | Sharp aerial imagery missing until downloaded; missing in `vite dev` | `/maps`, `/mission-planner` | The USGS live tiles stop at about 2 m per pixel. The 0.3 to 0.6 m NAIP picture is downloaded per area from the Maps page and served by `frontend/server.mjs` only. |
-| Second detection model (Libre Alta NPU) not shown | `/ai` | The backend knows one accelerator (Hailo-8L). The two-model design is an owner requirement that is not built. |
 
 Blade on/off is offered as a control and drives the `blade_pto` relay output, but no contact that
 engages the PTO is designed on the mower (conflict C1 in `tractor-platform.md`). Whether that
@@ -343,7 +340,7 @@ none has been run.
   `GET /api/v2/settings/schema`.
 - Diagnostics: `GET /api/v2/diagnostics/summary`, `GET /api/v2/diagnostics/logs` (fixed file ids
   only; secrets are redacted by the backend).
-- AI/model: `GET /api/v2/ai/{status,metrics,health,datasets}`,
+- AI/model: `GET /api/v2/ai/{status,metrics,health}`, `GET /api/v2/thor/{link,uploads}`,
   `POST /api/v2/ai/{enable,disable,model,metrics/reset}`.
 - Zones: `GET/PUT /api/v2/map/configuration` (the Maps view is the editor of record; Planning
   reads the same zones).

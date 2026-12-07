@@ -1262,3 +1262,28 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   (`reinitialize`) and writes the safe outputs; the latch stays until an operator clears and
   authorises. Tests on the rig5 plant, the real guard and tractor, and a datasheet register file
   (`tests/unit/pca9685_chip.py`). docs/tractor-platform.md, docs/heading-and-fix-rules.md.
+
+## 2026-12-07 - WP10: the operator dashboard says what the backend now does
+
+- GPS policy (Settings): it is the mission fix gate's accuracy limit and hold before a pause, used
+  only once it is saved and on (`nav/fix_limits.py` needs `updated_at`), else `config/limits.yaml`
+  applies; the tab's badge says which, and `_GPS_DETAIL` names both readers. The e2e mock now
+  mirrors the 2 m cap and the backend's effect sentence.
+- /ai has a Thor card (WP9's `/api/v2/thor/link` and `/uploads`): off, config error, not running,
+  safe hold and its reason in words, the geofence against the saved map, the upload queue.
+- Cleanup: `test:ui`, the scaffold spec and the dead Playwright `testIgnore` are gone; a `Window`
+  augmentation types `__TopProgress`, and the unit-system reader walks `unknown` without `any`.
+- docs/operator-dashboard.md: a taught path runs from Planning, E-stop latches and clears are
+  audit rows, the GPS policy row and the AI datasets are gone.
+- IMU source card on /telemetry (`/api/v2/sensors/imu/status`): real, simulated or no reading, where
+  it is read (the Alta's Sense HAT over Ethernet when the stream block is there), the driver's age,
+  its reason and the sender's counters. A backend before #29 answers none of source, detail or
+  stream: the card says "Not reported" and shows no age (its constant 0.0 is not one).
+- Detectors card on /ai (`/api/v2/ai/detectors`, topic `telemetry.detections` for the Alta entry):
+  names each detector's camera and model, and shows offline, never reported, stale and zero
+  detections as the backend reports them. The backend reports no frame brightness, so a black
+  frame at night reads as "no detections", not as healthy or broken.
+- The HaLow panel fields and Check now
+  are in #42; the Pi's `.env` now has HALOW_PEER_ADDR and HALOW_EXPECTED_SSID (backup
+  `.env.bak-20261207-wp10`), effective at the next backend restart.
+
