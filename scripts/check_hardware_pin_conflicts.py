@@ -26,12 +26,19 @@ Values are validated before anything is compared (a wrong value would make a con
 invisible): a header pin is 1..40 and a `gpio` row's pin and GPIO describe the same header pin,
 a relay GPIO is null or a usable header GPIO (2..27; 0/1 are the HAT ID EEPROM), the PCA9685
 channels are unique and 0..15, and its address is a 7-bit address (a missing `address` is the
-board's power-on default 0x40, which is what the driver uses). I2C addresses conflict only on
-the same bus: the registry's devices are on the header bus (REGISTRY_I2C_BUS) and the PCA9685 on
-`pca9685.bus`. config/hardware.yaml `sensors.tof_config` (bus, addresses, XSHUT GPIOs) must
-agree with the registry rows it names, so the registry cannot drift from what the backend
-initialises, and may not name an XSHUT GPIO on a pin with an open known conflict (the backend
-would drive a line another part also uses).
+board's power-on default 0x40, which is what the driver uses).
+
+I2C is checked per bus. `pins.i2c_buses` declares each Linux bus (/dev/i2c-<bus>) by the
+/boot/firmware/config.txt line that makes it, an i2c-gpio overlay line naming the bus and its
+SDA and SCL GPIOs; each of the two must be the bus's own `pins.gpio_used` row
+("I2C bus <n> SDA (i2c-gpio)", "I2C bus <n> SCL (i2c-gpio)"), so the GPIO and header-pin checks
+see the bus's pins. `pins.i2c_addresses` lists the devices on each declared bus, and an address
+conflicts only on its own bus; the PCA9685 sits on `pca9685.bus`, which must be declared too.
+config/hardware.yaml must put each registry device the backend sets up where the registry has
+it (`sensors.tof_config` for the VL53L0X pair, `ina3221`, `bme280`; a key it leaves out is the
+driver's default, bus 1), so the registry cannot drift from what the backend initialises; its
+ToF XSHUT GPIOs must be the registry's rows, and none may be on a pin with an open known
+conflict (the backend would drive a line another part also uses).
 
 Exit codes: 0 = no new conflicts, 1 = conflict(s) or an invalid value found, or a file failed
 to parse.
@@ -50,11 +57,21 @@ HARDWARE_YAML = ROOT / "spec" / "hardware.yaml"
 TRACTOR_YAML = ROOT / "config" / "tractor.yaml"
 HARDWARE_CONFIG_YAML = ROOT / "config" / "hardware.yaml"
 
-# The bus the registry's I2C devices (pins.i2c_addresses) sit on: the 40-pin header's I2C1.
-REGISTRY_I2C_BUS = 1
 # What the PCA9685 driver uses when config/tractor.yaml leaves the key out.
 PCA9685_DEFAULT_ADDRESS = 0x40
 PCA9685_DEFAULT_BUS = 1
+# Where each backend driver looks for its device when config/hardware.yaml does not say: the
+# (bus, address) defaults of vl53l0x_driver.py, ina3221_driver.py and bme280_driver.py.
+DRIVER_DEFAULTS: dict[str, tuple[int, int]] = {
+    "VL53L0X Left": (1, 0x29),
+    "VL53L0X Right": (1, 0x30),
+    "INA3221": (1, 0x40),
+    "BME280": (1, 0x76),
+}
+# The parameters of a config.txt i2c-gpio overlay line, and the ones the registry must set: the
+# overlay's own defaults (SDA GPIO23, SCL GPIO24, a dynamically numbered bus) would be guesses.
+I2C_GPIO_PARAMS = frozenset({"bus", "i2c_gpio_sda", "i2c_gpio_scl", "i2c_gpio_delay_us"})
+I2C_GPIO_REQUIRED = ("bus", "i2c_gpio_sda", "i2c_gpio_scl")
 
 # Raspberry Pi 40-pin header: physical pin -> BCM GPIO (identical on the Pi 4B and the Pi 5).
 HEADER_PIN_TO_GPIO: dict[int, int | None] = {
@@ -110,12 +127,123 @@ def effective_pca9685(tractor: dict[str, Any]) -> tuple[str, int]:
     return address, PCA9685_DEFAULT_BUS if bus is None else bus
 
 
+def i2c_gpio_role(bus: int, line: str) -> str:
+    """The `pins.gpio_used` role of an i2c-gpio bus's SDA or SCL pin."""
+    return f"I2C bus {bus} {line.upper()} (i2c-gpio)"
+
+
+def parse_i2c_gpio_overlay(line: Any) -> dict[str, int] | str:
+    """The parameters of a config.txt `dtoverlay=i2c-gpio,...` line, or why it is not one."""
+    if not isinstance(line, str) or not line.startswith("dtoverlay=i2c-gpio,"):
+        return f"{line!r} is not a 'dtoverlay=i2c-gpio,...' line"
+    params: dict[str, int] = {}
+    for item in line.split(",")[1:]:
+        key, sep, value = item.partition("=")
+        if not sep or key not in I2C_GPIO_PARAMS or key in params or not value.isdigit():
+            return f"{line!r}: {item!r} is not one of {sorted(I2C_GPIO_PARAMS)}=<number>, once"
+        params[key] = int(value)
+    missing = [key for key in I2C_GPIO_REQUIRED if key not in params]
+    if missing:
+        return f"{line!r} does not set {', '.join(missing)}"
+    return params
+
+
+def _validate_i2c_buses(pins: dict[str, Any]) -> list[str]:
+    """Each declared bus is an i2c-gpio overlay line whose SDA and SCL are its own rows."""
+    buses = pins["i2c_buses"]
+    if not isinstance(buses, dict):
+        return ["spec/hardware.yaml pins.i2c_buses: not a mapping of bus number -> {overlay}"]
+    rows = {
+        (row.get("gpio"), row.get("role")) for row in pins["gpio_used"] if isinstance(row, dict)
+    }
+    bus_rows: set[tuple[int, str]] = set()
+    problems: list[str] = []
+    for bus, entry in buses.items():
+        where = f"spec/hardware.yaml pins.i2c_buses.{bus}"
+        if not _is_int(bus) or bus < 0:
+            problems.append(f"{where}: {bus!r} is not a bus number >= 0")
+            continue
+        params = parse_i2c_gpio_overlay(entry.get("overlay") if isinstance(entry, dict) else None)
+        if isinstance(params, str):
+            problems.append(f"{where}.overlay: {params}")
+            continue
+        if params["bus"] != bus:
+            problems.append(f"{where}.overlay makes /dev/i2c-{params['bus']}, not /dev/i2c-{bus}")
+        if params["i2c_gpio_sda"] == params["i2c_gpio_scl"]:
+            problems.append(f"{where}.overlay puts SDA and SCL on the same GPIO")
+        for line in ("sda", "scl"):
+            gpio, role = params[f"i2c_gpio_{line}"], i2c_gpio_role(bus, line)
+            bus_rows.add((gpio, role))
+            if gpio not in USABLE_GPIOS:
+                problems.append(f"{where}.overlay: {line.upper()} GPIO {gpio} is no header GPIO")
+            elif (gpio, role) not in rows:
+                problems.append(
+                    f"{where}.overlay puts {line.upper()} on GPIO {gpio}, but pins.gpio_used has "
+                    f'no {{gpio: {gpio}, role: "{role}"}} row, so no conflict check sees that pin'
+                )
+    for gpio, role in sorted(rows - bus_rows, key=str):
+        if isinstance(role, str) and role.endswith("(i2c-gpio)"):
+            problems.append(
+                f"spec/hardware.yaml pins.gpio_used: {role!r} on GPIO {gpio} is not a pin of a "
+                "pins.i2c_buses overlay line"
+            )
+    return problems
+
+
+def _validate_i2c_addresses(pins: dict[str, Any]) -> list[str]:
+    """Each bus of `pins.i2c_addresses` is declared, and each address 7-bit and one device."""
+    tables = pins["i2c_addresses"]
+    if not isinstance(tables, dict):
+        return ["spec/hardware.yaml pins.i2c_addresses: not a mapping of bus -> {address: device}"]
+    buses = pins["i2c_buses"] if isinstance(pins["i2c_buses"], dict) else {}
+    seen: dict[str, Any] = {}
+    problems: list[str] = []
+    for bus, table in tables.items():
+        where = f"spec/hardware.yaml pins.i2c_addresses.{bus}"
+        if not _is_int(bus) or bus not in buses:
+            problems.append(f"{where}: bus {bus!r} is not declared in pins.i2c_buses")
+        if not isinstance(table, dict) or not table:
+            problems.append(f"{where}: not a mapping of address -> device")
+            continue
+        for addr, device in table.items():
+            try:
+                norm = _normalize_i2c_addr(addr)
+            except ValueError:
+                norm = None
+            if norm is None or not 0x03 <= int(norm, 16) <= 0x77:
+                problems.append(f"{where}: {addr!r} is no 7-bit address")
+            if not isinstance(device, str) or not device.strip():
+                problems.append(f"{where}: {addr!r} names no device")
+            elif device in seen:
+                problems.append(f"{where}: {device!r} is also on bus {seen[device]}")
+            else:
+                seen[device] = bus
+    return problems
+
+
+def registry_i2c_devices(hardware: dict[str, Any]) -> dict[str, tuple[Any, str | None]]:
+    """Device name -> (bus, "0xNN") from `pins.i2c_addresses` (names are unique: validate)."""
+    devices: dict[str, tuple[Any, str | None]] = {}
+    for bus, table in ((hardware.get("pins") or {}).get("i2c_addresses") or {}).items():
+        for addr, device in (table if isinstance(table, dict) else {}).items():
+            try:
+                devices[str(device)] = (bus, _normalize_i2c_addr(addr))
+            except ValueError:
+                devices[str(device)] = (bus, None)
+    return devices
+
+
 def validate(hardware: dict[str, Any], tractor: dict[str, Any]) -> list[str]:
     """Every value that cannot be right; an empty list means the files can be compared."""
     problems: list[str] = []
     pins = hardware.get("pins")
-    if not isinstance(pins, dict) or not pins.get("gpio_used") or not pins.get("i2c_addresses"):
-        return ["spec/hardware.yaml: pins.gpio_used or pins.i2c_addresses is missing or empty"]
+    if not isinstance(pins, dict) or not all(
+        pins.get(key) for key in ("gpio_used", "i2c_buses", "i2c_addresses")
+    ):
+        return [
+            "spec/hardware.yaml: pins.gpio_used, pins.i2c_buses or pins.i2c_addresses is "
+            "missing or empty"
+        ]
 
     for entry in pins["gpio_used"]:
         role = (entry or {}).get("role", "?") if isinstance(entry, dict) else "?"
@@ -133,14 +261,6 @@ def validate(hardware: dict[str, Any], tractor: dict[str, Any]) -> list[str]:
                 f"the row says GPIO {gpio!r}"
             )
 
-    for addr in pins["i2c_addresses"]:
-        try:
-            norm = _normalize_i2c_addr(addr)
-        except ValueError:
-            norm = None
-        if norm is None or not 0x03 <= int(norm, 16) <= 0x77:
-            problems.append(f"spec/hardware.yaml pins.i2c_addresses: {addr!r} is no 7-bit address")
-
     for name, relay in (tractor.get("relays") or {}).items():
         gpio = (relay or {}).get("gpio")
         if gpio is not None and (not _is_int(gpio) or gpio not in USABLE_GPIOS):
@@ -148,6 +268,8 @@ def validate(hardware: dict[str, Any], tractor: dict[str, Any]) -> list[str]:
                 f"config/tractor.yaml relays.{name}.gpio={gpio!r}: must be null or a header "
                 "GPIO 2..27 (0/1 are the HAT ID EEPROM)"
             )
+
+    problems += _validate_i2c_buses(pins) + _validate_i2c_addresses(pins)
 
     seen: dict[int, str] = {}
     for name, actuator in (tractor.get("actuators") or {}).items():
@@ -172,40 +294,80 @@ def validate(hardware: dict[str, Any], tractor: dict[str, Any]) -> list[str]:
     bus = cfg.get("bus", PCA9685_DEFAULT_BUS)
     if not _is_int(bus) or bus < 0:
         problems.append(f"config/tractor.yaml pca9685.bus={bus!r}: must be a bus number >= 0")
+    elif not isinstance(pins["i2c_buses"], dict) or bus not in pins["i2c_buses"]:
+        problems.append(
+            f"config/tractor.yaml pca9685.bus={bus}: spec/hardware.yaml pins.i2c_buses does not "
+            "declare that bus"
+        )
     return problems
 
 
-def cross_check_hardware_config(hardware: dict[str, Any], hwcfg: dict[str, Any]) -> list[str]:
-    """Where config/hardware.yaml `sensors.tof_config` disagrees with the registry rows it names.
+def _value(block: dict[str, Any], key: str, default: Any) -> Any:
+    """A config/hardware.yaml value as the backend reads it: missing or null is the default."""
+    value = block.get(key)
+    return default if value is None else value
 
-    The same block core/config_loader.py hands the backend (``sensors.tof_config``).
+
+def configured_i2c_devices(hwcfg: dict[str, Any]) -> list[tuple[str, str, Any, Any]]:
+    """(device, config/hardware.yaml block, bus, address) for each device the backend sets up.
+
+    The ToF pair and the BME280 are always set up; the INA3221 only when there is an `ina3221`
+    block (top level, or under `power_monitor`). The blocks are the ones core/config_loader.py
+    hands the backend.
     """
-    tof = (hwcfg.get("sensors") or {}).get("tof_config")
-    if not isinstance(tof, dict):
-        return []
+    sensors = hwcfg.get("sensors") if isinstance(hwcfg.get("sensors"), dict) else {}
+    tof = sensors.get("tof_config") if isinstance(sensors.get("tof_config"), dict) else {}
+    placed = []
+    for side in ("left", "right"):
+        device = f"VL53L0X {side.capitalize()}"
+        bus, address = DRIVER_DEFAULTS[device]
+        placed.append(
+            (
+                device,
+                "sensors.tof_config",
+                _value(tof, "bus", bus),
+                _value(tof, f"{side}_address", address),
+            )
+        )
+    power = hwcfg.get("power_monitor")
+    ina = hwcfg.get("ina3221") or (power.get("ina3221") if isinstance(power, dict) else None)
+    blocks = [("INA3221", "ina3221", ina), ("BME280", "bme280", hwcfg.get("bme280") or {})]
+    for device, key, block in blocks:
+        if isinstance(block, dict):
+            bus, address = DRIVER_DEFAULTS[device]
+            placed.append(
+                (device, key, _value(block, "bus", bus), _value(block, "address", address))
+            )
+    return placed
+
+
+def cross_check_hardware_config(hardware: dict[str, Any], hwcfg: dict[str, Any]) -> list[str]:
+    """Where config/hardware.yaml disagrees with the registry about the devices it sets up."""
     pins = hardware.get("pins") or {}
-    addresses = {
-        str(device): _normalize_i2c_addr(addr)
-        for addr, device in (pins.get("i2c_addresses") or {}).items()
-    }
+    devices = registry_i2c_devices(hardware)
+    problems: list[str] = []
+    for device, key, bus, raw in configured_i2c_devices(hwcfg):
+        if device not in devices:
+            continue  # the registry does not list it: nothing to agree with
+        try:
+            address = _normalize_i2c_addr(raw)
+        except (TypeError, ValueError):
+            address = None
+        if (bus, address) != devices[device]:
+            reg_bus, reg_address = devices[device]
+            problems.append(
+                f"config/hardware.yaml {key} puts the {device} at {address or raw!r} on bus "
+                f"{bus!r}, but spec/hardware.yaml pins.i2c_addresses has {device} at "
+                f"{reg_address} on bus {reg_bus}"
+            )
+    sensors = hwcfg.get("sensors") if isinstance(hwcfg.get("sensors"), dict) else {}
+    tof = sensors.get("tof_config")
+    if not isinstance(tof, dict):
+        return problems
     gpios = {row.get("role"): row.get("gpio") for row in pins.get("gpio_used") or []}
     known_pins = {entry.get("pin") for entry in pins.get("known_conflicts") or []}
-    problems: list[str] = []
-    bus = tof.get("bus", REGISTRY_I2C_BUS)
-    if bus != REGISTRY_I2C_BUS:
-        problems.append(
-            f"config/hardware.yaml sensors.tof_config.bus={bus!r}, but the registry's I2C "
-            f"devices are on bus {REGISTRY_I2C_BUS} (REGISTRY_I2C_BUS)"
-        )
     for side in ("left", "right"):
         label = side.capitalize()
-        raw = tof.get(f"{side}_address")
-        if raw is not None and _normalize_i2c_addr(raw) != addresses.get(f"VL53L0X {label}"):
-            problems.append(
-                f"config/hardware.yaml sensors.tof_config.{side}_address={raw!r}, but "
-                f"spec/hardware.yaml pins.i2c_addresses has VL53L0X {label} at "
-                f"{addresses.get(f'VL53L0X {label}')}"
-            )
         xshut = tof.get(f"{side}_shutdown_gpio")
         if xshut is not None and xshut != gpios.get(f"ToF {label} Shutdown"):
             problems.append(
@@ -264,12 +426,12 @@ def collect_i2c_claims(hardware: dict[str, Any], tractor: dict[str, Any]) -> dic
     """Map "bus<N>:0xNN" -> list of "source: role" claims on that address of that bus."""
     claims: dict[str, list[str]] = {}
 
-    for addr, device in (hardware.get("pins", {}).get("i2c_addresses", {}) or {}).items():
-        norm = _normalize_i2c_addr(addr)
-        if norm is None:
-            continue
-        key = i2c_key(REGISTRY_I2C_BUS, norm)
-        claims.setdefault(key, []).append(f"spec/hardware.yaml: {device}")
+    for bus, table in (hardware.get("pins", {}).get("i2c_addresses", {}) or {}).items():
+        for addr, device in (table or {}).items():
+            norm = _normalize_i2c_addr(addr)
+            if norm is None:
+                continue
+            claims.setdefault(i2c_key(bus, norm), []).append(f"spec/hardware.yaml: {device}")
 
     address, bus = effective_pca9685(tractor)
     claims.setdefault(i2c_key(bus, address), []).append("config/tractor.yaml pca9685.address")
@@ -470,41 +632,70 @@ if __name__ == "__main__":
             "starter"
         ]
 
-        # string "0x40" (spec/hardware.yaml style) vs. int 0x40 (YAML tractor style) must collide.
-        i2c_claims = collect_i2c_claims(
-            {"pins": {"i2c_addresses": {"0x40": "INA3221"}}},
-            {"pca9685": {"address": 0x40}},
-        )
-        assert find_conflicts(i2c_claims) == {
-            "bus1:0x40": ["spec/hardware.yaml: INA3221", "config/tractor.yaml pca9685.address"]
-        }
-        # A missing address is the power-on default 0x40; another bus is another address space.
-        ina = {"pins": {"i2c_addresses": {"0x40": "INA3221"}}}
-        assert find_conflicts(collect_i2c_claims(ina, {"pca9685": {"bus": 1}}))
-        assert not find_conflicts(collect_i2c_claims(ina, {"pca9685": {"address": 0x40, "bus": 3}}))
+        # Addresses are per bus: string "0x40" (spec/hardware.yaml style) and int 0x40 (YAML
+        # tractor style) collide on the same bus; a missing address is the power-on default 0x40;
+        # another bus is another address space.
+        ina = {"pins": {"i2c_addresses": {3: {"0x40": "INA3221"}}}}
+        assert find_conflicts(
+            collect_i2c_claims(ina, {"pca9685": {"address": 0x40, "bus": 3}})
+        ) == {"bus3:0x40": ["spec/hardware.yaml: INA3221", "config/tractor.yaml pca9685.address"]}
+        assert find_conflicts(collect_i2c_claims(ina, {"pca9685": {"bus": 3}}))
+        assert not find_conflicts(collect_i2c_claims(ina, {"pca9685": {"address": 0x40, "bus": 1}}))
 
-        # Values that cannot be right are reported before anything is compared.
+        # A bus is declared by its i2c-gpio overlay line, whose SDA and SCL are its own rows.
+        overlay = "dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23"
+        assert parse_i2c_gpio_overlay(overlay) == {"bus": 3, "i2c_gpio_sda": 22, "i2c_gpio_scl": 23}
+        for line in ("dtoverlay=i2c-gpio,bus=3", "dtparam=i2c_arm=on", overlay + ",bus=4"):
+            assert isinstance(parse_i2c_gpio_overlay(line), str), line
+        bus_rows = [
+            {"pin": 15, "gpio": 22, "role": "I2C bus 3 SDA (i2c-gpio)"},
+            {"pin": 16, "gpio": 23, "role": "I2C bus 3 SCL (i2c-gpio)"},
+        ]
         good = {
             "pins": {
-                "gpio_used": [{"pin": 29, "gpio": 5, "role": "R"}, {"pin": 33, "rxd": 4}],
-                "i2c_addresses": {"0x40": "INA3221"},
+                "gpio_used": [
+                    {"pin": 29, "gpio": 5, "role": "R"},
+                    {"pin": 33, "rxd": 4},
+                    *bus_rows,
+                ],
+                "i2c_buses": {3: {"overlay": overlay}},
+                "i2c_addresses": {3: {"0x40": "INA3221"}},
             }
         }
-        assert validate(good, {"relays": {"s": {"gpio": None}}, "pca9685": {"address": 0x41}}) == []
-        wrong_pin = {"pins": {**good["pins"], "gpio_used": [{"pin": 29, "gpio": 6, "role": "R"}]}}
-        assert validate(wrong_pin, {})
-        assert validate(good, {"relays": {"s": {"gpio": 1}}})  # HAT ID EEPROM
-        assert validate(good, {"relays": {"s": {"gpio": True}}})
+
+        def _pins(**changes: Any) -> dict[str, Any]:
+            return {"pins": {**good["pins"], **changes}}
+
+        # Values that cannot be right are reported before anything is compared.
+        ok = {"relays": {"s": {"gpio": None}}, "pca9685": {"address": 0x41, "bus": 3}}
+        assert validate(good, ok) == []
+        assert validate(_pins(gpio_used=[{"pin": 29, "gpio": 6, "role": "R"}, *bus_rows]), ok)
+        assert validate(_pins(gpio_used=[{"pin": 29, "gpio": 5, "role": "R"}, bus_rows[0]]), ok)
+        assert validate(_pins(i2c_buses={3: {"overlay": overlay.replace("bus=3", "bus=4")}}), ok)
+        assert validate(_pins(i2c_buses={3: {"overlay": "dtparam=i2c_arm=on"}}), ok)
+        assert validate(_pins(i2c_addresses={1: {"0x40": "INA3221"}}), ok)  # bus 1 undeclared
+        assert validate(_pins(i2c_addresses={3: {"0x40": "INA3221", "0x41": "INA3221"}}), ok)
+        assert validate(good, {**ok, "pca9685": {"address": 0x41, "bus": 1}})  # undeclared bus
+        assert validate(good, {**ok, "pca9685": {"address": 0x41}})  # no bus: the driver's 1
+        assert validate(good, {**ok, "relays": {"s": {"gpio": 1}}})  # HAT ID EEPROM
+        assert validate(good, {**ok, "relays": {"s": {"gpio": True}}})
         both = {"a": {"channel": 1}, "b": {"channel": 1}}
-        assert validate(good, {"actuators": both})
-        assert validate(good, {"actuators": {"a": {"channel": 16}}})
-        assert validate(good, {"pca9685": {"address": 0x80}})
-        assert validate({"pins": {}}, {})  # an empty registry never passes
-        tof_rows = {"pins": {"i2c_addresses": {"0x29": "VL53L0X Left"}, "gpio_used": []}}
-        left = {"sensors": {"tof_config": {"left_address": 0x29}}}
+        assert validate(good, {**ok, "actuators": both})
+        assert validate(good, {**ok, "actuators": {"a": {"channel": 16}}})
+        assert validate(good, {**ok, "pca9685": {"address": 0x80, "bus": 3}})
+        assert validate({"pins": {}}, ok)  # an empty registry never passes
+
+        # config/hardware.yaml puts each device the backend sets up where the registry has it;
+        # a key it leaves out is the driver's default (bus 1).
+        tof_rows = {"pins": {"i2c_addresses": {3: {"0x29": "VL53L0X Left"}}, "gpio_used": []}}
+        left = {"sensors": {"tof_config": {"bus": 3, "left_address": 0x29}}}
         assert cross_check_hardware_config(tof_rows, left) == []
         left["sensors"]["tof_config"]["left_address"] = 0x2A
         assert cross_check_hardware_config(tof_rows, left)
+        assert cross_check_hardware_config(tof_rows, {"sensors": {"tof_config": {}}})
+        bme_rows = {"pins": {"i2c_addresses": {3: {"0x76": "BME280"}}}}
+        assert cross_check_hardware_config(bme_rows, {"bme280": {"bus": 3}}) == []
+        assert cross_check_hardware_config(bme_rows, {})  # no block: the driver's bus 1
         print("self-test OK")
         sys.exit(0)
 

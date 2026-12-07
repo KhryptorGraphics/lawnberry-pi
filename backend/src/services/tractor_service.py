@@ -160,6 +160,8 @@ class TractorControlService(TractorStopMixin, TractorSupervisionMixin, TractorAt
         self._pca9685 = PCA9685Driver(dict(s.pca9685))
         # The servo board's bus (config/tractor.yaml pca9685.bus); checked in initialize().
         self.servo_bus = int(s.pca9685.get("bus", 1))
+        # Why the servo board cannot be reached over I2C (the bus is not enabled on this
+        # computer, or nothing answers at its address on it); None when it can, and in simulation.
         self.i2c_fault: str | None = None
 
         # PCA9685 channels are 0-indexed.
@@ -367,7 +369,11 @@ class TractorControlService(TractorStopMixin, TractorSupervisionMixin, TractorAt
     async def initialize(self) -> None:
         # Bring the PCA9685 up first so the parking commands below actually reach it.
         await self._pca9685.initialize()
-        self.i2c_fault = i2c_bus_fault(self.servo_bus)
+        # The bus first (a clearer cause than the driver's OSError); then a board that does not
+        # answer on a bus that exists. A test double for the driver has no reason to give.
+        self.i2c_fault = i2c_bus_fault(self.servo_bus) or getattr(
+            self._pca9685, "unavailable_reason", None
+        )
         if self.i2c_fault:
             logger.error("Tractor servo board unreachable: %s", self.i2c_fault)
         # Park everything safely: levers centered, throttle idle, blade off.

@@ -156,20 +156,28 @@ tractor:
       - blade_pto
   pca9685:
     bus: "I2C"
-    address: 0x41  # The Pi's board. 0x40 (the board default) collides with INA3221 in
-                    # i2c_addresses below, so the A0 jumper must be bridged to reach 0x41.
+    address: 0x41  # The Pi's board, on I2C bus 3 (config/tractor.yaml pca9685.bus; the software
+                    # bus in pins.i2c_buses below). 0x40 (the board default) collides with the
+                    # INA3221 on the same bus, so the A0 jumper must be bridged to reach 0x41.
                     # Verified conflict-free by scripts/check_hardware_pin_conflicts.py
                     # against config/tractor.yaml.
   constraints:
     - "config/tractor.yaml relays.*.gpio MUST NOT collide with any pins.gpio_used[].gpio entry below (the HaLow card's pins included)."
     - "No header pin in pins.gpio_used may carry two roles, except a pair listed in pins.known_conflicts with the open decision it waits on."
-    - "config/tractor.yaml pca9685.address (once set) MUST NOT collide with any key in i2c_addresses below, and MUST NOT be 0x40."
+    - "config/tractor.yaml pca9685.bus MUST be a bus declared in pins.i2c_buses below, and pca9685.address MUST NOT collide with any address listed on that bus in pins.i2c_addresses below (0x40 is the INA3221's)."
     - "Enforced by scripts/check_hardware_pin_conflicts.py, wired into .github/workflows/hardware-guard.yml."
 
 pins:
   gpio_used:
-    - { pin: 15, gpio: 22, role: "ToF Left Shutdown" }
-    - { pin: 16, gpio: 23, role: "ToF Right Shutdown" }
+    # Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus, because the
+    # header's I2C1 stays off (GPIO3, its SCL, is the HaLow card's WAKE). GPIO22 and GPIO23 make
+    # /dev/i2c-3 (pins.i2c_buses below; chosen 2026-12-07).
+    - { pin: 15, gpio: 22, role: "I2C bus 3 SDA (i2c-gpio)" }
+    - { pin: 16, gpio: 23, role: "I2C bus 3 SCL (i2c-gpio)" }
+    # The VL53L0X XSHUT lines moved here from GPIO22/23 when the bus took those pins. Nothing is
+    # wired to them yet: config/hardware.yaml names them in comments until the ToF pair is fitted.
+    - { pin: 11, gpio: 17, role: "ToF Left Shutdown" }
+    - { pin: 13, gpio: 27, role: "ToF Right Shutdown" }
     # The two ToF interrupt rows (pin 31 / GPIO6, pin 32 / GPIO12) were removed by owner ruling
     # R24 (plan/2026-11-22-alignment/00-decisions.md): no driver used them, and pin 32 now has
     # one role, the BNO085's TXD4 (Pi 5 uart4-pi5: TXD4 on GPIO12, RXD4 on GPIO13).
@@ -202,19 +210,27 @@ pins:
   # (2026-12-07): the Pi 5 keeps the HaLow card's pins, the Alta carries the HAT.
   known_conflicts: []
 
+  # The Pi's I2C buses, by Linux number (/dev/i2c-<bus>), each with the line in
+  # /boot/firmware/config.txt that makes it (docs/deployment-guide.md, "Software I2C bus").
+  # scripts/check_hardware_pin_conflicts.py parses the line: its SDA and SCL GPIOs must be the
+  # bus's own rows in gpio_used above, so no relay or other role can take them unnoticed.
+  # The header's I2C1 (bus 1) is not listed: the deployed Pi has dtparam=i2c_arm=off.
+  i2c_buses:
+    3: { overlay: "dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23" }
+
+  # The devices on each bus of i2c_buses (an address conflicts only on its own bus).
+  # config/hardware.yaml must put each device the backend sets up on the bus and address listed
+  # here (sensors.tof_config, ina3221, bme280), and the PCA9685 of config/tractor.yaml sits on
+  # pca9685.bus. The SSD1306 has no driver in the backend; it is listed so nothing else takes
+  # its address. The Sense HAT's addresses (0x1C, 0x46, 0x5C, 0x5F, 0x6A) are on the Libre
+  # Alta's bus 1 since 2026-12-07, not on this board.
   i2c_addresses:
-    "0x29": "VL53L0X Left"
-    "0x30": "VL53L0X Right"
-    "0x3C": "SSD1306 OLED"
-    "0x40": "INA3221"
-    "0x76": "BME280"
-    # The Sense HAT's own addresses (0x6A, 0x1C, 0x5C, 0x5F, 0x46) are on the Alta's bus 1 since
-    # 2026-12-07; they are not on this board, so they are not listed here.
-    "0x1C": "Sense HAT LSM9DS1 magnetometer"
-    "0x46": "Sense HAT LED matrix and joystick controller (ATtiny88)"
-    "0x5C": "Sense HAT LPS25H pressure"
-    "0x5F": "Sense HAT HTS221 humidity"
-    "0x6A": "Sense HAT LSM9DS1 accelerometer and gyroscope"
+    3:
+      "0x29": "VL53L0X Left"
+      "0x30": "VL53L0X Right"
+      "0x3C": "SSD1306 OLED"
+      "0x40": "INA3221"
+      "0x76": "BME280"
 
   serial_uart_used:
     - { uart: "UART0", role: "GPS", preferred_baud: 115200 }

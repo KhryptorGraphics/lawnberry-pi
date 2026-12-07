@@ -434,3 +434,13 @@ a transcript or this file.
 | PTO pin | `relays.blade_pto.gpio: 26` (R23); `check_hardware_pin_conflicts.py` passes with both pins in `spec/hardware.yaml`… (pending, WP8.7). |
 | Tests | backend unit + contract suites and the front end's 757 unit tests pass; `vue-tsc --build` clean; ruff check/format clean. |
 | Not done | The constitution amendment (WP12, one amendment for every changed MUST) and the acceptance criteria' bench measurements, which need the mower. |
+
+## WP8.8: software I2C bus (R22), Pi 5 check, 2026-12-07 11:01 UTC (read only; config.txt untouched)
+
+| Item | Result |
+|---|---|
+| `ls /dev/i2c-*` on the Pi 5 | `/dev/i2c-11`, `/dev/i2c-13`, `/dev/i2c-14` only (`i2cdetect -l`: a DesignWare adapter and two `107d5082x0.i2c` adapters). No `/dev/i2c-1` (the Sense HAT left) and no `/dev/i2c-3`. |
+| config.txt | `dtparam=i2c_arm=off`; no `i2c-gpio` line. `/boot/firmware/overlays/i2c-gpio.dtbo` exists; its README: params `i2c_gpio_sda`, `i2c_gpio_scl`, `bus` (non-zero preferred bus number), clock delay default 2 us = about 100 kHz. |
+| GPIO22, GPIO23, GPIO17, GPIO27 (and GPIO2/3) | `gpioinfo` (libgpiod 1.6.3, gpiochip0 = pinctrl-rp1): all `unused input`; RP1 `pinmux-pins`: `(MUX UNCLAIMED) (GPIO UNCLAIMED)`. Free. (`pinctrl` is not installed; the RP1 debugfs gave the same answer.) |
+| Registry | `python3 scripts/check_hardware_pin_conflicts.py` exits 0 (and `--self-test`); GPIO 26 (PTO) and 20 (engine kill) of #34 do not collide with 22/23/17/27. |
+| Not done | The `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line is not in config.txt and the Pi was not rebooted (WP12). No I2C device is connected, so nothing was probed on bus 3; pull-ups on GPIO22/23 are not measured. The carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route the PCA9685 to header pins 3/5. |

@@ -180,7 +180,7 @@ frames on the Pi that runs the mower), and at most 4 run at once.
 `components/ui/NotAvailable.vue` is the one treatment for everything the system cannot read,
 cannot do or is only simulating: a tag in words (Not available, Not wired, Not configured, Not
 fitted, Simulated), what is missing, the reason, and "What to do". The reason is the backend's
-own sentence wherever it sends one (a relay with no GPIO pin assigned, "I2C bus 1 is not enabled
+own sentence wherever it sends one (a relay with no GPIO pin assigned, "I2C bus 3 is not enabled
 on this computer", the weather reason, a HaLow detail, a coverage pattern's reason), shown as
 sent. It is used on `/controllers` (link not configured, bench-test transport, relays, steering
 source, HaLow, power channels), the Dashboard (battery, engine-run sensor, engine-kill output),

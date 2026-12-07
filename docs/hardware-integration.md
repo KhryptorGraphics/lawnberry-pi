@@ -21,24 +21,23 @@ Safety:
 - Software interlocks: tilt, watchdog and the interlocks in `tractor-platform.md`.
 
 ### Time-of-Flight Sensors (VL53L0X x2)
-- I2C Bus 1: SDA (GPIO 2), SCL (GPIO 3). On the deployed Pi 5, `config.txt` switches I2C1 off
-  (`dtparam=i2c_arm=off`) because GPIO 3 is the HaLow card's WAKE line, but the Sense HAT fitted
-  on 2026-12-04 turns it back on through its overlay. No ToF sensor, BME280, INA3221 or PCA9685
-  answered there. The owner chose a software I2C bus (`i2c-gpio`) on two free pins for these
-  devices; the pins are not named yet (`tractor-platform.md`, open decisions 17 and 18).
+- I2C bus 3 (`/dev/i2c-3`), a software `i2c-gpio` bus on GPIO 22 (SDA, header pin 15) and GPIO 23
+  (SCL, header pin 16), owner ruling R22; the `dtoverlay` line is in `deployment-guide.md`,
+  "Software I2C bus". The header's I2C1 stays off on the deployed Pi 5 (`dtparam=i2c_arm=off`,
+  because GPIO 3 is the HaLow card's WAKE line). Nothing is connected to the bus yet.
 - Left Sensor Address: 0x29
 - Right Sensor Address: 0x30
-- Optional shutdown pins (the shipped `config/hardware.yaml` names none):
-  - ToF Left Shutdown: GPIO 22
-  - ToF Right Shutdown: GPIO 23, which is also the Sense HAT's joystick interrupt (open
-    decision 18)
+- Optional shutdown pins (the shipped `config/hardware.yaml` names none until the ToF pair is
+  fitted; they are commented there):
+  - ToF Left Shutdown: GPIO 17 (header pin 11)
+  - ToF Right Shutdown: GPIO 27 (header pin 13)
 - No interrupt pins: no driver used them, and ruling R24 removed them from `spec/hardware.yaml`.
 
 Driver behavior (backend/src/drivers/sensors/vl53l0x_driver.py):
 - Uses Python VL53L0X bindings if present (modules: `VL53L0X` or `vl53l0x`).
 - Falls back to previous reading if hardware access errors occur.
 - Honors environment overrides:
-  - TOF_BUS (default 1)
+  - TOF_BUS (default 1; the shipped `sensors.tof_config.bus` is 3 and wins over it)
   - TOF_LEFT_ADDR (default 0x29)
   - TOF_RIGHT_ADDR (default 0x30)
   - TOF_RANGING_MODE (short|better_accuracy|best_accuracy|long_range|high_speed; default better_accuracy)
@@ -46,15 +45,15 @@ Driver behavior (backend/src/drivers/sensors/vl53l0x_driver.py):
 
 Verification steps:
 1. Ensure SIM_MODE=0 in the systemd unit or shell.
-2. `sudo i2cdetect -y 1` should show 0x29 and 0x30.
+2. `sudo i2cdetect -y -r 3` should show 0x29 and 0x30.
 3. Start the backend and open the dashboard; the ToF tiles should update with live distances.
 4. If no readings appear, check journal logs for `vl53l0x` messages and verify the Python binding is installed.
 
 ### Environmental Sensor (BME280)
-- I2C Bus 1: Address 0x76
+- I2C bus 3: Address 0x76 (`bme280.bus`, `bme280.address` in `config/hardware.yaml`)
 
 ### Power Monitor (INA3221)
-- I2C Bus 1: Address 0x40
+- I2C bus 3: Address 0x40 (`ina3221.bus`, `ina3221.address` in `config/hardware.yaml`)
 - Channel mapping per spec:
   - CH1: Unused
   - CH2: Unused
@@ -124,8 +123,9 @@ is designed for the Alta's PCA9685, and the starter and blade are relays. See
 ## I2C Verification
 ```bash
 sudo apt install -y i2c-tools
-sudo i2cdetect -y 1
-# Expect addresses: 0x29 (VL53L0X Left), 0x30 (VL53L0X Right), 0x76 (BME280), 0x40 (INA3221)
+sudo i2cdetect -y -r 3
+# Expect addresses: 0x29 (VL53L0X Left), 0x30 (VL53L0X Right), 0x76 (BME280), 0x40 (INA3221),
+# 0x41 (PCA9685); none while the boards are not connected
 ```
 
 ## Emergency Stop Wiring

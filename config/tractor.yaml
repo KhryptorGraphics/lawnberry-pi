@@ -16,13 +16,15 @@ pca9685:
   # INA3221 power monitor already on the bus at 0x40 (spec/hardware.yaml).
   # 0x41 is reached by bridging the board's A0 solder-jumper.
   address: 0x41
-  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on. The deployed Pi 5 has
-  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), but its Sense HAT's
-  # overlay turns bus 1 back on, and no servo board answered there (2026-12-04). Where the
-  # bus does not exist the backend reports "I2C bus 1 is not enabled on this computer" and
-  # refuses lever and throttle commands. The owner chose a software I2C bus (ruling R22, pins
-  # not named yet): docs/tractor-platform.md, open decisions 17 and 18.
-  bus: 1
+  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on: bus 3, the software I2C
+  # bus of owner ruling R22 on GPIO22 (SDA, header pin 15) and GPIO23 (SCL, header pin 16).
+  # The header's I2C1 stays off on the deployed Pi 5 (dtparam=i2c_arm=off: GPIO3 = SCL1 is the
+  # HaLow card's WAKE line). The bus exists once /boot/firmware/config.txt carries
+  # dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23 (docs/deployment-guide.md,
+  # "Software I2C bus"); until then the backend reports "I2C bus 3 is not enabled on this
+  # computer", and with the bus but no board answering at the address it reports that, and
+  # refuses lever and throttle commands either way (the servo_bus interlock).
+  bus: 3
   frequency_hz: 50
 
 # Stop writes (SIM-validated only; tune on the machine).

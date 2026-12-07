@@ -358,14 +358,15 @@ class ToFSensorInterface:
 class EnvironmentalSensorInterface:
     """BME280 environmental sensor interface"""
 
-    def __init__(self, coordinator: SensorCoordinator):
+    def __init__(self, coordinator: SensorCoordinator, driver_config: dict[str, Any] | None = None):
         self.coordinator = coordinator
         self.last_reading: EnvironmentalReading | None = None
         self.status = SensorStatus.OFFLINE
         try:
             from ..drivers.sensors.bme280_driver import BME280Driver  # type: ignore
 
-            self._driver = BME280Driver({})
+            # Its bus and address (config/hardware.yaml `bme280`); the driver's defaults otherwise.
+            self._driver = BME280Driver(dict(driver_config or {}))
         except Exception:  # pragma: no cover
             self._driver = None
 
@@ -644,6 +645,7 @@ class SensorManager:
         power_config: dict | None = None,
         stereo_config: dict | None = None,
         imu_config: dict | None = None,
+        env_config: dict | None = None,
     ):
         self.coordinator = SensorCoordinator()
 
@@ -651,7 +653,9 @@ class SensorManager:
         self.gps = GPSSensorInterface(gps_mode, self.coordinator)
         self.imu = IMUSensorInterface(self.coordinator, imu_config=imu_config)
         self.tof = ToFSensorInterface(self.coordinator, tof_config=tof_config)
-        self.environmental = EnvironmentalSensorInterface(self.coordinator)
+        self.environmental = EnvironmentalSensorInterface(
+            self.coordinator, driver_config=env_config
+        )
         self.power = PowerSensorInterface(self.coordinator, driver_config=power_config)
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
 

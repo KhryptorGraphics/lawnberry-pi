@@ -30,7 +30,7 @@ from ...core.simulation import is_simulation_mode
 from ..base import HardwareDriver, open_gpiochip
 
 # Shared singletons for Adafruit backend and GPIO control
-_adafruit_i2c = None
+_adafruit_i2c: dict[int, Any] = {}  # Linux I2C bus number -> its CircuitPython I2C object
 _gpio_provider = None  # one of ('lgpio','periphery','rpi_gpio', None)
 _pair_initialized = False
 
@@ -274,17 +274,44 @@ def _gpio_set(pin: int, value: int) -> None:
         GPIO.output(pin, GPIO.HIGH if value else GPIO.LOW)
 
 
+def _adafruit_bus(bus: int) -> Any:
+    """The CircuitPython I2C object for Linux I2C bus ``bus`` (/dev/i2c-<bus>), opened once.
+
+    Blinka's ``busio.I2C(board.SCL, board.SDA)`` can only open the header's I2C1, while the
+    sensors may sit on another bus (the Pi's software bus 3, owner ruling R22). This opens the
+    bus by its number the way Adafruit's ``adafruit_extended_bus.ExtendedI2C`` does: Blinka's
+    own Linux I2C class inside a ``busio.I2C``, which the VL53L0X library uses unchanged. A bus
+    that does not exist raises (Blinka: "I2C Bus #<n> not found").
+    """
+    i2c = _adafruit_i2c.get(bus)
+    if i2c is None:
+        import threading
+
+        import busio  # type: ignore
+        from adafruit_blinka.microcontroller.generic_linux.i2c import (  # type: ignore
+            I2C as LinuxI2C,
+        )
+
+        class _BusI2C(busio.I2C):
+            def __init__(self, bus_id: int) -> None:  # busio.I2C takes pins, not a bus number
+                self._i2c = LinuxI2C(bus_id, mode=LinuxI2C.MASTER)
+                self._lock = threading.RLock()
+
+        i2c = _adafruit_i2c[bus] = _BusI2C(bus)
+    return i2c
+
+
 async def _try_pair_init_adafruit(
-    left_gpio: int | None, right_gpio: int | None, right_addr: int
+    left_gpio: int | None, right_gpio: int | None, right_addr: int, bus: int
 ) -> bool:
-    """Initialize both sensors with unique addresses using XSHUT pins.
+    """Initialize both sensors on I2C bus ``bus`` with unique addresses using XSHUT pins.
 
     Sequence (addresses reset at power-on):
       - Pull both XSHUT low
       - Bring RIGHT high, create sensor at 0x29, set address to right_addr (e.g., 0x30)
       - Bring LEFT high (stays at default 0x29)
     """
-    global _pair_initialized, _adafruit_i2c
+    global _pair_initialized
     if _pair_initialized:
         return True
     if left_gpio is None or right_gpio is None:
@@ -301,13 +328,9 @@ async def _try_pair_init_adafruit(
     time.sleep(0.02)
     try:
         import adafruit_vl53l0x  # type: ignore
-        import board  # type: ignore
-        import busio  # type: ignore
 
-        if _adafruit_i2c is None:
-            _adafruit_i2c = busio.I2C(board.SCL, board.SDA)
         # Create sensor at default 0x29 and change address
-        sensor = adafruit_vl53l0x.VL53L0X(_adafruit_i2c)
+        sensor = adafruit_vl53l0x.VL53L0X(_adafruit_bus(bus))
         # Adafruit API provides set_address(new_addr)
         sensor.set_address(right_addr)
         # Optional timing budget tune if supported
@@ -332,29 +355,27 @@ async def _try_pair_init_adafruit(
 
 
 async def ensure_pair_addressing(
-    left_gpio: int | None, right_gpio: int | None, right_addr: int = 0x30
+    left_gpio: int | None, right_gpio: int | None, right_addr: int = 0x30, *, bus: int
 ) -> bool:
-    """Public helper to set up dual VL53L0X sensors with unique addresses via XSHUT.
+    """Public helper to set up dual VL53L0X sensors on I2C bus ``bus`` with unique addresses
+    via XSHUT.
 
     Returns True if addressing sequence executed (or already initialized), False otherwise.
     Safe to call multiple times.
     """
-    return await _try_pair_init_adafruit(left_gpio, right_gpio, right_addr)
+    return await _try_pair_init_adafruit(left_gpio, right_gpio, right_addr, bus)
 
 
-async def _try_prepare_adafruit_instance(address: int) -> tuple[object | None, str | None]:
-    """Create Adafruit VL53L0X instance bound to a specific address."""
-    global _adafruit_i2c
+async def _try_prepare_adafruit_instance(
+    address: int, bus: int
+) -> tuple[object | None, str | None]:
+    """Create an Adafruit VL53L0X instance at ``address`` on I2C bus ``bus``."""
     try:
         import adafruit_vl53l0x  # type: ignore
-        import board  # type: ignore
-        import busio  # type: ignore
     except Exception:
         return None, None
     try:
-        if _adafruit_i2c is None:
-            _adafruit_i2c = busio.I2C(board.SCL, board.SDA)
-        sensor = adafruit_vl53l0x.VL53L0X(_adafruit_i2c, address=address)
+        sensor = adafruit_vl53l0x.VL53L0X(_adafruit_bus(bus), address=address)
         # Apply timing budget if provided via env
         try:
             tb_env = os.environ.get("TOF_TIMING_BUDGET_US")
@@ -428,7 +449,7 @@ async def _try_init_pololu_like(self: VL53L0XDriver) -> None:
 
 async def _try_init_adafruit(self: VL53L0XDriver) -> bool:
     # If Adafruit library not available, skip
-    sensor, backend = await _try_prepare_adafruit_instance(self._i2c_address)
+    sensor, backend = await _try_prepare_adafruit_instance(self._i2c_address, self._i2c_bus)
     if sensor is None:
         # If XSHUT pins exist, attempt pair init then try again
         # Prefer env, fall back to instance-configured shutdown pin for this side
@@ -449,9 +470,12 @@ async def _try_init_adafruit(self: VL53L0XDriver) -> bool:
         except Exception:
             rpin = self._xshut_gpio if self.sensor_side == "right" else None
         if await _try_pair_init_adafruit(
-            lpin, rpin, right_addr=int(os.environ.get("TOF_RIGHT_ADDR", "0x30"), 0)
+            lpin,
+            rpin,
+            right_addr=int(os.environ.get("TOF_RIGHT_ADDR", "0x30"), 0),
+            bus=self._i2c_bus,
         ):
-            sensor, backend = await _try_prepare_adafruit_instance(self._i2c_address)
+            sensor, backend = await _try_prepare_adafruit_instance(self._i2c_address, self._i2c_bus)
         else:
             return False
 

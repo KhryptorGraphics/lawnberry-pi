@@ -1,4 +1,4 @@
-"""Pydantic models for config/hardware.yaml: GPS, IMU, INA3221 and ToF sensor settings."""
+"""Pydantic models for config/hardware.yaml: GPS, IMU, ToF, INA3221 and BME280 settings."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class Ina3221Config(BaseModel):
     address: int | None = Field(default=None, description="I2C address override for INA3221")
-    bus: int | None = Field(default=None, description="I2C bus override for INA3221")
+    bus: int | None = Field(default=None, ge=0, description="I2C bus override for INA3221")
     shunt_ohms_ch2: float | None = Field(
         default=None, description="Override shunt resistance for channel 2"
     )
@@ -22,6 +22,14 @@ class Ina3221Config(BaseModel):
     shunt_spec_ch3: str | None = Field(
         default=None, description="Channel 3 shunt spec, e.g. '50A/75mV'"
     )
+
+
+class Bme280Config(BaseModel):
+    """The `bme280` block: where the environmental sensor answers (the driver's own defaults,
+    bus 1 and 0x76, apply to a key left out)."""
+
+    address: int | None = Field(default=None, ge=0x03, le=0x77, description="I2C address")
+    bus: int | None = Field(default=None, ge=0, description="Linux I2C bus (/dev/i2c-<bus>)")
 
 
 class GPSType(StrEnum):
@@ -70,6 +78,8 @@ class HardwareConfig(BaseModel):
     tof_config: ToFConfig | None = Field(default=None)
     # Optional INA3221 configuration overrides (ina3221 block in hardware.yaml)
     ina3221_config: Ina3221Config | None = Field(default=None)
+    # Optional BME280 placement (bme280 block in hardware.yaml)
+    bme280_config: Bme280Config | None = Field(default=None)
 
     @field_validator("gps_ntrip_enabled")
     @classmethod
@@ -83,7 +93,7 @@ class HardwareConfig(BaseModel):
 
 
 class ToFConfig(BaseModel):
-    bus: int | None = Field(default=1)
+    bus: int | None = Field(default=1, ge=0)
     left_address: int | None = Field(default=0x29)
     right_address: int | None = Field(default=0x30)
     ranging_mode: str | None = Field(default="better_accuracy")
