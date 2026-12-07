@@ -11,6 +11,8 @@ import type {
   StarterReply,
   IMUCalibrationResult,
   IMUCalibrationStatus,
+  AttestationInfo,
+  AttestationAccepted,
 } from '@/types/control'
 
 const CLIENT_ID_STORAGE_KEY = 'lawnberry-client-id'
@@ -335,6 +337,24 @@ export async function tractorStopEngine(): Promise<TractorActuatorResponse> {
 export async function tractorAuthorize(authorized: boolean): Promise<TractorAuthResult> {
   const path = authorized ? '/api/v2/tractor/authorize' : '/api/v2/tractor/revoke'
   return (await apiService.post<TractorAuthResult>(path, {})).data
+}
+
+// --- Operator attestation (owner ruling R17) ---------------------------------
+// The sentence is the backend's: the client shows what GET serves and posts it back
+// unchanged with the distance the operator typed. There is no copy of the wording here.
+export const ATTEST_ENDPOINT = '/api/v2/tractor/attest'
+
+export async function getAttestation(): Promise<AttestationInfo> {
+  return (await apiService.get<AttestationInfo>(ATTEST_ENDPOINT)).data
+}
+
+/**
+ * 409 with `detail` when refused: the clear distance is not set ("attestation distance not
+ * set"), the E-stop is latched, the wording changed, or the distance is not the one in it.
+ */
+export async function postAttestation(sentence: string, distanceM: number): Promise<AttestationAccepted> {
+  return (await apiService.post<AttestationAccepted>(ATTEST_ENDPOINT, { sentence, distance_m: distanceM }))
+    .data
 }
 
 // --- Press-and-hold starter (owner decision D6) -----------------------------

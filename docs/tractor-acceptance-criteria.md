@@ -162,12 +162,28 @@ neutral and idles the throttle. The engine keeps idling (D5).
 
 ## 6. Operator-attestation gate (Principle VI)
 
-- [ ] An explicit, logged operator attestation ("seat/area clear") is required and enforced
-      before blade/PTO engagement.
-- [ ] The same attestation is required and enforced before the start of any autonomous motion.
-- [ ] The attestation is a genuine gate (the backend rejects the command without it), not a UI
-      checkbox.
-- [ ] The dialog's wording and what is logged are defined. **Blocked on D-05.**
+Built in software (owner ruling R17, decision brief D-05; `services/tractor_attestation.py`). The
+operator confirms, on Manual Control ("Attest area clear"), the owner's sentence: "I confirm nobody
+is on the seat, and nobody is within N m of the mower or in line with the deck discharge. I can see
+the mower and reach the E-STOP control." N is `config/limits.yaml` `attestation_clear_distance_m`.
+One attestation is good for one blade engagement or one autonomous start (a mission start or
+resume, the AI drive loop, a Thor plan run); the use that takes it holds it while it lasts. It is
+void after an E-stop, any loss of authorisation (revoke, a clear) and 60 s unused. The backend's
+`attested` gate refuses blade-on, and mission start and resume, AI start and caller legs refuse
+with "operator attestation required". Every attestation given or refused, and every use (what
+for, the mission id), is an audit row (`tractor.attest`, `tractor.attestation_used`) with the
+client address and the signed-in user when there is one. The lifespan arms the gate at start; if
+arming fails, the tractor fails closed (E-stop latched, self-check required).
+
+**Open: the owner has not given N.** Until `attestation_clear_distance_m` is set, no attestation
+can be given ("attestation distance not set"), so blade-on and every autonomous start are refused.
+
+- [ ] With N set, blade-on is refused without an attestation and accepted once after one, on the
+      mower (SIM tests: `tests/unit/test_tractor_attestation.py`).
+- [ ] With N set, a mission start, an AI start and a plan run are refused without one.
+- [ ] An E-stop, a revoke and 60 s unused each void it, on the mower.
+- [ ] The audit rows name the time, the client, the distance, the wording version and the use.
+- [x] The dialog's wording and what is logged are defined (D-05, R17). N is not.
 
 ## 7. Tilt cutoff and watchdog
 

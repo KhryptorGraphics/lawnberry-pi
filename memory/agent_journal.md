@@ -1287,3 +1287,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   are in #42; the Pi's `.env` now has HALOW_PEER_ADDR and HALOW_EXPECTED_SSID (backup
   `.env.bak-20261207-wp10`), effective at the next backend restart.
 
+## 2026-12-07 - Operator attestation gate (R17, WP8 item 12)
+
+- What: blade-on and every autonomous start (mission start and resume, the AI loop, caller legs,
+  so the Thor plan follower) now need the operator's attestation of the owner's D-05 sentence
+  with clear distance N from `config/limits.yaml` `attestation_clear_distance_m` (null: the owner
+  has not given N, so nothing can be attested and both stay refused). New
+  `services/tractor_attestation.py`, the `attested` gate, `GET/POST /api/v2/tractor/attest`, audit
+  rows for every attestation and every use, and an "Attest area clear" dialog on Manual Control.
+- Why: ruling R17. One attestation is one use; the use that takes it holds it while it lasts (the
+  blade while engaged, a run until it ends), so a mission can still engage its blade; void on an
+  E-stop, any loss of authorisation, or 60 s unused.
+- Armed by the lifespan (`arm_attestation`); a rig that never arms it (unit tests) reads the gate
+  inactive, as with the blade permit. If arming raised, the lifespan's tractor block fails closed
+  (E-stop, self-check required): `tests/integration/test_attestation_lifespan.py` proves both.
+- Open: the owner's N; a multi-leg caller passes `run_alive` to `drive_caller_leg` so one
+  attestation covers its run (R7 return-home: `run_alive=self.returning_home`).

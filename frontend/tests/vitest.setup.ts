@@ -66,6 +66,9 @@ const getControllers = vi.fn()
 const rearmControllers = vi.fn()
 const checkHalowLink = vi.fn()
 const getPowerChannels = vi.fn()
+// Operator attestation (R17): GET serves the sentence, POST attests.
+const getAttestation = vi.fn()
+const postAttestation = vi.fn()
 
 vi.mock('@/services/api', () => ({
   __esModule: true,
@@ -91,6 +94,8 @@ vi.mock('@/services/api', () => ({
   rearmControllers,
   checkHalowLink,
   getPowerChannels,
+  getAttestation,
+  postAttestation,
 }))
 
 type TopicCallbackEntry = {
@@ -202,6 +207,8 @@ beforeEach(() => {
   emergencyStop.mockReset()
   clearEmergencyStop.mockReset()
   telemetryApi.getCurrent.mockReset()
+  getAttestation.mockReset()
+  postAttestation.mockReset()
   tractorAuthorize.mockReset()
   getControllers.mockReset()
   rearmControllers.mockReset()
