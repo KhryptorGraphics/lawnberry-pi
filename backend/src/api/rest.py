@@ -28,9 +28,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 legacy_router = APIRouter()
 
-# Legacy WebSocket paths
+# Legacy WebSocket path
 legacy_router.add_websocket_route("/ws/telemetry", telemetry.ws_telemetry)
-legacy_router.add_websocket_route("/ws/control", telemetry.ws_control)
 
 # ----------------------- Map Zones -----------------------
 

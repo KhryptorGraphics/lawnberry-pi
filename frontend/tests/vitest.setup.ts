@@ -105,7 +105,7 @@ const wsInstances: Array<{
   topicCallbacks: Map<string, TopicCallbackEntry[]>
 }> = []
 
-const useWebSocketMock = vi.fn((type: 'telemetry' | 'control' = 'telemetry', handlers?: { onMessage?: (msg: any) => void }) => {
+const useWebSocketMock = vi.fn((type: 'telemetry' = 'telemetry', handlers?: { onMessage?: (msg: any) => void }) => {
   const topicCallbacks = new Map<string, TopicCallbackEntry[]>()
 
   const instance = {

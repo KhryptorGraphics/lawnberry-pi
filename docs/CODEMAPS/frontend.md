@@ -38,7 +38,7 @@ confirmation). Also `ToastHost`, `ui/ConfirmDialog`, `CommandPalette`, `TopProgr
 ## State and transport
 ```
 services/api.ts (axios) ──REST──► /api/v2/*
-services/websocket.ts ──one shared WebSocket per channel──► /api/v2/ws/{telemetry,control}
+services/websocket.ts ──one shared WebSocket──► /api/v2/ws/telemetry
         (reference-counted topic subscriptions, reconnect backoff)
         ▼
 stores/: tractor, controllers, power, mission, map, system, auth, preferences, toast, confirm

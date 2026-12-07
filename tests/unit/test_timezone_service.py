@@ -1,12 +1,8 @@
-import json
 import os
 import shutil
 import tempfile
-from datetime import UTC, datetime
 
-import pytest
-
-from backend.src.services.timezone_service import TimezoneInfo, detect_system_timezone
+from backend.src.services.timezone_service import detect_system_timezone
 
 
 def test_detect_timezone_from_etc_timezone_file():
@@ -55,26 +51,3 @@ def test_detect_timezone_prefers_gps():
     )
     assert info.timezone == "America/Los_Angeles"
     assert info.source == "gps"
-
-
-@pytest.mark.skip(
-    reason="TODO(v3): SystemSettings + get_settings_system not yet implemented in rest.py"
-)
-def test_system_settings_endpoint_auto_sets_timezone(monkeypatch):
-    from backend.src.api import rest
-
-    monkeypatch.setattr(rest, "_system_settings", rest.SystemSettings())
-    monkeypatch.setattr(rest, "_settings_last_modified", datetime.now(UTC))
-    monkeypatch.setattr(
-        rest,
-        "detect_system_timezone",
-        lambda: TimezoneInfo(timezone="Pacific/Honolulu", source="gps"),
-    )
-
-    class DummyRequest:
-        headers = {}
-
-    response = rest.get_settings_system(DummyRequest())
-    payload = json.loads(response.body)
-    assert payload["timezone"] == "Pacific/Honolulu"
-    assert payload["timezone_source"] == "gps"

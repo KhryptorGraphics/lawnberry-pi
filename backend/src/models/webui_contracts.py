@@ -93,7 +93,7 @@ class WebUIPageContract(BaseModel):
     # Page identification
     slug: WebUIPageSlug
     display_name: str
-    route_path: str  # e.g., "/dashboard", "/map-setup"
+    route_path: str  # the frontend route, e.g. "/", "/maps", "/tractor"
 
     # Page objectives and functionality
     primary_goal: str
@@ -220,7 +220,7 @@ class WebUIPageContracts(BaseModel):
         dashboard = WebUIPageContract(
             slug=WebUIPageSlug.DASHBOARD,
             display_name="Dashboard",
-            route_path="/dashboard",
+            route_path="/",
             primary_goal="Real-time system monitoring and status overview",
             key_features=[
                 "Live telemetry display",
@@ -230,15 +230,15 @@ class WebUIPageContracts(BaseModel):
                 "System health indicators",
             ],
         )
-        dashboard.add_rest_dependency("/api/dashboard/status")
-        dashboard.add_rest_dependency("/api/dashboard/telemetry")
+        dashboard.add_rest_dependency("/api/v2/dashboard/status")
+        dashboard.add_rest_dependency("/api/v2/dashboard/telemetry")
         dashboard.add_websocket_topic("telemetry/updates", cadence_hz=5.0, critical=True)
 
         # Map Setup page
         map_setup = WebUIPageContract(
             slug=WebUIPageSlug.MAP_SETUP,
             display_name="Map Setup",
-            route_path="/map-setup",
+            route_path="/maps",
             primary_goal="Define mowing boundaries and exclusion zones",
             key_features=[
                 "Interactive map interface",
@@ -247,21 +247,25 @@ class WebUIPageContracts(BaseModel):
                 "Home location setting",
             ],
         )
-        map_setup.add_rest_dependency("/api/map/zones")
-        map_setup.add_rest_dependency("/api/map/locations")
+        map_setup.add_rest_dependency("/api/v2/map/zones")
+        map_setup.add_rest_dependency("/api/v2/map/locations")
 
-        # Manual Control page
+        # Manual Control page: the tractor's levers, throttle and blade (D4 removed the
+        # push-mower drive and blade routes)
         manual_control = WebUIPageContract(
             slug=WebUIPageSlug.MANUAL_CONTROL,
             display_name="Manual Control",
-            route_path="/manual-control",
-            primary_goal="Direct robot control and emergency operations",
-            key_features=["Drive controls", "Blade control", "Emergency stop", "Camera view"],
+            route_path="/tractor",
+            primary_goal="Direct tractor control and emergency operations",
+            key_features=["Drive levers", "Throttle", "Blade (PTO) control", "Emergency stop"],
             auth_requirement=AuthRequirement.OPERATOR,
         )
-        manual_control.add_rest_dependency("/api/control/drive")
-        manual_control.add_rest_dependency("/api/control/blade")
-        manual_control.add_rest_dependency("/api/control/emergency-stop")
+        manual_control.add_rest_dependency("/api/v2/tractor/state")
+        manual_control.add_rest_dependency("/api/v2/tractor/left-lever")
+        manual_control.add_rest_dependency("/api/v2/tractor/right-lever")
+        manual_control.add_rest_dependency("/api/v2/tractor/throttle")
+        manual_control.add_rest_dependency("/api/v2/tractor/blade")
+        manual_control.add_rest_dependency("/api/v2/tractor/emergency-stop")
 
         # Add other pages...
         contracts.add_page(dashboard)
