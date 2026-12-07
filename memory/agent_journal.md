@@ -1214,3 +1214,22 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   the error). Tests on fakes for every route and state, and the Playwright smoke gained the dark,
   failed, disabled, route-missing and refused-frame states (extra development servers). Not
   deployed: the Pi's backend has no stereo routes until the WP12 deploy.
+## 2026-12-07 - Runbooks for acceptance, the HaLow range, the prints and the field (WP12.4)
+
+- Four pages in docs/runbooks/: safety acceptance (the twelve sections as a procedure, ladder
+  stage and blank rows per item, R25/R26 as the only thresholds), the HaLow range test, printing
+  and fitting the mounts, and the supervised field trials (R25-R30). Every route cited was
+  checked against the app's real route table, every link and repo path against the tree.
+- The HaLow sweep harness (`halow-distance-sweep.sh`) hard-codes the retired AP1 (`10.41.254.1`,
+  `wlh0`, `/var/run/hostapd_s1g`), so the range page gives the same readings with the Orange Pi's
+  names (`halow0`, `/run/netpanel/hostapd`) and keeps the harness's CSV columns. The station's
+  route says `wlan0` on a healthy radio, so throughput is believed only when the `halow0` byte
+  counters moved by the payload.
+- The dashboard's `completion_percentage` is waypoints reached over waypoints planned, not mowed
+  area, so R27's 97 % needs its own measurement; the page says so and asks the owner to accept
+  the method before the run. `scripts/rtk_diagnostics_watch.py` and `scripts/hil_probe.py` default
+  to port 8000; the backend listens on 8081.
+- Fixed in passing: the field protocol's port (8000 to 8081), Test 1's API stop route
+  (`emergency-stop`, not `emergency_stop`) and Test 4's pass line (R27's 97 %); readiness
+  section 3 no longer claims 401s that do not exist while `OPERATOR_AUTH_REQUIRED=0`, says
+  admin/admin is no longer a login, and section 9 names the Tractor page instead of a control view.

@@ -13,9 +13,9 @@ Field validation ensures the AI-powered mowing system operates safely and effect
 | Check | Requirement | How to Verify |
 |-------|-------------|---------------|
 | Emergency Stop | Physical button accessible | Press and release, verify motor stop |
-| Battery Level | > 80% charge | `curl localhost:8000/api/v2/sensors/status \| jq .battery` |
-| GPS Fix | RTK Fixed or Float | `curl localhost:8000/api/v2/sensors/status \| jq .gps` |
-| All Sensors | Healthy status | `curl localhost:8000/api/v2/health` |
+| Battery Level | > 80% charge | `curl localhost:8081/api/v2/sensors/status \| jq .battery` |
+| GPS Fix | RTK Fixed or Float | `curl localhost:8081/api/v2/sensors/status \| jq .gps` |
+| All Sensors | Healthy status | `curl localhost:8081/api/v2/health` |
 | Blade Guard | Installed and secure | Visual inspection |
 | Wheels | Properly inflated, no damage | Visual inspection |
 
@@ -23,13 +23,13 @@ Field validation ensures the AI-powered mowing system operates safely and effect
 
 ```bash
 # Run system health check
-curl http://localhost:8000/api/v2/health
+curl http://localhost:8081/api/v2/health
 
 # Verify AI service ready
-curl http://localhost:8000/api/v2/ai/health
+curl http://localhost:8081/api/v2/ai/health
 
 # Check all sensors streaming
-curl http://localhost:8000/api/v2/sensors/status
+curl http://localhost:8081/api/v2/sensors/status
 ```
 
 ### Environmental Conditions
@@ -129,7 +129,7 @@ curl http://localhost:8000/api/v2/sensors/status
 1. Start system in manual mode
 2. Enable AI autonomous mode via API:
    ```bash
-   curl -X POST http://localhost:8000/api/v2/ai/enable \
+   curl -X POST http://localhost:8081/api/v2/ai/enable \
      -H "Content-Type: application/json" \
      -d '{"mode": "ai_autonomous"}'
    ```
@@ -139,7 +139,7 @@ curl http://localhost:8000/api/v2/sensors/status
 6. Test web interface stop button
 7. Test API emergency stop:
    ```bash
-   curl -X POST http://localhost:8000/api/v2/control/emergency_stop
+   curl -X POST http://localhost:8081/api/v2/control/emergency-stop
    ```
 
 **Pass Criteria**: All stop methods halt mower within 1 second
@@ -189,7 +189,7 @@ curl http://localhost:8000/api/v2/sensors/status
 4. Stop when mower signals completion or timeout
 
 **Pass Criteria**:
-- 90%+ coverage achieved
+- 97 % of the mowable area covered (owner ruling R27)
 - Overlap < 20%
 - No large missed areas (> 1m²)
 - Battery consumption within expected range
@@ -254,10 +254,10 @@ The system automatically logs:
 Access logs:
 ```bash
 # View real-time telemetry
-curl http://localhost:8000/api/v2/ai/metrics
+curl http://localhost:8081/api/v2/ai/metrics
 
 # Export session data
-curl http://localhost:8000/api/v2/recording/sessions
+curl http://localhost:8081/api/v2/recording/sessions
 ```
 
 ### Manual Observations
@@ -277,7 +277,7 @@ Record in field notebook:
 | Manual Override | 100% stop success | < 0.5s response |
 | Obstacle Avoidance | 100% avoidance | 30cm+ clearance |
 | Boundary Compliance | 0 violations | 50cm+ margin |
-| Coverage Efficiency | 90% coverage | 95%+ coverage |
+| Coverage Efficiency | 97 % of the mowable area (R27) | 97 % or better |
 | Extended Operation | 2 hours stable | 4+ hours |
 
 ## Failure Handling
@@ -417,3 +417,4 @@ exclusion zone as a human, not software, responsibility.
 | 1.1 | 2026-07-08 | Claude (tractor-safety-governance) | Added Tractor Platform Addendum (Tests 6-7): engine-running e-stop procedure, human-exclusion-zone check; explicitly flagged real ride-on slope/obstacle figures as an open input, not carried over from the mower figures above |
 | 1.2 | 2026-09-01 | Claude | Platform swapped from Craftsman-class Ackermann tractor to 50" Toro TimeCutter zero-turn (Constitution v4.0.0). Test 6 rewritten for the 3-effect e-stop (both levers to neutral) — it previously instructed verifying a clutch and gear selector this platform does not have — with per-lever settle measurement called out. Added the no-positive-parking-brake slope caveat |
 | 1.3 | 2026-11-22 | Claude | Aligned the tractor addendum to the owner decisions of 2026-11-21: 60 in model 77603; the 15° / 292 kg figures are marked as the earlier 50 in model's, not the 77603's; no physical E-stop path; E-stop effects cited from `tractor-platform.md`; 24V settle-time rationale removed (servo power is 12V); acceptance criteria noted as not yet written |
+| 1.4 | 2026-12-07 | Claude | Backend port is 8081 (the commands named 8000); Test 1's API stop is `POST /api/v2/control/emergency-stop` (the route with the underscore does not exist); Test 4's coverage pass line is the owner's 97 % of the mowable area (R27), not 90 % |
