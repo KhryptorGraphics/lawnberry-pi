@@ -268,6 +268,8 @@ Branch `complete/stereo-hailo`, camera service run from a checkout of it on the 
 | `get_stereo_frame` | left and right eyes, 960x1280x3 each, age 0.08 s |
 | `/dev/video0` and `/dev/hailo0` holders | the camera service only |
 | Tests needing OpenCV, on the Pi | 36 passed (stereo feed, stereo driver, Hailo detections, camera AI) |
+| Live content (06:24 local, dark room) | **Not verified.** The left eye read mean 2.6 of 255 (max 19) and the CSI camera in the same room read 0.6, so 494 sampled frames with zero detections say nothing about the model. Re-run with the room lit and a person or chair in view |
+| Real photo through the service's own preprocess, Hailo and decode, shaped like a left eye (1280x960) | `bus` 0.96 and four `person` (0.94, 0.87, 0.86, 0.70), 27.5 ms on the Hailo (34.3 ms with preprocessing and decode), every box inside 1280x960 |
 
 Before this change the backend process held `/dev/video0` (the stereo camera) and the camera
 service ran YOLO26s on the CSI frames.
