@@ -1359,4 +1359,11 @@ it. A receiver that does not verify (the carrier's L76K still live on the UART) 
 pre-start, so `str2str` never starts. Runbook and `docs/rtk-base-station-lc29h-bs.md` section 2
 updated (jumper B works when the header UART is free; the earlier "B returned only fb fc fe" was
 the L76K at 9600 baud read at 115200).
+- 2026-12-07 rtk-base follow-up: the GPIO25 hold that keeps the WM1302 carrier's L76K GPS in reset
+  belongs to the base role, not to the HaLow agent. `RTK_BASE_UART_HOLD_GPIO` in `receiver.env`
+  (empty by default) makes `--role rtk-base` write a `# >>> lawnberry rtk base` block with
+  `gpio=<n>=op,dh` in `/boot/firmware/config.txt` (once, `.bak-<date>` first, no other block
+  touched, shown by `--dry-run`, effective at boot), and `rtk-base.service` checks with
+  `pinctrl get` that the pin reads output-high and fails the start with a message otherwise; it
+  never drives the pin.
 

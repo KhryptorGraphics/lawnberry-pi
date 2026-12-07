@@ -1258,3 +1258,133 @@ def test_the_base_dry_run_shows_the_receiver_setting_and_keeps_an_existing_one(t
     installed = installer("--role", "rtk-base", "--destdir", str(dest))
     assert installed.returncode == 0, installed.stderr
     assert env.read_text() == "RTK_BASE_RECEIVER=/dev/ttyS0\n"
+
+
+# ---- --role rtk-base: the header-UART hold (the carrier GPS in reset) is a block of its own ----
+
+HALOW_BLOCK = (
+    "# >>> lawnberry halow ap\n[all]\ngpio=25=op,dh\ndtoverlay=netpanel-halow\n"
+    "# <<< lawnberry halow ap\n"
+)
+CONFIG = "# raspi\ndtparam=audio=on\n[cm4]\notg_mode=1\n" + HALOW_BLOCK + "[pi02]\nenable_uart=1\n"
+HOLD_BEGIN, HOLD_END = "# >>> lawnberry rtk base", "# <<< lawnberry rtk base"
+
+
+def zero_dest(tmp_path, receiver="/dev/ttyS0", hold="25", config=CONFIG):
+    """A --destdir tree like the Pi Zero's: a boot config and (optionally) its settings."""
+    dest = tmp_path / "zero"
+    if config is not None:
+        (dest / "boot/firmware").mkdir(parents=True)
+        (dest / "boot/firmware/config.txt").write_text(config)
+    if receiver is not None:
+        env = dest / "etc/rtk-base/receiver.env"
+        env.parent.mkdir(parents=True)
+        env.write_text(f"RTK_BASE_RECEIVER={receiver}\nRTK_BASE_UART_HOLD_GPIO={hold}\n")
+    return dest
+
+
+def base_install(dest, *extra):
+    return installer("--role", "rtk-base", "--destdir", str(dest), *extra)
+
+
+def backups(dest):
+    return sorted((dest / "boot/firmware").glob("config.txt.bak-*"))
+
+
+def test_the_hold_block_is_written_once_next_to_the_other_blocks(tmp_path):
+    dest = zero_dest(tmp_path)
+    result = base_install(dest)
+    assert result.returncode == 0, result.stderr
+    text = (dest / "boot/firmware/config.txt").read_text()
+    assert text.startswith(CONFIG), "everything that was there is untouched, in place"
+    block = text[len(CONFIG) :]
+    assert block.splitlines()[0] == HOLD_BEGIN and block.splitlines()[-1] == HOLD_END
+    assert "[all]" in block and block.count("gpio=25=op,dh") == 1
+    assert text.count(HOLD_BEGIN) == 1
+    (backup,) = backups(dest)
+    assert backup.read_text() == CONFIG and re.search(r"\.bak-\d{8}$", backup.name)
+    assert "takes effect at the next boot" in result.stdout
+
+
+def test_a_second_run_changes_nothing(tmp_path):
+    dest = zero_dest(tmp_path)
+    assert base_install(dest).returncode == 0
+    config = dest / "boot/firmware/config.txt"
+    first, mtime = config.read_text(), config.stat().st_mtime_ns
+    (backup,) = backups(dest)
+    again = base_install(dest)
+    assert again.returncode == 0
+    assert config.read_text() == first and config.stat().st_mtime_ns == mtime
+    assert backups(dest) == [backup] and backup.read_text() == CONFIG
+    assert "Wrote the" not in again.stdout
+
+
+def test_a_changed_gpio_replaces_only_its_own_block(tmp_path):
+    dest = zero_dest(tmp_path)
+    assert base_install(dest).returncode == 0
+    env = dest / "etc/rtk-base/receiver.env"
+    env.write_text("RTK_BASE_RECEIVER=/dev/serial0\nRTK_BASE_UART_HOLD_GPIO=24\n")
+    assert base_install(dest).returncode == 0
+    text = (dest / "boot/firmware/config.txt").read_text()
+    assert text.startswith(CONFIG) and text.count(HOLD_BEGIN) == 1
+    assert "gpio=24=op,dh" in text and text.count("gpio=25=op,dh") == 1  # the HaLow block's
+    assert text.rstrip().endswith(HOLD_END)
+    (backup,) = backups(dest)
+    assert backup.read_text() == CONFIG, "the backup is the file as it was before the first edit"
+
+
+def test_a_config_without_a_final_newline_still_gets_a_clean_block(tmp_path):
+    dest = zero_dest(tmp_path, config="dtparam=audio=on")
+    assert base_install(dest).returncode == 0
+    lines = (dest / "boot/firmware/config.txt").read_text().splitlines()
+    assert lines[0] == "dtparam=audio=on" and lines[1] == HOLD_BEGIN
+
+
+def test_the_dry_run_shows_the_block_and_writes_nothing(tmp_path):
+    dest = zero_dest(tmp_path)
+    result = base_install(dest, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert (
+        f"would append a '{HOLD_BEGIN}' block to {dest}/boot/firmware/config.txt" in result.stdout
+    )
+    assert "gpio=25=op,dh" in result.stdout and HOLD_END in result.stdout
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG
+    assert backups(dest) == []
+    assert base_install(dest).returncode == 0
+    current = base_install(dest, "--dry-run")
+    assert f"would keep {dest}/boot/firmware/config.txt" in current.stdout
+
+
+def test_the_default_install_never_touches_the_boot_config(tmp_path):
+    dest = zero_dest(tmp_path, receiver=None)  # no settings file: the CP2102N default, no hold
+    result = base_install(dest)
+    assert result.returncode == 0, result.stderr
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG
+    assert backups(dest) == []
+    # the shipped settings file has the hold empty
+    assert "\nRTK_BASE_UART_HOLD_GPIO=\n" in (dest / "etc/rtk-base/receiver.env").read_text()
+    dry = base_install(dest, "--dry-run")
+    assert HOLD_BEGIN not in dry.stdout.replace("RTK_BASE_UART_HOLD_GPIO", "")
+
+
+def test_no_block_unless_the_receiver_is_a_header_uart_on_a_pi(tmp_path):
+    usb = zero_dest(tmp_path / "usb", receiver="/dev/serial/by-id/usb-x-if00-port0")
+    shown = base_install(usb)
+    assert shown.returncode == 0, shown.stderr
+    assert (usb / "boot/firmware/config.txt").read_text() == CONFIG and backups(usb) == []
+    dry = base_install(usb, "--dry-run")
+    assert "is not a header UART" in dry.stdout
+    other = zero_dest(tmp_path / "orange", config=None)  # a header UART, but no Raspberry Pi
+    done = base_install(other)
+    assert done.returncode == 0, done.stderr
+    assert not (other / "boot").exists()
+    assert "not a Raspberry Pi" in base_install(other, "--dry-run").stdout
+
+
+@pytest.mark.parametrize("gpio", ["28", "abc", "-1", "2 5"])
+def test_a_bad_hold_gpio_stops_the_install_before_config_is_edited(tmp_path, gpio):
+    dest = zero_dest(tmp_path, hold=gpio)
+    result = base_install(dest)
+    assert result.returncode == 1
+    assert "not a GPIO number from 0 to 27" in result.stderr
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG and backups(dest) == []

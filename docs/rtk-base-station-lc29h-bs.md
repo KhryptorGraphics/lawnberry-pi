@@ -39,7 +39,7 @@ Sources:
    works on a board whose header UART is free: on the Pi Zero 2 W the LC29H(BS) answers
    `$PQTMVERNO` on `/dev/ttyS0` at 115200 baud (firmware `LC29HBSNR11A01S,2023/02/13`). On the
    Seeed WM1302 carrier of that board the onboard L76K GPS shares header pins 8/10 and must be
-   held in reset first (GPIO25, header pin 22, driven high; `pinctrl get 25` reads `op dh`). The
+   held in reset first (GPIO25, header pin 22, driven high; `pinctrl get 25` reads `op -- -- | hi`). The base role owns that line: `RTK_BASE_UART_HOLD_GPIO=25` in `/etc/rtk-base/receiver.env` makes `install_services.sh --role rtk-base` write `gpio=25=op,dh` in its own `lawnberry rtk base` block of `/boot/firmware/config.txt` (effective at boot), and the unit refuses to start unless the pin reads output-high. The
    earlier note that B on the Orange Pi "returned only `fb fc fe`" was that L76K, which talks
    9600 baud NMEA, read at 115200 baud, not a fault of the receiver. Position C remains
    unverified. Do not use USB and the header as competing receiver paths. Power: 5 V from header pins 2/4 or USB,
