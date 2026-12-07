@@ -1,7 +1,7 @@
 # Completion status: 2026-12-07
 
-Where the project stands on 2026-12-07, written from `main` (`1681f3ef`), the tag `v3.0.0`
-(`49cb6ea3`), `RESULTS.md` and what was read on the boards today. It replaces the status of the
+Where the project stands on 2026-12-07, written from `main` (`1681f3ef`), the tag `v3.0.0`,
+`RESULTS.md` and what was read on the boards today. It replaces the status of the
 2026-12-04 integration, which said nothing had been deployed.
 
 **What is true in one paragraph.** Every software work package of the completion plan is on
