@@ -18,6 +18,18 @@ motion, blade-on, the starter and authorise. Once ``start_supervision`` ran, the
 required: if it is not running (stopped, or the safety wiring failed to start) the same gate
 refuses them until the backend restarts. ``TractorControlService`` mixes this in; every attribute
 used here is set up in its ``__init__``.
+
+A brown-out of the servo board (ruling R11) is the one read-back fault this cycle repairs itself.
+There was no brown-out detector: a chip that lost power was one more failed read-back, the
+watchdog latched the E-stop and only a backend restart ran the chip's set-up again. The brown-out
+is now derived from the registers the read-back already reads (``PCA9685ResetError``: MODE1 back
+at its power-on value, asleep with auto-increment cleared, or PRESCALE back at its power-on
+0x1E). On it the cycle latches the E-stop first (no command can land on the chip once it is set
+up again; the latch revokes the authorisation), runs the chip's set-up again on the driver's
+writer thread and writes the safe outputs onto it (levers neutral, throttle idle, blade off).
+That cycle withholds the heartbeat; the next one verifies the chip. The latch stays until an
+operator clears it and authorises again, so a power dip never resumes motion by itself, and no
+backend restart is needed.
 """
 
 from __future__ import annotations
@@ -27,11 +39,14 @@ import logging
 import time
 from collections.abc import Callable
 
+from ..drivers.actuators.pca9685_driver import PCA9685ResetError
 from ..safety.estop_handler import estop_active
 
 logger = logging.getLogger(__package__ + ".tractor_service")
 
 NOT_RUNNING = "the actuation self-check is not running (safety wiring stopped or failed to start)"
+#: The E-stop's latch reason (and the stops' capture label) for a servo-board brown-out (R11).
+BROWNOUT_SOURCE = "pca9685_brownout"
 
 
 def _err(exc: BaseException) -> str:
@@ -167,6 +182,38 @@ class TractorSupervisionMixin:
                 f"PCA9685 read-back did not answer within {self.safing_write_timeout_s:g}s "
                 "(the servo writer is stuck or the bus hangs)"
             )
+        except PCA9685ResetError as reset:
+            return await self._recover_from_brownout(reset)
         except Exception as exc:
             return f"PCA9685 read-back failed: {_err(exc)}"
         return None
+
+    async def _recover_from_brownout(self, reset: PCA9685ResetError) -> str:
+        """The servo board lost power (ruling R11): latch, set it up again, write it safe.
+
+        The order is the point. The E-stop latches before the first ``await`` (and revokes the
+        authorisation), so no motion command can land on the chip once it runs again; then the
+        chip's set-up runs on the driver's writer thread (bounded like the read-back); then the
+        safe outputs are written onto the set-up chip (blade off, levers neutral, throttle idle:
+        a pulse written while the chip was still in its power-on state may not have landed).
+        Returns the fault of this cycle: no heartbeat now, the next cycle verifies the chip. The
+        latch stays until an operator clears it and authorises again.
+        """
+        why = f"servo board brown-out ({_err(reset)})"
+        logger.critical("Actuation: %s; latching the E-stop and setting the board up again", why)
+        await self.emergency_stop(BROWNOUT_SOURCE)
+        try:
+            async with asyncio.timeout(self.safing_write_timeout_s):
+                await self._pca9685.reinitialize()
+        except TimeoutError:
+            return f"{why}; the set-up did not answer within {self.safing_write_timeout_s:g}s"
+        except Exception as exc:
+            return f"{why}; the set-up failed: {_err(exc)}"
+        failed = await self.safe_stop(BROWNOUT_SOURCE)
+        if failed:
+            return f"{why}; set up again, but neutral is not confirmed for {', '.join(failed)}"
+        logger.warning(
+            "Actuation: the servo board is set up again at the safe outputs; the E-stop stays "
+            "latched until an operator clears it and authorises again"
+        )
+        return f"{why}; set up again at the safe outputs, the E-stop stays latched"

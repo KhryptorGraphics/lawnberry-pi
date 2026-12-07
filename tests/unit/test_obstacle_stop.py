@@ -461,6 +461,10 @@ class _Tractor:
         self.calls.append(("safe_stop", source))
         return []
 
+    async def hold_command_in_force(self):
+        self.calls.append(("hold_in_force",))
+        return None
+
 
 async def _fed_nav(monkeypatch, tractor, guard) -> NavigationService:
     monkeypatch.setattr("backend.src.services.tractor_service.get_tractor_service", lambda: tractor)
@@ -581,13 +585,13 @@ async def test_the_monitor_hold_handler_stands_an_autonomous_run_down_and_leaves
     tractor.state.blade_engaged = True
 
     await nav.hold_for_obstacle(guard.assess())  # no run: manual driving is the operator's
-    assert tractor.calls == []
+    assert tractor.calls == [("hold_in_force",)]  # the tractor's limiter decides (R9)
     assert nav.blade_permit() is None
 
     nav._mission_driving = True  # a mission leg loop is running
     assert nav.autonomy_active()
     await nav.hold_for_obstacle(guard.assess())
-    assert tractor.calls[:2] == [("blade", False), ("levers", 0.0, 0.0)]
+    assert tractor.calls[1:3] == [("blade", False), ("levers", 0.0, 0.0)]
     assert nav.blade_permit().startswith("obstacle stop holds")
 
 
@@ -595,3 +599,73 @@ def test_without_an_attached_guard_nothing_changes():
     nav = NavigationService()
     gate = nav.obstacle_gate()
     assert not gate.hold and gate.cap_mps is None and nav.blade_permit() is None
+
+
+# ------------------------------------------------- R9: a command already in force
+
+
+async def _manual_drive_into_an_obstacle(monkeypatch, *, apply_to_manual: bool):
+    """The operator drives by hand (blade on, levers forward, a 10 s hold); someone steps in
+    front of the left ToF; one monitor cycle with the real guard, nav handler and tractor."""
+    from _tractor_fakes import mowing_tractor
+
+    from backend.src.services import tractor_service as tractor_module
+
+    tractor, chip = mowing_tractor()
+    monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
+    guard = real_guard(apply_to_manual=apply_to_manual)
+    tractor.attach_motion_limiter(guard)
+    nav = NavigationService()
+    nav.attach_obstacle_guard(guard)
+    manager = fake_manager()
+    monitor = ObstacleStopMonitor(
+        guard,
+        lambda: manager,
+        hold_handlers=(nav.hold_for_obstacle,),
+        triggers=SafetyTriggerManager(),
+        autonomy_active=nav.autonomy_active,
+    )
+    assert not (await monitor.step()).hold  # a clear path
+    assert (await tractor.engage_blade(True, source="operator"))["status"] == "ok"
+    moved = await tractor.set_levers(0.6, 0.6, source="operator", duration_ms=10_000)
+    assert moved["status"] == "ok" and tractor.state.moving
+    manager.tof.left_reading.distance = 150
+    manager.tof.left_reading.timestamp = datetime.now(UTC)
+    assert (await monitor.step()).hold
+    return tractor, chip, manager, monitor
+
+
+async def test_with_apply_to_manual_a_hold_stands_down_the_operator_command_in_force(
+    monkeypatch,
+):
+    """R9: the command in force used to run on until its deadman (10 s here); now the levers
+    go neutral and the blade off at once, the state names the hold, and nothing latches."""
+    tractor, chip, manager, monitor = await _manual_drive_into_an_obstacle(
+        monkeypatch, apply_to_manual=True
+    )
+    st = tractor.state
+    assert (st.left_lever, st.right_lever) == (0.0, 0.0) and not st.blade_engaged
+    assert chip.regs[0] == 1500 and chip.regs[2] == 1500, "neutral reached the servo board"
+    assert st.interlock_reason.startswith("motion held: ")
+    assert not st.emergency_stop_active and st.authorized, "a hold, not an E-stop"
+
+    again = await tractor.set_levers(0.6, 0.6, source="operator")  # the hold still holds
+    assert again["limited"] is True and tractor.state.left_lever == 0.0
+    assert tractor.state.interlock_reason.startswith("motion held: ")
+
+    manager.tof.left_reading.distance = 2000  # the person steps away
+    manager.tof.left_reading.timestamp = datetime.now(UTC)
+    assert not (await monitor.step()).hold
+    resumed = await tractor.set_levers(0.6, 0.6, source="operator")
+    assert resumed["status"] == "ok" and tractor.state.left_lever > 0.0
+    assert tractor.state.interlock_reason is None
+
+
+async def test_without_apply_to_manual_the_operator_command_in_force_runs_on(monkeypatch):
+    """The shipped default is unchanged: a person's command is not limited, so it runs on."""
+    tractor, _chip, _manager, _monitor = await _manual_drive_into_an_obstacle(
+        monkeypatch, apply_to_manual=False
+    )
+    st = tractor.state
+    assert st.left_lever == pytest.approx(0.6) and st.blade_engaged
+    assert st.interlock_reason is None and not st.emergency_stop_active

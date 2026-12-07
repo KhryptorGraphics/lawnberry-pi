@@ -28,7 +28,12 @@ the standard interlocks:
   completes.
 - **Actuation self-check** (``tractor_supervision``): reads the PCA9685 back every
   ``actuation_supervision.interval_ms``; only a clean check feeds the watchdog's actuation
-  heartbeat, and a failed one is reported by the ``actuation_verified`` gate.
+  heartbeat, and a failed one is reported by the ``actuation_verified`` gate. A board that
+  reads back its power-on state (a brown-out) is set up again with the E-stop latched (R11).
+- **Obstacle limiter** (``attach_motion_limiter``): a limited source's command is capped at
+  the lever chokepoint, and a hold also stands down a command already in force
+  (``hold_command_in_force``, R9). A person's commands are limited only with
+  ``apply_to_manual: true``.
 - **Shutdown**: ``park()`` writes the same safe outputs without latching; the
   PCA9685 holds its last pulse, so a stopping process must leave it neutral.
 
@@ -64,6 +69,7 @@ from ..models.tractor_control import (
 from ..safety.estop_handler import (
     estop_active,
     halt_autonomy,
+    levers_neutral_or_estop,
     unlatch_estop,
 )
 from ..safety.obstacle_stop import MANUAL_SOURCES, limit_pair
@@ -99,6 +105,8 @@ logger = logging.getLogger(__name__)
 
 NON_FINITE = "command is not a finite number"
 STOP_REQUESTED = "a stop was requested"
+# The label of the writes that stand down a command in force (hold_command_in_force).
+MOTION_HOLD_SOURCE = "motion_hold"
 # Throttle at or below this is idle (1 % of travel). Tune on the machine.
 THROTTLE_IDLE_EPS = 0.01
 
@@ -205,6 +213,10 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         # attach_motion_limiter).
         self._blade_permits: list[tuple[str, Callable[[], str | None]]] = []
         self.motion_limiter: Any = None
+        # The source of the lever command in force and of the blade-on in force (None when
+        # nothing is): what hold_command_in_force asks the limiter about.
+        self._lever_source: str | None = None
+        self._blade_source: str | None = None
         # Counts every loss of authorisation, so a write that straddles a
         # revoke-then-authorise still sees that it was revoked.
         self._revoke_epoch = 0
@@ -463,6 +475,7 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         epoch = self._epoch()
         hold_s = self._hold_s(duration_ms)
         self._note_lever_command(left, right)  # at acceptance: the servos move from here on
+        self._lever_source = None if neutral else source  # whose command is in force
         # Reverse Operation System: if this command would put both levers back
         # (reverse) while the blade is engaged, drop the blade first -- before
         # moving the levers. A single lever going negative is a pivot turn,
@@ -495,13 +508,17 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
                 "speed_cap_mps": limit[2],
                 "limit_reason": limit[1] if limited else None,
             }
-        return self._ok(
+        reply = self._ok(
             left_lever=self.state.left_lever,
             right_lever=self.state.right_lever,
             moving=self.state.moving,
             hold_ms=None if neutral else round(hold_s * 1000),
             **extra,
         )
+        if limit is not None and limit[0] <= 0.0:
+            # Held: the state says why the levers stay at neutral, as for a stand-down (R9).
+            self.state.interlock_reason = f"motion held: {limit[1] or 'motion held'}"
+        return reply
 
     def _note_lever_command(self, left: float, right: float) -> None:
         """Count an accepted lever command and stamp it when it is not a straight line."""
@@ -689,6 +706,7 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
                 return self._refuse_blade(f"motion held: {hold}", source)
         self.blade_pto.set(on)
         self.state.blade_engaged = bool(on)
+        self._blade_source = source if on else None  # whose blade-on is in force
         if not on:
             self._confirmed("blade_pto")
         self._notify("blade", source, blade=self.state.blade_engaged)
@@ -751,6 +769,10 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         with the sensors disconnected, must still be able to move the levers. An autonomous
         source is held in both cases. The lifespan attaches the obstacle guard
         (``safety.obstacle_stop.get_obstacle_guard()``).
+
+        The chokepoint holds a limited source's NEXT command; a command already in force is
+        stood down by ``hold_command_in_force``, which the obstacle monitor's hold handler
+        calls every cycle while the guard holds (ruling R9).
         """
         self.motion_limiter = limiter
 
@@ -789,6 +811,41 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         if assessed is None or assessed[0] > 0.0:
             return None
         return assessed[1] or "motion held"
+
+    async def hold_command_in_force(self) -> str | None:
+        """Stand down a command already in force that the motion limiter now holds (ruling R9).
+
+        ``set_levers`` holds a limited source's NEXT command; one already in force would run
+        on until its deadman returns it to neutral (up to ``command_deadman.max_hold_ms``). The
+        obstacle monitor's hold handler (``NavigationService.hold_for_obstacle``) calls this
+        every cycle while its guard holds. Levers off neutral, or a blade that turns, on a
+        command from a source the limiter claims (every autonomous source; a person's,
+        ``operator`` or ``teleop``, only with ``apply_to_manual: true``) are stood down the way
+        the chokepoint holds a command: the blade off, then both levers to neutral (a neutral
+        that does not land escalates to the E-stop, as every neutral does). The throttle is
+        left as it is (the engine keeps running), the authorisation is kept and nothing
+        latches: once the guard releases, the next command drives again. ``interlock_reason``
+        names the hold. Returns the hold's reason when something was stood down, else None
+        (nothing in force, or its source not held). Cheap when nothing is in force.
+        """
+        st = self.state
+        driving = st.left_lever != 0.0 or st.right_lever != 0.0
+        hold = None
+        if driving and self._lever_source is not None:
+            hold = self._motion_hold(self._lever_source)
+        if hold is None and st.blade_engaged and self._blade_source is not None:
+            hold = self._motion_hold(self._blade_source)
+        if hold is None:
+            return None
+        logger.warning("Motion held (%s): standing down the command in force", hold)
+        if st.blade_engaged:
+            self._blade_off([])
+            self._notify("blade", MOTION_HOLD_SOURCE, blade=st.blade_engaged)
+        if driving:
+            await levers_neutral_or_estop(self, MOTION_HOLD_SOURCE)
+        self.state.interlock_reason = f"motion held: {hold}"
+        self._touch()
+        return hold
 
     async def stop_engine(self) -> dict[str, Any]:
         # Starter off first, then the safe stop (PTO off, levers neutral,

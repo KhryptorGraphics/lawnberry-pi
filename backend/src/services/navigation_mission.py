@@ -35,6 +35,7 @@ class MissionDriveMixin:
     """execute_mission / go_to_waypoint / set_speed for NavigationService."""
 
     _caller_leg_driving = False  # a drive_caller_leg leg is running (autonomy_active)
+    _leg_arrived = False  # the last go_to_waypoint leg reached its waypoint (not a gate)
 
     def load_containment(self):
         """The saved boundary and exclusion zones as this run's per-tick fence.
@@ -297,10 +298,12 @@ class MissionDriveMixin:
         blade_allowed: bool = True,
         source: str = "caller_leg",
     ) -> str | None:
-        """Drive one leg that belongs to no mission (the Thor plan follower), every gate on.
+        """Drive one leg that belongs to no mission (the Thor plan follower, a return to base),
+        every gate on.
 
         Returns why the leg was refused before anything moved, or None once it has been driven
-        (arrived, or ended by a gate). Refused while a mission or the AI loop drives, without
+        (arrived, ``_leg_arrived``; or ended by a gate). Refused while a mission or the AI loop
+        drives, without
         authorisation or a running engine, without a usable saved boundary, or when the
         straight leg from here leaves it or crosses an exclusion zone (the mission start check,
         with the per-tick margin at the leg's speed). While the leg runs it counts as an
@@ -361,6 +364,7 @@ class MissionDriveMixin:
         from .tractor_service import get_tractor_service
 
         caller_leg = should_continue is not None
+        self._leg_arrived = False
         if caller_leg and mission_id is not None:
             raise ValueError("a caller-gated leg belongs to no mission")
         mission_service = None if caller_leg else get_mission_service()
@@ -441,6 +445,7 @@ class MissionDriveMixin:
 
             if distance_to_target <= self.waypoint_tolerance:
                 logger.info(f"Waypoint reached: {waypoint.lat}, {waypoint.lon}")
+                self._leg_arrived = True
                 await self._stop_platform()  # Stop at waypoint
                 if caller_leg:
                     pass  # a leg of no mission: the path's index is not its to move

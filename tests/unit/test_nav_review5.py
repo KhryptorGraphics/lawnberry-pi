@@ -13,7 +13,9 @@ from nav_rig5 import ll, rect, until
 from backend.src.models import NavigationMode, Position
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
+from backend.src.models.tractor_control import EngineState
 from backend.src.nav.heading_estimator import angle_diff
+from backend.src.safety.estop_handler import latch_estop
 from backend.src.services.autonomy_service import AutonomyService
 from backend.src.services.mission_service import MissionRefused
 
@@ -272,3 +274,65 @@ async def test_return_to_base_is_accepted_with_rtk_fixed_and_a_heading(rig5):
     result = await AutonomyService().return_to_base()
     assert result["status"] == "returning"
     assert sim.nav.navigation_state.navigation_mode == NavigationMode.RETURN_HOME
+
+
+# ------------------------------------------- R7: return to base drives through every gate
+
+
+async def test_return_to_base_drives_home_through_the_leg_loop_with_the_blade_off(rig5):
+    """R7: return_home used to plan a path and set RETURN_HOME with nothing to drive it."""
+    sim = rig5(BIG)
+    plant, state = sim.plant, sim.nav.navigation_state
+    await plant.idle(1.0)
+    sim.nav.set_home_position(Position(latitude=ll(0, 20)[0], longitude=ll(0, 20)[1]))
+    assert (await AutonomyService().return_to_base())["status"] == "returning"
+    assert await until(lambda: not sim.nav.returning_home(), plant, 120.0)
+    assert state.path_status == "completed" and state.navigation_mode == NavigationMode.IDLE
+    assert abs(plant.e) < 0.5 and abs(plant.n - 20.0) < 0.5, (plant.e, plant.n)
+    assert not any(row[5] for row in plant.log), "a return is a transit: the blade stays off"
+    assert sim.nav.return_home_stop_reason is None and not sim.tractor.state.moving
+
+
+@pytest.mark.parametrize("gate", ["not_authorized", "engine_not_running", "estop", "geofence"])
+async def test_return_to_base_is_refused_with_the_gate_that_refuses_it(rig5, gate):
+    """R7: before, every one of these was accepted as "returning" (nothing checked them)."""
+    sim = rig5(BIG)
+    plant, state = sim.plant, sim.nav.navigation_state
+    await plant.idle(1.0)
+    home = (0, 300) if gate == "geofence" else (0, 20)  # 300 m north: outside the boundary
+    sim.nav.set_home_position(Position(latitude=ll(*home)[0], longitude=ll(*home)[1]))
+    if gate == "not_authorized":
+        sim.tractor.revoke()
+    elif gate == "engine_not_running":
+        sim.tractor.state.engine = EngineState.OFF
+    elif gate == "estop":
+        latch_estop("test")
+    result = await AutonomyService().return_to_base()
+    assert result["status"] == "rejected" and result["reason"] == gate, result
+    assert result["detail"].startswith("Cannot return to base: ")
+    assert state.navigation_mode != NavigationMode.RETURN_HOME and not state.planned_path
+    await plant.idle(2.0)
+    assert not sim.nav.returning_home() and not sim.tractor.state.moving
+
+
+async def test_a_revoke_ends_the_return_with_its_reason_and_it_never_resumes(rig5):
+    sim = rig5(BIG)
+    plant, tractor = sim.plant, sim.tractor
+    await plant.idle(1.0)
+    sim.nav.set_home_position(Position(latitude=ll(0, 60)[0], longitude=ll(0, 60)[1]))
+    assert (await AutonomyService().return_to_base())["status"] == "returning"
+    assert await until(lambda: tractor.state.moving, plant, 10.0)
+    with pytest.raises(MissionRefused) as refused:  # one driver at a time
+        mission = await sim.missions.create_mission(
+            "m", [MissionWaypoint(lat=ll(0, 5)[0], lon=ll(0, 5)[1])]
+        )
+        await sim.missions.start_mission(mission.id)
+    assert "the return to base" in str(refused.value)
+
+    tractor.revoke()
+    assert await until(lambda: not sim.nav.returning_home(), plant, 2.0)
+    assert "authorisation" in sim.nav.return_home_stop_reason
+    assert sim.nav.navigation_state.navigation_mode == NavigationMode.IDLE
+    tractor.authorize()
+    await plant.idle(3.0)
+    assert not tractor.state.moving and plant.n < 55.0, "it does not resume by itself"

@@ -31,7 +31,7 @@ from .navigation_ai import AiDriveMixin
 from .navigation_feed import SensorFeedMixin
 from .navigation_fix import FixGateMixin
 from .navigation_mission import MissionDriveMixin
-from .navigation_obstacle import ObstacleGateMixin
+from .navigation_obstacle import HOME_SOURCE, ObstacleGateMixin
 from .navigation_support import (
     DeadReckoningSystem,
     EngineNotRunning,
@@ -97,6 +97,9 @@ class NavigationService(
         # True while execute_mission owns the waypoint index, so the sensor-fed
         # _update_path_execution does not advance it a second time.
         self._mission_driving = False
+        # The return-to-base drive task (return_home), and why the last return ended early.
+        self._home_task: asyncio.Task | None = None
+        self.return_home_stop_reason: str | None = None
         # Fix freshness (config/limits.yaml). A heading / position whose last
         # real sample is older than its limit is MISSING, everywhere.
         limits = _load_limits()
@@ -458,49 +461,191 @@ class NavigationService(
         return True
 
     async def return_home(self) -> bool:
-        """Plan the way back to the home position. False without a home or a position.
+        """Plan the way back to the home position and start driving it (ruling R7).
 
-        Raises ``MissionRefused`` (HTTP 409, ``position_unavailable`` /
-        ``heading_unavailable``) when the fix gate every mission start passes would refuse:
-        a path planned from a single-point or float fix is planned from the wrong place.
+        False without a home position. Every planned leg is driven by ``drive_caller_leg``:
+        the leg loop a mission leg runs in, with every gate on. Before a leg and on every tick:
+        the tractor's authorisation; before it: the engine marked running and the straight leg
+        inside the saved boundary and clear of every exclusion zone (with the margin at its
+        speed); on every tick: an RTK fix and a heading that are fresh enough (a hold at
+        neutral, then the stop after the grace), the saved boundary as the fence (a breach
+        latches the E-stop) and the obstacle guard (a hold at neutral). Every lever command
+        goes through the tractor's chokepoint: the E-stop latch, the tilt and the actuation
+        gates and the obstacle limiter. The blade stays off: a return is a transit.
+
+        Raises ``MissionRefused`` (HTTP 409, the reason and what to do) when a gate refuses
+        before anything moves: the E-stop latched, a mission, the AI loop or a return already
+        driving, no RTK fix or heading (``position_unavailable`` / ``heading_unavailable``),
+        not authorised, the engine not running, or a leg the boundary check refuses (no saved
+        boundary to check it against included). A return a gate ends on the way stops at
+        neutral with its reason in ``return_home_stop_reason`` (the navigation status) and
+        never resumes by itself.
         """
         if not self.navigation_state.home_position:
             logger.error("No home position set")
             return False
+        from types import SimpleNamespace
 
+        from ..models.mission import MissionReason
+        from ..safety.estop_handler import estop_active
+        from .mission_service import MissionRefused
+
+        def refused(reason: str, detail: str) -> MissionRefused:
+            logger.error("Return to base refused: %s", detail)
+            return MissionRefused(reason, f"Cannot return to base: {detail}.")
+
+        if estop_active():
+            raise refused(MissionReason.ESTOP, "emergency stop active - clear it first")
+        if self.autonomy_active() or self.returning_home():
+            raise refused(
+                MissionReason.ANOTHER_MISSION_ACTIVE,
+                "a mission, the AI loop or a return to base is driving - stop it first",
+            )
         blocker = self.fix_blocker()  # also expires a stale fix
         if blocker is not None:
-            from .mission_service import MissionRefused
-
-            reason, detail = blocker
-            raise MissionRefused(reason, f"Cannot return to base: {detail}.")
+            raise refused(*blocker)
+        unauthorized = self.authorization_blocker()
+        if unauthorized:
+            raise refused(MissionReason.NOT_AUTHORIZED, unauthorized)
+        engine = self.engine_blocker()
+        if engine:
+            raise refused(MissionReason.ENGINE_NOT_RUNNING, engine)
+        here = self.navigation_state.current_position
+        if here is None:
+            return False
 
         # Plan path (with avoidance and boundary constraints if available)
-        if self.navigation_state.current_position:
-            boundaries = None
-            if self.navigation_state.safety_boundaries:
-                # Use the outer boundary (first polygon) if provided
-                boundaries = self.navigation_state.safety_boundaries[0]
-            obstacles = (
-                self.navigation_state.no_go_zones if self.navigation_state.no_go_zones else None
-            )
+        boundaries = None
+        if self.navigation_state.safety_boundaries:
+            # Use the outer boundary (first polygon) if provided
+            boundaries = self.navigation_state.safety_boundaries[0]
+        obstacles = self.navigation_state.no_go_zones if self.navigation_state.no_go_zones else None
+        waypoints = self.path_planner.return_to_base(
+            current=here,
+            home=self.navigation_state.home_position,
+            boundary=boundaries,
+            obstacles=obstacles,
+        )
+        legs = [self._home_leg(waypoint) for waypoint in waypoints]
+        # The start check of a mission, on the whole route from here: every leg inside the
+        # saved boundary and off every exclusion zone, before anything moves.
+        outside = self.mission_path_blocker(SimpleNamespace(waypoints=legs))
+        if outside:
+            raise refused(MissionReason.GEOFENCE, outside)
 
-            waypoints = self.path_planner.return_to_base(
-                current=self.navigation_state.current_position,
-                home=self.navigation_state.home_position,
-                boundary=boundaries,
-                obstacles=obstacles,
-            )
+        self.navigation_state.planned_path = waypoints
+        self.navigation_state.current_waypoint_index = 0
+        self.navigation_state.navigation_mode = NavigationMode.RETURN_HOME
+        self.navigation_state.path_status = PathStatus.EXECUTING
+        self.return_home_stop_reason = None
+        self._home_task = asyncio.create_task(self._drive_home(legs))
+        logger.info("Returning to home position (%d leg(s))", len(legs))
+        return True
 
-            self.navigation_state.planned_path = waypoints
-            self.navigation_state.current_waypoint_index = 0
-            self.navigation_state.navigation_mode = NavigationMode.RETURN_HOME
-            self.navigation_state.path_status = PathStatus.EXECUTING
+    def returning_home(self) -> bool:
+        """True while the return-to-base drive task is alive."""
+        return self._home_task is not None and not self._home_task.done()
 
-            logger.info("Returning to home position")
-            return True
+    def _home_leg(self, waypoint: Any) -> Any:
+        """A planned return waypoint as a leg ``drive_caller_leg`` drives: blade off, its speed."""
+        from ..models.mission import MissionWaypoint
 
-        return False
+        speed = waypoint.target_speed or self.cruise_speed
+        percent = round(max(0.0, min(1.0, speed / self.max_speed)) * 100)
+        return MissionWaypoint(
+            lat=waypoint.position.latitude,
+            lon=waypoint.position.longitude,
+            blade_on=False,
+            speed=percent,
+        )
+
+    async def _drive_home(self, legs: list[Any]) -> None:
+        """The return-to-base task: each leg through ``drive_caller_leg``, in order.
+
+        A refused leg or a leg a gate ended ends the return with the reason. However the task
+        ends (home, a refusal, a gate, a stop, a cancel) it leaves the outputs safe, as a
+        mission task does: levers neutral, blade off, throttle idle.
+        """
+        try:
+            for index, leg in enumerate(legs):
+                self.navigation_state.current_waypoint_index = index
+                refused = await self.drive_caller_leg(
+                    leg, self._still_returning, blade_allowed=False, source=HOME_SOURCE
+                )
+                if refused is not None:
+                    self._end_return_home(f"the leg to waypoint {index + 1} was refused: {refused}")
+                    return
+                if not self._leg_arrived:
+                    self._end_return_home(self._home_leg_ended(index))
+                    return
+            self.navigation_state.current_waypoint_index = len(legs)
+            self.navigation_state.path_status = PathStatus.COMPLETED
+            self.navigation_state.navigation_mode = NavigationMode.IDLE
+            logger.info("Return to base: the home position is reached")
+        finally:
+            await self.safe_stop(HOME_SOURCE)
+
+    def _still_returning(self) -> bool:
+        """The return's own gate, polled at the top of every leg tick."""
+        from ..safety.estop_handler import estop_active
+
+        mode = self.navigation_state.navigation_mode
+        return mode == NavigationMode.RETURN_HOME and not estop_active()
+
+    def _home_leg_ended(self, index: int) -> str:
+        """Why a return leg ended before its waypoint: the gate that ended it."""
+        from ..safety.estop_handler import estop_active, latch_reason
+
+        if estop_active():
+            return f"emergency stop ({latch_reason() or 'unknown'})"
+        if self.navigation_state.navigation_mode != NavigationMode.RETURN_HOME:
+            return "stopped by the operator"
+        for why in (self.authorization_blocker(), self.engine_blocker()):
+            if why:
+                return why
+        missing = self.fix_blocker()
+        if missing:
+            return missing[1]
+        return f"the leg to waypoint {index + 1} ended before reaching it (see the log)"
+
+    def _end_return_home(self, why: str) -> None:
+        """Record why the return ended early; the path is interrupted and the mode idle."""
+        self.return_home_stop_reason = why
+        self.navigation_state.path_status = PathStatus.INTERRUPTED
+        if self.navigation_state.navigation_mode == NavigationMode.RETURN_HOME:
+            self.navigation_state.navigation_mode = NavigationMode.IDLE
+        logger.warning("Return to base stopped: %s", why)
+
+    async def stop_return_home(self, why: str = "stopped by the operator") -> None:
+        """End a return to base now: its task is cancelled and runs its safe stop."""
+        task = self._home_task
+        if task is None or task.done():
+            return
+        self._end_return_home(why)
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    def halt_for_estop(self) -> None:
+        """Cancel the AI drive loop and a return to base; called synchronously from the E-stop
+        latch and when the tractor's authorisation goes (``halt_autonomy``). Neither restarts
+        by itself: return to base and AI navigation must be started again explicitly.
+        """
+        super().halt_for_estop()
+        task = self._home_task
+        if task is None or task.done():
+            return
+        from ..safety.estop_handler import estop_active, latch_reason
+
+        why = (
+            f"emergency stop ({latch_reason() or 'unknown'})"
+            if estop_active()
+            else "the tractor's authorisation was revoked"
+        )
+        self._end_return_home(why)
+        task.cancel()
 
     def set_home_position(self, position: Position):
         """Set the home/docking position"""
@@ -533,6 +678,8 @@ class NavigationService(
             "ai_start_refusal": self.ai_start_refusal,
             "ai_input_missing": self.ai_input_missing,
             "ai_input_skips": dict(self.ai_input_skips),
+            "returning_home": self.returning_home(),
+            "return_home_stop_reason": self.return_home_stop_reason,
             "fix_limits": self.fix_limits().__dict__,
             "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
             "position_age_s": None
