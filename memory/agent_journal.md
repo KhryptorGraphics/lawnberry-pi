@@ -1377,3 +1377,14 @@ the L76K at 9600 baud read at 115200).
   configured bus by number; the BME280's bus/address and the ToF bus used to be ignored. The
   `servo_bus` gate names the configured bus and also reports a board that does not answer on a
   bus that exists. The overlay line is NOT in the Pi's config.txt (WP12 applies it).
+
+## 2026-12-07 - `v3.0.0-rc1` on the Pi 5, and the deploy runbook says what a deploy replaces
+
+- `docs/runbooks/deploy.md` claimed `config/` survives a deploy. It does not: five YAML files there are
+  tracked and `git checkout -f` replaces them (rc1 brought bus 3 and the relay pins that way). The runbook
+  now lists what is replaced, has the config diff as a pre-deploy step, the frontend build, the unit
+  comparison (`--destdir`), the panel sync, the checks that were run and a complete undo.
+- A full `install_services.sh` run enables every unit in its list; on this Pi `lawnberry-health` is disabled
+  and the backup, certificate and remote-access units were never installed. Only the backend/frontend pair
+  was installed for rc1. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
+
