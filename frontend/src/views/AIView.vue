@@ -14,10 +14,22 @@
         </div>
         <div class="card-body">
           <!-- A failed read is said out loud: no "LOADING…" forever, no default that looks like an answer. -->
-          <p v-if="statusError" class="health-warn" role="alert" data-testid="ai-status-error">
+          <p
+            v-if="statusError"
+            class="health-warn"
+            role="alert"
+            data-testid="ai-status-error"
+          >
             Could not read the AI status ({{ statusError }}).
             <span v-if="status">What is shown is the last reading, {{ statusAgeText }} old.</span>
-            <button class="link-btn" type="button" data-testid="ai-status-retry" @click="refreshAll">Retry</button>
+            <button
+              class="link-btn"
+              type="button"
+              data-testid="ai-status-retry"
+              @click="refreshAll"
+            >
+              Retry
+            </button>
           </p>
           <div class="status-rows">
             <div class="row"><span>Mode</span><strong>{{ status?.mode ?? 'not reported' }}</strong></div>
@@ -82,7 +94,12 @@
           <button class="btn btn-xs btn-secondary" :disabled="busy" @click="resetMetrics">Reset</button>
         </div>
         <div class="card-body">
-          <p v-if="metricsError" class="health-warn" role="alert" data-testid="ai-metrics-error">
+          <p
+            v-if="metricsError"
+            class="health-warn"
+            role="alert"
+            data-testid="ai-metrics-error"
+          >
             Could not read the inference metrics ({{ metricsError }}).
             <span v-if="metrics">These are the last ones read.</span>
             <button class="link-btn" type="button" @click="loadMetrics">Retry</button>
@@ -125,6 +142,9 @@
         </div>
       </div>
 
+      <!-- Both object detectors (GET /api/v2/ai/detectors, topic telemetry.detections); advisory. -->
+      <DetectorsCard />
+
       <!-- The Thor link and its training uploads (GET /api/v2/thor/{link,uploads}); read only. -->
       <ThorLinkCard />
     </div>
@@ -138,6 +158,7 @@ import { useToastStore } from '@/stores/toast'
 import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
 import ThorLinkCard from '@/components/ai/ThorLinkCard.vue'
+import DetectorsCard from '@/components/ai/DetectorsCard.vue'
 
 interface AIStatus {
   enabled: boolean

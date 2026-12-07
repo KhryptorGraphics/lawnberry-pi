@@ -62,12 +62,41 @@ export const THOR_UPLOADS_OFF = {
   tasks: [] as unknown[],
 }
 
+// services/hailo_detections.py and peer_detector_service.py: the shipped state before the camera
+// service has analysed a frame and before the Alta has sent a set.
+export const HAILO_UNLOADED = {
+  id: 'hailo',
+  online: false,
+  state: 'unloaded',
+  model: null,
+  hardware_available: false,
+  error: null,
+  frame: null,
+  detections: [] as unknown[],
+  detections_error: 'No analysed frame yet',
+}
+export const ALTA_NEVER = {
+  id: 'alta_npu',
+  online: false,
+  delegate: null,
+  age_ms: null,
+  detections: [] as unknown[],
+  accepted: 0,
+  rejected: 0,
+  boot_id: null,
+  infer_ms: null,
+  last_rejection: null,
+  detail: 'Listening on 10.73.56.1:47802; no detection set from 10.73.56.2 yet.',
+}
+
 export class MockAi implements MockFeature {
   public thorLink: Record<string, unknown> = { ...THOR_LINK_OFF }
   public thorUploads: Record<string, unknown> = { ...THOR_UPLOADS_OFF }
+  public detectors: unknown[] = [{ ...HAILO_UNLOADED }, { ...ALTA_NEVER }]
 
   handle(method: HttpMethod, pathname: string): MockAnswer | null {
     if (method !== 'GET') return null
+    if (pathname === '/api/v2/ai/detectors') return { status: 200, payload: { detectors: this.detectors } }
     if (pathname === '/api/v2/thor/link') return { status: 200, payload: this.thorLink }
     if (pathname === '/api/v2/thor/uploads') return { status: 200, payload: this.thorUploads }
     return null
