@@ -1099,3 +1099,11 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   (`tests/fixtures/halow/`, named in `tests/unit/_halow_recordings.py`). The deployed Pi 5
   backend unit has no CAP_NET_RAW, so its probe cannot run there until the repository unit is
   deployed; the monitor then reports `unknown` with the reason, not `down`.
+- The Alta's NPU runs: it is a VeriSilicon VIPNano-QI (etnaviv: GC8000 rev 7120). A first
+  check looked for a Rockchip rknpu driver and wrongly concluded it could not. A hand-built
+  overlay enables `npu@ff100000`, in-tree `etnaviv` binds it (`/dev/dri/renderD129`), and
+  Mesa's Teflon delegate (Debian bookworm-backports, in a bookworm root at
+  `/opt/lawnberry-npu/rootfs`) runs SSDLite MobileDet at 30 ms p50 against 209 ms on the CPU.
+  `alta_npu/` is the production detector: the Pi's camera frame over the link at 5 Hz, the
+  LBDT v1 datagram the Pi's receiver reads, a notify-type unit with a watchdog, and a status
+  file. The graph compiles at load (about 63 s), so READY comes after it. Advisory only.

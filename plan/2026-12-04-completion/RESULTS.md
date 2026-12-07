@@ -273,3 +273,33 @@ Branch `complete/stereo-hailo`, camera service run from a checkout of it on the 
 
 Before this change the backend process held `/dev/video0` (the stereo camera) and the camera
 service ran YOLO26s on the CSI frames.
+### The IMU on the Alta, 2026-12-07 (WP2)
+
+| Step | Result |
+|---|---|
+| Alta tab, reproduced? | No. With the sampler ahead of it (state `running`, 119 Hz configured, 120.7 Hz measured, 10,246 samples), a second instance of the same code rendered the whole IMU tab — sampler card, fused roll/pitch, three live charts, vibration, environment, calibration — with no console error. `status()` and `analysis()` both serialize strictly, so the planned NaN hypothesis was not the cause; the cause was not reproduced. |
+| Fix applied anyway (by outcome) | `_json_safe` in the panel's JSON writer plus `allow_nan=False`: a non-finite float becomes `null`, tested by feeding a NaN sample through `/api/imu`. The IMU renderer now says "IMU data unavailable" when the panel returns no reading instead of throwing. Deployed to `/opt/altapanel`; service restarted. |
+| Chip ownership | `alta_imu/` (standalone, stdlib only) owns `/dev/i2c-1`: sampler moved from `altapanel/sensehat.py`, tilt filter copied from the backend with a 2000-sample parity test, 50 Hz datagram, socket API. `panels/altapanel/imu_client.py` is the only path the panel has to the chip. |
+| Pi side | `BNO085Driver` transport `remote-udp`: binds `10.73.56.1:47801`, accepts only the configured peer with a valid MAC and an RFC 1982 sequence under the same boot id, retires an ended boot id, and maps `yaw_epoch` into `heading_reference` (`alta_<boot>:<epoch>`). 13 tests, including the driver end to end and the 0.2 s staleness. |
+| IMU loss | Revoke and safe stop once on the transition to no reading, no E-stop latch; the `imu_reading` gate blocks blade-on, motion, throttle and authorise until a reading returns. Tests cover the transition, the refusal, and that a monitor that never had a reading does not revoke. |
+| Not yet measured | Nothing on the mower: the mounting matrix is still identity, and the 0.2 s freshness follows the tilt-cutoff budget, not a measurement of this link. The device pass needs the Pi back. |
+
+Two stop-path tests changed with the `imu_reading` gate, and their new expectation is the ruling
+itself: with the IMU gone, `authorize()`, motion and the blade are all refused (`imu_not_reading`),
+the E-stop clear is never blocked, and the blade stays off through `tilt_verified` as before. The
+shutdown suite's monitor now supplies a level reading instead of none, because a monitor that never
+reads holds that gate, which is its own test.
+
+### WP4: the NPU node and the detector, 2026-12-07 (R18)
+
+| Step | Result |
+|---|---|
+| WP4.1 `ldto enable npu` | `npu does not exist and cannot be added` on this vendor tree |
+| WP4.1 hand overlay | `systemd/alta-npu/lawnberry-npu.dts` (`&npu { status = "okay"; }`), compiled with `dtc -@`, applied through configfs `overlays/lawnberry-npu`; status `applied`; node `status` reads `okay` |
+| A wrong turn, corrected | the first check looked for a Rockchip `rknpu` driver (none in this kernel) and concluded the NPU could not run. The A311D's NPU is a VeriSilicon VIPNano-QI, a Vivante core, driven by the in-tree `etnaviv` |
+| WP4.1 driver | `modprobe etnaviv` after the overlay: `etnaviv-gpu ff100000.npu: model: GC8000, revision: 7120`, "etnaviv has been instantiated on a NPU, for which the UAPI is still experimental", `[drm] Initialized etnaviv 1.4.0 ... on minor 3`; `/dev/dri/renderD129` (root:render 0660). `halow0` stayed associated |
+| WP4.2 runtime root | `debootstrap --variant=minbase bookworm /opt/lawnberry-npu/rootfs` (verified with Debian's current `debian-archive-keyring`; Ubuntu 22.04's keyring predates bookworm's keys), then `mesa-teflon-delegate 25.0.7-2~bpo12+1` from bookworm-backports (`/usr/lib/teflon/libteflon.so`), Python 3.11.2, NumPy 1.24.2, Pillow 9.4.0, `tflite-runtime 2.14.0` from PyPI. Reproducible as `systemd/alta-npu/build-rootfs.sh` |
+| WP4.2 model | `ssdlite_mobiledet_coco_qat_postprocess.tflite` SHA-256 `32c486140391eb4dc43fca7113ad392be632dc5366687f2731f73d740678693f`; `coco_labels.txt` SHA-256 `dc183f003fc753c4c43fae6fdf7f387559449573f13fa32e517fb7453fd380f1` (Coral test data) |
+| NPU vs CPU, Pi camera frame | 20 inferences each on one 1920x1080 frame from the Pi's `/api/v2/camera/frame`, resized to 320x320: CPU (XNNPACK) p50 208.7 ms, p95 211.6 ms; Teflon p50 30.4 ms, p95 32.4 ms, first 25.0 ms; Teflon load 63.9 s (the graph compiles for the NPU at load). No object at 30 % or more in that frame on either |
+| NPU vs CPU, a person | `alta_npu --once --frame grace_hopper.jpg` (Coral `grace_hopper.bmp`, SHA-256 `c43444bf3b1b1e3080551ca194bd231da4b67f20fc91454502915a6b806b614f`) as user `lawnberry-npu` with the unit's sandbox (RootDirectory, `DevicePolicy=closed`, `DeviceAllow=char-drm rw`, group `render`): Teflon load 62.8 s, inference 27.0 ms, "tie" 68 % and "person" 68 %; CPU: "tie" and "person" 67-68 % plus a partial "person" at 41.8 % that the NPU scored under 40 % |
+| WP4.3 the unit | `lawnberry-npu.service` (Type=notify) reported ready after 62.6 s ("teflon delegate, model loaded in 62.6 s, 5 frames/s to 10.73.56.1:47802"), 0 restarts, key loaded (`sending: true`), status file written every second (SoC 44.3 C). The Pi's deployed backend has no `npu-frame` route yet: 140 feed errors in 30 s, answered 404 and then 429 by the Pi's rate limiter; the loop now backs off up to 5 s while the feed fails. Stopped until the Pi side is deployed |

@@ -1,0 +1,13 @@
+// WP4.1: enable the NPU node. `ldto enable npu` reports "npu does not exist and cannot be
+// added" on this vendor tree, so the overlay is compiled and applied by hand:
+//   dtc -@ -I dts -O dtb -o lawnberry-npu.dtbo lawnberry-npu.dts
+//   install -D -m 0644 lawnberry-npu.dtbo /usr/local/lib/lawnberry/lawnberry-npu.dtbo
+//   mkdir -p /sys/kernel/config/device-tree/overlays/lawnberry-npu
+//   sudo sh -c 'cat /usr/local/lib/lawnberry/lawnberry-npu.dtbo > \
+//     /sys/kernel/config/device-tree/overlays/lawnberry-npu/dtbo'
+/dts-v1/;
+/plugin/;
+
+&npu {
+    status = "okay";
+};
