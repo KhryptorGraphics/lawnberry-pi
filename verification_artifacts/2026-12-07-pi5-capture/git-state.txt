@@ -1,0 +1,44 @@
+eaf88e0 Merge pull request #24 from KhryptorGraphics/feat/imu-lsm9ds1-sense-hat
+=== STATUS ===
+ M backend/src/api/rest_v1.py
+ M backend/src/api/routers/auth.py
+?? .gps-fix-backup-20260707-183638/
+?? .local-libcamera/
+?? wifi-admin/
+=== DIFF ===
+diff --git a/backend/src/api/rest_v1.py b/backend/src/api/rest_v1.py
+index 7a3493d..0e022f6 100644
+--- a/backend/src/api/rest_v1.py
++++ b/backend/src/api/rest_v1.py
+@@ -107,12 +107,8 @@ async def auth_login(payload: AuthLoginRequest, request: Request):
+     """Start login flow (MFA compatible)."""
+     expected_secret = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", "operator123")
+     credential = payload.credential
+-    if credential is None and payload.username and payload.password:
+-        if payload.username == "admin" and payload.password == "admin":
+-            credential = expected_secret
+-        else:
+-            credential = ""
+-
++    if credential is None and payload.username is not None and payload.password is not None:
++        credential = payload.password if payload.username == "admin" else ""
+     if credential != expected_secret:
+         raise HTTPException(status_code=401, detail="Authentication failed")
+ 
+diff --git a/backend/src/api/routers/auth.py b/backend/src/api/routers/auth.py
+index be70e0c..fd7a516 100644
+--- a/backend/src/api/routers/auth.py
++++ b/backend/src/api/routers/auth.py
+@@ -398,11 +398,7 @@ async def _authorize_websocket(websocket: WebSocket) -> UserSession:
+ async def auth_login(payload: AuthLoginRequest, request: Request):
+     credential = payload.credential
+     if credential is None and payload.username is not None and payload.password is not None:
+-        if payload.username == "admin" and payload.password == "admin":
+-            credential = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", "operator123")
+-        else:
+-            credential = ""
+-
++        credential = payload.password if payload.username == "admin" else ""
+     try:
+         result = await primary_auth_service.authenticate(
+             credential or "",

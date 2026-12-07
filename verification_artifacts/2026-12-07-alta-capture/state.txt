@@ -1,0 +1,39 @@
+SUDO_OK
+=== units ===
+altapanel.service                      enabled         enabled
+halow-client.service                   enabled         enabled
+halow-overlay.service                  enabled         enabled
+halow-watchdog.service                 enabled         enabled
+wacom-inputattach@.service             static          -
+=== dirs ===
+/home/ubuntu/altapanel-src:
+total 0
+drwxrwxr-x 1 ubuntu ubuntu  40 Dec  7 02:33 .
+drwxr-x--- 1 ubuntu ubuntu 644 Dec  7 06:43 ..
+drwxrwxr-x 1 ubuntu ubuntu 332 Dec  7 06:45 altapanel
+drwxrwxr-x 1 ubuntu ubuntu  34 Dec  7 02:33 deploy
+drwxrwxr-x 1 ubuntu ubuntu 312 Dec  7 06:45 tests
+
+/opt/altapanel:
+total 0
+drwxrwxr-x 1 root root  18 Dec  7 02:33 .
+drwxr-xr-x 1 root root  44 Dec  7 02:34 ..
+drwxrwxr-x 1 root root 332 Dec  7 06:44 altapanel
+=== halow home ===
+total 60
+drwxrwxr-x 1 ubuntu ubuntu   308 Oct 29 00:39 .
+drwxr-x--- 1 ubuntu ubuntu   644 Dec  7 06:43 ..
+drwxrwxr-x 1 ubuntu ubuntu  2226 Oct 27 06:29 alta
+drwxrw-r-- 1 ubuntu ubuntu  2094 Oct 30 13:08 alta-pi
+-rw-rw-r-- 1 ubuntu ubuntu 15354 Oct 29 00:38 halow-bus-split.sh
+-rw-rw-r-- 1 ubuntu ubuntu 10606 Oct 29 00:48 halow-bus-union.sh
+-rw-rw-r-- 1 ubuntu ubuntu 21792 Oct 28 23:03 halow-busy-poll-apply.sh
+-rw-rw-r-- 1 ubuntu ubuntu  2328 Jul 28 20:30 heltec-hc01p-v2-overlay.dts
+drwxr-xr-x 1 ubuntu ubuntu  1164 Sep  2 16:50 morse
+drwxrwxr-x 1 ubuntu ubuntu  5204 Oct 30 13:18 morse-0.20260728-mm6108
+-rw-rw-r-- 1 ubuntu ubuntu   295 Jul 28 19:09 morse.conf
+drwxrwxr-x 1 ubuntu ubuntu  3342 Sep  1 22:29 morse_cli
+drwxrwxr-x 1 ubuntu ubuntu   734 Oct 27 01:05 spiccfast
+=== env ===
+ls: cannot access '/etc/lawnberry/': No such file or directory
+ls: cannot open directory '/etc/altapanel/': Permission denied
