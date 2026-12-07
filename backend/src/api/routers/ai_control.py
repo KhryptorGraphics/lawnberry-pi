@@ -4,8 +4,8 @@ REST API endpoints for controlling AI-based autonomous mowing.
 Provides model loading, inference control, and status monitoring.
 
 Endpoints:
-- POST /ai/enable - Enable AI control mode
-- POST /ai/disable - Disable AI control mode
+- POST /ai/enable - Start AI navigation (every mission gate; a refusal says why)
+- POST /ai/disable - Stop AI navigation (safe stop, model disabled)
 - GET /ai/status - Get AI system status
 - POST /ai/model - Load a new AI model
 - GET /ai/metrics - Get inference performance metrics
@@ -33,12 +33,6 @@ router = APIRouter()
 
 
 # ----------------------- Request/Response Models -----------------------
-
-
-class EnableAIRequest(BaseModel):
-    """Request to enable AI control."""
-
-    mode: str = Field("ai_autonomous", description="Control mode: ai_autonomous or ai_assisted")
 
 
 class EnableAIResponse(BaseModel):
@@ -140,66 +134,46 @@ async def get_service() -> AIInferenceService:
 # ----------------------- API Endpoints -----------------------
 
 
-@router.post("/enable", response_model=EnableAIResponse)
-async def enable_ai_control(
-    request: EnableAIRequest,
-    service: AIInferenceService = Depends(get_service),  # noqa: B008
-) -> EnableAIResponse:
-    """Enable AI control mode.
+@router.post(
+    "/enable", response_model=EnableAIResponse, dependencies=[Depends(require_operator_auth)]
+)
+async def enable_ai_control() -> EnableAIResponse:
+    """Start AI navigation: ``NavigationService.start_ai_navigation``.
 
-    Activates AI-based autonomous control. The mower will use AI model
-    predictions for steering, throttle, and blade control.
-
-    Args:
-        request: Control mode specification.
-
-    Returns:
-        Status of AI control enablement.
+    It passes every gate a mission start passes (E-stop, authorisation, nothing else driving,
+    the fix, the saved boundary) and needs a deployed model that the camera service runs. A
+    refusal is an answer, not an error: ``success`` is false and ``message`` says why.
     """
-    try:
-        success = await service.enable()
+    from ...services.navigation_service import NavigationService
 
-        if not success:
-            return EnableAIResponse(
-                success=False,
-                enabled=False,
-                mode="manual",
-                message="Failed to enable AI control - service not ready",
-            )
-
+    nav = NavigationService.get_instance()
+    if await nav.start_ai_navigation():
         return EnableAIResponse(
-            success=True, enabled=True, mode=request.mode, message="AI control enabled successfully"
+            success=True, enabled=True, mode="ai_autonomous", message="AI navigation started"
         )
+    return EnableAIResponse(
+        success=False,
+        enabled=False,
+        mode="manual",
+        message=nav.ai_start_refusal or "AI navigation did not start",
+    )
 
-    except Exception as e:
-        logger.error(f"Failed to enable AI control: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
+@router.post(
+    "/disable", response_model=EnableAIResponse, dependencies=[Depends(require_operator_auth)]
+)
+async def disable_ai_control() -> EnableAIResponse:
+    """Stop AI navigation: ``NavigationService.stop_ai_navigation`` (the loop ends with the safe
+    stop, levers neutral and blade off, and the model is disabled)."""
+    from ...services.navigation_service import NavigationService
 
-@router.post("/disable", response_model=EnableAIResponse)
-async def disable_ai_control(
-    service: AIInferenceService = Depends(get_service),  # noqa: B008
-) -> EnableAIResponse:
-    """Disable AI control mode.
-
-    Returns control to manual mode. AI inference will stop.
-
-    Returns:
-        Confirmation of AI control disabled.
-    """
-    try:
-        await service.disable()
-
-        return EnableAIResponse(
-            success=True,
-            enabled=False,
-            mode="manual",
-            message="AI control disabled - manual mode active",
-        )
-
-    except Exception as e:
-        logger.error(f"Failed to disable AI control: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+    stopped = await NavigationService.get_instance().stop_ai_navigation()
+    return EnableAIResponse(
+        success=bool(stopped),
+        enabled=False,
+        mode="manual",
+        message="AI navigation stopped" if stopped else "AI navigation did not confirm the stop",
+    )
 
 
 @router.get("/status", response_model=StatusResponse)
@@ -407,72 +381,6 @@ async def health_check(
             hardware_available=False,
             message=f"Health check failed: {str(e)}",
         )
-
-
-# ----------------------- Dataset export -----------------------
-
-# Labeled datasets available for export to training formats. The Pi only runs
-# inference; exports are handed off to the Thor training server.
-_DATASETS: dict[str, dict[str, Any]] = {
-    "grass-detection": {"id": "grass-detection", "name": "Grass Detection", "label_count": 0},
-    "obstacle-detection": {
-        "id": "obstacle-detection",
-        "name": "Obstacle Detection",
-        "label_count": 0,
-    },
-}
-
-# In-memory record of export jobs started this process lifetime.
-_EXPORT_JOBS: dict[str, dict[str, Any]] = {}
-
-
-class DatasetExportRequest(BaseModel):
-    """Request to export a labeled dataset to a training format."""
-
-    format: str = Field("COCO", description="Export format, e.g. COCO or YOLO")
-    include_unlabeled: bool = Field(False, description="Include frames without labels")
-    min_confidence: float = Field(0.0, ge=0.0, le=1.0)
-
-
-@router.get("/datasets")
-async def list_datasets() -> list[dict[str, Any]]:
-    """List datasets available for export."""
-    return list(_DATASETS.values())
-
-
-@router.post(
-    "/datasets/{dataset_id}/export", status_code=202, dependencies=[Depends(require_operator_auth)]
-)
-async def export_dataset(dataset_id: str, payload: DatasetExportRequest) -> dict[str, Any]:
-    """Start an asynchronous dataset export job."""
-    if dataset_id not in _DATASETS:
-        raise HTTPException(status_code=404, detail=f"Unknown dataset: {dataset_id}")
-
-    import uuid
-    from datetime import UTC, datetime
-
-    export_id = str(uuid.uuid4())
-    job = {
-        "export_id": export_id,
-        "dataset_id": dataset_id,
-        "status": "started",
-        "format": payload.format,
-        "include_unlabeled": payload.include_unlabeled,
-        "min_confidence": payload.min_confidence,
-        "started_at": datetime.now(UTC).isoformat(),
-    }
-    _EXPORT_JOBS[export_id] = job
-    logger.info("Started dataset export %s for %s (%s)", export_id, dataset_id, payload.format)
-    try:
-        from ...core.persistence import persistence
-
-        persistence.add_audit_log(
-            "ai.export",
-            details={"export_id": export_id, "dataset_id": dataset_id, "format": payload.format},
-        )
-    except Exception:
-        pass
-    return job
 
 
 __all__ = ["router"]

@@ -13,6 +13,10 @@ import pytest
 # Force simulation mode for all tests
 os.environ["SIM_MODE"] = "1"
 
+import json
+
+from ai_frames import model_ready_frame
+
 from backend.src.models.action_prediction import (
     ActionConfidence,
     ActionPrediction,
@@ -32,9 +36,15 @@ from backend.src.models.mower_data_frame import (
     ToFData,
     UltrasonicData,
 )
+from backend.src.nav.location_features import COVERAGE_GRID_SIZE
 from backend.src.services.ai_inference_service import (
+    VLA_SPEC_SCHEMA,
     AIInferenceService,
+    MissingModelInput,
+    VlaOutputError,
     get_ai_inference_service,
+    load_vla_spec,
+    missing_model_input,
 )
 
 
@@ -96,19 +106,8 @@ def sample_frame():
 @pytest.fixture
 def obstacle_frame():
     """Create a frame with a close obstacle."""
-    frame = MowerDataFrame(
-        timestamp=datetime.now(UTC),
-        session_id="test-obstacle-001",
-        frame_id=100,
-        stereo_left=np.zeros((960, 1280, 3), dtype=np.uint8),
-        stereo_right=np.zeros((960, 1280, 3), dtype=np.uint8),
-        ultrasonic=UltrasonicData(
-            front_left_cm=25.0,  # Obstacle on left
-            front_center_cm=100.0,
-            front_right_cm=150.0,
-            min_distance_cm=25.0,
-        ),
-    )
+    frame = model_ready_frame()
+    frame.tof = ToFData(left_mm=250.0, right_mm=1500.0)  # 25 cm on the left
     return frame
 
 
@@ -121,9 +120,9 @@ class TestAIInferenceServiceInitialization:
         await service.initialize()
 
         assert service.initialized is True
-        assert service._hailo is not None
-        # In sim mode, Hailo hardware won't be available
-        assert service._hailo.hardware_available is False
+        # On hardware the model runs in the camera service; under SIM_MODE nowhere real.
+        assert service.hardware_available is False
+        assert (await service.health_check())["hailo"]["owner"] == "simulation"
 
     @pytest.mark.asyncio
     async def test_start_and_stop(self, service):
@@ -201,11 +200,10 @@ class TestInference:
 
         prediction = await service.infer(obstacle_frame)
 
-        # With obstacle at 25cm, expect reduced throttle or safety override
+        # The nearer front ToF range is 25 cm: an obstacle, and a stop (throttle 0)
         assert prediction.obstacle_detected is True
-        # Very close obstacle should trigger safety
-        if obstacle_frame.ultrasonic.min_distance_cm < 30:
-            assert prediction.safety_override is True or prediction.throttle < 0.3
+        assert prediction.safety_override is True
+        assert prediction.throttle == 0.0
 
     @pytest.mark.asyncio
     async def test_multiple_inferences_update_metrics(self, service, sample_frame):
@@ -369,25 +367,25 @@ class TestPreprocessing:
     """Tests for input preprocessing."""
 
     @pytest.mark.asyncio
-    async def test_preprocessing_handles_missing_images(self, service):
-        """Test preprocessing with missing image data."""
+    async def test_a_frame_missing_an_input_is_refused_never_padded(self, service):
+        """Nothing is made up for a missing input: such a frame is not inferred."""
         await service.initialize()
+        await service.start()
+        no_imu = model_ready_frame()
+        no_imu.imu = IMUData(roll=None)
+        no_gnss = model_ready_frame()
+        no_gnss.gps = GPSData()
+        no_image = model_ready_frame()
+        no_image.pi_camera_rgb = None
 
-        # Frame with no images
-        frame = MowerDataFrame(
-            timestamp=datetime.now(UTC),
-            stereo_left=None,
-            stereo_right=None,
-            pi_camera_rgb=None,
-            ultrasonic=UltrasonicData(min_distance_cm=100),
-        )
-
-        inputs = service._preprocess(frame)
-
-        # Should create placeholder tensors matching the deployed student inputs.
-        assert "image" in inputs
-        assert "sensors" in inputs
-        assert "coverage_map" in inputs
+        assert missing_model_input(model_ready_frame()) is None
+        assert missing_model_input(no_imu) == "IMU not reading"
+        assert missing_model_input(no_gnss) == "no GNSS position"
+        assert missing_model_input(no_image) == "no camera image"
+        for frame in (no_imu, no_gnss, no_image):
+            with pytest.raises(MissingModelInput):
+                await service.infer(frame)
+        assert service.get_metrics().total_inferences == 0
 
     @pytest.mark.asyncio
     async def test_preprocessing_normalizes_sensor_values(self, service, sample_frame):
@@ -453,3 +451,112 @@ def test_a_model_run_that_outputs_nan_probabilities_yields_a_neutral_prediction(
     assert prediction.confidence == 0.0 and prediction.throttle == 0.0
     assert prediction.steering == 0.0 and prediction.blade is False
     assert prediction.safety_override is True and prediction.unusable is True
+
+
+# ------------------------------------------------- tensor names and layout (WP9 item 2)
+
+_HEF_INPUTS = {
+    "image": "vla/input_layer1",
+    "sensors": "vla/input_layer2",
+    "coverage_map": "vla/input_layer3",
+}
+_HEF_OUTPUTS = {"steering": "vla/fc1", "throttle": "vla/fc2", "blade": "vla/fc3"}
+
+
+def _hef_named(tof_fitted: bool = True) -> AIInferenceService:
+    return AIInferenceService(
+        {"input_names": _HEF_INPUTS, "output_names": _HEF_OUTPUTS, "tof_fitted": tof_fitted}
+    )
+
+
+def test_inputs_go_out_under_the_hef_names_in_nhwc():
+    svc = _hef_named()
+    inputs = svc._preprocess(model_ready_frame(), datum=(40.0, -83.0))
+    hef = svc._hef_inputs(inputs)
+
+    assert set(hef) == set(_HEF_INPUTS.values())
+    assert hef["vla/input_layer1"].shape == (1, 224, 224, 3)  # NCHW (1, 3, 224, 224) -> NHWC
+    np.testing.assert_array_equal(hef["vla/input_layer1"][0, 5, 7], inputs["image"][0, :, 5, 7])
+    assert hef["vla/input_layer3"].shape == (1, COVERAGE_GRID_SIZE, COVERAGE_GRID_SIZE, 1)
+    assert hef["vla/input_layer2"].shape == (1, 20)
+
+
+def test_outputs_are_read_under_their_mapped_names():
+    svc = _hef_named()
+    steering = np.zeros((1, 21), np.float32)
+    steering[0, 15] = 0.9
+    throttle = np.zeros((1, 11), np.float32)
+    throttle[0, 6] = 0.8
+    raw = {"vla/fc1": steering, "vla/fc2": throttle, "vla/fc3": np.array([[0.9]], np.float32)}
+
+    prediction = svc._postprocess(svc._model_outputs(raw), model_ready_frame())
+
+    assert prediction.steering == pytest.approx(0.5)
+    assert prediction.throttle == pytest.approx(0.6)
+    assert prediction.blade is True
+
+
+def test_an_output_no_name_maps_is_an_error_not_a_default():
+    svc = _hef_named()
+    raw = {
+        "vla/fc1": np.zeros((1, 21), np.float32),
+        "vla/fc2": np.zeros((1, 11), np.float32),
+        "vla/fc3": np.zeros((1, 1), np.float32),
+        "vla/extra": np.zeros((1, 4), np.float32),
+    }
+    with pytest.raises(VlaOutputError, match="vla/extra"):
+        svc._model_outputs(raw)
+    del raw["vla/extra"], raw["vla/fc3"]
+    with pytest.raises(VlaOutputError, match="vla/fc3"):
+        svc._model_outputs(raw)
+
+
+def test_tensor_name_maps_name_exactly_the_students_tensors():
+    with pytest.raises(ValueError, match="output_names"):
+        AIInferenceService({"output_names": {"steering": "a/b", "throttle": "a/c"}})
+    with pytest.raises(ValueError, match="different"):
+        AIInferenceService({"input_names": {"image": "a/b", "sensors": "a/b", "coverage_map": "c"}})
+
+
+def test_the_hef_sidecar_names_the_vstreams(tmp_path):
+    hef = tmp_path / "vla.hef"
+    hef.write_bytes(b"\0")
+    sidecar = hef.with_suffix(".json")
+    sidecar.write_text(
+        json.dumps(
+            {"schema": VLA_SPEC_SCHEMA, "input_names": _HEF_INPUTS, "output_names": _HEF_OUTPUTS}
+        )
+    )
+    assert load_vla_spec(hef) == (_HEF_INPUTS, _HEF_OUTPUTS)
+    sidecar.write_text(json.dumps({"schema": "something-else/1"}))
+    with pytest.raises(ValueError, match="sidecar"):
+        load_vla_spec(hef)
+
+
+# ----------------------------------------------------- the range slots (WP9 item 3)
+
+
+def test_the_range_slots_carry_the_front_tof_in_cm_and_500_without_a_reading():
+    svc = _hef_named()
+    frame = model_ready_frame()
+    frame.tof = ToFData(left_mm=1200.0, right_mm=800.0)
+    sensors = svc._preprocess(frame, datum=(40.0, -83.0))["sensors"][0]
+    np.testing.assert_allclose(sensors[-3:], [1.2, 0.8, 0.8])  # left, nearer, right (m)
+
+    frame.tof = ToFData()  # no reading on either side
+    sensors = svc._preprocess(frame, datum=(40.0, -83.0))["sensors"][0]
+    np.testing.assert_allclose(sensors[-3:], [5.0, 5.0, 5.0])
+
+
+async def test_the_models_obstacle_check_is_skipped_without_a_fitted_tof():
+    near = model_ready_frame()
+    near.tof = ToFData(left_mm=200.0, right_mm=200.0)
+    fitted, unfitted = _hef_named(tof_fitted=True), _hef_named(tof_fitted=False)
+    for svc in (fitted, unfitted):
+        await svc.initialize()
+        await svc.start()
+
+    assert (await fitted.infer(near)).safety_override is True
+    skipped = await unfitted.infer(near)
+    assert skipped.obstacle_detected is False
+    assert skipped.safety_override is False

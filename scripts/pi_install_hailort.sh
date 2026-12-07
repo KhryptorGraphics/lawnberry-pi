@@ -10,7 +10,7 @@
 # until power-cycled; HaLow is the only remote path to it.
 #
 # Installs, in order: PCIe driver module (DKMS-managed path), libhailort, hailortcli,
-# the Hailo-8 firmware image, then reloads the driver and restarts the services that
+# the Hailo-8L firmware image (HailoRT ships it as hailo8_fw), then reloads the driver and restarts the services that
 # hold /dev/hailo0. Everything is reversible:
 #
 #   - apt pins: hailo-dkms/hailofw/hailort are held (added here if missing) so the

@@ -3,7 +3,8 @@
 # Runs on the workshop (x86_64); deploying to the Pi and on-device eval are separate
 # (scripts/eval_detector.py --backend hef, scripts/pi_detector_ctl.py).
 #
-#   scripts/hailo_compile.sh --tag smoke [--calib DIR] [--gpu N] [--opt-level N] [--dry-run]
+#   scripts/hailo_compile.sh --tag smoke [--calib DIR] [--gpu N] [--opt-level N] [--hw-arch A]
+#                            [--dry-run]
 #     --calib      calibration images, at least 1024 (the zoo alls calibset_size; the zoo reads
 #                  only the first 1024 files in sorted order); default SDG v1. Build a folder from
 #                  several datasets with `python -m workshop.make_calib`: its calib_manifest.json
@@ -13,6 +14,8 @@
 #     --opt-level  override the zoo alls (optimization_level=4 + adaround, 116 adaround
 #                  blocks ~= days on one P100) with this level and no adaround; the
 #                  derived script is $WORK/yolo26s.alls and is recorded in the sidecar
+#     --hw-arch    DFC target architecture, default hailo8l: the Pi's module identifies as
+#                  HAILO8L (HM21LB1C2LAE); a hailo8 HEF does not load on it
 #
 # Inputs: $LB/data/models/yolo26s_<tag>/weights/best.onnx, exported end2end by
 # `python -m workshop.export_detector onnx --tag <tag>` (the zoo yolo26 parser ends
@@ -29,17 +32,20 @@ CALIB=""
 GPU="0"
 OPT_LEVEL=""
 DRY=0
+HW_ARCH="hailo8l"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --tag) TAG="$2"; shift 2 ;;
     --calib) CALIB="$2"; shift 2 ;;
     --gpu) GPU="$2"; shift 2 ;;
     --opt-level) OPT_LEVEL="$2"; shift 2 ;;
+    --hw-arch) HW_ARCH="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n $TAG ]] || { echo "usage: $0 --tag T [--calib DIR] [--gpu N] [--opt-level N] [--dry-run]" >&2; exit 2; }
+[[ -n $TAG ]] || { echo "usage: $0 --tag T [--calib DIR] [--gpu N] [--opt-level N] [--hw-arch A] [--dry-run]" >&2; exit 2; }
+[[ $HW_ARCH =~ ^hailo(8|8l|8r|10h|15h|15l)$ ]] || { echo "--hw-arch: unknown DFC architecture $HW_ARCH" >&2; exit 2; }
 [[ -z $OPT_LEVEL || $OPT_LEVEL =~ ^[0-4]$ ]] || { echo "--opt-level must be 0-4" >&2; exit 2; }
 
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -158,10 +164,10 @@ if [[ -n $OPT_LEVEL ]]; then
   SCRIPT_ARGS=(--model-script "$ALLS")
   ALLS_USED="$ALLS"
 fi
-step "cd $WORK && $ENV/bin/hailomz compile yolo26s --ckpt $ONNX --hw-arch hailo8l --calib-path $CALIB ${SCRIPT_ARGS[*]} | tee $WORK/compile.log"
+step "cd $WORK && $ENV/bin/hailomz compile yolo26s --ckpt $ONNX --hw-arch $HW_ARCH --calib-path $CALIB ${SCRIPT_ARGS[*]} | tee $WORK/compile.log"
 if [[ $DRY -eq 0 ]]; then
   (cd "$WORK" && "$ENV/bin/hailomz" compile yolo26s \
-    --ckpt "$ONNX" --hw-arch hailo8l --calib-path "$CALIB" "${SCRIPT_ARGS[@]}" 2>&1 | tee "$WORK/compile.log")
+    --ckpt "$ONNX" --hw-arch "$HW_ARCH" --calib-path "$CALIB" "${SCRIPT_ARGS[@]}" 2>&1 | tee "$WORK/compile.log")
   [[ -f $WORK/yolo26s.hef ]] || fatal "compile produced no $WORK/yolo26s.hef (see compile.log)"
 fi
 

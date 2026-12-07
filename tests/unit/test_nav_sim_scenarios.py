@@ -16,13 +16,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from ai_frames import model_ready_frame
 from yielding_bus import YieldingBus, finish, settled
 
 from backend.src.api.routers import maps, planning
 from backend.src.models import SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
-from backend.src.models.mower_data_frame import MowerDataFrame
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.heading_estimator import angle_diff
 from backend.src.safety.estop_handler import estop_active, latch_reason, trigger_emergency_stop
@@ -421,7 +421,7 @@ class _ForwardModel:
 
 class _Frames:
     async def capture_frame(self):
-        return MowerDataFrame()
+        return model_ready_frame()
 
 
 def _fake_model(monkeypatch) -> None:

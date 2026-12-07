@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from ai_frames import model_ready_frame
 from yielding_bus import YieldingBus, finish, settled
 
 from backend.src.models import NavigationMode, SensorData
@@ -357,9 +358,8 @@ async def test_the_policy_time_limit_is_how_long_neutral_is_held_before_the_paus
 
 class _FakeRecorder:
     async def capture_frame(self):
-        from backend.src.models.mower_data_frame import MowerDataFrame
 
-        return MowerDataFrame()
+        return model_ready_frame()
 
 
 class _FakeAI:

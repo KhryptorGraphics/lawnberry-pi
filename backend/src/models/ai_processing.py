@@ -13,7 +13,7 @@ class AIAccelerator(StrEnum):
     """Available AI acceleration hardware"""
 
     CORAL_USB = "coral_usb"  # Google Coral USB Accelerator
-    HAILO_HAT = "hailo_hat"  # Hailo-8 AI Hat
+    HAILO_HAT = "hailo_hat"  # Hailo-8L M.2 AI accelerator
     CPU = "cpu"  # CPU-only inference (TFLite)
 
 

@@ -19,7 +19,7 @@ from ..models import (
     SensorData,
 )
 from ..nav.fence_limits import FenceLimits
-from ..nav.fix_limits import FixLimitsCache, rtk_max_correction_age_s
+from ..nav.fix_limits import CorrectionAgeLimit, FixLimitsCache
 from ..nav.heading_estimator import (
     HeadingConfig,
     HeadingEstimate,
@@ -61,6 +61,12 @@ class NavigationService(
     FixGateMixin, MissionDriveMixin, AiDriveMixin, SensorFeedMixin, ObstacleGateMixin
 ):
     """Main navigation service with sensor fusion and path planning"""
+
+    @property
+    def rtk_max_correction_age_s(self) -> float:
+        """RTK corrections known to be older than this are a missing position (``fix_blocker``):
+        ``config/limits.yaml``, read again when it changes (``CorrectionAgeLimit``)."""
+        return self._correction_age_limit.get()
 
     def __init__(self, weather=None):
         self.navigation_state = NavigationState()
@@ -140,9 +146,9 @@ class NavigationService(
         self.blade_reengage_delay_s = float(limits.get("blade_reengage_delay_s", 1.0))
         self._moving_since: float | None = None
         self._position_rtk: str | None = None  # rtk_status of the last fix
-        # An RTK fix whose corrections are KNOWN to be older than this is a missing position
-        # (fix_blocker). A reading that does not report the age is judged as before.
-        self.rtk_max_correction_age_s = rtk_max_correction_age_s(limits)
+        # An RTK fix whose corrections are KNOWN to be older than ``rtk_max_correction_age_s``
+        # is a missing position (fix_blocker); an edited limit applies without a restart.
+        self._correction_age_limit = CorrectionAgeLimit()
         self._position_correction_age: float | None = None  # of the last fix's corrections
         self._containment = None  # nav.geofence_validator.Containment of the current run
         self._turn_seq_seen: int | None = None  # tractor.non_straight_seq at the last look
@@ -157,6 +163,10 @@ class NavigationService(
         self._ai_velocity: float | None = None
         self._unusable_predictions = 0  # consecutive AI ticks with a non-finite model output
         self.ai_stop_reason: str | None = None  # why the AI loop last ended by itself
+        # The newest frame the AI loop could not give to the model, and why (None: it could),
+        # with a count per reason (``AiDriveMixin._ai_input_missing``).
+        self.ai_input_missing: str | None = None
+        self.ai_input_skips: dict[str, int] = {}
         self.nav_feed_hz = float(limits.get("nav_feed_hz", 5.0))
         self._fix_limits_cache = FixLimitsCache()
         self._position_accuracy: float | None = None  # as reported with the last fix
@@ -520,6 +530,9 @@ class NavigationService(
             "geofence_margin_m": self.geofence_margin_m,
             "geofence_reaction_s": self.fence.reaction_s,
             "ai_stop_reason": self.ai_stop_reason,
+            "ai_start_refusal": self.ai_start_refusal,
+            "ai_input_missing": self.ai_input_missing,
+            "ai_input_skips": dict(self.ai_input_skips),
             "fix_limits": self.fix_limits().__dict__,
             "heading_age_s": None if self._heading_at is None else round(now - self._heading_at, 2),
             "position_age_s": None

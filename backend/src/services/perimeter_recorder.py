@@ -6,7 +6,7 @@ datasets for autonomous mowing AI. Captures synchronized data from:
 - Pi Camera RGB
 - GPS/RTK position
 - IMU orientation
-- ToF blade height sensors
+- The front ToF pair (obstacle ranges; also the three range slots of the dataset)
 - Motor/control state
 - Power system state
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -39,6 +40,7 @@ from ..models.mower_data_frame import (
     RecordingSession,
     RTKFixType,
     ToFData,
+    UltrasonicData,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,20 @@ _IMU_FIELDS = {
     "angular_vel_y": "gyro_y",
     "angular_vel_z": "gyro_z",
 }
+
+
+def _valid_tof_mm(reading: Any) -> float | None:
+    """A ToF reading's distance in mm when the sensor called it valid, else None (no reading).
+
+    A reading the VL53L0X flags (``range_status`` not ``valid``: out of range, signal fail...)
+    is no distance, whatever number it carries.
+    """
+    if reading is None or getattr(reading, "range_status", None) != "valid":
+        return None
+    distance = getattr(reading, "distance", None)
+    if distance is None or not math.isfinite(distance):
+        return None
+    return float(distance)
 
 
 def _imu_block(imu: Any) -> IMUData:
@@ -373,6 +389,8 @@ class PerimeterRecordingService:
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        # The dataset's three range slots carry the ToF pair (500 cm where there is no reading).
+        frame.ultrasonic = UltrasonicData.from_tof(frame.tof)
 
         # Update capture timing
         (time.perf_counter() - frame_start) * 1000
@@ -416,15 +434,14 @@ class PerimeterRecordingService:
                 )
 
             # IMU
-            if sensor_data.imu:
-                frame.imu = _imu_block(sensor_data.imu)
+            # No IMU reading is no IMU values (None), never a level, north-facing zero.
+            frame.imu = _imu_block(sensor_data.imu)
 
-            # ToF
-            if sensor_data.tof_left or sensor_data.tof_right:
-                frame.tof = ToFData(
-                    left_mm=sensor_data.tof_left.distance if sensor_data.tof_left else 0.0,
-                    right_mm=sensor_data.tof_right.distance if sensor_data.tof_right else 0.0,
-                )
+            # ToF: a distance only where the sensor called it valid
+            frame.tof = ToFData(
+                left_mm=_valid_tof_mm(sensor_data.tof_left),
+                right_mm=_valid_tof_mm(sensor_data.tof_right),
+            )
 
             # Power
             if sensor_data.power:

@@ -17,10 +17,11 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from ai_frames import model_ready_frame
 
 from backend.src.models import NavigationMode, SensorData
 from backend.src.models.action_prediction import ActionPrediction
-from backend.src.models.mower_data_frame import GPSData, MowerDataFrame, RTKFixType
+from backend.src.models.mower_data_frame import GPSData, RTKFixType
 from backend.src.models.safety_limits import ObstacleStopLimits
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.location_features import CoverageMap
@@ -83,7 +84,7 @@ class _Recorder:
     async def capture_frame(self):
         if not self.frames:
             return None
-        frame = MowerDataFrame()
+        frame = model_ready_frame()
         frame.gps = GPSData(
             latitude=40.0, longitude=-83.0, rtk_fix_type=RTKFixType.FIXED, num_satellites=20
         )

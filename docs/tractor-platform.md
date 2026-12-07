@@ -639,8 +639,10 @@ Pi's replay rule protects the Pi only):
   two copies, nothing compares them;
 - persisting and resuming coverage state (`ThorStrategist.save/load`) across Thor restarts
   is not wired into the client;
-- obstacle detections: the Pi's uplink carries none yet (the detector has no feed into the
-  link), so the strategist never replans around obstacles; the Pi's own stop is independent;
+- obstacle detections: the Pi's uplink carries the camera service's Hailo detections, placed on
+  the ground from the camera geometry (`detections` in `config/thor_link.yaml`); while that
+  geometry is not measured it carries none and `GET /api/v2/thor/link` says so. The Pi's own
+  stop is independent of them;
 - HaLow addressing and firewalling (UDP 47101 between the two hosts only) and the measured
   far-yard round trip and loss (audit M-52).
 
