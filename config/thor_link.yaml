@@ -19,7 +19,7 @@ enabled: false
 
 # thor_host: 192.168.1.50      # REQUIRED when enabled: the Thor's IPv4 address (uplinks go here)
 # thor_port: 47101
-# bind_host: 192.168.50.20     # the Pi's HaLow address; the default 127.0.0.1 hears nobody
+# bind_host: 192.168.1.184     # the Pi's HaLow lease (read it with `ip -4 addr show halow0`); the default 127.0.0.1 hears nobody
 # bind_port: 47101
 # allowed_sources: any         # default: only thor_host. A list of IPs/CIDRs, or "any".
 #                              # Parsed strictly: 192.168.1.64/24 (host bits set) and 0.0.0.0/0

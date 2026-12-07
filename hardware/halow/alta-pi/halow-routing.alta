@@ -1,4 +1,9 @@
 # /etc/default/halow-routing on the Alta (source: hardware/halow/alta-pi/halow-routing.alta).
-# Read by halow-lan-routes.service (scripts/halow_lan_routes.sh): the Alta's HaLow interface is
-# wlan0, not the Pi 5's halow0, so replies from its HaLow lease leave by wlan0.
-HALOW_IF=wlan0
+# Read by scripts/halow_lan_routes.sh, halow_station_check.sh and halow_link_watch.sh when those
+# run on the Alta. Not installed there today (the Alta's halow-watchdog does this job and keeps
+# its own "from <lease> lookup 915" rule); the file is the record of the values.
+# The Alta's HaLow interface is halow0, named by 10-halow0.link (it was wlan0 before 2026-12-06).
+HALOW_IF=halow0
+HALOW_TABLE=915
+# The access point as seen on the house LAN: the Orange Pi 4 Pro bridge.
+HALOW_PEER_ADDR=192.168.1.61

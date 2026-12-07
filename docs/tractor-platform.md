@@ -33,10 +33,11 @@ The platform exposes the five discrete actuators below, driven by two controller
   validated**. What exists in the backend is an observe-only heartbeat service
   (`services/controller_link_service.py`, `GET /api/v2/controllers`): it reports the peer and takes
   no action when the peer is lost, and it stays off until `config/controllers.yaml` is filled in.
-- **HaLow links are per controller.** The Pi 5 and the Alta each have their own HaLow link to an
-  access point. Today both are on the Pi Zero access point; a second access point on a different
-  channel is planned so each controller has its own. Which transport carries the Pi-to-Alta
-  heartbeat (HaLow or a direct Ethernet cable) is not selected.
+- **HaLow links are per controller.** The Pi 5 and the Alta are both stations of the Orange Pi 4 Pro
+  access point (`orangepi4pro-halow0`) and each reports its own link; the Pi Zero access point is
+  retired (`hardware/halow/`, `docs/halow-topology.md`). The Pi and the Alta are also
+  joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30); the heartbeat
+  transport is set in `docs/controller-link-setup.md`.
 
 ## Actuators
 

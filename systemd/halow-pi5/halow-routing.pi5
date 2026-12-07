@@ -1,0 +1,19 @@
+# /etc/default/halow-routing on the Pi 5 (source: systemd/halow-pi5/halow-routing.pi5).
+# Shell variables, read by scripts/halow_lan_routes.sh, halow_station_check.sh and
+# halow_link_watch.sh (installed as /usr/local/sbin/halow-*.sh). The file is optional: without it
+# the defaults below apply, and a check that needs a missing value says so instead of guessing.
+
+# The HaLow station interface and the routing table of its source rule.
+HALOW_IF=halow0
+HALOW_TABLE=915
+
+# The access point as seen on the house LAN: the Orange Pi 4 Pro bridge, 192.168.1.61. The link watch
+# pings it bound to HALOW_IF so an answer can only have crossed the radio. Unset: the watch judges
+# the association alone.
+HALOW_PEER_ADDR=192.168.1.61
+
+# The access point's channel as this station sees it (MHz; "freq:" of `iw dev halow0 link`), for
+# the scan_freq pin that halow_station_check.sh checks. Unset: no pin is expected and the two pin
+# checks are skipped. The Orange Pi's AP is S1G channel 28, which this station reports as 5640 MHz.
+# The live wpa_supplicant-halow0.conf does not pin the scan today, so the value stays commented.
+#HALOW_SCAN_FREQ=5640

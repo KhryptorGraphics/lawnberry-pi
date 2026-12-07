@@ -1,11 +1,12 @@
 [Unit]
-Description=Set the HaLow radio TX power to 27 dBm (operator authorized)
+Description=Set the HaLow radio TX power (HALOW_TX_DBM in /etc/default/halow-txpower, 26 when unset)
 BindsTo=sys-subsystem-net-devices-halow0.device
 After=sys-subsystem-net-devices-halow0.device
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+EnvironmentFile=-/etc/default/halow-txpower
 ExecStart=/usr/local/sbin/halow-txcap.sh
 TimeoutStartSec=180
 

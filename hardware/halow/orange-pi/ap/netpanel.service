@@ -1,0 +1,13 @@
+[Unit]
+Description=netpanel network admin panel (port 1337)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+WorkingDirectory=/opt/netpanel
+ExecStart=/usr/bin/python3 -m netpanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/netpanel
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

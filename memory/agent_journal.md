@@ -1153,6 +1153,7 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   tests, `tests/devserver.py` (the real panel on fakes) and a Playwright smoke at 390/1365 px with
   its own CI job. Found by the browser: the page loaded app.js as a classic script (blank page);
   now `type="module"`. Vision shows a dark frame as brightness, not as an error.
+<<<<<<< HEAD
 - WP7 (RTK base and rover): the rover's `rtk-corrections.service` now takes the project's own base
   when `RTK_BASE_ADDR` is set in `/etc/default/rtk-ntrip` (raw RTCM3 from tcp://addr:5017) and the
   NTRIP caster when it is empty, so the way back from the base is one empty value and a restart.
@@ -1166,3 +1167,23 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   `scripts/rtk_cutover_check.py` is the 300-epoch, 20-minute rule as a program. Measurements in
   RESULTS.md. Lesson: a vitest `beforeEach(() => mock.mockReset())` returns the mock, which vitest
   then calls as a cleanup hook after every test; use braces.
+=======
+
+- 2026-12-07, HaLow topology in the repository (WP11): the Orange Pi 4 Pro is the HaLow access
+  point (`orangepi4pro-halow0`, bridged into the house LAN), the Pi 5 and the Alta are its
+  stations, the Pi Zero access point is retired. The three boards' live HaLow files are now the
+  source of truth: `hardware/halow/orange-pi/ap/` (hostapd profile, `netpanel-ap@`, relay, bridge
+  NetworkManager rules, overlay), `systemd/halow-pi5/` (bring-up, the one-block wpa config,
+  networkd drop-ins, `halow-routing.pi5`) and `hardware/halow/alta-pi/` (`halow-client`,
+  `halow-watchdog`, `halow-overlay` for the WM1302 HAT; `install.sh` now builds that overlay). The
+  SAE passphrase is the placeholder `<redacted>` in every example file. `halow_station_check.sh` and
+  `halow_link_watch.sh` read the scan channel and the AP address from `/etc/default/halow-routing`
+  (the old 5520 MHz and 10.41.254.1 constants are gone; the watch pings bound to the HaLow
+  interface). `scripts/halow_txcap.sh` and its unit match the live 26 dBm, `HALOW_TX_DBM` version.
+  On the Pi 5 the stale `192.168.77.1/24` and `10.41.254.3/16` on `halow0` came from two networkd
+  drop-ins (wificommand and Pi Zero station files); they were backed up to
+  `~/lawnberry-backups/2026-12-07/` and replaced by `95-orangepi-station.conf`; `halow0` holds one
+  address and the AP lists both stations. Unit files in subdirectories of `systemd/` are not in the
+  installer's lists (the list check reads only the files directly in `systemd/`); the installer's
+  header says so and why.
+>>>>>>> 0913af78 (feat(halow): the Orange Pi access point and the two stations are in the repository, the HaLow scripts read the station's settings (WP11))

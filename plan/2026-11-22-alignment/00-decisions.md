@@ -23,6 +23,13 @@ The Pi 5 and the Libre Alta are both stations of one HaLow access point, the Ora
 access point named when this was decided (2026-11-22) is retired. `docs/halow-topology.md` has the
 topology and how the link is judged on it.
 
+**Superseded 2026-12-07.** The access point is the **Orange Pi 4 Pro** (SSID `orangepi4pro-halow0`,
+`192.168.1.61`), a bridge into the house LAN; the Pi 5 and the Libre Alta are its two stations
+(`halow0` on each, a house-LAN lease over the radio). The Pi Zero 2 W access point is retired and
+nothing answers on its address. The second access point described above was not built: both
+controllers share one access point and one channel (S1G channel 28). The records are
+`hardware/halow/orange-pi/ap/`, `systemd/halow-pi5/` and `hardware/halow/alta-pi/`.
+
 Applied as: the link model is **per controller** (each controller reports its own link and the
 access point it is on), not one shared link. The HaLow link service and router were merged into
 the trunk on 2026-12-04 (`integration/2026-12-04`); the controllers report fills this controller's

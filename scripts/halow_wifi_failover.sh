@@ -10,8 +10,8 @@
 # after three rounds of 4/4 through the WiFi, or as soon as HaLow has gone silent for two rounds
 # while the WiFi still answers, so it never keeps the host on the worse of two paths.
 #
-# The HaLow gateway is the gateway of the HaLow interface's default route: on AP1 that is the
-# house router, reached through AP1's relay. With no HaLow lease there is nothing to fail over
+# The HaLow gateway is the gateway of the HaLow interface's default route: on the Orange Pi access point that is the
+# house router, reached through the AP's relay. With no HaLow lease there is nothing to fail over
 # to, and nothing is changed. While failed over, reach the host on its HaLow lease:
 # halow-lan-routes.sh keeps replies from the lease on HaLow. systemd-networkd re-adds its WiFi
 # routes at their own metric on a DHCP renewal; they are demoted again on the next round. A

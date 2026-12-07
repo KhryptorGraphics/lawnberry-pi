@@ -1,0 +1,8 @@
+# netpanel: name the Morse Micro MM6108 HaLow radio on SPI3 chip select 0 and
+# start its access point when the netdev appears (overlay netpanel-halow).
+# KERNEL=="wlan*" keeps extra interfaces created on the same wiphy untouched.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan*", SUBSYSTEMS=="spi", KERNELS=="spi3.0", NAME="halow0"
+
+# The rename above makes the kernel send a "move" event, and systemd creates the
+# device unit from that event's properties, so request the AP unit on both.
+ACTION=="add|move", SUBSYSTEM=="net", KERNEL=="halow0|wlan*", SUBSYSTEMS=="spi", KERNELS=="spi3.0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="netpanel-ap@halow0.service"

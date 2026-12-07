@@ -1,0 +1,10 @@
+[Unit]
+Description=netpanel LAN relay for access-point clients
+After=NetworkManager.service
+StopWhenUnneeded=yes
+
+[Service]
+WorkingDirectory=/opt/netpanel
+ExecStart=/usr/bin/python3 -m netpanel.ap relay
+Restart=on-failure
+RestartSec=3

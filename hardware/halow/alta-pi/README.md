@@ -1,5 +1,29 @@
 # Alta (Libre Alta) HaLow radio: SPI performance patch
 
+## State on 2026-12-07 (read this first)
+
+The Alta is a **station of the Orange Pi 4 Pro access point** (SSID `orangepi4pro-halow0`, see
+`../orange-pi/ap/README.md`), not of the Pi Zero 2 W (`giggahalow`, 10.41.254.1), which is retired.
+The rest of this file is the history of the radio's bring-up and the Pi Zero era; where it
+disagrees with the files below, the files win. They are copies of what runs on the Alta:
+
+| File here | On the Alta | Differs from what this file's older sections describe |
+|---|---|---|
+| `halow-overlay.service`, `halow-wm1302.dts` | `/etc/systemd/system/`, `/usr/local/lib/halow/halow-wm1302.dts` | the radio is a Seeed WM1302 HAT with a Wio-WM6108 card, not the Heltec HT-HC01P (`halow-hc01p.dts` is kept as the record of that card); it shares the header with a Sense HAT, so pin 22 is never driven low |
+| `morse.conf` | `/etc/modprobe.d/morse.conf` | DKMS `morse-alta` 2.2.2, `bcf_fgh100mhaamd.bin`, 16 MHz SPI; replaces `morse-debug.conf` |
+| `10-halow0.link`, `30-halow0.network` | `/etc/systemd/network/` | the interface is `halow0` (not `wlan0`); it takes a DHCP lease through the access point's relay at route metric 700 and has no static 10.41.254.2/16 |
+| `halow-client.service`, `halow-client/` | `/etc/systemd/system/`, `/etc/halow-client/` | the S1G `wpa_supplicant_s1g` is run by `halow-client.service` from `settings.json` (SAE passphrase kept off git); `halow-client-apply` regenerates the supplicant and networkd files from it |
+| `halow-watchdog`, `halow-watchdog.service` | `/usr/local/sbin/`, `/etc/systemd/system/` | replaces `halow-link.sh` / `halow-link.service` (the 10.41.254.2 peer-address supervisor): detects and recovers a stuck supplicant, a missing lease and a wedged driver, probes the gateway and the Orange Pi (192.168.1.61), and writes `/run/halow-client/state.json` |
+| `halow-routing.alta` | not installed | `HALOW_IF=halow0`, peer `192.168.1.61` |
+| `mac80211-halow.conf` | `/etc/modprobe.d/` | identical to the live file |
+
+`halow-link.sh`, `halow-link.service`, `25-halow-txcap`, `halow-txcap.*`, `halow-radio-sampler.*`,
+`ap1-backhaul-watch` and the sweep scripts belong to the Pi Zero era and are not installed on the
+Alta (checked 2026-12-07: its only HaLow units are `halow-overlay`, `halow-client` and `halow-watchdog`). `install.sh` now builds and installs the
+WM1302 overlay and `morse.conf`. The unit files in this directory are never installed by
+`systemd/install_services.sh` (that installer is for the Pi 5).
+
+
 Status as of 2026-10-27. Target host: Libre Alta, kernel `6.12.73-g6b2d05eda916`
 (Libre `linux-6.12.y-lc`, branch head `6b2d05eda916`).
 

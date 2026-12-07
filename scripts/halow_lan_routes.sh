@@ -1,8 +1,8 @@
 #!/bin/bash
 # halow-lan-routes.sh - keep a HaLow station's LAN traffic on HaLow where it has to be (Pi 5, Alta).
 #
-# Behind the relaying AP (AP1, OpenWrt with relayd, since 2026-11-07) a station holds two
-# addresses on the house /24: its WiFi address and a lease taken over HaLow through AP1's relay.
+# Behind the relaying AP (the Orange Pi 4 Pro's netpanel relay, bridged to the house LAN) a station holds two
+# addresses on the house /24: its WiFi address and a lease taken over HaLow through the AP's relay.
 # Routes are chosen by destination and the WiFi routes win (metric 600 vs 700), so a LAN host
 # that reaches the station on its HaLow lease is answered over the WiFi: the request arrives by
 # radio, the reply leaves by WiFi, and with the WiFi dead (the shed: -83 dBm, ~43 % loss on
