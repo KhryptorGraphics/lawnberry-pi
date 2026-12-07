@@ -141,7 +141,7 @@ its source and uncertainty; no heading shows the estimator's reason, which says 
 
 ## Controllers page (`/controllers`)
 
-Reads `GET /api/v2/controllers` and the `telemetry.controllers` topic (1 Hz), and
+Reads `GET /api/v2/controllers` and the `telemetry.controllers` topic (5 Hz, R1), and
 `GET /api/v2/power/channels`. Components: `components/controllers/*`, `stores/controllers.ts`,
 `stores/power.ts`, `utils/controllerView.ts`.
 

@@ -1184,3 +1184,13 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   address and the AP lists both stations. Unit files in subdirectories of `systemd/` are not in the
   installer's lists (the list check reads only the files directly in `systemd/`); the installer's
   header says so and why.
+- 2026-12-07 WP8 items 5, 13, 14, 15 (`complete/wp8b-cadence-health`). R12 now covers every
+  RTK fix the gate admits (float too, where allowed): no correction age blocks autonomy with
+  "correction age unknown". The sim job runs on Python 3.11 and 3.12 (R2). `/health` reports a
+  sensor config/hardware.yaml does not declare as `not_fitted` and leaves it out of the level; a
+  GNSS whose driver cannot be imported is OFFLINE with the import error, never the old New York
+  placeholder position. Dead surface gone: `safety/interlock_validator.py`, the `/ws/control`
+  socket and its handshake (the UI never opened it), five skipped tests naming removed code, and
+  `/api/v1/status`'s constant 85.2 % battery (now the sensor manager's reading or null). Main's
+  sim job was red from R12 because the nav test rigs fed RTK_FIXED fixes with no age; those rigs
+  were fixed on #39 (a real RTK fix carries its correction age).
