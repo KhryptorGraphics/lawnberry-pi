@@ -996,3 +996,6 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
   (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
   a gap: the yaw needs a still second to return (STATUS.md).
+- A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+  verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
+  capture holds and how to read one before touching a board.
