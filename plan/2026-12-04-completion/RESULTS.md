@@ -467,3 +467,53 @@ a transcript or this file.
   the PCA9685, INA3221, BME280 and ToF pair do not answer); the units listed as "left as installed" in the
   runbook; `--role rtk-rover` (the rover is in use).
 
+## WP4.5: the Alta detector's 30-minute gate, 2026-12-07 16:35-17:38 UTC (not passed: one item open)
+
+`lawnberry-npu` (teflon delegate, `ssdlite_mobiledet_coco_qat_postprocess.tflite`) started by hand at 16:33:46 UTC
+against the deployed `/api/v2/camera/npu-frame?size=320`. Both ends sampled once a minute for 1904 s (31 samples),
+then the Pi's IMU status polled for a further 1800 s with the detector still running.
+
+| Criterion (plan WP4.5) | Measured | |
+|---|---|---|
+| 30 minutes at 5 Hz | 4.998 frames/s on the Alta, 5.0 accepted/s on the Pi; lowest reported fps 4.95 | met |
+| No lock-up; SSH uninterrupted | all 31 samples answered on both boards; errors feed/frame/infer/send 0; 0 restarts; 0 rejected by the Pi; largest result age seen 269 ms | met |
+| Pi IMU age never over 0.2 s | second window: 3619 readings (about 2 per second), largest age 0.081 s, p99 0.035 s, none over 0.2 s; stream rejected 0. 5001 of the 8620 polls got no answer, which matches a 120-per-minute request limit (not confirmed); 30 polls at 5 Hz afterwards all returned 200 | met for the readings taken |
+| SoC temperature under 80 C | 44.4 C at most | met |
+| `infer_ms_p95` under 150 | 43.7 ms at most (p50 43.5) | met |
+| A person or pet in view detected | not possible: the Pi Camera v2 frame is black (mean 2.2 of 255) | **open** |
+| Memory | `MemoryCurrent` 347 MB after 34 minutes (limit 600 MB) | recorded |
+
+After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 restarts. `lawnberry-npu` is running and
+**not enabled at boot**: the plan enables it only when every row is met.
+
+## Pi Zero 2 W as HaLow access point and RTK base: state at 17:40 UTC, 2026-12-07 (board not answering)
+
+- RTK hat in jumper position B works while GPIO25 is held high: `rtk-base-configure --status` on `/dev/ttyS0`
+  gave `firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1 ephemeris=0`; a temporary `str2str` stream gave the rover RTK
+  fixed for 300 consecutive epochs (panel verdict "confirmed"). The unit's GPIO hold check, run under systemd with
+  the unit's environment: exit 0 as installed, exit 1 with its message on a pin that is not output-high, exit 0
+  with the setting empty. `rtk-base` is installed, disabled and has never been started (no position record).
+- HaLow: morse 2.2.3 (DKMS, single-job build). Boots at 25, 8 and 1 MHz (ZeroHalowAp) ended in
+  `morse_firmware_prepare failed: -5`. On a later boot at 25 MHz the firmware loaded on every attempt (56 of 56
+  over 2 h 13 min) but `halow0` could not be set up: 1704 SPI errors (-71), 224 command timeouts, 55 driver
+  restarts; `hostapd_s1g` exits with "Could not set interface halow0 flags (UP): Connection timed out".
+- Ruled out by test on that boot: the RTK receiver's 1 Hz pulse on GPIO18 (off, on, off for about 2 minutes each
+  with `PAIR752`, not saved: firmware loads 3/3, 4/4, 3/3; the carrier routes header pin 12 to mini-PCIe finger 8,
+  which the Wio-WM6108 V30 schematic leaves unconnected), and which Wi-Fi radio carries the uplink (USB dongle,
+  then the built-in radio: 5 more loads, none failed). The carrier's buck regulator enable is tied to 5 V.
+  GPIO25 reaches only the carrier's GPS reset: fingers 19 and 25 are unconnected on the card.
+- Rule breaches by an agent, both reverted: four live `modprobe -r morse` / `modprobe morse` runs and one boot
+  with `spi_use_edge_irq=1` (`hardware/halow/alta-pi/GOAL-halow-uplink.md` forbids both).
+- **Last command before the board stopped answering (17:27 UTC):** `dtoverlay=netpanel-halow` changed to
+  `dtoverlay=netpanel-halow,speed=4000000` in `/boot/firmware/config.txt` (backup `config.txt.bak-20261207-speed`),
+  `systemctl stop netpanel-ap@halow0`, `systemctl reboot`. No answer on 192.168.1.16, 192.168.1.36 or
+  `pizero.local` for 15 minutes, and a ping sweep of the LAN from the Pi 5 found neither radio. About 100
+  minutes earlier the uplink profile had been bound to the built-in radio (`connection.interface-name wlan0`,
+  backup `/root/nm-connections.bak-20261207b`), so the USB dongle can no longer take the uplink. The owner
+  reports the board stayed powered and never left; at 17:52 UTC its address still did not resolve from the Pi 5
+  (`ip neigh`: INCOMPLETE, ssh: no route to host). Why it does not answer is unresolved: the probing itself
+  (SSH every 30 s with a 10 s connect timeout) has not been ruled out, nor a slow boot or a different address.
+  Probing is now one ping from the Pi 5 every 5 minutes, SSH only after two good pings. Pending on the board: `speed=4000000` (the owner asked
+  for 8 MHz if it works; 8 MHz has not been tried since the firmware started loading).
+- Not tried: a cold power cycle with the card reseated, and a boot with only the HaLow carrier fitted.
+

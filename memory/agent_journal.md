@@ -1388,3 +1388,13 @@ the L76K at 9600 baud read at 115200).
   and the backup, certificate and remote-access units were never installed. Only the backend/frontend pair
   was installed for rc1. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
 
+## 2026-12-07 - the Alta detector gate and the Pi Zero, as measured
+
+- WP4.5: five of the six gate rows are met (5 Hz for 30 minutes, no error or restart, IMU age 0.081 s at most,
+  44.4 C, p95 43.7 ms). The manual person check is open because the Pi Camera v2 image is black, so
+  `lawnberry-npu` stays disabled at boot.
+- The Pi Zero stopped answering after a reboot with `speed=4000000` on the HaLow overlay line; the uplink had
+  been bound to the built-in radio earlier, which removed the USB dongle as a second way in. Do not bind the
+  only uplink profile to one radio on a board with no console; add a second profile for the other radio instead.
+- Evidence for both is in `plan/2026-12-04-completion/RESULTS.md`.
+
