@@ -1075,3 +1075,8 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   engine-running mark (unknown until measured), R13 the battery thresholds, R14/R23 the kill relay
   and pins, R20 the direct Ethernet link, R18 keeps AI advisory and says a missing detector is
   reported as absent. Nothing is proven on the mower; the acceptance rows still need the machine.
+- Runbooks (docs/runbooks/): bench bring-up, the direct link, the IMU stream, deploying a build,
+  recovery. Written from what failed on the bench, with the real messages: `install -d` resets
+  /etc/lawnberry to 0750 and the IMU unit then dies on `Permission denied: imu.json` (the
+  directory needs o+x); `netplan apply` bounces Wi-Fi and HaLow, so it is forbidden; the link key
+  moves between boards over ssh and is never printed or retyped.
