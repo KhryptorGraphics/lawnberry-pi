@@ -1093,6 +1093,11 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   augmentation types `__TopProgress`, and the unit-system reader walks `unknown` without `any`.
 - docs/operator-dashboard.md: a taught path runs from Planning, E-stop latches and clears are
   audit rows, the GPS policy row and the AI datasets are gone.
-- Waits: the detectors card on #41 (`/api/v2/ai/detectors`), the IMU source line on #29 (the
-  honest `/sensors/imu/status`), the HaLow panel fields and Check now are in #42.
+- IMU source card on /telemetry (`/api/v2/sensors/imu/status`): real, simulated or no reading, where
+  it is read (the Alta's Sense HAT over Ethernet when the stream block is there), the driver's age,
+  its reason and the sender's counters. A backend before #29 answers none of source, detail or
+  stream: the card says "Not reported" and shows no age (its constant 0.0 is not one).
+- Waits: the detectors card on #41 (`/api/v2/ai/detectors`). The HaLow panel fields and Check now
+  are in #42; the Pi's `.env` now has HALOW_PEER_ADDR and HALOW_EXPECTED_SSID (backup
+  `.env.bak-20261207-wp10`), effective at the next backend restart.
 

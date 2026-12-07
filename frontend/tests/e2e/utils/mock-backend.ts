@@ -10,6 +10,7 @@ import { MockSettingsExtra } from './mock-settings-extra'
 import { MockDiagnostics } from './mock-diagnostics'
 import { MockTeach } from './mock-teach'
 import { MockAi } from './mock-ai'
+import { MockImu } from './mock-imu'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -432,6 +433,9 @@ export class MockBackend {
 
   /** The AI page's read-only status routes (Thor link and uploads), shipped state by default. */
   public readonly ai = this.use(new MockAi())
+
+  /** GET /sensors/imu/status: what the SIM backend answers; a spec sets `.status` to the Alta's stream. */
+  public readonly imu = this.use(new MockImu())
 
   // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
   // The payloads are the document's own examples; a test patches them or swaps the situation.
