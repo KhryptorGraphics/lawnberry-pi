@@ -1,0 +1,12 @@
+{
+  "name": "pi5panel-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Playwright smoke test of pi5panel against its development server",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.48.0"
+  }
+}

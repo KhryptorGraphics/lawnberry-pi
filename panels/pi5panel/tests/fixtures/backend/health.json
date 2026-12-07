@@ -1,0 +1,209 @@
+{
+ "timestamp": "2026-12-07T11:01:45.857924+00:00",
+ "overall_status": "critical",
+ "status": "healthy",
+ "hardware": {
+  "status": "healthy",
+  "checks": [
+   {
+    "component": "gps",
+    "status": "configured",
+    "detail": {
+     "type": "LC29H-DA",
+     "uart_device": "/dev/ttyAMA0",
+     "baudrate": 115200
+    }
+   },
+   {
+    "component": "imu",
+    "status": "configured",
+    "detail": {
+     "type": "LSM9DS1",
+     "transport": "remote-udp",
+     "listen_address": "10.73.56.1",
+     "port": 47801,
+     "peer_address": "10.73.56.2",
+     "key_env": "LAWNBERRY_CONTROLLER_LINK_KEY",
+     "stale_after_s": 0.2,
+     "mounting": {
+      "x": "+x",
+      "y": "+y",
+      "z": "+z"
+     }
+    }
+   },
+   {
+    "component": "tof_sensors",
+    "status": "configured",
+    "detail": [
+     "left",
+     "right"
+    ]
+   },
+   {
+    "component": "power_monitor",
+    "status": "configured",
+    "detail": true
+   }
+  ]
+ },
+ "sensor_health": {
+  "status": "critical",
+  "detail": "Sensor issues detected",
+  "components": {
+   "gps": {
+    "status": "online",
+    "health": "healthy"
+   },
+   "imu": {
+    "status": "online",
+    "health": "healthy"
+   },
+   "tof": {
+    "status": "offline",
+    "health": "critical"
+   },
+   "environmental": {
+    "status": "offline",
+    "health": "critical"
+   },
+   "power": {
+    "status": "offline",
+    "health": "critical"
+   },
+   "stereo_camera": {
+    "status": "online",
+    "health": "healthy"
+   }
+  },
+  "last_checked": "2026-12-07T11:01:45.866591+00:00",
+  "initialized": true
+ },
+ "subsystems": {
+  "api": {
+   "status": "healthy",
+   "error_rate_per_minute": 0.0,
+   "errors_last_window": 0,
+   "detail": "no recent errors"
+  },
+  "metrics": {
+   "status": "healthy",
+   "error_rate_per_minute": 0.0,
+   "errors_last_window": 0,
+   "detail": "no recent errors"
+  },
+  "job_scheduler": {
+   "status": "healthy",
+   "error_rate_per_minute": 0.0,
+   "errors_last_window": 0,
+   "detail": "no recent errors"
+  },
+  "telemetry": {
+   "status": "healthy",
+   "error_rate_per_minute": 0.0,
+   "errors_last_window": 0,
+   "detail": "no recent errors"
+  },
+  "acme": {
+   "status": "healthy",
+   "error_rate_per_minute": 0.0,
+   "errors_last_window": 0,
+   "detail": "no recent errors"
+  },
+  "tls": {
+   "status": "unknown",
+   "detail": "TLS probe failed"
+  },
+  "database": {
+   "status": "healthy",
+   "detail": "SQLite database accessible",
+   "meta": {
+    "path": "data/lawnberry.db",
+    "size_bytes": 372736
+   }
+  },
+  "remote_access": {
+   "status": "healthy",
+   "detail": "Remote access disabled in configuration",
+   "meta": {
+    "enabled": false
+   }
+  },
+  "sensors": {
+   "status": "critical",
+   "detail": "Sensor issues detected",
+   "components": {
+    "gps": {
+     "status": "online",
+     "health": "healthy"
+    },
+    "imu": {
+     "status": "online",
+     "health": "healthy"
+    },
+    "tof": {
+     "status": "offline",
+     "health": "critical"
+    },
+    "environmental": {
+     "status": "offline",
+     "health": "critical"
+    },
+    "power": {
+     "status": "offline",
+     "health": "critical"
+    },
+    "stereo_camera": {
+     "status": "online",
+     "health": "healthy"
+    }
+   },
+   "initialized": true,
+   "last_checked": "2026-12-07T11:01:45.866591+00:00"
+  }
+ },
+ "dependencies": {
+  "metrics_collector": {
+   "status": "healthy",
+   "detail": "Metrics thread healthy",
+   "last_sample": "2026-12-07T11:01:39.388602+00:00",
+   "age_seconds": 6.5
+  },
+  "log_storage": {
+   "status": "healthy",
+   "detail": "Log directory writable",
+   "path": "/apps/lawnberry-pi/logs"
+  }
+ },
+ "metrics": {
+  "samples_collected": 11,
+  "latest_sample": "2026-12-07T11:01:39.388602+00:00",
+  "cpu_usage_percent": 42.2,
+  "memory_usage_mb": 819.80078125,
+  "disk_usage_percent": 7.4,
+  "network_connections": 34,
+  "active_websocket_clients": 0,
+  "telemetry_broadcast_rate": 0.0,
+  "api_request_count": 12,
+  "api_error_count": 2,
+  "database_query_time_ms_avg": 0.0
+ },
+ "alerts": [],
+ "error_rates": {},
+ "message_bus": {
+  "status": "healthy",
+  "detail": "ok"
+ },
+ "drivers": {
+  "status": "healthy",
+  "detail": "ok"
+ },
+ "persistence": {
+  "status": "healthy",
+  "detail": "ok"
+ },
+ "safety": {
+  "status": "healthy",
+  "detail": "ok"
+ }
+}

@@ -1,0 +1,4 @@
+  1 lo     loopback carrier  unmanaged
+  2 eth0   ether    routable configured
+  3 wlan0  wlan     routable configured
+  4 halow0 wlan     routable configured

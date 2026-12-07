@@ -1,0 +1,140 @@
+{
+ "timestamp": "2026-12-07T11:01:47.312509Z",
+ "source": "hardware",
+ "simulated": false,
+ "authority": "observe",
+ "estop_latched": false,
+ "local": {
+  "role": "primary",
+  "name": "Pi 5",
+  "detail": null,
+  "hostname": "pi5",
+  "board_model": "Raspberry Pi 5 Model B Rev 1.0",
+  "uptime_s": 106.7,
+  "version": "0.1.0",
+  "commit": "029a906",
+  "boot_id": "97d19d34"
+ },
+ "peer": {
+  "role": "backup",
+  "name": "Libre Alta",
+  "status": "lost",
+  "detail": "No heartbeat received from the peer since this process started.",
+  "last_seen_age_ms": null,
+  "missed_heartbeats": null,
+  "received": 0,
+  "rejected": 0,
+  "sequence": null,
+  "boot_id": null,
+  "reported_state": null,
+  "reported_fault_bits": null,
+  "hears_us": null
+ },
+ "heartbeat": {
+  "state": "running",
+  "detail": "UDP heartbeat over ethernet.",
+  "missing": [],
+  "transport": "ethernet",
+  "designed_transport": true,
+  "local_address": "10.73.56.1",
+  "peer_address": "10.73.56.2",
+  "port": 47800,
+  "protocol_version": 1,
+  "period_ms": 200,
+  "late_after_ms": 400,
+  "lost_after_ms": 600,
+  "sent": 507,
+  "last_sent_age_ms": 2,
+  "error": null
+ },
+ "failover": {
+  "state": "boot_disarmed",
+  "since": "2026-12-07T11:00:03.808748Z",
+  "since_age_s": 103.504,
+  "reason": null,
+  "rearm_required": false,
+  "action_taken": "none",
+  "detail": "Waiting for a two-way heartbeat: the peer has not yet echoed this session.",
+  "documented_response": [
+   "Latch the fault and revoke run, starter, PTO and movement permission (docs/2026-10-30-software-only-dual-controller-failover-design.md line 121).",
+   "Request PTO OFF and ENGINE OFF on the surviving controller's own outputs, without waiting for the peer (docs/2026-10-30-software-only-dual-controller-failover-design.md line 122; constitution Principle VI).",
+   "Request both levers NEUTRAL and throttle IDLE only on outputs the survivor controls; otherwise report NEUTRAL_NOT_COMMANDABLE (docs/2026-10-30-software-only-dual-controller-failover-design.md line 123).",
+   "The engine is shut off on a controller fault. An E-stop is different: there the engine keeps running (decision D5; constitution Principle VI).",
+   "Stay latched after the peer returns, until a deliberate human re-arm (docs/2026-10-30-software-only-dual-controller-failover-design.md lines 110, 125)."
+  ],
+  "needed_to_act": [
+   "An owner decision to couple peer loss to the stop path. This phase only reports it.",
+   "The engine-stop contact form and its wiring (docs/tractor-platform.md Open decisions 2).",
+   "The relay coil supply and the relay GPIO pins (docs/tractor-platform.md Open decisions 3 and 5).",
+   "A designed and verified PTO contact for each controller (docs/tractor-platform.md Open decisions 8).",
+   "The inter-controller transport, addresses, port and shared key (config/controllers.yaml)."
+  ]
+ },
+ "mux": {
+  "source": "not_wired",
+  "detail": "The select line cannot be read. Only the Alta writes it, from a PCA9685 whose I2C bus and address are not decided, and the multiplexer supply is not chosen (docs/tractor-platform.md Open decisions 4 and 6).",
+  "simulated": false
+ },
+ "relays": {
+  "local": {
+   "pto": {
+    "commanded": "not_configured",
+    "contact": "no_readback",
+    "detail": "The tractor platform is disabled (config/tractor.yaml enabled: false), so no blade output is driven. No contact read-back exists. Whether this output is a permission contact or the engaging contact is not decided (conflict C1, docs/tractor-platform.md Open decisions 5 and 8)."
+   },
+   "engine_stop": {
+    "commanded": "not_wired",
+    "contact": "not_wired",
+    "detail": "No engine-stop output exists in the config or the code. The contact form is blocked on inspection of the mower (docs/tractor-platform.md Open decisions 2)."
+   }
+  },
+  "peer": {
+   "pto": {
+    "commanded": "unknown",
+    "contact": "no_readback",
+    "detail": "The heartbeat does not carry the peer's output state, and the peer's PTO contact is not in the verified inventory."
+   },
+   "engine_stop": {
+    "commanded": "not_wired",
+    "contact": "not_wired",
+    "detail": "No engine-stop output exists in the config or the code. The contact form is blocked on inspection of the mower (docs/tractor-platform.md Open decisions 2)."
+   }
+  }
+ },
+ "halow": {
+  "state": "degraded",
+  "detail": "This controller's HaLow link is degraded (peer traffic not using halow0 (route dev=wlan0) (recovery is not enabled in this process; the privileged link ladder owns the repair)). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
+  "links": {
+   "local": {
+    "state": "degraded",
+    "interface": "halow0",
+    "associated": true,
+    "peer_reachable": false,
+    "peer_addr": "192.168.1.61",
+    "rtt_ms": null,
+    "consecutive_failures": 11,
+    "reconnect_attempts": 0,
+    "last_error": "peer traffic not using halow0 (route dev=wlan0) (recovery is not enabled in this process; the privileged link ladder owns the repair)",
+    "last_change": "2026-12-07T11:00:03.812661Z",
+    "last_checked": "2026-12-07T11:01:45.010303Z",
+    "recovery_mode": "observe",
+    "recovery_permitted": false
+   },
+   "peer": {
+    "state": "unavailable",
+    "interface": null,
+    "associated": null,
+    "peer_reachable": null,
+    "peer_addr": null,
+    "rtt_ms": null,
+    "consecutive_failures": null,
+    "reconnect_attempts": null,
+    "last_error": null,
+    "last_change": null,
+    "last_checked": null,
+    "recovery_mode": null,
+    "recovery_permitted": null
+   }
+  }
+ }
+}

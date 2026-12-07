@@ -1,0 +1,3 @@
+bssid / frequency / signal level / flags / ssid
+02:00:00:00:00:05	5640	-55	[WPA2-SAE-CCMP][ESS]	orangepi4pro-halow0
+02:00:00:00:00:31	5200	-71	[WPA2-PSK-CCMP][ESS]	Other-HaLow
