@@ -1,0 +1,5 @@
+Full Channel Information
+	Operating Frequency: 916000 kHz
+	Operating BW: 8 MHz
+	Primary BW: 2 MHz
+	Primary Channel Index: 7

@@ -19,6 +19,11 @@ jobs:
       - uses: astral-sh/setup-uv@v3
       - run: uv sync --frozen --all-extras --dev
       - run: SIM_MODE=1 LBY_ACCEL=cpu uv run pytest -q
+      - name: Panel tests (netpanel, standard library only)
+        # The panels are standalone packages with no third-party dependencies, so they run on the
+        # plain interpreter rather than through uv. `-t panels/netpanel` puts the package on
+        # sys.path; tests/__init__.py puts the tests directory there for `from fakes import ...`.
+        run: python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel
       - name: API smoke (FastAPI)
         run: |
           set -e
