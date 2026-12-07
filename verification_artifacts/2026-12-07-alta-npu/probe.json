@@ -1,0 +1,96 @@
+{
+  "captured": "2026-12-07",
+  "board": "Libre Alta (Amlogic A311D), kernel 6.12.73-g6b2d05eda916",
+  "model": "ssdlite_mobiledet_coco_qat_postprocess.tflite",
+  "model_sha256": "32c486140391eb4dc43fca7113ad392be632dc5366687f2731f73d740678693f",
+  "pi_camera_frame": {
+    "source": "GET http://10.73.56.1:8081/api/v2/camera/frame (1920x1080 JPEG), resized to 320x320",
+    "inferences": 20,
+    "cpu_xnnpack": {
+      "load_ms": 4,
+      "infer_ms_p50": 208.7,
+      "infer_ms_p95": 211.6
+    },
+    "teflon_npu": {
+      "load_ms": 63935,
+      "infer_ms_p50": 30.4,
+      "infer_ms_p95": 32.4,
+      "infer_ms_first": 25.0
+    },
+    "detections_at_or_above_30_percent": {
+      "cpu": [],
+      "teflon": []
+    }
+  },
+  "person_photo": {
+    "source": "Coral test_data grace_hopper.bmp, saved as JPEG quality 90",
+    "source_sha256": "c43444bf3b1b1e3080551ca194bd231da4b67f20fc91454502915a6b806b614f",
+    "command": "python3 -m alta_npu --once --frame grace_hopper.jpg (unit sandbox, user lawnberry-npu)",
+    "teflon_npu": {
+      "load_s": 62.8,
+      "infer_ms": 27.0,
+      "detections": [
+        {
+          "label": "tie",
+          "score": 0.68,
+          "box": [
+            0.6762,
+            0.4355,
+            0.903,
+            0.5791
+          ]
+        },
+        {
+          "label": "person",
+          "score": 0.68,
+          "box": [
+            0.0318,
+            0.0,
+            1.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "cpu_xnnpack": {
+      "detections": [
+        {
+          "label": "tie",
+          "box": [
+            0.6779,
+            0.4345,
+            0.9013,
+            0.5801
+          ]
+        },
+        {
+          "label": "person",
+          "score": 0.668,
+          "box": [
+            0.0318,
+            0.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "label": "person",
+          "score": 0.418,
+          "box": [
+            0.0037,
+            0.0561,
+            0.7213,
+            0.4658
+          ]
+        }
+      ]
+    }
+  },
+  "unit": {
+    "ready_after_s": 62.6,
+    "status_text": "teflon delegate, model loaded in 62.6 s, 5 frames/s to 10.73.56.1:47802",
+    "restarts": 0,
+    "soc_temp_c": 44.3,
+    "feed": "the Pi's deployed backend has no npu-frame route yet: HTTP 404, then 429 from its rate limiter"
+  }
+}

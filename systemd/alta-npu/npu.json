@@ -1,0 +1,15 @@
+{
+  "delegate": "teflon",
+  "teflon_library": "/usr/lib/teflon/libteflon.so",
+  "model": "/opt/lawnberry-npu/models/ssdlite_mobiledet_coco_qat_postprocess.tflite",
+  "labels": "/opt/lawnberry-npu/models/coco_labels.txt",
+  "feed_url": "http://10.73.56.1:8081/api/v2/camera/npu-frame?size=320",
+  "feed_timeout_s": 1.0,
+  "local": "10.73.56.2",
+  "peer": "10.73.56.1",
+  "port": 47802,
+  "fps": 5.0,
+  "min_score": 0.4,
+  "cpu_threads": 2,
+  "status_path": "/run/lawnberry-npu/status.json"
+}

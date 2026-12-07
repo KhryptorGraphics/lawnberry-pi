@@ -1,0 +1,20 @@
+# Libre Alta only (see systemd/alta-npu/README.md). Enables the NPU node, then loads etnaviv,
+# which binds ff100000.npu and creates /dev/dri/renderD129. The pattern is the Alta's own
+# halow-overlay.service: one configfs overlay directory, applied once per boot.
+[Unit]
+Description=Enable the Libre Alta NPU (device-tree overlay) and load etnaviv
+DefaultDependencies=no
+After=sys-kernel-config.mount systemd-modules-load.service
+Wants=sys-kernel-config.mount
+Before=lawnberry-npu.service
+ConditionPathExists=/usr/local/lib/lawnberry/lawnberry-npu.dtbo
+ConditionPathExists=!/sys/kernel/config/device-tree/overlays/lawnberry-npu
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir /sys/kernel/config/device-tree/overlays/lawnberry-npu && cat /usr/local/lib/lawnberry/lawnberry-npu.dtbo > /sys/kernel/config/device-tree/overlays/lawnberry-npu/dtbo && grep -qx applied /sys/kernel/config/device-tree/overlays/lawnberry-npu/status'
+ExecStartPost=/sbin/modprobe etnaviv
+
+[Install]
+WantedBy=multi-user.target
