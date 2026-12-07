@@ -26,9 +26,9 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   the yard datum, heading sin/cos, speed, RTK fix/HDOP/satellite confidence) and
   maintains a causal 64×64 **coverage map** of already-mowed cells.
 - **Inference inputs.** `ai_inference_service._preprocess` emits the deployed
-  (distilled) model's inputs: `image (1,3,224,224)` (the Pi Camera v2's RGB frame,
-  `pi_camera_rgb`; which camera feeds the model is an open owner decision: the USB stereo
-  camera is the Hailo detector's, the Pi Camera v2 the Alta NPU's), `sensors (1,20)`,
+  (distilled) model's inputs: `image (1,3,224,224)` from the USB stereo camera's
+  `stereo_left` BGR frame (converted to RGB during preprocessing); the Pi Camera v2
+  remains the Alta NPU detector's input. Also `sensors (1,20)` and
   `coverage_map (1,1,64,64)`. The 20 sensor values are the 8 location features, the
   9 IMU values (roll, pitch, yaw /180; acceleration /10; angular rate /5), and three
   **range slots**, once the ultrasonic array (deleted, D4), now the front ToF pair:

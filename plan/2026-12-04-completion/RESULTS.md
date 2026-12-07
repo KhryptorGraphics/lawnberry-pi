@@ -558,8 +558,25 @@ intermittent) shows the gate met on every measured row:
 | Delegate | `npu` (the teflon NPU path, not the CPU fallback) |
 | Person-in-view manual check | OPEN: the Pi Camera v2 the Alta reads is still black (npu-frame mean 1.8/255), so a detection cannot be confirmed. The owner must point it at a lit scene. |
 
-`lawnberry-npu` stays **disabled at boot** until the person check passes (the plan's gate: a
-person or pet detected in a manual check). The Pi serves the frame at
-`/api/v2/camera/npu-frame`; the detector pulls it at 5 Hz. Both detector routes
-(`/api/v2/camera/npu-frame`, `/api/v2/ai/detectors`) are deployed on `v3.0.0`.
+The person/pet check remains unverified; the last Pi Camera v2 frame had mean brightness 1.8/255.
+The owner then directed enabling `lawnberry-npu` at boot; the enable succeeded, but this override
+does not pass the manual check. The Pi serves frames at `/api/v2/camera/npu-frame`; the detector
+pulls at 5 Hz. Both detector routes (`/api/v2/camera/npu-frame`, `/api/v2/ai/detectors`) are
+deployed on `v3.0.0`.
 
+
+## Owner decisions and enactment, 2026-12-07
+
+- **VLA image input:** the owner selected the USB stereo camera's left eye. The AI loop's frame
+  recorder already captures the stereo pair from the camera service; the VLA's `image` input
+  now consumes `MowerDataFrame.stereo_left`. The Pi Camera v2 remains the Alta NPU feed.
+- **Alta NPU boot:** at the owner's direction, `lawnberry-npu` was enabled and confirmed active
+  on `ubuntu@192.168.1.63`. The last Pi Camera v2 sample was black (mean 1.8/255); therefore
+  the manual person/pet detection check is unverified, not passed.
+- **Pi 5 units:** the owner chose backup, certificate renewal and remote access. The backup and
+  certificate timers are enabled/active; `lawnberry-remote-access.service` is enabled/active.
+- **Pi Zero:** the owner chose the Zero 2 W as the permanent Orange Pi replacement and chose
+  to carry the Orange Pi's saved RTK position, without publishing the coordinates. The last
+  check found `speed=10000000`, no `halow0`, and both `netpanel-ap@halow0` and `rtk-base`
+  inactive; the kernel still reports Morse SPI firmware preparation/probe failure. AP+RTK
+  coexistence remains unverified and needs hardware recovery.

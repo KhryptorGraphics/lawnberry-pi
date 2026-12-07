@@ -137,18 +137,22 @@ The plan's list:
 
 Further items from the bench:
 
-9. **Pi Zero:** it has not answered since 17:27 UTC (see its device state). Power-cycle it, then
-   reseat the HaLow card, boot with HaLow only, then again with the RTK hat in position B.
-10. **Does the Pi Zero 2 W replace the Orange Pi** as HaLow access point and RTK base for good?
-11. **Base position on the Zero:** a fresh survey (12 h, or 1 h provisional), or carrying the
-    Orange Pi's record over, which is valid only if the antenna did not move (the antennas were
-    swapped once today). Then the cold-cycle attestation and enabling `rtk-base`.
-12. **Pi 5 I2C:** add the overlay line and reboot once; wire the PCA9685, INA3221 and BME280 to
-    GPIO22/23 (R22).
-13. **Pi 5 units:** should backup, certificate renewal, remote access and the health unit run on
-    this Pi?
-14. **Alta:** enable `lawnberry-npu` at boot, which the plan allows only once a person or pet in
-    view is detected; that needs the **Pi Camera v2** uncapped, aimed and in a lit scene.
+9. **Pi Zero radio:** the Zero currently answers at `192.168.1.16`; the 10 MHz overlay is
+   configured, but the last check found no `halow0` after a Morse SPI firmware/probe failure.
+   `netpanel-ap@halow0` and `rtk-base` are inactive. AP+RTK coexistence is not verified; a
+   physical card reseat and successful HaLow-only boot remain the next hardware step.
+10. **Zero replaces Orange Pi:** resolved by the owner on 2026-12-07; Pi Zero 2 W is the
+    permanent HaLow AP + RTK base target. The AP and RTK service are not yet running together.
+11. **Base position on the Zero:** resolved by the owner on 2026-12-07; carry the Orange Pi's
+    saved position rather than resurveying. The value remains private and is not copied here.
+    The Zero's base is currently inactive, so live use of the carried position is unverified.
+12. **Pi 5 I2C:** the software bus overlay is installed and verified after one reboot (#66);
+    the PCA9685, INA3221 and BME280 still need wiring to GPIO22/23 (R22).
+13. **Pi 5 units:** resolved by the owner on 2026-12-07; backup and certificate-renewal timers
+    and remote-access service are enabled and active.
+14. **Alta NPU boot:** resolved by owner override on 2026-12-07; `lawnberry-npu` is enabled and
+    active before the manual person/pet check. The Pi Camera v2 frame remains black, so that
+    check and detection quality are unverified; the override does not count as a passed gate.
 15. **`v3.0.0`:** cut and deployed 2026-12-07; the Pi 5 runs it (settled).
 16. **The blade engaging contact (C1, R5).** The owner ruled a parallel engaging contact with the
     OEM PTO switch off; the electrical design needs the owner's approval before anything engages
@@ -159,11 +163,9 @@ Further items from the bench:
 18. **The engine-kill relay against "the engine keeps idling on an E-stop".** The E-stop and the
     shutdown park drop the kill relay (`tractor_stop.py`), which would shut the engine once
     something energises it. Settle with the kill-lead inspection (item 4).
-19. **Which camera feeds the VLA model.** `ai_inference_service.py` builds the model's `image`
-    input from `frame.pi_camera_rgb`, the Pi Camera v2 (`_preprocess`; the AI loop's frame check
-    is `missing_model_input`), while the owner assigned the USB stereo camera to the Hailo and the
-    Pi Camera v2 to the Alta NPU. No trained model exists yet, so nothing changes until the owner
-    decides.
+19. **VLA camera:** resolved by the owner on 2026-12-07; use the USB stereo camera's left eye.
+    The VLA image-input source now follows that decision; the Pi Camera v2 remains the Alta NPU
+    feed. There is no trained VLA model yet, so model predictions remain unvalidated.
 
 ## Settled since 2026-12-04 (rows of the old "Owner decisions still open")
 

@@ -1,6 +1,6 @@
 """A frame that carries every input the VLA model reads (``missing_model_input``).
 
-The AI loop gives the model only complete frames: a camera image, all nine IMU values and a
+The AI loop requires the USB stereo camera's left-eye frame, all nine IMU values and a
 GNSS position. Tests that drive the loop over a stand-in recorder build their frames here.
 """
 
@@ -11,7 +11,7 @@ from backend.src.models.mower_data_frame import GPSData, IMUData, MowerDataFrame
 
 def model_ready_frame(lat: float = 40.0, lon: float = -83.0) -> MowerDataFrame:
     frame = MowerDataFrame()
-    frame.pi_camera_rgb = np.zeros((48, 64, 3), dtype=np.uint8)
+    frame.stereo_left = np.zeros((48, 64, 3), dtype=np.uint8)
     frame.imu = IMUData(linear_accel_z=9.81)  # level, at rest: every value given
     frame.gps = GPSData(
         latitude=lat, longitude=lon, rtk_fix_type=RTKFixType.FIXED, num_satellites=20
