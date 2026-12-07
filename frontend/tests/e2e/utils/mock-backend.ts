@@ -753,6 +753,19 @@ export class MockBackend {
       })
     }
 
+    // The project's own base station probe (backend/src/api/routers/rtk_base.py). The mock mower has no
+    // RTK_BASE_ADDR, so this is the route's own "not configured" answer.
+    if (method === 'GET' && pathname === '/api/v2/rtk/base') {
+      return respond(200, {
+        configured: false,
+        address: null,
+        port: null,
+        reachable: false,
+        rtcm_age_s: null,
+        message_types: [],
+      })
+    }
+
     // The per-component health table: {items, latency_summary_ms, next_since}. No sensor values in it.
     if (method === 'GET' && pathname === '/api/v2/telemetry/stream') {
       const now = Date.now()
