@@ -36,6 +36,10 @@ class CameraServiceError(RuntimeError):
     """The camera service could not do what was asked; the message says why."""
 
 
+class CameraServiceUnavailable(CameraServiceError):
+    """The camera service's socket is absent: it is not running, or not on this machine."""
+
+
 async def send_command(command: str, *, timeout: float = _TIMEOUT, **extra: Any) -> dict[str, Any]:
     """Open a connection, send one command, read one response, close."""
     try:
@@ -111,6 +115,8 @@ async def frame_stream() -> AsyncIterator[dict[str, Any]]:
 def _data(result: dict[str, Any]) -> dict[str, Any]:
     """The ``data`` of a successful answer; ``CameraServiceError`` with the service's reason."""
     if result.get("status") != "success":
+        if result.get("unavailable"):
+            raise CameraServiceUnavailable(result.get("error") or UNAVAILABLE_DETAIL)
         raise CameraServiceError(result.get("error") or "the camera service refused the request")
     data = result.get("data")
     if not isinstance(data, dict):
@@ -154,6 +160,31 @@ async def detector_status() -> dict[str, Any]:
 async def stereo_status() -> dict[str, Any]:
     """The stereo camera, the detector's eye: state, error, frame count, size, frame age."""
     return _data(await send_command("stereo_status"))
+
+
+async def get_stereo_jpegs(
+    eyes: tuple[str, ...] = ("left", "right"), quality: int = 85
+) -> dict[str, Any]:
+    """The newest stereo pair as the camera service encoded it: ``frame_id``, ``timestamp``,
+    ``age_s`` and each requested eye as JPEG ``bytes`` (``left``, ``right``).
+
+    For the HTTP routes, which relay the JPEGs as they are. Raises ``CameraServiceError`` with
+    the service's reason when there is no fresh frame (none yet, older than the service's limit,
+    or the camera failed) and ``CameraServiceUnavailable`` when its socket is absent.
+    """
+    import base64
+    import binascii
+
+    data = _data(await send_command("get_stereo_frame", eyes=list(eyes), quality=quality))
+    for eye in eyes:
+        encoded = data.get(eye)
+        if not isinstance(encoded, str):
+            raise CameraServiceError(f"the camera service sent no {eye} eye")
+        try:
+            data[eye] = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise CameraServiceError(f"the {eye} eye is not base64: {exc}") from exc
+    return data
 
 
 async def get_stereo_frame(

@@ -9,6 +9,7 @@ import { MockCoverage } from './mock-coverage'
 import { MockSettingsExtra } from './mock-settings-extra'
 import { MockDiagnostics } from './mock-diagnostics'
 import { MockTeach } from './mock-teach'
+import { MockStereo } from './mock-stereo'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -452,6 +453,9 @@ export class MockBackend {
   public lastSavedConfiguration: any = null
 
   public readonly trainingRequests: any[] = []
+
+  /** The USB stereo camera behind /api/v2/camera/stereo/* (a spec sets its state and picture). */
+  public readonly stereo = new MockStereo()
 
   /** Requests no route here answers (they get a 404, as the backend would give). */
   public readonly unknownRequests: string[] = []
@@ -1008,6 +1012,9 @@ export class MockBackend {
     const sim = this.tractor.handle(method, pathname, body)
     if (sim)
       return sim.status === 204 ? route.fulfill({ status: 204 }) : respond(sim.status, sim.payload)
+
+    const stereo = this.stereo.answer(method, pathname, new URL(request.url()).searchParams)
+    if (stereo) return route.fulfill(stereo)
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {
       return respond(200, { started: true })

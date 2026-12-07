@@ -1233,3 +1233,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   (`emergency-stop`, not `emergency_stop`) and Test 4's pass line (R27's 97 %); readiness
   section 3 no longer claims 401s that do not exist while `OPERATOR_AUTH_REQUIRED=0`, says
   admin/admin is no longer a login, and section 9 names the Tractor page instead of a control view.
+## 2026-12-07 - the stereo camera in the dashboard (StereoFeedBackend)
+
+- Cause of "the stereo camera is not showing up in the web interface": no route served it. The
+  camera service has owned the stereo camera since #46 and answers `stereo_status` and
+  `get_stereo_frame` on its socket; the backend and the dashboard only ever used the Pi Camera v2.
+- Backend: `GET /api/v2/camera/stereo/{status,frame,stream.mjpeg}` (`api/routers/camera.py`),
+  `camera_ipc_client.get_stereo_jpegs` (the JPEGs as bytes, no decode and re-encode) and a
+  `CameraServiceUnavailable` for an absent socket. The stream refuses with 503 and the reason
+  before it starts when the camera is not delivering, backs off 0.5 to 2 s and ends after 30 s
+  without a frame once running, composes `both` server-side at half size, and keeps at most 4
+  streams. Rate limits: status and frame like the other camera polls; the stream 2/s burst 10, not
+  exempt like the CSI stream.
+- Dashboard: `StereoCameraCard` and `useStereoFeed` on the Tractor page, next to the Pi Camera v2
+  card (now labelled: stereo = the Hailo detector's camera, Pi Camera v2 = the Alta NPU detector's).
+  The picture is withdrawn when frames stop; brightness is measured in the browser on the displayed
+  frame; a dark frame is "Dark scene", not a fault. The Playwright mock answers the new routes.
