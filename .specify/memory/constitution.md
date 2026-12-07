@@ -1,74 +1,35 @@
 <!--
 Sync Impact Report:
-Version: 6.0.0 → 7.0.0 (Major: a MUST in Principle VI is rewritten, not extended. The
-  push-mower rule "Safety interlocks MUST prevent blade operation when drive motors are active"
-  (contradiction C-12) cannot hold on a ride-on mower that cuts while it drives; it is replaced by
-  the platform's reverse and engine-running interlocks. The telemetry rate is made one number
-  (C-07) and the runtime is corrected to what is deployed (C-10). By the 3.0.0/4.0.0/5.0.0/6.0.0
-  precedent, changing what an existing MUST requires is major. This closes register item D-16
-  "reconcile the constitution with the owner decisions" by amendment; it does not restore the
-  hardware failsafe.)
-Owner decisions applied (plan/2026-11-22-alignment/00-decisions.md): D1 Toro 77603; D2 software
-  engages and disengages the blades; D3 software-only failsafe (Pi 5 and Libre Alta heartbeat; no
-  external watchdog; no added physical E-stop); D4 push-mower platform removed; D5 engine idles on
-  E-stop; D6 press-and-hold starter with a maximum crank time; D7 removal of the panel-charging
-  hardware (done 2026-11-21, amendment 5.0.0). D1 and D3-D7 were
-  already written into 6.0.0; 7.0.0 re-checks them and adds D2.
-Modified principles:
-  - Principle I (C-10): runtime is Python 3.12 as deployed on Ubuntu 24.04 (was "Python 3.11";
-    the deployed Pi runs Python 3.12.3). The package's `requires-python` range (>=3.11,<3.13) and
-    the CI jobs pinned to 3.11 stay inside the supported range.
-  - Principle II (C-23): the accelerator in the hierarchy is the Hailo-8L (M.2, PCIe), as installed
-    and benchmarked on the deployed Pi 5; the hierarchy's order is unchanged.
-  - Principle VI (C-12): blade interlock rewritten (see above). D2 recorded: the software engages
-    and disengages the blades; the electrical path for engaging is still not designed (conflict
-    C1), and that is named under "Open gaps". The tiered-latency, failsafe and tilt paragraphs
-    now cite `docs/tractor-acceptance-criteria.md`, which is restored with this amendment.
-  - Principle IX (C-21): a scheduled job cannot start the engine (Principle VI, engine start);
-    empty-seat operation waits on the open seat/operator-presence decision (register D-04).
-  - Principle X, Technology Stack and Acceptance Criteria (C-07): one telemetry rate, 5 Hz
-    minimum. The stricter of the existing wordings was kept ("5Hz minimum" in Principle X and
-    the Technology Stack); the Acceptance Criteria bullet "≤1s (1Hz minimum, 5Hz target)" is
-    replaced by it.
-Pending owner ratification: three of the changes above are choices made while reconciling the
-  documents, not owner rulings. Each stands until the owner confirms or overrules it:
-  - C-12: the replacement blade rule (reverse and engine-running interlocks). D2 rules who engages
-    the blades; it does not choose which interlocks replace "no blade while driving".
-  - C-07: one telemetry rate, 5 Hz minimum (the stricter existing wording was kept).
-  - C-10: runtime Python 3.12 as deployed (was "Python 3.11").
-Added sections: None
-Removed sections: None
-Templates and documents requiring updates:
-  - docs/tractor-acceptance-criteria.md ✅ restored and rewritten to D1-D8 (section 1 is the
-    Pi-Alta software heartbeat failsafe with measured time-to-safe-state)
-  - docs/constitution.md ✅ pointer updated to 7.0.0
-  - docs/tractor-platform.md, docs/hardware-overview.md, docs/hardware-feature-matrix.md,
-    docs/hardware-integration.md, docs/installation-setup-guide.md, docs/deployment-guide.md,
-    docs/OPERATIONS.md, README.md, PRODUCT.md, hardware.md ✅ aligned in the same pass
-  - spec/hardware.yaml — ⚠️ NOT updated (outside this pass): `tractor:` acceptance pointer and
-    any OS/Python wording must be checked against 7.0.0.
-  - .github/workflows/*.yml — ⚠️ NOT updated: CI pins Python 3.11; still inside the supported
-    range, but the deployed runtime (3.12) is not exercised by CI.
-  - backend/src/services/websocket_hub.py — ⚠️ NOT updated (code): a client may set a cadence
-    down to 1 Hz (`set_cadence` clamps to 1-10 Hz; default 5 Hz), which is below the 5 Hz
-    minimum; `telemetry.controllers` is sent at about 1 Hz.
-  - Carried forward from 6.0.0, still ⚠️: `.github/workflows/hardware-guard.yml` greps for
-    entries removed from spec/hardware.yaml; `scripts/check_constitution.sh` header still says
-    Bookworm; the battery is still labelled "channel 1" in backend/src/models/hardware_baseline.py,
-    power_management.py, telemetry_exchange.py and api/routers/telemetry.py (register D-14).
-Follow-up TODOs (none is closed by this documentation amendment):
-  - The software-only failsafe exists in the backend as an observe-only heartbeat service; it
-    acts on nothing when the peer is lost, and no Alta-side heartbeat exists
-    (docs/tractor-platform.md, open decisions 13). Not validated on the mower.
-  - The IMU tilt cutoff cannot trip off simulation: the BNO085 driver returns no reading and no
-    IMU is fitted to the deployed Pi (C-28). The motor watchdog on the tractor actuators is not
-    re-verified by this pass.
-  - Blade engagement by software (D2) has no designed electrical path (conflict C1).
-  - Every bench item in docs/tractor-acceptance-criteria.md is unchecked. Items blocked on open
-    owner decisions are marked there with the register ID (D-01, D-04, D-05, D-06, D-07, D-08,
-    D-09, D-10).
-  - Carried forward: docs/RELEASE_NOTES.md entry for the platform swap; ownership of the
-    steering-to-twin-lever mixing in `to_tractor_command()`.
+Version: 7.0.0 → 8.0.0 (Major: an existing MUST is withdrawn. "Engine start: press-and-hold
+  with a maximum crank time" required software to crank the engine; owner ruling R4 makes the
+  starter manual-key only and removes the relay, the endpoints, the keepalive, the crank state
+  and the dashboard control. By the 3.0.0/4.0.0/5.0.0/6.0.0/7.0.0 precedent, withdrawing what
+  an existing MUST requires is major.)
+Owner decisions applied (plan/2026-11-22-alignment/00-decisions.md, rows R4, R13, R14, R18,
+  R19, R20, R23): R4 starter manual-key only (supersedes D6; D-06 moot); R19 the engine-running
+  mark is the INA3221 charging voltage, threshold from a measurement on the mower; R13 battery
+  12.0 V low / 11.5 V critical, each sustained 10 s (replaces 10.0 / 9.5 V on a starting
+  battery); R20 the Pi-Alta transport is a direct Ethernet cable; R14 one energise-to-run kill
+  contact per controller (D5 stands, the "no engine kill interface" note is withdrawn); R23
+  blade PTO GPIO 26, engine kill GPIO 20; R18 the starter rest rule is moot.
+Modified:
+  - Principle VI (engine start): the press-and-hold starter is removed. A person starts the
+    engine with the key; software cannot crank it. The engine-running mark is the charging
+    voltage on the INA3221, never an assumed or default state, and "no signal yet" is reported
+    as unknown. Starting an autonomous run requires the engine to be marked running.
+  - Principle VI (E-stop effect on the engine): the engine keeps idling on an E-stop; on a
+    controller fault a kill contact de-energises (R14).
+  - Principle VI (AI is advisory): the Alta's NPU detector may be absent; its absence MUST be
+    reported as absence, and a missing detections stream MUST NOT read as "all clear" (R18
+    keeps AI advisory; this states what absence means).
+  - Principle VIII (transport): the Pi-Alta transport is a direct Ethernet link, one /30, no
+    gateway, carrying the heartbeat, the IMU stream and the detector stream (R20).
+  - Acceptance Criteria: the engine-start row becomes "engine start by hand; software cannot
+    crank; the running mark is the charging voltage, its absence is unknown"; the battery row
+    carries R13's thresholds; the peer failsafe row names the direct link.
+  - docs/constitution.md (the pointer summary) is updated in step.
+Open gaps unchanged in substance: nothing here is proven on the mower; the acceptance criteria
+  need the machine, and the NPU driver is absent on the deployed kernel.
 -->
 
 # LawnBerry Pi Constitution
@@ -106,7 +67,7 @@ Safety is the paramount concern in all system operations. Motion MUST only occur
 
 **Effect of E-stop on the engine (6.0.0)**: an E-stop disengages the blades (PTO), returns both drive levers to neutral and idles the throttle. The engine keeps running at idle. The engine is shut off only on a controller fault (loss of the peer controller's heartbeat, below). Levers at neutral give hydrostatic braking only; the parking brake (levers outboard to PARK) is a manual action.
 
-**Engine start (6.0.0)**: starting is press-and-hold with a maximum crank time; cranking stops on release of the control or on loss of the operator link. Starting needs a person at the mower, because the OEM interlock requires the levers in PARK, which the drive linkage cannot reach. There is no autonomous start.
+**Engine start (8.0.0)**: the starter is manual-key only (R4). Software cannot crank the engine: there is no starter relay, no crank endpoint, no keepalive and no crank state in the code or the dashboard. A person starts the engine at the mower with the key, because the OEM interlock requires the levers in PARK, which the drive linkage cannot reach. There is no autonomous start. The engine-running mark is the charging voltage on the INA3221 (R19): a threshold measured on the mower, never an assumed value, and before that measurement the state is reported as unknown, not as running and not as off.
 
 IMU tilt detection MUST trigger blade cutoff within 200ms. Watchdog timer enforcement is mandatory for all control loops; software watchdog heartbeat MUST be enforced for all motor control operations with automatic emergency stop on timeout.
 
@@ -167,20 +128,45 @@ This constitution supersedes all other development practices and requirements. C
 - Emergency stop latency — positional actuators, physical settle: <500ms from signal to physically-observed safe position
 - Software-only peer failsafe: the Pi 5 and the Libre Alta each detect loss of the other's heartbeat and command their own outputs to stop; verified by fault injection with the physical outcome and the time to a safe state measured. No hardware watchdog or physical E-stop is provided, so a hold-last-value transport (e.g., PCA9685) is NOT made safe by this criterion (Principle VI, 6.0.0)
 - E-stop effect on the engine: blades off, levers neutral, throttle idle; the engine keeps running and is shut off only on a controller fault
-- Engine start: press-and-hold with a maximum crank time, stopping on release or link loss; a person at the mower; no autonomous start
+- Engine start: by hand at the mower with the key; software cannot crank and MUST NOT offer to; the engine-running mark is the charging voltage on the INA3221 and reads unknown until its threshold is measured; no autonomous start (8.0.0, R4/R19)
 - Blade interlocks: blade engagement refused unless authorized, engine running, not in reverse and attested; entering reverse (both levers negative) disengages the blade; a one-lever pivot does not (Principle VI, 7.0.0)
 - Operator-attestation gate: required before blade/PTO engagement and before autonomous-motion start on human-proximity/ROPS-tier platforms
 - IMU tilt cutoff latency: <200ms from threshold breach to blade stop
 - UI telemetry update rate: 5Hz minimum (at most 200ms between updates) (7.0.0; replaces "≤1s (1Hz minimum, 5Hz target)")
+- Battery: low at 12.0 V, critical at 11.5 V, each sustained 10 s, read from the live INA3221 (8.0.0, R13; replaces 10.0 / 9.5 V)
 - Navigation geofence incursions: 0 tolerance (immediate stop)
 - Graceful degradation: Missing GPS → Manual mode remains safe
 - Watchdog timeout enforcement: Mandatory for all motor operations (mower platform: open implementation gap since Constitutional Change Log 3.0.0, open in 4.0.0 through 6.0.0, not re-verified in 7.0.0)
 
-**Version**: 7.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-12-04
+**Version**: 8.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-12-07
 
 ---
 
 ## Constitutional Change Log
+
+### 8.0.0 (2026-12-07) - Major: Software Cannot Crank; the Engine-Running Mark, Battery and Transport Reconciled
+**Modified**:
+- Principle VI (engine start): the press-and-hold starter is **withdrawn** (R4, supersedes D6; D-06
+  moot). The starter relay, its endpoints and keepalive, the crank state and the dashboard control
+  are removed from the code. A person starts the engine at the mower with the key; software cannot
+  crank, and an autonomous run requires the engine to be marked running first.
+- Principle VI (engine-running signal, R19): the mark is the charging voltage on the INA3221. The
+  threshold is a measurement on the mower; until it is measured the state is **unknown**, and
+  nothing may treat unknown as running or as off.
+- Principle VI (E-stop effect, R14): the engine keeps idling on an E-stop; on a controller fault
+  one energise-to-run kill contact per controller de-energises. The 2026-10-31 "no engine kill
+  interface" note is withdrawn.
+- Principle VI (AI is advisory): the Alta's NPU detector may be absent (the deployed kernel has no
+  `rknpu` driver). Its absence MUST be reported as absence; a missing detections stream MUST NOT
+  read as "all clear".
+- Principle VIII (transport, R20): the Pi-Alta transport is a direct Ethernet cable, one /30, no
+  gateway, no DNS, carrying the heartbeat, the IMU stream and the detector stream.
+- Acceptance Criteria: the engine-start row and the battery row are restated as above; the peer
+  failsafe row names the direct link.
+**Added**: the battery thresholds as a criterion (R13: 12.0 V low, 11.5 V critical, each sustained
+  10 s, from the live INA3221) in place of the 10.0 / 9.5 V pair on a starting battery.
+**Unchanged (nothing here is proven on the mower)**: every criterion still needs the machine; the
+  NPU cannot run on the deployed kernel, and that is recorded, not papered over.
 
 ### 7.0.0 (2026-12-04) - Major: Blade Interlock, Telemetry Rate and Runtime Reconciled; Acceptance Criteria Restored
 **Modified**:

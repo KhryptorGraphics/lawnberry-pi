@@ -45,7 +45,7 @@ The platform exposes the five discrete actuators below, driven by two controller
 | left_lever | positional | Pi PCA9685 (I2C PWM, ch 0), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
 | throttle | positional | Designed for the **Alta's** PCA9685, ch 1. **Today `config/tractor.yaml` drives it from the Pi's PCA9685 ch 1**, because the Alta's I2C bus and address are undecided (open decision 6) | 0 (engine idle) .. 1 (full RPM) |
 | right_lever | positional | Pi PCA9685 (I2C PWM, ch 2), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| starter | momentary relay | GPIO (pin open) | **press-and-hold** crank with a maximum crank time; stops on release or link loss |
+| starter | **none — removed (R4)** | — | software cannot crank: a person starts the engine with the key at the mower |
 | blade (PTO) | software on/off | **No engaging contact is designed** (conflict C1 below) | engage / disengage by software is the owner's requirement, not a working function |
 
 Direction is intrinsic to each lever's own position — there is no separate
@@ -79,13 +79,15 @@ still to be verified) is what engages the blade.
 
 ## Safety interlocks (standard lawn-tractor, ANSI/OPEI-style)
 
-- **Engine start** only when *authorized + both levers neutral + blade off*.
-  A hydrostatic ZTR has no clutch pedal, so there is no separate
-  clutch-pressed condition to check. Starting is **press-and-hold with a maximum crank time**; it
-  stops on release or on loss of the link, and there is no software-latched start. Starting needs
-  **a person at the mower**: the OEM interlock requires the levers in PARK (see "Physical
-  integration decisions", item 3). There is no autonomous start. (See "Configuration"
-  for the state of `config/tractor.yaml`.)
+- **Engine start is by hand (R4, 2026-12-07, supersedes D6).** Software cannot crank: the starter
+  relay, its endpoints and keepalive, the crank state and the dashboard control are gone from the
+  code and the config. A person starts the engine at the mower with the key, because the OEM
+  interlock requires the levers in PARK (see "Physical integration decisions", item 3), which the
+  drive linkage cannot reach. There is no autonomous start.
+- **The engine-running mark is the charging voltage on the INA3221 (R19).** Its threshold is a
+  measurement on the mower; until it is measured the state reads *unknown* — never "running"
+  because a command was sent, never "off" by default. An autonomous run needs the mark to be
+  running.
 - **Blade/PTO** engages only when *authorized*, with the *engine running*, *not in reverse* and
   after the operator attestation (constitution 7.0.0, Principle VI);
   entering reverse (both levers negative — see the actuator table above)
@@ -202,9 +204,9 @@ fabricating.
 interlock flags. `pca9685.bus` is the Linux I2C bus number of the servo board
 (`/dev/i2c-<bus>`, default 1); it is configurable, and a bus that does not exist on the
 computer is reported as the `servo_bus` interlock (open decision 17). The relay pins
-(`relays.starter.gpio`, `relays.blade_pto.gpio`) are unassigned (`null`) and the platform
-does not enable until both are set to pins that pass `scripts/check_hardware_pin_conflicts.py`
-(open decision 5). Set `enabled: true` on the converted mower. When enabled, the
+(`relays.blade_pto.gpio`, `relays.engine_kill.gpio`) carry the owner's pins — 26 and 20 (R23) —
+and the platform does not enable until they are set to pins that pass
+`scripts/check_hardware_pin_conflicts.py`; there is no starter relay (R4). Set `enabled: true` on the converted mower. When enabled, the
 autonomous AI loop drives the mower via `ActionPrediction.to_tractor_command()`
 (mapped into left/right lever + throttle + blade PTO). The AI model's own action-prediction
 output space still describes a
@@ -213,11 +215,10 @@ the steering-to-twin-lever mixing inside `to_tractor_command()` is an open item
 for the actuation/navigation workstream, not yet resolved here.
 
 **State of `config/tractor.yaml` at the time of this alignment pass** (another phase is editing
-it, so re-check it before relying on this): the model is 77603 and the starter is press-and-hold
-(`max_crank_s`, `keepalive_timeout_s`, `rest_s`); the throttle is still on the Pi's PCA9685 channel 1
-instead of the Alta's; the blade is still a single latching GPIO relay (conflict C1); the relay GPIO
-numbers are unassigned (`null`): the earlier placeholders 5 and 26 were removed because GPIO 5 is
-the HaLow card's RESET line.
+it, so re-check it before relying on this): the model is 77603; there is no starter section (R4);
+the throttle is still on the Pi's PCA9685 channel 1 instead of the Alta's; the blade is still a
+single latching GPIO relay (conflict C1); the relays are the PTO on GPIO 26 and the engine kill on
+GPIO 20 (R23), and GPIO 5 stays free because it is the HaLow card's RESET line.
 
 ## API & UI
 
