@@ -90,11 +90,26 @@ _job_counter = 0
 # --- API Endpoints ---
 
 
+def _battery_percentage() -> float | None:
+    """The pack's charge read off the sensor manager's latest battery voltage; None without one.
+
+    The cached reading only (a status read never touches the bus). No reading, or a stale one, is
+    no figure at all, never a made-up one.
+    """
+    from ..services.websocket_hub import websocket_hub
+
+    manager = websocket_hub._sensor_manager
+    reading = manager.power.last_reading if manager is not None else None
+    if reading is None or reading.battery_voltage is None or reading.stale:
+        return None
+    return manager._estimate_battery_soc(reading.battery_voltage)
+
+
 @router.get("/status", response_model=SystemStatus)
 def get_status():
     """Get system status snapshot."""
     return SystemStatus(
-        battery_percentage=85.2,  # Simulated value
+        battery_percentage=_battery_percentage(),
         navigation_state="IDLE",
         safety_status=SafetyStatus(),
         motor_status="idle",

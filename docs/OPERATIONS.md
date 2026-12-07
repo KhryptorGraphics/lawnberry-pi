@@ -41,6 +41,9 @@ Environment variables (set in `.env`):
 
 ## Health & Status
 - GET http://127.0.0.1:8081/health → { status: "healthy" }
+  - `sensor_health.components`: a sensor `config/hardware.yaml` does not declare fitted reads
+    `not_fitted` and does not raise `overall_status`; a declared sensor that is offline is
+    critical. A GNSS with no driver is `offline` with the import error as its `detail`.
 - GET http://127.0.0.1:8081/api/v2/dashboard/status → system status
 - GET http://127.0.0.1:8081/api/v2/dashboard/telemetry → telemetry snapshot
 - GET http://127.0.0.1:8081/api/v2/telemetry/stream → telemetry stream

@@ -108,24 +108,27 @@ class GPSSensorInterface:
         self.coordinator = coordinator
         self.last_reading: GpsReading | None = None
         self.status = SensorStatus.OFFLINE
-        # Concrete driver (lazy, SIM-safe)
+        # Why there is no driver, when there is none. No driver is no receiver to read: the
+        # GNSS stays OFFLINE with this as the reason, never a stand-in position.
+        self.unavailable_reason: str | None = None
         try:
             from ..drivers.sensors.gps_driver import GPSDriver  # type: ignore
 
             self._driver = GPSDriver({"mode": gps_mode})
-        except Exception:  # pragma: no cover - keep SIM-safe
+        except Exception as exc:
             self._driver = None
+            self.unavailable_reason = f"GPS driver unavailable: {type(exc).__name__}: {exc}"
+            logger.error("%s", self.unavailable_reason)
 
     async def initialize(self) -> bool:
-        """Initialize GPS sensor"""
+        """Start the driver. Without one the GNSS is OFFLINE and ``unavailable_reason`` says why."""
+        if self._driver is None:
+            self.status = SensorStatus.OFFLINE
+            return False
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                self.status = SensorStatus.ONLINE
-            else:
-                # Fallback placeholder
-                self.status = SensorStatus.ONLINE
+            await self._driver.initialize()
+            await self._driver.start()
+            self.status = SensorStatus.ONLINE
             return True
 
         except Exception as e:
@@ -148,7 +151,9 @@ class GPSSensorInterface:
     def fix_status(self) -> dict[str, Any]:
         """fresh / stale / unavailable and the age of the driver's latest fix."""
         getter = getattr(getattr(self, "_driver", None), "fix_status", None)
-        return getter() if callable(getter) else {"state": "unavailable", "age_s": None}
+        if callable(getter):
+            return getter()
+        return {"state": "unavailable", "age_s": None, "reason": self.unavailable_reason}
 
     def get_last_nmea(self) -> dict[str, str]:
         getter = getattr(getattr(self, "_driver", None), "get_last_nmea", None)
@@ -160,23 +165,11 @@ class GPSSensorInterface:
         Never the previous reading: ``last_reading`` goes None with it, so a
         consumer of either cannot take an old position for the current one.
         """
-        if self.status == SensorStatus.OFFLINE:
+        if self.status == SensorStatus.OFFLINE or getattr(self, "_driver", None) is None:
             return None
 
         try:
-            if getattr(self, "_driver", None) is not None:
-                reading = await self._driver.read_position()
-            else:
-                # Placeholder data
-                reading = GpsReading(
-                    latitude=40.7128,
-                    longitude=-74.0060,
-                    altitude=10.0,
-                    accuracy=3.0,
-                    satellites=8,
-                    mode=self.gps_mode,
-                )
-
+            reading = await self._driver.read_position()
             self.last_reading = reading
             self.status = SensorStatus.ONLINE
             return reading
@@ -768,10 +761,11 @@ class SensorManager:
                 logger.warning(f"Extreme temperature: {env.temperature}°C")
 
     async def get_sensor_status(self) -> dict[str, Any]:
-        """Get status of all sensors"""
+        """Get status of all sensors (``gps_reason``: why the GNSS has no driver, else None)"""
         return {
             "initialized": self.initialized,
             "gps_status": self.gps.status,
+            "gps_reason": self.gps.unavailable_reason,
             "gps_mode": self.gps.gps_mode,
             "imu_status": self.imu.status,
             "tof_status": self.tof.status,
