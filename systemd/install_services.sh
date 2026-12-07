@@ -197,8 +197,14 @@ a HaLow board is recovered by a cold power cycle only; no hardware watchdog, D3)
 lawnberry-controller-agent.service (it runs on the backup controller, not on the Pi).
 
 --role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
-that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env and
-lan.nft when they do not exist yet (netpanel rewrites both from /etc/rtk-base/stream.json). It
+that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env,
+lan.nft and receiver.env when they do not exist yet (netpanel rewrites the first two from
+/etc/rtk-base/stream.json; receiver.env names the receiver's serial device, the CP2102N bridge
+until it is edited, e.g. to /dev/ttyS0 on the Pi Zero). With RTK_BASE_RECEIVER on a header UART
+(/dev/ttyS0, /dev/serial0) and RTK_BASE_UART_HOLD_GPIO=<n> in receiver.env (empty by default), it
+also writes a '# >>> lawnberry rtk base' block with gpio=<n>=op,dh to /boot/firmware/config.txt
+(once; a .bak-<date> copy first; no other block is touched; effective at the next boot): the
+carrier's onboard GPS must be held in reset for the receiver to own the UART. It
 enables nothing: the base may start only once its receiver holds a verified position
 (docs/runbooks/rtk-base.md). --role rtk-rover installs rtk-gps-bridge.service,
 rtk-corrections.service, /etc/default/gpsd, the backend's gps-bridge drop-in and
@@ -280,8 +286,102 @@ normalize_destdir() { # strip trailing slashes; DESTDIR must be absolute and not
 # no lawnberry unit. Each file is "<source in this repository>:<destination>:<mode>", plus ":keep"
 # for a file that holds this machine's settings and is never replaced once it exists: the
 # rover's caster login and position, and the base's stream outputs and firewall rules (netpanel
-# rewrites those two from /etc/rtk-base/stream.json).
+# rewrites those two from /etc/rtk-base/stream.json) and receiver device (receiver.env).
 # ---------------------------------------------------------------------------------------
+# The base's receiver on a header UART (jumper B on a Pi): the Seeed WM1302 carrier's own L76K GPS
+# shares that UART and stays quiet only while one GPIO (header pin 22 = GPIO25) is driven high from
+# boot. The line belongs to this role: a block of its own in /boot/firmware/config.txt, written when
+# /etc/rtk-base/receiver.env holds RTK_BASE_UART_HOLD_GPIO=<n> and RTK_BASE_RECEIVER is a header
+# UART. It takes effect at the next boot; rtk-base.service only checks it (ExecStartPre).
+UART_HOLD_BEGIN="# >>> lawnberry rtk base"
+UART_HOLD_END="# <<< lawnberry rtk base"
+UART_HOLD_NOTE=""
+
+env_setting() { # env_setting FILE KEY: the value of KEY=value in a settings file (quotes dropped)
+  local value
+  value="$(sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1 || true)"
+  value="${value%\"}" value="${value#\"}" value="${value%\'}" value="${value#\'}"
+  printf '%s' "$value"
+}
+
+uart_hold_block() { # sets UART_HOLD_BLOCK (empty when there is nothing to write) and UART_HOLD_NOTE
+  local env="$DESTDIR/etc/rtk-base/receiver.env" receiver gpio
+  UART_HOLD_BLOCK="" UART_HOLD_NOTE=""
+  [[ -f "$env" ]] || env="$REPO_DIR/systemd/rtk-base/receiver.env"
+  receiver="$(env_setting "$env" RTK_BASE_RECEIVER)"
+  gpio="$(env_setting "$env" RTK_BASE_UART_HOLD_GPIO)"
+  [[ -n "$gpio" ]] || return 0
+  if ! [[ "$gpio" =~ ^[0-9]{1,2}$ ]] || ((10#$gpio > 27)); then
+    die "RTK_BASE_UART_HOLD_GPIO='$gpio' in $env is not a GPIO number from 0 to 27"
+  fi
+  gpio=$((10#$gpio))
+  case "$receiver" in
+    /dev/ttyS0 | /dev/serial0) ;;
+    *)
+      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver ($receiver) is not a header UART: config.txt is not changed"
+      return 0
+      ;;
+  esac
+  if [[ ! -f "$DESTDIR/boot/firmware/config.txt" ]]; then
+    UART_HOLD_NOTE="receiver on a header UART but no $DESTDIR/boot/firmware/config.txt (not a Raspberry Pi): the GPIO$gpio hold is not written"
+    return 0
+  fi
+  UART_HOLD_BLOCK="$UART_HOLD_BEGIN
+[all]
+# The WM1302 carrier's own L76K GPS shares the UART (header pins 8/10) and stays in reset only
+# while GPIO$gpio (header pin 22 for GPIO25) is driven high: hold it from boot so the LC29H(BS)
+# owns the UART. Owned by install_services.sh --role rtk-base; takes effect at the next boot.
+gpio=$gpio=op,dh
+$UART_HOLD_END"
+}
+
+config_block_text() { # config_block_text FILE: the lines of this role's block in FILE, if any
+  awk -v b="$UART_HOLD_BEGIN" -v e="$UART_HOLD_END" '$0==b {on=1} on {print} $0==e {on=0}' "$1"
+}
+
+apply_uart_hold() { # --dry-run shows the plan; a real run edits config.txt once and never another block
+  local cfg="$DESTDIR/boot/firmware/config.txt" current tmp new stamp
+  uart_hold_block
+  if [[ -z "$UART_HOLD_BLOCK" ]]; then
+    [[ -z "$UART_HOLD_NOTE" ]] || echo "################ $UART_HOLD_NOTE"
+    return 0
+  fi
+  current="$(config_block_text "$cfg")"
+  if [[ "$current" == "$UART_HOLD_BLOCK" ]]; then
+    echo "################ would keep $cfg: its '$UART_HOLD_BEGIN' block is current"
+    return 0
+  fi
+  if ((DRY_RUN)); then
+    if [[ -n "$current" ]]; then
+      echo "################ would replace the '$UART_HOLD_BEGIN' block in $cfg (a .bak-<date> copy is kept; no other block is touched):"
+    else
+      echo "################ would append a '$UART_HOLD_BEGIN' block to $cfg (a .bak-<date> copy is kept; no other block is touched):"
+    fi
+    printf '%s\n' "$UART_HOLD_BLOCK"
+    return 0
+  fi
+  stamp="$(date +%Y%m%d)"
+  [[ -e "$cfg.bak-$stamp" ]] || cp -a "$cfg" "$cfg.bak-$stamp"
+  tmp="$(mktemp)"
+  new="$(mktemp)"
+  printf '%s\n' "$UART_HOLD_BLOCK" >"$new"
+  if [[ -n "$current" ]]; then # replace this role's block in place
+    awk -v b="$UART_HOLD_BEGIN" -v e="$UART_HOLD_END" -v f="$new" '
+      $0==b {while ((getline line < f) > 0) print line; skip=1}
+      !skip {print}
+      $0==e {skip=0}' "$cfg" >"$tmp"
+  else
+    {
+      cat "$cfg"
+      [[ ! -s "$cfg" || -z "$(tail -c1 "$cfg")" ]] || echo
+      cat "$new"
+    } >"$tmp"
+  fi
+  cat "$tmp" >"$cfg" # keeps the file's owner and mode
+  rm -f "$tmp" "$new"
+  echo "Wrote the '$UART_HOLD_BEGIN' block to $cfg (backup $cfg.bak-$stamp); it takes effect at the next boot."
+}
+
 run_role() {
   local files=() dirs=() enable=() owner=() entry src dest mode keep dir
   case "$ROLE" in
@@ -292,6 +392,7 @@ run_role() {
         "systemd/rtk-base/rtk-base-configure:/usr/local/sbin/rtk-base-configure:0755"
         "systemd/rtk-base/str2str.env:/etc/rtk-base/str2str.env:0600:keep"
         "systemd/rtk-base/lan.nft:/etc/rtk-base/lan.nft:0600:keep"
+        "systemd/rtk-base/receiver.env:/etc/rtk-base/receiver.env:0644:keep"
         "systemd/rtk-base/99-lawnberry-rtk-usb.rules:/etc/udev/rules.d/99-lawnberry-rtk-usb.rules:0644"
       )
       ;;
@@ -331,6 +432,7 @@ run_role() {
         echo
       fi
     done
+    if [[ "$ROLE" == rtk-base ]]; then apply_uart_hold; fi
     if [[ -z "$DESTDIR" ]]; then
       if [[ "$ROLE" == rtk-base ]]; then echo "################ would run: udevadm control --reload-rules"; fi
       echo "################ would run: systemctl daemon-reload"
@@ -360,6 +462,7 @@ run_role() {
     mkdir -p "$(dirname "$dest")"
     install -m "$mode" "${owner[@]}" "$REPO_DIR/$src" "$dest"
   done
+  if [[ "$ROLE" == rtk-base ]]; then apply_uart_hold; fi
   if [[ -n "$DESTDIR" ]]; then
     echo "DESTDIR set: not running systemctl or udevadm; nothing was enabled."
     return 0

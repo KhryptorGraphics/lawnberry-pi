@@ -1345,3 +1345,25 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   energise-to-run, dropped on every stop) and assigned the PTO pin 26; `enabled` stays false.
   The client's "start" interlock category and its two rows went with the crank. Constitution
   amendment is WP12's (one amendment covers every changed MUST).
+
+## 2026-12-07 - rtk-base: the receiver's serial device is one setting (`RTK_BASE_RECEIVER`)
+
+`rtk-base.service` and `rtk-base-configure` hard-coded the CP2102N by-id path. The Pi Zero 2 W
+carries the LC29H(BS) on the header UART `/dev/ttyS0` (HAT jumpers in position B), so the device is
+now `RTK_BASE_RECEIVER` in `/etc/rtk-base/receiver.env` (installed once and never replaced by
+`--role rtk-base`, default the CP2102N path so the Orange Pi is unchanged). The unit's wait, both
+`--verify-fixed` pre-starts and the `str2str` input (relative to `/dev/`) use it, the tool reads
+the same file for its `--port` default, and the udev rule restarts the base only when the setting
+is a by-id path. The fixed-position record stays bound to its `serial_path`; nothing can rewrite
+it. A receiver that does not verify (the carrier's L76K still live on the UART) fails the strict
+pre-start, so `str2str` never starts. Runbook and `docs/rtk-base-station-lc29h-bs.md` section 2
+updated (jumper B works when the header UART is free; the earlier "B returned only fb fc fe" was
+the L76K at 9600 baud read at 115200).
+- 2026-12-07 rtk-base follow-up: the GPIO25 hold that keeps the WM1302 carrier's L76K GPS in reset
+  belongs to the base role, not to the HaLow agent. `RTK_BASE_UART_HOLD_GPIO` in `receiver.env`
+  (empty by default) makes `--role rtk-base` write a `# >>> lawnberry rtk base` block with
+  `gpio=<n>=op,dh` in `/boot/firmware/config.txt` (once, `.bak-<date>` first, no other block
+  touched, shown by `--dry-run`, effective at boot), and `rtk-base.service` checks with
+  `pinctrl get` that the pin reads output-high and fails the start with a message otherwise; it
+  never drives the pin.
+

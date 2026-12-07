@@ -35,10 +35,14 @@ Sources:
 ## 2. Bench checks (indoors, antenna optional)
 
 1. HAT jumper: **A** selects the USB receiver path, **B** selects the header UART
-   [WIKI]. This deployment uses **A** with a data-capable USB cable; it is the only
-   path proven against this receiver. On this Orange Pi, B returned only `fb fc fe`
-   instead of a valid receiver reply. Position C remains unverified. Do not use USB
-   and the header as competing receiver paths. Power: 5 V from header pins 2/4 or USB,
+   [WIKI]. The Orange Pi deployment uses **A** with a data-capable USB cable. **B**
+   works on a board whose header UART is free: on the Pi Zero 2 W the LC29H(BS) answers
+   `$PQTMVERNO` on `/dev/ttyS0` at 115200 baud (firmware `LC29HBSNR11A01S,2023/02/13`). On the
+   Seeed WM1302 carrier of that board the onboard L76K GPS shares header pins 8/10 and must be
+   held in reset first (GPIO25, header pin 22, driven high; `pinctrl get 25` reads `op -- -- | hi`). The base role owns that line: `RTK_BASE_UART_HOLD_GPIO=25` in `/etc/rtk-base/receiver.env` makes `install_services.sh --role rtk-base` write `gpio=25=op,dh` in its own `lawnberry rtk base` block of `/boot/firmware/config.txt` (effective at boot), and the unit refuses to start unless the pin reads output-high. The
+   earlier note that B on the Orange Pi "returned only `fb fc fe`" was that L76K, which talks
+   9600 baud NMEA, read at 115200 baud, not a fault of the receiver. Position C remains
+   unverified. Do not use USB and the header as competing receiver paths. Power: 5 V from header pins 2/4 or USB,
    under 40 mA [WIKI]. Header pins used [SCH]: 8/10 UART, 3/5 I2C, 7 (BCM4) WAKEUP,
    12 (BCM18) PPS, 13 (BCM27) WI/RES (reserved). Keep those GPIOs free on the Orange Pi.
    RESET is only on the push button.
@@ -56,7 +60,10 @@ Sources:
    fixed-position record. The header UART7 was enabled separately as a diagnostic:
    its live DT uses `function=s_uart0` on PL6/PL7 and it has no console, but B did
    not produce a valid LC29H(BS) reply and is not the deployed receiver path.
-   The `rtk-base.service` unit holds the USB receiver with RTKLIB `str2str` and
+   The receiver's device is the one setting `RTK_BASE_RECEIVER` in `/etc/rtk-base/receiver.env`
+   (the CP2102N path above by default, `/dev/ttyS0` for position B on the Zero), read by the unit
+   and by `rtk-base-configure`; the udev rule restarts the base only when it names a by-id path.
+   The `rtk-base.service` unit holds the receiver with RTKLIB `str2str` and
    publishes raw RTCM3 on TCP 5017; it does not run an NTRIP caster or TCP 5015.
 4. Link test, works without a fix: send `$PQTMVERNO*58`, expect
    `$PQTMVERNO,LC29HBS...` [BS-SPEC p.11]. The stream is otherwise binary RTCM, which
@@ -208,7 +215,7 @@ an outside source (survey data, satellite imagery).
 
 ## 7. Still to confirm on the hardware
 
-- Position C is unverified; A is the proven receiver path, B returned invalid bytes.
+- Position C is unverified; A is the proven receiver path, B returned invalid bytes on the Orange Pi (the L76K case of section 2) and works on the Pi Zero.
 - Measured defaults before restore: mode 2, 1005 enabled, MSM4 enabled, ephemerides off.
 - Whether 1005 is emitted before the position is valid.
 - Whether mode 1 restarts a survey at every power-up.
