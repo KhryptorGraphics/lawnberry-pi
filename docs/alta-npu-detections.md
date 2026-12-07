@@ -2,7 +2,11 @@
 
 The Pi 5's half of the Alta's object detector (plan WP4, item 4): the camera frame the Alta
 analyses, the receiver for the detections it sends back, and where the operator sees them. The
-Alta's half (the detector process and its sender) is described with its own code.
+Alta's half is `alta_npu/` (the detector process and its LBDT v1 sender, PR #36). It runs
+`ssdlite_mobiledet_coco_qat_postprocess.tflite` through Mesa's Teflon delegate on the NPU, 27-32 ms
+per inference as measured on the Alta on 2026-12-07. A `class_id` is a line number of that
+model's `coco_labels.txt` (one label per line, 90 lines, unused ids read `n/a`); the Pi reports
+the id only and holds no label table.
 
 **Advisory only: nothing in `backend/src/safety/obstacle_stop.py`, `backend/src/services/tractor_gates.py`
 or the navigation code reads these detections.** They are shown to the operator and nothing else;
