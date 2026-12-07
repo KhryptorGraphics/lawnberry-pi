@@ -76,11 +76,13 @@ exist until the overlay line is added.
 
 **Libre Alta** (`192.168.1.63`, `10.73.56.2` on the link). `lawnberry-imu` and
 `lawnberry-controller-agent` are active and enabled. `lawnberry-npu` was found stopped and
-disabled; it was started by hand at 16:33 UTC: teflon delegate on the NPU, 5.0 fps, p95 about
-43.6 ms, 0 errors, and the Pi accepts every result. The 30-minute gate of the plan is not
-recorded in `RESULTS.md`. `lawnberry-npu` is still disabled at boot. The Alta's services were
-installed during the bench session from branch files (`RESULTS.md` WP2, WP3, WP4); `RESULTS.md`
-does not record a redeploy from the rc1 tag.
+disabled; it was started by hand at 16:33 UTC (teflon delegate on the NPU). `RESULTS.md` WP4.5
+records the 30-minute gate as five rows met and one open: 4.998 frames/s, 0 errors, 0 restarts,
+0 rejected by the Pi, the Pi's IMU age never over 0.2 s (largest 0.081 s), SoC at most 44.4 C,
+`infer_ms_p95` at most 43.7 ms. The open row is a person or pet detected in view, which the black
+Pi Camera v2 frame does not allow, so `lawnberry-npu` is running and **not enabled at boot**. The
+Alta's services were installed during the bench session from branch files (`RESULTS.md` WP2,
+WP3, WP4); `RESULTS.md` does not record a redeploy from the rc1 tag.
 
 **Orange Pi 4 Pro** (`192.168.1.61`). Powered off by the owner. Its two hats (the Seeed WM1302
 carrier with the Wio-WM6108 HaLow card, and the Waveshare LC29H(BS) RTK hat) were moved to a
@@ -93,12 +95,16 @@ holds the carrier's L76K GPS in reset; `gpio=25=op,dh` in `config.txt`).
 `rtk-base-configure --status`: `firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1 ephemeris=0`. A
 temporary `str2str` stream from it gave the rover RTK fixed for 300 consecutive epochs.
 `rtk-base.service` is installed, disabled and never started: no verified position record exists on
-the Zero. HaLow: morse 2.2.3 builds (single job, 1 GB swap); the MM6108 loads its firmware but
-`halow0` cannot be brought up (SPI data errors -71, command timeouts). Ruled out by test: SPI
-clock 25, 8 and 1 MHz, the RTK hat's 1 Hz pulse on GPIO18, and which Wi-Fi radio carries the
-uplink. Not yet tried: a cold power cycle with the card reseated, and a boot with only the HaLow
-carrier fitted. The Pi 5's `HALOW_PEER_ADDR` and the Alta's HaLow watchdog probe address were
-changed to `192.168.1.16` in anticipation.
+the Zero. HaLow: morse 2.2.3 builds (single job, 1 GB swap); the MM6108 loads its firmware (56 of
+56 attempts on one boot) but `halow0` cannot be brought up (1704 SPI data errors -71, 224 command
+timeouts). Ruled out by test: the RTK hat's 1 Hz pulse on GPIO18 and which Wi-Fi radio carries
+the uplink. Boots at SPI clock 25, 8 and 1 MHz earlier ended in `morse_firmware_prepare failed:
+-5`. Not yet tried: a cold power cycle with the card reseated, and a boot with only the HaLow
+carrier fitted. **The board has not answered since 17:27 UTC**, when it was rebooted with
+`speed=4000000` added to its HaLow overlay line; at 17:52 UTC its address did not resolve from
+the Pi 5, and the owner reports it stayed powered. Why is unresolved (`RESULTS.md`). The Pi 5's
+`HALOW_PEER_ADDR` and the Alta's HaLow watchdog probe address were changed to `192.168.1.16` in
+anticipation.
 
 **Deployed:** `v3.0.0-rc1` on the Pi 5; the Alta's services as above. **Not deployed:** the final
 `v3.0.0` tag (not cut); the I2C overlay line and the rewiring to GPIO22/23; the three Pi units
@@ -132,8 +138,8 @@ The plan's list:
 
 Further items from the bench:
 
-9. **Pi Zero:** power it off, reseat the HaLow card, boot with HaLow only, then again with the
-   RTK hat in position B.
+9. **Pi Zero:** it has not answered since 17:27 UTC (see its device state). Power-cycle it, then
+   reseat the HaLow card, boot with HaLow only, then again with the RTK hat in position B.
 10. **Does the Pi Zero 2 W replace the Orange Pi** as HaLow access point and RTK base for good?
 11. **Base position on the Zero:** a fresh survey (12 h, or 1 h provisional), or carrying the
     Orange Pi's record over, which is valid only if the antenna did not move (the antennas were
@@ -142,7 +148,8 @@ Further items from the bench:
     GPIO22/23 (R22).
 13. **Pi 5 units:** should backup, certificate renewal, remote access and the health unit run on
     this Pi?
-14. **Alta:** enable `lawnberry-npu` at boot. **Pi Camera v2:** lens cap and aim.
+14. **Alta:** enable `lawnberry-npu` at boot, which the plan allows only once a person or pet in
+    view is detected; that needs the **Pi Camera v2** uncapped, aimed and in a lit scene.
 15. **`v3.0.0`:** the final tag is not cut; `v3.0.0-rc1` is the deployed tag.
 16. **The blade engaging contact (C1, R5).** The owner ruled a parallel engaging contact with the
     OEM PTO switch off; the electrical design needs the owner's approval before anything engages
