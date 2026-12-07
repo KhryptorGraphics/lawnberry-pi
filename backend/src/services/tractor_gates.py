@@ -38,6 +38,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     rest_left = svc._rest_remaining()
     actuation_fault = svc.actuation_fault
     blade_refusal = svc.blade_permit_refusal()
+    attestation = svc.attestation_view()
     not_wired = "; ".join(svc.not_wired.values())
     levers_neutral = (
         abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
@@ -209,6 +210,20 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             f"blade not permitted: {blade_refusal}",
             active=bool(svc._blade_permits),
             inactive="no navigation permit is attached",
+        ),
+        # Owner ruling R17 (D-05): a person states the area is clear before the blade engages
+        # (tractor_attestation). One attestation, one blade engagement or one autonomous start;
+        # the use that took it holds it while it lasts. Armed by the lifespan.
+        gate(
+            "attested",
+            "Operator attestation",
+            attestation.valid,
+            ["blade_on"],
+            attestation.detail,
+            attestation.refusal,
+            active=attestation.armed,
+            inactive=attestation.detail,
+            unmet_detail=attestation.detail,
         ),
         gate(
             "obstacle",

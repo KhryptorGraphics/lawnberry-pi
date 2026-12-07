@@ -11,6 +11,7 @@ read are always accepted.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,8 +22,17 @@ from ...models.tractor_control import LEVER_NEUTRAL_EPS, TractorCommand
 from ...safety.estop_handler import (
     EstopClearRefused,
     clear_emergency_stop,
+    estop_active,
     stop_failure_detail,
     trigger_emergency_stop,
+)
+from ...services.auth_service import primary_auth_service
+from ...services.tractor_attestation import (
+    ATTESTATION_VALID_S,
+    ATTESTATION_WORDING_VERSION,
+    DISTANCE_NOT_SET_DETAIL,
+    AttestationRefused,
+    attestation_sentence,
 )
 from ...services.tractor_service import THROTTLE_IDLE_EPS, get_tractor_service
 from ..deps import require_operator_auth
@@ -265,3 +275,125 @@ def _audit_clear(request: Request, outcome: str, **details: Any) -> None:
         )
     except Exception:
         logger.exception("Tractor E-stop clear audit row could not be written")
+
+
+# --- Operator attestation (owner ruling R17, decision brief D-05) ---------------------------
+
+
+class AttestBody(BaseModel):
+    # The sentence exactly as GET /tractor/attest served it: the text the operator confirmed.
+    sentence: str = Field(..., max_length=1000)
+    # The clear distance the operator typed: it must be the N in that sentence.
+    distance_m: float = Field(..., allow_inf_nan=False)
+
+
+def _cannot_attest() -> str | None:
+    """Why no attestation can be given now; None when one can."""
+    svc = get_tractor_service()
+    platform = svc.platform_blocker()
+    if platform:
+        return platform
+    if svc.attestation_distance_m is None:
+        return DISTANCE_NOT_SET_DETAIL
+    if estop_active():
+        return "emergency stop active: clear it, then attest"
+    return None
+
+
+@router.get("/tractor/attest")
+async def tractor_attestation() -> dict[str, Any]:
+    """The sentence the operator confirms, with its clear distance, and the attestation in force.
+
+    ``sentence`` is null while ``config/limits.yaml`` ``attestation_clear_distance_m`` is null
+    (the owner has not given N): ``cannot_attest`` then says so. The client shows the sentence
+    as served and posts it back unchanged; it never carries a copy of the wording.
+    """
+    svc = get_tractor_service()
+    view = svc.attestation_view()
+    return {
+        "sentence": attestation_sentence(svc.attestation_distance_m),
+        "wording_version": ATTESTATION_WORDING_VERSION,
+        "required_distance_m": svc.attestation_distance_m,
+        "valid_for_s": ATTESTATION_VALID_S,
+        "cannot_attest": _cannot_attest(),
+        "armed": view.armed,
+        "attested": view.valid,
+        "attestation_expires_in_s": view.expires_in_s,
+        "attestation_distance_m": view.distance_m,
+        "attestation_in_use_by": view.in_use_by,
+        "detail": view.detail,
+    }
+
+
+@router.post("/tractor/attest", dependencies=_MAYBE_SAFE)
+async def tractor_attest(body: AttestBody, request: Request) -> dict[str, Any]:
+    """The operator attests the area clear: good for one blade engagement or one autonomous start.
+
+    503 while the platform is disabled; 409 with the reason while the clear distance is not set
+    (``attestation distance not set``), the E-stop is latched, the sentence is not the current
+    wording, or the distance is not the one in it. Every answer, accepted or refused, is written
+    to the audit log with the caller's peer address (and the signed-in user, when there is
+    one); an attestation whose row cannot be written is not accepted (503).
+    """
+    svc = get_tractor_service()
+    client, user = _peer(request), await _session_user(request)
+    asked = {
+        "distance_m": body.distance_m,
+        "required_distance_m": svc.attestation_distance_m,
+        "wording_version": ATTESTATION_WORDING_VERSION,
+        "user": user,
+        "at": datetime.now(UTC).isoformat(),
+    }
+    platform = svc.platform_blocker()
+    if platform:
+        _audit_attest(client, "refused", reason=platform, **asked)
+        raise HTTPException(status_code=503, detail=platform)
+    try:
+        attestation = svc.attest(body.sentence, body.distance_m, client=client, user=user)
+    except AttestationRefused as exc:
+        _audit_attest(client, "refused", reason=str(exc), **asked)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not _audit_attest(client, "accepted", **attestation.audit()):
+        svc.void_attestation("its audit row could not be written")
+        raise HTTPException(
+            status_code=503,
+            detail="Attestation not accepted: the audit log could not be written.",
+        )
+    return {
+        "status": "attested",
+        "attestation_id": attestation.id,
+        "distance_m": attestation.distance_m,
+        "wording_version": attestation.wording_version,
+        "expires_in_s": ATTESTATION_VALID_S,
+        "detail": svc.attestation_view().detail,
+    }
+
+
+async def _session_user(request: Request) -> str | None:
+    """The signed-in operator when a valid bearer token came with the request; never raises.
+
+    Authentication is off on the mower (R3): the peer address is then the only record of who.
+    """
+    header = request.headers.get("Authorization") or ""
+    if not header.lower().startswith("bearer "):
+        return None
+    try:
+        session = await primary_auth_service.verify_token(header.split(" ", 1)[1].strip())
+    except Exception:
+        return None
+    return getattr(session, "username", None) if session else None
+
+
+def _audit_attest(client: str | None, outcome: str, **details: Any) -> bool:
+    """One ``tractor.attest`` row; False when it could not be written."""
+    try:
+        persistence.add_audit_log(
+            "tractor.attest",
+            client_id=client,
+            resource="tractor_attestation",
+            details={"outcome": outcome, **details},
+        )
+        return True
+    except Exception:
+        logger.exception("Tractor attestation audit row could not be written")
+        return False

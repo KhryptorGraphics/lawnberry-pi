@@ -90,6 +90,10 @@ class AiDriveMixin:
         outside = self._containment.breach(here.latitude, here.longitude)
         if outside:  # a refused start, like a mission's: no latch for not having moved
             return self._refuse_ai(f"the mower is {outside}")
+        # The operator's attestation (R17), last of the refusals, as for a mission.
+        unattested = self.attestation_blocker()
+        if unattested:
+            return self._refuse_ai(unattested)
 
         ai_service = get_ai_inference_service()
 
@@ -113,6 +117,13 @@ class AiDriveMixin:
             why = getattr(ai_service, "not_ready_reason", None) or "it refused"
             return self._refuse_ai(f"the AI inference service could not be enabled: {why}")
 
+        # The awaits above may have outlived the attestation (an E-stop, a revoke, its 60 s):
+        # look again, then take it with no await in between.
+        unattested = self.attestation_blocker()
+        if unattested:
+            await ai_service.disable()
+            return self._refuse_ai(unattested)
+
         self.ai_start_refusal = None
 
         self.navigation_state.navigation_mode = NavigationMode.AI
@@ -131,6 +142,7 @@ class AiDriveMixin:
         self.ai_stop_reason = None
         self._unusable_predictions = 0
         self._ai_task = asyncio.create_task(self._ai_inference_loop())
+        self.claim_attestation("ai", self.ai_driving, source=AI_SOURCE)  # held while it runs
 
         logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
         return True

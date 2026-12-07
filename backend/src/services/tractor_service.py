@@ -74,6 +74,7 @@ from ..safety.estop_handler import (
 )
 from ..safety.obstacle_stop import MANUAL_SOURCES, limit_pair
 from ..safety.tractor_safety_monitor import unmonitored_tilt
+from .tractor_attestation import TractorAttestationMixin
 from .tractor_config import (
     ServoSettings,
     TractorConfigError,
@@ -139,7 +140,9 @@ def _servo_cal(s: ServoSettings) -> ServoCalibration:
     )
 
 
-class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSupervisionMixin):
+class TractorControlService(
+    TractorStopMixin, TractorStarterMixin, TractorSupervisionMixin, TractorAttestationMixin
+):
     """Actuation + interlock coordinator for the zero-turn mower.
 
     The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the
@@ -245,6 +248,8 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         self.require_blade_off_to_start = s.require_blade_off_to_start
         self.require_engine_running_for_blade = s.require_engine_running_for_blade
         self.disengage_blade_in_reverse = s.disengage_blade_in_reverse
+        # Operator attestation (R17): off until the lifespan arms it (tractor_attestation).
+        self._init_attestation()
 
         # Safe initial state: both levers neutral, blade off, engine off.
         self._state = TractorState(
@@ -374,9 +379,13 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         return self._ok(authorized=True)
 
     def _deauthorize(self, why: str | None = None) -> None:
-        """Drop the authorisation; with ``why``, also park whatever is driving, synchronously."""
+        """Drop the authorisation; with ``why``, also park whatever is driving, synchronously.
+
+        Every operator attestation goes with it (R17): an E-stop, a revoke and a clear all
+        pass here."""
         self.state.authorized = False
         self._revoke_epoch += 1
+        self.void_attestation("emergency stop" if estop_active() else (why or "deauthorised"))
         self._touch()
         if why is not None and _tractor_service is self:
             halt_autonomy(why)
@@ -704,9 +713,12 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
             if (hold := self._motion_hold(source)) is not None:
                 # Refuse AND drop: an obstacle can appear while the blade already turns.
                 return self._refuse_blade(f"motion held: {hold}", source)
+        engaging = on and not self.state.blade_engaged
         self.blade_pto.set(on)
         self.state.blade_engaged = bool(on)
         self._blade_source = source if on else None  # whose blade-on is in force
+        if engaging:  # R17: a new engagement takes the attestation given for it
+            self._take_attestation_for_blade(source)
         if not on:
             self._confirmed("blade_pto")
         self._notify("blade", source, blade=self.state.blade_engaged)
@@ -946,11 +958,16 @@ class TractorControlService(TractorStopMixin, TractorStarterMixin, TractorSuperv
         if view != self._served_view:
             self._served_view = view
             self._touch()
+        attestation = self.attestation_view()
         return self.state.model_copy(
             update={
                 "interlocks": interlocks,
                 "tilt": tilt,
                 "tilt_protection_active": tilt.tilt_protection_active,
+                "attested": attestation.valid,
+                "attestation_expires_in_s": attestation.expires_in_s,
+                "attestation_distance_m": attestation.distance_m,
+                "attestation_in_use_by": attestation.in_use_by,
             }
         )
 

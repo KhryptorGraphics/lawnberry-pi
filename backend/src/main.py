@@ -267,6 +267,9 @@ async def lifespan(app: FastAPI):
     try:
         tractor = get_tractor_service()
         tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
+        # R17: blade-on and every autonomous start need the operator's attestation, armed
+        # before the outputs come up; a null distance (N not given) keeps the gate unmet.
+        tractor.arm_attestation(safety_limits.attestation_clear_distance_m)
         navigation = NavigationService.get_instance()
         navigation.sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
         # Navigation hooks at the tractor's chokepoints (F18/F26): while an autonomous run's
