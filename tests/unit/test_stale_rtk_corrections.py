@@ -1,10 +1,11 @@
 """An RTK fix whose corrections are known to be stale is not good enough to drive on.
 
 The receiver may still say "RTK fixed" while its corrections (GGA field 13, the age of the
-differential data) are minutes old: the centimetres are no longer backed by anything. A KNOWN
-age above ``rtk_max_correction_age_s`` (limits.yaml, default 30 s) takes the same path as a
-non-RTK fix: refused at start, held neutral and then paused mid-run. A reading with no age field
-keeps today's behaviour (``test_nav_heading_feed.py::test_no_reported_accuracy_is_not_degraded``).
+differential data) are minutes old: the centimetres are no longer backed by anything. An age
+above ``rtk_max_correction_age_s`` (limits.yaml, default 30 s) takes the same path as a non-RTK
+fix: refused at start, held neutral and then paused mid-run. An RTK fix that reports NO age is
+refused too (R12): an unknown age is not a fresh one, so a receiver (or a reassembled GGA) that
+lost the field cannot pass as RTK. Only a non-RTK fix is judged by its type alone.
 """
 
 from __future__ import annotations
@@ -57,10 +58,25 @@ def test_the_reading_carries_the_age_of_its_corrections():
     assert fix.rtk_status == "RTK_FIXED" and fix.correction_age_s == 45.0
 
 
-@pytest.mark.parametrize("age", [None, 0.0, 10.0, 30.0])
-async def test_recent_or_unreported_corrections_do_not_block(age):
+@pytest.mark.parametrize("age", [0.0, 10.0, 30.0])
+async def test_recent_corrections_do_not_block(age):
     nav = await _nav_with(age)
     assert nav.fix_blocker() is None
+
+
+async def test_an_rtk_fix_with_no_correction_age_is_refused():
+    """R12: the field is missing, so nothing says the corrections are current."""
+    nav = await _nav_with(None)
+    reason, detail = nav.fix_blocker()
+    assert reason is MissionReason.POSITION_UNAVAILABLE
+    assert "correction age is unknown" in detail
+
+
+async def test_a_non_rtk_fix_is_judged_by_type_not_by_a_missing_age():
+    nav = await _nav_with(None, rtk="RTK_FLOAT")
+    reason, detail = nav.fix_blocker()
+    assert reason is MissionReason.POSITION_UNAVAILABLE
+    assert "RTK_FLOAT" in detail or "rtk_float" in detail.lower()
 
 
 @pytest.mark.parametrize("age", [30.1, 45.0, 999.0])
@@ -86,12 +102,16 @@ def test_the_limit_has_a_physical_range(value):
         SafetyLimits(**yaml.safe_load(f"rtk_max_correction_age_s: {value}"))
 
 
-async def test_a_fresh_reading_without_an_age_lifts_the_block():
+async def test_a_fresh_reading_with_a_fresh_age_lifts_the_block():
     nav = await _nav_with(45.0)
     assert nav.fix_blocker() is not None
     await nav.update_navigation_state(
-        SensorData(gps=GpsReading(latitude=40.0, longitude=-75.0, accuracy=0.02,
-                                  rtk_status="RTK_FIXED"))
+        SensorData(
+            gps=GpsReading(
+                latitude=40.0, longitude=-75.0, accuracy=0.02,
+                rtk_status="RTK_FIXED", correction_age_s=1.0,
+            )
+        )
     )  # fmt: skip
     assert nav.fix_blocker() is None
 

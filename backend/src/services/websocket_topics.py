@@ -21,9 +21,10 @@ from .websocket_telemetry import POSITION_TRUST_KEYS
 
 logger = logging.getLogger(__name__)
 
-# Period of the telemetry.controllers topic. The failover design keeps dashboard
-# updates at about 1 Hz, apart from the 5 Hz peer heartbeat.
-CONTROLLERS_TOPIC_PERIOD_S = 1.0
+# Period of the telemetry.controllers topic: 5 Hz (R1). The peer heartbeat itself runs at
+# 5 Hz, and a dashboard that shows a stale controller state for a second is a dashboard that
+# shows a dead peer as alive.
+CONTROLLERS_TOPIC_PERIOD_S = 0.2
 
 
 class TopicsMixin:

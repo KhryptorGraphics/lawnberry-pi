@@ -280,8 +280,9 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             )
 
     async def set_cadence(self, client_id: str, cadence_hz: float):
-        # Clamp cadence between 1-10 Hz
-        cadence_hz = max(1.0, min(10.0, cadence_hz))
+        # R1: the floor is 5 Hz, not 1. A dashboard that asks for 1 Hz must not slow the
+        # state the operator watches (the controllers topic has its own 5 Hz period).
+        cadence_hz = max(5.0, min(10.0, cadence_hz))
         self.telemetry_cadence_hz = cadence_hz
 
         # Send confirmation
