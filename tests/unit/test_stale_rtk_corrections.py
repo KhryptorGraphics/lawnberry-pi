@@ -3,9 +3,10 @@
 The receiver may still say "RTK fixed" while its corrections (GGA field 13, the age of the
 differential data) are minutes old: the centimetres are no longer backed by anything. An age
 above ``rtk_max_correction_age_s`` (limits.yaml, default 30 s) takes the same path as a non-RTK
-fix: refused at start, held neutral and then paused mid-run. An RTK fix that reports NO age is
-refused too (R12): an unknown age is not a fresh one, so a receiver (or a reassembled GGA) that
-lost the field cannot pass as RTK. Only a non-RTK fix is judged by its type alone.
+fix: refused at start, held neutral and then paused mid-run. An RTK fix (fixed, or float where
+``autonomy_min_fix`` allows it) that reports NO age is refused too, "correction age unknown"
+(R12): an unknown age is not a fresh one, so a receiver (or a reassembled GGA) that lost the field
+cannot pass as RTK. Only a non-RTK fix is judged by its type alone.
 """
 
 from __future__ import annotations
@@ -69,7 +70,24 @@ async def test_an_rtk_fix_with_no_correction_age_is_refused():
     nav = await _nav_with(None)
     reason, detail = nav.fix_blocker()
     assert reason is MissionReason.POSITION_UNAVAILABLE
-    assert "correction age is unknown" in detail
+    assert detail.startswith("correction age unknown")
+
+
+@pytest.mark.parametrize(
+    ("age", "refused_with"),
+    [(1.0, None), (45.0, "45 s old"), (None, "correction age unknown")],
+)
+async def test_a_float_fix_is_judged_by_its_correction_age_where_float_is_allowed(
+    age, refused_with
+):
+    """R12 holds for every RTK fix the gate admits, not only RTK fixed: fresh, stale, unknown."""
+    nav = await _nav_with(age, rtk="RTK_FLOAT")
+    nav.autonomy_min_fix = "rtk_float"
+    blocker = nav.fix_blocker()
+    if refused_with is None:
+        assert blocker is None
+    else:
+        assert blocker[0] is MissionReason.POSITION_UNAVAILABLE and refused_with in blocker[1]
 
 
 async def test_a_non_rtk_fix_is_judged_by_type_not_by_a_missing_age():
