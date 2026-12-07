@@ -1,0 +1,19 @@
+# The direct Ethernet link between the Pi 5 and the Libre Alta (owner ruling R20).
+#
+# A cable between the two boards, no switch, no gateway, no DNS: one /30 carries the IMU
+# stream (UDP 47801), the controller heartbeat (47800) and the detector stream (47802). Both
+# addresses are fixed so the peers never depend on DHCP on a link with no server.
+#
+# Install as /etc/netplan/60-lawnberry-controller-link.yaml (mode 0600), then
+#   sudo netplan generate && sudo networkctl reload && sudo networkctl reconfigure eth0
+# never `netplan apply`: that bounces every interface, Wi-Fi and HaLow included.
+# Rollback: delete the file and run the same three commands.
+network:
+  version: 2
+  ethernets:
+    eth0:
+      dhcp4: false
+      dhcp6: false
+      optional: true
+      link-local: []
+      addresses: [10.73.56.1/30]

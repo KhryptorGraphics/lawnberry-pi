@@ -996,11 +996,15 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
   (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
   a gap: the yaw needs a still second to return (STATUS.md).
-- A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
   verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
   capture holds and how to read one before touching a board.
-- R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
+R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
   has a live caller (`safety/live_triggers.py`, sampled by the obstacle monitor's cycle). A start
   now refuses on a low-battery interlock and on rain/wind past the planning advice; the advice
   reads rain and wind only when a source supplies them, and no source does yet. The uncalled
   `NavigationService.start_autonomous_navigation` and its two tests are gone (impact: no callers).
+- R20 landed: the Pi 5 and the Alta are on a direct cable with one /30 (10.73.56.1 / .2) and no
+  gateway; the netplan files are in systemd/controller-link/. The shared key lives only in the
+  boards' env files. Measured on the bench: 0% loss both ways, 0.5 ms Alta→Pi; the Alta's IMU
+  stream is 80-byte frames at 50 Hz over eth0.

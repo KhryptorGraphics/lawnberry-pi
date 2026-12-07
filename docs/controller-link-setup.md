@@ -66,6 +66,28 @@ authentication, and each side then counts the other's packets as rejected.
 
 The Alta has no copy of the repository. It needs only the `controller_agent/` directory and
 Python 3.10 or newer; nothing is installed with pip. Measured on the Alta 2026-11-22: Python
+
+## The direct link (R20): 10.73.56.1 / 10.73.56.2
+
+The Pi 5 and the Libre Alta are joined by a cable between their `eth0` ports, no switch and no
+gateway: a `10.73.56.0/30` puts the Pi at `.1` and the Alta at `.2`. Every controller, IMU and
+detector datagram goes over it, and nothing else does. The two netplan files live in
+`systemd/controller-link/` (`…-pi5.yaml`, `…-alta.yaml`); install as
+`/etc/netplan/60-lawnberry-controller-link.yaml` (0600) and reload with
+`sudo netplan generate && sudo networkctl reload && sudo networkctl reconfigure eth0` — never
+`netplan apply`, which would bounce Wi-Fi and HaLow too.
+
+Ports on that link:
+
+| Port | Traffic |
+|---|---|
+| UDP 47800 | controller heartbeat (this document) |
+| UDP 47801 | IMU stream from the Alta (`docs/imu-on-the-alta.md`) |
+| UDP 47802 | Alta NPU detections |
+
+Every datagram is authenticated with the shared key in `LAWNBERRY_CONTROLLER_LINK_KEY` (64 hex
+characters): `/apps/lawnberry-pi/.env`, mode 0600 on the Pi; `/etc/lawnberry/link.env`, mode 0640
+`root:lawnberry`, on the Alta. The key is never in this repository.
 3.10.12, no `lawnberry-agent` user, no `/etc/lawnberry`, no `/opt/lawnberry`.
 
 From the workstation, in the repository:

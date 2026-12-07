@@ -93,7 +93,14 @@ power:
 comms:
   wifi: { enabled: true }
   bluetooth: { version: "5.0", optional: true }
-  ethernet: { bench_only: true }   # Not for mower runtime
+  # R20: the Pi 5 and the Libre Alta are joined by a direct Ethernet cable (no switch), one
+  # /30: Pi 10.73.56.1, Alta 10.73.56.2. It carries the IMU stream (UDP 47801), the controller
+  # heartbeat (47800) and the Alta NPU's detections (47802); nothing else uses it and it is not
+  # a mower-runtime field network. systemd/controller-link/ holds both netplan files.
+  ethernet:
+    transport: ethernet
+    bench_only: false
+    link: { pi5: 10.73.56.1/30, alta: 10.73.56.2/30 }
 
 tractor:
   # Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever
