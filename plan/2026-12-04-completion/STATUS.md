@@ -1,13 +1,13 @@
 # Completion status: 2026-12-07
 
-Where the project stands on 2026-12-07, written from `main` (`c5f6a02a`), the tag `v3.0.0-rc1`
-(`49cb6ea3`), `RESULTS.md` and what was read on the boards today. It replaces the status of the
+Where the project stands on 2026-12-07, written from `main` (`1681f3ef`), the tag `v3.0.0`,
+`RESULTS.md` and what was read on the boards today. It replaces the status of the
 2026-12-04 integration, which said nothing had been deployed.
 
 **What is true in one paragraph.** Every software work package of the completion plan is on
 `main`: the owner's rulings of 2026-12-04, the IMU on the Libre Alta, the direct Ethernet link,
 the Alta's NPU detector, the three admin panels, the own-RTK-base path, the HaLow topology, the
-stereo camera, the runbooks and constitution 8.1.0. The Pi 5 runs `v3.0.0-rc1`. **Nothing has
+stereo camera, the runbooks and constitution 8.1.0. The Pi 5 runs `v3.0.0`. **Nothing has
 been driven, cut, printed or measured on the mower.** The tractor platform is `enabled: false` on
 the deployed Pi, so its safety monitors are not running there. The bench measurements, the field
 trials and the owner items below are still open. There is **no HaLow access point** right now.
@@ -56,7 +56,7 @@ ruling R8).
 
 ## Device state, 2026-12-07 (read on the boards)
 
-**Pi 5** (`192.168.1.60`, `10.73.56.1` on the link). Runs `v3.0.0-rc1`, clean tree. Backend,
+**Pi 5** (`192.168.1.60`, `10.73.56.1` on the link). Runs `v3.0.0`, clean tree. Backend,
 frontend, camera, database and `pi5panel` are active; `/health` answers 200. Units and root
 scripts equal rc1 except three never installed, left to the owner: `lawnberry-backup.*`,
 `lawnberry-cert-renewal.*` (with `/usr/local/sbin/lawnberry-renew-certificates.sh`) and
@@ -106,8 +106,7 @@ the Pi 5, and the owner reports it stayed powered. Why is unresolved (`RESULTS.m
 `HALOW_PEER_ADDR` and the Alta's HaLow watchdog probe address were changed to `192.168.1.16` in
 anticipation.
 
-**Deployed:** `v3.0.0-rc1` on the Pi 5; the Alta's services as above. **Not deployed:** the final
-`v3.0.0` tag (not cut); the I2C overlay line and the rewiring to GPIO22/23; the three Pi units
+**Deployed:** `v3.0.0` on the Pi 5 (final tag cut and deployed 2026-12-07); the Alta's services as above. **Not deployed:** the I2C overlay line and the rewiring to GPIO22/23; the three Pi units
 above; the Alta's `lawnberry-npu` at boot; the own RTK base (rover is on NTRIP); any HaLow access
 point.
 
@@ -150,7 +149,7 @@ Further items from the bench:
     this Pi?
 14. **Alta:** enable `lawnberry-npu` at boot, which the plan allows only once a person or pet in
     view is detected; that needs the **Pi Camera v2** uncapped, aimed and in a lit scene.
-15. **`v3.0.0`:** the final tag is not cut; `v3.0.0-rc1` is the deployed tag.
+15. **`v3.0.0`:** cut and deployed 2026-12-07; the Pi 5 runs it (settled).
 16. **The blade engaging contact (C1, R5).** The owner ruled a parallel engaging contact with the
     OEM PTO switch off; the electrical design needs the owner's approval before anything engages
     the PTO from software.
