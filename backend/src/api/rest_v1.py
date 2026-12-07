@@ -107,11 +107,8 @@ async def auth_login(payload: AuthLoginRequest, request: Request):
     """Start login flow (MFA compatible)."""
     expected_secret = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", "operator123")
     credential = payload.credential
-    if credential is None and payload.username and payload.password:
-        if payload.username == "admin" and payload.password == "admin":
-            credential = expected_secret
-        else:
-            credential = ""
+    if credential is None and payload.username is not None and payload.password is not None:
+        credential = payload.password if payload.username == "admin" else ""
 
     if credential != expected_secret:
         raise HTTPException(status_code=401, detail="Authentication failed")

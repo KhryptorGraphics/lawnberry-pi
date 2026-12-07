@@ -1034,3 +1034,9 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
 - Hailo detections reach the Thor uplink only through a measured camera geometry
   (`detections` in `config/thor_link.yaml`, null until measured). Removed: the placeholder AI
   dataset list and export job, `services/ai_service.py`, `ControlMode.AI_ASSISTED`.
+- The Pi ran a hand-edited login: `/api/v2/auth/login` and `/api/v1/auth/login` accepted the
+  literal pair admin/admin (mapping it to the operator credential). Landed as
+  `complete/wp0-auth-login`: the admin username now pairs with the operator credential only,
+  any other username is rejected, and the contract test that pinned admin/admin was updated.
+  The simulation shortcut (any non-empty credential) hides this, so the new integration test
+  verifies against one known passphrase with simulation off.

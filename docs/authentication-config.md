@@ -81,6 +81,15 @@ Each level provides increasing security and may disable lower-level authenticati
 
 Basic username/password authentication suitable for initial setup and secure local networks.
 
+### Login payloads
+
+`POST /api/v2/auth/login` (and the legacy `/api/v1/auth/login`) accepts either
+`{"credential": "<operator credential>"}`, or `{"username": "admin", "password": "<operator credential>"}`.
+The username must be `admin` and the password must be the operator credential
+(`LAWN_BERRY_OPERATOR_CREDENTIAL`); the literal pair `admin`/`admin` is rejected, because it was a
+default anybody could guess and the deployed unit had it disabled by hand. Any other username is
+rejected before the credential is checked.
+
 ### Initial Setup
 
 ```bash

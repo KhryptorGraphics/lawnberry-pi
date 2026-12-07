@@ -52,10 +52,15 @@ async def test_auth_login_missing_credential(test_client):
 
 @pytest.mark.asyncio
 async def test_auth_login_username_password_fallback(test_client):
-    """Test login with username/password format (MFA compatibility)."""
-    payload = {"username": "admin", "password": "admin"}
+    """The admin username pairs with the operator credential, never with a literal "admin"."""
+    response = await test_client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+    )
+    assert response.status_code == 401
 
-    response = await test_client.post("/api/v1/auth/login", json=payload)
+    response = await test_client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "operator123"}
+    )
     assert response.status_code == 200
 
     data = response.json()
