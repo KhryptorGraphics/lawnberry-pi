@@ -241,4 +241,9 @@ def test_list_topics_shows_only_live_topics(registry):
         ws.send_json({"type": "unsubscribe", "topic": "telemetry.tof"})
         ws.receive_text()
         ws.send_json({"type": "list_topics"})
-        assert json.loads(ws.receive_text())["topics"] == ["telemetry.power"]
+        # A telemetry push for the subscribed topic can arrive ahead of the reply.
+        for _ in range(50):
+            message = json.loads(ws.receive_text())
+            if message.get("event") == "topics.list":
+                break
+        assert message["topics"] == ["telemetry.power"]

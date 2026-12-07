@@ -4,6 +4,7 @@ Manages camera capture, streaming, and IPC communication
 """
 
 import asyncio
+import base64
 import inspect
 import io
 import json
@@ -116,8 +117,10 @@ class CameraStreamService:
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.hardware_available = False
 
-        # AI frame analysis: an optional decoupled consumer analyzer plus a
-        # lazily-created on-board Hailo object detector (YOLO26 HEF + sidecar spec).
+        # AI frame analysis: an optional decoupled consumer analyzer plus a lazily-created
+        # on-board Hailo object detector (YOLO26 HEF + sidecar spec). Its input is the USB
+        # stereo camera's left eye (``_stereo_feed_loop``); the Pi Camera v2 stream this
+        # service also serves feeds the Libre Alta's NPU detector, not the Hailo.
         self._ai_analyzer: Callable[[CameraFrame], Any] | None = None
         # The process's one Hailo VDevice: the detector and the VLA both run on it, so this
         # service is the accelerator's only owner (the backend infers through ``infer_vla``).
@@ -139,6 +142,17 @@ class CameraStreamService:
         self._vla_state: str = "unloaded"
         self._vla_hef: str | None = None
         self._vla_error: str | None = None
+        # The USB stereo camera, opened by this service alone (its only owner): the detector's
+        # eye. unconfigured | disabled | active | failed
+        self._stereo_config: dict[str, Any] = {}
+        self._stereo_driver: Any = None
+        self._stereo_task: asyncio.Task | None = None
+        self._stereo_state: str = "unconfigured"
+        self._stereo_error: str | None = None
+        self._stereo_frame: Any = None  # the newest StereoFrame
+        self._stereo_sequence = 0
+        # One worker: opening, reading and releasing the camera never overlap.
+        self._stereo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stereo")
 
         # Frame storage
         self.storage_dir = Path("data/camera")
@@ -172,6 +186,7 @@ class CameraStreamService:
             # Start with OFFLINE; start_streaming() will flip to STREAMING when appropriate
             self.stream.mode = CameraMode.OFFLINE
             self.running = True
+            self._start_stereo_feed()
 
             logger.info("Camera service initialized successfully")
             return True
@@ -390,7 +405,8 @@ class CameraStreamService:
         a request bigger than one socket read, or two requests in one, are both read right.
         """
         client_addr = writer.get_extra_info("sockname")
-        logger.info(f"New camera client connected: {client_addr}")
+        # The backend opens one connection per command, several times a second.
+        logger.debug("Camera client connected: %s", client_addr)
 
         self.clients.add(writer)
         self.stream.client_count = len(self.clients)
@@ -430,14 +446,19 @@ class CameraStreamService:
 
         except asyncio.CancelledError:
             pass
+        except ConnectionError as e:
+            logger.debug("Camera client hung up: %s", e)
         except Exception as e:
             logger.error(f"Client connection error: {e}")
         finally:
             self.clients.discard(writer)
             self.stream.client_count = len(self.clients)
             writer.close()
-            await writer.wait_closed()
-            logger.info(f"Camera client disconnected: {client_addr}")
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass  # the client hung up first: nothing left to close
+            logger.debug("Camera client disconnected: %s", client_addr)
 
     async def _handle_client_message(self, message: dict[str, Any]) -> dict[str, Any]:
         """Handle client message and return response."""
@@ -489,6 +510,11 @@ class CameraStreamService:
                 return {"status": "error", "error": "No analysed frame yet"}
             return {"status": "success", "data": self._detections_data(frame)}
 
+        elif command == "stereo_status":
+            return {"status": "success", "data": self._stereo_status()}
+
+        elif command == "get_stereo_frame":
+            return await self._get_stereo_frame(message.get("eyes"), message.get("quality"))
         elif command == "vla_status":
             return {"status": "success", "data": self._vla_status()}
 
@@ -947,9 +973,8 @@ class CameraStreamService:
             # Mark as processed
             self.stream.statistics.frames_processed += 1
 
-            # AI processing if enabled
-            if self.stream.ai_processing_enabled and await self._process_frame_for_ai(frame):
-                self._last_ai_frame = frame  # what get_detections reports
+            # The Hailo detector reads the stereo camera's left eye, not this stream
+            # (``_stereo_feed_loop``).
 
             # Broadcast to connected clients
             await self._broadcast_frame_to_clients(frame)
@@ -1181,6 +1206,180 @@ class CameraStreamService:
             "annotations": frame.ai_annotations,
         }
 
+    # --- the stereo camera: the Hailo detector's eye ------------------------------------
+    # Reads in a row without a frame before the camera is released (half a second at 30 fps).
+    STEREO_MAX_MISSES = 15
+    # How long a released or unopenable stereo camera waits before the next attempt.
+    STEREO_REOPEN_S = 5.0
+    # A synthetic stereo pair costs ~50 ms of CPU and holds nothing to detect.
+    STEREO_SIM_PERIOD_S = 1.0
+
+    @staticmethod
+    def _stereo_hardware_config() -> dict[str, Any] | None:
+        """``camera.stereo`` from config/hardware.yaml, unset values dropped; None if absent."""
+        from ..core.config_loader import ConfigLoader
+
+        hardware, _ = ConfigLoader().load()
+        stereo = hardware.camera.stereo
+        return None if stereo is None else stereo.model_dump(exclude_none=True)
+
+    def _start_stereo_feed(self) -> None:
+        """Start reading the stereo camera, unless hardware.yaml leaves it out."""
+        if self._stereo_task is not None:
+            return
+        try:
+            config = self._stereo_hardware_config()
+        except Exception as exc:
+            self._stereo_state = "failed"
+            self._stereo_error = f"the stereo camera configuration cannot be read: {exc}"
+            logger.warning("Stereo camera not started: %s", self._stereo_error)
+            return
+        if config is None or config.get("enabled") is False:
+            self._stereo_state = "disabled"
+            self._stereo_error = "the stereo camera is not enabled in config/hardware.yaml"
+            return
+        self._stereo_config = config
+        self._stereo_task = asyncio.create_task(self._stereo_feed_loop())
+
+    async def _stereo_feed_loop(self) -> None:
+        """Read the stereo camera and run the detector on every left-eye image.
+
+        A camera that cannot be opened, or stops delivering frames, is released and tried
+        again every ``STEREO_REOPEN_S`` s; until then ``stereo_status`` and ``detector_status``
+        say why no new detections arrive, and ``get_detections`` keeps reporting the last
+        analysed frame with its age.
+        """
+        from ..drivers.sensors.stereo_camera_driver import StereoCameraDriver
+
+        loop = asyncio.get_running_loop()
+        simulated = is_simulation_mode()
+        misses = 0
+        # The read of the next frame runs while the current one is analysed, so the detector
+        # keeps pace with the camera instead of alternating with it.
+        pending: asyncio.Future | None = None
+        try:
+            while self.running:
+                if self._stereo_driver is None:
+                    driver = StereoCameraDriver(self._stereo_config)
+                    try:
+                        await loop.run_in_executor(self._stereo_executor, _open_stereo, driver)
+                    except Exception as exc:
+                        error = f"the stereo camera cannot be opened: {exc}"
+                        if error != self._stereo_error:
+                            logger.warning("Stereo camera: %s", error)
+                        self._stereo_state = "failed"
+                        self._stereo_error = error
+                        await asyncio.sleep(self.STEREO_REOPEN_S)
+                        continue
+                    self._stereo_driver = driver
+                    misses = 0
+                    logger.info("Stereo camera open: %s", self._stereo_config.get("device_path"))
+                started = time.monotonic()
+                if pending is None:
+                    pending = loop.run_in_executor(self._stereo_executor, self._stereo_driver.read)
+                pair = await pending
+                pending = None
+                if pair is None:
+                    misses += 1
+                    if misses >= self.STEREO_MAX_MISSES:
+                        self._stereo_state = "failed"
+                        self._stereo_error = f"no frame from the stereo camera in {misses} reads"
+                        logger.warning("Stereo camera: %s; releasing it", self._stereo_error)
+                        await self._close_stereo()
+                        await asyncio.sleep(self.STEREO_REOPEN_S)
+                    continue
+                misses = 0
+                self._stereo_state = "active"
+                self._stereo_error = None
+                self._stereo_frame = pair
+                pending = loop.run_in_executor(self._stereo_executor, self._stereo_driver.read)
+                frame = self._stereo_left_frame(pair)
+                if self.stream.ai_processing_enabled and await self._process_frame_for_ai(
+                    frame, pair.left
+                ):
+                    self._last_ai_frame = frame  # what get_detections reports
+                if simulated:
+                    elapsed = time.monotonic() - started
+                    await asyncio.sleep(max(0.0, self.STEREO_SIM_PERIOD_S - elapsed))
+        finally:
+            if pending is not None:
+                pending.cancel()  # its read still finishes before the release below
+            await self._close_stereo()
+
+    async def _close_stereo(self) -> None:
+        """Release the stereo camera on its own worker, after any read in flight."""
+        driver, self._stereo_driver = self._stereo_driver, None
+        if driver is None:
+            return
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                self._stereo_executor, _close_stereo_driver, driver
+            )
+        except Exception as exc:
+            logger.warning("Error releasing the stereo camera: %s", exc)
+
+    def _stereo_left_frame(self, pair: Any) -> CameraFrame:
+        """The left eye of ``pair`` as an (image-less) frame for the detector's bookkeeping."""
+        self._stereo_sequence += 1
+        height, width = pair.left.shape[:2]
+        metadata = FrameMetadata(
+            frame_id=f"stereo_left_{self._stereo_sequence:06d}",
+            timestamp=datetime.fromtimestamp(pair.timestamp, UTC),
+            sequence_number=self._stereo_sequence,
+            width=width,
+            height=height,
+            format=FrameFormat.JPEG,
+        )
+        return CameraFrame(metadata=metadata)
+
+    def _stereo_status(self) -> dict[str, Any]:
+        """The stereo camera as this service sees it; sizes are of the newest pair."""
+        pair = self._stereo_frame
+        return {
+            "state": self._stereo_state,
+            "error": self._stereo_error,
+            "device_path": self._stereo_config.get("device_path"),
+            "frame_count": self._stereo_sequence,
+            "width": int(pair.combined.shape[1]) if pair is not None else None,
+            "height": int(pair.combined.shape[0]) if pair is not None else None,
+            "eye_width": int(pair.left.shape[1]) if pair is not None else None,
+            "last_frame_age_s": (
+                round(time.time() - pair.timestamp, 3) if pair is not None else None
+            ),
+        }
+
+    async def _get_stereo_frame(self, eyes: Any, quality: Any) -> dict[str, Any]:
+        """The newest stereo pair as base64 JPEGs, one per requested eye."""
+        if eyes is None:
+            eyes = ["left", "right"]
+        if not isinstance(eyes, list) or not eyes or not set(eyes) <= {"left", "right"}:
+            return {"status": "error", "error": "eyes must be a non-empty list of left/right"}
+        if quality is None:
+            quality = 85
+        if isinstance(quality, bool) or not isinstance(quality, int) or not 10 <= quality <= 95:
+            return {"status": "error", "error": "quality must be an integer from 10 to 95"}
+        pair = self._stereo_frame
+        if pair is None:
+            reason = self._stereo_error or f"stereo camera {self._stereo_state}"
+            return {"status": "error", "error": f"No stereo frame yet ({reason})"}
+        if not OPENCV_AVAILABLE:
+            return {"status": "error", "error": "OpenCV is unavailable to encode the frame"}
+        try:
+            images = await asyncio.get_running_loop().run_in_executor(
+                self.executor, _encode_eyes, pair, tuple(dict.fromkeys(eyes)), quality
+            )
+        except Exception as exc:
+            return {"status": "error", "error": f"Stereo frame encoding failed: {exc}"}
+        return {
+            "status": "success",
+            "data": {
+                "frame_id": pair.frame_id,
+                "timestamp": datetime.fromtimestamp(pair.timestamp, UTC).isoformat(),
+                "age_s": round(time.time() - pair.timestamp, 3),
+                **images,
+            },
+        }
+
     async def _detector_status(self) -> dict[str, Any]:
         driver = self._ai_detector
         spec = self._ai_spec
@@ -1193,21 +1392,33 @@ class CameraStreamService:
             "hardware_available": bool(driver is not None and driver.hardware_available),
             "error": self._ai_detector_error,
             "health": await driver.health_check() if driver is not None else None,
+            # What the detector looks through: no stereo frames, no new detections.
+            "source": "stereo_left",
+            "source_state": self._stereo_state,
+            "source_error": self._stereo_error,
         }
 
-    def _frame_to_tensor(self, frame: CameraFrame):
-        """Decode a frame into ``(input tensor, Letterbox)``; None if undecodable."""
+    def _frame_to_tensor(self, frame: CameraFrame, image_bgr: Any = None):
+        """Turn a frame into ``(input tensor, Letterbox)``; None if undecodable.
+
+        ``image_bgr`` is the frame's pixels when the caller already has them (the stereo
+        eye); otherwise the frame's JPEG is decoded.
+        """
         import numpy as np
 
         if self._ai_spec is None:
             # Simulation: the simulated driver ignores its input.
             return np.zeros((1, 640, 640, 3), np.uint8), letterbox_params(640, 640, 640)
-        raw = frame.get_frame_data()
-        if not raw or not OPENCV_AVAILABLE:
+        if not OPENCV_AVAILABLE:
             return None
-        bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        bgr = image_bgr
         if bgr is None:
-            return None
+            raw = frame.get_frame_data()
+            if not raw:
+                return None
+            bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+            if bgr is None:
+                return None
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         return letterbox(rgb, self._ai_spec.input_size)
 
@@ -1243,17 +1454,18 @@ class CameraStreamService:
         if self._ai_infer_failures == 1 or self._ai_infer_failures % 100 == 0:
             logger.warning("AI inference failed (%dx): %s", self._ai_infer_failures, exc)
 
-    def _detect_blocking(self, frame: CameraFrame, detector) -> list[dict[str, Any]]:
+    def _detect_blocking(
+        self, frame: CameraFrame, detector, image_bgr: Any = None
+    ) -> list[dict[str, Any]]:
         """Preprocess, infer and decode one frame on the AI executor thread."""
-        prepared = self._frame_to_tensor(frame)
+        prepared = self._frame_to_tensor(frame, image_bgr)
         if prepared is None:
             return []
         tensor, lb = prepared
         return self._decode_detections(detector.infer_blocking(tensor), lb)
 
-    async def _process_frame_for_ai(self, frame: CameraFrame) -> bool:
+    async def _process_frame_for_ai(self, frame: CameraFrame, image_bgr: Any = None) -> bool:
         """Run AI analysis on a frame and attach annotations; True when it was analysed.
-
         Order of preference: a registered consumer analyzer, then the on-board
         Hailo object detector. If neither is available, the frame is marked
         processed with no (fabricated) annotations and False is returned: "nothing
@@ -1285,7 +1497,11 @@ class CameraStreamService:
                         if self._ai_detector is detector:
                             loop = asyncio.get_running_loop()
                             frame.ai_annotations = await loop.run_in_executor(
-                                self._ai_executor, self._detect_blocking, frame, detector
+                                self._ai_executor,
+                                self._detect_blocking,
+                                frame,
+                                detector,
+                                image_bgr,
                             )
                             self._ai_infer_failures = 0
                             self._ai_detector_error = None
@@ -1465,6 +1681,17 @@ class CameraStreamService:
             except Exception as e:
                 logger.error(f"Error closing camera: {e}")
 
+        # Stop the stereo feed (it runs the detector) and release the stereo camera
+        if self._stereo_task is not None:
+            self._stereo_task.cancel()
+            try:
+                await self._stereo_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.warning("Stereo feed stopped with an error: %s", exc)
+            self._stereo_task = None
+
         # Release the Hailo (both models, so the VDevice closes) before the IPC socket goes away
         if self._ai_detector is not None:
             await self._stop_ai_detector("released")
@@ -1484,8 +1711,30 @@ class CameraStreamService:
         # Shutdown executor
         self.executor.shutdown(wait=True)
         self._ai_executor.shutdown(wait=True)
+        self._stereo_executor.shutdown(wait=True)
 
         logger.info("Camera service shutdown complete")
+
+
+def _open_stereo(driver: Any) -> None:
+    """Open and start the stereo camera (on the stereo worker; the probe read blocks)."""
+    asyncio.run(driver.initialize())
+    asyncio.run(driver.start())
+
+
+def _close_stereo_driver(driver: Any) -> None:
+    asyncio.run(driver.stop())
+
+
+def _encode_eyes(pair: Any, eyes: tuple[str, ...], quality: int) -> dict[str, str]:
+    """Base64 JPEG of each eye of a stereo pair."""
+    out: dict[str, str] = {}
+    for eye in eyes:
+        ok, buffer = cv2.imencode(".jpg", getattr(pair, eye), [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise RuntimeError(f"JPEG encoding of the {eye} eye failed")
+        out[eye] = base64.b64encode(buffer.tobytes()).decode("ascii")
+    return out
 
 
 # Global camera service instance

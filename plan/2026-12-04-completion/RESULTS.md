@@ -251,3 +251,23 @@ denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
 | Alternating inferences | 20 (10 each), every output finite. Detector 27.4-29.9 ms (first 29.85, then 27.4-28.6); second model 6.5-7.1 ms |
 | Slot rules | configuring a held slot again refused; the VDevice stayed open with the second model after the detector let go, closed after both; a fresh detector on a new VDevice afterwards worked (27.3 ms) |
 | After | no holder of `/dev/hailo0`; `reload_detector` gave `active`, `hardware_available: true`; the scripts were deleted from `/tmp` |
+
+### Stereo camera feeds the Hailo detector, 2026-12-07
+
+Branch `complete/stereo-hailo`, camera service run from a checkout of it on the Pi 5 in place of
+`lawnberry-camera.service` (backend stopped for the run, both units restarted after, `/health`
+200).
+
+| Check | Result |
+|---|---|
+| `stereo_status` | `active`, 2560x960 pairs, 1280 per eye, frame age 0.04 s |
+| `detector_status` | `active`, `zoo-yolo26s-coco`, 80 classes, Hailo present, `source` `stereo_left` |
+| CSI stream at the same time | `streaming`, `Picamera2 (imx219)` |
+| Analyses per second (10 s window) | 16.3 with capture and inference in turn; 27.7 with them overlapped |
+| Hailo inference | 21.97 ms, 23.11 ms |
+| `get_stereo_frame` | left and right eyes, 960x1280x3 each, age 0.08 s |
+| `/dev/video0` and `/dev/hailo0` holders | the camera service only |
+| Tests needing OpenCV, on the Pi | 36 passed (stereo feed, stereo driver, Hailo detections, camera AI) |
+
+Before this change the backend process held `/dev/video0` (the stereo camera) and the camera
+service ran YOLO26s on the CSI frames.

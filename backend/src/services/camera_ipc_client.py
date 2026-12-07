@@ -149,3 +149,29 @@ async def get_detections() -> dict[str, Any]:
 async def detector_status() -> dict[str, Any]:
     """The camera service's object detector: state, model tag, classes, Hailo, error."""
     return _data(await send_command("detector_status"))
+
+
+async def stereo_status() -> dict[str, Any]:
+    """The stereo camera, the detector's eye: state, error, frame count, size, frame age."""
+    return _data(await send_command("stereo_status"))
+
+
+async def get_stereo_frame(
+    eyes: tuple[str, ...] = ("left", "right"), quality: int = 85
+) -> dict[str, Any]:
+    """The newest stereo pair: ``frame_id``, ``timestamp``, ``age_s`` and each requested eye
+    decoded to a BGR array (``left``, ``right``)."""
+    import base64
+
+    import cv2
+
+    data = _data(await send_command("get_stereo_frame", eyes=list(eyes), quality=quality))
+    for eye in eyes:
+        encoded = data.get(eye)
+        if not isinstance(encoded, str):
+            raise CameraServiceError(f"the camera service sent no {eye} eye")
+        image = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise CameraServiceError(f"the {eye} eye is not a decodable JPEG")
+        data[eye] = image
+    return data

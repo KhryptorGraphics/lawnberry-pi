@@ -460,27 +460,16 @@ class PerimeterRecordingService:
             logger.warning(f"Sensor data capture error: {e}")
 
     async def _capture_stereo_images(self, frame: MowerDataFrame) -> None:
-        """Capture stereo camera images."""
+        """Store the newest stereo pair, fetched from the camera service (its only owner)."""
         try:
-            if (
-                hasattr(self._sensor_manager, "stereo_camera")
-                and self._sensor_manager.stereo_camera._driver
-            ):
-                stereo_frame = await self._sensor_manager.stereo_camera._driver.capture()
-                if stereo_frame:
-                    # Store images (optionally resized)
-                    if stereo_frame.left is not None:
-                        frame.stereo_left = self._resize_image(
-                            stereo_frame.left, self.config.stereo_resolution
-                        )
-                    if stereo_frame.right is not None:
-                        frame.stereo_right = self._resize_image(
-                            stereo_frame.right, self.config.stereo_resolution
-                        )
-                    # Depth/disparity map if available
-                    if hasattr(stereo_frame, "depth") and stereo_frame.depth is not None:
-                        frame.stereo_depth = stereo_frame.depth
-
+            stereo = getattr(self._sensor_manager, "stereo_camera", None)
+            if stereo is None:
+                return
+            pair = await stereo.capture_frames()
+            if pair is None:
+                return
+            frame.stereo_left = self._resize_image(pair["left"], self.config.stereo_resolution)
+            frame.stereo_right = self._resize_image(pair["right"], self.config.stereo_resolution)
         except Exception as e:
             logger.warning(f"Stereo capture error: {e}")
 
