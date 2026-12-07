@@ -49,9 +49,10 @@ position_max_accuracy_m: 2.0
 # single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
 autonomy_min_fix: rtk_fixed
 # An RTK fix whose corrections are older than this (GGA field 13, the age of the differential
-# data) is treated as no RTK fix: refused at start, held then paused mid-run. A receiver that
-# reports RTK_FIXED with NO age is refused too (R12): an unknown age is not a fresh one, so a
-# GGA that lost the field cannot pass as RTK. Range 0-120 s.
+# data) is treated as no RTK fix: refused at start, held then paused mid-run. An RTK fix (fixed,
+# or float where autonomy_min_fix allows it) that reports NO age is refused too, "correction age
+# unknown" (R12): an unknown age is not a fresh one, so a GGA that lost the field cannot pass as
+# RTK. Range 0-120 s.
 rtk_max_correction_age_s: 30.0
 # Per-tick containment (missions and the AI loop): the RTK position must stay this far
 # inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.

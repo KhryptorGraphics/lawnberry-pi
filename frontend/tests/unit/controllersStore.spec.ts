@@ -104,11 +104,11 @@ describe('controllers store', () => {
       expect(store.summary).toMatchObject({ id: 'latched', tone: 'fault', stale: true })
     })
 
-    it('every valid message refreshes it, so a steady 1 Hz feed never goes stale', () => {
+    it('every valid message refreshes it, so a steady 5 Hz feed never goes stale', () => {
       const { store, entry } = createStoreWithWs()
-      for (let i = 0; i < 10; i += 1) {
+      for (let i = 0; i < 25; i += 1) {
         emit(entry, realOk())
-        vi.advanceTimersByTime(1000)
+        vi.advanceTimersByTime(200)
         expect(store.stale).toBe(false)
       }
     })

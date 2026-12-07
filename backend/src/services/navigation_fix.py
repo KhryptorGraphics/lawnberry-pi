@@ -138,13 +138,14 @@ class FixGateMixin:
                 f"{_FIX_NAME[self.autonomy_min_fix]}: driving itself needs RTK",
             )
         age = self._position_correction_age
-        if self._fed and age is None and self._position_rtk == "RTK_FIXED":
-            # R12: the receiver says RTK_FIXED but reports no age for its corrections. An
-            # unknown age is not a fresh one: a receiver that stopped reporting it (or a
-            # reassembled GGA) must not pass as RTK.
+        if self._fed and age is None:
+            # R12: the fix is RTK by type (fixed, or float where allowed) but the receiver
+            # reports no age for its corrections. An unknown age is not a fresh one: a receiver
+            # that stopped reporting it (or a reassembled GGA) must not pass as RTK.
             return (
                 MissionReason.POSITION_UNAVAILABLE,
-                "the RTK correction age is unknown: the fix cannot be trusted as RTK",
+                f"correction age unknown: the GPS reports {self._position_rtk} with no age for "
+                "its corrections, so the fix cannot be trusted as RTK",
             )
         if self._fed and age is not None and age > self.rtk_max_correction_age_s:
             # Still "RTK" by the receiver's digit, but the corrections behind it are stale:

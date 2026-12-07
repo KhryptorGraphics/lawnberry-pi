@@ -19,7 +19,7 @@ import type {
  *   - A missing value is a named state, never a number: null shows as "not
  *     reported", not 0.
  *   - peer.status is the backend's reading. The age it reports is as of the
- *     report, so it is never aged forward on the client (the topic is 1 Hz,
+ *     report, so it is never aged forward on the client (the topic is 5 Hz,
  *     the thresholds are 400 and 600 ms: an aged value would read "lost"
  *     between two healthy reports).
  *   - A latch stays while the peer is back: both facts are shown, never one.
@@ -28,7 +28,7 @@ import type {
 
 export type Tone = 'ok' | 'warn' | 'fault' | 'unknown' | 'sim' | 'signal'
 
-/** The controllers topic is 1 Hz; silence for longer than this is stale. */
+/** The controllers topic is 5 Hz (R1); silence for longer than this is stale. */
 export const CONTROLLERS_STALE_MS = 3000
 /** 05-controller-api.md section 6: a power reading older than a few seconds is stale. */
 export const POWER_STALE_S = 5
@@ -357,7 +357,7 @@ export interface PowerChannelView extends Badge {
 
 /**
  * `receivedAgeS` is how long ago this page received the report. The channel's
- * own `age_s` was true at that moment, so the two add up: unlike the 1 Hz peer
+ * own `age_s` was true at that moment, so the two add up: unlike the peer heartbeat
  * age, this one is a plain elapsed time, not a threshold on a heartbeat.
  */
 export function powerChannelView(

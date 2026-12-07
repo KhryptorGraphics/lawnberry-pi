@@ -28,7 +28,6 @@ from backend.src.main import app
 from backend.src.services.websocket_hub import websocket_hub
 
 TELEMETRY = "/api/v2/ws/telemetry"
-CONTROL = "/api/v2/ws/control"
 STATUS = "/api/v2/ws/status"
 
 
@@ -66,13 +65,16 @@ def _refused(client: TestClient, url: str) -> WebSocketDenialResponse:
 def test_a_client_cannot_open_more_sockets_than_its_budget(registry):
     registry.max_per_peer = 2
     client = _client()
-    with client.websocket_connect(CONTROL) as first, client.websocket_connect(CONTROL) as second:
+    with (
+        client.websocket_connect(TELEMETRY) as first,
+        client.websocket_connect(TELEMETRY) as second,
+    ):
         first.receive_text()
         second.receive_text()
-        third = _refused(client, CONTROL)
+        third = _refused(client, TELEMETRY)
         assert third.status_code == 503 and third.headers["retry-after"] == "5"
         # another client is not affected
-        with _client("203.0.113.10").websocket_connect(CONTROL) as other:
+        with _client("203.0.113.10").websocket_connect(TELEMETRY) as other:
             assert json.loads(other.receive_text())["event"] == "connection.established"
     assert registry.snapshot()["open"] == 0, "every slot was handed back"
 
@@ -84,18 +86,18 @@ def test_the_status_socket_spends_the_same_budget_and_gives_its_slot_back(regist
         assert "battery_percentage" in ws.receive_json()
         refused = _refused(client, STATUS)
         assert refused.status_code == 503 and refused.headers["retry-after"] == "5"
-        assert _refused(client, CONTROL).status_code == 503  # one budget for every socket
+        assert _refused(client, TELEMETRY).status_code == 503  # one budget for every socket
     with client.websocket_connect(STATUS) as ws:  # closing it handed the slot back
         assert "battery_percentage" in ws.receive_json()
 
 
 def test_the_total_budget_holds_across_clients(registry):
     registry.max_total = 2
-    with _client("203.0.113.1").websocket_connect(CONTROL) as a:
+    with _client("203.0.113.1").websocket_connect(TELEMETRY) as a:
         a.receive_text()
-        with _client("203.0.113.2").websocket_connect(CONTROL) as b:
+        with _client("203.0.113.2").websocket_connect(TELEMETRY) as b:
             b.receive_text()
-            assert _refused(_client("203.0.113.3"), CONTROL).status_code == 503
+            assert _refused(_client("203.0.113.3"), TELEMETRY).status_code == 503
     assert registry.snapshot()["refused"] == {"total": 1}
 
 
@@ -111,13 +113,13 @@ def test_a_handshake_flood_is_refused_before_any_credential_is_looked_at(registr
     monkeypatch.setattr(telemetry_router, "_authorize_websocket", counting)
     client = _client()
     for _ in range(2):
-        with client.websocket_connect(CONTROL) as ws:
+        with client.websocket_connect(TELEMETRY) as ws:
             ws.receive_text()
-    refused = _refused(client, CONTROL)
+    refused = _refused(client, TELEMETRY)
     assert refused.status_code == 429 and int(refused.headers["retry-after"]) >= 1
     assert len(authorized) == 2, "the refused handshake never reached the credential check"
     # another client has its own bucket
-    with _client("203.0.113.10").websocket_connect(CONTROL) as ws:
+    with _client("203.0.113.10").websocket_connect(TELEMETRY) as ws:
         ws.receive_text()
 
 
@@ -173,18 +175,6 @@ def test_a_frame_flood_ends_the_connection_and_creates_no_unbounded_state(regist
         assert 30 <= seen <= 60, "burst 40 at 20 a second, not 200 frames"
     assert websocket_hub.subscriptions == {}, "a closed socket leaves no topics behind"
     assert registry.snapshot()["open"] == 0
-
-
-def test_the_control_socket_acks_but_not_a_flood(registry):
-    with _client().websocket_connect(CONTROL) as ws:
-        assert json.loads(ws.receive_text())["event"] == "connection.established"
-        ws.send_text("{}")
-        assert json.loads(ws.receive_text())["event"] == "ack"
-        for _ in range(200):
-            ws.send_text("{}")
-        seen, code = _answers_until_closed(ws, 200)
-        assert code == 1008, f"the frame rate limit never ended the socket ({seen} acks)"
-        assert 30 <= seen <= 60
 
 
 def test_distinct_one_kilobyte_topics_create_nothing(registry):
