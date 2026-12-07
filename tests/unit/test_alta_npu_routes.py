@@ -188,11 +188,19 @@ async def test_detectors_lists_the_hailo_and_the_alta_npu(camera_service, alta_r
 
     assert response.status_code == 200
     hailo, alta = response.json()["detectors"]
-    # A fresh camera service has not loaded its detector, and says so.
-    assert (hailo["id"], hailo["online"], hailo["state"]) == ("hailo", False, "unloaded")
-    assert hailo["detail"] == (
-        "Not loaded yet: the camera service loads it with the first frame it analyses."
-    )
+    # The camera service's detector (services/hailo_detections.py): a fresh service has not
+    # loaded it and has not analysed a frame, and the entry says both.
+    assert hailo == {
+        "id": "hailo",
+        "online": False,
+        "state": "unloaded",
+        "model": None,
+        "hardware_available": False,
+        "error": None,
+        "frame": None,
+        "detections": [],
+        "detections_error": "No analysed frame yet",
+    }
     assert alta["id"] == "alta_npu" and alta["online"] is True and alta["delegate"] == "npu"
     assert alta["detections"] == [{"class_id": 0, "score": 91, "box": [0.0, 0.0, 1.0, 0.50001]}]
     assert (alta["accepted"], alta["rejected"]) == (1, 0)
@@ -208,8 +216,10 @@ async def test_detectors_says_why_each_is_offline(no_camera):
         "online": False,
         "state": None,
         "model": None,
+        "hardware_available": False,
         "error": camera_ipc_client.UNAVAILABLE_DETAIL,
-        "detail": camera_ipc_client.UNAVAILABLE_DETAIL,
+        "frame": None,
+        "detections": [],
     }
     assert alta["online"] is False and alta["detections"] == []
     assert alta["detail"] == "SIM_MODE: the link to the Alta NPU is not opened in simulation."

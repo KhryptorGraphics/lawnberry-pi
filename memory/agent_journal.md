@@ -1117,3 +1117,9 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   gate or navigation code reads it (owner ruling still open). The frame route needed its own
   rate-limit allowance: under the global 2/s, burst 20, the Alta's 5 Hz would be refused within
   about 7 s (a test registers the production limits to hold this). docs/alta-npu-detections.md.
+- 2026-12-07 WP4/WP9 swap (as agreed with WP9): #45 merged the one Hailo owner, so
+  `GET /api/v2/ai/detectors` now takes its `hailo` block from `services/hailo_detections.py`
+  (`await hailo_detector_entry()`: state, model, the newest analysed frame with its age and size,
+  and its boxes in that frame's pixels, `detections_error` when none was analysed) instead of the
+  interim `_hailo_detector()` this branch carried. The two route tests now pin that shape. The
+  `alta_npu` block and `telemetry.detections` are unchanged.

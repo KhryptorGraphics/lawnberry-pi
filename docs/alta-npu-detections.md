@@ -107,14 +107,11 @@ doubling to 10 s) and the `detail` says so until it succeeds.
       "online": false,
       "state": "unloaded",
       "model": null,
-      "detail": "Not loaded yet: the camera service loads it with the first frame it analyses.",
-      "hef_path": "...",
-      "tag": null,
-      "classes": null,
-      "conf_threshold": null,
       "hardware_available": false,
       "error": null,
-      "health": null
+      "frame": null,
+      "detections": [],
+      "detections_error": "No analysed frame yet"
     },
     {
       "id": "alta_npu",
@@ -133,10 +130,13 @@ doubling to 10 s) and the `detail` says so until it succeeds.
 }
 ```
 
-The `hailo` entry is the camera process's own detector, as its `detector_status` IPC command
-reports it. In the `alta_npu` entry, `delegate` is `npu` or `cpu` (flag bit 0 of the latest set),
-`score` is in percent and `box` is `[ymin, xmin, ymax, xmax]` as fractions of the frame. The
-`telemetry.detections` WebSocket topic carries the same `alta_npu` entry at 5 Hz.
+The `hailo` entry is the camera service's detector on the Pi's Hailo and the boxes it found in the
+newest frame it analysed (`services/hailo_detections.py`): `frame` carries that frame's id, time,
+age and size, `detections` its boxes in that frame's pixels as `class`, `confidence`, `bbox`, and
+`detections_error` says why there are none yet. In the `alta_npu` entry, `delegate` is `npu` or
+`cpu` (flag bit 0 of the latest set), `score` is in percent and `box` is
+`[ymin, xmin, ymax, xmax]` as fractions of the frame. The `telemetry.detections` WebSocket topic
+carries the same `alta_npu` entry at 5 Hz.
 
 ## Checking it on the Pi
 
