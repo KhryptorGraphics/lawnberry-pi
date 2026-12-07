@@ -1,12 +1,12 @@
 <template>
   <section class="t-panel gps-policy" aria-labelledby="gps-policy-title" data-testid="gps-policy">
     <header class="t-panel__head">
-      <h3 id="gps-policy-title" class="t-panel__title">GPS-loss policy</h3>
+      <h3 id="gps-policy-title" class="t-panel__title">GPS policy</h3>
       <StatusBadge
         v-if="policy"
-        :tone="policy.enabled ? 'signal' : 'warn'"
-        :text="policy.enabled ? 'Monitor on' : 'Monitor off'"
-        prefix="GPS-loss monitor"
+        :tone="gate.tone"
+        :text="gate.text"
+        prefix="Mission fix gate"
         data-testid="gps-policy-state"
       />
     </header>
@@ -35,7 +35,7 @@
         role="status"
         data-testid="gps-policy-loading"
       >
-        <span class="visually-hidden">Reading the GPS-loss policy…</span>
+        <span class="visually-hidden">Reading the GPS policy…</span>
       </div>
 
       <template v-if="policy">
@@ -44,18 +44,24 @@
           <!-- The backend's own sentence, verbatim. -->
           <p class="t-text" data-testid="gps-policy-effect">{{ policy.effect }}</p>
           <ul class="t-list" data-testid="gps-policy-limits-of">
-            <li>
-              It is checked every {{ policy.monitor.check_interval_s }} s, and only does anything while the monitor
-              is on.
+            <li data-testid="gps-policy-fallback">
+              While the policy is off, or has never been saved, the fix gate still runs on
+              <code>config/limits.yaml</code> (<code>position_max_accuracy_m</code>,
+              <code>sensor_loss_grace_s</code>), and the values below do nothing.
             </li>
             <li>
-              It does not stop the drive, the blade or the engine, does not stop a mission, and does not set the
-              E-stop. Those stay with the E-stop and the safety interlocks.
+              A mission reads the saved policy at most once a second, so a change reaches a running mission without a
+              restart.
             </li>
-            <li>A reading that carries no accuracy figure is not counted as worse than the limit.</li>
             <li>
-              Fix age is the time since the mower's state (RobotState) was last updated, not the age of the GPS
-              fix itself.
+              A pause is a safe stop: levers neutral, blade off, throttle idle. It does not latch the E-stop or stop
+              the engine, and the mission waits for the operator to resume it.
+            </li>
+            <li>A position that carries no accuracy figure is not counted as worse than the limit; it must still be RTK.</li>
+            <li>
+              The GPS-loss monitor reads the same limits every {{ policy.monitor.check_interval_s }} s. It only
+              relabels the status <code>navigation_mode</code> from AUTONOMOUS (set through
+              <code>POST /api/v2/nav/mode</code>) to MANUAL; it stops nothing, and no mission reads that label.
             </li>
           </ul>
         </section>
@@ -63,11 +69,11 @@
         <section class="t-sub" aria-labelledby="gps-saved-title">
           <h4 id="gps-saved-title" class="t-sub__title">Saved on the mower</h4>
           <dl class="t-kv">
-            <dt>Monitor</dt>
-            <dd data-testid="gps-saved-enabled">{{ policy.enabled ? 'On' : 'Off: nothing is checked' }}</dd>
+            <dt>Policy</dt>
+            <dd data-testid="gps-saved-enabled">{{ savedEnabledText }}</dd>
             <dt>Accuracy limit</dt>
             <dd data-testid="gps-saved-accuracy">{{ fmt(policy.max_accuracy_m) }} m</dd>
-            <dt>Fix age limit</dt>
+            <dt>Hold before pause</dt>
             <dd data-testid="gps-saved-age">{{ fmt(policy.max_fix_age_s) }} s</dd>
             <dt>Last changed</dt>
             <dd data-testid="gps-saved-at">{{ updatedText }}</dd>
@@ -92,7 +98,7 @@
                 :aria-invalid="!!errs.enabled"
                 :aria-describedby="describedBy('enabled')"
               >
-              <span>GPS-loss monitor on</span>
+              <span>Use this policy for the fix gate</span>
             </label>
             <p
               v-if="errs.enabled"
@@ -198,8 +204,8 @@
           </dl>
           <p class="t-muted t-small t-text">
             As the receiver reports it (the same read as the
-            <router-link to="/rtk">RTK page</router-link>). The monitor compares the mower's state (RobotState) with
-            the limits, not this reading directly.
+            <router-link to="/rtk">RTK page</router-link>). The fix gate judges the position the navigation service
+            was last fed, not this reading directly.
             <button
               type="button"
               class="t-btn t-btn--inline"
@@ -226,8 +232,9 @@ import StatusBadge from '@/components/controllers/StatusBadge.vue'
 import AppliesNote from './AppliesNote.vue'
 import { rejection, type SchemaField, type SchemaState } from './settingsSchema'
 
-// Ground truth: backend/src/api/routers/settings.py (/settings/gps-policy) and
-// backend/src/nav/gps_degradation.py (GPSDegradationMonitor._tick).
+// Ground truth: backend/src/api/routers/settings.py (/settings/gps-policy), backend/src/nav/fix_limits.py
+// (FixLimitsCache: the mission fix gate uses a saved, enabled policy, else config/limits.yaml) and
+// backend/src/nav/gps_degradation.py (GPSDegradationMonitor._tick, the status label).
 type NumberKey = 'max_accuracy_m' | 'max_fix_age_s'
 interface Limit {
   min: number
@@ -257,12 +264,12 @@ const NUMBER_FIELDS: Array<{ key: NumberKey; label: string; help: string }> = [
   {
     key: 'max_accuracy_m',
     label: 'Accuracy limit',
-    help: 'A reported accuracy larger (worse) than this counts as GPS lost.',
+    help: 'A position whose reported accuracy is larger (worse) than this cannot drive: the levers are held at neutral.',
   },
   {
     key: 'max_fix_age_s',
-    label: 'Fix age limit',
-    help: 'No update of the mower state for longer than this counts as GPS lost.',
+    label: 'Hold before pause',
+    help: 'How long a lost or degraded position holds the levers at neutral before the mission pauses.',
   },
 ]
 const KEYS = ['enabled', 'max_accuracy_m', 'max_fix_age_s']
@@ -283,6 +290,19 @@ const saveError = ref<string | null>(null)
 const savedNote = ref<string | null>(null)
 
 const limits = computed(() => policy.value!.limits)
+
+// The gate uses this policy only when it is on AND was saved: an unsaved default never loosens
+// config/limits.yaml (FixLimitsCache.get), so "on" alone is not "in force".
+const inForce = computed(() => !!policy.value?.enabled && !!policy.value?.updated_at)
+const gate = computed<{ tone: 'signal' | 'warn'; text: string }>(() => {
+  if (inForce.value) return { tone: 'signal', text: 'In force' }
+  return { tone: 'warn', text: policy.value?.enabled ? 'Not saved: config limits' : 'Off: config limits' }
+})
+const savedEnabledText = computed(() => {
+  if (inForce.value) return 'On: the mission fix gate uses these values'
+  if (policy.value?.enabled) return 'On, but never saved: the gate uses config/limits.yaml'
+  return 'Off: the gate uses config/limits.yaml'
+})
 
 function isPolicy(body: unknown): body is GpsPolicy {
   const b = body as GpsPolicy
@@ -317,8 +337,8 @@ async function load() {
     policy.value = null
     loadError.value =
       e instanceof Error && e.message === 'not a GPS policy'
-        ? 'The mower answered, but not with a GPS-loss policy.'
-        : failureMessage(e, 'Could not read the GPS-loss policy')
+        ? 'The mower answered, but not with a GPS policy.'
+        : failureMessage(e, 'Could not read the GPS policy')
   }
 }
 
@@ -341,7 +361,7 @@ function fmt(n: number) {
 
 const updatedText = computed(() => {
   const at = policy.value?.updated_at
-  if (!at) return 'Never: these are the backend defaults'
+  if (!at) return 'Never: these are the backend defaults, not in force'
   const d = new Date(at)
   return Number.isNaN(d.getTime()) ? at : d.toLocaleString()
 })
@@ -382,9 +402,10 @@ async function save() {
   try {
     // Show what the backend now holds, not what was sent.
     show(await read())
-    savedNote.value = `Saved. The mower now holds ${fmt(policy.value!.max_accuracy_m)} m and ${fmt(
-      policy.value!.max_fix_age_s
-    )} s, monitor ${policy.value!.enabled ? 'on' : 'off'}; the monitor uses them from its next check.`
+    const p = policy.value!
+    savedNote.value = `Saved. The mower now holds ${fmt(p.max_accuracy_m)} m and ${fmt(p.max_fix_age_s)} s, policy ${
+      p.enabled ? 'on; a running mission uses them within a second' : 'off; the fix gate uses config/limits.yaml'
+    }.`
   } catch (e) {
     saveError.value = failureMessage(e, 'Saved, but it could not be read back')
   } finally {

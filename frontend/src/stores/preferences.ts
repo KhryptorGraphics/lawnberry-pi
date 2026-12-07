@@ -17,17 +17,27 @@ function normalizeUnit(value: unknown): UnitSystem | null {
   return null
 }
 
+/** The value at `path` inside a parsed JSON payload; undefined when a step is missing. */
+function at(payload: unknown, ...path: string[]): unknown {
+  let node = payload
+  for (const key of path) {
+    if (!node || typeof node !== 'object') return undefined
+    node = (node as Record<string, unknown>)[key]
+  }
+  return node
+}
+
 function extractUnitFromSettings(payload: unknown): UnitSystem | null {
   if (!payload || typeof payload !== 'object') {
     return null
   }
   const candidates = [
-    (payload as any)?.system?.ui?.unit_system,
-    (payload as any)?.system?.unit_system,
-    (payload as any)?.categories?.system?.ui?.unit_system,
-    (payload as any)?.categories?.system?.unit_system,
-    (payload as any)?.ui?.unit_system,
-    (payload as any)?.unit_system,
+    at(payload, 'system', 'ui', 'unit_system'),
+    at(payload, 'system', 'unit_system'),
+    at(payload, 'categories', 'system', 'ui', 'unit_system'),
+    at(payload, 'categories', 'system', 'unit_system'),
+    at(payload, 'ui', 'unit_system'),
+    at(payload, 'unit_system'),
   ]
   for (const candidate of candidates) {
     const unit = normalizeUnit(candidate)

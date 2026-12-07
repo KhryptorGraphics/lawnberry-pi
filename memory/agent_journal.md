@@ -1080,3 +1080,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   /etc/lawnberry to 0750 and the IMU unit then dies on `Permission denied: imu.json` (the
   directory needs o+x); `netplan apply` bounces Wi-Fi and HaLow, so it is forbidden; the link key
   moves between boards over ssh and is never printed or retyped.
+
+## 2026-12-07 - WP10: the operator dashboard says what the backend now does
+
+- GPS policy (Settings): it is the mission fix gate's accuracy limit and hold before a pause, used
+  only once it is saved and on (`nav/fix_limits.py` needs `updated_at`), else `config/limits.yaml`
+  applies; the tab's badge says which, and `_GPS_DETAIL` names both readers. The e2e mock now
+  mirrors the 2 m cap and the backend's effect sentence.
+- /ai has a Thor card (WP9's `/api/v2/thor/link` and `/uploads`): off, config error, not running,
+  safe hold and its reason in words, the geofence against the saved map, the upload queue.
+- Cleanup: `test:ui`, the scaffold spec and the dead Playwright `testIgnore` are gone; a `Window`
+  augmentation types `__TopProgress`, and the unit-system reader walks `unknown` without `any`.
+- docs/operator-dashboard.md: a taught path runs from Planning, E-stop latches and clears are
+  audit rows, the GPS policy row and the AI datasets are gone.
+- Waits: the detectors card on #41 (`/api/v2/ai/detectors`), the IMU source line on #29 (the
+  honest `/sensors/imu/status`), the HaLow panel fields and Check now are in #42.
+

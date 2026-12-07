@@ -450,7 +450,7 @@
       </div>
     </div>
 
-    <!-- GPS-loss policy (GET/PUT /api/v2/settings/gps-policy) -->
+    <!-- GPS policy: the mission fix gate's limits (GET/PUT /api/v2/settings/gps-policy) -->
     <div
       v-if="activeTab === 'gps'"
       :id="'panel-gps'"
