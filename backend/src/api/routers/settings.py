@@ -7,7 +7,7 @@ Exposes the operator-facing settings surface consumed by the Vue dashboard:
 - ``/settings/security``       — authentication security level
 - ``/settings/maps``           — map provider + API key management
 - ``/settings/remote-access``  — remote access provider toggles
-- ``/settings/gps-policy``     — GPS-degradation limits (read by nav/gps_degradation.py)
+- ``/settings/gps-policy``     — the mission fix gate's position limits (nav/fix_limits.py)
 - ``/settings/schema``         — read-only: every known key, its type and when a change applies
 
 Each store is JSON-file backed under the data directory so changes survive a
@@ -632,7 +632,7 @@ async def put_settings_remote_access(request: Request) -> Response:
     return await _put_group(request, _REMOTE_FILE, _default_remote_access(), _REMOTE_FIELDS)
 
 
-# --- GPS-degradation policy (/settings/gps-policy) ---------------------------------------
+# --- GPS policy: the mission fix gate (/settings/gps-policy) ------------------------------
 
 _GPS_EFFECT = (
     "A saved, enabled policy is the mission fix gate: a position worse than max_accuracy_m "
@@ -643,9 +643,12 @@ _GPS_EFFECT = (
     "max_accuracy_m cannot be set above 2 m (a larger saved value is read as 2 m)."
 )
 _GPS_DETAIL = (
-    "nav/gps_degradation.py re-reads gps_policy_v2.json on every monitor tick "
-    "(GPSDegradationMonitor._effective), about once a second, so a change applies without a "
-    "restart. A monitor built with an explicit config would ignore it; main.py builds none."
+    "Two readers, neither needs a restart. The mission fix gate (nav/fix_limits.py "
+    "FixLimitsCache, consulted on every drive tick by services/navigation_fix.py) reads "
+    "gps_policy_v2.json at most once a second: a saved, enabled policy sets its accuracy limit "
+    "and its hold before the pause; off, or never saved, the gate uses config/limits.yaml "
+    "(position_max_accuracy_m, sensor_loss_grace_s). The GPS-loss monitor "
+    "(nav/gps_degradation.py) re-reads it on every tick, about once a second."
 )
 _GPS_FIELDS = [
     _f(
@@ -661,7 +664,9 @@ _GPS_FIELDS = [
         "number",
         "immediately",
         _GPS_DETAIL
-        + " The age is measured from RobotState.last_updated, not from a GPS fix timestamp.",
+        + " In the fix gate it is how long a lost or degraded position holds the levers at "
+        "neutral before the mission pauses (time lost inside the sliding window adds up). The "
+        "monitor compares it with the age of RobotState.last_updated, not of a GPS fix.",
         unit="s",
         **{k: GPS_POLICY_LIMITS["max_fix_age_s"][k] for k in ("min", "max", "default")},
     ),

@@ -26,8 +26,7 @@ function done() {
   setTimeout(() => { visible.value = false; width.value = 0 }, 200)
 }
 
-// Expose control for router hooks
-// @ts-expect-error - window.__TopProgress is not part of the lib.dom Window type
+// Expose control for the router hooks (the Window type is augmented in env.d.ts).
 window.__TopProgress = { start, done }
 
 onUnmounted(() => { if (timer) window.clearInterval(timer) })

@@ -125,6 +125,8 @@
         </div>
       </div>
 
+      <!-- The Thor link and its training uploads (GET /api/v2/thor/{link,uploads}); read only. -->
+      <ThorLinkCard />
     </div>
   </div>
 </template>
@@ -135,6 +137,7 @@ import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
 import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
+import ThorLinkCard from '@/components/ai/ThorLinkCard.vue'
 
 interface AIStatus {
   enabled: boolean
@@ -390,9 +393,6 @@ onUnmounted(() => {
 .badge-on { background: rgb(var(--green-rgb) / 0.15); color: var(--status-ok); border: 1px solid var(--status-ok); text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha))); }
 .badge-off { background: rgb(var(--ink-rgb) / 0.15); color: var(--text-muted); border: 1px solid var(--text-muted); }
 .badge-unknown { background: transparent; color: var(--status-unknown); border: 1px dashed var(--status-unknown); }
-.ds-table { width: 100%; border-collapse: collapse; }
-.ds-table th, .ds-table td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.15); }
-.ds-table th { color: var(--text-muted); font-weight: 600; }
 .btn {
   padding: 0.75rem 1.5rem;
   border-radius: 6px;
