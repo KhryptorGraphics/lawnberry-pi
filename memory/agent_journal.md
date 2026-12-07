@@ -1397,6 +1397,12 @@ the L76K at 9600 baud read at 115200).
   been bound to the built-in radio earlier, which removed the USB dongle as a second way in. Do not bind the
   only uplink profile to one radio on a board with no console; add a second profile for the other radio instead.
 - Evidence for both is in `plan/2026-12-04-completion/RESULTS.md`.
+## 2026-12-07 - the VLA config's unused stereo input size is removed
+
+- `VLAModelConfig.stereo_input_size` was read nowhere: the model's only image input is built from
+  `frame.pi_camera_rgb` at `rgb_input_size`. Which camera should feed the model (the owner gave the USB
+  stereo camera to the Hailo detector and the Pi Camera v2 to the Alta NPU) is an open owner decision;
+  nothing changes until a model is trained.
 
 ## 2026-12-07 - records: constitution 8.1.0, STATUS, AGENTS.md, CLAUDE.md
 
