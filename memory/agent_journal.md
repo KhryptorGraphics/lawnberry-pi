@@ -1153,3 +1153,16 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   tests, `tests/devserver.py` (the real panel on fakes) and a Playwright smoke at 390/1365 px with
   its own CI job. Found by the browser: the page loaded app.js as a classic script (blank page);
   now `type="module"`. Vision shows a dark frame as brightness, not as an error.
+- WP7 (RTK base and rover): the rover's `rtk-corrections.service` now takes the project's own base
+  when `RTK_BASE_ADDR` is set in `/etc/default/rtk-ntrip` (raw RTCM3 from tcp://addr:5017) and the
+  NTRIP caster when it is empty, so the way back from the base is one empty value and a restart.
+  `install_services.sh --role rtk-base|rtk-rover` installs the RTK units and files (the default role
+  prints the same bytes as before); the base's `str2str.env` and `lan.nft` are installed once and
+  never replaced, because netpanel rewrites both from its stream settings. The repository's base
+  unit and tool had drifted from the Orange Pi's and now equal the board's. The base on the board
+  was found locked, verified and running, but its stream carries only empty MSM messages (no
+  satellite in any of them), which the new route and the old tests cannot see: the runbook
+  (docs/runbooks/rtk-base.md) checks the content before any cutover, and
+  `scripts/rtk_cutover_check.py` is the 300-epoch, 20-minute rule as a program. Measurements in
+  RESULTS.md. Lesson: a vitest `beforeEach(() => mock.mockReset())` returns the mock, which vitest
+  then calls as a cleanup hook after every test; use braces.

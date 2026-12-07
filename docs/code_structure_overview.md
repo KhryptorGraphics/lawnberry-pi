@@ -295,6 +295,7 @@ Many Bash and Python scripts automate setup, backups, diagnostics, and validatio
 | `workshop/merge_sdg.py` | Merge sharded ``isaac_sdg.py`` runs into one dataset directory (W4). | Workshop | Class `ShardFiles`; `merge(out, shards, *, link=True)`, `main(argv=None)` |
 | `workshop/train_detector.py` | W5 detector training: YOLO26s on real + synthetic YOLO-format datasets. | Workshop | `stage_dataset(out, sources, *, link)`, `write_yaml(out)`, `per_class_metrics(box, names)`, `evaluate_gate(per_class, per_class_error, *, smoke_sdg_val)`, `main()` |
 | `scripts/test_stereo_camera.py` | Test ELP-USB960P2CAM-V90 stereo camera capture. | Ops | `test_stereo_camera()` |
+| `scripts/rtk_cutover_check.py` | The rover's cutover rule for the project's own RTK base (plan WP7.7, owner ruling R30). | Ops | Class `Run`: `feed(line)`, `summary()`; `checksum_ok(sentence)`, `seconds_of_day(utc)`, `build_parser()`, `main(argv=None)` |
 
 ## Tools and misc.
 

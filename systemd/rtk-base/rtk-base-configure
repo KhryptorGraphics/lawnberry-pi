@@ -121,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--arp-source",
         help="Independent survey reference for --lock-arp (required with that action)",
     )
+    parser.add_argument(
+        "--duration",
+        type=int,
+        metavar="SECONDS",
+        help="Survey duration for --survey, 600-86400 seconds (default 43200)",
+    )
     parser.add_argument("--restore-rtcm", action="store_true")
     parser.add_argument(
         "--attest-receiver-cold-cycle",
@@ -338,18 +344,27 @@ def _pair_write(port: serial.Serial, command_id: int, value: int, mutation: dict
 
 
 def _read_survey_status(port: serial.Serial) -> dict:
+    """Latest PQTMSVINSTATUS. While the receiver has no position fix it sends the time,
+    mean and accuracy fields empty; those come back as None with the observation count."""
     for reply in reversed(read_passively(port, 5.0)):
         fields = reply.split(",")
         if len(fields) != 12 or fields[0] != "PQTMSVINSTATUS":
             continue
         try:
             valid = int(fields[3])
+            observations = int(fields[6])
+        except ValueError:
+            continue
+        if valid not in (0, 1, 2) or observations < 0:
+            continue
+        if valid != 2 and not any(fields[index] for index in (2, 8, 9, 10, 11)):
+            return {"valid": valid, "ecef_m": None, "mean_accuracy_m": None,
+                    "time_of_week": None, "observations": observations}
+        try:
             coordinates = tuple(float(value) for value in fields[8:11])
             accuracy = float(fields[11])
             tow = float(fields[2])
         except ValueError:
-            continue
-        if valid not in (0, 1, 2):
             continue
         if not all(math.isfinite(value) for value in (*coordinates, accuracy, tow)):
             continue
@@ -360,6 +375,7 @@ def _read_survey_status(port: serial.Serial) -> dict:
             "ecef_m": tuple(f"{value:.4f}" for value in coordinates),
             "mean_accuracy_m": accuracy,
             "time_of_week": tow,
+            "observations": observations,
         }
     raise ReceiverError("no checksummed PQTMSVINSTATUS received within 5 seconds")
 
@@ -494,7 +510,8 @@ def _survey_lock_ecef(
     survey_ecef = parse_ecef(survey["ecef_m"])
     if not _same_ecef(survey_ecef, coordinates, 0.001):
         raise ReceiverError("--lock coordinates do not match the completed survey mean")
-    return tuple(survey["ecef_m"]), survey
+    evidence = {key: survey[key] for key in ("valid", "ecef_m", "mean_accuracy_m", "time_of_week")}
+    return tuple(survey["ecef_m"]), evidence
 
 
 def _apply_missing_pairs(
@@ -676,11 +693,16 @@ def _execute_receiver_operation(
                 "survey-status.json",
                 {"serial_path": args.port, "captured_at": utc_now(), **survey},
             )
-            print(f"survey status valid={survey['valid']}; details stored privately")
+            if survey["ecef_m"] is None:
+                print(f"survey status valid={survey['valid']}; no position fix yet "
+                      f"({survey['observations']} observations)")
+            else:
+                print(f"survey status valid={survey['valid']}; details stored privately")
             return 0, False
 
         state = read_state(port, args.port)
         if args.status:
+            write_private_json("receiver-state.json", state_record(state))
             print(
                 f"firmware={state['firmware'].split(',')[0]} "
                 f"mode={state['svin']['mode']} "
@@ -696,7 +718,7 @@ def _execute_receiver_operation(
             try:
                 _command(
                     port,
-                    "PQTMCFGSVIN,W,1,43200,15.0,0.0,0.0,0.0",
+                    f"PQTMCFGSVIN,W,1,{args.duration},15.0,0.0,0.0,0.0",
                     "PQTMCFGSVIN,OK",
                     mutation,
                 )
@@ -725,11 +747,13 @@ def _execute_receiver_operation(
                     "serial_path": args.port,
                     "firmware": state["firmware"],
                     "started_at": utc_now(),
-                    "duration_s": 43200,
+                    "duration_s": args.duration,
                     "sample_limit_m": 15.0,
                 },
             )
-            print("12-hour survey started; forwarding remains stopped")
+            hours, seconds = divmod(args.duration, 3600)
+            length = f"{hours}-hour" if not seconds else f"{args.duration}-second"
+            print(f"{length} survey started; forwarding remains stopped")
             return 0, False
 
         if args.lock is not None or args.lock_arp is not None:
@@ -868,6 +892,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--lock-arp requires a non-empty --arp-source reference")
     if args.arp_source is not None and args.lock_arp is None:
         parser.error("--arp-source requires --lock-arp")
+    if args.duration is not None and not args.survey:
+        parser.error("--duration requires --survey")
+    if args.duration is not None and not 600 <= args.duration <= 86400:
+        parser.error("--duration must be between 600 and 86400 seconds")
+    if args.survey and args.duration is None:
+        args.duration = 43200
     if args.lock is not None or args.lock_arp is not None:
         try:
             parse_ecef(args.lock or args.lock_arp)
@@ -909,30 +939,29 @@ def main(argv: list[str] | None = None) -> int:
         exit_code, fixed_verified = _execute_receiver_operation(args, mutation)
         success = exit_code == 0
     except (ReceiverError, OSError, serial.SerialException, subprocess.SubprocessError) as exc:
-        if not read_only:
-            try:
-                write_private_json(
-                    "last-operation.json",
-                    {
-                        "operation": (
-                            "status" if args.status else "survey-status" if args.survey_status
-                            else "survey" if args.survey
-                            else "lock" if args.lock
-                            else "lock-arp" if args.lock_arp else "rtcm-only"
-                        ),
-                        "result": "failed",
-                        "rollback": mutation.get("rollback"),
-                        "write_attempted": mutation["attempted"],
-                        "at": utc_now(),
-                        "error": str(exc),
-                    },
-                )
-            except (ReceiverError, OSError, TypeError) as record_error:
-                print(
-                    f"rtk-base-configure: could not persist failure record: "
-                    f"{record_error}",
-                    file=sys.stderr,
-                )
+        try:
+            write_private_json(
+                "last-operation.json",
+                {
+                    "operation": (
+                        "status" if args.status else "survey-status" if args.survey_status
+                        else "survey" if args.survey
+                        else "lock" if args.lock
+                        else "lock-arp" if args.lock_arp else "rtcm-only"
+                    ),
+                    "result": "failed",
+                    "rollback": mutation.get("rollback"),
+                    "write_attempted": mutation["attempted"],
+                    "at": utc_now(),
+                    "error": str(exc),
+                },
+            )
+        except (ReceiverError, OSError, TypeError) as record_error:
+            print(
+                f"rtk-base-configure: could not persist failure record: "
+                f"{record_error}",
+                file=sys.stderr,
+            )
         print(f"rtk-base-configure: {exc}", file=sys.stderr)
         exit_code = 1
     finally:

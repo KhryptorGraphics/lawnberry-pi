@@ -379,3 +379,23 @@ lines.
   fixture: `morse_cli channel` output is tab-indented.
 - `lawnberry-backend` was not restarted. Not verified: the write paths on the live Pi (Wi-Fi join, HaLow settings, source
   switch) were not exercised, so no link was interrupted.
+### WP7: the RTK base and the rover's own-base input, 2026-12-07
+
+Read on the Orange Pi (`192.168.1.61`) and the Pi 5 (`192.168.1.60`) between 11:00 and 11:35 UTC.
+No service or configuration was changed on either board (temporary files were created and deleted).
+The records in `/var/lib/rtk-base` were read through a list of named fields, so no coordinate reached
+a transcript or this file.
+
+| Item | Result |
+|---|---|
+| Survey, from the records (not a live read) | `survey-started.json`: started 06:06:44 UTC, 3600 s. `survey-status.json`, last written by a live `--survey-status` at 07:32:46 UTC: `valid: 2`, 3600 observations, mean accuracy **5.7 m**, position present. The lock's own copy of the survey evidence (`accepted-position.json`): `valid: 2`, mean accuracy 5.6 m. |
+| Why no live `--survey-status` | The base is running. The tool stops `rtk-base.service`, reads the receiver and starts it again, so a read would have interrupted the stream; and a receiver locked in fixed mode no longer sends the status message (the tool's failure record from 04:25 UTC is that very error: `no checksummed PQTMSVINSTATUS received within 5 seconds`). The records are what its last successful read wrote. |
+| Workflow stage | Locked at 07:33:19 UTC (source `survey`). The Orange Pi's boot ID differs from the one recorded at the lock, `cold_boot_verified: true`, and `fixed-verified` exists (both written 10:37:02 UTC). So the plan's WP7.3 and WP7.4 had been carried out before this task, by someone this task did not see; it did none of them. |
+| Service | `rtk-base.service` active since 10:37:18 UTC with 0 restarts, `UnitFileState=disabled`. `str2str` publishes TCP 5017 and the NTRIP caster on 2101 that netpanel's stream settings add; both listen. |
+| Stream on `:5017`, 11:04 to 11:28 UTC | Decoded with an independent CRC-24Q parser and again with netpanel's own `rtcm.Framer` (same result), 0 CRC failures. In 90 s: 541 frames, 1005 and the MSM7 messages 1077, 1087, 1097, 1117 and 1127 about once a second each, **no ephemeris message** (1019, 1020, 1042, 1046). **Every MSM message is empty**: satellite mask 0, 22-byte payload, 301 of 301 in 60 s. No NMEA sentence appeared in a 10 s look. A rover cannot get a fix from this. The cause (antenna, sky view, receiver state) is not diagnosed: reading the receiver means stopping the service. |
+| What the route would say | By reading `rtk_base.py` (PR #32), not by calling it (it is not deployed): `reachable` is true for any CRC-valid frame and `message_types` lists the numbers, so this stream would show as answering with all five MSM types. The runbook's S5 and the dashboard card's caution say so. |
+| Rover, Pi 5 | `/etc/default/rtk-ntrip` selects `RTK_SOURCE=ntrip` (RTK2go `WardFontaine`); `rtk-corrections` active since 02:25:58 EST (07:25:58 UTC) with 0 restarts, untouched. 8 GGA sentences in 8 s: quality 4 in all, 35 satellites, correction age 1.0 to 2.0 s. |
+| The new input, run for real | `str2str -in tcpcli://192.168.1.61:5017 -out file://<temporary file> -s 10000 -r 5000`, 9 s, on the Pi 5 (the unit's own-base options, writing to a file and not to the bridge on :5016): connected over `wlan0`, 1485 bytes, 54 RTCM frames, 0 CRC failures (the empty MSM stream above). File deleted. The route and the firewall path from the rover therefore work. |
+| Deployed variant | The Pi has gps-admin's `rtk-corrections.service` (`RTK_SOURCE`, `RTK_TCP_*`). The repository unit keys on `RTK_BASE_ADDR` as the plan says; the Pi's file has `RTK_SOURCE=ntrip` and no `RTK_BASE_ADDR`, so the new unit takes the caster there, as before. |
+| Firewall | `nft -c -f systemd/rtk-base/lan.nft` passes on the Orange Pi (nftables v1.1.6, syntax check only, nothing loaded). The deployed `/etc/rtk-base/lan.nft` is netpanel's: it accepts 10/8, 172.16/12 and 192.168/16 on 5017 and 2101 before its drop. The repository file is the default for a base without netpanel; the installer never replaces an existing one. |
+| Repository against the boards | `rtk-base.service` and `rtk-base-configure` in the repository had drifted from the Orange Pi's (the unit lacked `EnvironmentFile` and the start limit, the tool lacked `--duration`, the no-fix survey report and the failure record). Both now equal the board's (sha256 `b85cd036...` and `12ed16c0...`); the udev rule was already identical. The tests that pinned the old read-only `--status` were changed to the deployed behaviour. |

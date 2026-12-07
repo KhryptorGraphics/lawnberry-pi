@@ -1047,3 +1047,190 @@ def test_run_as_root_the_scripts_are_installed_root_root_0755(tmp_path):
         (call,) = [c for c in calls if c.endswith(f"/usr/local/sbin/{name}")]
         assert "-m 0755" in call and "-o root -g root" in call, call
     assert stat.S_IMODE((dest / RENEWAL_SCRIPT.lstrip("/")).stat().st_mode) == 0o755
+
+
+# ---- the RTK roles: --role rtk-base (the Orange Pi) and --role rtk-rover (the Pi 5) ----------
+
+# Every file a role installs: source -> (destination under --destdir, mode).
+RTK_ROLES = {
+    "rtk-base": {
+        "systemd/rtk-base/rtk-base.service": ("etc/systemd/system/rtk-base.service", 0o644),
+        "systemd/rtk-base/rtk-base-configure": ("usr/local/sbin/rtk-base-configure", 0o755),
+        "systemd/rtk-base/str2str.env": ("etc/rtk-base/str2str.env", 0o600),
+        "systemd/rtk-base/lan.nft": ("etc/rtk-base/lan.nft", 0o600),
+        "systemd/rtk-base/99-lawnberry-rtk-usb.rules": (
+            "etc/udev/rules.d/99-lawnberry-rtk-usb.rules",
+            0o644,
+        ),
+    },
+    "rtk-rover": {
+        "systemd/rtk-rover/rtk-gps-bridge.service": (
+            "etc/systemd/system/rtk-gps-bridge.service",
+            0o644,
+        ),
+        "systemd/rtk-rover/rtk-corrections.service": (
+            "etc/systemd/system/rtk-corrections.service",
+            0o644,
+        ),
+        "systemd/rtk-rover/lawnberry-backend-gps-bridge.conf": (
+            "etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf",
+            0o644,
+        ),
+        "systemd/rtk-rover/gpsd.default": ("etc/default/gpsd", 0o644),
+        "systemd/rtk-rover/rtk-ntrip.example": ("etc/default/rtk-ntrip", 0o600),
+    },
+}
+# Files that hold the machine's own settings: installed once, never replaced.
+KEPT = {"etc/rtk-base/str2str.env", "etc/rtk-base/lan.nft", "etc/default/rtk-ntrip"}
+
+
+def files_under(root: Path) -> set[str]:
+    return {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+
+
+def test_every_file_in_a_role_directory_belongs_to_its_role():
+    """A new file in systemd/rtk-base/ or systemd/rtk-rover/ is installed by its role (the install
+    test below proves the role installs exactly RTK_ROLES), or this fails."""
+    for role, directory in (("rtk-base", "systemd/rtk-base"), ("rtk-rover", "systemd/rtk-rover")):
+        present = {f"{directory}/{p.name}" for p in (REPO / directory).iterdir() if p.is_file()}
+        assert present - {f"{directory}/README.md"} == set(RTK_ROLES[role]), role
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_installs_its_files_unchanged_and_nothing_else(tmp_path, role):
+    dest = tmp_path / "dest"
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert files_under(dest) == {path for path, _ in RTK_ROLES[role].values()}
+    for source, (path, mode) in RTK_ROLES[role].items():
+        assert filecmp.cmp(dest / path, REPO / source, shallow=False), path
+        assert stat.S_IMODE((dest / path).stat().st_mode) == mode, path
+    if role == "rtk-base":
+        assert stat.S_IMODE((dest / "etc/rtk-base").stat().st_mode) == 0o700
+    assert "nothing was enabled" in result.stdout
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_keeps_the_machines_settings_and_replaces_the_rest(tmp_path, role):
+    dest = tmp_path / "dest"
+    local = "# written on this machine\n"
+    for path, _ in RTK_ROLES[role].values():
+        (dest / path).parent.mkdir(parents=True, exist_ok=True)
+        (dest / path).write_text(local)
+        (dest / path).chmod(0o640)
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    for source, (path, mode) in RTK_ROLES[role].items():
+        if path in KEPT:
+            assert (dest / path).read_text() == local, path
+            assert stat.S_IMODE((dest / path).stat().st_mode) == 0o640, path
+            assert f"Keeping {dest / path}" in result.stdout
+        else:
+            assert filecmp.cmp(dest / path, REPO / source, shallow=False), path
+            assert stat.S_IMODE((dest / path).stat().st_mode) == mode, path
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_dry_run_shows_every_file_and_writes_nothing(tmp_path, role):
+    dest = tmp_path / "dest"
+    result = installer("--role", role, "--dry-run", "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    for source, (path, mode) in RTK_ROLES[role].items():
+        assert f"{dest / path} ({mode:04o} root:root) from {source}" in result.stdout, path
+        if mode != 0o755:  # a program is named, not printed
+            assert (REPO / source).read_text() in result.stdout, source
+    assert "a real run would SUCCEED" in result.stdout
+    assert not dest.exists()
+
+
+def test_on_the_machine_only_the_rover_enables_units_and_only_the_base_reloads_udev():
+    rover = installer("--role", "rtk-rover", "--dry-run")
+    base = installer("--role", "rtk-base", "--dry-run")
+    assert rover.returncode == base.returncode == 0, rover.stderr + base.stderr
+    enable = "would run: systemctl enable rtk-gps-bridge.service rtk-corrections.service\n"
+    assert enable in rover.stdout and "udevadm" not in rover.stdout
+    # The base may start only once its receiver holds a verified position (the runbook).
+    assert "systemctl enable" not in base.stdout
+    assert "would run: udevadm control --reload-rules" in base.stdout
+    for out in (rover.stdout, base.stdout):
+        assert "would run: systemctl daemon-reload" in out
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_leaves_every_lawnberry_unit_alone(tmp_path, role):
+    dest = tmp_path / "dest"
+    stale = unit_dir(dest) / "lawnberry-sensors.service"  # the default role deletes this one
+    stale.parent.mkdir(parents=True)
+    stale.write_text("[Service]\n")
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    assert stale.exists()
+    units = {p.name for p in unit_dir(dest).iterdir() if p.suffix in {".service", ".timer"}}
+    assert {u for u in units if u.startswith("lawnberry-")} == {"lawnberry-sensors.service"}
+    assert not (dest / "usr/local/sbin/lawnberry-renew-certificates.sh").exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--root", "/tmp"],
+        ["--user", "alice"],
+        ["--group", "staff"],
+        ["--operator-credential-file", "/tmp/cred"],
+        ["--rotate-auth-secret"],
+    ],
+)
+def test_a_role_refuses_the_default_roles_options(args):
+    result = installer("--role", "rtk-rover", "--dry-run", *args)
+    assert result.returncode == 2
+    assert "--role rtk-rover takes no --user" in result.stderr
+    assert "################" not in result.stdout
+
+
+@pytest.mark.parametrize("role", ["rtk-moon", "", "RTK-BASE", "default;id"])
+def test_an_unknown_role_is_a_usage_error(role):
+    result = installer("--role", role, "--dry-run", credential=STRONG)
+    assert result.returncode == 2
+    assert "--role must be default, rtk-base or rtk-rover" in result.stderr
+    assert "################" not in result.stdout
+
+
+def test_role_default_is_the_installer_without_a_role(tmp_path):
+    root = make_checkout(tmp_path / "mower")
+    args = ["--dry-run", "--user", "alice", "--root", str(root)]
+    plain = installer(*args, credential=STRONG)
+    named = installer(*args, "--role", "default", credential=STRONG)
+    assert plain.returncode == named.returncode == 0, plain.stderr
+    assert (plain.stdout, plain.stderr) == (named.stdout, named.stderr)
+    assert "rtk-" not in plain.stdout, "the default role installs no RTK unit"
+
+
+def test_a_role_file_missing_from_the_repository_stops_before_anything_is_written(tmp_path):
+    fake = fake_repo(tmp_path)
+    (fake / "systemd/rtk-rover/gpsd.default").unlink()
+    dest = tmp_path / "dest"
+    result = installer("--role", "rtk-rover", "--destdir", str(dest), repo=fake)
+    assert result.returncode == 1
+    assert "systemd/rtk-rover/gpsd.default is listed for --role rtk-rover" in result.stderr
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_the_role_units_have_valid_systemd_syntax(tmp_path, role):
+    if shutil.which("systemd-analyze") is None:
+        pytest.skip("systemd-analyze not installed")
+    dest = tmp_path / "dest"
+    assert installer("--role", role, "--destdir", str(dest)).returncode == 0
+    paths = sorted(str(p) for p in unit_dir(dest).glob("*.service"))
+    assert paths
+    verify = subprocess.run(
+        ["systemd-analyze", "verify", *paths], capture_output=True, text=True, timeout=120
+    )
+    mine = [
+        line
+        for line in (verify.stdout + verify.stderr).splitlines()
+        if str(dest) in line or any(Path(p).name in line for p in paths)
+    ]
+    # str2str, nft and rtk-base-configure are not installed here: only their absence may show.
+    genuine = [line for line in mine if not re.search(r"is not executable|No such file", line)]
+    assert genuine == []

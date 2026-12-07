@@ -11,6 +11,7 @@ down: where a key is required, the page names the file that holds it.
 | [The IMU stream](imu-stream.md) | tilt or roll is missing on the dashboard | `lawnberry-imu` on the Alta, the backend on the Pi |
 | [Deploying a build](deploy.md) | a tagged build is ready for the Pi | `/apps/lawnberry-pi`, systemd |
 | [Recovery](recovery.md) | a board is unreachable or a service will not start | all three boards |
+| [The RTK base](rtk-base.md) | the own base is to be surveyed, locked, enabled, or the rover moved onto it (or back to NTRIP) | Orange Pi `rtk-base`, Pi 5 `rtk-corrections` |
 
 Two rules that every page repeats because they have bitten us:
 
