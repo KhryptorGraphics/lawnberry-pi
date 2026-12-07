@@ -1213,6 +1213,9 @@ class CameraStreamService:
     STEREO_REOPEN_S = 5.0
     # A synthetic stereo pair costs ~50 ms of CPU and holds nothing to detect.
     STEREO_SIM_PERIOD_S = 1.0
+    # A stereo frame older than this is not served by ``get_stereo_frame`` (30 fps hardware
+    # delivers one every 33 ms; the simulation, one a second).
+    STEREO_MAX_FRAME_AGE_S = 2.0
 
     @staticmethod
     def _stereo_hardware_config() -> dict[str, Any] | None:
@@ -1263,12 +1266,19 @@ class CameraStreamService:
                     driver = StereoCameraDriver(self._stereo_config)
                     try:
                         await loop.run_in_executor(self._stereo_executor, _open_stereo, driver)
+                    except asyncio.CancelledError:
+                        # Cancelled while opening: the open still finishes on its worker, and
+                        # the release below runs after it.
+                        self._stereo_driver = driver
+                        raise
                     except Exception as exc:
                         error = f"the stereo camera cannot be opened: {exc}"
                         if error != self._stereo_error:
                             logger.warning("Stereo camera: %s", error)
                         self._stereo_state = "failed"
                         self._stereo_error = error
+                        self._stereo_driver = driver  # released (a half-open device) below
+                        await self._close_stereo()
                         await asyncio.sleep(self.STEREO_REOPEN_S)
                         continue
                     self._stereo_driver = driver
@@ -1362,6 +1372,15 @@ class CameraStreamService:
         if pair is None:
             reason = self._stereo_error or f"stereo camera {self._stereo_state}"
             return {"status": "error", "error": f"No stereo frame yet ({reason})"}
+        age_s = time.time() - pair.timestamp
+        if self._stereo_state != "active" or age_s > self.STEREO_MAX_FRAME_AGE_S:
+            # The detector keeps the last analysed frame (with its age); a frame consumer
+            # must never take a frozen image for the live view.
+            reason = self._stereo_error or f"stereo camera {self._stereo_state}"
+            return {
+                "status": "error",
+                "error": f"The newest stereo frame is {age_s:.1f} s old ({reason})",
+            }
         if not OPENCV_AVAILABLE:
             return {"status": "error", "error": "OpenCV is unavailable to encode the frame"}
         try:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 
 import numpy as np
 import pytest
@@ -102,6 +103,52 @@ async def test_get_stereo_frame_refuses_bad_requests(eyes, quality):
     service = CameraStreamService(sim_mode=True)
     answer = await service._get_stereo_frame(eyes, quality)
     assert answer["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_a_dead_camera_does_not_serve_its_last_frame(monkeypatch):
+    """The detector keeps its last analysed frame (with an age); a frame consumer (the
+    recorder, the AI loop) gets an error, never a frozen image taken for the live view."""
+    service = _service(monkeypatch)
+    pair = StereoFrame(
+        np.zeros((4, 4, 3), np.uint8),
+        np.zeros((4, 4, 3), np.uint8),
+        np.zeros((4, 8, 3), np.uint8),
+        time.time() - 30.0,
+        1,
+    )
+    service._stereo_frame = pair
+    service._stereo_state = "active"
+    answer = await service._get_stereo_frame(None, None)
+    assert answer["status"] == "error" and "30" in answer["error"] and "old" in answer["error"]
+
+    pair.timestamp = time.time()  # a fresh frame, but the camera has since been declared failed
+    service._stereo_state = "failed"
+    service._stereo_error = "no frame from the stereo camera in 15 reads"
+    answer = await service._get_stereo_frame(None, None)
+    assert answer["status"] == "error" and "no frame from the stereo camera" in answer["error"]
+    # the status still reports the last frame and its age
+    assert service._stereo_status()["last_frame_age_s"] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_camera_cancelled_while_opening_is_released(monkeypatch, fake_stereo):
+    """Shutting down while the camera is being opened must not leave the device open."""
+    opening = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    class _SlowOpen(_FakeStereo):
+        async def initialize(self):
+            loop.call_soon_threadsafe(opening.set)
+            # runs in the stereo worker thread (asyncio.run): long enough to be cancelled
+            await asyncio.sleep(0.2)
+
+    monkeypatch.setattr(stereo_camera_driver, "StereoCameraDriver", _SlowOpen)
+    service = _service(monkeypatch)
+    service._start_stereo_feed()
+    await asyncio.wait_for(opening.wait(), 5.0)
+    await service.shutdown()
+    assert fake_stereo.instances and all(camera.stopped for camera in fake_stereo.instances)
 
 
 @pytest.mark.asyncio

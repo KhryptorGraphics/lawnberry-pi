@@ -166,12 +166,17 @@ async def get_stereo_frame(
     import cv2
 
     data = _data(await send_command("get_stereo_frame", eyes=list(eyes), quality=quality))
-    for eye in eyes:
-        encoded = data.get(eye)
+
+    def decode(encoded: Any, eye: str) -> Any:
         if not isinstance(encoded, str):
             raise CameraServiceError(f"the camera service sent no {eye} eye")
-        image = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), cv2.IMREAD_COLOR)
+        raw = np.frombuffer(base64.b64decode(encoded), np.uint8)
+        image = cv2.imdecode(raw, cv2.IMREAD_COLOR)
         if image is None:
             raise CameraServiceError(f"the {eye} eye is not a decodable JPEG")
-        data[eye] = image
+        return image
+
+    # Two 1280x960 JPEG decodes take tens of ms: not on the event loop that serves the API.
+    for eye in eyes:
+        data[eye] = await asyncio.to_thread(decode, data.get(eye), eye)
     return data
