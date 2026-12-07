@@ -29,6 +29,7 @@ backend PeerDetectorService <--UDP 10.73.56.2 -> 10.73.56.1:47802, LBDT v1, HMAC
 | 403 | Any client but the configured controller peer and this host. The peer is `LAWNBERRY_DETECT_PEER` (default `10.73.56.2`) or the controller link's peer address (`config/controllers.yaml`, `LAWNBERRY_CONTROLLER_PEER_ADDRESS`). A loopback request that a local forwarder (the UI server, nginx) relays for another machine, named in `X-Forwarded-For`, is refused too. |
 | 503 | Plain text reason: the camera service is not running, has no frame yet, or sent a frame that cannot be decoded. |
 | Rate limit | Its own allowance in the global limiter (12/s, burst 36), so the Alta's 5 Hz is never refused. |
+| Cost | Measured on the Pi 5 on 2026-12-07 with the same Pillow calls on 20 frames from its running camera service (1920 x 1080 JPEG): 15 ms per frame to 320 x 320 (median; slowest 61 ms), about 2 KB out. At 5 Hz that is under a tenth of one core. The route itself was not deployed for this measurement. |
 
 ## The datagram: LBDT version 1
 
