@@ -1,6 +1,9 @@
+from datetime import datetime, timedelta
+
 import httpx
 import pytest
 
+from backend.src.api.routers import settings
 from backend.src.main import app
 
 
@@ -30,6 +33,31 @@ async def test_last_modified_and_if_modified_since_on_settings():
         # Conditional GET with If-Modified-Since
         r2 = await client.get("/api/v2/settings/system", headers={"If-Modified-Since": last_mod})
         assert r2.status_code == 304
+
+
+@pytest.mark.asyncio
+async def test_an_unsaved_profile_still_answers_304_when_the_clock_has_moved(monkeypatch, tmp_path):
+    """With no profile saved, the page has not changed since start, whatever the time is."""
+
+    class LaterEveryCall(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            return datetime(2030, 1, 1, tzinfo=tz) + timedelta(seconds=cls.calls)
+
+    monkeypatch.setattr(settings, "_data_dir", lambda: tmp_path)  # no saved profile here
+    monkeypatch.setattr(settings, "datetime", LaterEveryCall)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        first = await client.get("/api/v2/settings/system")
+        assert first.status_code == 200
+        again = await client.get(
+            "/api/v2/settings/system",
+            headers={"If-Modified-Since": first.headers["last-modified"]},
+        )
+        assert again.status_code == 304
 
 
 @pytest.mark.asyncio
