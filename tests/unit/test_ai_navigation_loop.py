@@ -19,7 +19,13 @@ async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
     """One sensor tick through the real feed: an RTK fix and a north-referenced IMU yaw."""
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            gps=GpsReading(
+                latitude=lat,
+                longitude=lon,
+                accuracy=0.02,
+                rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
+            ),
             imu=ImuReading(yaw=heading),
         )
     )

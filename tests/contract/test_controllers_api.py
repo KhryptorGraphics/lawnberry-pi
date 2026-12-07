@@ -73,17 +73,18 @@ async def test_controllers_topic_envelope_payload_and_rate():
     hub, client = WebSocketHub(), _Client()
     hub.clients["c"] = client
     await hub.subscribe("c", "telemetry.controllers")
-    for _ in range(3):  # three telemetry cycles within one second
+    for _ in range(3):  # three telemetry cycles within one period
         await hub._broadcast_additional_topics({})
     sent = [m for m in client.messages if m["event"] == "telemetry.data"]
     assert {m["topic"] for m in sent} == {"telemetry.controllers"}
-    assert len(sent) == 1 and CONTROLLERS_TOPIC_PERIOD_S == 1.0
+    # R1 (constitution: UI telemetry is 5 Hz minimum): one message per 0.2 s, never slower.
+    assert len(sent) == 1 and CONTROLLERS_TOPIC_PERIOD_S == 0.2
     assert set(sent[0]) == {"event", "topic", "timestamp", "data"}
     assert sent[0]["event"] == "telemetry.data"
     assert set(sent[0]["data"]) == _keys(ControllersStatus)
     assert ControllersStatus.model_validate(sent[0]["data"]).simulated is True
 
-    hub._controllers_due -= CONTROLLERS_TOPIC_PERIOD_S  # a second later
+    hub._controllers_due -= CONTROLLERS_TOPIC_PERIOD_S  # one period later
     await hub._broadcast_additional_topics({})
     assert len([m for m in client.messages if m["event"] == "telemetry.data"]) == 2
 

@@ -114,7 +114,11 @@ async def rig(monkeypatch):
             await nav.update_navigation_state(
                 SensorData(
                     gps=GpsReading(
-                        latitude=40.0, longitude=-83.0, accuracy=0.02, rtk_status="RTK_FIXED"
+                        latitude=40.0,
+                        longitude=-83.0,
+                        accuracy=0.02,
+                        rtk_status="RTK_FIXED",
+                        correction_age_s=1.0,
                     ),
                     imu=ImuReading(yaw=0.0),
                 )

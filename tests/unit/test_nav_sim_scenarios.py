@@ -117,7 +117,13 @@ class Plant:
         gps = None
         if self.gps_on:
             gps = GpsReading(
-                latitude=lat, longitude=lon, accuracy=self.acc, rtk_status=self.rtk, timestamp=stamp
+                latitude=lat,
+                longitude=lon,
+                accuracy=self.acc,
+                rtk_status=self.rtk,
+                # An RTK fix carries the age of its corrections (R12 refuses one without).
+                correction_age_s=1.0 if self.rtk in ("RTK_FIXED", "RTK_FLOAT") else None,
+                timestamp=stamp,
             )
         await self.nav.update_navigation_state(SensorData(gps=gps, imu=imu))
 
