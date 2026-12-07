@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>altapanel</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<noscript><p class="noscript">altapanel needs JavaScript.</p></noscript>
+
+<div id="login" class="login" hidden>
+  <form id="login-form" class="card login-card">
+    <h1>altapanel</h1>
+    <label for="login-password">Admin password</label>
+    <input id="login-password" type="password" autocomplete="current-password" required>
+    <p id="login-error" class="msg error" role="alert" hidden></p>
+    <button id="login-submit" type="submit" class="primary">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand">altapanel <span id="hostname" class="muted"></span></div>
+    <span id="offline" class="badge warn" hidden>Connection lost, retrying…</span>
+    <button id="logout" type="button">Sign out</button>
+    <nav id="tabs" class="tabs" aria-label="Sections">
+      <button type="button" data-tab="overview">Overview</button>
+      <button type="button" data-tab="network">Network</button>
+      <button type="button" data-tab="halow">HaLow client</button>
+      <button type="button" data-tab="imu">IMU</button>
+      <button type="button" data-tab="services">Services</button>
+    </nav>
+  </header>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <main>
+    <section id="tab-overview" hidden>
+      <h2>Status</h2>
+      <div id="overview-status" class="grid"></div>
+      <div id="overview-cards" class="grid"></div>
+      <h2>Interfaces</h2>
+      <div id="overview-interfaces" class="card table-card"></div>
+      <h2>Default routes</h2>
+      <p class="muted">The route with the lowest metric carries outgoing traffic.</p>
+      <div id="overview-routes" class="card table-card"></div>
+    </section>
+
+    <section id="tab-network" hidden>
+      <h2>Network</h2>
+      <p class="muted">The links are configured by systemd-networkd (netplan) and wpa_supplicant. eth0 and the
+        Wi-Fi dongle carry remote access to this board, so they are shown read-only here.</p>
+      <p id="network-error" class="msg error" hidden></p>
+      <div id="network-cards" class="grid wide"></div>
+      <h2>Default routes</h2>
+      <div id="network-routes" class="card table-card"></div>
+      <h2>Policy routing</h2>
+      <div id="network-policy" class="card"></div>
+    </section>
+
+    <section id="tab-halow" hidden>
+      <h2>HaLow client</h2>
+      <p id="halow-error" class="msg error" hidden></p>
+      <p id="halow-setup" class="msg" hidden></p>
+      <div id="halow-cards" class="grid wide"></div>
+    </section>
+
+    <section id="tab-imu" hidden>
+      <h2>IMU / accelerometer</h2>
+      <p id="imu-error" class="msg error" hidden></p>
+      <div id="imu-cards" class="grid wide"></div>
+    </section>
+
+    <section id="tab-services" hidden>
+      <h2>Services</h2>
+      <p id="services-error" class="msg error" hidden></p>
+      <div id="services" class="card"></div>
+    </section>
+  </main>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

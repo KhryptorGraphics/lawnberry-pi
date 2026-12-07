@@ -50,11 +50,16 @@ sensors:
   display:
     oled: { model: "SSD1306 128x64", bus: "I2C", address: 0x3C }
   orientation:
-    # Fitted 2026-12-04: a Raspberry Pi Sense HAT. Its LSM9DS1 (accelerometer + gyroscope at 0x6A,
-    # magnetometer at 0x1C) is the IMU the backend reads (config/hardware.yaml `imu:`,
-    # transport lsm9ds1-i2c); first read on the Pi 5 on 2026-12-04, not yet on the mower.
+    # On the Libre Alta (moved 2026-12-07), not on the Pi 5: a Raspberry Pi Sense HAT whose
+    # LSM9DS1 (accelerometer + gyroscope at 0x6A, magnetometer at 0x1C) is the IMU the mower
+    # steers on. `lawnberry-imu` on the Alta owns the chip and streams it to the Pi over the
+    # direct Ethernet link (config/hardware.yaml `imu:`, transport remote-udp; UDP 47801).
     # Its ID EEPROM loads the rpi-sense overlay, which turns I2C1 (GPIO2/3) on.
-    sense_hat: { model: "Raspberry Pi Sense HAT (LSM9DS1)", bus: "I2C", address: 0x6A }
+    sense_hat:
+      model: "Raspberry Pi Sense HAT (LSM9DS1)"
+      board: "Libre Alta"
+      bus: "I2C"
+      address: 0x6A
     # The alternative, not fitted: docs/imu-bno085.md. It needs dtoverlay=uart4-pi5 + a cold
     # power cycle, and its PS0/PS1 strapping (UART-RVC at 115200 vs SH-2 at 3000000) is unchecked.
     bno085: { model: "BNO085", uart: "UART4", optional: true, preferred_baud: 3000000 }
@@ -182,16 +187,9 @@ pins:
     - { pin: 19, gpio: 10, role: "HaLow card SPI0 MOSI" }
     - { pin: 23, gpio: 11, role: "HaLow card SPI0 SCLK" }
     - { pin: 22, gpio: 25, role: "HaLow card (halow-dw overlay, per docs/imu-bno085.md)" }
-    # Sense HAT (fitted 2026-12-04). Pins from the pinout.xyz Sense HAT board file; GPIO23 is the
-    # joystick interrupt the Pi's device tree names (rpi-sense node, keys-int-gpios). The HAT's
-    # I2C1 and the HaLow card's WAKE share GPIO3, and its ATtiny88 programming lines share GPIO25
-    # and GPIO8 with the HaLow card: the two cannot both work as wired (known_conflicts below).
-    - { pin: 3,  gpio: 2,  role: "Sense HAT I2C1 SDA" }
-    - { pin: 5,  gpio: 3,  role: "Sense HAT I2C1 SCL" }
-    - { pin: 16, gpio: 23, role: "Sense HAT joystick interrupt (keys-int)" }
-    - { pin: 18, gpio: 24, role: "Sense HAT IMU interrupt (pinout.xyz; no driver uses it)" }
-    - { pin: 22, gpio: 25, role: "Sense HAT ATtiny88 programming reset" }
-    - { pin: 24, gpio: 8,  role: "Sense HAT ATtiny88 programming chip select" }
+    # The Sense HAT's rows are gone from this board: the HAT is on the Libre Alta (2026-12-07),
+    # so GPIO2/3/23/24/25/8 no longer carry it here. The Alta's header layout is not in this
+    # registry yet; its I2C bus 1 and the same pin set are the ones its board file names.
     # Tractor relays: no rows. Their GPIO numbers are owned by config/tractor.yaml
     # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry;
     # they are unassigned (null) until the owner decides (docs/tractor-platform.md).
@@ -200,19 +198,9 @@ pins:
   # the pin, or a missing `decision` fails), and fails on an entry that no longer matches a
   # conflict. Remove the entry when the decision is made. Nothing is wired on a waived pin, and
   # config/hardware.yaml may not drive one, until then.
-  known_conflicts:
-    - pin: 5
-      roles: ["HaLow card WAKE (GPIO3 is also SCL1)", "Sense HAT I2C1 SCL"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 16
-      roles: ["ToF Right Shutdown", "Sense HAT joystick interrupt (keys-int)"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 22
-      roles: ["HaLow card (halow-dw overlay, per docs/imu-bno085.md)", "Sense HAT ATtiny88 programming reset"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 24
-      roles: ["HaLow card SPI0 CE0", "Sense HAT ATtiny88 programming chip select"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
+  # The four Sense HAT conflicts that lived here are settled by moving the HAT to the Alta
+  # (2026-12-07): the Pi 5 keeps the HaLow card's pins, the Alta carries the HAT.
+  known_conflicts: []
 
   i2c_addresses:
     "0x29": "VL53L0X Left"
@@ -220,7 +208,8 @@ pins:
     "0x3C": "SSD1306 OLED"
     "0x40": "INA3221"
     "0x76": "BME280"
-    # Sense HAT, all answering on the Pi 5's bus 1 on 2026-12-04
+    # The Sense HAT's own addresses (0x6A, 0x1C, 0x5C, 0x5F, 0x46) are on the Alta's bus 1 since
+    # 2026-12-07; they are not on this board, so they are not listed here.
     "0x1C": "Sense HAT LSM9DS1 magnetometer"
     "0x46": "Sense HAT LED matrix and joystick controller (ATtiny88)"
     "0x5C": "Sense HAT LPS25H pressure"

@@ -1,0 +1,48 @@
+[Unit]
+Description=LawnBerry Alta IMU sampler (Sense HAT), Ethernet stream and panel API
+Documentation=file:///opt/lawnberry/README-alta-imu.md
+# The chip has exactly one owner: this service. The panel reads it over
+# /run/lawnberry-imu/api.sock instead of opening /dev/i2c-1 itself.
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=lawnberry-imu
+Group=lawnberry
+SupplementaryGroups=dialout
+EnvironmentFile=-/etc/lawnberry/link.env
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/lawnberry
+ExecStart=/usr/bin/python3 -m alta_imu --config /etc/lawnberry/imu.json
+Restart=always
+RestartSec=1
+
+# /run/lawnberry-imu holds the socket (0660, group lawnberry); /var/lib/lawnberry-imu holds
+# the sampler's settings and calibration, which are written atomically by the sampler itself.
+RuntimeDirectory=lawnberry-imu
+RuntimeDirectoryMode=0750
+StateDirectory=lawnberry-imu
+StateDirectoryMode=0750
+
+# Just the IMU bus, and only read/write on it: no GPIO, no LED matrix (0x46 is never addressed),
+# no other device node. ProtectSystem keeps /, /boot and /usr read-only; the state directory is
+# the one place this process writes.
+DeviceAllow=/dev/i2c-1 rw
+DevicePolicy=closed
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

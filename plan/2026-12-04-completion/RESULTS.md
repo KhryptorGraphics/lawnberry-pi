@@ -202,7 +202,7 @@ that time passes the 180 deg/s turn-rate limit. The estimator took the restart f
 
 Not changed: the offset is still cleared on a gap, so after a stall the yaw needs a still
 second to return (`STATUS.md`, "Found, not fixed").
-# Device capture, 2026-12-07 (WP0.5)
+Device capture, 2026-12-07 (WP0.5)
 
 Read on the three boards over SSH; committed under `verification_artifacts/2026-12-07-*-capture/`
 with every Wi-Fi, SAE, NTRIP and operator credential redacted. No coordinates were committed.

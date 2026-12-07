@@ -34,11 +34,15 @@ This driver only supplies data; enforcement is in the safety monitor.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import itertools
 import logging
 import math
 import os
 import random
+import socket
+import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -46,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core.simulation import is_simulation_mode
+from ...services.controller_peer import sequence_newer
 from ..base import HardwareDriver
 from . import lsm9ds1
 from .bno085_rvc import (
@@ -60,7 +65,7 @@ from .bno085_rvc import (
 
 logger = logging.getLogger(__name__)
 
-TRANSPORTS = ("uart-rvc", "uart-shtp", "i2c", "lsm9ds1-i2c")
+TRANSPORTS = ("uart-rvc", "uart-shtp", "i2c", "lsm9ds1-i2c", "remote-udp")
 RVC_BAUD = 115200
 SHTP_BAUD = 3000000
 RETRY_S = 2.0  # between attempts to reach a sensor that is not answering
@@ -280,6 +285,160 @@ class _Lsm9ds1Source:
             pass
 
 
+class _RemoteUdpSource:
+    """The Alta's Sense HAT, streamed to the Pi over the direct Ethernet link.
+
+    Wire format v1 (``alta_imu/stream.py`` is the sender): 80 bytes, network order, magic
+    ``LBIM``, an HMAC-SHA256 over the first 48 with the link key. A datagram is accepted only
+    from the configured peer, at the right length, with a valid MAC, under a boot id that was
+    not retired, and with a sequence that follows the last accepted one by RFC 1982
+    (``controller_peer.sequence_newer``). A new boot id starts a session: the old one is
+    retired, so its late frames stay rejected.
+
+    No timestamp crosses the wire: the frame is as fresh as its arrival, and the driver's own
+    ``stale_after_s`` decides when that stops counting.
+    """
+
+    silence_hint = "no datagram from the Alta IMU node"
+
+    def __init__(
+        self,
+        cfg: ImuConfig,
+        clock: Callable[[], float] = time.monotonic,
+        sock: Any = None,
+    ) -> None:
+        missing = [
+            name
+            for name, value in (
+                ("imu.listen_address", cfg.listen_address),
+                ("imu.port", cfg.port),
+                ("imu.peer_address", cfg.peer_address),
+            )
+            if not value
+        ]
+        if missing:
+            raise ImuUnavailable(f"remote-udp needs {' and '.join(missing)}")
+        key_text = os.environ.get(cfg.key_env, "").strip()
+        if not key_text:
+            raise ImuUnavailable(f"remote-udp needs the link key in {cfg.key_env}")
+        try:
+            key = bytes.fromhex(key_text)
+        except ValueError as exc:
+            raise ImuUnavailable(f"{cfg.key_env} is not hexadecimal") from exc
+        if len(key) != 32:
+            raise ImuUnavailable(f"{cfg.key_env} must be 64 hex characters")
+        self.heading_reference = "power_on"  # replaced by each accepted frame
+        self._mounting = cfg.mounting
+        self._key = key
+        self._peer = str(cfg.peer_address)
+        self._clock = clock
+        self.accepted = 0
+        self.rejected = 0
+        self._boot_id: int | None = None
+        self._retired: set[int] = set()
+        self._seq: int | None = None
+        self._yaw_epoch: int | None = None
+        if sock is None:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((str(cfg.listen_address), int(cfg.port or 0)))
+            except OSError as exc:
+                sock.close()
+                raise ImuUnavailable(
+                    f"cannot bind {cfg.listen_address}:{cfg.port}: {exc.strerror or exc}"
+                ) from exc
+        sock.settimeout(0.1)
+        self._sock = sock
+
+    # ---- one datagram
+
+    def poll(self) -> list[ImuSample]:
+        try:
+            data, address = self._sock.recvfrom(256)
+        except TimeoutError:  # socket.timeout is TimeoutError since 3.10
+            return []
+        except OSError:
+            return []
+        if address[0] != self._peer or len(data) != 80:
+            self.rejected += 1
+            return []
+        body = data[:48]
+        mac = data[48:]
+        if not hmac.compare_digest(hmac.new(self._key, body, hashlib.sha256).digest(), mac):
+            self.rejected += 1
+            return []
+        (
+            magic,
+            version,
+            flags,
+            _reserved,
+            boot_id,
+            seq,
+            yaw_epoch,
+            up_x,
+            up_y,
+            up_z,
+            ax,
+            ay,
+            az,
+            yaw,
+        ) = struct.unpack("!4sBBHIII3f3ff", body)
+        if magic != b"LBIM" or version != 1:
+            self.rejected += 1
+            return []
+        if boot_id in self._retired:
+            self.rejected += 1
+            return []
+        if self._boot_id != boot_id:
+            if self._boot_id is not None:
+                self._retired.add(self._boot_id)  # a restart retires the ended session
+            self._boot_id, self._seq = boot_id, None
+        if self._seq is not None and not sequence_newer(seq, self._seq):
+            self.rejected += 1
+            return []
+        self._seq = seq
+        self._yaw_epoch = yaw_epoch
+        self.accepted += 1
+        # f"alta_<boot>:<epoch>": the estimator drops its offset when either changes.
+        self.heading_reference = f"alta_{boot_id:08x}_{yaw_epoch}"
+        if not flags & 0x02:
+            return []  # gravity not seen yet: no angle to give
+        up = rotate(self._mounting, (up_x, up_y, up_z))
+        roll, pitch = lsm9ds1.tilt_angles(up)
+        return [
+            ImuSample(
+                roll,
+                pitch,
+                None if math.isnan(yaw) else yaw,
+                rotate(
+                    self._mounting,
+                    (ax * lsm9ds1.G_MS2, ay * lsm9ds1.G_MS2, az * lsm9ds1.G_MS2),
+                ),
+                self.heading_reference,
+                "gyro_offset_estimated" if flags & 0x01 else "gyro_offset_unknown",
+            )
+        ]
+
+    # ---- what the operator sees when nothing arrives
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "accepted": self.accepted,
+            "rejected": self.rejected,
+            "boot_id": self._boot_id,
+            "seq": self._seq,
+            "yaw_epoch": self._yaw_epoch,
+            "peer": self._peer,
+        }
+
+    def close(self) -> None:
+        try:
+            self._sock.close()
+        except Exception:
+            pass
+
+
 @dataclass(frozen=True)
 class ImuConfig:
     transport: str | None
@@ -289,6 +448,11 @@ class ImuConfig:
     i2c_address: int
     stale_after_s: float
     mounting: Matrix
+    # ``remote-udp``: the Alta's Sense HAT streams to us over the direct Ethernet link.
+    listen_address: str | None = None
+    port: int | None = None
+    peer_address: str | None = None
+    key_env: str = "LAWNBERRY_CONTROLLER_LINK_KEY"
 
     @classmethod
     def from_dict(cls, cfg: dict[str, Any]) -> ImuConfig:
@@ -308,6 +472,12 @@ class ImuConfig:
             i2c_address=int(cfg.get("i2c_address", default_address)),
             stale_after_s=float(cfg.get("stale_after_s", 0.5)),
             mounting=parse_mounting(cfg.get("mounting")),
+            listen_address=(
+                str(cfg["listen_address"]).strip() if cfg.get("listen_address") else None
+            ),
+            port=int(cfg["port"]) if cfg.get("port") else None,
+            peer_address=(str(cfg["peer_address"]).strip() if cfg.get("peer_address") else None),
+            key_env=str(cfg.get("key_env") or "LAWNBERRY_CONTROLLER_LINK_KEY"),
         )
 
 
@@ -392,6 +562,8 @@ class BNO085Driver(HardwareDriver):
             return _RvcSource(str(cfg.device), cfg.baud, cfg.mounting)
         if cfg.transport == "lsm9ds1-i2c":
             return _Lsm9ds1Source(cfg, yaw_starts=self._yaw_starts)
+        if cfg.transport == "remote-udp":
+            return _RemoteUdpSource(cfg)
         return _ShtpSource(cfg)
 
     def _close_source(self) -> None:
@@ -457,6 +629,9 @@ class BNO085Driver(HardwareDriver):
             "rejected_frames": self.rejected_frames,
             "reopens": self.reopens,
         }
+        if cfg is not None and cfg.transport == "remote-udp":
+            remote = getattr(self._source, "status", None)
+            base["stream"] = remote() if callable(remote) else None
         if _sim():
             return {**base, "source": "simulated", "detail": "simulated orientation", "age_s": 0.0}
         sample, age = self._fresh()
