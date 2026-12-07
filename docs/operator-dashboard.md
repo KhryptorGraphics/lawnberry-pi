@@ -110,9 +110,18 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
   at once. "Spring to neutral on release" is on by default; Escape sends the focused lever to
   neutral. A refusal is shown beside the control that was refused.
 - **Blade confirm**. Engaging asks for confirmation that people, pets and obstacles are clear.
-  Disengaging never asks. This is the dashboard side of the constitution's operator-attestation
-  gate; its wording and what is logged are an open owner decision (register D-05), and whether the
-  backend enforces it is checked in `tractor-acceptance-criteria.md`, section 6.
+  Disengaging never asks.
+- **Attest area clear** (owner ruling R17, under the blade button). The backend's operator
+  attestation gate: blade-on and every autonomous start (a mission start or resume, the AI loop, a
+  Thor plan run) are refused until the operator attests. The button fetches the sentence from
+  `GET /api/v2/tractor/attest` (the page holds no copy of the wording), shows it with the clear
+  distance N, asks the operator to type N and posts both to `POST /api/v2/tractor/attest`; a
+  refusal is shown in the backend's words. The card says whether an attestation is in force, how
+  many seconds it has left (60 s unused) or which run holds it; an E-stop or a revoke voids it. The
+  `attested` row in the interlock list and the blade's unmet list say why it is missing. Open: the
+  owner has not given N (`config/limits.yaml` `attestation_clear_distance_m: null`), so the button
+  answers "attestation distance not set" and the blade stays refused. Attest on this page, then
+  start a mission within 60 s. See `tractor-acceptance-criteria.md`, section 6.
 - **Locks on the page**. Levers, throttle and blade-on are disabled when there is no state, the
   platform is disabled, telemetry is stale, the E-stop is latched, or the mower is not authorised.
   The backend enforces the last of these too: without authorisation it refuses a lever command

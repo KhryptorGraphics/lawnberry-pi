@@ -87,8 +87,15 @@ class FakeNav:
         s.timestamp = datetime.now(UTC)
 
     async def drive_caller_leg(
-        self, waypoint, should_continue, *, blade_allowed=True, source="caller_leg"
+        self,
+        waypoint,
+        should_continue,
+        *,
+        blade_allowed=True,
+        source="caller_leg",
+        run_alive=None,
     ):
+        self.run_alive = run_alive  # how long the follower's run holds an attestation (R17)
         self.calls.append((waypoint, should_continue))
         self.sources.append(source)
         if self.refuse is not None:

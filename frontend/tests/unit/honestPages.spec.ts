@@ -247,7 +247,7 @@ describe('mission reasons', () => {
   beforeEach(() => setActivePinia(createPinia()))
   it('every MissionReason the backend defines has plain words; an unknown one is never shown raw', () => {
     // backend/src/models/mission.py MissionReason, 2026-11-22.
-    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'error']
+    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'attestation_required', 'error']
     expect([...MISSION_REASONS].sort()).toEqual([...backendEnum].sort())
     for (const reason of backendEnum) {
       const words = missionReasonWords(reason)

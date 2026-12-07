@@ -213,7 +213,21 @@ class MissionService:
         blocker = self.nav_service.mission_path_blocker(mission, index)
         if blocker:
             return MissionRefused(MissionReason.GEOFENCE, f"Cannot {verb}: {blocker}.")
+        # Last, so the operator attests once everything else is ready: it lapses in 60 s (R17).
+        unattested = self.nav_service.attestation_blocker()
+        if unattested:
+            return MissionRefused(
+                MissionReason.ATTESTATION_REQUIRED, f"Cannot {verb}: {unattested}."
+            )
         return None
+
+    def _take_attestation(self, mission_id: str) -> None:
+        """The start takes the operator's attestation (R17); the run holds it until its task
+        ends. Right after ``_launch``, with no ``await`` since ``_drive_refusal`` passed."""
+        task = self.mission_tasks[mission_id]
+        self.nav_service.claim_attestation(
+            "mission", lambda: not task.done(), mission_id=mission_id, source="mission"
+        )
 
     @staticmethod
     def _battery_blocker() -> str | None:
@@ -270,6 +284,7 @@ class MissionService:
             mission_id=mission.id, status="running", current_waypoint_index=0
         )
         self._launch(mission)
+        self._take_attestation(mission.id)
         self._notify("started", mission.id)
 
     def _launch(self, mission: Mission, **resume: object) -> None:
@@ -393,6 +408,7 @@ class MissionService:
 
         # Continue at the saved waypoint, blade off until the mower is back on it.
         self._launch(mission, start_index=resume_index, blade_off_until_start=True)
+        self._take_attestation(mission_id)
         self._notify("resumed", mission_id)
 
     def _save_waypoint(self, status: MissionStatus) -> None:

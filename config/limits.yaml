@@ -16,6 +16,14 @@ watchdog_timeout_ms: 1000
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
+# Operator attestation (owner ruling R17, decision brief D-05). Before the blade engages or an
+# autonomous run starts the operator confirms, on the Manual Control page: "I confirm nobody is
+# on the seat, and nobody is within N m of the mower or in line with the deck discharge. I can
+# see the mower and reach the E-STOP control." N is this value in metres. One attestation is
+# good for one blade engagement or one autonomous start, and is void after an E-stop, a revoke
+# or 60 s unused. null until the owner gives N: no attestation can be given, so blade-on and
+# every autonomous start are refused ("attestation distance not set").
+attestation_clear_distance_m: null
 # Mission: seconds without heading or position before it safe-stops and pauses.
 # Counted as the time lost inside the last fix_loss_window_s, so a fix that
 # flaps faster than this still pauses.

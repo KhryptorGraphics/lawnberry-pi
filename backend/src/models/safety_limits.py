@@ -196,6 +196,10 @@ class SafetyLimits(BaseModel):
     # safe-stops and pauses. It never resumes by itself.
     sensor_loss_grace_s: float = Field(default=2.0, ge=0.0, le=10.0)
     obstacle_stop: ObstacleStopLimits = Field(default_factory=ObstacleStopLimits)
+    # Owner ruling R17 (decision brief D-05): the clear distance N, in metres, the operator
+    # attests before the blade engages or an autonomous run starts. None (null) until the owner
+    # gives N: no attestation can be given, so both stay refused (services/tractor_attestation).
+    attestation_clear_distance_m: float | None = _opt(gt=0, le=100.0)
 
     # ---- navigation keys: validated here, defaulted where they are read --------------------
     heading_max_age_s: float | None = _opt(gt=0, le=10.0)

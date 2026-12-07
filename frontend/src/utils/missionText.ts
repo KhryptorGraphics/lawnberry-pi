@@ -42,6 +42,7 @@ export const MISSION_REASONS = [
   'geofence',
   'resume_refused',
   'invalid_state',
+  'attestation_required',
   'error',
 ] as const
 export type MissionReason = (typeof MISSION_REASONS)[number]
@@ -54,6 +55,7 @@ export const MISSION_REASON_WORDS: Record<MissionReason, string> = {
   geofence: 'Stopped by the boundary check',
   resume_refused: 'The last resume was refused, so the mission stays paused',
   invalid_state: 'Not allowed in this state',
+  attestation_required: 'The operator has not attested that the area is clear',
   error: 'An error stopped it',
 }
 

@@ -70,6 +70,7 @@ def test_interlock_list_names_what_the_service_enforces():
         "servo_bus",
         "actuation_verified",
         "blade_permit",
+        "attested",
     }
     for item in items.values():
         assert item.label and item.detail

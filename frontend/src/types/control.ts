@@ -118,6 +118,41 @@ export interface TractorState {
   stop_unconfirmed?: boolean
   /** The outputs that are not confirmed safe, e.g. ["left_lever"]. */
   stop_unconfirmed_for?: string[]
+  /** Operator attestation (R17): one is in force. Absent on an older backend. */
+  attested?: boolean
+  /** Seconds left on one nothing has used yet; null once a use holds it, or with none. */
+  attestation_expires_in_s?: number | null
+  /** The clear distance N it attests, in metres; null with none. */
+  attestation_distance_m?: number | null
+  /** What holds it: blade, mission, ai, caller_leg; null while nothing has used it. */
+  attestation_in_use_by?: string | null
+}
+
+// GET /tractor/attest (owner ruling R17): the sentence the operator confirms, null while the
+// clear distance N is not set (`cannot_attest` then says so), and the attestation in force.
+export interface AttestationInfo {
+  sentence: string | null
+  wording_version: number
+  required_distance_m: number | null
+  valid_for_s: number
+  /** Why no attestation can be given now (distance not set, E-stop, disabled); null when one can. */
+  cannot_attest: string | null
+  armed: boolean
+  attested: boolean
+  attestation_expires_in_s: number | null
+  attestation_distance_m: number | null
+  attestation_in_use_by: string | null
+  detail: string
+}
+
+// POST /tractor/attest answered 200. A refusal is HTTP 409 (503 while disabled) with `detail`.
+export interface AttestationAccepted {
+  status: 'attested'
+  attestation_id: number
+  distance_m: number
+  wording_version: number
+  expires_in_s: number
+  detail: string
 }
 
 // POST /tractor/{left-lever,right-lever,throttle,blade,stop-engine,emergency-stop,

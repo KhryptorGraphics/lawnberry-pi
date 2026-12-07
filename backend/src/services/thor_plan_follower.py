@@ -441,8 +441,13 @@ class ThorPlanFollower:
             blade,
         )
         try:
+            # One operator attestation (R17) covers this follower's run, leg after leg, until
+            # it stands down (``_driving`` goes false once neutral and blade off are confirmed).
             refused = await self._nav.drive_caller_leg(
-                leg, self._make_gate(plan_id, index, waypoint), source=_SOURCE
+                leg,
+                self._make_gate(plan_id, index, waypoint),
+                source=_SOURCE,
+                run_alive=lambda: self._driving,
             )
         finally:
             self.state = FollowerState.IDLE

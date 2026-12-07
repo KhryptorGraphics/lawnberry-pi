@@ -297,6 +297,7 @@
               {{ refusal.blade }}
             </p>
           </div>
+          <AttestationControl :state="state" @attested="tractor.fetchState().catch(() => undefined)" />
         </div>
       </section>
 
@@ -398,6 +399,7 @@ import PositionTrust from '@/components/ui/PositionTrust.vue'
 import StopUnconfirmedBanner from '@/components/tractor/StopUnconfirmedBanner.vue'
 import StarterHold from '@/components/tractor/StarterHold.vue'
 import LeverSlider from '@/components/tractor/LeverSlider.vue'
+import AttestationControl from '@/components/tractor/AttestationControl.vue'
 import InterlockList from '@/components/tractor/InterlockList.vue'
 
 const tractor = useTractorStore()

@@ -133,6 +133,13 @@ class TractorState(BaseModel):
     tilt_protection_active: bool = False  # same value as tilt.tilt_protection_active
     # Filled by TractorControlService.get_state(); empty on a bare model.
     interlocks: list[TractorInterlock] = Field(default_factory=list)
+    # Operator attestation (R17, services/tractor_attestation.py), filled by get_state(): one
+    # is in force; how long one nothing has taken yet has left; its clear distance; what took
+    # it (blade, mission, ai, caller_leg). Null while there is none.
+    attested: bool = False
+    attestation_expires_in_s: float | None = None
+    attestation_distance_m: float | None = None
+    attestation_in_use_by: str | None = None
 
     last_updated: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
