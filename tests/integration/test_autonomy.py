@@ -57,7 +57,11 @@ async def _data_dir(tmp_path, monkeypatch):
     await nav.update_navigation_state(
         SensorData(
             gps=GpsReading(
-                latitude=0.00015, longitude=0.00015, accuracy=0.02, rtk_status="RTK_FIXED"
+                latitude=0.00015,
+                longitude=0.00015,
+                accuracy=0.02,
+                rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
             ),
             imu=ImuReading(yaw=0.0),
         )

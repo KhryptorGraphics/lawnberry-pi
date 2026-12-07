@@ -44,6 +44,8 @@ def rig(monkeypatch, tmp_path):
             longitude=LON0 + clock.e / (M_PER_DEG * math.cos(math.radians(LAT0))),
             accuracy=accuracy,
             rtk_status=quality,
+            # An RTK fix carries the age of its corrections (R12 refuses one without).
+            correction_age_s=1.0 if quality in ("RTK_FIXED", "RTK_FLOAT") else None,
             timestamp=stamp,
         )
         imu_reading = None if imu is None else imu.model_copy(update={"timestamp": stamp})

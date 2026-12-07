@@ -33,10 +33,10 @@ M_LAT = math.pi / 180.0 * 6_371_000.0
 M_LON = M_LAT * math.cos(math.radians(LAT0))
 EPOCH = datetime(2026, 11, 23, tzinfo=UTC)
 VMAX, TRACK = 0.8, 1.0  # m/s at lever 1.0 (NavigationService.max_speed); wheel track, m
-_GPS = {  # gps_mode -> (rtk_status, accuracy, accuracy_source)
-    "fixed": ("RTK_FIXED", 0.03, "assumed_rtk"),
-    "float": ("RTK_FLOAT", 0.2, "assumed_rtk"),
-    "single": ("GPS_FIX", None, "unknown"),
+_GPS = {  # gps_mode -> (rtk_status, accuracy, accuracy_source, correction_age_s)
+    "fixed": ("RTK_FIXED", 0.03, "assumed_rtk", 1.0),  # a receiver on live corrections: ~1 s
+    "float": ("RTK_FLOAT", 0.2, "assumed_rtk", 1.0),
+    "single": ("GPS_FIX", None, "unknown", None),  # no corrections, so no age
 }
 
 
@@ -120,13 +120,14 @@ class Plant:
         if mode in ("nmea_fixed", "nmea_nofix"):
             gps = self.nmea_reading(lat, lon, 4 if mode == "nmea_fixed" else 0)
         elif mode in _GPS:
-            rtk, accuracy, source = _GPS[mode]
+            rtk, accuracy, source, correction_age = _GPS[mode]
             gps = GpsReading(
                 latitude=lat,
                 longitude=lon,
                 accuracy=accuracy,
                 accuracy_source=source,
                 rtk_status=rtk,
+                correction_age_s=correction_age,
                 timestamp=stamp,
             )
         elif mode == "nofix":  # what nmea_feed publishes for GGA quality 0
@@ -157,7 +158,8 @@ class Plant:
         if quality:
             la = dm(lat, 2) + "," + ("N" if lat >= 0 else "S")
             lo = dm(lon, 3) + "," + ("E" if lon >= 0 else "W")
-            gga = f"$GNGGA,{utc},{la},{lo},{quality},24,0.6,10.0,M,0.0,M,,"
+            # Field 13 is the age of the corrections, 14 the base station: an RTK fix has both.
+            gga = f"$GNGGA,{utc},{la},{lo},{quality},24,0.6,10.0,M,0.0,M,1.0,0000"
             rmc = f"$GNRMC,{utc},A,{la},{lo},0.0,0.0,231126,,,A"
         else:
             gga = f"$GNGGA,{utc},,,,,0,00,99.99,,,,,,"

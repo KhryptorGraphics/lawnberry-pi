@@ -88,6 +88,7 @@ class Mower:
                 longitude=lon,
                 accuracy=self.accuracy,
                 rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
                 timestamp=stamp,
             )
             if self.gps
