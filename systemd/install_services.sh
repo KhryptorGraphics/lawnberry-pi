@@ -67,10 +67,13 @@ INSTALL_UNITS=(
 #    fallback helper. Their files and the networkd drop-ins are the record, not an install set.
 #  - the Orange Pi's netpanel-*.service and the Alta's halow-client/halow-watchdog/halow-overlay
 #    (hardware/halow/): other boards, other installers (panels/netpanel, hardware/halow/alta-pi).
+#  - lawnberry-imu.service: runs on the Libre Alta, which owns the Sense HAT; the Pi reads the
+#    stream it sends over the direct Ethernet link (docs/imu-on-the-alta.md).
 NOT_INSTALLED_UNITS=(
   halow-link-watch.service
   halow-link-watch.timer
   lawnberry-controller-agent.service
+  lawnberry-imu.service
 )
 # Scripts that root-run units execute, "<source in this repository>:<name under /usr/local/sbin>".
 # Each is copied there as root:root 0755 on every run (a re-run replaces the copy) and the unit

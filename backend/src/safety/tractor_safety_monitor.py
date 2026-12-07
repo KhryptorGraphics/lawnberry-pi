@@ -138,13 +138,17 @@ class TractorSafetyMonitor:
         self._stale_after_s = max(1.0, 5 * poll_interval_s)
         self._clock: Callable[[], float] = time.monotonic
         self._warned_no_tilt = False
+        self._had_reading = False  # a reading was seen: its loss is a state change, not silence
+        self._lost = False  # the last cycle had no reading: the monitor vouches for nothing
         tractor.tilt_limit_deg = self._threshold
         tractor.tilt_provider = self.tilt_status
 
     def tilt_status(self) -> TiltStatus:
         """Roll/pitch with their source; unavailable (null) unless a reading is fresh."""
         age = self._clock() - self._reading_at
-        if self._reading is None or age > self._stale_after_s:
+        # A cycle that returned no reading ends the voucher at once, not after the grace
+        # window: the grace exists for a monitor that stopped calling, not for a dead sensor.
+        if self._lost or self._reading is None or age > self._stale_after_s:
             return TiltStatus(limit_deg=self._threshold, detail=TILT_NOT_READING)
         return TiltStatus(
             source=TiltSource.SIMULATED if is_simulation_mode() else TiltSource.REAL,
@@ -195,6 +199,28 @@ class TractorSafetyMonitor:
             except TimeoutError:
                 pass
 
+    async def _imu_lost(self) -> None:
+        """A reading became no reading while the platform is enabled: revoke, stop, no latch.
+
+        An IMU that stops is not evidence of a rollover, so the E-stop is not latched: the
+        machine may be recovered and re-authorised. What it must not do is keep cutting or
+        driving on the last command (owner ruling R29), and the ``imu_reading`` gate keeps
+        motion, throttle and the blade refused until a reading returns.
+        """
+        if not self._had_reading:
+            return
+        self._had_reading = False
+        if not self._tractor.enabled:
+            return
+        logger.warning(
+            "IMU reading lost: revoking authorisation and stopping (blade off, levers "
+            "neutral, mission paused). Not an E-stop: re-authorise once the IMU reads again."
+        )
+        try:
+            await self._tractor.revoke_and_stop(source="safety_monitor", why="imu_lost")
+        except Exception:
+            logger.exception("IMU loss: revoke and stop failed")
+
     async def _check_tilt(self) -> None:
         reading = await self._imu_reader()
         if reading is not None and not all(math.isfinite(v) for v in reading):
@@ -206,7 +232,11 @@ class TractorSafetyMonitor:
                     "Tilt sensor is not reading: tilt protection is INACTIVE. "
                     "The blade will not be dropped on a rollover."
                 )
+            self._lost = True
+            await self._imu_lost()
             return
+        self._had_reading = True
+        self._lost = False
         roll_deg, pitch_deg = reading
         self._reading, self._reading_at = (roll_deg, pitch_deg), self._clock()
         triggered = self._triggers.trigger_tilt(roll_deg, pitch_deg, self._threshold)

@@ -609,10 +609,18 @@ async def test_tractor_state_reports_real_tilt_from_the_driver(real, monkeypatch
     assert await tsm._default_imu_reader() is None
 
 
-def test_the_shipped_config_names_the_sense_hat_at_its_own_address():
+def test_the_shipped_config_names_the_sense_hat_over_the_link():
+    """WP2: the HAT is on the Alta, so the shipped Pi config reads its stream, not a local
+    chip at 0x6A, and carries no address of a chip that is no longer on this board."""
     cfg = load_imu_config("config")
     assert cfg["type"] == "LSM9DS1"
     imu = ImuConfig.from_dict(cfg)
-    assert (imu.transport, imu.i2c_bus, imu.i2c_address) == ("lsm9ds1-i2c", 1, 0x6A)
+    assert imu.transport == "remote-udp"
+    assert (imu.listen_address, imu.port, imu.peer_address) == (
+        "10.73.56.1",
+        47801,
+        "10.73.56.2",
+    )
+    assert imu.key_env == "LAWNBERRY_CONTROLLER_LINK_KEY"  # a name, never the key
     assert imu.device is None  # no serial port is opened, the GPS port least of all
     assert parse_mounting(cfg.get("mounting")) == IDENTITY

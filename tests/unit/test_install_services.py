@@ -35,10 +35,11 @@ NOT_INSTALLED = {
     "halow-link-watch.service",
     "halow-link-watch.timer",
     "lawnberry-controller-agent.service",
+    "lawnberry-imu.service",
 }
 NEVER_INSTALLED = LEGACY_UNITS | NOT_INSTALLED
 # Units that run on another host with their own account and layout: not templates.
-OTHER_HOST_UNITS = {"lawnberry-controller-agent.service"}
+OTHER_HOST_UNITS = {"lawnberry-controller-agent.service", "lawnberry-imu.service"}
 AUTH_ON = "OPERATOR_AUTH_REQUIRED=1\n"
 REPO_UNIT_FILES = sorted(p.name for p in SYSTEMD.iterdir() if p.suffix in {".service", ".timer"})
 

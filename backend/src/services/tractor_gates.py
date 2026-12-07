@@ -33,6 +33,10 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     st = svc._state
     tilt = svc.tilt_status()
     stops = clear_blockers()  # the same set clear_emergency_stop() reads
+    # A fresh IMU reading is what "tilt protection active" means: tilt_status only reports
+    # active with a reading younger than its stale limit, so this is also the gate's met state.
+    imu_fresh = tilt.tilt_protection_active
+    imu_monitored = svc.tilt_provider is not None
     tilt_tripped = "tilt_detected" in stops
     held = ["clear_emergency", "authorize"]  # refused under a stop-class interlock
     rest_left = svc._rest_remaining()
@@ -184,6 +188,23 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             active=tilt_tripped or tilt.tilt_protection_active,
             inactive=tilt.detail or TILT_NOT_READING,
             unmet_detail="tilt limit exceeded: the E-stop is latched and cannot be cleared",
+        ),
+        # An IMU that stops reading is not a rollover (no E-stop, ruling R29), and it is not
+        # nothing either: without it the blade is dropped, motion and throttle are revoked and
+        # authorisation stops until it reads again (tractor_safety_monitor._imu_lost does the
+        # revoke; this gate keeps every non-safe command refused until the reading returns).
+        gate(
+            "imu_reading",
+            "IMU reading fresh",
+            imu_fresh,
+            ["blade_on", "levers", "throttle", "authorize"],
+            "the IMU is reading",
+            "imu_not_reading",
+            active=imu_monitored or imu_fresh,
+            inactive=tilt.detail or TILT_NOT_READING,
+            unmet_detail="the IMU is not reading: blade-on, motion beyond neutral, throttle "
+            "above idle and authorise are refused until a reading returns (neutral, idle and "
+            "blade-off are always accepted)",
         ),
         # After an E-stop clear the tilt monitor could not vouch for (no fresh
         # reading, or a reading over the limit): the drive is free for recovery,

@@ -10,19 +10,23 @@ gps:
   uart_device: /dev/ttyAMA0
   baudrate: 115200
 imu:
-  # The Raspberry Pi Sense HAT fitted to the Pi 5 (2026-12-04): its LSM9DS1 accelerometer and
-  # gyroscope at I2C 0x6A on bus 1. The HAT's ID EEPROM loads the rpi-sense overlay, which turns
-  # I2C1 on although config.txt has dtparam=i2c_arm=off. See docs/imu-bno085.md, "Sense HAT".
+  # The Sense HAT sits on the Libre Alta's header, and the Alta streams its LSM9DS1 to the Pi
+  # over the direct Ethernet link: one datagram per 20 ms, authenticated with the controller
+  # link key (alta_imu/stream.py builds it, this driver reads it). docs/imu-on-the-alta.md.
   type: LSM9DS1
-  # transport: lsm9ds1-i2c (Sense HAT; smbus2, already a dependency)
+  # transport: remote-udp  (the Alta's Sense HAT over the controller link; this file's default)
+  #          | lsm9ds1-i2c (a Sense HAT on this board's I2C bus; smbus2)
   #          | uart-shtp   (BNO085, SH-2 over UART at 3 Mbaud; needs the adafruit_bno08x library)
   #          | uart-rvc    (BNO085 UART-RVC mode, 115200 baud; no library needed)
   #          | i2c         (BNO085, SH-2 over I2C 0x4A/0x4B)
-  # The BNO085 on UART4 (/dev/ttyAMA4) is the alternative; it has never been read.
-  transport: lsm9ds1-i2c
-  i2c_bus: 1
-  i2c_address: 0x6A
-  stale_after_s: 0.5     # a sample older than this is not a reading
+  transport: remote-udp
+  listen_address: 10.73.56.1   # this board on the controller link
+  port: 47801                 # the IMU stream's port (the heartbeat is 47800, detections 47802)
+  peer_address: 10.73.56.2     # the Alta; frames from any other address are dropped
+  key_env: LAWNBERRY_CONTROLLER_LINK_KEY   # 64 hex characters, never in this file
+  # 0.2 s, not the 0.5 s a local chip allowed: the stream arrives every 20 ms, and the tilt
+  # cutoff's budget is 200 ms (docs/imu-on-the-alta.md).
+  stale_after_s: 0.2     # a sample older than this is not a reading
   # Which sensor axis points along each mower axis (x forward, y left, z up).
   # UNVERIFIED: identity is a placeholder until the HAT is on the mower and the owner tilts it.
   mounting: { x: "+x", y: "+y", z: "+z" }

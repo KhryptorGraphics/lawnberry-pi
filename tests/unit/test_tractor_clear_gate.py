@@ -77,16 +77,21 @@ async def test_a_clear_with_the_tilt_sensor_gone_keeps_the_blade_off():
     latch_estop("operator")
 
     clear = await svc.clear_emergency()
-    svc.authorize()
+    authorized = svc.authorize()
     blade = await svc.engage_blade(True, source="operator")
 
     assert clear["status"] == "ok" and clear["cleared"] == ["emergency_stop"]
     assert "tilt reading unavailable" in clear["blade_hold"]
-    assert svc.state.emergency_stop_active is False, "recovery may need to move: drive is free"
-    assert blade["status"] == "rejected" and "blade held off" in blade["reason"]
-    assert (await svc.set_levers(0.3, 0.3, source="operator"))["status"] == "ok"
-    gate = {i.id: i for i in svc.get_state().interlocks}["tilt_verified"]
-    assert gate.state == "unmet" and gate.blocks == ["blade_on"]
+    assert svc.state.emergency_stop_active is False, "the clear itself is never blocked"
+    # An IMU that stops is not a rollover: no E-stop (above), but no command either until it
+    # reads again (owner ruling R29): authorise, motion and the blade are all refused.
+    assert authorized["status"] == "rejected" and "imu" in authorized["reason"].lower()
+    assert blade["status"] == "rejected"  # refused: the authorise it needs was refused
+    assert (await svc.set_levers(0.3, 0.3, source="operator"))["status"] == "rejected"
+    gates = {i.id: i for i in svc.get_state().interlocks}
+    assert gates["imu_reading"].state == "unmet"
+    assert gates["imu_reading"].blocks == ["blade_on", "levers", "throttle", "authorize"]
+    assert gates["tilt_verified"].state == "unmet" and gates["tilt_verified"].blocks == ["blade_on"]
 
     imu.available = True  # the sensor returns, level: a second clear releases the blade
     await asyncio.sleep(0.05)

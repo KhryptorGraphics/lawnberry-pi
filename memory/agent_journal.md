@@ -996,7 +996,7 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
   (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
   a gap: the yaw needs a still second to return (STATUS.md).
-capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+pture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
   verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
   capture holds and how to read one before touching a board.
 R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
@@ -1313,3 +1313,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   now`, so a conditional request across a second boundary never got a 304. An unsaved profile now dates from
   process start (`_UNSAVED_PROFILE_SINCE`); a new test moves the clock and fails on the old code.
 
+- The Sense HAT moved to the Alta and the Pi now reads it over the Ethernet link:
+  `alta_imu/` owns the chip (sampler moved out of the panel, a copy of the backend's
+  TiltFilter with a parity test, a 50 Hz authenticated datagram, an HTTP-over-Unix-socket
+  API), `panels/altapanel/` asks it over `/run/lawnberry-imu/api.sock`, and the Pi's
+  `BNO085Driver` gained `transport: remote-udp`. The panel's JSON writer now refuses
+  non-finite floats (`allow_nan=False`) and its IMU tab says "data unavailable" instead
+  of rendering nothing; the earlier NaN hypothesis did not reproduce on a fresh instance.
+  An IMU that stops reading revokes and stops without latching the E-stop (R29), and the
+  new `imu_reading` gate keeps blade, motion, throttle and authorise refused until it
+  returns. The Sense HAT's four Pi pins, and the conflicts that listed them, are gone.
+- WP2e proven on the bench: the Pi reads the Alta's Sense HAT over the direct link (`source: real`,
+  age 19 ms), and with the Alta's unit stopped it reads `unavailable` with "no datagram from the
+  Alta IMU node" instead of a stale sample at age 0. `heading_reference` changes with the sender's
+  boot id, so a restart is a new heading session.
+- The IMU status endpoint used to answer `last_read_age_s: 0.0, running: true` no matter what; it
+  now reports the driver's own account. Found because the loss test showed age 0.0 with no reading.

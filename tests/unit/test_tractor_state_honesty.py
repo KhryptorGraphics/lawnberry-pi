@@ -64,6 +64,7 @@ def test_interlock_list_names_what_the_service_enforces():
         "engine_running",
         "not_reversing",
         "tilt",
+        "imu_reading",
         "tilt_verified",
         "stop_confirmed",
         "relay_pins",

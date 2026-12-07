@@ -76,6 +76,9 @@ def _neutral(svc: TractorControlService) -> set[tuple[int, int]]:
 
 
 async def _drive(svc: TractorControlService) -> None:
+    # The monitor's first cycle records the level reading the imu_reading gate needs; without it
+    # (a few tens of ms) authorise and every motion are refused, which is its own case.
+    await asyncio.sleep(0.06)
     svc.authorize()
     svc.state.engine = tractor_module.EngineState.RUNNING
     assert (await svc.set_levers(0.5, 0.5))["status"] == "ok"
@@ -349,19 +352,23 @@ def test_restore_does_not_rewrap_the_stored_reason(tmp_path, monkeypatch):
 
 
 def _quiet_monitor(monkeypatch):
-    """The SIM IMU spikes past the tilt limit every 50 reads; keep it out of these tests."""
+    """A level IMU reading, not the SIM generator (which spikes past the tilt limit every 50 reads).
+
+    These tests are about the stop path. A monitor that never reads would also hold the
+    ``imu_reading`` gate (no reading, no authorisation), which is its own test.
+    """
     from backend.src.safety import tractor_safety_monitor
 
     real = tractor_safety_monitor.TractorSafetyMonitor
 
-    async def no_imu():
-        return None
+    async def level_imu():
+        return 0.0, 0.0
 
     # start_tractor_safety (called from the lifespan) builds the monitor from its own module.
     monkeypatch.setattr(
         tractor_safety_monitor,
         "TractorSafetyMonitor",
-        lambda *a, **k: real(*a, imu_reader=no_imu, **k),
+        lambda *a, **k: real(*a, imu_reader=level_imu, **k),
     )
 
 
