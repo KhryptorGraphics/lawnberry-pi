@@ -82,3 +82,8 @@ Features gated on these are shown as "not decided" / "not fitted"; nothing guess
   (`plan/2026-11-22-alignment/04-backend-removed-surface.md`, section 7). What replaces the check
   (the lever chokepoint's ToF obstacle guard alone, or the ToF readings in the AI check) and what
   the model's three inputs carry is an owner and training decision.
+- After a reader stall or a reopened bus, the Sense HAT's yaw comes back only once the gyro
+  offset is learned again, which needs a still second; whether an idling engine allows one is
+  not measured. Until then there is no `yaw_relative`, so no fused heading and no pivot by the
+  IMU. Keeping the learned offset across a short gap would bring the yaw back at once (under
+  its new reference); not done.

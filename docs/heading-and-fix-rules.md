@@ -94,7 +94,10 @@ course and IMU yaw. Until then `imu_fused` is not used. Set it to `1` or `-1` on
 been checked on the mower.
 
 The offset is dropped when the IMU may have restarted: samples stop for `heading_imu_gap_s`,
-the reference string changes, or the yaw jumps faster than a mower can turn. It ages (the
+the reference string changes, or the yaw jumps faster than a mower can turn. The Sense HAT
+driver names each restart of its yaw (`filter_restart_<n>`): after a short stall its yaw
+comes back from a new zero well within `heading_imu_gap_s`, and as a jump no faster than a
+turn, so neither of the other two checks would see it. It ages (the
 reported uncertainty grows with the assumed gyro drift, `heading_imu_drift_deg_per_min`,
 6°/min) and expires after `heading_offset_max_age_s` (60 s) without a course refresh,
 standing or driving alike. Review 4 (`sim6_drift.py`) ran 1–6°/min of gyro drift: at 300 s

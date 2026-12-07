@@ -102,7 +102,9 @@ class ImuReading(BaseModel):
     # BNO085's is relative to power-up, or magnetic and unverified) goes here,
     # with what it is relative to, so nothing can steer by it as a heading.
     yaw_relative: float | None = None
-    heading_reference: str | None = None  # "power_on" | "magnetic_unverified" | "simulated"
+    # "power_on" | "filter_restart_<n>" (the LSM9DS1's yaw started again from a new zero)
+    # | "magnetic_unverified" | "simulated"
+    heading_reference: str | None = None
     age_s: float | None = None  # seconds since the sample was read from the sensor
 
 

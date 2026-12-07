@@ -185,3 +185,20 @@ enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout fe
 
 Issue #15 is closed with this evidence. Still not done in step 2.3: no tag, and
 `install_services.sh` was not run.
+
+### The Sense HAT's yaw after a stall (review finding, fixed)
+
+The LSM9DS1 filter starts again after any gap of more than 0.1 s between samples (and a
+reopened bus builds a new one): the gyro offset is learned anew and the yaw counts from a new
+zero. The driver kept calling that yaw `power_on`, and it reached the heading estimator about
+1.5 s after the last sample: inside the 2 s silence limit, and a jump of at most 180 deg over
+that time passes the 180 deg/s turn-rate limit. The estimator took the restart for a turn.
+
+| Step | Result |
+|---|---|
+| Reproduced, unfixed `main` (`6975794`), SIM, the real `_Lsm9ds1Source` on a fake bus into `HeadingEstimator` | 6 s north, then a 90 deg clockwise pivot: fused heading 90.7 deg. A 0.5 s stall with the mower standing still: **fused heading 0.0 deg, reported valid**, the mower facing 90 deg. |
+| Fix | every start of the yaw gets its own `heading_reference`: `power_on` for the driver's first, then `filter_restart_<n>` after each filter restart or reopened bus (the count is the driver's, so it survives a reopen). The estimator's existing reference check drops the offset. |
+| Tests | `tests/unit/test_lsm9ds1.py`: the stall scenario through `HeadingEstimator` (no valid heading after the restart, reason "reference changed"), a reopened bus gives a new reference, the filter counts its restarts. All three fail on `6975794` and pass with the fix. |
+
+Not changed: the offset is still cleared on a gap, so after a stall the yaw needs a still
+second to return (`STATUS.md`, "Found, not fixed").

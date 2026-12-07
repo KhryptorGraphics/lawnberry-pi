@@ -990,3 +990,9 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   anything but `fully_calibrated`, the HAT's learned gyro offset included), unlike the
   dashboard's. Nothing calls it (GitNexus impact: no callers; text search: only its
   definition), so it was left alone.
+- Review finding, fixed: the LSM9DS1 filter restarts its yaw after a >0.1 s gap (and a reopened
+  bus builds a new filter), but the label stayed `power_on`; the restart reached the heading
+  estimator inside its 2 s silence and 180 deg/s jump limits and was fused as a turn (SIM:
+  0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
+  (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
+  a gap: the yaw needs a still second to return (STATUS.md).
