@@ -50,10 +50,12 @@ def test_the_earlier_placeholder_assignment_fails_the_check(checker, hardware):
     assert conflicts[5][0] == "spec/hardware.yaml: HaLow card RESET"
 
 
-def test_the_shipped_config_claims_no_gpio_and_lists_both_relays_unassigned(checker, hardware):
+def test_the_shipped_config_assigns_the_owners_pins_without_a_conflict(checker, hardware):
+    """R23: PTO on GPIO 26 and the engine kill on GPIO 20; nothing is unassigned."""
     tractor = checker._load_yaml(checker.TRACTOR_YAML)
     assert checker.remaining_gpio_conflicts(hardware, tractor) == {}
-    assert checker.unassigned_relays(tractor) == ["starter", "blade_pto"]
+    assert checker.unassigned_relays(tractor) == []
+    assert set(tractor["relays"]) == {"blade_pto", "engine_kill"}
 
 
 PIN_32 = {32: ["spec/hardware.yaml: ToF Right Interrupt", "spec/hardware.yaml: BNO085 TX"]}
