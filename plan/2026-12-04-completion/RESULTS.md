@@ -413,3 +413,14 @@ a transcript or this file.
 | Updated `halow_link_watch.sh` on the Pi 5 (`HALOW_WATCH_DRY_RUN=1`, state in `/tmp`) | associated, the ping bound to `halow0` to `192.168.1.61` answered, `down` = 0 |
 | Live differences found and followed | Pi 5 `wpa_supplicant-halow0.conf` has one network block (the plan assumed two); Pi 5 `halow-txcap` reads `HALOW_TX_DBM` (26 dBm) where the repository's copy forced 27 dBm; the Alta's overlay is the WM1302 `halow-wm1302.dts` (the repository carried the Heltec one), its supplicant is `halow-client`/`halow-watchdog` (the repository carried `halow-link.sh`), and it has no `/etc/default/halow-routing` |
 | Not verified | `halow-routing.pi5` was run from `/tmp`; it is not installed in `/etc/default/` on the Pi 5, and the installed `halow-*.sh` copies are still the old ones (WP12 deploys). Nothing was changed on the Alta or the Orange Pi |
+### WP2e: the IMU, end to end on the bench, 2026-12-07
+
+| Step | Result |
+|---|---|
+| Alta sampler | `lawnberry-imu` active; `/status` reports `state: running`, all four sensors present, bus `/dev/i2c-1` |
+| Alta stream | `stream.sent` rising, `dropped: 0`, peer `10.73.56.1:47801` |
+| Af the Pi | `tcpdump -ni eth0 'udp port 47801'` → 80-byte datagrams from `10.73.56.2`, 50 Hz |
+| Pi backend (branch `complete/wp2-altanu-imu`) | `/api/v2/sensors/imu/status` → `source: real`, `age_s: 0.019`, roll −3.49°, pitch 0.74°, `heading_reference: alta_55951c60_0` |
+| IMU loss | the Alta's unit stopped for ~4 s: the endpoint read `source: unavailable`, `detail: no datagram from the Alta IMU node`, `stream: {accepted: 0, peer 10.73.56.2}` — no stale reading was served, and no 0.0 age |
+| Recovery | unit restarted: back to `source: real` within 4 s, with a **new** `heading_reference` (`alta_55951c60_0`) — a restarted sender is a new heading session, as the yaw fix requires |
+| Fixed on the way | `/sensors/imu/status` hardcoded `last_read_age_s=0.0` and `running=True`; it now reports the driver's word, the age it reached, why, and the stream counters (5 tests) |

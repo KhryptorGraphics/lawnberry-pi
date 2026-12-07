@@ -1323,3 +1323,9 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   An IMU that stops reading revokes and stops without latching the E-stop (R29), and the
   new `imu_reading` gate keeps blade, motion, throttle and authorise refused until it
   returns. The Sense HAT's four Pi pins, and the conflicts that listed them, are gone.
+- WP2e proven on the bench: the Pi reads the Alta's Sense HAT over the direct link (`source: real`,
+  age 19 ms), and with the Alta's unit stopped it reads `unavailable` with "no datagram from the
+  Alta IMU node" instead of a stale sample at age 0. `heading_reference` changes with the sender's
+  boot id, so a restart is a new heading session.
+- The IMU status endpoint used to answer `last_read_age_s: 0.0, running: true` no matter what; it
+  now reports the driver's own account. Found because the loss test showed age 0.0 with no reading.
