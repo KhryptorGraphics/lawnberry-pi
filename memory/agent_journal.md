@@ -1249,3 +1249,16 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   card (now labelled: stereo = the Hailo detector's camera, Pi Camera v2 = the Alta NPU detector's).
   The picture is withdrawn when frames stop; brightness is measured in the browser on the displayed
   frame; a dark frame is "Dark scene", not a fault. The Playwright mock answers the new routes.
+- 2026-12-07 WP8 R7/R9/R11 (branch complete/wp8c-nav-rulings). R7: `NavigationService.return_home`
+  now drives its planned legs through `drive_caller_leg` (blade off, source `return_home`) in a
+  task of its own; every mission gate refuses or ends it with a reason (`MissionRefused` before
+  anything moves, `return_home_stop_reason` after), `MissionService.driver()` counts it as the
+  driver, and the autonomy stop ends it. Before, it only planned a path and nothing drove it.
+  R9: with `apply_to_manual: true` the obstacle hold handler hands a command already in force to
+  `TractorControlService.hold_command_in_force`, which drops the blade and puts the levers at
+  neutral when the limiter claims its source; `interlock_reason` names the hold, no E-stop.
+  R11: the PCA9685 read-back reports the power-on registers as a brown-out (`PCA9685ResetError`);
+  the actuation self-check latches the E-stop, runs the chip set-up again on the writer thread
+  (`reinitialize`) and writes the safe outputs; the latch stays until an operator clears and
+  authorises. Tests on the rig5 plant, the real guard and tractor, and a datasheet register file
+  (`tests/unit/pca9685_chip.py`). docs/tractor-platform.md, docs/heading-and-fix-rules.md.

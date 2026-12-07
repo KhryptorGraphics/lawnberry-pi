@@ -76,6 +76,18 @@ def _dispatch(listeners: list[MissionListener], event: MissionEvent) -> None:
 
 
 AI_DRIVER = "ai"  # what ``MissionService.driver()`` answers while the AI loop drives
+HOME_DRIVER = "return_home"  # ... and while a return to base drives (ruling R7)
+
+
+def driver_label(driver: str) -> str:
+    """How an operator message names what ``MissionService.driver()`` answered."""
+    if driver == AI_DRIVER:
+        return "the AI drive loop"
+    if driver == HOME_DRIVER:
+        return "the return to base"
+    return f"mission {driver}"
+
+
 REVOKED_DETAIL = "Paused: the tractor's authorisation was revoked. Authorise it, then resume."
 
 
@@ -151,7 +163,10 @@ class MissionService:
         for mission_id, task in self.mission_tasks.items():
             if not task.done():
                 return mission_id
-        return AI_DRIVER if self.nav_service.ai_driving() else None
+        if self.nav_service.ai_driving():
+            return AI_DRIVER
+        returning = getattr(self.nav_service, "returning_home", None)
+        return HOME_DRIVER if returning is not None and returning() else None
 
     def _drive_refusal(self, mission: Mission, index: int, verb: str) -> MissionRefused | None:
         """Why the mission may not drive from waypoint ``index`` now; None when it may.
@@ -175,7 +190,7 @@ class MissionService:
             )
             return MissionRefused(MissionReason.INVALID_STATE, detail)
         if active is not None:
-            what = "the AI drive loop" if active == AI_DRIVER else f"mission {active}"
+            what = driver_label(active)
             return MissionRefused(
                 MissionReason.ANOTHER_MISSION_ACTIVE,
                 f"Cannot {verb}: {what} is active - stop it first.",

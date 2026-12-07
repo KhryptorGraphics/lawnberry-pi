@@ -12,73 +12,14 @@ datasheet knowledge, NOT a bench measurement: confirm on the breakout (audit M-2
 
 from __future__ import annotations
 
-import sys
-import types
-
 import pytest
+from pca9685_chip import Chip, install
 
-from backend.src.drivers.actuators.pca9685_driver import PCA9685Driver, PCA9685ReadbackError
-
-
-class Chip:
-    """A PCA9685 register file with datasheet MODE1 behaviour (power-on: asleep, FULL OFF)."""
-
-    def __init__(self) -> None:
-        self.regs = bytearray(256)
-        self.regs[0x00] = 0x11
-        for ch in range(16):
-            self.regs[0x06 + 4 * ch + 3] = 0x10
-        self.mode1_writes: list[int] = []
-
-    def channel_active(self) -> bool:
-        return any(
-            (self.regs[0x06 + 4 * c + 2] or (self.regs[0x06 + 4 * c + 3] & 0x0F))
-            and not (self.regs[0x06 + 4 * c + 3] & 0x10)
-            for c in range(16)
-        )
-
-    def write_mode1(self, value: int) -> None:
-        self.mode1_writes.append(value)
-        old = self.regs[0]
-        latched = bool(old & 0x80)
-        if value & 0x80:
-            latched = False  # writing 1 to RESTART restarts the channels and clears the bit
-        elif (value & 0x10) and not (old & 0x10) and self.channel_active():
-            latched = True  # SLEEP set while a channel runs: halted until RESTART is written
-        self.regs[0] = (value & 0x7F) | (0x80 if latched else 0)
-
-    def running(self) -> bool:
-        """Would pulses come out? (oscillator on and no restart pending; OE is not modelled)"""
-        return not (self.regs[0] & 0x10) and not (self.regs[0] & 0x80)
-
-
-def install(monkeypatch, chip: Chip) -> None:
-    class Bus:
-        def __init__(self, bus):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def write_byte_data(self, addr, reg, value):
-            if reg == 0x00:
-                chip.write_mode1(value)
-            else:
-                chip.regs[reg] = value
-
-        def write_i2c_block_data(self, addr, reg, data):
-            for i, byte in enumerate(data):
-                chip.regs[reg + i] = byte
-
-        def read_i2c_block_data(self, addr, reg, length):
-            return list(chip.regs[reg : reg + length])
-
-    module = types.ModuleType("smbus2")
-    module.SMBus = Bus
-    monkeypatch.setitem(sys.modules, "smbus2", module)
+from backend.src.drivers.actuators.pca9685_driver import (
+    PCA9685Driver,
+    PCA9685ReadbackError,
+    PCA9685ResetError,
+)
 
 
 @pytest.fixture
@@ -197,3 +138,48 @@ async def test_initialize_puts_the_outputs_back_to_totem_pole_whatever_the_chip_
 
     assert driver._hw_ok
     assert chip.regs[0x01] == 0x04, "totem-pole, not inverted"
+
+
+# ------------------------------------------------------------------- R11: a brown-out
+
+
+async def test_a_brown_out_reads_back_as_a_reset_and_reinitialize_sets_the_chip_up_again(chip):
+    """R11: the power-on registers are the brown-out; the set-up runs again without a restart.
+    Nothing comes back by itself: the pulses are written again by the caller."""
+    driver = await ready(chip)
+    chip.power_on()  # the board lost power: every register at its power-on value
+    with pytest.raises(PCA9685ResetError, match="power-on state"):
+        await driver.verify_outputs()
+    assert not chip.running()
+
+    await driver.reinitialize()
+    assert chip.running() and chip.regs[0xFE] == 0x79 and chip.regs[0x01] == 0x04
+    with pytest.raises(PCA9685ReadbackError, match="channel 0 holds") as still:
+        await driver.verify_outputs()  # set up again, but no pulse has been written yet
+    assert not isinstance(still.value, PCA9685ResetError)
+    assert chip.pulse_ticks(0) is None, "FULL OFF until a pulse is written"
+
+    await driver.set_pwm_us(0, 1500)
+    await driver.verify_outputs()
+    assert chip.pulse_ticks(0) == 307
+
+
+@pytest.mark.parametrize(
+    ("mode1", "prescale", "reset"),
+    [
+        (0x11, 0x1E, True),  # everything at its power-on value
+        (0x10, 0x79, True),  # MODE1 asleep with auto-increment cleared
+        (0x20, 0x1E, True),  # PRESCALE back at its power-on 0x1E
+        (0x30, 0x79, False),  # a sleep this driver could have written: not a power-on
+        (0xA0, 0x79, False),  # a pending restart
+        (0x20, 0x50, False),  # another rate, not the power-on one
+    ],
+)
+async def test_only_the_power_on_registers_are_reported_as_a_brown_out(
+    chip, mode1, prescale, reset
+):
+    driver = await ready(chip)
+    chip.regs[0x00], chip.regs[0xFE] = mode1, prescale
+    with pytest.raises(PCA9685ReadbackError) as caught:
+        await driver.verify_outputs()
+    assert isinstance(caught.value, PCA9685ResetError) is reset

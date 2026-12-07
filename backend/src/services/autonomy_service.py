@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from ..models.mission import MissionReason, MissionWaypoint
 from ..nav.zone_coverage import waypoints_from_map_config
-from .mission_service import AI_DRIVER, MissionRefused, get_mission_service
+from .mission_service import MissionRefused, driver_label, get_mission_service
 from .navigation_service import NavigationService
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,8 @@ class AutonomyService:
                 logger.exception("Autonomy stop: aborting mission %s failed", target)
         if nav.ai_driving():
             await nav.stop_ai_navigation()
+        if nav.returning_home():
+            await nav.stop_return_home()
         await nav.safe_stop("autonomy_stop")  # also when nothing was found driving
         self._mission_id = None
         return {"status": "stopped", "mode": "idle", "mission_id": mid}
@@ -146,7 +148,7 @@ class AutonomyService:
         """
         driver = self._mission_service().driver()
         if driver is not None:
-            what = "the AI drive loop" if driver == AI_DRIVER else f"mission {driver}"
+            what = driver_label(driver)
             raise HTTPException(
                 status_code=409,
                 detail=f"Cannot return to base: {what} is driving - stop it first.",

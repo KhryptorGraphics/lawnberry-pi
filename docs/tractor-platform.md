@@ -124,6 +124,28 @@ The bench tests for all of this, including the measured time from a controller f
 state, are in [`tractor-acceptance-criteria.md`](tractor-acceptance-criteria.md) (section 1); none
 has been run.
 
+**Servo-board brown-out (ruling R11).** The actuation self-check reads the PCA9685 back every
+cycle. There used to be no brown-out detector: a board that lost power was one more failed
+read-back, the watchdog latched the E-stop, and only a backend restart set the chip up again
+(a restart has dropped the Pi off HaLow before). The brown-out is now derived from the
+registers the read-back already reads: MODE1 back at its power-on value (asleep with
+auto-increment cleared, a pair the driver never writes) or PRESCALE back at its power-on 0x1E.
+On it the self-check latches the E-stop first (which revokes the authorisation), sets the chip
+up again on the driver's writer thread, and writes the safe outputs onto it (levers neutral,
+throttle idle, blade off). The next cycle verifies the chip and feeds the watchdog again. The
+E-stop stays latched (reason `pca9685_brownout`) until an operator clears it and authorises
+again: a power dip never resumes motion by itself. Datasheet register semantics, tested on a
+register-file model only; confirm on the breakout.
+
+**Obstacle hold on a manual command (ruling R9).** With `apply_to_manual: true`
+(`config/limits.yaml` `obstacle_stop`, shipped `false`), an obstacle hold stands down an
+operator or teleop command that is already in force, not only the next one: the blade drops
+and both levers go to neutral at once (before, the command ran on until its deadman, up to
+`command_deadman.max_hold_ms`). The throttle and the authorisation are left as they are and
+no E-stop latches; the tractor state's `interlock_reason` reads `motion held: <reason>` while
+the hold lasts, and the operator drives again once the guard releases. With the shipped
+`false` a person's commands are not limited at all, as before.
+
 ## Physical integration decisions
 
 Sourced from the Toro operator's manuals (the earlier **TimeCutter Max 50 in, form
