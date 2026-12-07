@@ -1421,3 +1421,9 @@ the L76K at 9600 baud read at 115200).
   `blade_service`); `CLAUDE.md` corrected where `main` differs (starter, `type-check`, Python 3.12,
   controllers.yaml, `-sensors` unit). The GitNexus and PLUR blocks are untouched.
 
+## 2026-12-07 - the final tag
+
+- `v3.0.0` cut on `1681f3ef` and deployed to the Pi 5: checkout, restart, health 200, UI 200,
+  stereo camera active. Nothing was rebuilt: no frontend, systemd or panel file changed between
+  `v3.0.0-rc1` and the tag. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
+

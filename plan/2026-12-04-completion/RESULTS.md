@@ -517,3 +517,13 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
   for 8 MHz if it works; 8 MHz has not been tried since the firmware started loading).
 - Not tried: a cold power cycle with the card reseated, and a boot with only the HaLow carrier fitted.
 
+## WP12.1: the final tag `v3.0.0`, cut and deployed to the Pi 5, 2026-12-07 18:52 UTC
+
+- `v3.0.0` = `1681f3ef` (main, CI green: lint, sim-tests, secret-scan, docs drift, TODO policy).
+  Deployed per `docs/runbooks/deploy.md`: checkout the tag, restart camera, backend, frontend and
+  panel. No frontend, systemd or panel file changed between `v3.0.0-rc1` (`49cb6ea3`) and this tag,
+  so the bundle and the units were not rebuilt.
+- After: `git describe --tags` = `v3.0.0`, clean tree; backend, frontend, camera and `pi5panel`
+  active; `/health` 200; UI 200; stereo camera `active` 2560x960 with a 0.04 s old frame.
+- The owner items still open are unchanged and listed in `STATUS.md`.
+
