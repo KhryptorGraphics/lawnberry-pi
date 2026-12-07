@@ -256,6 +256,12 @@ def register_global_rate_limiter(app: FastAPI) -> None:
         # The Alta's NPU detector fetches a frame per inference (5 Hz, docs/alta-npu-detections.md);
         # under the general 2/s it would be refused after its first 20.
         ("/api/v2/camera/npu-frame", 12.0, 36),
+        # The stereo view polls its status and may take single frames like the CSI ones; a
+        # stream is one request however long it runs (a reconnect is the repeat), and it is the
+        # one that costs: not exempt like the CSI stream, and the router caps how many run.
+        ("/api/v2/camera/stereo/status", 12.0, 36),
+        ("/api/v2/camera/stereo/frame", 12.0, 36),
+        ("/api/v2/camera/stereo/stream.mjpeg", 2.0, 10),
         ("/api/v2/camera/start", 4.0, 12),
         ("/api/v2/camera/stop", 4.0, 12),
         ("/api/v2/camera/configuration", 4.0, 12),

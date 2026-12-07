@@ -1,14 +1,18 @@
 <template>
   <div class="card">
     <div class="card-header">
-      <h3>Live Camera Feed</h3>
+      <h3>Pi Camera v2 feed</h3>
     </div>
     <div class="card-body">
+      <p class="camera-which" data-testid="csi-which">
+        Pi Camera v2 (CSI): the camera the Alta NPU detector reads. The Hailo detector reads the
+        stereo camera below.
+      </p>
       <div class="camera-feed" :class="{ 'camera-feed-error': cameraError }">
         <img
           v-if="cameraDisplaySource"
           :src="cameraDisplaySource"
-          alt="Live mower camera feed"
+          alt="Live Pi Camera v2 feed"
           class="camera-frame"
           :class="{ 'camera-frame--stream': cameraIsStreaming }"
           @load="$emit('stream-load')"
@@ -173,6 +177,13 @@ defineEmits<{
   border-radius: 4px;
   font-size: 0.75rem;
   letter-spacing: 0.05em;
+}
+
+.camera-which {
+  margin: 0 0 1rem;
+  max-width: 62ch;
+  color: var(--text-muted);
+  font-size: 0.875rem;
 }
 
 .camera-meta {

@@ -121,6 +121,51 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
 - **Mark engine off** releases the starter, drops the blade, brings the levers to neutral and the
   throttle to idle, and sets the software engine mark to off. It does not stop the engine.
 
+### Camera cards on the Tractor page
+
+Two cameras, two cards, each saying which detector reads it:
+
+| Card | Camera | Read by | Source |
+|---|---|---|---|
+| Pi Camera v2 feed (`CameraFeedCard`, `composables/useCameraFeed.ts`) | Pi Camera v2 (CSI) | the Alta's NPU detector (`alta-npu-detections.md`) | `GET /api/v2/camera/stream.mjpeg`, snapshots from `/frame` when the stream fails |
+| Stereo camera (`StereoCameraCard`, `composables/useStereoFeed.ts`) | USB stereo camera (ELP, 2560x960 side by side, 1280x960 per eye) | the Hailo detector (its left eye) | `GET /api/v2/camera/stereo/*` |
+
+The camera service (`lawnberry-camera.service`) alone opens both cameras; the backend relays them
+over its Unix socket.
+
+**Stereo camera card.** A Left / Right / Both choice (native radio buttons: arrow keys move
+between them), the live picture, and a facts block.
+
+- **State** is the camera service's own: `Active`, `Failed: <its error>`, `Disabled: <why>`,
+  `Camera service not running`, or `Active, but no fresh frame`. **Frame age**, **Resolution**
+  (`2560×960 (1280×960 per eye)`) and the **Brightness** (0-255) of the picture on screen follow.
+- **The stream is asked for only while the camera delivers**: the service says `active` and its
+  newest frame is at most 2 s old (the service refuses older ones). Status is read every 2 s. When
+  frames stop, the picture is removed, not left frozen, and the card says how old the newest frame
+  is; when they return, a new stream is opened.
+- **Honest states, each with its reason in the card**: reading the status; camera failed (the
+  service's error, e.g. "no frame from the stereo camera in 15 reads"); disabled in
+  `config/hardware.yaml`; camera service not running; backend not answering; no fresh frame;
+  stream refused (it asks again after 3 s). "Check again" re-reads the status.
+- **Brightness** is measured in the browser once a second: each eye of the displayed picture is
+  drawn down to 32x24 on a canvas and its mean luma (Rec. 709) is shown, `left 2.6 · right 3.1`
+  for both eyes. When every eye shown is under 8 of 255 the card says **Dark scene**: the camera
+  is delivering and the room is dark, which is not a fault (the Pi's room at night read 2.6).
+- Works at 390 px and 1280 px, in both themes (design tokens only), and by keyboard.
+
+Routes (`backend/src/api/routers/camera.py`; no authentication, like the Pi Camera's `/frame` and
+`/stream.mjpeg`):
+
+| Route | Answer |
+|---|---|
+| `GET /api/v2/camera/stereo/status` | The camera service's `stereo_status` as `{"status": "success", "data": {state, error, device_path, frame_count, width, height, eye_width, last_frame_age_s}}`; `{"status": "unavailable", "available": false, "detail": ...}` when its socket is absent (a state, as with `/status`). |
+| `GET /api/v2/camera/stereo/frame?eye=left\|right&quality=` | `image/jpeg` of the newest frame of one eye, relayed as the service encoded it. `quality` 10-95 (default 85); `eye` default `left`. Headers `X-Frame-Age-S`, `X-Frame-Id`, `Cache-Control: no-store`. 400 for another `eye` or a `quality` outside 10-95; 503 `{"status": "error", "reason": ...}` when there is no fresh frame (none yet, older than 2 s, camera failed or disabled) or the service is not running (`"unavailable": true`). |
+| `GET /api/v2/camera/stereo/stream.mjpeg?eye=left\|right\|both&fps=&quality=` | `multipart/x-mixed-replace`, one JPEG per part, the newest pair, never one already sent. `fps` default 10, clamped to 1-15. `quality` 10-95 (default 70). `both` is the left eye beside the right in ONE JPEG per part, each eye decoded at half size (1280x480 from 1280x960 eyes). Same 400 and 503 as `/frame`, decided before the stream starts, so an `<img>` fails visibly; 503 also when 4 streams are already served. When the camera stops delivering while the stream runs, it asks again after 0.5 s, doubling to 2 s (it neither spins nor drops the connection), and ends after 30 s without a frame. It stops when the client goes. |
+
+Rate limits (`middleware/rate_limiting.py`): status and frame 12/s burst 36 per client, like the
+other camera polls; the stream 2/s burst 10 (unlike the Pi Camera's, it is not exempt: it re-encodes
+frames on the Pi that runs the mower), and at most 4 run at once.
+
 ## Not-available states: one block
 
 `components/ui/NotAvailable.vue` is the one treatment for everything the system cannot read,

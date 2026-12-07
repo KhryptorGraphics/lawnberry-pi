@@ -366,6 +366,9 @@
         @stream-error="handleCameraStreamError"
         @retry="retryCameraFeed"
       />
+
+      <!-- The USB stereo camera: the Hailo detector's camera -->
+      <StereoCameraCard />
     </div>
   </div>
 </template>
@@ -388,6 +391,7 @@ import { STALE_AFTER_MS, formatAge } from '@/utils/freshness'
 import { failureMessage, failureText } from '@/utils/apiError'
 import { deriveInterlocks, interlocksFromBackend, unmet } from '@/utils/tractorInterlocks'
 import CameraFeedCard from '@/components/control/CameraFeedCard.vue'
+import StereoCameraCard from '@/components/control/StereoCameraCard.vue'
 import TiltWarning from '@/components/TiltWarning.vue'
 import NotAvailable from '@/components/ui/NotAvailable.vue'
 import PositionTrust from '@/components/ui/PositionTrust.vue'
