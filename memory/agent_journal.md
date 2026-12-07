@@ -1279,7 +1279,11 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   it is read (the Alta's Sense HAT over Ethernet when the stream block is there), the driver's age,
   its reason and the sender's counters. A backend before #29 answers none of source, detail or
   stream: the card says "Not reported" and shows no age (its constant 0.0 is not one).
-- Waits: the detectors card on #41 (`/api/v2/ai/detectors`). The HaLow panel fields and Check now
+- Detectors card on /ai (`/api/v2/ai/detectors`, topic `telemetry.detections` for the Alta entry):
+  names each detector's camera and model, and shows offline, never reported, stale and zero
+  detections as the backend reports them. The backend reports no frame brightness, so a black
+  frame at night reads as "no detections", not as healthy or broken.
+- The HaLow panel fields and Check now
   are in #42; the Pi's `.env` now has HALOW_PEER_ADDR and HALOW_EXPECTED_SSID (backup
   `.env.bak-20261207-wp10`), effective at the next backend restart.
 

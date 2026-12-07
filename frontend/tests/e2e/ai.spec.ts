@@ -1,8 +1,9 @@
-// /ai: the Thor card against the real route shapes (mock-ai.ts): the shipped state (link off,
-// uploads off) and a running link in a safe hold. Both shell sizes; F3_SHOTS_DIR writes captures.
+// /ai: the detectors card and the Thor card against the real route shapes (mock-ai.ts): the
+// shipped state, both detectors online, zero detections, a stale Alta, and a running Thor link
+// in a safe hold. Both shell sizes; F3_SHOTS_DIR writes captures.
 import { test, expect, type Page } from '@playwright/test'
 import { MockBackend } from './utils/mock-backend'
-import { THOR_LINK_RUNNING } from './utils/mock-ai'
+import { ALTA_NEVER, HAILO_UNLOADED, THOR_LINK_RUNNING } from './utils/mock-ai'
 import { launchApp } from './utils/test-setup'
 
 const SHOTS = process.env.F3_SHOTS_DIR
@@ -79,6 +80,58 @@ for (const size of SIZES) {
       await expectShellIntact(page)
       await card.evaluate((el) => el.scrollIntoView({ block: 'start' }))
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/ai-thor-hold-${size.name}.png` })
+    })
+
+    test('detectors, shipped state: Hailo offline and Alta never reported, with the cameras and models named', async ({
+      page,
+    }) => {
+      const backend = new MockBackend()
+      await launchApp(page, backend, '/ai')
+      const card = page.getByTestId('detectors-card')
+      await expect(card.getByTestId('detector-hailo-badge')).toContainText('Offline: unloaded')
+      await expect(card.getByTestId('detector-hailo-what')).toContainText("USB stereo camera's left eye (YOLO26s)")
+      await expect(card.getByTestId('detector-hailo-note')).toHaveText('No analysed frame yet')
+      await expect(card.getByTestId('detector-alta_npu-badge')).toContainText('Never reported')
+      await expect(card.getByTestId('detector-alta_npu-what')).toContainText('Pi Camera v2 stream (SSDLite MobileDet)')
+      expect(backend.unknownRequests).toEqual([])
+      await expectShellIntact(page)
+      await card.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/ai-detectors-off-${size.name}.png` })
+    })
+
+    test('detectors online with zero detections are not called healthy or broken; a stale Alta says so', async ({
+      page,
+    }) => {
+      const backend = new MockBackend()
+      backend.ai.detectors = [
+        {
+          ...HAILO_UNLOADED,
+          online: true,
+          state: 'active',
+          model: 'zoo-yolo26s-coco',
+          hardware_available: true,
+          detections_error: undefined,
+          frame: { frame_id: 'stereo_left_000412', age_s: 0.05, width: 1280, height: 960, source: 'stereo_left' },
+          detections: [],
+        },
+        {
+          ...ALTA_NEVER,
+          delegate: 'npu',
+          age_ms: 5400,
+          detail: 'The last set (NPU) is 5400 ms old: offline after 2000 ms.',
+        },
+      ]
+      await launchApp(page, backend, '/ai')
+      const card = page.getByTestId('detectors-card')
+      await expect(card.getByTestId('detector-hailo-badge')).toContainText('Online')
+      await expect(card.getByTestId('detector-hailo-count')).toHaveText('0 detections')
+      await expect(card.getByTestId('detector-hailo-note')).toContainText('neither a healthy nor a broken reading')
+      await expect(card.getByTestId('detector-alta_npu-badge')).toContainText('Offline: last set is old')
+      await expect(card.getByTestId('detector-alta_npu-age')).toHaveText('5.4 s old')
+      expect(backend.unknownRequests).toEqual([])
+      await expectShellIntact(page)
+      await card.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/ai-detectors-zero-${size.name}.png` })
     })
   })
 }
