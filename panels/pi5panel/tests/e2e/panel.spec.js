@@ -43,6 +43,9 @@ test("every tab renders with data or an honest absent state, no console error, n
     const main = page.locator("#main");
     // a tab is drawn once its first poll has answered: the loading state goes away
     await expect(main.locator(".skeleton, .loading")).toHaveCount(0, { timeout: 15_000 });
+    // the Services tab loads each unit's log only when it is opened
+    if (id !== "services") await expect(main).not.toContainText(/Loading|Waiting for the first frame/, { timeout: 20_000 });
+    await page.waitForTimeout(400);
     await expect(main).not.toBeEmpty();
     const text = (await main.innerText()).trim();
     expect(text.length, `${id} has content`).toBeGreaterThan(20);
