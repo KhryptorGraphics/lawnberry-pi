@@ -1070,3 +1070,8 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   reads the stereo camera over the camera socket (`stereo_status`, `get_stereo_frame`) instead of
   opening /dev/video0, which it held until now. On the Pi: 27.7 analyses/s, 22-23 ms per
   inference, CSI streaming alongside; capture overlapped with inference took it from 16.3/s.
+- Constitution 8.0.0 (2026-12-07): a MUST was withdrawn (press-and-hold engine start), so the bump
+  is major. R4 makes the starter manual-key only, R19 makes the INA3221 charging voltage the
+  engine-running mark (unknown until measured), R13 the battery thresholds, R14/R23 the kill relay
+  and pins, R20 the direct Ethernet link, R18 keeps AI advisory and says a missing detector is
+  reported as absent. Nothing is proven on the mower; the acceptance rows still need the machine.
