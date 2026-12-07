@@ -143,8 +143,8 @@ def load_vla_spec(hef_path: Path) -> tuple[dict[str, str], dict[str, str]] | Non
 class VLAModelConfig:
     """Configuration for VLA model inference."""
 
-    # Input specifications
-    stereo_input_size: tuple = (256, 320)  # (H, W)
+    # Input specifications: the model's one image input is the Pi Camera's RGB frame
+    # (``_model_inputs``); which camera feeds it is an open owner decision.
     rgb_input_size: tuple = (224, 224)
     normalize_images: bool = True
     image_mean: tuple = (0.485, 0.456, 0.406)  # ImageNet normalization
