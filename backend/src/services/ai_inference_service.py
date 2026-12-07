@@ -85,9 +85,9 @@ def _finite(value: Any) -> bool:
 def missing_model_input(frame: MowerDataFrame) -> str | None:
     """Why ``frame`` cannot be given to the model, or None when every input is there.
 
-    The model reads the IMU (all nine values), the GNSS position and the camera image. A
-    frame without one of them is not inferred, and nothing is filled in for it: a zero IMU
-    reads as a level mower facing north, a zero position as the far side of the earth.
+    The model reads the IMU (all nine values), GNSS position and the USB stereo camera's
+    left-eye image. A frame without one of them is not inferred, and nothing is filled in:
+    a zero IMU reads as a level mower facing north, a zero position as the far side of earth.
     """
     imu = frame.imu
     if imu is None or not all(_finite(getattr(imu, name, None)) for name in _IMU_INPUTS):
@@ -99,7 +99,7 @@ def missing_model_input(frame: MowerDataFrame) -> str | None:
         or (gps.latitude == 0.0 and gps.longitude == 0.0)
     ):
         return "no GNSS position"
-    if frame.pi_camera_rgb is None:
+    if frame.stereo_left is None:
         return "no camera image"
     return None
 
@@ -143,8 +143,8 @@ def load_vla_spec(hef_path: Path) -> tuple[dict[str, str], dict[str, str]] | Non
 class VLAModelConfig:
     """Configuration for VLA model inference."""
 
-    # Input specifications: the model's one image input is the Pi Camera's RGB frame
-    # (``_model_inputs``); which camera feeds it is an open owner decision.
+    # Input specifications: the model's image input is the USB stereo camera's left eye
+    # (``stereo_left``).
     rgb_input_size: tuple = (224, 224)
     normalize_images: bool = True
     image_mean: tuple = (0.485, 0.456, 0.406)  # ImageNet normalization
@@ -553,8 +553,8 @@ class AIInferenceService(HardwareDriver):
         """
         inputs: dict[str, np.ndarray] = {}
 
-        # Single RGB image (pi_camera), CHW to match the student ONNX inputs.
-        img = self._preprocess_image(frame.pi_camera_rgb, self._model_config.rgb_input_size)
+        # USB stereo left eye, CHW to match the student's ONNX inputs.
+        img = self._preprocess_image(frame.stereo_left, self._model_config.rgb_input_size)
         img = np.transpose(img, (2, 0, 1))  # HWC -> CHW
         inputs["image"] = img[np.newaxis, ...].astype(np.float32)  # (1, 3, H, W)
 

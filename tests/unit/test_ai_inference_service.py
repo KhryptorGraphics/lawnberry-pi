@@ -376,16 +376,32 @@ class TestPreprocessing:
         no_gnss = model_ready_frame()
         no_gnss.gps = GPSData()
         no_image = model_ready_frame()
-        no_image.pi_camera_rgb = None
+        no_image.stereo_left = None
 
         assert missing_model_input(model_ready_frame()) is None
         assert missing_model_input(no_imu) == "IMU not reading"
         assert missing_model_input(no_gnss) == "no GNSS position"
         assert missing_model_input(no_image) == "no camera image"
-        for frame in (no_imu, no_gnss, no_image):
+        pi_only = model_ready_frame()
+        pi_only.stereo_left = None
+        pi_only.pi_camera_rgb = np.zeros((48, 64, 3), dtype=np.uint8)
+        assert missing_model_input(pi_only) == "no camera image"
+
+        for frame in (no_imu, no_gnss, no_image, pi_only):
             with pytest.raises(MissingModelInput):
                 await service.infer(frame)
         assert service.get_metrics().total_inferences == 0
+
+    def test_preprocess_uses_usb_stereo_left_eye(self, service):
+        service._model_config.rgb_input_size = (1, 1)
+        service._model_config.normalize_images = False
+        frame = model_ready_frame()
+        frame.stereo_left = np.array([[[0, 0, 255]]], dtype=np.uint8)
+        frame.pi_camera_rgb = np.array([[[255, 0, 0]]], dtype=np.uint8)
+
+        image = service._preprocess(frame)["image"]
+
+        assert np.array_equal(image[0, :, 0, 0], np.array([1.0, 0.0, 0.0], dtype=np.float32))
 
     @pytest.mark.asyncio
     async def test_preprocessing_normalizes_sensor_values(self, service, sample_frame):

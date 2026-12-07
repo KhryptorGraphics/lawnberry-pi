@@ -1432,3 +1432,20 @@ the L76K at 9600 baud read at 115200).
   `/dev/i2c-3` with an empty scan. The devices still need wiring; the gate now names the board,
   not the bus, once the platform is enabled. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
 
+
+## 2026-12-07 - owner-selected camera and device boot decisions
+
+- The owner selected the USB stereo camera's left eye for VLA image input; the Pi Camera v2
+  remains the Alta NPU detector feed. The VLA preprocessing and input checks now use
+  `MowerDataFrame.stereo_left`.
+- The owner explicitly chose to enable `lawnberry-npu` at boot despite the unverified manual
+  person-in-view check. It is enabled and active; this is not evidence that the black camera
+  image detects a person.
+- The owner selected all three Pi 5 services (backup, certificate renewal and remote access);
+  their timers/service are enabled and active.
+- The owner chose the Pi Zero 2 W as the permanent Orange Pi replacement and chose to carry
+  over the Orange Pi's saved RTK position. The Zero's radio still fails to create `halow0`;
+  the AP and RTK base are inactive, so combined operation is not verified.
+- After boot enablement, the Alta detector remained running on Teflon at 5 Hz; a direct Alta-to-Pi
+  npu-frame fetch returned 200 in 33 ms. Its status still carries a previous timeout string, so
+  this single successful probe does not certify uninterrupted feed health.
