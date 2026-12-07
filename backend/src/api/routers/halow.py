@@ -51,9 +51,12 @@ async def get_halow_link_status() -> dict[str, Any]:
     """Return the current HaLow link status.
 
     Returns the link's state, the interface it was read from, whether the
-    station is associated, whether the AP is reachable *over the radio*,
-    the measured round-trip time, and any recovery attempts made since the
-    link was last healthy.
+    station is associated and to which access point (SSID, BSSID, and
+    whether that is the expected SSID), whether the AP answered the probe
+    bound to the HaLow interface (*over the radio*), the interface the
+    routing table would use for the AP (information only), the measured
+    round-trip time, and any recovery attempts made since the link was last
+    healthy.
     """
     service = get_halow_link_service()
     status: HaLowLinkStatus = service.status

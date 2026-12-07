@@ -1,0 +1,11 @@
+Connected to a8:dd:9f:4d:c6:b1 (on halow0)
+	SSID: orangepi4pro-halow0
+	freq: 5640.0
+	RX: 9202169 bytes (75179 packets)
+	TX: 15922 bytes (167 packets)
+	signal: 0 dBm
+	rx bitrate: 650.0 MBit/s VHT-MCS 7 160MHz short GI VHT-NSS 1
+	tx bitrate: 650.0 MBit/s VHT-MCS 7 160MHz short GI VHT-NSS 1
+	bss flags: short-slot-time
+	dtim period: 2
+	beacon int: 100

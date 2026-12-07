@@ -64,6 +64,7 @@ const tractorAuthorize = vi.fn()
 // undefined unless a test sets them, which the stores treat as "unexpected response".
 const getControllers = vi.fn()
 const rearmControllers = vi.fn()
+const checkHalowLink = vi.fn()
 const getPowerChannels = vi.fn()
 
 vi.mock('@/services/api', () => ({
@@ -88,6 +89,7 @@ vi.mock('@/services/api', () => ({
   tractorAuthorize,
   getControllers,
   rearmControllers,
+  checkHalowLink,
   getPowerChannels,
 }))
 
@@ -203,6 +205,7 @@ beforeEach(() => {
   tractorAuthorize.mockReset()
   getControllers.mockReset()
   rearmControllers.mockReset()
+  checkHalowLink.mockReset()
   getPowerChannels.mockReset()
   useWebSocketMock.mockClear()
   localStorage.clear()

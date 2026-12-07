@@ -125,19 +125,27 @@ async def _park_tractor_for_shutdown() -> None:
 def _halow_link_config() -> HaLowLinkConfig:
     """Build the HaLow link monitor's configuration from the environment.
 
-    Every value has a working default, so the monitor runs without any
-    configuration. The environment exists so a deployment can point it at a
-    different AP or interface without a code change.
+    The interface is found by its driver and the timings have defaults, so the monitor runs
+    without any configuration. Three values have **no default**, because each is a fact about
+    one deployment that a guess would get wrong:
 
-    ``HALOW_LOCAL_ADDR`` is the one exception: it has **no default**. It is
-    the address this host holds on the HaLow subnet, and it is specific to
-    the board - a hard-coded one would be wrong on any other board, and
-    adding a duplicate address to a shared /16 creates an ARP conflict
-    while appearing to succeed. When it is unset, address re-application is
-    disabled and the service only reports and recovers the association.
+    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio (192.168.1.61, the
+      Orange Pi 4 Pro, on the mower today). Unset, nothing is probed and the link reads
+      ``unknown`` with "peer not configured": probing an address nobody gave would report a
+      healthy radio as broken, which the retired Pi Zero's 10.41.254.1 default did.
+    - ``HALOW_EXPECTED_SSID``: the access point this station should be on
+      (``orangepi4pro-halow0``). Unset, the SSID is reported but not judged.
+    - ``HALOW_LOCAL_ADDR``: the address this host holds on the HaLow subnet, specific to the
+      board - a hard-coded one would be wrong on any other board, and adding a duplicate
+      address to a shared /16 creates an ARP conflict while appearing to succeed. When it is
+      unset, address re-application is disabled and the service only reports and recovers the
+      association.
+
+    docs/halow-topology.md lists every key.
     """
     iface = os.getenv("HALOW_IFACE") or None
-    peer = os.getenv("HALOW_PEER_ADDR") or "10.41.254.1"
+    peer = os.getenv("HALOW_PEER_ADDR") or None
+    expected_ssid = os.getenv("HALOW_EXPECTED_SSID") or None
     local = os.getenv("HALOW_LOCAL_ADDR") or None
     interval = os.getenv("HALOW_CHECK_INTERVAL_S")
     # Recovery actuates privileged operations (`ip addr add` needs
@@ -149,6 +157,7 @@ def _halow_link_config() -> HaLowLinkConfig:
     return HaLowLinkConfig(
         interface=iface,
         peer_addr=peer,
+        expected_ssid=expected_ssid,
         local_addr=local,
         enable_recovery=enable_recovery,
         check_interval_s=float(interval) if interval else 10.0,

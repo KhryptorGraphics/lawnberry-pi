@@ -423,6 +423,17 @@ export async function rearmControllers(): Promise<unknown> {
     .data
 }
 
+export const HALOW_LINK_CHECK_ENDPOINT = '/api/v2/halow/link/check'
+
+/**
+ * Run one HaLow link check now and return the fresh link status (models/halow_link.py).
+ * Read-only: the check never recovers anything. A check probes the access point for up to
+ * count x timeout + 2 s (11 s with the defaults), hence the longer timeout.
+ */
+export async function checkHalowLink(): Promise<unknown> {
+  return (await apiService.post<unknown>(HALOW_LINK_CHECK_ENDPOINT, {}, { timeout: 20000 })).data
+}
+
 export async function getPowerChannels(): Promise<unknown> {
   return (await apiService.get<unknown>(POWER_CHANNELS_ENDPOINT, { timeout: 5000 })).data
 }

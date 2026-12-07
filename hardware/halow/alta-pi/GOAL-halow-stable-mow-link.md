@@ -80,7 +80,14 @@ This goal supersedes the prior narrow focus on the Alta wedge root-cause investi
 
 ---
 
-## Current state (2026-10-29)
+## Current state (2026-12-07)
+
+- **Access point:** the Orange Pi 4 Pro (`192.168.1.61`): `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28, SAE, bridged into `br-ap`; NetPanel's relay gives the stations house-LAN leases. The Pi Zero 2 W access point (AP1, `giggahalow`) is retired; nothing answers `10.41.254.1`.
+- **Stations:** the Pi 5 (`halow0` `192.168.1.184/24`) and the Libre Alta (`halow0` `192.168.1.93/24`), both associated to BSSID `a8:dd:9f:4d:c6:b1`. From the Pi 5, `ping -I halow0 -c 3 192.168.1.61`: 3 of 3 answered, 4.0-4.9 ms.
+- **Monitoring:** the backend's link check is a ping bound to `halow0`, because both stations also reach the LAN over Wi-Fi (`docs/halow-topology.md`).
+- The 2026-10-29 state below describes the retired topology.
+
+### State on 2026-10-29 (superseded)
 
 -   **Track A:** Not started. 12 dBi antennas purchased; A0 hardware validation gate pending (confirm 915 MHz band, connector types, omni pattern, FCC cap).
 -   **Track B:** Blocked. Serial adapter ordered/pending. AP-side wedge anatomy documented (item e resolved in `GOAL-halow-uplink.md`). Items (a)–(d) open.

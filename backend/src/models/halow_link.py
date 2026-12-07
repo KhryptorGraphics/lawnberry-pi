@@ -2,9 +2,11 @@
 
 The mower reaches the outside world over a HaLow radio, not Wi-Fi. The radio
 is a slow, low-power link whose failure modes are silent: a station can be
-*associated* to the AP while the path to the AP is broken, and the address
-and routes can survive while nothing actually crosses the radio. Association
-state alone is therefore not a health signal.
+*associated* to the AP while nothing crosses the radio, and the address and
+routes can survive a radio that has stopped passing traffic. Association
+state alone is therefore not a health signal: the link is judged by a probe
+that is bound to the HaLow interface, so its answer can only have crossed the
+radio.
 
 This model carries the link's observable state so the application layer can
 act on it and the operator can see it.
@@ -21,9 +23,11 @@ from pydantic import BaseModel
 class LinkState(StrEnum):
     """Health of the HaLow link as observed by the station.
 
-    ``UNKNOWN`` is the state before the first probe completes, and the state
-    on a host with no HaLow radio at all. It is deliberately *not* ``DOWN``:
-    "we do not know" and "the link is broken" call for different responses.
+    ``UNKNOWN`` is the state before the first probe completes, on a host with
+    no HaLow radio at all, and whenever the radio could not be measured (no
+    peer address is configured, or the probe itself could not run). It is
+    deliberately *not* ``DOWN``: "we do not know" and "the link is broken"
+    call for different responses.
     """
 
     UP = "up"
@@ -39,11 +43,26 @@ class HaLowLinkStatus(BaseModel):
         state: Coarse health of the link.
         interface: The HaLow network interface the status was read from.
         associated: Whether the station believes it is associated with an AP.
-        peer_reachable: Whether the AP answered a probe over the radio.
-        peer_addr: The AP address used for probing.
+        ssid: SSID of the access point the station is associated with
+            (``iw dev <iface> link``); None when not associated.
+        bssid: BSSID (radio MAC address) of that access point; None when not
+            associated.
+        expected_ssid: The access point this station should be on
+            (``HALOW_EXPECTED_SSID``); None when not configured.
+        on_expected_ap: Whether the station is associated with the expected
+            SSID. None when no SSID is expected, or nothing was measured.
+        peer_reachable: Whether the peer answered the probe bound to the HaLow
+            interface, i.e. over the radio.
+        peer_addr: The address probed (``HALOW_PEER_ADDR``); None when not
+            configured, in which case nothing is probed.
+        route_dev: Information only: the interface the main routing table
+            picks for ``peer_addr``. A station with a second uplink to the
+            same LAN (the Pi 5's and the Alta's Wi-Fi) routes ordinary
+            traffic there; the probe is bound to the radio either way.
         rtt_ms: Round-trip time of the last successful probe, if any.
         consecutive_failures: Probes that have failed back to back.
-        reconnect_attempts: Recovery attempts made since the link was last UP.
+        reconnect_attempts: Recovery attempts made since the link last checked
+            without a fault.
         last_error: The most recent failure reason, if any.
         last_change: When ``state`` last changed.
         last_checked: When the snapshot was last refreshed.
@@ -52,8 +71,13 @@ class HaLowLinkStatus(BaseModel):
     state: LinkState = LinkState.UNKNOWN
     interface: str | None = None
     associated: bool = False
+    ssid: str | None = None
+    bssid: str | None = None
+    expected_ssid: str | None = None
+    on_expected_ap: bool | None = None
     peer_reachable: bool = False
     peer_addr: str | None = None
+    route_dev: str | None = None
     rtt_ms: float | None = None
     consecutive_failures: int = 0
     reconnect_attempts: int = 0
@@ -90,10 +114,10 @@ class HaLowLinkStatus(BaseModel):
         """True when the link can carry traffic right now.
 
         ``DEGRADED`` does **not** count: it is the state where the station is
-        associated but the traffic is not actually crossing the radio -
-        exactly the failure that looks healthy from one end and dead from
-        the other. Only a link whose peer answered *over the radio* is
-        usable.
+        associated but the probe over the radio went unanswered, or the
+        station is on an access point other than the expected one - the
+        failures that look healthy from one end and dead from the other.
+        Only a link whose peer answered *over the radio* is usable.
         """
         return self.state is LinkState.UP and self.peer_reachable
 

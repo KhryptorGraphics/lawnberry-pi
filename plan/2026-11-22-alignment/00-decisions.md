@@ -18,9 +18,10 @@ Sources for each contradiction are in `01-requirements-register.md`.
 
 ## HaLow (owner statement, not a choice between the offered options)
 
-The Pi 5 and the Libre Alta are both connected over HaLow to the Pi Zero access point now, and are
-available for testing and configuration. A second access point is planned so the Pi 5 and the Alta
-each get their own, on different channels.
+The Pi 5 and the Libre Alta are both stations of one HaLow access point, the Orange Pi 4 Pro
+(`hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G channel 28; measured 2026-12-07). The Pi Zero
+access point named when this was decided (2026-11-22) is retired. `docs/halow-topology.md` has the
+topology and how the link is judged on it.
 
 Applied as: the link model is **per controller** (each controller reports its own link and the
 access point it is on), not one shared link. The HaLow link service and router were merged into
