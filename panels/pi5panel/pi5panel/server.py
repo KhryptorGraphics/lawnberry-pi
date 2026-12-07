@@ -34,6 +34,7 @@ from .rtk import Rtk
 from .runner import run_command
 from .sensors import HEALTH_PATH, Sensors, trim_health
 from .services import Services
+from .stereo import Stereo
 from .system import Power, SystemInfo
 
 MAX_BODY_BYTES = 64 * 1024
@@ -148,6 +149,7 @@ class App:
         link=None,
         rtk=None,
         sensors=None,
+        stereo=None,
         devices=None,
         wall=time.time,
     ):
@@ -172,6 +174,7 @@ class App:
         self.link = link or AltaLink(runner, self.backend)
         self.rtk = rtk or Rtk(runner, self.services, state_dir=state_dir)
         self.sensors = sensors or Sensors(self.backend)
+        self.stereo = stereo or Stereo(self.backend)
         self.devices = devices or Devices()
         self.static = _static_files()
         self.routes = {
@@ -198,6 +201,8 @@ class App:
             "/api/imu": {"GET": lambda q, r: self.sensors.imu()},
             "/api/vision": {"GET": lambda q, r: self.sensors.vision()},
             "/api/vision/frame": {"GET": self._frame},
+            "/api/vision/stereo": {"GET": lambda q, r: self.stereo.state()},
+            "/api/vision/stereo/frame": {"GET": self._stereo_frame},
             "/api/mower": {"GET": lambda q, r: self.sensors.mower()},
             "/api/services": {"GET": lambda q, r: self.services.state()},
             "/api/services/log": {"GET": lambda q, r: self.services.unit_log(q.get("unit"))},
@@ -243,6 +248,10 @@ class App:
 
     def _frame(self, query: dict, request) -> Binary:
         body, headers = self.sensors.frame()
+        return Binary("image/jpeg", body, headers)
+
+    def _stereo_frame(self, query: dict, request) -> Binary:
+        body, headers = self.stereo.frame(query.get("eye"))
         return Binary("image/jpeg", body, headers)
 
     def _system(self, query: dict, request) -> dict:
@@ -576,6 +585,6 @@ def create_server(
 ) -> PanelServer:
     """Build the server (bound, not yet serving). `runner` runs every external command;
     `components` (backend, system, power, services, network, halow, link, rtk, sensors,
-    devices) replace the default backends."""
+    stereo, devices) replace the default backends."""
     app = App(state_dir=state_dir, runner=runner, **components)
     return PanelServer((host, port), app, quiet)

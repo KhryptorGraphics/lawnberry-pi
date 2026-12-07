@@ -1194,3 +1194,23 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   `/api/v1/status`'s constant 85.2 % battery (now the sensor manager's reading or null). Main's
   sim job was red from R12 because the nav test rigs fed RTK_FIXED fixes with no age; those rigs
   were fixed on #39 (a real RTK fix carries its correction age).
+## 2026-12-07 - pi5panel Vision tab: the stereo camera
+
+- The Vision tab gained a "USB stereo camera" panel: the camera service's state (streaming, failed
+  with its error, disabled, unknown), frame count and age, and a still of each eye refreshed every
+  2 s while the tab is open, with each frame's age and mean brightness. Panel routes
+  `GET /api/vision/stereo` and `GET /api/vision/stereo/frame?eye=left|right` proxy the backend's
+  `/api/v2/camera/stereo/status` and `/frame` (contract: status JSON or `{status: unavailable}`;
+  JPEG with `X-Frame-Age-S` and `X-Frame-Id`, 503 plus a reason when stale or failed). A backend
+  without the routes (404) shows "stereo route not available on this backend".
+- Brightness is measured in the panel without an image library: `pi5panel/jpegstats.py` averages
+  the luma DC coefficients of a baseline JPEG (the Huffman stream is walked, nothing is
+  dequantised or transformed; about 100 ms for a 1280x960 frame, measured once per frame id).
+  Checked against Pillow's full decode on 4:4:4, 4:2:2, 4:2:0, grey, restart-interval and
+  odd-size files (within 0.3 of 255, 2 for a partial edge block); a progressive file reports its
+  size and no brightness. A fresh dark frame is called "a dark scene reads near 0: not a camera
+  fault".
+- `Backend.get_image` is the byte-level twin of `get` (cached, the backend's `reason`/`detail` in
+  the error). Tests on fakes for every route and state, and the Playwright smoke gained the dark,
+  failed, disabled, route-missing and refused-frame states (extra development servers). Not
+  deployed: the Pi's backend has no stereo routes until the WP12 deploy.

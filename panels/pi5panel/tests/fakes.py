@@ -368,10 +368,64 @@ class FakeBackend:
         self.overrides: dict[str, object] = {}
         self.posts: list[tuple[str, object]] = []
         self.post_status = 200
-        self.dark = False  # the camera frame is black (a dark room at night)
+        self.dark = False  # the camera frames are black (a dark room at night)
+        self.stereo_status: dict = {
+            "state": "active",
+            "error": None,
+            "frame_count": 4821,
+            "width": 2560,
+            "height": 960,
+            "eye_width": 1280,
+            "last_frame_age_s": 0.12,
+        }
+        self.stereo_age = 0.12  # X-Frame-Age-S of a stereo frame
+        self.stereo_refusal: str | None = None  # the backend refuses frames: 503 with this reason
+        self.stereo_headers: dict[str, str] = {}  # replaces headers of a stereo frame answer
+        self.stereo_body: bytes | None = None  # replaces the JPEG of both eyes
+        self.raw_requests: list[str] = []
 
     def _frame_bytes(self) -> bytes:
         return fixture_bytes("frame-dark.jpg" if self.dark else "frame.jpg")
+
+    def stereo_eye_bytes(self, eye: str) -> bytes:
+        if self.stereo_body is not None:
+            return self.stereo_body
+        if self.dark:
+            return fixture_bytes("frame-dark.jpg" if eye == "left" else "jpeg/dark-420.jpg")
+        return fixture_bytes("frame.jpg" if eye == "left" else "jpeg/bright-444.jpg")
+
+    def raw(self, url, timeout):
+        """The fetch for image routes: (status, lower-case headers, body)."""
+        if self.down:
+            raise OSError("Connection refused")
+        target = "/" + url.split("//", 1)[1].split("/", 1)[1]
+        self.raw_requests.append(target)
+        path, _, query = target.partition("?")
+        status = self.statuses.get(path)
+        if status is not None:
+            return (
+                status,
+                {"content-type": "application/json"},
+                json.dumps({"detail": "Not Found" if status == 404 else "error"}).encode(),
+            )
+        if path == "/api/v2/camera/stereo/frame":
+            eye = dict(part.split("=", 1) for part in query.split("&") if "=" in part).get("eye")
+            if eye not in ("left", "right"):
+                return 422, {"content-type": "application/json"}, b'{"detail": "bad eye"}'
+            if self.stereo_refusal is not None:
+                return (
+                    503,
+                    {"content-type": "application/json"},
+                    json.dumps({"status": "unavailable", "reason": self.stereo_refusal}).encode(),
+                )
+            headers = {
+                "content-type": "image/jpeg",
+                "x-frame-age-s": str(self.stereo_age),
+                "x-frame-id": f"stereo_{eye}_000042",
+                **self.stereo_headers,
+            }
+            return 200, headers, self.stereo_eye_bytes(eye)
+        return 404, {"content-type": "application/json"}, b'{"detail": "Not Found"}'
 
     def frame_reply(self) -> dict:
         import base64
@@ -408,6 +462,8 @@ class FakeBackend:
             return status, json.dumps(
                 {"detail": "Not Found" if status == 404 else "error"}
             ).encode()
+        if path == "/api/v2/camera/stereo/status":
+            return 200, json.dumps(self.stereo_status).encode()
         if path == "/api/v2/camera/frame":
             payload = self.overrides.get(path, self.frame_reply())
             return 200, json.dumps(payload).encode()

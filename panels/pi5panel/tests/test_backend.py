@@ -5,7 +5,15 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from pi5panel.backend import MAX_REPLY_BYTES, Backend, Reply, section, urllib_fetch
+from pi5panel.backend import (
+    MAX_REPLY_BYTES,
+    Backend,
+    RawReply,
+    Reply,
+    section,
+    urllib_fetch,
+    urllib_fetch_raw,
+)
 
 
 class Clock:
@@ -126,9 +134,98 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(result["error"], "no answer")
 
 
+def make_raw(responses, clock=None):
+    """A Backend whose image transport pops (status, headers, body) or raises from `responses`."""
+    calls = []
+    clock = clock or Clock()
+
+    def fetch_raw(url, timeout):
+        calls.append((url, timeout))
+        item = responses.pop(0) if len(responses) > 1 else responses[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    backend = Backend(
+        "http://backend.test:8081/", fetch_raw=fetch_raw, wall=lambda: 1000.0, monotonic=clock
+    )
+    return backend, calls, clock
+
+
+class BackendImageTests(unittest.TestCase):
+    def test_an_image_reply(self):
+        backend, calls, _ = make_raw([(200, {"x-frame-id": "a"}, b"\xff\xd8abc")])
+        reply = backend.get_image("/frame?eye=left")
+        self.assertIsInstance(reply, RawReply)
+        self.assertTrue(reply.ok)
+        self.assertEqual(
+            (reply.body, reply.headers, reply.error), (b"\xff\xd8abc", {"x-frame-id": "a"}, "")
+        )
+        self.assertEqual(calls[0][0], "http://backend.test:8081/frame?eye=left")
+        self.assertEqual(reply.fetched_at, 1000.0)
+
+    def test_images_are_cached_per_path_and_query_for_max_age(self):
+        backend, calls, clock = make_raw([(200, {}, b"1"), (200, {}, b"2")])
+        self.assertEqual(backend.get_image("/f?eye=left", max_age=1.0).body, b"1")
+        self.assertEqual(backend.get_image("/f?eye=right", max_age=1.0).body, b"2")  # another key
+        self.assertEqual(backend.get_image("/f?eye=left", max_age=1.0).body, b"1")
+        clock.now += 1.1
+        self.assertEqual(backend.get_image("/f?eye=left", max_age=1.0).body, b"2")
+        self.assertEqual(len(calls), 3)
+
+    def test_a_refusal_reads_reason_detail_or_error(self):
+        for body, text in (
+            (b'{"reason": "frame too old"}', "frame too old"),
+            (b'{"detail": "camera off"}', "camera off"),
+            (b'{"error": "no device"}', "no device"),
+            (b"<html>bad gateway</html>", "HTTP 503"),
+            (b"", "HTTP 503"),
+        ):
+            backend, _, _ = make_raw([(503, {}, body)])
+            reply = backend.get_image("/f")
+            self.assertFalse(reply.ok)
+            self.assertEqual(reply.status, 503)
+            self.assertIn(text, reply.error)
+            self.assertIn("with 503", reply.error)
+
+    def test_nothing_answering(self):
+        backend, _, _ = make_raw([OSError("Connection refused")])
+        reply = backend.get_image("/f")
+        self.assertIsNone(reply.status)
+        self.assertFalse(reply.ok)
+        self.assertIn("does not answer at http://backend.test:8081", reply.error)
+
+    def test_a_reply_over_the_size_limit_is_refused(self):
+        from pi5panel.backend import MAX_IMAGE_BYTES
+
+        backend, _, _ = make_raw([(200, {}, b"\xff" * (MAX_IMAGE_BYTES + 1))])
+        reply = backend.get_image("/f")
+        self.assertEqual(reply.body, b"")
+        self.assertIn("too large", reply.error)
+
+    def test_a_post_forgets_what_was_read_before(self):
+        backend, calls, _ = make_raw([(200, {}, b"1"), (200, {}, b"2")])
+        backend._fetch = lambda *args: (200, b"{}")
+        backend.get_image("/f")
+        backend.post("/x", {})
+        self.assertEqual(backend.get_image("/f").body, b"2")
+        self.assertEqual(len(calls), 2)
+
+
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
-        if self.path == "/missing":
+        if self.path == "/image":
+            body = b"\xff\xd8jpegbytes"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("X-Frame-Id", "f1")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/refused":
+            body, status = json.dumps({"reason": "camera not active"}).encode(), 503
+        elif self.path == "/missing":
             body, status = json.dumps({"detail": "Not Found"}).encode(), 404
         else:
             body, status = json.dumps({"path": self.path}).encode(), 200
@@ -167,6 +264,33 @@ class UrllibFetchTests(unittest.TestCase):
         server.server_close()
         with self.assertRaises(OSError):
             urllib_fetch("GET", f"http://127.0.0.1:{port}/", None, 2)
+
+    def test_raw_fetch_returns_status_lowercase_headers_and_bytes(self):
+        status, headers, body = urllib_fetch_raw(self.base + "/image", 3)
+        self.assertEqual((status, body), (200, b"\xff\xd8jpegbytes"))
+        self.assertEqual(headers["x-frame-id"], "f1")
+        self.assertEqual(headers["content-type"], "image/jpeg")
+        status, headers, body = urllib_fetch_raw(self.base + "/refused", 3)
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body), {"reason": "camera not active"})
+
+    def test_raw_fetch_with_no_listener_raises_oserror(self):
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = server.server_address[1]
+        server.server_close()
+        with self.assertRaises(OSError):
+            urllib_fetch_raw(f"http://127.0.0.1:{port}/image", 2)
+
+    def test_images_through_the_backend_class(self):
+        backend = Backend(self.base)
+        reply = backend.get_image("/image")
+        self.assertEqual(
+            (reply.ok, reply.body[:2], reply.headers["x-frame-id"]), (True, b"\xff\xd8", "f1")
+        )
+        refused = backend.get_image("/refused")
+        self.assertEqual(refused.status, 503)
+        self.assertIn("camera not active", refused.error)
+        self.assertEqual(refused.body, b"")
 
     def test_through_the_backend_class(self):
         backend = Backend(self.base)
