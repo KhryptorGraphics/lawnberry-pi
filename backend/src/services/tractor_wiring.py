@@ -21,7 +21,7 @@ from ..core.simulation import is_simulation_mode
 from ..drivers.actuators import RelayActuator
 
 OPEN_DECISIONS = "see docs/tractor-platform.md open decisions"
-RELAY_LABELS = {"starter": "starter", "blade_pto": "blade PTO"}
+RELAY_LABELS = {"blade_pto": "blade PTO", "engine_kill": "engine kill"}
 
 __all__ = [
     "OPEN_DECISIONS",

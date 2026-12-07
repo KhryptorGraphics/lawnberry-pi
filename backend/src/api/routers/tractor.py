@@ -1,11 +1,10 @@
 """Zero-turn mower control endpoints (v2).
 
-Operate the mower's actuators (left/right drive lever, throttle, blade PTO,
-starter) with the standard safety interlocks enforced by
-``TractorControlService``. Writes require operator auth and are refused with
-503 while ``enabled: false`` in config/tractor.yaml. The safe-direction
-commands (emergency stop, revoke, stop-engine, starter stop) and the state
-read are always accepted.
+Operate the mower's actuators (left/right drive lever, throttle, blade PTO) with the
+standard safety interlocks enforced by ``TractorControlService``. Writes require operator
+auth and are refused with 503 while ``enabled: false`` in config/tractor.yaml. The
+safe-direction commands (emergency stop, revoke, stop-engine) and the state read are always
+accepted. There is no starter endpoint: software cannot crank the engine (R4/R19).
 """
 
 from __future__ import annotations
@@ -77,10 +76,6 @@ class BladeBody(BaseModel):
     engaged: bool
 
 
-class CrankBody(BaseModel):
-    crank_id: int | None = None
-
-
 def _not_confirmed(result: dict[str, Any], what: str) -> dict[str, Any]:
     """500 with the outputs named when a neutral / stop was not confirmed; else the result."""
     if result.get("status") == "partial":
@@ -133,31 +128,12 @@ async def tractor_blade(body: BladeBody) -> dict[str, Any]:
     return await get_tractor_service().engage_blade(body.engaged)
 
 
-@router.post("/tractor/starter/start", dependencies=_COMMAND)
-async def tractor_starter_start() -> dict[str, Any]:
-    """Begin cranking (interlock-gated). The relay stays on only while
-    ``/tractor/starter/keepalive`` keeps arriving, up to the maximum crank time."""
-    return await get_tractor_service().start_crank()
-
-
-@router.post("/tractor/starter/keepalive", dependencies=_COMMAND)
-async def tractor_starter_keepalive(body: CrankBody | None = None) -> dict[str, Any]:
-    """Re-assert the hold (send about every 250 ms). Never energizes the relay."""
-    return get_tractor_service().keepalive_crank(body.crank_id if body else None)
-
-
-@router.post("/tractor/starter/stop")
-async def tractor_starter_stop() -> dict[str, Any]:
-    """Release the starter. Safe direction: always accepted."""
-    return get_tractor_service().stop_crank()
-
-
 @router.post("/tractor/stop-engine")
 async def tractor_stop_engine() -> dict[str, Any]:
     """Safe direction: always accepted, also on a disabled platform.
 
-    There is no engine-kill output: this drops the starter and the blade and
-    sets the software engine mark to off (``engine_kill_output: false``).
+    Drops the engine-kill relay (energise-to-run) and the blade, then sets the software
+    engine mark to off; ``engine_kill_output`` says whether a kill relay is fitted.
     Answers 500 (naming the outputs) when the safe stop was not confirmed.
     """
     return _not_confirmed(await get_tractor_service().stop_engine(), "Engine marked off")

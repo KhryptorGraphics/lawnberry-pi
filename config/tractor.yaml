@@ -68,27 +68,24 @@ actuators:
 # RELAY PINS ARE UNASSIGNED (gpio: null) -- open owner decision, docs/tractor-platform.md
 # "Open decisions". The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26.
 # GPIO 5 is the HaLow card's RESET line on the deployed Pi (the halow-dw overlay also owns
-# GPIO 3 WAKE, 4, 9, 10, 11): initialising the starter relay there would have driven the
-# radio's reset. While a pin is null the backend does not enable the platform ("starter
-# relay pin not assigned"), and scripts/check_hardware_pin_conflicts.py fails on any pin
-# that spec/hardware.yaml already lists.
+# GPIO 3 WAKE, 4, 9, 10, 11), and the PTO used to point there: that would have driven the
+# radio's reset. While a pin is null the backend does not enable the platform, and
+# scripts/check_hardware_pin_conflicts.py fails on any pin that spec/hardware.yaml already
+# lists (26 and 20 are registered there, R23).
 relays:
-  # Starter solenoid, press-and-hold. The relay is on only while the operator
-  # holds the start control: the client re-asserts every ~250 ms and the relay
-  # drops if no keepalive arrives within keepalive_timeout_s (link loss, closed
-  # tab), after max_crank_s in any case, on an E-stop, or when an interlock
-  # stops holding. rest_s must pass before the next crank.
-  starter:
-    gpio: null
+  # There is no starter relay (owner rulings R4/R19): software cannot crank the engine.
+  # A person starts it with the key, and the engine mark is inferred from the charging
+  # voltage (config/limits.yaml engine_running_voltage).
+  #
+  # Electric PTO clutch (blade engage/disengage), latching on/off. GPIO 26 (R23): the
+  # harness's PTO lead, owner-confirmed pin; unverified until the relay is wired.
+  blade_pto:  { gpio: 26, active_high: true }
+  # Engine kill (R23/R14): energise to run, so a dropped pin, a dead process or an E-stop
+  # stops the engine. GPIO 20, active high. Nothing asserts it yet: the owner's harness
+  # (kill lead, seat circuit) is unconfirmed, so the platform stays disabled.
+  engine_kill:
+    gpio: 20
     active_high: true
-    # A release sooner than this is a tap ("too_short"): the engine is not
-    # marked running. There is no engine-run sensor; tune on the machine.
-    min_crank_s: 0.5
-    max_crank_s: 5.0
-    keepalive_timeout_s: 0.6
-    rest_s: 10.0
-  # Electric PTO clutch (blade engage/disengage), latching on/off.
-  blade_pto:  { gpio: null, active_high: true }
 
 # Standard interlocks (ANSI/OPEI-style), adapted for a hydrostatic ZTR with
 # no clutch/brake pedal.

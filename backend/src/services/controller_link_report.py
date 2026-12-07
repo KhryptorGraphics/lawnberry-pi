@@ -39,7 +39,7 @@ _FD = "docs/2026-10-30-software-only-dual-controller-failover-design.md"
 _TP = "docs/tractor-platform.md"
 
 DOCUMENTED_RESPONSE: tuple[str, ...] = (
-    f"Latch the fault and revoke run, starter, PTO and movement permission ({_FD} line 121).",
+    f"Latch the fault and revoke run, PTO and movement permission ({_FD} line 121).",
     "Request PTO OFF and ENGINE OFF on the surviving controller's own outputs, without "
     f"waiting for the peer ({_FD} line 122; constitution Principle VI).",
     "Request both levers NEUTRAL and throttle IDLE only on outputs the survivor controls; "

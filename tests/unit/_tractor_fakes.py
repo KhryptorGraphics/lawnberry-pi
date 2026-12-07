@@ -94,7 +94,7 @@ def mowing_tractor(
     chip = pca or StallablePCA9685()
     svc._pca9685 = chip
     svc.authorize()
-    svc.state.engine = EngineState.RUNNING  # skip the crank
+    svc.state.engine = EngineState.RUNNING  # the mark a calibrated voltage would set
     return svc, chip
 
 

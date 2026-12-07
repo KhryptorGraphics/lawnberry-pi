@@ -36,52 +36,25 @@ def _svc() -> TractorControlService:
     return TractorControlService(config={})  # defaults; safe initial state
 
 
-async def _crank(s: TractorControlService) -> dict:
-    """Hold the starter and release it (a completed start), skipping the rest time."""
-    r = await s.start_crank()
-    if r["status"] == "ok":
-        s._crank_started_at -= 1.0  # a 1 s crank: a tap would not count as a start
-        r = s.stop_crank()
-        s._crank_ended_at = None
-    return r
+def _run_engine(s: TractorControlService) -> dict:
+    """Mark the engine running the way production does: a charging voltage above the limit.
 
-
-@pytest.mark.asyncio
-async def test_start_requires_authorization():
-    s = _svc()
-    r = await _crank(s)
-    assert r["status"] == "rejected" and "authorized" in r["reason"]
-    s.authorize()
-    r = await _crank(s)
-    assert r["status"] == "ok"
-    assert s.state.engine == EngineState.RUNNING
-
-
-@pytest.mark.asyncio
-async def test_start_rejected_when_levers_not_neutral():
-    s = _svc()
-    s.authorize()
-    await s.set_left_lever(0.5)
-    r = await _crank(s)
-    assert r["status"] == "rejected" and "neutral" in r["reason"]
-
-
-@pytest.mark.asyncio
-async def test_start_rejected_when_blade_on():
-    s = _svc()
-    s.authorize()
-    await _crank(s)
-    await s.engage_blade(True)
-    r = await _crank(s)  # re-crank attempt: blade is now on
-    assert r["status"] == "rejected" and "blade" in r["reason"]
+    There is no starter (R4/R19), so this is the only path to ``engine_running``.
+    """
+    s.engine_running_voltage = 13.5
+    s.engine_running_sustain_s = 0.0
+    s.note_charging_voltage(14.2)
+    return {"status": "ok" if s.state.engine_running else "rejected"}
 
 
 @pytest.mark.asyncio
 async def test_blade_requires_engine_running():
+    """R4/R19: blade-on needs the calibrated charging-voltage signal, then a running mark."""
     s = _svc()
     s.authorize()
-    assert (await s.engage_blade(True))["status"] == "rejected"
-    await _crank(s)
+    refused = await s.engage_blade(True)
+    assert refused["status"] == "rejected" and "not calibrated" in refused["reason"]
+    _run_engine(s)
     r = await s.engage_blade(True)
     assert r["status"] == "ok" and s.state.blade_engaged is True
 
@@ -90,7 +63,7 @@ async def test_blade_requires_engine_running():
 async def test_reverse_disengages_blade_ros():
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     await s.engage_blade(True)
     assert s.state.blade_engaged is True
     await s.set_levers(-0.5, -0.5)  # both levers back = reverse
@@ -108,7 +81,7 @@ async def test_one_lever_pivot_does_not_disengage_blade():
     """
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     await s.engage_blade(True)
     await s.set_levers(-0.5, 0.5)  # pivot turn, not reverse
     assert s.state.reversing is False
@@ -119,7 +92,7 @@ async def test_one_lever_pivot_does_not_disengage_blade():
 async def test_blade_rejected_in_reverse():
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     await s.set_levers(-0.5, -0.5)
     r = await s.engage_blade(True)
     assert r["status"] == "rejected" and "reverse" in r["reason"]
@@ -129,7 +102,7 @@ async def test_blade_rejected_in_reverse():
 async def test_emergency_stop_disengages_but_engine_runs():
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     await s.set_levers(0.8, 0.6)
     await s.set_throttle(0.9)
     await s.engage_blade(True)
@@ -157,7 +130,7 @@ async def test_emergency_stop_disengages_but_engine_runs():
 async def test_apply_full_command_moving():
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     cmd = TractorCommand(left_lever=0.5, right_lever=0.5, throttle=0.7, blade_engaged=True)
     res = await s.apply(cmd)
     assert res["status"] == "applied"
@@ -232,7 +205,7 @@ async def test_send_pwm_propagates_driver_write_failure():
 async def test_emergency_stop_survives_one_bad_channel():
     s = _svc()
     s.authorize()
-    await _crank(s)
+    _run_engine(s)
     await s.set_levers(0.8, 0.6)
     await s.set_throttle(0.9)
     await s.engage_blade(True)

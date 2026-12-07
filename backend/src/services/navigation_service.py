@@ -203,14 +203,14 @@ class NavigationService(
     def engine_blocker(self) -> str | None:
         """Why a mission may not drive now because of the engine; None when it may.
 
-        The starter is press-and-hold with a person at the mower (owner
-        decision D6), so a mission never cranks the engine.
+        A person starts the engine with the key (R4/R19: no starter output), so a mission
+        never cranks it; the mark is inferred from the charging voltage.
         """
         from .tractor_service import get_tractor_service
 
         tractor = get_tractor_service()
         if tractor.enabled and not tractor.state.engine_running:
-            return "the engine is not running (crank it with the press-and-hold starter first)"
+            return "the engine is not running (start it with the key first)"
         return None
 
     def authorization_blocker(self) -> str | None:

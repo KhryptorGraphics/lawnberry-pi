@@ -79,8 +79,8 @@ describe('Manual Control with the backend state additions', () => {
     it('maps the backend’s command names to what each blocks, and inactive gates nothing', () => {
       const rows = interlocksFromBackend(withAdditions().interlocks!)
       const byRow = Object.fromEntries(rows.map((r) => [r.id, r]))
-      expect(byRow.estop_clear.blocks).toEqual(['drive', 'blade', 'start'])
-      expect(byRow.authorized.blocks).toEqual(['blade', 'start'])
+      expect(byRow.estop_clear.blocks).toEqual(['drive', 'blade'])
+      expect(byRow.authorized.blocks).toEqual(['blade'])
       expect(byRow.tilt).toMatchObject({ ok: null, inactive: true, blocks: [] })
       expect(byRow.engine_running).toMatchObject({ ok: false })
     })
@@ -89,7 +89,7 @@ describe('Manual Control with the backend state additions', () => {
   describe('engine', () => {
     it('off, cranking and assumed running, never "running" as a fact', async () => {
       await mountView(withAdditions({ engine: 'running', engine_running: true, engine_state: 'assumed_running' }))
-      expect(text('fact-engine')).toBe('assumed running, no engine sensor')
+      expect(text('fact-engine')).toBe('assumed running, no engine switch')
       expect(text('engine-kill-missing')).toContain('Nothing can stop the engine from software')
       wrapper!.unmount()
       await mountView(withAdditions({ engine: 'off', engine_state: 'off' }))
@@ -131,22 +131,4 @@ describe('Manual Control with the backend state additions', () => {
     })
   })
 
-  describe('starter', () => {
-    it('shows the maximum crank, the rest and what a tap is, from the state', async () => {
-      await mountView(withAdditions())
-      expect(text('starter-limits')).toBe(
-        'Starter: max crank 5.0 s, 10.0 s rest between cranks, a release under 0.5 s is a tap and does not mark the engine running.'
-      )
-    })
-
-    it('and the rest that is running now', async () => {
-      await mountView(withAdditions({ rest_remaining_s: 7 }))
-      expect(text('starter-limits')).toContain('Resting now: 7.0 s left.')
-    })
-
-    it('says nothing when the backend does not send the limits', async () => {
-      await mountView(makeTractorState())
-      expect(has('starter-limits')).toBe(false)
-    })
-  })
 })

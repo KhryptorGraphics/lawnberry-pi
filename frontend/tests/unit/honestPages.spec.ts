@@ -60,7 +60,7 @@ describe('EngineCard never says RUNNING as a fact', () => {
     expect(badge('starting')).toBe('CRANKING')
     expect(badge('off')).toBe('OFF')
     expect(badge('running', true)).toBe('E-STOP')
-    expect(mount(EngineCard, { props: { engine: 'running', emergencyStopActive: false, moving: false } }).get('[data-testid="engine-card-note"]').text()).toContain('No engine sensor')
+    expect(mount(EngineCard, { props: { engine: 'running', emergencyStopActive: false, moving: false } }).get('[data-testid="engine-card-note"]').text()).toContain('No engine-run switch')
   })
 })
 

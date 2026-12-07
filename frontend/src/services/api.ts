@@ -8,7 +8,6 @@ import type {
   TractorState,
   TractorActuatorResponse,
   TractorAuthResult,
-  StarterReply,
   IMUCalibrationResult,
   IMUCalibrationStatus,
   AttestationInfo,
@@ -355,70 +354,6 @@ export async function getAttestation(): Promise<AttestationInfo> {
 export async function postAttestation(sentence: string, distanceM: number): Promise<AttestationAccepted> {
   return (await apiService.post<AttestationAccepted>(ATTEST_ENDPOINT, { sentence, distance_m: distanceM }))
     .data
-}
-
-// --- Press-and-hold starter (owner decision D6) -----------------------------
-// The relay is on only while start + keepalive keep arriving. These calls use a
-// short timeout on purpose: an unanswered keepalive is a lost link, and the
-// caller treats it as one.
-export const STARTER_START_ENDPOINT = '/api/v2/tractor/starter/start'
-export const STARTER_KEEPALIVE_ENDPOINT = '/api/v2/tractor/starter/keepalive'
-export const STARTER_STOP_ENDPOINT = '/api/v2/tractor/starter/stop'
-const STARTER_REQUEST_TIMEOUT_MS = 1500
-
-export async function tractorStarterStart(): Promise<StarterReply> {
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_START_ENDPOINT,
-      {},
-      { timeout: STARTER_REQUEST_TIMEOUT_MS }
-    )
-  ).data
-}
-
-export async function tractorStarterKeepalive(
-  crankId?: number,
-  timeoutMs: number = STARTER_REQUEST_TIMEOUT_MS
-): Promise<StarterReply> {
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_KEEPALIVE_ENDPOINT,
-      crankId === undefined ? {} : { crank_id: crankId },
-      { timeout: timeoutMs }
-    )
-  ).data
-}
-
-/**
- * Release the starter. Always accepted by the backend.
- * `beacon: true` is for a page that is going away (hidden, closing): a
- * keepalive `fetch` is the one request the browser still delivers after the
- * page is gone, which an axios call is not.
- */
-export async function tractorStarterStop(opts?: {
-  beacon?: boolean
-}): Promise<StarterReply | null> {
-  if (opts?.beacon && typeof fetch === 'function') {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Client-Id': generateClientId(),
-    }
-    try {
-      const token = localStorage.getItem('auth_token')
-      if (token) headers.Authorization = `Bearer ${token}`
-    } catch {
-      /* storage unavailable: the stop route needs no auth anyway */
-    }
-    await fetch(STARTER_STOP_ENDPOINT, { method: 'POST', keepalive: true, headers, body: '{}' })
-    return null
-  }
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_STOP_ENDPOINT,
-      {},
-      { timeout: STARTER_REQUEST_TIMEOUT_MS }
-    )
-  ).data
 }
 
 // --- Dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ---

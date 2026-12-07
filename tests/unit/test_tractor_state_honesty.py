@@ -7,6 +7,7 @@ state change moves ``last_updated``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -60,7 +61,6 @@ def test_interlock_list_names_what_the_service_enforces():
         "obstacle",
         "interlock_state",
         "levers_neutral",
-        "crank_rest",
         "engine_running",
         "not_reversing",
         "tilt",
@@ -77,7 +77,7 @@ def test_interlock_list_names_what_the_service_enforces():
         assert item.label and item.detail
         assert item.met is (item.state == "met")
     # Authorisation gates motion too (a lever off neutral, throttle above idle).
-    assert items["authorized"].blocks == ["levers", "throttle", "blade_on", "starter"]
+    assert items["authorized"].blocks == ["levers", "throttle", "blade_on"]
     assert "levers" in items["estop_clear"].blocks and "throttle" in items["estop_clear"].blocks
 
 
@@ -91,7 +91,9 @@ async def _arrange_authorized(svc, clock):
 
 async def _arrange_engine_marked(svc, clock):
     svc.authorize()
-    svc.state.engine = EngineState.RUNNING
+    svc.engine_running_voltage = 13.5
+    svc.engine_running_sustain_s = 0.0
+    svc.note_charging_voltage(14.2)
 
 
 async def _arrange_reversing(svc, clock):
@@ -104,13 +106,6 @@ async def _arrange_blade_on(svc, clock):
     await svc.engage_blade(True)
 
 
-async def _arrange_resting(svc, clock):
-    svc.authorize()
-    await svc.start_crank()
-    clock.t += 1.0
-    svc.stop_crank()
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "arrange",
@@ -120,19 +115,14 @@ async def _arrange_resting(svc, clock):
         _arrange_engine_marked,
         _arrange_reversing,
         _arrange_blade_on,
-        _arrange_resting,
     ],
 )
-@pytest.mark.parametrize("command", ["blade_on", "starter"])
+@pytest.mark.parametrize("command", ["blade_on"])
 async def test_a_command_is_refused_exactly_when_the_list_says_so(arrange, command):
     svc, clock = _svc()
     await arrange(svc, clock)
     predicted = _blocked(svc, command)
-    if command == "blade_on":
-        result = await svc.engage_blade(True)
-    else:
-        result = await svc.start_crank()
-        svc.stop_crank()
+    result = await svc.engage_blade(True)
     assert (result["status"] == "rejected") is predicted, result
 
 
@@ -141,9 +131,8 @@ async def test_refusal_strings_are_unchanged():
     svc, _ = _svc()
     assert (await svc.engage_blade(True))["reason"] == "motors not authorized"
     svc.authorize()
-    assert (await svc.engage_blade(True))["reason"] == "engine must be running to engage blade"
-    await svc.set_levers(0.4, 0.0)
-    assert (await svc.start_crank())["reason"] == "drive levers must be neutral to start"
+    # R4/R19: the engine mark is uncalibrated until engine_running_voltage is set.
+    assert "not calibrated" in (await svc.engage_blade(True))["reason"]
 
 
 def test_an_interlock_switched_off_in_config_blocks_nothing():
@@ -155,7 +144,7 @@ def test_an_interlock_switched_off_in_config_blocks_nothing():
 def test_platform_disabled_is_an_unmet_interlock():
     svc = TractorControlService(config={"enabled": False})
     item = _by_id(svc)["platform_enabled"]
-    assert item.state == "unmet" and "starter" in item.blocks and "levers" in item.blocks
+    assert item.state == "unmet" and "levers" in item.blocks and "starter" not in item.blocks
 
 
 # ---------------------------------- tilt ----------------------------------
@@ -257,81 +246,7 @@ async def test_bno085_off_sim_returns_no_reading(monkeypatch):
     assert await driver.read_orientation() is None
 
 
-# --------------------------------- starter ---------------------------------
-
-
-@pytest.mark.asyncio
-async def test_a_tap_does_not_mark_the_engine_running():
-    svc, clock = _svc()
-    svc.authorize()
-    await svc.start_crank()
-    assert svc.get_state().engine_state == "cranking"
-    clock.t += 0.2
-    out = svc.stop_crank()
-    st = svc.get_state()
-    assert out["crank_end_reason"] == "too_short" and st.crank_end_reason == "too_short"
-    assert st.engine == EngineState.OFF and st.engine_running is False
-    assert st.engine_state == "off"
-
-
-@pytest.mark.asyncio
-async def test_a_real_crank_released_is_assumed_running_not_known():
-    svc, clock = _svc()
-    svc.authorize()
-    await svc.start_crank()
-    clock.t += 0.5
-    svc.stop_crank()
-    st = svc.get_state()
-    assert st.crank_end_reason == "released"
-    assert st.engine_state == "assumed_running" and st.engine_running is True
-    assert st.engine_run_sensor is False and st.engine_kill_output is False
-
-
-@pytest.mark.asyncio
-async def test_min_crank_time_comes_from_config():
-    svc, clock = _svc(relays={"starter": {"min_crank_s": 2.0}})
-    svc.authorize()
-    await svc.start_crank()
-    clock.t += 1.5
-    svc.stop_crank()
-    assert svc.get_state().crank_end_reason == "too_short"
-    assert svc.get_state().min_crank_s == 2.0
-
-
-@pytest.mark.asyncio
-async def test_revoke_and_shutdown_have_their_own_end_reasons():
-    svc, clock = _svc()
-    svc.authorize()
-    await svc.start_crank()
-    clock.t += 1.0
-    svc.revoke()
-    assert svc.get_state().crank_end_reason == "revoked"
-    assert svc.get_state().engine == EngineState.OFF
-
-    clock.t += 60.0
-    svc.authorize()
-    await svc.start_crank()
-    clock.t += 1.0
-    await svc.park()
-    assert svc.get_state().crank_end_reason == "shutdown"
-    assert svc.get_state().engine == EngineState.OFF
-
-
-@pytest.mark.asyncio
-async def test_starter_limits_and_rest_are_in_state():
-    svc, clock = _svc()
-    svc.authorize()
-    st = svc.get_state()
-    assert (st.max_crank_s, st.keepalive_timeout_s, st.rest_s) == (5.0, 0.6, 10.0)
-    assert st.min_crank_s == 0.5 and st.rest_remaining_s == 0.0
-    await svc.start_crank()
-    clock.t += 1.0
-    svc.stop_crank()
-    clock.t += 4.0
-    assert svc.get_state().rest_remaining_s == 6.0
-    assert _by_id(svc)["crank_rest"].state == "unmet"
-    clock.t += 6.0
-    assert svc.get_state().rest_remaining_s == 0.0
+# ------------------------- the engine mark (no crank) -----------------------
 
 
 @pytest.mark.asyncio
@@ -365,14 +280,15 @@ async def test_last_updated_moves_on_every_state_change():
     svc.revoke()
     assert moved()
     svc.authorize()
-    await svc.start_crank()
+    svc.engine_running_voltage = 13.5
+    svc.engine_running_sustain_s = 0.0
+    await asyncio.sleep(0.002)  # last_updated is wall-clock; two writes can share a microsecond
+    svc.note_charging_voltage(14.2)  # the engine mark turned running
     assert moved()
-    clock.t += 0.3  # crank_elapsed_s changed
+    await asyncio.sleep(0.002)
+    svc.note_charging_voltage(12.0)  # and back off
     assert moved()
-    svc.stop_crank()
-    assert moved()
-    clock.t += 60.0  # rested: rest_remaining_s reached 0
-    assert moved()
+    clock.t += 60.0
     assert not moved()
 
     # The levers reach neutral after the relays: the stamp must follow the last write.

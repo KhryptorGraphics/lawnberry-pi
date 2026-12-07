@@ -8,11 +8,11 @@ levers instead of an Ackermann steering rack. The actuation model is:
   (full forward), 0 = neutral detent
 - **throttle**    — continuous, 0 (idle) .. 1 (full engine RPM)
 - **blade** (PTO) — on/off power take-off clutch
-- **starter**     — press-and-hold engine-crank relay: on only while the operator
-  holds, bounded by a keepalive deadman and a maximum crank time
+- **engine_kill** — energise-to-run relay: dropping it stops the engine (R23/R14).
+  Nothing in software cranks the engine (R4/R19): a person starts it with the key
 
 Positional actuators (levers, throttle) are driven as PCA9685 I2C PWM
-channels; starter and blade PTO are GPIO relays. See
+channels; the blade PTO and the engine kill are GPIO relays. See
 ``services/tractor_service.py``.
 """
 
@@ -111,23 +111,15 @@ class TractorState(BaseModel):
     authorized: bool = False
     interlock_reason: str | None = None
 
-    # Press-and-hold starter. ``crank_end_reason`` is one of: released,
-    # too_short, keepalive_timeout, max_time, emergency_stop, interlock,
-    # revoked, shutdown, stop_engine. Only ``released`` marks the engine running.
-    cranking: bool = False
-    crank_id: int = 0  # increments on every crank start
-    crank_elapsed_s: float = 0.0  # live while cranking, else 0
-    last_crank_s: float | None = None  # duration of the crank that last ended
-    crank_end_reason: str | None = None
-    min_crank_s: float = 0.0  # a release sooner than this is ``too_short``
-    max_crank_s: float = 0.0
-    keepalive_timeout_s: float = 0.0
-    rest_s: float = 0.0
-    rest_remaining_s: float = 0.0
-
+    # There is no starter output and no crank (owner rulings R4/R19): software cannot
+    # crank the engine, and a person starts it with the key.
+    #
     # Honesty flags: constants until the hardware exists.
-    engine_run_sensor: bool = False  # nothing measures whether the engine runs
+    engine_run_sensor: bool = True  # judged from the INA3221 charging voltage, see below
     engine_kill_output: bool = False  # nothing can stop the engine from software
+    # Why the engine mark is what it is, and whether the signal is calibrated at all.
+    engine_detail: str | None = None
+    engine_voltage_v: float | None = None  # charging voltage last read
 
     tilt: TiltStatus = Field(default_factory=TiltStatus)
     tilt_protection_active: bool = False  # same value as tilt.tilt_protection_active
@@ -151,7 +143,7 @@ class TractorState(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def engine_state(self) -> EngineMark:
-        """``engine`` without the claim: "running" is only ever assumed."""
+        """``engine`` without the claim: "running" is inferred, never measured directly."""
         return {
             EngineState.OFF: EngineMark.OFF,
             EngineState.STARTING: EngineMark.CRANKING,

@@ -280,7 +280,7 @@ async def start_tractor_safety(
     Fails closed (audit N-05): if anything does not start, or the window is shorter than
     ``MIN_WINDOW_PERIODS`` self-check periods (it would trip a healthy machine), whatever started
     is stopped, the E-stop is driven and the ``actuation_verified`` gate refuses motion,
-    blade-on, the starter and authorise until the backend restarts. Never raises.
+    blade-on and authorise until the backend restarts. Never raises.
     """
     safety = TractorSafety()
     try:
@@ -321,7 +321,7 @@ async def fail_tractor_closed(
 ) -> None:
     """The safety wiring did not come up: stop whatever started, drive the E-stop, and require
     the self-check, which is not running, so the ``actuation_verified`` gate refuses motion,
-    blade-on, the starter and authorise until the backend restarts. Never raises."""
+    blade-on and authorise until the backend restarts. Never raises."""
     tractor.supervision_required = True  # not running: actuation_verified stays unmet
     try:
         await stop_tractor_safety(tractor, safety or TractorSafety())

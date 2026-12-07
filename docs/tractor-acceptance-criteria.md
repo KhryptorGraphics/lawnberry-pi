@@ -237,25 +237,29 @@ bench check itself is the decision input).
 - [ ] If the levers do not self-centre, record that the steering-power-cut path is invalid and the
       section 1 design must change before any powered autonomous test.
 
-## 11. Engine start: press-and-hold, person at the mower (D6)
+## 11. Engine start: a person, with the key (R4/R19; was D6 press-and-hold)
 
-The OEM interlock cranks only with the blade switch OFF and the levers **in PARK (outboard)**; the
-fore/aft linkage cannot reach PARK, so there is no autonomous start.
+**Superseded 2026-12-07 by owner rulings R4 and R19: software cannot crank the engine.** The
+starter relay, the crank endpoints and the keepalive deadman are removed from the code; a person
+starts the engine with the key, exactly as the OEM machine does. What remains a software rule is
+that the blade and autonomous motion need the engine to be *known* running, and that knowledge can
+only be inferred, never commanded.
 
-- [ ] Cranking runs only while the control is held, and stops on release, on loss of the
-      keepalive, on navigation away, on an E-stop and at the maximum crank time. Each stop is
-      measured: control released (or link cut) to starter relay de-energized, against < 100 ms.
-- [ ] The maximum crank time is measured on the machine and matches `config/tractor.yaml`.
-- [ ] The retry lockout between attempts matches the rule the owner sets. **Blocked on D-06**
-      (manufacturer: 5 s crank, 15 s rest after a failed start; owner asked for 5 s).
-- [ ] The starter cannot be engaged with the engine running. **Blocked on D-08.**
-- [ ] The relay pin is assigned and passes `scripts/check_hardware_pin_conflicts.py`
-      (`tractor-platform.md`, open decision 5).
+- [ ] `engine_running_voltage` and `engine_running_sustain_s` are measured on the mower with the
+      engine idling at the deck's working speed and the INA3221 charging channel fitted; both are
+      `null` in `config/limits.yaml` until then, which refuses blade-on and missions with
+      "engine-running signal not calibrated".
+- [ ] The mark turns running within `engine_running_sustain_s` of the charging voltage crossing the
+      threshold, and off when it falls back: measured on the machine.
+- [ ] The engine-kill relay (R23/R14, energise-to-run, GPIO 20) is wired, asserts run with the
+      platform enabled, and drops on an E-stop, a revoke, a control fault and a shutdown: each
+      measured (relay de-energized within 100 ms of the stop).
+- [ ] An unassigned engine-kill or blade pin keeps the platform disabled on the mower and is named
+      (the `relay_pins` gate), and `scripts/check_hardware_pin_conflicts.py` passes.
 - [ ] The trained operating sequence is the one operators follow: a person starts the engine with
       the levers in PARK, centres the levers, then hands over.
-- [ ] The software's `require_levers_neutral_to_start` (levers **centred**) is understood as
-      distinct from the OEM crank interlock (levers **in PARK**); neither substitutes for the
-      other, and the starter relay is not read as an unattended-start capability.
+- [ ] The OEM crank interlock (blade switch OFF, levers **in PARK**) is not bypassed by anything in
+      the software, because the software has no crank output at all.
 
 ## 12. Blade engaged and disengaged by software (D2)
 
@@ -287,5 +291,5 @@ instrumented, on-hardware observation, logged with the date, the operator and th
 | 8. Seat / OPC circuit | D-04 | | | | |
 | 9. Blade interlocks and reverse | D-08 | | | | |
 | 10. Lever self-centring (gates item 1) | D-07 | | | | |
-| 11. Press-and-hold start | D-06, D-08; open decision 5 | | | | |
+| 11. Engine start by hand, mark from the charging voltage; kill relay | R4, R19, R23, R14 | | | | |
 | 12. Software blade engage/disengage | D-03 | | | | |

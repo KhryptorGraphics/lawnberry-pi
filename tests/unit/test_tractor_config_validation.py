@@ -7,7 +7,8 @@ is reported at once, and the singleton becomes a disabled service that names the
 route keeps answering, commands are refused, and no pin from the refused file is driven.
 SF-12: NaN clamps to full scale in ``ServoActuator.microseconds``.
 
-Not ported from the finish side: the fixed-pulse starter key (``pulse_ms``, D6 press-and-hold)
+Not ported from the finish side: the fixed-pulse starter key (``pulse_ms``); there is no
+starter at all now (R4/R19)
 and the ``/control/drive`` cases (D4, the route is deleted).
 """
 
@@ -36,11 +37,9 @@ NAN, INF = float("nan"), float("inf")
 def test_the_shipped_config_reaches_the_service():
     svc = TractorControlService(config=SHIPPED)
 
-    starter = SHIPPED["relays"]["starter"]
-    assert svc.crank_max_s == starter["max_crank_s"]
-    assert svc.crank_min_s == starter["min_crank_s"]
-    assert svc.crank_keepalive_timeout_s == starter["keepalive_timeout_s"]
-    assert svc.crank_rest_s == starter["rest_s"]
+    assert "starter" not in SHIPPED["relays"]  # R4/R19
+    assert svc.engine_kill.gpio == SHIPPED["relays"]["engine_kill"]["gpio"]
+    assert svc.blade_pto.gpio == SHIPPED["relays"]["blade_pto"]["gpio"]
     assert svc.safing_write_timeout_s == SHIPPED["safing_write_timeout_s"]
     for name in ("left_lever", "throttle", "right_lever"):
         cal = getattr(svc, name).cal
@@ -83,12 +82,11 @@ BAD_CONFIGS = [
     ({"actuators": {"left_lever": {"channel": 1}}}, "different PCA9685 channels"),
     ({"actuators": {"left_lever": {"us_min": 2000, "us_max": 1000}}}, "us_min"),
     ({"actuators": {"left_lever": {"us_max": 9000}}}, "us_max"),
-    ({"relays": {"starter": {"gpio": 99}}}, "gpio"),
-    ({"relays": {"starter": {"gpio": "5"}}}, "gpio"),
-    ({"relays": {"starter": {"gpio": "x"}}}, "gpio"),
-    ({"relays": {"starter": {"gpio": 26}, "blade_pto": {"gpio": 26}}}, "different GPIO"),
-    ({"relays": {"starter": {"max_crank_s": 600}}}, "max_crank_s"),
-    ({"relays": {"starter": {"keepalive_timeout_s": None}}}, "keepalive_timeout_s"),
+    ({"relays": {"blade_pto": {"gpio": 99}}}, "gpio"),
+    ({"relays": {"blade_pto": {"gpio": "5"}}}, "gpio"),
+    ({"relays": {"blade_pto": {"gpio": "x"}}}, "gpio"),
+    ({"relays": {"engine_kill": {"gpio": 26}, "blade_pto": {"gpio": 26}}}, "different GPIO"),
+    ({"relays": {"starter": {"gpio": 5}}}, "starter"),
     ({"relays": {"starter": {"pulse_ms": 800}}}, "pulse_ms is not a known setting"),
     ({"relays": {"blade_pto": {"active_high": "yes"}}}, "active_high"),
     ({"interlocks": {"require_blade_off_to_start": "false"}}, "require_blade_off_to_start"),

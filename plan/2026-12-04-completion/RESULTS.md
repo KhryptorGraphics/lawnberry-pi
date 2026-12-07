@@ -424,3 +424,13 @@ a transcript or this file.
 | IMU loss | the Alta's unit stopped for ~4 s: the endpoint read `source: unavailable`, `detail: no datagram from the Alta IMU node`, `stream: {accepted: 0, peer 10.73.56.2}` — no stale reading was served, and no 0.0 age |
 | Recovery | unit restarted: back to `source: real` within 4 s, with a **new** `heading_reference` (`alta_55951c60_0`) — a restarted sender is a new heading session, as the yaw fix requires |
 | Fixed on the way | `/sensors/imu/status` hardcoded `last_read_age_s=0.0` and `running=True`; it now reports the driver's word, the age it reached, why, and the stream counters (5 tests) |
+### WP8c: the starter is removed (R4/R19, R23/R14), 2026-12-07
+
+| Item | Result |
+|---|---|
+| Software cannot crank | `tractor_starter.py`, the three `/tractor/starter/*` routes, the relay, the crank state fields, the config block and the front end (`StarterHold.vue`, `useHoldToCrank.ts`, the API calls, the store's `applyStarterReply`) are gone. `test_tractor_starter.py` and `StarterHold.spec.ts` deleted; every other test that cranked now sets the engine the way production does. |
+| Engine mark | `TractorState.engine_detail`/`engine_voltage_v`; `TractorControlService.note_charging_voltage` judges the mark from the INA3221 reading the live-trigger sample already carries. `engine_running_voltage`/`engine_running_sustain_s` are `null` in `config/limits.yaml`: the `engine_running` gate refuses blade-on and missions with "engine-running signal not calibrated" until they are measured. |
+| Engine kill | `relays.engine_kill { gpio: 20, active_high: true }` (R23/R14), energise-to-run: parked off at `initialize`, dropped by `_relays_off` and by `stop_engine`, reported as `engine_kill_output`. Included in `unassigned_relays`, so it keeps the platform disabled on the mower until the harness is confirmed. |
+| PTO pin | `relays.blade_pto.gpio: 26` (R23); `check_hardware_pin_conflicts.py` passes with both pins in `spec/hardware.yaml`… (pending, WP8.7). |
+| Tests | backend unit + contract suites and the front end's 757 unit tests pass; `vue-tsc --build` clean; ruff check/format clean. |
+| Not done | The constitution amendment (WP12, one amendment for every changed MUST) and the acceptance criteria' bench measurements, which need the mower. |

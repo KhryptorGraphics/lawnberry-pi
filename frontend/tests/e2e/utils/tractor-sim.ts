@@ -561,7 +561,7 @@ export class TractorSim {
       return { detail: `Cannot ${verb}: the tractor is not authorised (authorise it on the Tractor page first).`, reason: 'not_authorized' }
     }
     if (s.enabled && s.engine !== 'running') {
-      return { detail: `Cannot ${verb}: the engine is not running (crank it with the press-and-hold starter first).`, reason: 'engine_not_running' }
+      return { detail: `Cannot ${verb}: the engine is not running (start it with the key first).`, reason: 'engine_not_running' }
     }
     if (this.geofenceRefusal) return { detail: this.geofenceRefusal, reason: 'geofence' }
     return null

@@ -1,27 +1,24 @@
 """Zero-turn mower actuation service (Toro TimeCutter, twin-lever hydrostatic drive).
 
 Coordinates the mower's actuators through a PCA9685 I2C PWM driver (left/right
-drive-lever + throttle servos) and GPIO relays (starter, blade PTO), enforcing
-the standard interlocks:
+drive-lever + throttle servos) and one GPIO relay (blade PTO), enforcing the standard
+interlocks:
 
-- **Start sequence**: the starter is press-and-hold. It cranks only when
-  authorized, both drive levers neutral, and the blade/PTO off, and only while
-  the operator keeps re-asserting the hold: the relay drops on release, when
-  the keepalive stops arriving (link loss, closed tab), at the maximum crank
-  time, on an E-stop, or when an interlock stops holding. A rest time is
-  enforced between cranks.
-- **Authorisation gates motion**: a lever command off neutral, a throttle
-  command above idle, blade-on and the starter are refused until the operator
-  authorises. The safe direction (levers to neutral, throttle to idle, blade
-  off, starter release, revoke, E-stop) never needs it. An E-stop revokes it and
-  clearing the stop does not restore it; ``revoke_and_stop`` also neutralises
-  the levers.
+- **No starter, no crank** (owner rulings R4/R19): software cannot crank the engine. A
+  person starts it with the key; ``engine_running`` is inferred from the INA3221 charging
+  voltage once ``engine_running_voltage`` is calibrated, and the ``engine_running`` gate
+  refuses blade-on and missions until then.
+- **Authorisation gates motion**: a lever command off neutral, a throttle command above
+  idle and blade-on are refused until the operator authorises. The safe direction (levers
+  to neutral, throttle to idle, blade off, revoke, E-stop) never needs it. An E-stop
+  revokes it and clearing the stop does not restore it; ``revoke_and_stop`` also
+  neutralises the levers.
 - **Blade/PTO**: engages only with the engine running and not in reverse;
   commanding both levers back into reverse auto-disengages the blade (Reverse
   Operation System). Reverse is deliberately both levers back together -- a
   single lever back is a routine pivot turn, not reverse.
-- **E-stop**: blade and starter relays off first, then both levers to neutral
-  and throttle to idle -- the engine keeps running (per configuration). The
+- **E-stop**: the blade relay drops first, then both levers to neutral and the throttle
+  to idle -- the engine keeps running (nothing can stop it from software). The
   latch is the shared one in ``safety.estop_handler``; this service holds no
   E-stop state of its own. The servo writes run in their own task, so a stop
   raised by the very task the latch cancels (a mission, the AI loop) still
@@ -47,7 +44,6 @@ import asyncio
 import logging
 import math
 import os
-import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -87,7 +83,6 @@ from .tractor_gates import (
     STOP_NOT_CONFIRMED,
     build_gates,
 )
-from .tractor_starter import TractorStarterMixin
 from .tractor_stop import SERVOS, TractorStopMixin
 from .tractor_supervision import TractorSupervisionMixin
 from .tractor_wiring import i2c_bus_fault, make_relay
@@ -141,14 +136,15 @@ def _servo_cal(s: ServoSettings) -> ServoCalibration:
 
 
 class TractorControlService(
-    TractorStopMixin, TractorStarterMixin, TractorSupervisionMixin, TractorAttestationMixin
+    TractorStopMixin, TractorSupervisionMixin, TractorAttestationMixin
 ):
     """Actuation + interlock coordinator for the zero-turn mower.
 
-    The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the
-    press-and-hold starter in ``tractor_starter.TractorStarterMixin`` (moved out
-    unchanged for the file-size limit), the actuation self-check in
-    ``tractor_supervision.TractorSupervisionMixin``; the state they work on is set up here.
+    The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the actuation
+    self-check in ``tractor_supervision.TractorSupervisionMixin``; the state they work on is
+    set up here. There is no starter and no crank (owner rulings R4/R19): the engine is
+    started by a person with the key, and ``engine_running`` is inferred from the charging
+    voltage, never commanded.
 
     Every accepted actuation notifies an optional ``on_change`` callback
     (see ``_notify``) so the W1 capture service can log ``commands.jsonl``
@@ -173,28 +169,23 @@ class TractorControlService(
         self.throttle = ServoActuator("throttle", _servo_cal(s.throttle))
         self.right_lever = ServoActuator("right_lever", _servo_cal(s.right_lever))
 
-        # No default pins: an unassigned relay never opens a GPIO (tractor_wiring).
-        self.starter = make_relay(
-            "starter", {"gpio": s.starter.gpio, "active_high": s.starter.active_high}
-        )
+        # No default pins: an unassigned relay never opens a GPIO (tractor_wiring). There is
+        # no starter relay (R4/R19): software cannot crank the engine.
         self.blade_pto = make_relay(
             "blade_pto", {"gpio": s.blade_pto.gpio, "active_high": s.blade_pto.active_high}
         )
+        # R23/R14: energise to run, so a dropped pin or a dead process stops the engine.
+        self.engine_kill = make_relay(
+            "engine_kill", {"gpio": s.engine_kill.gpio, "active_high": s.engine_kill.active_high}
+        )
         self.unassigned_relays = {
-            r.name: r for r in (self.starter, self.blade_pto) if hasattr(r, "fault")
+            r.name: r for r in (self.blade_pto, self.engine_kill) if hasattr(r, "fault")
         }
         # Enforced on a real machine only: simulation drives no GPIO at all.
         self.not_wired = {n: r.fault for n, r in self.unassigned_relays.items() if not r.simulated}
         # The platform is not enabled while a relay it would drive has no pin.
         self.configured_enabled = s.enabled
         self.enabled = self.configured_enabled and not self.not_wired
-        # Press-and-hold starter limits (seconds). Tune on the machine.
-        self.crank_max_s = s.max_crank_s
-        self.crank_keepalive_timeout_s = s.keepalive_timeout_s
-        self.crank_rest_s = s.rest_s
-        # A release sooner than this is a tap, not a start: the engine mark is
-        # left as it was. Tune on the machine.
-        self.crank_min_s = s.min_crank_s
         # Longest one safing PWM write may take before it counts as failed, so a
         # hung I2C bus cannot hold up the other channels. Tune on the machine.
         self.safing_write_timeout_s = s.safing_write_timeout_s
@@ -237,13 +228,12 @@ class TractorControlService(
         self._retry_task: asyncio.Task | None = None
         self._safe_us = {name: getattr(self, name).command(0.0) for name in SERVOS}
         self._clock: Callable[[], float] = time.monotonic  # injectable for tests
-        self._crank_started_at: float | None = None
-        self._crank_keepalive_at: float = 0.0
-        self._crank_ended_at: float | None = None
-        self._crank_engine_before = EngineState.OFF
-        self._crank_task: asyncio.Task | None = None
-        self._crank_backstop: threading.Timer | None = None
 
+        # R4/R19: the engine-running signal (INA3221 charging voltage) is uncalibrated until
+        # the owner measures it; main.py sets the threshold from config/limits.yaml.
+        self.engine_running_voltage: float | None = None
+        self.engine_running_sustain_s: float = 0.0
+        self._engine_above_since: float | None = None
         self.require_levers_neutral_to_start = s.require_levers_neutral_to_start
         self.require_blade_off_to_start = s.require_blade_off_to_start
         self.require_engine_running_for_blade = s.require_engine_running_for_blade
@@ -251,14 +241,9 @@ class TractorControlService(
         # Operator attestation (R17): off until the lifespan arms it (tractor_attestation).
         self._init_attestation()
 
-        # Safe initial state: both levers neutral, blade off, engine off.
-        self._state = TractorState(
-            enabled=self.enabled,
-            min_crank_s=self.crank_min_s,
-            max_crank_s=self.crank_max_s,
-            keepalive_timeout_s=self.crank_keepalive_timeout_s,
-            rest_s=self.crank_rest_s,
-        )
+        # Safe initial state: both levers neutral, blade off, engine unknown (no crank, no
+        # engine-run switch: the mark follows the charging voltage once it is calibrated).
+        self._state = TractorState(enabled=self.enabled)
         # Set by main.py (config/limits.yaml) and by the safety monitor when it
         # starts. Without a provider, tilt is reported unavailable.
         self.tilt_limit_deg: float | None = None
@@ -283,26 +268,56 @@ class TractorControlService(
     def state(self) -> TractorState:
         """Live state; ``emergency_stop_active`` is a view of the shared latch."""
         self._state.emergency_stop_active = estop_active()
-        self._state.crank_elapsed_s = (
-            round(self._clock() - self._crank_started_at, 3)
-            if self._crank_started_at is not None
-            else 0.0
-        )
-        rest_left = round(self._rest_remaining(), 3)
-        if self._crank_started_at is not None or rest_left != self._state.rest_remaining_s:
-            self._touch()  # the two clocks above are state too
-        self._state.rest_remaining_s = rest_left
         return self._state
 
     def _touch(self) -> None:
         self._state.last_updated = datetime.now(UTC)
 
-    def _rest_remaining(self) -> float:
-        if self._crank_started_at is not None or self._crank_ended_at is None:
-            return 0.0
-        return max(0.0, self.crank_rest_s - (self._clock() - self._crank_ended_at))
-
     # ----------------------------- interlocks -----------------------------
+
+    @property
+    def engine_signal_uncalibrated(self) -> bool:
+        """True while ``engine_running_voltage`` is unset: the engine mark cannot be judged."""
+        return self.engine_running_voltage is None
+
+    def note_charging_voltage(self, voltage: float | None) -> None:
+        """Judge the engine from the INA3221 charging voltage (R4/R19).
+
+        At or above ``engine_running_voltage`` for ``engine_running_sustain_s`` the mark turns
+        running; below it, off. No threshold (null) means no judgement: the state keeps the
+        last mark and ``engine_detail`` says the signal is not calibrated.
+        """
+        st = self._state
+        st.engine_voltage_v = None if voltage is None else round(float(voltage), 2)
+        if self.engine_running_voltage is None:
+            st.engine_detail = "engine-running signal not calibrated"
+            return
+        if voltage is None:
+            st.engine_detail = "no charging-voltage reading"
+            return
+        now = self._clock()
+        running = float(voltage) >= self.engine_running_voltage
+        if not running:
+            self._engine_above_since = None
+            if st.engine is EngineState.RUNNING:
+                st.engine = EngineState.OFF
+                st.engine_detail = (
+                    f"charging voltage {float(voltage):.1f} V is below "
+                    f"{self.engine_running_voltage:.1f} V"
+                )
+                self._touch()
+            return
+        if self._engine_above_since is None:
+            self._engine_above_since = now
+        if st.engine is EngineState.RUNNING:
+            return
+        if now - self._engine_above_since >= self.engine_running_sustain_s:
+            st.engine = EngineState.RUNNING
+            st.engine_detail = (
+                f"charging voltage {float(voltage):.1f} V held at or above "
+                f"{self.engine_running_voltage:.1f} V"
+            )
+            self._touch()
 
     def tilt_status(self) -> TiltStatus:
         """Tilt as the safety monitor sees it; unavailable when it is not reading."""
@@ -364,7 +379,9 @@ class TractorControlService(
         await self._apply_servo(self.right_lever, 0.0, "right_lever")
         await self._apply_servo(self.throttle, 0.0, "throttle")
         self.blade_pto.set(False)
-        self.starter.set(False)  # a crashed process may have left it energized
+        # Energise-to-run: a process that crashed while asserting it left the engine kill
+        # relay closed, so park it open (the engine may then be started by hand).
+        self.engine_kill.set(False)
         self.state.blade_engaged = False
         self.initialized = True
 
@@ -392,7 +409,6 @@ class TractorControlService(
 
     def revoke(self, why: str = "revoked") -> None:
         self._deauthorize(why)
-        self._end_crank("revoked")
 
     async def revoke_and_stop(self, source: str = "operator", why: str = "revoked") -> list[str]:
         """Revoke, then the safe stop; returns the actuators not confirmed.
@@ -860,17 +876,19 @@ class TractorControlService(
         return hold
 
     async def stop_engine(self) -> dict[str, Any]:
-        # Starter off first, then the safe stop (PTO off, levers neutral,
-        # throttle idle), then mark the engine off.
-        self._end_crank("stop_engine")
+        # Kill relay off and PTO off first, then the safe stop (levers neutral, throttle
+        # idle), then mark the engine off.
         failed = await self.safe_stop("stop_engine")
         self.state.engine = EngineState.OFF
+        kill = not getattr(self.engine_kill, "fault", None)
         reply = {
             "engine": self.state.engine.value,
             "engine_state": self.state.engine_state.value,
-            "engine_kill_output": False,
+            "engine_kill_output": kill,
             "detail": (
-                "No engine-kill output is fitted: only the software engine mark was set "
+                "The engine-kill relay was dropped (it is energise-to-run)."
+                if kill
+                else "No engine-kill output is fitted: only the software engine mark was set "
                 "to off. Stop the engine at the mower."
             ),
         }
