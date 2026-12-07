@@ -253,6 +253,7 @@ def _agent(tmp_path, monkeypatch, clock: AgentClock, boot_id: int, log=None) -> 
             "peer": {"address": "127.0.0.1"},
             "heartbeat": {"transport": "ethernet", "port": 47010},
             "status_dir": str(tmp_path),
+            "state_dir": str(tmp_path),  # the latch file; one directory keeps these tests short
         }
     )
     agent = Agent(cfg, KEY, clock_ms=clock, boot_id=boot_id, log_stream=log or io.StringIO())
