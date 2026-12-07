@@ -574,67 +574,70 @@ class PowerSensorInterface:
 
 
 class StereoCameraSensorInterface:
-    """ELP USB Stereo Camera interface (BEAD-050)."""
+    """ELP USB stereo camera (BEAD-050), read through the camera service.
+
+    camera-stream.service is the camera's only owner (constitution): it opens the stereo
+    camera, runs the Hailo detector on its left eye and answers ``stereo_status`` and
+    ``get_stereo_frame`` on its socket. This process never opens the device.
+    """
+
+    _STATES = {"active": SensorStatus.ONLINE, "failed": SensorStatus.ERROR}
 
     def __init__(self, coordinator: SensorCoordinator, config: dict[str, Any] | None = None):
         self.coordinator = coordinator
         self.config = config or {}
         self.status = SensorStatus.OFFLINE
-        self.frame_count = 0
         self.enabled = self.config.get("enabled", True) is not False
-        self._driver = None
-        if not self.enabled:
-            return
-        try:
-            from ..drivers.sensors.stereo_camera_driver import StereoCameraDriver
+        self.error: str | None = None
 
-            self._driver = StereoCameraDriver(self.config)
-        except Exception:  # pragma: no cover
-            self._driver = None
+    async def _service_status(self) -> dict[str, Any] | None:
+        """The camera service's ``stereo_status``; None (and ``error`` set) when unreachable."""
+        from . import camera_ipc_client
 
-    async def initialize(self) -> bool:
-        """Initialize stereo camera."""
         if not self.enabled:
             self.status = SensorStatus.OFFLINE
-            return False
+            self.error = "the stereo camera is not enabled in config/hardware.yaml"
+            return None
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                self.status = SensorStatus.ONLINE
-                return True
-            else:
-                self.status = SensorStatus.ONLINE
-                return True
-        except Exception as e:
-            logger.error(f"Failed to initialize stereo camera: {e}")
-            self.status = SensorStatus.ERROR
-            return False
+            data = await camera_ipc_client.stereo_status()
+        except camera_ipc_client.CameraServiceError as exc:
+            self.status = SensorStatus.OFFLINE
+            self.error = str(exc)
+            return None
+        self.status = self._STATES.get(data.get("state"), SensorStatus.OFFLINE)
+        self.error = data.get("error")
+        return data
+
+    async def initialize(self) -> bool:
+        """Ask the camera service for the stereo camera; True when it is delivering frames."""
+        await self._service_status()
+        return self.status == SensorStatus.ONLINE
 
     async def capture_metadata(self) -> dict[str, Any] | None:
-        """Capture frame and return metadata (not the actual frame)."""
-        if self.status != SensorStatus.ONLINE:
+        """Frame count and sizes of the newest stereo pair; None while there is none."""
+        data = await self._service_status()
+        if data is None or self.status != SensorStatus.ONLINE or data.get("width") is None:
             return None
+        eye = (data["height"], data["eye_width"], 3)
+        return {
+            "frame_count": data.get("frame_count", 0),
+            "width": data["width"],
+            "height": data["height"],
+            "left_shape": eye,
+            "right_shape": eye,
+            "age_s": data.get("last_frame_age_s"),
+        }
 
-        try:
-            if self._driver is not None:
-                # SIM: telemetry only needs the shape, and a synthetic frame costs
-                # ~50 ms of event-loop CPU, so reuse the driver's last one.
-                frame = getattr(self._driver, "last_frame", None) if _sim() else None
-                if frame is None:
-                    frame = await self._driver.capture()
-                if frame is not None:
-                    self.frame_count += 1
-                    return {
-                        "frame_count": self.frame_count,
-                        "width": frame.combined.shape[1] if frame.combined is not None else 0,
-                        "height": frame.combined.shape[0] if frame.combined is not None else 0,
-                        "left_shape": frame.left.shape if frame.left is not None else None,
-                        "right_shape": frame.right.shape if frame.right is not None else None,
-                    }
+    async def capture_frames(self) -> dict[str, Any] | None:
+        """The newest stereo pair (``left``/``right`` BGR arrays, ``age_s``); None if none."""
+        from . import camera_ipc_client
+
+        if not self.enabled:
             return None
-        except Exception as e:
-            logger.error(f"Stereo camera capture failed: {e}")
+        try:
+            return await camera_ipc_client.get_stereo_frame()
+        except camera_ipc_client.CameraServiceError as exc:
+            self.error = str(exc)
             return None
 
 

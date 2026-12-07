@@ -1062,3 +1062,11 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   style keeps working from the repository root. Style-only changes to the copied sources: `zip()`
   calls name `strict=`, `typing.Callable`/`Sequence` come from `collections.abc`, and fifteen lines
   over 120 columns were wrapped.
+
+- 2026-12-07, cameras and detectors (owner): the USB stereo camera feeds the Hailo-8L; the Pi
+  Camera v2 feeds the Alta's NPU; the two run different models (YOLO26s on the Hailo,
+  SSDLite MobileDet on the Alta). camera-stream.service now opens the stereo camera too and runs
+  the detector on its left eye; the CSI frames are no longer run through the Hailo. The backend
+  reads the stereo camera over the camera socket (`stereo_status`, `get_stereo_frame`) instead of
+  opening /dev/video0, which it held until now. On the Pi: 27.7 analyses/s, 22-23 ms per
+  inference, CSI streaming alongside; capture overlapped with inference took it from 16.3/s.

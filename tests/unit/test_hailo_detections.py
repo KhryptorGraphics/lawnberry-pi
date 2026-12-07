@@ -5,6 +5,7 @@ it over that socket exactly as on the Pi. The VLA slot is exercised the same way
 carries a whole 224x224x3 float frame on one line).
 """
 
+import asyncio
 import math
 
 import numpy as np
@@ -50,7 +51,9 @@ def _frame(width=640, height=480):
     return CameraFrame(metadata=FrameMetadata(frame_id="f1", width=width, height=height))
 
 
-async def test_get_detections_reports_the_analysed_frame_over_the_socket(camera):
+async def test_get_detections_reports_the_analysed_frame_over_the_socket(camera, monkeypatch):
+    """The detector's frames are the stereo camera's left eye (here a simulated 1280x480
+    pair, so a 640x480 eye)."""
     camera.stream.ai_processing_enabled = True
     camera.register_ai_analyzer(
         lambda frame: _annotations(_box("person", 0.9, [300, 100, 340, 240]))
@@ -58,10 +61,18 @@ async def test_get_detections_reports_the_analysed_frame_over_the_socket(camera)
     with pytest.raises(camera_ipc_client.CameraServiceError, match="No analysed frame"):
         await camera_ipc_client.get_detections()
 
-    await camera._process_single_frame(_frame())
+    stereo = {"enabled": True, "width": 1280, "height": 480}
+    monkeypatch.setattr(camera, "_stereo_hardware_config", lambda: stereo)
+    camera.running = True
+    camera._start_stereo_feed()
+    for _ in range(250):
+        if camera._last_ai_frame is not None:
+            break
+        await asyncio.sleep(0.02)
     data = await camera_ipc_client.get_detections()
 
-    assert (data["frame_id"], data["width"], data["height"]) == ("f1", 640, 480)
+    assert data["frame_id"].startswith("stereo_left_")
+    assert (data["width"], data["height"]) == (640, 480)
     assert 0.0 <= data["age_s"] < 5.0
     assert data["annotations"][0]["objects"][0]["class"] == "person"
     entry = await hailo_detector_entry()
@@ -69,7 +80,7 @@ async def test_get_detections_reports_the_analysed_frame_over_the_socket(camera)
     assert entry["detections"] == [
         {"class": "person", "confidence": 0.9, "bbox": [300, 100, 340, 240]}
     ]
-    assert entry["frame"]["frame_id"] == "f1"
+    assert entry["frame"]["frame_id"] == data["frame_id"]
 
 
 async def test_the_vla_runs_on_the_camera_services_hailo_slot_over_the_socket(camera, tmp_path):

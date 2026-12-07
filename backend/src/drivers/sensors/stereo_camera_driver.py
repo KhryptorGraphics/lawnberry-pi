@@ -144,7 +144,14 @@ class StereoCameraDriver(HardwareDriver):
         }
 
     async def capture(self) -> StereoFrame | None:
-        """Capture a stereo frame.
+        """Capture a stereo frame (``read``: this blocks for one camera frame time)."""
+        return self.read()
+
+    def read(self) -> StereoFrame | None:
+        """Capture a stereo frame, blocking until the camera delivers one.
+
+        The camera service, the camera's only owner, calls this on a worker thread so the
+        read never holds up its event loop.
 
         Returns:
             StereoFrame with left, right, and combined images, or None on failure.

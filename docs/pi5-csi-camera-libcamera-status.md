@@ -181,9 +181,9 @@ picamera2 release) and rebuild against that tag, not blindly against `main`.
 
 ## Current live status
 
-`lawnberry-camera.service` is running and streaming the CSI camera
-successfully. The main `lawnberry-backend` process still separately starts
-its own embedded `camera_stream_service` instance (`main.py:43,138-139`) —
-that one does *not* have the custom-libcamera env vars, so it still only
-sees the USB stereo camera. See "Known remaining gap" above for why none of
-this is visible in the browser yet.
+`lawnberry-camera.service` streams the CSI camera and is the only process
+that opens a camera: it also reads the USB stereo camera, whose left eye the
+Hailo detector analyses (2026-12-07). The backend embeds a camera service
+only under SIM_MODE, and reads the stereo camera over the camera socket
+(`stereo_status`, `get_stereo_frame`). The CSI stream is what the Libre
+Alta's NPU detector fetches.

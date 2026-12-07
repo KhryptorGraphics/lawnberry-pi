@@ -2,6 +2,8 @@
 
 > **Note 2026-11-21:** the ultrasonic input and the ultrasonic proximity override below describe the earlier push-mower design. The ultrasonic sensors are removed from the mower (owner decision D4); treat those inputs as legacy until the model and code are updated. The model's single steering output still has to be mixed into the twin drive levers (`tractor-platform.md`, "Configuration").
 
+> **Cameras and accelerators (owner, 2026-12-07):** the USB stereo camera (ELP-USB960P2CAM-V90) feeds the Hailo-8L, whose detector is YOLO26s (`zoo-yolo26s-coco`, `data/hailo/detector.hef`); it analyses the left eye (1280x960) of every stereo pair. The Pi Camera v2 (IMX219, CSI) stream feeds the Libre Alta's NPU detector, SSDLite MobileDet through Mesa's Teflon delegate (`docs/npu-detector.md`). The two detectors run different models on different cameras. `camera-stream.service` opens both cameras and the Hailo; the backend reads the stereo camera over its socket (`stereo_status`, `get_stereo_frame`) and never opens the device. Measured on the Pi, 2026-12-07: 27.7 analyses/s from the 30 fps camera, 22-23 ms per Hailo inference, with the CSI stream streaming at the same time.
+
 ## Overview
 
 The LawnBerry Pi AI system enables autonomous mowing through a Vision-Language-Action (VLA) model architecture. The system combines multi-modal sensor fusion with edge inference on the Hailo 8L accelerator.
