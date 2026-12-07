@@ -1049,3 +1049,16 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   `docs/rtk-base-station.md` and section 5 of `docs/rtk-base-station-lc29h-bs.md` now name the
   Orange Pi 4 Pro with the CP2102N by-id LC29H(BS) port, the Pi 5 as rover and `tcp://<base>:5017`
   as the stream. Not measured against a live base.
+## 2026-12-07 - netpanel (the Orange Pi's network and RTK-base panel) enters the repository
+
+- `panels/netpanel/` now holds the panel that runs on the Orange Pi 4 Pro at `:1337`: the package
+  taken from `/home/kp/netpanel` on the board, its `tests/` (with the board's `hostapd_cli_s1g`,
+  `iw`, Morse and LC29H(BS) fixtures) and its static frontend, plus a README with the install path
+  (`/opt/netpanel`), state directory (`/etc/netpanel`), the `passwd` command and its three units.
+  `panels/netpanel/ruff.toml` sets this directory's lint policy (Python 3.10, 120 columns, no
+  `ruff format`), and the suite runs in CI as one step of `sim-tests.yml`:
+  `python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel` (149 tests); a
+  `tests/__init__.py` puts the tests directory on `sys.path` so their `from fakes import ...`
+  style keeps working from the repository root. Style-only changes to the copied sources: `zip()`
+  calls name `strict=`, `typing.Callable`/`Sequence` come from `collections.abc`, and fifteen lines
+  over 120 columns were wrapped.

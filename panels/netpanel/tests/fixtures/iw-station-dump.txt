@@ -1,0 +1,62 @@
+Station 76:3a:08:7f:1d:22 (on halow0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	3004 ms
+	rx bytes:	34043943
+	rx packets:	27652
+	tx bytes:	41963755
+	tx packets:	35051
+	tx retries:	16639
+	tx failed:	17
+	rx drop misc:	48
+	signal:  	0 dBm
+	signal avg:	0 dBm
+	tx bitrate:	650.0 MBit/s VHT-MCS 7 160MHz short GI VHT-NSS 1
+	tx duration:	0 us
+	rx bitrate:	650.0 MBit/s VHT-MCS 7 160MHz short GI VHT-NSS 1
+	rx duration:	0 us
+	expected throughput:	31.738Mbps
+	DTIM period:	2
+	beacon interval:100
+	short slot time:yes
+	connected time:	2023 seconds
+	associated at [boottime]:	8497.285s
+	associated at:	1796622146249 ms
+	current time:	1796624169967 ms
+
+Station a8:dd:9f:4d:c6:17 (on halow0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	7816 ms
+	rx bytes:	45107757
+	rx packets:	37979
+	tx bytes:	58970267
+	tx packets:	46973
+	tx retries:	21891
+	tx failed:	1
+	rx drop misc:	8
+	signal:  	-17 dBm
+	signal avg:	-26 dBm
+	tx bitrate:	650.0 MBit/s VHT-MCS 7 160MHz short GI VHT-NSS 1
+	tx duration:	0 us
+	rx bitrate:	65.0 MBit/s VHT-MCS 0 160MHz short GI VHT-NSS 1
+	rx duration:	0 us
+	expected throughput:	31.738Mbps
+	DTIM period:	2
+	beacon interval:100
+	short slot time:yes
+	connected time:	1267 seconds
+	associated at [boottime]:	9253.352s
+	associated at:	1796622902317 ms
+	current time:	1796624169967 ms
+
