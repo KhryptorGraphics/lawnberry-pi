@@ -87,9 +87,16 @@ BAD_CONFIGS = [
     ({"relays": {"blade_pto": {"gpio": "x"}}}, "gpio"),
     ({"relays": {"engine_kill": {"gpio": 26}, "blade_pto": {"gpio": 26}}}, "different GPIO"),
     ({"relays": {"starter": {"gpio": 5}}}, "starter"),
-    ({"relays": {"starter": {"pulse_ms": 800}}}, "pulse_ms is not a known setting"),
+    ({"relays": {"blade_pto": {"pulse_ms": 800}}}, "pulse_ms is not a known setting"),
     ({"relays": {"blade_pto": {"active_high": "yes"}}}, "active_high"),
-    ({"interlocks": {"require_blade_off_to_start": "false"}}, "require_blade_off_to_start"),
+    (
+        {"interlocks": {"require_engine_running_for_blade": "false"}},
+        "require_engine_running_for_blade",
+    ),
+    # The two "to start" flags went with the starter (R4): an old config that still sets them is
+    # refused, so nobody believes they still do something.
+    ({"interlocks": {"require_blade_off_to_start": True}}, "require_blade_off_to_start"),
+    ({"interlocks": {"require_levers_neutral_to_start": True}}, "require_levers_neutral_to_start"),
     ({"safing_write_timeout_s": NAN}, "safing_write_timeout_s"),
     ({"stop_retry_max_s": -1}, "stop_retry_max_s"),
     ({"actuation_supervision": {"interval_ms": 0}}, "interval_ms"),
@@ -107,7 +114,7 @@ def test_every_problem_is_reported_at_once():
     cfg = {
         "enabled": "no",
         "command_deadman": {"max_hold_ms": NAN},
-        "relays": {"starter": {"gpio": 99}},
+        "relays": {"blade_pto": {"gpio": 99}},
     }
     with pytest.raises(TractorConfigError) as err:
         TractorControlService(config=cfg)
@@ -122,8 +129,8 @@ def test_every_problem_is_reported_at_once():
         {"command_deadman": {"default_hold_ms": 80, "max_hold_ms": 300}},
         {"command_deadman": None},
         {"pca9685": {"address": 0x41, "bus": 1, "frequency_hz": 50}},
-        {"relays": {"starter": {"gpio": None}, "blade_pto": {"gpio": None}}},
-        {"relays": {"starter": {"gpio": 17, "max_crank_s": 0.1}, "blade_pto": {"gpio": 27}}},
+        {"relays": {"blade_pto": {"gpio": None}, "engine_kill": {"gpio": None}}},
+        {"relays": {"blade_pto": {"gpio": 27}, "engine_kill": {"gpio": 17, "active_high": True}}},
         {"actuators": {"throttle": {"channel": 1, "us_min": 1100, "us_max": 1900}}},
     ],
 )
@@ -155,8 +162,8 @@ def gpio_claims(monkeypatch) -> list[int]:
 @pytest.mark.parametrize(
     "text",
     [
-        "enabled: true\nrelays:\n  starter: {gpio: 17}\ncommand_deadman:\n  default_hold_ms:\n",
-        "enabled: true\nrelays:\n  starter: {gpio: 17\n",  # not even YAML
+        "enabled: true\nrelays:\n  blade_pto: {gpio: 17}\ncommand_deadman:\n  default_hold_ms:\n",
+        "enabled: true\nrelays:\n  blade_pto: {gpio: 17\n",  # not even YAML
     ],
     ids=["empty_value", "unparsable"],
 )

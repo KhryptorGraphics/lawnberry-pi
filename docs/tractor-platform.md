@@ -173,10 +173,11 @@ questions that were previously guesses — those are marked **confirmed**.
 3. **Autonomous engine start is physically impossible with this linkage
    (confirmed).** The manual's interlock requires the blade switch OFF *and*
    the levers **in PARK (outboard)** before the engine will crank. Software's
-   `require_levers_neutral_to_start` checks levers **centred** — a different
-   position. These are not equivalent and must not be conflated. The starter
-   relay can energise the solenoid, but the OEM interlock will refuse to
-   crank unless a human has first placed the levers in PARK. **Operating
+   "levers neutral" means levers **centred** — a different
+   position. These are not equivalent and must not be conflated. (There is
+   no starter relay any more, R4, and the two `require_*_to_start` interlock
+   flags went with it.) The OEM interlock will refuse to crank unless a human
+   has first placed the levers in PARK. **Operating
    sequence: human starts the engine with levers in PARK, moves them to
    centre, then hands over to autonomous control.**
 4. **Seat / operator-presence switch (confirmed behaviour, decision open).**

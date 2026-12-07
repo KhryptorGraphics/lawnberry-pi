@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..models.tractor_control import LEVER_NEUTRAL_EPS, GateState, TractorInterlock
+from ..models.tractor_control import GateState, TractorInterlock
 from ..safety.estop_handler import clear_blockers, estop_active
 from ..safety.tractor_safety_monitor import TILT_NOT_READING
 
@@ -43,9 +43,6 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     blade_refusal = svc.blade_permit_refusal()
     attestation = svc.attestation_view()
     not_wired = "; ".join(svc.not_wired.values())
-    levers_neutral = (
-        abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
-    )
 
     def gate(
         gid: str,
@@ -108,11 +105,10 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             # "levers" / "throttle" here mean motion beyond neutral and
             # throttle above idle: the safe direction is never refused (_blocker).
             ["levers", "throttle", "blade_on"],
-            "authorised: motion beyond neutral, throttle above idle, blade-on and the are allowed",
+            "authorised: motion beyond neutral, throttle above idle and blade-on are allowed",
             NOT_AUTHORIZED,
-            unmet_detail="not authorised: motion beyond neutral / throttle above idle, "
-            "blade-on are refused (neutral, idle and blade-off "
-            "release are always accepted)",
+            unmet_detail="not authorised: motion beyond neutral, throttle above idle and "
+            "blade-on are refused (neutral, idle and blade-off are always accepted)",
         ),
         # A stop that is still running, or that could not confirm an output:
         # nothing may command motion until neutral has landed. The service
@@ -127,24 +123,6 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             unmet_detail="stop not confirmed for: "
             + (", ".join(sorted(svc._unconfirmed)) or "the stop that is running")
             + " -- neutral is being re-asserted; motion and blade-on are refused",
-        ),
-        gate(
-            "blade_off",
-            "Blade off",
-            not st.blade_engaged,
-            ["blade_on"] if False else [],
-            "blade/PTO is off",
-            "blade/PTO must be disengaged to start",
-            active=svc.require_blade_off_to_start,
-        ),
-        gate(
-            "levers_neutral",
-            "Levers neutral",
-            levers_neutral,
-            [],
-            "both drive levers are neutral",
-            "drive levers must be neutral to start",
-            active=svc.require_levers_neutral_to_start,
         ),
         # R4/R19: no starter, and no engine-run switch either. The signal is the INA3221
         # charging voltage, whose threshold is null until it is measured on the mower; until

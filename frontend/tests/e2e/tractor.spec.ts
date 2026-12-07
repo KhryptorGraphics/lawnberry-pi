@@ -53,7 +53,6 @@ for (const size of SIZES) {
         await expect(tid(page, id)).toBeDisabled()
       }
       await expect(tid(page, 'neutral-both')).toBeDisabled()
-      await expect(tid(page, 'starter-hold')).toBeDisabled()
       await expect(tid(page, 'authorise-toggle')).toBeDisabled()
       await expect(tid(page, 'fact-enabled')).toHaveText('DISABLED in config')
       await noHorizontalScroll(page)
@@ -66,16 +65,14 @@ for (const size of SIZES) {
 
       await expect(tid(page, 'left-lever-slider')).toBeDisabled()
       await expect(tid(page, 'left-lever-slider-disabled-reason')).toHaveText('Not authorised: press Authorise.')
-      await expect(tid(page, 'starter-hold')).toBeDisabled()
-      // The mower's own interlock list (TractorState.interlocks): its label, not the client's.
-      await expect(tid(page, 'starter-blockers')).toContainText('Authorised: not met')
+      // The mower's own interlock list (TractorState.interlocks): its id and state, not the client's.
+      await expect(tid(page, 'interlock-authorized')).toHaveAttribute('data-state', 'unmet')
       await noHorizontalScroll(page)
       await shot(page, 'tractor-unauthorised', size.name)
 
       await tid(page, 'authorise-toggle').click()
       await expect(tid(page, 'fact-authorised')).toHaveText('authorised')
       await expect(tid(page, 'left-lever-slider')).toBeEnabled()
-      await expect(tid(page, 'starter-hold')).toBeEnabled()
     })
 
     test('authorised: a lever drag is coalesced, springs to neutral on release, and neutral goes out at once', async ({ page }) => {
@@ -140,81 +137,6 @@ for (const size of SIZES) {
       await expect(tid(page, 'fact-right')).toHaveText('neutral')
     })
 
-    test('hold to crank: start, keepalives while held, stop on release; the engine is only ever "assumed"', async ({ page }) => {
-      const backend = new MockBackend()
-      backend.setTractorState({ authorized: true })
-      await openTractor(page, backend)
-
-      const hold = tid(page, 'starter-hold')
-      await expect(tid(page, 'starter-note')).toContainText('person at the mower')
-      await hold.scrollIntoViewIfNeeded()
-      const box = (await hold.boundingBox())!
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.down()
-
-      await expect(hold).toContainText('CRANKING')
-      await expect(tid(page, 'crank-meter')).toBeVisible()
-      await expect.poll(() => backend.tractor.starter.keepalive, { timeout: 4000 }).toBeGreaterThanOrEqual(3)
-      expect(backend.tractor.starter.start).toBe(1)
-      expect(backend.tractor.starter.stop).toBe(0)
-      await shot(page, 'tractor-cranking', size.name)
-
-      await page.mouse.up()
-      await expect.poll(() => backend.tractor.starter.stop).toBe(1)
-      await expect(tid(page, 'engine-badge')).toHaveText('RUNNING (ASSUMED)')
-      await expect(tid(page, 'starter-last')).toContainText('released by you')
-      const keepalives = backend.tractor.starter.keepalive
-      await page.waitForTimeout(800)
-      expect(backend.tractor.starter.keepalive, 'no keepalive after release').toBe(keepalives)
-      await noHorizontalScroll(page)
-    })
-
-    test('hold to crank: sliding off the button releases it', async ({ page }) => {
-      const backend = new MockBackend()
-      backend.setTractorState({ authorized: true })
-      await openTractor(page, backend)
-
-      const hold = tid(page, 'starter-hold')
-      await hold.scrollIntoViewIfNeeded()
-      const box = (await hold.boundingBox())!
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.down()
-      await expect.poll(() => backend.tractor.starter.start).toBe(1)
-      await page.mouse.move(box.x + box.width / 2, Math.max(2, box.y - 40), { steps: 4 })
-      await expect.poll(() => backend.tractor.starter.stop).toBe(1)
-      await page.mouse.up()
-      expect(backend.tractor.starter.stop, 'one stop for one hold').toBe(1)
-    })
-
-    test('hold to crank: a tap cranks for an instant at most and always stops', async ({ page }) => {
-      const backend = new MockBackend()
-      backend.setTractorState({ authorized: true })
-      await openTractor(page, backend)
-
-      const hold = tid(page, 'starter-hold')
-      await hold.scrollIntoViewIfNeeded()
-      const box = (await hold.boundingBox())!
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.down()
-      await page.mouse.up()
-
-      await expect.poll(() => backend.tractor.starter.stop).toBeGreaterThanOrEqual(1)
-      await page.waitForTimeout(1200)
-      expect(backend.tractor.snapshot().cranking, 'nothing left cranking').toBe(false)
-    })
-
-    test('hold to crank: a refused start shows the backend reason and the blockers', async ({ page }) => {
-      const backend = new MockBackend()
-      backend.setTractorState({ authorized: true, left_lever: 0.5 })
-      await openTractor(page, backend)
-
-      await expect(tid(page, 'starter-hold')).toBeDisabled()
-      // The mower's own interlock item (id levers_neutral), with the sentence its refusal carries.
-      await expect(tid(page, 'starter-blocker-levers_neutral')).toContainText('drive levers must be neutral to start')
-      await expect(tid(page, 'fact-left')).toContainText('0.50')
-      await shot(page, 'tractor-start-blocked', size.name)
-    })
-
     test('blade: engaging asks for confirmation first; disengaging does not', async ({ page }) => {
       const backend = new MockBackend()
       backend.setTractorState({ authorized: true, engine: 'running' })
@@ -262,7 +184,7 @@ for (const size of SIZES) {
       await page.getByTestId('estop-button').click()
       await expect(tid(page, 'estop-latched')).toBeVisible()
       await expect(tid(page, 'banner-estop')).toContainText('E-stop latched')
-      for (const id of ['left-lever-slider', 'right-lever-slider', 'throttle-slider', 'starter-hold']) {
+      for (const id of ['left-lever-slider', 'right-lever-slider', 'throttle-slider']) {
         await expect(tid(page, id)).toBeDisabled()
       }
       await expect(tid(page, 'fact-blade')).toHaveText('off') // the E-stop dropped the blade
@@ -334,8 +256,6 @@ for (const size of SIZES) {
 
       // Ids, states and the limit are the mower's own (TractorState.interlocks, TractorState.tilt).
       await expect(tid(page, 'interlock-authorized')).toHaveAttribute('data-state', 'unmet')
-      await expect(tid(page, 'interlock-levers_neutral')).toHaveAttribute('data-state', 'unmet')
-      await expect(tid(page, 'interlock-blade_off')).toHaveAttribute('data-state', 'unmet')
       await expect(tid(page, 'interlock-tilt')).toHaveAttribute('data-state', 'inactive')
       await expect(tid(page, 'tilt-limit')).toContainText('30')
       await tid(page, 'tilt').scrollIntoViewIfNeeded()

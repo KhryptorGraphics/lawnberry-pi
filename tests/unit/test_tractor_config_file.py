@@ -22,9 +22,11 @@ def test_the_shipped_file_passes_the_strict_validation():
     assert settings.enabled is False and isinstance(SHIPPED["enabled"], bool)
 
 
-def test_the_shipped_relay_pins_are_unassigned():
-    assert SHIPPED["relays"]["starter"]["gpio"] is None
-    assert SHIPPED["relays"]["blade_pto"]["gpio"] is None
+def test_the_shipped_relay_pins_are_r23s():
+    # R23: the PTO lead on GPIO 26, the engine kill on GPIO 20; no starter at all (R4/R19).
+    assert "starter" not in SHIPPED["relays"]
+    assert SHIPPED["relays"]["blade_pto"]["gpio"] == 26
+    assert SHIPPED["relays"]["engine_kill"]["gpio"] == 20
 
 
 def test_the_pca9685_address_is_not_the_ina3221s():
@@ -35,7 +37,8 @@ def test_the_service_loads_the_real_file_disabled(monkeypatch):
     monkeypatch.setenv("SIM_MODE", "1")
     service = TractorControlService()
     assert service.enabled is False and service.misconfigured is None
-    assert service.starter.gpio is None and service.blade_pto.gpio is None
+    assert not hasattr(service, "starter")
+    assert service.blade_pto.gpio == 26 and service.engine_kill.gpio == 20
 
 
 @pytest.mark.asyncio

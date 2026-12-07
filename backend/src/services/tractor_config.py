@@ -101,8 +101,6 @@ class TractorSettings:
     right_lever: ServoSettings
     blade_pto: RelaySettings
     engine_kill: RelaySettings
-    require_levers_neutral_to_start: bool
-    require_blade_off_to_start: bool
     require_engine_running_for_blade: bool
     disengage_blade_in_reverse: bool
     safing_write_timeout_s: float
@@ -271,14 +269,10 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
     # --- interlocks -------------------------------------------------------------------------
     il = _section(cfg, "interlocks", "interlocks", problems)
     il_keys = {
-        "require_levers_neutral_to_start",
-        "require_blade_off_to_start",
         "require_engine_running_for_blade",
         "disengage_blade_in_reverse",
     }
     _unknown(il, "interlocks", il_keys, problems)
-    levers_neutral = _bool(il, "interlocks", "require_levers_neutral_to_start", True, problems)
-    blade_off = _bool(il, "interlocks", "require_blade_off_to_start", True, problems)
     engine_for_blade = _bool(il, "interlocks", "require_engine_running_for_blade", True, problems)
     reverse_drop = _bool(il, "interlocks", "disengage_blade_in_reverse", True, problems)
 
@@ -321,8 +315,6 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
         right_lever=right,
         blade_pto=blade,
         engine_kill=kill,
-        require_levers_neutral_to_start=levers_neutral,
-        require_blade_off_to_start=blade_off,
         require_engine_running_for_blade=engine_for_blade,
         disengage_blade_in_reverse=reverse_drop,
         safing_write_timeout_s=safing_s,

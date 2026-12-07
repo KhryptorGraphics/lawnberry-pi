@@ -135,9 +135,7 @@ def _servo_cal(s: ServoSettings) -> ServoCalibration:
     )
 
 
-class TractorControlService(
-    TractorStopMixin, TractorSupervisionMixin, TractorAttestationMixin
-):
+class TractorControlService(TractorStopMixin, TractorSupervisionMixin, TractorAttestationMixin):
     """Actuation + interlock coordinator for the zero-turn mower.
 
     The stop / neutral machinery is in ``tractor_stop.TractorStopMixin`` and the actuation
@@ -234,8 +232,6 @@ class TractorControlService(
         self.engine_running_voltage: float | None = None
         self.engine_running_sustain_s: float = 0.0
         self._engine_above_since: float | None = None
-        self.require_levers_neutral_to_start = s.require_levers_neutral_to_start
-        self.require_blade_off_to_start = s.require_blade_off_to_start
         self.require_engine_running_for_blade = s.require_engine_running_for_blade
         self.disengage_blade_in_reverse = s.disengage_blade_in_reverse
         # Operator attestation (R17): off until the lifespan arms it (tractor_attestation).

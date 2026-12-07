@@ -90,8 +90,6 @@ relays:
 # Standard interlocks (ANSI/OPEI-style), adapted for a hydrostatic ZTR with
 # no clutch/brake pedal.
 interlocks:
-  require_levers_neutral_to_start: true  # engine cranks only with both drive levers neutral
-  require_blade_off_to_start: true       # ...and the blade/PTO disengaged
   require_engine_running_for_blade: true # PTO engages only with the engine running
   # Reverse Operation System: reverse is defined as BOTH levers pulled back
   # together (a single lever back is a pivot turn) -- no blade in reverse.
