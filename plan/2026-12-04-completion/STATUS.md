@@ -87,3 +87,23 @@ Features gated on these are shown as "not decided" / "not fitted"; nothing guess
   not measured. Until then there is no `yaw_relative`, so no fused heading and no pivot by the
   IMU. Keeping the learned offset across a short gap would bring the yaw back at once (under
   its new reference); not done.
+
+## 2026-12-07 bench session (this branch's work)
+
+Everything below ran on the three boards, not in simulation. Where a number is quoted, it was
+measured; where it is not, the row says so.
+
+| Item | State | Where the evidence is |
+|---|---|---|
+| Direct Ethernet link between the Pi 5 and the Alta (R20) | **up** — `10.73.56.1`/`.2`, 0% loss both ways, 0.53 ms Alta→Pi | `systemd/controller-link/`, `RESULTS.md` WP1 |
+| IMU on the Alta, streamed over that link | **streaming** — 80-byte sealed frames at 50 Hz, seen on the Pi's `eth0` | `docs/imu-on-the-alta.md`, `RESULTS.md` WP2 |
+| Pi backend on that stream | **not yet deployed** — the Pi runs `main`; the change merges then tags | PR #29, `RESULTS.md` WP2 |
+| Starter removed (R4/R19), kill relay (R14/R23), battery from live readings (R13) | **merged** | PRs #31, #34 |
+| Alta NPU | **node enabled, cannot run** — no `rknpu` in this vendor kernel, so no `/dev/rknpu`; the detector reports `absent` | `docs/npu-detector.md`, `verification_artifacts/2026-12-07-alta-npu/` |
+| Constitution | **8.0.0** — R4/R19/R13/R14/R18/R20 written in; acceptance rows restated | `.specify/memory/constitution.md`, `docs/constitution.md` |
+| HaLow | **radio works, monitor reports the truth**: the Pi associates with the Orange Pi's `orangepi4pro-halow0` (0% loss, 3.7–12.2 ms over `halow0`), and AP1 (`192.168.1.235`) is unreachable. AP2 is a proxy-ARP AP handing out house-LAN addresses and carries only `192.168.1.61/32`, so the shipped peer `10.41.254.1` can never answer; the monitor now says `peer traffic not using halow0 (route dev=wlan0)` — which is true | `RESULTS.md` WP11, this table's note below |
+
+**Open on the bench:** an address for AP2 in the HaLow subnet (or a device-bound probe), which needs
+either the owner's decision on what "the link is up" should mean here, or `sudo` on AP2 (it now asks
+for a password). The Pi's monitor was pointed at the reachable AP (`HALOW_PEER_ADDR=192.168.1.61`);
+a dead peer is no longer probed.
