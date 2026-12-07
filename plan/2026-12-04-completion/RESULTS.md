@@ -303,3 +303,62 @@ reads holds that gate, which is its own test.
 | NPU vs CPU, Pi camera frame | 20 inferences each on one 1920x1080 frame from the Pi's `/api/v2/camera/frame`, resized to 320x320: CPU (XNNPACK) p50 208.7 ms, p95 211.6 ms; Teflon p50 30.4 ms, p95 32.4 ms, first 25.0 ms; Teflon load 63.9 s (the graph compiles for the NPU at load). No object at 30 % or more in that frame on either |
 | NPU vs CPU, a person | `alta_npu --once --frame grace_hopper.jpg` (Coral `grace_hopper.bmp`, SHA-256 `c43444bf3b1b1e3080551ca194bd231da4b67f20fc91454502915a6b806b614f`) as user `lawnberry-npu` with the unit's sandbox (RootDirectory, `DevicePolicy=closed`, `DeviceAllow=char-drm rw`, group `render`): Teflon load 62.8 s, inference 27.0 ms, "tie" 68 % and "person" 68 %; CPU: "tie" and "person" 67-68 % plus a partial "person" at 41.8 % that the NPU scored under 40 % |
 | WP4.3 the unit | `lawnberry-npu.service` (Type=notify) reported ready after 62.6 s ("teflon delegate, model loaded in 62.6 s, 5 frames/s to 10.73.56.1:47802"), 0 restarts, key loaded (`sending: true`), status file written every second (SoC 44.3 C). The Pi's deployed backend has no `npu-frame` route yet: 140 feed errors in 30 s, answered 404 and then 429 by the Pi's rate limiter; the loop now backs off up to 5 s while the feed fails. Stopped until the Pi side is deployed |
+### WP3: the controller heartbeat over the Ethernet link, 2026-12-07
+
+| Step | Result |
+|---|---|
+| Pi `.env` | copied to `.env.bak-20261207-wp3` first, then seven `LAWNBERRY_CONTROLLER_*` lines appended (role `primary`, names, `10.73.56.1`, peer `10.73.56.2`, transport `ethernet`, port `47800`); mode 0600 unchanged; the key line was already set. Backend restarted 10:59:57 UTC; `GET /api/v2/controllers` answered 8 s later with `heartbeat.state: running`, `designed_transport: true`, `47800` bound on `10.73.56.1` |
+| Alta install | user `lawnberry-agent` created; `controller_agent/` (committed files only, `git archive`) to `/opt/lawnberry/controller_agent`; `/etc/lawnberry/controller-agent.json` (`10.73.56.2` to `10.73.56.1`, `ethernet`, `47800`); unit installed and `enable --now` at 11:10:55 UTC, reading the key from the existing `/etc/lawnberry/link.env`. `--check`: `OK: backup at 10.73.56.2:47800, peer 10.73.56.1, ethernet, every 200 ms, key present (64 bytes)` |
+| Directories | `/run/lawnberry-controller-agent` holds `status.json`; `/var/lib/lawnberry-controller-agent` (`lawnberry-agent`, 0750) holds `fault-latch.json` |
+| Both sides after the start | Pi: `peer ok`, `hears_us true`, `reported peer_validated`, `rejected 0`; Alta `--status`: `peer ok`, `hears_us true`, `failover peer_validated`, `authority observe` |
+| Hard line | `tcpdump` on the Pi, filter `udp port 47800`, 10 s per interface: `eth0` 92 lines (both directions); `halow0` and `wlan0` `0 packets captured` |
+
+#### Heartbeat age, 5 minutes (11:11:29 to 11:16:29 UTC, the Pi's API polled from the Pi)
+
+| Measure | Result |
+|---|---|
+| Samples answered | 619 (the backend's per-client limit of 2 requests/s refused the rest with 429; the sampler asked 4 times a second) |
+| `peer.last_seen_age_ms` | min 1, p50 100, p95 193, p99 199, **max 294**; none at or above 400 |
+| `peer.status` / `failover.state` | `ok` in 619 of 619 / `peer_validated` in 619 of 619; one peer session id throughout |
+| Counters over the window | `received` +1498 (5 Hz for 300 s is 1500), `rejected` +0 |
+| Alta's own log, 11:10:56 to 11:17:57 | no `late` or `lost` edge in those 7 minutes (the first one is the 431 ms gap logged at 11:17:57) |
+| Wire, 50 s capture on the Pi's `eth0` with kernel timestamps (gaps under 1 s; the three deliberate silences left out) | Alta to Pi: 173 gaps, min 196, p50 200, p99 202, max 202 ms; Pi to Alta: 250 gaps, min 199, p50 200, p99 234, max 238 ms; none of either at 300 ms or more |
+| Pi's stamp of a heartbeat against the wire | the Pi's "last seen" time was 3 to 8 ms after the datagram's capture time in all three silences below: it does not process heartbeats late |
+
+A second 5-minute window (11:19:58 to 11:24:58) is not a clean sample and is not used: another
+agent restarted `lawnberry-backend` on the Pi at 11:23:27 and 11:25:18 (journal: `sudo systemctl
+stop lawnberry-backend lawnberry-camera` from `/tmp/lb-stereo`), which is what the Alta logged as
+`late`, `lost`, and a `peer_timeout` latch at 11:23:28. Two further `late` edges outside those
+restarts (age 431 ms at 11:17:57, 402 ms at 11:25:02) came while the Pi was busy with other work
+(load average 2.0 to 2.6 and a python process at 132 % CPU at 11:27 and 11:31; the cause of those
+two gaps was not measured). Neither is a loss: the margin to 600 ms is what a loaded Pi eats.
+
+#### Peer loss, the latch and the re-arm
+
+| Step | Result |
+|---|---|
+| Alta agent stopped (5 runs, the stop sent over an ssh session opened beforehand) | the Pi's API first showed `peer: lost`, `failover: fault_latched`, reason `peer_timeout` **404, 450, 563, 628, 735 ms (median 563)** after the stop command was issued; the Pi's own heartbeat age on that first `lost` poll was 606 to 617 ms in four runs and 795 ms in the fifth (a late poll). The polls were 50 ms apart while the limiter's burst of 20 lasted, then about one answered poll every 500 ms |
+| Wire view (3 stops, 2 polls/s) | last Alta datagram on the wire, then the Pi's API: `late` at +405 ms (age 400), `lost` at +612, +658 and +911 ms after it. The Pi flips to `late` at 400 ms and `lost` at 600 ms of silence, as designed |
+| An earlier derived figure, withdrawn | the loop also computed "the last heartbeat relative to the stop command" from poll time minus age; it came out up to 200 ms before the command, which is impossible. The wire capture shows the Pi's ages are right, so the fault was in that estimate (workstation and Pi clocks, response latency), and it is not reported |
+| Latch survives a backend restart | with the latch held and the agent stopped, `sudo systemctl restart lawnberry-backend` (11:19:03 to the API answering at 11:19:10): `fault_latched`, reason `peer_timeout`, `rearm_required: true`, log line "Controller fault latch restored after restart (peer_timeout)" |
+| Re-arm while the peer is lost | `POST /api/v2/controllers/rearm {"operator_confirmed": true}` answered **409** "Cannot re-arm: the peer controller is still lost" |
+| Agent started again | peer `ok` at once; the agent came up `fault_latched`, reason `peer_reported_fault` (the Pi told it); the Pi stayed latched, `reported fault_latched` |
+| Alta's latch survives its own restart | `fault-latch.json` `{"active": true, "reason": "peer_reported_fault"}` in `/var/lib/lawnberry-controller-agent` (0644, owner `lawnberry-agent`); `systemctl restart lawnberry-controller-agent` at 11:19:27: `latch_restored`, `fault_latched`, five `would_do` lines in `--status` |
+| Re-arm, both sides | Pi `POST` re-arm: **200**, `failover.state: peer_validated` (11:19:39); Alta `python3 -m controller_agent --rearm`: `rearmed: fault latch cleared; state peer_validated (nothing on the machine changed)`, exit 0, file now `{"active": false, "reason": null}` |
+| Five stop, start, re-arm cycles | in each of the five per-run result lines: Pi `fault_latched`/`peer_timeout` at the first `lost`, and again after the agent returned; Pi re-arm HTTP 200; Alta `rearmed (exit 0)`; then `peer ok`, `peer_validated`. The script's last line printed `false` for `all_latched_peer_timeout` and `all_rearmed` because it compared tuples with lists: that is a bug in the measuring script, not a failure (the per-run lines are the evidence). The three-stop capture was re-armed the same way |
+| Final state | agent `active` and `enabled`; Pi `peer ok`, `peer_validated`, `rejected 0`; Alta `peer_validated`; latch file `{"active": false, "reason": null}`. `authority` stays `observe` on both sides; nothing was actuated |
+
+Auth: `OPERATOR_AUTH_REQUIRED=0` in the deployed backend unit, so the re-arm route accepted the
+request without a token (`require_operator_auth` returns at once). With it on, it needs a bearer
+token from `/api/v2/auth/login` or an `X-Session-Id` manual-control session.
+
+A restart of the backend is a Pi loss to the Alta: at 11:23:27 the other agent's restart made the
+Alta latch `peer_timeout`, and when the backend returned the Pi latched too (`peer_reported_fault`);
+both were re-armed by hand before the next test (Pi 200, Alta `rearmed`). After every backend restart with the Alta attached, both sides must be
+re-armed (documented in `docs/controller-link-setup.md`).
+
+`systemd-run -p EnvironmentFile=` on the Alta, 2026-12-07: `KEY=primary   # note` is read as
+`primary   # note` (a trailing comment stays in the value); `KEY="Pi 5"` and `KEY=Pi 5` both read
+`Pi 5`. The old `.env` example in `docs/controller-link-setup.md` had trailing comments on every
+line and would have left the link `not_configured`; the example now puts comments on their own
+lines.

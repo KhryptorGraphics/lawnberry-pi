@@ -1123,3 +1123,23 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   and its boxes in that frame's pixels, `detections_error` when none was analysed) instead of the
   interim `_hailo_detector()` this branch carried. The two route tests now pin that shape. The
   `alta_npu` block and `telemetry.detections` are unchanged.
+
+## 2026-12-07 - WP3: the controller heartbeat over the Ethernet link, and the Alta's latch in /var/lib
+
+- The Pi's backend and the Alta's `controller_agent` now exchange the heartbeat over the direct link
+  (`10.73.56.1` and `10.73.56.2`, UDP 47800, transport `ethernet`); the Pi is configured by
+  environment (`/apps/lawnberry-pi/.env`), the Alta by `/etc/lawnberry/controller-agent.json` and the
+  key in `/etc/lawnberry/link.env`. Observe-only as before: `outputs.py` and `authority` unchanged.
+- The agent kept `fault-latch.json` in its `RuntimeDirectory`, which systemd empties on every stop,
+  so its latch never survived a restart. `AgentConfig` gained `state_dir` (default
+  `/var/lib/lawnberry-controller-agent`, the unit's new `StateDirectory=`); `status_dir` keeps the
+  status file and the re-arm files. The daemon refuses to start (exit 2) without a writable
+  `state_dir`. Tests: the latch is restored after the run directory is emptied, the defaults equal
+  the unit's directories, the refusal.
+- Measured on the bench (RESULTS.md, "WP3"): peer `ok` for 5 minutes with the age at most 294 ms;
+  a stopped agent is reported `lost` and latched 404 to 735 ms after the command; the latch survives
+  a backend restart and is cleared only by a re-arm on each side.
+- Found: a restart of the Pi's backend latches both controllers (the Alta sees a lost Pi), so both
+  sides need a re-arm after every deploy; and systemd's `EnvironmentFile=` keeps a trailing
+  `# comment` in the value, so the setup document's `.env` example (inline comments) would have left
+  the link `not_configured`. The example now has comments on their own lines.
