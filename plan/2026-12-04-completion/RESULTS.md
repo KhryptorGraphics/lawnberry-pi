@@ -202,7 +202,7 @@ that time passes the 180 deg/s turn-rate limit. The estimator took the restart f
 
 Not changed: the offset is still cleared on a gap, so after a stall the yaw needs a still
 second to return (`STATUS.md`, "Found, not fixed").
-### Device capture, 2026-12-07 (WP0.5)
+# Device capture, 2026-12-07 (WP0.5)
 
 Read on the three boards over SSH; committed under `verification_artifacts/2026-12-07-*-capture/`
 with every Wi-Fi, SAE, NTRIP and operator credential redacted. No coordinates were committed.
@@ -218,7 +218,7 @@ on the host has to be running for it to continue, and `survey-status.json` is on
 last `--survey-status` call that wrote it. `kp` on the Orange Pi needs a sudo password (`sudo -n` is
 denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
 
-### WP8a: battery, temperature and start gates (2026-12-07)
+# WP8a: battery, temperature and start gates (2026-12-07)
 
 | Item | Result |
 |---|---|
@@ -228,3 +228,14 @@ denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
 | Start gates | `MissionService._drive_refusal` refuses on an active low-battery interlock and on `get_planning_advice` saying `no-mow`; `insufficient-data` is not a refusal. 4 tests. |
 | Weather rules | The advice gained rain (`precipitation_mm`) and wind (`wind_speed_ms`) rules; no source supplies either yet, which `PROVIDES_NOTE` already says. Thresholds are ASSUMED. |
 | Dead method | `NavigationService.start_autonomous_navigation` deleted (GitNexus impact: no callers; text search: only its definition and `tests/unit/test_weather_rules.py`, both removed). |
+### WP1: the direct Ethernet link, 2026-12-07 (R20)
+
+| Step | Result |
+|---|---|
+| Carrier | `eth0` carrier 1 on both boards after the Pi's power cycle; the Alta's `dmesg` had trained 1 Gbps at 02:53 before the outage |
+| Netplan | `/etc/netplan/60-lawnberry-controller-link.yaml` (0600) on both, `netplan generate` + `networkctl reload` + `networkctl reconfigure eth0` (never `netplan apply`) |
+| Addresses | Pi `10.73.56.1/30`, Alta `10.73.56.2/30`, link-local off, no gateway, no DNS |
+| Pass | `ping -c 20 -i 0.2 -I eth0` 0% loss both ways; `ip route get` shows `dev eth0` from each side; SSH over `192.168.1.x` still answers on both |
+| Latency | Alta→Pi min/avg/max 0.466/0.527/0.876 ms; Pi→Alta showed one 1001 ms outlier (first contact) then sub-millisecond |
+| Key | generated on the Pi (64 hex), in `/apps/lawnberry-pi/.env` (0600) and `/etc/lawnberry/link.env` (0640 root:lawnberry) on the Alta; never printed |
+| Measured after | the Alta's IMU stream: `sent` rising, 80-byte datagrams at 50 Hz to `10.73.56.1:47801` seen by `tcpdump` on the Pi |

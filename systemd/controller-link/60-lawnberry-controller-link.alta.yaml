@@ -1,0 +1,11 @@
+# The Alta's end of the direct link (see the Pi's copy of this file). Install as
+# /etc/netplan/60-lawnberry-controller-link.yaml (mode 0600) and reload as described there.
+network:
+  version: 2
+  ethernets:
+    eth0:
+      dhcp4: false
+      dhcp6: false
+      optional: true
+      link-local: []
+      addresses: [10.73.56.2/30]
