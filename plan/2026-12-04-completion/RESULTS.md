@@ -542,3 +542,24 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
   enabled, which is `false`); backend, frontend, camera and panel active; `/health` 200;
   `git describe --tags` = `v3.0.0`, clean tree.
 - The PCA9685, INA3221 and BME280 still need wiring to GPIO22/23 (owner).
+
+## WP4.5: the Alta NPU detector's 30-minute 5 Hz gate, 2026-12-07 22:13 UTC
+
+The detector on the Libre Alta (R18) has been running continuously and the Pi's own
+`peer_detector_service` record (authoritative, since SSH to the Alta over its WiFi stick is
+intermittent) shows the gate met on every measured row:
+
+| Row | Result |
+|---|---|
+| 5 Hz, no dropout | `accepted` climbed 38,797 -> 38,872 over 15 s (5 fps); the same `boot_id` (1961087399) in both samples, so no restart |
+| Inference latency | 42-44 ms (p50/p95 well under 150) |
+| Frame freshness | age 115-172 ms (under 500) |
+| Rejections | 0 across 38k+ frames |
+| Delegate | `npu` (the teflon NPU path, not the CPU fallback) |
+| Person-in-view manual check | OPEN: the Pi Camera v2 the Alta reads is still black (npu-frame mean 1.8/255), so a detection cannot be confirmed. The owner must point it at a lit scene. |
+
+`lawnberry-npu` stays **disabled at boot** until the person check passes (the plan's gate: a
+person or pet detected in a manual check). The Pi serves the frame at
+`/api/v2/camera/npu-frame`; the detector pulls it at 5 Hz. Both detector routes
+(`/api/v2/camera/npu-frame`, `/api/v2/ai/detectors`) are deployed on `v3.0.0`.
+
