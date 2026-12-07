@@ -5,17 +5,25 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sim:
+    # R2: the Pi runs Python 3.12 (Ubuntu 24.04); 3.11 stays the floor pyproject.toml allows.
+    name: sim (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}  # uv syncs and runs on the cell's interpreter
     # The whole suite takes about ten minutes. A hung test used to hold the job for GitHub's default
     # six hours with no verdict (audit TOOL3-01); pytest-timeout bounds each test (pyproject.toml),
     # this bounds anything that gets past it (a hung install, a deadlock in a C extension).
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python 3.11
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@v3
       - run: uv sync --frozen --all-extras --dev
       - run: SIM_MODE=1 LBY_ACCEL=cpu uv run pytest -q
