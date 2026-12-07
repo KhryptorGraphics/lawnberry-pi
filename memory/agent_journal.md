@@ -1080,3 +1080,22 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   /etc/lawnberry to 0750 and the IMU unit then dies on `Permission denied: imu.json` (the
   directory needs o+x); `netplan apply` bounces Wi-Fi and HaLow, so it is forbidden; the link key
   moves between boards over ssh and is never printed or retyped.
+## 2026-12-07 - HaLow monitor: the probe is bound to the radio (WP10.2, WP11 part)
+
+- The access point is the Orange Pi 4 Pro (`orangepi4pro-halow0`); the Pi 5 and the Alta are
+  stations with house-LAN leases through NetPanel's relay, and both also have Wi-Fi on that LAN
+  with a lower metric. `ip route get 192.168.1.61` on the Pi 5 says `dev wlan0` while
+  `ping -I halow0` answers 3 of 3 at 4-5 ms, so the old route rule called a healthy radio
+  `degraded`. Decision (docs/halow-topology.md): the probe is bound to the HaLow interface,
+  `route_dev` is reported as information only; up = associated (to the expected SSID when set)
+  and the bound probe answered, degraded = associated but unanswered or on another SSID, down = not
+  associated. Recovery ladder and observe-only default unchanged.
+- New fields `ssid`, `bssid`, `expected_ssid` (`HALOW_EXPECTED_SSID`), `on_expected_ap`,
+  `route_dev` in the link status, the controllers report, the contract document and the
+  dashboard. `HALOW_PEER_ADDR` has no default any more: unset means "peer not configured" and
+  nothing is probed (the retired Pi Zero's 10.41.254.1 was being probed by default).
+  `POST /api/v2/halow/link/check` runs one read-only check; the panel's "Check now" calls it.
+- Tests replay real command output recorded on the Pi 5, the Alta and the Orange Pi
+  (`tests/fixtures/halow/`, named in `tests/unit/_halow_recordings.py`). The deployed Pi 5
+  backend unit has no CAP_NET_RAW, so its probe cannot run there until the repository unit is
+  deployed; the monitor then reports `unknown` with the reason, not `down`.

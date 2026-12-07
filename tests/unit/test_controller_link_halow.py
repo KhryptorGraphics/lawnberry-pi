@@ -49,10 +49,15 @@ def test_up_link_maps_every_field(bind):
     bind(
         HaLowLinkStatus(
             state=LinkState.UP,
-            interface="wlan1",
+            interface="halow0",
             associated=True,
+            ssid="orangepi4pro-halow0",
+            bssid="a8:dd:9f:4d:c6:b1",
+            expected_ssid="orangepi4pro-halow0",
+            on_expected_ap=True,
             peer_reachable=True,
-            peer_addr="10.41.254.1",
+            peer_addr="192.168.1.61",
+            route_dev="wlan0",
             rtt_ms=6.9,
             consecutive_failures=0,
             reconnect_attempts=0,
@@ -64,8 +69,10 @@ def test_up_link_maps_every_field(bind):
     halow = report.halow_status(now=NOW)
     local = halow.links.local
     assert halow.state == local.state == "up"
-    assert (local.interface, local.associated, local.peer_reachable) == ("wlan1", True, True)
-    assert (local.peer_addr, local.rtt_ms) == ("10.41.254.1", 6.9)
+    assert (local.interface, local.associated, local.peer_reachable) == ("halow0", True, True)
+    assert (local.ssid, local.bssid) == ("orangepi4pro-halow0", "a8:dd:9f:4d:c6:b1")
+    assert (local.expected_ssid, local.on_expected_ap) == ("orangepi4pro-halow0", True)
+    assert (local.peer_addr, local.route_dev, local.rtt_ms) == ("192.168.1.61", "wlan0", 6.9)
     assert (local.consecutive_failures, local.reconnect_attempts) == (0, 0)
     assert local.last_error is None
     assert (local.last_change, local.last_checked) == (CHANGED, CHECKED)
@@ -73,6 +80,30 @@ def test_up_link_maps_every_field(bind):
     assert local.recovery_permitted is None  # no recovery attempted: not determined
     assert "stale" not in halow.detail
     _assert_peer_not_observable(halow)
+
+
+def test_a_station_on_another_access_point_keeps_the_facts_that_show_it(bind):
+    bind(
+        HaLowLinkStatus(
+            state=LinkState.DEGRADED,
+            interface="halow0",
+            associated=True,
+            ssid="giggahalow",
+            bssid="a8:dd:9f:4d:c6:17",
+            expected_ssid="orangepi4pro-halow0",
+            on_expected_ap=False,
+            peer_reachable=True,
+            peer_addr="192.168.1.61",
+            consecutive_failures=1,
+            last_error='associated to "giggahalow" (a8:dd:9f:4d:c6:17), not the expected '
+            '"orangepi4pro-halow0"',
+            last_checked=CHECKED,
+        )
+    )
+    local = report.halow_status(now=NOW).links.local
+    assert local.state == "degraded"
+    assert (local.ssid, local.on_expected_ap) == ("giggahalow", False)
+    assert "not the expected" in (local.last_error or "")
 
 
 def test_degraded_link_keeps_the_association_and_the_error(bind):
@@ -131,8 +162,11 @@ def test_unknown_before_the_first_check_reports_nothing_as_measured(bind):
     assert halow.state == local.state == "unknown"
     # The model defaults these to False/0; nothing was probed, so they are not facts.
     assert (local.associated, local.peer_reachable) == (None, None)
+    assert (local.ssid, local.bssid, local.on_expected_ap, local.route_dev) == (None,) * 4
     assert (local.consecutive_failures, local.reconnect_attempts) == (None, None)
     assert (local.last_checked, local.recovery_mode) == (None, "observe")
+    # Nothing configured: no address is probed and no SSID is expected.
+    assert (local.peer_addr, local.expected_ssid) == (None, None)
     assert "has not been checked yet" in halow.detail
     _assert_peer_not_observable(halow)
 
@@ -141,7 +175,8 @@ def test_unknown_without_a_radio_does_not_claim_a_probe(bind):
     bind(
         HaLowLinkStatus(
             state=LinkState.UNKNOWN,
-            peer_addr="10.41.254.1",
+            peer_addr="192.168.1.61",
+            expected_ssid="orangepi4pro-halow0",
             last_error="no HaLow interface found",
             last_change=CHANGED,
             last_checked=CHECKED,
@@ -152,6 +187,9 @@ def test_unknown_without_a_radio_does_not_claim_a_probe(bind):
     assert halow.state == local.state == "unknown"
     assert local.interface is None
     assert (local.associated, local.peer_reachable, local.rtt_ms) == (None, None, None)
+    assert (local.ssid, local.on_expected_ap, local.route_dev) == (None, None, None)
+    # Configuration is reported even when nothing was measured.
+    assert (local.peer_addr, local.expected_ssid) == ("192.168.1.61", "orangepi4pro-halow0")
     assert local.last_error == "no HaLow interface found"
     assert local.last_checked == CHECKED
     _assert_peer_not_observable(halow)

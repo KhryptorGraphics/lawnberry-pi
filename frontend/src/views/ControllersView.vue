@@ -93,7 +93,7 @@
       </div>
 
       <ServoMuxPanel :mux="store.status.mux" />
-      <HalowLinkPanel :status="store.status" />
+      <HalowLinkPanel :status="store.status" @checked="refresh" />
     </template>
 
     <PowerChannelsPanel

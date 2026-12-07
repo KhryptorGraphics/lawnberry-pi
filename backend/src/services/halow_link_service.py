@@ -4,20 +4,44 @@ This is the layer the HaLow work in ``hardware/halow/alta-pi/README.md`` calls
 missing: the link can drop without the host noticing, and nothing retries.
 
 **Why association state is not enough.** A station can stay *associated* to
-the AP while the path is broken, and the address and routes can survive a
-radio restart. The symptom seen in the field was "the link drops and never
-comes back" while the client was associated and happy, because traffic was
-silently leaving via the house Wi-Fi instead of the radio. So the monitor
-probes the AP **over the radio** and confirms the traffic is actually using
-the HaLow interface.
+the AP while nothing crosses the radio, and the address and routes can survive
+a radio restart. The symptom seen in the field was "the link drops and never
+comes back" while the client was associated and happy. So the monitor probes
+the AP **over the radio**: the probe is bound to the HaLow interface
+(``ping -I <iface>``), so an answer can only have crossed the radio.
+
+**Why the route is not judged.** Both stations also have Wi-Fi on the same
+house LAN (the Orange Pi access point's relay gives HaLow clients LAN
+addresses), and the Wi-Fi route has the lower metric, so ``ip route get <AP>``
+names the Wi-Fi interface on a perfectly healthy radio. The routing table
+answers "which uplink carries ordinary traffic", not "does the radio work", so
+the outgoing device is reported (``route_dev``) as information and never
+decides the state. ``docs/halow-topology.md`` has the decision and the
+measurements behind it.
 
 **What it does.** Every check interval it:
 
 1. resolves the HaLow interface (the one bound to a Morse Micro driver —
    ``morse_spi``, ``morse_sdio`` or the PCIe variant),
-2. checks the station's association state,
-3. confirms the route to the AP goes out the HaLow interface, not elsewhere,
-4. probes the AP over that interface and measures the round-trip time.
+2. reads the association from ``iw dev <iface> link``: the access point's
+   SSID and BSSID, and whether that SSID is the expected one
+   (``HALOW_EXPECTED_SSID``),
+3. when a peer is configured (``HALOW_PEER_ADDR``), reads which interface the
+   routing table would use for it (information only) and probes it over the
+   HaLow interface, measuring the round-trip time.
+
+The verdict:
+
+* ``UP`` - associated (to the expected SSID, when one is set) and the bound
+  probe answered;
+* ``DEGRADED`` - associated, but the bound probe went unanswered, or the
+  station is on another SSID than the expected one;
+* ``DOWN`` - not associated (nothing is probed);
+* ``UNKNOWN`` - nothing could be measured: no HaLow interface, no peer
+  configured (it never probes an address it was not given), or the probe could
+  not run on this host (no ``ping``, or no CAP_NET_RAW for its socket). These
+  are facts about this host, not radio faults, so they never count as a failed
+  check and never start recovery.
 
 If the link is down it escalates, in order:
 
@@ -69,8 +93,16 @@ logger = logging.getLogger(__name__)
 # other cards, so every known spelling is matched instead.
 HALOW_DRIVER_TAGS = ("morse", "mm6108")
 
+#: Reported, with the state UNKNOWN, while no peer address is configured.
+PEER_NOT_CONFIGURED = "peer not configured (set HALOW_PEER_ADDR to the access point's address)"
+
 #: `iw dev <iface> link` prints this when the station has an association.
 _ASSOCIATED_RE = re.compile(r"^Connected to\s+([0-9a-fA-F:]{17})")
+
+#: The same output's SSID line, ``\tSSID: orangepi4pro-halow0``. iw prints the
+#: SSID as it prints it everywhere (a leading or trailing space and unprintable
+#: bytes as ``\xNN``), so an expected SSID is compared with that printed form.
+_SSID_RE = re.compile(r"^\s*SSID: (.*)$", re.MULTILINE)
 
 #: `ip route get <addr>` prints the outgoing device as `... dev <name> ...`.
 _ROUTE_DEV_RE = re.compile(r"\bdev\s+(\S+)")
@@ -80,6 +112,10 @@ _ADDR_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)")
 
 #: A single ICMP echo reply in iputils ping output: ``time=6.930 ms``.
 _PING_REPLY_RE = re.compile(r"time=([0-9.]+)\s*ms")
+
+#: iputils ping exits 1 when no reply came back and 2 on an error of its own
+#: (no permission for its socket, an unknown host, a vanished interface).
+_PING_ERROR_EXIT = 2
 
 #: Strings that mean "this process was not allowed to do that", as opposed
 #: to "the command failed". These are the exact messages the kernel and
@@ -110,16 +146,22 @@ _PING_SUMMARY_RE = re.compile(r"=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms
 #: The packet-count summary: ``1 packets transmitted, 1 received, 0% packet loss``.
 _PING_RECEIVED_RE = re.compile(r"(\d+)\s+(?:packets\s+)?received")
 
-#: Default peer (the AP's HaLow-side gateway).
-DEFAULT_PEER_ADDR = "10.41.254.1"
-
 
 @dataclass
 class HaLowLinkConfig:
     """Tunables for :class:`HaLowLinkService`."""
 
     interface: str | None = None
-    peer_addr: str = DEFAULT_PEER_ADDR
+    #: The address the check probes over the radio: the access point (env
+    #: ``HALOW_PEER_ADDR``; the Orange Pi 4 Pro is 192.168.1.61). There is
+    #: deliberately **no default**: probing an address nobody gave would
+    #: report a healthy radio as broken, which the retired Pi Zero's
+    #: 10.41.254.1 did. Unset, nothing is probed and the state is UNKNOWN with
+    #: :data:`PEER_NOT_CONFIGURED`.
+    peer_addr: str | None = None
+    #: The SSID this station should be associated with (env
+    #: ``HALOW_EXPECTED_SSID``). Unset, the SSID is reported but not judged.
+    expected_ssid: str | None = None
     #: The address this host holds on the HaLow subnet. There is deliberately
     #: **no default**: the address is board-specific, and adding a
     #: duplicate address to a shared /16 creates an ARP conflict while
@@ -142,7 +184,9 @@ class HaLowLinkConfig:
     max_restart_attempts: int = 3
     #: Seconds to wait between recovery attempts.
     recovery_backoff_s: float = 5.0
-    #: Units of the HaLow subnet (the AP's bridge is 10.41.254.1/16).
+    #: Prefix length of the HaLow subnet. An address on the interface inside
+    #: it (around the peer, or around the local address when no peer is
+    #: configured) means the local address does not need re-applying.
     subnet_prefix: int = 16
     #: Interface address to re-apply when the radio restarted. Defaults to
     #: on only when a local address is configured; without one there is
@@ -194,6 +238,31 @@ class _RecoveryOutcome:
     supplicant_restarted: bool = False
     interface_restarted: bool = False
     errors: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Association:
+    """What ``iw dev <iface> link`` says about the station's access point."""
+
+    associated: bool
+    bssid: str | None = None
+    ssid: str | None = None
+
+
+_NOT_ASSOCIATED = _Association(associated=False)
+
+
+@dataclass(frozen=True)
+class _Probe:
+    """One probe of the peer over the HaLow interface."""
+
+    reachable: bool
+    rtt_ms: float | None = None
+    error: str | None = None
+    #: False when the probe could not run at all (no ``ping`` binary, no
+    #: permission for its socket, a name that does not resolve). That is a
+    #: fact about this host, so it is never read as a radio fault.
+    ran: bool = True
 
 
 class HaLowLinkService:
@@ -292,47 +361,59 @@ class HaLowLinkService:
             self._update(
                 LinkState.UNKNOWN,
                 now=now,
-                associated=False,
                 peer_reachable=False,
                 last_error="no HaLow interface found",
             )
             return self.status
 
-        associated = await self._is_associated(iface)
-        route_ok, route_dev = await self._route_uses_interface(iface)
-        reachable, rtt_ms, probe_error = await self._probe_peer()
+        link = await self._read_association(iface)
+        on_expected_ap = self._on_expected_ap(link)
+        peer = self.cfg.peer_addr
+        route_dev = await self._route_dev(peer) if peer else None
+        # Nothing is probed without an association (the bound probe cannot
+        # cross a radio that is not associated) or without a peer address.
+        probe = await self._probe_peer(iface, peer) if link.associated and peer else None
 
-        # The link is only UP when the AP answered *and* the traffic is
-        # actually crossing the radio. An association with traffic on the
-        # wrong path is the exact failure this service exists to catch.
-        #
-        # When the route is wrong, that is reported in preference to the
-        # probe failure: the probe failing is a *consequence* of the traffic
-        # taking the wrong path, and the wrong path is the actionable fact.
-        if reachable and route_ok:
+        # The route is never part of the verdict: with a second uplink to the
+        # same LAN the routing table prefers it on a healthy radio. The probe
+        # is bound to the HaLow interface, so its answer is the radio's.
+        if not link.associated:
+            observed = LinkState.DOWN
+            error = "not associated"
+        elif on_expected_ap is False:
+            # On another access point the probe may well be answered (by a
+            # path through that AP), so a wrong SSID is reported in
+            # preference to the probe: it is the actionable fact.
+            observed = LinkState.DEGRADED
+            error = self._wrong_ap_error(link)
+        elif probe is None:
+            observed = LinkState.UNKNOWN
+            error = PEER_NOT_CONFIGURED
+        elif not probe.ran:
+            observed = LinkState.UNKNOWN
+            error = probe.error
+        elif probe.reachable:
             observed = LinkState.UP
             error = None
-        elif not route_ok:
-            observed = LinkState.DEGRADED if associated else LinkState.DOWN
-            error = f"peer traffic not using {iface} (route dev={route_dev})"
-        elif associated:
-            observed = LinkState.DEGRADED
-            error = probe_error
         else:
-            observed = LinkState.DOWN
-            error = probe_error or "not associated"
+            observed = LinkState.DEGRADED
+            error = probe.error
+
+        # UNKNOWN here means nothing about the radio could be measured: it is
+        # not a failed check, so it neither counts towards DOWN nor recovers.
+        measured = observed is not LinkState.UNKNOWN
 
         # Hysteresis: a single failed check must not declare the link down.
         # The HaLow link carries a ~16.5 % retry rate, so one lost probe is
         # ordinary, and declaring DOWN on it would push the service onto the
         # recovery ladder for a healthy link. Below the threshold the
         # previous state is held and the failure is only counted.
-        if observed is LinkState.UP:
+        if observed is LinkState.UP or not measured:
             failures = 0
         else:
             failures = self.status.consecutive_failures + 1
 
-        if observed is not LinkState.UP and failures < self.cfg.failure_threshold:
+        if measured and observed is not LinkState.UP and failures < self.cfg.failure_threshold:
             state = self.status.state
             if state is LinkState.UP or state is LinkState.UNKNOWN:
                 state = LinkState.DEGRADED
@@ -345,13 +426,20 @@ class HaLowLinkService:
             state,
             now=now,
             interface=iface,
-            associated=associated,
-            peer_reachable=reachable,
-            rtt_ms=rtt_ms,
+            link=link,
+            on_expected_ap=on_expected_ap,
+            peer_reachable=probe.reachable if probe else False,
+            rtt_ms=probe.rtt_ms if probe else None,
+            route_dev=route_dev,
             last_error=error,
         )
 
-        if state is LinkState.UP:
+        if state is LinkState.UP or (not measured and link.associated):
+            # A check with no fault ends the outage the ladder was working on:
+            # the link is up, or associated again where nothing more can be
+            # measured. Without the second case a host with no peer would never
+            # reset its attempts, and would stop restarting the supplicant for
+            # good after three separate outages.
             self._recovery_attempts = 0
             self.status.reconnect_attempts = 0
         elif (
@@ -404,29 +492,37 @@ class HaLowLinkService:
         *,
         now: _dt.datetime,
         interface: str | None = None,
-        associated: bool = False,
+        link: _Association = _NOT_ASSOCIATED,
+        on_expected_ap: bool | None = None,
         peer_reachable: bool = False,
         rtt_ms: float | None = None,
+        route_dev: str | None = None,
         last_error: str | None = None,
     ) -> None:
         previous = self.status.state
         self.status.state = state
         self.status.interface = interface if interface is not None else self.status.interface
-        self.status.associated = associated
+        self.status.associated = link.associated
+        self.status.ssid = link.ssid
+        self.status.bssid = link.bssid
+        self.status.expected_ssid = self.cfg.expected_ssid
+        self.status.on_expected_ap = on_expected_ap
         self.status.peer_reachable = peer_reachable
         self.status.rtt_ms = rtt_ms
         self.status.peer_addr = self.cfg.peer_addr
+        self.status.route_dev = route_dev
         self.status.last_error = last_error
         self.status.last_checked = now
         self.status.recovery_mode = "actuate" if self.cfg.enable_recovery else "observe"
         if previous != state:
             self.status.last_change = now
             logger.info(
-                "HaLow link %s -> %s (interface=%s associated=%s peer_reachable=%s)",
+                "HaLow link %s -> %s (interface=%s associated=%s ssid=%s peer_reachable=%s)",
                 previous,
                 state,
                 self.status.interface,
-                associated,
+                link.associated,
+                link.ssid,
                 peer_reachable,
             )
 
@@ -448,51 +544,76 @@ class HaLowLinkService:
                 return name
         return None
 
-    async def _is_associated(self, iface: str) -> bool:
+    async def _read_association(self, iface: str) -> _Association:
+        """The station's access point, from ``iw dev <iface> link``.
+
+        ``Not connected.`` and a failed command (the interface vanished) both
+        read as not associated.
+        """
         rc, out = await self._exec(["iw", "dev", iface, "link"], self.cfg.probe_timeout_s)
         if rc != 0:
-            return False
-        return bool(_ASSOCIATED_RE.search(out))
-
-    async def _route_uses_interface(self, iface: str) -> tuple[bool, str | None]:
-        """Check that traffic to the peer would leave via the HaLow interface.
-
-        Returns ``(ok, device)``. When the route points at another device the
-        traffic is leaving the radio - the silent-failure mode.
-        """
-        rc, out = await self._exec(
-            ["ip", "route", "get", self.cfg.peer_addr], self.cfg.probe_timeout_s
+            return _NOT_ASSOCIATED
+        connected = _ASSOCIATED_RE.search(out)
+        if not connected:
+            return _NOT_ASSOCIATED
+        ssid = _SSID_RE.search(out)
+        return _Association(
+            associated=True,
+            bssid=connected.group(1),
+            ssid=ssid.group(1) if ssid else None,
         )
-        if rc != 0:
-            return False, None
-        match = _ROUTE_DEV_RE.search(out)
-        if not match:
-            return False, None
-        return match.group(1) == iface, match.group(1)
 
-    async def _probe_peer(self) -> tuple[bool, float | None, str | None]:
-        """Probe the AP over the radio and measure the round-trip time.
+    def _on_expected_ap(self, link: _Association) -> bool | None:
+        """Whether the station is on the expected SSID; None when none is expected."""
+        if self.cfg.expected_ssid is None:
+            return None
+        return link.associated and link.ssid == self.cfg.expected_ssid
+
+    def _wrong_ap_error(self, link: _Association) -> str:
+        on = f'"{link.ssid}"' if link.ssid is not None else "an access point with no SSID"
+        return f'associated to {on} ({link.bssid}), not the expected "{self.cfg.expected_ssid}"'
+
+    async def _route_dev(self, peer: str) -> str | None:
+        """The interface the main routing table picks for ``peer``.
+
+        Information only. A station with a second uplink to the same LAN
+        routes ordinary traffic through it (the Pi 5's ``wlan0``, the Alta's
+        USB Wi-Fi), while the probe is bound to the radio either way, so this
+        never decides the state.
+        """
+        rc, out = await self._exec(["ip", "route", "get", peer], self.cfg.probe_timeout_s)
+        if rc != 0:
+            return None
+        match = _ROUTE_DEV_RE.search(out)
+        return match.group(1) if match else None
+
+    async def _probe_peer(self, iface: str, peer: str) -> _Probe:
+        """Probe the peer over the HaLow interface and measure the round trip.
+
+        ``ping -I <iface>`` binds the socket to the radio's interface, so the
+        echo leaves through the radio whatever the routing table prefers, and
+        a reply can only have come back through it.
 
         Several packets are sent and **one reply is enough**. The HaLow link
         was measured with a ~16.5 % retry rate, so a single lost ICMP echo is
         normal and must not be read as an outage - reading it as one would
         make the service restart the supplicant on a healthy link.
 
-        The return value is ``(reachable, rtt_ms, error)``. A probe that
-        could not even be *run* (no ``ping`` binary, for example) reports
-        ``rc == 127`` and is reported as a probe error rather than a link
-        fault, so an unreachable measurement never triggers recovery.
+        A probe that could not even be *run* (no ``ping`` binary, ``rc ==
+        127``; or ping's own error exit, 2, such as no permission for its
+        socket) is returned with ``ran=False``: it says nothing about the
+        radio, so an unmeasurable link never triggers recovery.
         """
         count = max(1, int(self.cfg.probe_count))
         per_packet = max(1, int(self.cfg.probe_timeout_s))
         # Allow every packet its full timeout, plus a margin for start-up.
         budget = count * per_packet + 2.0
         rc, out = await self._exec(
-            ["ping", "-c", str(count), "-W", str(per_packet), self.cfg.peer_addr],
+            ["ping", "-I", iface, "-c", str(count), "-W", str(per_packet), peer],
             budget,
         )
         if rc == 127:
-            return False, None, "ping is not available on this host"
+            return _Probe(False, error="ping is not available on this host", ran=False)
 
         # Either output form is accepted: the per-packet ``time=`` lines and
         # the ``rtt min/avg/max/mdev =`` summary. The summary's average is
@@ -507,14 +628,24 @@ class HaLowLinkService:
         if received is not None and int(received.group(1)) > 0:
             got_replies = True
 
+        if not got_replies and rc == _PING_ERROR_EXIT:
+            reason = _ping_error_line(out) or f"ping exited {rc}"
+            if _is_permission_denied(reason):
+                reason += (
+                    " - ping needs CAP_NET_RAW (systemd/lawnberry-backend.service grants it "
+                    "with AmbientCapabilities)"
+                )
+            return _Probe(False, error=f"probe could not run: {reason}", ran=False)
         if not got_replies:
-            return False, None, f"probe to {self.cfg.peer_addr} failed ({count} packets, no reply)"
+            return _Probe(
+                False, error=f"probe to {peer} over {iface} failed ({count} packets, no reply)"
+            )
         if summary:
-            return True, float(summary.group(2)), None
+            return _Probe(True, rtt_ms=float(summary.group(2)))
         if replies:
-            return True, float(replies[-1]), None
+            return _Probe(True, rtt_ms=float(replies[-1]))
         # A reply was counted but neither RTT form parsed.
-        return True, None, None
+        return _Probe(True)
 
     # ------------------------------- recovery ------------------------------
 
@@ -587,9 +718,12 @@ class HaLowLinkService:
         if rc != 0:
             outcome.errors.append(f"could not read addresses on {iface}")
             return False
+        # The subnet is the peer's; with no peer configured, the local
+        # address's own.
+        anchor = self.cfg.peer_addr or self.cfg.local_addr.split("/", 1)[0]
         for match in _ADDR_RE.finditer(out):
             address = match.group(1)
-            if _same_subnet(address, self.cfg.peer_addr, self.cfg.subnet_prefix):
+            if _same_subnet(address, anchor, self.cfg.subnet_prefix):
                 return False  # already present
         rc, _ = await self._exec(
             ["ip", "addr", "add", self.cfg.local_addr, "dev", iface],
@@ -633,6 +767,15 @@ class HaLowLinkService:
             "- a physical power cycle is required"
         )
         return False
+
+
+def _ping_error_line(output: str) -> str:
+    """The line of a failed ping run that says why: a permission line first."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for line in lines:
+        if _is_permission_denied(line):
+            return line
+    return lines[0] if lines else ""
 
 
 def _same_subnet(a: str, b: str, prefix: int) -> bool:
@@ -708,6 +851,6 @@ __all__ = [
     "HaLowLinkConfig",
     "HaLowLinkService",
     "LinkState",
-    "DEFAULT_PEER_ADDR",
     "HALOW_DRIVER_TAGS",
+    "PEER_NOT_CONFIGURED",
 ]

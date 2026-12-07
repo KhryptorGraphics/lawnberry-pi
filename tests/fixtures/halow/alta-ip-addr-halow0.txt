@@ -1,0 +1,1 @@
+6: halow0    inet 192.168.1.93/24 metric 700 brd 192.168.1.255 scope global dynamic halow0\       valid_lft 82590sec preferred_lft 82590sec

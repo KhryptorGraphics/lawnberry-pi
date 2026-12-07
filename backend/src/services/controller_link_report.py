@@ -196,8 +196,10 @@ def halow_status(now: datetime | None = None) -> Halow:
     """HaLow link block: this controller's link from the bound service; the peer's is absent.
 
     Fields the service has not measured stay null: before the first check, and on a host
-    with no HaLow interface, nothing was probed, so association, reachability, round trip
-    and counters are not reported even though the service's snapshot defaults them.
+    with no HaLow interface, nothing was probed, so association (with its SSID, BSSID and
+    expected-AP verdict), reachability, route, round trip and counters are not reported even
+    though the service's snapshot defaults them. The configured probe address and expected
+    SSID are always reported.
     """
     peer = HalowLink(state="unavailable")
     service = _halow_link
@@ -216,8 +218,13 @@ def halow_status(now: datetime | None = None) -> Halow:
         state=str(st.state),
         interface=st.interface,
         associated=st.associated if probed else None,
+        ssid=st.ssid if probed else None,
+        bssid=st.bssid if probed else None,
+        expected_ssid=st.expected_ssid or service.cfg.expected_ssid,
+        on_expected_ap=st.on_expected_ap if probed else None,
         peer_reachable=st.peer_reachable if probed else None,
         peer_addr=st.peer_addr or service.cfg.peer_addr,
+        route_dev=st.route_dev if probed else None,
         rtt_ms=st.rtt_ms if probed else None,
         consecutive_failures=st.consecutive_failures if probed else None,
         reconnect_attempts=st.reconnect_attempts if probed else None,

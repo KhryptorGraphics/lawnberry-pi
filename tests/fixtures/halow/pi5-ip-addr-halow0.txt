@@ -1,0 +1,3 @@
+4: halow0    inet 192.168.77.1/24 brd 192.168.77.255 scope global halow0\       valid_lft forever preferred_lft forever
+4: halow0    inet 10.41.254.3/16 brd 10.41.255.255 scope global halow0\       valid_lft forever preferred_lft forever
+4: halow0    inet 192.168.1.184/24 metric 700 brd 192.168.1.255 scope global dynamic halow0\       valid_lft 82592sec preferred_lft 82592sec

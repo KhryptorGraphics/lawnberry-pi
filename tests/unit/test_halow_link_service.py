@@ -1,10 +1,17 @@
-"""Tests for the HaLow application-layer link recovery.
+"""Tests for the HaLow application-layer link monitor and its recovery ladder.
 
-These cover the failure modes that actually bit in the field, not the
-wiring:
+The command output the service parses is real output recorded on the boards
+(``tests/fixtures/halow/``; ``tests/unit/_halow_recordings.py`` names the board,
+the command and the exit status of each). The tests cover the failure modes
+that actually bit in the field, not the wiring:
 
-* a station that is *associated* but whose traffic has silently left the
-  radio (the "drops and never comes back" symptom),
+* both stations also reach the house LAN over Wi-Fi, so the routing table names
+  the Wi-Fi for the access point while the radio is healthy: the probe is bound
+  to the HaLow interface and the route is reported as information only
+  (docs/halow-topology.md),
+* a station associated to another access point than the expected one,
+* a probe that cannot run on the host (no CAP_NET_RAW, no peer configured) is
+  not a radio fault,
 * the HaLow-subnet address being lost on every radio restart,
 * a supplicant that is alive but stuck,
 * the escalation stopping before anything unsafe is attempted,
@@ -13,27 +20,40 @@ wiring:
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from backend.src.models.halow_link import LinkState
 from backend.src.services.halow_link_service import (
-    DEFAULT_PEER_ADDR,
+    PEER_NOT_CONFIGURED,
     HaLowLinkConfig,
     HaLowLinkService,
     _same_subnet,
 )
+from tests.unit._halow_recordings import (
+    ADDR_ALTA,
+    ADDR_PI5,
+    AP,
+    AP_BSSID,
+    AP_SSID,
+    IW_ALTA,
+    IW_NO_DEVICE,
+    IW_PI5,
+    IW_PI5_PI_ZERO,
+    PING_ALTA,
+    PING_NO_CAP,
+    PING_NO_REPLY,
+    PING_PI5,
+    ROUTE_ALTA,
+    ROUTE_PI5,
+    ROUTE_PI5_UNANSWERED,
+    UNANSWERED,
+    RecordedHost,
+)
 
-ASSOCIATED_OUTPUT = """Connected to a8:dd:9f:4d:c6:17 (on wlan0)
-\tSSID: giggahalow
-\tfreq: 5520
-\tRX: 2861348 bytes (26234 packets)
-\tTX: 7692 bytes (88 packets)
-"""
-
-ROUTE_VIA_HALOW = "10.41.254.1 dev wlan0 src 10.41.254.2 uid 1000 \n    cache \n"
-
-ROUTE_VIA_BACKHAUL = "10.41.254.1 via 192.168.1.1 dev wlx3c330000831e src 192.168.1.184 uid 1000 \n"
-
+# Probe outputs in the two forms iputils prints, kept from the earlier
+# topology for the parser tests (the address is irrelevant to the parser).
 PING_OK = """PING 10.41.254.1 (10.41.254.1) 56(84) bytes of data.
 64 bytes from 10.41.254.1: icmp_seq=1 ttl=64 time=6.93 ms
 
@@ -52,12 +72,6 @@ PING_OK_MULTI = """PING 10.41.254.1 (10.41.254.1) 56(84) bytes of data.
 rtt min/avg/max/mdev = 4.609/6.930/9.252/2.321 ms
 """
 
-PING_FAIL = """PING 10.41.254.1 (10.41.254.1) 56(84) bytes of data.
-
---- 10.41.254.1 ping statistics ---
-1 packets transmitted, 0 received, 100% packet loss, time 0ms
-"""
-
 # The exact output the Alta produced when the link had really dropped:
 # one packet lost outright, one answered with "Destination Host Unreachable".
 PING_FAIL_MULTI = """PING 10.41.254.1 (10.41.254.1) 56(84) bytes of data.
@@ -67,92 +81,20 @@ From 10.41.254.2 icmp_seq=1 Destination Host Unreachable
 2 packets transmitted, 0 received, +1 errors, 100% packet loss, time 1001ms
 """
 
-ADDR_WITH_HALOW = (
-    "4: wlan0    inet 10.41.254.2/16 scope global wlan0\\       valid_lft forever\n"
-    "4: wlan0    inet 192.168.1.184/24 metric 700 brd 192.168.1.255 scope global dynamic wlan0\n"
-)
-
-ADDR_WITHOUT_HALOW = (
-    "4: wlan0    inet 192.168.1.184/24 metric 700 brd 192.168.1.255 scope global dynamic wlan0\n"
-)
-
-
-#: The address the tests configure for the station. Deliberately NOT the
-#: Alta's 10.41.254.2 - the service must never carry a board-specific
+#: The address the tests configure for the station. Deliberately NOT a
+#: board's real address - the service must never carry a board-specific
 #: address by default, so the tests set one explicitly and assert against
 #: that explicit value.
 TEST_LOCAL_ADDR = "10.41.7.9/16"
 
 
-class FakeHost:
-    """Records the commands the service runs and replays canned output."""
-
-    def __init__(
-        self,
-        *,
-        associated: bool = True,
-        route_via_halow: bool = True,
-        ping_ok: bool = True,
-        addr_has_halow: bool = True,
-        driver: str = "morse_spi",
-        interfaces: list[str] | None = None,
-        halow_interface: str = "wlan0",
-        ping_output: str | None = None,
-    ) -> None:
-        self.associated = associated
-        self.route_via_halow = route_via_halow
-        self.ping_ok = ping_ok
-        self.addr_has_halow = addr_has_halow
-        self.driver = driver
-        self.halow_interface = halow_interface
-        self.interfaces = interfaces if interfaces is not None else ["eth0", "wlan0"]
-        self.ping_output = ping_output
-        self.commands: list[list[str]] = []
-
-    def run(self, cmd: list[str], timeout: float) -> tuple[int, str]:
-        self.commands.append(cmd)
-        joined = " ".join(cmd)
-        if joined.startswith("iw dev"):
-            if not self.associated:
-                return 1, "command failed: No such device\n"
-            return 0, ASSOCIATED_OUTPUT
-        if joined.startswith("ip route get"):
-            if self.route_via_halow:
-                return 0, ROUTE_VIA_HALOW
-            return 0, ROUTE_VIA_BACKHAUL
-        if joined.startswith("ip -4 -o addr show"):
-            if self.addr_has_halow:
-                return 0, ADDR_WITH_HALOW
-            return 0, ADDR_WITHOUT_HALOW
-        if joined.startswith("ip addr add"):
-            return 0, ""
-        if joined.startswith("ping"):
-            if self.ping_output is not None:
-                return (0 if "received" in self.ping_output else 1), self.ping_output
-            if self.ping_ok:
-                return 0, PING_OK
-            return 1, PING_FAIL
-        if joined.startswith("systemctl restart"):
-            return 0, ""
-        return 1, f"unhandled command: {joined}"
-
-    def driver_of(self, interface: str) -> str:
-        # Only the interface named by ``driver`` is bound to the HaLow radio.
-        if interface == self.halow_interface:
-            return self.driver
-        return "other_driver"
-
-    def list_interfaces(self) -> list[str]:
-        return list(self.interfaces)
-
-    def ran(self, prefix: str) -> bool:
-        return any(" ".join(cmd).startswith(prefix) for cmd in self.commands)
-
-
-def make_service(host: FakeHost, **cfg_kwargs) -> HaLowLinkService:
+def make_service(host: RecordedHost, **cfg_kwargs) -> HaLowLinkService:
     defaults = {
+        "peer_addr": AP,
         "check_interval_s": 0.05,
-        "probe_timeout_s": 0.05,
+        # 3 s per packet, so the probe is exactly the recorded command; the
+        # replay does not wait for it.
+        "probe_timeout_s": 3.0,
         "recovery_threshold": 1,
         "failure_threshold": 1,
         "recovery_backoff_s": 0.0,
@@ -178,9 +120,9 @@ def make_service(host: FakeHost, **cfg_kwargs) -> HaLowLinkService:
 
 def test_resolves_interface_by_driver_not_by_name():
     """The interface is found via the morse driver, so a renamed radio works."""
-    host = FakeHost(driver="morse_spi")
+    host = RecordedHost(driver="morse_spi")
     service = make_service(host)
-    assert service._resolve_interface() == "wlan0"
+    assert service._resolve_interface() == "halow0"
 
 
 @pytest.mark.parametrize(
@@ -194,32 +136,210 @@ def test_resolves_interface_for_every_known_card_driver(driver):
     SPI, so a service that only matched one of them would be blind on the
     others.
     """
-    host = FakeHost(driver=driver)
+    host = RecordedHost(driver=driver)
     service = make_service(host)
-    assert service._resolve_interface() == "wlan0"
+    assert service._resolve_interface() == "halow0"
 
 
 def test_does_not_match_a_non_halow_driver():
-    host = FakeHost(driver="mt7601u")
+    host = RecordedHost(driver="mt7601u")
     service = make_service(host)
     assert service._resolve_interface() is None
 
 
 def test_reports_unknown_when_no_halow_radio_present():
     """A host without the radio must not be reported as broken."""
-    host = FakeHost(driver="mt7601u", halow_interface="nonexistent")
+    host = RecordedHost(driver="mt7601u", halow_interface="nonexistent")
     service = make_service(host)
     assert service._resolve_interface() is None
 
 
 @pytest.mark.asyncio
 async def test_check_without_radio_reports_unknown():
-    host = FakeHost(driver="mt7601u", halow_interface="nonexistent")
+    host = RecordedHost(driver="mt7601u", halow_interface="nonexistent")
     service = make_service(host)
     status = await service.check_once()
     assert status.state is LinkState.UNKNOWN
     assert status.peer_reachable is False
     assert "no HaLow interface" in (status.last_error or "")
+    assert (status.ssid, status.on_expected_ap, status.route_dev) == (None, None, None)
+    assert host.commands == []
+
+
+# --------------------------------------------------------------------------
+# The rule: the probe is bound to the radio; the route is information
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_pi5_today_is_up_although_its_route_to_the_ap_is_its_wifi():
+    """The Pi 5 on 2026-12-07: radio fine, routing table pointing at wlan0.
+
+    The old rule called this DEGRADED ("peer traffic not using halow0 (route
+    dev=wlan0)") while the bound probe answered in 4-15 ms. With a second
+    uplink to the same LAN the route says which uplink carries ordinary
+    traffic, not whether the radio works.
+    """
+    host = RecordedHost(iw=IW_PI5, route=ROUTE_PI5, ping=PING_PI5)
+    service = make_service(host, expected_ssid=AP_SSID)
+    status = await service.check_once()
+    assert status.state is LinkState.UP
+    assert (status.interface, status.associated, status.peer_reachable) == ("halow0", True, True)
+    assert (status.ssid, status.bssid) == (AP_SSID, AP_BSSID)
+    assert (status.expected_ssid, status.on_expected_ap) == (AP_SSID, True)
+    assert status.route_dev == "wlan0"
+    assert status.peer_addr == AP
+    assert status.rtt_ms == pytest.approx(8.096)
+    assert status.last_error is None
+    assert status.consecutive_failures == 0
+    assert status.is_usable is True
+
+
+@pytest.mark.asyncio
+async def test_the_alta_is_judged_the_same_way():
+    """The Alta routes the AP through its USB Wi-Fi too; its radio answered."""
+    host = RecordedHost(iw=IW_ALTA, route=ROUTE_ALTA, ping=PING_ALTA)
+    service = make_service(host, expected_ssid=AP_SSID)
+    status = await service.check_once()
+    assert status.state is LinkState.UP
+    assert (status.ssid, status.bssid, status.on_expected_ap) == (AP_SSID, AP_BSSID, True)
+    assert status.route_dev == "wlx3c330000831e"
+    assert status.rtt_ms == pytest.approx(23.107)
+
+
+@pytest.mark.asyncio
+async def test_the_probe_is_bound_to_the_halow_interface():
+    """`ping -I <iface>`: the echo leaves through the radio whatever the routes say."""
+    host = RecordedHost()
+    service = make_service(host)
+    await service.check_once()
+    assert host.pings() == [["ping", "-I", "halow0", "-c", "3", "-W", "3", AP]]
+
+
+@pytest.mark.asyncio
+async def test_the_route_is_reported_and_never_becomes_the_error():
+    host = RecordedHost(route=ROUTE_PI5_UNANSWERED, ping=PING_NO_REPLY)
+    service = make_service(host, peer_addr=UNANSWERED)
+    status = await service.check_once()
+    assert status.route_dev == "wlan0"
+    assert status.last_error is not None
+    assert "route" not in status.last_error and "wlan0" not in status.last_error
+
+
+@pytest.mark.asyncio
+async def test_a_bound_probe_without_a_reply_is_degraded_while_associated():
+    """Associated, but nothing answered over the radio: the silent failure."""
+    host = RecordedHost(route=ROUTE_PI5_UNANSWERED, ping=PING_NO_REPLY)
+    service = make_service(host, peer_addr=UNANSWERED, failure_threshold=3)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.DEGRADED
+    assert (status.associated, status.peer_reachable, status.rtt_ms) == (True, False, None)
+    assert status.last_error == "probe to 192.0.2.1 over halow0 failed (3 packets, no reply)"
+    assert status.consecutive_failures == 1
+
+
+@pytest.mark.asyncio
+async def test_associated_to_another_ap_than_the_expected_one_is_degraded():
+    """The Pi 5's recorded association to the retired Pi Zero AP.
+
+    The probe is still reported (another AP may well pass traffic), but the
+    station is not where it should be, and that is the error shown.
+    """
+    host = RecordedHost(iw=IW_PI5_PI_ZERO, ping=PING_PI5)
+    service = make_service(host, expected_ssid=AP_SSID, failure_threshold=3)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.DEGRADED
+    assert (status.ssid, status.bssid) == ("giggahalow", "a8:dd:9f:4d:c6:17")
+    assert status.on_expected_ap is False
+    assert status.peer_reachable is True
+    assert status.last_error == (
+        'associated to "giggahalow" (a8:dd:9f:4d:c6:17), not the expected "orangepi4pro-halow0"'
+    )
+    assert status.is_usable is False
+
+
+@pytest.mark.asyncio
+async def test_without_an_expected_ssid_the_ssid_is_reported_but_not_judged():
+    host = RecordedHost(iw=IW_PI5_PI_ZERO, ping=PING_PI5)
+    service = make_service(host)
+    status = await service.check_once()
+    assert status.state is LinkState.UP
+    assert status.ssid == "giggahalow"
+    assert (status.expected_ssid, status.on_expected_ap) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_without_a_peer_nothing_is_probed_and_the_state_is_unknown():
+    """No made-up address is probed: the monitor says the peer is not configured."""
+    host = RecordedHost()
+    service = make_service(host, peer_addr=None, expected_ssid=AP_SSID)
+    status = await service.check_once()
+    assert status.state is LinkState.UNKNOWN
+    assert status.last_error == PEER_NOT_CONFIGURED
+    assert status.last_error.startswith("peer not configured")
+    assert (status.associated, status.ssid, status.on_expected_ap) == (True, AP_SSID, True)
+    assert (status.peer_addr, status.peer_reachable, status.route_dev) == (None, False, None)
+    assert not host.ran("ping") and not host.ran("ip route get")
+    # Not a failed check: nothing counts towards DOWN and nothing recovers.
+    assert status.consecutive_failures == 0
+    assert not host.ran("systemctl restart")
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_ap_is_reported_even_without_a_peer():
+    host = RecordedHost(iw=IW_PI5_PI_ZERO)
+    service = make_service(host, peer_addr=None, expected_ssid=AP_SSID, failure_threshold=3)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.DEGRADED
+    assert status.on_expected_ap is False
+    assert "not the expected" in (status.last_error or "")
+
+
+@pytest.mark.asyncio
+async def test_a_probe_without_cap_net_raw_is_unknown_and_never_recovers():
+    """The Pi 5's hand-installed backend unit lacks the CAP_NET_RAW grant.
+
+    ping then cannot open its socket and exits 2: that is a fact about the
+    host, not the radio, so it must neither degrade the link nor make the
+    ladder restart the supplicant, even with recovery enabled.
+    """
+    host = RecordedHost(ping=PING_NO_CAP)
+    service = make_service(host, enable_recovery=True)
+    for _ in range(4):
+        status = await service.check_once()
+    assert status.state is LinkState.UNKNOWN
+    assert status.associated is True and status.peer_reachable is False
+    assert status.last_error is not None
+    assert status.last_error.startswith(
+        "probe could not run: ping: socket: Operation not permitted"
+    )
+    assert "CAP_NET_RAW" in status.last_error
+    assert status.consecutive_failures == 0
+    assert not host.ran("systemctl restart") and not host.ran("ip addr add")
+
+
+@pytest.mark.asyncio
+async def test_not_connected_is_down_and_nothing_is_probed():
+    host = RecordedHost(associated=False)
+    service = make_service(host, expected_ssid=AP_SSID)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.DOWN
+    assert (status.associated, status.ssid, status.bssid) == (False, None, None)
+    assert status.on_expected_ap is False
+    assert status.last_error == "not associated"
+    assert host.pings() == []
+    assert status.route_dev == "wlan0"  # still reported
+
+
+@pytest.mark.asyncio
+async def test_a_vanished_interface_reads_as_not_associated():
+    """`iw` on a missing interface exits 237 ("No such device")."""
+    host = RecordedHost(iw=IW_NO_DEVICE)
+    service = make_service(host)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.DOWN
+    assert status.associated is False
+    assert host.pings() == []
 
 
 # --------------------------------------------------------------------------
@@ -229,54 +349,24 @@ async def test_check_without_radio_reports_unknown():
 
 @pytest.mark.asyncio
 async def test_healthy_link_is_up_with_rtt():
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     status = await service.check_once()
     assert status.state is LinkState.UP
     assert status.associated is True
     assert status.peer_reachable is True
-    assert status.rtt_ms == pytest.approx(6.93)
-    assert status.interface == "wlan0"
+    assert status.rtt_ms == pytest.approx(8.096)
+    assert status.interface == "halow0"
     assert status.consecutive_failures == 0
 
 
 @pytest.mark.asyncio
 async def test_healthy_link_triggers_no_recovery():
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     await service.check_once()
     assert not host.ran("ip addr add")
     assert not host.ran("systemctl restart")
-
-
-# --------------------------------------------------------------------------
-# The silent failure: associated, but traffic is not on the radio
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_associated_but_traffic_off_radio_is_degraded_not_up():
-    """The field failure: associated and happy, but the path is broken.
-
-    This must not be reported as UP - that is the whole point of the
-    service - and it must not be reported as DOWN either, because the
-    radio itself is fine.
-    """
-    host = FakeHost(associated=True, route_via_halow=False, ping_ok=False)
-    service = make_service(host)
-    status = await service.check_once()
-    assert status.state is LinkState.DEGRADED
-    assert status.associated is True
-    assert status.peer_reachable is False
-
-
-@pytest.mark.asyncio
-async def test_off_radio_route_is_reported_in_the_error():
-    host = FakeHost(route_via_halow=False, ping_ok=False)
-    service = make_service(host)
-    status = await service.check_once()
-    assert status.last_error is not None
-    assert "wlan0" in status.last_error
 
 
 # --------------------------------------------------------------------------
@@ -286,7 +376,7 @@ async def test_off_radio_route_is_reported_in_the_error():
 
 @pytest.mark.asyncio
 async def test_disassociated_link_is_down():
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host)
     status = await service.check_once()
     assert status.state is LinkState.DOWN
@@ -295,9 +385,14 @@ async def test_disassociated_link_is_down():
 
 @pytest.mark.asyncio
 async def test_recovery_reapplies_the_lost_halow_address():
-    """The address is lost on every radio restart and must be re-added."""
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
-    service = make_service(host)
+    """The address is lost on every radio restart and must be re-added.
+
+    The Alta's recorded addresses hold only its LAN lease, so the configured
+    10.41/16 address is missing. No peer is configured, so the subnet is the
+    local address's own.
+    """
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
+    service = make_service(host, peer_addr=None)
     await service.check_once()
     assert host.ran("ip addr add")
     assert any(TEST_LOCAL_ADDR in " ".join(cmd) for cmd in host.commands), (
@@ -307,26 +402,36 @@ async def test_recovery_reapplies_the_lost_halow_address():
 
 @pytest.mark.asyncio
 async def test_recovery_does_not_reapply_an_address_that_is_present():
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=True)
-    service = make_service(host)
+    """The Pi 5's recorded addresses include 10.41.254.3/16: already on the subnet."""
+    host = RecordedHost(associated=False, addr=ADDR_PI5)
+    service = make_service(host, peer_addr=None)
+    await service.check_once()
+    assert not host.ran("ip addr add")
+
+
+@pytest.mark.asyncio
+async def test_with_a_peer_the_address_check_uses_the_peers_subnet():
+    """The Alta's 192.168.1.93/24 is inside the AP's 192.168/16: nothing to add."""
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
+    service = make_service(host, peer_addr=AP)
     await service.check_once()
     assert not host.ran("ip addr add")
 
 
 @pytest.mark.asyncio
 async def test_recovery_restarts_the_supplicant():
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host)
     await service.check_once()
     assert host.ran("systemctl restart")
     restarts = [c for c in host.commands if c[:2] == ["systemctl", "restart"]]
-    assert restarts[0][2] == "wpa_supplicant@wlan0"
+    assert restarts[0][2] == "wpa_supplicant@halow0"
 
 
 @pytest.mark.asyncio
 async def test_recovery_never_cycles_the_radio_interface():
     """A radio reload wedges the card; the ladder must stop before it."""
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host)
     for _ in range(10):
         await service.check_once()
@@ -340,7 +445,7 @@ async def test_recovery_never_cycles_the_radio_interface():
 @pytest.mark.asyncio
 async def test_recovery_stops_after_the_restart_budget_and_asks_for_a_power_cycle():
     """Past the budget the service must report, not escalate to anything unsafe."""
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, max_restart_attempts=2)
     for _ in range(5):
         await service.check_once()
@@ -351,17 +456,31 @@ async def test_recovery_stops_after_the_restart_budget_and_asks_for_a_power_cycl
 
 @pytest.mark.asyncio
 async def test_recovery_counter_resets_once_the_link_returns():
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host)
     await service.check_once()
     assert service.status.reconnect_attempts > 0
 
     host.associated = True
-    host.ping_ok = True
-    host.route_via_halow = True
     await service.check_once()
     assert service.status.reconnect_attempts == 0
     assert service.status.state is LinkState.UP
+
+
+@pytest.mark.asyncio
+async def test_an_association_that_returns_without_a_peer_ends_the_outage_count():
+    """Without a peer the link can never read UP; association returning must
+    still reset the attempts, or the ladder would stop after three outages."""
+    host = RecordedHost(associated=False)
+    service = make_service(host, peer_addr=None)
+    await service.check_once()
+    assert service.status.reconnect_attempts == 1
+
+    host.associated = True
+    status = await service.check_once()
+    assert status.state is LinkState.UNKNOWN
+    assert status.reconnect_attempts == 0
+    assert service._recovery_attempts == 0
 
 
 # --------------------------------------------------------------------------
@@ -372,7 +491,7 @@ async def test_recovery_counter_resets_once_the_link_returns():
 @pytest.mark.asyncio
 async def test_probe_reads_rtt_from_the_summary_line():
     """iputils prints the average in the ``rtt min/avg/max/mdev`` summary."""
-    host = FakeHost(ping_output=PING_OK_MULTI)
+    host = RecordedHost(ping_output=PING_OK_MULTI)
     service = make_service(host)
     status = await service.check_once()
     assert status.state is LinkState.UP
@@ -381,7 +500,7 @@ async def test_probe_reads_rtt_from_the_summary_line():
 
 @pytest.mark.asyncio
 async def test_probe_reads_rtt_from_the_per_packet_line():
-    host = FakeHost(ping_output=PING_OK)
+    host = RecordedHost(ping_output=PING_OK)
     service = make_service(host)
     status = await service.check_once()
     assert status.state is LinkState.UP
@@ -391,7 +510,7 @@ async def test_probe_reads_rtt_from_the_per_packet_line():
 @pytest.mark.asyncio
 async def test_probe_with_zero_received_is_not_reachable():
     """``0 received`` must not be mistaken for a reply."""
-    host = FakeHost(ping_output=PING_FAIL_MULTI)
+    host = RecordedHost(ping_output=PING_FAIL_MULTI)
     service = make_service(host)
     status = await service.check_once()
     assert status.state is not LinkState.UP
@@ -401,10 +520,10 @@ async def test_probe_with_zero_received_is_not_reachable():
 @pytest.mark.asyncio
 async def test_probe_sends_more_than_one_packet():
     """One lost echo is normal on this link, so the probe must tolerate it."""
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     await service.check_once()
-    pings = [c for c in host.commands if c[0] == "ping"]
+    pings = host.pings()
     assert pings
     count = int(pings[0][pings[0].index("-c") + 1])
     assert count >= 2
@@ -413,7 +532,7 @@ async def test_probe_sends_more_than_one_packet():
 @pytest.mark.asyncio
 async def test_a_single_failed_check_does_not_declare_the_link_down():
     """Hysteresis: one lost probe must not push the link onto the ladder."""
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, failure_threshold=3, recovery_threshold=3)
     await service.check_once()
     assert service.status.state is not LinkState.DOWN
@@ -422,7 +541,7 @@ async def test_a_single_failed_check_does_not_declare_the_link_down():
 
 @pytest.mark.asyncio
 async def test_repeated_failures_eventually_declare_the_link_down():
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, failure_threshold=3, recovery_threshold=3)
     for _ in range(3):
         await service.check_once()
@@ -436,8 +555,8 @@ async def test_a_read_only_check_never_restarts_the_supplicant():
     The endpoint is reachable from the LAN, so a caller polling it must not
     be able to restart the supplicant on the host.
     """
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
-    service = make_service(host)
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
+    service = make_service(host, peer_addr=None)
     status = await service.check_once(recover=False)
     assert status.state is not LinkState.UP
     assert not host.ran("systemctl restart")
@@ -446,9 +565,9 @@ async def test_a_read_only_check_never_restarts_the_supplicant():
 
 @pytest.mark.asyncio
 async def test_is_usable_requires_the_peer_to_have_answered_over_the_radio():
-    """DEGRADED is the associated-but-path-broken state - not usable."""
-    host = FakeHost(associated=True, route_via_halow=False, ping_ok=False)
-    service = make_service(host)
+    """DEGRADED is the associated-but-unanswered state - not usable."""
+    host = RecordedHost(route=ROUTE_PI5_UNANSWERED, ping=PING_NO_REPLY)
+    service = make_service(host, peer_addr=UNANSWERED)
     status = await service.check_once(recover=False)
     assert status.state is LinkState.DEGRADED
     assert status.associated is True
@@ -458,7 +577,7 @@ async def test_is_usable_requires_the_peer_to_have_answered_over_the_radio():
 
 @pytest.mark.asyncio
 async def test_is_usable_is_true_for_a_healthy_link():
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     status = await service.check_once(recover=False)
     assert status.state is LinkState.UP
@@ -475,8 +594,8 @@ async def test_observe_mode_issues_no_privileged_command():
     privileged halow-link ladder anyway - two writers on the same mechanism
     fight each other.
     """
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
-    service = make_service(host, enable_recovery=False)
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
+    service = make_service(host, enable_recovery=False, peer_addr=None)
     status = await service.check_once()
     assert status.state is not LinkState.UP
     assert not host.ran("ip addr add")
@@ -487,7 +606,7 @@ async def test_observe_mode_issues_no_privileged_command():
 @pytest.mark.asyncio
 async def test_observe_mode_says_recovery_is_not_enabled():
     """A downed link must not look like it was offered a chance to recover."""
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, enable_recovery=False)
     status = await service.check_once()
     assert "recovery is not enabled" in (status.last_error or "")
@@ -495,7 +614,7 @@ async def test_observe_mode_says_recovery_is_not_enabled():
 
 @pytest.mark.asyncio
 async def test_actuate_mode_is_reported_as_such():
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, enable_recovery=True)
     status = await service.check_once()
     assert status.recovery_mode == "actuate"
@@ -504,7 +623,7 @@ async def test_actuate_mode_is_reported_as_such():
 @pytest.mark.asyncio
 async def test_permission_denied_is_distinguished_from_a_failed_recovery():
     """EPERM must read as "not allowed to try", not "tried and failed"."""
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
 
     def run(cmd: list[str], timeout: float) -> tuple[int, str]:
         joined = " ".join(cmd)
@@ -512,7 +631,7 @@ async def test_permission_denied_is_distinguished_from_a_failed_recovery():
             return 255, "RTNETLINK answers: Operation not permitted"
         if joined.startswith("systemctl restart"):
             return 1, (
-                "Failed to restart wpa_supplicant@wlan0.service: "
+                "Failed to restart wpa_supplicant@halow0.service: "
                 "Interactive authentication required."
             )
         return host.run(cmd, timeout)
@@ -538,8 +657,8 @@ async def test_permission_denied_is_distinguished_from_a_failed_recovery():
 
 @pytest.mark.asyncio
 async def test_recovery_is_permitted_when_the_commands_succeed():
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
-    service = make_service(host, enable_recovery=True)
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
+    service = make_service(host, enable_recovery=True, peer_addr=None)
     status = await service.check_once()
     assert status.recovery_permitted is True
 
@@ -551,7 +670,7 @@ async def test_a_read_only_check_does_not_overwrite_last_error():
     The manual "check now" endpoint is read-only, so it must not append the
     ownership note to a link error the operator is trying to read.
     """
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, enable_recovery=False)
     await service.check_once(recover=False)
     plain = service.status.last_error
@@ -569,7 +688,7 @@ async def test_a_read_only_check_does_not_overwrite_last_error():
 @pytest.mark.asyncio
 async def test_observe_mode_marks_the_ladder_as_not_permitted():
     """None means "not yet determined"; this process cannot actuate."""
-    host = FakeHost(associated=False, ping_ok=False)
+    host = RecordedHost(associated=False)
     service = make_service(host, enable_recovery=False)
     await service.check_once()
     assert service.status.recovery_permitted is False
@@ -579,7 +698,7 @@ async def test_observe_mode_marks_the_ladder_as_not_permitted():
 async def test_a_generic_recovery_failure_does_not_mark_the_ladder_inert():
     """A command that failed for a non-permission reason is not a privilege
     problem - the ladder was allowed to try."""
-    host = FakeHost(associated=False, ping_ok=False, addr_has_halow=False)
+    host = RecordedHost(associated=False, addr=ADDR_ALTA)
 
     def run(cmd: list[str], timeout: float) -> tuple[int, str]:
         if " ".join(cmd).startswith("ip addr add"):
@@ -605,9 +724,9 @@ async def test_a_generic_recovery_failure_does_not_mark_the_ladder_inert():
 
 
 @pytest.mark.asyncio
-async def test_missing_ping_binary_is_reported_as_a_probe_error():
+async def test_missing_ping_binary_is_unknown_not_a_link_fault():
     """A host with no ping must not have its link declared broken."""
-    host = FakeHost()
+    host = RecordedHost()
 
     def run(cmd: list[str], timeout: float) -> tuple[int, str]:
         if cmd[0] == "ping":
@@ -615,14 +734,22 @@ async def test_missing_ping_binary_is_reported_as_a_probe_error():
         return host.run(cmd, timeout)
 
     service = HaLowLinkService(
-        HaLowLinkConfig(check_interval_s=0.05, probe_timeout_s=0.05, recovery_threshold=1),
+        HaLowLinkConfig(
+            peer_addr=AP,
+            check_interval_s=0.05,
+            probe_timeout_s=0.05,
+            recovery_threshold=1,
+            enable_recovery=True,
+        ),
         run=run,
         driver_of=host.driver_of,
         list_interfaces=host.list_interfaces,
     )
     status = await service.check_once()
+    assert status.state is LinkState.UNKNOWN
     assert status.peer_reachable is False
     assert "ping is not available" in (status.last_error or "")
+    assert not host.ran("systemctl restart")
 
 
 # --------------------------------------------------------------------------
@@ -631,8 +758,8 @@ async def test_missing_ping_binary_is_reported_as_a_probe_error():
 
 
 def test_same_subnet_matches_the_halow_subnet():
-    assert _same_subnet("10.41.254.2", DEFAULT_PEER_ADDR, 16)
-    assert not _same_subnet("192.168.1.184", DEFAULT_PEER_ADDR, 16)
+    assert _same_subnet("10.41.254.2", "10.41.254.1", 16)
+    assert not _same_subnet("192.168.1.184", "10.41.254.1", 16)
 
 
 def test_same_subnet_handles_a_different_prefix():
@@ -642,8 +769,8 @@ def test_same_subnet_handles_a_different_prefix():
 
 
 def test_same_subnet_rejects_garbage():
-    assert not _same_subnet("not-an-ip", DEFAULT_PEER_ADDR, 16)
-    assert not _same_subnet("10.41.254.999", DEFAULT_PEER_ADDR, 16)
+    assert not _same_subnet("not-an-ip", "10.41.254.1", 16)
+    assert not _same_subnet("10.41.254.999", "10.41.254.1", 16)
 
 
 # --------------------------------------------------------------------------
@@ -653,9 +780,7 @@ def test_same_subnet_rejects_garbage():
 
 @pytest.mark.asyncio
 async def test_start_and_stop_run_the_loop():
-    import asyncio
-
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     await service.start()
     await asyncio.sleep(0.12)
@@ -665,6 +790,6 @@ async def test_start_and_stop_run_the_loop():
 
 @pytest.mark.asyncio
 async def test_stop_is_safe_when_never_started():
-    host = FakeHost()
+    host = RecordedHost()
     service = make_service(host)
     await service.stop()
