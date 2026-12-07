@@ -1446,3 +1446,6 @@ the L76K at 9600 baud read at 115200).
 - The owner chose the Pi Zero 2 W as the permanent Orange Pi replacement and chose to carry
   over the Orange Pi's saved RTK position. The Zero's radio still fails to create `halow0`;
   the AP and RTK base are inactive, so combined operation is not verified.
+- After boot enablement, the Alta detector remained running on Teflon at 5 Hz; a direct Alta-to-Pi
+  npu-frame fetch returned 200 in 33 ms. Its status still carries a previous timeout string, so
+  this single successful probe does not certify uninterrupted feed health.

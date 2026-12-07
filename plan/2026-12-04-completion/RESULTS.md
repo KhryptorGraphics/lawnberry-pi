@@ -580,3 +580,9 @@ deployed on `v3.0.0`.
   check found `speed=10000000`, no `halow0`, and both `netpanel-ap@halow0` and `rtk-base`
   inactive; the kernel still reports Morse SPI firmware preparation/probe failure. AP+RTK
   coexistence remains unverified and needs hardware recovery.
+
+- Post-enable check: `lawnberry-npu` remained enabled/active (`state=running`, `delegate=teflon`,
+  `fps=5.0`, `frames=116394`). A direct Alta-to-Pi request for
+  `/api/v2/camera/npu-frame?size=320` returned HTTP 200, 2,304 bytes in 33 ms. The status file
+  still carries an earlier feed-timeout `last_error`; the successful probe does not prove there
+  are no intermittent errors.

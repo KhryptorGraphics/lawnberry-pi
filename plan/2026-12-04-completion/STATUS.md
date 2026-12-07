@@ -151,8 +151,9 @@ Further items from the bench:
 13. **Pi 5 units:** resolved by the owner on 2026-12-07; backup and certificate-renewal timers
     and remote-access service are enabled and active.
 14. **Alta NPU boot:** resolved by owner override on 2026-12-07; `lawnberry-npu` is enabled and
-    active before the manual person/pet check. The Pi Camera v2 frame remains black, so that
-    check and detection quality are unverified; the override does not count as a passed gate.
+    active. It reports Teflon at 5 Hz; a direct Pi camera-feed request returned HTTP 200 in 33 ms.
+    The status retains an earlier feed-timeout error. The Pi Camera v2 remains black, so the
+    person/pet check and detection quality are unverified; this override does not pass the gate.
 15. **`v3.0.0`:** cut and deployed 2026-12-07; the Pi 5 runs it (settled).
 16. **The blade engaging contact (C1, R5).** The owner ruled a parallel engaging contact with the
     OEM PTO switch off; the electrical design needs the owner's approval before anything engages
