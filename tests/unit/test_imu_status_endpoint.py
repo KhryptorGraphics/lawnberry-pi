@@ -12,12 +12,13 @@ from backend.src.api.routers import sensors
 
 
 class _Imu:
-    def __init__(self, status, reading=None, alive=True):
-        self.driver = MagicMock()
-        self.driver.status.return_value = status
-        self.driver._thread = MagicMock()
-        self.driver._thread.is_alive.return_value = alive
-        self._reading = reading
+    """The hub's IMUSensorInterface: driver_status() is its own account of the IMU."""
+
+    def __init__(self, status, reading=None, alive=True, raises=None):
+        self._driver = MagicMock()
+        self._driver._thread = MagicMock()
+        self._driver._thread.is_alive.return_value = alive
+        self.driver_status = MagicMock(return_value=status, side_effect=raises)
         self.read_imu = AsyncMock(return_value=reading)
 
 
@@ -67,8 +68,7 @@ async def test_a_dead_reader_is_not_running(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_status_that_cannot_be_asked_is_reported_not_guessed(monkeypatch):
-    imu = _Imu({})
-    imu.driver.status.side_effect = RuntimeError("driver exploded")
+    imu = _Imu(None, raises=RuntimeError("driver exploded"))
     _patch(monkeypatch, imu)
     out = await sensors.get_imu_status()
     assert out.source == "unavailable"

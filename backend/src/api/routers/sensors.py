@@ -433,7 +433,8 @@ async def get_imu_status() -> IMUSummary:
             return IMUSummary()
         status = {}
         try:
-            status = (imu.driver.status() if hasattr(imu, "driver") else imu.status()) or {}
+            getter = getattr(imu, "driver_status", None)
+            status = (getter() if callable(getter) else {}) or {}
         except Exception:  # a status that cannot be asked is reported, never guessed
             status = {"source": "unavailable", "detail": "the IMU status could not be read"}
         reading = await imu.read_imu()
@@ -453,7 +454,7 @@ async def get_imu_status() -> IMUSummary:
 
 def _imu_running(imu: Any) -> bool | None:
     """The reader's own liveness: a thread that exists and is alive, else the driver's word."""
-    driver = getattr(imu, "driver", imu)
+    driver = getattr(imu, "_driver", imu)
     thread = getattr(driver, "_thread", None)
     if thread is not None:
         return bool(thread.is_alive())
