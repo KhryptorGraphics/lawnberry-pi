@@ -996,7 +996,7 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
   (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
   a gap: the yaw needs a still second to return (STATUS.md).
-A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
   verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
   capture holds and how to read one before touching a board.
 R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
@@ -1008,3 +1008,9 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   gateway; the netplan files are in systemd/controller-link/. The shared key lives only in the
   boards' env files. Measured on the bench: 0% loss both ways, 0.5 ms Alta→Pi; the Alta's IMU
   stream is 80-byte frames at 50 Hz over eth0.
+- The secret scanner reads a credential-shaped name next to a chosen-looking literal, in comments
+  too, and a pull request is judged by the base branch's scanner and allow list. The Alta panel's
+  fetch same-origin mode option tripped it (a browser enum value beside a credential-shaped name):
+  excused in `spec/secret_scan_allow.txt` by digest in its own change, since an entry cannot
+  excuse the pull request that introduces it. Test fixtures use placeholders instead
+  (`bench_passphrase`). docs/secret-scanning.md.
