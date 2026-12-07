@@ -210,6 +210,14 @@ def fake_stereo(monkeypatch):
 async def test_a_camera_that_stops_delivering_is_released_and_reopened(monkeypatch, fake_stereo):
     fake_stereo.frames = 1
     service = _service(monkeypatch)
+    released = []  # what the service said about the camera each time it let go of it
+    release = service._close_stereo
+
+    async def recording_release():
+        released.append((service._stereo_state, service._stereo_error))
+        await release()
+
+    monkeypatch.setattr(service, "_close_stereo", recording_release)
     service._start_stereo_feed()
     try:
         assert await _wait_for(lambda: len(fake_stereo.instances) >= 2)
@@ -217,8 +225,10 @@ async def test_a_camera_that_stops_delivering_is_released_and_reopened(monkeypat
         assert first.stopped is True
         assert first.reads == 1 + CameraStreamService.STEREO_MAX_MISSES
         assert service._stereo_frame is not None  # the last pair stays, with its age
-        assert await _wait_for(lambda: service._stereo_state == "failed")
-        assert "no frame from the stereo camera" in service._stereo_error
+        # Read at the release itself: the reopened camera delivers again a moment later.
+        state, error = released[0]
+        assert state == "failed"
+        assert "no frame from the stereo camera" in error
     finally:
         await service.shutdown()
     assert all(camera.stopped for camera in fake_stereo.instances)

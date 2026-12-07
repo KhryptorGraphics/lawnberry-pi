@@ -335,6 +335,11 @@ async def put_settings(payload: dict) -> Response:
 # --- System view with HTTP caching (/settings/system) -----------------------
 
 
+# A profile nobody has saved yet has not changed since this process started. Answering "now"
+# instead made every conditional request a second later look modified, so it never got a 304.
+_UNSAVED_PROFILE_SINCE = datetime.now(UTC).replace(microsecond=0)
+
+
 def _profile_last_modified() -> datetime:
     path = _data_dir() / _PROFILE_FILE
     if path.exists():
@@ -342,7 +347,7 @@ def _profile_last_modified() -> datetime:
             return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).replace(microsecond=0)
         except Exception:
             pass
-    return datetime.now(UTC).replace(microsecond=0)
+    return _UNSAVED_PROFILE_SINCE
 
 
 @router.get("/settings/system")

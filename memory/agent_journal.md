@@ -1303,3 +1303,13 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   (E-stop, self-check required): `tests/integration/test_attestation_lifespan.py` proves both.
 - Open: the owner's N; a multi-leg caller passes `run_alive` to `drive_caller_leg` so one
   attestation covers its run (R7 return-home: `run_alive=self.returning_home`).
+## 2026-12-07 - two tests that failed by the clock
+
+- `test_camera_stereo_feed.py::test_a_camera_that_stops_delivering_is_released_and_reopened` failed once in CI
+  (run 47840105536, a docs-only head): it waited up to 5 s to *see* the state `failed`, which the reopened
+  camera overwrites with `active` on its first frame. It now reads the state and reason at the release itself.
+- `test_caching.py::test_last_modified_and_if_modified_since_on_settings` failed once (run 47840475372,
+  200 instead of 304) and was right: with no saved profile `/api/v2/settings/system` answered `Last-Modified:
+  now`, so a conditional request across a second boundary never got a 304. An unsaved profile now dates from
+  process start (`_UNSAVED_PROFILE_SINCE`); a new test moves the clock and fails on the old code.
+
