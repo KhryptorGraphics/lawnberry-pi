@@ -25,10 +25,16 @@ logger = logging.getLogger(__name__)
 # 5 Hz, and a dashboard that shows a stale controller state for a second is a dashboard that
 # shows a dead peer as alive.
 CONTROLLERS_TOPIC_PERIOD_S = 0.2
+# Period of the telemetry.detections topic (the Alta NPU's advisory detections): 5 Hz, the rate
+# the Alta infers at, so the dashboard draws every set it receives.
+DETECTIONS_TOPIC_PERIOD_S = 0.2
 
 
 class TopicsMixin:
     """Per-topic broadcasts for ``WebSocketHub``."""
+
+    # Monotonic time of the next telemetry.detections send; set on the instance by the first.
+    _detections_due: float = 0.0
 
     async def _broadcast_telemetry_topics(self, telemetry_data: dict):
         """Broadcast telemetry data to appropriate topics."""
@@ -307,6 +313,22 @@ class TopicsMixin:
             except Exception:
                 # Telemetry must never break on controller-status derivation.
                 logger.debug("telemetry.controllers skipped", exc_info=True)
+
+        # Advisory detections of the Alta's NPU (display only: nothing that moves the mower reads
+        # them); the payload is the alta_npu entry of GET /api/v2/ai/detectors.
+        if now >= self._detections_due:
+            late = now - self._detections_due > DETECTIONS_TOPIC_PERIOD_S
+            self._detections_due = (
+                now if late else self._detections_due
+            ) + DETECTIONS_TOPIC_PERIOD_S
+            from ..services.peer_detector_service import get_peer_detector_service
+
+            try:
+                detections = get_peer_detector_service().status()
+                await self.broadcast_to_topic("telemetry.detections", detections)
+            except Exception:
+                # Telemetry must never break on the detection report.
+                logger.debug("telemetry.detections skipped", exc_info=True)
 
         # System performance: real host readings, null where one cannot be read.
         await self.broadcast_to_topic("system.performance", performance_payload())

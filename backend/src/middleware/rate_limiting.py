@@ -253,6 +253,9 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     camera_overrides: list[Override] = [
         ("/api/v2/camera/status", 12.0, 36),
         ("/api/v2/camera/frame", 12.0, 36),
+        # The Alta's NPU detector fetches a frame per inference (5 Hz, docs/alta-npu-detections.md);
+        # under the general 2/s it would be refused after its first 20.
+        ("/api/v2/camera/npu-frame", 12.0, 36),
         ("/api/v2/camera/start", 4.0, 12),
         ("/api/v2/camera/stop", 4.0, 12),
         ("/api/v2/camera/configuration", 4.0, 12),

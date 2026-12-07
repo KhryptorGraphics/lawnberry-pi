@@ -74,6 +74,7 @@ from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
 from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
 from .services.navigation_service import NavigationService
+from .services.peer_detector_service import get_peer_detector_service
 from .services.teach_quality import sensor_manager_provider
 from .services.teach_service import get_teach_service
 from .services.thor_link_wiring import start_thor_link_for_app, stop_thor_link_for_app
@@ -344,6 +345,12 @@ async def lifespan(app: FastAPI):
         await get_controller_link_service().start()
     except Exception:
         _log.exception("Controller link start failed")
+    # Advisory detections of the Alta's NPU, over the same cable (docs/alta-npu-detections.md).
+    # Shown to the operator only; a no-op without the link key and addresses, never in SIM.
+    try:
+        await get_peer_detector_service().start()
+    except Exception:
+        _log.exception("Alta NPU detection receiver start failed")
     # camera-stream.service is the sole camera owner in production (the
     # constitution reserves the camera to it; the backend consumes frames
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
@@ -422,6 +429,10 @@ async def lifespan(app: FastAPI):
         await get_controller_link_service().stop()
     except Exception:
         _log.exception("Controller link stop failed")
+    try:
+        await get_peer_detector_service().stop()
+    except Exception:
+        _log.exception("Alta NPU detection receiver stop failed")
     if is_simulation_mode():
         try:
             await camera_service.shutdown()

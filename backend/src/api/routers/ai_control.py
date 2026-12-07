@@ -11,6 +11,7 @@ Endpoints:
 - GET /ai/metrics - Get inference performance metrics
 - POST /ai/metrics/reset - Reset performance metrics
 - GET /ai/health - Health check endpoint
+- GET /ai/detectors - Every object detector and what it reports now (advisory)
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from ...services.ai_inference_service import (
     AIInferenceService,
     get_ai_inference_service,
 )
+from ...services.hailo_detections import hailo_detector_entry
+from ...services.peer_detector_service import get_peer_detector_service
 from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
@@ -332,6 +335,21 @@ async def reset_metrics(
     except Exception as e:
         logger.error(f"Failed to reset metrics: {e}")
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+# ----------------------- Detectors -----------------------
+
+
+@router.get("/detectors")
+async def get_detectors() -> dict[str, Any]:
+    """Every object detector and what it reports now. Advisory: nothing here gates motion.
+
+    ``hailo`` is the camera service's detector on the Pi's Hailo and the boxes it found in the
+    newest frame it analysed (services/hailo_detections.py); ``alta_npu`` the Alta's NPU detector,
+    from its datagrams over the controller link (services/peer_detector_service.py). Each entry
+    says when it is offline and why.
+    """
+    return {"detectors": [await hailo_detector_entry(), get_peer_detector_service().status()]}
 
 
 @router.get("/health", response_model=HealthResponse)
