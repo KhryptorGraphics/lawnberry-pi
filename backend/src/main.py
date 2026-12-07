@@ -33,6 +33,7 @@ from .api.routers import map_imagery as map_imagery_router
 from .api.routers import maps as maps_router
 from .api.routers import planning as planning_router
 from .api.routers import recording as recording_router
+from .api.routers import rtk_base as rtk_base_router
 from .api.routers import schedules as schedules_router
 from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
@@ -463,6 +464,7 @@ app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
 app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
 app.include_router(halow_router.router, prefix="/api/v2", tags=["halow"])
+app.include_router(rtk_base_router.router, prefix="/api/v2", tags=["rtk"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
 app.include_router(teach_router.router, prefix="/api/v2", tags=["teach"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])

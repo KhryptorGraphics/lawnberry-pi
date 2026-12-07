@@ -1040,3 +1040,12 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   any other username is rejected, and the contract test that pinned admin/admin was updated.
   The simulation shortcut (any non-empty credential) hides this, so the new integration test
   verifies against one known passphrase with simulation off.
+- RTK base status is now a read-only backend route: `GET /api/v2/rtk/base` probes the base
+  stream named by `RTK_BASE_ADDR`/`RTK_BASE_PORT` (default 5017) once per 5 s and reports
+  `{configured, address, port, reachable, rtcm_age_s, message_types}`. It counts only
+  CRC-24Q-valid RTCM3 frames and decodes their 12-bit message numbers, so the dashboard can
+  show 1005/1006 and the MSM types without parsing the stream itself; a refused or silent
+  connection is a report (`reachable: false`), never a 500. The base host/role statements in
+  `docs/rtk-base-station.md` and section 5 of `docs/rtk-base-station-lc29h-bs.md` now name the
+  Orange Pi 4 Pro with the CP2102N by-id LC29H(BS) port, the Pi 5 as rover and `tcp://<base>:5017`
+  as the stream. Not measured against a live base.

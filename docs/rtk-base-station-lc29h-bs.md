@@ -168,7 +168,11 @@ an outside source (survey data, satellite imagery).
 - Base-to-rover distance: Quectel says no more than 15 km [APP]; Waveshare says under
   50 km [WIKI]. A yard is far inside either.
 - Transport from the Orange Pi to the mower (NTRIP caster, TCP, or the HaLow link) is a
-  project decision and is not covered by the vendor documents.
+  project decision and is not covered by the vendor documents. The chosen transport is raw
+  RTCM3 on `tcp://<base>:5017` from this Orange Pi 4 Pro; the rover is the Raspberry Pi 5, which
+  reaches the base over the LAN and HaLow link. The backend's read-only
+  `GET /api/v2/rtk/base` (fed by `RTK_BASE_ADDR`/`RTK_BASE_PORT`) reports whether that stream
+  answers and which RTCM3 message types it carries.
 - `systemd/rtk-base/rtk-base.service` is **disabled and inactive intentionally** because
   the fixed coordinate is unconfirmed and the antenna moved during the survey. Its
   fixed-position record remains invalidated; do not restart it until a final-mount
