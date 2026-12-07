@@ -262,8 +262,9 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             svc.i2c_fault is None,
             ["levers", "throttle"],
             f"I2C bus {svc.servo_bus} (config/tractor.yaml pca9685.bus)",
-            f"{svc.i2c_fault}: the servo board (config/tractor.yaml pca9685.bus) cannot be "
-            "reached, so lever and throttle commands are refused",
+            f"{svc.i2c_fault}: the servo board on I2C bus {svc.servo_bus} "
+            "(config/tractor.yaml pca9685.bus) cannot be reached, so lever and throttle "
+            "commands are refused",
         ),
         # The actuation self-check (tractor_supervision): a servo board that reset or lost
         # its mode, a stuck writer, a failed write, a dead deadman or an unconfirmed stop.

@@ -26,10 +26,9 @@ This guide provides an overview of the LawnBerryPi hardware components and their
                                       ▼  two lever servos push/pull the OEM drive levers
 
     I2C (3.3V):  VL53L0X ToF 0x29 / 0x30, BME280 0x76, INA3221 0x40, SSD1306 0x3C,
-                 Pi PCA9685 0x41 (none of these answered on the deployed Pi's bus 1);
-                 Sense HAT: LSM9DS1 IMU 0x6A (magnetometer 0x1C), LPS25H 0x5C, HTS221 0x5F,
-                 LED matrix 0x46. The HAT's overlay turns I2C1 on, but GPIO3 (SCL1) is the
-                 HaLow card's WAKE line (tractor-platform.md items 17 and 18)
+                 Pi PCA9685 0x41, all on the Pi's software bus 3 (GPIO22 SDA, GPIO23 SCL;
+                 nothing connected yet; deployment-guide.md "Software I2C bus"). The Sense HAT
+                 (LSM9DS1 IMU 0x6A, 0x1C, 0x5C, 0x5F, 0x46) is on the Libre Alta's bus 1
     Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU (alternative, not fitted) /dev/ttyAMA4
     Camera:      Pi Camera (CSI), ELP stereo camera (USB)
     Relays:      starter (press-and-hold), blade PTO permission (see tractor-platform.md, C1)

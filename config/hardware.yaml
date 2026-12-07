@@ -34,24 +34,30 @@ sensors:
   tof:
     - left
     - right
-  # Optional advanced configuration for ToF sensors (VL53L0X)
-  # Uncomment and adjust if your wiring differs from defaults
+  # VL53L0X pair on I2C bus 3, the software bus of owner ruling R22 (GPIO22 SDA, GPIO23 SCL;
+  # spec/hardware.yaml pins.i2c_buses). This block, ina3221 and bme280 below must put each
+  # device where spec/hardware.yaml pins.i2c_addresses has it: the pin checker compares them.
   tof_config:
-    bus: 1            # I2C bus number
+    bus: 3            # I2C bus number (/dev/i2c-3)
     left_address: 0x29
     right_address: 0x30
     ranging_mode: best_accuracy   # options: short|better_accuracy|best_accuracy|long_range|high_speed
-    # XSHUT pins: none while the Sense HAT is fitted. GPIO23 (pin 16) is the HAT's joystick
-    # interrupt, an input the backend must not drive; spec/hardware.yaml lists the pin as a known
-    # conflict (docs/tractor-platform.md, Open decisions, row 18). No ToF sensor answers on the
-    # bus. Assign both pins again when the ToF pair is fitted.
-    # left_shutdown_gpio: 22
-    # right_shutdown_gpio: 23
+    # XSHUT pins: GPIO17 (left, header pin 11) and GPIO27 (right, header pin 13) in
+    # spec/hardware.yaml. Commented until the ToF pair is fitted: a pin named here is driven at
+    # start-up to give the right sensor its own address. No ToF sensor answers yet.
+    # left_shutdown_gpio: 17
+    # right_shutdown_gpio: 27
     timing_budget_us: 200000     # optional: improve accuracy, adjust if needed
 power_monitor: true
 ina3221:
+  bus: 3            # the software I2C bus, as tof_config
+  address: 0x40
   # Battery channel (ch3) uses 50A/75mV shunt => 0.0015 ohm
   shunt_ohms_ch3: 0.0015
+# BME280 environmental sensor (temperature, humidity, pressure), on the same bus.
+bme280:
+  bus: 3
+  address: 0x76
 # Drive, throttle, blade PTO and starter are the tractor actuators: config/tractor.yaml.
 
 # Camera configuration

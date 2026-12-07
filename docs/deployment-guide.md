@@ -41,13 +41,59 @@ sudo apt-get install -y \
 # Enable required interfaces
 sudo raspi-config nonint do_serial_hw 0
 sudo raspi-config nonint do_serial_cons 1
-sudo raspi-config nonint do_i2c 0
+# No do_i2c: it would turn on the header's I2C1 (GPIO2/GPIO3), and GPIO3 is the HaLow card's
+# WAKE line. The mower's I2C devices are on a software bus: "Software I2C bus" below.
 sudo raspi-config nonint do_spi 0
 sudo raspi-config nonint do_camera 0
 
 # Reboot to apply changes
 sudo reboot
 ```
+
+#### Software I2C bus
+
+The Pi 5's I2C devices are on **`/dev/i2c-3`**, a bit-banged `i2c-gpio` bus on **GPIO22 (SDA,
+header pin 15) and GPIO23 (SCL, header pin 16)** (owner ruling R22). The header's own I2C1 stays
+off (`dtparam=i2c_arm=off` in `/boot/firmware/config.txt`): its SCL, GPIO3, is the HaLow card's
+WAKE line.
+
+| Device | Address | Configured in |
+|---|---|---|
+| PCA9685 servo board (levers, throttle) | 0x41 (A0 jumper bridged) | `config/tractor.yaml` `pca9685.bus: 3` |
+| INA3221 power monitor | 0x40 | `config/hardware.yaml` `ina3221.bus: 3` |
+| BME280 environmental sensor | 0x76 | `config/hardware.yaml` `bme280.bus: 3` |
+| VL53L0X ToF pair | 0x29 left, 0x30 right | `config/hardware.yaml` `sensors.tof_config.bus: 3` |
+| SSD1306 OLED (no driver) | 0x3C | registered in `spec/hardware.yaml` only |
+
+Add this line to `/boot/firmware/config.txt` (back the file up first) and reboot once:
+
+```
+dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23
+```
+
+The bus then runs at about 100 kHz (the overlay's default clock delay). Check it after the reboot:
+
+```bash
+ls -l /dev/i2c-3
+sudo i2cdetect -y -r 3    # empty until the boards are connected; then 0x29 0x30 0x3c 0x40 0x41 0x76
+```
+
+Until the line is in place, `/dev/i2c-3` does not exist and the backend says so: the tractor's
+`servo_bus` interlock reads "I2C bus 3 is not enabled on this computer" and lever and throttle
+commands are refused (neutral, idle and every stop are still accepted). With the bus present but
+the servo board not answering at 0x41, the same interlock names the board instead.
+
+Two things to settle on the bench before the boards are connected, neither done yet: GPIO22 and
+GPIO23 are plain GPIO pins with no pull-up resistors on the Pi board, unlike GPIO2 and GPIO3, so
+the bus needs the pull-ups of the boards on it (not checked on this Pi 5: measure SDA and SCL at
+idle); and the ToF shutdown lines, GPIO17 (left) and GPIO27 (right), are registered in
+`spec/hardware.yaml` but left out of `config/hardware.yaml` until the ToF pair is fitted, because
+the backend drives a named shutdown pin at start-up.
+
+`spec/hardware.yaml` (`pins.i2c_buses`) holds the same line, and `scripts/check_hardware_pin_conflicts.py`
+(CI: hardware-guard) fails if the line's pins are not the bus's own `pins.gpio_used` rows, if a
+relay or another role takes GPIO22 or GPIO23, or if `config/tractor.yaml` or `config/hardware.yaml`
+puts a device on another bus than the registry does.
 
 ### 2. Python Environment
 

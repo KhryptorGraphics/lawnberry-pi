@@ -138,3 +138,63 @@ async def test_a_present_bus_leaves_the_gate_met():
     await svc.initialize()
     gate = _gate(svc, "servo_bus")
     assert gate.state == "met" and "bus 1" in gate.detail and svc.i2c_fault is None
+
+
+# ----------------------- the shipped software bus (R22, bus 3) -----------------------
+
+
+async def test_the_shipped_config_names_bus_3_when_it_is_absent(on_the_mower, monkeypatch):
+    """The gate's words follow the configured bus: the shipped config is bus 3."""
+    from backend.src.services import tractor_service
+
+    monkeypatch.setattr(
+        tractor_service,
+        "i2c_bus_fault",
+        lambda bus: tractor_wiring.i2c_bus_fault(bus, exists=lambda p: False),
+    )
+    cfg = {**tractor_service._load_tractor_config(), "enabled": True}
+    svc = TractorControlService(config=cfg)
+    assert svc.servo_bus == 3
+    await svc.initialize()
+    gate = _gate(svc, "servo_bus")
+    assert gate.state == "unmet" and "I2C bus 3 is not enabled on this computer" in gate.detail
+    assert "bus 1" not in gate.detail and "I2C bus 3 (config/tractor.yaml" in gate.detail
+
+
+async def test_a_board_that_does_not_answer_on_a_present_bus_is_named(on_the_mower, monkeypatch):
+    """/dev/i2c-3 exists but nothing answers at 0x41: the gate names the board, not the bus."""
+    import sys
+    import types
+
+    from backend.src.services import tractor_service
+
+    class Bus:
+        def __init__(self, bus):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write_byte_data(self, *args):
+            raise OSError(121, "Remote I/O error")
+
+    module = types.ModuleType("smbus2")
+    module.SMBus = Bus
+    monkeypatch.setitem(sys.modules, "smbus2", module)
+    monkeypatch.setattr(
+        "backend.src.drivers.actuators.pca9685_driver.is_simulation_mode", lambda: False
+    )
+    monkeypatch.setattr(
+        tractor_service,
+        "i2c_bus_fault",
+        lambda bus: tractor_wiring.i2c_bus_fault(bus, exists=lambda p: True),
+    )
+    svc = TractorControlService(config={"enabled": True, "relays": PINS, "pca9685": {"bus": 3}})
+    await svc.initialize()
+    gate = _gate(svc, "servo_bus")
+    assert gate.state == "unmet" and gate.blocks == ["levers", "throttle"]
+    assert "PCA9685 at 0x40 on I2C bus 3 did not answer" in gate.detail
+    assert "not enabled" not in gate.detail

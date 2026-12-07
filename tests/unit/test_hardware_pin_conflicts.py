@@ -83,15 +83,20 @@ def test_a_relay_on_a_sense_hat_pin_still_fails(checker, hardware, gpio):
 
 def test_a_config_that_disagrees_with_the_registry_is_refused(checker, hardware):
     """config/hardware.yaml may not drive a pin the registry does not name for that job."""
-    hwcfg = {"sensors": {"tof_config": {"right_shutdown_gpio": 25}}}
+    hwcfg = {"sensors": {"tof_config": {"bus": 3, "right_shutdown_gpio": 25}}}
     problems = checker.cross_check_hardware_config(hardware, hwcfg)
-    assert any("right_shutdown_gpio=25" in p and "GPIO 23" in p for p in problems), problems
+    assert any("right_shutdown_gpio=25" in p and "GPIO 27" in p for p in problems), problems
 
 
-def test_an_xshut_on_the_old_sense_hat_joystick_line_is_now_allowed(checker, hardware):
-    """GPIO23 carried the HAT's joystick interrupt on the Pi; the HAT is on the Alta now."""
-    hwcfg = {"sensors": {"tof_config": {"right_shutdown_gpio": 23}}}
+def test_the_xshut_pins_are_the_registered_ones_and_not_the_bus_pins(checker, hardware):
+    """GPIO22/23 are the software bus now; the ToF XSHUT lines are GPIO17 and GPIO27."""
+    hwcfg = _hwcfg()
+    tof = hwcfg["sensors"]["tof_config"]
+    hwcfg["sensors"]["tof_config"] = {**tof, "left_shutdown_gpio": 17, "right_shutdown_gpio": 27}
     assert checker.cross_check_hardware_config(hardware, hwcfg) == []
+    hwcfg["sensors"]["tof_config"]["left_shutdown_gpio"] = 22
+    problems = checker.cross_check_hardware_config(hardware, hwcfg)
+    assert any("left_shutdown_gpio=22" in p for p in problems)
 
 
 def test_a_new_conflict_still_fails_beside_the_known_one(checker, hardware, monkeypatch):
@@ -168,23 +173,58 @@ def test_a_missing_pca9685_address_is_the_default_0x40_and_collides_with_the_ina
     tractor = _tractor()
     tractor["pca9685"] = {k: v for k, v in tractor["pca9685"].items() if k != "address"}
     conflicts = checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor))
-    assert "config/tractor.yaml pca9685.address" in conflicts["bus1:0x40"]
+    assert "config/tractor.yaml pca9685.address" in conflicts["bus3:0x40"]
 
 
 def test_i2c_addresses_conflict_only_on_the_same_bus(checker, hardware):
     tractor = _tractor()
-    tractor["pca9685"] = {**tractor["pca9685"], "address": 0x40, "bus": 3}
+    tractor["pca9685"] = {**tractor["pca9685"], "address": 0x40, "bus": 1}
     assert checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor)) == {}
-    tractor["pca9685"]["bus"] = 1
+    tractor["pca9685"]["bus"] = 3
     assert checker.find_conflicts(checker.collect_i2c_claims(hardware, tractor))
+
+
+def test_the_servo_board_and_every_sensor_are_on_the_software_bus(checker, hardware):
+    """R22: config/tractor.yaml and config/hardware.yaml put their I2C devices on bus 3."""
+    assert _tractor()["pca9685"]["bus"] == 3
+    hwcfg = _hwcfg()
+    assert hwcfg["sensors"]["tof_config"]["bus"] == 3
+    assert hwcfg["ina3221"]["bus"] == 3 and hwcfg["bme280"]["bus"] == 3
+    assert [(b, d) for _, _, b, d in checker.configured_i2c_devices(hwcfg)] == [
+        (3, 0x29), (3, 0x30), (3, 0x40), (3, 0x76)
+    ]  # fmt: skip
+
+
+def test_the_bus_is_declared_by_the_overlay_line_the_deployment_guide_gives(checker, hardware):
+    line = hardware["pins"]["i2c_buses"][3]["overlay"]
+    assert line == "dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23"
+    assert line in (ROOT / "docs" / "deployment-guide.md").read_text()
+
+
+def test_the_bus_pins_cannot_be_taken_by_a_relay(checker, hardware):
+    for gpio in (22, 23):
+        conflicts = checker.remaining_gpio_conflicts(hardware, {"relays": {"x": {"gpio": gpio}}})
+        assert "config/tractor.yaml relays.x" in conflicts[gpio]
+        assert any("I2C bus 3" in claim for claim in conflicts[gpio])
+
+
+def test_a_bus_whose_pins_are_not_registered_rows_is_refused(checker, hardware):
+    rows = [r for r in hardware["pins"]["gpio_used"] if "I2C bus 3 SDA" not in r.get("role", "")]
+    bad = {**hardware, "pins": {**hardware["pins"], "gpio_used": rows}}
+    assert any("GPIO 22" in p and "SDA" in p for p in checker.validate(bad, _tractor()))
+
+
+def test_a_pca9685_on_an_undeclared_bus_is_refused(checker, hardware):
+    tractor = {**_tractor(), "pca9685": {"address": 0x41, "bus": 1}}
+    assert any("pca9685.bus=1" in p for p in checker.validate(hardware, tractor))
 
 
 @pytest.mark.parametrize(
     ("key", "value", "needle"),
     [
         ("left_address", 0x2A, "VL53L0X Left at 0x29"),
-        ("right_shutdown_gpio", 24, "ToF Right Shutdown on GPIO 23"),
-        ("bus", 3, "sensors.tof_config.bus=3"),
+        ("right_shutdown_gpio", 24, "ToF Right Shutdown on GPIO 27"),
+        ("bus", 1, "sensors.tof_config puts the VL53L0X Left at '0x29' on bus 1"),
     ],
 )
 def test_config_hardware_yaml_must_agree_with_the_registry(checker, hardware, key, value, needle):

@@ -1367,3 +1367,13 @@ the L76K at 9600 baud read at 115200).
   `pinctrl get` that the pin reads output-high and fails the start with a message otherwise; it
   never drives the pin.
 
+- WP8.8 (R22): the Pi's I2C devices move to the software bus `/dev/i2c-3` on GPIO22 (SDA) and
+  GPIO23 (SCL): `pca9685.bus`, the ToF pair, INA3221 and BME280 are on bus 3, and the ToF XSHUT
+  lines are GPIO17/GPIO27 (commented in `config/hardware.yaml` until fitted). The registry now
+  declares each bus by its `dtoverlay=i2c-gpio` line (`pins.i2c_buses`), lists devices per bus,
+  and the pin checker ties the line's pins to `pins.gpio_used` rows and compares every device in
+  `config/hardware.yaml` against the registry. Why code changed too: Blinka's
+  `busio.I2C(board.SCL, board.SDA)` can only open I2C1, so the VL53L0X driver now opens the
+  configured bus by number; the BME280's bus/address and the ToF bus used to be ignored. The
+  `servo_bus` gate names the configured bus and also reports a board that does not answer on a
+  bus that exists. The overlay line is NOT in the Pi's config.txt (WP12 applies it).

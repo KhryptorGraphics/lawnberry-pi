@@ -254,6 +254,8 @@ class ConfigLoader:
 
         if "ina3221" in cfg and isinstance(cfg["ina3221"], dict):
             mapped["ina3221_config"] = cfg["ina3221"]
+        if isinstance(cfg.get("bme280"), dict):
+            mapped["bme280_config"] = cfg["bme280"]
 
         return mapped
 

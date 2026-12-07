@@ -113,6 +113,9 @@ class PCA9685Driver(HardwareDriver):
         )
         # Tolerated-no-op until a real initialize() confirms the chip answers.
         self._hw_ok: bool = False
+        # Why the chip is not usable after a real initialize(): None in SIM_MODE and once the
+        # set-up succeeded. The tractor's servo_bus interlock reports it.
+        self.unavailable_reason: str | None = None
         # ONE writer thread, so pulses reach the chip in order, and per channel
         # only the LATEST commanded pulse is written: the chip holds its last
         # pulse, so an older queued pulse must never land after a newer one.
@@ -259,6 +262,7 @@ class PCA9685Driver(HardwareDriver):
     async def initialize(self) -> None:  # noqa: D401
         self.initialized = True
         self._hw_ok = False
+        self.unavailable_reason = None
         if is_simulation_mode():
             return
         try:
@@ -274,6 +278,10 @@ class PCA9685Driver(HardwareDriver):
                 exc,
             )
             self._hw_ok = False
+            self.unavailable_reason = (
+                f"the PCA9685 at {self._cfg.address:#04x} on I2C bus {self._cfg.bus} did not "
+                f"answer its set-up ({type(exc).__name__}: {exc})"
+            )
 
     async def start(self) -> None:  # noqa: D401
         self.running = True

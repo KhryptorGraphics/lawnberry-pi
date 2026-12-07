@@ -126,9 +126,10 @@ neutral and idles the throttle. The engine keeps idling (D5).
       mid-mission I2C write failure must reach the caller so it can trigger an emergency stop.
       This is permanent: a refactor of the PWM send path must not bring back the
       swallow-all-exceptions behaviour of the removed push-mower serial transport.
-- [ ] Run on the I2C bus the servo board will actually use. On the deployed Pi, I2C1 is switched
-      off because GPIO3 is the HaLow card's WAKE line (`tractor-platform.md`, open decision 17);
-      this item cannot run there until the bus is chosen.
+- [ ] Run on the I2C bus the servo board will actually use: bus 3, the software `i2c-gpio` bus on
+      GPIO22/GPIO23 (`deployment-guide.md`, "Software I2C bus"; `tractor-platform.md`, open
+      decision 17). The header's I2C1 is off because GPIO3 is the HaLow card's WAKE line, and
+      `/dev/i2c-3` exists on the deployed Pi only after the overlay line is in `config.txt`.
 
 ## 4. Per-actuator latency measurement
 

@@ -6,9 +6,11 @@
   accepted (so every stop still confirms), on is refused. In simulation no GPIO exists, so
   there it only tracks state, exactly as ``RelayActuator`` does off-device.
 - The servo board and the power monitor are configured on an I2C bus that may not exist on
-  the computer (the deployed Pi has ``dtparam=i2c_arm=off``; only its Sense HAT's overlay
-  turns bus 1 back on); ``i2c_bus_fault`` says so in plain words instead of a generic driver
-  failure.
+  the computer: the deployed Pi has ``dtparam=i2c_arm=off``, so their bus is the software
+  bus 3 (owner ruling R22), which exists only once the ``i2c-gpio`` overlay line is in
+  /boot/firmware/config.txt (docs/deployment-guide.md, "Software I2C bus");
+  ``i2c_bus_fault`` says so in plain words, naming the configured bus, instead of a generic
+  driver failure.
 """
 
 from __future__ import annotations

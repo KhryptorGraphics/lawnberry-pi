@@ -199,12 +199,18 @@ async def lifespan(app: FastAPI):
                     )
 
                     right_addr = getattr(tc, "right_address", 0x30) or 0x30
+                    bus = int(getattr(tc, "bus", None) or 1)  # the driver's default bus is 1
                     ok = await ensure_pair_addressing(
-                        tc.left_shutdown_gpio, tc.right_shutdown_gpio, right_addr=int(right_addr)
+                        tc.left_shutdown_gpio,
+                        tc.right_shutdown_gpio,
+                        right_addr=int(right_addr),
+                        bus=bus,
                     )
                     _log.info(
-                        "ToF XSHUT pair addressing %s (left_gpio=%s right_gpio=%s right_addr=0x%x)",
+                        "ToF XSHUT pair addressing %s (bus=%d left_gpio=%s right_gpio=%s "
+                        "right_addr=0x%x)",
                         "completed" if ok else "skipped",
+                        bus,
                         tc.left_shutdown_gpio,
                         tc.right_shutdown_gpio,
                         int(right_addr),
