@@ -1,109 +1,218 @@
-# Completion status: 2026-12-04 integration
+# Completion status: 2026-12-07
 
-One trunk, `integration/2026-12-04`, replaces the parallel development lines. The owner chose
-`feat/project-alignment` as the trunk (decisions D1-D8 in `plan/2026-11-22-alignment/00-decisions.md`).
-Everything below ran in `SIM_MODE` or as CAD/mesh checks. **Nothing was driven, printed, deployed
-or measured on hardware.**
+Where the project stands on 2026-12-07, written from `main` (`c5f6a02a`), the tag `v3.0.0-rc1`
+(`49cb6ea3`), `RESULTS.md` and what was read on the boards today. It replaces the status of the
+2026-12-04 integration, which said nothing had been deployed.
 
-## What the trunk now contains
+**What is true in one paragraph.** Every software work package of the completion plan is on
+`main`: the owner's rulings of 2026-12-04, the IMU on the Libre Alta, the direct Ethernet link,
+the Alta's NPU detector, the three admin panels, the own-RTK-base path, the HaLow topology, the
+stereo camera, the runbooks and constitution 8.1.0. The Pi 5 runs `v3.0.0-rc1`. **Nothing has
+been driven, cut, printed or measured on the mower.** The tractor platform is `enabled: false` on
+the deployed Pi, so its safety monitors are not running there. The bench measurements, the field
+trials and the owner items below are still open. There is **no HaLow access point** right now.
 
-| Source | How it arrived | Notes |
+## What landed on `main`
+
+Squash merges, grouped by the work packages (WP) of the completion plan the owner approved on
+2026-12-07. Titles are from `git log origin/main`.
+
+| Work package | PRs | What |
 |---|---|---|
-| `feat/project-alignment` (+ review 5 nav fixes) | trunk base, then merged | coverage latching, fence margin with stopping distance, unknown-accuracy rules, return-home fix gate, teach margin warning, `websocket_hub` split |
-| `origin/main` (Oct 31 / Nov 7 docs) | merged | starter scope contradiction kept open (see owner decisions) |
-| `feat/halow-reconnect-resilience` | merged | HaLow link monitor + API, dashboard wiring, USB-verified RTK base tooling, stereo camera tower CAD |
-| `docs/reconcile-2026-12-04` | merged | constitution 7.0.0, `docs/tractor-acceptance-criteria.md` restored (software heartbeat failsafe), legacy hardware moved to labelled sections |
-| PR #19/#20 finish stack | ported feature by feature (`local` manifest: 41 PORT, 19 ALREADY, 9 DROP, 7 NEEDS-DECISION) | WP1 actuation/E-stop, WP2 nav and sensing guards, WP3 Thor link (default off), WP4 network edge, WP5 deploy/CI/tooling, F08 two-source watchdog; RoboHAT/IBT-4/JSN (D4) and hardwired-E-stop gates (D3) dropped |
-| `hardware/mounts` | regenerated from the merged SCAD | carrier_77603 + integrated camera tower; all clearance/contact gates pass |
-| `feat/2026-10-30-throttle-dual-controller-hardware` | merged | base station: loosened print-in-place hinges, flush lid clips, drained lid antenna port, two-piece post clamp, 90 degree mast, floor-rail mast dock clear of every hinge knuckle |
-| Fixes at the join | integrator and follow-up branches | `/api/v2/ws/status` bounded like the other sockets; one tractor-command bucket per peer (state polling cannot starve driving); an obstacle hold no longer ends AI mode, and an AI run no longer keeps driving at speed 0 after its first hold; one RTK correction-age limit for the accuracy figure and the autonomy gate; flaky nav and tractor-page tests made deterministic |
+| Leftovers and setup | #26 | a restarted yaw gets its own heading reference |
+| | #27 | `admin`/`admin` is no longer a login |
+| | #28 | the three boards captured before any change (`docs/device-captures.md`) |
+| | #30 | the secret scanner excuses the panel's fetch credentials mode, and `docs/secret-scanning.md` |
+| WP1 direct Ethernet link (R20) | #35 | the Pi 5 and the Alta on one /30, `systemd/controller-link/` |
+| WP2 IMU on the Alta | #29 | the Sense HAT moves to the Alta (`alta_imu/`), the Pi reads its sealed stream (`remote-udp`), IMU loss is a safe state (revoke and stop, no E-stop latch), the altapanel IMU tab |
+| WP3 heartbeat over Ethernet | #49 | the heartbeat runs on the link; the Alta keeps its fault latch in `StateDirectory` |
+| WP4 NPU detector (R18) | #36, #41 | the Alta's detector on its NPU, and the Pi's side (frame route, receiver, `/api/v2/ai/detectors`); advisory only |
+| WP5 panels in the repository | #33 | netpanel (altapanel arrived with #29) |
+| WP6 Pi 5 panel | #50, #55 | `pi5panel`, and its Vision tab for the stereo camera |
+| WP7 RTK own base (R30) | #32, #51, #57 | `/api/v2/rtk/base`; the rover can take the own base and the base installs from the repository (`--role rtk-base`, `--role rtk-rover`); `RTK_BASE_RECEIVER` and `RTK_BASE_UART_HOLD_GPIO` |
+| WP8 rulings and safety gaps | #31 | R13 battery and temperature from live readings, start gates, R1 telemetry rate |
+| | #34 | R4/R19 software cannot crank, R23/R14 kill relay and PTO pin |
+| | #40 | R12 correction age for every RTK fix, R2 Python 3.12 CI, `not_fitted` health, dead surface removed |
+| | #43 | R7 return to base through every gate, R9 hold stands down a manual command, R11 PCA9685 brown-out set up again |
+| | #44 | R17 operator attestation gate |
+| | #48 | R22 the Pi's I2C devices on software bus 3, GPIO22/23 |
+| | #39, #58 | contract tests state R1's rate; an unsaved settings profile answers 304 |
+| WP9 AI and Thor | #45 | one Hailo owner (the camera service), the VLA over its socket, `/api/v2/thor/link` and `/thor/uploads` |
+| | #46, #56 | the stereo camera feeds the Hailo detector and the Pi Camera feeds the Alta; stereo routes and a dashboard card |
+| WP10 dashboard | #47 (with #53) | GPS policy is the mission fix gate, Thor card, detectors card, dead test scaffolding gone; #53 was merged into #47's branch and landed with it |
+| | #42 | the HaLow link check is bound to the radio and reports its access point |
+| WP11 HaLow topology | #52 | the topology and the boards' live files enter the repository |
+| WP12 release and records | #37 | constitution 8.0.0 |
+| | #38, #54, #60 | runbooks (bench, link, IMU, deploy, recovery, acceptance, range, prints, field); the deploy runbook as run for rc1 |
+| | this change | constitution 8.1.0, this file, `AGENTS.md`, `CLAUDE.md` |
 
-PR #19 and #20 are superseded by this port and are closed when it merges. PR #17 (agent bridge, tooling only) and #16
-are not merged (not requested).
+Not merged: #59 (draft: Pi Zero 2 W HaLow files, the radio does not work yet), #16 and #17
+(not requested; #17 is the agent bridge, tooling only).
 
-**Behaviour change:** a Thor plan that drops out, pauses or goes stale leaves the mower neutral with
-authorisation revoked. An operator authorises again before anything moves; nothing from the Thor
-authorises, clears a latch or bypasses a gate.
+**Behaviour change:** a Thor plan that drops out, pauses or goes stale leaves the mower neutral
+with authorisation revoked. An operator authorises again before anything moves; nothing from the
+Thor authorises, clears a latch or bypasses a gate (`backend/src/services/thor_link_service.py`;
+ruling R8).
 
-## Owner decisions still open
+## Device state, 2026-12-07 (read on the boards)
 
-Features gated on these are shown as "not decided" / "not fitted"; nothing guesses them.
+**Pi 5** (`192.168.1.60`, `10.73.56.1` on the link). Runs `v3.0.0-rc1`, clean tree. Backend,
+frontend, camera, database and `pi5panel` are active; `/health` answers 200. Units and root
+scripts equal rc1 except three never installed, left to the owner: `lawnberry-backup.*`,
+`lawnberry-cert-renewal.*` (with `/usr/local/sbin/lawnberry-renew-certificates.sh`) and
+`lawnberry-remote-access.service`; `lawnberry-health` is installed but disabled, as before. The
+placeholder `lawnberry-sensors.service` is removed. The stereo camera is active (2560x960) and the
+Hailo detector (`zoo-yolo26s-coco`) is online on its left eye. The Pi Camera v2 frame is black
+(mean 2.2 of 255): lens cap or a dark scene. There is **no `/dev/i2c-1` and no `/dev/i2c-3`**: the
+`dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line is not in `config.txt` and the Pi
+was not rebooted, so the PCA9685, INA3221, BME280 and the ToF pair do not answer. Tractor
+platform `enabled: false`. Rover: RTK2go (NTRIP) profile, RTK fixed, 33 satellites, correction
+age 1.0 s.
 
-| Decision | Blocks |
+**Libre Alta** (`192.168.1.63`, `10.73.56.2` on the link). `lawnberry-imu` and
+`lawnberry-controller-agent` are active and enabled. `lawnberry-npu` was found stopped and
+disabled; it was started by hand at 16:33 UTC: teflon delegate on the NPU, 5.0 fps, p95 about
+43.6 ms, 0 errors, and the Pi accepts every result. The 30-minute gate of the plan is not
+recorded in `RESULTS.md`. `lawnberry-npu` is still disabled at boot. The Alta's services were
+installed during the bench session from branch files (`RESULTS.md` WP2, WP3, WP4); `RESULTS.md`
+does not record a redeploy from the rc1 tag.
+
+**Orange Pi 4 Pro** (`192.168.1.61`). Powered off by the owner. Its two hats (the Seeed WM1302
+carrier with the Wio-WM6108 HaLow card, and the Waveshare LC29H(BS) RTK hat) were moved to a
+Raspberry Pi Zero 2 W. `RESULTS.md` WP7 records its survey as locked and verified, and the stream
+it published as carrying empty MSM messages, so a rover could not fix on it.
+
+**Pi Zero 2 W** (`192.168.1.16`, hostname `pizero`). netpanel on :1337. The RTK hat is in jumper
+position B: the receiver answers on `/dev/ttyS0` at 115200 only while GPIO25 is held high (it
+holds the carrier's L76K GPS in reset; `gpio=25=op,dh` in `config.txt`).
+`rtk-base-configure --status`: `firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1 ephemeris=0`. A
+temporary `str2str` stream from it gave the rover RTK fixed for 300 consecutive epochs.
+`rtk-base.service` is installed, disabled and never started: no verified position record exists on
+the Zero. HaLow: morse 2.2.3 builds (single job, 1 GB swap); the MM6108 loads its firmware but
+`halow0` cannot be brought up (SPI data errors -71, command timeouts). Ruled out by test: SPI
+clock 25, 8 and 1 MHz, the RTK hat's 1 Hz pulse on GPIO18, and which Wi-Fi radio carries the
+uplink. Not yet tried: a cold power cycle with the card reseated, and a boot with only the HaLow
+carrier fitted. The Pi 5's `HALOW_PEER_ADDR` and the Alta's HaLow watchdog probe address were
+changed to `192.168.1.16` in anticipation.
+
+**Deployed:** `v3.0.0-rc1` on the Pi 5; the Alta's services as above. **Not deployed:** the final
+`v3.0.0` tag (not cut); the I2C overlay line and the rewiring to GPIO22/23; the three Pi units
+above; the Alta's `lawnberry-npu` at boot; the own RTK base (rover is on NTRIP); any HaLow access
+point.
+
+## Owner items still open
+
+Features gated on these show "not decided" or "not fitted"; nothing guesses them.
+
+The plan's list:
+
+1. **The C-12 replacement rule.** The owner overruled the 7.0.0 blade-interlock wording on
+   2026-12-04 and has not stated a replacement. Constitution 8.1.0 keeps it marked pending.
+2. **Attestation distance N.** `attestation_clear_distance_m` is `null`, so no attestation can be
+   given and blade-on and every autonomous start are refused (R17, #44).
+3. **The mowing area.** Needed for the first zone and the field trials.
+4. **Mower inspections:** serial number (and engine suffix), kill lead, PTO switch, relay
+   harness, lever self-centring, seat circuit. The owner deferred them on 2026-12-04 ("We are not
+   to the point of development yet that requires this").
+5. **The Alta's relay pins and I2C bus.** Until they are decided the Alta has no outputs, the
+   heartbeat stays observe-only, and a dead Pi leaves the throttle where it was (R6; acceptance
+   section 1 records that outcome as not safe).
+6. **Whether a camera detector may stop the mower.** Both detectors are advisory today; nothing in
+   the stop path reads them.
+7. **Engine-running voltage thresholds.** `engine_running_voltage` and
+   `engine_running_sustain_s` are `null`: the `engine_running` interlock refuses blade-on and
+   mission starts until they are measured on the mower (R19).
+8. **Whether field acceptance uses the own base** (R30 asked for the own base and also for the
+   free public base meanwhile).
+
+Further items from the bench:
+
+9. **Pi Zero:** power it off, reseat the HaLow card, boot with HaLow only, then again with the
+   RTK hat in position B.
+10. **Does the Pi Zero 2 W replace the Orange Pi** as HaLow access point and RTK base for good?
+11. **Base position on the Zero:** a fresh survey (12 h, or 1 h provisional), or carrying the
+    Orange Pi's record over, which is valid only if the antenna did not move (the antennas were
+    swapped once today). Then the cold-cycle attestation and enabling `rtk-base`.
+12. **Pi 5 I2C:** add the overlay line and reboot once; wire the PCA9685, INA3221 and BME280 to
+    GPIO22/23 (R22).
+13. **Pi 5 units:** should backup, certificate renewal, remote access and the health unit run on
+    this Pi?
+14. **Alta:** enable `lawnberry-npu` at boot. **Pi Camera v2:** lens cap and aim.
+15. **`v3.0.0`:** the final tag is not cut; `v3.0.0-rc1` is the deployed tag.
+16. **The blade engaging contact (C1, R5).** The owner ruled a parallel engaging contact with the
+    OEM PTO switch off; the electrical design needs the owner's approval before anything engages
+    the PTO from software.
+17. **The IMU-loss ruling's wording.** The code cites R29 for "revoke and stop, no E-stop latch,
+    authorise again"; `plan/2026-11-22-alignment/00-decisions.md` records R29 as the fault list
+    only. The behaviour is written in constitution 8.1.0 and `docs/imu-on-the-alta.md`.
+18. **The engine-kill relay against "the engine keeps idling on an E-stop".** The E-stop and the
+    shutdown park drop the kill relay (`tractor_stop.py`), which would shut the engine once
+    something energises it. Settle with the kill-lead inspection (item 4).
+
+## Settled since 2026-12-04 (rows of the old "Owner decisions still open")
+
+| Old row | Settled by |
 |---|---|
-| Constitution 7.0.0 changes made while reconciling, not by owner ruling: C-12 (the replacement blade interlocks), C-07 (one telemetry rate, 5 Hz minimum), C-10 (Python 3.12) | stand until confirmed or overruled |
-| SD-3: does resuming after a short Thor link blip need an operator? (today: yes, re-authorise) | Thor resume behaviour |
-| With `apply_to_manual: true`, should an obstacle hold also stand down an operator command already in force? (today: only the operator's next command is capped or held; the one in force runs until the command deadman) | obstacle behaviour under manual driving |
-| D-15 authentication on or off (finish rows F54-F60 not ported: route gating incl. `/control/emergency_clear`, credential hardening, WebSocket tickets) | REM-01, SAF-11 |
-| Starter: D6 press-and-hold (2026-11-22) vs the 2026-10-31 manual-key-only scope on `origin/main` | ENG-04..08, relay pin assignment |
-| Blade PTO wiring (conflict C1): software engage (D2) vs the carrier's permit-only contacts | PTO-01/04, the meaning of BLADE ON |
-| Peer failsafe pass/fail fault-to-safe-state time (acceptance criteria section 1) | software failsafe acceptance |
-| Throttle on a dead Pi: the Alta cannot write the Pi's PCA9685 (recorded "not safe") | throttle host (Alta I2C bus/address) |
-| RTK autonomy needs a known-fresh correction age, or only rejects a known-stale one (trunk: rejects known-stale > 30 s; a GGA without field 13 still passes) | needs a rover NMEA capture from the LC29H-DA |
-| Obstacle hold neutralises reverse too (stricter than the guard's own `limit_pair`) | obstacle behaviour in reverse |
-| PCA9685 brown-out: E-stop stays latched until a backend restart; no automatic re-init | recovery policy |
-| `RETURN_HOME` mode after `return_to_base` with nothing executing it (finish F32 not ported) | return-to-base |
-| Battery thresholds 10.0 / 9.5 V for a starting battery (C-29) | low-battery behaviour |
-| Register D-01, D-03..D-10 (engine-kill contact, PTO second contact, seat/OPC circuit, attestation wording, starter lockout, lever self-centring, engine-running signal, Pi-Alta transport, relay/MG995 supply) | see `plan/2026-11-22-alignment/01-requirements-register.md` section D |
+| C-07 telemetry rate, C-10 Python 3.12 | R1 (#31, #39) and R2 (#40), ratified |
+| SD-3 resuming after a Thor blip | R8: an operator re-authorises; no change |
+| Obstacle hold with `apply_to_manual: true` | R9: it stands down a command in force (#43) |
+| D-15 authentication | R3: off (the unit sets `OPERATOR_AUTH_REQUIRED=0`); `admin`/`admin` removed (#27) |
+| Starter, D6 against the 2026-10-31 scope | R4: manual key only; code removed (#34) |
+| Blade PTO wiring (C1) | R5 chose a parallel engaging contact; the design is item 16 |
+| Failsafe pass/fail time | R25: detection at most 0.7 s, safe state at most 1.2 s (to be measured) |
+| Throttle on a dead Pi | R6: stays on the Pi's PCA9685 |
+| RTK correction age | R12: a known-fresh age is required (#40) |
+| Obstacle hold in reverse | R10: kept |
+| PCA9685 brown-out | R11: set up again, E-stop stays latched (#43) |
+| `RETURN_HOME` with nothing executing it | R7: drives home through every gate (#43) |
+| Battery thresholds | R13: 12.0 V / 11.5 V, 10 s (#31) |
+| Register D-01, D-03 to D-10 | R14 to R23: kill relays, harness inspection first, measure the seat first, attestation wording, starter moot, charging voltage, direct Ethernet, supply from a controller's 5 V header, software I2C bus (R22), relay pins (R23) |
 
 ## Needs the machine, the bench or the field
 
-- `docs/production-readiness-validation.md` sections 1-10 and `docs/tractor-acceptance-criteria.md` (all bench measurements).
-- Issue #15 (the deployed Pi's 16 uncommitted local changes, ultrasonic disabled) is closed: on 2026-12-04 the Pi runs `main` (`eaf88e0`) with no tracked changes, its later camera work was ported in #24 first, and category B is moot under D4 (`RESULTS.md`, goal step 2.2).
-- GPIO conflicts recorded in `spec/hardware.yaml` `known_conflicts`: the Sense HAT shares GPIO3 (the HaLow card's WAKE line, also SCL1), GPIO8 and GPIO25 with the HaLow card, and GPIO23 with the ToF right shutdown (open decision 18). The relay pins of ruling R23 (GPIO26, GPIO20) are not encoded yet (`config/tractor.yaml` has `gpio: null`).
-- The new backend unit (`--http backend.src.core.uvicorn_protocol:...`, trusted-proxy settings) and the UI server unit must be installed together (`systemd/install_services.sh --dry-run` first).
-- PCA9685 read-back/RESTART checked only against a fake bus.
-- Detector HEF compile and deployment gate on the workshop box; Cosmos models HF 403.
-- Prints: base-station coupon and saddle test piece first, then the post clamp, mast and dock; mounts per `hardware/mounts/INSTALL.md`.
-- HaLow: second access point; recovery stays with the root `halow-link` unit (`HALOW_ENABLE_RECOVERY=0`).
+- Every bench measurement of `docs/tractor-acceptance-criteria.md` and
+  `docs/production-readiness-validation.md`, run from `docs/runbooks/safety-acceptance.md` and
+  `bench-bring-up.md`; the supervised trials from `field-trials.md`; the HaLow range test from
+  `halow-range.md`.
+- PCA9685 read-back and RESTART are checked only against a fake bus: the Pi has no I2C bus 3 yet.
+- The tilt cutoff, the IMU-loss stop and the watchdog have run only in simulation. The Sense HAT
+  mounting matrix is the identity placeholder until it is on the mower.
+- No VLA model exists: the second Hailo slot was exercised with a stand-in network, and training
+  needs real mow data (`docs/ai-training-pipeline.md`).
+- Prints: the base-station coupon and saddle test piece first, then the post clamp, mast and dock;
+  mounts per `hardware/mounts/INSTALL.md` and `docs/runbooks/mounts-and-prints.md`.
+- The mast: the 35 m/s gust is calculated only as far as the dock; the box-to-clamp interface and
+  the post clamp were not checked for the 41 N m twist. Take the mast down ahead of high winds.
 
 ## Found, not fixed
 
-- The rover's correction units are in the repository since #24 (`systemd/rtk-rover/`, as deployed,
-  the caster login left out); `install_services.sh` does not install them. The rover takes
-  corrections from RTK2go `WardFontaine` (about 8 km away) until the own base (ruling R30) is
-  installed; the base publishes raw RTCM3 on TCP 5017 for that cutover.
-- Base-station mast: the 35 m/s gust is calculated only as far as the dock. The box-to-clamp
-  interface and the post clamp were not checked for the 41 N m twist; take the mast down ahead of
-  high winds. The dock has no separate test print.
-- Thor: the link's `geofence` and the saved map boundary are two fences that nothing compares;
-  link status has no REST route.
-- A changed `rtk_max_correction_age_s` reaches the GPS driver's accuracy figure only after a
-  restart (the navigation service already behaves the same way).
-- `tests/integration/test_connection_guard_e2e.py` (socket-flood timing) failed once under heavy
-  parallel load and passed on rerun; it does not touch the tractor code.
-- Frontend tests: worktrees that share one symlinked `node_modules` can fail with a foreign
-  checkout's path when two of them run vitest at the same time. Run them one at a time.
-- `AIInferenceService._postprocess` still gates on the deleted ultrasonic array (D4). Nothing fills
-  `MowerDataFrame.ultrasonic`, so it reads 0 cm: every prediction reports `obstacle_detected` and
-  `safety_override` with throttle 0, on the simulated and the Hailo path alike, and the model's
-  three ultrasonic inputs are fed 0 cm. Reproduced 2026-12-04 in SIM on a default frame (throttle
-  0.0; 0.61 with 500 cm filled in). The fields stayed as the dataset format
-  (`plan/2026-11-22-alignment/04-backend-removed-surface.md`, section 7). What replaces the check
-  (the lever chokepoint's ToF obstacle guard alone, or the ToF readings in the AI check) and what
-  the model's three inputs carry is an owner and training decision.
-- After a reader stall or a reopened bus, the Sense HAT's yaw comes back only once the gyro
-  offset is learned again, which needs a still second; whether an idling engine allows one is
-  not measured. Until then there is no `yaw_relative`, so no fused heading and no pivot by the
-  IMU. Keeping the learned offset across a short gap would bring the yaw back at once (under
-  its new reference); not done.
+- **The kill relay is never energised.** `relays.engine_kill` (GPIO 20) exists and every stop
+  drops it, but no code sets it (`config/tractor.yaml` says so). See item 18.
+- **R13 as built.** 11.5 V sustained for 10 s latches the low-battery interlock; 12.0 V only logs
+  a warning (`backend/src/safety/live_triggers.py`), while the constitution's acceptance row says
+  each is sustained.
+- **After a stall the Sense HAT's yaw returns only once the gyro offset is learned again**, which
+  needs a still second; both `alta_imu/tilt.py` and `backend/src/drivers/sensors/lsm9ds1.py`
+  reset the offset on a gap. Whether an idling engine allows a still second is not measured.
+  Until then there is no `yaw_relative`, so no fused heading. A restarted yaw gets a new heading
+  reference (#26).
+- **Stale text, not changed here:** `docs/tractor-platform.md` still lists the starter routes
+  (line 252), says the Thor link has no REST route (line 517) and "the starter" (line 519), and
+  its open-decisions rows 5, 9, 10, 11, 13, 17 and 18 describe unassigned relay pins, a Sense HAT
+  on the Pi, an assumed engine mark, no kill output and no Alta heartbeat. The header comment of
+  `config/tractor.yaml` (lines 6 to 7 and 70 to 71) still says the relay pins are unassigned and
+  names a starter.
+- The rover takes corrections from RTK2go (`WardFontaine`) until the own base is back (items 9
+  to 11).
+- Not re-checked today, carried from the 2026-12-04 file: `tests/integration/test_connection_guard_e2e.py`
+  (socket-flood timing) failed once under heavy parallel load and passed on rerun.
 
-## 2026-12-07 bench session (this branch's work)
-
-Everything below ran on the three boards, not in simulation. Where a number is quoted, it was
-measured; where it is not, the row says so.
-
-| Item | State | Where the evidence is |
-|---|---|---|
-| Direct Ethernet link between the Pi 5 and the Alta (R20) | **up** — `10.73.56.1`/`.2`, 0% loss both ways, 0.53 ms Alta→Pi | `systemd/controller-link/`, `RESULTS.md` WP1 |
-| IMU on the Alta, streamed over that link | **streaming** — 80-byte sealed frames at 50 Hz, seen on the Pi's `eth0` | `docs/imu-on-the-alta.md`, `RESULTS.md` WP2 |
-| Pi backend on that stream | **not yet deployed** — the Pi runs `main`; the change merges then tags | PR #29, `RESULTS.md` WP2 |
-| Starter removed (R4/R19), kill relay (R14/R23), battery from live readings (R13) | **merged** | PRs #31, #34 |
-| Alta NPU | **node enabled, cannot run** — no `rknpu` in this vendor kernel, so no `/dev/rknpu`; the detector reports `absent` | `docs/npu-detector.md`, `verification_artifacts/2026-12-07-alta-npu/` |
-| Constitution | **8.0.0** — R4/R19/R13/R14/R18/R20 written in; acceptance rows restated | `.specify/memory/constitution.md`, `docs/constitution.md` |
-| HaLow | **radio works, monitor reports the truth**: the Pi associates with the Orange Pi's `orangepi4pro-halow0` (0% loss, 3.7–12.2 ms over `halow0`), and AP1 (`192.168.1.235`) is unreachable. AP2 is a proxy-ARP AP handing out house-LAN addresses and carries only `192.168.1.61/32`, so the shipped peer `10.41.254.1` can never answer; the monitor now says `peer traffic not using halow0 (route dev=wlan0)` — which is true | `RESULTS.md` WP11, this table's note below |
-
-**Open on the bench:** an address for AP2 in the HaLow subnet (or a device-bound probe), which needs
-either the owner's decision on what "the link is up" should mean here, or `sudo` on AP2 (it now asks
-for a password). The Pi's monitor was pointed at the reachable AP (`HALOW_PEER_ADDR=192.168.1.61`);
-a dead peer is no longer probed.
+Dropped from the 2026-12-04 "Found, not fixed" because `main` no longer has them: the Thor
+geofence against the saved boundary and the missing link status route (`/api/v2/thor/link`,
+#45); a changed `rtk_max_correction_age_s` reaching the GPS driver only after a restart
+(`CorrectionAgeLimit`, #45); the AI check that gated on the deleted ultrasonic array (the three
+range slots carry the front ToF, #45); the rover's correction units missing from the installer
+(`--role rtk-rover`, #51). Dropped as no longer relevant: issue #15 (closed 2026-12-04), the GPIO
+`known_conflicts` rows (the list is empty: R24 and the Sense HAT's move to the Alta), the new
+backend unit pair (installed at rc1), and the shared-`node_modules` vitest remark (not
+re-observed).
