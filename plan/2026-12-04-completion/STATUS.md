@@ -69,6 +69,11 @@ was not rebooted, so the PCA9685, INA3221, BME280 and the ToF pair do not answer
 platform `enabled: false`. Rover: RTK2go (NTRIP) profile, RTK fixed, 33 satellites, correction
 age 1.0 s.
 
+The `pi5panel` Overview renders at 390 and 1365 px with no console error and no page overflow
+(the tab strip scrolls inside itself at 390 px). Its Mower row reads "Overall critical; offline:
+power, tof", because the INA3221 and the ToF pair are configured on I2C bus 3, which does not
+exist until the overlay line is added.
+
 **Libre Alta** (`192.168.1.63`, `10.73.56.2` on the link). `lawnberry-imu` and
 `lawnberry-controller-agent` are active and enabled. `lawnberry-npu` was found stopped and
 disabled; it was started by hand at 16:33 UTC: teflon delegate on the NPU, 5.0 fps, p95 about
@@ -148,6 +153,11 @@ Further items from the bench:
 18. **The engine-kill relay against "the engine keeps idling on an E-stop".** The E-stop and the
     shutdown park drop the kill relay (`tractor_stop.py`), which would shut the engine once
     something energises it. Settle with the kill-lead inspection (item 4).
+19. **Which camera feeds the VLA model.** `ai_inference_service.py` builds the model's `image`
+    input from `frame.pi_camera_rgb`, the Pi Camera v2 (`_preprocess`, line 557; the frame
+    check is at line 102), while the owner assigned the USB stereo camera to the Hailo and the Pi
+    Camera v2 to the Alta NPU. No trained model exists yet, so nothing changes until the owner
+    decides.
 
 ## Settled since 2026-12-04 (rows of the old "Owner decisions still open")
 
