@@ -184,7 +184,7 @@ class SensorFeed:
         self.period_s = period_s
         self.gps = self.imu = True
         self.lat, self.lon, self.yaw = 40.0, -75.0, 0.0
-        self.correction_age_s: float | None = None  # GGA field 13 as the reading carries it
+        self.correction_age_s: float | None = 1.0  # GGA field 13; a healthy fix reports one
         self._task: asyncio.Task | None = None
 
     async def tick(self) -> None:

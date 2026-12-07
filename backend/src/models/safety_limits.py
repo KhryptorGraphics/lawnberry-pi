@@ -175,8 +175,11 @@ class SafetyLimits(BaseModel):
         description="Roll or pitch at or beyond this cuts the blade (a bound above 60 never fires)",
     )
     tilt_cutoff_latency_ms: int = Field(default=200, ge=1)
-    battery_low_voltage: float = Field(default=10.0, gt=0, le=60.0)
-    battery_critical_voltage: float = Field(default=9.5, gt=0, le=60.0)
+    battery_low_voltage: float = Field(default=12.0, gt=0, le=60.0)
+    battery_critical_voltage: float = Field(default=11.5, gt=0, le=60.0)
+    # A critical reading must last this long before the trigger latches (R13): a crank's sag is
+    # not a flat battery. 0 means "latch on the first reading".
+    battery_sustain_s: float = Field(default=10.0, ge=0, le=600.0)
     motor_current_max_amps: float = Field(default=5.0, gt=0, le=100.0)
     watchdog_timeout_ms: int = Field(
         default=1000,
@@ -279,7 +282,7 @@ class SafetyLimits(BaseModel):
     @field_validator("battery_critical_voltage")
     @classmethod
     def critical_below_low(cls, v: float, info):
-        low = info.data.get("battery_low_voltage", 10.0)
+        low = info.data.get("battery_low_voltage", 12.0)
         if v >= low:
             raise ValueError("battery_critical_voltage must be < battery_low_voltage")
         return v

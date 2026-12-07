@@ -440,3 +440,74 @@ async def test_ai_drive_needs_authorisation(rig):
     assert await nav.apply_ai_prediction(prediction) is False
     assert nav.navigation_state.navigation_mode == NavigationMode.MANUAL
     assert (tractor.state.left_lever, tractor.state.right_lever) == (0.0, 0.0)
+
+
+# --------------------- a start the battery or the weather forbids ---------------------
+
+
+def _clear_battery(monkeypatch):
+    from backend.src.safety.safety_triggers import SafetyTriggerManager
+
+    manager = SafetyTriggerManager()
+    monkeypatch.setattr(
+        "backend.src.safety.safety_triggers.get_safety_trigger_manager", lambda: manager
+    )
+    return manager
+
+
+async def test_a_start_is_refused_while_the_battery_interlock_is_in_force(rig, monkeypatch):
+    """R13: a flat battery refuses a start, with the voltage the trigger recorded."""
+    missions, _, _ = rig
+    manager = _clear_battery(monkeypatch)
+    assert getattr(manager, "_active", {}) == {}
+    manager.trigger_low_battery(11.2, 11.5)
+    mission = await missions.create_mission("m", _wps(INSIDE))
+    refusal = await _refusal(missions, mission.id)
+    assert refusal.reason == MissionReason.LOW_BATTERY
+    assert "battery is low (11.2 V)" in str(refusal)
+
+
+async def test_a_start_is_allowed_once_the_battery_interlock_clears(rig, monkeypatch):
+    missions, _, _ = rig
+    manager = _clear_battery(monkeypatch)
+    manager.trigger_low_battery(11.2, 11.5)
+    manager.clear_low_battery()
+    mission = await missions.create_mission("m", _wps(INSIDE))
+    await missions.start_mission(mission.id)  # no refusal
+    for task in list(missions.mission_tasks.values()):
+        task.cancel()
+    await asyncio.sleep(0)
+
+
+async def test_a_start_is_refused_when_the_planning_advice_says_no_mow(rig, monkeypatch):
+    """Rain or wind past the advice refuses a start; insufficient data does not."""
+    missions, _, _ = rig
+    _clear_battery(monkeypatch)
+    from backend.src.services import weather_service as weather_module
+
+    monkeypatch.setattr(
+        weather_module.weather_service,
+        "get_planning_advice",
+        lambda current: {"advice": "no-mow", "reasons": ["rain 2.5 mm"]},
+    )
+    mission = await missions.create_mission("m", _wps(INSIDE))
+    refusal = await _refusal(missions, mission.id)
+    assert refusal.reason == MissionReason.WEATHER
+    assert "rain 2.5 mm" in str(refusal)
+
+
+async def test_insufficient_weather_data_does_not_refuse_a_start(rig, monkeypatch):
+    missions, _, _ = rig
+    _clear_battery(monkeypatch)
+    from backend.src.services import weather_service as weather_module
+
+    monkeypatch.setattr(
+        weather_module.weather_service,
+        "get_planning_advice",
+        lambda current: {"advice": "insufficient-data", "reasons": ["no-sensor-data"]},
+    )
+    mission = await missions.create_mission("m", _wps(INSIDE))
+    await missions.start_mission(mission.id)
+    for task in list(missions.mission_tasks.values()):
+        task.cancel()
+    await asyncio.sleep(0)

@@ -999,3 +999,8 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
 - A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
   verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
   capture holds and how to read one before touching a board.
+- R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
+  has a live caller (`safety/live_triggers.py`, sampled by the obstacle monitor's cycle). A start
+  now refuses on a low-battery interlock and on rain/wind past the planning advice; the advice
+  reads rain and wind only when a source supplies them, and no source does yet. The uncalled
+  `NavigationService.start_autonomous_navigation` and its two tests are gone (impact: no callers).
