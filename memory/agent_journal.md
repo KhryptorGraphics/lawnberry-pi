@@ -1329,3 +1329,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   boot id, so a restart is a new heading session.
 - The IMU status endpoint used to answer `last_read_age_s: 0.0, running: true` no matter what; it
   now reports the driver's own account. Found because the loss test showed age 0.0 with no reading.
+- A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+  verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
+  capture holds and how to read one before touching a board.
+- R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
+  has a live caller (`safety/live_triggers.py`, sampled by the obstacle monitor's cycle). A start
+  now refuses on a low-battery interlock and on rain/wind past the planning advice; the advice
+  reads rain and wind only when a source supplies them, and no source does yet. The uncalled
+  `NavigationService.start_autonomous_navigation` and its two tests are gone (impact: no callers).
+- R4/R19: the starter is gone — no relay, no crank endpoints, no keepalive, no crank state, no
+  `tractor_starter.py`, no `StarterHold.vue`/`useHoldToCrank.ts`. Software cannot crank; a person
+  starts the engine with the key. `engine_running` is judged from the INA3221 charging voltage
+  (`engine_running_voltage`/`engine_running_sustain_s`, both null until measured, which refuses
+  blade-on and missions with "not calibrated"). R23/R14 added the engine-kill relay (GPIO 20,
+  energise-to-run, dropped on every stop) and assigned the PTO pin 26; `enabled` stays false.
+  The client's "start" interlock category and its two rows went with the crank. Constitution
+  amendment is WP12's (one amendment covers every changed MUST).

@@ -59,7 +59,7 @@ async def test_post_emergency_stop_acknowledges_and_audits():
         ("POST", "/api/v2/control/drive"),
         ("POST", "/api/v2/control/blade"),
         ("POST", "/api/v2/motors/drive"),
-        ("POST", "/api/v2/tractor/starter"),
+        ("POST", "/api/v2/tractor/starter/start"),  # R4/R19: no starter endpoint at all
     ],
 )
 async def test_push_mower_control_surface_is_gone(method, path):

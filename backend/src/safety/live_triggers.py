@@ -36,6 +36,7 @@ class LiveSafetyTriggers:
         sustain_s: float,
         high_temperature_c: float,
         clock=time.monotonic,
+        tractor: Any = None,
     ) -> None:
         self._triggers = triggers
         self.low_voltage_v = float(low_voltage_v)
@@ -43,6 +44,8 @@ class LiveSafetyTriggers:
         self.sustain_s = max(0.0, float(sustain_s))
         self.high_temperature_c = float(high_temperature_c)
         self._clock = clock
+        # The tractor consumes the same voltage as the engine-running signal (R4/R19).
+        self._tractor = tractor
         self._below_since: float | None = None
         self._latched = False
         self._warned_low = False
@@ -61,6 +64,8 @@ class LiveSafetyTriggers:
             bool(getattr(power_reading, "stale", False)),
         )
         self._temperature(getattr(environmental_reading, "temperature", None))
+        if self._tractor is not None:
+            self._tractor.note_charging_voltage(getattr(power_reading, "battery_voltage", None))
 
     def _battery(self, voltage: float | None, stale: bool) -> None:
         if voltage is None or stale:

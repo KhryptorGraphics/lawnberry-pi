@@ -101,7 +101,7 @@ for (const size of SIZES) {
       await page.locator('.mission-item').click()
       await expect(page.getByTestId('mission-start')).toBeDisabled()
       await expect(page.getByTestId('start-why')).toHaveText(
-        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
+        'Cannot start: the engine is not running (start it with the key first).'
       )
       await reachableAboveDock(page, 'mission-start')
       await noHorizontalScroll(page)

@@ -6,7 +6,7 @@ PCA9685 emits on the corresponding channel. The microsecond mapping is a pure
 function (unit-testable); the actual I2C write is performed by
 ``TractorControlService`` via ``PCA9685Driver``.
 
-The starter and blade-PTO are GPIO relays. ``RelayActuator`` is SIM-safe: it
+The blade PTO and the engine kill are GPIO relays. ``RelayActuator`` is SIM-safe: it
 only touches GPIO on real hardware (lazy import) and otherwise tracks state.
 """
 
@@ -83,7 +83,7 @@ class ServoActuator:
 
 
 class RelayActuator:
-    """A GPIO relay (on/off). The starter hold logic lives in ``TractorControlService``.
+    """A GPIO relay (on/off). The supervisor and the stop paths live in ``TractorControlService``.
 
     SIM-safe: on real hardware it drives the GPIO via ``gpiozero``; off-device it
     only tracks state so the rest of the stack stays importable and testable.

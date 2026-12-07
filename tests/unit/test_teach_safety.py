@@ -1,7 +1,7 @@
 """Teach-and-repeat only listens: its code has no way to command the mower.
 
 Static proof (this file): no teach module imports or names anything that moves
-the mower, engages the blade, cranks, authorises, clears an E-stop or starts a
+the mower, engages the blade, authorises, clears an E-stop or starts a
 mission. Runtime proof: ``tests/contract/test_teach_api.py`` runs whole sessions
 with every method of the tractor, mission, navigation and autonomy services spied.
 """
@@ -51,8 +51,7 @@ FORBIDDEN_NAMES = (
     "lever",
     "throttle",
     "blade",
-    "crank",
-    "starter",
+    "engine_kill",
     "authoriz",
     "authoris",
     "estop",

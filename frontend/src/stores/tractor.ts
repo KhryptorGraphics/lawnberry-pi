@@ -12,7 +12,7 @@ import {
   tractorThrottle,
 } from '../services/api'
 import { useWebSocket } from '../services/websocket'
-import type { StarterReply, TractorActuatorResponse, TractorState } from '../types/control'
+import type { TractorActuatorResponse, TractorState } from '../types/control'
 import { useSystemStore } from './system'
 import { describeApiFailure } from '../utils/apiError'
 
@@ -112,16 +112,6 @@ export const useTractorStore = defineStore('tractor', () => {
   }
   async function setBlade(engaged: boolean) {
     return mergeOkFields(await tractorBlade(engaged))
-  }
-  /** Fold a starter reply (start / keepalive / stop) into local state. Never on a refusal. */
-  function applyStarterReply(reply: StarterReply) {
-    if (reply.status !== 'ok' || !state.value) return
-    const s = state.value
-    if (typeof reply.cranking === 'boolean') s.cranking = reply.cranking
-    if (typeof reply.crank_id === 'number') s.crank_id = reply.crank_id
-    if (typeof reply.crank_elapsed_s === 'number') s.crank_elapsed_s = reply.crank_elapsed_s
-    if (reply.crank_end_reason !== undefined) s.crank_end_reason = reply.crank_end_reason
-    if (reply.engine) s.engine = reply.engine
   }
   /** Marks the engine off in software; the backend has no engine-kill output. */
   async function stopEngine() {
@@ -287,7 +277,6 @@ export const useTractorStore = defineStore('tractor', () => {
     setRightLever,
     setThrottle,
     setBlade,
-    applyStarterReply,
     stopEngine,
     authorize,
     revoke,

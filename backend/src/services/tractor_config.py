@@ -99,14 +99,8 @@ class TractorSettings:
     left_lever: ServoSettings
     throttle: ServoSettings
     right_lever: ServoSettings
-    starter: RelaySettings
     blade_pto: RelaySettings
-    min_crank_s: float
-    max_crank_s: float
-    keepalive_timeout_s: float
-    rest_s: float
-    require_levers_neutral_to_start: bool
-    require_blade_off_to_start: bool
+    engine_kill: RelaySettings
     require_engine_running_for_blade: bool
     disengage_blade_in_reverse: bool
     safing_write_timeout_s: float
@@ -260,34 +254,25 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
             f"channels, got {channels}"
         )
 
-    # --- relays and the press-and-hold starter -------------------------------------------------
+    # --- relays (R4/R19: no starter; R23/R14: engine kill) --------------------------------------
     relays = _section(cfg, "relays", "relays", problems)
-    _unknown(relays, "relays", {"starter", "blade_pto"}, problems)
-    crank_keys = {"min_crank_s", "max_crank_s", "keepalive_timeout_s", "rest_s"}
-    starter = _relay(relays, "starter", crank_keys, problems)
+    _unknown(relays, "relays", {"blade_pto", "engine_kill"}, problems)
     blade = _relay(relays, "blade_pto", set(), problems)
-    if starter.gpio is not None and starter.gpio == blade.gpio:
+    # engine_kill (R23/R14): energise to run, so a dropped pin stops the engine. Optional
+    # until the owner confirms the harness; a null pin never opens a GPIO.
+    kill = _relay(relays, "engine_kill", set(), problems)
+    if kill.gpio is not None and kill.gpio == blade.gpio:
         problems.append(
-            f"relays: starter and blade_pto must use different GPIO pins, both are {starter.gpio}"
+            f"relays: engine_kill and blade_pto must use different GPIO pins, both are {kill.gpio}"
         )
-    crank = _section(relays, "starter", "relays.starter", [])
-    path = "relays.starter"
-    max_crank_s = _number(crank, path, "max_crank_s", 5.0, 0.05, 30.0, problems)
-    min_crank_s = _number(crank, path, "min_crank_s", 0.5, 0.0, 30.0, problems)
-    keepalive_s = _number(crank, path, "keepalive_timeout_s", 0.6, 0.01, 5.0, problems)
-    rest_s = _number(crank, path, "rest_s", 10.0, 0.0, 600.0, problems)
 
     # --- interlocks -------------------------------------------------------------------------
     il = _section(cfg, "interlocks", "interlocks", problems)
     il_keys = {
-        "require_levers_neutral_to_start",
-        "require_blade_off_to_start",
         "require_engine_running_for_blade",
         "disengage_blade_in_reverse",
     }
     _unknown(il, "interlocks", il_keys, problems)
-    levers_neutral = _bool(il, "interlocks", "require_levers_neutral_to_start", True, problems)
-    blade_off = _bool(il, "interlocks", "require_blade_off_to_start", True, problems)
     engine_for_blade = _bool(il, "interlocks", "require_engine_running_for_blade", True, problems)
     reverse_drop = _bool(il, "interlocks", "disengage_blade_in_reverse", True, problems)
 
@@ -328,14 +313,8 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
         left_lever=left,
         throttle=throttle,
         right_lever=right,
-        starter=starter,
         blade_pto=blade,
-        min_crank_s=min_crank_s,
-        max_crank_s=max_crank_s,
-        keepalive_timeout_s=keepalive_s,
-        rest_s=rest_s,
-        require_levers_neutral_to_start=levers_neutral,
-        require_blade_off_to_start=blade_off,
+        engine_kill=kill,
         require_engine_running_for_blade=engine_for_blade,
         disengage_blade_in_reverse=reverse_drop,
         safing_write_timeout_s=safing_s,

@@ -2,7 +2,7 @@
   <div class="tractor-view">
     <header class="page-header">
       <h1>Manual Control</h1>
-      <p class="text-muted">Drive levers, throttle, blade and starter of the zero-turn mower.</p>
+      <p class="text-muted">Drive levers, throttle and blade of the zero-turn mower. No starter: the engine is started with the key.</p>
     </header>
 
     <!-- Tilt protection cannot act on today's hardware: said at the top, always, until it can. -->
@@ -118,7 +118,7 @@
             v-if="state?.engine === 'running'"
             kind="not-fitted"
             what="Engine-run sensor"
-            reason="There is no engine-run sensor. &quot;Running&quot; is assumed from releasing the starter; it is not measured."
+            reason="No starter and no engine-run switch: software cannot crank. The mark comes from the INA3221 charging voltage once engine_running_voltage is measured."
             action="Look at the mower: the engine may have stalled or been stopped by hand."
             data-testid="engine-assumed"
           />
@@ -130,7 +130,28 @@
             action="Stop the engine at the mower."
             data-testid="engine-kill-missing"
           />
-          <p v-if="starterLimits" class="hint" data-testid="starter-limits">{{ starterLimits }}</p>
+          <div class="engine-mark">
+            <p class="hint" data-testid="engine-detail">
+              {{ engineDetail }}
+            </p>
+            <button
+              type="button"
+              class="btn"
+              :disabled="busyKey === 'engineOff'"
+              data-testid="engine-off"
+              aria-describedby="engine-off-reason"
+              @click="markEngineOff"
+            >
+              Mark engine off
+            </button>
+            <p id="engine-off-reason" class="hint">
+              Records that the engine was stopped by hand. Software cannot crank it, so the
+              mark is otherwise inferred from the charging voltage.
+            </p>
+            <p v-if="refusal.engineOff" class="refusal" role="alert" data-testid="refusal-engine-off">
+              {{ refusal.engineOff }}
+            </p>
+          </div>
           <p v-if="state?.interlock_reason" class="last-refusal" data-testid="last-refusal">
             Last refusal by the mower: {{ state.interlock_reason }}
           </p>
@@ -162,15 +183,6 @@
           </div>
         </div>
       </section>
-
-      <StarterHold
-        :state="state"
-        :lock-reason="starterLock"
-        :start-blockers="startBlockers"
-        :engine-off-busy="busyKey === 'engineOff'"
-        :engine-off-message="refusal.engineOff"
-        @engine-off="markEngineOff"
-      />
 
       <!-- Drive -->
       <section class="card" aria-labelledby="drive-title">
@@ -397,7 +409,6 @@ import TiltWarning from '@/components/TiltWarning.vue'
 import NotAvailable from '@/components/ui/NotAvailable.vue'
 import PositionTrust from '@/components/ui/PositionTrust.vue'
 import StopUnconfirmedBanner from '@/components/tractor/StopUnconfirmedBanner.vue'
-import StarterHold from '@/components/tractor/StarterHold.vue'
 import LeverSlider from '@/components/tractor/LeverSlider.vue'
 import AttestationControl from '@/components/tractor/AttestationControl.vue'
 import InterlockList from '@/components/tractor/InterlockList.vue'
@@ -436,7 +447,6 @@ const interlockBadge = computed<{ text: string; cls: string }>(() => {
   if (inactiveCount.value) return { text: `${inactiveCount.value} INACTIVE`, cls: 'badge-warn' }
   return { text: 'ALL MET', cls: 'badge-on' }
 })
-const startBlockers = computed(() => unmet(rows.value, 'start'))
 const bladeBlockers = computed(() => unmet(rows.value, 'blade'))
 
 /** Locks on anything that can cause motion: drive, throttle, blade on. null: free. */
@@ -454,14 +464,6 @@ const driveLock = computed<string | null>(() => {
 const neutralLock = computed<string | null>(() =>
   configDisabled.value ? 'Disabled in config/tractor.yaml. The backend refuses lever commands.' : null
 )
-
-/** Hard locks for the starter that are not interlock rows (the rows cover config, E-stop, authorisation). */
-const starterLock = computed<string | null>(() => {
-  if (!state.value) return 'No state from the mower yet.'
-  if (linkStale.value && !startBlockers.value.length) return 'Telemetry is stale.'
-  if (tractor.stopUnconfirmed) return 'Stop not confirmed.'
-  return null
-})
 
 const bladeLock = computed<string | null>(() => {
   if (!state.value) return 'No state from the mower yet.'
@@ -519,6 +521,16 @@ const toggleAuthorise = () =>
     : run('auth', 'Authorise', () => tractor.authorize())
 
 const markEngineOff = () => run('engineOff', 'Mark engine off', () => tractor.stopEngine())
+
+/** Why the engine mark is what it is (the backend's sentence, or "not calibrated"). */
+const engineDetail = computed(() => {
+  const s = state.value
+  if (!s) return 'No state from the mower yet.'
+  const detail = s.engine_detail
+  if (detail) return detail
+  if (s.engine_running) return 'The charging voltage says the engine is running.'
+  return 'No engine-running signal yet.'
+})
 
 async function onBladeClick() {
   if (state.value?.blade_engaged) return run('blade', 'Disengage blade', () => tractor.setBlade(false))
@@ -672,21 +684,11 @@ const tiltLimitText = computed(() => {
   return tilt.limit_deg === null ? 'not loaded yet' : `${tilt.limit_deg.toFixed(0)}°`
 })
 
-const starterLimits = computed(() => {
-  const s = state.value
-  if (!s || s.max_crank_s === undefined) return ''
-  const parts = [`max crank ${s.max_crank_s.toFixed(1)} s`]
-  if (s.rest_s !== undefined) parts.push(`${s.rest_s.toFixed(1)} s rest between cranks`)
-  if (s.min_crank_s !== undefined) parts.push(`a release under ${s.min_crank_s.toFixed(1)} s is a tap and does not mark the engine running`)
-  const rest = s.rest_remaining_s && s.rest_remaining_s > 0 ? ` Resting now: ${s.rest_remaining_s.toFixed(1)} s left.` : ''
-  return `Starter: ${parts.join(', ')}.${rest}`
-})
-
 const engineText = computed(() => {
   const s = state.value
   if (!s) return 'unknown'
   if (s.cranking || s.engine === 'starting' || s.engine_state === 'cranking') return 'cranking'
-  if (s.engine === 'running' || s.engine_state === 'assumed_running') return 'assumed running, no engine sensor'
+  if (s.engine === 'running' || s.engine_state === 'assumed_running') return 'assumed running, no engine switch'
   return 'off'
 })
 

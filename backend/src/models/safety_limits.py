@@ -180,6 +180,10 @@ class SafetyLimits(BaseModel):
     # A critical reading must last this long before the trigger latches (R13): a crank's sag is
     # not a flat battery. 0 means "latch on the first reading".
     battery_sustain_s: float = Field(default=10.0, ge=0, le=600.0)
+    # R4/R19: the engine mark is the charging voltage, never a command. Both null until the
+    # owner measures them with the engine running; null refuses blade-on and missions.
+    engine_running_voltage: float | None = Field(default=None, ge=0, le=60.0)
+    engine_running_sustain_s: float | None = Field(default=None, ge=0, le=600.0)
     motor_current_max_amps: float = Field(default=5.0, gt=0, le=100.0)
     watchdog_timeout_ms: int = Field(
         default=1000,

@@ -8,6 +8,12 @@ tilt_cutoff_latency_ms: 200
 # pack these came from. Below the low limit the battery is warned about; below the critical
 # one it must be sustained for battery_sustain_s before the trigger latches, so the sag of a
 # crank or a hard turn is not read as a flat battery (measured values still owed, STATUS.md).
+# R4/R19: there is no starter and no engine-run switch. The engine mark is the INA3221
+# charging voltage at or above this level for engine_running_sustain_s. Both are null
+# until measured on the mower with the engine running; while they are null the
+# engine_running gate refuses blade-on and missions ("signal not calibrated").
+engine_running_voltage: null
+engine_running_sustain_s: null
 battery_low_voltage: 12.0
 battery_critical_voltage: 11.5
 battery_sustain_s: 10.0

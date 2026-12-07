@@ -96,7 +96,6 @@ async def test_neutral_can_be_sent_again_after_a_partial_stop(svc, bus):
     assert (await svc.set_levers(0.0, 0.0))["status"] == "ok"
     assert (await svc.set_throttle(0.0))["status"] == "ok"
     assert (await svc.engage_blade(False))["status"] == "ok"
-    assert svc.stop_crank()["status"] == "ok"
     await bus.assert_safe(0.05)
     assert (await svc.set_levers(0.5, 0.5))["reason"] == "emergency stop active"  # motion is not
 
@@ -139,7 +138,6 @@ async def test_safe_commands_pass_on_a_disabled_but_initialised_platform(monkeyp
         ("/api/v2/tractor/throttle", {"value": 0.0}),
         ("/api/v2/tractor/blade", {"engaged": False}),
         ("/api/v2/tractor/command", {}),
-        ("/api/v2/tractor/starter/stop", None),
     ]:
         resp = await client.post(path, json=body)
         assert resp.status_code == 200, (path, resp.text)
@@ -227,7 +225,7 @@ async def test_the_served_list_names_every_stop_interlock_that_is_enforced(svc, 
 async def test_the_authorised_item_says_what_it_really_gates(svc):
     item = _gates(svc)["authorized"]
     assert item.met is False
-    assert "motion beyond neutral / throttle above idle" in item.detail
+    assert "motion beyond neutral, throttle above idle" in item.detail
     assert "always accepted" in item.detail
     svc.authorize()
     assert "motion beyond neutral" in _gates(svc)["authorized"].detail

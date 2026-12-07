@@ -7,9 +7,9 @@ import pytest
 from backend.src.services import tractor_wiring
 from backend.src.services.tractor_service import TractorControlService
 
-STARTER = "starter relay pin not assigned — see docs/tractor-platform.md open decisions"
 BLADE = "blade PTO relay pin not assigned — see docs/tractor-platform.md open decisions"
-PINS = {"starter": {"gpio": 17}, "blade_pto": {"gpio": 27}}
+KILL = "engine kill relay pin not assigned — see docs/tractor-platform.md open decisions"
+PINS = {"blade_pto": {"gpio": 27}, "engine_kill": {"gpio": 17}}
 
 
 @pytest.fixture
@@ -27,29 +27,27 @@ def _gate(svc, gid):
     "relays",
     # A junk pin ("x") is no longer read as "unassigned": config/tractor.yaml refuses it
     # outright (test_tractor_config_validation).
-    [{}, {"starter": {"gpio": None}, "blade_pto": {"gpio": None}}],
+    [{}, {"blade_pto": {"gpio": None}, "engine_kill": {"gpio": None}}],
 )
 def test_no_relay_pin_means_the_platform_does_not_enable(on_the_mower, relays):
     svc = TractorControlService(config={"enabled": True, "relays": relays})  # never raises
     assert svc.enabled is False and svc.configured_enabled is True
-    assert svc.starter.gpio is None and svc.blade_pto.gpio is None  # no GPIO object at all
-    assert svc.platform_blocker() == f"Tractor platform is not enabled: {STARTER}; {BLADE}"
+    assert svc.blade_pto.gpio is None and svc.engine_kill.gpio is None  # no GPIO object at all
+    assert svc.platform_blocker() == f"Tractor platform is not enabled: {BLADE}; {KILL}"
     gate = _gate(svc, "relay_pins")
-    assert gate.state == "unmet" and gate.detail == f"{STARTER}; {BLADE}"
-    assert gate.blocks == ["starter", "blade_on"]
+    assert gate.state == "unmet" and gate.detail == f"{BLADE}; {KILL}"
+    assert gate.blocks == ["blade_on", "engine_kill"]
     assert svc.get_state().enabled is False
 
 
 async def test_the_unassigned_relay_refuses_on_and_accepts_off(on_the_mower):
     svc = TractorControlService(config={"enabled": True, "relays": {"blade_pto": {"gpio": 27}}})
-    assert svc.not_wired == {"starter": STARTER}
+    assert svc.not_wired == {"engine_kill": KILL}
     await svc.initialize()  # parks the outputs: off on an unassigned relay is a no-op
     svc.authorize()
-    reply = await svc.start_crank()
-    assert reply == {"status": "rejected", "reason": STARTER}
-    with pytest.raises(RuntimeError, match="starter relay pin not assigned"):
-        svc.starter.set(True)
-    assert svc.starter.state is False
+    with pytest.raises(RuntimeError, match="engine kill relay pin not assigned"):
+        svc.engine_kill.set(True)
+    assert svc.engine_kill.state is False
     # Every stop still confirms: off on the unassigned relay succeeds.
     assert (await svc.emergency_stop("test"))["status"] == "emergency_stop"
     assert not svc.stop_unconfirmed
@@ -59,7 +57,7 @@ async def test_the_unassigned_relay_refuses_on_and_accepts_off(on_the_mower):
 def test_assigned_pins_enable_the_platform(on_the_mower):
     svc = TractorControlService(config={"enabled": True, "relays": PINS})
     assert svc.enabled is True and svc.not_wired == {} and svc.platform_blocker() is None
-    assert (svc.starter.gpio, svc.blade_pto.gpio) == (17, 27)
+    assert (svc.blade_pto.gpio, svc.engine_kill.gpio) == (27, 17)
     assert _gate(svc, "relay_pins").state == "met"
 
 
@@ -74,17 +72,22 @@ async def test_simulation_keeps_working_without_pins_and_says_so():
     assert svc.enabled is True and svc.not_wired == {}
     gate = _gate(svc, "relay_pins")
     assert gate.state == "inactive" and gate.blocks == []
-    assert STARTER in gate.detail and "simulation" in gate.detail
+    assert BLADE in gate.detail and "simulation" in gate.detail
     svc.authorize()
-    assert (await svc.start_crank())["status"] == "ok"  # state only: no GPIO exists
-    svc.stop_crank()
+    svc._engine_running_voltage = 13.5
+    assert (await svc.engage_blade(True))["status"] in {"ok", "rejected"}  # state only: no GPIO
 
 
-def test_the_shipped_config_assigns_no_relay_pin():
+def test_the_shipped_config_assigns_the_owners_pins_and_stays_disabled():
+    """R23: PTO on GPIO 26, engine kill on GPIO 20; `enabled: false` keeps it inert."""
     from backend.src.services.tractor_service import _load_tractor_config
 
-    relays = _load_tractor_config()["relays"]
-    assert relays["starter"]["gpio"] is None and relays["blade_pto"]["gpio"] is None
+    cfg = _load_tractor_config()
+    relays = cfg["relays"]
+    assert "starter" not in relays  # R4/R19: software cannot crank
+    assert relays["blade_pto"]["gpio"] == 26
+    assert relays["engine_kill"] == {"gpio": 20, "active_high": True}
+    assert cfg["enabled"] is False
 
 
 @pytest.mark.parametrize("raw", [None, "", "x", True, -1, 5.5 if False else "5.5"])

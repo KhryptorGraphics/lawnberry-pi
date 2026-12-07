@@ -105,15 +105,14 @@ export interface TractorState {
   tilt?: TiltStatus
   tilt_protection_active?: boolean
   engine_state?: EngineMark
-  /** Always false: nothing measures whether the engine runs. */
+  /** True: the mark is inferred from the INA3221 charging voltage, never commanded. */
   engine_run_sensor?: boolean
-  /** Always false: nothing can stop the engine from software. */
+  /** True when an engine-kill relay is fitted (energise-to-run; R23/R14). */
   engine_kill_output?: boolean
-  min_crank_s?: number
-  max_crank_s?: number
-  keepalive_timeout_s?: number
-  rest_s?: number
-  rest_remaining_s?: number
+  /** Why the engine mark is what it is ("not calibrated", the voltage, ...). */
+  engine_detail?: string | null
+  /** Charging voltage of the last reading (V). */
+  engine_voltage_v?: number | null
   /** GET /tractor/state only: a stop could not confirm every output (the `stop_confirmed` interlock). */
   stop_unconfirmed?: boolean
   /** The outputs that are not confirmed safe, e.g. ["left_lever"]. */
@@ -160,21 +159,6 @@ export interface AttestationAccepted {
 export type TractorActuatorResponse =
   | { status: 'rejected'; reason: string }
   | ({ status: 'ok' } & Record<string, unknown>)
-
-// POST /tractor/starter/{start,keepalive,stop}. HTTP 200 for every answer except
-// 503 (platform disabled) and 401 (operator auth). `start` refused by an interlock
-// answers only {status:'rejected', reason}; keepalive's 'not cranking' carries the rest.
-export interface StarterReply {
-  status: 'ok' | 'rejected'
-  reason?: string
-  cranking?: boolean
-  crank_id?: number
-  crank_elapsed_s?: number
-  crank_end_reason?: CrankEndReason | null
-  engine?: EngineState
-  max_crank_s?: number
-  keepalive_timeout_s?: number
-}
 
 // POST /tractor/authorize, /tractor/revoke: ad-hoc literals, not from the service layer
 export interface TractorAuthResult {

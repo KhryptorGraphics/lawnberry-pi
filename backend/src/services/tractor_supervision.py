@@ -14,7 +14,7 @@ loop that turns. ``supervise_once`` runs every ``actuation_supervision.interval_
 
 A failed cycle withholds the heartbeat (the watchdog then latches the E-stop and repeats it while
 the fault lasts), is logged, and is reported by the ``actuation_verified`` gate, which refuses
-motion, blade-on, the starter and authorise. Once ``start_supervision`` ran, the self-check is
+motion, blade-on and authorise. Once ``start_supervision`` ran, the self-check is
 required: if it is not running (stopped, or the safety wiring failed to start) the same gate
 refuses them until the backend restarts. ``TractorControlService`` mixes this in; every attribute
 used here is set up in its ``__init__``.

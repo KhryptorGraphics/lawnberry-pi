@@ -40,14 +40,14 @@ SAFE_PATHS = [
     "/api/v2/control/emergency-stop",
     "/api/v2/tractor/stop-engine",
     "/api/v2/tractor/revoke",
-    "/api/v2/tractor/starter/stop",
+    "/api/v2/tractor/revoke",
 ]
 DRIVE_PATHS = [
     "/api/v2/tractor/left-lever",
     "/api/v2/tractor/right-lever",
     "/api/v2/tractor/throttle",
 ]
-KEEPALIVE = "/api/v2/tractor/starter/keepalive"
+BLADE = "/api/v2/tractor/blade"
 
 
 def _tractor_app(monkeypatch, clock, exempt=None):
@@ -63,7 +63,7 @@ def _tractor_app(monkeypatch, clock, exempt=None):
     monkeypatch.delenv("GLOBAL_RATE_LIMIT_OVERRIDES", raising=False)
     monkeypatch.setattr(rate_limiting.time, "monotonic", lambda: clock[0])
     app = create_app()
-    for path in [*SAFE_PATHS, *DRIVE_PATHS, KEEPALIVE]:
+    for path in [*SAFE_PATHS, *DRIVE_PATHS, BLADE]:
         app.post(path)(lambda: {"ok": True})
     return TestClient(app)
 
@@ -100,8 +100,8 @@ def test_a_minute_of_driving_is_never_throttled(monkeypatch):
     refused = []
     next_lever, lever_i = clock[0], 0
     for _ in range(240):  # 60 s in 250 ms steps
-        if client.post(KEEPALIVE).status_code != 200:
-            refused.append((clock[0], KEEPALIVE))
+        if client.post(BLADE).status_code != 200:
+            refused.append((clock[0], BLADE))
         while next_lever <= clock[0]:
             path = DRIVE_PATHS[lever_i % 3]
             lever_i += 1
@@ -116,7 +116,7 @@ def test_driving_does_not_spend_the_general_budget(monkeypatch):
     clock = [1000.0]
     client = _tractor_app(monkeypatch, clock)
     for _ in range(25):  # more than the general burst of 20
-        assert client.post(KEEPALIVE).status_code == 200
+        assert client.post(BLADE).status_code == 200
         assert client.post(DRIVE_PATHS[0]).status_code == 200
     assert client.get("/ping").status_code == 200  # untouched
 
@@ -278,8 +278,7 @@ COMMAND_PATHS = [
     "/api/v2/tractor/command",
     "/api/v2/tractor/blade",
     "/api/v2/tractor/authorize",
-    "/api/v2/tractor/starter/start",
-    KEEPALIVE,
+    BLADE,
 ]
 
 
@@ -288,7 +287,7 @@ def _command_app(monkeypatch, clock):
     client = _tractor_app(monkeypatch, clock)
     app = client.app
     for path in COMMAND_PATHS:
-        if path not in (*DRIVE_PATHS, KEEPALIVE):
+        if path not in (*DRIVE_PATHS, BLADE):
             app.post(path)(lambda: {"ok": True})
     app.get(TRACTOR_STATE)(lambda: {"ok": True})
     return client
@@ -330,20 +329,20 @@ def test_holding_both_levers_and_the_throttle_while_polling_is_never_refused(mon
     assert refused == []
 
 
-def test_driving_at_the_queue_ceiling_with_the_starter_hold_is_never_refused(monkeypatch):
-    """The ceiling of one page: a write every SEND_INTERVAL (the queue never goes faster) and
-    the starter keepalive every 250 ms on top, for a minute. Margin, not the typical case."""
+def test_driving_at_the_queue_ceiling_is_never_refused(monkeypatch):
+    """The ceiling of one page: a write every SEND_INTERVAL (the queue never goes faster) and a
+    blade command every 250 ms on top, for a minute. Margin, not the typical case."""
     clock = [1000.0]
     client = _command_app(monkeypatch, clock)
     refused = []
-    next_keepalive = clock[0]
+    next_extra = clock[0]
     for n in range(int(60 / SEND_INTERVAL_S)):
         if client.post(DRIVE_PATHS[n % 3]).status_code != 200:
             refused.append((clock[0], "lever"))
-        while next_keepalive <= clock[0]:
-            if client.post(KEEPALIVE).status_code != 200:
-                refused.append((clock[0], KEEPALIVE))
-            next_keepalive += 0.25
+        while next_extra <= clock[0]:
+            if client.post(BLADE).status_code != 200:
+                refused.append((clock[0], BLADE))
+            next_extra += 0.25
         clock[0] += SEND_INTERVAL_S
     assert refused == []
 
@@ -387,7 +386,7 @@ def test_commands_cannot_drain_polling(monkeypatch):
     client = _command_app(monkeypatch, clock)
     while client.post(DRIVE_PATHS[0]).status_code == 200:
         pass
-    assert client.post(KEEPALIVE).status_code == 429  # one command bucket, starter included
+    assert client.post(BLADE).status_code == 429  # one command bucket for every command
     assert client.get(TRACTOR_STATE).status_code == 200
     assert client.get("/ping").status_code == 200
 

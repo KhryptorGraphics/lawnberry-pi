@@ -270,6 +270,10 @@ async def lifespan(app: FastAPI):
         # R17: blade-on and every autonomous start need the operator's attestation, armed
         # before the outputs come up; a null distance (N not given) keeps the gate unmet.
         tractor.arm_attestation(safety_limits.attestation_clear_distance_m)
+        # R4/R19: the engine mark is the charging voltage. Both null until measured, which
+        # means "not calibrated" and refuses blade-on and missions.
+        tractor.engine_running_voltage = safety_limits.engine_running_voltage
+        tractor.engine_running_sustain_s = safety_limits.engine_running_sustain_s or 0.0
         navigation = NavigationService.get_instance()
         navigation.sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
         # Navigation hooks at the tractor's chokepoints (F18/F26): while an autonomous run's
@@ -314,6 +318,7 @@ async def lifespan(app: FastAPI):
             critical_voltage_v=safety_limits.battery_critical_voltage,
             sustain_s=safety_limits.battery_sustain_s,
             high_temperature_c=safety_limits.high_temperature_celsius,
+            tractor=tractor,
         )
         app.state.obstacle_monitor = ObstacleStopMonitor(
             guard,
