@@ -37,8 +37,8 @@ WPA_CLI = ["/usr/local/bin/wpa_cli_s1g", "-p", "/run/wpa_supplicant_s1g", "-i", 
 MORSE_CLI = "/usr/local/bin/morse_cli"
 CLIENT_UNIT = "halow-client.service"
 SPI_DEV = "/sys/bus/spi/devices/spi1.0"
-# Reachability targets besides the halow0 default gateway (the Orange Pi AP).
-EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.61").split()
+# Reachability targets besides the halow0 default gateway (the Pi Zero 2 W AP, 192.168.1.16).
+EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.16").split()
 POLICY_TABLE = "915"
 POLICY_PRIO = "915"
 

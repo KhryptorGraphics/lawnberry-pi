@@ -8,13 +8,16 @@ arrangement. Measured on the boards on 2026-12-07.
 
 | Board | Role | HaLow interface and address |
 |---|---|---|
-| Orange Pi 4 Pro (`192.168.1.61`) | Access point: `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28, SAE with management-frame protection | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.61/32` |
+| Raspberry Pi Zero 2 W (`pizero`, `192.168.1.16` on Wi-Fi) | Access point, being brought up (2026-12-07: the radio does not probe yet, see `hardware/halow/pi-zero/ap/README.md` "Status"): `hostapd_s1g`, SSID `orangepi4pro-halow0` (kept so the stations change nothing), S1G operating class 71, channel 28, SAE with management-frame protection. The Seeed WM1302 HAT moved here from the Orange Pi, and the Zero also carries the RTK base's LC29H(BS) | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.16/32`, `wlan0` stays the routed uplink |
 | Raspberry Pi 5 (`192.168.1.60` on Wi-Fi) | Station | `halow0`, house-LAN lease `192.168.1.184/24` (route metric 700) |
 | Libre Alta (`192.168.1.63` on Wi-Fi) | Station | `halow0`, house-LAN lease `192.168.1.93/24` (route metric 700) |
 
-The Orange Pi's NetPanel relay (`netpanel-relay.service`) relays DHCP from the house router and
+The Zero's NetPanel relay (`netpanel-relay.service`) relays DHCP from the house router and
 answers ARP on both sides, so the stations get ordinary house-LAN addresses over the radio. The
-Pi Zero 2 W access point (`giggahalow`, `10.41.254.1`) is retired: nothing answers that address.
+Orange Pi 4 Pro (`192.168.1.61`) was the access point until 2026-12-07 and is powered off; its hats
+moved to the Zero (files and the differences in `hardware/halow/pi-zero/ap/`, the Orange Pi's in
+`hardware/halow/orange-pi/ap/`). The older OpenMANET Pi Zero access point (`giggahalow`, `10.41.254.1`)
+is retired: nothing answers that address.
 
 Both stations also have Wi-Fi on the same LAN with a lower route metric. That is deliberate (the
 Wi-Fi is the faster uplink while it works) and it is why the routing table cannot be used to judge
@@ -23,7 +26,8 @@ the radio.
 ## Decision: the probe is bound to the radio, the route is information
 
 With two uplinks to one LAN, "the route to the access point uses the HaLow interface" is false on
-a healthy radio. Measured on the Pi 5:
+a healthy radio. Measured on the Pi 5 while the Orange Pi was the access point (the Zero's address is `192.168.1.16`; the
+reasoning is the same):
 
 | Command | Result |
 |---|---|
@@ -57,7 +61,7 @@ run (`unknown`) never counts as a failure and never starts recovery.
 | Key | Default | Meaning |
 |---|---|---|
 | `HALOW_IFACE` | found by driver | HaLow interface; normally found by its Morse Micro driver |
-| `HALOW_PEER_ADDR` | unset | Address to probe over the radio. Unset: nothing is probed and the link reads `unknown`, "peer not configured". The Pi 5 and the Alta use `192.168.1.61` |
+| `HALOW_PEER_ADDR` | unset | Address to probe over the radio. Unset: nothing is probed and the link reads `unknown`, "peer not configured". The Pi 5 and the Alta use `192.168.1.16` (the Zero, the access point) |
 | `HALOW_EXPECTED_SSID` | unset | The access point this station belongs on. Unset: the SSID is reported but not judged. Today `orangepi4pro-halow0` |
 | `HALOW_LOCAL_ADDR` | unset | Address the recovery ladder re-applies; unset disables that step |
 | `HALOW_CHECK_INTERVAL_S` | `10` | Seconds between checks |

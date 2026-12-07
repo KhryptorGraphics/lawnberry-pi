@@ -9,22 +9,28 @@ rpi:
 controllers:
   primary:
     name: "Raspberry Pi 5"
-    halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
+    halow_link: "station of the Pi Zero 2 W HaLow access point (halow0, house-LAN lease over the radio)"
   backup:
     name: "Libre Alta"
-    halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
+    halow_link: "station of the Pi Zero 2 W HaLow access point (halow0, house-LAN lease over the radio)"
     # The Alta's PCA9685 (throttle, channel 1; multiplexer select) has no I2C bus or address yet.
     # Open decision: docs/tractor-platform.md, "Open decisions". Register the address in
     # pins.i2c_addresses below once decided so the conflict check covers it.
-  # Measured on the boards 2026-12-07 (hardware/halow/, docs/halow-topology.md). The Pi Zero 2 W
-  # access point (giggahalow, 10.41.254.1) is retired.
+  # Measured on the boards 2026-12-07 (hardware/halow/, docs/halow-topology.md). The Pi Zero 2 W is
+  # the access point since 2026-12-07 (the Orange Pi 4 Pro was it before and is off); the older
+  # OpenMANET Pi Zero access point (giggahalow, 10.41.254.1) is retired.
   halow_access_points:
-    - name: "Orange Pi 4 Pro"
-      address: "192.168.1.61"
+    - name: "Raspberry Pi Zero 2 W"
+      address: "192.168.1.16"
       ssid: "orangepi4pro-halow0"
       radio: "Seeed WM1302 HAT, Wio-WM6108 (Morse Micro MM6108), S1G operating class 71, channel 28"
       role: "access point, bridged into the house LAN (hostapd_s1g, WPA3-SAE)"
       stations: ["Raspberry Pi 5", "Libre Alta"]
+      status: "being brought up 2026-12-07: files installed, the MM6108 does not probe yet (hardware/halow/pi-zero/ap/README.md)"
+      source: "hardware/halow/pi-zero/ap/"
+    - name: "Orange Pi 4 Pro"
+      address: "192.168.1.61"
+      status: "off since 2026-12-07; its HAT and RTK receiver moved to the Pi Zero 2 W"
       source: "hardware/halow/orange-pi/ap/"
 
 navigation:

@@ -1,9 +1,9 @@
 # Pi 5: the HaLow station, as it runs
 
 Source of truth for the Pi 5's HaLow station, captured from the board (`192.168.1.60`) on
-2026-12-07. The Pi 5's `halow0` is a station of the Orange Pi 4 Pro access point (SSID
-`orangepi4pro-halow0`; `hardware/halow/orange-pi/ap/`); the Pi Zero 2 W access point
-(`giggahalow`, 10.41.254.1) is retired. `docs/halow-topology.md` describes the network as a whole.
+2026-12-07. The Pi 5's `halow0` is a station of the Pi Zero 2 W access point (SSID
+`orangepi4pro-halow0`; `hardware/halow/pi-zero/ap/`; the Orange Pi 4 Pro was the access point until
+2026-12-07 and is off); the older OpenMANET access point (`giggahalow`, 10.41.254.1) is retired. `docs/halow-topology.md` describes the network as a whole.
 
 The repo-owned HaLow units (`halow-lan-routes`, `halow-failover`, `halow-txcap`) are in the parent
 directory and installed by `install_services.sh`. This directory holds what runs on the Pi 5 but is

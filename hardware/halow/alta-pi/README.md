@@ -2,8 +2,10 @@
 
 ## State on 2026-12-07 (read this first)
 
-The Alta is a **station of the Orange Pi 4 Pro access point** (SSID `orangepi4pro-halow0`, see
-`../orange-pi/ap/README.md`), not of the Pi Zero 2 W (`giggahalow`, 10.41.254.1), which is retired.
+The Alta is a **station of the HaLow access point** (SSID `orangepi4pro-halow0`). Since 2026-12-07 the
+access point is the Pi Zero 2 W (`192.168.1.16`, `../pi-zero/ap/`); until then it was the Orange Pi 4 Pro
+(`192.168.1.61`, `../orange-pi/ap/`, now off). The old OpenMANET Pi Zero access point (`giggahalow`,
+10.41.254.1) is retired.
 The rest of this file is the history of the radio's bring-up and the Pi Zero era; where it
 disagrees with the files below, the files win. They are copies of what runs on the Alta:
 
@@ -13,8 +15,8 @@ disagrees with the files below, the files win. They are copies of what runs on t
 | `morse.conf` | `/etc/modprobe.d/morse.conf` | DKMS `morse-alta` 2.2.2, `bcf_fgh100mhaamd.bin`, 16 MHz SPI; replaces `morse-debug.conf` |
 | `10-halow0.link`, `30-halow0.network` | `/etc/systemd/network/` | the interface is `halow0` (not `wlan0`); it takes a DHCP lease through the access point's relay at route metric 700 and has no static 10.41.254.2/16 |
 | `halow-client.service`, `halow-client/` | `/etc/systemd/system/`, `/etc/halow-client/` | the S1G `wpa_supplicant_s1g` is run by `halow-client.service` from `settings.json` (SAE passphrase kept off git); `halow-client-apply` regenerates the supplicant and networkd files from it |
-| `halow-watchdog`, `halow-watchdog.service` | `/usr/local/sbin/`, `/etc/systemd/system/` | replaces `halow-link.sh` / `halow-link.service` (the 10.41.254.2 peer-address supervisor): detects and recovers a stuck supplicant, a missing lease and a wedged driver, probes the gateway and the Orange Pi (192.168.1.61), and writes `/run/halow-client/state.json` |
-| `halow-routing.alta` | not installed | `HALOW_IF=halow0`, peer `192.168.1.61` |
+| `halow-watchdog`, `halow-watchdog.service` | `/usr/local/sbin/`, `/etc/systemd/system/` | replaces `halow-link.sh` / `halow-link.service` (the 10.41.254.2 peer-address supervisor): detects and recovers a stuck supplicant, a missing lease and a wedged driver, probes the gateway and the access point (192.168.1.16), and writes `/run/halow-client/state.json` |
+| `halow-routing.alta` | not installed | `HALOW_IF=halow0`, peer `192.168.1.16` (the Pi Zero 2 W access point, `../pi-zero/ap/`) |
 | `mac80211-halow.conf` | `/etc/modprobe.d/` | identical to the live file |
 
 `halow-link.sh`, `halow-link.service`, `25-halow-txcap`, `halow-txcap.*`, `halow-radio-sampler.*`,

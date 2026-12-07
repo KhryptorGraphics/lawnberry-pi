@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "ssid": "orangepi4pro-halow0",
+  "passphrase": "<redacted>",
+  "channel": "8:28",
+  "tx_power": 26
+}

@@ -1,0 +1,91 @@
+// netpanel: one Seeed WM1302 Pi HAT carrying a Wio-WM6108 card (Quectel FGH100M,
+// Morse Micro MM6108) on SPI0 of the Raspberry Pi Zero 2 W 40-pin header.
+//
+// Wiring from the schematics (WM1302 Pi Hat v1.0, Wio-WM6108 V30 2024-11-07), the same HAT
+// and routing as on the Orange Pi 4 Pro (../../orange-pi/ap/netpanel-halow.dts):
+//   card mPCIe 45 SPI_SCK  -> header pin 23 -> GPIO11 (SPI0 SCLK)
+//   card mPCIe 47 SPI_MISO -> header pin 21 -> GPIO9  (SPI0 MISO)
+//   card mPCIe 49 SPI_MOSI -> header pin 19 -> GPIO10 (SPI0 MOSI)
+//   card mPCIe 51 SPI_CS   -> header pin 24 -> GPIO8  (SPI0 CE0, driven as a GPIO)
+//   card mPCIe 10 MOD_INT  -> header pin 29 -> GPIO5  (module interrupt, active low)
+//   card mPCIe 22 PERST_N  -> header pin 11 -> GPIO17 (module RESET_N)
+//   card mPCIe 31/33 BUSY/WAKEUP_IN reach header pins 18/16, but R17/R10 on the card are DNP,
+//   so neither signal reaches the FGH100M: no power-gpios (the driver runs without hardware
+//   power save).
+//
+// This is NOT the pin map of the Heltec HT-HC01P HAT (reset GPIO5, IRQ GPIO25) that the Morse
+// Micro community overlays use: GPIO25 is the reset line of this carrier's L76K GPS and must
+// stay out of this overlay (config.txt holds it high, see README.md). The overlay claims only
+// GPIO5, GPIO8, GPIO9, GPIO10, GPIO11 and GPIO17. It never touches GPIO14/15 (the UART of
+// the RTK receiver), GPIO4, GPIO18 or GPIO27.
+//
+// Rebuild: dtc -@ -I dts -O dtb -o netpanel-halow.dtbo netpanel-halow.dts
+// Installed as /boot/firmware/overlays/netpanel-halow.dtbo; enabled by `dtoverlay=netpanel-halow`.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	/* CE0 only, as a GPIO chip select: GPIO7 (CE1) is left alone. */
+	fragment@0 {
+		target = <&spi0_cs_pins>;
+		__overlay__ {
+			brcm,pins = <8>;
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio>;
+		__overlay__ {
+			halow_pins: halow_pins {
+				brcm,pins = <17 5>;
+				brcm,function = <1 0>;	/* GPIO17 reset: output, GPIO5 interrupt: input */
+				brcm,pull = <0 2>;	/* interrupt: pull-up (active low) */
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&spi0>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			cs-gpios = <&gpio 8 1>;
+			status = "okay";
+
+			mm6108: mm6108@0 {
+				compatible = "morse,mm610x-spi";
+				reg = <0>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&halow_pins>;
+				reset-gpios = <&gpio 17 0>;	/* header pin 11, PERST_N */
+				spi-irq-gpios = <&gpio 5 0>;	/* header pin 29, MOD_INT */
+				/* Driver maximum is 50 MHz; 25 MHz is proven on the Orange Pi with this
+				 * card and is the clock the Morse Micro Raspberry Pi overlay uses
+				 * (40-50 MHz gives cmd53 write errors). */
+				spi-max-frequency = <25000000>;
+				status = "okay";
+			};
+		};
+	};
+
+	/* The stock spidev nodes on spi0 would claim the same chip selects. */
+	fragment@3 {
+		target = <&spidev0>;
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	fragment@4 {
+		target = <&spidev1>;
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	__overrides__ {
+		speed = <&mm6108>, "spi-max-frequency:0";
+	};
+};

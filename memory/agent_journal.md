@@ -1194,3 +1194,19 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   `/api/v1/status`'s constant 85.2 % battery (now the sensor manager's reading or null). Main's
   sim job was red from R12 because the nav test rigs fed RTK_FIXED fixes with no age; those rigs
   were fixed on #39 (a real RTK fix carries its correction age).
+
+- 2026-12-07, the Pi Zero 2 W is to become the HaLow access point (`complete/zero-ap`, the radio does not probe yet): the Seeed WM1302 HAT
+  and the LC29H(BS) moved to the Zero (`192.168.1.16`) and the Orange Pi is off. Files and the
+  differences from the Orange Pi capture are in `hardware/halow/pi-zero/ap/` (SPI0 overlay with reset
+  GPIO17 / interrupt GPIO5 / CE0, not the Heltec map of the community overlay; `gpio=25=op,dh` in
+  `config.txt` holds the carrier's L76K in reset so the RTK receiver owns the UART). The driver is
+  the Morse Micro 2.2.3 DKMS from the pinned `morse-halow-rpi` 0.2.4 bookworm `.deb` (only its files
+  are used: its maintainer scripts write the Heltec pins into `config.txt`). Lesson: a default
+  four-job DKMS build on the Zero (416 MB, 4 cores) starved the board until SSH timed out and one
+  compiler was OOM-killed; build with one job, niced, detached (`install.sh`), with swap added.
+  The MM6108 did not probe on the Zero (chip ID read, then the firmware download dies with
+  `find_data_ack` -71 about 0.7 s in, at 25, 8 and 1 MHz; evidence in the README "Status"); four live
+  `modprobe -r morse` reloads were done before the rule against them was applied, and `spi_use_edge_irq=1`
+  was set for one boot by mistake and removed. The SSID is kept, so the stations only change the address they ping: `HALOW_PEER_ADDR` (Pi 5
+  `.env`) and `HALOW_PROBE_HOSTS` (Alta `halow-watchdog`), both now `192.168.1.16`; the repo copies,
+  `docs/halow-topology.md` and `spec/hardware.yaml` say the same.
