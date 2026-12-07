@@ -20,6 +20,8 @@ DEFAULT_PORT = (
     "usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
     "de1fc8fe5934f111bbaed94dbe0872e1-if00-port0"
 )
+RECEIVER_ENV = "RTK_BASE_RECEIVER"
+RECEIVER_ENV_FILE = "/etc/rtk-base/receiver.env"
 BAUD = 115200
 STATE_DIR = "/var/lib/rtk-base"
 FIXED_RECORD = os.path.join(STATE_DIR, "fixed-verified")
@@ -106,8 +108,45 @@ def parse_ecef(values: list[str]) -> tuple[float, float, float]:
     return coordinates
 
 
+def _receiver_from_file(path: str) -> str | None:
+    """RTK_BASE_RECEIVER from the settings file rtk-base.service also reads, or None."""
+    try:
+        details = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(details.st_mode) or details.st_uid != os.geteuid():
+        raise ValueError(f"{path} has an unexpected owner or type")
+    if stat.S_IMODE(details.st_mode) & 0o022:
+        raise ValueError(f"{path} is writable by group or others")
+    value = None
+    with open(path, encoding="utf-8") as source:
+        for line in source:
+            line = line.strip()
+            if line.startswith(f"{RECEIVER_ENV}="):
+                value = line.partition("=")[2].strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+    return value
+
+
+def default_port() -> str:
+    """The receiver's serial device when --port is not given: RTK_BASE_RECEIVER from the
+    environment (rtk-base.service reads it from /etc/rtk-base/receiver.env), else from that
+    file, else the CP2102N bridge of the Orange Pi install."""
+    value = os.environ.get(RECEIVER_ENV) or _receiver_from_file(RECEIVER_ENV_FILE)
+    if not value:
+        return DEFAULT_PORT
+    if not os.path.isabs(value):
+        raise ValueError(f"{RECEIVER_ENV} must be an absolute device path")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    try:
+        port_default = default_port()
+    except (OSError, ValueError) as exc:
+        parser.error(f"receiver port setting: {exc}")
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--status", action="store_true")
     actions.add_argument("--survey", action="store_true")
@@ -116,7 +155,15 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--lock", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--lock-arp", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--verify-fixed", action="store_true")
-    parser.add_argument("--port", default=DEFAULT_PORT)
+    parser.add_argument(
+        "--port",
+        default=port_default,
+        help=(
+            f"Receiver serial device (default: {RECEIVER_ENV} from the environment or "
+            f"{RECEIVER_ENV_FILE}, else the CP2102N bridge). A fixed-position record is "
+            "bound to the device it was made on."
+        ),
+    )
     parser.add_argument(
         "--arp-source",
         help="Independent survey reference for --lock-arp (required with that action)",

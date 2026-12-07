@@ -1,7 +1,8 @@
 # The RTK base station: from survey to the rover on its own base
 
-**What it is.** The base is the Orange Pi 4 Pro (`192.168.1.61`) with a Quectel LC29H(BS) on a
-CP2102N USB bridge. `rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
+**What it is.** The base is a Quectel LC29H(BS) on a CP2102N USB bridge of the Orange Pi 4 Pro
+(`192.168.1.61`), or on the header UART `/dev/ttyS0` of the Pi Zero 2 W (`192.168.1.16`, jumpers in
+position B, see "On the Pi Zero" below). Which one is the setting `RTK_BASE_RECEIVER`. `rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
 is the Pi 5 (`192.168.1.60`): its `rtk-corrections.service` takes corrections from the NTRIP caster
 (today RTK2go `WardFontaine`) or, when `RTK_BASE_ADDR` is set, from that stream (owner ruling R30).
 The base refuses to start until its receiver holds a position that was surveyed, locked, read back
@@ -15,7 +16,8 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 
 | What | Where |
 |---|---|
-| Unit, tool, udev rule (Orange Pi) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears. |
+| Unit, tool, udev rule (Orange Pi) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears, and only when `receiver.env` names a `/dev/serial/by-id/` path (or is absent); with the receiver on `/dev/ttyS0` it does nothing. |
+| The receiver's serial device | `/etc/rtk-base/receiver.env`, one line `RTK_BASE_RECEIVER=<absolute device path>`. `rtk-base.service` reads it (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input) and `rtk-base-configure` uses it as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer writes it once, with the CP2102N by-id path of the Orange Pi, and never replaces it; edit it for another board (`/dev/ttyS0` on the Zero). A fixed-position record is bound to the device it was made on, so changing the setting makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
 | What the base publishes | `/etc/rtk-base/str2str.env` and `/etc/rtk-base/lan.nft`. On the Orange Pi netpanel writes both from `/etc/rtk-base/stream.json` (its RTK base tab, which can also publish an NTRIP caster). The copies in the repository are the defaults for a base without netpanel; the installer never replaces a file that exists. |
 | Position records | `/var/lib/rtk-base/`: `survey-started.json`, `survey-status.json`, `accepted-position.json`, `fixed-verified`, `receiver-state.json`, `last-operation.json` |
 | Rover (Pi 5) | `/etc/systemd/system/rtk-corrections.service` and `/etc/default/rtk-ntrip` (`0600`), from `systemd/rtk-rover/` |
@@ -31,11 +33,22 @@ git archive <tag> systemd scripts/validate_rtcm_capture.py \
 cd ~/lawnberry-systemd && sudo bash systemd/install_services.sh --role rtk-base --dry-run
 ```
 
-Everything below on the Orange Pi uses the receiver's port, spelled once:
+Everything below uses the receiver's port, read from the one setting (without `--port` the tool
+reads the same file, so `"$PORT"` and the default are the same device):
 
 ```bash
-PORT=/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0
+PORT=$(sudo sed -n 's/^RTK_BASE_RECEIVER=//p' /etc/rtk-base/receiver.env)
+echo "$PORT"
 ```
+
+### On the Pi Zero (header UART, jumpers in position B)
+
+The Zero carries a Seeed WM1302 Pi HAT with its own L76K GPS wired to header pins 8/10, the same
+UART the LC29H(BS) HAT uses in position B. The L76K must be held in reset, GPIO25 (header pin 22)
+driven **high**, before the receiver owns `/dev/ttyS0` at 115200 baud: `pinctrl get 25` must read
+`op dh` (output, driven high). The Zero's boot configuration holds it there (`gpio=25=op,dh`); the
+unit does not touch GPIO. Set `/etc/rtk-base/receiver.env` to `RTK_BASE_RECEIVER=/dev/ttyS0` and
+nothing else changes: the commands on this page need no `--port`.
 
 ## Where are we? (read-only, on the Orange Pi)
 
@@ -257,7 +270,8 @@ a backend stop was followed by the HaLow radio going dark until a power cycle
 | `candidate promotion requires --attest-receiver-cold-cycle ...` | a locked position is waiting for S3 and S4's flag |
 | `cold boot has not occurred since the position was locked` | the Orange Pi has not rebooted since the lock: do S3 |
 | `no fixed-position record or accepted candidate` | nothing locked (a new survey deletes both): S1 to S3 |
-| `fixed-position record does not match selected serial path` | the wrong `--port` |
+| `fixed-position record does not match selected serial path` | the wrong `--port`, or `RTK_BASE_RECEIVER` no longer names the device the position was locked on |
+| `no checksummed LC29HBS firmware response` on the header UART, or 9600 baud NMEA there | the carrier's L76K GPS is not held in reset and is talking on the receiver's pins: check `pinctrl get 25` reads output-high (`op dh`). The base fails its start check and serves nothing until the receiver answers |
 | `receiver ECEF does not match fixed-position record`, `receiver is not in a plausible fixed-position mode` | the receiver lost its saved position: survey and lock again |
 | `expected RTCM flags are missing` | run once with `--restore-rtcm` (the unit's first pre-start step does) |
 | `no checksummed PQTMSVINSTATUS received within 5 seconds` | the receiver is not surveying (it is locked) or sends nothing: expected after S2, a cable fault during S1 |

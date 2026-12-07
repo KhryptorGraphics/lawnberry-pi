@@ -197,8 +197,10 @@ a HaLow board is recovered by a cold power cycle only; no hardware watchdog, D3)
 lawnberry-controller-agent.service (it runs on the backup controller, not on the Pi).
 
 --role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
-that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env and
-lan.nft when they do not exist yet (netpanel rewrites both from /etc/rtk-base/stream.json). It
+that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env,
+lan.nft and receiver.env when they do not exist yet (netpanel rewrites the first two from
+/etc/rtk-base/stream.json; receiver.env names the receiver's serial device, the CP2102N bridge
+until it is edited, e.g. to /dev/ttyS0 on the Pi Zero). It
 enables nothing: the base may start only once its receiver holds a verified position
 (docs/runbooks/rtk-base.md). --role rtk-rover installs rtk-gps-bridge.service,
 rtk-corrections.service, /etc/default/gpsd, the backend's gps-bridge drop-in and
@@ -280,7 +282,7 @@ normalize_destdir() { # strip trailing slashes; DESTDIR must be absolute and not
 # no lawnberry unit. Each file is "<source in this repository>:<destination>:<mode>", plus ":keep"
 # for a file that holds this machine's settings and is never replaced once it exists: the
 # rover's caster login and position, and the base's stream outputs and firewall rules (netpanel
-# rewrites those two from /etc/rtk-base/stream.json).
+# rewrites those two from /etc/rtk-base/stream.json) and receiver device (receiver.env).
 # ---------------------------------------------------------------------------------------
 run_role() {
   local files=() dirs=() enable=() owner=() entry src dest mode keep dir
@@ -292,6 +294,7 @@ run_role() {
         "systemd/rtk-base/rtk-base-configure:/usr/local/sbin/rtk-base-configure:0755"
         "systemd/rtk-base/str2str.env:/etc/rtk-base/str2str.env:0600:keep"
         "systemd/rtk-base/lan.nft:/etc/rtk-base/lan.nft:0600:keep"
+        "systemd/rtk-base/receiver.env:/etc/rtk-base/receiver.env:0644:keep"
         "systemd/rtk-base/99-lawnberry-rtk-usb.rules:/etc/udev/rules.d/99-lawnberry-rtk-usb.rules:0644"
       )
       ;;

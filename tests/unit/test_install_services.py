@@ -1059,6 +1059,7 @@ RTK_ROLES = {
         "systemd/rtk-base/rtk-base-configure": ("usr/local/sbin/rtk-base-configure", 0o755),
         "systemd/rtk-base/str2str.env": ("etc/rtk-base/str2str.env", 0o600),
         "systemd/rtk-base/lan.nft": ("etc/rtk-base/lan.nft", 0o600),
+        "systemd/rtk-base/receiver.env": ("etc/rtk-base/receiver.env", 0o644),
         "systemd/rtk-base/99-lawnberry-rtk-usb.rules": (
             "etc/udev/rules.d/99-lawnberry-rtk-usb.rules",
             0o644,
@@ -1082,7 +1083,12 @@ RTK_ROLES = {
     },
 }
 # Files that hold the machine's own settings: installed once, never replaced.
-KEPT = {"etc/rtk-base/str2str.env", "etc/rtk-base/lan.nft", "etc/default/rtk-ntrip"}
+KEPT = {
+    "etc/rtk-base/str2str.env",
+    "etc/rtk-base/lan.nft",
+    "etc/rtk-base/receiver.env",
+    "etc/default/rtk-ntrip",
+}
 
 
 def files_under(root: Path) -> set[str]:
@@ -1235,3 +1241,20 @@ def test_the_role_units_have_valid_systemd_syntax(tmp_path, role):
     # str2str, nft and rtk-base-configure are not installed here: only their absence may show.
     genuine = [line for line in mine if not re.search(r"is not executable|No such file", line)]
     assert genuine == []
+
+
+def test_the_base_dry_run_shows_the_receiver_setting_and_keeps_an_existing_one(tmp_path):
+    shown = installer("--role", "rtk-base", "--dry-run", "--destdir", str(tmp_path / "new"))
+    assert shown.returncode == 0, shown.stderr
+    assert f"{tmp_path / 'new'}/etc/rtk-base/receiver.env (0644 root:root)" in shown.stdout
+    assert "RTK_BASE_RECEIVER=/dev/serial/by-id/usb-Silicon_Labs_CP2102N" in shown.stdout
+
+    dest = tmp_path / "zero"
+    env = dest / "etc/rtk-base/receiver.env"
+    env.parent.mkdir(parents=True)
+    env.write_text("RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    kept = installer("--role", "rtk-base", "--dry-run", "--destdir", str(dest))
+    assert f"would keep {env}: it exists" in kept.stdout
+    installed = installer("--role", "rtk-base", "--destdir", str(dest))
+    assert installed.returncode == 0, installed.stderr
+    assert env.read_text() == "RTK_BASE_RECEIVER=/dev/ttyS0\n"
