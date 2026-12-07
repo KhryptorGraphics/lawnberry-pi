@@ -217,3 +217,14 @@ The survey reading is a lesson worth keeping: the survey state lives in the rece
 on the host has to be running for it to continue, and `survey-status.json` is only as fresh as the
 last `--survey-status` call that wrote it. `kp` on the Orange Pi needs a sudo password (`sudo -n` is
 denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
+
+### WP8a: battery, temperature and start gates (2026-12-07)
+
+| Item | Result |
+|---|---|
+| R13 limits | `config/limits.yaml` and the models now carry 12.0 V low, 11.5 V critical, `battery_sustain_s: 10`. Unit tests over the shipped limits pass. |
+| Live triggers | `safety/live_triggers.py` samples the power and environmental readings on the obstacle monitor's 20 Hz cycle: critical sustained 10 s latches, recovery above 11.5 V clears, the 12.0 V level warns only, and a stale power reading decides nothing. 9 tests. |
+| Not stop-class | `LOW_BATTERY` and `HIGH_TEMPERATURE` are not in `STOP_CLASS_INTERLOCKS`, so the trigger does not latch the E-stop: it refuses a mission start and shows in telemetry. Whether a flat battery must latch the stop is an owner ruling, recorded in STATUS. |
+| Start gates | `MissionService._drive_refusal` refuses on an active low-battery interlock and on `get_planning_advice` saying `no-mow`; `insufficient-data` is not a refusal. 4 tests. |
+| Weather rules | The advice gained rain (`precipitation_mm`) and wind (`wind_speed_ms`) rules; no source supplies either yet, which `PROVIDES_NOTE` already says. Thresholds are ASSUMED. |
+| Dead method | `NavigationService.start_autonomous_navigation` deleted (GitNexus impact: no callers; text search: only its definition and `tests/unit/test_weather_rules.py`, both removed). |

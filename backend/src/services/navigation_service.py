@@ -416,58 +416,6 @@ class NavigationService(
             seconds=estimated_time_seconds
         )
 
-    async def start_autonomous_navigation(self) -> bool:
-        """Start autonomous navigation"""
-        if (
-            self.navigation_state.path_status != PathStatus.PLANNED
-            or not self.navigation_state.planned_path
-        ):
-            logger.error("Cannot start navigation: no planned path")
-            return False
-
-        self._expire_fix()
-        if not self.navigation_state.current_position:
-            logger.error("Cannot start navigation: no current position")
-            return False
-
-        # Weather gating if service is available
-        try:
-            if self.weather is not None:
-                pos = self.navigation_state.current_position
-                latitude = getattr(pos, "latitude", None)
-                longitude = getattr(pos, "longitude", None)
-
-                current = None
-                if hasattr(self.weather, "get_current_async"):
-                    current = await self.weather.get_current_async(
-                        latitude=latitude,
-                        longitude=longitude,
-                    )
-                elif hasattr(self.weather, "get_current"):
-                    maybe = self.weather.get_current(
-                        latitude=latitude,
-                        longitude=longitude,
-                    )
-                    if asyncio.iscoroutine(maybe):
-                        current = await maybe
-                    else:
-                        current = maybe
-
-                advice = self.weather.get_planning_advice(current)
-                if advice and advice.get("advice") == "avoid":
-                    logger.warning("Navigation start blocked by weather: %s", advice)
-                    return False
-        except Exception as e:
-            # Fail-open to avoid hard-blocking in case of weather service errors
-            logger.warning("Weather check failed, proceeding: %s", e)
-
-        self.navigation_state.navigation_mode = NavigationMode.AUTO
-        self.navigation_state.path_status = PathStatus.EXECUTING
-        self.navigation_state.operation_start_time = datetime.now(UTC)
-
-        logger.info("Started autonomous navigation")
-        return True
-
     async def stop_navigation(self) -> bool:
         """Stop navigation and return to idle"""
         self.navigation_state.navigation_mode = NavigationMode.IDLE

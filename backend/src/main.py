@@ -288,11 +288,24 @@ async def lifespan(app: FastAPI):
         nav = NavigationService.get_instance()
         guard = get_obstacle_guard()  # the one the tractor's limiter holds
         nav.attach_obstacle_guard(guard)
+        # Battery and temperature are raised here too: this loop already has the sensor
+        # manager's readings, and the trigger manager had no live caller (R13).
+        from .safety.live_triggers import LiveSafetyTriggers
+        from .safety.safety_triggers import get_safety_trigger_manager
+
+        app.state.live_safety_triggers = LiveSafetyTriggers(
+            get_safety_trigger_manager(),
+            low_voltage_v=safety_limits.battery_low_voltage,
+            critical_voltage_v=safety_limits.battery_critical_voltage,
+            sustain_s=safety_limits.battery_sustain_s,
+            high_temperature_c=safety_limits.high_temperature_celsius,
+        )
         app.state.obstacle_monitor = ObstacleStopMonitor(
             guard,
             lambda: getattr(app.state, "sensor_manager", None),
             hold_handlers=(nav.hold_for_obstacle,),
             autonomy_active=nav.autonomy_active,
+            live_triggers=app.state.live_safety_triggers,
         )
         await app.state.obstacle_monitor.start()
     except Exception:

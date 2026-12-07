@@ -4,8 +4,13 @@
 estop_latency_ms: 100
 tilt_threshold_degrees: 30.0
 tilt_cutoff_latency_ms: 200
-battery_low_voltage: 10.0
-battery_critical_voltage: 9.5
+# Owner ruling R13: the mower's 12 V battery has a starter and an alternator, not the bench
+# pack these came from. Below the low limit the battery is warned about; below the critical
+# one it must be sustained for battery_sustain_s before the trigger latches, so the sag of a
+# crank or a hard turn is not read as a flat battery (measured values still owed, STATUS.md).
+battery_low_voltage: 12.0
+battery_critical_voltage: 11.5
+battery_sustain_s: 10.0
 motor_current_max_amps: 5.0
 watchdog_timeout_ms: 1000
 geofence_buffer_meters: 0.5

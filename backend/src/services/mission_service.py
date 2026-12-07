@@ -186,6 +186,12 @@ class MissionService:
         engine = self.nav_service.engine_blocker()
         if engine:
             return MissionRefused(MissionReason.ENGINE_NOT_RUNNING, f"Cannot {verb}: {engine}.")
+        battery = self._battery_blocker()
+        if battery:
+            return MissionRefused(MissionReason.LOW_BATTERY, f"Cannot {verb}: {battery}.")
+        weather = self._weather_blocker()
+        if weather:
+            return MissionRefused(MissionReason.WEATHER, f"Cannot {verb}: {weather}.")
         missing = self.nav_service.fix_blocker()
         if missing:
             return MissionRefused(missing[0], f"Cannot {verb}: {missing[1]}.")
@@ -193,6 +199,49 @@ class MissionService:
         if blocker:
             return MissionRefused(MissionReason.GEOFENCE, f"Cannot {verb}: {blocker}.")
         return None
+
+    @staticmethod
+    def _battery_blocker() -> str | None:
+        """Why a flat battery forbids a start; None when no battery interlock is in force."""
+        from ..models.safety_interlock import InterlockState, InterlockType
+        from ..safety.safety_triggers import get_safety_trigger_manager
+
+        for interlock in get_safety_trigger_manager().list_active():
+            if (
+                interlock.interlock_type is InterlockType.LOW_BATTERY
+                and interlock.state is InterlockState.ACTIVE
+            ):
+                volts = interlock.trigger_value
+                return f"battery is low ({volts:.1f} V)" if volts is not None else "battery is low"
+        return None
+
+    @staticmethod
+    def _weather_blocker() -> str | None:
+        """Rain or wind past the planning advice forbids a start; None otherwise.
+
+        ``insufficient-data`` is not a refusal: the mower has no rain or wind source yet, and a
+        missing forecast is not a reason to strand it.
+        """
+        from .weather_service import weather_service
+        from .websocket_hub import websocket_hub
+
+        try:
+            manager = getattr(websocket_hub, "_sensor_manager", None)
+            reading = getattr(getattr(manager, "environmental", None), "last_reading", None)
+            current = {
+                "temperature_c": getattr(reading, "temperature", None),
+                "humidity_percent": getattr(reading, "humidity", None),
+                # No source supplies these yet; the advice reads them when one does.
+                "precipitation_mm": getattr(reading, "precipitation_mm", None),
+                "wind_speed_ms": getattr(reading, "wind_speed_ms", None),
+            }
+            advice = weather_service.get_planning_advice(current)
+        except Exception:
+            logger.exception("weather planning advice failed")
+            return None
+        if advice.get("advice") != "no-mow":
+            return None
+        return "weather does not allow mowing now (" + ", ".join(advice.get("reasons") or []) + ")"
 
     async def start_mission(self, mission_id: str):
         if mission_id not in self.missions:
