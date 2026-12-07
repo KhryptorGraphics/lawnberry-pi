@@ -516,6 +516,11 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
   Probing is now one ping from the Pi 5 every 5 minutes, SSH only after two good pings. Pending on the board: `speed=4000000` (the owner asked
   for 8 MHz if it works; 8 MHz has not been tried since the firmware started loading).
 - Not tried: a cold power cycle with the card reseated, and a boot with only the HaLow carrier fitted.
+- 8 MHz boot (the owner's ask), 2026-12-07 19:08 UTC: the same failure as 25 and 1 MHz — the firmware
+  download dies about 0.75 s in (`cmd53_write fn=2 0x00000000:14 ... ret:-71`), `probe failed -5`, no
+  `halow0`. The clock is ruled out in the cold-boot regime as well. The config is left at
+  `speed=8000000`. The stop rule applies: the next step is physical — power off, reseat the mini-PCIe
+  card, boot with only the HaLow carrier fitted, then re-stack with the RTK hat in position B.
 
 ## WP12.1: the final tag `v3.0.0`, cut and deployed to the Pi 5, 2026-12-07 18:52 UTC
 
@@ -526,4 +531,14 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
 - After: `git describe --tags` = `v3.0.0`, clean tree; backend, frontend, camera and `pi5panel`
   active; `/health` 200; UI 200; stereo camera `active` 2560x960 with a 0.04 s old frame.
 - The owner items still open are unchanged and listed in `STATUS.md`.
+## WP8.8 on the Pi 5: the software I2C bus is enabled, 2026-12-07 19:03 UTC (one reboot)
 
+- `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` added to `/boot/firmware/config.txt`
+  in its own `# >>> lawnberry i2c software bus (R22)` block (backup `config.txt.bak-20261207-i2c`),
+  one reboot. GPIO22/23 were recorded free at 11:01 UTC.
+- After: `dmesg` shows `i2c-gpio 300000002.i2c: using lines 593 (SDA) and 594 (SCL)`; `/dev/i2c-3`
+  exists; `i2cdetect -y -r 3` is empty (no device wired yet); the `servo_bus` gate no longer
+  blames the bus (it checks the bus exists; board-absent is reported when the platform is
+  enabled, which is `false`); backend, frontend, camera and panel active; `/health` 200;
+  `git describe --tags` = `v3.0.0`, clean tree.
+- The PCA9685, INA3221 and BME280 still need wiring to GPIO22/23 (owner).
