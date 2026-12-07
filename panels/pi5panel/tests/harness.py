@@ -20,6 +20,7 @@ from pi5panel.rtk import Rtk
 from pi5panel.sensors import Sensors
 from pi5panel.server import create_server, expected_ap_from
 from pi5panel.services import Services
+from pi5panel.stereo import Stereo
 from pi5panel.system import Power, SystemInfo
 
 PSK = "-".join(("test", "psk", "phrase", "1"))
@@ -61,7 +62,7 @@ class Fakes:
         self.wall = time.time
 
     def components(self) -> dict:
-        backend = Backend("http://backend.test", fetch=self.backend)
+        backend = Backend("http://backend.test", fetch=self.backend, fetch_raw=self.backend.raw)
         services = Services(self.runner)
         return {
             "backend": backend,
@@ -98,6 +99,7 @@ class Fakes:
                 legacy_sources=os.path.join(self.base, "none-sources.json"),
             ),
             "sensors": Sensors(backend),
+            "stereo": Stereo(backend),
             "devices": Devices(sys_root=self.roots["sys"], dev_root=self.roots["dev"]),
         }
 

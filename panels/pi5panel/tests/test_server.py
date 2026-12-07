@@ -15,6 +15,7 @@ from pi5panel.server import PUBLIC_ROUTES, SESSION_COOKIE, App, Binary, OwnLinkE
 PW = "-".join(("garden", "path", "42"))
 OTHER_PW = "-".join(("hedge", "trim", "17"))
 WRONG_PW = "-".join(("wrong", "guess", "01"))
+NEEDS_QUERY = {"/api/vision/stereo/frame": "?eye=left"}  # read routes that need a parameter
 
 
 class Client:
@@ -198,7 +199,7 @@ class RouteTableTests(ServerCase):
         for path, methods in self.app.routes.items():
             if "GET" not in methods or path == "/api/services/log":
                 continue
-            status, headers, body = self.client.request("GET", path)
+            status, headers, body = self.client.request("GET", path + NEEDS_QUERY.get(path, ""))
             self.assertEqual(status, 200, path)
             self.assertEqual(headers["Cache-Control"], "no-store")
             if "json" in headers["Content-Type"]:
@@ -230,7 +231,7 @@ class RouteTableTests(ServerCase):
         self.sign_in()
         for path, methods in self.app.routes.items():
             if "GET" in methods and path != "/api/services/log":
-                _, _, body = self.client.request("GET", path)
+                _, _, body = self.client.request("GET", path + NEEDS_QUERY.get(path, ""))
                 for secret in ("test-psk-phrase-1", "test-sae-phrase-1"):
                     self.assertNotIn(secret.encode(), body, path)
 
@@ -351,6 +352,77 @@ class ActionTests(ServerCase):
         self.fakes.backend.down = True
         self.app.backend._cache.clear()
         status, data = self.client.json("GET", "/api/vision/frame")
+        self.assertEqual(status, 503)
+        self.assertIn("does not answer", data["error"])
+
+    def test_the_stereo_routes_need_a_session_and_are_in_the_route_table(self):
+        self.app.passwords.set(PW)
+        for path in ("/api/vision/stereo", "/api/vision/stereo/frame?eye=left"):
+            self.assertEqual(self.client.json("GET", path)[0], 401, path)
+        self.assertEqual(
+            sorted(p for p in self.app.routes if p.startswith("/api/vision/stereo")),
+            ["/api/vision/stereo", "/api/vision/stereo/frame"],
+        )
+        for path in ("/api/vision/stereo", "/api/vision/stereo/frame"):
+            self.assertEqual(list(self.app.routes[path]), ["GET"], path)
+
+    def test_the_stereo_state_route(self):
+        self.sign_in()
+        status, data = self.client.json("GET", "/api/vision/stereo")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["stereo"]["data"]["state"], "active")
+        self.assertEqual(sorted(data["eyes"]), ["left", "right"])
+        self.assertTrue(data["eyes"]["left"]["ok"])
+        self.assertIsInstance(data["eyes"]["left"]["brightness"], float)
+
+    def test_a_stereo_frame_is_a_jpeg_with_its_age_id_and_brightness(self):
+        self.sign_in()
+        status, headers, body = self.client.request("GET", "/api/vision/stereo/frame?eye=right")
+        self.assertEqual(
+            (status, headers["Content-Type"], body[:2]), (200, "image/jpeg", b"\xff\xd8")
+        )
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["X-Frame-Id"], "stereo_right_000042")
+        self.assertEqual(headers["X-Frame-Age-S"], "0.12")
+        self.assertEqual(headers["X-Frame-Eye"], "right")
+        self.assertEqual((headers["X-Frame-Width"], headers["X-Frame-Height"]), ("96", "72"))
+        self.assertGreater(float(headers["X-Frame-Brightness"]), 100)
+
+    def test_a_stereo_frame_needs_a_known_eye(self):
+        self.sign_in()
+        for query in ("", "?eye=", "?eye=middle", "?eye=LEFT", "?eye=left%00"):
+            status, data = self.client.json("GET", "/api/vision/stereo/frame" + query)
+            self.assertEqual(status, 400, query)
+            self.assertIn("left or right", data["error"])
+        self.assertEqual(self.fakes.backend.raw_requests, [])  # nothing was asked of the backend
+
+    def test_a_refused_stereo_frame_carries_the_backends_reason(self):
+        self.sign_in()
+        self.fakes.backend.stereo_refusal = "newest frame is 3.4 s old"
+        status, data = self.client.json("GET", "/api/vision/stereo/frame?eye=left")
+        self.assertEqual(status, 503)
+        self.assertIn("newest frame is 3.4 s old", data["error"])
+
+    def test_the_stereo_routes_missing_on_the_backend_are_reported(self):
+        self.sign_in()
+        self.fakes.backend.statuses["/api/v2/camera/stereo/status"] = 404
+        self.fakes.backend.statuses["/api/v2/camera/stereo/frame"] = 404
+        data = self.client.json("GET", "/api/vision/stereo")[1]
+        self.assertFalse(data["stereo"]["available"])
+        self.assertEqual(data["stereo"]["error"], "stereo route not available on this backend")
+        self.assertIsNone(data["eyes"])
+        status, data = self.client.json("GET", "/api/vision/stereo/frame?eye=left")
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "stereo route not available on this backend")
+
+    def test_the_stereo_routes_with_the_backend_down(self):
+        self.sign_in()
+        self.fakes.backend.down = True
+        self.app.backend._cache.clear()
+        data = self.client.json("GET", "/api/vision/stereo")[1]
+        self.assertFalse(data["stereo"]["ok"])
+        self.assertIn("does not answer", data["stereo"]["error"])
+        status, data = self.client.json("GET", "/api/vision/stereo/frame?eye=left")
         self.assertEqual(status, 503)
         self.assertIn("does not answer", data["error"])
 

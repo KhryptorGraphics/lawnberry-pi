@@ -5,6 +5,19 @@ replaces `wifi-halow-admin` (:1337), `gps-admin` (:8088) and `wificommand` (:137
 Tabs: Overview, Network, HaLow, Alta link, GPS / RTK, IMU, Vision, Mower (read-only),
 Services, Devices, System.
 
+The Vision tab shows the Pi Camera (CSI) and the USB stereo camera (a still of each eye, the
+camera service's state, frame age and mean brightness). The stereo routes proxy the backend's
+`GET /api/v2/camera/stereo/status` and `GET /api/v2/camera/stereo/frame?eye=left|right`:
+
+| Panel route (session required) | Answers |
+|---|---|
+| `GET /api/vision/stereo` | `{stereo: {ok, available, data: {state, error, frame_count, width, height, eye_width, last_frame_age_s}}, eyes: {left, right}}`; `eyes` (frame id, age, `fresh`, size, `brightness` 0-255, `dark`) only while the state is `active`, else `null` |
+| `GET /api/vision/stereo/frame?eye=left\|right` | `image/jpeg` with `X-Frame-Eye`, `X-Frame-Id`, `X-Frame-Age-S`, `X-Frame-Width`, `X-Frame-Height`, `X-Frame-Brightness`; 400 for another eye, 503 with the backend's reason (`stereo route not available on this backend` for a 404) |
+
+Brightness is measured by the panel (`pi5panel/jpegstats.py`, standard library: the mean of the
+JPEG's luma DC coefficients, no image library), because a dark room gives black frames and that
+is a scene, not a camera fault.
+
 ## Install
 
     sudo mkdir -p /opt/pi5panel && sudo rsync -a panels/pi5panel/pi5panel /opt/pi5panel/

@@ -5,6 +5,18 @@ const { defineConfig } = require("@playwright/test");
 const external = process.env.PI5PANEL_URL;
 const port = Number(process.env.PI5PANEL_DEV_PORT || 4173);
 
+// Development servers that make the fake backend answer differently, for the stereo
+// camera's other states (the Vision tab must be honest in each).
+const variants = {
+  dark: ["--dark-camera"],
+  failed: ["--stereo-state", "failed"],
+  disabled: ["--stereo-state", "disabled"],
+  missing: ["--no-stereo"],
+  refused: ["--stereo-refuse", "newest frame is 3.4 s old"],
+};
+const variantPorts = Object.fromEntries(Object.keys(variants).map((name, i) => [name, port + 1 + i]));
+process.env.PI5PANEL_VARIANT_PORTS = JSON.stringify(variantPorts);
+
 module.exports = defineConfig({
   testDir: ".",
   testMatch: "*.spec.js",
@@ -27,10 +39,18 @@ module.exports = defineConfig({
   ],
   webServer: external
     ? undefined
-    : {
-        command: `python3 ../devserver.py --port ${port}`,
-        url: `http://127.0.0.1:${port}/api/session`,
-        reuseExistingServer: !process.env.CI,
-        timeout: 30_000,
-      },
+    : [
+        {
+          command: `python3 ../devserver.py --port ${port}`,
+          url: `http://127.0.0.1:${port}/api/session`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 30_000,
+        },
+        ...Object.entries(variants).map(([name, flags]) => ({
+          command: `python3 ../devserver.py --port ${variantPorts[name]} ${flags.map((f) => JSON.stringify(f)).join(" ")}`,
+          url: `http://127.0.0.1:${variantPorts[name]}/api/session`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 30_000,
+        })),
+      ],
 });

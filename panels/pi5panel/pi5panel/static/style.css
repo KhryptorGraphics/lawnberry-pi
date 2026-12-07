@@ -1277,6 +1277,26 @@ tr.dim td {
   color: var(--ink-2);
 }
 
+.stereo-pair {
+  display: grid;
+  gap: 1.25rem 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+
+.stereo-eye {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.stereo-eye h4 {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+
 /* ---------------------------------------------------------------- logs, details */
 
 details {

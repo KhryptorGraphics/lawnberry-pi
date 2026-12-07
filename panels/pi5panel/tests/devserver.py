@@ -6,7 +6,9 @@ machine). The browser tests and anyone looking at the UI use it.
 
 Signed-in state needs the password (default below, development only). The fake backend
 answers like the Pi's captured JSON; `--dark-camera` makes the camera frame black, and
-`--no-detectors` makes the detectors route a 404.
+`--no-detectors` makes the detectors route a 404, `--no-stereo` does the same for the stereo
+camera routes, `--stereo-state failed|disabled|unavailable` makes the camera service report that,
+and `--stereo-refuse TEXT` makes the backend refuse stereo frames with that reason.
 """
 
 import argparse
@@ -33,11 +35,27 @@ def main(argv=None) -> int:
     parser.add_argument("--no-password", action="store_true", help="leave first-run setup open")
     parser.add_argument("--no-detectors", action="store_true")
     parser.add_argument("--dark-camera", action="store_true")
+    parser.add_argument("--no-stereo", action="store_true")
+    parser.add_argument("--stereo-state", choices=("failed", "disabled", "unavailable"))
+    parser.add_argument("--stereo-refuse", metavar="TEXT")
     args = parser.parse_args(argv)
     base = tempfile.mkdtemp(prefix="pi5panel-dev-")
     fakes = Fakes(base)
     if args.no_detectors:
         fakes.backend.statuses["/api/v2/ai/detectors"] = 404
+    if args.no_stereo:
+        for path in ("status", "frame"):
+            fakes.backend.statuses[f"/api/v2/camera/stereo/{path}"] = 404
+    if args.stereo_state == "unavailable":
+        fakes.backend.stereo_status = {"status": "unavailable"}
+    elif args.stereo_state:
+        fakes.backend.stereo_status = {
+            **fakes.backend.stereo_status,
+            "state": args.stereo_state,
+            "error": "/dev/video2 did not open" if args.stereo_state == "failed" else None,
+        }
+    if args.stereo_refuse:
+        fakes.backend.stereo_refusal = args.stereo_refuse
     if args.dark_camera:
         fakes.backend.dark = True
     if not args.no_password:

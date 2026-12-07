@@ -1,14 +1,17 @@
-// Vision: the Pi Camera (CSI) feeding the Alta's NPU, and the two detectors. The Hailo
-// reads the USB stereo camera's left eye, which the backend serves no picture of, so its
-// boxes are drawn on an empty frame of the same size.
+// Vision: the Pi Camera (CSI) feeding the Alta's NPU, the USB stereo camera (a still of each
+// eye and the camera service's state), and the two detectors. The Hailo reads the stereo
+// camera's left eye; its boxes are drawn on an empty frame of the size it analysed.
 
-import { actionButton } from "./api.js";
-import { empty, h, int, liveAge, notice, num, panel, readout, readouts, setIfChanged, status, svg, table } from "./dom.js";
+import { actionButton, api } from "./api.js";
+import { empty, h, int, liveAge, meter, notice, num, panel, readout, readouts, setIfChanged, status, svg, table } from "./dom.js";
 import { npuLabel } from "./labels.js";
 import { ageTag, sectionNotice, viewShell } from "./view.js";
 
 const FRAME_EVERY_MS = 2000;
 const DARK_BELOW = 12; // mean luma of 255 under which a frame is called dark
+const EYES = ["left", "right"];
+const STEREO_FRESH_S = 2; // the backend serves no frame older than this
+const STEREO_MISSING = "Stereo route not available on this backend.";
 
 function percent(confidence) {
   if (typeof confidence !== "number") return "–";
@@ -63,13 +66,54 @@ function detectorCard(entry, title, where) {
   );
 }
 
+// What the camera service says about the stereo camera, as readouts and notices.
+function stereoStatus(section) {
+  if (section.available === false && section.status === 404) {
+    return [notice("info", h("strong", { text: STEREO_MISSING }), " The backend predates GET /api/v2/camera/stereo/status; the tab shows the Pi Camera only.")];
+  }
+  const problem = sectionNotice(section, "Stereo camera status");
+  if (problem) return [problem];
+  const c = section.data || {};
+  const out = [];
+  let state;
+  if (c.state === "active") state = status("ok", "Streaming");
+  else if (c.state === "failed") state = status("fault", "Failed");
+  else if (c.state === "disabled") state = status("unknown", "Disabled");
+  else if (c.state === "unavailable") state = status("warn", "Unknown");
+  else state = status("warn", `State “${c.state}”`);
+  if (c.state === "failed") out.push(notice("fault", h("strong", { text: "Camera not delivering: " }), c.error || "the camera service gives no reason."));
+  else if (c.state === "disabled") out.push(notice("info", "The camera service has the stereo camera switched off in its configuration.", c.error ? ` ${c.error}` : ""));
+  else if (c.state === "unavailable") out.push(notice("warn", "The backend cannot read the camera service, so the stereo camera's state is not known.", c.error ? ` ${c.error}` : ""));
+  else if (c.state !== "active") out.push(notice("warn", `The camera service reports a state this panel does not know (“${c.state}”).`));
+  else if (c.error) out.push(notice("warn", c.error));
+  if (c.state === "active" && typeof c.last_frame_age_s === "number" && c.last_frame_age_s > STEREO_FRESH_S) {
+    out.push(notice("warn", `The camera service's newest frame is ${num(c.last_frame_age_s, 1)} s old: the backend serves none older than ${STEREO_FRESH_S} s, so the pictures below are missing.`));
+  }
+  const size = c.width && c.height ? `${c.width} × ${c.height}` : null;
+  out.unshift(
+    readouts(
+      readout("State", state, null, null, true),
+      readout("Frames", c.frame_count === null || c.frame_count === undefined ? "–" : int(c.frame_count), null, "since the service started"),
+      readout("Newest frame", typeof c.last_frame_age_s === "number" ? num(c.last_frame_age_s, 2) : "–", typeof c.last_frame_age_s === "number" ? "s old" : null),
+      readout("Size", size || "–", null, c.eye_width ? `${c.eye_width} px per eye` : null),
+    ),
+  );
+  return [h("div", { class: "actions" }, ageTag(section)), ...out];
+}
+
 export function visionView() {
-  const shell = viewShell({ title: "Vision", lede: "The Pi Camera (CSI) feeds the Alta's NPU; the USB stereo camera's left eye feeds this Pi's Hailo-8.", every: 1500 });
+  const shell = viewShell({ title: "Vision", lede: "The Pi Camera (CSI) feeds the Alta's NPU; the USB stereo camera feeds this Pi's Hailo-8 (left eye).", every: 1500 });
   let paused = false;
   let frameUrl = null;
   let frameTimer = null;
   let latest = null;
   let frameState = { error: null, meta: null };
+
+  let stereoBusy = false;
+  let stereoPaused = false;
+  let stereoTimer = null;
+  const eyeUrl = { left: null, right: null };
+  const eyes = {};
 
   const camera = h("div");
   const frameBox = h("div", { class: "frame blank" });
@@ -87,10 +131,31 @@ export function visionView() {
   });
   const now = actionButton("Refresh now", { iconName: "refresh", onclick: () => loadFrame() });
 
+  const stereoStatusBox = h("div");
+  const stereoNote = h("p", { class: "frame-caption" });
+  const stereoPause = actionButton("Pause", {
+    iconName: "refresh",
+    onclick: () => {
+      stereoPaused = !stereoPaused;
+      stereoPause.lastChild.textContent = stereoPaused ? "Resume" : "Pause";
+      if (!stereoPaused) loadStereo();
+    },
+  });
+  const stereoNow = actionButton("Refresh now", { iconName: "refresh", onclick: () => loadStereo() });
+  const stereoPair = h("div", { class: "stereo-pair" });
+  for (const eye of EYES) {
+    const frame = h("div", { class: "frame blank" });
+    const caption = h("p", { class: "frame-caption" });
+    const reading = h("div");
+    eyes[eye] = { frame, caption, reading };
+    stereoPair.append(h("figure", { class: "stereo-eye", "data-eye": eye }, h("h4", { text: eye === "left" ? "Left eye" : "Right eye" }), frame, reading, caption));
+  }
+
   shell.el.append(
     panel("Pi Camera (CSI)", "Newest frame, refreshed every two seconds", [now, pause], camera, frameBox, frameCaption),
+    panel("USB stereo camera", "One still of each eye, refreshed every two seconds; the camera service alone opens the camera", [stereoNow, stereoPause], stereoStatusBox, stereoPair, stereoNote),
     detectors,
-    panel("Hailo-8: USB stereo camera, left eye", "No picture of this camera is served; its boxes are drawn on an empty frame of the same size", null, hailoFrame),
+    panel("Hailo-8: USB stereo camera, left eye", "Boxes are drawn on an empty frame of the size the Hailo analysed; the camera's own pictures are in the panel above", null, hailoFrame),
   );
 
   // Mean brightness (0-255) of a downsampled copy of the frame; null when it cannot be read.
@@ -140,6 +205,109 @@ export function visionView() {
     } catch (err) {
       frameState = { error: "The panel does not answer.", meta: null };
       drawFrame();
+    }
+  }
+
+  // ---- the stereo camera
+
+  const headerNumber = (response, name) => {
+    const text = response.headers.get(name);
+    if (text === null || text === "") return null;
+    const value = Number(text);
+    return Number.isFinite(value) ? value : null;
+  };
+
+  function eyeNote(eye, text) {
+    const box = eyes[eye];
+    box.frame.className = "frame blank";
+    box.frame.style.aspectRatio = "4 / 3";
+    box.frame.replaceChildren();
+    box.reading.replaceChildren();
+    box.caption.textContent = text;
+    if (eyeUrl[eye]) URL.revokeObjectURL(eyeUrl[eye]);
+    eyeUrl[eye] = null;
+  }
+
+  function drawEye(eye, blob, response) {
+    const box = eyes[eye];
+    const meta = {
+      id: response.headers.get("X-Frame-Id"),
+      age: headerNumber(response, "X-Frame-Age-S"),
+      brightness: headerNumber(response, "X-Frame-Brightness"),
+      width: headerNumber(response, "X-Frame-Width") || 1280,
+      height: headerNumber(response, "X-Frame-Height") || 960,
+    };
+    const url = URL.createObjectURL(blob);
+    const img = h("img", { alt: `The newest frame from the stereo camera's ${eye} eye`, src: url, width: String(meta.width), height: String(meta.height) });
+    box.frame.className = "frame";
+    box.frame.style.aspectRatio = `${meta.width} / ${meta.height}`;
+    box.frame.replaceChildren(img);
+    if (eyeUrl[eye]) URL.revokeObjectURL(eyeUrl[eye]);
+    eyeUrl[eye] = url;
+    const fresh = meta.age !== null && meta.age <= STEREO_FRESH_S;
+    const dark = meta.brightness !== null && meta.brightness < DARK_BELOW;
+    box.reading.replaceChildren(
+      ...[
+      readouts(
+        readout("Brightness", meta.brightness === null ? "–" : num(meta.brightness, 1), meta.brightness === null ? null : "of 255", null, true),
+        readout("Frame age", meta.age === null ? "–" : num(meta.age, 2), meta.age === null ? null : "s"),
+      ),
+      meta.brightness === null ? null : meter((meta.brightness / 255) * 100, dark ? "warn" : "ok"),
+      ].filter(Boolean),
+    );
+    const parts = [`Frame ${meta.id || "?"}, ${meta.width} × ${meta.height}.`];
+    if (meta.age !== null && !fresh) parts.push(`Stale: ${num(meta.age, 1)} s old, so this is not what the camera sees now.`);
+    if (meta.brightness === null) parts.push("Brightness was not measured: the JPEG is not a kind the panel reads.");
+    else if (dark && fresh) parts.push("The frame is fresh and dark: a dark scene reads near 0: not a camera fault (night, or a covered lens).");
+    else if (dark) parts.push("The frame is dark.");
+    box.caption.textContent = parts.join(" ");
+  }
+
+  async function loadEye(eye) {
+    try {
+      const response = await fetch(`/api/vision/stereo/frame?eye=${eye}`, { cache: "no-store" });
+      if (!response.ok) {
+        let message = `The panel answered ${response.status}.`;
+        try {
+          message = (await response.json()).error || message;
+        } catch (err) {
+          // keep the status text
+        }
+        eyeNote(eye, `No picture: ${message}`);
+        return;
+      }
+      drawEye(eye, await response.blob(), response);
+    } catch (err) {
+      eyeNote(eye, "No picture: the panel does not answer.");
+    }
+  }
+
+  async function loadStereo() {
+    if (stereoBusy) return;
+    stereoBusy = true;
+    try {
+      let data;
+      try {
+        data = await api("/api/vision/stereo");
+      } catch (err) {
+        setIfChanged(stereoStatusBox, { panel: err.message }, () => [notice("fault", err.message)]);
+        for (const eye of EYES) eyeNote(eye, "No picture: the panel does not answer.");
+        stereoNote.textContent = "";
+        return;
+      }
+      const section = data.stereo;
+      setIfChanged(stereoStatusBox, section, () => stereoStatus(section));
+      const state = section.ok && section.data ? section.data.state : null;
+      if (state !== "active") {
+        const why = section.available === false && section.status === 404 ? STEREO_MISSING : !section.ok ? "the backend gives no stereo status." : state === "failed" ? `the camera is not delivering${section.data.error ? `: ${section.data.error}` : ""}.` : state === "disabled" ? "the stereo camera is disabled." : "the camera service's state is not known.";
+        for (const eye of EYES) eyeNote(eye, `No picture: ${why}`);
+        stereoNote.textContent = "";
+        return;
+      }
+      await Promise.all(EYES.map((eye) => loadEye(eye)));
+      stereoNote.textContent = "Each picture is one JPEG of that eye at the camera's own size, scaled to fit. Brightness is the mean luma the panel measured in that very frame.";
+    } finally {
+      stereoBusy = false;
     }
   }
 
@@ -231,13 +399,21 @@ export function visionView() {
     if (!paused && !document.hidden && shell.el.isConnected) loadFrame();
     else if (!shell.el.isConnected) clearInterval(frameTimer);
   }, FRAME_EVERY_MS);
+  for (const eye of EYES) eyeNote(eye, "Waiting for the first frame…");
+  loadStereo();
+  stereoTimer = setInterval(() => {
+    if (!stereoPaused && !document.hidden && shell.el.isConnected) loadStereo();
+    else if (!shell.el.isConnected) clearInterval(stereoTimer);
+  }, FRAME_EVERY_MS);
 
   return {
     ...shell,
     update,
     destroy() {
       clearInterval(frameTimer);
+      clearInterval(stereoTimer);
       if (frameUrl) URL.revokeObjectURL(frameUrl);
+      for (const eye of EYES) if (eyeUrl[eye]) URL.revokeObjectURL(eyeUrl[eye]);
     },
   };
 }

@@ -18,6 +18,21 @@ from typing import Any, NamedTuple
 
 DEFAULT_URL = "http://127.0.0.1:8081"
 MAX_REPLY_BYTES = 4 * 1024 * 1024
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+class RawReply(NamedTuple):
+    """An answer that is not JSON (a camera frame): the bytes and the headers that describe them."""
+
+    status: int | None  # HTTP status; None when nothing answered
+    body: bytes
+    headers: dict[str, str]  # lower-case names
+    error: str  # "" for a 2xx answer, else what went wrong in one sentence
+    fetched_at: float
+
+    @property
+    def ok(self) -> bool:
+        return self.status is not None and 200 <= self.status < 300
 
 
 class Reply(NamedTuple):
@@ -48,10 +63,28 @@ def urllib_fetch(method: str, url: str, body: bytes | None, timeout: float) -> t
         raise OSError(getattr(reason, "strerror", None) or str(reason)) from None
 
 
+def urllib_fetch_raw(url: str, timeout: float) -> tuple[int, dict[str, str], bytes]:
+    """(status, lower-case headers, body) of a GET for an image; OSError when nothing answers."""
+    request = urllib.request.Request(url, method="GET")
+    request.add_header("Accept", "image/jpeg, application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            headers = {k.lower(): v for k, v in response.headers.items()}
+            return response.status, headers, response.read(MAX_IMAGE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            headers = {k.lower(): v for k, v in exc.headers.items()}
+            return exc.code, headers, exc.read(MAX_REPLY_BYTES + 1)
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        raise OSError(getattr(reason, "strerror", None) or str(reason)) from None
+
+
 def _detail(data: Any) -> str:
-    """FastAPI puts its message in `detail`: a string, or a list of validation errors."""
+    """FastAPI puts its message in `detail`: a string, or a list of validation errors. The
+    camera routes explain a refusal in `reason`."""
     if isinstance(data, dict):
-        detail = data.get("detail", data.get("error"))
+        detail = data.get("detail", data.get("reason", data.get("error")))
         if isinstance(detail, str):
             return detail
         if isinstance(detail, list):
@@ -67,16 +100,19 @@ class Backend:
         *,
         timeout: float = 4.0,
         fetch: Callable[[str, str, bytes | None, float], tuple[int, bytes]] = urllib_fetch,
+        fetch_raw: Callable[[str, float], tuple[int, dict[str, str], bytes]] = urllib_fetch_raw,
         wall: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
     ):
         self.base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._fetch = fetch
+        self._fetch_raw = fetch_raw
         self._wall = wall
         self._monotonic = monotonic
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, Reply]] = {}
+        self._raw_cache: dict[str, tuple[float, RawReply]] = {}
 
     def _request(self, method: str, path: str, payload: Any = None) -> Reply:
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -119,10 +155,57 @@ class Backend:
             self._cache[path] = (self._monotonic(), reply)
         return reply
 
+    def get_image(self, path: str, *, max_age: float = 1.0) -> RawReply:
+        """GET a path that answers with bytes (a camera frame). A refusal carries the backend's
+        own words from its JSON body, the same way `get` does."""
+        now = self._monotonic()
+        with self._lock:
+            cached = self._raw_cache.get(path)
+        if cached is not None and now - cached[0] < max_age:
+            return cached[1]
+        reply = self._request_raw(path)
+        with self._lock:
+            self._raw_cache[path] = (self._monotonic(), reply)
+        return reply
+
+    def _request_raw(self, path: str) -> RawReply:
+        try:
+            status, headers, raw = self._fetch_raw(self.base_url + path, self._timeout)
+        except (OSError, ValueError) as exc:
+            return RawReply(
+                None,
+                b"",
+                {},
+                f"The LawnBerry backend does not answer at {self.base_url} ({exc}).",
+                self._wall(),
+            )
+        if 200 <= status < 300:
+            if len(raw) > MAX_IMAGE_BYTES:
+                return RawReply(
+                    status,
+                    b"",
+                    headers,
+                    f"The backend's answer to {path} is too large.",
+                    self._wall(),
+                )
+            return RawReply(status, raw, headers, "", self._wall())
+        try:
+            detail = _detail(json.loads(raw)) if raw else ""
+        except ValueError:
+            detail = ""
+        return RawReply(
+            status,
+            b"",
+            headers,
+            f"The backend answered {path} with {status}: {detail or f'HTTP {status}'}",
+            self._wall(),
+        )
+
     def post(self, path: str, payload: Any) -> Reply:
         reply = self._request("POST", path, payload)
         with self._lock:
             self._cache.clear()  # what was read before the change is stale now
+            self._raw_cache.clear()
         return reply
 
 
