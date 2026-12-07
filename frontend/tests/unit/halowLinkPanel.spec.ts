@@ -56,15 +56,16 @@ describe('HalowLinkPanel', () => {
   })
 
   it('runs one check, reports its result and asks the page to re-read the status', async () => {
-    const pending = Promise.withResolvers<unknown>()
-    vi.mocked(api.checkHalowLink).mockReturnValue(pending.promise)
+    // Executor form on purpose: the Node that CI's build-ui job runs has no Promise.withResolvers.
+    let answer!: (body: unknown) => void
+    vi.mocked(api.checkHalowLink).mockReturnValue(new Promise((resolve) => (answer = resolve)))
     const wrapper = mountPanel(piStatus())
     const button = wrapper.get('[data-testid="halow-check"]')
     await button.trigger('click')
     // A check takes seconds over the radio: the button says so and cannot be pressed twice.
     expect(button.attributes('disabled')).toBeDefined()
     expect(button.text()).toBe('Checking...')
-    pending.resolve({ state: 'degraded', last_error: 'probe over halow0 unanswered' })
+    answer({ state: 'degraded', last_error: 'probe over halow0 unanswered' })
     await flushPromises()
     expect(api.checkHalowLink).toHaveBeenCalledTimes(1)
     const message = wrapper.get('[data-testid="halow-check-message"]')
