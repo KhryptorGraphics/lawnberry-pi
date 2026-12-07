@@ -1,20 +1,31 @@
 [Unit]
-Description=NTRIP RTCM3 corrections -> GNSS receiver UART (str2str)
+Description=RTCM3 corrections (own base over TCP, or NTRIP caster) -> GNSS receiver UART (str2str)
 After=network-online.target gpsd.service rtk-gps-bridge.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 EnvironmentFile=/etc/default/rtk-ntrip
-# GGA uplink every 60 s from the configured position; 30 s reconnect so we
-# never trip rtk2go's anti-hammering block. The GGA interval must stay longer than
-# the -s timeout: str2str counts its own GGA writes as activity, so with a GGA every
-# 10 s a caster that stopped sending was never noticed (2026-12-04: 15 min at 0 bps,
-# reproduced against a silent caster stand-in). At 60 s a stall reconnects within 60 s.
-ExecStart=/bin/sh -c 'exec /usr/bin/str2str \
-  -in "ntrip://${NTRIP_USER}:${NTRIP_PASS}@${NTRIP_CASTER}:${NTRIP_PORT}/${NTRIP_MOUNT}" \
-  -out tcpcli://127.0.0.1:5016 \
-  -p ${RTK_LAT} ${RTK_LON} ${RTK_HGT} -n 60000 -s 30000 -r 30000'
+# RTK_BASE_ADDR in /etc/default/rtk-ntrip chooses the source:
+#   set    the project's own base (owner ruling R30): raw RTCM3 from
+#          tcp://RTK_BASE_ADDR:RTK_BASE_PORT (5017 when empty), served by str2str on the base
+#   empty  the NTRIP caster: NTRIP_CASTER, NTRIP_PORT, NTRIP_MOUNT, NTRIP_USER, NTRIP_PASS
+# "$$" leaves every expansion to the shell, inside double quotes, so a value is never parsed as
+# shell syntax.
+# Own base: nothing is written to it, so the 10 s timeout alone notices a base that went silent;
+# it is on the LAN, so a silent or restarted base is tried again after 5 s.
+# NTRIP: GGA uplink every 60 s from the configured position; 30 s reconnect so we never trip
+# rtk2go's anti-hammering block. The GGA interval must stay longer than the -s timeout: str2str
+# counts its own GGA writes as activity, so with a GGA every 10 s a caster that stopped sending
+# was never noticed (2026-12-04: 15 min at 0 bps). At 60 s a stall reconnects within 60 s.
+ExecStart=/bin/sh -c 'if [ -n "$${RTK_BASE_ADDR}" ]; then \
+    exec /usr/bin/str2str -in "tcpcli://$${RTK_BASE_ADDR}:$${RTK_BASE_PORT:-5017}" \
+      -out tcpcli://127.0.0.1:5016 -s 10000 -r 5000; \
+  fi; \
+  exec /usr/bin/str2str \
+    -in "ntrip://$${NTRIP_USER}:$${NTRIP_PASS}@$${NTRIP_CASTER}:$${NTRIP_PORT}/$${NTRIP_MOUNT}" \
+    -out tcpcli://127.0.0.1:5016 \
+    -p "$${RTK_LAT}" "$${RTK_LON}" "$${RTK_HGT}" -n 60000 -s 30000 -r 30000'
 Restart=always
 RestartSec=30
 

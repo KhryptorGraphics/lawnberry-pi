@@ -12,6 +12,8 @@
 #   sudo bash systemd/install_services.sh                  # account = $SUDO_USER, root = this checkout
 #   sudo bash systemd/install_services.sh --user kp --operator-credential-file /root/cred
 #   bash systemd/install_services.sh --dry-run             # print the rendered units, write nothing
+#   sudo bash systemd/install_services.sh --role rtk-rover # the RTK rover units on the Pi 5;
+#   sudo bash systemd/install_services.sh --role rtk-base  # the RTK base on the Orange Pi (run_role)
 #
 # Operator auth is OFF in the shipped backend unit (OPERATOR_AUTH_REQUIRED=0; turning it on is owner
 # decision D-15, open). While the effective value (<root>/.env overrides the unit) is not 1, the
@@ -123,6 +125,7 @@ DESTDIR=""
 CRED_FILE=""
 ROTATE=0
 DRY_RUN=0
+ROLE=default
 
 usage() {
   cat <<'EOF'
@@ -149,6 +152,12 @@ file and install them.
   --destdir DIR      stage the system files (/etc/systemd, /usr/local/sbin) under DIR; no
                      systemctl, no root needed. For packaging and tests.
   --dry-run          print the rendered units and every action, write nothing, need no root
+  --role ROLE        what to install: default (the LawnBerry units on the Pi; everything else
+                     in this text), rtk-base (the RTK base station on the Orange Pi, from
+                     systemd/rtk-base/) or rtk-rover (the receiver bridge and correction feed on
+                     the Pi 5, from systemd/rtk-rover/). The two RTK roles take no --user,
+                     --group, --root or credential option and read or write no LawnBerry unit,
+                     checkout or <root>/.env.
   -h, --help         this text
 
 Operator auth is off in the shipped backend unit (OPERATOR_AUTH_REQUIRED=0, owner decision D-15
@@ -173,6 +182,16 @@ again after changing scripts/renew_certificates.sh or scripts/halow_*.sh.
 Never installed: halow-link-watch.{service,timer} and 10-watchdog.conf (owner rule 2026-11-08:
 a HaLow board is recovered by a cold power cycle only; no hardware watchdog, D3) and
 lawnberry-controller-agent.service (it runs on the backup controller, not on the Pi).
+
+--role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
+that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env and
+lan.nft when they do not exist yet (netpanel rewrites both from /etc/rtk-base/stream.json). It
+enables nothing: the base may start only once its receiver holds a verified position
+(docs/runbooks/rtk-base.md). --role rtk-rover installs rtk-gps-bridge.service,
+rtk-corrections.service, /etc/default/gpsd, the backend's gps-bridge drop-in and
+/etc/default/rtk-ntrip when it does not exist yet (it holds the caster login and the rover's
+position), and enables rtk-gps-bridge and rtk-corrections.
+
 Exit status: 0 ok, 1 error, 2 usage (including a --root that is a system directory or not a
 LawnBerry checkout), 3 refused (credential or secret policy). With --dry-run the status is what
 a real run would return.
@@ -192,13 +211,13 @@ usage_error() {
 
 while (($#)); do
   case "$1" in
-    --user | --group | --root | --operator-credential-file | --destdir)
+    --user | --group | --root | --operator-credential-file | --destdir | --role)
       (($# >= 2)) || usage_error "$1 needs a value"
       opt="$1"
       val="$2"
       shift 2
       ;;
-    --user=* | --group=* | --root=* | --operator-credential-file=* | --destdir=*)
+    --user=* | --group=* | --root=* | --operator-credential-file=* | --destdir=* | --role=*)
       opt="${1%%=*}"
       val="${1#*=}"
       shift
@@ -225,8 +244,146 @@ while (($#)); do
     --root) LB_ROOT="$val" ;;
     --operator-credential-file) CRED_FILE="$val" ;;
     --destdir) DESTDIR="$val" ;;
+    --role) ROLE="$val" ;;
   esac
 done
+
+case "$ROLE" in
+  default | rtk-base | rtk-rover) ;;
+  *) usage_error "--role must be default, rtk-base or rtk-rover (got: '$ROLE')" ;;
+esac
+
+normalize_destdir() { # strip trailing slashes; DESTDIR must be absolute and not / itself
+  [[ -n "$DESTDIR" ]] || return 0
+  while [[ "$DESTDIR" != "/" && "$DESTDIR" == */ ]]; do DESTDIR="${DESTDIR%/}"; done
+  [[ "$DESTDIR" == /* && "$DESTDIR" != "/" ]] || die "--destdir '$DESTDIR' must be an absolute path"
+}
+
+# ---------------------------------------------------------------------------------------
+# --role rtk-base | rtk-rover: the RTK units and the files they read. The base runs on the
+# Orange Pi with the LC29H(BS) (systemd/rtk-base/); the receiver bridge and the correction feed
+# run on the Pi 5 (systemd/rtk-rover/). None of them is a template or knows the service account,
+# the checkout or <root>/.env, so this path reads none of those and installs, enables or removes
+# no lawnberry unit. Each file is "<source in this repository>:<destination>:<mode>", plus ":keep"
+# for a file that holds this machine's settings and is never replaced once it exists: the
+# rover's caster login and position, and the base's stream outputs and firewall rules (netpanel
+# rewrites those two from /etc/rtk-base/stream.json).
+# ---------------------------------------------------------------------------------------
+run_role() {
+  local files=() dirs=() enable=() owner=() entry src dest mode keep dir
+  case "$ROLE" in
+    rtk-base)
+      dirs=("/etc/rtk-base:0700")
+      files=(
+        "systemd/rtk-base/rtk-base.service:/etc/systemd/system/rtk-base.service:0644"
+        "systemd/rtk-base/rtk-base-configure:/usr/local/sbin/rtk-base-configure:0755"
+        "systemd/rtk-base/str2str.env:/etc/rtk-base/str2str.env:0600:keep"
+        "systemd/rtk-base/lan.nft:/etc/rtk-base/lan.nft:0600:keep"
+        "systemd/rtk-base/99-lawnberry-rtk-usb.rules:/etc/udev/rules.d/99-lawnberry-rtk-usb.rules:0644"
+      )
+      ;;
+    rtk-rover)
+      files=(
+        "systemd/rtk-rover/rtk-gps-bridge.service:/etc/systemd/system/rtk-gps-bridge.service:0644"
+        "systemd/rtk-rover/rtk-corrections.service:/etc/systemd/system/rtk-corrections.service:0644"
+        "systemd/rtk-rover/lawnberry-backend-gps-bridge.conf:/etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf:0644"
+        "systemd/rtk-rover/gpsd.default:/etc/default/gpsd:0644"
+        "systemd/rtk-rover/rtk-ntrip.example:/etc/default/rtk-ntrip:0600:keep"
+      )
+      enable=(rtk-gps-bridge.service rtk-corrections.service)
+      ;;
+  esac
+  for entry in "${files[@]}"; do # a missing source stops the run before anything is written
+    [[ -f "$REPO_DIR/${entry%%:*}" ]] || die "${entry%%:*} is listed for --role $ROLE but is not in $REPO_DIR"
+  done
+
+  if ((DRY_RUN)); then
+    echo "=== install_services.sh --role $ROLE --dry-run: nothing is written ==="
+    echo "system files    : ${DESTDIR:-/}"
+    echo
+    for entry in "${dirs[@]}"; do
+      dir="$DESTDIR${entry%%:*}"
+      [[ -d "$dir" ]] || echo "################ would create $dir (${entry##*:} root:root)"
+    done
+    for entry in "${files[@]}"; do
+      IFS=: read -r src dest mode keep <<<"$entry"
+      dest="$DESTDIR$dest"
+      if [[ -n "$keep" && -e "$dest" ]]; then
+        echo "################ would keep $dest: it exists and holds this machine's settings"
+      elif [[ "$mode" == 0755 ]]; then
+        echo "################ would install $dest ($mode root:root) from $src"
+      else
+        echo "################ $dest ($mode root:root) from $src"
+        cat "$REPO_DIR/$src"
+        echo
+      fi
+    done
+    if [[ -z "$DESTDIR" ]]; then
+      if [[ "$ROLE" == rtk-base ]]; then echo "################ would run: udevadm control --reload-rules"; fi
+      echo "################ would run: systemctl daemon-reload"
+      if ((${#enable[@]})); then echo "################ would run: systemctl enable ${enable[*]}"; fi
+    fi
+    echo
+    echo "dry-run result: a real run would SUCCEED"
+    return 0
+  fi
+
+  if [[ -z "$DESTDIR" ]] && ((EUID != 0)); then
+    die "this script must be run as root (use sudo), or use --dry-run / --destdir"
+  fi
+  if ((EUID == 0)); then owner=(-o root -g root); fi
+  echo "Installing the $ROLE files${DESTDIR:+ (staged in $DESTDIR)}..."
+  for entry in "${dirs[@]}"; do
+    dir="$DESTDIR${entry%%:*}"
+    [[ -d "$dir" ]] || install -d -m "${entry##*:}" "${owner[@]}" "$dir"
+  done
+  for entry in "${files[@]}"; do
+    IFS=: read -r src dest mode keep <<<"$entry"
+    dest="$DESTDIR$dest"
+    if [[ -n "$keep" && -e "$dest" ]]; then
+      echo "Keeping $dest: it exists and holds this machine's settings."
+      continue
+    fi
+    mkdir -p "$(dirname "$dest")"
+    install -m "$mode" "${owner[@]}" "$REPO_DIR/$src" "$dest"
+  done
+  if [[ -n "$DESTDIR" ]]; then
+    echo "DESTDIR set: not running systemctl or udevadm; nothing was enabled."
+    return 0
+  fi
+  if [[ "$ROLE" == rtk-base ]]; then udevadm control --reload-rules; fi
+  systemctl daemon-reload
+  if ((${#enable[@]})); then systemctl enable "${enable[@]}"; fi
+
+  if [[ "$ROLE" == rtk-base ]]; then
+    cat <<'EOF'
+
+RTK base files installed. rtk-base.service was neither enabled nor started: it may start only
+once the receiver holds a verified position (survey, lock, cold power cycle, verify; see
+docs/runbooks/rtk-base.md). Then:
+  sudo systemctl enable --now rtk-base
+A running base reads a changed unit, str2str.env or lan.nft at its next start:
+  sudo systemctl restart rtk-base
+EOF
+  else
+    cat <<'EOF'
+
+RTK rover units installed and enabled (not started). Fill in /etc/default/rtk-ntrip (the caster
+login and the rover's position, or RTK_BASE_ADDR for the own base), then:
+  sudo systemctl restart rtk-gps-bridge rtk-corrections gpsd
+The backend reads the bridge's feed (gps-bridge.conf) from its next start.
+EOF
+  fi
+}
+
+if [[ "$ROLE" != default ]]; then
+  if [[ -n "$LB_USER$LB_GROUP$LB_ROOT$CRED_FILE" ]] || ((ROTATE)); then
+    usage_error "--role $ROLE takes no --user, --group, --root, --operator-credential-file or --rotate-auth-secret: it installs no LawnBerry unit and reads no account, checkout or <root>/.env"
+  fi
+  normalize_destdir
+  run_role
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------------------
 # resolve and validate what gets substituted
@@ -289,11 +446,7 @@ resolve_root() {
   LB_ROOT="$real"
 }
 resolve_root
-
-if [[ -n "$DESTDIR" ]]; then
-  while [[ "$DESTDIR" != "/" && "$DESTDIR" == */ ]]; do DESTDIR="${DESTDIR%/}"; done
-  [[ "$DESTDIR" == /* && "$DESTDIR" != "/" ]] || die "--destdir '$DESTDIR' must be an absolute path"
-fi
+normalize_destdir
 
 if [[ -z "$LB_USER" ]]; then
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then

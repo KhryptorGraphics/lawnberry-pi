@@ -1,4 +1,7 @@
 #!/usr/sbin/nft -f
+# Default for a base without netpanel: TCP 5017 for the rover on the LAN (wlan0) and HaLow
+# (br-ap), nobody else. On the Orange Pi, netpanel rewrites this file from
+# /etc/rtk-base/stream.json together with str2str.env.
 
 destroy table inet lawnberry_rtk
 table inet lawnberry_rtk {
@@ -6,6 +9,7 @@ table inet lawnberry_rtk {
         type filter hook input priority -5; policy accept;
 
         iifname "lo" tcp dport 5017 accept
+        iifname { "br-ap", "wlan0" } ip saddr 192.168.1.0/24 tcp dport 5017 accept
         tcp dport 5017 drop
     }
 }

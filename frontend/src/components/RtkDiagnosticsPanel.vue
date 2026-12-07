@@ -58,6 +58,8 @@
         </template>
       </div>
 
+      <RtkBaseCard :auto-refresh="autoRefresh" :refresh-key="refreshKey" />
+
       <div class="card" :class="{ 'card--stale': isStale || !!error }">
         <div class="card-title">GPS fix</div>
         <p v-if="!gps" class="note">Not reported.</p>
@@ -103,6 +105,7 @@ import { useApiService } from '@/services/api'
 import { failureMessage } from '@/utils/apiError'
 import { formatAge } from '@/utils/freshness'
 import type { NtripStats, RtkGpsBlock, RtkHardwareBlock, RtkDiagnosticsResponse } from '@/types/rtk'
+import RtkBaseCard from '@/components/RtkBaseCard.vue'
 
 const api = useApiService()
 const ntrip = ref<NtripStats | null>(null)
@@ -110,6 +113,7 @@ const gps = ref<RtkGpsBlock | null>(null)
 const nmea = ref<Record<string, string> | null>(null)
 const hardware = ref<RtkHardwareBlock | null>(null)
 const autoRefresh = ref(true)
+const refreshKey = ref(0) // bumped by Refresh: the base card reads its own route
 let timer: ReturnType<typeof setInterval> | null = null
 
 // A failed read keeps the last good numbers on screen, marked by how old they are,
@@ -172,7 +176,7 @@ function correctionAge(n: NtripStats) {
   return `${Number(n.last_forward_age_s).toFixed(1)} s ago`
 }
 
-function refreshNow() { load() }
+function refreshNow() { load(); refreshKey.value++ }
 
 onMounted(() => {
   load()
