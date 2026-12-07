@@ -1,0 +1,23 @@
+# /etc/wpa_supplicant/wpa_supplicant-halow0.conf on the Pi 5 (root, mode 0600), read by
+# wpa_supplicant@halow0.service. Source of truth for everything but the passphrase: the live file
+# as of 2026-12-07, which was written by wifi-halow-admin and has ONE network block.
+#
+# The link key is NOT in git. Replace <redacted> with the access point's SAE passphrase (the same
+# value as "passphrase" in the Orange Pi's /etc/netpanel/ap/halow0.json). See docs/secret-scanning.md.
+#
+# Earlier revisions carried a second block for the retired Pi Zero access point (SSID giggahalow)
+# and a scan_freq pin; both are gone. To pin the scan, add "scan_freq=<frequency in MHz>" inside
+# the network block with the value HALOW_SCAN_FREQ in /etc/default/halow-routing names.
+ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev
+update_config=0
+country=US
+sae_pwe=2
+
+network={
+    ssid="orangepi4pro-halow0"
+    proto=RSN
+    pairwise=CCMP
+    key_mgmt=SAE
+    sae_password=<redacted>
+    ieee80211w=2
+}

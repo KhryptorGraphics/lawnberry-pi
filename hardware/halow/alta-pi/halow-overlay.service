@@ -1,18 +1,18 @@
 [Unit]
-Description=Apply the Heltec HT-HC01P HaLow HAT overlay (Libre Alta header, MM6108 on spicc1)
-# The overlay creates spi1.0; udev then loads morse once with /etc/modprobe.d/morse.conf.
-# Applied once per boot only: never re-apply or reload morse live, it can wedge the radio.
+Description=Apply the Seeed WM1302 HaLow HAT overlay (Libre Alta header, MM6108 on spicc1)
+# The overlay creates spi1.0; udev then loads morse (DKMS morse-alta 2.2.2) with
+# /etc/modprobe.d/morse.conf. Source: /usr/local/lib/halow/halow-wm1302.dts.
 DefaultDependencies=no
 After=sys-kernel-config.mount systemd-modules-load.service
 Wants=sys-kernel-config.mount
 Before=network-pre.target
-ConditionPathExists=/usr/local/lib/halow/halow-hc01p.dtbo
+ConditionPathExists=/usr/local/lib/halow/halow-wm1302.dtbo
 ConditionPathExists=!/sys/kernel/config/device-tree/overlays/halow
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'mkdir /sys/kernel/config/device-tree/overlays/halow && cat /usr/local/lib/halow/halow-hc01p.dtbo > /sys/kernel/config/device-tree/overlays/halow/dtbo && cat /sys/kernel/config/device-tree/overlays/halow/status'
+ExecStart=/bin/sh -c 'mkdir /sys/kernel/config/device-tree/overlays/halow && cat /usr/local/lib/halow/halow-wm1302.dtbo > /sys/kernel/config/device-tree/overlays/halow/dtbo && cat /sys/kernel/config/device-tree/overlays/halow/status'
 
 [Install]
 WantedBy=sysinit.target

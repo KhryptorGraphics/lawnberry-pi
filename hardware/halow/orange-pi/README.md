@@ -1,5 +1,9 @@
 # Orange Pi 4 Pro Heltec HT-HC01P V2 staging
 
+> **Superseded 2026-12-07.** The Orange Pi now carries a Seeed WM1302 HAT and is the HaLow access
+> point of the network; the live configuration is in [`ap/`](ap/README.md). This file records the
+> first staging, with the Heltec HC01P V2 card.
+
 `install-morse.sh` builds and installs only the kernel driver/firmware slice. It
 must run as root on the Orange Pi 4 Pro with kernel `6.6.98-vendor-sun60iw2`.
 It does **not** enable an SPI overlay, load Morse, start hostapd, or change

@@ -57,6 +57,16 @@ INSTALL_UNITS=(
 #    the hardware watchdog, is never installed either. Install them by hand only if that rule changes.
 #  - lawnberry-controller-agent.service: runs on the Libre Alta backup controller, not on the Pi
 #    (docs/controller-link-setup.md).
+# Unit files in the subdirectories of this directory (halow-pi5/, rtk-base/, rtk-rover/,
+# controller-link/) are source-of-truth copies of what runs on a board, never rendered or installed
+# by this script, and the lists below and the check on them cover only the files directly in this
+# directory. They are, with the reason each is not installed here:
+#  - halow-pi5/halow-bringup.service, halow-preferred-scan.{service,timer}: installed on the Pi 5 by
+#    hand when the HaLow card was set up (bringup loads the driver after a health preflight); they
+#    are not repo-owned units on the Pi 5 and the preferred-scan timer is a retired Pi Zero
+#    fallback helper. Their files and the networkd drop-ins are the record, not an install set.
+#  - the Orange Pi's netpanel-*.service and the Alta's halow-client/halow-watchdog/halow-overlay
+#    (hardware/halow/): other boards, other installers (panels/netpanel, hardware/halow/alta-pi).
 NOT_INSTALLED_UNITS=(
   halow-link-watch.service
   halow-link-watch.timer

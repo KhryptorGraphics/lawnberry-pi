@@ -82,18 +82,14 @@ This goal supersedes the prior narrow focus on the Alta wedge root-cause investi
 
 ## Current state (2026-12-07)
 
-- **Access point:** the Orange Pi 4 Pro (`192.168.1.61`): `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28, SAE, bridged into `br-ap`; NetPanel's relay gives the stations house-LAN leases. The Pi Zero 2 W access point (AP1, `giggahalow`) is retired; nothing answers `10.41.254.1`.
-- **Stations:** the Pi 5 (`halow0` `192.168.1.184/24`) and the Libre Alta (`halow0` `192.168.1.93/24`), both associated to BSSID `a8:dd:9f:4d:c6:b1`. From the Pi 5, `ping -I halow0 -c 3 192.168.1.61`: 3 of 3 answered, 4.0-4.9 ms.
-- **Monitoring:** the backend's link check is a ping bound to `halow0`, because both stations also reach the LAN over Wi-Fi (`docs/halow-topology.md`).
-- The 2026-10-29 state below describes the retired topology.
+The network this goal was written for no longer exists; the Track A/B items below refer to it and
+are kept as the record of that goal.
 
-### State on 2026-10-29 (superseded)
-
--   **Track A:** Not started. 12 dBi antennas purchased; A0 hardware validation gate pending (confirm 915 MHz band, connector types, omni pattern, FCC cap).
--   **Track B:** Blocked. Serial adapter ordered/pending. AP-side wedge anatomy documented (item e resolved in `GOAL-halow-uplink.md`). Items (a)–(d) open.
--   **AP1 status:** Up at `192.168.1.235`, `wlh0` broadcasting SSID `giggahalow` on channel 24 (914 MHz, S1G). Association state must be checked via `iw dev wlh0 station dump` or `hostapd_cli_s1g -p /var/run/hostapd_s1g -i wlh0 all_sta` (not `iw dev wlh0 link`). Debugfs morse tables found under whichever phy index the HaLow device enumerated as — discover with `ls /sys/kernel/debug/ieee80211/*/morse/`.
--   **Board1 status:** Static IP `192.168.50.20` on `halow0`; must be re-addressed to `10.41.x.x` before Track A tests. Watchdog timer installation status unknown — verify with `systemctl list-timers 'halow-*'`.
--   **Alta status:** Wedged/unreachable. Requires bench power cycle with serial console.
+-   **Access point:** the **Orange Pi 4 Pro** (`192.168.1.61`): `hostapd_s1g` on `halow0`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28 (5640 MHz as the stations see it), WPA3-SAE, bridged into the house LAN (`br-ap`) with its DHCP relay. Source: `../orange-pi/ap/`.
+-   **Stations:** the **Pi 5** (`halow0`, lease `192.168.1.184`; `../../../systemd/halow-pi5/`) and the **Libre Alta** (`halow0`, lease `192.168.1.93`; `halow-client`, `halow-watchdog` and `halow-overlay` in this directory). The AP's station dump lists exactly those two MACs. Pi 5 to Alta through the AP: 0 % loss, 7.6 ms (3 pings, 2026-12-07).
+-   **Retired:** the Pi Zero 2 W access point (AP1, `giggahalow`, `10.41.254.1`, OpenWrt with relayd) and the Orange Pi's former NAT access point (`192.168.50.0/24`). Nothing answers on those addresses; the static `10.41.254.x` and `192.168.77.1` addresses on the Pi 5's `halow0` were removed on 2026-12-07.
+-   **Radio setup differs from Track A's:** the Alta's card is a Seeed WM1302 HAT with a Wio-WM6108 (not the Heltec HT-HC01P); see the README's "State on 2026-12-07".
+-   **Not re-measured:** Track A (antennas, TX power) and Track B (wedge anatomy) have no results on the new access point.
 
 ---
 

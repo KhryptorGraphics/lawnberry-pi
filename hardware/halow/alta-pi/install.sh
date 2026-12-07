@@ -44,8 +44,8 @@ command -v "$CC" >/dev/null 2>&1 || { echo "ERROR: compiler $CC not found"; exit
 
 [ -d "$KBUILD" ] || { echo "no kernel build tree for $KVER"; exit 1; }
 
-for f in spi-meson-spicc-fast.c Makefile halow-hc01p.dts \
-         halow-overlay.service morse-debug.conf morse-spi.c morse-hw.c; do
+for f in spi-meson-spicc-fast.c Makefile halow-wm1302.dts \
+         halow-overlay.service morse.conf morse-spi.c morse-hw.c; do
   [ -f "$SRC/$f" ] || { echo "ERROR: missing $SRC/$f"; exit 1; }
 done
 
@@ -56,8 +56,8 @@ make -C "$KBUILD" M="$SRC" CC="$CC" modules
 install -m644 "$SRC/spi-meson-spicc-fast.ko" "/lib/modules/$KVER/updates/spi/spi-meson-spicc-fast.ko"
 
 echo "== overlay"
-dtc -@ -q -I dts -O dtb -o "$SRC/halow-hc01p.dtbo" "$SRC/halow-hc01p.dts"
-install -m644 "$SRC/halow-hc01p.dtbo" /usr/local/lib/halow/halow-hc01p.dtbo
+dtc -@ -q -I dts -O dtb -o "$SRC/halow-wm1302.dtbo" "$SRC/halow-wm1302.dts"
+install -m644 "$SRC/halow-wm1302.dtbo" /usr/local/lib/halow/halow-wm1302.dtbo
 
 echo "== morse module"
 MORSEDIR=${MORSE_SRC:-}
@@ -113,7 +113,7 @@ fi
 echo "== boot artifacts"
 install -m644 "$SRC/halow-overlay.service" /etc/systemd/system/halow-overlay.service
 systemctl enable halow-overlay.service
-install -m644 "$SRC/morse-debug.conf" /etc/modprobe.d/morse-debug.conf
+install -m644 "$SRC/morse.conf" /etc/modprobe.d/morse.conf
 
 depmod -a
 echo "== installed. Cold power cycle required."

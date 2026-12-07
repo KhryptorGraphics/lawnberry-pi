@@ -27,6 +27,13 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
   - Never restart the backend remotely: doing so has taken HaLow down.
 
 ## HaLow network (Orange Pi 4 Pro)
+- **Current (2026-12-07):** the Orange Pi 4 Pro is the access point (`hostapd_s1g`, SSID
+  `orangepi4pro-halow0`, S1G operating class 71, channel 28, WPA3-SAE) bridged into the house LAN
+  as `br-ap`; the Pi 5 and the Libre Alta are its stations, each holding one house-LAN lease on
+  `halow0`. The Pi Zero 2 W access point is retired. Records: `hardware/halow/orange-pi/ap/`,
+  `systemd/halow-pi5/`, `hardware/halow/alta-pi/`, `docs/halow-topology.md`. Everything under
+  "Installed, not yet live" down to "Previous NAT topology" is the November 2026 plan
+  (`LawnBerry-HaLow`, channel 48, `br-halow`, the Pi Zero fallback) and is kept as history only.
 - **Installed, not yet live:** `LawnBerry-HaLow` (WPA2, US S1G channel 48, 926 MHz centre,
   4 MHz wide, operating class 3). This is the farthest US 4 MHz channel from the Pi Zero's
   measured channel 24 (914 MHz centre). `halow-ap.service` adds `halow0` to `br-halow` with

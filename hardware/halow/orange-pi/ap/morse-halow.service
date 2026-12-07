@@ -1,0 +1,12 @@
+[Unit]
+Description=Load Morse Micro HaLow driver after the built-in radio claims wlan0
+Wants=sys-subsystem-net-devices-wlan0.device
+After=sys-subsystem-net-devices-wlan0.device systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe morse
+
+[Install]
+WantedBy=multi-user.target

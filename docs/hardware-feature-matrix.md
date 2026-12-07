@@ -191,7 +191,7 @@ unchecked and nothing has been tested on the mower.
 | **WiFi** | 802.11n/ac | ✅ Implemented | Primary connectivity |
 | **Ethernet** | Gigabit | ✅ Available | Backup/setup |
 | **Bluetooth** | 5.0 | ⚠️ Available | Maintenance only |
-| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta each have their own link to an access point (both on the Pi Zero access point today; a second access point on a different channel is planned) |
+| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta are both stations of the Orange Pi 4 Pro access point (`orangepi4pro-halow0`); the Pi Zero access point is retired |
 
 ### Internal Communication
 
