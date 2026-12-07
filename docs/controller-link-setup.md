@@ -1,10 +1,12 @@
 # Controller link setup: Pi 5 (primary) and Libre Alta (backup)
 
-**Status: nothing here is deployed, and nothing has been run between the two real machines.**
-The Pi side lives in the backend (`backend/src/services/controller_link_service.py`). The Alta side
-is the standalone program in `controller_agent/`. Both are **observe-only**: they exchange a
-heartbeat, classify the peer, run the failover state machine and report it. Neither stops the
-engine, opens a PTO contact, moves a servo or drives a relay.
+**Status (2026-12-07): running on the bench between the Pi 5 and the Libre Alta, over the direct
+Ethernet link.** The Pi side lives in the backend
+(`backend/src/services/controller_link_service.py`). The Alta side is the standalone program in
+`controller_agent/`, installed on the Alta as `lawnberry-controller-agent.service`. Both are
+**observe-only**: they exchange a heartbeat, classify the peer, run the failover state machine and
+report it. Neither stops the engine, opens a PTO contact, moves a servo or drives a relay. The
+bench measurements are in `plan/2026-12-04-completion/RESULTS.md`, section "WP3".
 
 ## What the link is
 
@@ -30,27 +32,55 @@ The backup never drives. It monitors, and on a fault it is meant to shut down, n
 (`docs/2026-10-30-primary-backup-software-control.md` line 13;
 `docs/2026-10-30-dual-controller-electrical-model.md` line 25).
 
-## Decisions the owner must make first
+## Transport, addresses and port
 
-1. **Transport.** The design allows HaLow or a direct Ethernet cable between the controllers
-   (failover design, section 3). Neither is usable for this today:
-   - the Alta's wired port `eth0` has no carrier (checked 2026-11-22);
-   - the Alta shows no HaLow network interface, although its `halow-link` service is active;
-   - the Alta is reachable only through its USB WiFi stick, `192.168.1.65`. The Pi is
-     `192.168.1.32`, also on WiFi.
+The heartbeat runs over a cable between the two boards' `eth0` ports (owner ruling R20; the
+failover design, section 3, allows HaLow or a direct cable). There is no switch and no gateway:
+a `10.73.56.0/30` puts the Pi at `.1` and the Alta at `.2`.
 
-   **Running the heartbeat over that WiFi is a bench test, not the designed link.** It shares the
-   house access point, so an access-point restart looks like a controller failure to both sides.
-   It proves the two programs talk; it proves nothing about the mower's link.
-2. **Addresses** of both controllers on the chosen link.
-3. **UDP port**, the same on both. None is decided. The examples use `47800` only as a placeholder.
-4. **Whether peer loss should act at all** (stop the engine, open the PTO permission). That needs
-   the open electrical decisions in `docs/tractor-platform.md` "Open decisions" items 2, 3, 5, 6
-   and 8. Until then both sides only report.
+| | Pi 5 (primary) | Libre Alta (backup) |
+| --- | --- | --- |
+| Address on the link | `10.73.56.1` | `10.73.56.2` |
+| Heartbeat | UDP `47800`, to the Alta's `47800` | UDP `47800`, to the Pi's `47800` |
+| `transport` | `ethernet` | `ethernet` |
+| Settings | `/apps/lawnberry-pi/.env` ([Configure the Pi](#configure-the-pi)) | `/etc/lawnberry/controller-agent.json` ([Install on the Alta](#install-on-the-alta)) |
+| Shared key | `/apps/lawnberry-pi/.env`, owner `kp`, mode 0600 | `/etc/lawnberry/link.env`, `root:lawnberry`, mode 0640 |
+
+The two netplan files live in `systemd/controller-link/` (`…-pi5.yaml`, `…-alta.yaml`); install
+as `/etc/netplan/60-lawnberry-controller-link.yaml` (0600) and reload with
+`sudo netplan generate && sudo networkctl reload && sudo networkctl reconfigure eth0` — never
+`netplan apply`, which would bounce Wi-Fi and HaLow too.
+
+Every controller, IMU and detector datagram goes over that cable, and nothing else does:
+
+| Port | Traffic |
+|---|---|
+| UDP 47800 | controller heartbeat (this document) |
+| UDP 47801 | IMU stream from the Alta (`docs/imu-on-the-alta.md`) |
+| UDP 47802 | Alta NPU detections |
+
+Every datagram is authenticated with the shared key in `LAWNBERRY_CONTROLLER_LINK_KEY`
+([The shared key](#the-shared-key)). The key is never in this repository. `192.168.1.60` (Pi)
+and `192.168.1.63` (Alta) are the boards' management addresses on the house network; the link
+does not use them. On 2026-12-07 a 10 s `tcpdump` per interface on the Pi saw the heartbeat on
+`eth0` only, none on `halow0` or `wlan0`.
+
+`wifi-bench` is still accepted as a `transport`, for a run over WiFi on a desk. It is not the
+designed link: it shares the house access point, so an access-point restart looks like a
+controller failure to both sides. It proves the two programs talk; it proves nothing about the
+mower's link.
+
+## Still for the owner to decide
+
+**Whether peer loss should act at all** (stop the engine, open the PTO permission). That needs
+the open electrical decisions in `docs/tractor-platform.md` "Open decisions" items 2, 3, 5, 6
+and 8. Until then both sides only report.
 
 ## The shared key
 
-One secret, identical on both machines. It is never written to a config file or to git.
+One secret, identical on both machines. It is never written to a config file or to git. The same
+key authenticates the IMU stream (47801) and the detections (47802), so each machine holds it in
+one place.
 
 Generate it once, on either machine:
 
@@ -65,58 +95,38 @@ authentication, and each side then counts the other's packets as rejected.
 ## Install on the Alta
 
 The Alta has no copy of the repository. It needs only the `controller_agent/` directory and
-Python 3.10 or newer; nothing is installed with pip. Measured on the Alta 2026-11-22: Python
+Python 3.10 or newer (the Alta has 3.10.12); nothing is installed with pip.
 
-## The direct link (R20): 10.73.56.1 / 10.73.56.2
-
-The Pi 5 and the Libre Alta are joined by a cable between their `eth0` ports, no switch and no
-gateway: a `10.73.56.0/30` puts the Pi at `.1` and the Alta at `.2`. Every controller, IMU and
-detector datagram goes over it, and nothing else does. The two netplan files live in
-`systemd/controller-link/` (`…-pi5.yaml`, `…-alta.yaml`); install as
-`/etc/netplan/60-lawnberry-controller-link.yaml` (0600) and reload with
-`sudo netplan generate && sudo networkctl reload && sudo networkctl reconfigure eth0` — never
-`netplan apply`, which would bounce Wi-Fi and HaLow too.
-
-Ports on that link:
-
-| Port | Traffic |
-|---|---|
-| UDP 47800 | controller heartbeat (this document) |
-| UDP 47801 | IMU stream from the Alta (`docs/imu-on-the-alta.md`) |
-| UDP 47802 | Alta NPU detections |
-
-Every datagram is authenticated with the shared key in `LAWNBERRY_CONTROLLER_LINK_KEY` (64 hex
-characters): `/apps/lawnberry-pi/.env`, mode 0600 on the Pi; `/etc/lawnberry/link.env`, mode 0640
-`root:lawnberry`, on the Alta. The key is never in this repository.
-3.10.12, no `lawnberry-agent` user, no `/etc/lawnberry`, no `/opt/lawnberry`.
-
-From the workstation, in the repository:
+From the workstation, in the repository, send the committed files (no caches) to the Alta's
+management address:
 
 ```bash
-scp -r controller_agent ubuntu@192.168.1.65:/tmp/controller_agent
-scp systemd/lawnberry-controller-agent.service ubuntu@192.168.1.65:/tmp/
+git archive HEAD controller_agent systemd/lawnberry-controller-agent.service |
+  ssh ubuntu@192.168.1.63 'rm -rf /tmp/lb-agent && mkdir /tmp/lb-agent && tar -xf - -C /tmp/lb-agent'
 ```
 
 On the Alta:
 
 ```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin lawnberry-agent
+id lawnberry-agent || sudo useradd --system --no-create-home --shell /usr/sbin/nologin lawnberry-agent
 sudo mkdir -p /opt/lawnberry /etc/lawnberry
 sudo rm -rf /opt/lawnberry/controller_agent
-sudo mv /tmp/controller_agent /opt/lawnberry/controller_agent
-sudo chown -R root:root /opt/lawnberry
-sudo mv /tmp/lawnberry-controller-agent.service /etc/systemd/system/
+sudo cp -r /tmp/lb-agent/controller_agent /opt/lawnberry/controller_agent
+sudo chown -R root:root /opt/lawnberry/controller_agent
+sudo install -m 0644 /tmp/lb-agent/systemd/lawnberry-controller-agent.service /etc/systemd/system/
 ```
 
-Config, `/etc/lawnberry/controller-agent.json`, created with `sudo nano` and left world-readable
-(it holds no secret). It is JSON because PyYAML is not part of Python:
+Change the owner of `controller_agent/` only: `/opt/lawnberry` also holds the IMU and NPU programs.
+
+Config, `/etc/lawnberry/controller-agent.json`, owned by root and world-readable (it holds no
+secret). It is JSON because PyYAML is not part of Python:
 
 ```json
 {
-  "local": { "role": "backup", "name": "Libre Alta", "address": "192.168.1.65" },
-  "peer": { "name": "Pi 5", "address": "192.168.1.32" },
+  "local": { "role": "backup", "name": "Libre Alta", "address": "10.73.56.2" },
+  "peer": { "name": "Pi 5", "address": "10.73.56.1" },
   "heartbeat": {
-    "transport": "wifi-bench",
+    "transport": "ethernet",
     "port": 47800,
     "period_ms": 200,
     "lost_after_missed": 3,
@@ -126,17 +136,26 @@ Config, `/etc/lawnberry/controller-agent.json`, created with `sudo nano` and lef
 ```
 
 - `transport` is `ethernet`, `halow` or `wifi-bench`. It is a label; the socket binds to
-  `local.address` whatever the label says. Use `wifi-bench` for the WiFi stick so the status and
-  the log say what it is.
+  `local.address` whatever the label says. Use `wifi-bench` only for a run over WiFi, so the
+  status and the log say what it is.
 - The three timing values are optional and default to the documented ones. **They are not
-  negotiated: they must match the Pi's `config/controllers.yaml`.**
+  negotiated: they must match the Pi's.**
 - Unknown keys are an error. A key named `key` is an error: the secret does not go in this file.
+- Two optional keys name the agent's directories. Leave them out: the defaults are the unit's own.
+  - `status_dir`, default `/run/lawnberry-controller-agent` (the unit's `RuntimeDirectory=`):
+    `status.json`, and the re-arm request and answer. systemd empties it on every stop.
+  - `state_dir`, default `/var/lib/lawnberry-controller-agent` (the unit's `StateDirectory=`):
+    `fault-latch.json`. It outlives a stop, a crash restart and a reboot.
 
-Key, `/etc/lawnberry/controller-agent.env`:
+Key: the unit reads `LAWNBERRY_CONTROLLER_LINK_KEY` from `/etc/lawnberry/link.env`, the Alta's one
+key file (`root:lawnberry`, 0640; the IMU stream's unit reads the same file). systemd reads it as
+root before it starts the agent as `lawnberry-agent`, so that user needs no access to the file.
+Where the file does not exist yet:
 
 ```bash
-sudo install -m 0600 -o root -g root /dev/null /etc/lawnberry/controller-agent.env
-sudo nano /etc/lawnberry/controller-agent.env
+getent group lawnberry || sudo groupadd --system lawnberry
+sudo install -m 0640 -o root -g lawnberry /dev/null /etc/lawnberry/link.env
+sudoedit /etc/lawnberry/link.env
 # one line:  LAWNBERRY_CONTROLLER_LINK_KEY=<the 64 hex characters>
 ```
 
@@ -144,15 +163,17 @@ Check, then start:
 
 ```bash
 cd /opt/lawnberry
-sudo sh -c 'set -a; . /etc/lawnberry/controller-agent.env; python3 -m controller_agent --check'
+sudo sh -c 'set -a; . /etc/lawnberry/link.env; python3 -m controller_agent --check'
 sudo systemctl daemon-reload
 sudo systemctl enable --now lawnberry-controller-agent
 python3 -m controller_agent --status
 journalctl -u lawnberry-controller-agent -f
 ```
 
-`--check` prints one `OK:` line, or one plain line saying what is wrong, and exits non-zero. The
-service does not restart on a configuration error (exit status 2); fix it and start it again.
+`--check` prints one `OK:` line, or one plain line saying what is wrong, and exits non-zero. On the
+Alta, 2026-12-07, it printed `OK: backup at 10.73.56.2:47800, peer 10.73.56.1, ethernet, every
+200 ms, key present (64 bytes).` The service does not restart on a configuration error or when it
+cannot use one of its two directories (exit status 2); fix it and start it again.
 
 The unit runs as an unprivileged user with `PrivateDevices=yes`, so the process cannot open a
 GPIO, I2C or serial device. It does not touch the HaLow services.
@@ -166,23 +187,38 @@ wins over the file (`backend/src/services/controller_link_config.py`, `ENV_OVERR
 
 ```bash
 # /apps/lawnberry-pi/.env
-LAWNBERRY_CONTROLLER_ROLE=primary              # controllers.local.role: primary | backup
-LAWNBERRY_CONTROLLER_NAME=Pi 5                 # controllers.local.name
-LAWNBERRY_CONTROLLER_ADDRESS=192.168.1.32      # controllers.local.address (socket bind)
-LAWNBERRY_CONTROLLER_PEER_NAME=Libre Alta      # controllers.peer.name
-LAWNBERRY_CONTROLLER_PEER_ADDRESS=192.168.1.65 # controllers.peer.address
-LAWNBERRY_CONTROLLER_LINK_TRANSPORT=wifi-bench # controllers.heartbeat.transport (WiFi addresses: a bench test)
-LAWNBERRY_CONTROLLER_LINK_PORT=47800           # controllers.heartbeat.port
+# One assignment per line; a comment is a line of its own (see the note below).
+# controllers.local.role: primary | backup
+LAWNBERRY_CONTROLLER_ROLE=primary
+# controllers.local.name
+LAWNBERRY_CONTROLLER_NAME="Pi 5"
+# controllers.local.address (the socket binds to it)
+LAWNBERRY_CONTROLLER_ADDRESS=10.73.56.1
+# controllers.peer.name
+LAWNBERRY_CONTROLLER_PEER_NAME="Libre Alta"
+# controllers.peer.address
+LAWNBERRY_CONTROLLER_PEER_ADDRESS=10.73.56.2
+# controllers.heartbeat.transport
+LAWNBERRY_CONTROLLER_LINK_TRANSPORT=ethernet
+# controllers.heartbeat.port
+LAWNBERRY_CONTROLLER_LINK_PORT=47800
 # Optional; the documented values apply when unset. They must match the agent's file.
 # LAWNBERRY_CONTROLLER_LINK_PERIOD_MS=200
 # LAWNBERRY_CONTROLLER_LINK_LOST_AFTER_MISSED=3
 # LAWNBERRY_CONTROLLER_LINK_LATE_AFTER_MISSED=2
-LAWNBERRY_CONTROLLER_LINK_KEY=<the same 64 hex characters>   # the shared key, only ever here
+# The shared key: the same 64 hex characters as on the Alta, only ever here.
+LAWNBERRY_CONTROLLER_LINK_KEY=<the same 64 hex characters>
 ```
+
+A comment must be on a line of its own: systemd's `EnvironmentFile=` has no trailing comments and
+keeps `# note` as part of the value (checked on the Alta, 2026-12-07: `KEY=primary  # note` is read
+as `primary  # note`, and the link would stay `not_configured`). The two names are quoted because
+they contain a space; systemd, python-dotenv and a shell then read them the same. Copy the file
+before editing it (`cp -p .env .env.bak-<date>`); it stays mode 0600.
 
 A value that is wrong (a port that is not a number, an unknown transport) keeps the link
 `not_configured`, and `GET /api/v2/controllers` names the field under its file name
-(`controllers.heartbeat.port`). The addresses above are examples from the bench.
+(`controllers.heartbeat.port`).
 
 In a development checkout the same values can be written in `config/controllers.yaml` instead:
 
@@ -191,12 +227,12 @@ controllers:
   local:
     role: primary
     name: "Pi 5"
-    address: 192.168.1.32
+    address: 10.73.56.1
   peer:
     name: "Libre Alta"
-    address: 192.168.1.65
+    address: 10.73.56.2
   heartbeat:
-    transport: wifi-bench   # these are WiFi addresses: a bench test, see the note below
+    transport: ethernet
     port: 47800
     period_ms: 200
     lost_after_missed: 3
@@ -223,8 +259,10 @@ On the dashboard, open **Controllers** (`/controllers`; API `GET /api/v2/control
 | --- | --- |
 | `simulated` | `false` |
 | `heartbeat.state` | `running` (`not_configured` lists what is missing in `heartbeat.missing`) |
-| `heartbeat.designed_transport` | `false` on a WiFi bench run (`wifi-bench`), `true` on HaLow or Ethernet |
+| `heartbeat.transport` | `ethernet` |
+| `heartbeat.designed_transport` | `true` (`false` on a WiFi bench run, `wifi-bench`) |
 | `peer.status` | `ok` |
+| `peer.last_seen_age_ms` | under 400 (from 400 the peer shows `late`, from 600 `lost`) |
 | `peer.hears_us` | `true` |
 | `peer.rejected` | not rising. Rising means a wrong key or a wrong peer address |
 | `peer.reported_state` | `peer_validated` |
@@ -239,16 +277,28 @@ dashboard cannot show those for the peer. No fault bit has a defined meaning yet
 
 ## What happens on a fault, and how to re-arm
 
-Stop the agent (`sudo systemctl stop lawnberry-controller-agent`) and within about 600 ms the Pi
-shows `peer.status: lost` and `failover.state: fault_latched`, reason `peer_timeout`. Start it
-again: the peer returns to `ok`, **the latch stays**, and the restarted agent latches too
-(`peer_reported_fault`), because the Pi tells it so. A recovered link never re-arms anything
-(failover design, line 112).
+Stop the agent (`sudo systemctl stop lawnberry-controller-agent`) and the Pi marks the peer `late`
+after 400 ms and `lost` after 600 ms without a heartbeat (counted from the last datagram's arrival,
+which the Pi stamps within 10 ms of the wire); then it shows `peer.status: lost` and
+`failover.state: fault_latched`, reason `peer_timeout`. Start the agent again: the peer returns to
+`ok`, **the latch stays**, and the restarted agent latches too (`peer_reported_fault`), because
+the Pi tells it so. A recovered link never re-arms anything (failover design, line 112).
+
+The same happens the other way round. A restart of the Pi's backend (a deploy, a crash,
+`sudo systemctl restart lawnberry-backend`) silences the Pi's heartbeat until the backend is up
+again, so the Alta latches `peer_timeout` 600 ms in. The backend comes back with the latch it had
+stored (or disarmed, if it had none), hears the Alta report its fault, and latches
+(`peer_reported_fault`). **After every restart of the backend with the Alta attached, re-arm both
+sides.**
 
 Each controller clears only its own latch, and refuses while it cannot hear the other:
 
 - **Pi:** the Re-arm button on the Controllers page
-  (`POST /api/v2/controllers/rearm` with `{"operator_confirmed": true}`).
+  (`POST /api/v2/controllers/rearm` with `{"operator_confirmed": true}`). The route requires
+  operator authentication (`require_operator_auth`: a bearer token from `/api/v2/auth/login`, or
+  an `X-Session-Id` manual-control session) unless the backend runs with
+  `OPERATOR_AUTH_REQUIRED=0`, as the deployed unit did on 2026-12-07. It answers 409 while the
+  peer is lost, and 200 with the new status after a re-arm.
 - **Alta:** as root or as the agent's user:
 
   ```bash
@@ -262,13 +312,14 @@ Do both. Either order works.
 
 **The latch survives a restart, and a restart never clears it.** Each program writes its latch
 when it is set and when it is re-armed: the Pi in its database (`system_config` row 3 of
-`lawnberry.db`; row 2 is the E-stop), the agent in `fault-latch.json` in its `status_dir`. A
-program that starts with a stored latch comes up `fault_latched` with the original reason, and
-announces it to its peer, which then latches too (`peer_reported_fault`). A stored latch that
-cannot be read comes up latched with reason `persisted latch unreadable`. Clear a persisted
-latch the same way as any other: the re-arm above, once the peer is heard both ways; the re-arm
-writes the cleared state. A storage error is logged (`latch_write_failed` in the agent's log)
-and never prevents or undoes a latch in memory. Under `SIM_MODE` the Pi persists nothing.
+`lawnberry.db`; row 2 is the E-stop), the agent in `fault-latch.json` in its `state_dir`
+(`/var/lib/lawnberry-controller-agent`). A program that starts with a stored latch comes up
+`fault_latched` with the original reason, and announces it to its peer, which then latches too
+(`peer_reported_fault`). A stored latch that cannot be read comes up latched with reason
+`persisted latch unreadable`. Clear a persisted latch the same way as any other: the re-arm
+above, once the peer is heard both ways; the re-arm writes the cleared state. A storage error is
+logged (`latch_write_failed` in the agent's log) and never prevents or undoes a latch in memory.
+Under `SIM_MODE` the Pi persists nothing.
 
 When the agent latches it writes five `would_do` log lines and lists them in `--status` under
 `failover.would_do`, each with `"performed": false`: revoke permissions, PTO off, engine off,
@@ -283,17 +334,17 @@ response (failover design, lines 121-123). None of it is carried out.
 - Blocked by `docs/tractor-platform.md` "Open decisions": the engine-kill contact form (2), the
   relay coil supply (3), the relay GPIO pins (5), the Alta's I2C bus and address (6), a PTO
   contact for each controller (8).
-- **The Alta's latch does not survive a restart with the shipped unit yet.** The agent keeps
-  `fault-latch.json` in `status_dir`, which defaults to `/run/lawnberry-controller-agent`, the
-  unit's `RuntimeDirectory=`. systemd deletes that directory whenever the service stops,
-  including an automatic restart (the unit has no `RuntimeDirectoryPreserve=`), and a reboot
-  clears `/run`. Until the unit gives the latch a persistent directory (a change to
-  `systemd/lawnberry-controller-agent.service`, not made here), only the Pi's latch persists.
-  The Pi still sees an agent crash: systemd waits 1 s before restarting and the Pi's timeout is
-  600 ms, so the Pi latches and its reported fault latches the restarted agent again.
+- **The agent keeps its latch where a restart cannot remove it.** `fault-latch.json` is in the
+  unit's `StateDirectory=` (`/var/lib/lawnberry-controller-agent`), not in its
+  `RuntimeDirectory=` (`/run/lawnberry-controller-agent`), which systemd empties on every stop,
+  including an automatic restart, and which a reboot clears. Until 2026-12-07 the file was kept
+  in `/run`, so the agent forgot a latch whenever it restarted. The Pi also sees an agent crash:
+  systemd waits 1 s before restarting and the Pi's timeout is 600 ms, so the Pi latches, and its
+  reported fault latches the restarted agent again.
 - `run_authorized` is never entered by either side.
 - A controller that has never heard its peer stays `boot_disarmed` and does not latch. The design
   pseudocode (failover design, line 139) would latch there; both programs follow the Pi-side
   behaviour.
-- Timing is unmeasured: 600 ms is the design's first candidate, not a measured stopping time
-  (failover design, line 100).
+- The 600 ms is the design's first candidate (failover design, line 100). The bench measured how
+  soon the Pi reports the stopped agent lost; there is no stopping time to measure while nothing
+  acts.
