@@ -1,0 +1,412 @@
+# /etc/systemd/system/wifi-halow-admin.service
+[Unit]
+Description=Wi-Fi and Wi-Fi HaLow Administration UI
+After=network-online.target lawnberry-backend.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=root
+Group=root
+WorkingDirectory=/apps/lawnberry-pi/wifi-admin
+Environment=PYTHONPATH=/apps/lawnberry-pi/wifi-admin
+Environment=LAWNBERRY_BACKEND_URL=http://127.0.0.1:8081
+Environment=WIFI_ADMIN_CONFIG=/var/lib/wifi-halow-admin/config.json
+ExecStart=/apps/lawnberry-pi/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 1337 --workers 1
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+NoNewPrivileges=true
+# wpa_cli places its reply socket in /tmp and wpa_supplicant (outside this
+# unit) must be able to reach it, so /tmp cannot be private here.
+PrivateTmp=false
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/wifi-halow-admin /etc/netplan /etc/hostapd /etc/dnsmasq.d /etc/wpa_supplicant /etc/systemd/network
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LimitNOFILE=4096
+SyslogIdentifier=wifi-halow-admin
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/gps-admin.service
+[Unit]
+Description=RTK GPS web administration (port 8088)
+After=network.target rtk-gps-bridge.service halow-bringup.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/kp/gps
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m gpsadmin --port 8088
+Restart=always
+RestartSec=5
+# wpa_cli's reply socket: /tmp is private to this unit, so wpa_supplicant could not answer there.
+RuntimeDirectory=gps-admin
+# Root: it writes /etc/default/rtk-ntrip, restarts the RTK units and reads their journal. It also
+# writes the HaLow station, access point, addressing and TX power files, switches the HaLow units,
+# and reads the BNO085 on /dev/ttyAMA4.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/etc/gps-admin /etc/default /etc/wpa_supplicant /etc/systemd/network -/etc/hostapd -/etc/dnsmasq.d -/var/lib/wifi-halow-admin
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/wificommand.service
+[Unit]
+Description=HaLow Command Center (Wi-Fi HaLow web console on :1377)
+Documentation=file:/opt/wificommand/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/wificommand
+Environment=NODE_ENV=production
+Environment=WIFICOMMAND_PORT=1377
+Environment=WIFICOMMAND_DATA_DIR=/var/lib/wificommand
+Environment=WIFICOMMAND_STATIC_DIR=/opt/wificommand/dist/web
+EnvironmentFile=-/etc/default/wificommand
+ExecStart=/home/kp/.nvm/versions/node/v24.16.0/bin/node /opt/wificommand/dist/server/main.js
+Restart=on-failure
+RestartSec=3
+# Root is required to talk to wpa_supplicant/hostapd control sockets and nl80211.
+User=root
+StateDirectory=wificommand
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+# The live backend writes these paths. `-` marks optional ones so the unit starts
+# even when a directory is absent (systemd cannot mount-namespace a missing path).
+# /etc/systemd/system is deliberately NOT writable: it would let the app replace its
+# own unit; the supplicant drop-in lives under wpa_supplicant@<iface>.service.d, which
+# install.sh creates and this unit may write.
+ReadWritePaths=/etc/hostapd /etc/wpa_supplicant /etc/dnsmasq.d /etc/systemd/network -/etc/wireguard -/etc/systemd/timesyncd.conf.d /var/lib/wificommand -/run/wificommand /tmp /etc/systemd/system/wpa_supplicant@.service.d
+# iw/nft/tc/hostnamectl need to touch the network stack and kernel state.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_MODULE CAP_SYS_TIME CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_KILL
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+# wpa_cli creates its reply socket in /tmp; a private /tmp breaks it.
+PrivateTmp=no
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=no
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/lawnberry-backend.service
+[Unit]
+Description=LawnBerry Pi v2 Backend API Service
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=network-online.target
+Wants=network-online.target
+Requires=lawnberry-database.service
+
+[Service]
+Type=exec
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+Environment=LAWNBERRY_ENV=production
+Environment=LAWNBERRY_CONFIG_DIR=/apps/lawnberry-pi/config
+Environment=LAWNBERRY_LOG_DIR=/apps/lawnberry-pi/logs
+Environment=LAWNBERRY_DATA_DIR=/apps/lawnberry-pi/data
+Environment=SIM_MODE=0
+Environment=PYTHONUNBUFFERED=1
+# Require operator authentication on config-changing write endpoints.
+Environment=OPERATOR_AUTH_REQUIRED=0
+# Auto-upload recorded mowing sessions to the Thor training server.
+# Set THOR_UPLOAD_ENABLED=1 and THOR_BASE_URL to Thor's receiver (host:port).
+Environment=THOR_UPLOAD_ENABLED=0
+Environment=THOR_BASE_URL=http://192.168.1.64:15454
+# Load runtime secrets and configuration (e.g., NTRIP_*) from .env if present
+EnvironmentFile=-/apps/lawnberry-pi/.env
+
+# Main service command
+ExecStart=/apps/lawnberry-pi/.venv/bin/uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --workers 1
+
+# Health checks and monitoring
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Process management
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=2
+
+# Security restrictions (ARM64/Pi OS specific)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+UMask=007
+
+# Hardware access (required for GPIO, I2C, SPI)
+SupplementaryGroups=gpio i2c spi dialout
+
+# Resource limits
+LimitNOFILE=4096
+MemoryMax=512M
+CPUQuota=80%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-backend
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf
+[Service]
+# The rtk-gps-bridge unit owns /dev/ttyAMA0; read NMEA from its TCP feed, never the raw port.
+Environment=GPS_DEVICE=socket://127.0.0.1:5015
+
+# /etc/systemd/system/lawnberry-backend.service.d/operator-credential.conf
+[Service]
+EnvironmentFile=/etc/lawnberry/operator-auth.env
+
+# /etc/systemd/system/lawnberry-backend.service.d/thor-upload.conf
+[Service]
+Environment=THOR_UPLOAD_ENABLED=1
+
+# /etc/systemd/system/lawnberry-camera.service
+[Unit]
+Description=LawnBerry Pi Camera Stream Service
+After=network-online.target
+Wants=network-online.target
+PartOf=lawnberry-backend.service
+
+[Service]
+Type=simple
+User=kp
+Group=video
+WorkingDirectory=/apps/lawnberry-pi
+Environment=SIM_MODE=0
+Environment=LD_LIBRARY_PATH=/apps/lawnberry-pi/.local-libcamera/lib/aarch64-linux-gnu
+Environment=LIBCAMERA_IPA_MODULE_PATH=/apps/lawnberry-pi/.local-libcamera/lib/aarch64-linux-gnu/libcamera/ipa
+Environment=LIBCAMERA_IPA_CONFIG_PATH=/apps/lawnberry-pi/.local-libcamera/etc/libcamera/ipa:/apps/lawnberry-pi/.local-libcamera/share/libcamera/ipa
+Environment=PYTHONPATH=/apps/lawnberry-pi/.local-libcamera/lib/python3/dist-packages
+ExecStart=/bin/bash -lc "PY='./.venv/bin/python'; if [ ! -x \"$PY\" ]; then PY='python3'; fi; cd /apps/lawnberry-pi && \"$PY\" -m backend.src.services.camera_stream_service"
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Permissions for camera access
+SupplementaryGroups=video render
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi /var/lib/lawnberry /tmp
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-camera
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/lawnberry-sensors.service
+[Unit]
+Description=LawnBerry Pi v2 Sensor Manager Service
+Documentation=https://github.com/acredsfan/lawnberry_pi
+After=network.target lawnberry-database.service
+Requires=lawnberry-database.service
+
+[Service]
+Type=simple
+User=kp
+Group=kp
+WorkingDirectory=/apps/lawnberry-pi
+Environment=PYTHONPATH=/apps/lawnberry-pi
+Environment=LAWNBERRY_ENV=production
+Environment=LAWNBERRY_CONFIG_DIR=/apps/lawnberry-pi/config
+
+# Sensor manager service (placeholder - will be implemented in integration phase)
+ExecStart=/bin/bash -c 'echo "Sensor manager service placeholder - starting..." && sleep infinity'
+
+# Health and process management
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=2
+
+# Security with hardware access
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ReadWritePaths=/apps/lawnberry-pi/logs /apps/lawnberry-pi/data /apps/lawnberry-pi/config
+
+# Hardware access for sensors
+SupplementaryGroups=gpio i2c spi dialout
+
+# Resource limits
+LimitNOFILE=1024
+MemoryMax=256M
+CPUQuota=50%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-sensors
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/rtk-corrections.service
+[Unit]
+Description=RTCM3 corrections (NTRIP caster or own base over TCP) -> GNSS receiver UART (str2str)
+After=network-online.target gpsd.service rtk-gps-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/rtk-ntrip
+# The source is chosen by RTK_SOURCE in /etc/default/rtk-ntrip (written by gps-admin):
+#   ntrip (default)  NTRIP_CASTER, NTRIP_PORT, NTRIP_MOUNT, NTRIP_USER, NTRIP_PASS
+#   tcp              RTK_TCP_HOST, RTK_TCP_PORT: raw RTCM3 from an own base (str2str tcpsvr)
+# "$$" leaves the expansion to the shell, inside double quotes, so a value is never parsed as
+# shell syntax.
+# NTRIP: GGA uplink every 60 s from the configured position; 30 s reconnect so we never trip
+# rtk2go's anti-hammering block. The GGA interval must stay longer than the -s timeout:
+# str2str counts its own GGA writes as activity, so with a GGA every 10 s a caster that
+# stopped sending was never noticed (2026-12-04: 15 min at 0 bps, reproduced against a silent
+# caster stand-in). At 60 s a stall reconnects within 60 s.
+# TCP: nothing is written to the base, so the 30 s timeout alone detects a silent base.
+ExecStart=/bin/sh -c 'case "$${RTK_SOURCE:-ntrip}" in \
+  tcp) exec /usr/bin/str2str \
+    -in "tcpcli://$${RTK_TCP_HOST}:$${RTK_TCP_PORT}" \
+    -out tcpcli://127.0.0.1:5016 -s 30000 -r 30000 ;; \
+  *) exec /usr/bin/str2str \
+    -in "ntrip://$${NTRIP_USER}:$${NTRIP_PASS}@$${NTRIP_CASTER}:$${NTRIP_PORT}/$${NTRIP_MOUNT}" \
+    -out tcpcli://127.0.0.1:5016 \
+    -p "$${RTK_LAT}" "$${RTK_LON}" "$${RTK_HGT}" -n 60000 -s 30000 -r 30000 ;; \
+  esac'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/rtk-gps-bridge.service
+[Unit]
+Description=GNSS receiver UART -> TCP NMEA bridge (str2str), keeps gpsd off the tty
+Before=gpsd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://127.0.0.1:5016 -b 2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/halow-bringup.service
+[Unit]
+Description=Seeed WM6108 Wi-Fi HaLow bring-up (preflight + driver load)
+After=basic.target systemd-udevd.service
+Wants=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 5
+ExecStart=/home/kp/halow/tools/halow-bringup.sh
+RemainAfterExit=yes
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/halow-failover.service
+# Moves the WiFi's routes behind the HaLow lease's while the WiFi is associated but passes
+# nothing, and back once it recovers. See scripts/halow_wifi_failover.sh. Interfaces default to
+# wlan0 / halow0 (Pi 5); override them in /etc/default/halow-routing.
+[Unit]
+Description=Prefer HaLow when WiFi is associated but dead
+After=network-online.target systemd-networkd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/halow-routing
+ExecStart=/usr/local/sbin/halow-wifi-failover.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/halow-txcap.service
+[Unit]
+Description=Set the HaLow radio TX power (chosen in gps-admin)
+BindsTo=sys-subsystem-net-devices-halow0.device
+After=sys-subsystem-net-devices-halow0.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/halow-txpower
+ExecStart=/usr/local/sbin/halow-txcap.sh
+TimeoutStartSec=180
+
+[Install]
+WantedBy=sys-subsystem-net-devices-halow0.device
+
+# /etc/systemd/system/halow-lan-routes.service
+# Keeps traffic from the HaLow DHCP lease on HaLow: one rule "from <lease> lookup 915" and its
+# table (and, behind the Orange Pi NAT AP, the LAN routes via 192.168.50.1). Triggered by
+# halow-lan-routes.timer; see scripts/halow_lan_routes.sh. The interface defaults to halow0
+# (Pi 5); the Alta sets HALOW_IF=wlan0 in /etc/default/halow-routing. First, halow-dhcp-kick.sh
+# restarts DHCP when the station has been associated without a lease for two runs (a failed kick
+# does not stop the route helper).
+[Unit]
+Description=Keep traffic from the HaLow lease on HaLow (source rule and table)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/halow-routing
+ExecStart=-/usr/local/sbin/halow-dhcp-kick.sh
+ExecStart=/usr/local/sbin/halow-lan-routes.sh
+TimeoutStartSec=30
+SyslogIdentifier=halow-lan-routes
+# Runs every 5 s: keep PID 1's per-run info lines (Starting/Finished/Deactivated, ~52k a day)
+# out of the journal. The script's own output is logged at notice, so changes and failures stay.
+SyslogLevel=notice
+LogLevelMax=notice
+
+# /etc/systemd/system/halow-preferred-scan.service
+[Unit]
+Description=Look for the preferred Orange Pi HaLow AP while on the Pi Zero fallback
+After=wpa_supplicant@halow0.service
+
+[Service]
+Type=oneshot
+# Only look while the fallback is the current association.
+ExecCondition=/bin/sh -ec '/usr/bin/timeout 5 /usr/sbin/wpa_cli -i halow0 status | /usr/bin/grep -qx ssid=giggahalow'
+# Full-band scan: the Orange Pi AP's surrogate frequency is not known until its radio enumerates.
+ExecStart=/bin/sh -ec 'reply=$(/usr/bin/timeout 20 /usr/sbin/wpa_cli -i halow0 scan); case "$reply" in OK|FAIL-BUSY) exit 0;; *) echo "HaLow scan request failed: $reply" >&2; exit 1;; esac'
+TimeoutStartSec=30s

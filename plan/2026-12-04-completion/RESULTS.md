@@ -186,7 +186,7 @@ enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout fe
 Issue #15 is closed with this evidence. Still not done in step 2.3: no tag, and
 `install_services.sh` was not run.
 
-### The Sense HAT's yaw after a stall (review finding, fixed)
+The Sense HAT's yaw after a stall (review finding, fixed)
 
 The LSM9DS1 filter starts again after any gap of more than 0.1 s between samples (and a
 reopened bus builds a new one): the gyro offset is learned anew and the yaw counts from a new
@@ -202,3 +202,18 @@ that time passes the 180 deg/s turn-rate limit. The estimator took the restart f
 
 Not changed: the offset is still cleared on a gap, so after a stall the yaw needs a still
 second to return (`STATUS.md`, "Found, not fixed").
+### Device capture, 2026-12-07 (WP0.5)
+
+Read on the three boards over SSH; committed under `verification_artifacts/2026-12-07-*-capture/`
+with every Wi-Fi, SAE, NTRIP and operator credential redacted. No coordinates were committed.
+
+| Board | Result |
+|---|---|
+| Pi 5 `192.168.1.60` | `main` `eaf88e0`; uncommitted login edit in `backend/src/api/rest_v1.py` and `backend/src/api/routers/auth.py`; `eth0` carrier 0; no `/apps/lawnberry-pi/.env`; the only runtime secret file is `/etc/lawnberry/operator-auth.env` (root 0600) |
+| Alta `192.168.1.63` | `eth0` carrier 0; Sense HAT on `/dev/i2c-1` at 0x6a/0x1c/0x5c/0x5f/0x46; `etnaviv` not loaded; `ldto list` has no `npu` overlay; `npu@ff100000` DT node present; Python 3.10.12; 223 GB free |
+| Orange Pi `192.168.1.61` | `rtk-base` inactive/disabled; `lan.nft` accepts 192.168.0.0/16 on tcp/5017 and 2101; nothing on :5017. The stored survey record said `valid: 1`, 2465 observations at 06:47:45 UTC, but a live read (`rtk-base-configure --survey-status`, 07:32:46 UTC) returned **`valid: 2`, 3600 observations**: the survey completed, the receiver holds the survey state, and the file was a stale cache |
+
+The survey reading is a lesson worth keeping: the survey state lives in the receiver, so no process
+on the host has to be running for it to continue, and `survey-status.json` is only as fresh as the
+last `--survey-status` call that wrote it. `kp` on the Orange Pi needs a sudo password (`sudo -n` is
+denied for every command tried); the Pi 5 and Alta allow passwordless sudo.

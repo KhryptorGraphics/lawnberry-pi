@@ -1,0 +1,9 @@
+total 20
+drwx------   2 root root  4096 Dec  6 18:10 .
+drwxr-xr-x 133 root root 12288 Dec  6 18:10 ..
+-rw-------   1 root root    43 Dec  6 18:10 operator-auth.env
+=== keys in operator-auth.env ===
+LAWN_BERRY_OPERATOR_CREDENTIAL=<redacted>
+=== .env present? ===
+ls: cannot access '/apps/lawnberry-pi/.env': No such file or directory
+-rw-rw-r-- 1 kp kp 2629 Jun 26 09:48 /apps/lawnberry-pi/.env.example
