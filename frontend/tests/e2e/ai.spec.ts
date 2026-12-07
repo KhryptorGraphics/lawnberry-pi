@@ -48,6 +48,8 @@ for (const size of SIZES) {
         plan_age_s: null,
         safe_hold: true,
         hold_reason: 'link_timeout',
+        // In a hold the follower drives nothing: its own stand-down reason, as the backend reports it.
+        follower: { ...THOR_LINK_RUNNING.follower, state: 'idle', reason: 'no usable plan', driving: false },
       }
       backend.ai.thorUploads = {
         enabled: true,
@@ -69,6 +71,7 @@ for (const size of SIZES) {
       await expect(card.getByTestId('thor-badge')).toContainText('Safe hold')
       await expect(card.getByTestId('thor-hold')).toHaveText('Holding: no downlink inside the timeout.')
       await expect(card.getByTestId('thor-plan-age')).toHaveText('No plan')
+      await expect(card.getByTestId('thor-follower')).toHaveText('idle: no usable plan')
       await expect(card.getByTestId('thor-geofence')).toContainText('Same')
       await expect(card.getByTestId('thor-queue')).toHaveText('1 uploading')
       await expect(card.getByTestId('thor-newest')).toHaveText('session-20261207-0900: uploading, 63 %')
