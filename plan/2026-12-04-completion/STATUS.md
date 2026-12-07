@@ -161,9 +161,9 @@ Further items from the bench:
     shutdown park drop the kill relay (`tractor_stop.py`), which would shut the engine once
     something energises it. Settle with the kill-lead inspection (item 4).
 19. **Which camera feeds the VLA model.** `ai_inference_service.py` builds the model's `image`
-    input from `frame.pi_camera_rgb`, the Pi Camera v2 (`_preprocess`, line 557; the frame
-    check is at line 102), while the owner assigned the USB stereo camera to the Hailo and the Pi
-    Camera v2 to the Alta NPU. No trained model exists yet, so nothing changes until the owner
+    input from `frame.pi_camera_rgb`, the Pi Camera v2 (`_preprocess`; the AI loop's frame check
+    is `missing_model_input`), while the owner assigned the USB stereo camera to the Hailo and the
+    Pi Camera v2 to the Alta NPU. No trained model exists yet, so nothing changes until the owner
     decides.
 
 ## Settled since 2026-12-04 (rows of the old "Owner decisions still open")
