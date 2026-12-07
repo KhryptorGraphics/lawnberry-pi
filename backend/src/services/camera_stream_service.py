@@ -23,7 +23,8 @@ from typing import Any
 
 from ..core.observability import observability
 from ..core.simulation import is_simulation_mode
-from ..drivers.ai.hailo_driver import HailoDriver
+from ..drivers.ai.hailo_driver import HailoDevice, HailoDriver
+from ..drivers.ai.tensor_wire import TensorWireError, decode_tensors, encode_tensors
 from ..drivers.ai.yolo26 import (
     DetectorSpec,
     Letterbox,
@@ -73,6 +74,13 @@ except Exception as exc:
         extra={"library": "picamera2", "error": str(exc)},
     )
 
+# One IPC line, request or response: an ``infer_vla`` request carries a 224x224x3 float32 frame
+# (0.8 MB in base64) and every frame broadcast is a base64 JPEG.
+IPC_LINE_LIMIT = 8 * 1024 * 1024
+# The two models on the process's one Hailo VDevice (``HailoDevice`` slots).
+DETECTOR_SLOT = "detector"
+VLA_SLOT = "vla"
+
 
 class CameraStreamService:
     """
@@ -111,6 +119,9 @@ class CameraStreamService:
         # AI frame analysis: an optional decoupled consumer analyzer plus a
         # lazily-created on-board Hailo object detector (YOLO26 HEF + sidecar spec).
         self._ai_analyzer: Callable[[CameraFrame], Any] | None = None
+        # The process's one Hailo VDevice: the detector and the VLA both run on it, so this
+        # service is the accelerator's only owner (the backend infers through ``infer_vla``).
+        self._hailo = HailoDevice()
         self._ai_detector: Any = None
         self._ai_detector_lock = asyncio.Lock()
         self._ai_spec: DetectorSpec | None = None
@@ -120,6 +131,14 @@ class CameraStreamService:
         # Single worker: the Hailo pipeline is not re-entrant.
         self._ai_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hailo")
         self._ai_infer_failures = 0
+        # The newest frame whose AI analysis finished: what ``get_detections`` reports.
+        self._last_ai_frame: CameraFrame | None = None
+        # The backend's VLA model, loaded on request (``load_vla``): unloaded | active | failed
+        self._vla: Any = None
+        self._vla_lock = asyncio.Lock()
+        self._vla_state: str = "unloaded"
+        self._vla_hef: str | None = None
+        self._vla_error: str | None = None
 
         # Frame storage
         self.storage_dir = Path("data/camera")
@@ -334,9 +353,10 @@ class CameraStreamService:
                     )
                 os.unlink(self.socket_path)
 
-            # Create IPC server
+            # Create IPC server. One JSON message per line; a line may be as long as an
+            # ``infer_vla`` request (a whole input frame).
             self.ipc_server = await asyncio.start_unix_server(
-                self._handle_client_connection, path=self.socket_path
+                self._handle_client_connection, path=self.socket_path, limit=IPC_LINE_LIMIT
             )
 
             # Set socket permissions
@@ -364,7 +384,11 @@ class CameraStreamService:
     async def _handle_client_connection(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ):
-        """Handle new client connection."""
+        """Handle a client connection: one JSON request per line, one JSON response per line.
+
+        A request line is read whole (up to ``IPC_LINE_LIMIT``), however the bytes arrived:
+        a request bigger than one socket read, or two requests in one, are both read right.
+        """
         client_addr = writer.get_extra_info("sockname")
         logger.info(f"New camera client connected: {client_addr}")
 
@@ -373,22 +397,34 @@ class CameraStreamService:
 
         try:
             while True:
-                # Read client message
-                data = await reader.read(1024)
-                if not data:
+                try:
+                    line = await reader.readline()
+                except ValueError:  # one line over IPC_LINE_LIMIT: no request can be read
+                    logger.warning(
+                        "Camera client sent a line over %d bytes; closing it", IPC_LINE_LIMIT
+                    )
                     break
+                if not line:
+                    break
+                if not line.strip():
+                    continue
 
                 try:
-                    message = json.loads(data.decode())
-                    response = await self._handle_client_message(message)
+                    message = json.loads(line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    message = None
+                try:
+                    if isinstance(message, dict):
+                        response = await self._handle_client_message(message)
+                    else:
+                        logger.warning("Camera client sent a line that is not a JSON object")
+                        response = {"status": "error", "error": "a request is one JSON object"}
 
                     # Send response
                     response_data = json.dumps(response).encode() + b"\n"
                     writer.write(response_data)
                     await writer.drain()
 
-                except json.JSONDecodeError:
-                    logger.warning(f"Invalid JSON from client: {data}")
                 except Exception as e:
                     logger.error(f"Error handling client message: {e}")
 
@@ -444,9 +480,24 @@ class CameraStreamService:
             return {"status": "success", "data": await self._detector_status()}
 
         elif command == "reload_detector":
-            await self._stop_ai_detector("unloaded")
-            await self._ensure_ai_detector()
+            await self._reload_detector()
             return {"status": "success", "data": await self._detector_status()}
+
+        elif command == "get_detections":
+            frame = self._last_ai_frame
+            if frame is None:
+                return {"status": "error", "error": "No analysed frame yet"}
+            return {"status": "success", "data": self._detections_data(frame)}
+
+        elif command == "vla_status":
+            return {"status": "success", "data": self._vla_status()}
+
+        elif command == "load_vla":
+            await self._load_vla(message.get("hef_path"))
+            return {"status": "success", "data": self._vla_status()}
+
+        elif command == "infer_vla":
+            return await self._infer_vla(message.get("inputs"))
 
         else:
             return {"status": "error", "error": f"Unknown command: {command}"}
@@ -897,8 +948,8 @@ class CameraStreamService:
             self.stream.statistics.frames_processed += 1
 
             # AI processing if enabled
-            if self.stream.ai_processing_enabled:
-                await self._process_frame_for_ai(frame)
+            if self.stream.ai_processing_enabled and await self._process_frame_for_ai(frame):
+                self._last_ai_frame = frame  # what get_detections reports
 
             # Broadcast to connected clients
             await self._broadcast_frame_to_clients(frame)
@@ -943,12 +994,16 @@ class CameraStreamService:
             driver = None
             try:
                 if self.sim_mode:
-                    driver = HailoDriver({"hef_path": path})
+                    driver = HailoDriver({"hef_path": path}, device=self._hailo, slot=DETECTOR_SLOT)
                     await driver.initialize()
                     self._ai_spec = None
                 else:
                     spec = load_detector_spec(path)
-                    driver = HailoDriver({"hef_path": path, "input_format": "uint8"})
+                    driver = HailoDriver(
+                        {"hef_path": path, "input_format": "uint8"},
+                        device=self._hailo,
+                        slot=DETECTOR_SLOT,
+                    )
                     await driver.initialize()
                     if not driver.hardware_available:
                         raise RuntimeError(driver.hardware_error or "Hailo unavailable")
@@ -981,7 +1036,10 @@ class CameraStreamService:
         return self._ai_detector if self._ai_detector_state == "active" else None
 
     async def _stop_ai_detector(self, next_state: str) -> None:
-        """Stop the detector driver (releasing /dev/hailo0) and set ``next_state``."""
+        """Stop the detector driver (letting go of the Hailo) and set ``next_state``.
+
+        ``/dev/hailo0`` is free once no model holds the VDevice: a loaded VLA keeps it open.
+        """
         async with self._ai_detector_lock:
             driver = self._ai_detector
             self._ai_detector = None
@@ -993,6 +1051,135 @@ class CameraStreamService:
                     await driver.stop()
                 except Exception as exc:
                     logger.warning("Error stopping AI detector: %s", exc)
+
+    async def _reload_detector(self) -> None:
+        """Stop the detector and load it again (``reload_detector``).
+
+        A model is configured once per opened VDevice (``HailoDevice``). When a VLA keeps the
+        VDevice that the detector was configured on open, the VLA lets go too, so the VDevice
+        closes, the detector is configured on a fresh one and the VLA is loaded again after it.
+        """
+        await self._stop_ai_detector("unloaded")
+        vla_hef = await self._stop_vla() if self._hailo.needs_fresh(DETECTOR_SLOT) else None
+        await self._ensure_ai_detector()
+        if vla_hef is not None:
+            await self._load_vla(vla_hef)
+
+    async def _drop_vla_locked(self) -> str | None:
+        """Stop the VLA driver (``_vla_lock`` held); the HEF it ran, or None if none ran."""
+        driver, hef = self._vla, (self._vla_hef if self._vla_state == "active" else None)
+        self._vla = None
+        self._vla_state = "unloaded"
+        self._vla_error = None
+        if driver is not None:
+            try:
+                await driver.stop()
+            except Exception as exc:
+                logger.warning("Error stopping the VLA model: %s", exc)
+        return hef
+
+    async def _stop_vla(self) -> str | None:
+        """Unload the VLA (letting go of the Hailo); the HEF it ran, or None if none ran."""
+        async with self._vla_lock:
+            return await self._drop_vla_locked()
+
+    async def _load_vla(self, hef_path: Any) -> None:
+        """Load the VLA HEF at ``hef_path`` on the shared Hailo, replacing any VLA loaded before.
+
+        Never raises: a missing file, a busy or absent Hailo leaves the slot ``failed`` with the
+        reason in ``vla_status``. When the VLA was configured on the open VDevice before (the
+        detector keeps it open), the detector lets go as well, so the VDevice closes and both
+        are configured on a fresh one: the VLA now, the detector with the next frame.
+        """
+        async with self._vla_lock:
+            await self._drop_vla_locked()
+            if self._hailo.needs_fresh(VLA_SLOT):
+                await self._stop_ai_detector("unloaded")
+            path = Path(hef_path) if isinstance(hef_path, str) and hef_path else None
+            self._vla_hef = str(path) if path is not None else None
+            driver = None
+            try:
+                if path is None or path.suffix.lower() != ".hef" or not path.is_file():
+                    raise FileNotFoundError(f"no .hef file at {hef_path!r}")
+                driver = HailoDriver({"hef_path": str(path)}, device=self._hailo, slot=VLA_SLOT)
+                await driver.initialize()
+                if not self.sim_mode and not driver.hardware_available:
+                    raise RuntimeError(driver.hardware_error or "Hailo unavailable")
+                await driver.start()
+                self._vla, self._vla_state, self._vla_error = driver, "active", None
+                logger.info("VLA model active on the Hailo: %s", path)
+            except Exception as exc:
+                logger.warning("VLA model not loaded: %s", exc)
+                if driver is not None:
+                    try:
+                        await driver.stop()
+                    except Exception:
+                        pass
+                self._vla, self._vla_state, self._vla_error = None, "failed", str(exc)
+
+    def _vla_status(self) -> dict[str, Any]:
+        driver = self._vla
+        info = driver.get_model_info() if driver is not None else None
+        return {
+            "state": self._vla_state,
+            "hef_path": self._vla_hef,
+            "error": self._vla_error,
+            "hardware_available": bool(driver is not None and driver.hardware_available),
+            "model": info.name if info else None,
+            "inputs": {n: list(s) for n, s in info.input_shapes.items()} if info else None,
+            "outputs": {n: list(s) for n, s in info.output_shapes.items()} if info else None,
+            "device": self._hailo.status(),
+        }
+
+    async def _infer_vla(self, payload: Any) -> dict[str, Any]:
+        """One VLA inference on the shared Hailo: tensors in, tensors out (``tensor_wire``).
+
+        The inputs are named as the HEF's input vstreams, one frame each; the outputs come back
+        named as its output vstreams, dequantized to float32. The Hailo work runs on the same
+        single worker as the detector's.
+        """
+        try:
+            inputs = decode_tensors(payload)
+        except TensorWireError as exc:
+            return {"status": "error", "error": f"bad inputs: {exc}"}
+        async with self._vla_lock:
+            driver = self._vla
+            if driver is None:
+                return {"status": "error", "error": f"no VLA model loaded ({self._vla_state})"}
+            try:
+                frame = driver.conform_inputs(inputs)
+                if driver.hardware_available:
+                    loop = asyncio.get_running_loop()
+                    result = await loop.run_in_executor(
+                        self._ai_executor, driver.infer_blocking, frame
+                    )
+                else:  # simulation: the simulated driver is cheap and async
+                    result = await driver.infer(frame)
+            except Exception as exc:
+                return {"status": "error", "error": f"VLA inference failed: {exc}"}
+        return {
+            "status": "success",
+            "data": {
+                "outputs": encode_tensors(result.outputs),
+                "inference_time_ms": round(result.inference_time_ms, 3),
+                "model": result.model_name,
+            },
+        }
+
+    @staticmethod
+    def _detections_data(frame: CameraFrame) -> dict[str, Any]:
+        """What ``get_detections`` reports of an analysed frame: its identity, size, age (s,
+        from capture to this reply) and annotations, without the image."""
+        meta = frame.metadata
+        return {
+            "frame_id": meta.frame_id,
+            "sequence": meta.sequence_number,
+            "timestamp": meta.timestamp.isoformat(),
+            "age_s": round((datetime.now(UTC) - meta.timestamp).total_seconds(), 3),
+            "width": meta.width,
+            "height": meta.height,
+            "annotations": frame.ai_annotations,
+        }
 
     async def _detector_status(self) -> dict[str, Any]:
         driver = self._ai_detector
@@ -1064,12 +1251,13 @@ class CameraStreamService:
         tensor, lb = prepared
         return self._decode_detections(detector.infer_blocking(tensor), lb)
 
-    async def _process_frame_for_ai(self, frame: CameraFrame):
-        """Run AI analysis on a frame and attach annotations.
+    async def _process_frame_for_ai(self, frame: CameraFrame) -> bool:
+        """Run AI analysis on a frame and attach annotations; True when it was analysed.
 
         Order of preference: a registered consumer analyzer, then the on-board
         Hailo object detector. If neither is available, the frame is marked
-        processed with no (fabricated) annotations.
+        processed with no (fabricated) annotations and False is returned: "nothing
+        detected" only ever comes from an analysis that ran.
         """
         try:
             frame.processed_for_ai = True
@@ -1079,7 +1267,7 @@ class CameraStreamService:
                 if inspect.isawaitable(result):
                     result = await result
                 frame.ai_annotations = list(result or [])
-                return
+                return True
 
             detector = await self._ensure_ai_detector()
             if detector is not None:
@@ -1089,7 +1277,7 @@ class CameraStreamService:
                         tensor, lb = self._frame_to_tensor(frame)
                         inference = await detector.infer(tensor)
                         frame.ai_annotations = self._decode_detections(inference, lb)
-                        return
+                        return True
                     # Hardware: JPEG decode + letterbox + inference + decode take
                     # ~35-50 ms; keep them off the event loop. The lock keeps
                     # release/reload from stopping the driver mid-inference.
@@ -1101,7 +1289,7 @@ class CameraStreamService:
                             )
                             self._ai_infer_failures = 0
                             self._ai_detector_error = None
-                            return
+                            return True
                 except Exception as exc:
                     self._note_inference_failure(exc)
 
@@ -1109,6 +1297,7 @@ class CameraStreamService:
 
         except Exception as e:
             logger.warning(f"AI processing error: {e}")
+        return False
 
     async def _broadcast_frame_to_clients(self, frame: CameraFrame):
         """Broadcast frame to connected clients."""
@@ -1276,9 +1465,11 @@ class CameraStreamService:
             except Exception as e:
                 logger.error(f"Error closing camera: {e}")
 
-        # Release the Hailo before the IPC socket goes away
+        # Release the Hailo (both models, so the VDevice closes) before the IPC socket goes away
         if self._ai_detector is not None:
             await self._stop_ai_detector("released")
+        if self._vla is not None:
+            await self._stop_vla()
 
         # Close IPC server
         if self.ipc_server:

@@ -56,7 +56,7 @@ ai_acceleration:
     interface: "USB"
     isolated_venv: true
   hailo:
-    type: "Hailo-8 AI Hat"
+    type: "Hailo-8L M.2 AI accelerator (HM21LB1C2LAE)"
     optional: true
   cpu:
     runtimes: ["tflite", "opencv-dnn"]

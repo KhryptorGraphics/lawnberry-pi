@@ -239,3 +239,15 @@ denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
 | Latency | Alta→Pi min/avg/max 0.466/0.527/0.876 ms; Pi→Alta showed one 1001 ms outlier (first contact) then sub-millisecond |
 | Key | generated on the Pi (64 hex), in `/apps/lawnberry-pi/.env` (0600) and `/etc/lawnberry/link.env` (0640 root:lawnberry) on the Alta; never printed |
 | Measured after | the Alta's IMU stream: `sent` rising, 80-byte datagrams at 50 Hz to `10.73.56.1:47801` seen by `tcpdump` on the Pi |
+
+### WP9: the Hailo on the Pi 5, 2026-12-07
+
+| Step | Result |
+|---|---|
+| `hailortcli fw-control identify` | Device Architecture **HAILO8L**; Part Number HM21LB1C2LAE; Product Name HAILO-8L AI ACC M.2 B+M KEY MODULE EXT TMP; Firmware Version 4.24.0 (release, app, extended context switch buffer) |
+| Holder at the time | `fuser /dev/hailo0` as `kp` listed none; `sudo fuser -v` afterwards showed the camera service's python process holding it. `identify` ran beside it; the detector stayed `active` with its inference count rising |
+| Naming | the module is a Hailo-8L everywhere; `scripts/hailo_compile.sh --hw-arch` defaults to `hailo8l` |
+| Shared device (one scheduled VDevice, round robin) | with the detector released, a check from `/tmp` (nothing installed) configured the detector HEF (`yolo26s`, 640x640x3) and a second HEF in the VLA slot (`mobilenet_v1_h8l.hef`, 224x224x3, a stand-in: no VLA HEF exists) on one VDevice |
+| Alternating inferences | 20 (10 each), every output finite. Detector 27.4-29.9 ms (first 29.85, then 27.4-28.6); second model 6.5-7.1 ms |
+| Slot rules | configuring a held slot again refused; the VDevice stayed open with the second model after the detector let go, closed after both; a fresh detector on a new VDevice afterwards worked (27.3 ms) |
+| After | no holder of `/dev/hailo0`; `reload_detector` gave `active`, `hardware_available: true`; the scripts were deleted from `/tmp` |

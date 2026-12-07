@@ -1014,3 +1014,23 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   excused in `spec/secret_scan_allow.txt` by digest in its own change, since an entry cannot
   excuse the pull request that introduces it. Test fixtures use placeholders instead
   (`bench_passphrase`). docs/secret-scanning.md.
+
+## 2026-12-07 - WP9: one Hailo owner, the VLA over the camera socket, the Thor routes
+
+- The Pi's module identifies as HAILO8L (HM21LB1C2LAE, firmware 4.24.0): the name is Hailo-8L
+  everywhere, `spec/hardware.yaml` included, and `hailo_compile.sh --hw-arch` defaults to
+  `hailo8l`.
+- The camera service is the Hailo's only owner: the detector and the VLA share one scheduled
+  VDevice (`HailoDevice` slots; measured on the Pi, RESULTS.md); the backend sends tensors over
+  the camera socket (`load_vla`, `infer_vla`) and reads the detector with `get_detections`.
+- `VLAModelConfig` maps the student's tensors to the HEF's `<network>/<layer>` vstreams (sidecar
+  `lawnberry-vla/1`); an unmapped output raises; image inputs go NHWC.
+- The three range slots carry the front ToF (cm, 500 without a reading); a frame missing the IMU,
+  the GNSS position or the image is not inferred and is counted ("IMU not reading"), so the AI
+  loop never fights the IMU-loss safe state with a made-up IMU.
+- `/api/v2/ai/enable` and `/disable` start and stop AI navigation (the refusal reason comes back);
+  `GET /api/v2/thor/link` and `/thor/uploads`; the uploader starts with the backend when
+  `THOR_UPLOAD_ENABLED=1`; `rtk_max_correction_age_s` is read again when limits.yaml changes.
+- Hailo detections reach the Thor uplink only through a measured camera geometry
+  (`detections` in `config/thor_link.yaml`, null until measured). Removed: the placeholder AI
+  dataset list and export job, `services/ai_service.py`, `ControlMode.AI_ASSISTED`.

@@ -26,8 +26,29 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   the yard datum, heading sin/cos, speed, RTK fix/HDOP/satellite confidence) and
   maintains a causal 64×64 **coverage map** of already-mowed cells.
 - **Inference inputs.** `ai_inference_service._preprocess` emits the deployed
-  (distilled) model's inputs: `image (1,3,224,224)`, `sensors (1,20 =
-  gps8+imu9+ultra3)`, `coverage_map (1,1,64,64)`.
+  (distilled) model's inputs: `image (1,3,224,224)`, `sensors (1,20)`,
+  `coverage_map (1,1,64,64)`. The 20 sensor values are the 8 location features, the
+  9 IMU values (roll, pitch, yaw /180; acceleration /10; angular rate /5), and three
+  **range slots**, once the ultrasonic array (deleted, D4), now the front ToF pair:
+  left, the nearer of the two, right, in cm /100. A side with no valid ToF reading
+  holds 500 cm (5.0 after scaling): farther than a VL53L0X sees, so "nothing measured"
+  never reads as an obstacle. Recordings carry the same three values
+  (`MowerDataFrame.ultrasonic`, filled from `tof` by the recorder), so training and
+  runtime agree. The model's own obstacle check (nearer slot under 30 cm: throttle 0)
+  reads the same values and is skipped when no ToF is fitted (`sensors.tof` in
+  `config/hardware.yaml`); the obstacle guard at the lever chokepoint is separate.
+- **Missing inputs are never filled in.** A frame without all nine IMU values, a GNSS
+  position or a camera image is not inferred (`missing_model_input`): the AI loop
+  counts it (`ai_input_skips`, `ai_input_missing` in the navigation status, e.g.
+  "IMU not reading"), applies nothing that tick (levers neutral) and, after
+  `ai_no_prediction_stop_s` of such ticks, ends AI mode.
+- **Tensor names and layout.** The HEF names its vstreams `<network>/<layer>`; a
+  sidecar `<hef>.json` (`{"schema": "lawnberry-vla/1", "input_names": {...},
+  "output_names": {...}}`) maps the student's names onto them. An output no name maps
+  is an error, never a default prediction. Image-like inputs go to the HEF as NHWC.
+- **One Hailo owner.** The camera service runs the detector and the VLA on one
+  scheduled VDevice; the backend sends the tensors over its socket (`load_vla`,
+  `infer_vla`) and never opens `/dev/hailo0`.
 - **Autonomous loop.** `navigation_service` builds a live frame, infers with the
   current location features + coverage snapshot, applies the prediction through
   the existing safety-gated motor path, then causally marks mowed cells.

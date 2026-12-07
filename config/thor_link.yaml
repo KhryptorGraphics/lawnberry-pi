@@ -58,3 +58,20 @@ enabled: false
 #       - [45.00030, -92.99940]
 #       - [45.00050, -92.99940]
 #       - [45.00050, -92.99960]
+
+# Obstacle detections on the uplink: the camera service's Hailo detector, each box placed on the
+# ground from the camera's geometry. Measure these on the mower; while any of the first four is
+# null no detection goes up and GET /api/v2/thor/link says "camera geometry not measured".
+# Advisory: the Thor plans around them; nothing local stops on them.
+# detections:
+#   hfov_deg: null           # horizontal field of view of the frames the detector sees
+#   vfov_deg: null           # vertical field of view of those frames
+#   height_m: null           # lens above the ground
+#   pitch_down_deg: null     # optical axis below the horizontal
+#   yaw_deg: 0.0             # optical axis, clockwise from the mower's forward axis
+#   forward_offset_m: 0.0    # camera ahead of the GNSS antenna
+#   right_offset_m: 0.0      # camera right of the GNSS antenna
+#   max_range_m: 20.0        # boxes placed farther than this are left out
+#   min_conf: 0.4
+#   max_age_s: 0.5           # boxes from an older frame are left out
+#   poll_hz: 5

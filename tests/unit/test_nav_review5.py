@@ -6,13 +6,13 @@ loops, driven through the sensor feed on a fake clock, with lever lag. SIM only.
 """
 
 import pytest
+from ai_frames import model_ready_frame
 from fastapi import HTTPException
 from nav_rig5 import ll, rect, until
 
 from backend.src.models import NavigationMode, Position
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
-from backend.src.models.mower_data_frame import MowerDataFrame
 from backend.src.nav.heading_estimator import angle_diff
 from backend.src.services.autonomy_service import AutonomyService
 from backend.src.services.mission_service import MissionRefused
@@ -96,7 +96,7 @@ class _Model:
 
 class _Frames:
     async def capture_frame(self):
-        return None if _Model.mode == "no_frame" else MowerDataFrame()
+        return None if _Model.mode == "no_frame" else model_ready_frame()
 
 
 @pytest.mark.parametrize("mode", ["low", "raise", "no_frame"])

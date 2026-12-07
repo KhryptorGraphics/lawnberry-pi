@@ -67,8 +67,10 @@ controller), and the `/control` page's virtual joystick. `/control` redirects to
 (`operator-dashboard.md`).
 
 ## AI
-- GET http://127.0.0.1:8081/api/v2/ai/datasets
-- POST http://127.0.0.1:8081/api/v2/ai/datasets/{datasetId}/export
+- POST http://127.0.0.1:8081/api/v2/ai/enable / disable: start and stop AI navigation (a refusal
+  says why); GET /api/v2/ai/status, /metrics, /health
+- GET http://127.0.0.1:8081/api/v2/thor/link (link freshness, plan age, its geofence against the
+  saved map) and /api/v2/thor/uploads (training-upload queue)
 
 ## Settings
 - GET/PUT http://127.0.0.1:8081/api/v2/settings → settings profile management

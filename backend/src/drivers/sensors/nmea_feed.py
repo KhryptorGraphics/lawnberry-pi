@@ -225,10 +225,13 @@ class EpochAssembler:
     ) -> None:
         self._mode = mode
         if max_correction_age_s is None:
-            from ...nav.fix_limits import rtk_max_correction_age_s
+            # The limit in config/limits.yaml, read again when it changes (no restart).
+            from ...nav.fix_limits import CorrectionAgeLimit
 
-            max_correction_age_s = rtk_max_correction_age_s()
-        self._max_correction_age_s = max_correction_age_s
+            self._correction_age_limit: Callable[[], float] = CorrectionAgeLimit().get
+        else:
+            fixed = max_correction_age_s
+            self._correction_age_limit = lambda: fixed
         self._clock = clock
         self._time: str | None = None
         self._seconds: float | None = None  # seconds of the day of the current epoch
@@ -309,7 +312,7 @@ class EpochAssembler:
             accuracy, source = max(0.005, gst), "gst"
         elif status in _RTK_ACCURACY_M:
             age = gga_correction_age(self._sent["GGA"])
-            if age is not None and age <= self._max_correction_age_s:
+            if age is not None and age <= self._correction_age_limit():
                 accuracy, source = _RTK_ACCURACY_M[status], "assumed_rtk"
         rmc = parse_rmc(self._sent["RMC"]) if "RMC" in self._sent else None
         knots = rmc[2] if rmc else None

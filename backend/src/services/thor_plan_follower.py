@@ -40,9 +40,10 @@ the Thor and the Pi disagree and the mower stands still (``out_of_sync``) until 
 The speed is local (``speed_percent``), and the blade is requested only if ``allow_blade``
 is set and the waypoint asks for it: the Thor cannot enable a blade the Pi forbids.
 
-Not provided here: obstacle detections in the uplink (the detector pipeline has no feed into
-this service yet), operator acknowledgement before resuming after a hold (an open decision,
-SD-3 in the audit), and any measured stopping behaviour (SIM only).
+Obstacle detections in the uplink come from ``detections`` (the camera service's Hailo detector,
+placed on the ground by ``hailo_detections.DetectionFeed``; none while the camera geometry is not
+measured). Not provided here: operator acknowledgement before resuming after a hold (an open
+decision, SD-3 in the audit), and any measured stopping behaviour (SIM only).
 """
 
 from __future__ import annotations
@@ -67,6 +68,7 @@ from ..nav.geofence_validator import GeofenceShape, contains, segment_within
 from ..safety.estop_handler import estop_active
 
 if TYPE_CHECKING:
+    from .hailo_detections import UplinkDetections
     from .navigation_service import NavigationService
     from .tractor_service import TractorControlService
 
@@ -202,8 +204,10 @@ class ThorPlanFollower:
         fence: GeofenceShape | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        detections: Callable[[], UplinkDetections] | None = None,
     ) -> None:
         self._nav = nav
+        self._detections = detections
         self._tractor = tractor
         self._gnss = gnss
         self._cfg = config or FollowerConfig()
@@ -529,13 +533,14 @@ class ThorPlanFollower:
 
         Position and fix go out only while the GNSS reading is fresh, so a stalled receiver
         reads as ``none`` at the Thor, which then pauses instead of planning from old data.
-        Heading comes from the navigation state. Detections are not provided (yet).
+        Heading comes from the navigation state, obstacle detections from ``detections`` (with
+        ``detections_dropped`` when more were placed than one uplink carries).
         """
         base = Uplink(seq=0, t_ms=0, waypoint_index=self.index)
+        update: dict[str, Any] = {}
         try:
             snap = self._gnss()
             heading = self._nav.navigation_state.heading
-            update: dict[str, Any] = {}
             if (
                 snap.age_s is not None
                 and snap.age_s <= self._cfg.max_position_age_s
@@ -545,11 +550,23 @@ class ThorPlanFollower:
                 update.update(lat=snap.lat, lon=snap.lon, fix=snap.fix)
             if _finite(heading):
                 update["heading_deg"] = float(heading) % 360.0
-            return base.model_copy(update=update)
         except Exception:
             # The heartbeat must go out even if a sensor read fails: the Thor pauses on "none".
             self._log_limited("uplink", logging.ERROR, "Thor uplink state failed", exc=True)
             return base
+        if self._detections is not None:
+            try:
+                detections, left_out = self._detections()
+            except Exception:
+                # Advisory: a failed read leaves the detections out; the heartbeat still goes.
+                self._log_limited(
+                    "detections", logging.ERROR, "Thor uplink detections failed", exc=True
+                )
+            else:
+                update["detections"] = detections
+                if left_out:
+                    update["detections_dropped"] = left_out
+        return base.model_copy(update=update)
 
     # -------------------------------- status --------------------------------
 

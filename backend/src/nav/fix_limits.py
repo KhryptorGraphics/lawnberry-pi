@@ -19,6 +19,7 @@ every drive tick.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 POLICY_CACHE_S = 1.0
@@ -69,3 +70,22 @@ class FixLimitsCache:
 
     def invalidate(self) -> None:
         self._loaded_at = None
+
+
+class CorrectionAgeLimit:
+    """``rtk_max_correction_age_s`` from ``config/limits.yaml``, read again when it changes.
+
+    The GPS driver (``nmea_feed``) and the navigation service each hold one, so an edited limit
+    applies within ``POLICY_CACHE_S`` without a restart: the file is read at most that often.
+    """
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
+        self._read_at: float | None = None
+        self._value = RTK_MAX_CORRECTION_AGE_S
+
+    def get(self) -> float:
+        now = self._clock()
+        if self._read_at is None or not 0.0 <= now - self._read_at < POLICY_CACHE_S:
+            self._value, self._read_at = rtk_max_correction_age_s(), now
+        return self._value

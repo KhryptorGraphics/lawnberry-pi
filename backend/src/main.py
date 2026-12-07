@@ -38,6 +38,7 @@ from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
 from .api.routers import teach as teach_router
 from .api.routers import telemetry as telemetry_router
+from .api.routers import thor as thor_router
 from .api.routers import tractor as tractor_router
 from .api.routers import weather as weather_router
 from .api.safety import router as safety_router
@@ -314,6 +315,19 @@ async def lifespan(app: FastAPI):
     # the obstacle monitor, which it requires; never raises (a refusal is logged and kept in
     # app.state.thor_link_error, and the mower stays on local control only).
     await start_thor_link_for_app(app)
+    # Thor training uploads (W6): OFF unless THOR_UPLOAD_ENABLED=1. Started here, not at the
+    # first recording stop, so a queue the last run left on disk resumes at boot.
+    if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1":
+        try:
+            from .services.thor_uploader import get_thor_uploader
+
+            uploader = get_thor_uploader()
+            if await uploader.initialize():
+                await uploader.start_processing()
+            else:
+                _log.error("Thor uploader did not initialize; recorded sessions stay on disk")
+        except Exception:
+            _log.exception("Thor uploader start failed")
     # Peer heartbeat between the two controllers. Observe-only, and a no-op
     # until config/controllers.yaml and the shared key are set (never in SIM).
     try:
@@ -355,6 +369,13 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown. The Thor link first: nothing that can command motion may outlive the park.
     await stop_thor_link_for_app(app)
+    if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1":
+        try:
+            from .services.thor_uploader import get_thor_uploader
+
+            await get_thor_uploader().shutdown()  # saves the queue for the next boot
+        except Exception:
+            _log.exception("Thor uploader shutdown failed")
     # Park first, while the watchdog is still being fed: stopping the
     # monitor first would let the watchdog time out and latch across the restart.
     await _park_tractor_for_shutdown()
@@ -434,6 +455,7 @@ app.include_router(maintenance_router.router, prefix="/api/v2")
 app.include_router(recording_router.router, prefix="/api/v2/recording", tags=["recording"])
 app.include_router(camera_router.router, prefix="/api/v2/camera", tags=["camera"])
 app.include_router(ai_control_router.router, prefix="/api/v2/ai", tags=["ai"])
+app.include_router(thor_router.router, prefix="/api/v2/thor", tags=["thor"])
 app.include_router(maps_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(map_imagery_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])

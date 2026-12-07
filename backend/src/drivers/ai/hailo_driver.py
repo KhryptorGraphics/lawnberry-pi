@@ -17,6 +17,7 @@ cause initialization to fail. Check versions with:
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -52,11 +53,78 @@ class HailoModelInfo:
     output_shapes: dict[str, tuple]
 
 
+class HailoDevice:
+    """The one VDevice of a process, shared by every model the process runs.
+
+    HailoRT lets one VDevice of a process hold ``/dev/hailo0``; a second ``VDevice()`` beside it
+    fails. Opened with the round-robin model scheduler, that one VDevice runs several network
+    groups and switches between them by itself, so no network group is activated by hand (with
+    the scheduler on, ``activate()`` is a deprecated no-op in HailoRT 4.24). The camera service
+    opens it for both the object detector and the VLA: one owner of the accelerator.
+
+    HailoRT cannot drop one network group from a VDevice: what was configured stays until the
+    VDevice closes. A slot (``"detector"``, ``"vla"``) is therefore configured at most once per
+    opened VDevice; loading a slot again needs every holder to let go first, which closes the
+    VDevice, and ``acquire`` refuses otherwise rather than piling network groups up.
+    """
+
+    def __init__(self) -> None:
+        self._vdevice: Any = None
+        self._holders: set[str] = set()
+        self._configured: set[str] = set()  # slots configured on the open VDevice
+
+    @property
+    def is_open(self) -> bool:
+        return self._vdevice is not None
+
+    def needs_fresh(self, slot: str) -> bool:
+        """True when ``slot`` was configured on the open VDevice: it must close first."""
+        return self._vdevice is not None and slot in self._configured
+
+    def acquire(self, slot: str) -> Any:
+        """The open VDevice for ``slot`` (opening it if no one holds it)."""
+        if slot in self._holders:
+            raise RuntimeError(f"{slot} already holds the Hailo")
+        if self.needs_fresh(slot):
+            raise RuntimeError(
+                f"{slot} was configured on the open Hailo VDevice before; it can be configured "
+                "again only once every model has let go of the VDevice"
+            )
+        if self._vdevice is None:
+            from hailo_platform import HailoSchedulingAlgorithm, VDevice
+
+            params = VDevice.create_params()
+            params.scheduling_algorithm = HailoSchedulingAlgorithm.ROUND_ROBIN
+            self._vdevice = VDevice(params)
+            self._configured = set()
+        self._holders.add(slot)
+        self._configured.add(slot)
+        return self._vdevice
+
+    def release(self, slot: str) -> None:
+        """``slot`` lets go; the VDevice closes (freeing ``/dev/hailo0``) with the last holder."""
+        self._holders.discard(slot)
+        if self._holders or self._vdevice is None:
+            return
+        vdevice, self._vdevice, self._configured = self._vdevice, None, set()
+        try:
+            vdevice.release()
+        except Exception:
+            pass
+
+    def status(self) -> dict[str, Any]:
+        return {"open": self.is_open, "holders": sorted(self._holders)}
+
+
 class HailoDriver(HardwareDriver):
     """Hailo 8L AI accelerator driver.
 
     Provides async lifecycle management and inference capabilities.
     In simulation mode, generates mock inference results for testing.
+
+    With a shared ``HailoDevice`` (``device=``, named by ``slot=``) the model is configured on
+    that process-wide VDevice and run by its scheduler; without one the driver opens a VDevice
+    of its own and activates its network group by hand (the scheduler is off by default).
 
     Supported models:
     - detector: YOLO26 object detection (see ``yolo26.py``)
@@ -87,8 +155,18 @@ class HailoDriver(HardwareDriver):
         )
         return Path(base) / relpath
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        *,
+        device: HailoDevice | None = None,
+        slot: str | None = None,
+    ):
         super().__init__(config=config)
+        if (device is None) != (slot is None):
+            raise ValueError("a shared HailoDevice needs a slot name, and a slot needs a device")
+        self._shared = device
+        self._slot = slot
         self._device = None
         self._network_group = None
         self._infer_pipeline = None
@@ -127,14 +205,15 @@ class HailoDriver(HardwareDriver):
         # Determine model type from HEF path
         hef_name = Path(self._hef_path).stem.lower()
 
+        # Shapes are per frame (no batch), as the hardware's vstream infos report them.
         if "depth" in hef_name:
             self._model_info = HailoModelInfo(
                 name="scdepthv3_sim",
                 hef_path=self._hef_path,
                 input_names=["input"],
-                input_shapes={"input": (1, 256, 320, 3)},
+                input_shapes={"input": (256, 320, 3)},
                 output_names=["depth"],
-                output_shapes={"depth": (1, 256, 320, 1)},
+                output_shapes={"depth": (256, 320, 1)},
             )
         else:
             # Generic model info
@@ -142,9 +221,9 @@ class HailoDriver(HardwareDriver):
                 name=f"{hef_name}_sim",
                 hef_path=self._hef_path,
                 input_names=["input"],
-                input_shapes={"input": (1, 224, 224, 3)},
+                input_shapes={"input": (224, 224, 3)},
                 output_names=["output"],
-                output_shapes={"output": (1, 1000)},
+                output_shapes={"output": (1000,)},
             )
 
         self._version_info = {
@@ -177,8 +256,8 @@ class HailoDriver(HardwareDriver):
             if not Path(self._hef_path).exists():
                 raise FileNotFoundError(f"HEF file not found: {self._hef_path}")
 
-            # Create virtual device
-            self._device = VDevice()
+            # The process-wide VDevice when shared (scheduled), else one of this driver's own.
+            self._device = self._shared.acquire(self._slot) if self._shared else VDevice()
 
             hef = HEF(self._hef_path)
             network_groups = hef.get_network_group_names()
@@ -230,8 +309,14 @@ class HailoDriver(HardwareDriver):
             await self._init_simulation()
 
     def _release_device(self) -> None:
-        """Release the VDevice so another process can claim /dev/hailo0."""
-        if self._device is not None:
+        """Release the VDevice so another process can claim /dev/hailo0.
+
+        A shared VDevice is only let go of: it closes when its last holder lets go.
+        """
+        if self._shared is not None:
+            if self._device is not None:
+                self._shared.release(self._slot)
+        elif self._device is not None:
             try:
                 self._device.release()
             except Exception:
@@ -242,13 +327,16 @@ class HailoDriver(HardwareDriver):
     async def start(self) -> None:
         """Start the driver (enter inference mode).
 
-        The default VDevice has no scheduler, so the network group must be
-        activated explicitly while the vstreams are open.
+        A VDevice of the driver's own has no scheduler, so its network group must be
+        activated explicitly while the vstreams are open. On a shared, scheduled VDevice
+        the scheduler activates it.
         """
         if self._hw_available and self._infer_pipeline:
             self._infer_pipeline.__enter__()
-            self._activation = self._network_group.activate(self._network_group.create_params())
-            self._activation.__enter__()
+            if self._shared is None:
+                params = self._network_group.create_params()
+                self._activation = self._network_group.activate(params)
+                self._activation.__enter__()
         self.running = True
 
     async def stop(self) -> None:
@@ -333,6 +421,31 @@ class HailoDriver(HardwareDriver):
             return {self._model_info.input_names[0]: input_data}
         return input_data
 
+    def conform_inputs(self, inputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """One frame of ``inputs``, named and shaped as the loaded model's input vstreams.
+
+        Every input of the model must be given and nothing else, each holding exactly one
+        frame: it is reshaped to ``(1, *frame_shape)`` as a C-contiguous array of the same
+        elements. Raises ``ValueError`` saying which input does not fit and how.
+        """
+        info = self._model_info
+        if info is None:
+            raise RuntimeError("No model loaded")
+        given, wanted = set(inputs), set(info.input_names)
+        if given != wanted:
+            raise ValueError(f"inputs {sorted(given)} are not the model's inputs {sorted(wanted)}")
+        out: dict[str, np.ndarray] = {}
+        for name in info.input_names:
+            frame = tuple(info.input_shapes[name])
+            array = np.asarray(inputs[name])
+            if array.size != math.prod(frame):
+                raise ValueError(
+                    f"input {name!r} has shape {array.shape}: one frame of {frame} "
+                    f"has {math.prod(frame)} elements"
+                )
+            out[name] = np.ascontiguousarray(array.reshape((1, *frame)))
+        return out
+
     def _result(
         self, outputs: dict[str, np.ndarray], input_dict: dict, start_time: float
     ) -> HailoInferenceResult:
@@ -356,14 +469,14 @@ class HailoDriver(HardwareDriver):
         for name, shape in self._model_info.output_shapes.items():
             if "depth" in name.lower() or "depth" in self._model_info.name.lower():
                 # Simulate depth map with gradient
-                h, w = shape[1], shape[2]
+                h, w = shape[0], shape[1]
                 y_coords = np.linspace(0, 1, h)[:, np.newaxis]
                 depth = np.tile(y_coords, (1, w))
                 depth = depth + np.random.uniform(-0.05, 0.05, (h, w))
-                outputs[name] = depth.reshape(shape).astype(np.float32)
+                outputs[name] = depth.reshape((1, *shape)).astype(np.float32)
             else:
-                # Generic output
-                outputs[name] = np.random.randn(*shape).astype(np.float32)
+                # Generic output, one frame
+                outputs[name] = np.random.randn(1, *shape).astype(np.float32)
 
         return outputs
 
@@ -382,4 +495,4 @@ class HailoDriver(HardwareDriver):
         return self._hw_error
 
 
-__all__ = ["HailoDriver", "HailoInferenceResult", "HailoModelInfo"]
+__all__ = ["HailoDevice", "HailoDriver", "HailoInferenceResult", "HailoModelInfo"]

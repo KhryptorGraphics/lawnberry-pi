@@ -13,6 +13,7 @@ from ..models import (
     NavigationMode,
 )
 from ..nav.location_features import CoverageMap
+from .ai_inference_service import missing_model_input
 from .navigation_obstacle import AI_SOURCE, limit_speeds
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,32 @@ MAX_CONSECUTIVE_UNUSABLE_PREDICTIONS = 5
 class AiDriveMixin:
     """start/stop_ai_navigation, the inference loop and apply_ai_prediction."""
 
+    #: Why the last ``start_ai_navigation`` refused, in words (None after a start).
+    ai_start_refusal: str | None = None
+
+    def _refuse_ai(self, reason: str) -> bool:
+        """Log and keep why AI navigation does not start; False, for ``return``."""
+        logger.error("Refusing AI navigation: %s", reason)
+        self.ai_start_refusal = reason
+        return False
+
+    def _ai_input_missing(self, frame) -> bool:
+        """True when ``frame`` lacks one of the model's inputs (``missing_model_input``).
+
+        Such a frame is not inferred and nothing is filled in for it: the tick applies no
+        prediction, so the levers go neutral as on any tick without one (and after
+        ``ai_no_prediction_stop_s`` of them AI mode ends), and a prediction from a made-up IMU
+        never fights the IMU-loss safe state (R29). Counted per reason in ``ai_input_skips``;
+        ``ai_input_missing`` is the newest reason (None once a frame is complete).
+        """
+        missing = missing_model_input(frame)
+        if missing is not None:
+            self.ai_input_skips[missing] = self.ai_input_skips.get(missing, 0) + 1
+            if missing != self.ai_input_missing:
+                logger.warning("AI navigation: frame not inferred: %s", missing)
+        self.ai_input_missing = missing
+        return missing is not None
+
     async def start_ai_navigation(self) -> bool:
         """Start AI-controlled autonomous navigation.
 
@@ -32,43 +59,37 @@ class AiDriveMixin:
         and blade based on VLA model predictions.
 
         Returns:
-            True if AI mode started successfully.
+            True if AI mode started successfully. On False, ``ai_start_refusal`` says why.
         """
         from ..safety.estop_handler import estop_active
         from .ai_inference_service import get_ai_inference_service
 
         if estop_active():
-            logger.error("Refusing AI navigation: emergency stop active")
-            return False
+            return self._refuse_ai("emergency stop active")
         unauthorized = self.authorization_blocker()
         if unauthorized:
-            logger.error("Refusing AI navigation: %s", unauthorized)
-            return False
+            return self._refuse_ai(unauthorized)
         from .mission_service import current_mission_service
 
         missions = current_mission_service()
         driver = missions.driver() if missions is not None else None
         if driver is not None or self.ai_driving():  # only one thing may drive
-            logger.error("Refusing AI navigation: %s is already driving", driver or "the AI loop")
-            return False
+            return self._refuse_ai(f"{driver or 'the AI loop'} is already driving")
 
         # The same fix requirement as a mission: no position or heading, no motion.
         missing = self.fix_blocker()
         if missing:
-            logger.error("Refusing AI navigation: %s", missing[1])
-            return False
+            return self._refuse_ai(missing[1])
 
         # The same containment as a mission: no saved boundary, no AI driving.
         try:
             self._containment = self.load_containment()
         except Exception as exc:
-            logger.error("Refusing AI navigation: no mowing boundary can be checked (%s)", exc)
-            return False
+            return self._refuse_ai(f"no mowing boundary can be checked ({exc})")
         here = self.navigation_state.current_position
         outside = self._containment.breach(here.latitude, here.longitude)
         if outside:  # a refused start, like a mission's: no latch for not having moved
-            logger.error("Refusing AI navigation: the mower is %s", outside)
-            return False
+            return self._refuse_ai(f"the mower is {outside}")
 
         ai_service = get_ai_inference_service()
 
@@ -81,17 +102,18 @@ class AiDriveMixin:
         # On hardware, require a real VLA model to be loaded before autonomy.
         sim_mode = is_simulation_mode()
         if not sim_mode and not getattr(ai_service, "_model_loaded", False):
-            logger.error(
-                "Refusing AI navigation: no VLA model loaded (would drive motors "
-                "from placeholder inference). Deploy a model first."
+            return self._refuse_ai(
+                "no VLA model loaded (would drive motors from placeholder inference); "
+                "deploy a model first"
             )
-            return False
 
-        # Enable AI control
+        # Enable AI control (on hardware: the camera service must run the model now)
         success = await ai_service.enable()
         if not success:
-            logger.error("Failed to enable AI inference service")
-            return False
+            why = getattr(ai_service, "not_ready_reason", None) or "it refused"
+            return self._refuse_ai(f"the AI inference service could not be enabled: {why}")
+
+        self.ai_start_refusal = None
 
         self.navigation_state.navigation_mode = NavigationMode.AI
         self.navigation_state.target_velocity = 0.6  # Default AI velocity
@@ -165,6 +187,8 @@ class AiDriveMixin:
                             await self._obstacle_stand_down(obstacle)
                             drive = False
                     frame = await recorder.capture_frame() if drive else None
+                    if frame is not None and self._ai_input_missing(frame):
+                        frame = None  # not inferred: nothing is made up for a missing input
                     if frame is not None:
                         snapshot = self._coverage.snapshot() if self._coverage is not None else None
                         prediction = await ai_service.infer(

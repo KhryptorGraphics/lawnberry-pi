@@ -125,27 +125,6 @@
         </div>
       </div>
 
-      <!-- Datasets -->
-      <div class="card">
-        <div class="card-header">
-          <h3>Datasets</h3>
-          <button class="btn btn-xs btn-secondary" :disabled="busy" @click="loadDatasets">Refresh</button>
-        </div>
-        <div class="card-body">
-          <table v-if="datasets.length" class="ds-table">
-            <thead><tr><th>Dataset</th><th>Labels</th><th /></tr></thead>
-            <tbody>
-              <tr v-for="d in datasets" :key="d.id">
-                <td>{{ d.name }}</td>
-                <td>{{ d.label_count }}</td>
-                <td><button class="btn btn-xs btn-info" :disabled="busy" @click="exportDataset(d)">Export</button></td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else-if="datasetsError" class="health-warn">⚠️ Couldn't load datasets. <button class="link-btn" type="button" @click="loadDatasets">Retry</button></p>
-          <p v-else class="text-muted">No datasets available.</p>
-        </div>
-      </div>
     </div>
   </div>
 </template>
@@ -186,18 +165,11 @@ interface AIHealth {
   healthy: boolean
   message: string
 }
-interface Dataset {
-  id: string
-  name: string
-  label_count: number
-}
 
 const api = useApiService()
 const status = ref<AIStatus | null>(null)
 const metrics = ref<AIMetrics | null>(null)
 const health = ref<AIHealth | null>(null)
-const datasets = ref<Dataset[]>([])
-const datasetsError = ref(false)
 const modelPath = ref('')
 const busy = ref(false)
 const toast = useToastStore()
@@ -302,15 +274,6 @@ async function loadHealth() {
     /* ignore */
   }
 }
-async function loadDatasets() {
-  try {
-    datasets.value = (await api.get('/api/v2/ai/datasets')).data || []
-    datasetsError.value = false
-  } catch {
-    datasets.value = []
-    datasetsError.value = true
-  }
-}
 async function refreshAll() {
   await Promise.all([loadStatus(), loadMetrics(), loadHealth()])
 }
@@ -366,20 +329,9 @@ async function resetMetrics() {
     busy.value = false
   }
 }
-async function exportDataset(d: Dataset) {
-  busy.value = true
-  try {
-    const r = (await api.post(`/api/v2/ai/datasets/${d.id}/export`, { format: 'YOLO' })).data
-    notify(`Export started for ${d.name} (${r?.format || 'YOLO'})`)
-  } catch (e) {
-    notify(detail(e) || `Failed to export ${d.name}`, false)
-  } finally {
-    busy.value = false
-  }
-}
 
 onMounted(async () => {
-  await Promise.all([refreshAll(), loadDatasets()])
+  await refreshAll()
   timer = setInterval(refreshAll, 3000)
 })
 onUnmounted(() => {
