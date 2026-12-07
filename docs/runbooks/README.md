@@ -12,6 +12,10 @@ down: where a key is required, the page names the file that holds it.
 | [Deploying a build](deploy.md) | a tagged build is ready for the Pi | `/apps/lawnberry-pi`, systemd |
 | [Recovery](recovery.md) | a board is unreachable or a service will not start | all three boards |
 | [The RTK base](rtk-base.md) | the own base is to be surveyed, locked, enabled, or the rover moved onto it (or back to NTRIP) | Orange Pi `rtk-base`, Pi 5 `rtk-corrections` |
+| [Safety acceptance](safety-acceptance.md) | the mower is ready for GOAL phase 4: the twelve sections of the acceptance criteria, measured | the mower, the Pi 5, the Alta, the PCA9685 |
+| [HaLow range test](halow-range.md) | the link from the Pi 5 or the Alta to the Orange Pi access point must be shown at 300-400 m | the HaLow radios, `halow0`, the access point |
+| [Printing and fitting the mounts](mounts-and-prints.md) | the mounts, the carrier, the tower and the base-station box are to be printed and fitted | a printer, the unpowered mower, the porch post |
+| [Supervised field trials](field-trials.md) | acceptance is done and the mower goes on open ground (GOAL phase 7) | the mower, the mowing area, all three boards, the dashboard |
 
 Two rules that every page repeats because they have bitten us:
 
