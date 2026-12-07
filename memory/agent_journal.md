@@ -1398,3 +1398,20 @@ the L76K at 9600 baud read at 115200).
   only uplink profile to one radio on a board with no console; add a second profile for the other radio instead.
 - Evidence for both is in `plan/2026-12-04-completion/RESULTS.md`.
 
+## 2026-12-07 - records: constitution 8.1.0, STATUS, AGENTS.md, CLAUDE.md
+
+- Constitution 8.1.0 (minor): the IMU-loss rule (#29, R29) is a new MUST; the Pi-Alta link (R20) and the
+  IMU host are written into Principle VI; the actuator set is four plus the kill relay (R4/R14); "Open gaps"
+  is a list from the code. Both copies (`.specify/memory/constitution.md`, `docs/constitution.md`) move
+  together. 8.0.0's report named a Principle VIII transport edit and a peer-failsafe row that the body never
+  received; they are in the text now. What the code does on IMU loss was read from
+  `tractor_safety_monitor.py`, `tractor_gates.py` and `tractor_stop.py`, not from the PR text.
+- Found while reading: the stop paths drop `engine_kill` including on an E-stop, and nothing ever energises
+  it; R13's "each sustained 10 s" is implemented for 11.5 V only. Both are recorded as open, not changed.
+- `plan/2026-12-04-completion/STATUS.md` is rewritten for today: merged PRs by work package, the device
+  state from the lead's brief, deployed against not deployed, the owner items (the plan's list verbatim,
+  then the bench items), and each old row either kept or dropped with the ruling that settled it.
+- `AGENTS.md` guidelines re-derived from `main` (the old text described RoboHAT, `/control/drive` and
+  `blade_service`); `CLAUDE.md` corrected where `main` differs (starter, `type-check`, Python 3.12,
+  controllers.yaml, `-sensors` unit). The GitNexus and PLUR blocks are untouched.
+

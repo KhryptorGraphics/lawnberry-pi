@@ -1,35 +1,38 @@
 <!--
 Sync Impact Report:
-Version: 7.0.0 → 8.0.0 (Major: an existing MUST is withdrawn. "Engine start: press-and-hold
-  with a maximum crank time" required software to crank the engine; owner ruling R4 makes the
-  starter manual-key only and removes the relay, the endpoints, the keepalive, the crank state
-  and the dashboard control. By the 3.0.0/4.0.0/5.0.0/6.0.0/7.0.0 precedent, withdrawing what
-  an existing MUST requires is major.)
-Owner decisions applied (plan/2026-11-22-alignment/00-decisions.md, rows R4, R13, R14, R18,
-  R19, R20, R23): R4 starter manual-key only (supersedes D6; D-06 moot); R19 the engine-running
-  mark is the INA3221 charging voltage, threshold from a measurement on the mower; R13 battery
-  12.0 V low / 11.5 V critical, each sustained 10 s (replaces 10.0 / 9.5 V on a starting
-  battery); R20 the Pi-Alta transport is a direct Ethernet cable; R14 one energise-to-run kill
-  contact per controller (D5 stands, the "no engine kill interface" note is withdrawn); R23
-  blade PTO GPIO 26, engine kill GPIO 20; R18 the starter rest rule is moot.
+Version: 8.0.0 → 8.1.0 (Minor: one MUST is added, the IMU-loss safe state; the rest of this
+  amendment restates what the text claims about what exists. No MUST of 8.0.0 is withdrawn, so
+  this is not major by the 3.0.0 to 8.0.0 precedent: the starter's withdrawal was 8.0.0's, and
+  its actuator-count wording is brought into line here.)
+Owner decisions applied (plan/2026-11-22-alignment/00-decisions.md; PRs on main):
+  R4 (software cannot crank; #34), R14/R23 (engine-kill relay GPIO 20, blade PTO GPIO 26; #34),
+  R19 (engine-running mark; #34), R17 (operator attestation gate built; #44), R20 (direct
+  Ethernet link between the Pi 5 and the Alta; #35, #49), R29 (IMU loss is one of the seven
+  injected faults of the field acceptance; the code cites R29 for the IMU-loss behaviour, whose
+  wording `00-decisions.md` does not record: revoke and stop, no E-stop latch, authorise again;
+  #29), and the owner's instruction of 2026-12-07 that the Sense HAT sits on the Libre Alta (#29).
 Modified:
-  - Principle VI (engine start): the press-and-hold starter is removed. A person starts the
-    engine with the key; software cannot crank it. The engine-running mark is the charging
-    voltage on the INA3221, never an assumed or default state, and "no signal yet" is reported
-    as unknown. Starting an autonomous run requires the engine to be marked running.
-  - Principle VI (E-stop effect on the engine): the engine keeps idling on an E-stop; on a
-    controller fault a kill contact de-energises (R14).
-  - Principle VI (AI is advisory): the Alta's NPU detector may be absent; its absence MUST be
-    reported as absence, and a missing detections stream MUST NOT read as "all clear" (R18
-    keeps AI advisory; this states what absence means).
-  - Principle VIII (transport): the Pi-Alta transport is a direct Ethernet link, one /30, no
-    gateway, carrying the heartbeat, the IMU stream and the detector stream (R20).
-  - Acceptance Criteria: the engine-start row becomes "engine start by hand; software cannot
-    crank; the running mark is the charging voltage, its absence is unknown"; the battery row
-    carries R13's thresholds; the peer failsafe row names the direct link.
-  - docs/constitution.md (the pointer summary) is updated in step.
-Open gaps unchanged in substance: nothing here is proven on the mower; the acceptance criteria
-  need the machine, and the NPU driver is absent on the deployed kernel.
+  - Principle V: the actuator set is four (left lever, right lever, throttle, blade PTO) plus the
+    engine-kill relay, not five: R4 removed the starter and #34 removed it from the code.
+  - Principle VI (relay actuators): the example list reads "blade PTO, engine kill", not
+    "blade PTO, starter".
+  - Principle VI (new paragraph, Pi-Alta link): the direct Ethernet link of R20 and the three
+    authenticated streams it carries. The 8.0.0 report listed this under Principle VIII and a
+    peer-failsafe acceptance row that names the link; neither reached the text. They are in the
+    text now, under Principle VI, where the heartbeat is defined.
+  - Principle VI, "Open gaps": restated from what the code and the bench show on 2026-12-07.
+    Closed since 7.0.0: the IMU is fitted (on the Alta) and the Pi reads it; the Alta side of
+    the heartbeat exists and runs. Not closed: see the list in the text.
+  - Acceptance Criteria: the peer-failsafe row names the link; an IMU-loss row is added; the
+    watchdog row states what is wired.
+Added:
+  - Principle VI (new paragraph, IMU host and IMU loss): where the IMU is, how a stale sample
+    is treated, and what the mower does when the reading is lost (#29, R29).
+Templates (.specify/templates/*.md): plan-template.md, spec-template.md, tasks-template.md and
+  agent-file-template.md hold no rule these changes touch. No change needed.
+docs/constitution.md (the pointer summary) is updated in step.
+Follow-up: nothing is proven on the mower. The acceptance criteria need the machine, and the
+  items under "Open gaps" wait on the owner or on the bench.
 -->
 
 # LawnBerry Pi Constitution
@@ -49,9 +52,9 @@ TDD methodology is mandatory: Tests written → User approved → Tests fail →
 Hardware interfaces are single-owner resources requiring explicit coordination. Camera access is brokered exclusively through `camera-stream.service`; other services MUST subscribe to feeds via IPC and NEVER open the device directly. Sensors, motor controllers, and communication buses require coordination mechanisms (locks, IPC queues, or dedicated daemons) to prevent concurrent access conflicts. Resource ownership must be clearly defined and enforced. Motor control commands MUST pass through safety interlock validation before hardware execution. Emergency stop (E-stop) signals override all other commands with <100ms latency requirement (see Principle VI for per-actuator-class latency tiers).
 
 ### V. Constitutional Hardware Compliance
-Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Unused), Channel 2 (Unused), Channel 3 (Battery). GPS is the Quectel LC29H-DA on UART with NTRIP corrections, as configured in `config/hardware.yaml`. Actuation is the five-actuator set of the recognized platform below (PCA9685 PWM boards and GPIO relays). The earlier push-mower drive controller, motor drivers, blade H-bridge and ultrasonic obstacle sensors are removed (owner decision D4; listed by name in the 6.0.0 change log) and are not recognized hardware; code that still refers to them is scheduled for deletion. The u-blox Neo-8M (UART, non-RTK) remains an optional alternative GPS in `spec/hardware.yaml`.
+Hardware configuration MUST align with `spec/hardware.yaml` requirements. INA3221 power monitoring uses fixed channel assignments: Channel 1 (Unused), Channel 2 (Unused), Channel 3 (Battery). GPS is the Quectel LC29H-DA on UART with NTRIP corrections, as configured in `config/hardware.yaml`. Actuation is the four-actuator set of the recognized platform below (left lever, right lever and throttle on PCA9685 PWM boards; blade PTO on a GPIO relay) plus the energise-to-run engine-kill relay (R14, R23); there is no starter (R4). The earlier push-mower drive controller, motor drivers, blade H-bridge and ultrasonic obstacle sensors are removed (owner decision D4; listed by name in the 6.0.0 change log) and are not recognized hardware; code that still refers to them is scheduled for deletion. The u-blox Neo-8M (UART, non-RTK) remains an optional alternative GPS in `spec/hardware.yaml`.
 
-**Recognized platform**: The system is deployed as a conversion of the Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever hydrostatic drive, five discrete actuators, a Raspberry Pi 5 primary controller and a Libre Alta backup controller — see `docs/tractor-platform.md`). The differential-drive push-mower platform recognized by 3.0.0 through 5.0.0 is removed by 6.0.0; exactly one platform is recognized. `config/tractor.yaml`'s `enabled: true` flag is constitutionally meaningful, not a cosmetic toggle: it is valid only when `spec/hardware.yaml` carries a complete `tractor:` section for the deployed hardware AND `scripts/check_hardware_pin_conflicts.py` passes with zero conflicts across the merged pin/address registry. A deployment running `enabled: true` while that check fails is a constitutional violation, not merely a failing CI job.
+**Recognized platform**: The system is deployed as a conversion of the Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever hydrostatic drive, four discrete actuators and an engine-kill relay, a Raspberry Pi 5 primary controller and a Libre Alta backup controller — see `docs/tractor-platform.md`). The differential-drive push-mower platform recognized by 3.0.0 through 5.0.0 is removed by 6.0.0; exactly one platform is recognized. `config/tractor.yaml`'s `enabled: true` flag is constitutionally meaningful, not a cosmetic toggle: it is valid only when `spec/hardware.yaml` carries a complete `tractor:` section for the deployed hardware AND `scripts/check_hardware_pin_conflicts.py` passes with zero conflicts across the merged pin/address registry. A deployment running `enabled: true` while that check fails is a constitutional violation, not merely a failing CI job.
 
 ### VI. Safety-First Engineering (NON-NEGOTIABLE)
 Safety is the paramount concern in all system operations. Motion MUST only occur when the software safety chain (E-stop path, watchdog, and the peer-controller heartbeat described below) is operational and verified. System MUST default to OFF state on startup; motion requires explicit operator authorization. All safety violations MUST be logged with timestamps and require operator acknowledgement for recovery.
@@ -61,7 +64,7 @@ Safety is the paramount concern in all system operations. Motion MUST only occur
 **Human-proximity / ROPS risk tier**: The ride-on zero-turn mower platform (Principle V) is a risk class a small autonomous push-mower is not — a person may be seated on, or standing near, a powered machine with a running gas engine. Software cannot physically verify a human is clear of the machine or its blade. The system MUST therefore require an explicit **operator-attestation gate** — a deliberate, logged operator action affirming the seat/area is clear — before (a) blade/PTO engagement and (b) the start of any autonomous motion, in addition to (never in place of) the existing authorization and interlock requirements. This is a policy control, not a substitute for a sensor that does not exist.
 
 **Tiered emergency-stop latency (replaces the prior blanket "100ms for all motors" rule)**: one latency number is dishonest across actuator classes with materially different physics. E-stop latency is defined per actuator class:
-- **GPIO relay actuators** (e.g., blade PTO, starter): MUST de-energize within 100ms of the E-stop signal. This is the original mower-era requirement and is unchanged for this actuator class.
+- **GPIO relay actuators** (e.g., blade PTO, engine kill): MUST de-energize within 100ms of the E-stop signal. This is the original mower-era requirement and is unchanged for this actuator class.
 - **Positional actuators — command issuance** (e.g., left drive lever, right drive lever, throttle, over PCA9685 or equivalent PWM transport): the commanded safe value (idle throttle, both drive levers at neutral) MUST be *issued* within 100ms of the E-stop signal.
 - **Positional actuators — physical settle**: the actuator MUST *physically reach* its commanded safe position within 500ms of the E-stop signal, accounting for real mechanical travel time. This is an observed, measured outcome, not an inferred one — a passing `state.field == value` unit test does not, by itself, satisfy this requirement. The measurement is defined per actuator in `docs/tractor-acceptance-criteria.md` (sections 2 and 4).
 
@@ -71,11 +74,27 @@ Safety is the paramount concern in all system operations. Motion MUST only occur
 
 IMU tilt detection MUST trigger blade cutoff within 200ms. Watchdog timer enforcement is mandatory for all control loops; software watchdog heartbeat MUST be enforced for all motor control operations with automatic emergency stop on timeout.
 
+**IMU host and IMU loss (8.1.0; #29, R29)**: the IMU is the Sense HAT's LSM9DS1 on the Libre Alta, not on the Pi. The Alta's `lawnberry-imu` service owns the chip, runs the tilt filter and sends the gravity direction, the acceleration and the relative yaw 50 times a second over the Pi-Alta link below; the Pi's IMU driver (`imu.transport: remote-udp`) accepts them under that link's rules. A sample older than `imu.stale_after_s` (0.2 s) is no reading. When the tractor platform is enabled and a reading that was present is lost, the tractor safety monitor (it checks every 50 ms) MUST revoke authorisation and run the safe stop: blade off, levers neutral, throttle idle, a running mission paused and the AI drive loop cancelled (neither restarts by itself). It MUST NOT latch the E-stop: a silent IMU is not a rollover, so an operator authorises again once the IMU reads. While no fresh reading exists, the `imu_reading` interlock refuses blade-on, lever commands beyond neutral, throttle above idle and authorise; neutral, idle, blade-off and the E-stop clear are always accepted. A monitor that has never had a reading revokes nothing and holds the same interlock. (`backend/src/safety/tractor_safety_monitor.py`, `backend/src/services/tractor_gates.py`, `docs/imu-on-the-alta.md`.)
+
 **Failsafe is software-only (6.0.0; replaces the NON-NEGOTIABLE independent bus-fault failsafe)**: the Raspberry Pi 5 and the Libre Alta monitor each other by heartbeat, and the surviving controller revokes authorization and commands its own outputs to stop. There is no external hardware watchdog and no added physical E-stop. **Residual risk**: the software stop path is the only stop path. A controller that hangs but stays powered is caught only by its peer. A PCA9685 holds its last pulse if its host or the I2C bus fails, and a surviving controller cannot neutralize a peer's frozen outputs; engine-off and PTO-off do not by themselves return the levers to neutral. Loss of both controllers, shared power loss, stuck relays and a jammed linkage are not covered and MUST NOT be reported as handled.
 
 Peer-failure detection and the stop it triggers MUST be verified by fault injection, with the physical outcome and the time to a safe state observed and measured on the mower rather than credited from a software command (`docs/tractor-acceptance-criteria.md`, section 1). That verifies the software path only; it is not a hardware failsafe, and no deployment may be described as fail-safe.
 
-**Open gaps (named explicitly, not left implicit)**: the IMU tilt-cutoff (200ms) cannot trip off simulation, because the BNO085 driver returns no reading and no IMU is fitted to the deployed Pi. The motor-watchdog requirement was not wired to `backend/src/services/tractor_service.py` as of 5.0.0 and is not re-verified by 7.0.0. The software-only failsafe exists only as an observe-only heartbeat service that acts on nothing when the peer is lost; no Alta-side heartbeat exists. Software engagement of the blades has no designed electrical path: the carrier mounts two permission contacts in series and no engaging contact (conflict C1, `docs/tractor-platform.md`). Every item in `docs/tractor-acceptance-criteria.md` is unchecked. No deployment may be represented as constitutionally compliant while these gaps remain open.
+**Pi-Alta link (8.1.0; R20, #35, #49)**: the Pi 5 and the Libre Alta are joined by one direct Ethernet cable on its own /30 (Pi 10.73.56.1, Alta 10.73.56.2), with no gateway and no DNS (`systemd/controller-link/`, `docs/controller-link-setup.md`). It is the transport for the controller heartbeat (UDP 47800), the Alta's IMU stream (47801) and the Alta's detector results (47802). Each datagram is sealed with HMAC-SHA256 under one shared link key and is accepted only from the configured peer, at its exact length, with a newer sequence number; a restarted sender is a new session and the old one is retired. The detector results are advisory (Principle VI, AI is advisory): nothing in the stop path reads them.
+
+**Open gaps (restated 2026-12-07; named explicitly, not left implicit)**:
+- Where the safety chain runs: `config/tractor.yaml` ships `enabled: false` and the deployed Pi runs it that way. While the platform is disabled the tractor watchdog, the actuation self-check, the tilt monitor and the IMU-loss rule do not start (`backend/src/main.py`), so none of them protects anything on the deployed Pi.
+- IMU tilt cutoff (200 ms): the Pi reads the Alta's stream (on the bench `source: real` with a sample age of 0.016 to 0.019 s). The cutoff and the IMU-loss rule are tested in simulation only. The time from a threshold breach to the blade stopping is not measured end to end, and the 0.2 s freshness window equals the 200 ms budget rather than being a measurement of this link. The mounting matrix is the identity placeholder until the Sense HAT is on the mower.
+- Motor watchdog: wired by `start_tractor_safety` (two heartbeats, the actuation self-check and the tilt monitor, `watchdog_timeout_ms` 1000) and exercised in simulation and unit tests only. It has not been fault-injected on the mower.
+- Peer failsafe: both programs exist and run over the link on the bench (the Pi reported the Alta's agent lost 404 to 735 ms after it was stopped; each side's fault latch survives a restart; both sides need a re-arm), but both are observe-only. Neither moves a servo, a relay or the engine. The Alta has no outputs (its relay pins and I2C bus are undecided), so a controller cannot stop its peer's actuators, and no time to a safe state exists to measure against R25 (detection at most 0.7 s, safe state at most 1.2 s).
+- Engine kill (R14, R23): the relay is configured on GPIO 20, but nothing energises it and the kill lead has not been inspected. The stop paths drop it, the E-stop and the shutdown park included; once something energises it, an E-stop would then shut the engine, contrary to "the engine keeps running at idle" above. That has to be settled with the harness inspection. Only the Pi has such a relay; R14 asks for one per controller.
+- Blade engagement (C1, R5): the owner ruled a parallel engaging contact; its electrical design is not approved, and nothing engages the PTO from software.
+- Engine-running mark (R19) and operator attestation (R17): both are built and both are inert until the owner supplies numbers. `engine_running_voltage` and `engine_running_sustain_s` are null, so the `engine_running` interlock refuses blade-on and a mission start ("signal not calibrated"); `attestation_clear_distance_m` is null, so no attestation can be given and blade-on and every autonomous start are refused.
+- Blade-interlock wording (C-12): the Blade interlocks paragraph above is the 7.0.0 integration's text. The owner chose to overrule it on 2026-12-04 and has not stated a replacement rule, so it stays pending.
+- Battery (R13): 11.5 V sustained for 10 s latches the low-battery interlock, which also refuses a start; 12.0 V only logs a warning (`backend/src/safety/live_triggers.py`). The acceptance row below reads "each sustained"; the code sustains the critical level only.
+- Every item in `docs/tractor-acceptance-criteria.md` is unchecked; the bench procedures are in `docs/runbooks/safety-acceptance.md`.
+
+No deployment may be represented as constitutionally compliant while these gaps remain open.
 
 ### VII. Modular Architecture
 System architecture follows strict modular boundaries aligned with Engineering Plan phases. Core modules include: `drivers/` (hardware shims for motors, blade, IMU, ToF, environmental sensors, power, GPS), `safety/` (interlocks, triggers, watchdog, E-stop coordination), `fusion/` (sensor fusion and state estimation), `nav/` (geofencing, path planner, controller), `api/` (REST + WebSocket), `ui/` (retro-neon frontend), `scheduler/` (calendar, weather integration), and `tools/` (CLIs, analyzers, calibration utilities). Each module exposes defined contracts and MUST NOT bypass interfaces to access implementation internals. Drivers MUST be hardware-agnostic with clean adapter interfaces to enable simulation, testing, and future hardware substitution.
@@ -126,23 +145,57 @@ This constitution supersedes all other development practices and requirements. C
 - Emergency stop latency — relay actuators: <100ms from signal to de-energize
 - Emergency stop latency — positional actuators, command issuance: <100ms from signal to safe-value command
 - Emergency stop latency — positional actuators, physical settle: <500ms from signal to physically-observed safe position
-- Software-only peer failsafe: the Pi 5 and the Libre Alta each detect loss of the other's heartbeat and command their own outputs to stop; verified by fault injection with the physical outcome and the time to a safe state measured. No hardware watchdog or physical E-stop is provided, so a hold-last-value transport (e.g., PCA9685) is NOT made safe by this criterion (Principle VI, 6.0.0)
+- Software-only peer failsafe: the Pi 5 and the Libre Alta, over the direct Ethernet link (Principle VI, 8.1.0), each detect loss of the other's heartbeat and command their own outputs to stop; verified by fault injection with the physical outcome and the time to a safe state measured. No hardware watchdog or physical E-stop is provided, so a hold-last-value transport (e.g., PCA9685) is NOT made safe by this criterion (Principle VI, 6.0.0)
 - E-stop effect on the engine: blades off, levers neutral, throttle idle; the engine keeps running and is shut off only on a controller fault
 - Engine start: by hand at the mower with the key; software cannot crank and MUST NOT offer to; the engine-running mark is the charging voltage on the INA3221 and reads unknown until its threshold is measured; no autonomous start (8.0.0, R4/R19)
 - Blade interlocks: blade engagement refused unless authorized, engine running, not in reverse and attested; entering reverse (both levers negative) disengages the blade; a one-lever pivot does not (Principle VI, 7.0.0)
 - Operator-attestation gate: required before blade/PTO engagement and before autonomous-motion start on human-proximity/ROPS-tier platforms
 - IMU tilt cutoff latency: <200ms from threshold breach to blade stop
+- IMU loss: a lost IMU reading revokes authorisation and runs the safe stop without latching the E-stop, and the `imu_reading` interlock holds blade-on, lever motion, throttle above idle and authorise until a fresh reading returns (Principle VI, 8.1.0; #29, R29)
 - UI telemetry update rate: 5Hz minimum (at most 200ms between updates) (7.0.0; replaces "≤1s (1Hz minimum, 5Hz target)")
 - Battery: low at 12.0 V, critical at 11.5 V, each sustained 10 s, read from the live INA3221 (8.0.0, R13; replaces 10.0 / 9.5 V)
 - Navigation geofence incursions: 0 tolerance (immediate stop)
 - Graceful degradation: Missing GPS → Manual mode remains safe
-- Watchdog timeout enforcement: Mandatory for all motor operations (mower platform: open implementation gap since Constitutional Change Log 3.0.0, open in 4.0.0 through 6.0.0, not re-verified in 7.0.0)
+- Watchdog timeout enforcement: Mandatory for all motor operations (mower platform: wired by `start_tractor_safety` and exercised in simulation only; not running on the deployed Pi while the platform is disabled; not verified on the mower; see "Open gaps")
 
-**Version**: 8.0.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-12-07
+**Version**: 8.1.0 | **Ratified**: 2025-09-25 | **Last Amended**: 2026-12-07
 
 ---
 
 ## Constitutional Change Log
+
+### 8.1.0 (2026-12-07) - Minor: the IMU Moves to the Alta, the Link Is Written Down, IMU Loss Is a Safe State, Open Gaps Restated
+**Added**:
+- Principle VI, IMU host and IMU loss: the IMU is on the Libre Alta and streams to the Pi; a sample
+  older than 0.2 s is no reading; losing a reading revokes authorisation and runs the safe stop
+  (blade off, levers neutral, throttle idle, mission paused, AI loop cancelled) without latching the
+  E-stop; the `imu_reading` interlock refuses blade-on, lever motion, throttle above idle and
+  authorise until a reading returns. Source: #29. The code cites owner ruling R29 for the
+  behaviour; `plan/2026-11-22-alignment/00-decisions.md` records R29 as the fault list only.
+- Principle VI, Pi-Alta link: the direct Ethernet link of R20 (#35, #49), its /30, and the three
+  sealed streams it carries. This puts into the text what 8.0.0's report said it had changed.
+- Acceptance Criteria: an IMU-loss row.
+**Modified**:
+- Principle V: four actuators and the engine-kill relay in place of five actuators. R4 removed the
+  starter in 8.0.0 and #34 removed it from the code; the count was left behind.
+- Principle VI: the relay-actuator example reads "blade PTO, engine kill".
+- Principle VI, "Open gaps": rewritten as a list from the code and the bench. Closed since 7.0.0:
+  the IMU is fitted on the Alta and read by the Pi, and the Alta's half of the heartbeat exists.
+  Still open: the platform is disabled on the deployed Pi so no safety monitor runs there; the
+  tilt cutoff and the watchdog are simulation-tested only; the heartbeat acts on nothing; the engine-kill
+  relay is never energised and the stop paths drop it; the blade engaging contact is not designed;
+  the engine-running voltage and the attestation distance are null; C-12 is pending; the battery
+  warning at 12.0 V is not sustained; every acceptance item is unchecked.
+- Acceptance Criteria: the peer-failsafe row names the link; the watchdog row states what is wired.
+**Unchanged**: the software-only failsafe and its residual-risk statement, the tiered latencies,
+  the E-stop effect on the engine, engine start by hand, the blade interlocks, the attestation
+  requirement, the one recognized platform.
+**Rationale**: three statements in the text no longer matched what exists (the actuator count,
+  the IMU being absent from the Pi, a heartbeat with no Alta side), one owner ruling had no
+  paragraph (IMU loss), and 8.0.0's report named edits that the body never received. Nothing that
+  an existing MUST requires is withdrawn, so the bump is minor.
+**Migration plan**: documentation only. Code and bench work are unchanged by this amendment:
+  every item under "Open gaps".
 
 ### 8.0.0 (2026-12-07) - Major: Software Cannot Crank; the Engine-Running Mark, Battery and Transport Reconciled
 **Modified**:
