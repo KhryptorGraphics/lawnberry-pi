@@ -11,6 +11,7 @@ Endpoints:
 - GET /ai/metrics - Get inference performance metrics
 - POST /ai/metrics/reset - Reset performance metrics
 - GET /ai/health - Health check endpoint
+- GET /ai/detectors - Every object detector and what it reports now (advisory)
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ...services import camera_ipc_client
 from ...services.ai_inference_service import (
     AIInferenceService,
     get_ai_inference_service,
 )
+from ...services.peer_detector_service import get_peer_detector_service
 from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
@@ -332,6 +335,59 @@ async def reset_metrics(
     except Exception as e:
         logger.error(f"Failed to reset metrics: {e}")
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+# ----------------------- Detectors -----------------------
+
+_HAILO_STATE_DETAIL = {
+    "unloaded": "Not loaded yet: the camera service loads it with the first frame it analyses.",
+    "released": "Released: /dev/hailo0 was handed over (pi_detector_ctl.py reload takes it back).",
+}
+
+
+async def _hailo_detector() -> dict[str, Any]:
+    """The camera process's detector on the Pi's Hailo, as its ``detector_status`` IPC reports."""
+    result = await camera_ipc_client.send_command("detector_status")
+    status = result.get("data")
+    if result.get("status") != "success" or not isinstance(status, dict):
+        if result.get("unavailable"):
+            detail = camera_ipc_client.UNAVAILABLE_DETAIL
+        else:
+            detail = f"The camera service did not report its detector: {result.get('error')}"
+        return {
+            "id": "hailo",
+            "online": False,
+            "state": None,
+            "model": None,
+            "error": result.get("error"),
+            "detail": detail,
+        }
+    state, error = status.get("state"), status.get("error")
+    model = status.get("tag") or status.get("hef_path")
+    if state == "active":
+        detail = f"Active: {model}." + (f" Last error: {error}" if error else "")
+    elif state == "failed":
+        detail = f"Failed to load: {error}"
+    else:
+        detail = _HAILO_STATE_DETAIL.get(state, f"Unknown detector state {state!r}.")
+    return {
+        **status,
+        "id": "hailo",
+        "online": state == "active",
+        "model": status.get("tag"),
+        "detail": detail,
+    }
+
+
+@router.get("/detectors")
+async def get_detectors() -> dict[str, Any]:
+    """Every object detector and what it reports now. Advisory: nothing here gates motion.
+
+    ``hailo`` is the camera process's detector on the Pi (camera IPC ``detector_status``);
+    ``alta_npu`` the Alta's NPU detector, from its datagrams over the controller link
+    (services/peer_detector_service.py). Each entry says when it is offline and why.
+    """
+    return {"detectors": [await _hailo_detector(), get_peer_detector_service().status()]}
 
 
 @router.get("/health", response_model=HealthResponse)

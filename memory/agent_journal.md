@@ -1107,3 +1107,13 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   `alta_npu/` is the production detector: the Pi's camera frame over the link at 5 Hz, the
   LBDT v1 datagram the Pi's receiver reads, a notify-type unit with a watchdog, and a status
   file. The graph compiles at load (about 63 s), so READY comes after it. Advisory only.
+- 2026-12-07 WP4, the Pi's side of the Alta NPU detector: `GET /api/v2/camera/npu-frame` serves the
+  latest frame as a square JPEG stamped with the Pi's monotonic clock (`X-Frame-Mono-Ms`), to the
+  Alta and the loopback only; `services/peer_detector_service.py` receives the Alta's LBDT v1
+  datagrams on 10.73.56.1:47802 with the IMU stream's rules (peer address, exact length, MAC, boot
+  id sessions, RFC 1982 sequence) and ages each set on the Pi's clock from that echo, so the boards
+  need no clock sync; `GET /api/v2/ai/detectors` lists the Hailo and the Alta NPU, each saying why
+  it is offline; `telemetry.detections` carries the Alta's entry at 5 Hz. Advisory: no safety,
+  gate or navigation code reads it (owner ruling still open). The frame route needed its own
+  rate-limit allowance: under the global 2/s, burst 20, the Alta's 5 Hz would be refused within
+  about 7 s (a test registers the production limits to hold this). docs/alta-npu-detections.md.
