@@ -362,3 +362,20 @@ re-armed (documented in `docs/controller-link-setup.md`).
 `Pi 5`. The old `.env` example in `docs/controller-link-setup.md` had trailing comments on every
 line and would have left the link `not_configured`; the example now puts comments on their own
 lines.
+
+## 2026-12-07 - WP6: the Pi 5 panel (pi5panel) replaces three panels
+
+- Pi 5 (192.168.1.60): `/opt/pi5panel` installed from PR #50; `pi5panel.service` enabled, listening on :1337. The admin
+  password was set with `python3 -m pi5panel passwd` fed from stdin (never in argv or a file in git).
+- Old panels disabled and inactive (their unit files kept): `wifi-halow-admin`, `gps-admin`, `wificommand`,
+  `wifi-halow-hostapd`, `wifi-halow-dnsmasq`, `wificommand-hostapd`, `wificommand-dnsmasq`. `ss -ltn` shows only :1337;
+  :8088 and :1377 are closed. `/apps/lawnberry-pi/wifi-admin` moved to `~/lawnberry-backups/2026-12-07/`.
+  Rollback: `panels/pi5panel/README.md`.
+- Live check: the Playwright smoke (`PI5PANEL_URL=http://192.168.1.60:1337`) passed at 390 and 1365 px for all eleven tabs
+  with no console error and no sideways scroll; screenshots looked at. Observed live: RTK fixed with 35 satellites, the
+  GigaDev-BASE profile and the own-base profile adopted from gps-admin, Vision showing the CSI frame at mean brightness 0
+  ("dark, not a camera fault"), Detectors "route not available on this backend" (PR #41 not deployed).
+- Found by the browser, not by unit tests: index.html loaded app.js as a classic script (blank page). Found by a captured
+  fixture: `morse_cli channel` output is tab-indented.
+- `lawnberry-backend` was not restarted. Not verified: the write paths on the live Pi (Wi-Fi join, HaLow settings, source
+  switch) were not exercised, so no link was interrupted.

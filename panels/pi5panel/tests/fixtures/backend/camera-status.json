@@ -1,0 +1,92 @@
+{
+ "status": "success",
+ "data": {
+  "stream_id": "primary",
+  "device_path": "picamera2",
+  "mode": "streaming",
+  "is_active": true,
+  "last_frame_time": "2026-12-07T11:01:49.899093Z",
+  "configuration": {
+   "width": 1920,
+   "height": 1080,
+   "framerate": 30.0,
+   "format": "jpeg",
+   "quality": "medium",
+   "auto_exposure": true,
+   "auto_white_balance": true,
+   "brightness": 0.0,
+   "contrast": 0.0,
+   "saturation": 0.0,
+   "sharpness": 0.0,
+   "denoise": true,
+   "flip_horizontal": false,
+   "flip_vertical": false,
+   "rotation": 0,
+   "buffer_size": 10,
+   "streaming_enabled": true,
+   "recording_enabled": false
+  },
+  "capabilities": {
+   "max_resolution_width": 1920,
+   "max_resolution_height": 1080,
+   "max_framerate": 30.0,
+   "supported_formats": [
+    "jpeg",
+    "png",
+    "rgb"
+   ],
+   "has_autofocus": false,
+   "has_optical_zoom": false,
+   "sensor_type": "Picamera2 (imx219)"
+  },
+  "current_frame": {
+   "metadata": {
+    "frame_id": "frame_002372",
+    "timestamp": "2026-12-07T11:01:49.899093Z",
+    "sequence_number": 2372,
+    "width": 1920,
+    "height": 1080,
+    "format": "jpeg",
+    "size_bytes": 39447,
+    "exposure_time": null,
+    "iso": null,
+    "brightness": null,
+    "contrast": null,
+    "saturation": null,
+    "sharpness_score": null,
+    "noise_level": null,
+    "motion_blur": null
+   }
+  },
+  "statistics": {
+   "frames_captured": 2383,
+   "frames_dropped": 0,
+   "frames_processed": 2373,
+   "bytes_transmitted": 106357,
+   "current_fps": 19.53068124518943,
+   "average_fps": 21.951018068472372,
+   "target_fps": 30.0,
+   "average_frame_time_ms": 45.55597361729075,
+   "max_frame_time_ms": 577.0920859995385,
+   "min_frame_time_ms": 19.1750209996826,
+   "average_processing_time_ms": 45.19451772512581,
+   "average_frame_size": 0,
+   "compression_ratio": 0.0,
+   "encoding_errors": 0,
+   "transmission_errors": 0,
+   "buffer_overruns": 0,
+   "last_reset": "2026-12-07T11:00:01.576214Z"
+  },
+  "service_endpoint": "unix:///tmp/camera-stream.sock",
+  "client_count": 1,
+  "max_clients": 5,
+  "auto_save_frames": false,
+  "save_interval_seconds": 300,
+  "ai_processing_enabled": true,
+  "error_message": null,
+  "error_count": 0,
+  "last_error_time": null,
+  "restart_count": 0,
+  "timestamp": "2026-12-07T11:00:01.576225Z"
+ }
+}

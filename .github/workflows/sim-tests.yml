@@ -24,6 +24,8 @@ jobs:
         # plain interpreter rather than through uv. `-t panels/netpanel` puts the package on
         # sys.path; tests/__init__.py puts the tests directory there for `from fakes import ...`.
         run: python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel
+      - name: Panel tests (pi5panel)
+        run: uv run python -m unittest discover -s panels/pi5panel/tests -t panels/pi5panel
       - name: API smoke (FastAPI)
         run: |
           set -e

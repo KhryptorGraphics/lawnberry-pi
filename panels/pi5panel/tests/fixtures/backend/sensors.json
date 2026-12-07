@@ -1,0 +1,24 @@
+{
+ "initialized": true,
+ "components": {
+  "gps": {
+   "status": "online"
+  },
+  "imu": {
+   "status": "online"
+  },
+  "tof_left": {
+   "status": "offline"
+  },
+  "tof_right": {
+   "status": "offline"
+  },
+  "environmental": {
+   "status": "offline"
+  },
+  "power": {
+   "status": "offline"
+  }
+ },
+ "timestamp": "2026-12-07T11:01:48.995071+00:00"
+}

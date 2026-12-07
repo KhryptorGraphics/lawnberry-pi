@@ -1,0 +1,152 @@
+[
+ {
+  "ifindex": 1,
+  "ifname": "lo",
+  "flags": [
+   "LOOPBACK",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 65536,
+  "qdisc": "noqueue",
+  "operstate": "UNKNOWN",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "loopback",
+  "address": "00:00:00:00:00:00",
+  "broadcast": "00:00:00:00:00:00",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "127.0.0.1",
+    "prefixlen": 8,
+    "scope": "host",
+    "label": "lo",
+    "valid_life_time": 4294967295,
+    "preferred_life_time": 4294967295
+   },
+   {
+    "family": "inet6",
+    "local": "::1",
+    "prefixlen": 128,
+    "scope": "host",
+    "noprefixroute": true,
+    "valid_life_time": 4294967295,
+    "preferred_life_time": 4294967295
+   }
+  ]
+ },
+ {
+  "ifindex": 2,
+  "ifname": "eth0",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "fq_codel",
+  "operstate": "UP",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "02:00:00:00:00:01",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "10.73.56.1",
+    "prefixlen": 30,
+    "broadcast": "10.73.56.3",
+    "scope": "global",
+    "label": "eth0",
+    "valid_life_time": 4294967295,
+    "preferred_life_time": 4294967295
+   }
+  ]
+ },
+ {
+  "ifindex": 3,
+  "ifname": "wlan0",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "fq_codel",
+  "operstate": "UP",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "02:00:00:00:00:02",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "192.168.1.60",
+    "prefixlen": 24,
+    "metric": 600,
+    "broadcast": "192.168.1.255",
+    "scope": "global",
+    "dynamic": true,
+    "label": "wlan0",
+    "valid_life_time": 75164,
+    "preferred_life_time": 75164
+   },
+   {
+    "family": "inet6",
+    "local": "fdf1:a494:17cb:4be3:2ecf:67ff:fe89:88b8",
+    "prefixlen": 64,
+    "scope": "global",
+    "dynamic": true,
+    "mngtmpaddr": true,
+    "noprefixroute": true,
+    "valid_life_time": 1763,
+    "preferred_life_time": 1763
+   },
+   {
+    "family": "inet6",
+    "local": "fe80::2ecf:67ff:fe89:88b8",
+    "prefixlen": 64,
+    "scope": "link",
+    "valid_life_time": 4294967295,
+    "preferred_life_time": 4294967295
+   }
+  ]
+ },
+ {
+  "ifindex": 4,
+  "ifname": "halow0",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "operstate": "UP",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "02:00:00:00:00:03",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "192.168.1.184",
+    "prefixlen": 24,
+    "metric": 700,
+    "broadcast": "192.168.1.255",
+    "scope": "global",
+    "dynamic": true,
+    "label": "halow0",
+    "valid_life_time": 74752,
+    "preferred_life_time": 74752
+   }
+  ]
+ }
+]

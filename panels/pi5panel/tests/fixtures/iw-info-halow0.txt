@@ -1,0 +1,12 @@
+Interface halow0
+	ifindex 4
+	wdev 0x100000001
+	addr 02:00:00:00:00:03
+	ssid orangepi4pro-halow0
+	type managed
+	wiphy 1
+	channel 128 (5640 MHz), width: 160 MHz, center1: 5570 MHz
+	txpower 26.00 dBm
+	multicast TXQ:
+		qsz-byt	qsz-pkt	flows	drops	marks	overlmt	hashcol	tx-bytes	tx-packets
+		0	0	0	0	0	0	0	0		0

@@ -1,0 +1,7 @@
+Timezone=America/New_York
+LocalRTC=no
+CanNTP=yes
+NTP=yes
+NTPSynchronized=yes
+TimeUSec=Mon 2026-12-07 06:34:23 EST
+RTCTimeUSec=Mon 2026-12-07 06:34:23 EST

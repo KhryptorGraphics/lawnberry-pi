@@ -1143,3 +1143,13 @@ R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger ma
   sides need a re-arm after every deploy; and systemd's `EnvironmentFile=` keeps a trailing
   `# comment` in the value, so the setup document's `.env` example (inline comments) would have left
   the link `not_configured`. The example now has comments on their own lines.
+## 2026-12-07 - pi5panel (WP6, in progress)
+
+- `panels/pi5panel/`: the Pi 5 panel (standard library, scrypt admin password, setup code,
+  `_guarded` confirm pattern, background jobs with rollback) with Overview, Network, HaLow, Alta
+  link, GPS/RTK, IMU, Vision, Mower, Services, Devices and System tabs, and 375 unit tests on
+  fakes. Found by a captured fixture: `morse_cli channel` output is tab-indented and was not parsed.
+- HTTP tests (route table: every route needs a session; throttle; CSRF; guarded own-link), CLI
+  tests, `tests/devserver.py` (the real panel on fakes) and a Playwright smoke at 390/1365 px with
+  its own CI job. Found by the browser: the page loaded app.js as a classic script (blank page);
+  now `type="module"`. Vision shows a dark frame as brightness, not as an error.
