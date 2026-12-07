@@ -509,8 +509,11 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
   `systemctl stop netpanel-ap@halow0`, `systemctl reboot`. No answer on 192.168.1.16, 192.168.1.36 or
   `pizero.local` for 15 minutes, and a ping sweep of the LAN from the Pi 5 found neither radio. About 100
   minutes earlier the uplink profile had been bound to the built-in radio (`connection.interface-name wlan0`,
-  backup `/root/nm-connections.bak-20261207b`), so the USB dongle can no longer take the uplink. Work on the
-  board stopped; the owner was asked for a power cycle. Pending on the board: `speed=4000000` (the owner asked
+  backup `/root/nm-connections.bak-20261207b`), so the USB dongle can no longer take the uplink. The owner
+  reports the board stayed powered and never left; at 17:52 UTC its address still did not resolve from the Pi 5
+  (`ip neigh`: INCOMPLETE, ssh: no route to host). Why it does not answer is unresolved: the probing itself
+  (SSH every 30 s with a 10 s connect timeout) has not been ruled out, nor a slow boot or a different address.
+  Probing is now one ping from the Pi 5 every 5 minutes, SSH only after two good pings. Pending on the board: `speed=4000000` (the owner asked
   for 8 MHz if it works; 8 MHz has not been tried since the firmware started loading).
 - Not tried: a cold power cycle with the card reseated, and a boot with only the HaLow carrier fitted.
 
