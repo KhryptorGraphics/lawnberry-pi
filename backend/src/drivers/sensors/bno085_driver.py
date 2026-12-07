@@ -8,7 +8,9 @@ Transports, chosen by the ``imu:`` section of config/hardware.yaml:
   through ``adafruit_bno08x`` (imported lazily; not installed -> unavailable).
 - ``lsm9ds1-i2c`` the Sense HAT's accelerometer and gyroscope at I2C 0x6A, read with
   ``smbus2`` and fused here (``lsm9ds1.TiltFilter``). Roll, pitch, acceleration, and a
-  yaw relative to start-up once the gyroscope's offset has been learned at rest.
+  yaw relative to start-up once the gyroscope's offset has been learned at rest. Each
+  restart of that yaw (a gap in the samples, a reopened bus) has its own
+  ``heading_reference``.
 
 Which UART mode a BNO085 speaks is decided by its PS0/PS1 pins, not by this
 file. Nothing here falls back from one transport to another.
@@ -32,13 +34,14 @@ This driver only supplies data; enforcement is in the safety monitor.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import os
 import random
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -185,11 +188,23 @@ class _ShtpSource:
 class _Lsm9ds1Source:
     """The Sense HAT's LSM9DS1 over I2C: raw rates and specific force, fused here."""
 
-    # Gyroscope-integrated: relative to where the board pointed when its offset was learned.
-    heading_reference = "power_on"
+    @property
+    def heading_reference(self) -> str:
+        """What ``yaw`` is relative to: where the board pointed when its offset was learned,
+        after the yaw last started. Each start (a new source, a filter restart after a gap) is a
+        new reference, so the heading estimator drops its offset instead of taking the jump to
+        the new zero for a turn. The first start of the driver is ``power_on``."""
+        n = self._yaw_start
+        return "power_on" if not n else f"filter_restart_{n}"
+
     silence_hint = "the chip answers but reports no new sample"
 
-    def __init__(self, cfg: ImuConfig, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        cfg: ImuConfig,
+        clock: Callable[[], float] = time.monotonic,
+        yaw_starts: Iterator[int] | None = None,
+    ) -> None:
         try:
             from smbus2 import SMBus  # type: ignore
         except Exception as exc:
@@ -202,6 +217,11 @@ class _Lsm9ds1Source:
         self._clock = clock
         self._filter = lsm9ds1.TiltFilter()
         self._last: float | None = None
+        # Numbers for the yaw's starts. The driver passes its own count, shared with the sources
+        # this one replaces, so a reopened bus is a new reference too.
+        self._yaw_starts = yaw_starts if yaw_starts is not None else itertools.count()
+        self._yaw_start: int | None = None  # taken at the first sample, so failed opens skip none
+        self._restarts_seen = 0
         try:
             self._bus = SMBus(cfg.i2c_bus)
         except OSError as exc:
@@ -236,6 +256,8 @@ class _Lsm9ds1Source:
         self._last = now
         gyro, accel = lsm9ds1.decode(gyro_raw, accel_raw)
         self._filter.update(gyro, accel, dt)
+        if self._yaw_start is None or self._filter.restarts != self._restarts_seen:
+            self._yaw_start, self._restarts_seen = next(self._yaw_starts), self._filter.restarts
         up = self._filter.up
         if up is None:
             return []  # gravity not seen yet (or the reading is not near 1 g): no angle to give
@@ -323,6 +345,7 @@ class BNO085Driver(HardwareDriver):
         self._settled = threading.Event()  # the reader has a first sample, or a reason for none
         self.reopens = 0
         self.rejected_frames = 0
+        self._yaw_starts = itertools.count()  # every start of the LSM9DS1's yaw, across reopens
 
     # ------------------------------ lifecycle ------------------------------
 
@@ -368,7 +391,7 @@ class BNO085Driver(HardwareDriver):
         if cfg.transport == "uart-rvc":
             return _RvcSource(str(cfg.device), cfg.baud, cfg.mounting)
         if cfg.transport == "lsm9ds1-i2c":
-            return _Lsm9ds1Source(cfg)
+            return _Lsm9ds1Source(cfg, yaw_starts=self._yaw_starts)
         return _ShtpSource(cfg)
 
     def _close_source(self) -> None:
