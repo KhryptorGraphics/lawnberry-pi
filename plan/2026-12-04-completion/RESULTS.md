@@ -444,3 +444,26 @@ a transcript or this file.
 | GPIO22, GPIO23, GPIO17, GPIO27 (and GPIO2/3) | `gpioinfo` (libgpiod 1.6.3, gpiochip0 = pinctrl-rp1): all `unused input`; RP1 `pinmux-pins`: `(MUX UNCLAIMED) (GPIO UNCLAIMED)`. Free. (`pinctrl` is not installed; the RP1 debugfs gave the same answer.) |
 | Registry | `python3 scripts/check_hardware_pin_conflicts.py` exits 0 (and `--self-test`); GPIO 26 (PTO) and 20 (engine kill) of #34 do not collide with 22/23/17/27. |
 | Not done | The `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line is not in config.txt and the Pi was not rebooted (WP12). No I2C device is connected, so nothing was probed on bus 3; pull-ups on GPIO22/23 are not measured. The carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route the PCA9685 to header pins 3/5. |
+
+## WP12.1-3: `v3.0.0-rc1` tagged and deployed to the Pi 5, 2026-12-07 16:31 UTC
+
+- Tag `v3.0.0-rc1` = `49cb6ea3` (main, CI green: lint, sim-tests, secret-scan, docs drift, TODO policy). Previous
+  commit on the Pi: `029a906e`, no tracked local change (`git diff` 0 lines).
+- Steps: `docs/runbooks/deploy.md` as rewritten in this change (checkout, `npm run build` 46 s, backend and
+  frontend units from the tag with the old ones in `/root/lawnberry-units.bak-20261207`, `/opt/pi5panel` synced,
+  restart of camera, backend, frontend and panel). The full installer was not run: it would enable units that
+  are off on this Pi.
+- After: all four services active; `/health` 200; UI 200 and `/api/v2/camera/stereo/status` 200 through the UI
+  server; IMU running (`last_read_age_s` 0.016); stereo camera `active`, 2560x960, frame count rising, left and
+  right frames 1280x960 JPEG with mean brightness 142; MJPEG stream delivers parts; Hailo detector online on
+  `stereo_left_*` frames (`zoo-yolo26s-coco`); tractor `enabled: false`, not authorised, blade off; no
+  warning-level line from the three units in the first 12 minutes.
+- The Pi Camera v2 frame is black (1920x1080, mean 2.2, max 21 of 255): the camera answers, the scene or the
+  lens is dark. The Alta detector reads that frame, so "0 detections" from it says nothing yet.
+- `lawnberry-npu` on the Alta was stopped and disabled before the deploy; started by hand against the deployed
+  `/api/v2/camera/npu-frame`: teflon delegate on the NPU, 5.0 fps, p95 43.6 ms, the Pi accepts every result
+  (0 rejected). It is still disabled at boot.
+- Not done: the I2C overlay line and the rewiring to GPIO22/23 (no `/dev/i2c-1` or `/dev/i2c-3` on the Pi, so
+  the PCA9685, INA3221, BME280 and ToF pair do not answer); the units listed as "left as installed" in the
+  runbook; `--role rtk-rover` (the rover is in use).
+
