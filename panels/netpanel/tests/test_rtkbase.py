@@ -439,6 +439,13 @@ class ActionTest(BackendCase):
         self.put("fixed-verified", {"ecef_m": SURVEY_ECEF})
         self.assertEqual(self.steps("service", verb="restart")[-1], ["systemctl", "restart", "rtk-base.service"])
 
+    def test_service_enable_and_disable_control_boot_start(self):
+        with self.assertRaises(rtkbase.RtkError):
+            self.steps("service", verb="enable")
+        self.assertEqual(self.steps("service", verb="disable"), [["systemctl", "disable", "rtk-base.service"]])
+        self.put("fixed-verified", {"ecef_m": SURVEY_ECEF})
+        self.assertEqual(self.steps("service", verb="enable"), [["systemctl", "enable", "rtk-base.service"]])
+
     def test_failures_surface_the_command_message_verbatim(self):
         self.system.results["--survey-status"] = CommandResult(
             1, "", "rtk-base-configure: serial port is already owned: /dev/x\n")

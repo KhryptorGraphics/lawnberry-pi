@@ -194,10 +194,28 @@ class App:
             badge = {"kind": "warn", "label": workflow["title"].lower() + progress,
                      "reason": "Corrections start once the position is locked, power-cycled and verified. "
                                + workflow["next_step"]}
+        outputs = {o.get("kind"): o for o in data.get("outputs", [])}
+        stream_cfg = data.get("stream") or {}
+        receiver = data.get("receiver")
         return {"stage": stage, "title": workflow["title"], "next_step": workflow["next_step"],
                 "survey_percent": survey["percent"] if survey else None,
                 "survey_remaining_s": survey["remaining_s"] if survey else None,
-                "service": service["state"], "streaming": receiving, "listening": bool(live.get("listening")),
+                "service": service["state"], "service_enabled": service.get("enabled"),
+                "streaming": receiving, "listening": bool(live.get("listening")),
+                "stream_health": {
+                    "data_age_s": live.get("data_age_s"),
+                    "tcp_listening": (outputs.get("tcp") or {}).get("listening"),
+                    "tcp_lan": (outputs.get("tcp") or {}).get("lan"),
+                    "ntrip_enabled": (outputs.get("ntrip") or {}).get("enabled"),
+                    "ntrip_listening": (outputs.get("ntrip") or {}).get("listening"),
+                    "access": stream_cfg.get("access"),
+                },
+                "receiver": ({
+                    "firmware": receiver.get("firmware"),
+                    "mode": receiver.get("mode"),
+                    "mean_accuracy_m": survey.get("mean_accuracy_m") if survey else None,
+                    "observations": survey.get("observations") if survey else None,
+                } if receiver or survey else None),
                 "rovers": rovers, "badge": badge, "error": data.get("error", "")}
 
     def _overview(self) -> dict:
