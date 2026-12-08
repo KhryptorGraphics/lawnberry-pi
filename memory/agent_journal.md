@@ -1468,3 +1468,12 @@ the L76K at 9600 baud read at 115200).
   not_fitted). health.py unchanged v3.0.0..v3.0.1, so not a regression. Flagged the
   critical-vs-not_fitted inconsistency for declared-but-unreachable sensors as an owner decision.
 
+## 2026-12-08 18:21 UTC - the Heltec card works; the Pi Zero is the HaLow AP
+
+- Heltec HT-HC01P V2 on the Seeed WM1302 carrier probes and `halow0` comes up as an AP (the Seeed
+  card never did at any clock). 8 MHz BW, channel 28/916 MHz, Page write fail 0.
+- Both mower boards reconnected as stations: Pi 5 (26:bd:ed:01:2b:d6) connected to the Zero AP;
+  Alta (a8:dd:9f:4d:c6:17) associated. The Zero replaced the Orange Pi as mesh AP.
+- Caveat: still on the Quectel BCF (bcf_fgh100mhaamd.bin); Heltec wants bcf_mf08551.bin (absent).
+  TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
+
