@@ -211,8 +211,8 @@ class App:
                     "access": stream_cfg.get("access"),
                 },
                 "receiver": ({
-                    "firmware": receiver.get("firmware"),
-                    "mode": receiver.get("mode"),
+                    "firmware": receiver.get("firmware") if receiver else None,
+                    "mode": receiver.get("mode") if receiver else None,
                     "mean_accuracy_m": survey.get("mean_accuracy_m") if survey else None,
                     "observations": survey.get("observations") if survey else None,
                 } if receiver or survey else None),

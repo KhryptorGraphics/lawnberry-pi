@@ -591,6 +591,19 @@ class RtkApiTest(ServerCase):
         self.assertEqual(status, 403)
         self.assertEqual(self.system.configure_calls(), [])
 
+    def test_overview_rtk_summary_survives_an_unread_receiver(self):
+        # Regression: _rtk_summary raised AttributeError on receiver.get when the
+        # receiver had not been read yet (data["receiver"] is None) while a survey
+        # dict existed; _guard then degraded the whole Overview rtk section to
+        # {error, badge}. The receiver fields must be None-safe.
+        self.login()
+        status, body, _ = self.get("/api/overview")
+        self.assertEqual(status, 200)
+        rtk = body["rtk"]
+        self.assertNotEqual(set(rtk), {"error", "badge"}, f"rtk summary crashed: {rtk}")
+        self.assertIn("stream_health", rtk)
+        self.assertIn("service_enabled", rtk)
+
 
 class NoRtkBackendTest(ServerCase):
     def test_panel_works_without_a_base_station_backend(self):
