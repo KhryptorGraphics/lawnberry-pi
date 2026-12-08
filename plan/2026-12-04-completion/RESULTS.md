@@ -628,3 +628,35 @@ WM1302 carrier is the suspect; the next step is a different card (Heltec) or car
   observation for the owner, not a deploy blocker: tof/power read `critical` while environmental
   reads `not_fitted` although all three are declared in `config/hardware.yaml` - the
   fitted/not-fitted mapping is inconsistent for declared-but-unreachable sensors.
+
+## Pi Zero 2 W becomes the HaLow access point: the Heltec card works on the Seeed carrier, 2026-12-08 18:21 UTC
+
+The owner seated the Heltec HT-HC01P V2 (MM6108-MF08551, Mini PCIe) on the Seeed WM1302 carrier
+that had been holding the failing Quectel FGH100M / Wio-WM6108 card. On a fresh boot the Morse
+driver probes it and `halow0` comes up as an access point - the card swap unblocks the Pi Zero
+HaLow AP that every software lever (SPI clock 25/8/4/1/10 MHz, inter-block delay 1/250, the 90 s
+settle, dongle out, warm and cold boots) had failed to bring up with the Seeed card. The SPI
+pinout is compatible after all; the earlier "not a drop-in" reading was too pessimistic about the
+edge wiring.
+
+Measured on the Zero (boot `c04fb61e`):
+
+- `morse-halow` and `netpanel-ap@halow0` both active; `halow0` UP, bridged into `br-ap`.
+- AP: SSID `orangepi4pro-halow0`, channel 28, operating frequency 916 MHz, **operating BW 8 MHz**
+  (the GOAL file's mandatory bandwidth), primary BW 2 MHz.
+- `page_stats`: Beacon Tx 3134, Data Tx climbing, **Page write fail: 0**, No page: 0 - the SPI
+  link to the card is solid, unlike the Seeed card's `cmd53_write ret:-71`.
+- Stations: `Num assoc STAs: 2`. The **Pi 5** (`26:bd:ed:01:2b:d6`) reports "Connected to
+  c2:5a:30:53:a6:e3 ... SSID orangepi4pro-halow0" (the Zero's AP MAC); the **Alta**
+  (`a8:dd:9f:4d:c6:17`) is fully associated (AUTH/ASSOC/AUTHORIZED, WPA2-SAE) with rx 133 / tx 84.
+  Both mower boards reconnected to the Zero as stations - the Zero has replaced the Orange Pi as
+  the mesh access point.
+
+Caveat - board config file: the driver still loads `bcf_fgh100mhaamd.bin` (the Quectel/Seeed
+card's BCF). Heltec's FAQ requires `bcf_mf08551.bin` for the MM6108-MF08551 and warns other BCFs
+"may result in abnormal RF power output"; that file is not in `/lib/firmware/morse/`. TX is capped
+at 26 dBm by `tx_max_power_mbm=2600`, so commanded power cannot run away, but the RF calibration
+is for the wrong module. Follow-up: obtain `bcf_mf08551.bin` (or the closest US MF BCF) and re-test.
+
+This retires the "Pi Zero is retired" line in the topology docs: the Zero is now the HaLow
+access point and, with the LC29H on jumper A / the USB bridge, the intended RTK base host.
