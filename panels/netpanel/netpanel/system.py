@@ -6,7 +6,7 @@ import glob
 import os
 import re
 
-UPLINK = {"device": "wlan0", "ssid": "Binky", "address": "192.168.1.61"}
+UPLINK = {"device": "wlan0", "ssid": "Binky", "address": "192.168.1.16"}
 
 TEMP_WARN_C, TEMP_ERROR_C = 70, 80
 LOAD_WARN, LOAD_ERROR = 1.5, 3.0          # 1-minute load per CPU

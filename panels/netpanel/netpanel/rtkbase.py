@@ -44,7 +44,7 @@ SURVEY_CONFIRMATION = "SURVEY"
 ACCESS = {
     "lan_halow": "LAN and HaLow clients (private IPv4 addresses)",
     "halow": "HaLow clients only (bridge br-ap)",
-    "local": "This Orange Pi only",
+    "local": "This board only",
 }
 DEFAULT_STREAM = {
     "ntrip_enabled": True,
@@ -286,10 +286,10 @@ def derive_stage(files: dict, now: float, boot_id: str, service_state: str = "in
         stage = "locked-awaiting-power-cycle"
         title = "Position locked, waiting for a power cycle"
         if lock["boot_changed"]:
-            step = ("The Orange Pi has restarted since the lock. If it lost power completely (so the "
+            step = ("This board has restarted since the lock. If it lost power completely (so the "
                     "USB-powered receiver did too), tick the attestation and press Verify.")
         else:
-            step = ("Hard power-cycle the Orange Pi: unplug its power for at least 10 seconds so the "
+            step = ("Hard power-cycle this board: unplug its power for at least 10 seconds so the "
                     "USB-powered receiver loses power too. After it is back, open this tab and press Verify.")
     elif survey and survey["valid"] == 2:
         stage = "survey-complete"
@@ -733,9 +733,9 @@ class RtkBase:
         if action == "verify":
             if stage == "locked-awaiting-power-cycle":
                 if params.get("attest") is not True:
-                    raise RtkError("Confirm that the Orange Pi and the receiver were completely without power.")
+                    raise RtkError("Confirm that this board and the receiver were completely without power.")
                 if not workflow["lock"]["boot_changed"]:
-                    raise RtkError("The Orange Pi has not restarted since the position was locked. "
+                    raise RtkError("This board has not restarted since the position was locked. "
                                    "Hard power-cycle it first.")
                 verify = self._cmd("--verify-fixed", "--restore-rtcm", "--attest-receiver-cold-cycle")
             elif stage == "verified":
