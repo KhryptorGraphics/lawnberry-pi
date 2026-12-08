@@ -653,7 +653,7 @@ function renderGlance() {
       rcv.mode != null ? `mode ${rcv.mode}` : null,
       rcv.mean_accuracy_m != null ? `±${rcv.mean_accuracy_m} m${rcv.observations ? ` over ${rcv.observations} obs` : ""}` : null,
     ].filter(Boolean).join(" · ") || "n/a";
-    const service = `${x.service}${x.service_enabled == null ? "" : x.service_enabled ? " · enabled at boot" : " · not enabled at boot"}`;
+    const service = `${x.service}${!x.service_enabled ? "" : x.service_enabled === "enabled" ? " · enabled at boot" : " · not enabled at boot"}`;
     return [facts([
       ["Stage", x.title],
       ["Survey", x.survey_percent === null ? "" : `${x.survey_percent.toFixed(1)} %${x.survey_remaining_s ? `, ${fmtDuration(x.survey_remaining_s)} left` : ""}`],
@@ -1739,8 +1739,8 @@ function renderRtk() {
   rtk.restartBtn.hidden = !verified || !active;
   rtk.stopBtn.hidden = !active;
   rtk.rtcmBtn.hidden = !(verified || wf.stage === "locked-awaiting-power-cycle");
-  rtk.enableBtn.hidden = !verified || service.enabled === true;
-  rtk.disableBtn.hidden = service.enabled !== true;
+  rtk.enableBtn.hidden = !verified || service.enabled === "enabled";
+  rtk.disableBtn.hidden = service.enabled !== "enabled";
   rtk.serviceRow.hidden = rtk.startBtn.hidden && rtk.restartBtn.hidden && rtk.stopBtn.hidden && rtk.rtcmBtn.hidden
     && rtk.enableBtn.hidden && rtk.disableBtn.hidden;
   const receiver = data.receiver;
@@ -1834,7 +1834,7 @@ function renderRtk() {
   setIfChanged(rtk.serviceFacts, [service.state, service.sub_state, service.since, service.restarts, service.result, service.enabled], () => [facts([
     ["Unit", service.unit],
     ["State", `${service.state}${service.sub_state ? ` (${service.sub_state})` : ""}`],
-    ["Start at boot", service.enabled === true ? "yes" : service.enabled === false ? "no" : ""],
+    ["Start at boot", !service.enabled ? "unknown" : service.enabled === "enabled" ? "yes" : "no"],
     ["Since", fmtTime(service.since)],
     ["Automatic restarts", service.restarts ? String(service.restarts) : ""],
     ["Last result", service.result && service.result !== "success" ? service.result : ""],
