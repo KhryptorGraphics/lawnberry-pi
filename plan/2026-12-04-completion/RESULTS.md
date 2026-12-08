@@ -598,6 +598,11 @@ Counters this boot: `fw_load=1 prepare_failed=1 probe_failed=1 spi_-71=7`, no `h
 | USB Wi-Fi dongle removed | no change |
 | True cold power cycle | warm and cold boots both fail; cold dies at the first block, warm later |
 
-The RTK half is independently solved on jumper A (receiver on the CP2102N USB bridge, `rtk-base`
-configured for the by-id path); the HaLow half has no software lever left. The card or the Seeed
+The RTK half is independently solved on jumper A: the receiver answers on the CP2102N USB bridge
+(`firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1`), GPIO25 is held output-high by its boot block, and
+`/etc/rtk-base/receiver.env` points at the by-id path. `rtk-base` itself is **disabled** and fails to
+start with `no fixed-position record or accepted candidate` - exactly the pending position decision
+(lock a survey, or carry the Orange Pi's record over). The plan enables it only after the lock and the
+cold-cycle attestation (WP7.3-4), so this is the expected state, not a fault. The HaLow half has no
+software lever left. The card or the Seeed
 WM1302 carrier is the suspect; the next step is a different card (Heltec) or carrier (owner hardware).
