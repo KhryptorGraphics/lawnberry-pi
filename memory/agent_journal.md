@@ -1460,3 +1460,11 @@ the L76K at 9600 baud read at 115200).
   the suspect. RTK on jumper A is solved separately.
 - Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
 
+## 2026-12-08 17:55 UTC - v3.0.1 deployed to the Pi 5
+
+- Tag v3.0.1 = ffa1c672, push CI green (waited on sim-tests). Pi at v3.0.1, clean tree, backend
+  restarted only. IMU real age 0.012 s, stereo active, both detectors online (alta_npu delegate npu).
+- sensors:critical is pre-existing (tof + power declared on bus 3 but boards not wired; environmental
+  not_fitted). health.py unchanged v3.0.0..v3.0.1, so not a regression. Flagged the
+  critical-vs-not_fitted inconsistency for declared-but-unreachable sensors as an owner decision.
+

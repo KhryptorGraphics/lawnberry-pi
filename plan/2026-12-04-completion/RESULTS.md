@@ -606,3 +606,25 @@ start with `no fixed-position record or accepted candidate` - exactly the pendin
 cold-cycle attestation (WP7.3-4), so this is the expected state, not a fault. The HaLow half has no
 software lever left. The card or the Seeed
 WM1302 carrier is the suspect; the next step is a different card (Heltec) or carrier (owner hardware).
+
+## v3.0.1 deploy: the VLA reads the USB stereo left eye, 2026-12-08 17:55 UTC
+
+- Tag `v3.0.1` = `ffa1c672` (main: #68 the VLA source change + #69 the record dedupe). The tag was
+  cut only after the push run's `sim-tests` reached `completed/success`; lint, secret-scan, TODO
+  policy and docs drift were already green on the head.
+- Pi 5: `git checkout -qf v3.0.1`; `git describe --tags` = `v3.0.1`, tracked tree clean. No frontend,
+  systemd or dependency change since `v3.0.0`, so only the backend restarted (no `uv sync`, no
+  `npm build`).
+- `backend/src/services/ai_inference_service.py` carries the stereo-left input (three `stereo_left`
+  references): the VLA reads the USB stereo camera's left eye; the Pi Camera v2 feed stays for the
+  Alta NPU - the owner's device split.
+- After: backend, camera and frontend `active`; `/health` 200. IMU `source: real`, age 0.012 s.
+  Stereo `active` 2560x960, frame age 0.04 s. Detectors: hailo online, alta_npu online, delegate
+  `npu`.
+- `/health` `overall_status: critical` is the pre-existing not-wired sensor state, not a v3.0.1
+  regression (`backend/src/core/health.py` is unchanged between `v3.0.0` and `v3.0.1`): gps, imu and
+  stereo_camera healthy; environmental `not_fitted`; **tof** and **power** are declared on software
+  I2C bus 3 (R22) but their boards are not wired yet, so they read `offline/critical`. Open
+  observation for the owner, not a deploy blocker: tof/power read `critical` while environmental
+  reads `not_fitted` although all three are declared in `config/hardware.yaml` - the
+  fitted/not-fitted mapping is inconsistent for declared-but-unreachable sensors.
