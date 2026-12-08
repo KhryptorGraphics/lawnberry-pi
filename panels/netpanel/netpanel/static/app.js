@@ -701,7 +701,7 @@ function renderMachines(d) {
       paths,
       m.badge.kind === "warn" || m.badge.kind === "error" ? reasonLine(m.badge) : null);
   }));
-  note.textContent = (d.age_s === null ? "First measurement running; " : `Measured from this Orange Pi ${Math.round(d.age_s)} s ago; `)
+  note.textContent = (d.age_s === null ? "First measurement running; " : `Measured from this board ${Math.round(d.age_s)} s ago; `)
     + `refreshed every ${d.ttl_s} s. HaLow pings leave through br-ap only; LAN pings follow the routing table (wlan0).`;
 }
 
@@ -1477,12 +1477,12 @@ function buildRtk() {
   r.statusBtn = button("Read receiver status", (e) => rtkAction("/api/rtk/action", { action: "receiver_status" }, e.target));
   r.lockBtn = button("Lock surveyed position", (e) => {
     if (!window.confirm("Store the survey mean as the fixed base position?\n\nThis writes the receiver's flash and ends the survey. "
-      + "Afterwards the Orange Pi must be hard power-cycled before streaming can start.")) return;
+      + "Afterwards this board must be hard power-cycled before streaming can start.")) return;
     rtkAction("/api/rtk/action", { action: "lock_survey" }, e.target);
   }, "primary");
   r.attest = h("input", { type: "checkbox" });
   r.attestRow = h("div", { class: "field check" }, h("label", null, r.attest,
-    "I confirm the Orange Pi was completely without power (unplugged) after the lock, so the receiver lost power too."));
+    "I confirm this board was completely without power (unplugged) after the lock, so the receiver lost power too."));
   r.verifyBtn = button("Verify and start streaming", (e) => rtkAction("/api/rtk/action", { action: "verify", attest: r.attest.checked }, e.target), "primary");
   r.verifyBox = h("div", null, r.attestRow, h("div", { class: "actions" }, r.verifyBtn));
   r.startBtn = button("Start", (e) => rtkAction("/api/rtk/action", { action: "service", verb: "start" }, e.target), "primary");
@@ -1598,7 +1598,7 @@ function buildRtk() {
     h("div", { class: "field check" }, h("label", null, r.sNtrip, "NTRIP caster")),
     r.sNtripBox,
     h("div", { class: "field check" }, h("label", null, r.sTcp, `Raw RTCM3 over TCP (port 5017) for the network`)),
-    field("Who may connect", r.sAccess, "Port 5017 always runs on this Orange Pi itself; the panel's live view reads it.", sid.access),
+    field("Who may connect", r.sAccess, "Port 5017 always runs on this board itself; the panel's live view reads it.", sid.access),
     h("div", { class: "actions" }, r.sSave,
       h("button", { type: "button", text: "Reset", onclick: () => { fillStream(); } })));
   r.streamDirty = false;
@@ -1807,7 +1807,7 @@ function renderRtk() {
   });
   setIfChanged(rtk.clients, data.clients, () => (data.clients.length
     ? [table(["Output", "Rover"], data.clients.map((client) => [client.output === "ntrip" ? `NTRIP :${client.port}` : `TCP :${client.port}`,
-      client.local ? `${client.remote} (this Orange Pi)` : client.remote]))]
+      client.local ? `${client.remote} (this board)` : client.remote]))]
     : [h("p", { class: "muted", text: "No rover connected." })]));
   const messages = lv.listening ? lv.messages : [];
   setIfChanged(rtk.rates, messages, () => (messages.length

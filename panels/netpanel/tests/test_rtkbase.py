@@ -302,7 +302,7 @@ class StageTest(unittest.TestCase):
         result = self.stage(survey_started=started(), survey_status=survey_status(2), accepted=accepted(BOOT))
         self.assertEqual(result["stage"], "locked-awaiting-power-cycle")
         self.assertFalse(result["lock"]["boot_changed"])
-        self.assertIn("Hard power-cycle the Orange Pi", result["next_step"])
+        self.assertIn("Hard power-cycle this board", result["next_step"])
         result = self.stage(survey_started=started(), accepted=accepted("boot-1"))
         self.assertTrue(result["lock"]["boot_changed"])
         self.assertIn("press Verify", result["next_step"])
