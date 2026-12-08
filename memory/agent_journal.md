@@ -1449,3 +1449,14 @@ the L76K at 9600 baud read at 115200).
 - After boot enablement, the Alta detector remained running on Teflon at 5 Hz; a direct Alta-to-Pi
   npu-frame fetch returned 200 in 33 ms. Its status still carries a previous timeout string, so
   this single successful probe does not certify uninterrupted feed health.
+
+## 2026-12-08 - WP4.5 continuity measured; the Zero's 10 MHz boot ends the software levers
+
+- Wilcoxon Alta `lawnberry-npu`: ActiveEnterTimestamp 2026-12-07 16:33:46 UTC, NRestarts=0, 23.8 h later -
+  the 30-minute gate's continuity is measured, not inferred. Read through the Pi over the direct link
+  (`10.73.56.2`); the Alta's WiFi stick refuses SSH from Thor.
+- Pi Zero HaLow at 10 MHz (plus inter-block delay 250 and the 90 s hold): same first-data-block
+  `cmd53_write ... ret:-71` as every other clock. All software levers are spent; the card or carrier is
+  the suspect. RTK on jumper A is solved separately.
+- Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
+
