@@ -38,6 +38,12 @@ crc32 `0x941b2a82`):
   (the card was moved from the Orange Pi and may have been wedged by the reloads above); the
   `default_cmd_timeout_ms` / `spi_inter_block_delay_bytes` parameters.
 
+**Later on 2026-12-07:** the overlay line on the board was then set to `speed=10000000` and one boot at
+10 MHz failed identically (still `morse_firmware_prepare failed: -5`, `probe failed -5`, no `halow0`).
+`rtk-base-test` is stopped; `rtk-base.service` stays disabled until there is a verified fixed-position
+record. No further frequency or module changes will be made: the gate is a card reseat plus a cold
+HaLow-only boot, performed by the owner.
+
 What is verified on the Zero with the driver loaded and failing: `gpio=25=op,dh` holds GPIO25 high from boot
 (`pinctrl get 25`: `output hi`, read after a reboot), `/dev/ttyS0` carries RTCM at 115200 through
 `str2str` (20 s, 11324 bytes, 120 CRC-valid frames, types 1005, 1074, 1084, 1094, 1114, 1124, no
