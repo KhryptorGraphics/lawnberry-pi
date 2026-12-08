@@ -640,11 +640,26 @@ function renderGlance() {
   fillSlot(slotCard(glance, "rtk", "Base station"), o.rtk, () => {
     const x = o.rtk;
     const surveying = x.stage === "surveying" && x.survey_percent !== null;
+    const sh = x.stream_health || {};
+    const outs = [];
+    if (sh.tcp_listening) outs.push("TCP");
+    if (sh.ntrip_listening) outs.push("NTRIP");
+    const outText = outs.length ? ` · ${outs.join("+")} listening` : "";
+    const corrections = x.streaming
+      ? `flowing${sh.data_age_s == null ? "" : ` (${sh.data_age_s.toFixed(1)} s old)`}${outText}`
+      : (outs.length || x.listening) ? `no data${outText}` : "not streaming";
+    const rcv = x.receiver;
+    const receiver = !rcv ? "n/a" : [rcv.firmware,
+      rcv.mode != null ? `mode ${rcv.mode}` : null,
+      rcv.mean_accuracy_m != null ? `±${rcv.mean_accuracy_m} m${rcv.observations ? ` over ${rcv.observations} obs` : ""}` : null,
+    ].filter(Boolean).join(" · ") || "n/a";
+    const service = `${x.service}${x.service_enabled == null ? "" : x.service_enabled ? " · enabled at boot" : " · not enabled at boot"}`;
     return [facts([
       ["Stage", x.title],
       ["Survey", x.survey_percent === null ? "" : `${x.survey_percent.toFixed(1)} %${x.survey_remaining_s ? `, ${fmtDuration(x.survey_remaining_s)} left` : ""}`],
-      ["Service", x.service],
-      ["Streaming", x.streaming ? "yes, RTCM data arriving" : x.listening ? "port open, no data" : "no"],
+      ["Service", service],
+      ["Corrections", corrections],
+      ["Receiver", receiver],
       ["Rovers connected", String(x.rovers.length)],
     ]),
     surveying ? h("div", { class: "progress-row" }, bar(x.survey_percent / 100)) : null,
@@ -1481,7 +1496,9 @@ function buildRtk() {
       + "streaming pauses for a few seconds.")) return;
     rtkAction("/api/rtk/action", { action: "rtcm_only" }, e.target);
   });
-  r.serviceRow = h("div", { class: "actions" }, r.startBtn, r.restartBtn, r.stopBtn, r.rtcmBtn);
+  r.enableBtn = button("Enable at boot", (e) => rtkAction("/api/rtk/action", { action: "service", verb: "enable" }, e.target));
+  r.disableBtn = button("Disable at boot", (e) => rtkAction("/api/rtk/action", { action: "service", verb: "disable" }, e.target));
+  r.serviceRow = h("div", { class: "actions" }, r.startBtn, r.restartBtn, r.stopBtn, r.rtcmBtn, r.enableBtn, r.disableBtn);
 
   const hoursId = nextId();
   const confirmId = nextId();
@@ -1712,7 +1729,7 @@ function renderRtk() {
 
   // ---- actions
   for (const node of [rtk.refreshBtn, rtk.statusBtn, rtk.lockBtn, rtk.verifyBtn, rtk.startBtn, rtk.restartBtn, rtk.stopBtn,
-    rtk.rtcmBtn, rtk.surveyBtn, rtk.knownBtn]) node.disabled = busy;
+    rtk.rtcmBtn, rtk.surveyBtn, rtk.knownBtn, rtk.enableBtn, rtk.disableBtn]) node.disabled = busy;
   rtk.lockRow.hidden = wf.stage !== "survey-complete";
   rtk.verifyBox.hidden = wf.stage !== "locked-awaiting-power-cycle";
   rtk.verifyBtn.disabled = busy || !(lock && lock.boot_changed);
@@ -1722,7 +1739,10 @@ function renderRtk() {
   rtk.restartBtn.hidden = !verified || !active;
   rtk.stopBtn.hidden = !active;
   rtk.rtcmBtn.hidden = !(verified || wf.stage === "locked-awaiting-power-cycle");
-  rtk.serviceRow.hidden = rtk.startBtn.hidden && rtk.restartBtn.hidden && rtk.stopBtn.hidden && rtk.rtcmBtn.hidden;
+  rtk.enableBtn.hidden = !verified || service.enabled === true;
+  rtk.disableBtn.hidden = service.enabled !== true;
+  rtk.serviceRow.hidden = rtk.startBtn.hidden && rtk.restartBtn.hidden && rtk.stopBtn.hidden && rtk.rtcmBtn.hidden
+    && rtk.enableBtn.hidden && rtk.disableBtn.hidden;
   const receiver = data.receiver;
   const flag = (value) => (value === 1 ? "on" : value === 0 ? "off" : value === null || value === undefined ? "" : String(value));
   const receiverOutdated = Boolean(receiver && survey && Date.parse(receiver.captured_at) < Date.parse(survey.started_at));
@@ -1811,9 +1831,10 @@ function renderRtk() {
   // ---- service
   const serviceKind = service.state === "active" ? "ok" : service.state === "failed" ? "error" : service.state === "activating" ? "warn" : "";
   setIfChanged(rtk.serviceBadge, [service.state, serviceKind], () => [badge(service.state, serviceKind)]);
-  setIfChanged(rtk.serviceFacts, [service.state, service.sub_state, service.since, service.restarts, service.result], () => [facts([
+  setIfChanged(rtk.serviceFacts, [service.state, service.sub_state, service.since, service.restarts, service.result, service.enabled], () => [facts([
     ["Unit", service.unit],
     ["State", `${service.state}${service.sub_state ? ` (${service.sub_state})` : ""}`],
+    ["Start at boot", service.enabled === true ? "yes" : service.enabled === false ? "no" : ""],
     ["Since", fmtTime(service.since)],
     ["Automatic restarts", service.restarts ? String(service.restarts) : ""],
     ["Last result", service.result && service.result !== "success" ? service.result : ""],
