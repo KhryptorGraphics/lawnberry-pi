@@ -486,6 +486,15 @@ then the Pi's IMU status polled for a further 1800 s with the detector still run
 After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 restarts. `lawnberry-npu` is running and
 **not enabled at boot**: the plan enables it only when every row is met.
 
+### WP4.5 continuity, measured 2026-12-08 16:22 UTC
+
+The 30-minute gate's continuity is now read from systemd on the Alta, not inferred (Marshal SSH via the
+direct link `10.73.56.2`; the Alta's WiFi stick rejects SSH): `lawnberry-npu`
+`ActiveEnterTimestamp=2026-12-07 16:33:46 UTC`, `ActiveState=active`, `NRestarts=0` -> **23.8 hours
+continuous** at the time of the check, with the two measured 5 fps samples (38,797 -> 38,872 accepted
+over 15 s, infer 42-44 ms, age 115-172 ms) in the same window. The person-in-view row remains the only
+open gate row (Pi Camera v2 frame still black, mean 1.8/255), so `lawnberry-npu` stays disabled at boot.
+
 ## Pi Zero 2 W as HaLow access point and RTK base: state at 17:40 UTC, 2026-12-07 (board not answering)
 
 - RTK hat in jumper position B works while GPIO25 is held high: `rtk-base-configure --status` on `/dev/ttyS0`
@@ -543,28 +552,6 @@ After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 resta
   `git describe --tags` = `v3.0.0`, clean tree.
 - The PCA9685, INA3221 and BME280 still need wiring to GPIO22/23 (owner).
 
-## WP4.5: the Alta NPU detector's 30-minute 5 Hz gate, 2026-12-07 22:13 UTC
-
-The detector on the Libre Alta (R18) has been running continuously and the Pi's own
-`peer_detector_service` record (authoritative, since SSH to the Alta over its WiFi stick is
-intermittent) shows the gate met on every measured row:
-
-| Row | Result |
-|---|---|
-| 5 Hz, no dropout | `accepted` climbed 38,797 -> 38,872 over 15 s (5 fps); the same `boot_id` (1961087399) in both samples, so no restart |
-| Inference latency | 42-44 ms (p50/p95 well under 150) |
-| Frame freshness | age 115-172 ms (under 500) |
-| Rejections | 0 across 38k+ frames |
-| Delegate | `npu` (the teflon NPU path, not the CPU fallback) |
-| Person-in-view manual check | OPEN: the Pi Camera v2 the Alta reads is still black (npu-frame mean 1.8/255), so a detection cannot be confirmed. The owner must point it at a lit scene. |
-
-The person/pet check remains unverified; the last Pi Camera v2 frame had mean brightness 1.8/255.
-The owner then directed enabling `lawnberry-npu` at boot; the enable succeeded, but this override
-does not pass the manual check. The Pi serves frames at `/api/v2/camera/npu-frame`; the detector
-pulls at 5 Hz. Both detector routes (`/api/v2/camera/npu-frame`, `/api/v2/ai/detectors`) are
-deployed on `v3.0.0`.
-
-
 ## Owner decisions and enactment, 2026-12-07
 
 - **VLA image input:** the owner selected the USB stereo camera's left eye. The AI loop's frame
@@ -586,3 +573,31 @@ deployed on `v3.0.0`.
   `/api/v2/camera/npu-frame?size=320` returned HTTP 200, 2,304 bytes in 33 ms. The status file
   still carries an earlier feed-timeout `last_error`; the successful probe does not prove there
   are no intermittent errors.
+
+## Pi Zero 2 W HaLow: the 10 MHz boot and the end of the software levers, 2026-12-08 10:23 UTC
+
+Boot `bd08a325`, owner power cycle, jumper A, RTK hat on the header, USB Wi-Fi dongle removed,
+`dtoverlay=netpanel-halow,speed=10000000`, `options morse spi_inter_block_delay_bytes=250`, and the
+90 s `morse-halow` `ExecStartPre` delay. The firmware loads at boot+109 s, then the **first data block
+write** fails exactly as on every earlier boot:
+
+```
+morse_spi spi0.0: Loaded firmware from morse/mm6108.bin, size 478456, crc32 0xf2bfb6fc
+morse_spi_find_data_ack failed
+morse_spi spi0.0: spi: cmd53_write fn=2 0x00000000:15 r=0x10050002 b=0x00100002 (ret:-71)
+morse_firmware_prepare failed -> probe failed -5
+```
+
+Counters this boot: `fw_load=1 prepare_failed=1 probe_failed=1 spi_-71=7`, no `halow0`.
+
+| Lever tried across boots | Result |
+|---|---|
+| SPI clock 25, 8, 4, 1, 10 MHz | identical first-block `ret:-71`; 4/8/10 MHz in the cold regime |
+| `spi_inter_block_delay_bytes` 1 then 250 | no change |
+| 90 s settle before `modprobe morse` | probe at boot+109 s fails the same way |
+| USB Wi-Fi dongle removed | no change |
+| True cold power cycle | warm and cold boots both fail; cold dies at the first block, warm later |
+
+The RTK half is independently solved on jumper A (receiver on the CP2102N USB bridge, `rtk-base`
+configured for the by-id path); the HaLow half has no software lever left. The card or the Seeed
+WM1302 carrier is the suspect; the next step is a different card (Heltec) or carrier (owner hardware).
