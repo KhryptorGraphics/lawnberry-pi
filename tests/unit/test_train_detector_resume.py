@@ -3,10 +3,11 @@ tag's incomplete optimizer-carrying checkpoint may be resumed."""
 
 from __future__ import annotations
 
+import sys
+import types
 from types import SimpleNamespace
 
 import pytest
-import torch
 
 from workshop.train_detector import (
     recipe_mismatch,
@@ -14,6 +15,22 @@ from workshop.train_detector import (
     staged_digest,
     write_receipt,
 )
+
+
+@pytest.fixture
+def store(monkeypatch):
+    """Stand-in for torch.
+
+    ``resume_checkpoint`` imports torch lazily, so the real wheel is only needed to write and read a
+    checkpoint. CI's sim environment has no torch and these tests must run there, so both directions
+    go through a module stub: ``save`` records the payload, ``load`` returns it.
+    """
+    module = types.ModuleType("torch")
+    saved: dict[str, object] = {}
+    module.save = lambda payload, path: saved.__setitem__(str(path), payload)
+    module.load = lambda path, **_: saved[str(path)]
+    monkeypatch.setitem(sys.modules, "torch", module)
+    return saved
 
 
 def _args(**extra):
@@ -77,35 +94,37 @@ def test_a_receipt_names_the_epoch_limit_or_an_early_stop(tmp_path):
     assert receipt["completed"] == "early_stop"
 
 
-def _checkpoint(tmp_path, *, epoch, optimizer=True):
-    (tmp_path / "weights").mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {"epoch": epoch, "optimizer": {"state": {}} if optimizer else None},
-        tmp_path / "weights" / "last.pt",
-    )
+def _checkpoint(tmp_path, store, *, epoch, optimizer=True):
+    path = tmp_path / "weights" / "last.pt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"stub checkpoint")  # resume_checkpoint requires the file itself to exist
+    store[str(path)] = {
+        "epoch": epoch,
+        "optimizer": {"state": {}} if optimizer else None,
+    }
 
 
-def test_an_interrupted_optimizer_carrying_checkpoint_is_resumed(tmp_path):
-    _checkpoint(tmp_path, epoch=9)  # ten epochs done of forty
+def test_an_interrupted_optimizer_carrying_checkpoint_is_resumed(tmp_path, store):
+    _checkpoint(tmp_path, store, epoch=9)  # ten epochs done of forty
     (tmp_path / "results.csv").write_text("epoch,loss\n1,1.0\n10,0.9\n")
     assert resume_checkpoint(_args(), tmp_path).name == "last.pt"
 
 
-def test_a_finished_or_exported_checkpoint_is_never_restarted(tmp_path):
-    _checkpoint(tmp_path, epoch=9, optimizer=False)
+def test_a_finished_or_exported_checkpoint_is_never_restarted(tmp_path, store):
+    _checkpoint(tmp_path, store, epoch=9, optimizer=False)
     with pytest.raises(SystemExit, match="optimizer"):
         resume_checkpoint(_args(), tmp_path)
 
 
-def test_a_checkpoint_at_the_target_without_a_receipt_is_inconsistent(tmp_path):
-    _checkpoint(tmp_path, epoch=39)
+def test_a_checkpoint_at_the_target_without_a_receipt_is_inconsistent(tmp_path, store):
+    _checkpoint(tmp_path, store, epoch=39)
     (tmp_path / "results.csv").write_text("epoch,loss\n1,1.0\n40,0.5\n")
     with pytest.raises(SystemExit, match="without a training_complete"):
         resume_checkpoint(_args(), tmp_path)
 
 
-def test_a_results_file_ahead_of_the_checkpoint_is_inconsistent(tmp_path):
-    _checkpoint(tmp_path, epoch=4)
+def test_a_results_file_ahead_of_the_checkpoint_is_inconsistent(tmp_path, store):
+    _checkpoint(tmp_path, store, epoch=4)
     (tmp_path / "results.csv").write_text("epoch,loss\n1,1.0\n9,0.7\n")
     with pytest.raises(SystemExit, match="inconsistent"):
         resume_checkpoint(_args(), tmp_path)
