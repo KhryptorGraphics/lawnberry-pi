@@ -45,11 +45,11 @@ def test_recall_is_reported_not_none():
 
 
 def test_names_may_be_a_list_and_unknown_ids_fall_back():
-    box = _box([1, 40], [0.1, 0.2], [0.3, 0.4], [0.5, 0.6])
+    box = _box([1, len(NAMES)], [0.1, 0.2], [0.3, 0.4], [0.5, 0.6])
 
     got = per_class_metrics(box, list(NAMES))
 
-    assert list(got) == ["pet", "40"]
+    assert list(got) == ["pet", str(len(NAMES))]
 
 
 def test_empty_validation_set_gives_no_classes():
