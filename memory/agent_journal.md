@@ -1477,3 +1477,28 @@ the L76K at 9600 baud read at 115200).
 - Caveat: still on the Quectel BCF (bcf_fgh100mhaamd.bin); Heltec wants bcf_mf08551.bin (absent).
   TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
 
+
+## 2026-12-12 19:00 UTC - Detector trainer: resume, receipts and recipe checks
+
+Landed the resumable/gated trainer the GPU worker actually runs (`workshop/train_detector.py`),
+re-cut onto `main` from the superseded `feat/halow-reconnect-resilience` branch (PR #75, which also
+carried a HaLow half that `main` already has in newer form):
+
+- **Trainer:** `resume_checkpoint`, `write_receipt`, `staged_digest`, `recipe_mismatch`,
+  `results_epochs`, plus the `--resume/--patience/--compile/--workers/--fraction/--cache` flags that
+  `run_variants.py` passes. `evaluate_gate`, `stage_dataset`, `per_class_metrics` and `write_yaml`
+  are byte-identical to `main`, so this is additive rather than a competing implementation.
+- **Hash invariant:** the file stays byte-identical to the worker-pinned revision
+  (`sha256 8c29186a…`); the no-reformat rule matters because the trainer validates its own recipe on
+  resume and would reject a rewritten checkpoint with `recipe_mismatch`.
+- **Tests:** new `tests/unit/test_train_detector_resume.py`; `gate`/`metrics` extended. The resume
+  test originally imported torch, which CI's sim environment lacks — replaced with a `sys.modules`
+  stub so both write and read paths run without the wheel, while the checkpoint file still exists on
+  disk for the trainer's `is_file()` guard.
+- **Docs:** `docs/code_structure_overview.md` regenerated via `scripts/sync_code_structure.py --fix`
+  (the `drift-check` job requires the generated interface list to follow the source).
+
+Research context: this trainer produced the yard3 comparison arms A (`a_full`) and B (`b_full`);
+neither was promoted. The frozen baseline `yolo26s_yard2_final` remains the deployed detector, no
+HEF was compiled, and the evidence is archived under
+`/home/kp/lawnberry-data/experiments/yard3_full_evidence/`.

@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from workshop import train_detector as td
-from workshop.classes import CLASSES, NAMES, RECALL_GATE
+from workshop.classes import CLASSES, HARD_STOP, NAMES, RECALL_GATE
 from workshop.train_detector import evaluate_gate
 
 TIER = {c.name: c.tier for c in CLASSES}
@@ -97,7 +97,10 @@ def test_review_repro_only_rock_in_validation_is_a_failure_and_says_tier1_is_mis
     gate = evaluate_gate(measured(rock=0.0), None, smoke_sdg_val=False)
 
     assert gate["status"] == "failed" and gate["failures"] == ["rock"]
-    assert "tier-1 classes without validation samples: person, pet, wildlife" in gate["reasons"]
+    msg = next(
+        r for r in gate["reasons"] if r.startswith("tier-1 classes without validation samples")
+    )
+    assert all(name in msg for name in HARD_STOP)
 
 
 def test_only_rock_in_validation_and_found_is_not_evaluated_not_passed():
