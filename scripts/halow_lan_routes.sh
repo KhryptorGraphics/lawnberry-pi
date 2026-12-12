@@ -11,9 +11,9 @@
 # from the lease leaves by HaLow. Traffic from the WiFi address is left alone;
 # halow-wifi-failover.sh moves that once the WiFi is dead.
 #
-# Behind a NAT AP (the Orange Pi, 192.168.50.0/24; halow0 = 192.168.50.20 in station mode) the LAN
+# Behind a NAT AP (the Orange Pi, 192.168.1.0/24; halow0 = 192.168.1.197 in station mode) the LAN
 # is reached through the AP, which NATs onto it: there it keeps 192.168.1.0/24 and 192.168.1.1
-# via 192.168.50.1 at metric 500, ahead of the WiFi.
+# via 192.168.1.36 at metric 650, a fallback behind the WiFi (600).
 #
 # halow-lan-routes.timer runs this every 5 s: the lease is dynamic, the kernel flushes routes when
 # the HaLow link or its address goes, and systemd-networkd removes foreign rules when it starts.
@@ -27,9 +27,9 @@ set -u
 IFACE=${HALOW_IF:-halow0}
 TABLE=${HALOW_TABLE:-915}       # the 915 MHz band
 PREF=${HALOW_RULE_PREF:-915}
-NAT_ADDR=192.168.50.20
-NAT_GW=192.168.50.1
-NAT_METRIC=500
+NAT_ADDR=192.168.1.197
+NAT_GW=192.168.1.36
+NAT_METRIC=650
 
 rc=0
 fail() { echo "$*" >&2; rc=1; }

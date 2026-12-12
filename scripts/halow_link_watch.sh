@@ -2,7 +2,7 @@
 # halow-link-watch.sh - recover the shed Pi's only working link.
 #
 # The Pi's halow0 is a station on AP1 (OpenWrt with relayd since 2026-11-07; its HaLow side is
-# 10.41.254.1; the Orange Pi AP at 192.168.50.1 before that). A drop is silent here: the address
+# 10.41.254.1; the Orange Pi AP at 192.168.1.36 before that). A drop is silent here: the address
 # and routes stay, but nothing reaches the AP, so SSH and telemetry just stop. The escalation
 # ladder is deliberate:
 #   3 min down   -> restart wpa_supplicant@halow0 (rebinds the station; keeps DHCP and routes)

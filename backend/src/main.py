@@ -79,9 +79,14 @@ def _halow_link_config() -> HaLowLinkConfig:
     adding a duplicate address to a shared /16 creates an ARP conflict
     while appearing to succeed. When it is unset, address re-application is
     disabled and the service only reports and recovers the association.
+
+    ``HALOW_PEER_ADDR`` has **no default** either: the retired
+    ``10.41.254.1`` fallback reached an AP that no longer exists. When it is
+    unset the monitor reports ``LinkState.UNKNOWN`` with
+    ``PEER_NOT_CONFIGURED`` and runs no ``ip route get`` or ``ping``.
     """
     iface = os.getenv("HALOW_IFACE") or None
-    peer = os.getenv("HALOW_PEER_ADDR") or "10.41.254.1"
+    peer = os.getenv("HALOW_PEER_ADDR") or None
     local = os.getenv("HALOW_LOCAL_ADDR") or None
     interval = os.getenv("HALOW_CHECK_INTERVAL_S")
     # Recovery actuates privileged operations (`ip addr add` needs

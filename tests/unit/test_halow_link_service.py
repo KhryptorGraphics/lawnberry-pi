@@ -17,7 +17,6 @@ import pytest
 
 from backend.src.models.halow_link import LinkState
 from backend.src.services.halow_link_service import (
-    DEFAULT_PEER_ADDR,
     HaLowLinkConfig,
     HaLowLinkService,
     _same_subnet,
@@ -151,6 +150,7 @@ class FakeHost:
 
 def make_service(host: FakeHost, **cfg_kwargs) -> HaLowLinkService:
     defaults = {
+        "peer_addr": "10.41.254.1",
         "check_interval_s": 0.05,
         "probe_timeout_s": 0.05,
         "recovery_threshold": 1,
@@ -210,6 +210,18 @@ def test_reports_unknown_when_no_halow_radio_present():
     host = FakeHost(driver="mt7601u", halow_interface="nonexistent")
     service = make_service(host)
     assert service._resolve_interface() is None
+
+
+@pytest.mark.asyncio
+async def test_unset_peer_reports_unknown_without_probing():
+    host = FakeHost()
+    service = make_service(host, peer_addr=None)
+    status = await service.check_once(recover=False)
+    assert status.state is LinkState.UNKNOWN
+    assert status.peer_reachable is False
+    assert "peer not configured" in (status.last_error or "")
+    assert not host.ran("ip route get")
+    assert not host.ran("ping")
 
 
 @pytest.mark.asyncio
@@ -519,6 +531,7 @@ async def test_permission_denied_is_distinguished_from_a_failed_recovery():
 
     service = HaLowLinkService(
         HaLowLinkConfig(
+            peer_addr="10.41.254.1",
             check_interval_s=0.05,
             probe_timeout_s=0.05,
             recovery_threshold=1,
@@ -588,6 +601,7 @@ async def test_a_generic_recovery_failure_does_not_mark_the_ladder_inert():
 
     service = HaLowLinkService(
         HaLowLinkConfig(
+            peer_addr="10.41.254.1",
             check_interval_s=0.05,
             probe_timeout_s=0.05,
             recovery_threshold=1,
@@ -615,7 +629,12 @@ async def test_missing_ping_binary_is_reported_as_a_probe_error():
         return host.run(cmd, timeout)
 
     service = HaLowLinkService(
-        HaLowLinkConfig(check_interval_s=0.05, probe_timeout_s=0.05, recovery_threshold=1),
+        HaLowLinkConfig(
+            peer_addr="10.41.254.1",
+            check_interval_s=0.05,
+            probe_timeout_s=0.05,
+            recovery_threshold=1,
+        ),
         run=run,
         driver_of=host.driver_of,
         list_interfaces=host.list_interfaces,
@@ -631,8 +650,8 @@ async def test_missing_ping_binary_is_reported_as_a_probe_error():
 
 
 def test_same_subnet_matches_the_halow_subnet():
-    assert _same_subnet("10.41.254.2", DEFAULT_PEER_ADDR, 16)
-    assert not _same_subnet("192.168.1.184", DEFAULT_PEER_ADDR, 16)
+    assert _same_subnet("10.41.254.2", "10.41.254.1", 16)
+    assert not _same_subnet("192.168.1.184", "10.41.254.1", 16)
 
 
 def test_same_subnet_handles_a_different_prefix():
@@ -642,8 +661,8 @@ def test_same_subnet_handles_a_different_prefix():
 
 
 def test_same_subnet_rejects_garbage():
-    assert not _same_subnet("not-an-ip", DEFAULT_PEER_ADDR, 16)
-    assert not _same_subnet("10.41.254.999", DEFAULT_PEER_ADDR, 16)
+    assert not _same_subnet("not-an-ip", "10.41.254.1", 16)
+    assert not _same_subnet("10.41.254.999", "10.41.254.1", 16)
 
 
 # --------------------------------------------------------------------------

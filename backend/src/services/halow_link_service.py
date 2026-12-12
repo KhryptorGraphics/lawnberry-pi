@@ -110,8 +110,13 @@ _PING_SUMMARY_RE = re.compile(r"=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms
 #: The packet-count summary: ``1 packets transmitted, 1 received, 0% packet loss``.
 _PING_RECEIVED_RE = re.compile(r"(\d+)\s+(?:packets\s+)?received")
 
-#: Default peer (the AP's HaLow-side gateway).
-DEFAULT_PEER_ADDR = "10.41.254.1"
+#: No default peer: the access point's address is deployment-specific, and the
+#: retired ``10.41.254.1`` bridge must not be probed on a host that never
+#: configures it. With no peer the link reports ``unknown`` and no probe runs.
+DEFAULT_PEER_ADDR: str | None = None
+
+#: Reported when ``HALOW_PEER_ADDR`` is unset.
+PEER_NOT_CONFIGURED = "peer not configured (set HALOW_PEER_ADDR to the access point's address)"
 
 
 @dataclass
@@ -119,7 +124,7 @@ class HaLowLinkConfig:
     """Tunables for :class:`HaLowLinkService`."""
 
     interface: str | None = None
-    peer_addr: str = DEFAULT_PEER_ADDR
+    peer_addr: str | None = DEFAULT_PEER_ADDR
     #: The address this host holds on the HaLow subnet. There is deliberately
     #: **no default**: the address is board-specific, and adding a
     #: duplicate address to a shared /16 creates an ARP conflict while
@@ -299,6 +304,17 @@ class HaLowLinkService:
             return self.status
 
         associated = await self._is_associated(iface)
+        if not self.cfg.peer_addr:
+            # Nothing to probe: the peer is deployment-specific. Report the
+            # missing configuration instead of running `ip route get None`.
+            self._update(
+                LinkState.UNKNOWN,
+                now=now,
+                associated=associated,
+                peer_reachable=False,
+                last_error=PEER_NOT_CONFIGURED,
+            )
+            return self.status
         route_ok, route_dev = await self._route_uses_interface(iface)
         reachable, rtt_ms, probe_error = await self._probe_peer()
 
@@ -635,8 +651,10 @@ class HaLowLinkService:
         return False
 
 
-def _same_subnet(a: str, b: str, prefix: int) -> bool:
+def _same_subnet(a: str | None, b: str | None, prefix: int) -> bool:
     """True when ``a`` and ``b`` share the first ``prefix`` bits."""
+    if not a or not b:
+        return False
     try:
         pa = _ip_to_int(a)
         pb = _ip_to_int(b)
@@ -709,5 +727,6 @@ __all__ = [
     "HaLowLinkService",
     "LinkState",
     "DEFAULT_PEER_ADDR",
+    "PEER_NOT_CONFIGURED",
     "HALOW_DRIVER_TAGS",
 ]

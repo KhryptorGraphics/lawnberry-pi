@@ -26,7 +26,51 @@ vue, vue-router, pinia, axios, @vueuse/core, leaflet, @vue-leaflet/vue-leaflet, 
   - {acme-renew,cert-renewal,backup} timers
   - Never restart the backend remotely: doing so has taken HaLow down.
 
-## HaLow network (Orange Pi 4 Pro)
+## HaLow network: two basestations (2026-12-11) — hand-maintained; live topology: `lb-netpanel/docs/halow-topology.md`
+Two boards are basestations. The Orange Pi 4 Pro is the HaLow access point; the Pi Zero 2 W is the
+RTK base and carries a second HaLow AP. Both run an admin panel on `:1337`.
+
+| Board | HaLow | Other role |
+|---|---|---|
+| Orange Pi 4 Pro (`192.168.1.36`) | AP `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G `8:12` (904.5 MHz, 1 MHz primary), 26 dBm; `halow0` in `br-ap` holding `192.168.1.36/32`; `netpanel-relay.service` proxies DHCP and ARP | Netpanel `--network-only`: no Base-station tab, card, service row or RTK routes |
+| Pi Zero 2 W `pizero` (`192.168.1.16`) | AP `pizero-halow`, S1G `8:44`, 26 dBm, its own relay; carries the Libre Alta | RTK base: LC29H(BS) on `/dev/ttyUSB0`; `rtk-base.service` runs `str2str` on tcp `:5017` and NTRIP `:2101/GiggaDev-BASE`; Netpanel full (RTK admin) |
+
+- **Stations:** Pi 5 `halow0` `192.168.1.197/24` is associated to the Orange Pi AP; Libre Alta
+  `halow0` `192.168.1.93/24` is associated to the Pi Zero AP (`pizero-halow`). Each basestation
+  carries one station. Both stations also have Wi-Fi on the same LAN at a lower metric; the route
+  table cannot judge which path carried traffic.
+- **Link check:** the Pi 5 probes `HALOW_PEER_ADDR=192.168.1.36` (its AP) with
+  `HALOW_EXPECTED_SSID=orangepi4pro-halow0`; the Alta's watchdog probes `192.168.1.16` (its AP,
+  the Pi Zero relay) through `HALOW_PROBE_HOSTS`. Measured from a station: the AP's relay address
+  answers a bound ping (`-I halow0`) at 4–7 ms, while the other basestation's address does not
+  (`192.168.1.16` from the Orange Pi AP station: 100 % loss; `192.168.1.36` from the Pi Zero AP
+  station: not measured). The cause of the cross-basestation loss is not established; the peer
+  target is the station's own AP.
+- **Boot order:** the MM6108 firmware load creates `halow0` 75–105 s after boot; the udev rule
+  then starts `netpanel-ap@halow0` (a start before the interface exists exits). Judge the AP only
+  after `halow0` exists.
+- **Co-location:** two 26 dBm S1G APs within a few metres desense each other, but the serving link
+  still passed 250/250 pings in the controlled A/B on 2026-12-11 (Pi 5 bound to the Orange Pi AP,
+  250 packets): both APs up 250/250, 18.9 ms average, 27.1 % RX FCS under load; Orange Pi AP alone
+  (Pi Zero AP stopped) 250/250, 25.2 ms average, 19.9 % FCS. Loss did not move; the FCS rate did.
+  Deploy the basestations apart or lower one AP's power before relying on both radios at range.
+- **Relay filtering:** only addresses in the uplink's subnet are relay clients; a station's
+  secondary address on another interface (the Alta's `10.73.56.2` controller link) is not a relay
+  client and no longer raises the relay warning.
+- **Alta station resilience:** `halow-client.service` (wpa_supplicant_s1g) is enabled with
+  `pizero-halow` in `/etc/halow-client/settings.json`; `halow-watchdog.service` reconnects or
+  restarts it and probes `HALOW_PROBE_HOSTS=192.168.1.16` (its AP's relay address). The watchdog's
+  `gateway_reachable` is true on that probe; the halow0 default gateway `192.168.1.1` does not
+  answer over the radio, so the probe target, not the gateway, keeps the ladder from firing.
+- **Panels:** pizero and Orange Pi run Netpanel (`:1337`); the Pi 5 runs pi5panel and the Alta runs
+  altapanel, both `:1337`, all enabled at boot. Netpanel: network, Wi-Fi, interfaces, AP, services
+  (+ RTK on the pizero). pi5panel: overview, mower, network, HaLow, link, RTK, services, system,
+  IMU, vision, devices. altapanel: overview, network (read-only), HaLow, IMU, services.
+- **Historical (retired):** `LawnBerry-HaLow` (channel 48, `br-halow`, `halow-ap.service`), the Pi
+  Zero OpenMANET AP `giggahalow` (`10.41.254.1`), and the `wifi-halow-admin` wpa-template hazard.
+  Backups remain on the boards (`/root/halow-*backup.*`); the live topology is the table above.
+
+## HaLow network (Orange Pi 4 Pro) — historical, superseded 2026-12-11
 - **Installed, not yet live:** `LawnBerry-HaLow` (WPA2, US S1G channel 48, 926 MHz centre,
   4 MHz wide, operating class 3). This is the farthest US 4 MHz channel from the Pi Zero's
   measured channel 24 (914 MHz centre). `halow-ap.service` adds `halow0` to `br-halow` with
@@ -101,7 +145,7 @@ vue, vue-router, pinia, axios, @vueuse/core, leaflet, @vue-leaflet/vue-leaflet, 
 - **Client watch (`halow-client-watch.timer`, 60 s):** records when the Pi's station disappears (`client-watch.log`, `client-watch.lastseen`) and repairs two AP-side failures: a mute association (station present but neither ICMP nor ARP answered) is deauthenticated after 3 checks, cooldown 10 min; zero stations for 3 checks restarts `halow-ap.service`, cooldown 30 min. Both stop once the client has been gone for 2 h, and neither reloads `morse`. A powered-off Pi is not fixed by either; that needs a cold power cycle.
 - **/var/log is a 47 MB zram:** atop/sysstat are pruned by the date in the file name (`halow-log-prune.timer`), and the journal is capped at 8 MB. A full /var/log floods dmesg and destroys driver evidence.
 - **Shed Pi 5:** HaLow is its only working link. On the Pi 5, `halow-lan-routes.timer` routes 192.168.1.0/24 via HaLow. Pressing Apply/Rollback in `wifi-halow-admin` (`:1337`) reloads networkd and restarts halow0, briefly cutting the Pi off.
-- **Thor:** reaches 192.168.50.0/24 only through the route `192.168.50.0/24 via 192.168.1.140` in NetworkManager "Wired connection 2". Docker's unused `app-network` (192.168.48.0/20) overlaps it. Other LAN hosts use `ssh -J orangepi@192.168.1.140` or `192.168.1.140:2222` / `:1337`.
+- **Thor:** `192.168.1.64` on the house LAN (`THOR_BASE_URL=http://192.168.1.64:15454`). The Pi 5 reaches it over the Orange Pi AP (`192.168.1.64/32 dev halow0`, source `.197`); the Alta reaches it over the pizero AP (same route via `.16`, source `.93`). The old Thor subnet and jump host are retired.
 
 ## HaLow station on the Libre Alta (192.168.1.x, DHCP — read the address at runtime)
 - **Notes of record and patch sources:** `hardware/halow/alta-pi/README.md` (repo) and `~/halow/alta/` on the board. The `morse` module and the patched `spi-meson-spicc-fast` driver are built from `hardware/halow/alta-pi/`; `install.sh` rebuilds and installs both, then a **cold power cycle** is required.

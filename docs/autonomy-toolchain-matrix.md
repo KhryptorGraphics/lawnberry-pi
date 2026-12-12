@@ -11,10 +11,10 @@ Last run: 2026-10-06.
 
 | Host | Access | Identity | Status |
 |---|---|---|---|
-| Mower Pi `pi5` | From the Thor: `ssh kp@192.168.50.20` (needs the Thor's `192.168.50.0/24 via 192.168.1.140` route). From other LAN hosts: `ssh -J orangepi@192.168.1.140 kp@192.168.50.20` | Pi 5 8 GB, Ubuntu 24.04.4, kernel 6.8.0-raspi, Python 3.12.3. **Hailo-8L** (part `HM21LB1C2LAE`) on PCIe Gen3, firmware + HailoRT **4.24.0** (built from source: `scripts/pi_build_hailort.sh`, installed: `scripts/pi_install_hailort.sh`; apt 4.20 pkgs held). Backend on port **8081**. GNSS: **Quectel LC29H-DA** on `/dev/ttyAMA0` (RTK-fixed reached per `~/PI-SETUP-README.md`), not ZED-F9P. Cameras `/dev/video0-2`. | **verified** |
+| Mower Pi `pi5` | From the Thor: `ssh kp@192.168.1.197` (needs the Thor's `192.168.1.0/24 via 192.168.1.140` route). From other LAN hosts: `ssh -J orangepi@192.168.1.140 kp@192.168.1.197` | Pi 5 8 GB, Ubuntu 24.04.4, kernel 6.8.0-raspi, Python 3.12.3. **Hailo-8L** (part `HM21LB1C2LAE`) on PCIe Gen3, firmware + HailoRT **4.24.0** (built from source: `scripts/pi_build_hailort.sh`, installed: `scripts/pi_install_hailort.sh`; apt 4.20 pkgs held). Backend on port **8081**. GNSS: **Quectel LC29H-DA** on `/dev/ttyAMA0` (RTK-fixed reached per `~/PI-SETUP-README.md`), not ZED-F9P. Cameras `/dev/video0-2`. | **verified** |
 | x86 workshop `utrainn` | `ssh kp@192.168.1.53` | Ubuntu, 96 cores **without AVX2**, 377 GB RAM, driver 580.178.04, Docker 29.8.2 + `nvidia` runtime, xrdp running. V100 32 GB (reports `Tesla PG500-216`, sm_70, PCI 21:00), P100 16 GB (sm_60, PCI 04:00), 3080 Ti 12 GB (sm_86, PCI 07:00). | **verified**. 3080 Ti: CUDA works (correct 4096² FP16 matmul), but the power sensor reads ~416 W at idle, so `SW Power Cap` pins it at 1200 MHz in P2 (5.2 FP16 TFLOPS). Link is PCIe Gen3 **x4**. The GPUs are shared with other user jobs (`longcat-video` ~26 GB on the V100, `phosphene-nvidia` ~6 GB on the 3080 Ti). |
 | Thor `agx-thor` | local shell on the Thor itself | aarch64, Ubuntu 24.04.5, 131.86 GB RAM, 1213 GB free, driver 595.78, Vulkan 1.4 with RT extensions. Isaac Sim **6.1.0-rc.26 (arm64, native)** at `~/isaacsim` plus the `nvcr.io/nvidia/isaac-sim:6.0.0` **arm64** container. torch 2.14.0+cu130 works; no ultralytics. | **launches, does not render** (2026-10-23) |
-| HaLow link | Pi `halow0` 192.168.50.20 → gateway 192.168.50.1 → LAN | Morse Micro MM6108 (Seeed WM6108) | **measured at one location** (below) |
+| HaLow link | Pi `halow0` 192.168.1.197 → gateway 192.168.1.36 → LAN | Morse Micro MM6108 (Seeed WM6108) | **measured at one location** (below) |
 
 ## Hardware deviations from the goal's fixed-hardware list
 
@@ -47,7 +47,7 @@ the far and obstructed points of the yard, and record the worst result here.
 The AP radio (Orange Pi 4 Pro, HT-HC01P on SPI3) vanished on 2026-10-08 01:39 UTC, about 48 h
 after its TX cap was removed (28 dBm). It was restored by a cold power cycle with
 `tx_max_power_mbm=2000` (20 dBm). The driver is never reloaded live; the AP's SPI-error guard only stops hostapd. Measured between the Pi 5 and
-the AP (192.168.50.1). These numbers are not Pi → Thor. 4 MHz, channel 40; Pi signal at the AP is −56 dBm.
+the AP (192.168.1.36). These numbers are not Pi → Thor. 4 MHz, channel 40; Pi signal at the AP is −56 dBm.
 
 | Test | Result |
 |---|---|
@@ -58,8 +58,8 @@ the AP (192.168.50.1). These numbers are not Pi → Thor. 4 MHz, channel 40; Pi 
 | Guard trips / SPI failures during the tests | 0 / 0 |
 
 A 500 kbit/s monitoring stream plus 10 Hz control fits with RTT far below the 0.5 s safe-hold
-timeout. The Thor reaches the Pi directly (`ssh kp@192.168.50.20`, backend `http://192.168.50.20:8081`)
-through the route `192.168.50.0/24 via 192.168.1.140` in its NetworkManager profile "Wired connection 2".
+timeout. The Thor reaches the Pi directly (`ssh kp@192.168.1.197`, backend `http://192.168.1.197:8081`)
+through the route `192.168.1.0/24 via 192.168.1.140` in its NetworkManager profile "Wired connection 2".
 That `/24` overrides the unused Docker network `app-network` (`192.168.48.0/20`, which contains the HaLow
 subnet). Other LAN hosts use the jump host `orangepi@192.168.1.140` or the AP's forwards
 (`192.168.1.140:2222` → Pi ssh, `:1337` → Pi web UI). The Pi's home WiFi is near-dead in the shed

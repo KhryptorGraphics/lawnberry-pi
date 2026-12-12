@@ -130,7 +130,7 @@ def test_service_status_model_round_trips():
 
 def test_link_config_defaults_are_usable():
     config = HaLowLinkConfig()
-    assert config.peer_addr == "10.41.254.1"
+    assert config.peer_addr is None
     assert config.unit_for("wlan0") == "wpa_supplicant@wlan0"
 
 
@@ -188,6 +188,13 @@ def test_main_config_reads_the_peer_and_interface(monkeypatch):
     config = _halow_link_config()
     assert config.peer_addr == "10.41.254.9"
     assert config.interface == "halow0"
+
+
+def test_main_config_leaves_the_peer_unset_without_env(monkeypatch):
+    from backend.src.main import _halow_link_config
+
+    monkeypatch.delenv("HALOW_PEER_ADDR", raising=False)
+    assert _halow_link_config().peer_addr is None
 
 
 def test_main_config_leaves_recovery_off_by_default(monkeypatch):
