@@ -1,7 +1,7 @@
 # The RTK base station: from survey to the rover on its own base
 
 **What it is.** The base is a Quectel LC29H(BS) on a CP2102N USB bridge of the Orange Pi 4 Pro
-(`192.168.1.61`), or on the header UART `/dev/ttyS0` of the Pi Zero 2 W (`192.168.1.16`, jumpers in
+(`192.168.1.36`), or on the header UART `/dev/ttyS0` of the Pi Zero 2 W (`192.168.1.16`, jumpers in
 position B, see "On the Pi Zero" below). Which one is the setting `RTK_BASE_RECEIVER`. `rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
 is the Pi 5 (`192.168.1.60`): its `rtk-corrections.service` takes corrections from the NTRIP caster
 (today RTK2go `WardFontaine`) or, when `RTK_BASE_ADDR` is set, from that stream (owner ruling R30).
@@ -29,7 +29,7 @@ units and keeps an existing `/etc/default/rtk-ntrip`:
 
 ```bash
 git archive <tag> systemd scripts/validate_rtcm_capture.py \
-  | ssh kp@192.168.1.61 'mkdir -p ~/lawnberry-systemd && tar -x -C ~/lawnberry-systemd'
+  | ssh kp@192.168.1.36 'mkdir -p ~/lawnberry-systemd && tar -x -C ~/lawnberry-systemd'
 cd ~/lawnberry-systemd && sudo bash systemd/install_services.sh --role rtk-base --dry-run
 ```
 
@@ -213,7 +213,7 @@ in 60 s, and no ephemeris message in 90 s); a rover cannot get a fix from that. 
 not diagnosed. `GET /api/v2/rtk/base` and the dashboard card report valid frames and their message
 numbers, which an empty stream also has, so they cannot show it. Check the content:
 
-- netpanel's RTK base tab (`http://192.168.1.61:1337`) decodes the live stream: message types,
+- netpanel's RTK base tab (`http://192.168.1.36:1337`) decodes the live stream: message types,
   satellites per constellation and their carrier-to-noise values. A rover needs about five or more satellites in common with the base; GPS and at
   least one other constellation should show satellites and carrier-to-noise values.
 - The acceptance check of `docs/rtk-base-station-lc29h-bs.md` section 6 on a 60 s capture: 1005
@@ -246,13 +246,13 @@ From the Pi 5, over the route the rover will use (the house LAN on the bench, Ha
 repeat S6 and S7 over HaLow before relying on it):
 
 ```bash
-ip route get 192.168.1.61
-timeout 5 bash -c '</dev/tcp/192.168.1.61/5017' && echo "5017 open"
+ip route get 192.168.1.36
+timeout 5 bash -c '</dev/tcp/192.168.1.36/5017' && echo "5017 open"
 ```
 
 ## S7. Cut the rover over (the 20-minute rule)
 
-Only after S5 shows satellites. On the Pi 5 set `RTK_BASE_ADDR=192.168.1.61` in
+Only after S5 shows satellites. On the Pi 5 set `RTK_BASE_ADDR=192.168.1.36` in
 `/etc/default/rtk-ntrip` (leave `RTK_BASE_PORT` empty for 5017; keep the `NTRIP_*` lines, they are
 the way back), then:
 

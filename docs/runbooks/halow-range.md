@@ -19,13 +19,13 @@ state it stops is the stations' link-watch timer, which the last step restores.
 The GOAL file's Track A was written for **AP1**, a Pi Zero 2 W (`giggahalow`, `10.41.254.1`,
 interface `wlh0`, control socket `/var/run/hostapd_s1g`). That access point is retired. Today
 ([`docs/halow-topology.md`](../halow-topology.md)) the access point is the Orange Pi 4 Pro,
-`192.168.1.61`: `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28,
+`192.168.1.36`: `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28,
 SAE; the Pi 5 and the Alta are both stations, each holding a house-LAN lease over the radio, and
 both also have Wi-Fi to the same LAN with a **lower route metric**.
 
 Two consequences shape every step below:
 
-- **A route or an address proves nothing about the radio.** `ip route get 192.168.1.61` answers
+- **A route or an address proves nothing about the radio.** `ip route get 192.168.1.36` answers
   `dev wlan0` on a healthy radio. Only a probe **bound to the HaLow interface**
   (`ping -I halow0 ...`) can have crossed it, and a throughput number is believed only after the
   byte counter of `halow0` moved by about the payload.
@@ -109,7 +109,7 @@ grep -E 'HALOW_(PEER_ADDR|EXPECTED_SSID|ENABLE_RECOVERY)' /apps/lawnberry-pi/.en
 `recovery_mode` in that reply must be `observe`. `POST /api/v2/halow/link/check` runs one check at
 once and never recovers anything (the dashboard's **Check now** on `/controllers` calls it).
 
-On the **access point** (`ssh kp@192.168.1.61`), once, to know what you are measuring:
+On the **access point** (`ssh kp@192.168.1.36`), once, to know what you are measuring:
 
 ```bash
 sudo /usr/local/sbin/hostapd_cli_s1g -p /run/netpanel/hostapd -i halow0 status
@@ -158,15 +158,15 @@ channel is shared; if both must run, say so in the notes).
    ```bash
    LEASE=$(ip -4 -o addr show dev halow0 | awk '{print $4}' | cut -d/ -f1)
    ip -s link show halow0 > /tmp/h0-before.txt
-   iperf3 -c 192.168.1.61 -B "$LEASE" -u -b 500K -l 1200 -t 30        # uplink
-   iperf3 -c 192.168.1.61 -B "$LEASE" -u -b 500K -l 1200 -t 30 -R     # downlink
+   iperf3 -c 192.168.1.36 -B "$LEASE" -u -b 500K -l 1200 -t 30        # uplink
+   iperf3 -c 192.168.1.36 -B "$LEASE" -u -b 500K -l 1200 -t 30 -R     # downlink
    ip -s link show halow0 > /tmp/h0-after.txt
    ```
 
    The **`halow0` byte counters must have moved by about the payload** (compare the two files);
    if they did not, the traffic left by Wi-Fi and the row is void. Write the tool, version,
    direction, target rate, window and binding in the row.
-5. **Ping, 10 Hz for 60 s, bound to the radio:** `ping -I halow0 -i 0.1 -c 600 192.168.1.61`.
+5. **Ping, 10 Hz for 60 s, bound to the radio:** `ping -I halow0 -i 0.1 -c 600 192.168.1.36`.
    Record packets received, loss in per cent, RTT average and **maximum**.
 6. **Backend view** at the same moment: `curl -s http://127.0.0.1:8081/api/v2/halow/link`
    (`state`, `associated`, `bssid`, `rtt_ms`). It must agree with the above; a disagreement is
@@ -187,8 +187,8 @@ point (or the count of times it changed written down).
 
 ```bash
 LEASE=$(ip -4 -o addr show dev halow0 | awk '{print $4}' | cut -d/ -f1)
-iperf3 -c 192.168.1.61 -B "$LEASE" -u -b 500K -l 1200 -t 300 --bidir &
-ping -I halow0 -i 0.1 -c 3000 192.168.1.61
+iperf3 -c 192.168.1.36 -B "$LEASE" -u -b 500K -l 1200 -t 300 --bidir &
+ping -I halow0 -i 0.1 -c 3000 192.168.1.36
 ```
 
 Watch the access point meanwhile: `all_sta` must keep listing the station, and `mmrc_table_csv`

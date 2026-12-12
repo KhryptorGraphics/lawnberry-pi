@@ -27,7 +27,7 @@ CACHE_S = 15
 
 MACHINES = (
     {"name": "orangepi4pro", "label": "Orange Pi 4 Pro", "role": "RTK base station and HaLow access point",
-     "lan": "192.168.1.61", "halow": "192.168.1.61", "panel": "http://192.168.1.61:1337/"},
+     "lan": "192.168.1.36", "halow": "192.168.1.36", "panel": "http://192.168.1.36:1337/"},
     {"name": "pi5", "label": "Raspberry Pi 5", "role": "Rover: GNSS, LawnBerry",
      "lan": "192.168.1.60", "halow": "192.168.1.184", "panel": "http://192.168.1.60:1337/"},
     {"name": "ubuntu-22", "label": "Libre Computer Alta", "role": "Mower second computer: HaLow client, Sense HAT IMU",

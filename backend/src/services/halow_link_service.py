@@ -153,7 +153,7 @@ class HaLowLinkConfig:
 
     interface: str | None = None
     #: The address the check probes over the radio: the access point (env
-    #: ``HALOW_PEER_ADDR``; the Orange Pi 4 Pro is 192.168.1.61). There is
+    #: ``HALOW_PEER_ADDR``; the Orange Pi 4 Pro is 192.168.1.36). There is
     #: deliberately **no default**: probing an address nobody gave would
     #: report a healthy radio as broken, which the retired Pi Zero's
     #: 10.41.254.1 did. Unset, nothing is probed and the state is UNKNOWN with

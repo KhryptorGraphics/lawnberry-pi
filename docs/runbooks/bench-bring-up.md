@@ -9,7 +9,7 @@ base / HaLow AP. This page is the order that works, and what each step proves.
 |---|---|---|
 | Pi 5 | `192.168.1.60` | `kp` |
 | Libre Alta | `192.168.1.63` | `ubuntu` (ssh key, sudo) |
-| Orange Pi 4 Pro (HaLow AP `orangepi4pro-halow0`) | `192.168.1.61` | `kp` |
+| Orange Pi 4 Pro (HaLow AP `orangepi4pro-halow0`) | `192.168.1.36` | `kp` |
 
 `ssh <user>@<addr> hostname` for each. The Pi 5 takes about a minute after power-on before
 `sshd` answers.

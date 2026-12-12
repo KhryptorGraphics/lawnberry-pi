@@ -39,7 +39,7 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
   measured channel 24 (914 MHz centre). `halow-ap.service` adds `halow0` to `br-halow` with
   `hostapd_s1g` and waits for wired carrier. NetworkManager profiles `halow-lan` and
   `halow-lan-eth0` create that bridge and attach `eth0`. The bridge has no host IP;
-  `wlan0` still manages the board at `orangepi4pro.local` (`192.168.1.131` at install).
+  `wlan0` still manages the board at `orangepi4pro.local` (`192.168.1.36`).
   Connect Ethernet to the home LAN so `192.168.1.1` serves HaLow clients directly.
 - **Acceptance still pending:** on the current boot the MM6108 probe failed `CMD63` with `-61`
   and did not create `halow0`; `eth0` had no carrier. Cold power-cycle after checking the adapter,

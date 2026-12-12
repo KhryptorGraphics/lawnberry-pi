@@ -1,7 +1,7 @@
 # Orange Pi 4 Pro: the HaLow access point, as it runs
 
 Source of truth for the access point of the LawnBerry HaLow network, captured from the board
-(`192.168.1.61`) on 2026-12-07. The Pi 5 and the Libre Alta are stations of this access point
+(`192.168.1.36`) on 2026-12-07. The Pi 5 and the Libre Alta are stations of this access point
 (`systemd/halow-pi5/`, `hardware/halow/alta-pi/`); the Pi Zero 2 W access point (`giggahalow`,
 10.41.254.1) is retired. The panel that drives all of this is `panels/netpanel/`; the network as a
 whole is described in `docs/halow-topology.md`.
@@ -13,7 +13,7 @@ whole is described in `docs/halow-topology.md`.
 | Radio | Seeed WM1302 Pi HAT with a Wio-WM6108 card (Quectel FGH100M-H, Morse Micro MM6108) on SPI3 chip select 0 of the 40-pin header, overlay `netpanel-halow` |
 | Driver | DKMS `morse-sun60iw2`, loaded by `morse-halow.service` after the built-in radio has claimed `wlan0`, so interface names are stable; `morse.conf` caps TX at 26 dBm (`tx_max_power_mbm=2600`) |
 | Access point | `hostapd_s1g` (Morse Micro build of hostapd 2.12), SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28 (`8:28` in the panel; the stations see it as 5640 MHz; primary channel width and index are in `hostapd-halow0.conf.example`), WPA3-SAE (`sae_pwe=1`), management-frame protection required |
-| Bridge | `br-ap` (STP off), created by `netpanel-relay.service` and holding only `192.168.1.61/32`. `halow0` is its port. The house LAN is reached through `wlan0` (the uplink); `netpanel.ap relay` answers ARP for the stations (proxy ARP), relays their DHCP from the house router with `dhcp-helper`, and adds a /32 route per station on `br-ap` |
+| Bridge | `br-ap` (STP off), created by `netpanel-relay.service` and holding only `192.168.1.36/32`. `halow0` is its port. The house LAN is reached through `wlan0` (the uplink); `netpanel.ap relay` answers ARP for the stations (proxy ARP), relays their DHCP from the house router with `dhcp-helper`, and adds a /32 route per station on `br-ap` |
 | Stations | the Pi 5 (`halow0`, lease 192.168.1.184) and the Alta (`halow0`, lease 192.168.1.93) take ordinary house-LAN addresses over the radio |
 
 The access point does not exist as a static file. `netpanel-ap@halow0.service` runs `python3 -m

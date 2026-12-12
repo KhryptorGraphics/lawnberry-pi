@@ -1,7 +1,7 @@
 # netpanel — the Orange Pi's network and RTK-base panel
 
 Each board of the mower has its own panel on port 1337. This page describes the one on the
-**Orange Pi 4 Pro** (`192.168.1.61`), the board that is the HaLow access point for the Pi 5 and the
+**Orange Pi 4 Pro** (`192.168.1.36`), the board that is the HaLow access point for the Pi 5 and the
 Alta and carries the RTK base station.
 
 | Board | Panel | Port | Source | Install path | State directory |

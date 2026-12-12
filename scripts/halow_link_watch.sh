@@ -10,9 +10,9 @@
 # cycle clears it (README-STATE.md on the AP). A reboot is the last lever this host has;
 # if the card is wedged past that, the mower needs hands on it.
 # The access point's address is the station's own setting, HALOW_PEER_ADDR in
-# /etc/default/halow-routing (the Orange Pi's 192.168.1.61 on the Pi 5); HALOW_WATCH_AP overrides it.
+# /etc/default/halow-routing (the Orange Pi's 192.168.1.36 on the Pi 5); HALOW_WATCH_AP overrides it.
 # With neither set the station is judged by its association alone. The answer must cross the
-# radio: with Wi-Fi up the routing table sends 192.168.1.61 out of wlan0, so the ping is bound to
+# radio: with Wi-Fi up the routing table sends 192.168.1.36 out of wlan0, so the ping is bound to
 # the HaLow interface (docs/halow-topology.md). HALOW_ROUTING_FILE names another settings file.
 set -u
 ROUTING_FILE=${HALOW_ROUTING_FILE:-/etc/default/halow-routing}

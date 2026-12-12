@@ -130,7 +130,7 @@ def _halow_link_config() -> HaLowLinkConfig:
     without any configuration. Three values have **no default**, because each is a fact about
     one deployment that a guess would get wrong:
 
-    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio (192.168.1.61, the
+    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio (192.168.1.36, the
       Orange Pi 4 Pro, on the mower today). Unset, nothing is probed and the link reads
       ``unknown`` with "peer not configured": probing an address nobody gave would report a
       healthy radio as broken, which the retired Pi Zero's 10.41.254.1 default did.

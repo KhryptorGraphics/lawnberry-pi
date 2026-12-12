@@ -8,17 +8,27 @@ arrangement. Measured on the boards on 2026-12-07.
 
 | Board | Role | HaLow interface and address |
 |---|---|---|
-| Orange Pi 4 Pro (`192.168.1.61`) | Access point: `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28, SAE with management-frame protection | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.61/32` |
+| Orange Pi 4 Pro (`192.168.1.36`) | Access point: `hostapd_s1g`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28, SAE with management-frame protection | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.36/32` |
 | Raspberry Pi 5 (`192.168.1.60` on Wi-Fi) | Station | `halow0`, house-LAN lease `192.168.1.184/24` (route metric 700) |
 | Libre Alta (`192.168.1.63` on Wi-Fi) | Station | `halow0`, house-LAN lease `192.168.1.93/24` (route metric 700) |
 
 The Orange Pi's NetPanel relay (`netpanel-relay.service`) relays DHCP from the house router and
 answers ARP on both sides, so the stations get ordinary house-LAN addresses over the radio. The
-Pi Zero 2 W access point (`giggahalow`, `10.41.254.1`) is retired: nothing answers that address.
+The Pi Zero 2 W sits on the LAN at `192.168.1.16` over Wi-Fi. Its old `giggahalow` access point
+(`10.41.254.1`) is retired: nothing answers that address, and it is no longer part of the HaLow link.
 
-Both stations also have Wi-Fi on the same LAN with a lower route metric. That is deliberate (the
-Wi-Fi is the faster uplink while it works) and it is why the routing table cannot be used to judge
-the radio.
+The two addresses on each station are separate and must not be conflated: the Wi-Fi address is the
+board's own (`192.168.1.60` on the Pi 5, `192.168.1.63` on the Alta), while the HaLow lease is taken
+over the radio through the AP's relay (`192.168.1.184` and `192.168.1.93`).
+
+Both stations also have Wi-Fi on the same LAN with a lower route metric. While a board is parked
+near the house that Wi-Fi is the faster uplink, and that is deliberate — but it is not the operating
+case: once the mower is working, the Pi 5 is in the shed and the yard, where the Wi-Fi is unusable
+(−83 dBm, ~43 % loss measured 2026-10-12), so **HaLow is the active link and the only working path
+to the mower**. Everything the backend needs from the link — reachability, telemetry, the web UI —
+crosses the radio in operation, which is why the monitor probes the AP with a ping bound to the HaLow
+interface instead of trusting the routing table: the table reflects the parked case, the bound probe
+reflects the operating one.
 
 ## Decision: the probe is bound to the radio, the route is information
 
@@ -27,8 +37,8 @@ a healthy radio. Measured on the Pi 5:
 
 | Command | Result |
 |---|---|
-| `ip route get 192.168.1.61` | `dev wlan0` (the Wi-Fi) |
-| `ping -I halow0 -c 3 -W 3 192.168.1.61` | 3 of 3 answered, 4.0 / 4.5 / 4.9 ms |
+| `ip route get 192.168.1.36` | `dev wlan0` (the Wi-Fi) |
+| `ping -I halow0 -c 3 -W 3 192.168.1.36` | 3 of 3 answered, 4.0 / 4.5 / 4.9 ms |
 | `ping -I halow0 -c 3 -W 1 192.0.2.1` (an address nobody holds) | 0 answered, exit 1 |
 
 The old rule therefore reported `degraded` ("peer traffic not using halow0 (route dev=wlan0)")
@@ -57,7 +67,7 @@ run (`unknown`) never counts as a failure and never starts recovery.
 | Key | Default | Meaning |
 |---|---|---|
 | `HALOW_IFACE` | found by driver | HaLow interface; normally found by its Morse Micro driver |
-| `HALOW_PEER_ADDR` | unset | Address to probe over the radio. Unset: nothing is probed and the link reads `unknown`, "peer not configured". The Pi 5 and the Alta use `192.168.1.61` |
+| `HALOW_PEER_ADDR` | unset | Address to probe over the radio. Unset: nothing is probed and the link reads `unknown`, "peer not configured". The Pi 5 and the Alta use `192.168.1.36` |
 | `HALOW_EXPECTED_SSID` | unset | The access point this station belongs on. Unset: the SSID is reported but not judged. Today `orangepi4pro-halow0` |
 | `HALOW_LOCAL_ADDR` | unset | Address the recovery ladder re-applies; unset disables that step |
 | `HALOW_CHECK_INTERVAL_S` | `10` | Seconds between checks |
@@ -73,7 +83,7 @@ recovers anything, even with recovery enabled. The dashboard's HaLow panel calls
 sockets off), and the backend runs with `NoNewPrivileges=yes`, which ignores the file capability on
 `/usr/bin/ping`. Measured on the Pi 5:
 
-| Sandbox | Result of `ping -I halow0 -c 3 -W 3 192.168.1.61` |
+| Sandbox | Result of `ping -I halow0 -c 3 -W 3 192.168.1.36` |
 |---|---|
 | `setpriv --no-new-privs`, no capability | `socket: Operation not permitted`, exit 2 |
 | `NoNewPrivileges=yes` with `AmbientCapabilities=CAP_NET_RAW` | 3 of 3 answered, exit 0 |
