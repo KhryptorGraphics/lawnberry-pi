@@ -1478,7 +1478,7 @@ the L76K at 9600 baud read at 115200).
   TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
 
 
-## 2026-12-12 — Detector trainer: resume, receipts and recipe checks
+## 2026-12-12 19:00 UTC - Detector trainer: resume, receipts and recipe checks
 
 Landed the resumable/gated trainer the GPU worker actually runs (`workshop/train_detector.py`),
 re-cut onto `main` from the superseded `feat/halow-reconnect-resilience` branch (PR #75, which also

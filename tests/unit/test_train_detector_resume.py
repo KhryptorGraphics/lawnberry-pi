@@ -3,6 +3,7 @@ tag's incomplete optimizer-carrying checkpoint may be resumed."""
 
 from __future__ import annotations
 
+import pickle
 import sys
 import types
 from types import SimpleNamespace
@@ -19,18 +20,27 @@ from workshop.train_detector import (
 
 @pytest.fixture
 def store(monkeypatch):
-    """Stand-in for torch.
+    """Pickle-backed stand-in for torch.
 
-    ``resume_checkpoint`` imports torch lazily, so the real wheel is only needed to write and read a
-    checkpoint. CI's sim environment has no torch and these tests must run there, so both directions
-    go through a module stub: ``save`` records the payload, ``load`` returns it.
+    ``resume_checkpoint`` imports torch lazily and calls ``torch.load`` on a checkpoint that must
+    exist on disk. CI's sim environment has no torch, and these tests are about the resume contract
+    rather than about torch, so the stub serialises through pickle: the checkpoint is a real file,
+    ``load`` returns the real payload, and monkeypatch scopes the stub to the test.
     """
     module = types.ModuleType("torch")
-    saved: dict[str, object] = {}
-    module.save = lambda payload, path: saved.__setitem__(str(path), payload)
-    module.load = lambda path, **_: saved[str(path)]
+
+    def save(payload, path):
+        with open(path, "wb") as handle:
+            pickle.dump(payload, handle)
+
+    def load(path, **_):
+        with open(path, "rb") as handle:
+            return pickle.load(handle)
+
+    module.save = save
+    module.load = load
     monkeypatch.setitem(sys.modules, "torch", module)
-    return saved
+    return module
 
 
 def _args(**extra):
@@ -97,11 +107,10 @@ def test_a_receipt_names_the_epoch_limit_or_an_early_stop(tmp_path):
 def _checkpoint(tmp_path, store, *, epoch, optimizer=True):
     path = tmp_path / "weights" / "last.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"stub checkpoint")  # resume_checkpoint requires the file itself to exist
-    store[str(path)] = {
-        "epoch": epoch,
-        "optimizer": {"state": {}} if optimizer else None,
-    }
+    store.save(
+        {"epoch": epoch, "optimizer": {"state": {}} if optimizer else None},
+        path,
+    )
 
 
 def test_an_interrupted_optimizer_carrying_checkpoint_is_resumed(tmp_path, store):
