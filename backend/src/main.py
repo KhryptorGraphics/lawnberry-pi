@@ -69,20 +69,22 @@ _log = logging.getLogger(__name__)
 def _halow_link_config() -> HaLowLinkConfig:
     """Build the HaLow link monitor's configuration from the environment.
 
-    Every value has a working default, so the monitor runs without any
+    Every other value has a working default, so the monitor runs without any
     configuration. The environment exists so a deployment can point it at a
     different AP or interface without a code change.
 
-    ``HALOW_LOCAL_ADDR`` is the one exception: it has **no default**. It is
-    the address this host holds on the HaLow subnet, and it is specific to
-    the board - a hard-coded one would be wrong on any other board, and
-    adding a duplicate address to a shared /16 creates an ARP conflict
-    while appearing to succeed. When it is unset, address re-application is
-    disabled and the service only reports and recovers the association.
+    Two addresses are the exception - both have **no default**.
 
-    ``HALOW_PEER_ADDR`` has **no default** either: the retired
-    ``10.41.254.1`` fallback reached an AP that no longer exists. When it is
-    unset the monitor reports ``LinkState.UNKNOWN`` with
+    ``HALOW_LOCAL_ADDR`` is the address this host holds on the HaLow subnet,
+    and it is specific to the board - a hard-coded one would be wrong on any
+    other board, and adding a duplicate address to a shared /16 creates an
+    ARP conflict while appearing to succeed. When it is unset, address
+    re-application is disabled and the service only reports and recovers the
+    association.
+
+    ``HALOW_PEER_ADDR`` is the peer to probe. The retired ``10.41.254.1``
+    fallback reached an AP that no longer exists, so there is none: when it
+    is unset the monitor reports ``LinkState.UNKNOWN`` with
     ``PEER_NOT_CONFIGURED`` and runs no ``ip route get`` or ``ping``.
     """
     iface = os.getenv("HALOW_IFACE") or None
