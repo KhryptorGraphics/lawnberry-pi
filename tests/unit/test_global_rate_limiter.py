@@ -384,6 +384,20 @@ def test_polling_cannot_starve_commands(monkeypatch):
         assert client.post(path).status_code == 200, path
 
 
+def test_live_read_allowance_is_sized(monkeypatch):
+    """(3a') The live-read bucket is 20/s with a burst of 60, and that number is a contract.
+
+    It is an allowance for the pipes that poll the mower at a few hertz, not an exemption: the
+    61st read at one instant is refused, and the refusal stays inside this bucket.
+    """
+    clock = [1000.0]
+    client = _command_app(monkeypatch, clock)
+    codes = [client.get(TRACTOR_STATE).status_code for _ in range(62)]
+    assert codes[:60] == [200] * 60, codes[:61]
+    assert codes[60] == 429
+    assert client.get("/ping").status_code == 200  # the default bucket is untouched
+
+
 def test_commands_cannot_drain_polling(monkeypatch):
     """(3b) A client that has used up its command budget still reads the mower's state."""
     clock = [1000.0]
