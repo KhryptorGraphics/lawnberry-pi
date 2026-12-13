@@ -1495,3 +1495,24 @@ the L76K at 9600 baud read at 115200).
 - Not verified on the hardware: the picture after the baseline is written (the Pi was inspected
   read-only), the Pi 5's cost per depth map (15-38 ms measured on the Thor host with a real Pi pair),
   and how the depth map looks outdoors. The Pi 5 panel's Vision tab still shows the two eye stills.
+
+## 2026-12-13 - the Pi's picture-control code is in git; the USB mapping is neutral at 0.0; the panel shows depth
+
+- The Pi's uncommitted camera work is now in git, verbatim, on `pi5/camera-picture-snapshot`:
+  `4e9b9552` (six modified backend files + the untracked `backend/src/cli/camera_picture.py`, on
+  ffa1c672) and `710d503a` (the deployed `/opt/pi5panel` `server.py`, `sensors.py`,
+  `static/view-vision.js`). Every file's sha256 equals the Pi's (read-only ssh, 2026-12-13).
+  `fix/stereo-depth-pi5` is that snapshot plus the depth commit (cherry-picked as `b95aa2c9`; the
+  only conflict was the end of this journal) plus the commits below.
+- Defect found in the snapshot: the USB mapping was linear over (min, max), so 0.0 was the middle of
+  the range, not the camera's default (gain 4, gamma 200, sharpness 50, contrast 48 for a neutral
+  picture; the hand-set gain/gamma 1.0 in `camera_picture.json` meant gain 8 and gamma 300). It
+  ran after the hardware.yaml baseline and overrode it. `usb_control_values` is now piecewise
+  through the camera's `(min, default, max)` like the CSI side; the defaults come from
+  `StereoCameraDriver.control_ranges` (VIDIOC_QUERYCTRL), then `v4l2-ctl`, then the baseline.
+  Deploy `camera_picture.json` with every field 0.0. Tests: `tests/unit/test_camera_picture_usb_mapping.py`.
+- Pi 5 panel Vision tab: the stereo picture is the depth map (key, matched share, honest states, a
+  button for the two eyes); the panel fetches only what the tab shows. Staged in
+  `/tmp/pi5panel-deploy/`, not deployed.
+- `/tmp/pi-deploy/deploy.sh` and `rollback.sh` are written; only the dry run was run. Nothing on
+  the Pi was changed and nothing was pushed.

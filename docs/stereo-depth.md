@@ -104,9 +104,36 @@ reported in `stereo_status.controls` (`applied` / `failed`). A control the camer
 reported and never stops the camera opening.
 
 The write uses a second file descriptor on the device inside the owner process, for control ioctls
-only; it never streams from it, so the single-owner rule holds. Nothing else may write these
-controls after the open, or it wins (a tool that applies saved picture values to the same camera
-must not save the extremes).
+only; it never streams from it, so the single-owner rule holds.
+
+### The operator's picture on top of the baseline
+
+The Pi's camera service also keeps the sliders' values (`data/camera_picture.json`, applied by
+`CameraStreamService._apply_picture_controls`). The order on every open is fixed: the driver writes
+`camera.stereo.controls` while it opens the device, and only then does the service put the saved
+picture on top of it. For the USB pair a slider is -1 to +1 and is mapped **piecewise through the
+camera's own `(minimum, default, maximum)`** (`usb_control_values`), the rule the CSI camera already
+used: **0.0 is the camera's default**, -1.0 its minimum, +1.0 its maximum, each side scaled on its
+own. The ranges and defaults come from the camera (`VIDIOC_QUERYCTRL`, `StereoCameraDriver.control_ranges`,
+no subprocess), then from `v4l2-ctl --list-ctrls`; a camera that reports no default falls back to
+the `camera.stereo.controls` value; with neither the control is left alone and the report says why.
+
+This replaces a linear map over (min, max) in which 0.0 was the middle of the range: a neutral
+picture wrote gain 4, gamma 200, sharpness 50 and contrast 48, and the saved extremes (`gain` and
+`gamma` at +1.0) wrote gain 8 and gamma 300 on every open. **Values to deploy in
+`data/camera_picture.json`: every field 0.0** (`gain` and `gamma` included; `contrast`, `saturation`
+and `sharpness` are shared with the CSI camera, where 0.0 is also its default). Any other value is
+an operator's choice from the panel's sliders.
+
+## Pi 5 panel
+
+The panel's Vision tab shows the depth map as the stereo picture, with the colour key, the share of
+the map that matched and the frame age, and a button to show the two eyes instead. It asks the panel
+for what it shows only (`GET /api/vision/stereo?view=depth|eyes`, then `GET
+/api/vision/stereo/frame?eye=depth`; the eyes view fetches the eyes only). A backend that has no
+depth view (it answers 400, 404 or 422 for `eye=depth`) is reported as predating it, a camera
+service that says depth is unavailable is believed without asking for a frame, and a dark or blank
+scene (almost nothing matched) is called a scene, not a fault. The picture sliders are unchanged.
 
 ## Getting metres (not done)
 

@@ -97,6 +97,7 @@ GEOMETRY_SETTINGS = frozenset({"width", "height", "framerate", "format", "buffer
 #: One ``v4l2-ctl --list-ctrls`` line: ``brightness 0x00980900 (int) : min=-64 max=64 ...``.
 _V4L2_LINE = re.compile(r"^\s*([a-z0-9_]+)\s+0x[0-9a-fA-F]+\s+\(\w+\)\s*:\s*(.+)$")
 _V4L2_RANGE = re.compile(r"\bmin=(-?\d+)\b.*?\bmax=(-?\d+)\b")
+_V4L2_DEFAULT = re.compile(r"\bdefault=(-?\d+)\b")
 
 
 def picamera_control_values(
@@ -154,16 +155,24 @@ def picamera_control_values(
     return applied, refused
 
 
-def parse_v4l2_controls(text: str) -> dict[str, tuple[int, int]]:
-    """``{control: (min, max)}`` from ``v4l2-ctl --list-ctrls`` output."""
-    ranges: dict[str, tuple[int, int]] = {}
+def parse_v4l2_controls(text: str) -> dict[str, tuple[int, int | None, int]]:
+    """``{control: (min, default, max)}`` from ``v4l2-ctl --list-ctrls`` output.
+
+    ``default`` is None for a line that does not print one.
+    """
+    ranges: dict[str, tuple[int, int | None, int]] = {}
     for line in text.splitlines():
         match = _V4L2_LINE.match(line)
         if match is None:
             continue
         span = _V4L2_RANGE.search(match.group(2))
         if span is not None:
-            ranges[match.group(1)] = (int(span.group(1)), int(span.group(2)))
+            default = _V4L2_DEFAULT.search(match.group(2))
+            ranges[match.group(1)] = (
+                int(span.group(1)),
+                int(default.group(1)) if default else None,
+                int(span.group(2)),
+            )
     return ranges
 
 
@@ -176,14 +185,21 @@ UVC_DEFAULT_RANGE = (0, 255)
 
 def usb_control_values(
     values: dict[str, float],
-    ranges: dict[str, tuple[int, int]],
+    ranges: dict[str, tuple[int, int | None, int]],
     required: frozenset[str] = frozenset(),
+    defaults: dict[str, int] | None = None,
 ) -> tuple[dict[str, int], dict[str, str]]:
     """``({CAP_PROP: int}, {name: why it was not applied})`` for the USB pair.
 
-    A -1..1 setting is mapped onto the range the driver reports, so the same slider means "the
-    darkest this camera goes" and "the brightest" on any UVC device. Exposure is not mapped:
-    the USB pair meters automatically and its V4L2 exposure is in line units, not EV.
+    A -1..1 setting is mapped piecewise through the camera's own ``(minimum, default,
+    maximum)``, the rule the CSI side documents (``PICAMERA_PIECEWISE``): 0.0 is the camera's
+    DEFAULT, -1.0 its minimum and +1.0 its maximum, each side interpolated on its own. A range
+    whose default is not in the middle (sharpness 1..100, default 2) is therefore neutral at
+    0.0. The default is the camera's (``ranges``); when it did not report one, ``defaults``
+    (``camera.stereo.controls`` of config/hardware.yaml) names it; when neither does, the
+    control is not written, because a guessed middle is the defect this replaced (0.0 used to
+    write gain 4, gamma 200 and sharpness 50). Exposure is not mapped: the USB pair meters
+    automatically and its V4L2 exposure is in line units, not EV.
 
     ``required`` names controls whose real range must be known before writing: brightness is
     one (the pair's own lever), and an assumed range could report a value the device clamped.
@@ -192,6 +208,7 @@ def usb_control_values(
     applied: dict[str, int] = {}
     refused: dict[str, str] = {}
     assumed: list[str] = []
+    fallback = defaults or {}
     for name, (control, prop) in USB_CONTROL_NAMES.items():
         if name not in values:
             continue
@@ -202,16 +219,28 @@ def usb_control_values(
                 "reported no such control), so no value was written"
             )
             continue
+        known: int | None
         if span is None:
-            # No v4l2-ctl (or no such control in its list): use the UVC default and say so.
-            span = UVC_DEFAULT_RANGE
+            # No driver answer and no v4l2-ctl: use the UVC default range and say so.
+            (low, high), known = UVC_DEFAULT_RANGE, None
             assumed.append(control)
-        low, high = span
-        applied[prop] = int(round(low + (float(values[name]) + 1.0) / 2.0 * (high - low)))
+        else:
+            low, known, high = span
+        default = known if known is not None else fallback.get(control)
+        if default is None:
+            refused[control] = (
+                f"the camera reported no default for {control} and camera.stereo.controls "
+                "names none, so no value was written"
+            )
+            continue
+        default = min(max(int(default), low), high)
+        setting = max(-1.0, min(1.0, float(values[name])))
+        reach = (default - low) if setting < 0 else (high - default)
+        applied[prop] = int(round(default + setting * reach))
     if assumed:
         refused["range"] = (
             "v4l2-ctl reported no such control (or could not be run), so these were mapped "
-            "onto the UVC default 0..255: " + ", ".join(assumed)
+            "onto the UVC default range 0..255: " + ", ".join(assumed)
         )
     if "exposure_ev" in values:
         refused["exposure_ev"] = (
@@ -342,7 +371,7 @@ class CameraStreamService:
 
         # Frame storage
         #: Per-device V4L2 ranges, read once: they do not change while the camera runs.
-        self._v4l2_range_cache: dict[str, dict[str, tuple[int, int]]] = {}
+        self._v4l2_range_cache: dict[str, dict[str, tuple[int, int | None, int]]] = {}
         # Picture patches are serialized: two slider writes must not interleave, and a
         # rollback must not race the patch it is undoing.
         self._picture_lock = asyncio.Lock()
@@ -715,8 +744,11 @@ class CameraStreamService:
             logger.info("Camera picture controls not applied: %s", report["refused"])
         return report
 
-    def _v4l2_ranges(self, device: str | None = None) -> dict[str, tuple[int, int]]:
-        """A USB camera's control ranges, from ``v4l2-ctl``; empty when it cannot be read.
+    def _v4l2_ranges(self, device: str | None = None) -> dict[str, tuple[int, int | None, int]]:
+        """A USB camera's control ``(minimum, default, maximum)``; empty when it cannot be read.
+
+        The stereo driver is asked first: it queries the camera itself (VIDIOC_QUERYCTRL, no
+        subprocess). ``v4l2-ctl`` is the fallback.
 
         ``--list-ctrls`` opens the device, and while the service is streaming it can take
         seconds to answer, so the timeout is generous and the answer is cached per device:
@@ -725,6 +757,13 @@ class CameraStreamService:
         device = str(device or getattr(self.stream, "device_path", "") or "")
         if device in self._v4l2_range_cache:
             return self._v4l2_range_cache[device]
+        driver = self._stereo_driver
+        ask = getattr(driver, "control_ranges", None)
+        if ask is not None and str(getattr(driver, "_device_path", "") or "") == device:
+            found = ask(tuple(USB_CONTROL_NAMES))
+            if found:
+                self._v4l2_range_cache[device] = found
+                return found
         try:
             result = subprocess.run(
                 ["v4l2-ctl", "-d", device, "--list-ctrls"],
@@ -765,6 +804,10 @@ class CameraStreamService:
         the only source for V4L2 ``brightness``; the CSI camera's ``brightness`` never reaches
         this device. Its range must be read from the driver: an assumed range could "succeed"
         while the device clamped the write.
+
+        Order: ``camera.stereo.controls`` (config/hardware.yaml) was written when the driver
+        opened the device; this puts the operator's saved picture on top of it. 0.0 is the
+        camera's own default, so a neutral picture is the baseline, never the middle of a range.
         """
         driver = self._stereo_driver
         capture = getattr(driver, "_cap", None) if driver is not None else None
@@ -785,7 +828,12 @@ class CameraStreamService:
                 usb_values[name] = values[name]
         device = str(getattr(driver, "_device_path", "") or "")
         ranges = self._v4l2_ranges(device)
-        props, refused = usb_control_values(usb_values, ranges, required=frozenset({"brightness"}))
+        props, refused = usb_control_values(
+            usb_values,
+            ranges,
+            required=frozenset({"brightness"}),
+            defaults=getattr(driver, "baseline_controls", None),
+        )
         applied: dict[str, int] = {}
         for prop, number in props.items():
             if capture.set(getattr(cv2, prop), number):
@@ -811,11 +859,11 @@ class CameraStreamService:
         effective: dict[str, float] = {}
         span = ranges.get("brightness")
         if span is not None and "CAP_PROP_BRIGHTNESS" in readback:
-            low, high = span
-            if high != low:
-                effective["brightness"] = (
-                    2.0 * (readback["CAP_PROP_BRIGHTNESS"] - low) / (high - low) - 1.0
-                )
+            low, known, high = span
+            default = min(max(int(known if known is not None else 0), low), high)
+            held = readback["CAP_PROP_BRIGHTNESS"]
+            reach = (high - default) if held >= default else (default - low)
+            effective["brightness"] = (held - default) / reach if reach else 0.0
         return {
             "applied": applied,
             "refused": refused,

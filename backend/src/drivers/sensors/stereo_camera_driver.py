@@ -13,10 +13,12 @@ config/hardware.yaml names the values written each time the camera is opened.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import struct
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,6 +55,11 @@ V4L2_CONTROLS: dict[str, int] = {
 }
 _VIDIOC_G_CTRL = 0xC008561B  # _IOWR('V', 27, struct v4l2_control)
 _VIDIOC_S_CTRL = 0xC008561C  # _IOWR('V', 28, struct v4l2_control)
+_VIDIOC_QUERYCTRL = 0xC0445624  # _IOWR('V', 36, struct v4l2_queryctrl)
+#: struct v4l2_queryctrl: id, type, name[32], minimum, maximum, step, default_value, flags,
+#: reserved[2]
+_QUERYCTRL = struct.Struct("=II32siiiiI8x")
+_CTRL_FLAG_DISABLED = 0x0001
 
 
 def _open_for_controls(path: str) -> int:
@@ -71,6 +78,22 @@ def _control_ioctl(fd: int, request: int, control_id: int, value: int = 0) -> in
     buffer = bytearray(struct.pack("Ii", control_id, value))
     fcntl.ioctl(fd, request, buffer)
     return int(struct.unpack("Ii", bytes(buffer))[1])
+
+
+def _query_control(fd: int, control_id: int) -> tuple[int, int, int, int]:
+    """VIDIOC_QUERYCTRL on ``fd``: the control's ``(minimum, maximum, step, default)``.
+
+    Raises ``OSError`` for a control the camera does not have or has disabled.
+    """
+    import fcntl  # Linux only: imported where it is used
+
+    buffer = bytearray(_QUERYCTRL.size)
+    _QUERYCTRL.pack_into(buffer, 0, control_id, 0, b"", 0, 0, 0, 0, 0)
+    fcntl.ioctl(fd, _VIDIOC_QUERYCTRL, buffer)
+    _id, _type, _name, minimum, maximum, step, default, flags = _QUERYCTRL.unpack(bytes(buffer))
+    if flags & _CTRL_FLAG_DISABLED:
+        raise OSError(errno.EINVAL, "the control is disabled")
+    return minimum, maximum, step, default
 
 
 @dataclass
@@ -229,6 +252,40 @@ class StereoCameraDriver(HardwareDriver):
         else:
             logger.info("Stereo camera controls applied: %s", applied)
         return self.control_report
+
+    @property
+    def baseline_controls(self) -> dict[str, int]:
+        """``camera.stereo.controls`` of config/hardware.yaml: what :meth:`apply_controls` writes
+        on open, and so the value to fall back on when the camera does not report its default."""
+        return dict(self._controls)
+
+    def control_ranges(self, names: Iterable[str] | None = None) -> dict[str, tuple[int, int, int]]:
+        """``{name: (minimum, default, maximum)}`` as the camera itself reports them
+        (VIDIOC_QUERYCTRL, on a descriptor opened for controls only: no subprocess, and no wait on
+        a device that is streaming). A control the camera does not report is absent; ``{}`` in
+        simulation or when the device cannot be opened."""
+        if is_simulation_mode():
+            return {}
+        wanted = [
+            name
+            for name in (names if names is not None else V4L2_CONTROLS)
+            if name in V4L2_CONTROLS
+        ]
+        try:
+            fd = _open_for_controls(self._device_path)
+        except OSError:
+            return {}
+        found: dict[str, tuple[int, int, int]] = {}
+        try:
+            for name in wanted:
+                try:
+                    low, high, _step, default = _query_control(fd, V4L2_CONTROLS[name])
+                except OSError:
+                    continue
+                found[name] = (low, default, high)
+        finally:
+            _close_for_controls(fd)
+        return found
 
     async def start(self) -> None:
         """Start camera capture."""
