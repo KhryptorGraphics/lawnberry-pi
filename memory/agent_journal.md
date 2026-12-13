@@ -1461,6 +1461,25 @@ the L76K at 9600 baud read at 115200).
 - Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
 
 
+## 2026-12-08 17:55 UTC - v3.0.1 deployed to the Pi 5
+
+- Tag v3.0.1 = ffa1c672, push CI green (waited on sim-tests). Pi at v3.0.1, clean tree, backend
+  restarted only. IMU real age 0.012 s, stereo active, both detectors online (alta_npu delegate npu).
+- sensors:critical is pre-existing (tof + power declared on bus 3 but boards not wired; environmental
+  not_fitted). health.py unchanged v3.0.0..v3.0.1, so not a regression. Flagged the
+  critical-vs-not_fitted inconsistency for declared-but-unreachable sensors as an owner decision.
+
+## 2026-12-08 18:21 UTC - the Heltec card works; the Pi Zero is the HaLow AP
+
+- Heltec HT-HC01P V2 on the Seeed WM1302 carrier probes and `halow0` comes up as an AP (the Seeed
+  card never did at any clock). 8 MHz BW, channel 28/916 MHz, Page write fail 0.
+- Both mower boards reconnected as stations: Pi 5 (26:bd:ed:01:2b:d6) connected to the Zero AP;
+  Alta (a8:dd:9f:4d:c6:17) associated. The Zero replaced the Orange Pi as mesh AP.
+- Caveat: still on the Quectel BCF (bcf_fgh100mhaamd.bin); Heltec wants bcf_mf08551.bin (absent).
+  TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
+
+
+
 ## 2026-12-12 - the stereo card opens on a depth view; the camera's picture controls are set on every open
 
 - Report: the bottom camera card showed live stereo video that looked grainy and black and white, and
@@ -1557,3 +1576,4 @@ restate the test, or drop the override.
 Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft PR #77. It reports
 CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
 shape as PR #75.
+

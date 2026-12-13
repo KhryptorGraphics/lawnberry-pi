@@ -439,6 +439,13 @@ class ActionTest(BackendCase):
         self.put("fixed-verified", {"ecef_m": SURVEY_ECEF})
         self.assertEqual(self.steps("service", verb="restart")[-1], ["systemctl", "restart", "rtk-base.service"])
 
+    def test_service_enable_and_disable_control_boot_start(self):
+        with self.assertRaises(rtkbase.RtkError):
+            self.steps("service", verb="enable")
+        self.assertEqual(self.steps("service", verb="disable"), [["systemctl", "disable", "rtk-base.service"]])
+        self.put("fixed-verified", {"ecef_m": SURVEY_ECEF})
+        self.assertEqual(self.steps("service", verb="enable"), [["systemctl", "enable", "rtk-base.service"]])
+
     def test_failures_surface_the_command_message_verbatim(self):
         self.system.results["--survey-status"] = CommandResult(
             1, "", "rtk-base-configure: serial port is already owned: /dev/x\n")
@@ -583,6 +590,19 @@ class RtkApiTest(ServerCase):
                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
         self.assertEqual(status, 403)
         self.assertEqual(self.system.configure_calls(), [])
+
+    def test_overview_rtk_summary_survives_an_unread_receiver(self):
+        # Regression: _rtk_summary raised AttributeError on receiver.get when the
+        # receiver had not been read yet (data["receiver"] is None) while a survey
+        # dict existed; _guard then degraded the whole Overview rtk section to
+        # {error, badge}. The receiver fields must be None-safe.
+        self.login()
+        status, body, _ = self.get("/api/overview")
+        self.assertEqual(status, 200)
+        rtk = body["rtk"]
+        self.assertNotEqual(set(rtk), {"error", "badge"}, f"rtk summary crashed: {rtk}")
+        self.assertIn("stream_health", rtk)
+        self.assertIn("service_enabled", rtk)
 
 
 class NoRtkBackendTest(ServerCase):

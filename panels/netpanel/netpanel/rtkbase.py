@@ -757,6 +757,13 @@ class RtkBase:
                     raise RtkError("The service only starts with a verified position; finish the workflow first.")
                 return {"label": f"{verb.capitalize()} the base service",
                         "steps": [self._systemctl("reset-failed", check=False), self._systemctl(verb)]}
+            if verb == "enable":
+                if stage != "verified":
+                    raise RtkError("Enable the service at boot only once the position is verified; "
+                                   "finish the workflow first.")
+                return {"label": "Enable the base service at boot", "steps": [self._systemctl("enable")]}
+            if verb == "disable":
+                return {"label": "Disable the base service at boot", "steps": [self._systemctl("disable")]}
             raise RtkError("Unknown service action.")
         if action == "stream":
             config = validate_stream(params.get("values"), self.load_stream())
