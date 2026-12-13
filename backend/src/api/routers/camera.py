@@ -19,12 +19,14 @@ import base64
 import io
 import logging
 import math
+import time
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from ...core.peer_address import is_loopback_address
+from ...models.camera_stream import PictureControls
 from ...services import camera_ipc_client
 from ...services.peer_detector_service import get_peer_detector_service, monotonic_ms
 from ..deps import require_operator_auth
@@ -36,14 +38,20 @@ router = APIRouter()
 _BOUNDARY = "lawnberryframe"
 
 
-def _mjpeg_part(jpeg: bytes) -> bytes:
-    return (
-        (
-            f"--{_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n"
-        ).encode()
-        + jpeg
-        + b"\r\n"
-    )
+def _mjpeg_part(jpeg: bytes, *, frame_id: str = "", mono_ms: int | None = None) -> bytes:
+    """One part of the multipart body, optionally stamped with the frame's identity.
+
+    ``X-Frame-Id`` is the camera service's id for the pair and ``X-Frame-Mono-Ms`` this host's
+    monotonic clock when the frame was handed to the stream. A consumer that computes depth
+    needs both: the id to know which pair it got (the stereo pair is one part), and the clock to
+    age the result against the same clock the rest of the backend uses.
+    """
+    head = f"--{_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n"
+    if frame_id:
+        head += f"X-Frame-Id: {frame_id}\r\n"
+    if mono_ms is not None:
+        head += f"X-Frame-Mono-Ms: {mono_ms}\r\n"
+    return (head + "\r\n").encode() + jpeg + b"\r\n"
 
 
 NPU_FRAME_MIN_SIZE = 64
@@ -366,10 +374,13 @@ async def _stereo_parts(
     loop = asyncio.get_running_loop()
     period = 1.0 / fps
     sent_id, jpeg = first
+    # The frame's own age is what a depth consumer ages its result by, so the stamp is taken as
+    # the part is written, not when the pair was composed.
+    mono_ms = time.monotonic_ns() // 1_000_000
     backoff = STEREO_BACKOFF_MIN_S
     failing_since: float | None = None
     try:
-        yield _mjpeg_part(jpeg)
+        yield _mjpeg_part(jpeg, frame_id=sent_id, mono_ms=mono_ms)
         while True:
             started = loop.time()
             try:
@@ -387,7 +398,8 @@ async def _stereo_parts(
             failing_since, backoff = None, STEREO_BACKOFF_MIN_S
             if frame_id != sent_id:
                 sent_id = frame_id
-                yield _mjpeg_part(jpeg)
+                mono_ms = time.monotonic_ns() // 1_000_000
+                yield _mjpeg_part(jpeg, frame_id=sent_id, mono_ms=mono_ms)
             await asyncio.sleep(max(0.0, period - (loop.time() - started)))
     finally:
         lease.release()
@@ -442,3 +454,66 @@ async def stereo_stream_mjpeg(
         media_type=f"multipart/x-mixed-replace; boundary={_BOUNDARY}",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+# --------------------------------------------------------------------- picture controls
+
+
+#: The controls the GUI edits. Ranges and strict typing live in the shared model, so a request
+#: cannot put the camera into a state the settings model would refuse.
+def _picture_reply(result: dict) -> JSONResponse:
+    """The picture fields plus what the driver accepted."""
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    # A ``configure`` acknowledgement carries the applied values as ``controls``; a status
+    # report carries them inside the stream configuration.
+    reported = data.get("controls") if isinstance(data.get("controls"), dict) else None
+    if reported is None:
+        reported = data.get("configuration")
+    configuration = reported if isinstance(reported, dict) else {}
+    return JSONResponse(
+        {
+            "status": result.get("status", "error"),
+            "detail": result.get("error") or result.get("message"),
+            "available": not result.get("unavailable", False),
+            "controls": {name: configuration.get(name) for name in PictureControls.model_fields},
+            "picture_controls": data.get("picture_controls") or {},
+        }
+    )
+
+
+@router.get("/config")
+async def camera_config() -> JSONResponse:
+    """The picture controls, their current values, and what the camera accepted.
+
+    The camera service is the only process that holds the device, so its own report is the
+    answer - including the controls it refused (``picture_controls.refused``), which a GUI must
+    show rather than pretend the slider worked.
+    """
+    return _picture_reply(await camera_ipc_client.send_command("get_status"))
+
+
+@router.post("/config", dependencies=[Depends(require_operator_auth)])
+async def set_camera_config(body: PictureControls) -> JSONResponse:
+    """Apply the picture controls to the running camera.
+
+    Only the fields the request named are sent, so one slider cannot rewrite the others. A
+    change here never restarts the camera: the service applies the controls in place, so the
+    stream keeps running while an operator brightens the picture.
+    """
+    patch = body.model_dump(exclude_unset=True)
+    if not patch:
+        raise HTTPException(status_code=422, detail="name at least one picture control")
+    # One shared IPC deadline with the panel's local bridge. The bridge's subprocess bound and
+    # the browser's picture POST both wait 20 s, so a stalled camera always frees this call
+    # first and both clients receive the 503 rather than timing out blind.
+    applied = await camera_ipc_client.send_command(
+        "configure",
+        timeout=camera_ipc_client.PICTURE_CONFIGURE_TIMEOUT,
+        configuration=patch,
+    )
+    if applied.get("status") != "success":
+        raise HTTPException(
+            status_code=503,
+            detail=applied.get("error") or applied.get("message") or "the camera refused it",
+        )
+    return _picture_reply(await camera_ipc_client.send_command("get_status"))

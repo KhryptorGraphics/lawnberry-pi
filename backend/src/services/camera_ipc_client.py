@@ -11,7 +11,9 @@ the detector's results are read with ``get_detections``.
 import asyncio
 import json
 import logging
+import os
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -20,9 +22,22 @@ from ..drivers.ai.tensor_wire import decode_tensors, encode_tensors
 
 logger = logging.getLogger(__name__)
 
-SOCKET_PATH = "/apps/lawnberry-pi/data/lawnberry-camera.sock"
+#: The deployment root the Pi uses; ``LAWNBERRY_DATA_DIR`` moves both ends of the socket.
+DEFAULT_DATA_DIR = "/apps/lawnberry-pi/data"
+
+
+def socket_path() -> str:
+    """Where the camera service's socket lives, from the data directory the backend uses."""
+    return str(Path(os.getenv("LAWNBERRY_DATA_DIR") or DEFAULT_DATA_DIR) / "lawnberry-camera.sock")
+
+
+#: Read at call time by the commands below, so a test can point it at a temporary socket.
+SOCKET_PATH = socket_path()
 UNAVAILABLE_DETAIL = "The camera service is not running or cannot be reached."
 _TIMEOUT = 5.0
+# The picture writers' deadline (the HTTP writer and the panel's local bridge share it), so a
+# stalled camera frees both edges in a defined order.
+PICTURE_CONFIGURE_TIMEOUT = 15.0
 # One VLA inference: the drive loop ticks at 5 Hz, so an answer later than this is no answer.
 VLA_INFER_TIMEOUT = 1.0
 # Loading a HEF configures the Hailo, and may restart the detector on a fresh VDevice.

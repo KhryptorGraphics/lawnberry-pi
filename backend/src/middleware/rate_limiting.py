@@ -267,6 +267,13 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     for override in camera_overrides:
         if not any(existing[0] == override[0] for existing in overrides):
             overrides.append(override)
+    live_read_overrides: list[Override] = [
+        ("/api/v2/sensors", 20.0, 60),
+        ("/api/v2/tractor/state", 20.0, 60),
+    ]
+    for override in live_read_overrides:
+        if not any(existing[0] == override[0] for existing in overrides):
+            overrides.append(override)
 
     app.add_middleware(
         GlobalRateLimiter,
