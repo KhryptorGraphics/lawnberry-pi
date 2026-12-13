@@ -702,3 +702,28 @@ as the outcomes of that decision rather than the starting assumption. The decisi
 the MCS3 retry-gap row back (the retry gap IS the primary target, once the split says the loss is
 in the air), and a row recording that the TX page path and the 16 MHz clock are RULED OUT by
 arithmetic and must not be re-tested.
+
+HaLow link, and the shared trainer (2026-12-13)
+
+The HaLow monitor no longer assumes a peer. `_halow_link_config` fell back to the retired
+`10.41.254.1`, so any host without the environment probed an address that no longer answers and
+reported a failure instead of an absence. It now returns `peer_addr=None`, which the service reports
+as `UNKNOWN` / `PEER_NOT_CONFIGURED` without running `ip route get` or `ping` - an unconfigured link
+is a configuration state, not an outage. The deployment still sets `HALOW_PEER_ADDR=192.168.1.36`,
+and the routing defaults and code-map entries were updated to the 192.168.1 addresses (AP 36,
+Pi 5 60). `scripts/halow_link_watch.sh` keeps its own `HALOW_WATCH_AP` default: that is AP1's HaLow
+side for the shed Pi, a different link from the one the Pi 5 backend monitors.
+
+The detector trainer is now in the repo with its tests: resume from a checkpoint, per-stage cached
+staging, an absolute gate plus a baseline-relative one, and per-class metrics taken from the same
+evaluation pass. It is byte-identical to the repo copy the research runs were launched from and to the
+gpu5080 checkout that trained arms A and B (sha256 `8c29186a...`); arms C and E trained on the Thor,
+whose copy is re-hashed before their verdicts are recorded. Arm D is the documented exception: it
+ran the fine-tune fork `train_detector_ft.py` (sha256 `92d0bdc9...`) to get an `--lr0`/`--lrf` the
+pinned trainer does not expose, which is why its recipe is recorded separately. Attribution depends
+on the trainer identity per arm, not on a file merely existing - a silent divergence would have
+invalidated the comparison without producing any visible failure.
+
+The repo taxonomy stays the 24-class set. The 60-class yard3 taxonomy and the dataset builder and
+evaluator remain in the training checkout; copying them here would put two class sets behind one
+name.
