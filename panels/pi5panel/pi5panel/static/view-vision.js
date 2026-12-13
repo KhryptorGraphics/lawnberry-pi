@@ -1,6 +1,8 @@
-// Vision: the Pi Camera (CSI) feeding the Alta's NPU, the USB stereo camera (a still of each
-// eye and the camera service's state), and the two detectors. The Hailo reads the stereo
-// camera's left eye; its boxes are drawn on an empty frame of the size it analysed.
+// Vision: the Pi Camera (CSI) feeding the Alta's NPU, the USB stereo camera (its depth map, or a
+// still of each eye, and the camera service's state), and the two detectors. The Hailo reads the
+// stereo camera's left eye; its boxes are drawn on an empty frame of the size it analysed. The
+// stereo picture is the depth map by default: a relative disparity map of the unrectified eyes,
+// never metres.
 
 import { actionButton, api } from "./api.js";
 import { empty, h, int, liveAge, meter, notice, num, panel, readout, readouts, setIfChanged, status, svg, table } from "./dom.js";
@@ -118,6 +120,8 @@ export function visionView() {
   let stereoTimer = null;
   const eyeUrl = { left: null, right: null };
   const eyes = {};
+  let stereoView = "depth"; // what the panel shows and asks for: "depth" or "eyes"
+  let depthUrl = null;
 
   const camera = h("div");
   const frameBox = h("div", { class: "frame blank" });
@@ -154,6 +158,21 @@ export function visionView() {
     eyes[eye] = { frame, caption, reading };
     stereoPair.append(h("figure", { class: "stereo-eye", "data-eye": eye }, h("h4", { text: eye === "left" ? "Left eye" : "Right eye" }), frame, reading, caption));
   }
+  stereoPair.hidden = true; // the depth map is the default picture
+
+  const depthFrame = h("div", { class: "frame blank" });
+  const depthReading = h("div");
+  const depthCaption = h("p", { class: "frame-caption" });
+  const depthKey = h(
+    "div",
+    { class: "depth-key", "aria-hidden": "true" },
+    h("span", { text: "far" }),
+    h("span", { class: "depth-ramp" }),
+    h("span", { text: "near" }),
+    h("span", { class: "depth-nomatch", text: "no match" }),
+  );
+  const depthFigure = h("figure", { class: "stereo-eye stereo-depth", "data-view": "depth" }, h("h4", { text: "Depth" }), depthFrame, depthKey, depthReading, depthCaption);
+  const stereoToggle = actionButton("Show the two eyes", { iconName: "refresh", onclick: () => setStereoView(stereoView === "depth" ? "eyes" : "depth") });
 
   // ---- the picture controls: PiCam2 tone/exposure, and the USB pair's own brightness.
   // Edits stay local until Apply; the poll never overwrites a slider the operator moved.
@@ -315,7 +334,7 @@ export function visionView() {
 
   shell.el.append(
     panel("Pi Camera (CSI)", "Newest frame, refreshed every two seconds", [now, pause], camera, csiPicture, frameBox, frameCaption),
-    panel("USB stereo camera", "One still of each eye, refreshed every two seconds; the camera service alone opens the camera", [stereoNow, stereoPause], stereoStatusBox, stereoPicture, stereoPair, stereoNote),
+    panel("USB stereo camera", "The depth map by default, or one still of each eye; refreshed every two seconds; the camera service alone opens the camera", [stereoNow, stereoPause, stereoToggle], stereoStatusBox, stereoPicture, depthFigure, stereoPair, stereoNote),
     detectors,
     panel("Hailo-8: USB stereo camera, left eye", "Boxes are drawn on an empty frame of the size the Hailo analysed; the camera's own pictures are in the panel above", null, hailoFrame),
   );
@@ -474,16 +493,92 @@ export function visionView() {
     }
   }
 
+  function depthNote(text) {
+    depthFrame.className = "frame blank";
+    depthFrame.style.aspectRatio = "4 / 3";
+    depthFrame.replaceChildren();
+    depthReading.replaceChildren();
+    depthCaption.textContent = text;
+    if (depthUrl) URL.revokeObjectURL(depthUrl);
+    depthUrl = null;
+  }
+
+  // Both views say the same thing when there is nothing to show.
+  function pictureNote(text) {
+    for (const eye of EYES) eyeNote(eye, text);
+    depthNote(text);
+  }
+
+  function setStereoView(next) {
+    stereoView = next;
+    stereoPair.hidden = next !== "eyes";
+    depthFigure.hidden = next !== "depth";
+    stereoToggle.lastChild.textContent = next === "depth" ? "Show the two eyes" : "Show depth";
+    stereoNote.textContent = "";
+    loadStereo();
+  }
+
+  function drawDepth(blob, response) {
+    const meta = {
+      id: response.headers.get("X-Frame-Id"),
+      age: headerNumber(response, "X-Frame-Age-S"),
+      matched: headerNumber(response, "X-Depth-Valid-Fraction"),
+      width: headerNumber(response, "X-Frame-Width") || 480,
+      height: headerNumber(response, "X-Frame-Height") || 360,
+    };
+    const url = URL.createObjectURL(blob);
+    const img = h("img", { alt: "Stereo depth map: red is close, blue is far, black has no match", src: url, width: String(meta.width), height: String(meta.height) });
+    depthFrame.className = "frame";
+    depthFrame.style.aspectRatio = `${meta.width} / ${meta.height}`;
+    depthFrame.replaceChildren(img);
+    if (depthUrl) URL.revokeObjectURL(depthUrl);
+    depthUrl = url;
+    const fresh = meta.age !== null && meta.age <= STEREO_FRESH_S;
+    depthReading.replaceChildren(
+      readouts(
+        readout("Depth matched", meta.matched === null ? "–" : num(meta.matched * 100, 0), meta.matched === null ? null : "% of the picture", null, true),
+        readout("Frame age", meta.age === null ? "–" : num(meta.age, 2), meta.age === null ? null : "s"),
+      ),
+    );
+    const parts = [`Frame ${meta.id || "?"}, ${meta.width} × ${meta.height}.`];
+    if (meta.age !== null && !fresh) parts.push(`Stale: ${num(meta.age, 1)} s old, so this is not what the camera sees now.`);
+    if (meta.matched !== null && meta.matched < 0.05) parts.push("Almost nothing matched: a dark, blank or very near scene has nothing for the two eyes to agree on. That is the scene, not a camera fault.");
+    depthCaption.textContent = parts.join(" ");
+  }
+
+  async function loadDepth(info) {
+    if (!info || !info.ok) {
+      depthNote(info && info.predates ? `${info.error} Show the two eyes instead.` : `No depth map: ${info && info.error ? info.error : "the panel has no depth information."}`);
+      return;
+    }
+    try {
+      const response = await fetch("/api/vision/stereo/frame?eye=depth", { cache: "no-store" });
+      if (!response.ok) {
+        let message = `The panel answered ${response.status}.`;
+        try {
+          message = (await response.json()).error || message;
+        } catch (err) {
+          // keep the status text
+        }
+        depthNote(`No depth map: ${message}`);
+        return;
+      }
+      drawDepth(await response.blob(), response);
+    } catch (err) {
+      depthNote("No depth map: the panel does not answer.");
+    }
+  }
+
   async function loadStereo() {
     if (stereoBusy) return;
     stereoBusy = true;
     try {
       let data;
       try {
-        data = await api("/api/vision/stereo");
+        data = await api(`/api/vision/stereo?view=${stereoView}`);
       } catch (err) {
         setIfChanged(stereoStatusBox, { panel: err.message }, () => [notice("fault", err.message)]);
-        for (const eye of EYES) eyeNote(eye, "No picture: the panel does not answer.");
+        pictureNote("No picture: the panel does not answer.");
         stereoNote.textContent = "";
         return;
       }
@@ -494,12 +589,17 @@ export function visionView() {
       applyDisabledState();
       if (state !== "active") {
         const why = section.available === false && section.status === 404 ? STEREO_MISSING : !section.ok ? "the backend gives no stereo status." : state === "failed" ? `the camera is not delivering${section.data.error ? `: ${section.data.error}` : ""}.` : state === "disabled" ? "the stereo camera is disabled." : "the camera service's state is not known.";
-        for (const eye of EYES) eyeNote(eye, `No picture: ${why}`);
+        pictureNote(`No picture: ${why}`);
         stereoNote.textContent = "";
         return;
       }
-      await Promise.all(EYES.map((eye) => loadEye(eye)));
-      stereoNote.textContent = "Each picture is one JPEG of that eye at the camera's own size, scaled to fit. Brightness is the mean luma the panel measured in that very frame.";
+      if (stereoView === "depth") {
+        await loadDepth(data.depth);
+        stereoNote.textContent = "Colour is how far apart the two eyes see each spot: red is close, blue is far, black has no match. The eyes are not calibrated or aligned, so this is a relative view, never metres.";
+      } else {
+        await Promise.all(EYES.map((eye) => loadEye(eye)));
+        stereoNote.textContent = "Each picture is one JPEG of that eye at the camera's own size, scaled to fit. Brightness is the mean luma the panel measured in that very frame.";
+      }
     } finally {
       stereoBusy = false;
     }

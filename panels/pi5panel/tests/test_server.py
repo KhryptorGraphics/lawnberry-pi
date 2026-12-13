@@ -393,7 +393,7 @@ class ActionTests(ServerCase):
         for query in ("", "?eye=", "?eye=middle", "?eye=LEFT", "?eye=left%00"):
             status, data = self.client.json("GET", "/api/vision/stereo/frame" + query)
             self.assertEqual(status, 400, query)
-            self.assertIn("left or right", data["error"])
+            self.assertIn("left, right or depth", data["error"])
         self.assertEqual(self.fakes.backend.raw_requests, [])  # nothing was asked of the backend
 
     def test_a_refused_stereo_frame_carries_the_backends_reason(self):

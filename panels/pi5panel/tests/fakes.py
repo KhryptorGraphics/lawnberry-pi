@@ -382,6 +382,11 @@ class FakeBackend:
         self.stereo_refusal: str | None = None  # the backend refuses frames: 503 with this reason
         self.stereo_headers: dict[str, str] = {}  # replaces headers of a stereo frame answer
         self.stereo_body: bytes | None = None  # replaces the JPEG of both eyes
+        self.depth_status: int | None = (
+            None  # the backend answers eye=depth with this (a 4xx: no view)
+        )
+        self.depth_reason = "OpenCV is not available to compute depth"
+        self.depth_valid = 0.41  # X-Depth-Valid-Fraction of the depth map
         self.raw_requests: list[str] = []
 
     def _frame_bytes(self) -> bytes:
@@ -410,7 +415,10 @@ class FakeBackend:
             )
         if path == "/api/v2/camera/stereo/frame":
             eye = dict(part.split("=", 1) for part in query.split("&") if "=" in part).get("eye")
-            if eye not in ("left", "right"):
+            if eye == "depth" and self.depth_status is not None:
+                body = json.dumps({"status": "error", "reason": self.depth_reason}).encode()
+                return self.depth_status, {"content-type": "application/json"}, body
+            if eye not in ("left", "right", "depth"):
                 return 422, {"content-type": "application/json"}, b'{"detail": "bad eye"}'
             if self.stereo_refusal is not None:
                 return (
@@ -424,6 +432,9 @@ class FakeBackend:
                 "x-frame-id": f"stereo_{eye}_000042",
                 **self.stereo_headers,
             }
+            if eye == "depth":
+                headers["x-depth-valid-fraction"] = str(self.depth_valid)
+                headers["x-frame-id"] = "depth_000007"
             return 200, headers, self.stereo_eye_bytes(eye)
         return 404, {"content-type": "application/json"}, b'{"detail": "Not Found"}'
 

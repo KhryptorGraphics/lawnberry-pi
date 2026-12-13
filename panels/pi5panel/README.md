@@ -13,6 +13,8 @@ camera service's state, frame age and mean brightness). The stereo routes proxy 
 |---|---|
 | `GET /api/vision/stereo` | `{stereo: {ok, available, data: {state, error, frame_count, width, height, eye_width, last_frame_age_s}}, eyes: {left, right}}`; `eyes` (frame id, age, `fresh`, size, `brightness` 0-255, `dark`) only while the state is `active`, else `null` |
 | `GET /api/vision/stereo/frame?eye=left\|right` | `image/jpeg` with `X-Frame-Eye`, `X-Frame-Id`, `X-Frame-Age-S`, `X-Frame-Width`, `X-Frame-Height`, `X-Frame-Brightness`; 400 for another eye, 503 with the backend's reason (`stereo route not available on this backend` for a 404) |
+| `GET /api/vision/stereo?view=depth\|eyes` | The same answer plus `view` and `depth`. `view` defaults to `eyes` (the answer above); with `depth` only the depth map is fetched from the backend and `eyes` is `null`. `depth` (camera `active`) is `{ok, predates, error, frame_id, age_s, fresh, width, height, bytes, valid_fraction}`; `predates` is true when the backend answered 400, 404 or 422 for `eye=depth`; a camera service whose status says `depth.available: false` is believed and no frame is asked for. 400 for another view. |
+| `GET /api/vision/stereo/frame?eye=depth` | `image/jpeg` of the camera service's colourised disparity map (relative depth of the unrectified eyes, never metres). Headers as above, with `X-Frame-Brightness` empty and `X-Depth-Valid-Fraction` the share that matched. 503 with the backend's reason (no OpenCV, no fresh frame); a backend without the view answers 503 `predates the depth view`. |
 
 Brightness is measured by the panel (`pi5panel/jpegstats.py`, standard library: the mean of the
 JPEG's luma DC coefficients, no image library), because a dark room gives black frames and that

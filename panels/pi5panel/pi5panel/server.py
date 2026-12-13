@@ -258,7 +258,7 @@ class App:
             "/api/imu": {"GET": lambda q, r: self.sensors.imu()},
             "/api/vision": {"GET": lambda q, r: self.sensors.vision()},
             "/api/vision/frame": {"GET": self._frame},
-            "/api/vision/stereo": {"GET": lambda q, r: self.stereo.state()},
+            "/api/vision/stereo": {"GET": lambda q, r: self.stereo.state(q.get("view") or "eyes")},
             "/api/vision/stereo/frame": {"GET": self._stereo_frame},
             "/api/vision/picture": {
                 "GET": lambda q, r: self._picture_state(),
