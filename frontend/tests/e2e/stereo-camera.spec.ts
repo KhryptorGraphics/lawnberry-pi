@@ -1,7 +1,7 @@
 // The stereo camera card on /tractor against the mocked backend (tests/e2e/utils/mock-stereo.ts
 // models camera.py's /camera/stereo/* routes). Mocks only: nothing here ran against the real
 // camera. Each eye of the mock picture is one flat colour, so the brightness the page measures on
-// the displayed image is known.
+// the displayed image is known. The card opens on the depth view; the raw eyes are one click away.
 import { test, expect, type Page } from '@playwright/test'
 import { MockBackend } from './utils/mock-backend'
 import { launchApp } from './utils/test-setup'
@@ -52,13 +52,46 @@ for (const size of SIZES) {
   test.describe(`Stereo camera card at ${size.name}`, () => {
     test.use({ viewport: { width: size.width, height: size.height } })
 
-    test('shows both eyes live, with the state line and the brightness of what it shows', async ({ page }) => {
+    test('opens on the depth view: the bottom camera panel shows the depth map, with its key', async ({ page }) => {
       const errors: string[] = []
       page.on('console', (message) => {
         if (message.type() === 'error') errors.push(message.text())
       })
       const backend = new MockBackend()
       await openTractor(page, backend)
+
+      await expect(tid(page, 'stereo-badge')).toHaveText('LIVE')
+      await expect(tid(page, 'stereo-eye-depth')).toBeChecked()
+      const image = tid(page, 'stereo-image')
+      await expect(image).toBeVisible()
+      await expect(image).toHaveAttribute('src', /eye=depth/)
+      await expect(image).toHaveAttribute('alt', /depth map/)
+      expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      await expect(tid(page, 'stereo-depth-note')).toContainText('not metres')
+      await expect(tid(page, 'stereo-coverage')).toHaveText('41 % of the picture')
+      // a depth map says nothing about the room's light: no brightness, no dark-scene verdict
+      await expect(tid(page, 'stereo-brightness')).toHaveCount(0)
+
+      expect(backend.stereo.requests.some((r) => r.includes('stream.mjpeg?eye=depth'))).toBe(true)
+      expect(backend.stereo.requests.some((r) => r.includes('eye=both'))).toBe(false)
+      expect(backend.unknownRequests).toEqual([])
+      expect(errors).toEqual([])
+      await noHorizontalScroll(page)
+      if (process.env.LB_SHOT_DIR) {
+        await tid(page, 'stereo-card').screenshot({
+          path: `${process.env.LB_SHOT_DIR}/stereo-depth-${size.name}.png`,
+        })
+      }
+    })
+
+    test('shows both eyes live when asked, with the state line and the brightness of what it shows', async ({ page }) => {
+      const errors: string[] = []
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text())
+      })
+      const backend = new MockBackend()
+      await openTractor(page, backend)
+      await tid(page, 'stereo-eye-both').check()
 
       await expect(tid(page, 'stereo-badge')).toHaveText('LIVE')
       const image = tid(page, 'stereo-image')
@@ -92,6 +125,8 @@ for (const size of SIZES) {
       await openTractor(page, backend)
       await expect(tid(page, 'stereo-badge')).toHaveText('LIVE')
 
+      await tid(page, 'stereo-eye-both').check()
+      await expect(tid(page, 'stereo-badge')).toHaveText('LIVE')
       await tid(page, 'stereo-eye-both').focus()
       await page.keyboard.press('ArrowLeft') // Both -> Right
       await expect(tid(page, 'stereo-eye-right')).toBeChecked()
@@ -108,13 +143,32 @@ for (const size of SIZES) {
       expect(backend.stereo.requests.filter((r) => r.includes('eye=left'))).not.toEqual([])
     })
 
-    test('a dark room is a dark scene, not a fault', async ({ page }) => {
+    test('a dark room is a dark scene, not a fault, in the eyes; the depth map is never called dark', async ({ page }) => {
       const backend = new MockBackend()
       backend.stereo.dark()
       await openTractor(page, backend)
+      await expect(tid(page, 'stereo-badge')).toHaveText('LIVE') // depth: no brightness verdict
+      await expect(tid(page, 'stereo-dark')).toHaveCount(0)
+      await tid(page, 'stereo-eye-both').check()
       await expect(tid(page, 'stereo-badge')).toHaveText('DARK')
       await expect(tid(page, 'stereo-dark')).toContainText('not a fault')
       await expect(tid(page, 'stereo-state')).toHaveText('Active')
+      await noHorizontalScroll(page)
+    })
+
+    test('a camera service that cannot make depth says so and offers the two eyes', async ({ page }) => {
+      const backend = new MockBackend()
+      backend.stereo.noDepth('OpenCV is not available to compute depth')
+      await openTractor(page, backend)
+      await expect(tid(page, 'stereo-badge')).toHaveText('NO DEPTH')
+      await expect(tid(page, 'stereo-overlay')).toContainText('Depth view unavailable')
+      await expect(tid(page, 'stereo-overlay-detail')).toContainText('OpenCV')
+      await expect(tid(page, 'stereo-image')).toHaveCount(0)
+      expect(backend.stereo.requests.some((r) => r.includes('eye=depth'))).toBe(false) // not asked for
+
+      await tid(page, 'stereo-raw-view').click()
+      await expect(tid(page, 'stereo-eye-both')).toBeChecked()
+      await expect(tid(page, 'stereo-badge')).toHaveText('LIVE')
       await noHorizontalScroll(page)
     })
 

@@ -51,6 +51,15 @@ class CameraDeviceConfig(BaseModel):
     width: int | None = None
     height: int | None = None
     framerate: int | None = None
+    controls: dict[str, int] | None = Field(
+        default=None,
+        description=(
+            "UVC picture controls (V4L2 names: gain, gamma, sharpness, contrast, saturation, "
+            "brightness, hue, backlight_compensation, white_balance_automatic, auto_exposure) "
+            "written when the owner opens the camera, so the picture never inherits what an "
+            "earlier session left in it. Unset: nothing is written."
+        ),
+    )
 
 
 class CameraConfig(BaseModel):

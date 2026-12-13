@@ -9,6 +9,18 @@ import { STEREO_STATUS_POLL_MS } from '@/composables/useStereoFeed'
 
 let wrapper: VueWrapper | null = null
 
+const depth = (over: Record<string, unknown> = {}) => ({
+  available: true,
+  error: null,
+  max_fps: 5,
+  width: 480,
+  height: 360,
+  num_disparities: 48,
+  rectified: false,
+  valid_fraction: 0.41,
+  ...over,
+})
+
 const status = (over: Record<string, unknown> = {}) => ({
   data: {
     status: 'success',
@@ -20,6 +32,7 @@ const status = (over: Record<string, unknown> = {}) => ({
       height: 960,
       eye_width: 1280,
       last_frame_age_s: 0.05,
+      depth: depth(),
       ...over,
     },
   },
@@ -72,13 +85,59 @@ describe('StereoCameraCard', () => {
     expect(text).toContain('Alta NPU detector')
   })
 
-  it('shows the live stream of both eyes with the state line, resolution and brightness', async () => {
+  it('shows the depth map by default: the bottom camera panel is the depth view', async () => {
     await mountCard(status())
     const src = byId('stereo-image').attributes('src')!
     expect(src).toContain('/api/v2/camera/stereo/stream.mjpeg?')
+    expect(src).toContain('eye=depth')
+    expect(src).toContain('fps=5')
+    expect(byId('stereo-image').attributes('alt')).toContain('depth map')
+    expect((byId('stereo-eye-depth').element as HTMLInputElement).checked).toBe(true)
+    expect(byId('stereo-badge').text()).toBe('CONNECTING')
+    expect(byId('stereo-coverage').text()).toContain('not measured')
+    expect(has('stereo-brightness')).toBe(false) // a depth map has no room brightness to read
+
+    await showPicture({ left: 1, right: 1 }, { width: 480, height: 360 })
+    expect(byId('stereo-badge').text()).toBe('LIVE') // a map of mostly blue is not "dark"
+    expect(has('stereo-dark')).toBe(false)
+    expect(byId('stereo-state').text()).toBe('Active')
+    expect(byId('stereo-resolution').text()).toBe('2560×960 (1280×960 per eye)')
+    expect(byId('stereo-coverage').text()).toBe('41 % of the picture')
+  })
+
+  it('explains the colours and that the depth is relative, not metres', async () => {
+    await mountCard(status())
+    expect(has('stereo-depth-help')).toBe(false) // nothing to explain until there is a picture
+    await showPicture({ left: 50, right: 50 }, { width: 480, height: 360 })
+    const note = byId('stereo-depth-note').text()
+    expect(note).toContain('red is close')
+    expect(note).toContain('blue is far')
+    expect(note).toContain('black has no match')
+    expect(note).toContain('not calibrated')
+    expect(note).toContain('not metres')
+    expect(byId('stereo-depth-key').text()).toContain('far')
+    expect(byId('stereo-depth-key').text()).toContain('near')
+
+    await byId('stereo-eye-both').setValue(true)
+    expect(has('stereo-depth-help')).toBe(false) // the raw eyes need no key
+  })
+
+  it('shapes the picture to the depth map before it has loaded', async () => {
+    await mountCard(status())
+    expect(byId('stereo-viewport').attributes('style')).toContain('480 / 360')
+    await byId('stereo-eye-both').setValue(true)
+    expect(byId('stereo-viewport').attributes('style')).toContain('1280 / 480')
+  })
+
+  it('shows the live stream of both eyes with the state line, resolution and brightness', async () => {
+    await mountCard(status())
+    await byId('stereo-eye-both').setValue(true)
+    const src = byId('stereo-image').attributes('src')!
     expect(src).toContain('eye=both')
+    expect(src).toContain('fps=10')
     expect(byId('stereo-badge').text()).toBe('CONNECTING')
     expect(byId('stereo-brightness').text()).toContain('not measured')
+    expect(has('stereo-coverage')).toBe(false)
 
     await showPicture({ left: 100, right: 30 })
     expect(byId('stereo-badge').text()).toBe('LIVE')
@@ -89,8 +148,9 @@ describe('StereoCameraCard', () => {
     expect(byId('stereo-brightness').text()).toBe('left 100.0 · right 30.0')
   })
 
-  it('switches between the left eye, the right eye and both', async () => {
+  it('switches between depth, the left eye, the right eye and both', async () => {
     await mountCard(status())
+    expect(byId('stereo-image').attributes('src')).toContain('eye=depth')
     await byId('stereo-eye-right').setValue(true)
     expect(byId('stereo-image').attributes('src')).toContain('eye=right')
     expect(byId('stereo-image').attributes('alt')).toContain('right eye')
@@ -98,22 +158,27 @@ describe('StereoCameraCard', () => {
     expect(byId('stereo-image').attributes('src')).toContain('eye=left')
     await showPicture({ left: 100, right: 100 }, { width: 64, height: 48 })
     expect(byId('stereo-brightness').text()).toBe('left 100.0')
+    await byId('stereo-eye-depth').setValue(true)
+    expect(byId('stereo-image').attributes('src')).toContain('eye=depth')
+    expect(byId('stereo-image').attributes('alt')).toContain('depth map')
   })
 
-  it('groups the eye choice as labelled radios a keyboard can reach', async () => {
+  it('groups the view choice as labelled radios a keyboard can reach, depth first and chosen', async () => {
     await mountCard(status())
     const radios = wrapper!.findAll('input[type="radio"][name="stereo-eye"]')
     expect(radios.map((r) => r.element.parentElement!.textContent!.trim())).toEqual([
+      'Depth',
       'Left',
       'Right',
       'Both',
     ])
-    expect(wrapper!.get('fieldset legend').text()).toBe('Eye shown')
-    expect((byId('stereo-eye-both').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper!.get('fieldset legend').text()).toBe('View shown')
+    expect((byId('stereo-eye-depth').element as HTMLInputElement).checked).toBe(true)
   })
 
   it('calls a black frame a dark scene while the camera delivers', async () => {
     await mountCard(status())
+    await byId('stereo-eye-both').setValue(true)
     await showPicture({ left: 2.6, right: 3 })
     expect(byId('stereo-badge').text()).toBe('DARK')
     expect(byId('stereo-dark').text()).toContain('the room, not a fault')
@@ -168,7 +233,29 @@ describe('StereoCameraCard', () => {
     expect(byId('stereo-overlay').text()).toContain('No fresh frame')
     expect(byId('stereo-overlay-detail').text()).toContain('4.2 s old')
     expect(byId('stereo-state').text()).toBe('Active, but no fresh frame')
-    expect(byId('stereo-brightness').text()).toContain('not measured')
+    expect(byId('stereo-coverage').text()).toContain('not measured')
+  })
+
+  it('says when the camera service cannot make the depth view, and offers the two eyes instead', async () => {
+    await mountCard(
+      status({ depth: depth({ available: false, error: 'OpenCV is not available to compute depth' }) })
+    )
+    expect(has('stereo-image')).toBe(false) // a stream that would only be refused is not asked for
+    expect(byId('stereo-badge').text()).toBe('NO DEPTH')
+    expect(byId('stereo-overlay').text()).toContain('Depth view unavailable')
+    expect(byId('stereo-overlay-detail').text()).toContain('OpenCV is not available')
+    expect(byId('stereo-state').text()).toBe('Active')
+
+    await byId('stereo-raw-view').trigger('click')
+    expect((byId('stereo-eye-both').element as HTMLInputElement).checked).toBe(true)
+    expect(byId('stereo-image').attributes('src')).toContain('eye=both')
+  })
+
+  it('names the update when the camera service predates the depth view', async () => {
+    await mountCard(status({ depth: undefined }))
+    expect(byId('stereo-overlay').text()).toContain('Depth view unavailable')
+    expect(byId('stereo-overlay-detail').text()).toContain('update that adds it')
+    expect(has('stereo-image')).toBe(false)
   })
 
   it('says the status cannot be read when the backend does not answer, and can ask again', async () => {

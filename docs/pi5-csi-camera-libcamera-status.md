@@ -185,5 +185,6 @@ picamera2 release) and rebuild against that tag, not blindly against `main`.
 that opens a camera: it also reads the USB stereo camera, whose left eye the
 Hailo detector analyses (2026-12-07). The backend embeds a camera service
 only under SIM_MODE, and reads the stereo camera over the camera socket
-(`stereo_status`, `get_stereo_frame`). The CSI stream is what the Libre
-Alta's NPU detector fetches.
+(`stereo_status`, `get_stereo_frame`, and `get_stereo_depth` for the
+dashboard's depth view, `docs/stereo-depth.md`). The CSI stream is what the
+Libre Alta's NPU detector fetches.

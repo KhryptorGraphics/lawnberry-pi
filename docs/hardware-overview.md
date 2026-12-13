@@ -408,10 +408,15 @@ The settings service provides profile-based configuration management:
 - Frame rate: Up to 60fps
 
 **Key Responsibilities**:
-- Stereo depth computation
-- Obstacle distance estimation
-- 3D scene understanding
+- Left eye feeds the Hailo detector (`docs/ai-architecture.md`)
+- Relative depth view for the operator: a colourised disparity map of the unrectified eyes
+  (`docs/stereo-depth.md`). It is not metric: there is no calibration, so no obstacle distance
+  is produced from it
 - Training data collection
+
+**Picture controls**: the camera keeps its UVC gain, gamma, sharpness and exposure settings until it
+loses power. `camera.stereo.controls` in `config/hardware.yaml` is written to it each time the camera
+service opens it, so the picture does not inherit an earlier session's extremes.
 
 ### Pi Camera 2 (IMX219)
 **Function**: High-resolution RGB imaging for lawn analysis

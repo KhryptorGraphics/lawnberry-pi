@@ -40,7 +40,8 @@ There are no schedule, GPS-policy or coverage-plan routes.
 | mission_service | 311 | mission lifecycle; start and resume refusals; `halt_for_estop` |
 | tractor_service | 791 | drivers/actuators/{pca9685_driver,tractor_actuators}; interlock list, press-and-hold starter, safing (+ on_change hook → capture) |
 | controller_link_service (+ controller_peer, controller_link_config, controller_link_report) | 419 / 273 / 39 / 194 | UDP heartbeat with the peer controller; observe-only; reads config/controllers.yaml |
-| camera_stream_service | 1313 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload) |
+| camera_stream_service | 1965 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload); owns the stereo camera and its on-demand depth view (`get_stereo_depth`) |
+| stereo_depth | 243 | the colourised disparity map of a stereo pair (OpenCV StereoSGBM, imported lazily); used only by camera_stream_service |
 | ai_inference_service | 608 | drivers/ai/hailo_driver (HailoRT 4.24, hailo8l HEFs) |
 | capture_service + capture_integrity | 470 / 78 | gps/imu/commands/camera JSONL sessions, integrity gate |
 | thor_link_service | 172 | Pi↔Thor UDP protocol (models/thor_link.py); not yet wired into main.py |
