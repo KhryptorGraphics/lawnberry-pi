@@ -325,7 +325,13 @@ def _parts(body: bytes) -> list[bytes]:
         head_end = body.index(b"\r\n\r\n", start)
         head = body[start:head_end].decode()
         assert "Content-Type: image/jpeg" in head
-        length = int(head.split("Content-Length: ")[1])
+        # Parsed by name: a part may carry more headers than these (the Pi Camera's parts add
+        # X-Frame-Id and X-Frame-Mono-Ms after Content-Length).
+        length = next(
+            int(line.split(":", 1)[1])
+            for line in head.split("\r\n")
+            if line.lower().startswith("content-length:")
+        )
         parts.append(body[head_end + 4 : head_end + 4 + length])
         at = head_end + 4 + length
     return parts
@@ -419,7 +425,7 @@ async def test_a_frame_already_sent_is_not_sent_again(service):
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert await parts.__anext__() == camera._mjpeg_part(first[1])
+    assert _parts(await parts.__anext__()) == [first[1]]
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(parts.__anext__(), timeout=0.4)
     await parts.aclose()
@@ -441,7 +447,7 @@ async def test_a_stream_whose_camera_stops_backs_off_and_then_ends(service, quic
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert await parts.__anext__() == camera._mjpeg_part(first[1])
+    assert _parts(await parts.__anext__()) == [first[1]]
     service.refusal = STALE
     asked = len(service.calls)
     loop = asyncio.get_running_loop()
@@ -465,7 +471,7 @@ async def test_a_stream_resumes_when_the_camera_delivers_again(service, quick_ba
     await asyncio.sleep(0.2)
     assert not pending.done()  # held open while the camera is down
     service.refusal = None
-    assert await asyncio.wait_for(pending, timeout=2) == camera._mjpeg_part(_jpeg(RED))
+    assert _parts(await asyncio.wait_for(pending, timeout=2)) == [_jpeg(RED)]
     await parts.aclose()
     assert camera._stereo_streams.active == 0
 
@@ -607,7 +613,7 @@ async def test_a_depth_map_already_sent_is_not_sent_again(service):
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("depth", 70)
     parts = camera._stereo_parts(first, "depth", 70, 5.0, lease)
-    assert await parts.__anext__() == camera._mjpeg_part(first[1])
+    assert _parts(await parts.__anext__()) == [first[1]]
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(parts.__anext__(), timeout=0.6)
     await parts.aclose()
