@@ -87,7 +87,11 @@ async function openVision(page, variant) {
   await expect(page.locator("nav.tabs")).toBeVisible();
   await page.goto(page.url().replace(/#.*$/, "") + "#/vision");
   await expect(page.locator("#main")).toContainText("USB stereo camera");
-  return page.locator(".stereo-eye");
+  // The depth map is the default picture, so a test about the two eyes has to ask for them first;
+  // the pair is a separate element tree, which also keeps the depth image out of the frame count.
+  const showEyes = page.getByRole("button", { name: /show the two eyes/i });
+  if (await showEyes.count()) await showEyes.click();
+  return page.locator(".stereo-pair .stereo-eye");
 }
 
 const frames = (eyes) => eyes.locator(".frame img");

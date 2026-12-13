@@ -705,7 +705,10 @@ export function visionView() {
     if (!paused && !document.hidden && shell.el.isConnected) loadFrame();
     else if (!shell.el.isConnected) clearInterval(frameTimer);
   }, FRAME_EVERY_MS);
-  for (const eye of EYES) eyeNote(eye, "Waiting for the first frame…");
+  // Only the view being fetched can be waiting: in depth mode the two eyes are hidden and never
+  // requested, so an unconditional "waiting" line would sit there forever and tell the operator
+  // nothing true.
+  if (stereoView === "eyes") for (const eye of EYES) eyeNote(eye, "Waiting for the first frame…");
   loadStereo();
   stereoTimer = setInterval(() => {
     if (!stereoPaused && !document.hidden && shell.el.isConnected) loadStereo();
