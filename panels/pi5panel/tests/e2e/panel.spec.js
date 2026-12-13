@@ -117,6 +117,22 @@ test("the stereo camera shows both eyes with their state, age and brightness", a
   expect(problems).toEqual([]);
 });
 
+test("the Vision tab opens on the depth map, with its key, and the eyes hidden", async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page);
+  await page.goto("/#/vision");
+  await expect(page.locator("#main")).toContainText("USB stereo camera");
+  const depth = page.locator(".stereo-depth");
+  await expect(depth).toBeVisible();
+  // The depth picture is the default: one image in its frame, its key readable, the pair hidden.
+  // This is the behaviour the toggle and the eye tests depend on, so it is worth pinning directly.
+  await expect(depth.locator(".frame img")).toHaveCount(1, { timeout: 15_000 });
+  await expect(depth.locator(".depth-key")).toBeVisible();
+  await expect(page.locator(".stereo-pair")).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+
 test.describe("the stereo camera's other states", () => {
   test.skip(!!process.env.PI5PANEL_URL, "needs the development servers");
 

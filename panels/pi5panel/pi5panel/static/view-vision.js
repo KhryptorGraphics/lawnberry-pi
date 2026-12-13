@@ -515,6 +515,9 @@ export function visionView() {
     depthFigure.hidden = next !== "depth";
     stereoToggle.lastChild.textContent = next === "depth" ? "Show the two eyes" : "Show depth";
     stereoNote.textContent = "";
+    // Switching to the eyes starts a fetch for them, so say so until it answers - the same hint the
+    // mount path gives, now only when the eyes are the view actually being loaded.
+    if (next === "eyes") for (const eye of EYES) eyeNote(eye, "Waiting for the first frame…");
     loadStereo();
   }
 
