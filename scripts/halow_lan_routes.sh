@@ -11,9 +11,10 @@
 # from the lease leaves by HaLow. Traffic from the WiFi address is left alone;
 # halow-wifi-failover.sh moves that once the WiFi is dead.
 #
-# Behind a NAT AP (the Orange Pi, 192.168.50.0/24; halow0 = 192.168.50.20 in station mode) the LAN
-# is reached through the AP, which NATs onto it: there it keeps 192.168.1.0/24 and 192.168.1.1
-# via 192.168.50.1 at metric 500, ahead of the WiFi.
+# Behind a NAT AP (the Orange Pi before its relay, 192.168.50.0/24; retired) the LAN was reached
+# through the AP, which NATed onto it: while halow0 holds 192.168.50.20 this keeps 192.168.1.0/24
+# and 192.168.1.1 via 192.168.50.1 at metric 500, ahead of the WiFi. Behind the relaying access
+# points that address never appears, so that branch does nothing.
 #
 # halow-lan-routes.timer runs this every 5 s: the lease is dynamic, the kernel flushes routes when
 # the HaLow link or its address goes, and systemd-networkd removes foreign rules when it starts.

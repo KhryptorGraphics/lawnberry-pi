@@ -1601,3 +1601,25 @@ Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft P
 CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
 shape as PR #75.
 
+## 2026-12-13 17:00 UTC - HaLow topology: two access points, the Orange Pi re-addressed
+
+- Read back on the boards: the Orange Pi 4 Pro is at `192.168.1.36` (was `.61`) and its access
+  point `orangepi4pro-halow0` carries the Pi 5 (`halow0` lease `192.168.1.197`); the Pi Zero 2 W
+  (`192.168.1.16`) runs `pizero-halow`, which carries the Libre Alta (lease `192.168.1.93`). The
+  Alta's deployed `halow-watchdog` probes `192.168.1.16`. The Orange Pi's channel was changed in
+  the panel since 2026-12-07 (its driver now reports 5180 MHz).
+- The repo follows: the Orange Pi's address in comments, `spec/hardware.yaml` (a second access
+  point entry), the Pi 5 routing template and the docs; the Alta's files point at its own access
+  point (`halow-watchdog` is again a verbatim copy of the board's, `halow-routing.alta`,
+  `settings.example.json`). No behaviour of the backend or the deployed boards changed.
+- `scripts/halow_lan_routes.sh` keeps its NAT branch, which only acts while a station holds
+  `192.168.50.20` (the retired NAT access point); its comment now says so. The first version of
+  PR #75 repointed that branch at the Pi 5's dynamic lease and the Orange Pi as a gateway; that
+  was dropped, because the relay needs no gateway route and the lease moves.
+- PR #75 was rebuilt on `main` after #76: its trainer half had landed byte-identical through #76,
+  and its HaLow peer change is on `main` in fuller form (`PEER_NOT_CONFIGURED`, tests included).
+- Not verified: which HaLow card each access point carries today (the hats moved between the
+  boards on 2026-12-07/08); the `spec/hardware.yaml` radio fields are the last records.
+- Separately, no repo change: an eero router broadcasting `Binky` with the house passphrase handed
+  out `192.168.4.0/24` leases (the Alta's Wi-Fi held `192.168.4.84`). The owner unplugged it on
+  2026-12-13; the Alta's Wi-Fi moved back to the house router (lease from `192.168.1.1`).

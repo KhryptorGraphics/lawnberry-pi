@@ -26,8 +26,23 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
   - {acme-renew,cert-renewal,backup} timers
   - Never restart the backend remotely: doing so has taken HaLow down.
 
-## HaLow network (Orange Pi 4 Pro)
-- **Current (2026-12-07):** the Orange Pi 4 Pro is the access point (`hostapd_s1g`, SSID
+## HaLow network: two access points (read back 2026-12-13)
+- **Current (2026-12-13):** two access points, each bridged into the house LAN by its relay. The
+  Orange Pi 4 Pro (`192.168.1.36`, re-addressed from `.61`; SSID `orangepi4pro-halow0`) carries
+  the Pi 5 (`halow0`, lease `192.168.1.197`); the Pi Zero 2 W (`192.168.1.16`, SSID `pizero-halow`)
+  carries the Libre Alta (`halow0`, lease `192.168.1.93`). The Pi 5 probes
+  `HALOW_PEER_ADDR=192.168.1.36` with `HALOW_EXPECTED_SSID=orangepi4pro-halow0`; the Alta's
+  `halow-watchdog` probes `192.168.1.16` (`HALOW_PROBE_HOSTS`). Records: `docs/halow-topology.md`,
+  `hardware/halow/orange-pi/ap/`, `systemd/halow-pi5/`, `hardware/halow/alta-pi/`; the Zero's
+  access point files are in PR #59.
+- **Co-location (2026-12-11, PR #75 notes):** two 26 dBm S1G access points within a few metres
+  desense each other; the serving link still passed 250/250 pings (Pi 5 on the Orange Pi access
+  point: both up 18.9 ms average and 27.1 % RX FCS under load; Pi Zero access point stopped
+  25.2 ms and 19.9 % FCS). Loss did not move, the FCS rate did. Deploy the basestations apart or
+  lower one's power before relying on both radios at range. A station's bound ping reached its own
+  access point's address and not the other's (`192.168.1.16` from the Orange Pi's station: 100 %
+  loss); the cause is not established.
+- **2026-12-07 (superseded):** the Orange Pi 4 Pro is the access point (`hostapd_s1g`, SSID
   `orangepi4pro-halow0`, S1G operating class 71, channel 28, WPA3-SAE) bridged into the house LAN
   as `br-ap`; the Pi 5 and the Libre Alta are its stations, each holding one house-LAN lease on
   `halow0`. The Pi Zero 2 W access point is retired. Records: `hardware/halow/orange-pi/ap/`,
@@ -108,7 +123,7 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
 - **Client watch (`halow-client-watch.timer`, 60 s):** records when the Pi's station disappears (`client-watch.log`, `client-watch.lastseen`) and repairs two AP-side failures: a mute association (station present but neither ICMP nor ARP answered) is deauthenticated after 3 checks, cooldown 10 min; zero stations for 3 checks restarts `halow-ap.service`, cooldown 30 min. Both stop once the client has been gone for 2 h, and neither reloads `morse`. A powered-off Pi is not fixed by either; that needs a cold power cycle.
 - **/var/log is a 47 MB zram:** atop/sysstat are pruned by the date in the file name (`halow-log-prune.timer`), and the journal is capped at 8 MB. A full /var/log floods dmesg and destroys driver evidence.
 - **Shed Pi 5:** HaLow is its only working link. On the Pi 5, `halow-lan-routes.timer` routes 192.168.1.0/24 via HaLow. Pressing Apply/Rollback in `wifi-halow-admin` (`:1337`) reloads networkd and restarts halow0, briefly cutting the Pi off.
-- **Thor:** reaches 192.168.50.0/24 only through the route `192.168.50.0/24 via 192.168.1.140` in NetworkManager "Wired connection 2". Docker's unused `app-network` (192.168.48.0/20) overlaps it. Other LAN hosts use `ssh -J orangepi@192.168.1.140` or `192.168.1.140:2222` / `:1337`.
+- **Thor (2026-12-13):** `192.168.1.64` and `192.168.1.68` on the house LAN. The Pi 5 reaches `192.168.1.64` over HaLow (`192.168.1.64 dev halow0`, metric 50, in the main table and in table 915). NetworkManager "Wired connection 2" still lists `192.168.50.0/24 via 192.168.1.140` from the retired NAT access point; the kernel holds no such route. Before the relay, the Thor reached 192.168.50.0/24 only through that route (Docker's unused `app-network`, 192.168.48.0/20, overlaps it) and other LAN hosts used `ssh -J orangepi@192.168.1.140` or `192.168.1.140:2222` / `:1337`.
 
 ## HaLow station on the Libre Alta (192.168.1.x, DHCP — read the address at runtime)
 - **Notes of record and patch sources:** `hardware/halow/alta-pi/README.md` (repo) and `~/halow/alta/` on the board. The `morse` module and the patched `spi-meson-spicc-fast` driver are built from `hardware/halow/alta-pi/`; `install.sh` rebuilds and installs both, then a **cold power cycle** is required.

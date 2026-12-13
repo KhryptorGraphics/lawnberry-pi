@@ -261,9 +261,10 @@ covered only by the peer controller's heartbeat. Nothing has been built or valid
 - Automatic reconnection and fallback
 - Range: 100+ meters from access point
 
-**Wi-Fi HaLow**: the Orange Pi 4 Pro is the HaLow access point (SSID `orangepi4pro-halow0`,
-`192.168.1.61`, bridged into the house LAN). The Pi 5 and the Libre Alta are its two stations and
-each report their own link. The Pi Zero 2 W access point is retired. The Pi 5 and the Alta are also
+**Wi-Fi HaLow**: two access points, each bridged into the house LAN (read back 2026-12-13): the
+Orange Pi 4 Pro (SSID `orangepi4pro-halow0`, `192.168.1.36`) carries the Pi 5, and the Pi Zero 2 W
+(SSID `pizero-halow`, `192.168.1.16`) carries the Libre Alta. Each station reports its own link
+(`docs/halow-topology.md`). The Pi Zero's OpenMANET access point (`giggahalow`) is retired. The Pi 5 and the Alta are also
 joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30).
 
 ### Wired Interfaces
