@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +48,8 @@ from ..models.camera_stream import (
     StreamQuality,
     StreamStatistics,
 )
+from .stereo_depth import DEFAULT_SETTINGS as DEPTH_SETTINGS
+from .stereo_depth import DepthResult, DepthUnavailable, StereoDepth
 
 # Try to import camera libraries with fallbacks for SIM_MODE
 
@@ -328,6 +331,14 @@ class CameraStreamService:
         self._stereo_sequence = 0
         # One worker: opening, reading and releasing the camera never overlap.
         self._stereo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stereo")
+        # The depth view (``get_stereo_depth``): computed only when a viewer asks, on a worker of
+        # its own so a match never delays a camera read, and shared by every viewer.
+        self._depth_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stereo-depth")
+        self._depth_lock = asyncio.Lock()
+        self._depth_engine: StereoDepth | None = None
+        self._depth_cache: _DepthFrame | None = None
+        self._depth_sequence = 0
+        self._depth_error: str | None = None
 
         # Frame storage
         #: Per-device V4L2 ranges, read once: they do not change while the camera runs.
@@ -1126,6 +1137,10 @@ class CameraStreamService:
 
         elif command == "get_stereo_frame":
             return await self._get_stereo_frame(message.get("eyes"), message.get("quality"))
+
+        elif command == "get_stereo_depth":
+            return await self._get_stereo_depth(message.get("quality"))
+
         elif command == "vla_status":
             return {"status": "success", "data": self._vla_status()}
 
@@ -1827,6 +1842,12 @@ class CameraStreamService:
     # A stereo frame older than this is not served by ``get_stereo_frame`` (30 fps hardware
     # delivers one every 33 ms; the simulation, one a second).
     STEREO_MAX_FRAME_AGE_S = 2.0
+    # The depth view is matched at most this often, however many viewers ask: a request inside
+    # the period is answered with the frame already computed (the Pi's CPU budget; the router
+    # clamps a depth stream to the same rate).
+    STEREO_DEPTH_MAX_FPS = 5.0
+    # ``stereo_status`` reports a depth frame's coverage only while it is this recent (s).
+    STEREO_DEPTH_STATUS_S = 5.0
 
     @staticmethod
     def _stereo_hardware_config() -> dict[str, Any] | None:
@@ -1959,6 +1980,7 @@ class CameraStreamService:
     def _stereo_status(self) -> dict[str, Any]:
         """The stereo camera as this service sees it; sizes are of the newest pair."""
         pair = self._stereo_frame
+        driver = self._stereo_driver
         return {
             "state": self._stereo_state,
             "error": self._stereo_error,
@@ -1970,6 +1992,121 @@ class CameraStreamService:
             "last_frame_age_s": (
                 round(time.time() - pair.timestamp, 3) if pair is not None else None
             ),
+            # What the picture controls were set to when the camera was opened: ``applied``
+            # (value the camera holds) and ``failed`` (why not); None when none are configured.
+            "controls": getattr(driver, "control_report", None),
+            "depth": self._depth_status(pair),
+        }
+
+    def _depth_status(self, pair: Any) -> dict[str, Any]:
+        """The depth view's state: whether it can be computed, its size, and how well the
+        newest frame matched (``valid_fraction``; None while none is recent)."""
+        error = (
+            self._depth_error if OPENCV_AVAILABLE else "OpenCV is not available to compute depth"
+        )
+        work_w = DEPTH_SETTINGS.work_width
+        width = height = None
+        if pair is not None:
+            eye_h, eye_w = pair.left.shape[:2]
+            width = min(work_w, int(eye_w))
+            height = max(1, round(eye_h * width / eye_w))
+        cache = self._depth_cache
+        recent = (
+            cache is not None and time.time() - cache.computed_wall < self.STEREO_DEPTH_STATUS_S
+        )
+        return {
+            # Whether depth can be asked for at all; ``error`` is the last failure to compute it.
+            "available": OPENCV_AVAILABLE,
+            "error": error,
+            "max_fps": self.STEREO_DEPTH_MAX_FPS,
+            "width": width,
+            "height": height,
+            "num_disparities": DEPTH_SETTINGS.num_disparities,
+            # Unrectified, uncalibrated: a relative view, never metres (stereo_depth.py).
+            "rectified": False,
+            "valid_fraction": round(cache.result.valid_fraction, 4) if recent else None,
+        }
+
+    async def _get_stereo_depth(self, quality: Any) -> dict[str, Any]:
+        """The newest stereo pair as a colourised disparity map: one base64 JPEG.
+
+        Matched only on request, at most ``STEREO_DEPTH_MAX_FPS`` times a second whoever asks
+        (a request inside the period, or for a pair already matched, gets the frame already
+        made), on a worker of its own. It refuses what ``get_stereo_frame`` refuses: no pair
+        yet, a camera that is not delivering, a pair older than ``STEREO_MAX_FRAME_AGE_S``.
+        """
+        if quality is None:
+            quality = 70
+        if isinstance(quality, bool) or not isinstance(quality, int) or not 10 <= quality <= 95:
+            return {"status": "error", "error": "quality must be an integer from 10 to 95"}
+        pair = self._stereo_frame
+        if pair is None:
+            reason = self._stereo_error or f"stereo camera {self._stereo_state}"
+            return {"status": "error", "error": f"No stereo frame yet ({reason})"}
+        age_s = time.time() - pair.timestamp
+        if self._stereo_state != "active" or age_s > self.STEREO_MAX_FRAME_AGE_S:
+            reason = self._stereo_error or f"stereo camera {self._stereo_state}"
+            return {
+                "status": "error",
+                "error": f"The newest stereo frame is {age_s:.1f} s old ({reason})",
+            }
+        if not OPENCV_AVAILABLE:
+            return {"status": "error", "error": "OpenCV is unavailable to compute depth"}
+        loop = asyncio.get_running_loop()
+        try:
+            async with self._depth_lock:
+                cache = self._depth_cache
+                key = (pair.frame_id, pair.timestamp)
+                reusable = cache is not None and (
+                    cache.source_key == key
+                    or time.monotonic() - cache.computed_at < 1.0 / self.STEREO_DEPTH_MAX_FPS
+                )
+                if not reusable:
+                    if self._depth_engine is None:
+                        self._depth_engine = StereoDepth(DEPTH_SETTINGS)
+                    result = await loop.run_in_executor(
+                        self._depth_executor, self._depth_engine.compute, pair.left, pair.right
+                    )
+                    self._depth_sequence += 1
+                    cache = _DepthFrame(
+                        sequence=self._depth_sequence,
+                        source_key=key,
+                        source_timestamp=pair.timestamp,
+                        source_frame_id=pair.frame_id,
+                        computed_at=time.monotonic(),
+                        computed_wall=time.time(),
+                        result=result,
+                    )
+                    self._depth_cache = cache
+                    self._depth_error = None
+                if cache.jpeg is None or cache.jpeg_quality != quality:
+                    cache.jpeg = await loop.run_in_executor(
+                        self._depth_executor, _encode_depth, cache.result, quality
+                    )
+                    cache.jpeg_quality = quality
+        except DepthUnavailable as exc:
+            self._depth_error = str(exc)
+            return {"status": "error", "error": str(exc)}
+        except Exception as exc:
+            self._depth_error = f"Stereo depth failed: {exc}"
+            logger.warning("Stereo depth: %s", exc)
+            return {"status": "error", "error": self._depth_error}
+        result = cache.result
+        return {
+            "status": "success",
+            "data": {
+                "frame_id": f"depth_{cache.sequence:06d}",
+                "source_frame_id": cache.source_frame_id,
+                "timestamp": datetime.fromtimestamp(cache.source_timestamp, UTC).isoformat(),
+                "age_s": round(time.time() - cache.source_timestamp, 3),
+                "depth": base64.b64encode(cache.jpeg).decode("ascii"),
+                "width": result.width,
+                "height": result.height,
+                "num_disparities": result.num_disparities,
+                "valid_fraction": round(result.valid_fraction, 4),
+                "compute_ms": round(result.compute_ms, 1),
+                "rectified": False,
+            },
         }
 
     async def _get_stereo_frame(self, eyes: Any, quality: Any) -> dict[str, Any]:
@@ -2372,6 +2509,7 @@ class CameraStreamService:
         self.executor.shutdown(wait=True)
         self._ai_executor.shutdown(wait=True)
         self._stereo_executor.shutdown(wait=True)
+        self._depth_executor.shutdown(wait=True)
 
         logger.info("Camera service shutdown complete")
 
@@ -2384,6 +2522,30 @@ def _open_stereo(driver: Any) -> None:
 
 def _close_stereo_driver(driver: Any) -> None:
     asyncio.run(driver.stop())
+
+
+@dataclass
+class _DepthFrame:
+    """The depth map made most recently, and the pair it was made from."""
+
+    sequence: int
+    source_key: tuple[Any, float]  # (frame_id, timestamp) of the pair: names it, even after a
+    # camera reopen restarts the frame counter
+    source_timestamp: float  # wall clock, when the pair was captured
+    source_frame_id: Any
+    computed_at: float  # monotonic, for the rate cap
+    computed_wall: float  # wall clock, for the status
+    result: DepthResult
+    jpeg: bytes | None = None
+    jpeg_quality: int | None = None
+
+
+def _encode_depth(result: DepthResult, quality: int) -> bytes:
+    """JPEG of a depth map (on the depth worker)."""
+    ok, buffer = cv2.imencode(".jpg", result.image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise RuntimeError("JPEG encoding of the depth map failed")
+    return buffer.tobytes()
 
 
 def _encode_eyes(pair: Any, eyes: tuple[str, ...], quality: int) -> dict[str, str]:

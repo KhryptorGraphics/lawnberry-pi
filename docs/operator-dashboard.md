@@ -137,17 +137,28 @@ Two cameras, two cards, each saying which detector reads it:
 | Card | Camera | Read by | Source |
 |---|---|---|---|
 | Pi Camera v2 feed (`CameraFeedCard`, `composables/useCameraFeed.ts`) | Pi Camera v2 (CSI) | the Alta's NPU detector (`alta-npu-detections.md`) | `GET /api/v2/camera/stream.mjpeg`, snapshots from `/frame` when the stream fails |
-| Stereo camera (`StereoCameraCard`, `composables/useStereoFeed.ts`) | USB stereo camera (ELP, 2560x960 side by side, 1280x960 per eye) | the Hailo detector (its left eye) | `GET /api/v2/camera/stereo/*` |
+| Stereo camera (`StereoCameraCard`, `composables/useStereoFeed.ts`) | USB stereo camera (ELP, 2560x960 side by side, 1280x960 per eye) | the Hailo detector (its left eye); nothing reads the depth map, it is a view for the operator | `GET /api/v2/camera/stereo/*` |
 
 The camera service (`lawnberry-camera.service`) alone opens both cameras; the backend relays them
 over its Unix socket.
 
-**Stereo camera card.** A Left / Right / Both choice (native radio buttons: arrow keys move
-between them), the live picture, and a facts block.
+**Stereo camera card.** A **Depth** / Left / Right / Both choice (native radio buttons: arrow keys
+move between them), the live picture, and a facts block. The card opens on **Depth**, a colour map
+of how far apart the two eyes see each spot (red close, blue far, black no match), with a key and a
+note under it that it is relative, not metres: the eyes are not calibrated or rectified
+(`docs/stereo-depth.md`). Left, Right and Both are the raw eyes.
 
 - **State** is the camera service's own: `Active`, `Failed: <its error>`, `Disabled: <why>`,
   `Camera service not running`, or `Active, but no fresh frame`. **Frame age**, **Resolution**
-  (`2560×960 (1280×960 per eye)`) and the **Brightness** (0-255) of the picture on screen follow.
+  (`2560×960 (1280×960 per eye)`) and, for the raw eyes, the **Brightness** (0-255) of the picture
+  on screen follow; for Depth the fact is **Depth matched**, the share of the map that found a
+  match.
+- **Depth is computed only for a viewer**: the card asks for the depth stream (5 maps/s at most;
+  the camera service caps it however many pages ask) only while the camera delivers, the service
+  says the depth view is available, and the tab is visible. A hidden tab closes the stream and the
+  matching stops; showing the tab asks again.
+- **Depth view unavailable** (badge `NO DEPTH`): the camera service cannot make it (it lacks OpenCV,
+  or predates the depth view). The card says why and offers **Show the two eyes**.
 - **The stream is asked for only while the camera delivers**: the service says `active` and its
   newest frame is at most 2 s old (the service refuses older ones). Status is read every 2 s. When
   frames stop, the picture is removed, not left frozen, and the card says how old the newest frame
@@ -159,7 +170,9 @@ between them), the live picture, and a facts block.
 - **Brightness** is measured in the browser once a second: each eye of the displayed picture is
   drawn down to 32x24 on a canvas and its mean luma (Rec. 709) is shown, `left 2.6 · right 3.1`
   for both eyes. When every eye shown is under 8 of 255 the card says **Dark scene**: the camera
-  is delivering and the room is dark, which is not a fault (the Pi's room at night read 2.6).
+  is delivering and the room is dark, which is not a fault (the Pi's room at night read 2.6). The
+  depth map is never called dark: its own brightness says nothing about the room (a dark room shows
+  as black, "no match", with a low `Depth matched`).
 - Works at 390 px and 1280 px, in both themes (design tokens only), and by keyboard.
 
 Routes (`backend/src/api/routers/camera.py`; no authentication, like the Pi Camera's `/frame` and
@@ -167,9 +180,9 @@ Routes (`backend/src/api/routers/camera.py`; no authentication, like the Pi Came
 
 | Route | Answer |
 |---|---|
-| `GET /api/v2/camera/stereo/status` | The camera service's `stereo_status` as `{"status": "success", "data": {state, error, device_path, frame_count, width, height, eye_width, last_frame_age_s}}`; `{"status": "unavailable", "available": false, "detail": ...}` when its socket is absent (a state, as with `/status`). |
-| `GET /api/v2/camera/stereo/frame?eye=left\|right&quality=` | `image/jpeg` of the newest frame of one eye, relayed as the service encoded it. `quality` 10-95 (default 85); `eye` default `left`. Headers `X-Frame-Age-S`, `X-Frame-Id`, `Cache-Control: no-store`. 400 for another `eye` or a `quality` outside 10-95; 503 `{"status": "error", "reason": ...}` when there is no fresh frame (none yet, older than 2 s, camera failed or disabled) or the service is not running (`"unavailable": true`). |
-| `GET /api/v2/camera/stereo/stream.mjpeg?eye=left\|right\|both&fps=&quality=` | `multipart/x-mixed-replace`, one JPEG per part, the newest pair, never one already sent. `fps` default 10, clamped to 1-15. `quality` 10-95 (default 70). `both` is the left eye beside the right in ONE JPEG per part, each eye decoded at half size (1280x480 from 1280x960 eyes). Same 400 and 503 as `/frame`, decided before the stream starts, so an `<img>` fails visibly; 503 also when 4 streams are already served. When the camera stops delivering while the stream runs, it asks again after 0.5 s, doubling to 2 s (it neither spins nor drops the connection), and ends after 30 s without a frame. It stops when the client goes. |
+| `GET /api/v2/camera/stereo/status` | The camera service's `stereo_status` as `{"status": "success", "data": {state, error, device_path, frame_count, width, height, eye_width, last_frame_age_s, controls, depth}}`; `controls` is what was written to the camera's picture controls when it was opened (`{applied, failed}`, or null) and `depth` is `{available, error, max_fps, width, height, num_disparities, rectified, valid_fraction}`; `{"status": "unavailable", "available": false, "detail": ...}` when its socket is absent (a state, as with `/status`). |
+| `GET /api/v2/camera/stereo/frame?eye=left\|right\|depth&quality=` | `image/jpeg` of the newest frame of one eye, relayed as the service encoded it, or (`depth`) of the colourised disparity map of the newest pair. `quality` 10-95 (default 85); `eye` default `left`. Headers `X-Frame-Age-S`, `X-Frame-Id`, `Cache-Control: no-store`; for `depth` also `X-Depth-Valid-Fraction`. 400 for another `eye` or a `quality` outside 10-95; 503 `{"status": "error", "reason": ...}` when there is no fresh frame (none yet, older than 2 s, camera failed or disabled), the depth map cannot be made (no OpenCV) or the service is not running (`"unavailable": true`). |
+| `GET /api/v2/camera/stereo/stream.mjpeg?eye=left\|right\|both\|depth&fps=&quality=` | `multipart/x-mixed-replace`, one JPEG per part, the newest pair, never one already sent. `fps` default 10, clamped to 1-15 (`depth`: default 5, clamped to 1-5). `quality` 10-95 (default 70). `both` is the left eye beside the right in ONE JPEG per part, each eye decoded at half size (1280x480 from 1280x960 eyes). `depth` is the disparity map (480x360), matched by the camera service only while a stream asks for it. Same 400 and 503 as `/frame`, decided before the stream starts, so an `<img>` fails visibly; 503 also when 4 streams are already served. When the camera stops delivering while the stream runs, it asks again after 0.5 s, doubling to 2 s (it neither spins nor drops the connection), and ends after 30 s without a frame. It stops when the client goes. |
 
 Rate limits (`middleware/rate_limiting.py`): status and frame 12/s burst 36 per client, like the
 other camera polls; the stream 2/s burst 10 (unlike the Pi Camera's, it is not exempt: it re-encodes

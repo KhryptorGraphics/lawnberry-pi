@@ -202,6 +202,31 @@ async def get_stereo_jpegs(
     return data
 
 
+async def get_stereo_depth(quality: int = 70) -> dict[str, Any]:
+    """The newest stereo pair as the camera service's colourised disparity map.
+
+    ``frame_id`` (a new one for each map the service computes), ``source_frame_id``,
+    ``timestamp``, ``age_s`` (of the pair it was made from), ``width``/``height``,
+    ``num_disparities``, ``valid_fraction`` (share of pixels that matched) and ``depth`` as JPEG
+    ``bytes``. The service computes it only when asked and at most a few times a second, so a
+    viewer pulling faster than that is handed the same ``frame_id`` again. Raises
+    ``CameraServiceError`` with the service's reason when there is no fresh pair (or OpenCV is
+    missing there) and ``CameraServiceUnavailable`` when its socket is absent.
+    """
+    import base64
+    import binascii
+
+    data = _data(await send_command("get_stereo_depth", quality=quality))
+    encoded = data.get("depth")
+    if not isinstance(encoded, str):
+        raise CameraServiceError("the camera service sent no depth map")
+    try:
+        data["depth"] = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise CameraServiceError(f"the depth map is not base64: {exc}") from exc
+    return data
+
+
 async def get_stereo_frame(
     eyes: tuple[str, ...] = ("left", "right"), quality: int = 85
 ) -> dict[str, Any]:

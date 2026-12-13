@@ -68,7 +68,8 @@ camera:
     width: 1920
     height: 1080
     framerate: 30
-  # Stereo image pair; metric depth needs calibration data and is not produced yet.
+  # Stereo image pair. The dashboard's depth view is a relative disparity map of the unrectified
+  # eyes: there is no calibration here, so metric depth is not produced (docs/stereo-depth.md).
   stereo:
     enabled: true
     type: usb-stereo     # usb-stereo | simulated
@@ -76,6 +77,22 @@ camera:
     width: 2560          # Combined stereo width
     height: 960
     framerate: 30
+    # UVC picture controls the camera service writes whenever it opens the camera. The camera keeps
+    # whatever it was last given until it loses power, so without this the picture is whatever an
+    # earlier session left: gain 8, gamma 300 and sharpness 50 gave the grainy, crushed
+    # black-and-white picture of 2026-12-12. These are the camera's own declared defaults
+    # (`v4l2-ctl --list-ctrls`, 2026-12-12), with automatic exposure (3) on. Names are V4L2's.
+    controls:
+      auto_exposure: 3
+      white_balance_automatic: 1
+      gain: 1
+      gamma: 100
+      sharpness: 2
+      contrast: 0
+      saturation: 64
+      brightness: 0
+      hue: 0
+      backlight_compensation: 1
 
 # Flat alternatives (uncomment to use):
 # gps_type: zed-f9p-usb

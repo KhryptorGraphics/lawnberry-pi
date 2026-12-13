@@ -1460,3 +1460,38 @@ the L76K at 9600 baud read at 115200).
   the suspect. RTK on jumper A is solved separately.
 - Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
 
+
+## 2026-12-12 - the stereo card opens on a depth view; the camera's picture controls are set on every open
+
+- Report: the bottom camera card showed live stereo video that looked grainy and black and white, and
+  should show depth. Both are addressed in the Tractor page's `StereoCameraCard`.
+- **The grain was not a decode defect.** The camera offers only `MJPG` (`v4l2-ctl --list-formats-ext`),
+  OpenCV decodes it to BGR, nothing on the stereo path converts to grey, and the eyes are split at the
+  exact middle. The sensor is colour (frames from the Pi hold strongly red pixels). What the Pi's
+  camera held on 2026-12-12, read-only with `v4l2-ctl --list-ctrls`: gain 8 (max, default 1), gamma
+  300 (max, default 100), sharpness 50 (default 2), contrast 48 (default 0), manual exposure 60. A UVC
+  camera keeps its controls until it loses power and `StereoCameraDriver` never wrote any, so the
+  picture was whatever an earlier session left.
+- Those values are exactly what the Pi's uncommitted picture-control code (not on any branch; 866
+  added lines in `camera.py`, `camera_ipc_client.py`, `camera_stream_service.py`, `camera_stream.py`,
+  `main.py`, `rate_limiting.py` on top of ffa1c672) writes from `data/camera_picture.json`
+  (`gain: 1.0`, `gamma: 1.0` map to the V4L2 maxima through `usb_control_values`) after every open
+  (`camera_stream_service.py:1900` there). The model's own defaults for both are 0.0, so the extremes
+  were set by hand. That code runs after the driver's baseline and wins: reset those two values when
+  deploying (see the deploy note in the PR), or the grain returns.
+- Fix: `camera.stereo.controls` in `config/hardware.yaml` is the baseline (the camera's declared
+  defaults, automatic exposure). `StereoCameraDriver.apply_controls` writes it with `VIDIOC_S_CTRL` on
+  a second descriptor inside the camera service (control ioctls only; the camera still streams from
+  one owner), reads each back, and reports `applied`/`failed` in `stereo_status.controls`.
+- Depth view: `services/stereo_depth.py` (StereoSGBM on the eyes shrunk to 480 px, 48 disparities,
+  flat spots blanked, fixed far-to-near colour ramp, unmatched black). The camera service computes it
+  only when asked (`get_stereo_depth`), at most 5 maps/s for all viewers, on its own worker. The
+  router serves it as `eye=depth` on `/stereo/frame` and `/stereo/stream.mjpeg`; the card defaults to
+  Depth, offers Left/Right/Both, shows a key and says it is relative, and a hidden tab closes the
+  stream. There is no calibration in the repository, so the eyes are unrectified and the map is in
+  pixels of disparity, never metres (`docs/stereo-depth.md`).
+- Simulation: `SIM_MODE=1` generates a pair with real parallax (ground 4.5 px, box 13.5 px at the
+  working size); tests measure it back through the matcher.
+- Not verified on the hardware: the picture after the baseline is written (the Pi was inspected
+  read-only), the Pi 5's cost per depth map (15-38 ms measured on the Thor host with a real Pi pair),
+  and how the depth map looks outdoors. The Pi 5 panel's Vision tab still shows the two eye stills.

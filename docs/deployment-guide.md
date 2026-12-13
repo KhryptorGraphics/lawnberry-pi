@@ -178,6 +178,12 @@ camera:
     width: 2560
     height: 960
     framerate: 30
+    # UVC picture controls written whenever the camera service opens the camera
+    # (config/hardware.yaml has the full list; docs/stereo-depth.md says why).
+    controls:
+      auto_exposure: 3
+      gain: 1
+      gamma: 100
 
 # AI Configuration
 ai:

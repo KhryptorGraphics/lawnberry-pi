@@ -7,6 +7,7 @@ import { flushPromises } from '@vue/test-utils'
 import apiClient from '@/services/api'
 import {
   STEREO_BRIGHTNESS_MS,
+  STEREO_DEPTH_FPS,
   STEREO_RECONNECT_MS,
   STEREO_STATUS_POLL_MS,
   meanLuma,
@@ -16,6 +17,19 @@ import {
   type EyeBrightness,
   type StereoView,
 } from '@/composables/useStereoFeed'
+
+/** The camera service's `depth` block: ready to make depth maps, the newest 41 % matched. */
+const depthBlock = (over: Record<string, unknown> = {}) => ({
+  available: true,
+  error: null,
+  max_fps: 5,
+  width: 480,
+  height: 360,
+  num_disparities: 48,
+  rectified: false,
+  valid_fraction: 0.41,
+  ...over,
+})
 
 const serviceStatus = (over: Record<string, unknown> = {}) => ({
   data: {
@@ -29,10 +43,17 @@ const serviceStatus = (over: Record<string, unknown> = {}) => ({
       height: 960,
       eye_width: 1280,
       last_frame_age_s: 0.05,
+      depth: depthBlock(),
       ...over,
     },
   },
 })
+
+/** A document that is (or is not) in a hidden tab, and the event the browser sends. */
+function setHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
 
 const answers = (...list: unknown[]) => {
   for (const answer of list) apiClient.get.mockResolvedValueOnce(answer)
@@ -48,7 +69,42 @@ describe('parseStereoStatus', () => {
       eyeWidth: 1280,
       frameCount: 900,
       lastFrameAgeS: 0.05,
+      depth: {
+        available: true,
+        error: null,
+        width: 480,
+        height: 360,
+        maxFps: 5,
+        validFraction: 0.41,
+      },
     })
+  })
+
+  it('reads the depth block, and a service without one as "not reported"', () => {
+    const noBlock = parseStereoStatus(serviceStatus({ depth: undefined }).data)
+    expect(noBlock.depth).toEqual({
+      available: null,
+      error: null,
+      width: null,
+      height: null,
+      maxFps: null,
+      validFraction: null,
+    })
+    const broken = parseStereoStatus(
+      serviceStatus({
+        depth: depthBlock({ available: false, error: 'OpenCV is not available', valid_fraction: null }),
+      }).data
+    )
+    expect(broken.depth).toMatchObject({
+      available: false,
+      error: 'OpenCV is not available',
+      validFraction: null,
+    })
+    // a depth block that is not an object, or has the wrong types, is ignored field by field
+    expect(parseStereoStatus(serviceStatus({ depth: 'yes' }).data).depth.available).toBeNull()
+    expect(
+      parseStereoStatus(serviceStatus({ depth: { available: 'yes', width: 'wide' } }).data).depth
+    ).toMatchObject({ available: null, width: null })
   })
 
   it('keeps the failure reason of a camera that is not delivering', () => {
@@ -161,12 +217,14 @@ describe('useStereoFeed', () => {
   })
   afterEach(() => {
     feed?.stop()
+    setHidden(false)
     vi.useRealTimers()
   })
 
-  it('asks for the stream only once the camera delivers, then reports it live', async () => {
+  it('shows the depth map by default, asked for at the depth rate, only once the camera delivers', async () => {
     answers(serviceStatus())
     make()
+    expect(feed.view.value).toBe('depth')
     expect(feed.statusPending.value).toBe(true)
     expect(feed.streamUrl.value).toBeNull()
     await begin()
@@ -174,18 +232,108 @@ describe('useStereoFeed', () => {
     expect(feed.statusPending.value).toBe(false)
     const url = new URL(feed.streamUrl.value!, 'http://x')
     expect(url.pathname).toBe('/api/v2/camera/stereo/stream.mjpeg')
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ eye: 'both', fps: '10', quality: '70' })
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      eye: 'depth',
+      fps: String(STEREO_DEPTH_FPS),
+      quality: '70',
+    })
+    expect(STEREO_DEPTH_FPS).toBe(5)
     expect(feed.phase.value).toBe('connecting')
 
     feed.handleStreamLoad()
     expect(feed.phase.value).toBe('live')
+  })
+
+  it('never measures the depth map for brightness, and never calls it a dark scene', async () => {
+    apiClient.get.mockResolvedValue(serviceStatus())
+    sampled.mockReturnValue({ left: 1, right: 1 }) // what a mostly blue/black map would read
+    make()
+    await begin()
+    feed.handleStreamLoad()
+    await tick(STEREO_BRIGHTNESS_MS * 3)
+    expect(sampled).not.toHaveBeenCalled()
+    expect(feed.brightness).toEqual({ left: null, right: null })
+    expect(feed.dark.value).toBe(false)
+    expect(feed.phase.value).toBe('live')
+  })
+
+  it('asks for the stream of both eyes at the full rate, and reports it live with brightness', async () => {
+    answers(serviceStatus())
+    make()
+    await begin()
+    feed.view.value = 'both'
+    await nextTick()
+    const url = new URL(feed.streamUrl.value!, 'http://x')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ eye: 'both', fps: '10', quality: '70' })
+    feed.handleStreamLoad()
+    expect(feed.phase.value).toBe('live')
     expect(feed.brightness).toEqual({ left: 90, right: 60 })
+  })
+
+  it('cannot show depth the camera service cannot make, says why, and still shows the eyes', async () => {
+    apiClient.get.mockResolvedValue(
+      serviceStatus({
+        depth: depthBlock({ available: false, error: 'OpenCV is not available to compute depth' }),
+      })
+    )
+    make()
+    await begin()
+    expect(feed.phase.value).toBe('depth-unavailable')
+    expect(feed.depthUnavailable.value).toBe(true)
+    expect(feed.streamUrl.value).toBeNull() // a stream that would only be refused is not asked for
+    expect(feed.status.depth.error).toContain('OpenCV')
+
+    feed.view.value = 'left'
+    await nextTick()
+    expect(feed.phase.value).toBe('connecting')
+    expect(new URL(feed.streamUrl.value!, 'http://x').searchParams.get('eye')).toBe('left')
+  })
+
+  it('treats a camera service that reports no depth block as unable to show depth', async () => {
+    apiClient.get.mockResolvedValue(serviceStatus({ depth: undefined }))
+    make()
+    await begin()
+    expect(feed.phase.value).toBe('depth-unavailable')
+    expect(feed.streamUrl.value).toBeNull()
+  })
+
+  it('closes the stream in a hidden tab, so nothing is matched for nobody, and asks again when shown', async () => {
+    apiClient.get.mockResolvedValue(serviceStatus())
+    make()
+    await begin()
+    feed.handleStreamLoad()
+    const before = feed.streamUrl.value
+    expect(before).not.toBeNull()
+
+    setHidden(true)
+    await nextTick()
+    expect(feed.streamUrl.value).toBeNull()
+    expect(feed.streamState.value).toBe('idle')
+
+    setHidden(false)
+    await nextTick()
+    expect(feed.streamUrl.value).not.toBeNull()
+    expect(feed.streamUrl.value).not.toBe(before) // a new request, not the closed stream
+    expect(feed.phase.value).toBe('connecting')
+  })
+
+  it('does not listen for visibility once stopped', async () => {
+    apiClient.get.mockResolvedValue(serviceStatus())
+    make()
+    await begin()
+    feed.stop()
+    setHidden(true)
+    await nextTick()
+    expect(feed.streamUrl.value).not.toBeNull() // no longer following the tab
+    setHidden(false)
   })
 
   it('measures the brightness again every second while live, and not before a picture', async () => {
     apiClient.get.mockResolvedValue(serviceStatus())
     make()
     await begin()
+    feed.view.value = 'both'
+    await nextTick()
     await tick(STEREO_BRIGHTNESS_MS * 2)
     expect(sampled).not.toHaveBeenCalled() // no picture yet
     feed.handleStreamLoad()
@@ -201,6 +349,8 @@ describe('useStereoFeed', () => {
     sampled.mockReturnValue({ left: 2.6, right: 3.1 })
     make()
     await begin()
+    feed.view.value = 'both'
+    await nextTick()
     feed.handleStreamLoad()
     expect(feed.phase.value).toBe('dark')
     expect(feed.status.state).toBe('active')
@@ -270,7 +420,7 @@ describe('useStereoFeed', () => {
     expect(feed.streamUrl.value).not.toBe(first) // a new request, not the ended stream
   })
 
-  it('asks for the other eye when the view changes', async () => {
+  it('asks for the other view when the view changes', async () => {
     apiClient.get.mockResolvedValue(serviceStatus())
     make()
     await begin()
@@ -280,6 +430,9 @@ describe('useStereoFeed', () => {
     expect(new URL(feed.streamUrl.value!, 'http://x').searchParams.get('eye')).toBe('right')
     expect(feed.streamState.value).toBe('connecting')
     expect(feed.brightness).toEqual({ left: null, right: null })
+    feed.view.value = 'depth'
+    await nextTick()
+    expect(new URL(feed.streamUrl.value!, 'http://x').searchParams.get('eye')).toBe('depth')
   })
 
   it('shows a refused stream, then asks again while the camera still delivers', async () => {

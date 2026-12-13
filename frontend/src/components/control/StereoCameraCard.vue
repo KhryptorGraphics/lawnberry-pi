@@ -7,11 +7,12 @@
     <div class="card-body">
       <p class="which" data-testid="stereo-which">
         USB stereo camera, two eyes: the camera the Hailo detector reads (its left eye). The Pi
-        Camera v2 feed is the one the Alta NPU detector reads.
+        Camera v2 feed is the one the Alta NPU detector reads. The depth view paints how far
+        apart the two eyes see each spot.
       </p>
 
       <fieldset class="eyes">
-        <legend class="sr-only">Eye shown</legend>
+        <legend class="sr-only">View shown</legend>
         <label v-for="option in VIEWS" :key="option.value" class="eye">
           <input
             v-model="feed.view.value"
@@ -56,10 +57,37 @@
           >
             Check again
           </button>
+          <button
+            v-if="overlay.rawView"
+            type="button"
+            class="btn btn-sm btn-secondary"
+            data-testid="stereo-raw-view"
+            @click="showRawEyes"
+          >
+            Show the two eyes
+          </button>
         </div>
         <p v-if="feed.phase.value === 'dark'" class="chip" data-testid="stereo-dark">
           Dark scene: the frame is nearly black. The camera is delivering; this is the room, not a
           fault.
+        </p>
+      </div>
+
+      <div
+        v-if="isDepth && pictureShown && feed.streamState.value === 'live'"
+        class="depth-help"
+        data-testid="stereo-depth-help"
+      >
+        <div class="depth-key" aria-hidden="true" data-testid="stereo-depth-key">
+          <span>far</span>
+          <span class="ramp" :style="{ background: rampCss }" />
+          <span>near</span>
+          <span class="nomatch">no match</span>
+        </div>
+        <p class="depth-note" data-testid="stereo-depth-note">
+          Colour is how far apart the two eyes see each spot: red is close, blue is far, black has
+          no match (dark, blank or too near). The eyes are not calibrated or aligned, so this
+          shows relative depth, not metres.
         </p>
       </div>
 
@@ -76,7 +104,11 @@
           <dt>Resolution</dt>
           <dd data-testid="stereo-resolution">{{ resolutionText }}</dd>
         </div>
-        <div class="fact">
+        <div v-if="isDepth" class="fact">
+          <dt>Depth matched</dt>
+          <dd data-testid="stereo-coverage">{{ coverageText }}</dd>
+        </div>
+        <div v-else class="fact">
           <dt>Brightness (0-255)</dt>
           <dd data-testid="stereo-brightness">{{ brightnessText }}</dd>
         </div>
@@ -90,6 +122,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { STEREO_STALE_S, useStereoFeed, type StereoView } from '@/composables/useStereoFeed'
 
 const VIEWS: Array<{ value: StereoView; label: string }> = [
+  { value: 'depth', label: 'Depth' },
   { value: 'left', label: 'Left' },
   { value: 'right', label: 'Right' },
   { value: 'both', label: 'Both' },
@@ -104,9 +137,17 @@ onBeforeUnmount(() => feed.stop())
 const seconds = (value: number | null) => (value === null ? null : `${value.toFixed(2)} s`)
 const luma = (value: number | null) => (value === null ? null : value.toFixed(1))
 
+// The depth key's gradient: the camera service's colour ramp (stereo_depth.py `_RAMP`), far to near.
+const rampCss =
+  'linear-gradient(90deg, rgb(58 96 234), rgb(36 164 236) 18%, rgb(30 214 178) 34%, ' +
+  'rgb(110 238 92) 50%, rgb(226 226 48) 66%, rgb(250 144 34) 82%, rgb(214 40 28))'
+
+const isDepth = computed(() => feed.view.value === 'depth')
+
 const imageAlt = computed(
   () =>
     ({
+      depth: 'Live stereo depth map: red is close, blue is far, black has no match',
       left: 'Live stereo camera, left eye',
       right: 'Live stereo camera, right eye',
       both: 'Live stereo camera, left eye beside right eye',
@@ -120,10 +161,14 @@ const pictureShown = computed(
 )
 
 // The picture's shape before it has loaded, so the card does not jump: one eye is 4:3, both
-// eyes (each at half size, side by side) are 8:3.
+// eyes (each at half size, side by side) are 8:3, the depth map has its own working size.
 const aspectRatio = computed(() => {
   const eye = feed.status.eyeWidth ?? 1280
   const height = feed.status.height ?? 960
+  if (feed.view.value === 'depth') {
+    const { width: depthW, height: depthH } = feed.status.depth
+    return depthW && depthH ? `${depthW} / ${depthH}` : `${eye} / ${height}`
+  }
   return feed.view.value === 'both' ? `${eye} / ${height / 2}` : `${eye} / ${height}`
 })
 
@@ -138,6 +183,8 @@ const badge = computed(() => {
     case 'stale':
     case 'stream-error':
       return { text: 'NO FRAMES', cls: 'badge-warn' }
+    case 'depth-unavailable':
+      return { text: 'NO DEPTH', cls: 'badge-warn' }
     case 'failed':
       return { text: 'FAILED', cls: 'badge-fault' }
     case 'disabled':
@@ -158,6 +205,8 @@ interface Overlay {
   title: string
   detail: string | null
   retry: boolean
+  /** Offer the raw eyes instead (the depth view cannot be shown). */
+  rawView?: boolean
 }
 
 const overlay = computed<Overlay | null>(() => {
@@ -191,6 +240,15 @@ const overlay = computed<Overlay | null>(() => {
       }
     case 'stale':
       return { title: 'No fresh frame', detail: staleDetail.value, retry: true }
+    case 'depth-unavailable':
+      return {
+        title: 'Depth view unavailable',
+        detail:
+          feed.status.depth.error ??
+          'The camera service does not offer the depth view (it needs the update that adds it).',
+        retry: false,
+        rawView: true,
+      }
     case 'connecting':
       return { title: 'Connecting to the stream…', detail: null, retry: false }
     case 'stream-error':
@@ -242,9 +300,19 @@ const brightnessText = computed(() => {
   return parts.length ? parts.join(' · ') : 'measuring…'
 })
 
+const coverageText = computed(() => {
+  if (feed.streamState.value !== 'live') return 'not measured (no picture)'
+  const share = feed.status.depth.validFraction
+  return share === null ? 'measuring…' : `${Math.round(share * 100)} % of the picture`
+})
+
 async function retry() {
   await feed.refreshStatus()
   if (feed.delivering.value) feed.reconnect()
+}
+
+function showRawEyes() {
+  feed.view.value = 'both'
 }
 </script>
 
@@ -415,6 +483,40 @@ async function retry() {
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface-0) 82%, transparent);
   color: var(--text);
+  font-size: var(--text-small);
+}
+
+.depth-help {
+  margin: var(--space-sm) 0 0;
+}
+.depth-key {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+.depth-key .ramp {
+  flex: 1;
+  max-width: 16rem;
+  height: 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.depth-key .nomatch::before {
+  content: '';
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.3rem;
+  vertical-align: -0.1rem;
+  background: #000;
+  border: 1px solid var(--border-strong);
+}
+.depth-note {
+  margin: var(--space-xs) 0 0;
+  max-width: 62ch;
+  color: var(--text-muted);
   font-size: var(--text-small);
 }
 

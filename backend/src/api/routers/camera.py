@@ -12,6 +12,8 @@ detections that come back can be aged on it.
 ``/stereo/*`` serve the USB stereo camera (the Hailo detector's camera; ``/frame`` and
 ``/stream.mjpeg`` are the Pi Camera v2's, whose stream the Alta's NPU detector reads). The
 camera service alone opens the stereo camera; these routes relay JPEGs over its IPC socket.
+``eye=depth`` is the colourised disparity map the camera service computes from the pair, on
+demand and at most ``STEREO_DEPTH_MAX_FPS`` times a second (docs/stereo-depth.md).
 """
 
 import asyncio
@@ -185,6 +187,9 @@ STEREO_QUALITY_MAX = 95
 STEREO_DEFAULT_FPS = 10.0
 STEREO_MIN_FPS = 1.0
 STEREO_MAX_FPS = 15.0
+# The depth view is matched on the Pi's CPU: a depth stream is held to the camera service's own
+# cap (``CameraStreamService.STEREO_DEPTH_MAX_FPS``), so asking for more only repeats a frame.
+STEREO_DEPTH_MAX_FPS = 5.0
 # While the camera does not deliver, a running stream asks again after this long, doubling up to
 # the maximum, and ends after ``STEREO_STREAM_GIVE_UP_S`` without a frame: the client's next
 # request is then answered with the reason (503), not with a stream that shows nothing.
@@ -266,19 +271,38 @@ async def stereo_status() -> JSONResponse:
 
 @router.get("/stereo/frame")
 async def stereo_frame(eye: str = "left", quality: str | None = None) -> Response:
-    """The newest frame of one eye as ``image/jpeg``.
+    """The newest frame of one eye, or of the depth map, as ``image/jpeg``.
 
-    ``X-Frame-Age-S`` is the frame's age when the camera service answered, ``X-Frame-Id`` its
-    identity. 400 for an ``eye`` other than left/right or a ``quality`` outside 10..95; 503, with
+    ``eye=depth`` is the colourised disparity map of the newest pair (red close, blue far, black
+    unmatched); ``X-Depth-Valid-Fraction`` is the share of it that matched. ``X-Frame-Age-S`` is
+    the frame's age when the camera service answered, ``X-Frame-Id`` its identity. 400 for an
+    ``eye`` other than left/right/depth or a ``quality`` outside 10..95; 503, with
     ``{"status": "error", "reason": ...}``, when there is no fresh frame to give (none yet, older
     than the service's limit, the camera failed or disabled, or the service not running).
     """
-    if eye not in ("left", "right"):
-        return _stereo_refusal(400, "eye must be left or right")
+    if eye not in ("left", "right", "depth"):
+        return _stereo_refusal(400, "eye must be left, right or depth")
     try:
         q = _stereo_quality(quality, STEREO_FRAME_QUALITY)
     except ValueError as exc:
         return _stereo_refusal(400, str(exc))
+    if eye == "depth":
+        try:
+            depth = await camera_ipc_client.get_stereo_depth(q)
+        except camera_ipc_client.CameraServiceUnavailable as exc:
+            return _stereo_refusal(503, str(exc), unavailable=True)
+        except camera_ipc_client.CameraServiceError as exc:
+            return _stereo_refusal(503, str(exc))
+        return Response(
+            depth["depth"],
+            media_type="image/jpeg",
+            headers={
+                "X-Frame-Age-S": str(depth.get("age_s", "")),
+                "X-Frame-Id": str(depth.get("frame_id", "")),
+                "X-Depth-Valid-Fraction": str(depth.get("valid_fraction", "")),
+                "Cache-Control": "no-store",
+            },
+        )
     try:
         pair = await camera_ipc_client.get_stereo_jpegs((eye,), q)
     except camera_ipc_client.CameraServiceUnavailable as exc:
@@ -345,7 +369,14 @@ class _StereoStreamResponse(StreamingResponse):
 
 
 async def _next_stereo_jpeg(view: str, quality: int) -> tuple[str, bytes]:
-    """(frame id, JPEG) of the newest pair; ``CameraServiceError`` when it cannot be had."""
+    """(frame id, JPEG) of the newest pair; ``CameraServiceError`` when it cannot be had.
+
+    ``view`` ``depth`` is the camera service's disparity map: its frame id changes only when the
+    service computes a new map, so a stream pulling faster than that sends nothing twice.
+    """
+    if view == "depth":
+        depth = await camera_ipc_client.get_stereo_depth(quality)
+        return str(depth.get("frame_id", "")), depth["depth"]
     eyes = ("left", "right") if view == "both" else (view,)
     pair = await camera_ipc_client.get_stereo_jpegs(eyes, quality)
     try:
@@ -411,8 +442,10 @@ async def stereo_stream_mjpeg(
 ) -> Response:
     """The stereo camera as ``multipart/x-mixed-replace`` JPEGs.
 
-    ``eye`` is left, right or ``both`` (left beside right, composed here into ONE JPEG per
-    part, each eye at half size). ``fps`` defaults to 10 and is clamped to 1..15; ``quality``
+    ``eye`` is left, right, ``both`` (left beside right, composed here into ONE JPEG per part,
+    each eye at half size) or ``depth`` (the colourised disparity map, computed by the camera
+    service only while a stream like this one asks for it). ``fps`` defaults to 10 (5 for
+    ``depth``) and is clamped to 1..15 (1..5 for ``depth``); ``quality``
     (10..95, default 70) is the JPEG quality. Each part is the camera's newest pair, never one
     sent before. 400 for a bad ``eye``, ``fps`` or ``quality``. When the camera is not
     delivering as the stream is asked for, 503 with ``{"status": "error", "reason": ...}``
@@ -420,19 +453,20 @@ async def stereo_stream_mjpeg(
     stream that is running when the camera stops delivering backs off and ends after
     ``STEREO_STREAM_GIVE_UP_S`` s.
     """
-    if eye not in ("left", "right", "both"):
-        return _stereo_refusal(400, "eye must be left, right or both")
+    if eye not in ("left", "right", "both", "depth"):
+        return _stereo_refusal(400, "eye must be left, right, both or depth")
     try:
         q = _stereo_quality(quality, STEREO_STREAM_QUALITY)
     except ValueError as exc:
         return _stereo_refusal(400, str(exc))
+    cap = STEREO_DEPTH_MAX_FPS if eye == "depth" else STEREO_MAX_FPS
     try:
-        rate = STEREO_DEFAULT_FPS if fps is None else float(fps)
+        rate = min(STEREO_DEFAULT_FPS, cap) if fps is None else float(fps)
     except ValueError:
         rate = float("nan")
     if math.isnan(rate):
         return _stereo_refusal(400, "fps must be a number")
-    rate = max(STEREO_MIN_FPS, min(STEREO_MAX_FPS, rate))
+    rate = max(STEREO_MIN_FPS, min(cap, rate))
 
     lease = _stereo_streams.acquire()
     if lease is None:

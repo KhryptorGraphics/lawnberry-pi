@@ -4,10 +4,20 @@
 // {status: "error", reason}), 400 for a bad eye or quality, and a stream that is refused the same
 // way. The picture is a PNG, not a JPEG, with each eye one flat colour so a spec can know the
 // brightness the page should measure: the router relays real JPEGs, the page does not care.
+// `eye=depth` is the camera service's colourised disparity map (a PNG of two flat "depth" colours
+// here); the status carries its `depth` block, which a spec can switch off.
 import { deflateSync } from 'node:zlib'
 import type { HttpMethod } from './mock-backend'
 
 export type Rgb = [number, number, number]
+
+/** The `depth` block of the camera service's stereo status. */
+export interface StereoDepthState {
+  available: boolean
+  error: string | null
+  /** Share of the newest map that matched, 0..1; null while none is recent. */
+  valid_fraction: number | null
+}
 
 export interface StereoCameraState {
   /** The camera service's state: active | failed | disabled; `unavailable` is its socket absent. */
@@ -20,6 +30,8 @@ export interface StereoCameraState {
   last_frame_age_s: number | null
   left: Rgb
   right: Rgb
+  /** What the camera service says of the depth view; null: it reports none (an older service). */
+  depth: StereoDepthState | null
 }
 
 export interface StereoAnswer {
@@ -91,6 +103,7 @@ export class MockStereo {
     last_frame_age_s: 0.04,
     left: [120, 120, 120],
     right: [40, 40, 40],
+    depth: { available: true, error: null, valid_fraction: 0.41 },
   }
 
   /** Stereo requests the page made, as `GET /path?query`. */
@@ -104,6 +117,11 @@ export class MockStereo {
   /** A dark room: both eyes nearly black. */
   dark() {
     this.set({ left: [3, 3, 3], right: [3, 3, 3] })
+  }
+
+  /** A camera service that cannot make the depth view, with its reason (or one that predates it). */
+  noDepth(error: string | null = 'OpenCV is not available to compute depth') {
+    this.set({ depth: error === null ? null : { available: false, error, valid_fraction: null } })
   }
 
   private refusal(): string | null {
@@ -146,6 +164,18 @@ export class MockStereo {
           height: c.height,
           eye_width: c.eye_width,
           last_frame_age_s: c.last_frame_age_s,
+          ...(c.depth === null
+            ? {}
+            : {
+                depth: {
+                  ...c.depth,
+                  max_fps: 5,
+                  width: 480,
+                  height: 360,
+                  num_disparities: 48,
+                  rectified: false,
+                },
+              }),
         },
       })
     }
@@ -153,7 +183,7 @@ export class MockStereo {
     const stream = pathname === '/api/v2/camera/stereo/stream.mjpeg'
     if (stream || pathname === '/api/v2/camera/stereo/frame') {
       const eye = query.get('eye') ?? 'left'
-      const eyes = stream ? ['left', 'right', 'both'] : ['left', 'right']
+      const eyes = stream ? ['left', 'right', 'both', 'depth'] : ['left', 'right', 'depth']
       if (!eyes.includes(eye)) {
         return this.json(400, { status: 'error', reason: `eye must be one of ${eyes.join(', ')}` })
       }
@@ -166,10 +196,23 @@ export class MockStereo {
       }
       const refused = this.refusal()
       if (refused) return this.json(503, { status: 'error', reason: refused })
+      if (eye === 'depth' && c.depth?.available !== true) {
+        return this.json(503, {
+          status: 'error',
+          reason: c.depth?.error ?? 'Unknown command: get_stereo_depth',
+        })
+      }
       const png =
-        eye === 'both'
-          ? twoTonePng(64, 24, c.left, c.right)
-          : twoTonePng(64, 48, eye === 'left' ? c.left : c.right, eye === 'left' ? c.left : c.right)
+        eye === 'depth'
+          ? twoTonePng(48, 36, [30, 214, 178], [214, 40, 28]) // far (cool) beside near (warm)
+          : eye === 'both'
+            ? twoTonePng(64, 24, c.left, c.right)
+            : twoTonePng(
+                64,
+                48,
+                eye === 'left' ? c.left : c.right,
+                eye === 'left' ? c.left : c.right
+              )
       return {
         status: 200,
         headers: {
