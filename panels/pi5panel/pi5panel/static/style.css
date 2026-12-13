@@ -1297,6 +1297,48 @@ tr.dim td {
   font-weight: 600;
 }
 
+/* `display: grid` above would win over the hidden attribute: the view the tab is not showing. */
+.stereo-pair[hidden],
+.stereo-eye[hidden] {
+  display: none;
+}
+
+/* The depth map's key: the camera service's colour ramp (stereo_depth.py), far to near. */
+.depth-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: var(--fs-s);
+}
+
+.depth-ramp {
+  flex: 1 1 8rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgb(58 96 234),
+    rgb(36 164 236) 18%,
+    rgb(30 214 178) 34%,
+    rgb(110 238 92) 50%,
+    rgb(226 226 48) 66%,
+    rgb(250 144 34) 82%,
+    rgb(214 40 28)
+  );
+}
+
+.depth-nomatch::before {
+  content: "";
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.35rem;
+  background: #000;
+  border: 1px solid var(--line);
+  vertical-align: -0.1rem;
+}
+
 /* ---------------------------------------------------------------- logs, details */
 
 details {

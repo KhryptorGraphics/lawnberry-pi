@@ -81,7 +81,7 @@ and nothing acts on them yet: `tractor-platform.md`, open decision 9):
 | **ToF Left** | VL53L0X | I2C (0x29) | 30-2000mm | ✅ Implemented | Left side obstacles |
 | **ToF Right** | VL53L0X | I2C (0x30) | 30-2000mm | ✅ Implemented | Right side obstacles |
 | **Mono Vision** | Raspberry Pi Camera 2 | CSI | Visual range | ✅ Implemented | RGB scene capture |
-| **Stereo Vision** | ELP-USB960P2CAM-V90 | USB | Visual range with depth cues | ✅ Implemented | Stereo depth and recording |
+| **Stereo Vision** | ELP-USB960P2CAM-V90 | USB | Visual range with depth cues | ⚠️ Relative depth view only | Operator's colour disparity view of the unrectified eyes (`docs/stereo-depth.md`); no calibration, so no metric depth or obstacle distance; left eye feeds the Hailo detector |
 
 **Sensor Fusion Matrix:**
 - ✅ Multi-sensor obstacle detection

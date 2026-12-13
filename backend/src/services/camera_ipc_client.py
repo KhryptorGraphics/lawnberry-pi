@@ -11,7 +11,9 @@ the detector's results are read with ``get_detections``.
 import asyncio
 import json
 import logging
+import os
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -20,9 +22,22 @@ from ..drivers.ai.tensor_wire import decode_tensors, encode_tensors
 
 logger = logging.getLogger(__name__)
 
-SOCKET_PATH = "/apps/lawnberry-pi/data/lawnberry-camera.sock"
+#: The deployment root the Pi uses; ``LAWNBERRY_DATA_DIR`` moves both ends of the socket.
+DEFAULT_DATA_DIR = "/apps/lawnberry-pi/data"
+
+
+def socket_path() -> str:
+    """Where the camera service's socket lives, from the data directory the backend uses."""
+    return str(Path(os.getenv("LAWNBERRY_DATA_DIR") or DEFAULT_DATA_DIR) / "lawnberry-camera.sock")
+
+
+#: Read at call time by the commands below, so a test can point it at a temporary socket.
+SOCKET_PATH = socket_path()
 UNAVAILABLE_DETAIL = "The camera service is not running or cannot be reached."
 _TIMEOUT = 5.0
+# The picture writers' deadline (the HTTP writer and the panel's local bridge share it), so a
+# stalled camera frees both edges in a defined order.
+PICTURE_CONFIGURE_TIMEOUT = 15.0
 # One VLA inference: the drive loop ticks at 5 Hz, so an answer later than this is no answer.
 VLA_INFER_TIMEOUT = 1.0
 # Loading a HEF configures the Hailo, and may restart the detector on a fresh VDevice.
@@ -184,6 +199,31 @@ async def get_stereo_jpegs(
             data[eye] = base64.b64decode(encoded, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise CameraServiceError(f"the {eye} eye is not base64: {exc}") from exc
+    return data
+
+
+async def get_stereo_depth(quality: int = 70) -> dict[str, Any]:
+    """The newest stereo pair as the camera service's colourised disparity map.
+
+    ``frame_id`` (a new one for each map the service computes), ``source_frame_id``,
+    ``timestamp``, ``age_s`` (of the pair it was made from), ``width``/``height``,
+    ``num_disparities``, ``valid_fraction`` (share of pixels that matched) and ``depth`` as JPEG
+    ``bytes``. The service computes it only when asked and at most a few times a second, so a
+    viewer pulling faster than that is handed the same ``frame_id`` again. Raises
+    ``CameraServiceError`` with the service's reason when there is no fresh pair (or OpenCV is
+    missing there) and ``CameraServiceUnavailable`` when its socket is absent.
+    """
+    import base64
+    import binascii
+
+    data = _data(await send_command("get_stereo_depth", quality=quality))
+    encoded = data.get("depth")
+    if not isinstance(encoded, str):
+        raise CameraServiceError("the camera service sent no depth map")
+    try:
+        data["depth"] = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise CameraServiceError(f"the depth map is not base64: {exc}") from exc
     return data
 
 

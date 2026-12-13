@@ -87,7 +87,11 @@ async function openVision(page, variant) {
   await expect(page.locator("nav.tabs")).toBeVisible();
   await page.goto(page.url().replace(/#.*$/, "") + "#/vision");
   await expect(page.locator("#main")).toContainText("USB stereo camera");
-  return page.locator(".stereo-eye");
+  // The depth map is the default picture, so a test about the two eyes has to ask for them first;
+  // the pair is a separate element tree, which also keeps the depth image out of the frame count.
+  const showEyes = page.getByRole("button", { name: /show the two eyes/i });
+  if (await showEyes.count()) await showEyes.click();
+  return page.locator(".stereo-pair .stereo-eye");
 }
 
 const frames = (eyes) => eyes.locator(".frame img");
@@ -112,6 +116,22 @@ test("the stereo camera shows both eyes with their state, age and brightness", a
   expect(overflow).toBeLessThanOrEqual(1);
   expect(problems).toEqual([]);
 });
+
+test("the Vision tab opens on the depth map, with its key, and the eyes hidden", async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page);
+  await page.goto("/#/vision");
+  await expect(page.locator("#main")).toContainText("USB stereo camera");
+  const depth = page.locator(".stereo-depth");
+  await expect(depth).toBeVisible();
+  // The depth picture is the default: one image in its frame, its key readable, the pair hidden.
+  // This is the behaviour the toggle and the eye tests depend on, so it is worth pinning directly.
+  await expect(depth.locator(".frame img")).toHaveCount(1, { timeout: 15_000 });
+  await expect(depth.locator(".depth-key")).toBeVisible();
+  await expect(page.locator(".stereo-pair")).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
 
 test.describe("the stereo camera's other states", () => {
   test.skip(!!process.env.PI5PANEL_URL, "needs the development servers");

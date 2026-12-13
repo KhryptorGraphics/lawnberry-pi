@@ -63,6 +63,7 @@ from .safety.safety_triggers import set_safety_event_handler
 from .safety.safety_validator import validate_on_start
 from .safety.tractor_safety_monitor import (
     TractorSafety,
+    TractorSafetyMonitor,
     fail_tractor_closed,
     start_tractor_safety,
     stop_tractor_safety,
@@ -299,6 +300,15 @@ async def lifespan(app: FastAPI):
                 watchdog_timeout_ms=safety_limits.watchdog_timeout_ms,
                 tilt_threshold_degrees=safety_limits.tilt_threshold_degrees,
             )
+        else:
+            # Tilt protection must not depend on the actuation-platform decision. Run the
+            # monitor without a watchdog: it reports roll/pitch and
+            # tilt_protection_active, and its blade-off path stays guarded by the platform.
+            monitor = TractorSafetyMonitor(
+                tractor, None, tilt_threshold_degrees=safety_limits.tilt_threshold_degrees
+            )
+            await monitor.start()
+            app.state.tractor_safety = TractorSafety(monitor=monitor)
     except Exception:
         _log.exception("Tractor service initialization failed")
         if tractor is not None and tractor.enabled:

@@ -267,6 +267,17 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     for override in camera_overrides:
         if not any(existing[0] == override[0] for existing in overrides):
             overrides.append(override)
+    live_read_overrides: list[Override] = [
+        # An allowance, never a restriction: like the command group, these are raised by an
+        # env-configured budget and never lowered below it. Literal values here would pin a
+        # 60-token bucket regardless of GLOBAL_RATE_LIMIT_BURST, which is how the suite's
+        # deliberately unlimited budget would start refusing sensor reads it used to allow.
+        ("/api/v2/sensors", max(20.0, rate), max(60, burst)),
+        ("/api/v2/tractor/state", max(20.0, rate), max(60, burst)),
+    ]
+    for override in live_read_overrides:
+        if not any(existing[0] == override[0] for existing in overrides):
+            overrides.append(override)
 
     app.add_middleware(
         GlobalRateLimiter,

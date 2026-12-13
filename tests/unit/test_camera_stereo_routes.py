@@ -24,6 +24,7 @@ Image = pytest.importorskip("PIL.Image")
 
 RED = (200, 30, 30)
 BLUE = (30, 30, 200)
+GREEN = (30, 200, 30)  # the depth map, in these tests
 STALE = "The newest stereo frame is 3.1 s old (stereo camera active)"
 NO_FRAME = "No stereo frame yet (the stereo camera cannot be opened: [Errno 2] No such device)"
 
@@ -68,6 +69,26 @@ class FakeCameraService:
             }
         if command == "stereo_status":
             return {"status": "success", "data": self.status}
+        if command == "get_stereo_depth":
+            if self.refusal is not None:
+                return {"status": "error", "error": self.refusal}
+            if self.fresh_ids:
+                self.sequence += 1
+            return {
+                "status": "success",
+                "data": {
+                    "frame_id": f"depth_{self.sequence:06d}",
+                    "source_frame_id": 7,
+                    "timestamp": "2026-12-07T06:24:00+00:00",
+                    "age_s": 0.044,
+                    "depth": _b64(_jpeg(GREEN)),
+                    "width": 64,
+                    "height": 48,
+                    "num_disparities": 48,
+                    "valid_fraction": 0.42,
+                    "rectified": False,
+                },
+            }
         assert command == "get_stereo_frame"
         if self.refusal is not None:
             return {"status": "error", "error": self.refusal}
@@ -84,6 +105,9 @@ class FakeCameraService:
 
     def frame_requests(self) -> list[dict]:
         return [c for c in self.calls if c["command"] == "get_stereo_frame"]
+
+    def depth_requests(self) -> list[dict]:
+        return [c for c in self.calls if c["command"] == "get_stereo_depth"]
 
 
 @pytest.fixture
@@ -199,6 +223,7 @@ async def test_frame_with_an_undecodable_eye_is_a_503(service, monkeypatch):
         "quality=high",
         "quality=",
         "quality=50.5",
+        "eye=depth&quality=96",
     ],
 )
 async def test_frame_bad_parameters_are_a_400_and_never_reach_the_camera(service, query):
@@ -213,7 +238,18 @@ async def test_frame_bad_parameters_are_a_400_and_never_reach_the_camera(service
 
 @pytest.mark.parametrize(
     "query",
-    ["eye=up", "eye=", "fps=fast", "fps=nan", "fps=", "quality=5", "quality=100", "quality=x"],
+    [
+        "eye=up",
+        "eye=",
+        "fps=fast",
+        "fps=nan",
+        "fps=",
+        "quality=5",
+        "quality=100",
+        "quality=x",
+        "eye=depth&fps=fast",
+        "eye=depth&quality=5",
+    ],
 )
 async def test_stream_bad_parameters_are_a_400(service, query):
     response = await _get(f"/api/v2/camera/stereo/stream.mjpeg?{query}")
@@ -289,7 +325,13 @@ def _parts(body: bytes) -> list[bytes]:
         head_end = body.index(b"\r\n\r\n", start)
         head = body[start:head_end].decode()
         assert "Content-Type: image/jpeg" in head
-        length = int(head.split("Content-Length: ")[1])
+        # Parsed by name: a part may carry more headers than these (the Pi Camera's parts add
+        # X-Frame-Id and X-Frame-Mono-Ms after Content-Length).
+        length = next(
+            int(line.split(":", 1)[1])
+            for line in head.split("\r\n")
+            if line.lower().startswith("content-length:")
+        )
         parts.append(body[head_end + 4 : head_end + 4 + length])
         at = head_end + 4 + length
     return parts
@@ -383,7 +425,7 @@ async def test_a_frame_already_sent_is_not_sent_again(service):
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert await parts.__anext__() == camera._mjpeg_part(first[1])
+    assert _parts(await parts.__anext__()) == [first[1]]
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(parts.__anext__(), timeout=0.4)
     await parts.aclose()
@@ -405,7 +447,7 @@ async def test_a_stream_whose_camera_stops_backs_off_and_then_ends(service, quic
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert await parts.__anext__() == camera._mjpeg_part(first[1])
+    assert _parts(await parts.__anext__()) == [first[1]]
     service.refusal = STALE
     asked = len(service.calls)
     loop = asyncio.get_running_loop()
@@ -429,7 +471,7 @@ async def test_a_stream_resumes_when_the_camera_delivers_again(service, quick_ba
     await asyncio.sleep(0.2)
     assert not pending.done()  # held open while the camera is down
     service.refusal = None
-    assert await asyncio.wait_for(pending, timeout=2) == camera._mjpeg_part(_jpeg(RED))
+    assert _parts(await asyncio.wait_for(pending, timeout=2)) == [_jpeg(RED)]
     await parts.aclose()
     assert camera._stereo_streams.active == 0
 
@@ -462,3 +504,127 @@ async def test_the_stereo_status_and_frame_limits_match_the_other_camera_polls(
     assert frame[:36] == [200] * 36 and 429 in frame[36:]
     # ... and a stream is not exempt like the CSI one: 10 starts, then refused
     assert stream[:10] == [400] * 10 and stream[-1] == 429
+
+
+# --- depth: the colourised disparity map --------------------------------------------------
+
+
+async def test_the_depth_frame_is_the_services_map_with_its_age_id_and_coverage(service):
+    response = await _get("/api/v2/camera/stereo/frame?eye=depth&quality=60")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["x-frame-id"] == "depth_000001"
+    assert response.headers["x-frame-age-s"] == "0.044"
+    assert response.headers["x-depth-valid-fraction"] == "0.42"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == _jpeg(GREEN)  # relayed as it came
+    assert service.depth_requests() == [{"command": "get_stereo_depth", "quality": 60}]
+    assert service.frame_requests() == []  # no eye pair was pulled for it
+
+
+async def test_the_depth_frame_defaults_to_the_frame_quality(service):
+    await _get("/api/v2/camera/stereo/frame?eye=depth")
+    assert service.depth_requests()[0]["quality"] == camera.STEREO_FRAME_QUALITY
+
+
+@pytest.mark.parametrize(
+    ("refusal", "needle"),
+    [
+        (STALE, "3.1 s old"),
+        (NO_FRAME, "cannot be opened"),
+        ("OpenCV is unavailable to compute depth", "OpenCV"),
+    ],
+)
+async def test_a_depth_frame_the_service_cannot_make_is_a_503_with_its_reason(
+    service, refusal, needle
+):
+    service.refusal = refusal
+    response = await _get("/api/v2/camera/stereo/frame?eye=depth")
+    assert response.status_code == 503
+    assert needle in response.json()["reason"] and "unavailable" not in response.json()
+
+
+async def test_depth_without_the_camera_service_is_a_503_saying_so(service):
+    service.unavailable = True
+    for path in ("frame", "stream.mjpeg"):
+        response = await _get(f"/api/v2/camera/stereo/{path}?eye=depth")
+        assert response.status_code == 503 and response.json()["unavailable"] is True
+    assert camera._stereo_streams.active == 0
+
+
+@pytest.mark.parametrize(
+    ("asked", "served"),
+    [(None, 5.0), ("1", 1.0), ("0.2", 1.0), ("3", 3.0), ("5", 5.0), ("10", 5.0), ("500", 5.0)],
+)
+async def test_a_depth_stream_is_held_to_five_frames_a_second(service, monkeypatch, asked, served):
+    """Depth is matched on the Pi's CPU: the stream never asks faster than the service computes."""
+    seen: dict = {}
+
+    async def no_parts(first, view, quality, fps, lease):
+        seen.update(view=view, quality=quality, fps=fps)
+        lease.release()
+        return
+        yield  # an async generator
+
+    monkeypatch.setattr(camera, "_stereo_parts", no_parts)
+    query = "" if asked is None else f"&fps={asked}"
+    response = await _get(f"/api/v2/camera/stereo/stream.mjpeg?eye=depth{query}")
+    assert response.status_code == 200
+    assert seen == {"view": "depth", "quality": camera.STEREO_STREAM_QUALITY, "fps": served}
+
+
+async def test_the_raw_views_are_still_allowed_their_full_rate(service, monkeypatch):
+    seen: dict = {}
+
+    async def no_parts(first, view, quality, fps, lease):
+        seen["fps"] = fps
+        lease.release()
+        return
+        yield
+
+    monkeypatch.setattr(camera, "_stereo_parts", no_parts)
+    await _get("/api/v2/camera/stereo/stream.mjpeg?eye=both&fps=15")
+    assert seen["fps"] == 15.0
+
+
+async def test_the_depth_stream_yields_one_part_per_new_map_and_only_asks_for_depth(service):
+    status, headers, chunks = await _serve_until(
+        _app(), "/api/v2/camera/stereo/stream.mjpeg", "eye=depth&fps=5", parts=3, asgi=None
+    )
+    assert status == 200
+    assert (
+        headers[b"content-type"]
+        == f"multipart/x-mixed-replace; boundary={camera._BOUNDARY}".encode()
+    )
+    assert _parts(b"".join(chunks)) == [_jpeg(GREEN)] * len(chunks)
+    # computed on demand, for this stream alone: no eye pair is pulled, and once the client
+    # has gone nothing asks the camera service for another map
+    assert service.depth_requests() and service.frame_requests() == []
+    asked = len(service.calls)
+    await asyncio.sleep(0.5)
+    assert len(service.calls) == asked
+    assert camera._stereo_streams.active == 0
+    assert {c["quality"] for c in service.depth_requests()} == {camera.STEREO_STREAM_QUALITY}
+
+
+async def test_a_depth_map_already_sent_is_not_sent_again(service):
+    """The service answers a pull inside its period with the map it already made: same id."""
+    service.fresh_ids = False
+    lease = camera._stereo_streams.acquire()
+    first = await camera._next_stereo_jpeg("depth", 70)
+    parts = camera._stereo_parts(first, "depth", 70, 5.0, lease)
+    assert _parts(await parts.__anext__()) == [first[1]]
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(parts.__anext__(), timeout=0.6)
+    await parts.aclose()
+    assert camera._stereo_streams.active == 0
+    assert len(service.depth_requests()) >= 3  # it kept asking, and did not repeat itself
+
+
+async def test_depth_is_not_computed_for_the_raw_views(service):
+    """Asking for an eye, or both, never makes the camera service match anything."""
+    await _get("/api/v2/camera/stereo/frame?eye=left")
+    await _serve_until(
+        _app(), "/api/v2/camera/stereo/stream.mjpeg", "eye=both&fps=15", parts=2, asgi=None
+    )
+    assert service.depth_requests() == []

@@ -227,3 +227,80 @@ class FrameTests(StereoCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DepthViewTests(StereoCase):
+    """The depth map is the tab's picture; only what is shown is fetched."""
+
+    def frame_requests(self):
+        return [r for r in self.fake.raw_requests if r.startswith("/api/v2/camera/stereo/frame")]
+
+    def test_the_depth_view_asks_the_backend_for_the_depth_map_and_nothing_else(self):
+        result = self.stereo.state("depth")
+        self.assertEqual(
+            self.frame_requests(), ["/api/v2/camera/stereo/frame?eye=depth&quality=70"]
+        )
+        self.assertEqual(result["view"], "depth")
+        self.assertIsNone(result["eyes"])
+        depth = result["depth"]
+        self.assertTrue(depth["ok"])
+        self.assertEqual(depth["valid_fraction"], 0.41)
+        self.assertEqual(depth["frame_id"], "depth_000007")
+        self.assertTrue(depth["fresh"])
+
+    def test_the_eyes_view_asks_for_the_eyes_and_not_the_depth_map(self):
+        result = self.stereo.state("eyes")
+        self.assertEqual(
+            self.frame_requests(),
+            ["/api/v2/camera/stereo/frame?eye=left", "/api/v2/camera/stereo/frame?eye=right"],
+        )
+        self.assertIsNone(result["depth"])
+        self.assertTrue(result["eyes"]["left"]["ok"] and result["eyes"]["right"]["ok"])
+
+    def test_the_default_is_still_the_eyes(self):
+        self.assertIsNotNone(self.stereo.state()["eyes"])
+
+    def test_a_backend_without_the_depth_view_is_said_to_predate_it(self):
+        for status in (400, 404, 422):
+            with self.subTest(status=status):
+                self.fake.depth_status = status
+                depth = self.stereo.state("depth")["depth"]
+                self.assertFalse(depth["ok"])
+                self.assertTrue(depth["predates"])
+                self.assertEqual(depth["error"], stereo.DEPTH_PREDATES)
+
+    def test_the_backends_own_reason_is_passed_on_and_is_not_called_old(self):
+        self.fake.depth_status = 503
+        depth = self.stereo.state("depth")["depth"]
+        self.assertFalse(depth["ok"])
+        self.assertFalse(depth["predates"])
+        self.assertIn("OpenCV is not available", depth["error"])
+
+    def test_a_camera_service_that_says_it_cannot_make_depth_is_not_asked(self):
+        self.fake.stereo_status["depth"] = {"available": False, "error": "No OpenCV here"}
+        depth = self.stereo.state("depth")["depth"]
+        self.assertEqual(
+            (depth["ok"], depth["predates"], depth["error"]), (False, False, "No OpenCV here")
+        )
+        self.assertEqual(self.frame_requests(), [])
+
+    def test_the_depth_frame_carries_its_matched_share_and_no_brightness(self):
+        payload, headers = self.stereo.frame("depth")
+        self.assertTrue(payload.startswith(b"\xff\xd8"))
+        self.assertEqual(headers["X-Frame-Eye"], "depth")
+        self.assertEqual(headers["X-Depth-Valid-Fraction"], "0.41")
+        self.assertEqual(headers["X-Frame-Brightness"], "")
+
+    def test_an_unknown_view_or_eye_is_refused(self):
+        with self.assertRaises(ValidationError):
+            self.stereo.state("both")
+        with self.assertRaises(ValidationError):
+            self.stereo.frame("up")
+
+    def test_the_status_keeps_the_depth_block_and_a_service_without_one_has_none(self):
+        data = stereo.trim_status(
+            {"state": "active", "depth": {"available": True, "valid_fraction": 0.3, "pid": 1}}
+        )
+        self.assertEqual(data["depth"]["valid_fraction"], 0.3)
+        self.assertNotIn("pid", data["depth"])
+        self.assertIsNone(stereo.trim_status({"state": "active"})["depth"])

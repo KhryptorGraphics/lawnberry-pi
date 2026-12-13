@@ -1460,6 +1460,7 @@ the L76K at 9600 baud read at 115200).
   the suspect. RTK on jumper A is solved separately.
 - Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
 
+
 ## 2026-12-08 17:55 UTC - v3.0.1 deployed to the Pi 5
 
 - Tag v3.0.1 = ffa1c672, push CI green (waited on sim-tests). Pi at v3.0.1, clean tree, backend
@@ -1502,3 +1503,101 @@ Research context: this trainer produced the yard3 comparison arms A (`a_full`) a
 neither was promoted. The frozen baseline `yolo26s_yard2_final` remains the deployed detector, no
 HEF was compiled, and the evidence is archived under
 `/home/kp/lawnberry-data/experiments/yard3_full_evidence/`.
+
+## 2026-12-12 - the stereo card opens on a depth view; the camera's picture controls are set on every open
+
+- Report: the bottom camera card showed live stereo video that looked grainy and black and white, and
+  should show depth. Both are addressed in the Tractor page's `StereoCameraCard`.
+- **The grain was not a decode defect.** The camera offers only `MJPG` (`v4l2-ctl --list-formats-ext`),
+  OpenCV decodes it to BGR, nothing on the stereo path converts to grey, and the eyes are split at the
+  exact middle. The sensor is colour (frames from the Pi hold strongly red pixels). What the Pi's
+  camera held on 2026-12-12, read-only with `v4l2-ctl --list-ctrls`: gain 8 (max, default 1), gamma
+  300 (max, default 100), sharpness 50 (default 2), contrast 48 (default 0), manual exposure 60. A UVC
+  camera keeps its controls until it loses power and `StereoCameraDriver` never wrote any, so the
+  picture was whatever an earlier session left.
+- Those values are exactly what the Pi's uncommitted picture-control code (not on any branch; 866
+  added lines in `camera.py`, `camera_ipc_client.py`, `camera_stream_service.py`, `camera_stream.py`,
+  `main.py`, `rate_limiting.py` on top of ffa1c672) writes from `data/camera_picture.json`
+  (`gain: 1.0`, `gamma: 1.0` map to the V4L2 maxima through `usb_control_values`) after every open
+  (`camera_stream_service.py:1900` there). The model's own defaults for both are 0.0, so the extremes
+  were set by hand. That code runs after the driver's baseline and wins: reset those two values when
+  deploying (see the deploy note in the PR), or the grain returns.
+- Fix: `camera.stereo.controls` in `config/hardware.yaml` is the baseline (the camera's declared
+  defaults, automatic exposure). `StereoCameraDriver.apply_controls` writes it with `VIDIOC_S_CTRL` on
+  a second descriptor inside the camera service (control ioctls only; the camera still streams from
+  one owner), reads each back, and reports `applied`/`failed` in `stereo_status.controls`.
+- Depth view: `services/stereo_depth.py` (StereoSGBM on the eyes shrunk to 480 px, 48 disparities,
+  flat spots blanked, fixed far-to-near colour ramp, unmatched black). The camera service computes it
+  only when asked (`get_stereo_depth`), at most 5 maps/s for all viewers, on its own worker. The
+  router serves it as `eye=depth` on `/stereo/frame` and `/stereo/stream.mjpeg`; the card defaults to
+  Depth, offers Left/Right/Both, shows a key and says it is relative, and a hidden tab closes the
+  stream. There is no calibration in the repository, so the eyes are unrectified and the map is in
+  pixels of disparity, never metres (`docs/stereo-depth.md`).
+- Simulation: `SIM_MODE=1` generates a pair with real parallax (ground 4.5 px, box 13.5 px at the
+  working size); tests measure it back through the matcher.
+- Not verified on the hardware: the picture after the baseline is written (the Pi was inspected
+  read-only), the Pi 5's cost per depth map (15-38 ms measured on the Thor host with a real Pi pair),
+  and how the depth map looks outdoors. The Pi 5 panel's Vision tab still shows the two eye stills.
+
+## 2026-12-13 - the Pi's picture-control code is in git; the USB mapping is neutral at 0.0; the panel shows depth
+
+- The Pi's uncommitted camera work is now in git, verbatim, on `pi5/camera-picture-snapshot`:
+  `4e9b9552` (six modified backend files + the untracked `backend/src/cli/camera_picture.py`, on
+  ffa1c672) and `710d503a` (the deployed `/opt/pi5panel` `server.py`, `sensors.py`,
+  `static/view-vision.js`). Every file's sha256 equals the Pi's (read-only ssh, 2026-12-13).
+  `fix/stereo-depth-pi5` is that snapshot plus the depth commit (cherry-picked as `b95aa2c9`; the
+  only conflict was the end of this journal) plus the commits below.
+- Defect found in the snapshot: the USB mapping was linear over (min, max), so 0.0 was the middle of
+  the range, not the camera's default (gain 4, gamma 200, sharpness 50, contrast 48 for a neutral
+  picture; the hand-set gain/gamma 1.0 in `camera_picture.json` meant gain 8 and gamma 300). It
+  ran after the hardware.yaml baseline and overrode it. `usb_control_values` is now piecewise
+  through the camera's `(min, default, max)` like the CSI side; the defaults come from
+  `StereoCameraDriver.control_ranges` (VIDIOC_QUERYCTRL), then `v4l2-ctl`, then the baseline.
+  Deploy `camera_picture.json` with every field 0.0. Tests: `tests/unit/test_camera_picture_usb_mapping.py`.
+- Pi 5 panel Vision tab: the stereo picture is the depth map (key, matched share, honest states, a
+  button for the two eyes); the panel fetches only what the tab shows. Staged in
+  `/tmp/pi5panel-deploy/`, not deployed.
+- `/tmp/pi-deploy/deploy.sh` and `rollback.sh` are written; only the dry run was run. Nothing on
+  the Pi was changed and nothing was pushed.
+
+## 2026-12-13 - deployed to the Pi 5 and verified there (stamp 20261213-0124)
+
+The entry above ends with "not deployed": that is now out of date. The stereo fix, the USB mapping
+fix and the panel depth view were deployed to the Pi 5 at 2026-12-13T01:24Z (the Pi's clock) with
+`/tmp/pi-deploy/deploy.sh --yes`, after the dry run and after checking what a dry run cannot:
+both app services run as `kp` (Group `video`), so `scp` + `mv` keeps them writable; the panel files
+are `root`-owned and are installed with their current owner and mode; `pi5panel` needs
+passwordless sudo, which `kp` has; the Pi's venv has OpenCV 4.6.0 with SGBM. The payload's 11 files
+hash-match the Pi after the deploy, checked again afterwards.
+
+What the Pi reported afterwards:
+- camera controls now read `gain 1 gamma 100 sharpness 2 contrast 0 saturation 64`,
+  `auto_exposure 3`. Before: `gain 8 gamma 300 sharpness 50` - the hand-set `gain 1.0 / gamma 1.0`
+  in `camera_picture.json` mapped linearly onto the maxima.
+- `depth.available: true`; `GET /api/v2/camera/stereo/frame?eye=depth` -> `200 image/jpeg`, a
+  480x360 map at `valid_fraction` 0.33 (`depth_000002`, age 0.11 s) in a dark room at night.
+- the panel's depth route answers `401` unauthenticated (guarded, existing), and its
+  `Stereo.state('depth')` returns a real map from the real backend.
+- the live left-eye frame is colour again: mean saturation 0.24 on lit pixels, 8% grey. It is dark
+  (p50 luma 11) because the room is unlit at night, not because the camera is monochrome - and with
+  `gain` pinned to its default (= its minimum, 1) the camera cannot brighten that scene. That is the
+  intended trade: the grain WAS the maximum gain.
+
+Rollback: backups carry `20261213-0124` (app files `<file>.bak-20261213-0124`, panel files under
+`/opt/pi5panel/backups/panel-20261213-0124/`); `rollback.sh --stamp 20261213-0124` restores them.
+The deploy bundle and the pre-deploy panel copies are kept in
+`~/lawnberry-data/experiments/pi-deploy-20261213/`, because `/tmp` is not durable.
+
+One defect this deploy carries forward, found while verifying and NOT introduced by the depth work:
+`tests/unit/test_global_rate_limiter.py::test_polling_cannot_starve_commands` passes at pristine
+`ffa1c672` and fails at the snapshot `4e9b9552`. Cause: the Pi's `live_read_overrides` in
+`rate_limiting.py` gives `/api/v2/sensors` and `/api/v2/tractor/state` their own 20/s bucket, so
+hammering tractor state no longer exhausts the bucket `/ping` shares. Commands keep their own
+bucket, so "commands cannot be starved" still holds; the test encodes an assumption the override
+deliberately changes. Left as the Pi runs it. Merging needs a decision: keep the override and
+restate the test, or drop the override.
+
+Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft PR #77. It reports
+CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
+shape as PR #75.
+

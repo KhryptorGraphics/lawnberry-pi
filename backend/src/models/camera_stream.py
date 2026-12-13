@@ -4,6 +4,7 @@ Camera frame data and streaming metadata
 """
 
 import base64
+import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -149,6 +150,58 @@ class StreamStatistics(BaseModel):
     last_reset: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class PictureControls(BaseModel):
+    """One picture-control patch, as a GUI's sliders send it.
+
+    Every field is optional in meaning but present in the schema: ``model_dump(exclude_unset=
+    True)`` is the patch, and an absent field keeps the value the camera already has. The model
+    is the one place a value is checked before it can reach a device: unknown fields are
+    refused (a typo must not silently do nothing) and the strict types refuse strings,
+    booleans, nulls and non-finite numbers, which a driver would otherwise take.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    brightness: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="PiCam2 tone offset: -1 darkest, 0 neutral, 1 brightest",
+    )
+    contrast: float = Field(0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
+    saturation: float = Field(0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
+    sharpness: float = Field(0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
+    exposure_ev: float = Field(
+        0.0,
+        ge=-4.0,
+        le=4.0,
+        allow_inf_nan=False,
+        description="PiCam2 exposure compensation in EV on top of auto-exposure",
+    )
+    gain: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Sensor gain, the USB pair's lever in a dim scene (CSI: auto-exposure owns it)",
+    )
+    gamma: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Tone curve; the USB pair ships at its minimum and crushes midtones",
+    )
+    stereo_brightness: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description="USB stereo pair brightness, both eyes: -1 darkest, 0 neutral, 1 brightest",
+    )
+
+
 class CameraConfiguration(BaseModel):
     """Camera configuration settings"""
 
@@ -166,6 +219,20 @@ class CameraConfiguration(BaseModel):
     contrast: float = 0.0  # -1.0 to 1.0
     saturation: float = 0.0  # -1.0 to 1.0
     sharpness: float = 0.0  # -1.0 to 1.0
+    #: Exposure compensation in EV, applied on top of auto-exposure. This is the knob that
+    #: brightens a dark picture: brightness is a tone offset, EV is more light. 0 keeps the
+    #: camera's own metering; +1 is one stop brighter.
+    exposure_ev: float = 0.0
+    #: Analogue/sensor gain. The USB pair's only real lever in a dim scene; the CSI camera's
+    #: auto-exposure owns its gain, so the service refuses it there and points at exposure_ev.
+    gain: float = 0.0
+    #: Gamma: the tone curve. The USB pair ships at the bottom of its 100..300 range, which
+    #: crushes the midtones; this is the knob that lifts a dim picture without motion blur.
+    gamma: float = 0.0
+    #: The USB stereo pair's brightness, both eyes. It is a separate setting from
+    #: ``brightness`` because the pair is a second device: one slider must not move the other
+    #: camera's picture.
+    stereo_brightness: float = 0.0
 
     # Advanced settings
     denoise: bool = True
@@ -195,6 +262,37 @@ class CameraConfiguration(BaseModel):
         if not (-1.0 <= v <= 1.0):
             raise ValueError("Image adjustments must be between -1.0 and 1.0")
         return v
+
+    @field_validator("gamma")
+    def validate_gamma(cls, v):
+        if not (-1.0 <= v <= 1.0):
+            raise ValueError("Gamma must be between -1.0 and 1.0")
+        return v
+
+    @field_validator("gain")
+    def validate_gain(cls, v):
+        if not (-1.0 <= v <= 1.0):
+            raise ValueError("Gain must be between -1.0 and 1.0")
+        return v
+
+    @field_validator("exposure_ev")
+    def validate_exposure_ev(cls, v):
+        # The libcamera/picamera2 control's own range; beyond it the driver clamps silently,
+        # which would leave the GUI showing a value the picture does not have.
+        if not (-4.0 <= v <= 4.0):
+            raise ValueError("Exposure compensation must be between -4 and 4 EV")
+        return v
+
+    @field_validator("stereo_brightness", mode="before")
+    @classmethod
+    def validate_stereo_brightness(cls, v):
+        # The bounds check below runs after pydantic has turned ``True`` into 1.0; the model
+        # must not accept a boolean slider value as a number, so it is refused raw.
+        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+            raise ValueError("Stereo brightness must be a finite number")
+        if not (-1.0 <= float(v) <= 1.0):
+            raise ValueError("Stereo brightness must be between -1.0 and 1.0")
+        return float(v)
 
     @field_validator("rotation")
     def validate_rotation(cls, v):
@@ -235,6 +333,10 @@ class CameraStream(BaseModel):
 
     # Error handling
     error_message: str | None = None
+    #: What the last application of the picture controls did, so the GUI can say "applied" or
+    #: name the control the driver refused instead of showing a slider that does nothing:
+    #: ``{"applied": {name: value}, "refused": {name: why}}``.
+    picture_controls: dict[str, Any] = Field(default_factory=dict)
     error_count: int = 0
     last_error_time: datetime | None = None
     restart_count: int = 0
