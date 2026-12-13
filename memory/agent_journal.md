@@ -1601,3 +1601,93 @@ Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft P
 CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
 shape as PR #75.
 
+## 2026-12-13 18:55 UTC - Tilt on the default platform: tests and compliance record
+
+What landed. PR #77 (`8df0369d`, a squash of the Pi's verbatim working-tree snapshot `4e9b9552`,
+"not edited, not reviewed, not tested here") carried ten lines in `backend/src/main.py` that the
+snapshot message files under the camera picture-control code ("main.py ... changes that go with
+them") but that are a safety change. With `config/tractor.yaml` `enabled: false` (the default, and
+the deployed Pi) the lifespan's new `else:` branch builds `TractorSafetyMonitor(tractor, None,
+tilt_threshold_degrees=...)`, starts it (no watchdog, no actuation self-check) and keeps it in
+`app.state.tractor_safety`. Before it nothing ran the tilt check on that platform; the only
+automatic caller of `trigger_tilt` there was the sensors debug-override endpoint. The squash
+message has no constitutional-compliance statement (AGENTS.md asks for one on E-stop, motor, blade
+and geofence changes), and no test covered the path: the 115 tests of the safety, tilt and
+lifespan suites pass on `main` and none runs the default platform end to end. The owner chose to
+keep the change. This entry and the PR add the tests and the record; `backend/src/` is untouched.
+
+What the tests pin (simulation only; nothing is measured on the mower):
+- A reading with `|roll|` or `|pitch|` >= 30.0 activates `tilt_detected` and latches the E-stop,
+  reason `interlock:tilt_detected`, inside the check itself; the tractor's stop runs once and the
+  latch row is on disk. 29.9 latches nothing.
+- No reading, NaN and +-inf latch nothing: `tilt_status()` reads "not reading", the `tilt` gate is
+  inactive with that detail, `imu_reading` is unmet, one WARNING is logged. Losing a reading that
+  was present ends protection at once and, with the platform disabled, revokes and stops nothing.
+- Blade-off is sent only when the service reports the blade engaged.
+- Back under the limit the interlock goes to cleared-pending-ack and the latch stays; an operator
+  clear is refused while it is over the limit, succeeds afterwards, and a new tilt latches again.
+- Through the real `lifespan`: a running `TractorSafetyMonitor`, `watchdog is None`, no actuation
+  self-check, `tractor.tilt_provider == monitor.tilt_status`, the configured limit, a poll period
+  with a 4x margin under 200 ms, a clean stop (task done, provider cleared), and a reading
+  delivered through the hub's sensor manager that latches at the limit and not just under it.
+
+Constitutional compliance (8.1.0, Principle VI), assessed after the fact for #77:
+- Default OFF, operator authorisation, blade interlocks: not weakened. The monitor starts no
+  actuator, authorises nothing and can only command blade-off; `enabled: false` still ships. A trip
+  adds a latch, and a latch only refuses motion.
+- E-stop overrides everything: a trip uses the one latch (set before the first await, persisted,
+  cleared only by an operator, refused while the interlock is active). No new stop path. The stop it
+  runs is `trigger_emergency_stop`, which writes neutral to the servo channels and drops the relays
+  whether or not the platform is enabled, as an operator E-stop does; what that does on the Pi's
+  hardware with the platform disabled was not examined.
+- Tilt cutoff < 200 ms: not verified, not claimed. The poll is 50 ms, the driver's freshness window
+  is 0.2 s (the budget itself, an existing open gap) and breach to stop has never been measured.
+  With the platform disabled nothing engages the blade from software, so the latch is the protection.
+- Watchdog on motor loops: not applicable while no motor loop runs. This monitor has no watchdog on
+  this platform: if its task ended nothing would trip, and `tilt_status()` would go stale after 1 s
+  and read "protection inactive".
+- Violations logged and acknowledged: the latch is logged and audited (`estop.latch`, `estop.clear`)
+  and needs an operator clear. The interlock events do not reach `SafetyMonitor` (next section).
+- Test-first (III): the change landed untested; these tests come after it, not before.
+
+Found, not fixed (a defect the tests exposed; it is outside this PR's scope): `lifespan` binds
+`monitor = get_safety_monitor()` and registers `_handler`, a closure over that name, as the
+interlock event handler. The default-platform branch then rebinds the same name,
+`monitor = TractorSafetyMonitor(...)`. The closure reads the name when an interlock fires, calls
+`TractorSafetyMonitor.handle_interlock_event`, which does not exist, and the AttributeError is
+swallowed by `SafetyTriggerManager._activate`/`_clear`. With the platform disabled the E-stop still
+latches, but no interlock activate or clear event reaches `SafetyMonitor` (no observability record,
+no `system.safety` broadcast). Run through the real lifespan with a tilt: 0 events recorded with the
+tractor disabled, 1 with it enabled; the same probe passes at `0d61af57` (before #77) and fails at
+`8df0369d`. Shown for tilt; the handler is shared by every interlock type, so by the code the
+obstacle, battery and temperature events are lost too (not run). The probe is in the PR description.
+The fix is to rename the local in the `else:` branch; it is not made here.
+
+Stale statements that #77 made false (not edited; one docs file only): the constitution's first
+Open gap (Principle VI) and `AGENTS.md` line 15 say the tilt monitor does not start while the
+platform is disabled; so do `README.md` 26, `docs/hardware-feature-matrix.md` 66 and 173,
+`docs/hardware-overview.md` 310, `docs/imu-bno085.md` 29, `docs/runbooks/safety-acceptance.md` 384,
+`docs/tractor-acceptance-criteria.md` 193-194 and `docs/hallucination-audit.md` 39; the
+`TILT_UNMONITORED` text in `tractor_safety_monitor.py` now applies only when the monitor failed to
+start. The constitution line needs the owner's amendment. `docs/deployment-guide.md` is updated.
+On the deployed Pi, once the Alta's IMU stream is live, any reading over the limit latches the
+E-stop (persisted, needs an operator clear); the Alta's HAT read roll -3.49, pitch 0.74 on the
+bench on 2026-12-07 (`plan/2026-12-04-completion/RESULTS.md`, WP2e) and the mower mounting is
+unmeasured.
+
+GitNexus (`NODE_OPTIONS=--max-old-space-size=16384 node .gitnexus/run.cjs <cmd> --repo .`, run in
+this worktree): `analyze --index-only` rc 0, 33.2 s, 36,463 nodes, 112,703 edges, 1356 clusters,
+787 flows. `impact TractorSafetyMonitor --direction upstream` rc 1, PARTIAL: "Invalid array length"
+in `impact:class-node-expansion`, risk UNKNOWN, 7 callers seen as a lower bound (`lifespan`,
+`start_tractor_safety`); no code symbol is edited here. `detect-changes --scope all` before the
+commit: rc 0, 2 files (this journal and the guide), 9 Markdown sections, risk low, 0 affected
+processes. `detect-changes --scope compare` for #77 never completed in the earlier session: rc 124
+after 300 s, 900 s, 600 s and 3000 s.
+
+Tests: `tests/unit/test_tilt_default_platform_monitor.py` (24) and
+`tests/integration/test_tilt_default_platform_lifespan.py` (2), all pass with `SIM_MODE=1`. The 115
+existing tests of the suites named in the task still pass; together 141 pass, also in three seeded
+shuffles (`scripts/run_tests_shuffled.py`). Ten temporary mutations of `backend/src` (each undone)
+were each caught. Not verified: anything on the hardware, the breach-to-stop time, the Alta stream
+into this monitor on the Pi, and what the tilt stop does to the Pi's servo board while disabled.
+
