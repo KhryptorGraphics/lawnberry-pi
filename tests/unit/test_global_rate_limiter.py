@@ -370,12 +370,16 @@ def test_a_command_flood_is_still_refused_with_retry_after(monkeypatch):
 
 def test_polling_cannot_starve_commands(monkeypatch):
     """(3a) A client that has used up its polling budget (tractor state included) can still
-    drive: polling and commands do not share a bucket."""
+    drive: live-read polling draws on its own bucket, not on the default one."""
     clock = [1000.0]
     client = _command_app(monkeypatch, clock)
     while client.get(TRACTOR_STATE).status_code == 200:
         pass
-    assert client.get("/ping").status_code == 429  # state polling is the default bucket
+    # The poll is what gets refused. Before /api/v2/tractor/state had its own allowance this
+    # request drained the default bucket; now the default bucket - and a health probe with it -
+    # is untouched, which is the property this test exists to protect.
+    assert client.get(TRACTOR_STATE).status_code == 429
+    assert client.get("/ping").status_code == 200
     for path in COMMAND_PATHS:
         assert client.post(path).status_code == 200, path
 
