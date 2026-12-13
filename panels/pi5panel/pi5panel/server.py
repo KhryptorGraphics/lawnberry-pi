@@ -95,6 +95,7 @@ def picture_patch(body) -> dict:
         patch[name] = number
     return patch
 
+
 _STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -350,9 +351,7 @@ class App:
     def _apply_picture(self, body: dict) -> dict:
         """One validated patch through the fixed bridge; 503 with the device's own reason."""
         patch = picture_patch(body)
-        result = self.picture_bridge(
-            list(PICTURE_BRIDGE), json.dumps(patch), PICTURE_TIMEOUT_S
-        )
+        result = self.picture_bridge(list(PICTURE_BRIDGE), json.dumps(patch), PICTURE_TIMEOUT_S)
         if result.returncode == 124:
             # A timeout is an unknown applied state, never a retry: re-read the camera once so
             # the operator sees what it holds now, and say the outcome is unknown.
@@ -360,8 +359,7 @@ class App:
             detail = state.get("detail")
             raise UnavailableError(
                 "The camera did not acknowledge within 20 s, so the change may or may not have "
-                "been applied; the controls were re-read"
-                + (f": {detail}" if detail else ".")
+                "been applied; the controls were re-read" + (f": {detail}" if detail else ".")
             )
         text = (result.stdout or "").strip()
         try:
@@ -370,8 +368,7 @@ class App:
             ack = None
         if not isinstance(ack, dict):
             raise CommandError(
-                "The camera bridge printed no answer: "
-                + failure_text(result, "the camera bridge")
+                "The camera bridge printed no answer: " + failure_text(result, "the camera bridge")
             )
         if ack.get("status") != "success":
             raise UnavailableError(
