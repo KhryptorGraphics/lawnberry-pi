@@ -1516,3 +1516,44 @@ the L76K at 9600 baud read at 115200).
   `/tmp/pi5panel-deploy/`, not deployed.
 - `/tmp/pi-deploy/deploy.sh` and `rollback.sh` are written; only the dry run was run. Nothing on
   the Pi was changed and nothing was pushed.
+
+## 2026-12-13 - deployed to the Pi 5 and verified there (stamp 20261213-0124)
+
+The entry above ends with "not deployed": that is now out of date. The stereo fix, the USB mapping
+fix and the panel depth view were deployed to the Pi 5 at 2026-12-13T01:24Z (the Pi's clock) with
+`/tmp/pi-deploy/deploy.sh --yes`, after the dry run and after checking what a dry run cannot:
+both app services run as `kp` (Group `video`), so `scp` + `mv` keeps them writable; the panel files
+are `root`-owned and are installed with their current owner and mode; `pi5panel` needs
+passwordless sudo, which `kp` has; the Pi's venv has OpenCV 4.6.0 with SGBM. The payload's 11 files
+hash-match the Pi after the deploy, checked again afterwards.
+
+What the Pi reported afterwards:
+- camera controls now read `gain 1 gamma 100 sharpness 2 contrast 0 saturation 64`,
+  `auto_exposure 3`. Before: `gain 8 gamma 300 sharpness 50` - the hand-set `gain 1.0 / gamma 1.0`
+  in `camera_picture.json` mapped linearly onto the maxima.
+- `depth.available: true`; `GET /api/v2/camera/stereo/frame?eye=depth` -> `200 image/jpeg`, a
+  480x360 map at `valid_fraction` 0.33 (`depth_000002`, age 0.11 s) in a dark room at night.
+- the panel's depth route answers `401` unauthenticated (guarded, existing), and its
+  `Stereo.state('depth')` returns a real map from the real backend.
+- the live left-eye frame is colour again: mean saturation 0.24 on lit pixels, 8% grey. It is dark
+  (p50 luma 11) because the room is unlit at night, not because the camera is monochrome - and with
+  `gain` pinned to its default (= its minimum, 1) the camera cannot brighten that scene. That is the
+  intended trade: the grain WAS the maximum gain.
+
+Rollback: backups carry `20261213-0124` (app files `<file>.bak-20261213-0124`, panel files under
+`/opt/pi5panel/backups/panel-20261213-0124/`); `rollback.sh --stamp 20261213-0124` restores them.
+The deploy bundle and the pre-deploy panel copies are kept in
+`~/lawnberry-data/experiments/pi-deploy-20261213/`, because `/tmp` is not durable.
+
+One defect this deploy carries forward, found while verifying and NOT introduced by the depth work:
+`tests/unit/test_global_rate_limiter.py::test_polling_cannot_starve_commands` passes at pristine
+`ffa1c672` and fails at the snapshot `4e9b9552`. Cause: the Pi's `live_read_overrides` in
+`rate_limiting.py` gives `/api/v2/sensors` and `/api/v2/tractor/state` their own 20/s bucket, so
+hammering tractor state no longer exhausts the bucket `/ping` shares. Commands keep their own
+bucket, so "commands cannot be starved" still holds; the test encodes an assumption the override
+deliberately changes. Left as the Pi runs it. Merging needs a decision: keep the override and
+restate the test, or drop the override.
+
+Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft PR #77. It reports
+CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
+shape as PR #75.
