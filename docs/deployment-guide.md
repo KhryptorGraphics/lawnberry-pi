@@ -379,12 +379,34 @@ What the documents require, and what is known about it on this branch:
 - ToF detects an obstacle inside the configured distance (`tof_obstacle_distance_meters`). The
   obstacle stop is triggered only from a simulation debug route (`tractor-platform.md`, open
   decision 12).
-- IMU tilt above `tilt_threshold_degrees` (30° in `config/limits.yaml`) cuts the blade within
-  200 ms. **Not active**: the Sense HAT's IMU reads on the Pi 5, but the tilt monitor runs only
-  with the tractor platform enabled, and the cutoff has not been measured on the mower.
+- IMU tilt at or above `tilt_threshold_degrees` (30° in `config/limits.yaml`) must cut the blade
+  within 200 ms. The 200 ms has not been measured on the mower; the tests are simulation tests
+  and assert no latency. What runs while the platform is disabled (the shipped default, and the
+  deployed Pi) is described under "Tilt on the default platform" below.
 - Loss of heading or position: the mission holds neutral, then safe-stops and pauses after
   `sensor_loss_grace_s` (2 s in `config/limits.yaml`).
 - AI confidence below threshold and critical battery voltage: not verified for this guide.
+
+#### Tilt on the default platform
+
+As of `main` at `8df0369d` (2026-12-13). The tilt monitor (`TractorSafetyMonitor`) starts whether
+or not the tractor platform is enabled. With `enabled: false` (the shipped default) `main.py` runs
+it without the watchdog and without the actuation self-check. It reads the IMU through the sensor
+manager every 50 ms (20 Hz). A reading with `|roll|` or `|pitch|` at or above
+`tilt_threshold_degrees` activates the `tilt_detected` interlock, which latches the shared E-stop
+(reason `interlock:tilt_detected`, written to the database, so the backend comes up latched after
+a restart) and runs the tractor's stop. Level again does not release it: the interlock moves to
+cleared-pending-acknowledgement and the latch waits for an operator clear, which is refused while
+the reading is still over the limit. A missing, NaN or infinite reading latches nothing and leaves
+protection **inactive**: `tilt_protection_active` is false, the tilt gate reads inactive with "tilt
+sensor not reading — tilt protection inactive", and the backend logs `Tilt sensor is not reading:
+tilt protection is INACTIVE` once per start. The monitor sends a blade-off only when the tractor
+service reports the blade engaged, and with the platform disabled the loss of a reading that was
+present revokes and stops nothing. The IMU mounting is still the identity placeholder
+([`imu-on-the-alta.md`](imu-on-the-alta.md)), so the angles are the HAT's own pose and not
+the mower's: a stream that reads over the limit latches the E-stop wherever the HAT sits. Tests
+(simulation only): `tests/unit/test_tilt_default_platform_monitor.py` and
+`tests/integration/test_tilt_default_platform_lifespan.py`.
 
 ### Emergency Stop
 
