@@ -9,6 +9,9 @@ import { ageTag, sectionNotice, viewShell } from "./view.js";
 
 const FRAME_EVERY_MS = 2000;
 const DARK_BELOW = 12; // mean luma of 255 under which a frame is called dark
+const CLIPPED_AT = 250; // luma at or above this counts as clipped white
+const CLIPPED_FRACTION = 0.98; // this share of sampled pixels: the picture has no detail left
+const CLIPPED_TEXT = "Image is clipped white — lower exposure or reset picture controls";
 const EYES = ["left", "right"];
 const STEREO_FRESH_S = 2; // the backend serves no frame older than this
 const STEREO_MISSING = "Stereo route not available on this backend.";
@@ -106,8 +109,9 @@ export function visionView() {
   let paused = false;
   let frameUrl = null;
   let frameTimer = null;
+  let frameAbort = null;
   let latest = null;
-  let frameState = { error: null, meta: null };
+  let frameState = { error: null, meta: null, at: null, unchanged: 0 };
 
   let stereoBusy = false;
   let stereoPaused = false;
@@ -151,14 +155,173 @@ export function visionView() {
     stereoPair.append(h("figure", { class: "stereo-eye", "data-eye": eye }, h("h4", { text: eye === "left" ? "Left eye" : "Right eye" }), frame, reading, caption));
   }
 
+  // ---- the picture controls: PiCam2 tone/exposure, and the USB pair's own brightness.
+  // Edits stay local until Apply; the poll never overwrites a slider the operator moved.
+
+  const picture = {
+    available: false,
+    busy: false,
+    error: null,
+    message: null,
+    group: "csi",
+    details: [],
+    values: { brightness: 0, exposure_ev: 0, stereo_brightness: 0 },
+    saved: { brightness: 0, exposure_ev: 0, stereo_brightness: 0 },
+  };
+  let csiActive = false;
+  let stereoActive = false;
+
+  const formatPicture = (key, value) => (key === "exposure_ev" ? `${value > 0 ? "+" : ""}${value.toFixed(1)} EV` : value.toFixed(2));
+
+  function pictureSlider(key, label, min, max, step) {
+    const input = h("input", { id: `vision-${key}`, type: "range", min: String(min), max: String(max), step: String(step), value: "0" });
+    const output = h("output", { for: `vision-${key}`, text: formatPicture(key, 0) });
+    input.addEventListener("input", () => {
+      picture.values[key] = Number(input.value);
+      output.textContent = formatPicture(key, picture.values[key]);
+      renderPictureNotice();
+    });
+    const el = h("div", { class: "field" }, h("label", { for: `vision-${key}` }, label, " ", output), input);
+    return { input, output, el, key };
+  }
+
+  const csiBrightness = pictureSlider("brightness", "PiCam2 brightness", -1, 1, 0.05);
+  const csiExposure = pictureSlider("exposure_ev", "PiCam2 exposure compensation", -4, 4, 0.1);
+  const stereoBrightness = pictureSlider("stereo_brightness", "Stereo brightness", -1, 1, 0.05);
+  const sliderOf = { brightness: csiBrightness, exposure_ev: csiExposure, stereo_brightness: stereoBrightness };
+
+  const csiNotice = h("p", { class: "frame-caption" });
+  const stereoNotice = h("p", { class: "frame-caption" });
+  const csiApply = actionButton("Apply PiCam2 picture", { iconName: "refresh", onclick: () => applyGroup(["brightness", "exposure_ev"]) });
+  const csiReset = actionButton("Reset PiCam2 picture", { iconName: "refresh", onclick: () => resetGroup(["brightness", "exposure_ev"]) });
+  const stereoApply = actionButton("Apply stereo brightness", { iconName: "refresh", onclick: () => applyGroup(["stereo_brightness"]) });
+  const stereoReset = actionButton("Reset stereo brightness", { iconName: "refresh", onclick: () => resetGroup(["stereo_brightness"]) });
+  const csiPicture = h("div", {}, h("div", { class: "form-row" }, csiBrightness.el, csiExposure.el), h("div", { class: "actions" }, csiApply, csiReset), csiNotice);
+  const stereoPicture = h("div", {}, stereoBrightness.el, h("div", { class: "actions" }, stereoApply, stereoReset), stereoNotice);
+
+  function dirtyKeys(keys) {
+    return keys.filter((key) => Math.abs(picture.values[key] - picture.saved[key]) > 1e-9);
+  }
+
+  function syncSlider(key) {
+    const slider = sliderOf[key];
+    const value = picture.values[key];
+    slider.input.value = String(value);
+    slider.output.textContent = formatPicture(key, value);
+  }
+
+  function applyDisabledState() {
+    const csi = picture.available && csiActive && !picture.busy;
+    const stereo = picture.available && stereoActive && !picture.busy;
+    for (const slider of [csiBrightness, csiExposure]) slider.input.disabled = !csi;
+    csiApply.disabled = !csi;
+    csiReset.disabled = !csi;
+    stereoBrightness.input.disabled = !stereo;
+    stereoApply.disabled = !stereo;
+    stereoReset.disabled = !stereo;
+  }
+
+  function renderPictureNotice() {
+    const lines = [];
+    if (picture.error) lines.push(picture.error);
+    else if (picture.message) lines.push(picture.message);
+    else if (!picture.available) lines.push("The camera picture controls are not available on this backend.");
+    const refused = picture.details.filter(([name]) => name !== "range");
+    if (refused.length) lines.push(`Refused: ${refused.map(([name, why]) => `${name}: ${why}`).join("; ")}.`);
+    const text = lines.join(" ");
+    csiNotice.textContent = picture.group === "stereo" ? "" : text;
+    stereoNotice.textContent = picture.group === "csi" ? "" : text;
+  }
+
+  function adoptPicture(reply, { force = false } = {}) {
+    picture.available = reply.available === true;
+    const controls = reply.controls || {};
+    const state = reply.picture_controls || {};
+    picture.details = Object.entries(state.refused || {});
+    for (const key of Object.keys(sliderOf)) {
+      const value = controls[key];
+      if (typeof value !== "number") continue;
+      // A dirty slider belongs to the operator: a poll must not rewrite it. An acknowledgement
+      // does, because it is the result of the operator's own Apply.
+      if (!force && dirtyKeys([key]).length) continue;
+      picture.values[key] = value;
+      picture.saved[key] = value;
+      syncSlider(key);
+    }
+  }
+
+  async function loadPicture(preserveError = false) {
+    const prior = picture.error;
+    try {
+      const reply = await api("/api/vision/picture");
+      adoptPicture(reply);
+      picture.error = null;
+    } catch (err) {
+      picture.available = false;
+      picture.error = err.message;
+    }
+    if (preserveError && prior) picture.error = prior;
+    applyDisabledState();
+    renderPictureNotice();
+  }
+
+  async function sendPicture(patch) {
+    picture.busy = true;
+    picture.error = null;
+    picture.message = null;
+    applyDisabledState();
+    renderPictureNotice();
+    try {
+      const reply = await api("/api/vision/picture", { method: "POST", body: patch });
+      adoptPicture(reply, { force: true });
+      picture.message = "Saved: the camera acknowledged the change.";
+      if (!paused) loadFrame();
+      if (!stereoPaused) loadStereo();
+    } catch (err) {
+      picture.error = err.message;
+      // A timeout leaves the applied state unknown: re-read once, never retry blindly.
+      await loadPicture(true);
+    } finally {
+      picture.busy = false;
+      applyDisabledState();
+      renderPictureNotice();
+    }
+  }
+
+  async function applyGroup(keys) {
+    if (picture.busy) return;
+    picture.group = keys.includes("stereo_brightness") ? "stereo" : "csi";
+    const patch = {};
+    for (const key of dirtyKeys(keys)) patch[key] = picture.values[key];
+    if (Object.keys(patch).length === 0) {
+      picture.message = "No change to apply.";
+      picture.error = null;
+      renderPictureNotice();
+      return;
+    }
+    await sendPicture(patch);
+  }
+
+  async function resetGroup(keys) {
+    picture.group = keys.includes("stereo_brightness") ? "stereo" : "csi";
+    const patch = {};
+    for (const key of keys) {
+      picture.values[key] = 0;
+      syncSlider(key);
+      patch[key] = 0;
+    }
+    await sendPicture(patch);
+  }
+
   shell.el.append(
-    panel("Pi Camera (CSI)", "Newest frame, refreshed every two seconds", [now, pause], camera, frameBox, frameCaption),
-    panel("USB stereo camera", "One still of each eye, refreshed every two seconds; the camera service alone opens the camera", [stereoNow, stereoPause], stereoStatusBox, stereoPair, stereoNote),
+    panel("Pi Camera (CSI)", "Newest frame, refreshed every two seconds", [now, pause], camera, csiPicture, frameBox, frameCaption),
+    panel("USB stereo camera", "One still of each eye, refreshed every two seconds; the camera service alone opens the camera", [stereoNow, stereoPause], stereoStatusBox, stereoPicture, stereoPair, stereoNote),
     detectors,
     panel("Hailo-8: USB stereo camera, left eye", "Boxes are drawn on an empty frame of the size the Hailo analysed; the camera's own pictures are in the panel above", null, hailoFrame),
   );
 
-  // Mean brightness (0-255) of a downsampled copy of the frame; null when it cannot be read.
+  // Mean luma (0-255) and the clipped-white share of a downsampled copy of the frame. null when
+  // the JPEG cannot be decoded, so a truncated answer is never published as a picture.
   async function measureBrightness(blob) {
     try {
       const bitmap = await createImageBitmap(blob);
@@ -170,16 +333,28 @@ export function visionView() {
       bitmap.close();
       const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
       let sum = 0;
-      for (let i = 0; i < data.length; i += 4) sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-      return Math.round(sum / (data.length / 4));
+      let white = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+        sum += luma;
+        if (luma >= CLIPPED_AT) white += 1;
+      }
+      const count = data.length / 4;
+      return {
+        brightness: Math.round(sum / count),
+        clipped: count > 0 && white / count >= CLIPPED_FRACTION,
+      };
     } catch (err) {
       return null;
     }
   }
 
   async function loadFrame() {
+    if (frameAbort) return; // one refresh in flight: a slow answer must not stack up
+    const controller = new AbortController();
+    frameAbort = controller;
     try {
-      const response = await fetch("/api/vision/frame", { cache: "no-store" });
+      const response = await fetch("/api/vision/frame", { cache: "no-store", signal: controller.signal });
       if (!response.ok) {
         let message = `The panel answered ${response.status}.`;
         try {
@@ -187,24 +362,41 @@ export function visionView() {
         } catch (err) {
           // keep the status text
         }
-        frameState = { error: message, meta: null };
+        frameState = { ...frameState, error: message };
         drawFrame();
         return;
       }
       const blob = await response.blob();
-      const brightness = await measureBrightness(blob);
+      const measured = await measureBrightness(blob);
+      if (!measured) {
+        frameState = { ...frameState, error: "The frame did not decode as a JPEG; keeping the last good picture." };
+        drawFrame();
+        return;
+      }
+      const id = response.headers.get("X-Frame-Id");
+      const unchanged = id && frameState.meta && id === frameState.meta.id ? (frameState.unchanged || 0) + 1 : 0;
       const url = URL.createObjectURL(blob);
       if (frameUrl) URL.revokeObjectURL(frameUrl);
       frameUrl = url;
       frameState = {
         error: null,
-        meta: { id: response.headers.get("X-Frame-Id"), width: Number(response.headers.get("X-Frame-Width")) || null, height: Number(response.headers.get("X-Frame-Height")) || null, brightness },
+        meta: {
+          id,
+          width: Number(response.headers.get("X-Frame-Width")) || null,
+          height: Number(response.headers.get("X-Frame-Height")) || null,
+          brightness: measured.brightness,
+          clipped: measured.clipped,
+        },
         at: performance.now(),
+        unchanged,
       };
       drawFrame();
     } catch (err) {
-      frameState = { error: "The panel does not answer.", meta: null };
+      if (err && err.name === "AbortError") return;
+      frameState = { ...frameState, error: "The panel does not answer." };
       drawFrame();
+    } finally {
+      if (frameAbort === controller) frameAbort = null;
     }
   }
 
@@ -298,6 +490,8 @@ export function visionView() {
       const section = data.stereo;
       setIfChanged(stereoStatusBox, section, () => stereoStatus(section));
       const state = section.ok && section.data ? section.data.state : null;
+      stereoActive = state === "active";
+      applyDisabledState();
       if (state !== "active") {
         const why = section.available === false && section.status === 404 ? STEREO_MISSING : !section.ok ? "the backend gives no stereo status." : state === "failed" ? `the camera is not delivering${section.data.error ? `: ${section.data.error}` : ""}.` : state === "disabled" ? "the stereo camera is disabled." : "the camera service's state is not known.";
         for (const eye of EYES) eyeNote(eye, `No picture: ${why}`);
@@ -317,14 +511,14 @@ export function visionView() {
   }
 
   function drawFrame() {
-    if (frameState.error || !frameUrl) {
+    const meta = frameState.meta;
+    if (!frameUrl || !meta) {
       frameBox.className = "frame blank";
       frameBox.style.aspectRatio = "16 / 9";
       frameBox.replaceChildren();
       frameCaption.textContent = frameState.error || "Waiting for the first frame…";
       return;
     }
-    const meta = frameState.meta;
     const width = meta.width || 1920;
     const height = meta.height || 1080;
     frameBox.className = "frame";
@@ -335,13 +529,24 @@ export function visionView() {
     frameBox.replaceChildren(img, boxLayer(width, height, boxes));
     const dark = typeof meta.brightness === "number" && meta.brightness < DARK_BELOW;
     frameBox.classList.toggle("dark", dark);
-    const light = typeof meta.brightness === "number" ? ` Mean brightness ${meta.brightness} of 255${dark ? ": the frame is dark (night, or the lens is covered), which is not a camera fault" : ""}.` : "";
-    frameCaption.textContent = `Frame ${meta.id || "?"}, ${width} × ${height}.${light} ${boxes.length ? `Boxes: the Alta NPU's newest set (${npu.age_ms} ms old), which may be a moment apart from this frame.` : npu && npu.online ? "The Alta NPU reports no objects." : "The Alta NPU is offline: no boxes."}`;
+    // A failed refresh, an unchanged frame id across two intervals, or two intervals without
+    // any answer: the picture stays on screen but says it is not what the camera sees now.
+    const ageS = frameState.at === null ? null : (performance.now() - frameState.at) / 1000;
+    const stale = Boolean(frameState.error) || (frameState.unchanged || 0) >= 2 || (ageS !== null && ageS > (2 * FRAME_EVERY_MS) / 1000);
+    frameBox.classList.toggle("stale", stale);
+    const parts = [`Frame ${meta.id || "?"}, ${width} × ${height}.`];
+    if (stale) parts.push(frameState.error ? `Stale: ${frameState.error}` : "Stale: the newest frame has not changed for two refreshes, so this is not what the camera sees now.");
+    if (meta.clipped) parts.push(`${CLIPPED_TEXT}.`);
+    else if (typeof meta.brightness === "number") parts.push(`Mean brightness ${meta.brightness} of 255${dark ? ": the frame is dark (night, or the lens is covered), which is not a camera fault" : ""}.`);
+    parts.push(boxes.length ? `Boxes: the Alta NPU's newest set (${npu.age_ms} ms old), which may be a moment apart from this frame.` : npu && npu.online ? "The Alta NPU reports no objects." : "The Alta NPU is offline: no boxes.");
+    frameCaption.textContent = parts.join(" ");
   }
 
   function update(data) {
     latest = data;
     const cam = data.camera;
+    csiActive = Boolean(cam.ok && cam.data && cam.data.is_active);
+    applyDisabledState();
     setIfChanged(camera, { ok: cam.ok, e: cam.error, d: cam.data }, () => {
       const problem = sectionNotice(cam, "Camera status");
       if (problem) return [problem];
@@ -394,6 +599,7 @@ export function visionView() {
     if (frameState.meta || frameState.error || frameUrl) drawFrame();
   }
 
+  loadPicture();
   loadFrame();
   frameTimer = setInterval(() => {
     if (!paused && !document.hidden && shell.el.isConnected) loadFrame();
@@ -412,6 +618,7 @@ export function visionView() {
     destroy() {
       clearInterval(frameTimer);
       clearInterval(stereoTimer);
+      if (frameAbort) frameAbort.abort();
       if (frameUrl) URL.revokeObjectURL(frameUrl);
       for (const eye of EYES) if (eyeUrl[eye]) URL.revokeObjectURL(eyeUrl[eye]);
     },

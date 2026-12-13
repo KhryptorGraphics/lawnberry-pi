@@ -26,12 +26,12 @@ from . import overview
 from .auth import MAX_PASSWORD_LENGTH, LoginThrottle, PasswordStore, SessionTable, SetupCode
 from .backend import Backend, section
 from .devices import Devices
-from .errors import ConflictError, PanelError, ValidationError
+from .errors import CommandError, ConflictError, PanelError, UnavailableError, ValidationError
 from .halow import Halow
 from .link import AltaLink
 from .network import Network
 from .rtk import Rtk
-from .runner import run_command
+from .runner import failure_text, run_command
 from .sensors import HEALTH_PATH, Sensors, trim_health
 from .services import Services
 from .stereo import Stereo
@@ -41,6 +41,59 @@ MAX_BODY_BYTES = 64 * 1024
 SESSION_COOKIE = "pi5panel_session"
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 PUBLIC_ROUTES = ("/api/login", "/api/session", "/api/setup")
+#: The camera service's own picture report, read through the backend.
+PICTURE_CONFIG_PATH = "/api/v2/camera/config"
+#: One fixed argv: the bridge reads a bounded JSON patch on stdin and nothing else.
+PICTURE_BRIDGE = (
+    "/usr/bin/env",
+    "-C",
+    "/apps/lawnberry-pi",
+    "/apps/lawnberry-pi/.venv/bin/python",
+    "-B",
+    "-m",
+    "backend.src.cli.camera_picture",
+)
+PICTURE_TIMEOUT_S = 20.0
+PICTURE_RANGES = {
+    "brightness": (-1.0, 1.0),
+    "exposure_ev": (-4.0, 4.0),
+    "stereo_brightness": (-1.0, 1.0),
+}
+#: The only patch shapes the panel's sliders may send: PiCam2 tone/exposure, or the USB pair.
+PICTURE_PATCHES = (
+    frozenset({"brightness"}),
+    frozenset({"brightness", "exposure_ev"}),
+    frozenset({"exposure_ev"}),
+    frozenset({"stereo_brightness"}),
+)
+
+
+def picture_patch(body) -> dict:
+    """The one picture patch a slider request may name; anything else is refused.
+
+    The panel exposes PiCam2 brightness and exposure compensation, and the USB pair's own
+    brightness, so a payload is one of those shapes exactly: no tone or geometry field can be
+    reached through this route.
+    """
+    if not isinstance(body, dict):
+        raise ValidationError("The request body must be a JSON object.")
+    fields = set(body)
+    if fields not in PICTURE_PATCHES:
+        raise ValidationError(
+            "A picture change names PiCam2 brightness and/or exposure compensation, "
+            "or stereo brightness."
+        )
+    patch: dict[str, float] = {}
+    for name in fields:
+        value = body[name]
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValidationError(f"{name} must be a number.")
+        number = float(value)
+        low, high = PICTURE_RANGES[name]
+        if not math.isfinite(number) or not low <= number <= high:
+            raise ValidationError(f"{name} must be between {low:g} and {high:g}.")
+        patch[name] = number
+    return patch
 
 _STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -151,6 +204,7 @@ class App:
         sensors=None,
         stereo=None,
         devices=None,
+        picture_bridge=None,
         wall=time.time,
     ):
         self.state_dir = state_dir
@@ -177,6 +231,9 @@ class App:
         self.stereo = stereo or Stereo(self.backend)
         self.devices = devices or Devices()
         self.static = _static_files()
+        # The one command that applies a picture patch, replaceable so the HTTP tests need no
+        # deployment tree or camera.
+        self.picture_bridge = picture_bridge or run_command
         self.routes = {
             "/api/overview": {"GET": self._overview},
             "/api/network": {"GET": lambda q, r: self.network.state(r.local_address)},
@@ -203,6 +260,10 @@ class App:
             "/api/vision/frame": {"GET": self._frame},
             "/api/vision/stereo": {"GET": lambda q, r: self.stereo.state()},
             "/api/vision/stereo/frame": {"GET": self._stereo_frame},
+            "/api/vision/picture": {
+                "GET": lambda q, r: self._picture_state(),
+                "POST": self._post((), self._apply_picture),
+            },
             "/api/mower": {"GET": lambda q, r: self.sensors.mower()},
             "/api/services": {"GET": lambda q, r: self.services.state()},
             "/api/services/log": {"GET": lambda q, r: self.services.unit_log(q.get("unit"))},
@@ -253,6 +314,79 @@ class App:
     def _stereo_frame(self, query: dict, request) -> Binary:
         body, headers = self.stereo.frame(query.get("eye"))
         return Binary("image/jpeg", body, headers)
+
+    def _picture_state(self) -> dict:
+        """The camera service's picture report, uncached, in the panel's own shape."""
+        reply = self.backend.get(PICTURE_CONFIG_PATH, max_age=0)
+        data = reply.data if isinstance(reply.data, dict) else {}
+        controls = data.get("controls") if isinstance(data.get("controls"), dict) else {}
+        state = data.get("picture_controls")
+        if reply.status == 404:
+            return {
+                "status": "unavailable",
+                "available": False,
+                "controls": {},
+                "picture_controls": {},
+                "detail": "This backend predates the camera picture controls.",
+            }
+        if not reply.ok:
+            return {
+                "status": "unavailable",
+                "available": False,
+                "controls": {},
+                "picture_controls": {},
+                "detail": reply.error or "The camera service is not reachable.",
+            }
+        return {
+            "status": data.get("status", "success"),
+            "available": data.get("available") is not False,
+            "controls": controls,
+            # A status report without a picture_controls block is not an error: the camera
+            # service may predate the report while the route exists.
+            "picture_controls": state if isinstance(state, dict) else {},
+            "detail": data.get("detail"),
+        }
+
+    def _apply_picture(self, body: dict) -> dict:
+        """One validated patch through the fixed bridge; 503 with the device's own reason."""
+        patch = picture_patch(body)
+        result = self.picture_bridge(
+            list(PICTURE_BRIDGE), json.dumps(patch), PICTURE_TIMEOUT_S
+        )
+        if result.returncode == 124:
+            # A timeout is an unknown applied state, never a retry: re-read the camera once so
+            # the operator sees what it holds now, and say the outcome is unknown.
+            state = self._picture_state()
+            detail = state.get("detail")
+            raise UnavailableError(
+                "The camera did not acknowledge within 20 s, so the change may or may not have "
+                "been applied; the controls were re-read"
+                + (f": {detail}" if detail else ".")
+            )
+        text = (result.stdout or "").strip()
+        try:
+            ack = json.loads(text.splitlines()[-1]) if text else None
+        except ValueError:
+            ack = None
+        if not isinstance(ack, dict):
+            raise CommandError(
+                "The camera bridge printed no answer: "
+                + failure_text(result, "the camera bridge")
+            )
+        if ack.get("status") != "success":
+            raise UnavailableError(
+                ack.get("error") or ack.get("message") or "The camera refused the change."
+            )
+        data = ack.get("data") if isinstance(ack.get("data"), dict) else {}
+        controls = data.get("controls") if isinstance(data.get("controls"), dict) else {}
+        state = data.get("picture_controls")
+        return {
+            "status": "success",
+            "available": True,
+            "controls": controls,
+            "picture_controls": state if isinstance(state, dict) else {},
+            "detail": None,
+        }
 
     def _system(self, query: dict, request) -> dict:
         return {**self.system.overview(), **self.power.details()}

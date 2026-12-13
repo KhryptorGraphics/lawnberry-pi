@@ -146,8 +146,10 @@ class Sensors:
 
     def imu(self) -> dict:
         wall = self._wall()
-        imu = self._backend.get(IMU_PATH, max_age=0.15)
-        tractor = self._backend.get(TRACTOR_PATH, max_age=0.5)
+        # The panel polls at 2 Hz; these ages coalesce the backend reads so the
+        # IMU tab cannot trip the backend's per-client rate limit on its own.
+        imu = self._backend.get(IMU_PATH, max_age=0.5)
+        tractor = self._backend.get(TRACTOR_PATH, max_age=1.0)
         return {
             "imu": section(imu, wall, data=trim_imu(imu.data) if imu.ok else None),
             "tilt": section(
