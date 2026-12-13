@@ -8,7 +8,7 @@ Work down this list. Each step is read-only until the last.
 |---|---|---|
 | Pi 5 | `192.168.1.60` (Wi-Fi) or `10.73.56.1` (link, from the Alta) | `ssh kp@192.168.1.60 hostname` |
 | Libre Alta | `192.168.1.63` (Wi-Fi) or `10.73.56.2` (link, from the Pi) | `ssh ubuntu@192.168.1.63 hostname` |
-| Orange Pi 4 Pro (HaLow AP) | `192.168.1.61` | `ssh kp@192.168.1.61 hostname` |
+| Orange Pi 4 Pro (HaLow AP) | `192.168.1.36` | `ssh kp@192.168.1.36 hostname` |
 | RTK base (Pi) | `192.168.1.235` is the old HaLow AP; the base itself is on the house LAN | `ssh` and `systemctl status rtk-base` |
 
 `ping` from a sandboxed shell can fail with `socket: Operation not permitted` even when the
