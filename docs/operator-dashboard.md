@@ -327,6 +327,16 @@ missing backend or hardware capability, not a display fault.
 | Services "Not available" | `/diagnostics`, services | The page reads what the backend already holds and never initialises hardware, so a service that was not started reads unknown. |
 | Sharp aerial imagery missing until downloaded; missing in `vite dev` | `/maps`, `/mission-planner` | The USGS live tiles stop at about 2 m per pixel. The 0.3 to 0.6 m NAIP picture is downloaded per area from the Maps page and served by `frontend/server.mjs` only. |
 
+Interlock events (an interlock activating or clearing) reach `SafetyMonitor` through the handler
+that `main.lifespan` registers with the safety trigger manager, on both platforms. The monitor
+keeps the last 100 for `/diagnostics`, records each in observability and broadcasts it on
+`system.safety` (the dashboard's safety chain listens, and re-reads `/api/v2/status` every 15 s).
+With `tractor.enabled: false` the lifespan also starts the tilt monitor (`TractorSafetyMonitor`),
+a different object. In builds from #77 (`8df0369d`) until the two were given separate names in
+`lifespan`, the handler called the tilt monitor, which has no such method, so on that platform no
+interlock event was listed, recorded or broadcast; the E-stop latch is set before the handler is
+called and was not affected.
+
 Blade on/off is offered as a control and drives the `blade_pto` relay output, but no contact that
 engages the PTO is designed on the mower (conflict C1 in `tractor-platform.md`). Whether that
 output engages the blade is therefore not established.
