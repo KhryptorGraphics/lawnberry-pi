@@ -1648,3 +1648,51 @@ Not verified: anything on the hardware or the Pi (neither was touched; whether t
 copy has this gap was not checked); the enabled-platform branch, where `monitor` is not rebound and
 which this change's test does not run.
 
+## 2026-12-14 04:30 UTC - Yard frames for the obstacle detector: `scripts/capture_yard_frames.py`
+
+Why. The owner directed that the obstacle detector be trained on real data only and will drive
+the mower around the yard to collect it, with boxes drawn automatically on the Thor. Nothing on
+the Pi saved camera frames for that: `perimeter_recorder` keeps every frame of a session in memory
+until it stops (raw arrays, a few MB per frame at its 10 fps default), which suits short VLA
+sessions, not an hour of driving, and the camera service's `auto_save_frames` lives on the
+stream status (not on `stream.configuration`), so `configure` cannot switch it on at runtime and
+it covers the Pi camera only.
+
+What. A standalone script that asks the camera service for frames over its socket (`get_frame`,
+`get_stereo_frame`, the protocol `camera_ipc_client.py` speaks; nothing is imported from
+`backend.src`, whose services package loads about sixty modules and writes `logs/` into the
+working directory) and writes each JPEG as received. Same-frame and near-duplicate (dHash within
+4 bits) frames are skipped per camera. `frames.jsonl` records each frame with the newest GNSS
+reading and its age; `session.json` the arguments, counts and stop reason. Stops on time, signal,
+low disk, session size, or a silent camera service. Read-only towards the mower.
+
+Checks. `tests/unit/test_capture_yard_frames.py` (9 passed): a parked sequence saves one frame, a
+panned view is kept, cameras are independent, each stop reason fires. ruff check and format
+clean; `sync_code_structure.py --fix` added the script's row. On the Pi (`kp@192.168.1.60`,
+backend and camera active, mower parked) a 21 s run with all three cameras: rc 0, stop reason
+`time`, saved 1 frame per camera, 41 skipped as duplicates per camera, 0 errors, RTK fix attached,
+valid JPEGs, no `.part` files; the run wrote to `/tmp` and was deleted afterwards.
+
+GitNexus. The impact gate ran after the script and test were written, not before them (missed;
+recorded here). Results: `get_current_frame` upstream LOW (2), `send_command` upstream LOW (9);
+`_get_stereo_frame` is not in the index (built from a checkout that predates #77), so its
+consumers were confirmed by text search (`camera_ipc_client.get_stereo_frame`,
+`sensor_manager`, the camera router). No existing symbol is changed.
+
+Not verified: a real drive (frame rate and disk use while moving, GNSS while moving); the Pi's
+service user is `kp`, not `pi` as AGENTS.md says.
+
+Review round (2026-12-14 05:45 UTC, Sourcery and Codex on #80). Fixed: captured files and the
+session tree are owner-only (`umask 077`, session directory `0700`, files `0600`); each session
+directory is created exclusively, with `-1`, `-2` suffixes on a same-second collision; every file
+goes through an `O_EXCL | O_NOFOLLOW` temporary file and a rename; a camera that keeps returning
+its cached frame no longer resets the give-up timer (per-camera liveness on new source frame ids;
+stop when none produces, name the silent ones); a GNSS response without a fix clears the position
+instead of repeating the last one, and the reading is kept whole (accuracy source, correction
+age); errors are kept by cause; `session.json` is rewritten every 30 s; the session stops before
+a frame would cross `--max-gb`. Answered, not changed: a JPEG is written before its index line on
+purpose (every line names a complete file; a crash leaves at most one unindexed JPEG, which the
+pull step ignores); test names follow this repository's existing tests. GitNexus impact before
+these edits: the script's symbols have callers only in the script and its test (LOW, or UNKNOWN
+for names the index could not resolve); same-named functions elsewhere are unrelated.
+Tests: 14 passed (5 new).
