@@ -78,3 +78,35 @@ model sees positions from a different distribution than it trained on.
 2. The Hailo SDK on the Pi to compile the ONNX → HEF.
 3. RTK fixed solution (NTRIP configured) so location features are accurate.
 4. On-device hardware-in-the-loop safety validation.
+
+## Obstacle-detector frames from the yard
+
+The obstacle detector is trained on the Thor from real photos only. Pictures from the
+mower's own cameras are collected with `scripts/capture_yard_frames.py` while the mower
+is driven around the yard:
+
+```bash
+# on the Pi, as the service user, from /apps/lawnberry-pi
+.venv/bin/python scripts/capture_yard_frames.py                 # until Ctrl-C
+.venv/bin/python scripts/capture_yard_frames.py --minutes 30
+.venv/bin/python scripts/capture_yard_frames.py --cameras picam,stereo_left,stereo_right
+```
+
+- **Read-only.** Frames come from the camera service over its socket (`get_frame` for the
+  Pi camera, `get_stereo_frame` for the stereo pair); the script opens no camera and sends
+  no motion, blade or camera-setting command. JPEGs are saved as the service sends them.
+- **Defaults:** the Pi camera and the stereo left eye, one round every 0.5 s. A frame
+  within 4 dHash bits of the last one saved from the same camera is skipped, so a parked
+  mower adds nothing: on the Pi, parked, a 21 s run saved 1 frame per camera and skipped
+  41. Sizes measured on the Pi: Pi camera 1920x1080 about 62 KB, stereo eye about 210 KB
+  at quality 92, so at most about 2 GB per hour of driving at the defaults.
+- **Output:** `data/yard_frames/<UTC start>/<camera>/*.jpg`, `frames.jsonl` (per frame:
+  time, camera, SHA-256, dHash, source frame id and time, the newest GNSS reading from
+  `/api/v2/sensors/gps/status` and its age, `null` when there is none) and
+  `session.json` (arguments, counts, stop reason).
+- **Stops** after `--minutes`, on Ctrl-C or SIGTERM, when free space falls below
+  `--min-free-gb` (default 5), when the session reaches `--max-gb` (default 20), or when
+  the camera service has sent no frame for `--give-up-s` (default 60).
+- The frames are copied to the Thor and labelled there automatically (no hand-drawn
+  boxes). They show the yard, anyone in it and GNSS positions: they stay on the Pi and
+  the Thor and are never committed (`data/` is git-ignored).
