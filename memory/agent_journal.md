@@ -1601,3 +1601,50 @@ Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft P
 CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
 shape as PR #75.
 
+## 2026-12-13 20:35 UTC - Interlock events reach SafetyMonitor again on the default platform
+
+What was wrong (the defect the tilt-test entry records as "found, not fixed"). `lifespan` binds
+`monitor = get_safety_monitor()` and registers `_handler`, a closure over that name, as the
+interlock event handler (`set_safety_event_handler`, wired by `981ec649`, 2025-10-22). #77
+(`8df0369d`) added the default-platform branch, which rebinds the same name:
+`monitor = TractorSafetyMonitor(...)`. The closure reads the name when an interlock fires, so with
+`config/tractor.yaml` `enabled: false` (as shipped) it asked the tilt monitor for
+`handle_interlock_event`, which it does not have. The `AttributeError` is raised inside `_handler`
+itself, while the coroutine for `create_task` is being built, and the `except` there catches only
+`RuntimeError`; `SafetyTriggerManager._activate` and `_clear` swallow it with
+`except Exception: pass`. So for every interlock type (tilt, obstacle, low battery, high
+temperature) no event reached `SafetyMonitor`: nothing in its list behind `/diagnostics`, no
+observability record (`origin safety.monitor`), no `system.safety` broadcast. Not lost: the E-stop
+latch, which `_activate` sets before it calls the handler. The dashboard's safety chain re-reads
+`/api/v2/status` every 15 s, so its tilt and obstacle flags were late, not wrong. At `0d61af57`
+(before #77) `monitor` was bound once.
+
+The fix. In `backend/src/main.py` the local in the default-platform `else:` branch is now
+`tilt_monitor` (`tilt_monitor.start()`, `TractorSafety(monitor=tilt_monitor)`), with a comment
+saying why it is not `monitor`. Nothing else changes. The `_event_bridge` closure above `_handler`
+is defined and never registered; it is left as it is.
+
+The test. `tests/integration/test_interlock_event_bridge_default_platform.py` (5 tests) runs the
+real `lifespan` on the disabled platform, with the services that are not safety wiring stubbed, a
+fresh `SafetyMonitor` as the process singleton, and the real `SafetyTriggerManager` and latch. One
+test feeds a tilt over the limit through the tilt monitor's own IMU reader: the E-stop latches
+(`interlock:tilt_detected`), and the event reaches the monitor, is kept in its list, recorded in
+observability and broadcast once on `system.safety`. Four more fire the tilt, obstacle,
+low-battery and high-temperature interlocks through the trigger manager: each activate and its
+clear arrive in order, the first two with a latch and the advisory two without. Red on `8df0369d`
+(5 failed, each at the wait for the event to reach `SafetyMonitor`; the first test's latch
+assertions pass before it), green with the rename (5 passed). The lifespan runs from a fixture, so
+its shutdown also runs when an assertion fails.
+
+Constitutional compliance (8.1.0, Principle VI). The E-stop path and the latch are unchanged
+(`SafetyTriggerManager._activate`, `latch_estop`, `trigger_emergency_stop`, the persisted row and
+the operator clear). The change restores delivery of interlock events to `SafetyMonitor`, which
+only records and broadcasts and has no hardware control. Tilt cutoff behaviour is unchanged: the
+limit, the 50 ms poll, the latch and the blade-off call are the same code; the cutoff time was not
+measured here and is not claimed. Default OFF, operator authorisation and the blade interlocks are
+untouched.
+
+Not verified: anything on the hardware or the Pi (neither was touched; whether the Pi's running
+copy has this gap was not checked); the enabled-platform branch, where `monitor` is not rebound and
+which this change's test does not run.
+
