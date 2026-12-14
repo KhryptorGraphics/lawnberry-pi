@@ -304,11 +304,13 @@ async def lifespan(app: FastAPI):
             # Tilt protection must not depend on the actuation-platform decision. Run the
             # monitor without a watchdog: it reports roll/pitch and
             # tilt_protection_active, and its blade-off path stays guarded by the platform.
-            monitor = TractorSafetyMonitor(
+            # Not named `monitor`: the interlock event handler above closes over that name (the
+            # SafetyMonitor), and rebinding it sent every interlock event to this object.
+            tilt_monitor = TractorSafetyMonitor(
                 tractor, None, tilt_threshold_degrees=safety_limits.tilt_threshold_degrees
             )
-            await monitor.start()
-            app.state.tractor_safety = TractorSafety(monitor=monitor)
+            await tilt_monitor.start()
+            app.state.tractor_safety = TractorSafety(monitor=tilt_monitor)
     except Exception:
         _log.exception("Tractor service initialization failed")
         if tractor is not None and tractor.enabled:
