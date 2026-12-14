@@ -11,8 +11,17 @@ capture tool running next to the live backend should do neither.
 A frame is skipped when it is the same source frame as the last one saved from that camera, or
 when its dHash is within ``--dedup-bits`` of that frame (a parked or slow mower adds nothing).
 Every saved frame gets one line in ``frames.jsonl``: capture time, camera, file, size, SHA-256,
-dHash, the source frame id and time, and the newest GNSS reading from the backend's
-``/api/v2/sensors/gps/status``, with its age (``null`` when there is none; nothing is filled in).
+dHash, the source frame id and time, and the newest reading of the backend's
+``/api/v2/sensors/gps/status`` as served (accuracy source, correction age, ...) with its age;
+``null`` when the backend reports no fix. Nothing is filled in.
+
+The pictures show the yard, anyone in it and where it is, so the session directory and every
+file are owner-only (0700 / 0600). Each session directory is created exclusively (a second
+capture started in the same second gets ``<session>-1``), and every file is written through a
+fresh temporary file created exclusively and never through a symlink, then renamed into place.
+A JPEG is written before its index line, so every line in ``frames.jsonl`` names a complete
+file; a crash can leave at most one JPEG without a line, which consumers ignore.
+``session.json`` is rewritten every 30 s with the counts, so a crash keeps them too.
 
 Run on the Pi as the service user, from the deployment root, with the backend's venv:
 
@@ -21,10 +30,13 @@ Run on the Pi as the service user, from the deployment root, with the backend's 
     .venv/bin/python scripts/capture_yard_frames.py --cameras picam,stereo_left,stereo_right
 
 Writes ``<out-root>/<session>/<camera>/<session>_<camera>_<n>.jpg``, ``frames.jsonl`` and
-``session.json`` (arguments, counts, stop reason). Stops after ``--minutes``, on SIGINT or
-SIGTERM, when free disk space falls below ``--min-free-gb``, when the session passes
-``--max-gb``, or when the camera service has answered nothing for ``--give-up-s`` seconds.
-Read-only towards the mower: it sends no motion, blade or camera-setting command.
+``session.json`` (arguments, counts, errors by cause, silent cameras, stop reason). Stops after
+``--minutes``, on SIGINT or SIGTERM, when free disk space falls below ``--min-free-gb``, before a
+frame would take the session past ``--max-gb``, or when no selected camera has produced a new
+frame for ``--give-up-s`` seconds (a camera that keeps returning its cached last frame counts as
+silent). A camera that falls silent while another still works is reported in the status line and
+in ``session.json``. Read-only towards the mower: it sends no motion, blade or camera-setting
+command.
 """
 
 from __future__ import annotations
@@ -52,6 +64,8 @@ GPS_URL = "http://127.0.0.1:8081/api/v2/sensors/gps/status"
 IPC_LIMIT = 8 * 1024 * 1024  # a base64 stereo pair exceeds asyncio's 64 KB readline default
 IPC_TIMEOUT_S = 5.0
 STEREO_MAX_AGE_S = 1.0
+STATUS_EVERY_S = 30.0
+MAX_ERROR_KINDS = 50  # distinct error messages kept in session.json; repeats are counted
 
 
 def dhash(gray: np.ndarray) -> int:
@@ -107,6 +121,26 @@ class Deduper:
         self.last[camera] = (frame_id, hash_)
 
 
+class Liveness:
+    """Per camera: when it last produced a NEW source frame. Its cached frame again is not new."""
+
+    def __init__(self, cameras: list[str], now: float) -> None:
+        self.fresh_at = dict.fromkeys(cameras, now)
+        self.seen: dict[str, str] = {}
+
+    def saw(self, camera: str, frame_id: str, now: float) -> None:
+        if self.seen.get(camera) != frame_id:
+            self.seen[camera] = frame_id
+            self.fresh_at[camera] = now
+
+    def silent_s(self, now: float) -> float:
+        """Seconds since ANY selected camera produced a new frame."""
+        return now - max(self.fresh_at.values())
+
+    def silent_cameras(self, now: float, give_up_s: float) -> list[str]:
+        return [c for c, t in self.fresh_at.items() if now - t >= give_up_s]
+
+
 def stop_reason(
     *,
     elapsed_s: float,
@@ -131,6 +165,38 @@ def stop_reason(
     if silent_s >= give_up_s:
         return "camera_silent"
     return None
+
+
+def make_session_dir(out_root: Path, now: datetime) -> tuple[str, Path]:
+    """Create ``<out_root>/<UTC second>[-n]`` exclusively and owner-only; never reuse one."""
+    out_root.mkdir(parents=True, exist_ok=True)
+    base = now.strftime("%Y%m%dT%H%M%SZ")
+    for n in range(1000):
+        session = base if n == 0 else f"{base}-{n}"
+        root = out_root / session
+        try:
+            root.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return session, root
+    raise RuntimeError(f"no free session name under {out_root} for {base}")
+
+
+def write_atomic(path: Path, payload: bytes) -> None:
+    """Write ``payload`` to ``path`` through a fresh owner-only temporary file, then rename it.
+
+    The temporary file is created with O_EXCL | O_NOFOLLOW, so nothing planted at its name can
+    redirect the write; the rename replaces a symlink at ``path`` instead of writing through it.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 async def ipc(sock_path: str, command: str, **extra) -> dict:
@@ -202,6 +268,8 @@ async def fetch(sock_path: str, cameras: list[str], quality: int) -> tuple[list[
                             "jpeg": base64.b64decode(data[eye]),
                         }
                     )
+                else:
+                    errors.append(f"stereo_{eye}: the camera service sent no {eye} eye")
         else:
             reason = r.get("error") or f"frame {data.get('age_s')} s old"
             errors.append(f"stereo: {reason}")
@@ -209,7 +277,11 @@ async def fetch(sock_path: str, cameras: list[str], quality: int) -> tuple[list[
 
 
 class Gps:
-    """The newest reading of the backend's GNSS endpoint, polled in a thread once a second."""
+    """The newest reading of the backend's GNSS endpoint, polled in a thread once a second.
+
+    A response without a fix clears the reading, so frames carry ``gps: null`` instead of an old
+    position; a failed request keeps the last reading, whose ``gps_age_s`` then grows.
+    """
 
     def __init__(self, url: str) -> None:
         self.url = url
@@ -219,20 +291,13 @@ class Gps:
     def poll_once(self) -> None:
         with urllib.request.urlopen(self.url, timeout=2) as resp:
             last = json.load(resp).get("last_reading")
-        if isinstance(last, dict) and last.get("latitude") is not None:
-            keys = (
-                "latitude",
-                "longitude",
-                "altitude",
-                "heading",
-                "speed",
-                "rtk_status",
-                "accuracy",
-                "satellites",
-                "timestamp",
-            )
-            self.reading = {k: last.get(k) for k in keys}
-            self.at = time.monotonic()
+        has_fix = (
+            isinstance(last, dict)
+            and last.get("latitude") is not None
+            and last.get("longitude") is not None
+        )
+        self.reading = last if has_fix else None
+        self.at = time.monotonic()
 
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -251,28 +316,37 @@ class Gps:
         return self.reading, round(time.monotonic() - self.at, 2)
 
 
-def write_atomic(path: Path, payload: bytes) -> None:
-    tmp = path.with_name(path.name + ".part")
-    tmp.write_bytes(payload)
-    os.replace(tmp, path)
+def count(table: dict[str, int], key: str, limit: int = MAX_ERROR_KINDS) -> None:
+    """Count ``key`` in ``table``; past ``limit`` distinct keys, new ones go under ``other``."""
+    if key not in table and len(table) >= limit:
+        key = "other"
+    table[key] = table.get(key, 0) + 1
 
 
 async def capture(a: argparse.Namespace) -> int:
-    session = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    root = a.out_root / session
+    os.umask(0o077)  # every directory and file this run creates is owner-only
+    session, root = make_session_dir(a.out_root, datetime.now(UTC))
     for camera in a.cameras:
-        (root / camera).mkdir(parents=True, exist_ok=True)
+        (root / camera).mkdir(mode=0o700)
     record = {
         "schema": "yard-frames/1",
         "session": session,
         "host": socket.gethostname(),
         "started_utc": datetime.now(UTC).isoformat(),
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()},
+        "running": True,
         "saved": dict.fromkeys(a.cameras, 0),
         "skipped": {},
-        "errors": 0,
+        "errors": {},
+        "silent_cameras": [],
+        "session_bytes": 0,
     }
-    write_atomic(root / "session.json", json.dumps(record, indent=2).encode())
+
+    def save_record() -> None:
+        record["updated_utc"] = datetime.now(UTC).isoformat()
+        write_atomic(root / "session.json", json.dumps(record, indent=2).encode())
+
+    save_record()
     print(f"capturing {', '.join(a.cameras)} every {a.interval} s into {root}", flush=True)
 
     stop = asyncio.Event()
@@ -282,11 +356,14 @@ async def capture(a: argparse.Namespace) -> int:
     gps = Gps(a.gps_url)
     gps_task = asyncio.create_task(gps.run(stop))
     dedup = Deduper(a.dedup_bits)
-    start = last_answer = last_report = time.monotonic()
+    start = last_report = time.monotonic()
+    live = Liveness(a.cameras, start)
+    max_bytes = a.max_gb * 1e9
     session_bytes = 0
+    last_error = None
     reason = None
     with (root / "frames.jsonl").open("a", encoding="utf-8") as index:
-        while True:
+        while not reason:
             round_start = time.monotonic()
             reason = stop_reason(
                 elapsed_s=round_start - start,
@@ -295,29 +372,33 @@ async def capture(a: argparse.Namespace) -> int:
                 min_free_gb=a.min_free_gb,
                 session_bytes=session_bytes,
                 max_gb=a.max_gb,
-                silent_s=round_start - last_answer,
+                silent_s=live.silent_s(round_start),
                 give_up_s=a.give_up_s,
                 stopping=stop.is_set(),
             )
             if reason:
                 break
             frames, errors = await fetch(str(a.socket), a.cameras, a.stereo_quality)
-            if frames:
-                last_answer = time.monotonic()
-            record["errors"] += len(errors)
+            now = time.monotonic()
+            for message in errors:
+                count(record["errors"], message)
+                last_error = message
             fix, fix_age = gps.snapshot()
             for f in frames:
                 cam = f["camera"]
+                live.saw(cam, f["frame_id"], now)
                 try:
                     hash_ = jpeg_dhash(f["jpeg"])
                 except ValueError:
-                    record["errors"] += 1
+                    count(record["errors"], f"{cam}: undecodable JPEG")
                     continue
                 why = dedup.verdict(cam, f["frame_id"], hash_)
                 if why:
-                    key = f"{cam}:{why}"
-                    record["skipped"][key] = record["skipped"].get(key, 0) + 1
+                    count(record["skipped"], f"{cam}:{why}")
                     continue
+                if session_bytes + len(f["jpeg"]) > max_bytes:
+                    reason = "session_size"  # stop before the frame that would cross the limit
+                    break
                 n = record["saved"][cam]
                 rel = f"{cam}/{session}_{cam}_{n:06d}.jpg"
                 write_atomic(root / rel, f["jpeg"])
@@ -340,28 +421,33 @@ async def capture(a: argparse.Namespace) -> int:
                     line["width"], line["height"] = f["width"], f["height"]
                 index.write(json.dumps(line) + "\n")
             index.flush()
-            now = time.monotonic()
-            if now - last_report >= 30:
+            record["silent_cameras"] = live.silent_cameras(now, a.give_up_s)
+            if now - last_report >= STATUS_EVERY_S:
                 last_report = now
+                record["session_bytes"] = session_bytes
+                save_record()
                 rtk = "none" if fix is None else fix.get("rtk_status")
+                silent = ",".join(record["silent_cameras"]) or "none"
                 print(
                     f"{(now - start) / 60:5.1f} min  saved {record['saved']}  "
                     f"{session_bytes / 1e6:.0f} MB  skipped {sum(record['skipped'].values())}  "
-                    f"errors {record['errors']}  gps {rtk}",
+                    f"silent {silent}  gps {rtk}  last error {last_error or 'none'}",
                     flush=True,
                 )
-            try:
-                await asyncio.wait_for(stop.wait(), max(0.0, a.interval - (now - round_start)))
-            except TimeoutError:
-                pass
+            if not reason:
+                try:
+                    await asyncio.wait_for(stop.wait(), max(0.0, a.interval - (now - round_start)))
+                except TimeoutError:
+                    pass
     stop.set()
     await gps_task
     record.update(
+        running=False,
         stopped_utc=datetime.now(UTC).isoformat(),
         stop_reason=reason,
         session_bytes=session_bytes,
     )
-    write_atomic(root / "session.json", json.dumps(record, indent=2).encode())
+    save_record()
     print(f"stopped ({reason}): saved {record['saved']}, {session_bytes / 1e6:.0f} MB in {root}")
     return 0 if reason in ("signal", "time") else 1
 
@@ -384,12 +470,14 @@ def main(argv: list[str] | None = None) -> int:
         help="skip a frame within this many dHash bits of the last one saved",
     )
     ap.add_argument("--min-free-gb", type=float, default=5.0)
-    ap.add_argument("--max-gb", type=float, default=20.0, help="stop when the session reaches this")
+    ap.add_argument(
+        "--max-gb", type=float, default=20.0, help="stop before the session passes this"
+    )
     ap.add_argument(
         "--give-up-s",
         type=float,
         default=60.0,
-        help="stop when the camera service has sent no frame for this long",
+        help="stop when no selected camera has produced a new frame for this long",
     )
     ap.add_argument("--gps-url", default=GPS_URL)
     a = ap.parse_args(argv)

@@ -5,6 +5,11 @@ frames, and the capture must stop for the reasons its docstring promises.
 """
 
 import importlib.util
+import io
+import json
+import os
+import stat
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -72,6 +77,83 @@ def test_the_capture_stops_for_each_documented_reason(changes, reason):
     )
     state.update(changes)
     assert CAPTURE.stop_reason(**state) == reason
+
+
+def test_a_camera_repeating_its_cached_frame_counts_as_silent():
+    # The Pi camera's service hands back its last frame when the stream stops: same frame id.
+    live = CAPTURE.Liveness(["picam", "stereo_left"], now=0.0)
+    live.saw("picam", "f1", now=1.0)
+    live.saw("stereo_left", "s1", now=1.0)
+    for t in (30.0, 61.0, 90.0):
+        live.saw("picam", "f1", now=t)  # cached: not new
+        live.saw("stereo_left", f"s{int(t)}", now=t)  # the stereo pair keeps going
+    assert live.silent_cameras(90.0, give_up_s=60.0) == ["picam"]
+    assert live.silent_s(90.0) == 0.0  # one camera still produces, so the capture continues
+    # Both stop producing: the give-up timer is no longer refreshed.
+    assert live.silent_s(151.0) == 61.0
+
+
+def test_session_directories_are_owner_only_and_never_reused(tmp_path):
+    when = datetime(2026, 12, 14, 4, 30, tzinfo=UTC)
+    first, root1 = CAPTURE.make_session_dir(tmp_path, when)
+    second, root2 = CAPTURE.make_session_dir(tmp_path, when)  # same second
+    assert (first, second) == ("20261214T043000Z", "20261214T043000Z-1")
+    assert root1 != root2
+    assert stat.S_IMODE(root1.stat().st_mode) == 0o700
+
+
+def test_write_atomic_writes_owner_only_and_never_through_a_planted_path(tmp_path):
+    target = tmp_path / "a.jpg"
+    CAPTURE.write_atomic(target, b"one")
+    assert target.read_bytes() == b"one"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg"]  # no temporary left
+
+    # Something planted at the temporary name (a symlink to a victim) makes the write fail,
+    # and the victim is untouched.
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep")
+    (tmp_path / f".b.jpg.{os.getpid()}.part").symlink_to(victim)
+    with pytest.raises(FileExistsError):
+        CAPTURE.write_atomic(tmp_path / "b.jpg", b"attack")
+    assert victim.read_bytes() == b"keep"
+
+
+def test_a_response_without_a_fix_clears_the_position(monkeypatch):
+    replies = iter(
+        [
+            {
+                "last_reading": {
+                    "latitude": 30.38,
+                    "longitude": -91.14,
+                    "rtk_status": "RTK_FIXED",
+                    "accuracy_source": "assumed_rtk",
+                    "correction_age_s": 1.0,
+                }
+            },
+            {"last_reading": None},
+        ]
+    )
+
+    def urlopen(url, timeout):
+        return io.BytesIO(json.dumps(next(replies)).encode())
+
+    monkeypatch.setattr(CAPTURE.urllib.request, "urlopen", urlopen)
+    gps = CAPTURE.Gps("http://gps")
+    gps.poll_once()
+    fix, age = gps.snapshot()
+    assert fix["rtk_status"] == "RTK_FIXED" and fix["correction_age_s"] == 1.0  # kept whole
+    gps.poll_once()
+    assert gps.snapshot() == (None, None)
+
+
+def test_error_causes_are_counted_and_bounded():
+    table: dict[str, int] = {}
+    for _ in range(3):
+        CAPTURE.count(table, "stereo: camera inactive", limit=2)
+    CAPTURE.count(table, "picam: no JPEG frame", limit=2)
+    CAPTURE.count(table, "picam: timed out", limit=2)  # a third distinct cause
+    assert table == {"stereo: camera inactive": 3, "picam: no JPEG frame": 1, "other": 1}
 
 
 def test_no_time_limit_when_minutes_is_zero():

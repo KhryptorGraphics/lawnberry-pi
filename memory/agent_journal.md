@@ -1681,3 +1681,18 @@ consumers were confirmed by text search (`camera_ipc_client.get_stereo_frame`,
 
 Not verified: a real drive (frame rate and disk use while moving, GNSS while moving); the Pi's
 service user is `kp`, not `pi` as AGENTS.md says.
+
+Review round (2026-12-14 05:45 UTC, Sourcery and Codex on #80). Fixed: captured files and the
+session tree are owner-only (`umask 077`, session directory `0700`, files `0600`); each session
+directory is created exclusively, with `-1`, `-2` suffixes on a same-second collision; every file
+goes through an `O_EXCL | O_NOFOLLOW` temporary file and a rename; a camera that keeps returning
+its cached frame no longer resets the give-up timer (per-camera liveness on new source frame ids;
+stop when none produces, name the silent ones); a GNSS response without a fix clears the position
+instead of repeating the last one, and the reading is kept whole (accuracy source, correction
+age); errors are kept by cause; `session.json` is rewritten every 30 s; the session stops before
+a frame would cross `--max-gb`. Answered, not changed: a JPEG is written before its index line on
+purpose (every line names a complete file; a crash leaves at most one unindexed JPEG, which the
+pull step ignores); test names follow this repository's existing tests. GitNexus impact before
+these edits: the script's symbols have callers only in the script and its test (LOW, or UNKNOWN
+for names the index could not resolve); same-named functions elsewhere are unrelated.
+Tests: 14 passed (5 new).

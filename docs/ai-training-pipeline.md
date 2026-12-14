@@ -101,12 +101,20 @@ is driven around the yard:
   41. Sizes measured on the Pi: Pi camera 1920x1080 about 62 KB, stereo eye about 210 KB
   at quality 92, so at most about 2 GB per hour of driving at the defaults.
 - **Output:** `data/yard_frames/<UTC start>/<camera>/*.jpg`, `frames.jsonl` (per frame:
-  time, camera, SHA-256, dHash, source frame id and time, the newest GNSS reading from
-  `/api/v2/sensors/gps/status` and its age, `null` when there is none) and
-  `session.json` (arguments, counts, stop reason).
+  time, camera, SHA-256, dHash, source frame id and time, the newest reading of
+  `/api/v2/sensors/gps/status` as served and its age, `null` when there is no fix) and
+  `session.json` (arguments, counts, errors by cause, silent cameras, stop reason;
+  rewritten every 30 s, so a crash keeps the counts).
+- **Private by default:** each session directory is created exclusively (a second run in
+  the same second gets `<UTC start>-1`) and owner-only, with every file `0600`; files are
+  written through exclusive temporary files that never follow a symlink.
 - **Stops** after `--minutes`, on Ctrl-C or SIGTERM, when free space falls below
-  `--min-free-gb` (default 5), when the session reaches `--max-gb` (default 20), or when
-  the camera service has sent no frame for `--give-up-s` (default 60).
-- The frames are copied to the Thor and labelled there automatically (no hand-drawn
-  boxes). They show the yard, anyone in it and GNSS positions: they stay on the Pi and
-  the Thor and are never committed (`data/` is git-ignored).
+  `--min-free-gb` (default 5), before a frame would take the session past `--max-gb`
+  (default 20), or when no camera has produced a new frame for `--give-up-s` (default 60).
+  A camera that keeps returning its cached last frame counts as silent; one that falls
+  silent while another still works is named in the status line and in `session.json`.
+- **To the Thor:** a pull script in the Thor's training-data tree (not in this
+  repository) copies finished sessions over SSH and checks every frame's SHA-256 against
+  `frames.jsonl`; the boxes are drawn there automatically (no hand-drawn boxes). The
+  frames show the yard, anyone in it and GNSS positions: they stay on the Pi and the Thor
+  and are never committed (`data/` is git-ignored).
