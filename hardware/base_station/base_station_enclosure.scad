@@ -1,7 +1,8 @@
-// Porch base-station enclosure: RTK base (Orange Pi 4 Pro + LC29H(BS) HAT + M.2 HaLow card) and
-// HaLow AP (Raspberry Pi Zero 2 W + HaLow HAT). Owner request 2026-11-09: a full, print-in-place,
-// weatherproof enclosure; two ports for the two HaLow antennas; a weatherproof port for the RTK
-// antenna cable; "mounted on my porch".
+// Porch base-station enclosure. Since 2026-12-15: Orange Pi 4 Pro + HaLow HAT + Intel 5300 WiFi
+// card underneath, and Raspberry Pi Zero 2 W + LC29H(BS) RTK HAT + HaLow HAT (see "boards").
+// Until then: Orange Pi + RTK HAT + M.2 HaLow card, and the Zero + HaLow HAT. Owner request
+// 2026-11-09: a full, print-in-place, weatherproof enclosure; two ports for the two HaLow
+// antennas; a weatherproof port for the RTK antenna cable; "mounted on my porch".
 //
 // Frame (closed box): x left-right (0 = centre), y front -> back (0 = base front face, +y toward the
 // wall), z up (0 = base bottom = print bed). mm. PETG, 0.4 mm nozzle, 0.2 mm layers, no supports.
@@ -23,24 +24,42 @@
 // Mount: a hanger plate on the back that drops onto the post mount's saddle (no tools).
 // 2026-11-25: 0.8 mm cone/axial gaps, larger seal groove, and 0.7 mm latch underlap after fused hinges.
 //
-// part = "print" | "closed" | "open" | "section" | "fit_plate" | "mast_print" | "mast_assembly"
-//        | "base" | "lid" | "ghosts" | probe_* (see the bottom; run by probe_base_station.py)
+// 2026-12-15 (owner): the full-size box is 3 in longer (x), 4 in deeper front to back (y) and 2.5 x
+// as deep inside; the Zero stands against the left wall and both boards keep cable room on every
+// side; a power box for the two power bricks hangs under the flat-floor base.
+//
+// 2026-12-21 (owner): the round-pole base carries the pole clamp's front jaw (see "round-pole
+// jaw"); every antenna post stands on the print bed; the rear posts stand at the back wall's ends
+// and, on the round-pole base, in its middle, and the lid has no antenna port.
+//
+// 2026-12-21, later (owner): the power box is 4 in wide and holds a three-outlet cord end with
+// both bricks plugged straight into it.
+//
+// part = "print_round" | "print_no_risers" | "print" | "closed" | "open" | "section" | "fit_plate_no_pad"
+//        | "power_box_print" | "cord_keeper_print" | "mast_print" | "mast_assembly"
+//        | "base" | "lid" | "ghosts" | probe_*
 part = "print";
 open_deg = 110;              // "open" view
 mast_lid_test_angle = 0;    // probe_mast_lid_clear: sampled lid angle in degrees
+post_probe_base = 0;        // probe_post*: 0 the standard base (and the coupon), 1 the flat-floor
+                            // base with the hanger, 2 the round-pole base
+post_shaft_gap = 0.2;       // probe_post_shafts_open: the probe stops this far under each panel
 // probe_dock_vs_base: what of the dock's tube half, moved how (box frame; see the probe below)
 dock_rail = true;
 dock_finger = true;
 dock_shift = [0, 0, 0];
 dock_deg = 0;               // latch finger turned down about its root
 dock_sweep = 0;             // pieces dragged this far forward: an insertion or release path
-mast_lever_test_deg = -1;    // probe_mast_lever_cover: -1 = closed; 0 = open (negative control)
-mast_lever_swing_sign = 1;   // probe_mast_lever_swing_clear: -1 swings the wrong way (negative control)
-mast_lever_test_site = -1;   // probe_mast_lever_captive: one index into mast_switch_sites
+dock_flat_floor = false;    // probe the lower dock on the no-risers base
+dock_lip_side = 1;          // -1 for the left lip, +1 for the right
+mast_bolt_test_joint = -1;  // -1 checks all three structural tube joints
+mast_bolt_test_shift = 0;   // axial offset of the clearance gauge (negative control)
+mast_joint_test_gap = 0.05; // slight seam gap for the fit check; larger for unbolted pull-off
 coupon = false;              // true: the 77 x 79 test box (hinge, clips, seal, lid relief, hanger)
 relief = true;               // false: the as-printed constant skirt gap (probe self-test only)
 clip_flex = 0;               // probe only: straps moved this far outward, as when they ride the pegs
 include <mount_interface.scad>
+use <round_post_mount.scad>   // the round-pole front jaw (round_jaw below)
 
 $fn = 64;
 
@@ -50,8 +69,8 @@ flank = 50;                  // overhang faces near the other body: 50 deg from 
 print_volume = [400, 400, 490];   // ../mounts/hardware_77603_catalog.py USABLE_VOLUME_MM
 
 // ---- box -------------------------------------------------------------------------------------
-Li = coupon ? 70 : 190;      // interior, x
-Di = coupon ? 72 : 110;      // interior, y (coupon: room for one antenna post beside a latch)
+Li = coupon ? 70 : 190 + 3 * 25.4;   // interior, x (owner 2026-12-15: 3 in longer)
+Di = coupon ? 72 : 110 + 4 * 25.4;   // interior, y (4 in more; coupon: one antenna post beside a latch)
 // Strengthened 2026-11-13 (owner: "strengthen the base station enclosure, especially the hinges"):
 // walls 3 -> 3.5, floor 3 -> 3.5, lid plate 3 -> 4, skirt 3 -> 3.5, lid ribs 5 x 2 -> 6 x 2.5, latch
 // tab 1.8 -> 2.2, and the hinge below. The base is 3 mm taller (rim 43 -> 46) so the skirt still
@@ -59,7 +78,12 @@ Di = coupon ? 72 : 110;      // interior, y (coupon: room for one antenna post b
 t_w = 3.5;                   // walls
 t_f = 3.5;                   // floor
 r_o = 6;                     // base outer corner radius
-Hb = 46;                     // base rim top (closed frame)
+// 2026-12-15 (owner): 2.5 x as deep inside. The rim, hinge, clips, posts and lid keep their
+// 2026-11 shapes relative to the rim; only the walls and the posts' shafts grow.
+Hb0 = 46;                    // rim height the lid interface was designed at
+deep = coupon ? 1 : 2.5;     // interior depth, as a multiple of that box's 42.5 mm
+Hb = t_f + deep * (Hb0 - t_f);   // base rim top (closed frame)
+rim_dz = Hb - Hb0;           // every lid-interface height sits this much higher than designed
 rim_w = 7.2;                 // 3.5 mm wall + 3.7 mm inward flange; keeps 1.2 mm groove lips
 groove_w = 4.8;              // cord groove, centred in the rim (1.2 mm lips)
 groove_d = 2.0;
@@ -82,12 +106,12 @@ rib_y0 = 16;                 // front rib edge: clears the rim's swing arc (asse
 // ---- hinge: three base | lid | base knuckle sets on the front edge, one assembled pin ----------
 // Strengthened 2026-11-13: knuckle radius 5 -> 7, knuckles 12/14 -> 16/18 mm, three sets, and each
 // lid knuckle tied straight to the lid plate by a solid leaf instead of hanging off the skirt.
-// 2026-11-27 (owner): the lid carries an antenna hood, so it prints top-up on supports and can no
-// longer print in place with the base. The cone pins are gone: one printed pin runs through all
+// 2026-11-27 (owner): the lid carried an antenna hood (gone since 2026-12-21), so it prints top-up
+// on supports, apart from the base. The cone pins are gone: one printed pin runs through all
 // nine knuckles (the sets are 10.4 mm apart, too close to insert a pin per set).
 r_k = 7.2;                   // knuckle radius
 y_a = -(r_k + gap);          // axis in front of the base front face
-z_a = (Hb + t_l) / 2;        // axis height (kept from the print-in-place layout)
+z_a = (Hb0 + t_l) / 2 + rim_dz;   // axis height (kept from the print-in-place layout, below the rim)
 z_sb = z_a + r_k + 0.5;      // skirt bottom: just above the knuckles
 drop = Hb - z_sb;            // skirt depth below the seam
 kb_len = 16;                 // base knuckle length
@@ -98,6 +122,8 @@ R_n = td + 0.6;              // lid notch radius over the base knuckles
 // Each lid knuckle is the hull of the knuckle and a leaf of the lid plate reaching forward to
 // lk_leaf_y0. Opened past level, the leaves' top corners land on the base front wall: that is the
 // open stop (~190 deg), so the open lid rests on three solid leaves rather than on the pin.
+// On the 2026-12-15 box the lid's hood landed on the base front wall first, at about 183 deg; with
+// no hood (2026-12-21) the open lid rests on the leaves again (probe_swing.py: 188 deg).
 lk_leaf_y0 = 2 * y_a + 4;
 notch_cover = Hb - (z_a + sqrt(pow(R_n, 2) - pow(-so - y_a, 2)));   // skirt left over the seam where notched
 // Radial play the lid's clearances (skirt, ribs, clips, rear posts) are sized for: the 2026-11-25
@@ -120,11 +146,11 @@ cl_win = 10.8;               // 1.9 mm fore-aft each side of the peg; a shorter 
 trough_w = 5.8;              // 1.9 mm fore-aft clearance each side of the 2 mm keel
 peg_w = 7;                   // peg width, y: narrower shortens the crossbar span; the land restores its root
 keel_w = 2.0;                // peg's flat keel: wider than the fragile 1.2 mm printed strip
-peg_zb = 12.5;               // keel height
+peg_zb = 12.5 + rim_dz;      // keel height
 peg_land = 8.3;              // vertical land at the peg tip: the tallest root the window allows
 peg_ramp = 60;               // peg top: lead-in ramp, degrees from horizontal
 latch_play = 0.7;            // 0.7 mm window underlap: more positive clip engagement
-st_z0 = 1.0;                 // toe height above the base floor
+st_z0 = 1.0 + rim_dz;        // toe height (1 mm above the 2026-11 box's bed)
 st_tab_bevel = 2.2;          // rises to z = 3.2; leaves an 8.6 mm full-thickness crossbar
 st_tab_flat = 0.6;           // printable toe land
 st_rib_t = 3.35;             // inward rib thickness on each outer rail
@@ -139,7 +165,7 @@ st_cap_t = 6.4;              // raised return bridge thickness
 st_anchor_in = so - 23;      // broader foot on top of the lid
 st_anchor_out = st_recess_x;
 st_fit = 0.3;                // print allowance for lateral engagement and release
-pad_z0 = 5;                  // the pad's corbel starts here: finger room behind the tab below it
+pad_z0 = 5 + rim_dz;         // the pad's corbel starts here: finger room behind the tab below it
 st_xi = so + st_gap;         // strap inner face, outboard of the base outer face
 st_blend_z = z_sb - (st_xi - st_flush_xi); // 45 deg transition from the unchanged catch section
 st_xo = st_xi + st_t;        // strap outer face
@@ -214,30 +240,54 @@ sma_land = 2.5;              // panel under the jack: a 0.5 mm O-ring seat count
 sma_seat_d = 12;
 sma_stack = 0.7 + 0.5 + 1.8; // squeezed 1 mm O-ring + lock washer + panel nut
 sma_plug_need = 5.54;        // thread the antenna plug's coupling nut needs past the jack face
-gland_hole_d = 16.2;         // M16 x 1.5 cable gland (locknut 22 AF inside)
-gland_keep_d = 27;
+// The power entry is now a pass-through from the power box (see "power box"): an M25 knockout,
+// which a moulded USB-C or micro-USB plug passes. Seal it round the two leads (duct-seal putty), or
+// fit an M25 gland with a split insert on the standard base's 3.5 mm floor.
+gland_hole_d = 25.2;
+gland_keep_d = 36;           // M25 locknut corners (32 AF), or the putty round the two leads
 
-// ---- boards: positions are interior (x, y) from the interior front-left corner ---------------
-// ASSUMED until measured (README "Measure before printing"): Orange Pi 4 Pro 89 x 56 with the
-// Raspberry Pi HAT hole pattern 58 x 49 at the header end; USB-C on the long edge opposite the
-// header like a Pi 5. Mounted header-to-the-front, so its I/O edge faces the back strip.
-opi_xy = [6, 5];
+// ---- boards: interior (x, y) from the interior front-left corner, z above the floor top -------
+// Owner 2026-12-15: the Zero against the left wall (seen from the front), the Orange Pi moved so
+// the cables plugged into it have room, and both boards clear on every side a cable needs.
+// The stacks (owner 2026-12-15): the Zero carries the RTK HAT with a HaLow HAT on top; the Orange
+// Pi a HaLow HAT on its header and an Intel 5300 (three antennas) underneath. The Orange Pi's own
+// WiFi keeps its small antenna, loose inside the box.
+// Orange Pi 4 Pro, 89 x 56. Board frame = the maker's top view (user manual 1.6): x along the long
+// edge from the end with the buttons and the underside SD slot (the RJ45/USB block is at x = 89),
+// y from the edge with the USB-C power port and HDMI (the 40-pin header runs along y = 56).
+// ASSUMED until measured (README "Measure before printing"): the Raspberry Pi HAT hole pattern
+// 58 x 49, 3.5 mm in from the button end; USB-C at x = 15 and HDMI at x = 32 (the manual's photo).
+// Turned 90 deg in the box: the RJ45/USB block faces the back wall, USB-C and HDMI face the right
+// wall, the header and its HaLow HAT face the Zero, the SD slot and buttons face the front.
+opi_xy = [150, 42];          // the turned board's front-left corner
 opi_size = [89, 56, 1.6];
-opi_h = 12;                  // floor top -> PCB: the bottom M.2 card + its U.FL plug
-opi_holes = [[27.5, 3.5], [85.5, 3.5], [27.5, 52.5], [85.5, 52.5]];
-// Pi Zero 2 W 65 x 30 (holes 58 x 23) under a full-size HaLow HAT 65 x 56.5 (58 x 49): the HAT's
-// two back holes overhang the Zero and stand on tall floor posts. Header to the front.
-zero_xy = [118, 5];
+opi_h = 17;                  // the boards' 2026-11 height: the Intel 5300 and its plugs clear the floor
+opi_holes = [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]];
+function opi_pt(p) = [opi_xy[0] + opi_size[1] - p[1], opi_xy[1] + p[0]];   // board -> interior
+opi_usbc_x = 15;             // USB-C power port centre along the board edge (ASSUMED, photo)
+opi_hdmi_x = 32;
+// Room kept free for plugs, their cables and fingers, measured out from each port face:
+usb_reach = 70;              // RJ45 and USB-A: plug, boot and the cable's bend
+usbc_reach = 57;             // USB-C power: a 23 mm overmold, then the bend
+hdmi_reach = 50;
+sd_reach = 15;               // SD cards and the Orange Pi's buttons: fingers
+zero_reach = 60;             // the Zero's micro-USB and mini-HDMI edge, behind the board
+// Pi Zero 2 W 65 x 30 (holes 58 x 23) under the LC29H(BS) RTK pHAT 65 x 30.5 and, on top, a
+// full-size HaLow HAT 65 x 56.5 (58 x 49): the HaLow HAT's two back holes overhang the Zero and
+// stand on tall floor posts. Header to the front, the power, USB and mini-HDMI ports along the
+// back edge under the HATs, the camera end 7 mm off the left wall.
+zero_xy = [7, 110];
 zero_h = 4;
 zero_pcb = 1.0;
 stack = 11;                  // board-to-board on the 40-pin header (M2.5 x 11 standoffs)
+rtk_pcb = 1.6;
 zero_holes = [[3.5, 3.5], [61.5, 3.5], [3.5, 26.5], [61.5, 26.5]];
-hat_post_h = zero_h + zero_pcb + stack;
+hat_post_h = zero_h + zero_pcb + stack + rtk_pcb + stack;   // the HaLow HAT, over the RTK HAT
 hat_holes = [[3.5, 52.5], [61.5, 52.5]];
-standoffs = coupon ? [] : concat(
-    [for (h = opi_holes) [opi_xy[0] + h[0], opi_xy[1] + h[1], opi_h]],
-    [for (h = zero_holes) [zero_xy[0] + h[0], zero_xy[1] + h[1], zero_h]],
-    [for (h = hat_holes) [zero_xy[0] + h[0], zero_xy[1] + h[1], hat_post_h]]);
+opi_posts = coupon ? [] : [for (h = opi_holes) concat(opi_pt(h), opi_h)];
+zero_posts = coupon ? [] : [for (h = zero_holes) [zero_xy[0] + h[0], zero_xy[1] + h[1], zero_h]];
+hat_posts = coupon ? [] : [for (h = hat_holes) [zero_xy[0] + h[0], zero_xy[1] + h[1], hat_post_h]];
+standoffs = concat(opi_posts, zero_posts, hat_posts);
 so_d = 6;
 pilot_d = 2.2;               // M2.5 self-tapping, or a brass M2.5 standoff's male thread
 function pilot_depth(h) = min(h + t_f - 1.5, 9);
@@ -247,15 +297,18 @@ function over_dock(p) = !coupon && ib(p)[0] > mast_dock_pad_x0_mm && ib(p)[0] < 
 function pilot_depth_at(p) = over_dock(p) ? min(pilot_depth(p[2]), t_f + p[2] - mast_dock_pilot_floor_mm)
                                           : pilot_depth(p[2]);
 
-// Floor ports (interior x, y): the RTK antenna jack and the power gland. The two HaLow jacks are
-// in the antenna towers on the end walls (below), pointing up.
-port_rtk = [50, 100];        // RTK HAT IPEX -> its kit's SMA-F pigtail
-port_power = [105, 95];
+// Floor ports (interior x, y): the RTK antenna jack and the power pass-through. The HaLow and WiFi
+// jacks are in the antenna posts (below), pointing up.
+port_rtk = [Li / 2 - 45, 100];   // the Zero's RTK HAT -> its kit's SMA-F pigtail; box (-45, 103.5):
+                                 // the mast root stays under it, the power box clears its tool well
+port_power = [134, 75];      // between the boards, over the power box (box frame (0.9, 78.5))
 sma_ports = coupon ? [] : [port_rtk];
-// U.FL sockets the pigtails start from (interior x, y, z above the floor top)
-ufl_opi_card = [50, 33, 5];  // ASSUMED: card under the board centre
-ufl_lc29h = [62, 20, 26];
-ufl_zero_card = [170, 50, 24];
+// U.FL sockets the pigtails start from (interior x, y, z above the floor top), all ASSUMED: the
+// HaLow cards' 45 mm from their HAT's header edge, 8 mm over the HAT's underside.
+ufl_intel = concat(opi_pt([25, 30]), opi_h - 6);   // the Intel 5300's three, under the Orange Pi
+ufl_opi_halow = concat(opi_pt([55, 56 - 45]), opi_h + opi_size[2] + stack + 8);
+ufl_lc29h = [zero_xy[0] + 55, zero_xy[1] + 20, zero_h + zero_pcb + stack + rtk_pcb + 1];
+ufl_zero_halow = [zero_xy[0] + 55, zero_xy[1] + 45, hat_post_h + 8];
 
 // ---- derived ----------------------------------------------------------------------------------
 Lo = Li + 2 * t_w;
@@ -280,11 +333,16 @@ cord_len = 2 * (Lo - rim_w + Do - rim_w) - (8 - 2 * PI) * (r_o - rim_w / 2);
 function ib(p) = [-Li / 2 + p[0], t_w + p[1]];     // interior -> base frame
 include <base_station_mast.scad>
 
+// Move the whole mating profile down far enough for the original 4 mm roof to fit
+// below the interior floor plane. The rail and the latch on the mast do not change.
+function mast_box_dock_z(flat_floor) = flat_floor && !coupon ? t_f - mast_dock_pad_top_mm : 0;
+
 // ---- HaLow antenna posts ----------------------------------------------------------------------
 // Owner 2026-11-09: HaLow antennas "on the side with weather protection", in "an aperture to allow
 // the antenna base to fit within them snugly". Owner 2026-11-13: "completely rainproof and no water
 // that goes down into them will end up inside the enclosure".
-// Two end-wall posts plus three rear-wall posts on the full-size enclosure.
+// Two end-wall posts plus three rear-wall posts on the full-size enclosure, each standing on the
+// base's print bed.
 // Each sits outside the lid skirt. The antenna base sits in a snug bore in the
 // post top; its SMA jack points up through a 2.5 mm panel at the bore floor, held by its nut (and an
 // O-ring) there; a weep hole drains the bore floor out through the outer wall.
@@ -294,14 +352,12 @@ include <base_station_mast.scad>
 // hangs in a drip loop below the slot and the slot itself rises 13 mm: water cannot run up it.
 // The slot is in the dry zone; seal the cable in it with RTV for insects and damp air only.
 // With the box mounted floor-down (as designed), no water path into the box exists.
-tw_gap = 1.9;                // the 2.8 mm straps pass 1.5 mm (axial play + 0.7) inside the antennas
+tw_gap = 1.9;                // retains at least 0.7 mm clip clearance at full axial play
 tw_wall = 3;
 tw_cav = 14;                 // shaft: jack hex 9.3 and heat-shrink; the jack goes in from below
 tw_ch = 1.5;                 // 45 deg chamfer round the top
-// Owner, 2026-11-13: "the antenna ports must be the size of the largest hole on the gauge", the
-// gauge's 14.2 mm bore (its holes were 12.8-14.2 around the old 13.4). The base is taken as that
-// bore less ant_fit; the listings gave 13.
-ant_base_d = 13.8;           // antenna base, widest: bore 14.2 = 13.8 + ant_fit
+// The owner selected the second hole from the diagonal notch on the 13.6–15.0 mm gauge.
+ant_base_d = 13.4;           // modeled antenna envelope: selected 13.8 mm bore less ant_fit
 ant_fit = 0.4;               // diametral: snug, and the antenna still turns to screw on
 ant_bore_d = ant_base_d + ant_fit;
 ant_bore_depth = 15;         // bore floor to post top: the jack thread + ~7 mm of antenna base
@@ -314,6 +370,10 @@ tw_out = tw_x0 + 2 * tw_wall + tw_cav;    // post outer face, |x|
 tw_jx = tw_x0 + tw_wall + tw_cav / 2;     // jack centre, |x|
 tw_w = tw_cav / 2 + tw_wall;              // post half-width, y
 tw_neck_z = z_sb - 2.5;                   // bridge block top, under the lid skirt
+// Every post and its bridge start on the print bed (owner 2026-12-21: on the flat-floor bases they
+// started at z = 0, 11.5 mm above it, and left flat overhangs).
+posts_to_bed = true;         // false: as before (negative control for probe_posts_on_bed)
+function post_z0(flat_floor) = posts_to_bed ? mast_box_dock_z(flat_floor) : 0;
 // Cable slot (stadium section cab_h x cab_w, axis climbing cab_slope toward the box). The chain
 // below sets the post height: slot exit 2 mm under the bridge top -> slot mouth -> heat-shrink end
 // under the mouth -> jack panel -> bore -> post top.
@@ -330,84 +390,56 @@ cab_z_shaft = cab_z_box - cab_rise;       // slot centre at the shaft end (the m
 tw_hs_bot = cab_z_shaft - cab_vhalf - 1.5;   // jack heat-shrink end: under the mouth = drip loop
 tw_panel_z = tw_hs_bot + sma_shrink_len + sma_hex_t + 0.5 + sma_land;   // panel top = bore floor
 tw_top = tw_panel_z + ant_bore_depth;     // post top
-// Keep the full rear saddle installation path open; one post fits on its right. The post that
-// stood at x = 56, beside x = 81, moved to the lid (owner 2026-11-27).
-rear_post_x = coupon ? [] : [-72, 81];
+// Rear posts. Owner 2026-12-21: "move those antenna mounts further towards the edges and put one
+// in the middle as well so that antenna mount on the cover is no longer necessary". One at each
+// end of the back wall's straight run; the round-pole base's third stands in the middle, in its
+// jaw. On the hanger's bases the square post's saddle keeps the middle free (its installation
+// path; on 2026-11-27 that sent the third post to the lid), so their third stands just right of it.
 rear_post_inner_x = sd_w / 2 + 1 + tw_gus; // the post's root gussets clear the saddle by >= 1 mm
 rear_post_outer_x = Lo / 2 - r_o;
+rear_post_end_x = rear_post_outer_x - tw_w;
+rear_posts_round = coupon ? [] : [-rear_post_end_x, 0, rear_post_end_x];
+rear_posts_hanger = coupon ? [] : [-rear_post_end_x, rear_post_inner_x + tw_w, rear_post_end_x];
+function rear_posts(on_pole) = on_pole ? rear_posts_round : rear_posts_hanger;
+// The bridge wings stay off the corner radius and, on the hanger's bases, out of the saddle's span.
+function rear_post_trim(x, on_pole) = on_pole ? [-rear_post_outer_x, rear_post_outer_x]
+    : x < 0 ? [-rear_post_outer_x, -rear_post_inner_x] : [rear_post_inner_x, rear_post_outer_x];
 rear_post_offset = max(0, so_b + hinge_play + 0.5 - (tw_x0 - Lo / 2));
 rear_post_cable_slope = atan2(cab_rise, cab_run + rear_post_offset);
-for (x = rear_post_x)
+rear_jack_y = Do + tw_jx - Lo / 2 + rear_post_offset;   // the rear posts' jack centre, box frame
+for (x = rear_posts_hanger)
     assert(abs(x) - tw_w >= rear_post_inner_x && abs(x) + tw_w <= rear_post_outer_x,
            "rear antenna post outside clear rear-wall span");
-for (i = [1:1:len(rear_post_x)-1])
-    assert(rear_post_x[i] - rear_post_x[i-1] > 2 * tw_w, "rear antenna post shafts overlap");
+for (x = rear_posts_round)
+    assert(abs(x) + tw_w <= rear_post_outer_x, "rear antenna post on the corner radius");
+for (l = [rear_posts_round, rear_posts_hanger]) for (i = [1:1:len(l) - 1])
+    assert(l[i] - l[i - 1] > 2 * tw_w, "rear antenna post shafts overlap");
 jack_above = sma_thread - 0.5 - sma_land; // jack thread above the panel (O-ring, nut, antenna nut)
 // Clips sit midway between the antenna post's bridge block and the back corner radius.
 clip_y = (tw_y + tw_w + tw_gus + Do - r_o) / 2;
 
-// Pigtail routes: [U.FL, slot end inside the box, cable length]; interior x, y and z above the floor
-// top. A post route adds the slot, the drip loop and the jack's rigid hex + heat-shrink.
-// HaLow A's estimate needs a 200 mm pigtail (the antenna pack's are 150 mm).
-pig_a_len = 200;
-links = [
-    [ufl_opi_card, [Li / 2 - cab_x_box, tw_y - t_w, cab_z_box - t_f], pig_a_len, "post"],  // HaLow A
-    [ufl_zero_card, [Li / 2 + cab_x_box, tw_y - t_w, cab_z_box - t_f], 150, "post"],       // HaLow B
-    [ufl_lc29h, [port_rtk[0], port_rtk[1], sma_hex_t + sma_shrink_len], 170, "floor"]];    // RTK
+// Pigtail routes (the list `links` follows): [U.FL, slot end inside the box, cable length, kind];
+// interior x, y and z above the floor top. Every route adds the jack's rigid hex and heat-shrink;
+// a post route adds the slot and the drip loop.
 function route(a, b, kind) = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
     + sma_hex_t + sma_shrink_len
-    + (kind == "post" ? cab_run / cos(cab_slope) + (cab_z_shaft - tw_hs_bot) + 10 : 0);
+    + (kind == "post" ? cab_run / cos(cab_slope) + (cab_z_shaft - tw_hs_bot) + 10
+       : kind == "rear" ? (cab_run + rear_post_offset) / cos(rear_post_cable_slope)
+                          + (cab_z_shaft - tw_hs_bot) + 10 : 0);
 
-// ---- lid antenna port (owner 2026-11-27) --------------------------------------------------------
-// The hinge-side hood is centered on the lid. Its bore has a raised SMA sealing land and
-// separate overflow drains. The chamber below it is a wet zone: its floor slopes outside.
-// The only passage from that chamber into the enclosure is a raised, keyed potting well.
-// Install the panel O-ring and fill the well around the cable; the open print is not a seal.
-// The pigtail moves with the lid: the pipe's inner mouth is 29 mm from the hinge axis (52.6 mm of
-// travel at the 130 deg mast stop, ~58 mm fully open), so leave ~65 mm slack.
-lp_x = 0;
-lp_pipe_d = 6;               // pipe bore: passes the U.FL plug (MEASURE, as the tower slot)
-lp_pipe_wall = 1.6;
-lp_pipe_y = 12;              // pipe axis: inside the seal line, clear of the front lid rib
-lp_offset = 13;              // jack axis this far in front of the pipe axis
-lp_jack_y = lp_pipe_y - lp_offset;
-lp_floor_z = Hb + t_l;       // chamber floor = the lid top
-lp_hs_z = lp_floor_z + 7;    // jack heat-shrink end
-// Pipe lip 16 mm above the chamber floor (was 9): the drip loop rises 9 mm to it, and the front
-// curtain below shades its mouth from wind-driven rain.
-lp_rim_z = lp_floor_z + 16;
-lp_panel_z = lp_hs_z + sma_shrink_len + sma_hex_t + 0.5 + sma_land;   // panel top = bore floor
-lp_roof_z = lp_panel_z - sma_land;       // roof underside (chamber ceiling)
-lp_top = lp_panel_z + ant_bore_depth;    // hood top
-lp_boss = tw_cav + 2 * tw_wall;          // square boss round the bore, as the side posts
-lp_wall = 2.5;
-lp_in_hw = 10;               // chamber interior half-width, x
-lp_back_y = lp_pipe_y + lp_pipe_d / 2 + lp_pipe_wall + 2.4;   // back wall inner face
-lp_front_y = lp_jack_y - lp_boss / 2;   // boss and roof front: overhangs the hinge edge
-lp_sump_z = lp_panel_z - 0.8; // drain the annulus below the flat SMA O-ring land
-lp_weep_w = 4;
-lp_weep_drop = 0.4;           // downward fall through each of the three radial outlets
-lp_spill_y = lp_front_y + 0.2;
-lp_tray_rise = 2.4;           // back-to-front fall across the chamber floor
-function lp_tray_z(y) = lp_floor_z + lp_tray_rise * (y - lp_spill_y) / (lp_back_y - lp_spill_y);
-lp_pot_d = 8.4;               // sealant well; retain the smaller U.FL passage below it
-lp_pot_od = 12;
-lp_pot_depth = 6;
-lp_pot_key_h = 1;             // rim narrows by 0.4 mm per side to retain the cured sealant
-lp_pot_throat = 7.6;
-lp_pot_filled = true;         // seal bypass probe only; no sealant in the exported print
-// Front curtain (was a 3 mm drip lip): hangs from the roof's front edge to 3.5 mm above the pipe
-// lip. Rain moving downward through the front opening at up to 75 deg from vertical then meets
-// the pipe's outside wall below its mouth; the 19.5 mm opening under it drains the floor and lets
-// the jack in.
-lp_curtain_z = lp_rim_z + 3.5;
-lp_curtain_t = 2;
-lp_curtain = true;           // false: the old 3 mm drip lip (wind-gate self-test only)
-// Wind-driven rain directions for the wind gate, [x, y] travel per mm of fall: from the front at
-// 45, 60 and 75 deg from vertical, and from either front corner at 60 deg.
-lp_rain = [[0, tan(45)], [0, tan(60)], [0, tan(75)],
-           [tan(60) * sin(30), tan(60) * cos(30)], [-tan(60) * sin(30), tan(60) * cos(30)]];
-lp_cable_d = 2.5;            // pigtail envelope for the cable-path gate (RG178 is 1.8)
+// Antennas (owner 2026-12-15): the two HaLow antennas on the end-wall posts, the Intel 5300's three
+// on the rear posts (until 2026-12-21 one of them on a lid port). Their 4 in (HaLow) and 8 in
+// (WiFi) cables do not reach the slots, 50 mm above the radios in the deeper box; the owner buys
+// 300 and 500 mm pigtails. Every rear post of both layouts is routed.
+pig_halow_len = 300;
+pig_wifi_len = 500;
+rear_post_xs = concat(rear_posts_round,
+    [for (x = rear_posts_hanger) if (min([for (r = rear_posts_round) abs(r - x)]) > 0.01) x]);
+links = coupon ? [] : [
+    [ufl_opi_halow, [Li / 2 + cab_x_box, tw_y - t_w, cab_z_box - t_f], pig_halow_len, "post"],
+    [ufl_zero_halow, [Li / 2 - cab_x_box, tw_y - t_w, cab_z_box - t_f], pig_halow_len, "post"],
+    for (x = rear_post_xs) [ufl_intel, [Li / 2 + x, Di - 0.5, cab_z_box - t_f], pig_wifi_len, "rear"],
+    [ufl_lc29h, [port_rtk[0], port_rtk[1], sma_hex_t + sma_shrink_len], 170, "floor"]];
 
 // ---- hinge pin --------------------------------------------------------------------------------
 // One printed pin through every knuckle, head at the -x end, split barbed tip past the +x end.
@@ -441,30 +473,8 @@ assert(proud - latch_play >= 0.6, "too little cord squeeze left at the latches")
 assert(r_k - hp_bore / 2 * sqrt(2) >= 2.5, "knuckle wall over the pin bore's teardrop under 2.5 mm");
 assert(hp_strain <= 0.012 && hp_defl <= hp_slot / 2 - 0.1, "pin prongs overstrained or close up");
 assert(hp_slot_len - hp_ax - hp_barb_len < kb_len - 1, "pin slot runs out of the last knuckle");
-// lid antenna port: drip loop, seal line, ribs, jack and pipe room, mast carrier
-assert(lp_hs_z - lp_tray_z(lp_jack_y) >= 6 && lp_rim_z >= lp_hs_z + 1.5,
-       "lid port: no drip loop below the pipe lip");
-// front curtain: shades the pipe mouth from rain at 75 deg from vertical; leaves the jack's way in
-assert(lp_curtain_z <= lp_rim_z + (lp_pipe_y - lp_pot_od / 2
-       - (lp_front_y + lp_curtain_t)) / tan(75)
-       && lp_curtain_z - lp_tray_z(lp_front_y + lp_curtain_t) >= 18
-       && lp_curtain_z <= lp_roof_z - 3, "lid port: rain shade or jack access too small");
-assert(lp_rim_z + lp_cable_d + 1 <= lp_roof_z - 5, "lid port pipe lip leaves no room for the cable");
-assert(lp_pipe_y - lp_pipe_d / 2 >= rim_w + 1 && lp_pipe_y + lp_pipe_d / 2 <= rib_y0 - 0.5,
-       "lid port pipe on the seal line or on the front lid rib");
-assert(lp_offset >= sma_hex_d / cos(30) / 2 + lp_pipe_d / 2 + lp_pipe_wall + 2
-       && lp_in_hw >= sma_hex_d / cos(30) / 2 + 3, "lid port chamber too tight round the jack");
-assert(lp_pot_d > lp_pot_throat && lp_pot_throat > lp_pipe_d
-       && (lp_pot_od - lp_pot_d) / 2 >= 1.6 && lp_back_y - lp_pipe_y - lp_pot_od / 2 >= 1
-       && lp_rim_z - lp_pot_depth > lp_tray_z(lp_pipe_y) + 2,
-       "lid port: keyed well too thin, obstructed, or too low");
-assert(lp_sump_z - lp_weep_drop - lp_roof_z >= 1.2 && lp_weep_w >= 3
-       && lp_spill_y < -so && lp_tray_z(-so) > lp_floor_z,
-       "lid port: weak sump or tray does not drain off the lid");
-assert(lp_x - lp_in_hw - lp_wall > mast_dock_pad_x1_mm + 1, "lid port hood would meet the mast dock");
 for (x = hinge_x) assert(abs(x) + set_half <= Lo / 2 - r_o, "hinge set runs onto the corner radius");
 assert(notch_cover >= 9.5, "skirt covers the seam by under 9.5 mm where notched round the knuckles");
-assert(lp_back_y + lp_wall < Do - rim_w, "lid port hood runs past the box");
 // Sponge cord gives up volume as it squeezes, so the solid O-ring fill rule (<= ~85 %) is not the
 // limit here; its sideways bulge is (Poisson 0.3, conservative for closed-cell foam).
 squeeze = proud / cord_d;    // worst case: lid pressed shut on the rim
@@ -534,17 +544,29 @@ if (!coupon) {
         p[0] > 6 && p[0] < Li - 6 && p[1] > 6 && p[1] < Di - 6, "port too close to a wall");
     assert(norm([port_power[0] - port_rtk[0], port_power[1] - port_rtk[1]]) > gland_keep_d / 2 + 7);
 }
-lid_print_z = lp_top - lid_low;
+// The lid's top: the clip straps' raised returns, above the plate (the anchor foot is 1 mm over it).
+lid_print_z = max(Hb + t_l + 1, st_root_z + 1 + st_cap_t) - lid_low;
 assert(max(Hb, tw_top) <= print_volume[2] && lid_print_z <= print_volume[2]
        && hp_len <= print_volume[0] && Lo + 2 * so <= print_volume[0], "a print exceeds the printer");
+// mount_interface.scad sizes the latch for an outward 100 N push at z = 50; this box's lid top:
+latch_top = max(0, tip_dead + 100 * (Hb + t_l)) / latch_lever;
+if (!coupon) echo(str("MOUNT outward 100 N at this lid top (z=", Hb + t_l, "): latch ", round(latch_top),
+                      " N of ", round(uplift_cap), ", margin ", round(uplift_cap / latch_top * 100) / 100,
+                      " (the interface's rule is 3, checked at z = 50)"));
 echo(str("BOX outer ", Lo, " x ", Do, " x ", Hb + t_l, "; lid ", Lo + 2 * so, " x ", Do + 2 * so,
          "; with towers ", 2 * tw_out, " wide; lid prints top-up on supports, ", lid_print_z,
-         " mm tall; hinge pin ", hp_len, " mm; HaLow antennas ", 2 * tw_jx, " mm apart"));
-echo(str("LID PORT jack at y=", lp_jack_y, ", panel z=", lp_panel_z, ", hood top ", lp_top,
-         " (", lp_top - lp_floor_z, " above the lid); heat-shrink end z=", lp_hs_z, ", pipe lip z=",
-         lp_rim_z, " (", lp_rim_z - lp_floor_z, " above the floor), pipe bore ", lp_pipe_d, " at y=",
-         lp_pipe_y, "; keyed seal well ", lp_pot_d, " x ", lp_pot_depth, "; three ", lp_weep_w,
-         " mm weeps; tray fall ", lp_tray_rise, " mm; front curtain down to z=", lp_curtain_z));
+         " mm tall; hinge pin ", hp_len, " mm; HaLow antennas (end-wall posts) ", 2 * tw_jx,
+         " mm apart"));
+// Box-frame y where probe_base_station.py hangs the hardware it weighs (BOX_HARDWARE): the board
+// stacks' centres (the Zero's 65 x 30 board), the antenna jacks on the end-wall and rear posts,
+// the front ends of the Intel 5300's rear routes (its U.FL sockets) and of the RTK route (the floor
+// jack), the cord hole, and mid-floor.
+if (!coupon) echo(str("LOADPOINTS opi=", ib([0, opi_xy[1] + opi_size[0] / 2])[1],
+                      " zero=", ib([0, zero_xy[1] + 15])[1], " halow=", tw_y, " rear=", rear_jack_y,
+                      " intel=", ib(ufl_intel)[1], " rtk=", ib(port_rtk)[1],
+                      " cord=", pb_cord_c[1], " floor=", ib([0, Di / 2])[1]));
+if (!coupon) echo(str("REAR POSTS round-pole base x=", rear_posts_round, "; hanger's bases x=",
+                      rear_posts_hanger, "; jacks ", rear_jack_y - Do, " behind the back wall"));
 echo(str("ANTENNA POST bore ", ant_bore_d, " x ", ant_bore_depth, " deep for a ", ant_base_d,
          " mm base; base inside the post ", ant_bore_depth - jack_above, " mm; post top ", tw_top,
          "; open shaft below the panel; cable slot climbs ", round(cab_rise * 10) / 10,
@@ -644,14 +666,16 @@ module clip_pad(s) mirror([s < 0 ? 1 : 0, 0, 0]) {
             [X + pad_x - 0.5, peg_zt]]);
     }
 }
-// Mount, box half: floor-tied rear wall backing, hanger plate and latch lug.
-module hanger() {
+// Mount, box half: floor-tied rear wall backing, hanger plate and latch lug. plate = false: the
+// backing alone (the round-pole base: its jaw replaces the plate; the fit plates are notched round
+// the backing).
+module hanger(plate = true) {
     v1 = Do + hg_off + hg_t;
     tie_cap_t = 2;
-    translate([-hg_w / 2, Do + hg_off, 0]) cube([hg_w, hg_t, hg_h + tie_cap_t]);
+    if (plate) translate([-hg_w / 2, Do + hg_off, 0]) cube([hg_w, hg_t, hg_h + tie_cap_t]);
     // Spread the web roots into the box floor. Keep the floor gland's
     // locknut and tool envelope clear without changing the outer wall.
-    backer_extra = 3;
+    backer_extra = 5;
     backer_w = hg_w + 8;
     difference() {
         translate([-backer_w / 2, Do - t_w - backer_extra, 0])
@@ -661,8 +685,8 @@ module hanger() {
                 cylinder(d = gland_keep_d, h = hg_h + tie_cap_t, $fn = 48);
     }
     // Tie the webs together above the 20 mm tongue tips. Opposing 45°
-    // ramps grow off the rear wall and plate, closing the 6 mm span.
-    along_x(-hg_w / 2, hg_w) {
+    // ramps grow off the rear wall and plate to close the pocket without supports.
+    if (plate) along_x(-hg_w / 2, hg_w) {
         polygon([[Do - 0.3, hg_h - hg_off / 2 - 0.2],
                  [Do, hg_h - hg_off / 2 - 0.2],
                  [Do + hg_off / 2 + 0.2, hg_h], [Do - 0.3, hg_h]]);
@@ -670,44 +694,48 @@ module hanger() {
                  [Do + hg_off + 0.3, hg_h - hg_off / 2 - 0.2],
                  [Do + hg_off + 0.3, hg_h], [Do + hg_off / 2 - 0.2, hg_h]]);
     }
-    translate([-hg_w / 2, Do - 0.3, hg_h - 0.05])
+    if (plate) translate([-hg_w / 2, Do - 0.3, hg_h - 0.05])
         cube([hg_w, hg_off + 0.6, tie_cap_t + 0.05]);
-    for (x = [-hg_w / 2, -hg_web / 2, hg_w / 2 - hg_web])
+    if (plate) for (x = [-hg_w / 2, -hg_web / 2, hg_w / 2 - hg_web])
         translate([x, Do - 0.5, 0]) cube([hg_web, hg_off + 0.51, hg_h]);
-    along_x(-lug_w / 2, lug_w) polygon([[v1 - 0.01, 0], [v1 + lug_p, lug_p * tan(lug_lead)],
+    if (plate) along_x(-lug_w / 2, lug_w) polygon([[v1 - 0.01, 0], [v1 + lug_p, lug_p * tan(lug_lead)],
         [v1 + lug_p, lug_h], [v1 - 0.01, lug_h]]);
 }
 module rear_post_pose(x) {
     translate([x + tw_y, Do - Lo / 2 + rear_post_offset, 0])
         rotate([0, 0, 90]) children();
 }
-module tower_solid(s, rear_offset = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
-    translate([tw_x0, tw_y - tw_w, 0]) cube([tw_out - tw_x0, 2 * tw_w, tw_top - tw_ch]);
+// z0: the print bed, where the post and its bridge block start (post_z0).
+module tower_solid(s, rear_offset = 0, z0 = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
+    translate([tw_x0, tw_y - tw_w, z0]) cube([tw_out - tw_x0, 2 * tw_w, tw_top - tw_ch - z0]);
     hull() {   // chamfered top: rain runs off
         translate([tw_x0, tw_y - tw_w, tw_top - tw_ch - 0.01]) cube([tw_out - tw_x0, 2 * tw_w, 0.01]);
         translate([tw_x0 + tw_ch, tw_y - tw_w + tw_ch, tw_top - 0.01])
             cube([tw_out - tw_x0 - 2 * tw_ch, 2 * tw_w - 2 * tw_ch, 0.01]);
     }
-    // bridge block to the end wall, under the lid skirt, wider than the post
-    translate([Lo / 2 - 0.5 - rear_offset, tw_y - tw_w - tw_gus, 0])
-        cube([tw_out - Lo / 2 + 0.5 + rear_offset, 2 * (tw_w + tw_gus), tw_neck_z]);
+    // bridge block to the end wall, from the bed to under the lid skirt, wider than the post
+    translate([Lo / 2 - 0.5 - rear_offset, tw_y - tw_w - tw_gus, z0])
+        cube([tw_out - Lo / 2 + 0.5 + rear_offset, 2 * (tw_w + tw_gus), tw_neck_z - z0]);
     // 45 deg root gussets on the post's front and back faces, standing on the bridge
     for (m = [0, 1]) translate([0, 2 * tw_y * m, 0]) mirror([0, m, 0])   // reflect about y = tw_y
         multmatrix([[0, 0, 1, tw_x0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]])   // (y, z) 2D, along x
             linear_extrude(tw_out - tw_x0) polygon([[tw_y + tw_w - 0.01, tw_neck_z - 0.01],
                 [tw_y + tw_w + tw_gus, tw_neck_z - 0.01], [tw_y + tw_w - 0.01, tw_neck_z + tw_gus]]);
 }
-module tower_void(s, rear_offset = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
+module tower_void(s, rear_offset = 0, z0 = 0) mirror([s < 0 ? 1 : 0, 0, 0]) {
     c = tw_cav / 2;
-    // drained shaft, open at the bottom: the jack goes in from below, water falls out
-    translate([tw_x0 + tw_wall, tw_y - c, -1]) cube([tw_cav, tw_cav, tw_panel_z - sma_land + 1]);
+    // drained shaft, open at the bottom (the bed): the jack goes in from below, water falls out
+    translate([tw_x0 + tw_wall, tw_y - c, z0 - 1])
+        cube([tw_cav, tw_cav, tw_panel_z - sma_land + 1 - z0]);
     translate([tw_jx, tw_y, tw_panel_z - sma_land - 1]) linear_extrude(sma_land + 2) sma_hole_2d();
     translate([tw_jx, tw_y, tw_panel_z]) cylinder(d = ant_bore_d, h = ant_bore_depth + 1, $fn = 96);
     translate([tw_jx, tw_y, tw_panel_z + tw_drain_d / 2]) rotate([0, 90, 0])   // weep, outward
         cylinder(d = tw_drain_d, h = tw_out - tw_jx + 1, $fn = 24);
     // Keep the same vertical rise at rear posts while reaching the rear wall.
     slope = rear_offset > 0 ? rear_post_cable_slope : cab_slope;
-    e = 1.5;
+    // Lead-in past both faces, along the axis: the ends lie in air, so e moves no surface of the
+    // part. 1.6, not 1.5: on the 2026-12-15 box, 1.5 left a zero-area facet on each end wall.
+    e = 1.6;
     hull() for (yo = [-1, 1] * (cab_w - cab_h) / 2, end = [0, 1])
         translate(end == 0
             ? [cab_x_shaft + e * cos(slope), tw_y + yo, cab_z_shaft - e * sin(slope)]
@@ -718,7 +746,90 @@ module sma_hole_2d() intersection() {
     circle(d = sma_hole_d, $fn = 48);
     translate([-sma_hole_d, -sma_hole_d]) square([sma_hole_d + sma_flat - sma_hole_d / 2, 2 * sma_hole_d]);
 }
-module base() {
+// Bring the main box underside down to the dock's bearing plane. Recess the
+// saddle and port fittings to their original Z=0 seats; neither needs new hardware.
+// saddle = false: no saddle seats (the round-pole base, whose jaw stands where they were).
+module box_flush_underside(saddle = true) if (!coupon) {
+    z0 = mast_box_dock_z(true);
+    difference() {
+        rbox(-Lo / 2, 0, Lo / 2, Do, r_o, z0, 0.05);
+        translate([0, 0, z0]) mast_box_dock_cuts();
+        if (saddle) translate([0, Do, 0]) {
+            sd_box(-sd_w / 2 - sd_c, sd_w / 2 + sd_c, sd_front - sd_c, 1, z0 - 1, 0);
+            for (a = sd_arms)
+                sd_box(a[0] - sd_c, a[1] + sd_c, -sd_arm_len - sd_c, sd_front, z0 - 1, 0);
+        }
+        // Tool wells leave only the original panel thickness around each through hole.
+        for (p = sma_ports) at_i(p, z0 - 1) cylinder(d = sma_seat_d + 2, h = 1 - z0);
+        // The power pass-through opens straight into the power box: no gland, no well.
+        at_i(port_power, z0 - 1) cylinder(d = gland_hole_d, h = 1 - z0);
+        translate([0, 0, z0]) pb_slots();
+    }
+}
+
+// ---- round-pole jaw (owner 2026-12-21) --------------------------------------------------------
+// "redesign the basestation box so those are no two pieces that fit together, but one side of
+// the pole connection and the basestation box all prints as a single peice. The connection must
+// be very very strong." The front jaw had broken where the saddle the box hung on met the collar
+// on two thin strips of floor. round_post_mount.scad's front jaw now grows out of the flat-floor
+// base's back wall, from the slab's underside (the print bed) to just under the lid's back skirt,
+// and spans the wall between the end posts, merging into their bridges over their full depth: one
+// block along the wall, on the bed. The middle rear post stands in it, its shaft open through it
+// to the bed. Its rear jaw and keys close it round the pole. The slab keeps no saddle seats.
+round_pole_in = 7.60;        // the pole's outside circumference, in (ROUND_POST_MOUNT.md)
+rj_c = 1.5;                  // under the lid's back skirt
+rj_notch = true;             // false: no cut under the skirt (negative control for the lid probe)
+function rj_face(s) = coupon ? 0 : min([for (x = rear_posts_round) if (s * x > 0)
+    abs(x) - tw_w - tw_gus]);                           // an end post's bridge face, |x|, side s
+rj_span = [-rj_face(-1) - 0.5, rj_face(1) + 0.5];        // 0.5 mm into each end post's bridge
+rj_depth = tw_out - Lo / 2 + rear_post_offset;           // the bridges' back face (v)
+rj_back = 2 * rear_post_outer_x;   // the jaw and the end posts' bridges along the wall, trimmed
+rj_key = round_key_path(round_pole_in);
+function rj_z0() = mast_box_dock_z(true);                // the jaw's foot: the slab's underside
+module round_jaw(c) difference() {
+    translate([0, Do, rj_z0()]) front_jaw(c, rj_span, rj_depth);
+    // The back skirt reaches down to z_sb, so_b behind the wall; behind that, a 45 deg ramp up.
+    if (rj_notch) along_x(rj_span[0] - 1, rj_span[1] - rj_span[0] + 2)
+        polygon([[Do - 1, z_sb - rj_c], [Do + so_b + rj_c, z_sb - rj_c],
+                 [Do + so_b + rj_c + 200, z_sb - rj_c + 200], [Do - 1, z_sb - rj_c + 200]]);
+}
+// An antenna on each rear post's jack, 20 mm across and 250 mm tall (clamp clearance probe).
+module rear_antennas()
+    for (x = rear_posts_round) translate([x, rear_jack_y, tw_top]) cylinder(d = 20, h = 250);
+// The box's inside, floor included, 0.01 mm in from the walls' inner faces: the rear posts' cable
+// slots cut those faces at different x on the two bases, and a region ending on them leaves
+// zero-volume edges that the probe would read as a difference.
+module rj_inside() rbox(-Li / 2 + 0.01, t_w + 0.01, Li / 2 - 0.01, t_w + Di - 0.01, r_o - t_w - 0.01,
+                        0, Hb + 1);
+// Strength, calculated: mount_interface.scad's PETG, dead load and case (a), 100 N down at the
+// box centre, as a moment about the back wall. The block where it leaves the wall, as a plain
+// rectangle under the skirt cut; and on the box side only the slab and floor in line with the
+// block and the end posts' bridges: no walls and no backing, though they carry part of it too.
+rj_M = mi_W * mi_box_v + mi_mast_N * mi_mast_v + 100 * mi_box_v;   // N mm
+rj_w = rj_span[1] - rj_span[0];
+rj_block = rj_M / (rj_w * pow(z_sb - rj_c - rj_z0(), 2) / 6);       // MPa
+rj_slab = rj_M / (rj_back * pow(t_f - rj_z0(), 2) / 6);
+if (!coupon) {
+    echo(str("ROUND JAW ", round_pole_in, " in pole: ", rj_w, " mm wide at the back wall, ",
+             rj_back, " with the end posts' bridges; z ", rj_z0(), " to ",
+             rj_z0() + round_collar_h(), " (", z_sb - rj_c, " under the lid skirt); design load ",
+             round(rj_M / 100) / 10, " N m at the wall with 100 N on the box: block ",
+             round(rj_block * 100) / 100, " MPa, slab and floor in line with it and the bridges ",
+             round(rj_slab * 10) / 10, " MPa of ", mi_s_in, " (x", floor(mi_s_in / rj_slab * 10) / 10,
+             ")"));
+    echo(str("ROUNDJAW in=", round_pole_in, " pole_v=", pole_axis_y(round_pole_in)));
+    assert(rj_slab <= mi_s_in / 3, "the slab in line with the round-pole jaw: margin under 3");
+    assert(rj_z0() + round_collar_h() < Hb, "the round-pole jaw must stay under the rim");
+}
+
+// pole_in > 0: the flat-floor base with the round-pole front jaw for a pole of that circumference
+// (in) instead of the hanger plate; jaw = false leaves the jaw off (probes).
+module base(flat_floor = false, pole_in = 0, jaw = true) {
+    board_posts = flat_floor ? [] : standoffs;
+    on_pole = pole_in > 0;
+    rear = rear_posts(on_pole);
+    z0 = post_z0(flat_floor);   // the print bed, where every antenna post stands
+    assert(!on_pole || flat_floor, "the round-pole jaw stands on the flat-floor base's slab");
     difference() {
         union() {
             difference() {
@@ -728,25 +839,27 @@ module base() {
             rim_flange();
             for (x = hinge_x) base_hinge(x);
             for (s = [-1, 1]) clip_pad(s);
-            for (s = tw_sides) tower_solid(s);
-            for (x = rear_post_x) intersection() {
-                rear_post_pose(x) tower_solid(1, rear_post_offset);
+            for (s = tw_sides) tower_solid(s, 0, z0);
+            for (x = rear) intersection() {
+                rear_post_pose(x) tower_solid(1, rear_post_offset, z0);
                 // Trim only the bridge wings; leave the full post and shaft.
-                translate([x < 0 ? -rear_post_outer_x : rear_post_inner_x, Do - 1, 0])
-                    cube([rear_post_outer_x - rear_post_inner_x,
-                          tw_out - Lo / 2 + rear_post_offset + 2, tw_top + 1]);
+                t = rear_post_trim(x, on_pole);
+                translate([t[0], Do - 1, z0 - 1])
+                    cube([t[1] - t[0], tw_out - Lo / 2 + rear_post_offset + 2, tw_top + 2 - z0]);
             }
-            hanger();
-            mast_box_dock_pad();
-            for (p = standoffs)
+            hanger(plate = !on_pole);
+            if (flat_floor) box_flush_underside(saddle = !on_pole);
+            else mast_box_dock_pad();
+            if (on_pole && jaw) round_jaw(pole_in);
+            for (p = board_posts)
                 translate([ib(p)[0], ib(p)[1], t_f - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
         }
         cord_groove();
-        for (s = tw_sides) tower_void(s);
-        for (x = rear_post_x) rear_post_pose(x) tower_void(1, rear_post_offset);
-        for (p = standoffs) translate([ib(p)[0], ib(p)[1], t_f + p[2] - pilot_depth_at(p)])
+        for (s = tw_sides) tower_void(s, 0, z0);
+        for (x = rear) rear_post_pose(x) tower_void(1, rear_post_offset, z0);
+        for (p = board_posts) translate([ib(p)[0], ib(p)[1], t_f + p[2] - pilot_depth_at(p)])
             cylinder(d = pilot_d, h = pilot_depth_at(p) + 1, $fn = 24);
-        mast_box_dock_cuts();
+        if (!flat_floor) mast_box_dock_cuts();
         for (p = sma_ports) translate([ib(p)[0], ib(p)[1], -1]) linear_extrude(t_f + 2) sma_hole_2d();
         for (p = sma_ports) translate([ib(p)[0], ib(p)[1], sma_land]) cylinder(d = sma_seat_d, h = t_f, $fn = 48);
         if (!coupon)
@@ -839,7 +952,6 @@ module lid() {
             lid_ribs();
             for (xc = hinge_x) along_x(xc - kl_len / 2, kl_len) lid_knuckle_2d();
             for (s = [-1, 1]) clip_strap(s);
-            lid_port_solid();
         }
         for (xc = hinge_x) {
             s = base_segs(xc);
@@ -848,7 +960,6 @@ module lid() {
             for (k = s) translate([k[0] - g_ax, y_a, z_a]) rotate([0, 90, 0])
                 cylinder(r = R_n, h = k[1] - k[0] + 2 * g_ax - 0.01);
         }
-        lid_port_void();
     }
 }
 
@@ -856,85 +967,6 @@ module lid() {
 module hinge_bore_2d() translate([y_a, z_a]) hull() {
     circle(d = hp_bore, $fn = 48);
     translate([0, hp_bore / 2 * sqrt(2)]) square(0.02, center = true);
-}
-
-// The wet chamber drains forward under the curtain. Only the potted passage pierces the deck.
-module lid_port_solid() {
-    x0 = lp_x - lp_in_hw - lp_wall;
-    w = 2 * (lp_in_hw + lp_wall);
-    yl = lp_back_y + lp_wall - lp_front_y;
-    hw = lp_roof_z - lp_floor_z + 0.02;
-    translate([x0, lp_front_y, lp_roof_z]) cube([w, yl, sma_land]);                     // roof
-    for (x = [x0, lp_x + lp_in_hw]) translate([x, lp_front_y, lp_floor_z - 0.01]) cube([lp_wall, yl, hw]);
-    translate([x0, lp_back_y, lp_floor_z - 0.01]) cube([w, lp_wall, hw]);              // back wall
-    curtain_z = lp_curtain ? lp_curtain_z : lp_roof_z - 3;                             // front curtain
-    translate([x0, lp_front_y, curtain_z])
-        cube([w, lp_curtain ? lp_curtain_t : 1.2, lp_roof_z - curtain_z + 0.01]);
-    hull() {                                                                           // bore boss
-        translate([lp_x - lp_boss / 2, lp_jack_y - lp_boss / 2, lp_roof_z])
-            cube([lp_boss, lp_boss, lp_top - tw_ch - lp_roof_z]);
-        translate([lp_x - lp_boss / 2 + tw_ch, lp_jack_y - lp_boss / 2 + tw_ch, lp_top - 0.01])
-            cube([lp_boss - 2 * tw_ch, lp_boss - 2 * tw_ch, 0.01]);
-    }
-    along_x(lp_x - lp_in_hw - 0.01, 2 * lp_in_hw + 0.02) polygon([
-        [lp_spill_y, lp_floor_z - 1.6], [lp_back_y + 0.01, lp_floor_z - 1.6],
-        [lp_back_y + 0.01, lp_tray_z(lp_back_y + 0.01)], [lp_spill_y, lp_floor_z]]);
-    neck_z = lp_rim_z - lp_pot_depth;
-    pipe_od = lp_pipe_d + 2 * lp_pipe_wall;
-    flare_h = (lp_pot_od - pipe_od) / 2;
-    translate([lp_x, lp_pipe_y, lp_floor_z - 0.01]) rotate_extrude($fn = 48)
-        polygon([[0, 0], [pipe_od / 2, 0], [pipe_od / 2, neck_z - flare_h - lp_floor_z],
-            [lp_pot_od / 2, neck_z - lp_floor_z], [lp_pot_od / 2, lp_rim_z - lp_floor_z + 0.01],
-            [0, lp_rim_z - lp_floor_z + 0.01]]);
-}
-// The shoulder under the well and tapered rim retain the sealant around the cable.
-module lid_port_pot_well() {
-    translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth]) rotate_extrude($fn = 48)
-        polygon([[0, 0], [lp_pot_d / 2, 0], [lp_pot_d / 2, lp_pot_depth - lp_pot_key_h],
-            [lp_pot_throat / 2, lp_pot_depth], [lp_pot_throat / 2, lp_pot_depth + 0.1],
-            [0, lp_pot_depth + 0.1]]);
-}
-module lid_port_seal_cable() {
-    translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth - 1])
-        cylinder(d = lp_cable_d, h = lp_pot_depth + 2, $fn = 48);
-}
-// Show the installed elastomer in the section, never in the print.
-module lid_port_potting() difference() {
-    intersection() {
-        lid_port_pot_well();
-        translate([lp_x, lp_pipe_y, lp_rim_z - lp_pot_depth])
-            cylinder(d = lp_pot_d + 1, h = lp_pot_depth, $fn = 48);
-    }
-    lid_port_seal_cable();
-}
-module lid_port_void() {
-    translate([lp_x, lp_jack_y, lp_panel_z]) cylinder(d = ant_bore_d, h = ant_bore_depth + 1, $fn = 96);
-    translate([lp_x, lp_jack_y, lp_roof_z - 1]) linear_extrude(sma_land + 2) sma_hole_2d();
-    difference() {
-        translate([lp_x, lp_jack_y, lp_sump_z]) cylinder(d = ant_bore_d, h = 1, $fn = 96);
-        translate([lp_x, lp_jack_y, lp_sump_z - 0.1]) cylinder(d = sma_seat_d, h = 2, $fn = 96);
-    }
-    for (a = [-90, 0, 90]) {
-        mouth = (a == 0 ? lp_boss / 2 : lp_in_hw + lp_wall) + 1;
-        translate([lp_x, lp_jack_y, 0]) rotate([0, 0, a])
-            along_x(-lp_weep_w / 2, lp_weep_w) polygon([
-                [-mouth, lp_sump_z - lp_weep_drop], [-sma_seat_d / 2 - 0.1, lp_sump_z - 0.02],
-                [-sma_seat_d / 2 - 0.1, lp_sump_z + 3.5], [-mouth, lp_sump_z + 3.5]]);
-    }
-    lid_port_pot_well();
-    translate([lp_x, lp_pipe_y, Hb - 1]) cylinder(d = lp_pipe_d, h = lp_rim_z - Hb + 2, $fn = 48);
-}
-// The pigtail as fitted: from the heat-shrink end down into a sag, up over the pipe lip, then down
-// the pipe into the box. Its low point is below the lip: the drip loop.
-module lid_port_cable() {
-    r = lp_cable_d / 2;
-    pts = [[lp_x, lp_jack_y, lp_hs_z], [lp_x, lp_jack_y + 2, lp_floor_z + 3],
-           [lp_x, lp_pipe_y - lp_pot_od / 2 - r - 0.6, lp_rim_z + r + 1],
-           [lp_x, lp_pipe_y, lp_rim_z + r + 1], [lp_x, lp_pipe_y, Hb - 5]];
-    for (i = [0 : len(pts) - 2]) hull() {
-        translate(pts[i]) sphere(r = r, $fn = 16);
-        translate(pts[i + 1]) sphere(r = r, $fn = 16);
-    }
 }
 
 // Hinge pin, installed frame shifted to the axis: x as installed, (y, z) about the axis.
@@ -958,39 +990,57 @@ module hinge_pin_installed(dx = 0) translate([dx, y_a, z_a]) hinge_pin();
 
 // ---- ghosts: what goes inside, for the clearance probes and the renders ----------------------
 module at_i(p, z) translate([ib(p)[0], ib(p)[1], z]) children();
-module ghost_opi() {
-    zb = t_f + opi_h + 0.02;
-    zt = zb + opi_size[2];
-    at_i(opi_xy, zb) cube(opi_size);                                      // PCB
-    at_i(opi_xy + [-2.5, 2], zt) cube([23.5, 52, 16]);                    // RJ45 + USB-A block
-    at_i(opi_xy + [24, 0], zt + stack) cube([65, 30.5, 1.6 + 2.4]);       // LC29H(BS) pHAT
-    at_i(opi_xy + [24, 17], zb - 4.5) cube([42, 22, 3.5]);                // M.2 2242 card
-    at_i(opi_xy + [64, 26], zb - 4.5 - 2.5) cylinder(d = 6, h = 2.6);     // its U.FL plug
-    at_i(opi_xy + [89 - 11.2 - 6.2, 56 - 1], zt) cube([12.4, 23, 6.5]);   // USB-C plug overmold
-    at_i(opi_xy + [89 - 11.2, 56 + 22], zt + 3.25) rotate([-90, 0, 0]) cylinder(d = 4.5, h = 14);
+// The Orange Pi's board frame (see "boards") turned into the box; z from the board's underside.
+module at_opi(zb) translate([ib(opi_xy)[0] + opi_size[1], ib(opi_xy)[1], zb]) rotate([0, 0, 90])
+    children();
+opi_zb = t_f + opi_h + 0.02;
+zero_zb = t_f + zero_h + 0.02;
+module ghost_opi() at_opi(opi_zb) {
+    zt = opi_size[2];
+    cube(opi_size);                                                       // PCB
+    translate([68, 2, zt]) cube([23.5, 52, 16]);                          // RJ45 + USB-A block
+    translate([0, 0, zt + stack]) cube([65, 56, 1.6]);                    // HaLow HAT (ASSUMED)
+    translate([7, 6, zt + stack + 1.6]) cube([51, 30, 5.7]);              // mini-PCIe card + socket
+    translate([55, 11, zt + stack + 7.3]) cylinder(d = 4, h = 2.5);       // its U.FL plug
+    translate([14, 13, -8]) cube([51, 30, 7.5]);    // Intel 5300 on an M.2 adapter (ASSUMED)
+    for (y = [22, 30, 38]) translate([25, y, -8 - 2.5]) cylinder(d = 6, h = 2.6);   // its plugs
 }
-module ghost_zero() {
-    zb = t_f + zero_h + 0.02;
-    zt = zb + zero_pcb;
-    ht = zt + stack;
-    at_i(zero_xy, zb) cube([65, 30, zero_pcb]);
-    at_i(zero_xy, ht) cube([65, 56.5, 1.6]);                              // HaLow HAT
-    at_i(zero_xy + [7, 20], ht + 1.6) cube([51, 30, 5.7]);                // mini-PCIe card + socket
-    at_i(zero_xy + [55, 45], ht + 7.3) cylinder(d = 4, h = 2.5);          // its U.FL plug
-    at_i(zero_xy + [11 - 5.25, 30 - 1], zt) cube([10.5, 19, 7]);           // micro-USB power plug
-    at_i(zero_xy + [11, 30 + 18], zt + 3.5) rotate([-90, 0, 0]) cylinder(d = 4, h = 12);
+// Plugs, their cables and fingers (owner 2026-12-15): the room each port needs, from its face.
+module opi_keepout() at_opi(opi_zb) {
+    zt = opi_size[2];
+    translate([91.6, 2, zt - 1]) cube([usb_reach, 52, 16 + 7]);                       // RJ45, USB-A
+    translate([opi_usbc_x - 8, -usbc_reach, zt - 1]) cube([16, usbc_reach - 0.1, 11]); // USB-C power
+    translate([opi_hdmi_x - 12, -hdmi_reach, zt - 1]) cube([24, hdmi_reach - 0.1, 13]);
+    translate([-sd_reach, 0, -4]) cube([sd_reach - 0.1, opi_size[1], 8]);             // SD, buttons
 }
-// lid_angle swings the lid port's jack and antenna with the lid (0 = closed, for every probe).
-module ghost_ports(lid_angle = 0) {
+// lift: the Zero and its HAT stand fp_t higher on the no-pad fit plate.
+module ghost_zero(lift = 0) at_i(zero_xy, zero_zb + lift) {
+    hr = zero_pcb + stack;                                                // RTK HAT underside
+    ht = hr + rtk_pcb + stack;                                            // HaLow HAT underside
+    cube([65, 30, zero_pcb]);
+    translate([0, 0, hr]) cube([65, 30.5, rtk_pcb + 2.4]);               // LC29H(BS) pHAT
+    translate([55, 20, hr + rtk_pcb]) cylinder(d = 4, h = 2.5);           // its IPEX plug
+    translate([0, 0, ht]) cube([65, 56.5, 1.6]);                          // HaLow HAT
+    translate([7, 20, ht + 1.6]) cube([51, 30, 5.7]);                     // mini-PCIe card + socket
+    translate([55, 45, ht + 7.3]) cylinder(d = 4, h = 2.5);               // its U.FL plug
+}
+// Behind the Zero: its micro-USB power, USB and mini-HDMI leads, under the HAT and on between the
+// HAT's two back posts; at its right end the SD card.
+module zero_keepout(lift = 0) at_i(zero_xy, zero_zb + lift) {
+    translate([7, 30.1, zero_pcb - 0.5]) cube([51, zero_reach, 9.5]);
+    translate([65.1, 0, -2]) cube([sd_reach, 30, 5]);
+}
+module keepouts(zero_lift = 0) if (!coupon) { opi_keepout(); zero_keepout(zero_lift); }
+// rear: the base's rear posts (rear_posts(on_pole)).
+module ghost_ports(rear = rear_posts_hanger) {
     for (p = sma_ports) at_i(p, t_f + 0.02) {
         cylinder(d = sma_hex_d, h = sma_hex_t);
         cylinder(d = sma_shrink_d, h = sma_hex_t + sma_shrink_len);
     }
-    at_i(port_power, t_f + 0.02) { cylinder(d = 25.4, h = 5); cylinder(d = 16, h = 8); }
+    at_i(port_power, t_f + 0.02) cylinder(d = gland_keep_d, h = 6);   // M25 locknut or putty
     for (p = concat([for (s = tw_sides) [s * tw_jx, tw_y, tw_panel_z]],
-                    [for (x = rear_post_x) [x, Do + tw_jx - Lo / 2 + rear_post_offset, tw_panel_z]]))
+                    [for (x = rear) [x, rear_jack_y, tw_panel_z]]))
         translate(p) ghost_post_jack();
-    swing(lid_angle) translate([lp_x, lp_jack_y, lp_panel_z]) ghost_post_jack();
 }
 // One post's jack, nut and antenna base, with the panel top at the origin.
 module ghost_post_jack() {
@@ -1001,29 +1051,215 @@ module ghost_post_jack() {
     translate([0, 0, 0.02]) cylinder(d = 10.2, h = 2.5);            // O-ring + panel nut
     translate([0, 0, 2.6]) cylinder(d = ant_base_d, h = ant_bore_depth + 20);  // antenna base
 }
-module ghosts(lid_angle = 0) if (!coupon) { ghost_opi(); ghost_zero(); ghost_ports(lid_angle); }
-
-// ---- fit plate: floor footprint, standoffs and port holes, 1.6 mm thick -----------------------
-fp_t = 1.6;
-module fit_plate() difference() {
-    union() {
-        rbox(-Li / 2, t_w, Li / 2, t_w + Di, r_o - t_w, 0, fp_t);
-        difference() {   // 2 mm outline lip, overlapping the plate (no shared faces)
-            rbox(-Li / 2, t_w, Li / 2, t_w + Di, r_o - t_w, fp_t - 0.01, fp_t + 2);
-            rbox(-Li / 2 + 2, t_w + 2, Li / 2 - 2, t_w + Di - 2, r_o - t_w, fp_t - 0.5, fp_t + 3);
-        }
-        for (p = standoffs) translate([ib(p)[0], ib(p)[1], fp_t - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
-        // the mast dock's floor pad, so the board's underside can be checked against it
-        if (!coupon) translate([0, 0, fp_t - t_f]) mast_box_dock_pad();
+module ghosts(zero_lift = 0, rear = rear_posts_hanger) if (!coupon) {
+    ghost_opi(); ghost_zero(zero_lift); ghost_ports(rear);
+}
+// ---- antenna post probes' base and footprints (see the post gates under "parts") --------------
+module post_probe_base() {
+    if (post_probe_base == 0) base();
+    else if (post_probe_base == 1) base(true);
+    else base(true, round_pole_in);
+}
+// Each post's and bridge's footprint, inset 0.05 mm, z to z + h, less its shaft.
+module post_footprints(z, h) {
+    on_pole = post_probe_base == 2;
+    module one(rear_offset) difference() {
+        translate([Lo / 2 + 0.05 - rear_offset, tw_y - tw_w - tw_gus + 0.05, z])
+            cube([tw_out - Lo / 2 + rear_offset - 0.1, 2 * (tw_w + tw_gus) - 0.1, h]);
+        translate([tw_x0 + tw_wall - 0.05, tw_y - tw_cav / 2 - 0.05, z - 1])
+            cube([tw_cav + 0.1, tw_cav + 0.1, h + 2]);
     }
-    for (p = standoffs) translate([ib(p)[0], ib(p)[1], fp_t + p[2] - 8]) cylinder(d = pilot_d, h = 9, $fn = 24);
-    for (p = sma_ports) translate([ib(p)[0], ib(p)[1], -1]) linear_extrude(fp_t + 4) sma_hole_2d();
-    translate([ib(port_power)[0], ib(port_power)[1], -1]) cylinder(d = gland_hole_d, h = fp_t + 4);
+    for (s = tw_sides) mirror([s < 0 ? 1 : 0, 0, 0]) one(0);
+    for (x = rear_posts(on_pole)) intersection() {
+        rear_post_pose(x) one(rear_post_offset);
+        t = rear_post_trim(x, on_pole);
+        translate([t[0] + 0.05, Do, z - 1]) cube([t[1] - t[0] - 0.1, 100, h + 2]);
+    }
 }
 
-// ---- bore gauge: eight post bores 0.2 mm apart; the default (ant_bore_d) is 4th from the cut
-// corner. Print it, find the bore your antenna base turns in snugly, set ant_base_d + ant_fit.
-gauge_d = [for (k = [0:7]) ant_bore_d - 0.6 + 0.2 * k];
+// ---- no-pad fit plate: the boards' plate inside the flat-floor base ---------------------------
+// Owner 2026-12-21: the boards stand on this insert ("the insert has the risers"); the base with
+// the board posts in its floor is no longer printed, and its whole-floor fit plate is gone.
+fp_t = 1.6;
+// Owner 2026-12-13: it must fit inside the box. The old fit plate was the whole interior floor, but
+// the rim flange's opening is 7.4 mm smaller each way and the hanger's backing stands 5 mm in from
+// the back wall. This plate drops straight in through the opening with fp_c all round and is notched
+// round the backing; pushed back against it, the notch centres the plate. Standoffs, pilots and
+// port centres keep their box coordinates. The port holes uncover the floor's jack seat and the
+// gland's keep-out, so the jack and gland still seat on the box floor.
+// Owner 2026-12-15: the Orange Pi's posts are fp_t shorter, so it sits at its standard-base height.
+// The Zero and its HAT keep their posts and stand fp_t higher (the Zero has ~2 mm under it).
+fp_c = 0.5;                  // drop-in clearance to the rim opening and to the backing
+fp_shift = [0, 0];           // probe only: the seated plate moved this far in x, y
+fp_posts = concat([for (p = opi_posts) [p[0], p[1], p[2] - fp_t]], zero_posts, hat_posts);
+module fit_plate_no_pad_2d() difference() {
+    r = r_o - t_w;
+    x1 = Lo / 2 - rim_w - fp_c - r;
+    hull() for (x = [-x1, x1], y = [rim_w + fp_c + r, Do - rim_w - fp_c - r])
+        translate([x, y]) circle(r = r);
+    // the backing's footprint inside the box, taken from the hanger itself
+    offset(delta = fp_c) hull() projection()
+        intersection() { hanger(); translate([-Li / 2, t_w, t_f]) cube([Li, Di, 1]); }
+}
+module fit_plate_no_pad() difference() {
+    union() {
+        linear_extrude(fp_t) fit_plate_no_pad_2d();
+        translate([0, 0, fp_t - 0.01]) linear_extrude(2.01) difference() {   // 2 mm edge lip
+            fit_plate_no_pad_2d();
+            offset(delta = -2) fit_plate_no_pad_2d();
+        }
+        for (p = fp_posts) translate([ib(p)[0], ib(p)[1], fp_t - 0.01]) cylinder(d = so_d, h = p[2] + 0.01, $fn = 32);
+    }
+    for (p = fp_posts) translate([ib(p)[0], ib(p)[1], fp_t + p[2] - 8]) cylinder(d = pilot_d, h = 9, $fn = 24);
+    for (p = sma_ports) at_i(p, -1) cylinder(d = sma_seat_d + 2 * fp_c, h = fp_t + 4, $fn = 48);
+    at_i(port_power, -1) cylinder(d = gland_keep_d + 2 * fp_c, h = fp_t + 4);
+}
+
+// ---- power box (owner 2026-12-15): the two power bricks, under the flat-floor base -------------
+// "an enclosure under the basestation box that is large enough to hold the power bricks for the
+// orangepi and pizero with a hole large enough for a 3 pronged extension cord end to pass through"
+// An open-topped box hangs from two dovetail rails in slots in the flat-floor base's underside slab:
+// in front of the saddle arms, right of the RTK jack and clear of the mast. It slides in from the
+// front. Near the front each slot narrows (the gate): the rails ride over it pb_drop higher, then
+// drop into the wider seat behind it. Seated, the box hangs on the seat's flanks and the gate stops
+// it sliding out; lift it pb_drop and pull to take it off. The rails (on the box) and the slots (in
+// the slab, printed floor-down) have 50 deg flanks, so neither needs supports.
+// The extension cord's socket end comes up through the floor hole. The cord keeper, a slotted
+// washer slipped round the cord inside, stops it pulling back out. The bricks' leads go up into the
+// main box through the power pass-through (port_power), sealed round them with putty.
+// 2026-12-21 (owner): 4 in wide (was 150 mm); the slot by the end wall moved in with its rail.
+pb_x = [-26, -26 + 4 * 25.4];   // outer x: 7 mm right of the RTK jack's tool well, 4 in wide
+pb_t = 3;                    // walls and floor
+pb_in_h = 130;               // inside: the socket end on the keeper, the Orange Pi's brick on top
+pb_rail_w = 6;               // dovetail root, on the side walls' tops
+pb_rail_h = 6;
+pb_fa = 40;                  // flanks 40 deg from vertical: 50 deg overhangs
+pb_drop = 1.2;               // the gate's hold: lift the box this much to pass it
+pb_rim = pb_drop + 0.3;      // seated rim gap under the slab: 0.3 mm left riding over the gate
+pb_ramp = 6;                 // lead-in at the slot mouth, up onto the gate
+pb_gate = 10;
+pb_play = 0.5;               // seated: to the gate's back face, and to the slot's closed end
+// The slots are cut for a pb_rail_h rail, but the box's rails stop pb_box_trim short of it and its
+// front and back walls' tops pb_box_trim under the rails' roots, so it has pb_spare of lift to
+// spare over the gate (was 0.3 mm). The rails hang on wedge flanks: a tight print (rails fat,
+// slots narrow, squish in the slot mouths on the bed) hangs the box 1.19 times the interference
+// per side higher, out of that spare.
+pb_box_trim = 1;
+pb_y0 = pb_ramp + pb_gate + pb_play;   // outer y: the box front, just behind the gate
+pb_y1 = pb_y0 + 110;         // ... and its back, clear of the saddle arm seats
+pb_z1 = mast_box_dock_z(true) - pb_rim;   // rim (box frame), seated
+pb_z0 = pb_z1 - pb_in_h - pb_t;           // underside
+pb_tan = tan(pb_fa);
+pb_rw0 = pb_rail_w / 2;
+pb_sw0 = pb_rw0 + pb_rim * pb_tan;        // slot seat half-width at the slab's underside
+pb_gate_dw = pb_drop * pb_tan;            // the gate is this much narrower each side
+pb_roof = pb_rail_h - pb_rim + pb_drop + 0.5;   // slot height: 0.5 mm over the lifted rail
+pb_sw1 = pb_sw0 + pb_roof * pb_tan;       // slot half-width at its roof
+// Lifted past the gate, what meets the slab first: the walls' tops or the rails' tops (the roof).
+pb_spare = min(pb_rim, pb_roof + pb_rim - pb_rail_h) + pb_box_trim - pb_drop;
+pb_rail_xc = [pb_x[0] + pb_t / 2, pb_x[1] - pb_t / 2];
+pb_cord_d = 72;              // floor hole: passes a 57 x 38 mm socket-end section (three-outlet end)
+pb_cord_c = [(pb_x[0] + pb_x[1]) / 2, (pb_y0 + pb_y1) / 2];
+pb_keep_od = pb_cord_d + 20;   // 10 mm flange; it goes in from the top, so it clears the walls
+pb_keep_id = 12;             // round a cord up to 12/3 SJTW (10.9 mm)
+pb_keep_slot = 11;           // slipped on sideways; the socket end cannot follow it out
+pb_keep_t = 3;
+// Contents for the size gate. ASSUMED until measured (README "Measure before printing").
+// Owner 2026-12-21: the cord ends in three outlets and both bricks plug straight into it.
+pb_cord_end = [38, 57, 70];          // three-outlet grounded socket end (x across, z up)
+pb_brick_opi = [48, 65, 32];         // 5 V 3 A USB-C brick body, on the end's end outlet (z: off it)
+pb_brick_zero = [27, 45.1, 45.1];    // Raspberry Pi 12.5 W micro-USB supply, on a side outlet (x: off it)
+pb_lift = 0;                 // probes: the box lifted ...
+pb_dy = 0;                   // ... and moved along y from seated
+pb_keep_dx = 0;              // probe: the keeper moved sideways in its hole
+pb_pole = 0;                 // probes: 0, the flat-floor base with the hanger; else the round-pole
+                             // base for a pole of this outside circumference (in)
+module pb_slot_2d(dw = 0) {
+    w0 = pb_sw0 - dw;
+    w1 = pb_sw1 - dw;
+    polygon([[-(w0 - pb_tan), -1], [w0 - pb_tan, -1], [w1, pb_roof], [-w1, pb_roof]]);
+}
+// Both slots, z from the slab's underside: lead-in ramp, gate, then the seat to the closed end.
+module pb_slots() for (xc = pb_rail_xc) translate([xc, 0, 0]) {
+    hull() {
+        along_y(-1, 1.01) pb_slot_2d();
+        along_y(pb_ramp, 0.01) pb_slot_2d(pb_gate_dw);
+    }
+    along_y(pb_ramp, pb_gate + 0.01) pb_slot_2d(pb_gate_dw);
+    along_y(pb_ramp + pb_gate, pb_y1 + pb_play - pb_ramp - pb_gate) pb_slot_2d();
+}
+module pb_rail_2d() {
+    h = pb_rail_h - pb_box_trim;   // the box's rail; the slots are cut for pb_rail_h
+    polygon([[-pb_rw0, 0], [pb_rw0, 0], [pb_rw0 + h * pb_tan, h], [-(pb_rw0 + h * pb_tan), h]]);
+    c = (pb_rw0 - pb_t / 2) / pb_tan;   // 50 deg corbel from the wall out to the rail root
+    polygon([[-pb_t / 2, -c - 0.01], [pb_t / 2, -c - 0.01], [pb_rw0, 0.01], [-pb_rw0, 0.01]]);
+}
+module power_box_rail(i, lift = 0, dy = 0)
+    translate([pb_rail_xc[i], dy, pb_z1 + lift]) along_y(pb_y0, pb_y1 - pb_y0) pb_rail_2d();
+module power_box_body() difference() {
+    rbox(pb_x[0], pb_y0, pb_x[1], pb_y1, 0.5, pb_z0, pb_z1);
+    rbox(pb_x[0] + pb_t, pb_y0 + pb_t, pb_x[1] - pb_t, pb_y1 - pb_t, 1, pb_z0 + pb_t, pb_z1 + 1);
+    translate([pb_cord_c[0], pb_cord_c[1], pb_z0 - 1]) cylinder(d = pb_cord_d, h = pb_t + 2, $fn = 96);
+    // the front and back walls' tops, between the side walls: pb_box_trim under the rails' roots
+    translate([pb_x[0] + pb_t, pb_y0 - 1, pb_z1 - pb_box_trim])
+        cube([pb_x[1] - pb_x[0] - 2 * pb_t, pb_y1 - pb_y0 + 2, pb_box_trim + 1]);
+}
+module power_box(lift = 0, dy = 0) {
+    translate([0, dy, lift]) power_box_body();
+    for (i = [0, 1]) power_box_rail(i, lift, dy);
+}
+// Flange on the floor round the hole, spigot in it; installed frame, flange underside at z = 0.
+module cord_keeper() difference() {
+    union() {
+        cylinder(d = pb_keep_od, h = pb_keep_t, $fn = 96);
+        translate([0, 0, -pb_t]) cylinder(d = pb_cord_d - 1, h = pb_t + 0.01, $fn = 96);
+    }
+    translate([0, 0, -pb_t - 1]) cylinder(d = pb_keep_id, h = pb_t + pb_keep_t + 2, $fn = 48);
+    translate([0, -pb_keep_slot / 2, -pb_t - 1]) cube([pb_keep_od, pb_keep_slot, pb_t + pb_keep_t + 2]);
+}
+module cord_keeper_installed(dx = 0)
+    translate([pb_cord_c[0] + dx, pb_cord_c[1], pb_z0 + pb_t]) cord_keeper();
+// The socket end stands on the keeper, the Orange Pi's brick on its end outlet (on top) and the
+// Zero's on the outlet on its +x side, level with the end's middle.
+module power_contents() {
+    c = pb_cord_c;
+    z = pb_z0 + pb_t + pb_keep_t + 0.05;
+    translate([c[0] - pb_cord_end[0] / 2, c[1] - pb_cord_end[1] / 2, z]) cube(pb_cord_end);
+    translate([c[0] - pb_brick_opi[0] / 2, c[1] - pb_brick_opi[1] / 2, z + pb_cord_end[2]])
+        cube(pb_brick_opi);
+    translate([c[0] + pb_cord_end[0] / 2, c[1] - pb_brick_zero[1] / 2,
+               z + (pb_cord_end[2] - pb_brick_zero[2]) / 2]) cube(pb_brick_zero);
+}
+// The base the power box gates run on (pb_pole).
+module pb_probe_base() if (pb_pole > 0) base(true, pb_pole); else base(true);
+if (!coupon) {
+    assert(pb_y1 + pb_play <= Do - sd_arm_len - sd_c - 3, "power box slots run into the saddle arm seats");
+    assert(pb_rail_xc[1] + pb_sw1 <= Lo / 2 - 4, "power box slot too near the end wall");
+    assert(pb_rail_xc[0] - pb_sw1 >= ib(port_rtk)[0] + (sma_seat_d + 2) / 2 + 3,
+           "power box slot on the RTK jack's tool well");
+    assert(t_f - mast_box_dock_z(true) - pb_roof >= 4, "under 4 mm of slab over the power box slots");
+    assert(ib(port_power)[0] - gland_hole_d / 2 - (pb_rail_xc[0] + pb_sw1) >= 2
+           && ib(port_power)[0] + gland_hole_d / 2 <= pb_x[1] - pb_t - 1
+           && ib(port_power)[1] - gland_hole_d / 2 >= pb_y0 + pb_t + 1
+           && ib(port_power)[1] + gland_hole_d / 2 <= pb_y1 - pb_t - 1,
+           "power pass-through outside the power box or on a slot");
+    assert(pb_cord_d < pb_x[1] - pb_x[0] - 2 * pb_t - 10
+           && pb_keep_od < min(pb_x[1] - pb_x[0], pb_y1 - pb_y0) - 2 * pb_t - 2,
+           "cord hole or keeper too big for the power box floor");
+    assert(pb_cord_d > norm([pb_cord_end[0], pb_cord_end[1]]) + 2,
+           "the socket end's section does not pass the floor hole");
+    assert(pb_spare >= 1, "under 1 mm of lift to spare over the power box gate");
+    echo(str("POWER BOX outer ", pb_x[1] - pb_x[0], " x ", pb_y1 - pb_y0, " x ",
+             pb_z1 + pb_rail_h - pb_box_trim - pb_z0, " (inside ", pb_x[1] - pb_x[0] - 2 * pb_t,
+             " x ", pb_y1 - pb_y0 - 2 * pb_t, " x ", pb_in_h, "), hangs from z=", pb_z1, " to ",
+             pb_z0, "; cord hole ", pb_cord_d, "; gate lift ", pb_drop, ", ", pb_spare,
+             " to spare; slot ", 2 * pb_sw0, " .. ", round(2 * pb_sw1 * 10) / 10, " wide, ",
+             pb_roof, " deep"));
+    echo(str("POWERBOX drop=", pb_drop, " spare=", pb_spare));
+}
+
+// ---- bore gauge: fixed sizes so an already printed gauge keeps its calibration and hole order.
+gauge_d = [for (k = [0:7]) 13.6 + 0.2 * k];
 module bore_gauge() difference() {
     cube([8 * 18, 20, 12]);
     for (k = [0:7]) translate([9 + 18 * k, 10, -1]) cylinder(d = gauge_d[k], h = 14, $fn = 96);
@@ -1047,24 +1283,51 @@ module hanger_stub() {
     }
 }
 
+// Installed external envelope for the saddle, ports and lid clearance probes.
+module mast_mounted_envelope(flat_floor) {
+    translate([0, 0, mast_box_dock_z(flat_floor)]) mast_assembly();
+    if (flat_floor) { box_flush_underside(); power_box(); }
+}
+
 // ---- parts ------------------------------------------------------------------------------------
-// Three prints: the base (floor down), the lid (top-up, on supports) and the hinge pin (on its flat).
+// The base (floor down: print_round; print_no_risers, with the hanger, for the square post's
+// saddle), the lid (top-up, on supports) and the hinge pin (on its flat). "print" is the coupon's
+// base, and on the full-size box the probes' reference base with the board posts in its floor.
 if (part == "print") base();
+else if (part == "print_no_risers")
+    translate([0, 0, -mast_box_dock_z(true)]) base(flat_floor = true);
+// The round-pole base (owner 2026-12-21): the flat-floor base and the front jaw in one print.
+else if (part == "print_round") translate([0, 0, -rj_z0()]) base(true, round_pole_in);
+else if (part == "round_jaw") translate([0, 0, -rj_z0()]) round_jaw(round_pole_in);   // its share
 else if (part == "lid_print") translate([0, 0, -lid_low]) lid();
 else if (part == "pins_print") translate([0, 0, hp_d / 2 - hp_flat]) hinge_pin();
+// The power box prints floor down, rails up; the cord keeper flange down.
+else if (part == "power_box_print") translate([0, 0, -pb_z0]) power_box();
+else if (part == "cord_keeper_print") translate([0, 0, pb_keep_t]) rotate([180, 0, 0]) cord_keeper();
+// the round-pole base from above: the no-pad plate, the boards and (red) their cable room
+else if (part == "layout") {
+    color("white") base(true, round_pole_in); color("tan") translate([0, 0, t_f]) fit_plate_no_pad();
+    color("green") ghosts(fp_t, rear_posts_round); color("red", 0.4) keepouts(fp_t);
+}
+else if (part == "power_box_view") {   // the round-pole base with its plate, boards and power box
+    color("white") base(true, round_pole_in); color("lightblue", 0.5) lid(); color("tan") translate([0, 0, t_f]) fit_plate_no_pad();
+    color("green") ghosts(fp_t, rear_posts_round); color("orange") power_box();
+    color("gold") cord_keeper_installed();
+    color("darkgreen") power_contents();
+}
 else if (part == "base") base();
 else if (part == "lid") lid();
 else if (part == "closed") { color("white") base(); color("lightblue", 0.6) lid(); color("green") ghosts();
     color("orange") hinge_pin_installed(); }
-else if (part == "open") { color("white") base(); color("lightblue") swing(open_deg) lid(); color("green") ghosts(open_deg);
+else if (part == "open") { color("white") base(); color("lightblue") swing(open_deg) lid(); color("green") ghosts();
     color("orange") hinge_pin_installed(); }
 else if (part == "section") intersection() {
     union() { color("white") base(); color("lightblue") lid(); color("green") ghosts(); }
-    translate([hinge_x[len(hinge_x) - 1], -50, -10]) cube([200, 300, 100]);
+    translate([hinge_x[len(hinge_x) - 1], -50, -10]) cube([200, 300, Hb + 80]);
 }
 else if (part == "tower_section") intersection() {   // cut through the right tower and its tunnel
     union() { color("white") base(); color("lightblue") lid(); color("green") ghosts(); }
-    translate([0, tw_y, -10]) cube([300, 200, 100]);
+    translate([0, tw_y, -10]) cube([300, 300, Hb + 80]);
 }
 else if (part == "mast_print") mast_print();
 // the mast alone as installed, back wall outer face at y = 0 (the mount's dead-load cross-check)
@@ -1074,21 +1337,53 @@ else if (part == "mast_assembly") {
     color("lightblue") lid();
     color("orange") mast_assembly();
 }
-else if (part == "probe_mast_saddle_clear")
-    intersection() { mast_assembly(); saddle(Do); }
+else if (part == "probe_mast_saddle_clear") intersection() {
+    mast_mounted_envelope(dock_flat_floor);
+    // The recessed saddle seats intentionally touch the arms at Z=0.
+    translate([0, 0, dock_flat_floor ? -0.01 : 0]) saddle(Do);
+}
+else if (part == "probe_flush_saddle_arm_seats") difference() {
+    translate([0, Do, 0]) for (a = sd_arms)
+        sd_box(a[0], a[1], -sd_arm_len, sd_front, 0.01, 0.1);
+    base(flat_floor = true);
+}
 else if (part == "probe_mast_ports_clear")
-    intersection() { mast_assembly(); ghost_ports(); }
+    intersection() { mast_mounted_envelope(dock_flat_floor); ghost_ports(); }
 else if (part == "probe_mast_lid_clear")
-    intersection() { mast_assembly(); swing(mast_lid_test_angle) lid(); }
+    intersection() { mast_mounted_envelope(dock_flat_floor); swing(mast_lid_test_angle) lid(); }
 // ---- box-to-mast dock gates (box frame) ----------------------------------------------------------
 // The dock's tube half against the base: seated, moved by dock_shift, with the latch turned down
 // dock_deg about its root, and dragged dock_sweep forward (insertion and release paths).
 else if (part == "probe_dock_vs_base") intersection() {
-    base();
-    translate(dock_shift) {
+    base(flat_floor = dock_flat_floor);
+    translate(dock_shift + [0, 0, mast_box_dock_z(dock_flat_floor)]) {
         if (dock_rail) mast_dock_rail(dock_sweep);
         if (dock_finger) mast_latch_finger(dock_deg, dock_sweep);
     }
+}
+// Prove each lip can catch the wider rail head, not just a side wall or the latch.
+else if (part == "probe_dock_lip_hold") intersection() {
+    z0 = mast_box_dock_z(dock_flat_floor);
+    base(flat_floor = dock_flat_floor);
+    translate([0, 0, z0 - 1]) mast_dock_rail();
+    translate([mast_dock_x_mm, mast_dock_y0_mm + 2, z0])
+        scale([dock_lip_side, 1, 1])
+            translate([mast_dock_neck_clear_hw_mm + 0.05, 0, 0])
+                cube([mast_dock_hook_mm, mast_dock_len_mm - 5, mast_dock_lip_t]);
+}
+// The seated tube bears on the receiver. Check the whole mast on either side of that shared face.
+else if (part == "probe_underfloor_mast_vs_base") intersection() {
+    base(flat_floor = true);
+    translate(dock_shift + [0, 0, mast_box_dock_z(true)]) mast_assembly();
+}
+// The crown needs a continuous 4 mm roof over its clear length, up to the flat floor.
+else if (part == "probe_underfloor_dock_roof") difference() {
+    t = mast_dock_void_top_mm;
+    x0 = mast_dock_x_mm - mast_dock_void_hw_mm + 0.1;
+    x1 = mast_dock_x_mm + mast_dock_void_hw_mm - 0.1;
+    translate([x0, 0.1, mast_box_dock_z(true) + t + 0.01])
+        cube([x1 - x0, mast_dock_end_y_mm - 0.2, mast_dock_roof_t_mm - 0.02]);
+    base(flat_floor = true);
 }
 // Nothing of the dock inside any knuckle set's span or on the pin's path; the old lugs were.
 else if (part == "probe_dock_knuckle_clear")
@@ -1132,56 +1427,51 @@ else if (part == "probe_dock_pocket_drains") intersection() {
 // exports for the swept-lid gate in probe_base_station.py (box frame)
 else if (part == "dock_installed") mast_dock_installed();
 else if (part == "dock_lid_stop") mast_stop_horn();
-// Exposed horizontal sockets have no installed-top (+y) window; the bottom window remains.
-else if (part == "probe_mast_exposed_tops_closed") union() {
-    difference() {
-        translate([-mast_socket_window_w_mm / 2 + 0.1, mast_tube_bore_mm / 2 + 0.1,
-                   mast_segment_len_mm - 8 - mast_socket_window_h_mm + 0.1])
-            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
-        mast_lower_tube_piece();
-    }
-    difference() {
-        translate([-mast_socket_window_w_mm / 2 + 0.1, mast_tube_bore_mm / 2 + 0.1,
-                   mast_extension_body_len_mm - 8 - mast_socket_window_h_mm + 0.1])
-            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
-        mast_horizontal_extension_piece();
+else if (part == "probe_mast_joint_bolts") intersection() {
+    mast_assembly();
+    union() for (joint = [0:2])
+        if (mast_bolt_test_joint < 0 || joint == mast_bolt_test_joint)
+            mast_joint_probe_pose(joint) mast_joint_across_x(mast_bolt_test_shift)
+                circle(d = mast_joint_hole_d_mm - 0.2, $fn = 64);
+}
+else if (part == "probe_mast_joint_cable_clear") intersection() {
+    mast_assembly();
+    union() for (joint = [0:2])
+        mast_joint_probe_pose(joint)
+            translate([0, -5, 0])
+                cylinder(d = mast_cable_connector_d_mm, h = 2 * mast_joint_bolt_inset_mm,
+                         center = true);
+}
+// The socket skins must be continuous on both faces over the former release window spans.
+else if (part == "probe_mast_joint_windows_closed") difference() {
+    union() for (joint = [0:2], side = [-1, 1])
+        mast_joint_probe_pose(joint) mast_mirror_y(side)
+            translate([-2.9, mast_tube_bore_mm / 2 + 0.1, -7])
+                cube([5.8, mast_tube_wall_mm - 0.2, 14]);
+    mast_assembly();
+}
+else if (part == "probe_mast_joint_drains_clear") intersection() {
+    mast_assembly();
+    union() {
+        mast_place(0) mast_horizontal_drain(mast_segment_len_mm, mast_joint_drain_d_mm - 0.2);
+        mast_place(1) mast_horizontal_drain(mast_extension_body_len_mm, mast_joint_drain_d_mm - 0.2);
     }
 }
-// Both exposed bottom windows stay open: the extension's window void is shifted onto the lower
-// tube's, so the result is solid only if both voids exist.
-else if (part == "probe_mast_exposed_bottom_windows_open") intersection() {
-    difference() {
-        translate([-mast_socket_window_w_mm / 2 + 0.1, -mast_tube_w_mm / 2 + 0.1,
-                   mast_segment_len_mm - 8 - mast_socket_window_h_mm + 0.1])
-            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
-        mast_lower_tube_piece();
-    }
-    translate([0, 0, mast_segment_len_mm - mast_extension_body_len_mm]) difference() {
-        translate([-mast_socket_window_w_mm / 2 + 0.1, -mast_tube_w_mm / 2 + 0.1,
-                   mast_extension_body_len_mm - 8 - mast_socket_window_h_mm + 0.1])
-            cube([mast_socket_window_w_mm - 0.2, mast_tube_wall_mm - 0.2, mast_socket_window_h_mm - 0.2]);
-        mast_horizontal_extension_piece();
-    }
-}
-// Single-tooth exposed joints (tube frames): seated 0.05 mm off the seam they are clear; pulled
-// 1 mm the bottom tooth catches its window.
+// All three spigots seat without interference and pull free with the bolts removed.
 else if (part == "probe_mast_joints_seated_clear") union() {
     intersection() {
-        translate([0, 0, mast_segment_len_mm + 0.05]) mast_horizontal_extension_piece();
+        translate([0, 0, mast_segment_len_mm + mast_joint_test_gap])
+            mast_horizontal_extension_piece();
         mast_lower_tube_piece();
     }
     intersection() {
-        translate([0, 0, mast_extension_body_len_mm + 0.05]) mast_elbow90();
+        translate([0, 0, mast_extension_body_len_mm + mast_joint_test_gap]) mast_elbow90();
         mast_horizontal_extension_piece();
     }
-}
-else if (part == "probe_mast_extension_hold_1mm") intersection() {
-    translate([0, 0, mast_segment_len_mm + 1]) mast_horizontal_extension_piece();
-    mast_lower_tube_piece();
-}
-else if (part == "probe_mast_elbow_hold_1mm") intersection() {
-    translate([0, 0, mast_extension_body_len_mm + 1]) mast_elbow90();
-    mast_horizontal_extension_piece();
+    intersection() {
+        mast_place(3) mast_elbow90();
+        translate([0, 0, mast_joint_test_gap]) mast_place(2) mast_riser_piece();
+    }
 }
 // The elbow stays inside the riser footprint for 1.5 mm below its outlet seat face (elbow frame).
 else if (part == "probe_mast_riser_drip_seat") intersection() {
@@ -1227,24 +1517,7 @@ else if (part == "probe_mast_hat_insert_needs_flex") intersection() {
 }
 else if (part == "probe_mast_hat_cable_path")
     intersection() { mast_hat_cable_envelope(); union() { mast_riser_piece(); mast_top_hat(); } }
-// Window levers: closed, each cover pad spans its socket window; open, each window keeps a clear
-// sight line for the pen-tip release; swung open -> closed the free way they clear every host;
-// slid 2.3 mm along its pin (gap + head height + 0.2), each lever meets its capture head.
-else if (part == "probe_mast_lever_cover")
-    difference() {
-        mast_window_cover_slabs();
-        mast_levers(mast_lever_test_deg < 0 ? mast_switch_closed_deg : mast_lever_test_deg);
-    }
-else if (part == "probe_mast_lever_open_windows")
-    intersection() { mast_window_sight_prisms(); mast_levers(mast_switch_open_deg); }
-else if (part == "probe_mast_lever_swing_clear")
-    intersection() { mast_levers_swept(mast_lever_swing_sign); mast_hosts(); }
-else if (part == "probe_mast_lever_captive") intersection() {
-    mast_levers(shift_mm = mast_switch_head_gap_mm + mast_switch_head_h_mm + 0.2,
-                only = mast_lever_test_site);
-    mast_hosts();
-}
-// views: the hat and riser top cut at y = 0; the front carrier and its two docks, from below
+// views: the hat and riser top cut at y = 0
 else if (part == "mast_hat_section") intersection() {
     union() { color("orange") mast_riser_piece(); color("lightblue") mast_top_hat(); }
     translate([-60, 0, mast_segment_len_mm - 50]) cube([120, 60, 70]);
@@ -1260,7 +1533,7 @@ else if (part == "mast_dock_section") intersection() {
     translate([-112, 30, -55]) cube([80, 60, 110]);
 }
 else if (part == "ghosts") ghosts();
-else if (part == "fit_plate") fit_plate();
+else if (part == "fit_plate_no_pad") fit_plate_no_pad();
 else if (part == "bore_gauge") bore_gauge();
 // probes: an empty result is the pass for *_clear; a solid is the pass for *_contact / *_latch
 else if (part == "probe_closed_clear") intersection() { base(); translate([0, 0, 0.01]) lid(); }
@@ -1282,13 +1555,50 @@ else if (part == "probe_clip_relief_open") intersection() {
 // views of the 2026-11-23 changes
 else if (part == "back_section") intersection() {     // side cut through the relieved back skirt
     union() { color("white") base(); color("lightblue") lid(); color("orange") saddle(Do); }
-    translate([2, Do - 30, -20]) cube([300, 80, 100]);   // just off the centre web: through the lug
+    translate([2, Do - 30, -20]) cube([300, 80, Hb + 80]);   // just off the centre web: through the lug
 }
 else if (part == "clip_section") intersection() {     // cut across a clip, seen from the back
     union() { color("white") base(); color("lightblue") lid(); }
-    translate([0, -50, -10]) cube([300, 50 + clip_y, 100]);
+    translate([0, -50, -10]) cube([300, 50 + clip_y, Hb + 80]);
 }
 else if (part == "mounted") { color("white") base(); color("lightblue") lid(); color("orange") saddle(Do); }
+else if (part == "round_mounted") {   // the round-pole base on its pole
+    color("white") base(true, round_pole_in); color("lightblue") lid();
+    translate([0, Do, rj_z0()]) {
+        color("SteelBlue") jaw(round_pole_in, false);
+        color("Orange") placed_keys(round_pole_in);
+        color("gray", 0.5) translate([0, pole_axis_y(round_pole_in), -120])
+            cylinder(r = round_pole_radius(round_pole_in), h = 380, $fn = 96);
+    }
+}
+// Round-pole base probes. The lid closes on its rim clear of the jaw (it opens clear of it too:
+// probe_lid_swing_back_clear); the rear jaw, both keys' paths from fully above the jaws down to
+// seated, and the pole miss the box, the lid and the rear posts' antennas; inside, the box is the
+// flat-floor base's.
+else if (part == "probe_round_closed_clear") intersection() {
+    base(true, round_pole_in); translate([0, 0, 0.01]) lid();
+}
+else if (part == "probe_round_closed_contact") intersection() {
+    base(true, round_pole_in); translate([0, 0, -0.1]) lid();
+}
+else if (part == "probe_round_clamp_clear") intersection() {
+    translate([0, Do, rj_z0()]) {
+        jaw(round_pole_in, false);
+        for (s = [-1, 1]) scale([s, 1, 1]) translate([rj_key[0][0], rj_key[1][0], rj_key[2][0]])
+            cube([rj_key[0][1] - rj_key[0][0], rj_key[1][1] - rj_key[1][0], rj_key[2][1] - rj_key[2][0]]);
+        translate([0, pole_axis_y(round_pole_in), -300])
+            cylinder(r = round_pole_radius(round_pole_in), h = 800, $fn = 96);
+    }
+    union() { base(true, round_pole_in, jaw = false); lid(); rear_antennas(); }
+}
+else if (part == "probe_round_inside_added") difference() {
+    intersection() { base(true, round_pole_in); rj_inside(); }
+    base(true);
+}
+else if (part == "probe_round_inside_removed") difference() {
+    intersection() { base(true); rj_inside(); }
+    base(true, round_pole_in);
+}
 // mount interface (probe_base_station.py): the hanger on a stub of the back wall and floor
 else if (part == "hanger_stub") hanger_stub();
 else if (part == "probe_mount") intersection() {      // mount_shift: the box moved off its seat
@@ -1303,84 +1613,92 @@ else if (part == "probe_ghost_pairs_clear") union() {
     intersection() { ghost_opi(); ghost_ports(); }
     intersection() { ghost_zero(); ghost_ports(); }
 }
-// ---- lid antenna port and hinge pin gates ------------------------------------------------------
-// The roof covers the cable pipe's whole footprint from above: no rain falls into its mouth.
-else if (part == "probe_lid_port_sky_closed") difference() {
-    translate([lp_x, lp_pipe_y, 0]) cylinder(d = lp_pot_od, h = 1, $fn = 48);
-    translate([0, 0, -1]) linear_extrude(3) projection() intersection() {
-        lid();
-        translate([-500, -500, lp_rim_z + 1]) cube([1000, 1000, 500]);
+// Cable and finger room (owner 2026-12-15): clear of the box, the lid, the ports and the other board.
+else if (part == "probe_keepouts_clear") union() {
+    intersection() { keepouts(); union() { base(); lid(); ghost_ports(); } }
+    intersection() { opi_keepout(); union() { ghost_zero(); zero_keepout(); } }
+    intersection() { zero_keepout(); ghost_opi(); }
+}
+// The same on the flat-floor base, the boards on the no-pad plate (the Zero and HAT fp_t higher).
+else if (part == "probe_plate_ghosts_clear") union() {
+    intersection() {
+        union() { ghosts(fp_t); keepouts(fp_t); }
+        union() { base(true); lid(); translate([0, 0, t_f + 0.01]) fit_plate_no_pad(); }
     }
+    intersection() { ghost_opi(); ghost_zero(fp_t); }
+    intersection() { opi_keepout(); union() { ghost_zero(fp_t); zero_keepout(fp_t); } }
+    intersection() { zero_keepout(fp_t); ghost_opi(); }
 }
-// Wind-driven rain: along each of lp_rain (up to 75 deg from vertical from the open front, 60 from
-// either front corner) lid material above the pipe lip shades the pipe's whole footprint. Sheared
-// so each rain direction is vertical, then projected as in the sky gate.
-else if (part == "probe_lid_port_wind_closed") for (d = lp_rain) difference() {
-    translate([lp_x, lp_pipe_y, 0]) cylinder(d = lp_pot_od, h = 1, $fn = 48);
-    translate([0, 0, -1]) linear_extrude(3) projection()
-        multmatrix([[1, 0, d[0], -d[0] * lp_rim_z], [0, 1, d[1], -d[1] * lp_rim_z],
-                    [0, 0, 1, 0], [0, 0, 0, 1]])
-            intersection() {
-                lid();
-                translate([lp_x - 60, lp_jack_y - 80, lp_rim_z + 1]) cube([120, 160, lp_top - lp_rim_z]);
-            }
-}
-// Two floor-level paths run beside the well and discharge beyond the lid's front edge.
-else if (part == "probe_lid_port_drain_open") intersection() {
-    lid();
-    union() for (s = [-1, 1]) mirror([s < 0 ? 1 : 0, 0, 0])
-        along_x(lp_pot_od / 2 + 0.4, lp_in_hw - lp_pot_od / 2 - 0.8) polygon([
-            [lp_spill_y - 1, lp_floor_z + 0.1], [lp_back_y - 0.1, lp_tray_z(lp_back_y - 0.1) + 0.1],
-            [lp_back_y - 0.1, lp_tray_z(lp_back_y - 0.1) + 1], [lp_spill_y - 1, lp_floor_z + 1]]);
-}
-else if (part == "probe_lid_port_bore_drains_open") intersection() {
-    lid();
-    union() for (a = [-90, 0, 90])
-        translate([lp_x, lp_jack_y, lp_sump_z + 0.15]) rotate([0, 0, a])
-            translate([-lp_weep_w / 2 + 0.3, -lp_in_hw - lp_wall - 1, 0])
-                cube([lp_weep_w - 0.6, lp_in_hw + lp_wall + 1 - sma_seat_d / 2 - 0.2, 1]);
-}
-// Except for the cable bore, there is a solid lid deck beneath the entire wet chamber.
-else if (part == "probe_lid_port_deck_bypass") difference() {
-    translate([lp_x - lp_in_hw - lp_wall, -so + 0.05, Hb + 1])
-        cube([2 * (lp_in_hw + lp_wall), lp_back_y + lp_wall + so - 0.05, 1]);
-    lid();
-    translate([lp_x, lp_pipe_y, Hb]) cylinder(d = lp_pipe_d, h = t_l, $fn = 48);
-}
-// Test the actual wet/dry section; omit the sealant to show the original leak path.
-else if (part == "probe_lid_port_seal_bypass") difference() {
-    translate([lp_x, lp_pipe_y, lp_rim_z - 3]) cylinder(d = lp_pot_od - 0.4, h = 1, $fn = 48);
-    lid();
-    if (lp_pot_filled) { lid_port_potting(); lid_port_seal_cable(); }
-}
-// U.FL plug through the shaft, socket to the SMA nut, and slim sealant nozzle through the curtain.
-else if (part == "probe_lid_port_service_clear") intersection() {
-    lid();
+// ---- power box gates (flat-floor base with the hanger, or the round-pole base: pb_pole; box frame)
+// Seated (pb_lift 0.05: clear; -0.05: it bears on the seat flanks), pulled forward (the gate holds
+// it) or pushed back (the slots' closed ends stop it).
+else if (part == "probe_power_box") intersection() { pb_probe_base(); power_box(pb_lift, pb_dy); }
+// The whole slide from seated to clear of the box front, lifted pb_lift: each rail, and the body.
+else if (part == "probe_power_box_path") intersection() {
+    pb_probe_base();
     union() {
-        translate([lp_x, lp_pipe_y, Hb - 1]) cylinder(d = 4.2, h = lp_rim_z - Hb + 2, $fn = 48);
-        translate([lp_x, lp_jack_y, lp_panel_z + 0.05])
-            cylinder(d = 13.7, h = ant_bore_depth + 1, $fn = 96);
-        translate([lp_x + 3.1, lp_front_y - 1, lp_rim_z + 1.7]) rotate([-90, 0, 0])
-            cylinder(d = 1.6, h = lp_pipe_y - lp_front_y + 1, $fn = 24);
+        for (i = [0, 1]) hull() for (dy = [0, -pb_y1 - 1]) power_box_rail(i, pb_lift, dy);
+        hull() for (dy = [0, -pb_y1 - 1]) translate([0, dy, pb_lift]) power_box_body();
     }
 }
-else if (part == "probe_lid_port_cable_path") intersection() { lid_port_cable(); lid(); }
-// Negative control for the drain gate: the chamber's side walls do stand round that path.
-else if (part == "probe_lid_port_chamber_walls") intersection() {
-    lid();
-    translate([lp_x - lp_in_hw - lp_wall + 0.2, lp_jack_y, lp_floor_z + 5])
-        cube([2 * (lp_in_hw + lp_wall) - 0.4, 0.5, lp_roof_z - lp_floor_z]);
+else if (part == "probe_power_box_mast_clear")
+    intersection() { power_box(); translate([0, 0, mast_box_dock_z(true)]) mast_assembly(); }
+else if (part == "probe_power_contents_clear") intersection() {
+    power_contents();
+    union() { power_box(); translate([0, 0, 0.01]) cord_keeper_installed(); pb_probe_base(); }
 }
+// The keeper in its hole: clear; moved 1 mm sideways its spigot bears on the hole's edge.
+else if (part == "probe_cord_keeper")
+    intersection() { power_box(); translate([0, 0, 0.01]) cord_keeper_installed(pb_keep_dx); }
+// The no-pad plate in the flat-floor base, seated beside the fitted floor jack and gland (moved by
+// fp_shift for the registration contacts); and its whole footprint swept from the floor to above
+// the rim: the straight drop in.
+else if (part == "probe_fit_plate_no_pad") intersection() {
+    translate([fp_shift[0], fp_shift[1], t_f + 0.01]) fit_plate_no_pad();
+    union() { base(true); ghost_ports(); }
+}
+else if (part == "probe_fit_plate_no_pad_drop_clear") intersection() {
+    translate([0, 0, t_f + 0.01]) linear_extrude(Hb + 1 - t_f) projection() fit_plate_no_pad();
+    base(true);
+}
+// ---- antenna post gates (owner 2026-12-21: every post on the print bed) -------------------------
+// post_probe_base picks the base: 0 the standard base (or the coupon's), 1 the flat-floor base with
+// the hanger, 2 the round-pole base. Its bed: z = 0, or the flat-floor slab's underside.
+// Each post's and bridge's footprint, less the open shaft, in its first 0.2 mm above the bed: none
+// of it may be missing from the base (posts_to_bed = false: the flat-floor bases' 11.5 mm gap).
+else if (part == "probe_posts_on_bed") difference() {
+    post_footprints(mast_box_dock_z(post_probe_base > 0) + 0.05, 0.2);
+    post_probe_base();
+}
+// A column the jack's hex passes (10.8 mm round), from below the bed to post_shaft_gap under each
+// post's panel, meets nothing: the shaft is open from the bed to the panel (post_shaft_gap < 0 runs
+// it into the panel: the negative control).
+else if (part == "probe_post_shafts_open") intersection() {
+    post_probe_base();
+    for (p = concat([for (s = tw_sides) [s * tw_jx, tw_y]],
+                    [for (x = rear_posts(post_probe_base == 2)) [x, rear_jack_y]]))
+        translate([p[0], p[1], mast_box_dock_z(post_probe_base > 0) - 1])
+            cylinder(d = 10.8, $fn = 48, h = tw_panel_z - sma_land - post_shaft_gap
+                                              - mast_box_dock_z(post_probe_base > 0) + 1);
+}
+// The round-pole base's post jacks, nuts and antenna bases (the middle post's through the jaw) and
+// its floor ports clear the base and the lid.
+else if (part == "probe_round_jacks_clear")
+    intersection() { ghost_ports(rear_posts_round); union() { base(true, round_pole_in); lid(); } }
+// The lid opening from a quarter degree to 60 deg clears all of the base behind the back wall's
+// outer face: the rear posts, their bridges, the hanger or the jaw. The back skirt is above the
+// hinge axis, so opening lifts it and moves it forward; the first degree, where it is still low,
+// is sampled finely (the jaw without its skirt cut is still hit at 0.25 deg: negative control).
+else if (part == "probe_lid_swing_back_clear") intersection() {
+    post_probe_base();
+    translate([-500, Do + 0.01, -100]) cube([1000, 300, 400]);
+    for (a = [0.25, 0.5, 1, 2, 3, 4, 6, 10, 20, 40, 60]) swing(a) lid();
+}
+// ---- hinge pin gates ----------------------------------------------------------------------------
 // The installed pin clears every knuckle; pulled out 1 mm its barb catches the last base knuckle,
 // pushed in 1 mm its head lands on the first.
 else if (part == "probe_hinge_pin_clear") intersection() { hinge_pin_installed(); union() { base(); lid(); } }
 else if (part == "probe_hinge_pin_hold_1mm") intersection() { hinge_pin_installed(-1); base(); }
 else if (part == "probe_hinge_pin_seat_1mm") intersection() { hinge_pin_installed(1); base(); }
-// view: the lid port cut at x = 0
-else if (part == "lid_port_section") intersection() {
-    union() { color("white") base(); color("lightblue") lid(); color("green") ghosts();
-        color("orange") hinge_pin_installed(); color("gold") lid_port_potting(); }
-    translate([lp_x, -60, -10]) cube([120, 160, 160]);
-}
 // A misspelled or renamed part must fail loudly, never render empty and pass as "clear".
 else assert(false, str("Unknown part: ", part));

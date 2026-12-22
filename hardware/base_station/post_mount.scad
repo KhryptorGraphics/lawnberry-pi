@@ -13,7 +13,7 @@ height_mm = 30;
 seam_mm = 0.5;
 inner = post_side_mm / 2 + fit_per_face_mm;
 outer = inner + wall_mm;
-box_rear_clearance_mm = 32; // clearance to the enclosure's rear antenna posts
+box_rear_clearance_mm = 38; // space for the deeper hanger and solid backing
 pm_box_back_y = -outer - box_rear_clearance_mm;
 snap_root_y = 29;
 snap_release_deg = 5;
@@ -102,7 +102,7 @@ module front_body() {
         translate([-sd_w / 2, pm_box_back_y + v_back + 0.2, 0])
             cube([sd_w, 0.6, bridge_h]);
         translate([-jaw_half_w, -outer, 0])
-            cube([2 * jaw_half_w, 4, bridge_h]);
+            cube([2 * jaw_half_w, 4, bridge_h + sd_bridge_rise]);
     }
 }
 
@@ -156,7 +156,7 @@ module post_mount_drop_region() {
     // The box only moves up from its seat. Ahead of its back wall all saddle
     // material is below its floor; above the rigid mount nothing can hit.
     half_w = max(sd_w / 2, snap_outer_x) + 0.02;
-    top = max(height_mm, sd_tf + rw_top);
+    top = max(height_mm, sd_tf + rw_top + sd_bridge_rise);
     post_saddle_pose() translate([-half_w, -0.02, -sd_tf])
         cube([2 * half_w, 4 * outer, top + 0.02]);
 }
@@ -212,7 +212,8 @@ else if (part == "saddle_probe") difference() {
             intersection() {
                 post_front();
                 translate([-outer - 1, pm_box_back_y - sd_arm_len - 1, -1])
-                    cube([2 * outer + 2, v_back + sd_arm_len + 0.39, height_mm + 2]);
+                    cube([2 * outer + 2, v_back + sd_arm_len + 0.39,
+                          max(height_mm, sd_tf + rw_top + sd_bridge_rise) + 2]);
             }
             post_saddle_pose() saddle();
         }
