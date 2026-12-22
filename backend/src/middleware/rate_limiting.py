@@ -5,14 +5,14 @@ path-based overrides and exemptions. Defaults are conservative and
 configurable via environment variables so production can tune without
 code changes.
 
-Safe-direction routes (E-stop, stop-engine, revoke, starter release) are never
+Safe-direction routes (E-stop, stop-engine, revoke) are never
 rate limited, whatever the configuration: there is no physical E-stop on this
 machine, so a 429 on one of them is a stop that did not happen. The same holds
 for ``POST /api/v2/nav/mode`` when its body asks for ``EMERGENCY_STOP``.
 
 Each path override has its OWN bucket per client, unless it names a group: every
 override in a group draws on one bucket per client. The tractor command POSTs
-(levers, throttle, command, blade, authorize, starter) are one such group, so
+(levers, throttle, command, blade, authorize) are one such group, so
 driving can neither be starved by, nor starve, the rest of the dashboard's
 requests; GET ``/tractor/state`` polling stays in the default bucket.
 
@@ -50,7 +50,6 @@ SAFE_DIRECTION_PATHS = frozenset(
         "/api/v2/control/emergency-stop",
         "/api/v2/tractor/stop-engine",
         "/api/v2/tractor/revoke",
-        "/api/v2/tractor/starter/stop",
     }
 )
 
@@ -75,10 +74,9 @@ async def _is_stop_by_body(request: Request) -> bool:
 
 # Tractor command POSTs share one bucket per client. Sizing (frontend useCommandSender): every
 # lever and throttle write goes through one serial queue, at most one write per 150 ms
-# (6.7/s), a held channel re-sent every 500 ms inside the backend's 2 s command deadman; the
-# starter hold adds a keepalive every 250 ms (4/s). One page at its ceiling is ~11/s; 30/s
-# burst 90 leaves room for a second page on the same address and for a reload's burst, and
-# still refuses a flood. The stop routes in this list (starter/stop) are exempt outright.
+# (6.7/s), a held channel re-sent every 500 ms inside the backend's 2 s command deadman. One
+# page at its ceiling is ~11/s; 30/s burst 90 leaves room for a second page on the same address
+# and for a reload's burst, and still refuses a flood. The stop routes are exempt outright.
 TRACTOR_COMMAND_GROUP = "tractor-command"
 TRACTOR_COMMAND_PATHS = (
     "/api/v2/tractor/left-lever",
@@ -86,7 +84,6 @@ TRACTOR_COMMAND_PATHS = (
     "/api/v2/tractor/throttle",
     "/api/v2/tractor/command",
     "/api/v2/tractor/blade",
-    "/api/v2/tractor/starter",
     "/api/v2/tractor/authorize",
 )
 TRACTOR_COMMAND_RATE = 30.0
@@ -253,12 +250,32 @@ def register_global_rate_limiter(app: FastAPI) -> None:
     camera_overrides: list[Override] = [
         ("/api/v2/camera/status", 12.0, 36),
         ("/api/v2/camera/frame", 12.0, 36),
+        # The Alta's NPU detector fetches a frame per inference (5 Hz, docs/alta-npu-detections.md);
+        # under the general 2/s it would be refused after its first 20.
+        ("/api/v2/camera/npu-frame", 12.0, 36),
+        # The stereo view polls its status and may take single frames like the CSI ones; a
+        # stream is one request however long it runs (a reconnect is the repeat), and it is the
+        # one that costs: not exempt like the CSI stream, and the router caps how many run.
+        ("/api/v2/camera/stereo/status", 12.0, 36),
+        ("/api/v2/camera/stereo/frame", 12.0, 36),
+        ("/api/v2/camera/stereo/stream.mjpeg", 2.0, 10),
         ("/api/v2/camera/start", 4.0, 12),
         ("/api/v2/camera/stop", 4.0, 12),
         ("/api/v2/camera/configuration", 4.0, 12),
         ("/api/v2/camera/statistics", 4.0, 12),
     ]
     for override in camera_overrides:
+        if not any(existing[0] == override[0] for existing in overrides):
+            overrides.append(override)
+    live_read_overrides: list[Override] = [
+        # An allowance, never a restriction: like the command group, these are raised by an
+        # env-configured budget and never lowered below it. Literal values here would pin a
+        # 60-token bucket regardless of GLOBAL_RATE_LIMIT_BURST, which is how the suite's
+        # deliberately unlimited budget would start refusing sensor reads it used to allow.
+        ("/api/v2/sensors", max(20.0, rate), max(60, burst)),
+        ("/api/v2/tractor/state", max(20.0, rate), max(60, burst)),
+    ]
+    for override in live_read_overrides:
         if not any(existing[0] == override[0] for existing in overrides):
             overrides.append(override)
 

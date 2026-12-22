@@ -41,6 +41,9 @@ Environment variables (set in `.env`):
 
 ## Health & Status
 - GET http://127.0.0.1:8081/health → { status: "healthy" }
+  - `sensor_health.components`: a sensor `config/hardware.yaml` does not declare fitted reads
+    `not_fitted` and does not raise `overall_status`; a declared sensor that is offline is
+    critical. A GNSS with no driver is `offline` with the import error as its `detail`.
 - GET http://127.0.0.1:8081/api/v2/dashboard/status → system status
 - GET http://127.0.0.1:8081/api/v2/dashboard/telemetry → telemetry snapshot
 - GET http://127.0.0.1:8081/api/v2/telemetry/stream → telemetry stream
@@ -67,8 +70,10 @@ controller), and the `/control` page's virtual joystick. `/control` redirects to
 (`operator-dashboard.md`).
 
 ## AI
-- GET http://127.0.0.1:8081/api/v2/ai/datasets
-- POST http://127.0.0.1:8081/api/v2/ai/datasets/{datasetId}/export
+- POST http://127.0.0.1:8081/api/v2/ai/enable / disable: start and stop AI navigation (a refusal
+  says why); GET /api/v2/ai/status, /metrics, /health
+- GET http://127.0.0.1:8081/api/v2/thor/link (link freshness, plan age, its geofence against the
+  saved map) and /api/v2/thor/uploads (training-upload queue)
 
 ## Settings
 - GET/PUT http://127.0.0.1:8081/api/v2/settings → settings profile management

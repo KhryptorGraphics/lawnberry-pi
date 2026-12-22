@@ -16,13 +16,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from ai_frames import model_ready_frame
 from yielding_bus import YieldingBus, finish, settled
 
 from backend.src.api.routers import maps, planning
 from backend.src.models import SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
-from backend.src.models.mower_data_frame import MowerDataFrame
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.heading_estimator import angle_diff
 from backend.src.safety.estop_handler import estop_active, latch_reason, trigger_emergency_stop
@@ -117,7 +117,13 @@ class Plant:
         gps = None
         if self.gps_on:
             gps = GpsReading(
-                latitude=lat, longitude=lon, accuracy=self.acc, rtk_status=self.rtk, timestamp=stamp
+                latitude=lat,
+                longitude=lon,
+                accuracy=self.acc,
+                rtk_status=self.rtk,
+                # An RTK fix carries the age of its corrections (R12 refuses one without).
+                correction_age_s=1.0 if self.rtk in ("RTK_FIXED", "RTK_FLOAT") else None,
+                timestamp=stamp,
             )
         await self.nav.update_navigation_state(SensorData(gps=gps, imu=imu))
 
@@ -415,7 +421,7 @@ class _ForwardModel:
 
 class _Frames:
     async def capture_frame(self):
-        return MowerDataFrame()
+        return model_ready_frame()
 
 
 def _fake_model(monkeypatch) -> None:

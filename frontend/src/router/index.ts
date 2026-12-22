@@ -81,21 +81,14 @@ const router = createRouter({
 
 // Auth is not required for this deployment (LAN-only, single operator) --
 // no login gate, every route is open.
+// TopProgress (window.__TopProgress, typed in env.d.ts) is absent until it is mounted.
 router.beforeEach((to, from, next) => {
-  try {
-    (window as any).__TopProgress?.start()
-  } catch {
-    // ignore: TopProgress may not be mounted yet
-  }
+  window.__TopProgress?.start()
   next()
 })
 
 router.afterEach(() => {
-  try {
-    (window as any).__TopProgress?.done()
-  } catch {
-    // ignore: TopProgress may not be mounted yet
-  }
+  window.__TopProgress?.done()
 })
 
 export default router

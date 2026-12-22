@@ -8,6 +8,11 @@ NTRIP_PORT=2101
 NTRIP_MOUNT=WardFontaine
 NTRIP_USER=
 NTRIP_PASS=
+# The project's own base (owner ruling R30): with RTK_BASE_ADDR set, the corrections come from
+# tcp://RTK_BASE_ADDR:RTK_BASE_PORT (5017 when empty) instead of the caster above. Empty: the
+# caster. To go back to the caster, empty it and run: systemctl restart rtk-corrections
+RTK_BASE_ADDR=
+RTK_BASE_PORT=
 # Approximate rover position for the GGA uplink (deg, deg, meters)
 RTK_LAT=
 RTK_LON=

@@ -1,0 +1,11 @@
+[Unit]
+Description=Look for the preferred Orange Pi HaLow AP while on the Pi Zero fallback
+After=wpa_supplicant@halow0.service
+
+[Service]
+Type=oneshot
+# Only look while the fallback is the current association.
+ExecCondition=/bin/sh -ec '/usr/bin/timeout 5 /usr/sbin/wpa_cli -i halow0 status | /usr/bin/grep -qx ssid=giggahalow'
+# Full-band scan: the Orange Pi AP's surrogate frequency is not known until its radio enumerates.
+ExecStart=/bin/sh -ec 'reply=$(/usr/bin/timeout 20 /usr/sbin/wpa_cli -i halow0 scan); case "$reply" in OK|FAIL-BUSY) exit 0;; *) echo "HaLow scan request failed: $reply" >&2; exit 1;; esac'
+TimeoutStartSec=30s

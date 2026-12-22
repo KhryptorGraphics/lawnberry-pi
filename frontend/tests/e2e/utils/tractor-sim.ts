@@ -2,7 +2,7 @@
  * A small stand-in for backend/src/services/tractor_service.py and the routes in
  * backend/src/api/routers/{tractor,missions,planning}.py, for the browser tests.
  * It copies the rules the backend enforces (interlocks, authorisation gating
- * motion, press-and-hold starter limits, 503 when disabled, 409 on a clear under
+ * motion, 503 when disabled, 409 on a clear under
  * an active interlock, 409 {detail, reason} mission refusals) and nothing more.
  *
  * Status codes, bodies, reason strings and interlock details were compared with
@@ -18,13 +18,6 @@ export interface SimResponse {
 
 const NEUTRAL_EPS = 0.05
 const DISABLED_DETAIL = 'Tractor platform is disabled in config/tractor.yaml (enabled: false)'
-
-export interface SimConfig {
-  minCrankS: number
-  maxCrankS: number
-  keepaliveTimeoutS: number
-  restS: number
-}
 
 /** `reason` values of a mission refusal (backend/src/models/mission.py MissionReason). */
 type MissionReason =
@@ -42,12 +35,10 @@ export class TractorSim {
 
   /**
    * Send the backend state additions (plan/2026-11-22-alignment/06-backend-state-additions.md:
-   * interlocks, tilt, engine_state, starter limits). The real backend always sends them, so
+   * interlocks, tilt, engine_state). The real backend always sends them, so
    * this is on. A spec that tests the client-derived fallback switches it off.
    */
   additions = true
-
-  config: SimConfig = { minCrankS: 0.5, maxCrankS: 5, keepaliveTimeoutS: 0.6, restS: 10 }
 
   /** tilt / obstacle interlocks that block an E-stop clear (409). */
   activeInterlocks: string[] = []
@@ -72,12 +63,6 @@ export class TractorSim {
   geofenceRefusal: string | null = null
 
   readonly log: Array<{ at: number; path: string; body: unknown }> = []
-
-  readonly starter = { start: 0, keepalive: 0, stop: 0 }
-
-  private crank: { startedAt: number; lastKeepalive: number; engineBefore: string } | null = null
-
-  private crankEndedAt: number | null = null
 
   private readonly emergencyCalls: unknown[]
 
@@ -107,11 +92,6 @@ export class TractorSim {
       emergency_stop_active: false,
       authorized: false,
       interlock_reason: null,
-      cranking: false,
-      crank_id: 0,
-      crank_elapsed_s: 0,
-      last_crank_s: null,
-      crank_end_reason: null,
       last_updated: new Date().toISOString(),
       engine_running: false,
       moving: false,
@@ -124,24 +104,17 @@ export class TractorSim {
     this.derive()
   }
 
-  /** The state as GET /tractor/state serialises it, with the live crank time. */
+  /** The state as GET /tractor/state serialises it. */
   snapshot() {
-    this.enforceCrankLimits()
     return {
       ...this.state,
-      crank_elapsed_s: this.crank ? (Date.now() - this.crank.startedAt) / 1000 : 0,
       ...(this.additions ? this.additionFields() : {}),
     }
   }
 
-  private restRemainingS(): number {
-    if (this.crankEndedAt === null) return 0
-    return Math.max(0, this.config.restS - (Date.now() - this.crankEndedAt) / 1000)
-  }
-
   private engineMark() {
     const e = this.state.engine
-    return e === 'running' ? 'assumed_running' : e === 'starting' ? 'cranking' : 'off'
+    return e === 'running' ? 'assumed_running' : 'off'
   }
 
   /**
@@ -159,19 +132,12 @@ export class TractorSim {
       blocks,
       detail: ok ? met : unmet,
     })
-    const neutral = Math.abs(s.left_lever) <= NEUTRAL_EPS && Math.abs(s.right_lever) <= NEUTRAL_EPS
-    const rest = this.restRemainingS()
-    const motion = ['levers', 'throttle', 'blade_on', 'starter']
+    const motion = ['levers', 'throttle', 'blade_on']
     const tiltDetail = 'tilt sensor not reading \u2014 tilt protection inactive'
     return {
       engine_state: this.engineMark(),
       engine_run_sensor: false,
       engine_kill_output: false,
-      min_crank_s: this.config.minCrankS,
-      max_crank_s: this.config.maxCrankS,
-      keepalive_timeout_s: this.config.keepaliveTimeoutS,
-      rest_s: this.config.restS,
-      rest_remaining_s: Math.round(rest * 1000) / 1000,
       tilt: {
         source: 'unavailable',
         roll_deg: null,
@@ -185,10 +151,7 @@ export class TractorSim {
       interlocks: [
         item('platform_enabled', 'Platform enabled', s.enabled !== false, [...motion, 'authorize', 'clear_emergency'], 'enabled in config/tractor.yaml', DISABLED_DETAIL),
         item('estop_clear', 'E-stop clear', !s.emergency_stop_active, motion, 'no emergency stop is latched', 'emergency stop active'),
-        item('authorized', 'Authorised', !!s.authorized, motion, 'authorised: levers, throttle, blade-on and the starter are allowed', 'motors not authorized'),
-        item('blade_off', 'Blade off', !s.blade_engaged, ['starter'], 'blade/PTO is off', 'blade/PTO must be disengaged to start'),
-        item('levers_neutral', 'Levers neutral', neutral, ['starter'], 'both drive levers are neutral', 'drive levers must be neutral to start'),
-        item('crank_rest', 'Starter rested', rest <= 0, ['starter'], 'the starter may be cranked', `starter resting (${rest.toFixed(1)} s left)`),
+        item('authorized', 'Authorised', !!s.authorized, motion, 'authorised: motion beyond neutral, throttle above idle and blade-on are allowed', 'motors not authorized'),
         item('engine_running', 'Engine marked running', s.engine === 'running', ['blade_on'], 'marked running (assumed: there is no engine-run sensor)', 'engine must be running to engage blade'),
         item('not_reversing', 'Not reversing', !s.reversing, ['blade_on'], 'not in reverse', 'cannot engage blade while in reverse'),
         // An active tilt interlock holds the clear. Otherwise there is no fresh tilt
@@ -229,64 +192,6 @@ export class TractorSim {
     return { status: 503, payload: { detail: DISABLED_DETAIL } }
   }
 
-  // --- starter ---------------------------------------------------------------
-  private crankReply() {
-    const s = this.state
-    return {
-      cranking: s.cranking,
-      crank_id: s.crank_id,
-      crank_elapsed_s: this.crank ? (Date.now() - this.crank.startedAt) / 1000 : 0,
-      crank_end_reason: s.crank_end_reason,
-      engine: s.engine,
-      engine_state: this.engineMark(),
-      engine_run_sensor: false,
-      min_crank_s: this.config.minCrankS,
-      max_crank_s: this.config.maxCrankS,
-      keepalive_timeout_s: this.config.keepaliveTimeoutS,
-      rest_s: this.config.restS,
-      rest_remaining_s: Math.round(this.restRemainingS() * 1000) / 1000,
-    }
-  }
-
-  private crankBlocker(): string | null {
-    const s = this.state
-    if (s.emergency_stop_active) return 'emergency stop active'
-    if (!s.authorized) return 'motors not authorized'
-    if (s.blade_engaged) return 'blade/PTO must be disengaged to start'
-    if (Math.abs(s.left_lever) > NEUTRAL_EPS || Math.abs(s.right_lever) > NEUTRAL_EPS) {
-      return 'drive levers must be neutral to start'
-    }
-    return null
-  }
-
-  private endCrank(reason: string) {
-    if (!this.crank) return
-    const elapsed = (Date.now() - this.crank.startedAt) / 1000
-    // A release sooner than min_crank_s is a tap: it does not mark the engine running.
-    if (reason === 'released' && elapsed < this.config.minCrankS) reason = 'too_short'
-    this.crankEndedAt = Date.now()
-    this.state.cranking = false
-    this.state.crank_end_reason = reason
-    this.state.last_crank_s = Math.round(elapsed * 1000) / 1000
-    // No engine-run sensor: a release is taken as a start, stop-engine marks it off,
-    // anything else restores the state from before the crank.
-    this.state.engine =
-      reason === 'released' ? 'running' : reason === 'stop_engine' ? 'off' : this.crank.engineBefore
-    this.crank = null
-    this.touch()
-    this.derive()
-  }
-
-  private enforceCrankLimits() {
-    if (!this.crank) return
-    const now = Date.now()
-    const blocker = this.crankBlocker()
-    if (blocker) this.endCrank(this.state.emergency_stop_active ? 'emergency_stop' : 'interlock')
-    else if (now - this.crank.startedAt >= this.config.maxCrankS * 1000) this.endCrank('max_time')
-    else if (now - this.crank.lastKeepalive >= this.config.keepaliveTimeoutS * 1000)
-      this.endCrank('keepalive_timeout')
-  }
-
   // --- routes ----------------------------------------------------------------
   handle(method: string, pathname: string, body: any): SimResponse | null {
     if (pathname === '/api/v2/tractor/state' && method === 'GET') {
@@ -314,7 +219,6 @@ export class TractorSim {
       return this.handleMissions(method, pathname, body)
 
     this.log.push({ at: Date.now(), path: pathname, body })
-    this.enforceCrankLimits()
     const route = pathname.replace('/api/v2/tractor/', '')
     const s = this.state
 
@@ -323,7 +227,6 @@ export class TractorSim {
       this.emergencyCalls.push({ at: Date.now(), body })
       const fail = this.emergencyFailure()
       if (fail) return { status: fail, payload: { detail: 'mock failure' } }
-      this.endCrank('emergency_stop')
       this.parkMissionsForEstop()
       Object.assign(s, {
         emergency_stop_active: true,
@@ -340,7 +243,6 @@ export class TractorSim {
     }
     if (route === 'revoke') {
       // Revoking also writes both levers to neutral, and pauses a mission that was driving.
-      this.endCrank('revoked')
       Object.assign(s, { authorized: false, left_lever: 0, right_lever: 0 })
       this.pauseRunningMissions('not_authorized', "Paused: the tractor's authorisation was revoked. Authorise it, then resume.")
       this.touch()
@@ -348,7 +250,6 @@ export class TractorSim {
       return { status: 200, payload: { status: 'revoked' } }
     }
     if (route === 'stop-engine') {
-      this.endCrank('stop_engine')
       s.blade_engaged = false
       s.engine = 'off'
       return this.ok({
@@ -358,11 +259,6 @@ export class TractorSim {
         detail:
           'No engine-kill output is fitted: only the software engine mark was set to off. Stop the engine at the mower.',
       })
-    }
-    if (route === 'starter/stop') {
-      this.starter.stop += 1
-      this.endCrank('released')
-      return { status: 200, payload: { status: 'ok', ...this.crankReply() } }
     }
 
     if (!s.enabled) return this.disabled()
@@ -411,34 +307,6 @@ export class TractorSim {
         }
         s.blade_engaged = !!body?.engaged
         return this.ok({ blade_engaged: s.blade_engaged })
-      case 'starter/start': {
-        this.starter.start += 1
-        if (this.crank) {
-          this.crank.lastKeepalive = Date.now()
-          return { status: 200, payload: { status: 'ok', ...this.crankReply() } }
-        }
-        const blocker = this.crankBlocker()
-        if (blocker) return this.reject(blocker)
-        const left = this.restRemainingS()
-        if (left > 0) return this.reject(`starter resting (${left.toFixed(1)} s left)`)
-        this.crank = { startedAt: Date.now(), lastKeepalive: Date.now(), engineBefore: s.engine }
-        s.crank_id += 1
-        s.cranking = true
-        s.crank_end_reason = null
-        s.engine = 'starting'
-        return this.ok(this.crankReply())
-      }
-      case 'starter/keepalive': {
-        this.starter.keepalive += 1
-        if (!this.crank || (body?.crank_id != null && body.crank_id !== s.crank_id)) {
-          return {
-            status: 200,
-            payload: { status: 'rejected', reason: 'not cranking', ...this.crankReply() },
-          }
-        }
-        this.crank.lastKeepalive = Date.now()
-        return { status: 200, payload: { status: 'ok', ...this.crankReply() } }
-      }
       default:
         return { status: 404, payload: { detail: 'Not Found' } }
     }
@@ -561,7 +429,7 @@ export class TractorSim {
       return { detail: `Cannot ${verb}: the tractor is not authorised (authorise it on the Tractor page first).`, reason: 'not_authorized' }
     }
     if (s.enabled && s.engine !== 'running') {
-      return { detail: `Cannot ${verb}: the engine is not running (crank it with the press-and-hold starter first).`, reason: 'engine_not_running' }
+      return { detail: `Cannot ${verb}: the engine is not running (start it with the key first).`, reason: 'engine_not_running' }
     }
     if (this.geofenceRefusal) return { detail: this.geofenceRefusal, reason: 'geofence' }
     return null

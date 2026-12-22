@@ -16,13 +16,15 @@ pca9685:
   # INA3221 power monitor already on the bus at 0x40 (spec/hardware.yaml).
   # 0x41 is reached by bridging the board's A0 solder-jumper.
   address: 0x41
-  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on. The deployed Pi 5 has
-  # dtparam=i2c_arm=off (GPIO3 = SCL1 is the HaLow card's WAKE line), but its Sense HAT's
-  # overlay turns bus 1 back on, and no servo board answered there (2026-12-04). Where the
-  # bus does not exist the backend reports "I2C bus 1 is not enabled on this computer" and
-  # refuses lever and throttle commands. The owner chose a software I2C bus (ruling R22, pins
-  # not named yet): docs/tractor-platform.md, open decisions 17 and 18.
-  bus: 1
+  # The Linux I2C bus number (/dev/i2c-<bus>) the servo board is on: bus 3, the software I2C
+  # bus of owner ruling R22 on GPIO22 (SDA, header pin 15) and GPIO23 (SCL, header pin 16).
+  # The header's I2C1 stays off on the deployed Pi 5 (dtparam=i2c_arm=off: GPIO3 = SCL1 is the
+  # HaLow card's WAKE line). The bus exists once /boot/firmware/config.txt carries
+  # dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23 (docs/deployment-guide.md,
+  # "Software I2C bus"); until then the backend reports "I2C bus 3 is not enabled on this
+  # computer", and with the bus but no board answering at the address it reports that, and
+  # refuses lever and throttle commands either way (the servo_bus interlock).
+  bus: 3
   frequency_hz: 50
 
 # Stop writes (SIM-validated only; tune on the machine).
@@ -68,33 +70,28 @@ actuators:
 # RELAY PINS ARE UNASSIGNED (gpio: null) -- open owner decision, docs/tractor-platform.md
 # "Open decisions". The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26.
 # GPIO 5 is the HaLow card's RESET line on the deployed Pi (the halow-dw overlay also owns
-# GPIO 3 WAKE, 4, 9, 10, 11): initialising the starter relay there would have driven the
-# radio's reset. While a pin is null the backend does not enable the platform ("starter
-# relay pin not assigned"), and scripts/check_hardware_pin_conflicts.py fails on any pin
-# that spec/hardware.yaml already lists.
+# GPIO 3 WAKE, 4, 9, 10, 11), and the PTO used to point there: that would have driven the
+# radio's reset. While a pin is null the backend does not enable the platform, and
+# scripts/check_hardware_pin_conflicts.py fails on any pin that spec/hardware.yaml already
+# lists (26 and 20 are registered there, R23).
 relays:
-  # Starter solenoid, press-and-hold. The relay is on only while the operator
-  # holds the start control: the client re-asserts every ~250 ms and the relay
-  # drops if no keepalive arrives within keepalive_timeout_s (link loss, closed
-  # tab), after max_crank_s in any case, on an E-stop, or when an interlock
-  # stops holding. rest_s must pass before the next crank.
-  starter:
-    gpio: null
+  # There is no starter relay (owner rulings R4/R19): software cannot crank the engine.
+  # A person starts it with the key, and the engine mark is inferred from the charging
+  # voltage (config/limits.yaml engine_running_voltage).
+  #
+  # Electric PTO clutch (blade engage/disengage), latching on/off. GPIO 26 (R23): the
+  # harness's PTO lead, owner-confirmed pin; unverified until the relay is wired.
+  blade_pto:  { gpio: 26, active_high: true }
+  # Engine kill (R23/R14): energise to run, so a dropped pin, a dead process or an E-stop
+  # stops the engine. GPIO 20, active high. Nothing asserts it yet: the owner's harness
+  # (kill lead, seat circuit) is unconfirmed, so the platform stays disabled.
+  engine_kill:
+    gpio: 20
     active_high: true
-    # A release sooner than this is a tap ("too_short"): the engine is not
-    # marked running. There is no engine-run sensor; tune on the machine.
-    min_crank_s: 0.5
-    max_crank_s: 5.0
-    keepalive_timeout_s: 0.6
-    rest_s: 10.0
-  # Electric PTO clutch (blade engage/disengage), latching on/off.
-  blade_pto:  { gpio: null, active_high: true }
 
 # Standard interlocks (ANSI/OPEI-style), adapted for a hydrostatic ZTR with
 # no clutch/brake pedal.
 interlocks:
-  require_levers_neutral_to_start: true  # engine cranks only with both drive levers neutral
-  require_blade_off_to_start: true       # ...and the blade/PTO disengaged
   require_engine_running_for_blade: true # PTO engages only with the engine running
   # Reverse Operation System: reverse is defined as BOTH levers pulled back
   # together (a single lever back is a pivot turn) -- no blade in reverse.

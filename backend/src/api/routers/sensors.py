@@ -117,6 +117,12 @@ class IMUSummary(BaseModel):
     running: bool | None = None
     last_read_age_s: float | None = None
     last_reading: dict[str, Any] | None = None
+    # The driver's own word: "real", "simulated" or "unavailable", with why when it is not
+    # real, and (for the Alta's stream) the sender's counters. An age of 0.0 with no reading
+    # would otherwise read as fresh.
+    source: str | None = None
+    detail: str | None = None
+    stream: dict[str, Any] | None = None
 
 
 class EnvSummary(BaseModel):
@@ -413,21 +419,46 @@ async def get_rtk_diagnostics() -> RtkDiagnosticsResponse:
 
 @router.get("/sensors/imu/status", response_model=IMUSummary)
 async def get_imu_status() -> IMUSummary:
+    """The IMU as the driver sees it: what it read, how old it is, and why if it is not real.
+
+    Never a constant: ``running`` is the reader thread's own state, and the age is the driver's
+    age of its last accepted sample (for the Alta's stream, since the last datagram). A stream
+    that has stopped therefore reads ``source: unavailable`` with the age it reached, not 0.0.
+    """
     try:
         # The hub builds it with the IMU/ToF/power/GPS configuration; never a bare one.
         sm = await websocket_hub._ensure_sensor_manager()
         imu = getattr(sm, "imu", None)
         if imu is None:
             return IMUSummary()
+        status = {}
+        try:
+            getter = getattr(imu, "driver_status", None)
+            status = (getter() if callable(getter) else {}) or {}
+        except Exception:  # a status that cannot be asked is reported, never guessed
+            status = {"source": "unavailable", "detail": "the IMU status could not be read"}
         reading = await imu.read_imu()
+        age = status.get("age_s")
         return IMUSummary(
-            initialized=getattr(imu, "status", None) is not None,
-            running=True,
-            last_read_age_s=0.0,
+            initialized=bool(status),
+            running=_imu_running(imu),
+            last_read_age_s=age,
             last_reading=reading.model_dump() if reading else None,
+            source=status.get("source"),
+            detail=status.get("detail") or None,
+            stream=status.get("stream") if isinstance(status.get("stream"), dict) else None,
         )
     except Exception:
         return IMUSummary()
+
+
+def _imu_running(imu: Any) -> bool | None:
+    """The reader's own liveness: a thread that exists and is alive, else the driver's word."""
+    driver = getattr(imu, "_driver", imu)
+    thread = getattr(driver, "_thread", None)
+    if thread is not None:
+        return bool(thread.is_alive())
+    return None
 
 
 @router.get("/sensors/environmental/status", response_model=EnvSummary)

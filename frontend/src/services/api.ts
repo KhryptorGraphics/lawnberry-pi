@@ -8,9 +8,10 @@ import type {
   TractorState,
   TractorActuatorResponse,
   TractorAuthResult,
-  StarterReply,
   IMUCalibrationResult,
   IMUCalibrationStatus,
+  AttestationInfo,
+  AttestationAccepted,
 } from '@/types/control'
 
 const CLIENT_ID_STORAGE_KEY = 'lawnberry-client-id'
@@ -337,68 +338,22 @@ export async function tractorAuthorize(authorized: boolean): Promise<TractorAuth
   return (await apiService.post<TractorAuthResult>(path, {})).data
 }
 
-// --- Press-and-hold starter (owner decision D6) -----------------------------
-// The relay is on only while start + keepalive keep arriving. These calls use a
-// short timeout on purpose: an unanswered keepalive is a lost link, and the
-// caller treats it as one.
-export const STARTER_START_ENDPOINT = '/api/v2/tractor/starter/start'
-export const STARTER_KEEPALIVE_ENDPOINT = '/api/v2/tractor/starter/keepalive'
-export const STARTER_STOP_ENDPOINT = '/api/v2/tractor/starter/stop'
-const STARTER_REQUEST_TIMEOUT_MS = 1500
+// --- Operator attestation (owner ruling R17) ---------------------------------
+// The sentence is the backend's: the client shows what GET serves and posts it back
+// unchanged with the distance the operator typed. There is no copy of the wording here.
+export const ATTEST_ENDPOINT = '/api/v2/tractor/attest'
 
-export async function tractorStarterStart(): Promise<StarterReply> {
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_START_ENDPOINT,
-      {},
-      { timeout: STARTER_REQUEST_TIMEOUT_MS }
-    )
-  ).data
-}
-
-export async function tractorStarterKeepalive(
-  crankId?: number,
-  timeoutMs: number = STARTER_REQUEST_TIMEOUT_MS
-): Promise<StarterReply> {
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_KEEPALIVE_ENDPOINT,
-      crankId === undefined ? {} : { crank_id: crankId },
-      { timeout: timeoutMs }
-    )
-  ).data
+export async function getAttestation(): Promise<AttestationInfo> {
+  return (await apiService.get<AttestationInfo>(ATTEST_ENDPOINT)).data
 }
 
 /**
- * Release the starter. Always accepted by the backend.
- * `beacon: true` is for a page that is going away (hidden, closing): a
- * keepalive `fetch` is the one request the browser still delivers after the
- * page is gone, which an axios call is not.
+ * 409 with `detail` when refused: the clear distance is not set ("attestation distance not
+ * set"), the E-stop is latched, the wording changed, or the distance is not the one in it.
  */
-export async function tractorStarterStop(opts?: {
-  beacon?: boolean
-}): Promise<StarterReply | null> {
-  if (opts?.beacon && typeof fetch === 'function') {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Client-Id': generateClientId(),
-    }
-    try {
-      const token = localStorage.getItem('auth_token')
-      if (token) headers.Authorization = `Bearer ${token}`
-    } catch {
-      /* storage unavailable: the stop route needs no auth anyway */
-    }
-    await fetch(STARTER_STOP_ENDPOINT, { method: 'POST', keepalive: true, headers, body: '{}' })
-    return null
-  }
-  return (
-    await apiService.post<StarterReply>(
-      STARTER_STOP_ENDPOINT,
-      {},
-      { timeout: STARTER_REQUEST_TIMEOUT_MS }
-    )
-  ).data
+export async function postAttestation(sentence: string, distanceM: number): Promise<AttestationAccepted> {
+  return (await apiService.post<AttestationAccepted>(ATTEST_ENDPOINT, { sentence, distance_m: distanceM }))
+    .data
 }
 
 // --- Dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ---
@@ -421,6 +376,17 @@ export async function getControllers(): Promise<unknown> {
 export async function rearmControllers(): Promise<unknown> {
   return (await apiService.post<unknown>(CONTROLLERS_REARM_ENDPOINT, { operator_confirmed: true }))
     .data
+}
+
+export const HALOW_LINK_CHECK_ENDPOINT = '/api/v2/halow/link/check'
+
+/**
+ * Run one HaLow link check now and return the fresh link status (models/halow_link.py).
+ * Read-only: the check never recovers anything. A check probes the access point for up to
+ * count x timeout + 2 s (11 s with the defaults), hence the longer timeout.
+ */
+export async function checkHalowLink(): Promise<unknown> {
+  return (await apiService.post<unknown>(HALOW_LINK_CHECK_ENDPOINT, {}, { timeout: 20000 })).data
 }
 
 export async function getPowerChannels(): Promise<unknown> {

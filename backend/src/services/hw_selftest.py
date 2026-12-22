@@ -9,7 +9,9 @@ Designed to be safe on CI and devices without hardware enabled:
 from __future__ import annotations
 
 import grp
+import json
 import os
+import socket
 from typing import Any
 
 EXPECTED_I2C = {
@@ -176,20 +178,42 @@ def gps_probe() -> dict[str, Any]:
     return report
 
 
+def _camera_service_stereo(timeout_s: float = 2.0) -> dict[str, Any] | None:
+    """The camera service's ``stereo_status``; None when the service cannot be reached."""
+    from .camera_ipc_client import SOCKET_PATH
+
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout_s)
+            sock.connect(SOCKET_PATH)
+            sock.sendall(json.dumps({"command": "stereo_status"}).encode() + b"\n")
+            with sock.makefile("rb") as stream:
+                # Frame broadcasts can arrive ahead of the answer on this connection.
+                for line in stream:
+                    message = json.loads(line)
+                    if message.get("type") == "frame":
+                        continue
+                    data = message.get("data")
+                    if message.get("status") != "success" or not isinstance(data, dict):
+                        return None
+                    return data
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def stereo_camera_probe() -> dict[str, Any]:
-    """Probe only the configured USB stereo image node."""
+    """Probe the configured USB stereo camera.
+
+    The camera service owns the camera while it runs, so its account is asked first; the
+    device is opened here only when no camera service answers.
+    """
     report: dict[str, Any] = {
         "available": False,
         "device": None,
         "resolution": None,
         "error": None,
     }
-
-    try:
-        import cv2  # type: ignore
-    except Exception as e:
-        report["error"] = f"OpenCV unavailable: {e}"
-        return report
 
     try:
         from ..core.config_loader import ConfigLoader
@@ -209,6 +233,25 @@ def stereo_camera_probe() -> dict[str, Any]:
         return report
     if not os.path.exists(device_path):
         report["error"] = f"Stereo camera not found at {device_path}"
+        return report
+
+    service = _camera_service_stereo()
+    if service is not None:
+        report["source"] = "camera_service"
+        report["device"] = device_path
+        if service.get("state") == "active" and service.get("width"):
+            report["available"] = True
+            report["resolution"] = f"{service['width']}x{service['height']}"
+        else:
+            report["error"] = service.get("error") or (
+                f"stereo camera {service.get('state')} in the camera service"
+            )
+        return report
+
+    try:
+        import cv2  # type: ignore
+    except Exception as e:
+        report["error"] = f"OpenCV unavailable: {e}"
         return report
 
     cap = None

@@ -1,0 +1,20 @@
+[Unit]
+Description=HaLow client: S1G wpa_supplicant on halow0 (Orange Pi AP)
+Documentation=file:///etc/halow-client/settings.json
+# Started whenever the radio's netdev appears (WantedBy below), stopped when it goes away
+# (driver reload); halow-watchdog supervises the link and escalates.
+BindsTo=sys-subsystem-net-devices-halow0.device
+After=sys-subsystem-net-devices-halow0.device halow-overlay.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=wpa_supplicant_s1g
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=no
+ExecStart=/usr/local/sbin/wpa_supplicant_s1g -D nl80211 -i halow0 -c /etc/halow-client/wpa_supplicant_s1g.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=sys-subsystem-net-devices-halow0.device

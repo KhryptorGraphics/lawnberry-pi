@@ -1,0 +1,10 @@
+[Unit]
+Description=Automatically recheck for LawnBerry-HaLow from the fallback station
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

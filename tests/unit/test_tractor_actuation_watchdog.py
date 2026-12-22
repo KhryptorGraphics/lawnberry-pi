@@ -89,7 +89,10 @@ class FakeChip:
                 )
 
     def reset(self) -> None:
-        """A brown-out: every output back to its power-on state (no pulse)."""
+        """Every channel register lost while MODE1 and PRESCALE still read configured.
+
+        Not the power-on state of a real brown-out (that is R11's set-up again, on the datasheet
+        register file below): the generic read-back fault, which the watchdog's stop repairs."""
         self.regs.clear()
 
 
@@ -172,7 +175,7 @@ async def test_a_healthy_machine_is_never_tripped_and_the_self_check_really_ran(
 
 
 async def test_a_chip_reset_trips_the_dog_the_stop_rewrites_neutral_and_it_rearms():
-    """A brown-out resets the PCA9685 while the loops keep turning: only a read-back sees it."""
+    """The channel registers are lost while the loops keep turning: only a read-back sees it."""
     async with running() as r:
         await asyncio.sleep(0.15)
         assert r.wd.trips == 0
@@ -483,7 +486,7 @@ async def test_start_tractor_safety_runs_a_two_source_watchdog_fed_by_the_self_c
         assert wd.running and wd.trips == 0, wd.snapshot()
         assert svc.supervising and safety.monitor is not None
 
-        chip.reset()  # PCA9685 brown-out
+        chip.reset()  # the channel registers are lost
         await asyncio.sleep(0.8)
         assert wd.trips >= 1 and estop_active()
         assert ("emergency_stop", "watchdog") in events
@@ -538,3 +541,54 @@ async def test_stopping_supervision_always_terminates_whatever_it_is_awaiting(yi
     await asyncio.wait_for(tractor.stop_supervision(), timeout=10)
     assert time.monotonic() - started < 3.0
     assert tractor._supervise_task is None
+
+
+# ------------------------------------------------------- R11: a brown-out of the servo board
+
+
+async def test_a_brown_out_is_set_up_again_and_the_estop_stays_latched_until_the_operator(
+    monkeypatch,
+):
+    """R11: the board loses power while mowing. The self-check reads the power-on registers,
+    latches the E-stop, sets the chip up again and writes it safe. Nothing moves again until an
+    operator clears the stop and authorises, and no backend restart is needed (before: the chip
+    stayed asleep, every read-back failed, and authorise was refused until a restart)."""
+    from pca9685_chip import Chip, install
+
+    from backend.src.safety.estop_handler import latch_reason
+    from backend.src.services.tractor_supervision import BROWNOUT_SOURCE
+
+    monkeypatch.setattr(
+        "backend.src.drivers.actuators.pca9685_driver.is_simulation_mode", lambda: False
+    )
+    chip = Chip()
+    install(monkeypatch, chip)
+    svc = TractorControlService(config={"enabled": True})
+    await svc.initialize()  # the real driver sets the chip up and parks every servo
+    beats: list[int] = []
+    svc.attach_heartbeat(lambda: beats.append(1))
+    svc.authorize()
+    svc.state.engine = EngineState.RUNNING
+    assert (await svc.engage_blade(True))["status"] == "ok"
+    assert (await svc.set_levers(0.6, 0.6, duration_ms=2000))["status"] == "ok"
+    assert await svc.supervise_once() is None and beats == [1]
+
+    chip.power_on()  # the brown-out
+    reason = await svc.supervise_once()
+    assert reason is not None and "brown-out" in reason and beats == [1], "no heartbeat"
+    assert estop_active() and latch_reason() == BROWNOUT_SOURCE
+    st = svc.state
+    assert (st.left_lever, st.right_lever, st.throttle) == (0.0, 0.0, 0.0)
+    assert not st.blade_engaged and not st.authorized
+    assert chip.running() and chip.regs[0xFE] == 0x79, "the chip was set up again"
+    assert chip.pulse_ticks(LEFT) == 307 and chip.pulse_ticks(RIGHT) == 307, "levers neutral"
+    assert chip.pulse_ticks(THROTTLE) == 205, "throttle idle"
+
+    assert await svc.supervise_once() is None and beats == [1, 1], "verified on the next cycle"
+    assert estop_active(), "a power dip never resumes motion by itself"
+    assert (await svc.set_levers(0.3, 0.3))["status"] == "rejected"
+    assert (await svc.clear_emergency())["status"] == "ok"
+    assert (await svc.set_levers(0.3, 0.3))["status"] == "rejected", "a clear never authorises"
+    assert svc.authorize()["status"] == "ok"
+    assert (await svc.set_levers(0.3, 0.3))["status"] == "ok"
+    assert await svc.supervise_once() is None, "driving again without a backend restart"

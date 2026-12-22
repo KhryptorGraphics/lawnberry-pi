@@ -1,0 +1,6 @@
+# pi5panel runs on the Pi 5 (Python 3.12) and is formatted by `ruff format` at 100 columns;
+# comments and long literals may run past it, so E501 is not reported for this directory.
+extend = "../../pyproject.toml"
+
+[lint]
+extend-ignore = ["E501"]

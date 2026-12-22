@@ -58,7 +58,7 @@ async def get_status_v2():
 async def ws_status(websocket: WebSocket):
     """Stream robot state at approximately 5Hz.
 
-    Admitted through ``admit_bounded_websocket`` like the telemetry and control sockets (handshake
+    Admitted through ``admit_bounded_websocket`` like the telemetry socket (handshake
     and connection budgets). Who may open it is unchanged: no credential, as before. A client that
     stops reading is dropped after ``SEND_TIMEOUT_S`` instead of holding its slot open.
     """

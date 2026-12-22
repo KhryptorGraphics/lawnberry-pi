@@ -398,10 +398,7 @@ async def _authorize_websocket(websocket: WebSocket) -> UserSession:
 async def auth_login(payload: AuthLoginRequest, request: Request):
     credential = payload.credential
     if credential is None and payload.username is not None and payload.password is not None:
-        if payload.username == "admin" and payload.password == "admin":
-            credential = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", "operator123")
-        else:
-            credential = ""
+        credential = payload.password if payload.username == "admin" else ""
 
     try:
         result = await primary_auth_service.authenticate(

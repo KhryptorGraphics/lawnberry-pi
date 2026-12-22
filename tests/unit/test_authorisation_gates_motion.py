@@ -58,7 +58,6 @@ async def test_safe_direction_never_needs_authorisation(svc):
     assert (await svc.set_left_lever(0.0))["status"] == "ok"
     assert (await svc.set_throttle(0.0))["status"] == "ok"
     assert (await svc.engage_blade(False))["status"] == "ok"
-    assert svc.stop_crank()["status"] == "ok"
     svc.revoke()
     assert (await svc.emergency_stop())["status"] == "emergency_stop"
 
@@ -74,8 +73,8 @@ async def test_a_full_command_keeps_its_safe_parts(svc):
 
 async def test_the_interlock_list_says_what_is_gated(svc):
     item = {i.id: i for i in svc.get_state().interlocks}["authorized"]
-    assert item.blocks == ["levers", "throttle", "blade_on", "starter"]
-    assert item.met is False and "motion beyond neutral / throttle above idle" in item.detail
+    assert item.blocks == ["levers", "throttle", "blade_on"]  # R4/R19: no starter
+    assert item.met is False and "motion beyond neutral, throttle above idle" in item.detail
     svc.authorize()
     item = {i.id: i for i in svc.get_state().interlocks}["authorized"]
     assert item.met is True and "not gated" not in item.detail

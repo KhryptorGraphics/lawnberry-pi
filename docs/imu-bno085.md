@@ -48,7 +48,11 @@ roll, pitch and a relative yaw:
 - the gyroscope's zero-rate offset is learned from any 1 s window in which the board is
   still. Until then `calibration_status` is `gyro_offset_unknown` and there is no yaw;
   after it, `gyro_offset_estimated` and a `yaw_relative` (`heading_reference:
-  "power_on"`), never a `yaw`.
+  "power_on"`), never a `yaw`;
+- a gap of more than 0.1 s between two samples (a stalled reader) or a reopened bus starts
+  the filter again: the offset is learned anew and the yaw counts from a new zero under a
+  new reference (`filter_restart_1`, `filter_restart_2`, ...), so the heading estimator
+  drops its offset instead of taking the jump to the new zero for a turn.
 
 Measured on the Pi 5 bench, 2026-12-04, the HAT at rest in whatever pose the Pi stands in on
 the bench (no mounting set), 75 s through the repository's driver

@@ -1,0 +1,24 @@
+[Unit]
+Description=pi5panel: Raspberry Pi 5 admin panel (port 1337)
+After=network-online.target lawnberry-backend.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=root
+Group=root
+WorkingDirectory=/opt/pi5panel
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m pi5panel serve --host 0.0.0.0 --port 1337 --state-dir /etc/pi5panel
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+# wpa_cli's reply sockets live in /run/pi5panel; /tmp must not be private to the unit.
+RuntimeDirectory=pi5panel
+ReadWritePaths=/etc/pi5panel /etc/netplan /etc/wpa_supplicant /etc/default /run/pi5panel /run/netplan
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=no
+
+[Install]
+WantedBy=multi-user.target

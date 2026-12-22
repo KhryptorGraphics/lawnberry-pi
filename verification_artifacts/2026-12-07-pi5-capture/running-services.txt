@@ -1,0 +1,37 @@
+ avahi-daemon.service loaded active running Avahi mDNS/DNS-SD Stack
+ bluetooth.service loaded active running Bluetooth service
+ cron.service loaded active running Regular background program processing daemon
+ dbus.service loaded active running D-Bus System Message Bus
+ fwupd.service loaded active running Firmware update daemon
+ getty@tty1.service loaded active running Getty on tty1
+ glances.service loaded active running Glances
+ gps-admin.service loaded active running RTK GPS web administration (port 8088)
+ gpsd.service loaded active running GPS (Global Positioning System) Daemon
+ hailort.service loaded active running HailoRT service
+ halow-failover.service loaded active running Prefer HaLow when WiFi is associated but dead
+ lawnberry-backend.service loaded active running LawnBerry Pi v2 Backend API Service
+ lawnberry-camera.service loaded active running LawnBerry Pi Camera Stream Service
+ lawnberry-frontend.service loaded active running LawnBerry Pi v2 Frontend Web UI
+ lawnberry-sensors.service loaded active running LawnBerry Pi v2 Sensor Manager Service
+ ModemManager.service loaded active running Modem Manager
+ netplan-wpa-wlan0.service loaded active running WPA supplicant for netplan wlan0
+ ollama.service loaded active running Ollama Service
+ polkit.service loaded active running Authorization Manager
+ rsyslog.service loaded active running System Logging Service
+ rtk-corrections.service loaded active running RTCM3 corrections (NTRIP caster or own base over TCP) -> GNSS receiver UART (str2str)
+ rtk-gps-bridge.service loaded active running GNSS receiver UART -> TCP NMEA bridge (str2str), keeps gpsd off the tty
+ snapd.service loaded active running Snap Daemon
+ ssh.service loaded active running OpenBSD Secure Shell server
+ systemd-journald.service loaded active running Journal Service
+ systemd-logind.service loaded active running User Login Management
+ systemd-networkd.service loaded active running Network Configuration
+ systemd-resolved.service loaded active running Network Name Resolution
+ systemd-timesyncd.service loaded active running Network Time Synchronization
+ systemd-udevd.service loaded active running Rule-based Manager for Device Events and Files
+ udisks2.service loaded active running Disk Manager
+ unattended-upgrades.service loaded active running Unattended Upgrades Shutdown
+ user@1000.service loaded active running User Manager for UID 1000
+ wifi-halow-admin.service loaded active running Wi-Fi and Wi-Fi HaLow Administration UI
+ wificommand.service loaded active running HaLow Command Center (Wi-Fi HaLow web console on :1377)
+ wpa_supplicant.service loaded active running WPA supplicant
+ wpa_supplicant@halow0.service loaded active running WPA supplicant daemon (interface-specific version)

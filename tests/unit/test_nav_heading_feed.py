@@ -44,6 +44,8 @@ def rig(monkeypatch, tmp_path):
             longitude=LON0 + clock.e / (M_PER_DEG * math.cos(math.radians(LAT0))),
             accuracy=accuracy,
             rtk_status=quality,
+            # An RTK fix carries the age of its corrections (R12 refuses one without).
+            correction_age_s=1.0 if quality in ("RTK_FIXED", "RTK_FLOAT") else None,
             timestamp=stamp,
         )
         imu_reading = None if imu is None else imu.model_copy(update={"timestamp": stamp})
@@ -175,14 +177,14 @@ async def test_the_navigation_feed_runs_at_its_own_rate_whatever_the_telemetry_c
         return SensorData(imu=ImuReading(yaw=1.0))
 
     saved = websocket_hub.telemetry_cadence_hz
-    websocket_hub.telemetry_cadence_hz = 1.0  # a client asked for 1 Hz telemetry
+    websocket_hub.telemetry_cadence_hz = 5.0  # the slowest telemetry a client can ask for (R1)
     try:
         rig.nav.start_sensor_feed(read, hz=50.0)
         await asyncio.sleep(0.3)
         await rig.nav.stop_sensor_feed()
     finally:
         websocket_hub.telemetry_cadence_hz = saved
-    assert len(seen) >= 8  # about 15 at 50 Hz in 0.3 s; the 1 Hz client changed nothing
+    assert len(seen) >= 8  # about 15 at 50 Hz in 0.3 s; the 5 Hz client changed nothing
 
 
 async def test_the_hub_starts_the_feed_with_its_telemetry_loop_and_stops_it(rig, monkeypatch):

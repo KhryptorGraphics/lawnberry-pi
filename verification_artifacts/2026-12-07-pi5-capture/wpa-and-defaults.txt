@@ -1,0 +1,29 @@
+# Managed by wifi-halow-admin. Edits are overwritten on Apply.
+ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev
+update_config=0
+country=US
+sae_pwe=2
+
+network={
+    ssid="orangepi4pro-halow0"
+    proto=RSN
+    pairwise=CCMP
+    key_mgmt=SAE
+    sae_password=<redacted>
+    ieee80211w=2
+}
+=== default/halow-routing ===
+cat: /etc/default/halow-routing: No such file or directory
+=== default/rtk-ntrip ===
+# Written by gps-admin; change the correction source in its web interface.
+# Profile: rtk2go.com / WardFontaine
+RTK_SOURCE=ntrip
+NTRIP_CASTER=rtk2go.com
+NTRIP_PORT=2101
+NTRIP_MOUNT=WardFontaine
+NTRIP_USER=<redacted>
+NTRIP_PASS=<redacted>
+# Approximate rover position for the NTRIP GGA uplink (deg, deg, metres)
+RTK_LAT=<redacted>
+RTK_LON=<redacted>
+RTK_HGT=<redacted>

@@ -10,7 +10,7 @@ export interface WebSocketMessage {
 }
 
 type Listener = (data: any) => void
-export type SocketChannel = 'telemetry' | 'control'
+export type SocketChannel = 'telemetry'
 
 const RECONNECT_BASE_MS = 1000
 const RECONNECT_MAX_MS = 15_000

@@ -7,9 +7,11 @@ cleanly.
 
 import asyncio
 
+from ai_frames import model_ready_frame
+
 from backend.src.models import NavigationMode, Position, SensorData
 from backend.src.models.action_prediction import ActionPrediction
-from backend.src.models.mower_data_frame import GPSData, MowerDataFrame, RTKFixType
+from backend.src.models.mower_data_frame import GPSData, RTKFixType
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.location_features import CoverageMap
 from backend.src.services.navigation_service import NavigationService
@@ -19,7 +21,13 @@ async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
     """One sensor tick through the real feed: an RTK fix and a north-referenced IMU yaw."""
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            gps=GpsReading(
+                latitude=lat,
+                longitude=lon,
+                accuracy=0.02,
+                rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
+            ),
             imu=ImuReading(yaw=heading),
         )
     )
@@ -31,7 +39,7 @@ class _FakeRecorder:
 
     async def capture_frame(self):
         self.i += 1
-        frame = MowerDataFrame()
+        frame = model_ready_frame()
         frame.gps = GPSData(
             latitude=40.0 + self.i * 1e-5,
             longitude=-83.0 + self.i * 1e-5,

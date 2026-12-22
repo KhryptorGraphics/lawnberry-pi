@@ -555,6 +555,12 @@ class ThorLinkService:
     def link_fresh(self) -> bool:
         return self._last_rx is not None and (self._clock() - self._last_rx) <= self._timeout_s
 
+    def plan_age_s(self) -> float | None:
+        """Seconds since the uplink the active plan answers was sent; None without a plan."""
+        if self.plan is None:
+            return None
+        return self._clock() - self._plan_basis
+
     def _hold_reason_now(self) -> HoldReason | None:
         """Why the plan is unusable at this instant, from the clock alone (None = usable)."""
         if self._last_rx is None:

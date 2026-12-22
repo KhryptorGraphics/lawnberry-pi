@@ -1,0 +1,15 @@
+{
+ "state": "degraded",
+ "interface": "halow0",
+ "associated": true,
+ "peer_reachable": false,
+ "peer_addr": "192.168.1.61",
+ "rtt_ms": null,
+ "consecutive_failures": 11,
+ "reconnect_attempts": 0,
+ "last_error": "peer traffic not using halow0 (route dev=wlan0) (recovery is not enabled in this process; the privileged link ladder owns the repair)",
+ "last_change": "2026-12-07T11:00:03.812661Z",
+ "last_checked": "2026-12-07T11:01:45.010303Z",
+ "recovery_permitted": false,
+ "recovery_mode": "observe"
+}

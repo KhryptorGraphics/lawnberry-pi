@@ -2,6 +2,10 @@
 
 This release replaces version 1 with a unified v2 backend and frontend, contract-tested APIs, and on-device readiness for Raspberry Pi (ARM64, Bookworm).
 
+## Fixes (2026-12-07)
+
+- `GET /api/v2/settings/system` answers `304 Not Modified` to a conditional request when no settings profile has been saved yet. It used to report the current time as `Last-Modified`, so a request one second later was told the page had changed.
+
 ## Fixes (2026-11-25)
 
 - Apply `camera.primary` dimensions/rate as camera-service startup defaults; pass typed stereo settings to `SensorManager`, including its disabled flag and stable by-id device path.

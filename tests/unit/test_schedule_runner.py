@@ -398,7 +398,7 @@ async def test_reminders_and_every_due_route_never_start_anything(client, data_d
     monkeypatch.setattr(MissionService, "resume_mission", forbidden_async)
     monkeypatch.setattr(NavigationService, "execute_mission", forbidden_async)
     monkeypatch.setattr(tractor_service, "get_tractor_service", forbidden)
-    for name in ("authorize", "engage_blade", "clear_emergency", "crank_tick"):
+    for name in ("authorize", "engage_blade", "clear_emergency", "stop_engine"):
         monkeypatch.setattr(tractor_service.TractorControlService, name, forbidden)
 
     fire = near_now()

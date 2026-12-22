@@ -1,0 +1,52 @@
+// netpanel: one Seeed WM1302 Pi HAT carrying a Wio-WM6108 card (Quectel
+// FGH100M, Morse Micro MM6108) on SPI3 of the Orange Pi 4 Pro 40-pin header.
+//
+// Wiring from the schematics (WM1302 Pi Hat v1.0, Wio-WM6108 V30 2024-11-07):
+//   card mPCIe 45 SPI_SCK  -> RPi pin 23 -> OPi PE1 (SPI3 CLK)
+//   card mPCIe 47 SPI_MISO -> RPi pin 21 -> OPi PE3 (SPI3 MISO)
+//   card mPCIe 49 SPI_MOSI -> RPi pin 19 -> OPi PE2 (SPI3 MOSI)
+//   card mPCIe 51 SPI_CS   -> RPi pin 24 (CE0) -> OPi PE12 (SPI3 CS0)
+//   card mPCIe 10 MOD_INT  -> RPi pin 29 -> OPi PD0
+//   card mPCIe 22 PERST_N  -> RPi pin 11 -> OPi PL9 (module RESET_N)
+//   card mPCIe 31/33 BUSY/WAKEUP_IN reach RPi pins 18/16, but R17/R10 on the
+//   card are DNP, so neither signal reaches the FGH100M: no power-gpios.
+//
+// halow0 (spi3.0): HAT seated on the header, pins as above.
+//
+// Rebuild: dtc -@ -I dts -O dtb -o netpanel-halow.dtbo netpanel-halow.dts
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "xunlong,orangepi-4-pro", "arm,sun60iw2p1";
+
+	fragment@0 {
+		target = <&spi3>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			spidev@0 {
+				reg = <0>;
+				status = "disabled";
+			};
+
+			spidev@1 {
+				reg = <1>;
+				status = "disabled";
+			};
+
+			/* halow0: HAT seated on the header. */
+			mm6108@0 {
+				compatible = "morse,mm610x-spi";
+				reg = <0>;
+				/* Driver maximum is 50 MHz; 25 MHz (100 MHz / 4) is proven on this board. */
+				spi-max-frequency = <25000000>;
+				reset-gpios = <&r_pio 0 9 0>;	/* PL9, header pin 11 */
+				spi-irq-gpios = <&pio 3 0 0>;	/* PD0, header pin 29 */
+				status = "okay";
+			};
+		};
+	};
+};

@@ -160,11 +160,11 @@ describe('TractorControlView', () => {
       expect(text('fact-right')).toBe('reverse 0.20')
       expect(text('fact-throttle')).toBe('60 %')
       expect(text('fact-blade')).toBe('ENGAGED')
-      expect(text('fact-engine')).toBe('assumed running, no engine sensor')
+      expect(text('fact-engine')).toBe('assumed running, no engine switch')
       expect(text('fact-authorised')).toBe('authorised')
       expect(text('fact-estop')).toBe('clear')
       expect(text('fact-enabled')).toBe('enabled in config')
-      expect(byId('engine-assumed').text()).toContain('no engine-run sensor')
+      expect(byId('engine-assumed').text()).toContain('no engine-run switch')
     })
 
     it("shows the mower's last refusal", async () => {
@@ -185,7 +185,6 @@ describe('TractorControlView', () => {
       expect((byId('neutral-both').element as HTMLButtonElement).disabled).toBe(true)
       expect((byId('authorise-toggle').element as HTMLButtonElement).disabled).toBe(true)
       expect((byId('blade-toggle').element as HTMLButtonElement).disabled).toBe(true)
-      expect((byId('starter-hold').element as HTMLButtonElement).disabled).toBe(true)
       expect(text('left-lever-slider-disabled-reason')).toBe('Disabled in config.')
       expect(text('fact-enabled')).toBe('DISABLED in config')
     })
@@ -208,14 +207,13 @@ describe('TractorControlView', () => {
       expect(text('authorise-toggle')).toBe('Authorise')
     })
 
-    it('E-stop latched: locks drive, throttle, blade and start, and says how to recover', async () => {
+    it('E-stop latched: locks drive, throttle and blade, and says how to recover', async () => {
       await mountView({ authorized: false, emergency_stop_active: true })
 
       expect(text('banner-estop')).toContain('E-stop latched')
       expect(text('banner-estop')).toContain('Clear the E-stop from the bar at the bottom')
       expect(sliderDisabled('left-lever-slider')).toBe(true)
       expect(text('left-lever-slider-disabled-reason')).toContain('E-stop latched')
-      expect((byId('starter-hold').element as HTMLButtonElement).disabled).toBe(true)
       // The safe direction stays reachable.
       expect((byId('neutral-both').element as HTMLButtonElement).disabled).toBe(false)
       // The backend accepts an authorise under a latch; the page does not offer one, so a
@@ -524,11 +522,13 @@ describe('TractorControlView', () => {
   describe('interlocks and tilt', () => {
     it('lists every unmet interlock, not one string', async () => {
       await mountView({ authorized: false, left_lever: 0.5, blade_engaged: true })
-      for (const id of ['authorised', 'levers-neutral', 'blade-off']) {
+      // There is no crank, so the lever and blade rows that only gated it are gone; what
+      // holds the blade now is authorisation and the engine mark.
+      for (const id of ['authorised', 'engine-running']) {
         expect(byId(`interlock-${id}`).attributes('data-state')).toBe('unmet')
       }
       expect(byId('interlock-platform').attributes('data-state')).toBe('met')
-      expect(text('interlock-count')).toBe('4 NOT MET') // + engine-running for the blade
+      expect(text('interlock-count')).toBe('2 NOT MET')
     })
 
     it('shows the IMU reading, says the tilt limit is not reported, and warns on an all-zero reading', async () => {
@@ -567,7 +567,7 @@ describe('TractorControlView', () => {
       await byId('engine-off').trigger('click')
       await flushPromises()
       expect(api.tractorStopEngine).toHaveBeenCalledTimes(1)
-      expect(text('engine-off-refusal')).toContain('no answer from the mower')
+      expect(text('refusal-engine-off')).toContain('no answer from the mower')
     })
   })
 

@@ -1,5 +1,6 @@
-// Settings: the GPS-loss policy tab against the real rules (mock-settings-extra.ts), and the Maps
-// tab with open imagery only. Both shell sizes; with F3_SHOTS_DIR set, viewport captures.
+// Settings: the GPS policy tab (the mission fix gate's limits) against the real rules
+// (mock-settings-extra.ts), and the Maps tab with open imagery only. Both shell sizes; with
+// F3_SHOTS_DIR set, viewport captures.
 import { test, expect, type Page } from '@playwright/test'
 import { MockBackend } from './utils/mock-backend'
 import { MockSettingsExtra } from './utils/mock-settings-extra'
@@ -38,16 +39,21 @@ for (const size of SIZES) {
       const extra = backend.use(new MockSettingsExtra())
       await openGpsTab(page, backend)
 
-      await expect(page.getByTestId('gps-saved-accuracy')).toHaveText('5 m')
+      await expect(page.getByTestId('gps-saved-accuracy')).toHaveText('2 m')
       await expect(page.getByTestId('gps-saved-age')).toHaveText('10 s')
+      // Never saved: the gate is on config/limits.yaml, and the panel says so before anything else.
+      await expect(page.getByTestId('gps-policy-state')).toContainText('Not saved: config limits')
+      await expect(page.getByTestId('gps-policy-fallback')).toContainText(
+        'the fix gate still runs on config/limits.yaml'
+      )
       await expect(page.getByTestId('gps-range-max_accuracy_m')).toContainText(
-        'Allowed 0.05 to 50 m; default 5 m'
+        'Allowed 0.05 to 2 m; default 2 m'
       )
       await expect(page.getByTestId('gps-range-max_fix_age_s')).toContainText(
         'Allowed 1 to 120 s; default 10 s'
       )
       await expect(page.getByTestId('gps-policy-effect')).toContainText(
-        'a running mission is not stopped'
+        'A saved, enabled policy is the mission fix gate'
       )
       await expect(page.locator('#gps-max-accuracy-m-applies')).toHaveText('Applies immediately')
       await expectShellIntact(page)
@@ -59,7 +65,7 @@ for (const size of SIZES) {
       await accuracy.fill('60')
       await page.getByTestId('gps-policy-save').click()
       await expect(page.getByTestId('gps-error-max_accuracy_m')).toHaveText(
-        'Enter a number from 0.05 to 50 m.'
+        'Enter a number from 0.05 to 2 m.'
       )
       await expect(accuracy).toHaveAttribute('aria-invalid', 'true')
       await expect(accuracy).toHaveAttribute('aria-describedby', /gps-max-accuracy-m-error/)
@@ -67,16 +73,17 @@ for (const size of SIZES) {
       await accuracy.evaluate((el) => el.scrollIntoView({ block: 'center' }))
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/settings-gps-error-${size.name}.png` })
 
-      await accuracy.fill('2.5')
-      await page.getByLabel('Fix age limit (s)').fill('20')
-      await page.getByRole('switch', { name: 'GPS-loss monitor on' }).uncheck()
+      await accuracy.fill('1.5')
+      await page.getByLabel('Hold before pause (s)').fill('20')
+      await page.getByRole('switch', { name: 'Use this policy for the fix gate' }).uncheck()
       await page.getByTestId('gps-policy-save').click()
       await expect(page.getByTestId('gps-policy-saved')).toContainText(
-        '2.5 m and 20 s, monitor off'
+        '1.5 m and 20 s, policy off'
       )
-      expect(extra.policyPuts).toEqual([{ enabled: false, max_accuracy_m: 2.5, max_fix_age_s: 20 }])
-      await expect(page.getByTestId('gps-saved-accuracy')).toHaveText('2.5 m')
+      expect(extra.policyPuts).toEqual([{ enabled: false, max_accuracy_m: 1.5, max_fix_age_s: 20 }])
+      await expect(page.getByTestId('gps-saved-accuracy')).toHaveText('1.5 m')
       await expect(page.getByTestId('gps-saved-enabled')).toContainText('Off')
+      await expect(page.getByTestId('gps-policy-state')).toContainText('Off: config limits')
       await expect(page.getByTestId('gps-saved-at')).not.toContainText('defaults')
       await expect(page.getByTestId('gps-error-max_accuracy_m')).toHaveCount(0)
       expect(backend.unknownRequests).toEqual([])

@@ -328,8 +328,10 @@ async def _sensor_services() -> list[dict[str, Any]]:
     status = await manager.get_sensor_status()
     out = []
     for sid, name, key, attr in _SENSOR_ROWS:
-        detail = f"gps_mode={status.get('gps_mode')}" if sid == "gps" else None
-        if sid == "power":  # e.g. "I2C bus 1 is not enabled on this computer"
+        detail = None
+        if sid == "gps":  # why there is no GNSS driver, when there is none
+            detail = status.get("gps_reason") or f"gps_mode={status.get('gps_mode')}"
+        elif sid == "power":  # e.g. "I2C bus 1 is not enabled on this computer"
             detail = power_bus_fault(getattr(manager, "power", None))
         out.append(
             _svc(sid, name, _text(status.get(key, "unknown")), detail, f"sensor_manager.{attr}")

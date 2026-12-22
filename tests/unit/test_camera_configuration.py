@@ -38,7 +38,10 @@ async def test_stereo_yaml_configuration_reaches_driver(tmp_path, monkeypatch):
     manager = await hub._ensure_sensor_manager()
 
     assert manager.stereo_camera.config["framerate"] == 60
-    assert manager.stereo_camera._driver._fps == 60
+    # The camera service, the camera's only owner, builds its driver from this section.
+    from backend.src.drivers.sensors.stereo_camera_driver import StereoCameraDriver
+
+    assert StereoCameraDriver(hardware.camera.stereo.model_dump(exclude_none=True))._fps == 60
     assert manager.stereo_camera.config["device_path"] == (
         "/dev/v4l/by-id/usb-3D_USB_Camera_3D_USB_Camera-video-index0"
     )
@@ -89,11 +92,16 @@ async def test_disabled_stereo_camera_stays_offline_without_driver(monkeypatch):
     def unexpected_driver(*_args, **_kwargs):
         raise AssertionError("disabled stereo camera must not create a hardware driver")
 
+    async def unexpected_status():
+        raise AssertionError("disabled stereo camera must not be asked for")
+
+    from backend.src.services import camera_ipc_client
+
     monkeypatch.setattr(camera_module, "StereoCameraDriver", unexpected_driver)
+    monkeypatch.setattr(camera_ipc_client, "stereo_status", unexpected_status)
     manager = SensorManager(stereo_config={"enabled": False})
     stereo = manager.stereo_camera
 
-    assert stereo._driver is None
     assert await stereo.initialize() is False
     assert stereo.status == SensorStatus.OFFLINE
     assert await stereo.capture_metadata() is None

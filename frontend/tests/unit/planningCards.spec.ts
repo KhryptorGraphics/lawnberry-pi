@@ -370,7 +370,7 @@ describe('PlanningView', () => {
     it("refuses while the engine is not running, with the backend's words, and sends nothing", async () => {
       await mountView([job()], { engine: 'off', engine_running: false })
       const reason =
-        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
+        'Cannot start: the engine is not running (start it with the key first).'
       expect(wrapper!.get('[data-testid="quick-why"]').text()).toBe(reason)
       expect(
         (wrapper!.get('[data-testid="quick-mow"]').element as HTMLButtonElement).disabled
@@ -723,7 +723,7 @@ describe('PlanningView', () => {
       const start = wrapper!.get('[data-testid="due-start-d1"]')
       expect((start.element as HTMLButtonElement).disabled).toBe(true)
       expect(wrapper!.get('[data-testid="due-start-why-d1"]').text()).toBe(
-        'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
+        'Cannot start: the engine is not running (start it with the key first).'
       )
       expect(start.attributes('aria-describedby')).toBe('due-why-d1')
       expect(apiMock.post).not.toHaveBeenCalled()

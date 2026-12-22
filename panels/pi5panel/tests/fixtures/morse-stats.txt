@@ -1,0 +1,428 @@
+System uptime (usec)                            : 9522577916
+Retry table
+    Retry    Count    Avg Time
+    =====    =====    ========
+    0        532      2484
+    1        12       5720
+    2        1        8427
+    3        0        0
+    4        0        0
+    5        1        40133
+    6        1        57026
+    7        0        0
+    8        0        0
+    9        0        0
+    10       0        0
+    11       0        0
+    12       13       16250
+Commands received                               : 3611
+Command responses                               : 3610
+Commands repeated                               : 0
+Commands failed                                 : 0
+Command responses failed                        : 0
+Commands pending                                : 0
+Commands late                                   : 0
+Last host ID                                    : 57776
+Total From Host page IRQs                       : 3898
+Total From Host pages                           : 3898
+Total To Host page IRQs                         : 116276
+Total To Host pages                             : 116409
+Aon clock long calibration                      : 0
+Aon clock frequency                             : 0
+Aon sleep duration adjusted for clock tolerance : 0
+PS sleeps                                       : 0
+Woke from PS (timer)                            : 0
+Woke from PS (pin)                              : 0
+PS cumulative sleep time (usec)                 : 0
+Pager From Host reaped                          : 133203
+Pager To Host reaped                            : 0
+To Host pages dropped (host in Standby)         : 0
+Invalid pages received                          : 0
+Events to host sent                             : 17
+Events to host failed                           : 0
+No page for offload response                    : 0
+ARP requests detected                           : 0
+ARP requests answered                           : 0
+ARP requests dropped                            : 0
+ARP requests let through                        : 0
+ARP table updated                               : 0
+ARP gratuitous generated                        : 0
+Periodic ARP frames sent                        : 0
+TX Status none to send                          : 186736
+TX Status no page                               : 0
+TX Status dropped                               : 0
+TX Status buffer flushed                        : 206
+TX Status transmission corrupted                : 0
+TX Status pages reaped                          : 0
+TX Status batch size                            : 0 153 41 6 1 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+Wake action frames handled                      : 0
+Host main task unused stack (words)             : 197
+Host timer task unused stack (words)            : 64
+RTOS heap free bytes                            : 5112
+IPv4 packets received                           : 21917
+TCP packets received                            : 42
+UDP packets received                            : 21803
+Whitelist packets ignored                       : 0
+Whitelist packets dropped                       : 0
+Whitelist packets allowed                       : 0
+ICMP packets received                           : 67
+ICMP requests detected                          : 0
+ICMP requests answered                          : 0
+ICMP requests dropped                           : 0
+DHCP packets received                           : 0
+DHCP discoveries sent                           : 0
+DHCP requests sent                              : 0
+DHCP lease updates sent                         : 0
+DHCP leases fully expired                       : 0
+DHCP leases obtained                            : 0
+DHCP leases renewed/rebound                     : 0
+TCP keepalives answered                         : 0
+TCP keepalives to host                          : 0
+TCP keepalives generated                        : 0
+TCP keepalive connection lost                   : 0
+Standby wakeup frame RX                         : 0
+Probe response (offload) TX                     : 0
+Probe response (offload) no page available      : 0
+Standby status frame (standby) TX               : 0
+Standby status frame (awake) TX                 : 0
+To MCU wake pin toggle                          : 0
+Standby SA Query request TX                     : 0
+RX corrupt action frames                        : 0
+BSS keepalive TX                                : 0
+BSS keepalive too many TX failures              : 0
+TWT failed to flush TX status before UMAC pause : 0
+HW scan started                                 : 7
+HW scan completed                               : 7
+HW scan aborted                                 : 0
+HW scan no page for probe                       : 0
+HW scan no page to store config                 : 0
+HW scan no channels to scan                     : 0
+HW scan no time for probe before AP doze        : 0
+Beacon offload no page available for beacon     : 0
+Beacon offload created a beacon                 : 0
+Apps CPU utilisation (tenths of a percent)      : 6
+Apps CPU instructions per 1000 cycles           : 588
+Max time to enter suspend and wake (usec)       : 0
+Suspend aborted                                 : 0
+Fragmented RX frames ignored for offload processing: 0
+Headless on                                     : 0
+Headless off                                    : 0
+Pageset stats
+    Pageset 0
+        Allocated                               : 30
+        Total                                   : 30
+    Pageset 1
+        Allocated                               : 26
+        Total                                   : 26
+No A-MPDU candidate                             : 429
+Commands expired in MAC req                     : 0
+Commands expired in MAC resp                    : 0
+DCF STF fired                                   : 77
+DCF LTF fired                                   : 12
+DCF energy detect fired                         : 164
+DCF aborted                                     : 298
+DCF granted                                     : 624
+DCF medium busy before TX                       : 0
+DCF phy blocked before TX                       : 0
+Beacon loss                                     : 1
+Beacon changed                                  : 0
+Beacon RSSI changed                             : 0
+AID in TIM                                      : 0
+TIM contains AID but STA awake                  : 0
+TIM group address                               : 0
+TIM nothing                                     : 0
+TIM populated                                   : 0
+TSF resync requests                             : 1
+DTIM beacons RX                                 : 0
+CTS sleep RX                                    : 0
+CTS PS frame arrived late                       : 0
+AGG A-MPDUs                                     : 321 226 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+AGG TX rate is NULL                             : 0
+AGG TX param mismatch                           : 27
+AGG TX max TXOP exceeded                        : 0
+AGG TX length exceeded                          : 0
+AGG crosses TBTT                                : 78
+AGG crosses TWT SP end                          : 0
+AGG crosses RAW slot                            : 0
+AGG crosses scheduled TX ts                     : 0
+RX total                                        : 120752
+RX pass FCS                                     : 120733
+RX signal field error                           : 20885
+RX buffer unavailable                           : 0
+RX MAC was too slow                             : 0
+TX Total                                        : 624
+TX MCS                                          : 346 0 0 1 5 5 9 258 0 0 0 0 0
+TX Revoked                                      : 366
+TX non-contending NDP revoked                   : 0
+TX lifetime expired                             : 0
+TX returned to UMAC due to power save           : 0
+TX flushed                                      : 0
+TX lost to sleeping sta                         : 0
+TX malformed frame                              : 0
+TX QoS NULL                                     : 0
+TX ACK valid                                    : 274
+TX ACK timeout                                  : 77
+TX CTS timeout                                  : 0
+Longest delayed TX ACK (usec)                   : 29
+TX ACK already finished                         : 0
+TX ACK invalid (FCS)                            : 0
+TX ACK invalid (scrambler)                      : 0
+TX ACK lost                                     : 1
+TX CTS lost                                     : 0
+TX fragment                                     : 0
+TX BlockAck                                     : 4
+RX BlockAck                                     : 107
+TX NDP ACK                                      : 199
+TX round-trip success (%)                       : 78
+TX requests                                     : 922
+TX non contend request failed                   : 0
+TX average backoff slots                        : 10
+TX encryptable pkts                             : 262
+TX reencryptable pkts                           : 291
+TX Unencryptable pkts                           : 0
+RX transaction(s) dropped                       : 64
+RX packet(s) dropped                            : 0
+RX Decryptable pkts                             : 26588
+RX Undecryptable pkts                           : 0
+RX MPDU delimiters invalid                      : 1201
+RX MPDU delimiters                              : 882
+Beacons traffic indication bit overwritten      : 0
+Beacons RX                                      : 90573
+Beacons TX                                      : 0
+Beacons missing from host                       : 0
+Beacons late from host delay (average usec)     : 0
+Beacons late from host max delay (usec)         : 0
+Beacons late from host count (packets)          : 0
+Beacons expired before queuing                  : 0
+Beacons TX queued late                          : 0
+Beacons TX attempts delayed                     : 0
+Beacons TX late                                 : 0
+Beacons TX failed count                         : 0
+Beacons TX lifetime expired                     : 0
+TX NDP probe request                            : 0
+RX NDP probe request                            : 135
+TX RTS                                          : 0
+TX CTS                                          : 0
+RX RTS                                          : 0
+RX CTS                                          : 46
+RX CTS for RTS                                  : 0
+RX CTS invalid (orphaned)                       : 0
+TX RTS/CTS success                              : 0
+RX no key found in key inspection               : 8
+MPE IRQ count                                   : 243075
+RX transaction(s) total                         : 120808
+RX NDP total                                    : 4554
+RX NDP not for us                               : 4280
+RX A-MPDU/S-MPDU                                : 913
+RX Non-A-MPDU/Non-S-MPDU                        : 119895
+Total RX MPDUs found by MPE                     : 0
+Total RX empty delimiters                       : 432
+RX no valid first frame                         : 0
+RX MPDUs with FCS fail                          : 19
+RX MPDUs with MIC fail                          : 0
+RX MPDUs with unknown MAC header                : 0
+RX PV1 MPDUs                                    : 0
+RX transactions without any response            : 120605
+RX MPDUs not for us                             : 3550
+RX AMPDU bitmap                                 : 4 4 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+RX multicast packets received                   : 26393
+RX multicast packets filtered                   : 4607
+RAW
+    RAW Assignments
+        Valid                                   : 0 0 0 0 0 0 0 0
+        Truncated by TBTT                       : 0
+        Invalid                                 : 0
+        Already past                            : 0
+    Delayed due to RAW
+        From ACI queue                          : 0
+        From BC/MC queue                        : 0
+        From absolute time queue                : 0
+        Frame crosses slot                      : 0
+Calibration
+    Quiet calibration granted                   : 0
+    Quiet calibration rejected                  : 0
+    Quiet calibration cancelled                 : 0
+    Non-quiet calibration granted               : 0
+    Calibration complete                        : 0
+Duty Cycle
+    Duty Cycle Target (%)                       : 0.00
+    Duty Cycle TX on (usec)                     : 0
+    Duty Cycle TX off (blocked) (usec)          : 0
+    Duty Cycle max time off (usec)              : 0
+    Duty Cycle early frames                     : 0
+Duty Cycle illegal transmission                 : 0
+Duty Cycle traffic dropped (NDP)                : 0
+Duty Cycle traffic dropped                      : 0
+WUP QosNull not acked                           : 0
+QosNull queued behind another                   : 0
+QosNull TX backing off                          : 0
+QosNull allocation failed                       : 0
+QosNull TX cancelled                            : 0
+MAC state
+    RX state                                    : 0
+    TX state                                    : 0
+    Channel config                              : 0
+    Managed calibration state                   : 0
+    Powersave enabled                           : 0
+    Dynamic powersave offload enabled           : 0
+    STA PS state                                : 0
+    Waiting on dynamic powersave timeout        : 0
+    TX blocked by host cmd                      : 0
+    Waiting for medium sync                     : 0
+    Packets in QoS queues                       : 0
+Stale AID removed                               : 0
+MAC main task unused stack (words)              : 316
+MAC timer task unused stack (words)             : 80
+TWT SP entered                                  : 0
+TWT enter SP too early                          : 0
+TWT missed SP (already over)                    : 0
+TWT missed start of SP (already started)        : 0
+TWT SP already active on PS wake                : 0
+TWT announcement delay from SP start (avg usec) : 0
+TWT operation halted                            : 9
+TWT operation resumed                           : 9
+TSF for station has been (re)set                : 0
+Standby exit from wakeup frame                  : 0
+Standby exit for association                    : 0
+Standby exit from userspace                     : 0
+Standby exit for HW scan not enabled            : 0
+Standby exit for HW scan failed to start        : 0
+Standby SA Query response RX                    : 0
+Standby SA Query response timeouts              : 0
+Standby deep sleep enter                        : 0
+Standby deep sleep exit (assoc)                 : 0
+Standby deep sleep exit (BSS moved)             : 0
+Standby deep sleep exit (no assoc)              : 0
+Vendor IEs matching OUI filter                  : 0
+PS scheduled after beacon miss                  : 0
+PS scheduled after pin wake                     : 0
+PS scheduled after TIM set with no traffic      : 0
+PS max delivery delay after TIM set (usec)      : 0
+MAC CPU utilisation (tenths of a percent)       : 4
+MAC CPU instructions per 1000 cycles            : 537
+Standby exit from external input                : 0
+Standby exit from whitelisted packet            : 0
+Standby exit TCP connection lost                : 0
+Standby beacon loss with qos ack failure        : 0
+Standby detected TSF reset                      : 0
+OCS QoS Null failed to enqueue                  : 0
+Unsupported response indication                 : 0
+Standby beacons matched                         : 0
+Standby probes matched                          : 0
+Promoted MCS for large PSDU                     : 0
+Unexpected AID in BU tracking                   : 0
+MPE RX aborts on snooze                         : 0
+Temperature (C)                                 : 26
+Vbat (mV)                                       : 3256
+PMU Switched to Vbat setting (mV)               : 3300
+RC Calibration frequency (Hz)                   : 0
+Vbuck Trim                                      : 5
+Channel metric                                  : 0
+Current RF frequency (Hz)                       : 916000000
+Current Operating BW (MHz)                      : 8
+Current Primary Channel BW (MHz)                : 2
+DCF medium went busy after go                   : 1
+DCF medium went busy during start               : 0
+DCF time in past                                : 0
+MPE RX overflow                                 : 4
+MPE RX underflow                                : 0
+RX detected less than guard IFS                 : 0
+TX Scrambler initial value                      : 1
+RX Scrambler decoded byte                       : 123
+Signal field error                              : 96868
+Packet Detect fired STF                         : 222146
+Packet Detect fired LTF                         : 146242
+Packet Detect timestamp (usec)                  : 9522508136
+Non-NDP PSDU RX                                 : 120808
+Coarse frequency offset                         : -234
+Final frequency offset                          : -27
+Frequency offset (Hz)                           : 0
+Detected sub-band                               : 0
+AGC gain code                                   : 3
+AGC FEM state                                   : 0
+Inband power (dB)                               : 0
+Received power (dBm)                            : 0
+Detected channel BW (Hz)                        : 0
+STF status                                      : 0
+Detected RX mode                                : 0
+Oper BW indicator                               : 0
+Corr2S energy                                   : 0
+Corr4S energy                                   : 0
+Range select                                    : 0
+TX Aborts                                       : 0
+TX Stale                                        : 49
+TX Underflows                                   : 0
+RX filtered                                     : 0
+TX traveling pilots                             : 379
+Max stack used                                  : 848
+Min noise estimation                            : 1000
+DC locked state I phase path                    : 0
+DC locked state Q phase path                    : 0
+LTF correction power                            : 0
+STF number of peaks                             : 0
+Average ring oscillator frequency (mHz)         : 0
+Total data packets sent in subband              : 0
+Signal field fail bad STF                       : 896
+Signal field fail bad LTF                       : 75176
+Signal field fail CRC error                     : 20796
+Servo gain                                      : 0
+Energy meter reading                            : 0
+Energy meter threshold                          : 4000
+RSSI saturation counter                         : 0
+DC auto lock fired                              : 0
+Packet boundary index                           : 0
+PHY CPU utilisation (tenths of a percent)       : 993
+PHY CPU instructions per 1000 cycles            : 304
+STF early detetction                            : 259
+PHY noise state reset                           : 1
+Energy threshold mode                           : 0
+Energy threshold (dBm)                          : -80
+Energy threshold correction factor freq. (dB)   : 0
+RX Diversity: Listen antenna                    : 1
+RX Diversity: Antenna 1 selection count         : 0
+RX Diversity: Antenna 2 selection count         : 0
+RX Diversity: AGC adjustment triggered          : 0
+RX Diversity: Power difference (dB)             : 0
+RX Diversity: Bypass count                      : 0
+RX Diversity: Timeout count                     : 0
+TX Diversity: TX antenna                        : 1
+Energy detect triggered                         : 0
+TX polar mode enabled                           : 0
+TX times switched between polar/cart            : 0
+ADPLL current KDCO                              : 0
+ADPLL ACQ adjustment factor                     : 0
+ADPLL resets                                    : 0
+SIFS (usec)                                     : 117836126
+Packet duration (usec)                          : 280
+TX Thermal mitigation applied count             : 0
+DC calibration failure                          : 0
+DC calibration redone                           : 0
+AGC LNA status                                  : 0
+AGC LNA bypass                                  : 1
+AGC interference detected                       : 9224
+Non-WLAN energy detected                        : 0
+Non-WLAN energy reading                         : 0
+Noise (dBm)                                     : -81
+Medium energy (dBm)                             : 0
+Noise estimation gain code                      : 0
+SNR estimated (dB)                              : 0
+MCS max estimated                               : 0
+MCS min estimated                               : 0
+PHY rate max (kbps)                             : 0
+PHY rate min (kbps)                             : 0
+Interference overall presence ratio (%)         : 0
+Interference freq offset from LO (kHz)          :
+Interference ratio (%)                          :
+Interference power (dBm)                        :
+Out-of-band blocker detected                    : 0
+Narrowband interference detected                : 62
+Narrowband interference SIR (dB)                : 100
+Narrowband interference freq offset from LO (kHz): 0
+Narrowband interference peak magnitude correction (S7.3): 0
+Narrowband interference peak temperature correction (S7.3): 0
+Narrowband interference power (dBm)             : -79
+Narrowband interference bandwidth (Hz)          : 0
+Narrowband interference DNF alpha               : 0
+Narrowband interference DNF cos omega           : 0
+Jammer detected and handled                     : 0
+Narrowband interference DNF sin omega           : 0

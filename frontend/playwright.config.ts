@@ -6,7 +6,6 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:4173'
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testIgnore: ['**/test_*.spec.ts'],
   fullyParallel: false,
   workers: Math.max(1, Number(process.env.PLAYWRIGHT_WORKERS ?? '1')), // Pi-friendly default
   timeout: 45_000,

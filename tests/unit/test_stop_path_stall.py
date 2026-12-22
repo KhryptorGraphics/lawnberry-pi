@@ -116,7 +116,6 @@ async def test_a_partial_stop_is_unconfirmed_refuses_motion_and_clears_when_the_
         assert gate.met is False and "left_lever" in gate.detail
         for command in (svc.set_levers(0.5, 0.5), svc.set_throttle(0.5), svc.engage_blade(True)):
             assert (await command)["status"] == "rejected"
-        assert (await svc.start_crank())["status"] == "rejected"
         await asyncio.sleep(1.5)  # the background retry keeps saying so
     assert sum("still NOT CONFIRMED" in r.getMessage() for r in caplog.records) >= 2
 

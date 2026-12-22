@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>netpanel</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<noscript><p class="noscript">netpanel needs JavaScript.</p></noscript>
+
+<div id="login" class="login" hidden>
+  <form id="login-form" class="card login-card">
+    <h1>netpanel</h1>
+    <label for="login-password">Admin password</label>
+    <input id="login-password" type="password" autocomplete="current-password" required>
+    <p id="login-error" class="msg error" role="alert" hidden></p>
+    <button id="login-submit" type="submit" class="primary">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand">netpanel <span id="hostname" class="muted"></span></div>
+    <span id="offline" class="badge warn" hidden>Connection lost, retrying…</span>
+    <button id="logout" type="button">Sign out</button>
+    <nav id="tabs" class="tabs" aria-label="Sections">
+      <button type="button" data-tab="overview">Overview</button>
+      <button type="button" data-tab="wifi">Wi-Fi</button>
+      <button type="button" data-tab="interfaces">Interfaces</button>
+      <button type="button" data-tab="ap">Access points</button>
+      <button type="button" data-tab="rtk">Base station</button>
+      <button type="button" data-tab="services">Services</button>
+    </nav>
+  </header>
+
+  <div id="banner" class="banner" role="status" hidden>
+    <div class="banner-main">
+      <strong id="banner-title"></strong>
+      <span id="banner-countdown"></span>
+      <button id="banner-revert" type="button" hidden>Revert now</button>
+    </div>
+    <p id="banner-hint" class="banner-hint" hidden>If you changed the address of the interface you are
+      using, open the panel at the new address and sign in before the timer ends to keep the change.
+      Otherwise it is undone automatically.</p>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <main>
+    <section id="tab-overview" hidden>
+      <h2>At a glance</h2>
+      <p id="overview-error" class="msg error" hidden></p>
+      <div id="glance" class="grid wide"></div>
+      <h2>Devices</h2>
+      <div id="machines" class="card"></div>
+      <h2>Network interfaces</h2>
+      <div id="devices" class="grid"></div>
+      <h2>Default routes</h2>
+      <p class="muted">The route with the lowest metric carries outgoing traffic.</p>
+      <div id="routes" class="card table-card"></div>
+    </section>
+
+    <section id="tab-wifi" hidden>
+      <h2>Wi-Fi</h2>
+      <p id="wifi-empty" class="muted" hidden>No Wi-Fi device is available for joining networks.</p>
+      <div id="wifi" class="grid wide"></div>
+      <div id="wifi-other" class="card" hidden>
+        <h3>Saved networks for other adapters</h3>
+        <ul id="wifi-other-list" class="rows"></ul>
+      </div>
+    </section>
+
+    <section id="tab-interfaces" hidden>
+      <h2>Interfaces</h2>
+      <p id="interfaces-empty" class="muted" hidden>No configurable interface found.</p>
+      <div id="interfaces" class="grid wide"></div>
+    </section>
+
+    <section id="tab-ap" hidden>
+      <h2>HaLow access point</h2>
+      <p id="halow-error" class="msg error" hidden></p>
+      <div id="halow-cards" class="grid wide"></div>
+      <h2>HaLow stations</h2>
+      <p id="halow-stations-empty" class="muted" hidden>No station is associated.</p>
+      <div id="halow-stations" class="grid wide"></div>
+      <h2>Access point settings</h2>
+      <p id="relay" class="relay" hidden></p>
+      <p id="ap-error" class="msg error" hidden></p>
+      <div id="radios" class="grid wide"></div>
+    </section>
+
+    <section id="tab-rtk" hidden>
+      <h2>RTK base station</h2>
+      <p id="rtk-error" class="msg error" hidden></p>
+      <p id="rtk-job" class="msg" role="status" hidden></p>
+      <div id="rtk-cards" class="grid wide rtk"></div>
+    </section>
+
+    <section id="tab-services" hidden>
+      <h2>Services</h2>
+      <p class="muted">Restarts are offered only where they are safe. Restarts that cut links other machines
+        use ask you to type the unit name after reading what happens.</p>
+      <p id="services-error" class="msg error" hidden></p>
+      <div id="services" class="grid wide"></div>
+    </section>
+  </main>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

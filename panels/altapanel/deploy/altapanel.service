@@ -1,0 +1,15 @@
+[Unit]
+Description=altapanel Alta admin panel (port 1337)
+After=network.target systemd-networkd.service
+
+[Service]
+WorkingDirectory=/opt/altapanel
+# /opt/lawnberry holds the other Alta packages this one uses (alta_imu: the chip's owner, and
+# alta_npu later). The panel itself stays in /opt/altapanel.
+Environment=PYTHONPATH=/opt/lawnberry
+ExecStart=/usr/bin/python3 -m altapanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/altapanel
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

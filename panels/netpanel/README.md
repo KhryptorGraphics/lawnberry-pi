@@ -1,0 +1,87 @@
+# netpanel — Orange Pi network and RTK-base panel
+
+`netpanel` is the LAN administration panel of the **Orange Pi 4 Pro** (`192.168.1.61`), the board that
+is the HaLow access point for the Pi 5 and the Alta and hosts the RTK base station's receiver. It is
+a standalone standard-library Python 3.10 package: `http.server` and a hand-written single-page
+frontend, no framework, no build step, and no import from `backend/`.
+
+The copy here is the source of record; it was taken from `/home/kp/netpanel` on the board.
+
+## Tabs
+
+| Tab | What it shows |
+|---|---|
+| Overview | CPU, memory, SoC temperature, disk and uptime; the uplink (Binky) and its route |
+| Wi-Fi | NetworkManager profiles and scan; join and forget run inside a NetworkManager checkpoint that is rolled back unless it is confirmed |
+| Interfaces | NICs, addresses, routes, and reachability of the Pi 5, the Alta and the mower (pings bound to the bridge, cached) |
+| HaLow access point | `halow0` AP behind `netpanel-ap@halow0`: associated stations, per-station signal and traffic from `hostapd_cli_s1g all_sta`, Morse counters (the driver reports placeholder 5 GHz numbers through nl80211, so these come from the driver's own debugfs and `mmrc_table_csv`), relay health and association events |
+| RTK base | The LC29H(BS) workflow — survey, lock, cold power cycle, verify, streaming — read from `/var/lib/rtk-base`, plus the live stream decoded from the service's local TCP output; editing what `rtk-base.service` publishes (`/etc/rtk-base/stream.json`, `str2str.env`, `lan.nft`) |
+| Services | Status, recent log and restart for the units this box depends on; a "danger" unit requires its name typed on the page |
+
+A NetworkManager change runs inside a checkpoint that is rolled back unless the operator confirms it
+(`POST /api/confirm`; `POST /api/revert` rolls back at once), an access-point apply runs as one
+background job at a time, and a restart of a dangerous unit needs its name typed on the page.
+
+## Install
+
+The panel lives at `/opt/netpanel` and keeps its state, including the admin password hash, in
+`/etc/netpanel`:
+
+```bash
+sudo mkdir -p /opt/netpanel /etc/netpanel
+sudo cp -a netpanel /opt/netpanel/            # this directory's netpanel/ package
+sudo chmod 700 /etc/netpanel
+
+# Set (or reset) the admin password; it is read from the terminal, never from argv:
+cd /opt/netpanel && sudo python3 -m netpanel passwd --state-dir /etc/netpanel
+
+# Run it: port 1337, all interfaces, state in /etc/netpanel
+cd /opt/netpanel && sudo python3 -m netpanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/netpanel
+```
+
+It runs as root because it drives NetworkManager, `systemctl`, `hostapd_cli_s1g` and the bridge.
+`serve` refuses to start until a password exists, and says which command to run.
+
+## Units
+
+Three units, installed from the board's service files (they are not shipped in this directory yet):
+
+| Unit | Purpose |
+|---|---|
+| `netpanel.service` | The panel itself, running `python3 -m netpanel serve` |
+| `netpanel-ap@.service` | One instance per HaLow radio (`netpanel-ap@halow0`), running `python3 -m netpanel.ap run <radio>`: hostapd, the `br-ap` bridge, client bookkeeping |
+| `netpanel-relay.service` | `python3 -m netpanel.ap relay`: DHCP relay, proxy ARP on the uplink and towards the clients |
+
+The panel also reports `morse-halow.service` and `intel5300-wifi.service` (safe to restart, after a
+plain confirmation), `NetworkManager.service` (dangerous: the unit name must be typed on the page)
+and `rtk-base.service` (not restarted from here — the RTK base tab manages it, because starting it
+opens the receiver's port).
+
+## Tests
+
+Run from the repository root (this is the CI step):
+
+```bash
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 149 tests
+```
+
+On the board, from inside the panel directory, the same suite runs as
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+The tests substitute every external program and the backend through fakes in `tests/fakes.py`;
+`tests/devserver.py` serves the real handlers over fixture data for browser work. `tests/fixtures/`
+holds captures from the board (`hostapd_cli_s1g`, `iw station dump`, Morse statistics and counters,
+the LC29H(BS) MSM7 stream).
+
+## Lint
+
+`panels/netpanel/ruff.toml` sets this directory's policy: Python 3.10, 120 columns, the repository's
+rule set (`E`, `F`, `I`, `UP`, `B`), and no `ruff format` (the source is not formatter-normalised).
+
+## What it does not do
+
+It never controls the mower: no motion, blade or mission route exists in this panel. Driving stays in
+the operator dashboard on the Pi 5.

@@ -1,0 +1,29 @@
+# Libre Alta NPU evidence, captured 2026-12-07T09:48:01Z
+## uname
+Linux ubuntu-22 6.12.73-g6b2d05eda916 #1 SMP PREEMPT_DYNAMIC Tue Feb 17 16:14:53 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+## device tree
+npu@ff100000 status: okay
+overlay lawnberry-npu: applied
+## kernel
+etnaviv etnaviv: bound ff100000.npu (ops gpu_ops [etnaviv])
+etnaviv-gpu ff100000.npu: model: GC8000, revision: 7120
+etnaviv-gpu ff100000.npu: etnaviv has been instantiated on a NPU, for which the UAPI is still experimental
+[drm] Initialized etnaviv 1.4.0 for etnaviv on minor 3
+## nodes
+crw-rw---- 1 root video  226,   3 Dec  7 08:53 /dev/dri/card3
+crw-rw---- 1 root render 226, 129 Dec  7 08:53 /dev/dri/renderD129
+## root packages
+libc6 2.36-9+deb12u14
+mesa-teflon-delegate 25.0.7-2~bpo12+1
+python3 3.11.2-1+b1
+python3-numpy 1:1.24.2-1+deb12u1
+python3-pil 9.4.0-1.1+deb12u1
+tflite-runtime 2.14.0
+## models
+dc183f003fc753c4c43fae6fdf7f387559449573f13fa32e517fb7453fd380f1  /opt/lawnberry-npu/models/coco_labels.txt
+32c486140391eb4dc43fca7113ad392be632dc5366687f2731f73d740678693f  /opt/lawnberry-npu/models/ssdlite_mobiledet_coco_qat_postprocess.tflite
+## host
+Ubuntu 22.04.5 LTS
+libgl1-mesa-dri 23.2.1-1ubuntu3.1~22.04.4
+## halow
+halow0 associated to orangepi4pro-halow0 at -25 dBm, 916 MHz (/run/halow-client/state.json)

@@ -229,34 +229,6 @@ describe('Tractor Store', () => {
     })
   })
 
-  describe('starter replies', () => {
-    it('merges an ok reply (cranking state, crank id, end reason, engine) into local state', () => {
-      const { store } = createStoreWithWs()
-      store.state = makeState({ authorized: true }) as any
-
-      store.applyStarterReply({
-        status: 'ok',
-        cranking: false,
-        crank_id: 3,
-        crank_elapsed_s: 0,
-        crank_end_reason: 'released',
-        engine: 'running',
-      })
-
-      expect(store.state?.cranking).toBe(false)
-      expect(store.state?.crank_id).toBe(3)
-      expect(store.state?.crank_end_reason).toBe('released')
-      expect(store.state?.engine).toBe('running')
-    })
-
-    it('does not touch state on a refusal', () => {
-      const { store } = createStoreWithWs()
-      store.state = makeState({ engine: 'off' }) as any
-      store.applyStarterReply({ status: 'rejected', reason: 'starter resting (3.0 s left)', engine: 'running' })
-      expect(store.state?.engine).toBe('off')
-    })
-  })
-
   describe('cleanup', () => {
     it('unsubscribes from WebSocket on cleanup', () => {
       const { store, wsEntry } = createStoreWithWs()

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11) runs on a Raspberry Pi 5 + Hailo 8L, driving real hardware on a Toro TimeCutter 77603 zero-turn (RTK GPS, stereo/Pi cameras, ToF sensors, IMU, PCA9685 lever and throttle servos, PTO and starter relays), with a Libre Alta as backup controller. A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
+LawnBerry Pi v3 — an autonomous lawn mower. A **FastAPI backend** (Python 3.11 or 3.12; the Pi runs 3.12) runs on a Raspberry Pi 5 + Hailo-8L, driving real hardware on a Toro TimeCutter 77603 zero-turn (RTK GPS, stereo/Pi cameras, ToF sensors, PCA9685 lever and throttle servos, PTO and engine-kill relays; there is no starter, software cannot crank the engine), with a Libre Alta as backup controller. The IMU is the Sense HAT on the Alta, streamed to the Pi over the direct Ethernet link. A **Vue 3 + TypeScript frontend** serves the operator dashboard. AI/VLA model *training* lives separately on an NVIDIA Thor server; the Pi only runs INT8 inference. Deployed on the Pi under `/apps/lawnberry-pi` via systemd.
 
 ## Commands
 
@@ -28,8 +28,8 @@ SIM_MODE=1 pytest tests/contract        # contract tests (one per API/sensor)
 # Lint / format (line-length 100; ruff selects E,F,I,UP,B)
 # CI runs both and fails on either. Never use black — it disagrees with
 # ruff format on some constructs, so black-formatted code fails CI.
-ruff check .          # add --fix to autofix
-ruff format .         # CI: ruff format --check .
+uvx ruff@0.15.19 check .     # add --fix to autofix (CI pins this version; uv sync does not install ruff)
+uvx ruff@0.15.19 format .    # CI: format --check .
 
 # Frontend (from frontend/)
 npm install
@@ -38,7 +38,7 @@ npm run build         # vue-tsc type-check + vite build
 npm run test          # vitest
 npm run test:e2e      # playwright (builds first)
 npm run lint          # eslint --fix
-npm run type-check    # vue-tsc --noEmit
+npm run type-check    # vue-tsc --build --force
 ```
 
 `SIM_MODE=1` is the single most important env var for development: it makes services use simulated sensors/actuators and skips hardware I/O (GPIO XSHUT addressing, I2C/serial probes). CI and any off-Pi work must set it. On the Pi, systemd sets `SIM_MODE=0`.
@@ -48,20 +48,20 @@ npm run type-check    # vue-tsc --noEmit
 **Backend (`backend/src/`)** is a layered FastAPI app assembled in `main.py`:
 - `api/` + `api/routers/` — HTTP/WebSocket route modules, each mounted in `main.py`. `rest.py` is a legacy monolith (carved-out ruff ignores in `pyproject.toml`); newer endpoints live in `rest_v1.py` and `api/routers/`.
 - `services/` — the domain layer; one long-lived service object per concern (tractor actuation and interlocks, controller link, sensors, navigation, missions, the websocket hub, camera, NTRIP, ACME/TLS, weather). Most are reached through `get_<thing>_service()` accessor functions, not direct construction.
-- `drivers/` — thin hardware abstractions (`drivers/actuators/pca9685_driver.py` and `drivers/actuators/tractor_actuators.py` for the lever and throttle servos and the starter/PTO relays, `drivers/sensors/*`, `drivers/ai/hailo_driver.py`). The push-mower drivers (RoboHAT, IBT-4, ultrasonic) are deleted. Hardware libs are **imported lazily inside functions** so the package stays importable (and testable) without Pi hardware.
+- `drivers/` — thin hardware abstractions (`drivers/actuators/pca9685_driver.py` and `drivers/actuators/tractor_actuators.py` for the lever and throttle servos and the PTO and engine-kill relays, `drivers/sensors/*` including the IMU driver whose `remote-udp` source reads the Alta's stream, `drivers/ai/hailo_driver.py`). The push-mower drivers (RoboHAT, IBT-4, ultrasonic) are deleted. Hardware libs are **imported lazily inside functions** so the package stays importable (and testable) without Pi hardware.
 - `nav/` — pure-ish navigation algorithms (coverage patterns/planner, geofence validator, path planner, obstacle avoidance, odometry, GPS degradation). These are the most unit-testable modules.
-- `safety/` — independent safety chain: E-stop handler, watchdog, interlock/motor-authorization validators, `safety_monitor`. `validate_on_start()` runs at boot. Treat changes here as high-risk.
-  - **One E-stop latch**, owned by `safety/estop_handler.py`: every stop entry point latches it, the tractor service refuses lever, throttle, blade-on and starter commands while it is set, running missions are parked as paused, and it persists across a backend restart until an explicit operator clear. There is no hardware watchdog or physical E-stop behind it. Covered by SIM tests only; not validated on the mower.
+- `safety/` — independent safety chain: E-stop handler, watchdog, motor-authorization validator, `safety_monitor`, the tractor safety monitor (tilt cutoff and IMU-loss stop) and the live battery/temperature triggers. `validate_on_start()` runs at boot. Treat changes here as high-risk.
+  - **One E-stop latch**, owned by `safety/estop_handler.py`: every stop entry point latches it, the tractor service refuses lever, throttle and blade-on commands while it is set, running missions are parked as paused, and it persists across a backend restart until an explicit operator clear. There is no hardware watchdog or physical E-stop behind it. Covered by SIM tests only; not validated on the mower.
 - `core/` — config loading (`config_loader.py` reads `config/hardware.yaml` + `config/limits.yaml` into `app.state` at lifespan startup), message bus/IPC, persistence, secrets, logging/observability, env validation.
 - `middleware/` — security, API-key auth, rate limiting, input validation, sanitization, correlation IDs — all registered in `main.py`.
 - `cli/` — operator/maintenance entrypoints (safety, sensors, control, secrets, ACME renew, remote-access daemon).
 
 **Config layering**: `config/*.yaml` + `config/*.json` (hardware, limits, logging, default, nginx) loaded at startup; secrets via `config/secrets.json` and `.env` (loaded early in `main.py` for `NTRIP_*` etc.). `LAWNBERRY_CONFIG_DIR`/`_LOG_DIR`/`_DATA_DIR` override locations on-device. `config/tractor.yaml` (read by the tractor service) ships with `enabled: false`, which makes the tractor command routes answer 503.
-- `config/controllers.yaml` configures the Pi 5 / Libre Alta heartbeat (`services/controller_link_service.py`). It ships with role, addresses, transport and port unset, so the link reports `not_configured` and opens no socket; the service is observe-only and takes no action on a lost peer. Not validated between two real controllers.
+- `config/controllers.yaml` configures the Pi 5 / Libre Alta heartbeat (`services/controller_link_service.py`). It ships with role, addresses, transport and port unset, so the link reports `not_configured` and opens no socket unless the `LAWNBERRY_CONTROLLER_*` variables and the shared key are set (the deployed Pi sets them in its `.env`). The service is observe-only and takes no action on a lost peer. It has been run between the two boards on the bench over the direct Ethernet link, not on the mower.
 
 **Frontend (`frontend/`)** — Vue 3 Composition API + Pinia + vue-router, Vite build, one shared native WebSocket + axios to the backend, Leaflet/Google maps for the mission planner. `server.mjs` is an Express static/proxy server used in production.
 
-**Deployment** — `systemd/` units run the stack on the Pi (`lawnberry-backend`, `-frontend`, `-camera`, `-sensors`, `-database`, plus ACME/cert/backup timers). Per the constitution (`docs/constitution.md`, `.specify/memory/constitution.md`): camera-stream.service exclusively owns the camera (others consume via IPC); Coral/edgetpu deps are banned from the main env and isolated in a separate venv.
+**Deployment** — `systemd/` units run the stack on the Pi (`lawnberry-backend`, `-frontend`, `-camera`, `-database`, plus ACME/cert/backup timers); the Alta runs `lawnberry-imu` and `lawnberry-controller-agent`. Per the constitution (`docs/constitution.md`, `.specify/memory/constitution.md`): camera-stream.service exclusively owns the camera (others consume via IPC); Coral/edgetpu deps are banned from the main env and isolated in a separate venv.
 
 ## Conventions
 

@@ -76,6 +76,18 @@ def _dispatch(listeners: list[MissionListener], event: MissionEvent) -> None:
 
 
 AI_DRIVER = "ai"  # what ``MissionService.driver()`` answers while the AI loop drives
+HOME_DRIVER = "return_home"  # ... and while a return to base drives (ruling R7)
+
+
+def driver_label(driver: str) -> str:
+    """How an operator message names what ``MissionService.driver()`` answered."""
+    if driver == AI_DRIVER:
+        return "the AI drive loop"
+    if driver == HOME_DRIVER:
+        return "the return to base"
+    return f"mission {driver}"
+
+
 REVOKED_DETAIL = "Paused: the tractor's authorisation was revoked. Authorise it, then resume."
 
 
@@ -151,7 +163,10 @@ class MissionService:
         for mission_id, task in self.mission_tasks.items():
             if not task.done():
                 return mission_id
-        return AI_DRIVER if self.nav_service.ai_driving() else None
+        if self.nav_service.ai_driving():
+            return AI_DRIVER
+        returning = getattr(self.nav_service, "returning_home", None)
+        return HOME_DRIVER if returning is not None and returning() else None
 
     def _drive_refusal(self, mission: Mission, index: int, verb: str) -> MissionRefused | None:
         """Why the mission may not drive from waypoint ``index`` now; None when it may.
@@ -175,7 +190,7 @@ class MissionService:
             )
             return MissionRefused(MissionReason.INVALID_STATE, detail)
         if active is not None:
-            what = "the AI drive loop" if active == AI_DRIVER else f"mission {active}"
+            what = driver_label(active)
             return MissionRefused(
                 MissionReason.ANOTHER_MISSION_ACTIVE,
                 f"Cannot {verb}: {what} is active - stop it first.",
@@ -186,13 +201,76 @@ class MissionService:
         engine = self.nav_service.engine_blocker()
         if engine:
             return MissionRefused(MissionReason.ENGINE_NOT_RUNNING, f"Cannot {verb}: {engine}.")
+        battery = self._battery_blocker()
+        if battery:
+            return MissionRefused(MissionReason.LOW_BATTERY, f"Cannot {verb}: {battery}.")
+        weather = self._weather_blocker()
+        if weather:
+            return MissionRefused(MissionReason.WEATHER, f"Cannot {verb}: {weather}.")
         missing = self.nav_service.fix_blocker()
         if missing:
             return MissionRefused(missing[0], f"Cannot {verb}: {missing[1]}.")
         blocker = self.nav_service.mission_path_blocker(mission, index)
         if blocker:
             return MissionRefused(MissionReason.GEOFENCE, f"Cannot {verb}: {blocker}.")
+        # Last, so the operator attests once everything else is ready: it lapses in 60 s (R17).
+        unattested = self.nav_service.attestation_blocker()
+        if unattested:
+            return MissionRefused(
+                MissionReason.ATTESTATION_REQUIRED, f"Cannot {verb}: {unattested}."
+            )
         return None
+
+    def _take_attestation(self, mission_id: str) -> None:
+        """The start takes the operator's attestation (R17); the run holds it until its task
+        ends. Right after ``_launch``, with no ``await`` since ``_drive_refusal`` passed."""
+        task = self.mission_tasks[mission_id]
+        self.nav_service.claim_attestation(
+            "mission", lambda: not task.done(), mission_id=mission_id, source="mission"
+        )
+
+    @staticmethod
+    def _battery_blocker() -> str | None:
+        """Why a flat battery forbids a start; None when no battery interlock is in force."""
+        from ..models.safety_interlock import InterlockState, InterlockType
+        from ..safety.safety_triggers import get_safety_trigger_manager
+
+        for interlock in get_safety_trigger_manager().list_active():
+            if (
+                interlock.interlock_type is InterlockType.LOW_BATTERY
+                and interlock.state is InterlockState.ACTIVE
+            ):
+                volts = interlock.trigger_value
+                return f"battery is low ({volts:.1f} V)" if volts is not None else "battery is low"
+        return None
+
+    @staticmethod
+    def _weather_blocker() -> str | None:
+        """Rain or wind past the planning advice forbids a start; None otherwise.
+
+        ``insufficient-data`` is not a refusal: the mower has no rain or wind source yet, and a
+        missing forecast is not a reason to strand it.
+        """
+        from .weather_service import weather_service
+        from .websocket_hub import websocket_hub
+
+        try:
+            manager = getattr(websocket_hub, "_sensor_manager", None)
+            reading = getattr(getattr(manager, "environmental", None), "last_reading", None)
+            current = {
+                "temperature_c": getattr(reading, "temperature", None),
+                "humidity_percent": getattr(reading, "humidity", None),
+                # No source supplies these yet; the advice reads them when one does.
+                "precipitation_mm": getattr(reading, "precipitation_mm", None),
+                "wind_speed_ms": getattr(reading, "wind_speed_ms", None),
+            }
+            advice = weather_service.get_planning_advice(current)
+        except Exception:
+            logger.exception("weather planning advice failed")
+            return None
+        if advice.get("advice") != "no-mow":
+            return None
+        return "weather does not allow mowing now (" + ", ".join(advice.get("reasons") or []) + ")"
 
     async def start_mission(self, mission_id: str):
         if mission_id not in self.missions:
@@ -206,6 +284,7 @@ class MissionService:
             mission_id=mission.id, status="running", current_waypoint_index=0
         )
         self._launch(mission)
+        self._take_attestation(mission.id)
         self._notify("started", mission.id)
 
     def _launch(self, mission: Mission, **resume: object) -> None:
@@ -329,6 +408,7 @@ class MissionService:
 
         # Continue at the saved waypoint, blade off until the mower is back on it.
         self._launch(mission, start_index=resume_index, blade_off_until_start=True)
+        self._take_attestation(mission_id)
         self._notify("resumed", mission_id)
 
     def _save_waypoint(self, status: MissionStatus) -> None:

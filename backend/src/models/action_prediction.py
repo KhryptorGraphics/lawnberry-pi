@@ -30,7 +30,6 @@ class ControlMode(StrEnum):
 
     MANUAL = "manual"
     AI_AUTONOMOUS = "ai_autonomous"
-    AI_ASSISTED = "ai_assisted"
     WAYPOINT = "waypoint"
     EMERGENCY_STOP = "emergency_stop"
 

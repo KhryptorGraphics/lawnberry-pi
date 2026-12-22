@@ -26,10 +26,9 @@ This guide provides an overview of the LawnBerryPi hardware components and their
                                       ▼  two lever servos push/pull the OEM drive levers
 
     I2C (3.3V):  VL53L0X ToF 0x29 / 0x30, BME280 0x76, INA3221 0x40, SSD1306 0x3C,
-                 Pi PCA9685 0x41 (none of these answered on the deployed Pi's bus 1);
-                 Sense HAT: LSM9DS1 IMU 0x6A (magnetometer 0x1C), LPS25H 0x5C, HTS221 0x5F,
-                 LED matrix 0x46. The HAT's overlay turns I2C1 on, but GPIO3 (SCL1) is the
-                 HaLow card's WAKE line (tractor-platform.md items 17 and 18)
+                 Pi PCA9685 0x41, all on the Pi's software bus 3 (GPIO22 SDA, GPIO23 SCL;
+                 nothing connected yet; deployment-guide.md "Software I2C bus"). The Sense HAT
+                 (LSM9DS1 IMU 0x6A, 0x1C, 0x5C, 0x5F, 0x46) is on the Libre Alta's bus 1
     Serial/UART: LC29H-DA GPS /dev/ttyAMA0; BNO085 IMU (alternative, not fitted) /dev/ttyAMA4
     Camera:      Pi Camera (CSI), ELP stereo camera (USB)
     Relays:      starter (press-and-hold), blade PTO permission (see tractor-platform.md, C1)
@@ -262,9 +261,10 @@ covered only by the peer controller's heartbeat. Nothing has been built or valid
 - Automatic reconnection and fallback
 - Range: 100+ meters from access point
 
-**Wi-Fi HaLow**: the Pi 5 and the Libre Alta each have their own HaLow link to an access point. Both are
-on the Pi Zero access point today; a second access point on a different channel is planned so each
-controller has its own.
+**Wi-Fi HaLow**: the Orange Pi 4 Pro is the HaLow access point (SSID `orangepi4pro-halow0`,
+`192.168.1.61`, bridged into the house LAN). The Pi 5 and the Libre Alta are its two stations and
+each report their own link. The Pi Zero 2 W access point is retired. The Pi 5 and the Alta are also
+joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30).
 
 ### Wired Interfaces
 **Available Ports**:
@@ -408,10 +408,15 @@ The settings service provides profile-based configuration management:
 - Frame rate: Up to 60fps
 
 **Key Responsibilities**:
-- Stereo depth computation
-- Obstacle distance estimation
-- 3D scene understanding
+- Left eye feeds the Hailo detector (`docs/ai-architecture.md`)
+- Relative depth view for the operator: a colourised disparity map of the unrectified eyes
+  (`docs/stereo-depth.md`). It is not metric: there is no calibration, so no obstacle distance
+  is produced from it
 - Training data collection
+
+**Picture controls**: the camera keeps its UVC gain, gamma, sharpness and exposure settings until it
+loses power. `camera.stereo.controls` in `config/hardware.yaml` is written to it each time the camera
+service opens it, so the picture does not inherit an earlier session's extremes.
 
 ### Pi Camera 2 (IMX219)
 **Function**: High-resolution RGB imaging for lawn analysis

@@ -92,13 +92,15 @@ def _rearm(cfg: AgentConfig) -> int:
 
 
 def _run(cfg: AgentConfig, key: bytes) -> int:
-    try:
-        os.makedirs(cfg.status_dir, exist_ok=True)
-        if not os.access(cfg.status_dir, os.W_OK):
-            raise PermissionError(13, "not writable")
-    except OSError as exc:
-        print(f"Cannot use status_dir {cfg.status_dir}: {exc.strerror or exc}", file=sys.stderr)
-        return 2
+    # Both directories exist before the agent starts: it reads the latch while it is built.
+    for name, path in (("status_dir", cfg.status_dir), ("state_dir", cfg.state_dir)):
+        try:
+            os.makedirs(path, exist_ok=True)
+            if not os.access(path, os.W_OK):
+                raise PermissionError(13, "not writable")
+        except OSError as exc:
+            print(f"Cannot use {name} {path}: {exc.strerror or exc}", file=sys.stderr)
+            return 2
     stop = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())

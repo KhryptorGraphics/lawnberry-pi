@@ -91,7 +91,13 @@ async def _ai_run(monkeypatch) -> tuple[NavigationService, _Tractor]:
     nav.blade_reengage_delay_s = 0.0  # the blade's wait for motion is tested elsewhere
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=40.0, longitude=-83.0, accuracy=0.02, rtk_status="RTK_FIXED"),
+            gps=GpsReading(
+                latitude=40.0,
+                longitude=-83.0,
+                accuracy=0.02,
+                rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
+            ),
             imu=ImuReading(yaw=0.0),
         )
     )

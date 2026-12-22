@@ -66,6 +66,13 @@ class _Tractor:
         self.emergency_stops += 1
         return {"status": "emergency_stop"}
 
+    # The operator's attestation (R17) is the tractor's gate: test_tractor_attestation.py.
+    def attestation_blocker(self, continue_use=None):
+        return None
+
+    def claim_attestation(self, use, alive, **_kw):
+        return None
+
 
 def _wire(monkeypatch, tractor, *, mission_service=None, rings=(YARD,)):
     def no_mission_service():

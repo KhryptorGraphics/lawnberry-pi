@@ -48,13 +48,13 @@ def test_websocket_cadence_control():
     with client.websocket_connect("/api/v2/ws/telemetry") as websocket:
         websocket.receive_json()  # connection established
 
-        # Set cadence to 1Hz
-        websocket.send_json({"type": "set_cadence", "cadence_hz": 1.0})
-
-        # Should receive confirmation
-        data = websocket.receive_json()
-        assert data["event"] == "cadence.updated"
-        assert data["cadence_hz"] == 1.0
+        # The telemetry rate is 5 Hz at minimum and 10 Hz at most (R1): a request outside that
+        # range is confirmed at the nearest limit, never honoured.
+        for asked, granted in ((1.0, 5.0), (7.5, 7.5), (50.0, 10.0)):
+            websocket.send_json({"type": "set_cadence", "cadence_hz": asked})
+            data = websocket.receive_json()
+            assert data["event"] == "cadence.updated"
+            assert data["cadence_hz"] == granted
 
 
 def test_websocket_ping_pong():

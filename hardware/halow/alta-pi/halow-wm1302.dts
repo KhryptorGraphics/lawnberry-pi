@@ -1,0 +1,83 @@
+// Seeed WM1302 Pi HAT carrying a Wio-WM6108 card (Quectel FGH100M-H, Morse Micro MM6108)
+// on the Libre Computer Alta (AML-A311D-CC) 40-pin header, MM6108 on spicc1.
+//
+// Card wiring (WM1302 Pi HAT v1.0 + Wio-WM6108 V30 schematics; same HAT as the Orange Pi AP),
+// Raspberry Pi pin -> Alta pad (libretech-wiring-tool aml-a311d-cc/gpio.map):
+//   19 SPI_MOSI -> GPIOH_4   21 SPI_MISO -> GPIOH_5   23 SPI_SCK -> GPIOH_7
+//   24 SPI_CS (CE0)           -> GPIOH_6 (spicc1 native SS0)
+//   29 MOD_INT (SPI IRQ)      -> GPIOA_1  (gpio 50, periphs bank, meson gpio-irqchip capable)
+//   11 PERST_N (RESET_N)      -> GPIOAO_7 (gpio_ao 7)
+//   16/18 WAKE/BUSY: R10/R17 DNP on the card, not connected: no power-gpios (no powersave).
+//
+// Shares the header with a Raspberry Pi Sense HAT (v1): I2C on pins 3/5 (Alta I2C_AO, enable
+// with `ldto enable i2c-ao`), ID EEPROM on 27/28, LSM9DS1 INT on 16/18 (outputs), and the
+// ATtiny88's ISP lines on the same SPI0 nets (MOSI/MISO/SCK, CE0 -> PB2/SS, pin 22 -> AVR
+// RESET_N with a pull-up). So pin 22 must NOT be driven low, and pins 3/5/7 are left alone
+// (no WAKE/TRST hogs: those were for the former Heltec HT-HC01P HAT and held SCL high).
+//
+// Rebuild: dtc -@ -I dts -O dtb -o halow-wm1302.dtbo halow-wm1302.dts
+// Applied once per boot by halow-overlay.service (configfs overlay "halow").
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "libre-computer,aml-a311d-cc", "libretech,aml-a311d-cc";
+
+	fragment@0 {
+		target-path = "/aliases";
+		__overlay__ {
+			spi1 = "/soc/bus@ffd00000/spi@15000";
+		};
+	};
+
+	fragment@1 {
+		target = <&spicc1>;
+		__overlay__ {
+			/* Alta's spi-meson-spicc-fast controller driver (holds native CS for a whole transfer). */
+			compatible = "alta,meson-g12a-spicc-fast";
+			status = "okay";
+			pinctrl-0 = <&spicc1_pins &spicc1_ss0_pins>;
+			pinctrl-names = "default";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mm6108: mm6108@0 {
+				compatible = "morse,mm610x-spi";
+				reg = <0>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&halow_irq_pins &halow_reset_pins>;
+				spi-max-frequency = <16000000>;
+				reset-gpios = <&gpio_ao 7 0>;	/* header pin 11, PERST_N */
+				spi-irq-gpios = <&gpio 50 0>;	/* header pin 29, MOD_INT */
+				status = "okay";
+			};
+		};
+	};
+
+	/* Pads default to a pull-down: pull the active-low IRQ and RESET_N up. */
+	fragment@2 {
+		target = <&periphs_pinctrl>;
+		__overlay__ {
+			halow_irq_pins: halow-irq-pins {
+				mux {
+					groups = "GPIOA_1";
+					function = "gpio_periphs";
+					bias-pull-up;
+				};
+			};
+		};
+	};
+
+	fragment@3 {
+		target = <&ao_pinctrl>;
+		__overlay__ {
+			halow_reset_pins: halow-reset-pins {
+				mux {
+					groups = "GPIOAO_7";
+					function = "gpio_aobus";
+					bias-pull-up;
+				};
+			};
+		};
+	};
+};

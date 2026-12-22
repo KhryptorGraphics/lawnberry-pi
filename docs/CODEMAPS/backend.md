@@ -15,7 +15,7 @@ exact path (`middleware/rate_limiting.py`, `SAFE_DIRECTION_PATHS`); `/api/v2/tra
 |---|---|---|
 | /api/v2 | api/rest.py (434 L, legacy) | control/{emergency,emergency-stop}, map/{zones,locations}, docs/*, verification-artifacts |
 | /api/v2 | routers/auth.py | auth/{login,logout,refresh,profile}, control/manual-unlock |
-| /api/v2 | routers/telemetry.py | telemetry/{stream,export,ping}, dashboard/telemetry, **WS** ws/{telemetry,control}, plus HTTP handshake checks on ws/{telemetry,control,settings,notifications} |
+| /api/v2 | routers/telemetry.py | telemetry/{stream,export,ping}, dashboard/telemetry, **WS** ws/telemetry, plus HTTP handshake checks on ws/{telemetry,settings,notifications} |
 | /api/v2 | routers/sensors.py | sensors/{gps,imu,tof,power,environmental}/status, sensors/gps/rtk/diagnostics, sensors/health, dashboard/status, debug/sensors/inject-{tof,tilt} (SIM only) |
 | /api/v2 | routers/maintenance.py | health/{liveness,readiness}, maintenance/imu/calibrate, system/{selftest,timezone} |
 | /api/v2/recording | routers/recording.py | start/stop/pause/resume/status, sessions[/{id}] |
@@ -40,7 +40,8 @@ There are no schedule, GPS-policy or coverage-plan routes.
 | mission_service | 311 | mission lifecycle; start and resume refusals; `halt_for_estop` |
 | tractor_service | 791 | drivers/actuators/{pca9685_driver,tractor_actuators}; interlock list, press-and-hold starter, safing (+ on_change hook → capture) |
 | controller_link_service (+ controller_peer, controller_link_config, controller_link_report) | 419 / 273 / 39 / 194 | UDP heartbeat with the peer controller; observe-only; reads config/controllers.yaml |
-| camera_stream_service | 1313 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload) |
+| camera_stream_service | 2654 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload); owns the stereo camera and its on-demand depth view (`get_stereo_depth`) |
+| stereo_depth | 243 | the colourised disparity map of a stereo pair (OpenCV StereoSGBM, imported lazily); used only by camera_stream_service |
 | ai_inference_service | 608 | drivers/ai/hailo_driver (HailoRT 4.24, hailo8l HEFs) |
 | capture_service + capture_integrity | 470 / 78 | gps/imu/commands/camera JSONL sessions, integrity gate |
 | thor_link_service | 172 | Pi↔Thor UDP protocol (models/thor_link.py); not yet wired into main.py |
@@ -48,7 +49,7 @@ There are no schedule, GPS-policy or coverage-plan routes.
 
 ## Safety (`safety/`, high-risk)
 - **estop_handler**: the ONE E-stop latch (`latch_estop`, `trigger_emergency_stop`, `clear_emergency_stop`, `restore_latch`). Every stop entry point latches it; it halts missions and the AI loop; it is persisted across a restart.
-- watchdog, tractor_safety_monitor (tilt from the IMU reading; started only when the tractor is enabled), safety_triggers (tilt, obstacle, low battery, high temperature; tilt and obstacle hold the clear), safety_monitor, interlock_validator, motor_authorization, safety_validator (`validate_on_start`).
+- watchdog, tractor_safety_monitor (tilt from the IMU reading; started only when the tractor is enabled), safety_triggers (tilt, obstacle, low battery, high temperature; tilt and obstacle hold the clear), safety_monitor, motor_authorization, safety_validator (`validate_on_start`).
 - Off SIM the BNO085 driver returns no reading, so the tilt trigger cannot fire on hardware. The obstacle trigger is called only from the SIM-only debug route `debug/sensors/inject-tof`. The geofence-breach stop in `api/navigation.py` is evaluated only inside the routes `debug/gps/inject`, `debug/geofence` and `nav/waypoints`, and the geofence it tests is set only by `debug/geofence`; no periodic check runs it against the live position. Those two debug routes in `api/navigation.py` have no SIM check (the test for SIM-only injection covers the two in `routers/sensors.py`).
 
 ## Drivers (`drivers/`)

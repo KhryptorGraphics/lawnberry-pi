@@ -64,7 +64,13 @@ def _slow_guard(*, apply_to_manual: bool = False) -> ObstacleGuard:
 async def _feed(nav: NavigationService, lat: float, lon: float) -> None:
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=lat, longitude=lon, accuracy=0.02, rtk_status="RTK_FIXED"),
+            gps=GpsReading(
+                latitude=lat,
+                longitude=lon,
+                accuracy=0.02,
+                rtk_status="RTK_FIXED",
+                correction_age_s=1.0,
+            ),
             imu=ImuReading(yaw=0.0),
         )
     )

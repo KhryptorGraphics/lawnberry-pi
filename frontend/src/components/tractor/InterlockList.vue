@@ -65,7 +65,6 @@ const stateWord = (r: InterlockRow) =>
   r.inactive ? 'Inactive' : r.ok === null ? 'Unknown' : r.ok ? 'Met' : 'Not met'
 
 const BLOCKS_WORDS: Record<Blocks, string> = {
-  start: 'cranking',
   blade: 'engaging the blade',
   drive: 'driving',
   clear: 'clearing the E-stop',

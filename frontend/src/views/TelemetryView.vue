@@ -28,7 +28,14 @@
 
     <p v-if="error" class="error-banner" role="alert">
       {{ error }} The last good readings stay on screen, marked by their age.
-      <button class="btn btn-secondary" type="button" :disabled="isLoading" @click="refresh">Retry</button>
+      <button
+        class="btn btn-secondary"
+        type="button"
+        :disabled="isLoading"
+        @click="refresh"
+      >
+        Retry
+      </button>
     </p>
 
     <div class="metric-grid">
@@ -39,7 +46,12 @@
         :variant="rtkVariant"
         v-bind="cardFreshness('gps')"
       />
-      <MetricWidget label="Satellites" :value="rtkStatus?.satellites ?? '—'" icon="📡" v-bind="cardFreshness('gps')" />
+      <MetricWidget
+        label="Satellites"
+        :value="rtkStatus?.satellites ?? '—'"
+        icon="📡"
+        v-bind="cardFreshness('gps')"
+      />
       <MetricWidget
         label="HDOP"
         :value="hdopDisplay"
@@ -87,6 +99,10 @@
         v-bind="cardFreshness('imu')"
       />
     </div>
+
+    <section class="panel-section">
+      <ImuSourceCard />
+    </section>
 
     <section class="panel-section">
       <h2>RTK / GPS</h2>
@@ -138,6 +154,7 @@ import { useSystemStore } from '@/stores/system'
 import MetricWidget from '@/components/MetricWidget.vue'
 import RtkDiagnosticsPanel from '@/components/RtkDiagnosticsPanel.vue'
 import TiltWarning from '@/components/TiltWarning.vue'
+import ImuSourceCard from '@/components/ImuSourceCard.vue'
 import { useTractorStore } from '@/stores/tractor'
 
 const system = useSystemStore()

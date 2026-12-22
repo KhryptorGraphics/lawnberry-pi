@@ -32,21 +32,21 @@ async def client():
 
 
 async def _get_moving(svc: TractorControlService) -> None:
-    """Engine running, blade on, levers forward, throttle up, starter relay energized."""
+    """Engine running (charging voltage), blade on, levers forward, throttle up."""
     svc.authorize()
-    assert (await svc.start_crank())["status"] == "ok"
-    svc._crank_started_at -= 1.0  # a 1 s crank: a tap would not count as a start
-    assert svc.stop_crank()["engine"] == "running"
+    svc.engine_running_voltage = 13.5
+    svc.engine_running_sustain_s = 0.0
+    svc.note_charging_voltage(14.2)
+    assert svc.state.engine_running
     assert (await svc.engage_blade(True))["status"] == "ok"
     assert (await svc.set_throttle(0.8))["status"] == "ok"
     assert (await svc.set_levers(0.6, 0.6))["status"] == "ok"
-    svc.starter.set(True)
 
 
 def _assert_stopped(svc: TractorControlService) -> None:
     assert svc.left_lever.value == 0.0 and svc.right_lever.value == 0.0
     assert svc.throttle.value == 0.0
-    assert svc.blade_pto.state is False and svc.starter.state is False
+    assert svc.blade_pto.state is False and svc.engine_kill.state is False
     st = svc.get_state()
     assert st.blade_engaged is False and st.authorized is False
     assert st.engine == EngineState.RUNNING  # engine deliberately left running
@@ -69,10 +69,7 @@ async def _assert_commands_refused(client, svc: TractorControlService) -> None:
         ("/api/v2/tractor/right-lever", {"value": 0.5}),
         ("/api/v2/tractor/throttle", {"value": 0.5}),
         ("/api/v2/tractor/blade", {"engaged": True}),
-        ("/api/v2/tractor/starter/start", None),
     ]:
-        if path.endswith("starter/start"):
-            await client.post("/api/v2/tractor/authorize")
         resp = await client.post(path, json=body)
         assert resp.json() == {"status": "rejected", "reason": "emergency stop active"}, path
     cmd = {"left_lever": 0.5, "right_lever": 0.5, "throttle": 0.5, "blade_engaged": True}
@@ -169,14 +166,13 @@ async def test_estop_landing_mid_lever_write_wins(tractor):
 
 
 @pytest.mark.asyncio
-async def test_estop_during_crank_does_not_report_running(tractor):
+async def test_the_estop_drops_the_engine_kill_relay(tractor):
+    """R23/R14: the kill relay is energise-to-run, so a stop dropping it is the safe state."""
     tractor.authorize()
-    assert (await tractor.start_crank())["status"] == "ok"
-    assert tractor.starter.state is True
+    tractor.engine_kill.set(True)  # what an "engine may run" assertion would do
+    assert tractor.engine_kill.state is True
     await tractor.emergency_stop()
-    assert tractor.starter.state is False
-    st = tractor.get_state()
-    assert st.engine == EngineState.OFF and st.crank_end_reason == "emergency_stop"
+    assert tractor.engine_kill.state is False
 
 
 @pytest.mark.asyncio
@@ -192,7 +188,6 @@ async def test_disabled_tractor_refuses_commands_but_accepts_estop_and_status(mo
         ("/api/v2/tractor/right-lever", {"value": 0.5}),
         ("/api/v2/tractor/throttle", {"value": 0.5}),
         ("/api/v2/tractor/blade", {"engaged": True}),
-        ("/api/v2/tractor/starter/start", None),
         (
             "/api/v2/tractor/command",
             {"left_lever": 0.5, "right_lever": 0.5, "throttle": 0.5, "blade_engaged": False},

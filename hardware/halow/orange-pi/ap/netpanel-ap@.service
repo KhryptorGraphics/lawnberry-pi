@@ -1,0 +1,14 @@
+[Unit]
+Description=netpanel access point on %i
+Requires=netpanel-relay.service
+After=netpanel-relay.service NetworkManager.service
+
+[Service]
+WorkingDirectory=/opt/netpanel
+ExecStart=/usr/bin/python3 -m netpanel.ap run %i
+ExecStopPost=/usr/bin/python3 -m netpanel.ap cleanup %i
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

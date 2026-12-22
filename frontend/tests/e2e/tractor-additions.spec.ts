@@ -23,8 +23,7 @@ for (const viewport of [
       await expect(page.getByTestId('interlock-tilt')).toHaveAttribute('data-state', 'inactive')
       await expect(page.getByTestId('interlock-count')).toHaveText('1 INACTIVE')
       await expect(page.getByTestId('tilt-protection')).toHaveText('NOT ACTIVE')
-      await expect(page.getByTestId('fact-engine')).toHaveText('assumed running, no engine sensor')
-      await expect(page.getByTestId('starter-limits')).toContainText('max crank 5.0 s')
+      await expect(page.getByTestId('fact-engine')).toHaveText('assumed running, no engine switch')
       await expect(page.getByTestId('estop-button')).toBeVisible()
     })
 

@@ -33,11 +33,13 @@ from .api.routers import map_imagery as map_imagery_router
 from .api.routers import maps as maps_router
 from .api.routers import planning as planning_router
 from .api.routers import recording as recording_router
+from .api.routers import rtk_base as rtk_base_router
 from .api.routers import schedules as schedules_router
 from .api.routers import sensors as sensors_router
 from .api.routers import settings as settings_router
 from .api.routers import teach as teach_router
 from .api.routers import telemetry as telemetry_router
+from .api.routers import thor as thor_router
 from .api.routers import tractor as tractor_router
 from .api.routers import weather as weather_router
 from .api.safety import router as safety_router
@@ -61,6 +63,7 @@ from .safety.safety_triggers import set_safety_event_handler
 from .safety.safety_validator import validate_on_start
 from .safety.tractor_safety_monitor import (
     TractorSafety,
+    TractorSafetyMonitor,
     fail_tractor_closed,
     start_tractor_safety,
     stop_tractor_safety,
@@ -72,6 +75,7 @@ from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
 from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
 from .services.navigation_service import NavigationService
+from .services.peer_detector_service import get_peer_detector_service
 from .services.teach_quality import sensor_manager_provider
 from .services.teach_service import get_teach_service
 from .services.thor_link_wiring import start_thor_link_for_app, stop_thor_link_for_app
@@ -123,19 +127,27 @@ async def _park_tractor_for_shutdown() -> None:
 def _halow_link_config() -> HaLowLinkConfig:
     """Build the HaLow link monitor's configuration from the environment.
 
-    Every value has a working default, so the monitor runs without any
-    configuration. The environment exists so a deployment can point it at a
-    different AP or interface without a code change.
+    The interface is found by its driver and the timings have defaults, so the monitor runs
+    without any configuration. Three values have **no default**, because each is a fact about
+    one deployment that a guess would get wrong:
 
-    ``HALOW_LOCAL_ADDR`` is the one exception: it has **no default**. It is
-    the address this host holds on the HaLow subnet, and it is specific to
-    the board - a hard-coded one would be wrong on any other board, and
-    adding a duplicate address to a shared /16 creates an ARP conflict
-    while appearing to succeed. When it is unset, address re-application is
-    disabled and the service only reports and recovers the association.
+    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio (192.168.1.61, the
+      Orange Pi 4 Pro, on the mower today). Unset, nothing is probed and the link reads
+      ``unknown`` with "peer not configured": probing an address nobody gave would report a
+      healthy radio as broken, which the retired Pi Zero's 10.41.254.1 default did.
+    - ``HALOW_EXPECTED_SSID``: the access point this station should be on
+      (``orangepi4pro-halow0``). Unset, the SSID is reported but not judged.
+    - ``HALOW_LOCAL_ADDR``: the address this host holds on the HaLow subnet, specific to the
+      board - a hard-coded one would be wrong on any other board, and adding a duplicate
+      address to a shared /16 creates an ARP conflict while appearing to succeed. When it is
+      unset, address re-application is disabled and the service only reports and recovers the
+      association.
+
+    docs/halow-topology.md lists every key.
     """
     iface = os.getenv("HALOW_IFACE") or None
-    peer = os.getenv("HALOW_PEER_ADDR") or "10.41.254.1"
+    peer = os.getenv("HALOW_PEER_ADDR") or None
+    expected_ssid = os.getenv("HALOW_EXPECTED_SSID") or None
     local = os.getenv("HALOW_LOCAL_ADDR") or None
     interval = os.getenv("HALOW_CHECK_INTERVAL_S")
     # Recovery actuates privileged operations (`ip addr add` needs
@@ -147,6 +159,7 @@ def _halow_link_config() -> HaLowLinkConfig:
     return HaLowLinkConfig(
         interface=iface,
         peer_addr=peer,
+        expected_ssid=expected_ssid,
         local_addr=local,
         enable_recovery=enable_recovery,
         check_interval_s=float(interval) if interval else 10.0,
@@ -187,12 +200,18 @@ async def lifespan(app: FastAPI):
                     )
 
                     right_addr = getattr(tc, "right_address", 0x30) or 0x30
+                    bus = int(getattr(tc, "bus", None) or 1)  # the driver's default bus is 1
                     ok = await ensure_pair_addressing(
-                        tc.left_shutdown_gpio, tc.right_shutdown_gpio, right_addr=int(right_addr)
+                        tc.left_shutdown_gpio,
+                        tc.right_shutdown_gpio,
+                        right_addr=int(right_addr),
+                        bus=bus,
                     )
                     _log.info(
-                        "ToF XSHUT pair addressing %s (left_gpio=%s right_gpio=%s right_addr=0x%x)",
+                        "ToF XSHUT pair addressing %s (bus=%d left_gpio=%s right_gpio=%s "
+                        "right_addr=0x%x)",
                         "completed" if ok else "skipped",
+                        bus,
                         tc.left_shutdown_gpio,
                         tc.right_shutdown_gpio,
                         int(right_addr),
@@ -255,6 +274,13 @@ async def lifespan(app: FastAPI):
     try:
         tractor = get_tractor_service()
         tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
+        # R17: blade-on and every autonomous start need the operator's attestation, armed
+        # before the outputs come up; a null distance (N not given) keeps the gate unmet.
+        tractor.arm_attestation(safety_limits.attestation_clear_distance_m)
+        # R4/R19: the engine mark is the charging voltage. Both null until measured, which
+        # means "not calibrated" and refuses blade-on and missions.
+        tractor.engine_running_voltage = safety_limits.engine_running_voltage
+        tractor.engine_running_sustain_s = safety_limits.engine_running_sustain_s or 0.0
         navigation = NavigationService.get_instance()
         navigation.sensor_loss_grace_s = safety_limits.sensor_loss_grace_s
         # Navigation hooks at the tractor's chokepoints (F18/F26): while an autonomous run's
@@ -274,6 +300,17 @@ async def lifespan(app: FastAPI):
                 watchdog_timeout_ms=safety_limits.watchdog_timeout_ms,
                 tilt_threshold_degrees=safety_limits.tilt_threshold_degrees,
             )
+        else:
+            # Tilt protection must not depend on the actuation-platform decision. Run the
+            # monitor without a watchdog: it reports roll/pitch and
+            # tilt_protection_active, and its blade-off path stays guarded by the platform.
+            # Not named `monitor`: the interlock event handler above closes over that name (the
+            # SafetyMonitor), and rebinding it sent every interlock event to this object.
+            tilt_monitor = TractorSafetyMonitor(
+                tractor, None, tilt_threshold_degrees=safety_limits.tilt_threshold_degrees
+            )
+            await tilt_monitor.start()
+            app.state.tractor_safety = TractorSafety(monitor=tilt_monitor)
     except Exception:
         _log.exception("Tractor service initialization failed")
         if tractor is not None and tractor.enabled:
@@ -288,11 +325,25 @@ async def lifespan(app: FastAPI):
         nav = NavigationService.get_instance()
         guard = get_obstacle_guard()  # the one the tractor's limiter holds
         nav.attach_obstacle_guard(guard)
+        # Battery and temperature are raised here too: this loop already has the sensor
+        # manager's readings, and the trigger manager had no live caller (R13).
+        from .safety.live_triggers import LiveSafetyTriggers
+        from .safety.safety_triggers import get_safety_trigger_manager
+
+        app.state.live_safety_triggers = LiveSafetyTriggers(
+            get_safety_trigger_manager(),
+            low_voltage_v=safety_limits.battery_low_voltage,
+            critical_voltage_v=safety_limits.battery_critical_voltage,
+            sustain_s=safety_limits.battery_sustain_s,
+            high_temperature_c=safety_limits.high_temperature_celsius,
+            tractor=tractor,
+        )
         app.state.obstacle_monitor = ObstacleStopMonitor(
             guard,
             lambda: getattr(app.state, "sensor_manager", None),
             hold_handlers=(nav.hold_for_obstacle,),
             autonomy_active=nav.autonomy_active,
+            live_triggers=app.state.live_safety_triggers,
         )
         await app.state.obstacle_monitor.start()
     except Exception:
@@ -301,12 +352,31 @@ async def lifespan(app: FastAPI):
     # the obstacle monitor, which it requires; never raises (a refusal is logged and kept in
     # app.state.thor_link_error, and the mower stays on local control only).
     await start_thor_link_for_app(app)
+    # Thor training uploads (W6): OFF unless THOR_UPLOAD_ENABLED=1. Started here, not at the
+    # first recording stop, so a queue the last run left on disk resumes at boot.
+    if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1":
+        try:
+            from .services.thor_uploader import get_thor_uploader
+
+            uploader = get_thor_uploader()
+            if await uploader.initialize():
+                await uploader.start_processing()
+            else:
+                _log.error("Thor uploader did not initialize; recorded sessions stay on disk")
+        except Exception:
+            _log.exception("Thor uploader start failed")
     # Peer heartbeat between the two controllers. Observe-only, and a no-op
     # until config/controllers.yaml and the shared key are set (never in SIM).
     try:
         await get_controller_link_service().start()
     except Exception:
         _log.exception("Controller link start failed")
+    # Advisory detections of the Alta's NPU, over the same cable (docs/alta-npu-detections.md).
+    # Shown to the operator only; a no-op without the link key and addresses, never in SIM.
+    try:
+        await get_peer_detector_service().start()
+    except Exception:
+        _log.exception("Alta NPU detection receiver start failed")
     # camera-stream.service is the sole camera owner in production (the
     # constitution reserves the camera to it; the backend consumes frames
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
@@ -342,6 +412,13 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown. The Thor link first: nothing that can command motion may outlive the park.
     await stop_thor_link_for_app(app)
+    if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1":
+        try:
+            from .services.thor_uploader import get_thor_uploader
+
+            await get_thor_uploader().shutdown()  # saves the queue for the next boot
+        except Exception:
+            _log.exception("Thor uploader shutdown failed")
     # Park first, while the watchdog is still being fed: stopping the
     # monitor first would let the watchdog time out and latch across the restart.
     await _park_tractor_for_shutdown()
@@ -378,6 +455,10 @@ async def lifespan(app: FastAPI):
         await get_controller_link_service().stop()
     except Exception:
         _log.exception("Controller link stop failed")
+    try:
+        await get_peer_detector_service().stop()
+    except Exception:
+        _log.exception("Alta NPU detection receiver stop failed")
     if is_simulation_mode():
         try:
             await camera_service.shutdown()
@@ -421,6 +502,7 @@ app.include_router(maintenance_router.router, prefix="/api/v2")
 app.include_router(recording_router.router, prefix="/api/v2/recording", tags=["recording"])
 app.include_router(camera_router.router, prefix="/api/v2/camera", tags=["camera"])
 app.include_router(ai_control_router.router, prefix="/api/v2/ai", tags=["ai"])
+app.include_router(thor_router.router, prefix="/api/v2/thor", tags=["thor"])
 app.include_router(maps_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(map_imagery_router.router, prefix="/api/v2", tags=["maps"])
 app.include_router(autonomy_router.router, prefix="/api/v2", tags=["autonomy"])
@@ -428,6 +510,7 @@ app.include_router(tractor_router.router, prefix="/api/v2", tags=["tractor"])
 app.include_router(controllers_router.router, prefix="/api/v2", tags=["controllers"])
 app.include_router(capture_router.router, prefix="/api/v2", tags=["capture"])
 app.include_router(halow_router.router, prefix="/api/v2", tags=["halow"])
+app.include_router(rtk_base_router.router, prefix="/api/v2", tags=["rtk"])
 app.include_router(settings_router.router, prefix="/api/v2", tags=["settings"])
 app.include_router(teach_router.router, prefix="/api/v2", tags=["teach"])
 app.include_router(weather_router.router, prefix="/api/v2", tags=["weather"])

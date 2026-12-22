@@ -59,3 +59,19 @@ export interface RtkDiagnosticsResponse {
   gps: RtkGpsBlock
   hardware: RtkHardwareBlock
 }
+
+// Ground truth: backend/src/api/routers/rtk_base.py rtk_base_status()
+// (GET /api/v2/rtk/base). A one-shot read of the project's own base station stream (raw RTCM3 on
+// TCP 5017). Without RTK_BASE_ADDR in the backend's environment nothing is probed: `configured`
+// is false and the rest is null, false or empty.
+export interface RtkBaseStatus {
+  configured: boolean
+  address: string | null
+  port: number | null
+  // At least one RTCM3 frame with a valid checksum arrived during the probe. It does not say
+  // that any observation message holds a satellite.
+  reachable: boolean
+  rtcm_age_s: number | null
+  // The sorted unique RTCM3 message numbers among those frames.
+  message_types: number[]
+}

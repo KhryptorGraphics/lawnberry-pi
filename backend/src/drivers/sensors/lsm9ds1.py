@@ -17,6 +17,10 @@ direction of "up" in the sensor's own axes and a yaw relative to where it starte
   is learned whenever the board is still for a whole window. Until it is known there is no
   yaw, and gravity is weighted more heavily to bound the tilt error.
 
+A gap of more than ``max_gap_s`` between two samples starts the filter again: the offset is
+learned anew and the yaw counts from a new zero. ``restarts`` counts these; whoever reads the
+yaw must take each restart as a new reference (``bno085_driver`` does).
+
 Limits, none of them measured on the mower: an offset is first learned from any window that
 looks still, so a smooth steady rotation during that one window would be learned as offset;
 the thresholds below come from the datasheet and a bench reading, not from a running engine.
@@ -117,6 +121,7 @@ class TiltFilter:
         self.rest_rate_dps = rest_rate_dps
         self.max_gap_s = max_gap_s
         self.accel_rejected = 0
+        self.restarts = 0  # gaps that started the filter again; each gives the yaw a new zero
         self.reset()
 
     def reset(self) -> None:
@@ -147,7 +152,8 @@ class TiltFilter:
 
     @property
     def yaw_deg(self) -> float | None:
-        """Degrees turned about the vertical since the offset was learned; None before."""
+        """Degrees turned about the vertical since the offset was learned after the last
+        restart (see ``restarts``); None before."""
         return self._yaw if self._bias is not None else None
 
     # ------------------------------ one sample ------------------------------
@@ -155,6 +161,7 @@ class TiltFilter:
     def update(self, gyro_dps: Vec, accel_g: Vec, dt: float) -> None:
         if dt > self.max_gap_s:
             self.reset()  # the board may have moved while nobody looked
+            self.restarts += 1
             dt = 0.0
         dt = max(dt, 0.0)
         if self._accel is None:

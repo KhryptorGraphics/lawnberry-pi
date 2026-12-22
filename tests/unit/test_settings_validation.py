@@ -273,7 +273,13 @@ def test_schema_verdicts_for_known_readers(client):
     assert by_key["security"]["level"]["choices"] == sorted(settings_router._SECURITY_LEVELS)
 
 
-def test_the_gps_schema_says_the_age_is_robot_state_last_updated(client):
+def test_the_gps_schema_says_the_policy_is_the_mission_fix_gate(client):
     groups = client.get(f"{ROOT}/schema").json()["groups"]
-    age = next(f for f in groups["gps_policy"]["fields"] if f["key"] == "max_fix_age_s")
-    assert "RobotState.last_updated" in age["applies_detail"]
+    fields = {f["key"]: f["applies_detail"] for f in groups["gps_policy"]["fields"]}
+    for detail in fields.values():
+        # The gate's reader first, and what applies while the policy is off or never saved.
+        assert "mission fix gate" in detail and "nav/fix_limits.py" in detail
+        assert "position_max_accuracy_m, sensor_loss_grace_s" in detail
+    # The age is the hold before the pause in the gate; only the monitor reads RobotState's age.
+    assert "holds the levers at neutral before the mission pauses" in fields["max_fix_age_s"]
+    assert "RobotState.last_updated" in fields["max_fix_age_s"]

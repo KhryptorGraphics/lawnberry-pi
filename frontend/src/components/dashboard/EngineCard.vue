@@ -14,7 +14,7 @@
         compact
         kind="not-fitted"
         what="Engine-run sensor"
-        reason="No engine sensor: running is assumed from releasing the starter."
+        reason="No engine-run switch: the mark is inferred from the INA3221 charging voltage."
         action="Look at the mower: the engine may have stalled."
         data-testid="engine-card-note"
       />
@@ -50,7 +50,7 @@ const props = defineProps<{
 const badgeClass = computed(() =>
   props.emergencyStopActive ? 'badge-estop' : props.engine === 'running' ? 'badge-on' : 'badge-off'
 )
-// There is no engine-run sensor: "running" is a mark set by releasing the starter, so the
+// There is no engine-run switch: "running" is a mark inferred from the charging voltage, so the
 // card says assumed, never RUNNING (06-backend-state-additions.md: engine_state).
 const badgeLabel = computed(() => {
   if (props.emergencyStopActive) return 'E-STOP'

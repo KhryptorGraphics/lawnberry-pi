@@ -36,6 +36,7 @@ import math
 import os
 import shutil
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 
 from workshop.classes import CLASSES, NAMES, RECALL_GATE
@@ -207,6 +208,127 @@ def evaluate_gate(
     }
 
 
+RECIPE_SCHEMA = "train-recipe/1"
+RECEIPT_SCHEMA = "train-complete/1"
+
+
+def _jsonable(value):
+    """Plain JSON for the recipe: Paths (also inside ``--real`` lists) become strings."""
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, list | tuple):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    return value
+
+
+def _sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def staged_digest(ds_dir: Path) -> str:
+    """A digest of the staged files (relative path and size), not their contents."""
+    entries = []
+    for split in ("train", "val"):
+        for sub in ("images", "labels"):
+            folder = ds_dir / sub / split
+            if not folder.is_dir():
+                continue
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    entries.append(f"{path.relative_to(ds_dir)}\0{path.stat().st_size}")
+    return hashlib.sha256("\n".join(sorted(entries)).encode()).hexdigest()
+
+
+def results_epochs(run_dir: Path) -> int:
+    """The last epoch number in ``results.csv``; -1 when nothing completed."""
+    path = run_dir / "results.csv"
+    if not path.is_file():
+        return -1
+    rows = path.read_text(encoding="utf-8").strip().splitlines()
+    if len(rows) < 2:
+        return -1
+    try:
+        return int(float(rows[-1].split(",", 1)[0]))
+    except (ValueError, IndexError):
+        return -1
+
+
+def _patience(a) -> int:
+    """``--patience`` when given, else the recipe this trainer has always used."""
+    return a.patience if a.patience is not None else (0 if a.epochs <= 3 else 50)
+
+
+def recipe_mismatch(recipe: Mapping, a, run_dir: Path, patience: int) -> list[str]:
+    """Why a ``--resume`` does not describe this run; empty when it does."""
+    problems = []
+    if recipe.get("tag") != a.tag:
+        problems.append(f"tag {recipe.get('tag')!r} != {a.tag!r}")
+    if recipe.get("target") != str(run_dir):
+        problems.append(f"target {recipe.get('target')!r} != {run_dir}")
+    for key in ("epochs", "imgsz", "batch", "seed"):
+        if recipe.get(key) != getattr(a, key):
+            problems.append(f"{key} {recipe.get(key)!r} != {getattr(a, key)!r}")
+    if recipe.get("patience") != patience:
+        problems.append(f"patience {recipe.get('patience')!r} != {patience}")
+    return problems
+
+
+def resume_checkpoint(a, run_dir: Path) -> Path:
+    """The run's own ``last.pt``, proven resumable; SystemExit names what is wrong otherwise."""
+    last = run_dir / "weights" / "last.pt"
+    if not last.is_file():
+        raise SystemExit(f"{last} is missing: nothing to resume")
+    import torch
+
+    ckpt = torch.load(last, map_location="cpu", weights_only=False)
+    if not ckpt.get("optimizer"):
+        raise SystemExit(
+            f"{last} carries no optimizer state: a finished or exported checkpoint cannot be "
+            "resumed, and it must not be restarted"
+        )
+    epoch = int(ckpt.get("epoch", -1))
+    if epoch + 1 >= a.epochs:
+        raise SystemExit(
+            f"{last} is at epoch {epoch + 1} of {a.epochs} without a training_complete.json: "
+            "an inconsistent result, not a completed early stop"
+        )
+    # results.csv counts epochs from 1; the checkpoint's ``epoch`` is the 0-based index.
+    done = results_epochs(run_dir)
+    if done > epoch + 1:
+        raise SystemExit(
+            f"results.csv reached epoch {done} but the checkpoint says {epoch + 1}: "
+            "the run state is inconsistent"
+        )
+    return last
+
+
+def write_receipt(run_dir: Path, tag: str, epoch_limit: int) -> dict:
+    """A successful-return receipt; written only after ``model.train`` returned."""
+    final_epoch = results_epochs(run_dir)
+    receipt = {
+        "schema": RECEIPT_SCHEMA,
+        "tag": tag,
+        "target": str(run_dir),
+        "final_epoch": max(final_epoch, 0),
+        "epoch_limit": epoch_limit,
+        "completed": "epoch_limit" if max(final_epoch, 0) >= epoch_limit else "early_stop",
+        "successful_return": True,
+        "created_utc": datetime.now(UTC).isoformat(),
+    }
+    (run_dir / "training_complete.json").write_text(
+        json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+    )
+    return receipt
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -230,10 +352,51 @@ def main() -> None:
     ap.add_argument("--device", default="0", help="torch device within the env")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument(
+        "--patience",
+        type=int,
+        default=None,
+        help="epochs without improvement before early stopping; the default keeps the existing "
+        "recipe (0 for a <=3-epoch recipe, else 50)",
+    )
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue the same tag's incomplete run from its own last.pt; requires the exact "
+        "run_recipe.json and does not re-stage the dataset",
+    )
+    ap.add_argument(
         "--model", default=None, help="yolo26s.pt path (default: ultralytics auto-download)"
     )
     ap.add_argument("--out-root", type=Path, default=LB / "data" / "models")
+    ap.add_argument(
+        "--fraction",
+        type=float,
+        default=1.0,
+        help="fraction of the training set used per epoch; the workshop disk is rotational and "
+        "84k images starve the loader (44%% iowait measured)",
+    )
+    ap.add_argument(
+        "--cache",
+        choices=("none", "ram", "disk"),
+        default="none",
+        help="Ultralytics image cache; 'ram' removes the rotational-disk stall for a large set",
+    )
     ap.add_argument("--link", action="store_true", help="hardlink dataset files instead of copying")
+    ap.add_argument(
+        "--workers",
+        type=int,
+        default=8,
+        help="dataloader worker processes; raise when the loaders, not the step, are the limit",
+    )
+    ap.add_argument(
+        "--compile",
+        choices=("off", "default", "reduce-overhead", "max-autotune"),
+        default="off",
+        help="torch.compile mode for the training step. Measured on the WSL 5080: the step "
+        "burned 0.355 s of host CPU per 0.335 s of wall time (GPU ~28%% busy), so the loop is "
+        "launch-bound and fusing it is what raises utilisation. 'reduce-overhead' adds CUDA "
+        "graphs and is avoided by default because this host has a history of dxg hangs",
+    )
     ap.add_argument(
         "--smoke-sdg-val",
         action="store_true",
@@ -241,17 +404,35 @@ def main() -> None:
         "data exists yet; metrics are NOT a recall gate",
     )
     a = ap.parse_args()
+    patience = _patience(a)
 
     sdg_split = a.smoke_sdg_val and not a.real
-    sources = [(d.resolve(), True) for d in a.real] + [(d.resolve(), sdg_split) for d in a.sdg]
-    if not sources:
-        raise SystemExit("no datasets given (--real/--sdg)")
-    for d, _ in sources:
-        if not (d / "images").is_dir():
-            raise SystemExit(f"{d} has no images/ dir")
+    sources: list[tuple[Path, bool]] = []
+    if not a.resume:
+        sources = [(d.resolve(), True) for d in a.real] + [(d.resolve(), sdg_split) for d in a.sdg]
+        if not sources:
+            raise SystemExit("no datasets given (--real/--sdg)")
+        for d, _ in sources:
+            if not (d / "images").is_dir():
+                raise SystemExit(f"{d} has no images/ dir")
+
+    # An unmounted data root fails as `OSError: [Errno 19] No device` from deep inside
+    # pathlib; say what to do instead.
+    a.out_root = a.out_root.expanduser().resolve()
+    try:
+        a.out_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise SystemExit(
+            f"--out-root {a.out_root} is not writable ({exc}). The default is $LB/data/models and "
+            "LB defaults to ~/nvme2/lawnberrypiserver, which is not mounted on every host: pass "
+            "--out-root or set LB."
+        ) from exc
 
     run_dir = a.out_root / f"yolo26s_{a.tag}"
     ds_dir = run_dir / "dataset"
+    if a.resume:
+        _resume(a, run_dir, ds_dir, patience, sdg_split)
+        return
     if ds_dir.exists():
         raise SystemExit(f"{ds_dir} exists; pick a new --tag or remove it")
     ds_dir.mkdir(parents=True)
@@ -264,27 +445,71 @@ def main() -> None:
     from ultralytics import YOLO
 
     weights = a.model or "yolo26s.pt"
+    # Written before the first epoch: a resume must describe exactly this run, and a later
+    # agent must be able to tell which data and arguments produced the weights.
+    recipe = {
+        "schema": RECIPE_SCHEMA,
+        "tag": a.tag,
+        "target": str(run_dir),
+        "args": {key: _jsonable(value) for key, value in vars(a).items()},
+        "epochs": a.epochs,
+        "imgsz": a.imgsz,
+        "batch": a.batch,
+        "seed": a.seed,
+        "patience": patience,
+        "initial_artifact": {"path": str(weights), "sha256": _sha256(Path(weights))},
+        "dataset": {"path": str(ds_dir), "digest": staged_digest(ds_dir), "stats": stats},
+        "created_utc": datetime.now(UTC).isoformat(),
+    }
+    (run_dir / "run_recipe.json").write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
     model = YOLO(weights)
-    model.train(
-        data=str(ds_dir / "data.yaml"),
-        imgsz=a.imgsz,
-        batch=a.batch,
-        epochs=a.epochs,
-        device=a.device,
-        project=str(a.out_root),
-        name=f"yolo26s_{a.tag}",
-        exist_ok=True,
-        seed=a.seed,
-        patience=0 if a.epochs <= 3 else 50,
-    )
-    best = run_dir / "weights" / "best.pt"
-    if not best.exists():
-        cand = sorted(run_dir.glob("**/best.pt"))
-        if not cand:
-            raise SystemExit(f"no best.pt under {run_dir}")
-        best = cand[0]
-    model = YOLO(str(best))
+    train_kwargs = {
+        "data": str(ds_dir / "data.yaml"),
+        "imgsz": a.imgsz,
+        "batch": a.batch,
+        "epochs": a.epochs,
+        "device": a.device,
+        "project": str(a.out_root),
+        "name": f"yolo26s_{a.tag}",
+        "exist_ok": True,
+        "seed": a.seed,
+        "patience": patience,
+        "fraction": a.fraction,
+        "cache": False if a.cache == "none" else a.cache,
+        "workers": a.workers,
+        # The merged set has images with up to 304 boxes; ultralytics' default max_det of 300
+        # silently caps the metric and warns about it, understating recall on exactly the densest
+        # frames. 400 clears the observed maximum with headroom.
+        "max_det": 400,
+    }
+    if a.compile != "off":
+        train_kwargs["compile"] = a.compile
+    model.train(**train_kwargs)
+    # Only a successful return writes this: an idle process or a partial CSV is not completion.
+    write_receipt(run_dir, a.tag, a.epochs)
+    best = _best(run_dir)
+    if best is None:
+        raise SystemExit(f"no best.pt under {run_dir}")
+    _finalize(a, run_dir, stats, best, weights, sdg_split)
 
+
+def _best(run_dir: Path) -> Path | None:
+    best = run_dir / "weights" / "best.pt"
+    if best.is_file():
+        return best
+    candidates = sorted(run_dir.glob("**/best.pt"))
+    return candidates[0] if candidates else None
+
+
+def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split: bool) -> None:
+    """Validate, gate and export one completed run; safe to call again to fill a gap."""
+    manifest_path = run_dir / "run_manifest.json"
+    # A receipt-only finalize fills the gap; it never replaces an export that already exists.
+    exported = best.with_suffix(".onnx")
+    onnx_path = exported if exported.is_file() else Path(export_hailo_onnx(best, device=a.device))
+    from ultralytics import YOLO
+
+    model = YOLO(str(best))
     metrics = model.val(split="val", device=a.device, verbose=False)
     per_class: dict[str, dict] = {}
     per_class_error = None
@@ -308,8 +533,6 @@ def main() -> None:
         )
     print(f"gate: {gate['status']}" + "".join(f"\n  - {r}" for r in gate["reasons"]))
 
-    onnx_path = export_hailo_onnx(best, device=a.device)
-
     manifest = {
         "schema": "train-v2",
         "tag": a.tag,
@@ -324,6 +547,12 @@ def main() -> None:
             "batch": a.batch,
             "device": a.device,
             "seed": a.seed,
+            "workers": a.workers,
+            "compile": a.compile,
+            "max_det": 400,
+            "fraction": a.fraction,
+            "cache": a.cache,
+            "patience": _patience(a),
         },
         "smoke_sdg_val": sdg_split,
         "per_class_val": per_class,
@@ -333,8 +562,55 @@ def main() -> None:
         "onnx_opset": 17,
         "onnx_end2end": True,
     }
-    (run_dir / "run_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"run manifest + ONNX: {run_dir}")
+
+
+def _resume(a, run_dir: Path, ds_dir: Path, patience: int, sdg_split: bool) -> None:
+    """Continue an interrupted run from its own checkpoint, or finalize it from its receipt."""
+    recipe_path = run_dir / "run_recipe.json"
+    if not recipe_path.is_file():
+        raise SystemExit(f"{recipe_path} is missing: --resume requires the same tag's recipe")
+    recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+    if not ds_dir.is_dir():
+        raise SystemExit(f"{ds_dir} is missing: the staged dataset cannot be regenerated by resume")
+    problems = recipe_mismatch(recipe, a, run_dir, patience)
+    if recipe.get("dataset", {}).get("digest") != staged_digest(ds_dir):
+        problems.append("the staged dataset changed since run_recipe.json was written")
+    recorded = recipe.get("initial_artifact", {})
+    if recorded.get("sha256") and _sha256(Path(recorded.get("path", ""))) != recorded["sha256"]:
+        problems.append("the initial artifact's bytes changed")
+    if problems:
+        raise SystemExit("--resume does not match the recorded run: " + "; ".join(problems))
+
+    stats = recipe["dataset"]["stats"]
+    weights = recipe.get("initial_artifact", {}).get("path") or (a.model or "yolo26s.pt")
+    receipt_path = run_dir / "training_complete.json"
+    receipt = (
+        json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else None
+    )
+    best = _best(run_dir)
+    manifest_path = run_dir / "run_manifest.json"
+    if receipt and receipt.get("successful_return"):
+        exported = best.with_suffix(".onnx") if best is not None else None
+        if manifest_path.is_file() and exported is not None and exported.is_file():
+            print(f"{run_dir} is already complete: manifest and artifacts left unchanged")
+            return
+        if best is None:
+            raise SystemExit(f"{run_dir} completed but has no best.pt to finalize")
+        _finalize(a, run_dir, stats, best, weights, sdg_split)
+        return
+
+    last = resume_checkpoint(a, run_dir)
+    print(f"resuming {a.tag} from {last} at epoch {results_epochs(run_dir) + 1}")
+    from ultralytics import YOLO
+
+    YOLO(str(last)).train(resume=True)
+    write_receipt(run_dir, a.tag, a.epochs)
+    best = _best(run_dir)
+    if best is None:
+        raise SystemExit(f"no best.pt under {run_dir}")
+    _finalize(a, run_dir, stats, best, weights, sdg_split)
 
 
 if __name__ == "__main__":

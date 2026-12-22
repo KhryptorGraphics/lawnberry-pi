@@ -1,5 +1,5 @@
-"""Telemetry routes: the telemetry and control WebSockets, the SSE stream, export, ping and the
-dashboard telemetry read.
+"""Telemetry routes: the telemetry WebSocket, the SSE stream, export, ping and the dashboard
+telemetry read.
 
 Every WebSocket is admitted through ``admit_bounded_websocket`` before it is accepted: the
 handshake budget, then the credential (``_authorize_websocket``), then a slot in the connection
@@ -118,7 +118,7 @@ def _require_bearer_auth(request: Request) -> None:
     """Require a bearer token on the documented WebSocket topics.
 
     There is no loopback bypass: on-device UI clients must present a token just
-    like remote clients. This keeps the telemetry/control/settings/notifications
+    like remote clients. This keeps the telemetry/settings/notifications
     channels authenticated even from localhost.
     """
     token = _extract_bearer_token(request.headers.get("Authorization"))
@@ -292,48 +292,6 @@ async def ws_telemetry(websocket: WebSocket):
         ws_registry.release(slot)
 
 
-@router.websocket("/ws/control")
-async def ws_control(websocket: WebSocket):
-    """Secondary WebSocket endpoint for control channel events (acknowledges, changes nothing)."""
-    session, slot = await admit_bounded_websocket(websocket)
-    client_id = "ctrl-" + uuid.uuid4().hex
-    session.add_websocket_connection(client_id, endpoint="/api/v2/ws/control")
-    budget = MessageBudget()
-    try:
-        await websocket.accept()
-        await websocket.send_text(
-            json.dumps(
-                {
-                    "event": "connection.established",
-                    "client_id": client_id,
-                    "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
-                }
-            )
-        )
-        while True:
-            # Drain and ignore messages for now (future: control echo/lockout)
-            msg = await websocket.receive_text()
-            if len(msg) > MAX_MESSAGE_BYTES:
-                await websocket.close(code=1009)
-                break
-            if not budget.allow():
-                await websocket.close(code=1008)
-                break
-            await websocket.send_text(
-                json.dumps(
-                    {
-                        "event": "ack",
-                        "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
-                    }
-                )
-            )
-    except Exception:
-        pass
-    finally:
-        session.remove_websocket_connection(client_id)
-        ws_registry.release(slot)
-
-
 # HTTP Handshake Endpoints (for tests/clients that do manual handshake)
 
 
@@ -346,18 +304,6 @@ async def websocket_telemetry_handshake(request: Request):
         key=key,
         latency_budget_ms=200,
         payload_schema="#/components/schemas/HardwareTelemetryStream",
-    )
-
-
-@router.get("/ws/control")
-async def websocket_control_handshake(request: Request):
-    _require_bearer_auth(request)
-    key, protocol = _validate_websocket_upgrade(request, expected_protocol="control.v1")
-    return _build_handshake_response(
-        protocol=protocol,
-        key=key,
-        latency_budget_ms=150,
-        payload_schema="#/components/schemas/ControlCommandResponse",
     )
 
 

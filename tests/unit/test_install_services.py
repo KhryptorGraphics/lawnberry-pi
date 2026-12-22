@@ -35,10 +35,11 @@ NOT_INSTALLED = {
     "halow-link-watch.service",
     "halow-link-watch.timer",
     "lawnberry-controller-agent.service",
+    "lawnberry-imu.service",
 }
 NEVER_INSTALLED = LEGACY_UNITS | NOT_INSTALLED
 # Units that run on another host with their own account and layout: not templates.
-OTHER_HOST_UNITS = {"lawnberry-controller-agent.service"}
+OTHER_HOST_UNITS = {"lawnberry-controller-agent.service", "lawnberry-imu.service"}
 AUTH_ON = "OPERATOR_AUTH_REQUIRED=1\n"
 REPO_UNIT_FILES = sorted(p.name for p in SYSTEMD.iterdir() if p.suffix in {".service", ".timer"})
 
@@ -1047,3 +1048,343 @@ def test_run_as_root_the_scripts_are_installed_root_root_0755(tmp_path):
         (call,) = [c for c in calls if c.endswith(f"/usr/local/sbin/{name}")]
         assert "-m 0755" in call and "-o root -g root" in call, call
     assert stat.S_IMODE((dest / RENEWAL_SCRIPT.lstrip("/")).stat().st_mode) == 0o755
+
+
+# ---- the RTK roles: --role rtk-base (the Orange Pi) and --role rtk-rover (the Pi 5) ----------
+
+# Every file a role installs: source -> (destination under --destdir, mode).
+RTK_ROLES = {
+    "rtk-base": {
+        "systemd/rtk-base/rtk-base.service": ("etc/systemd/system/rtk-base.service", 0o644),
+        "systemd/rtk-base/rtk-base-configure": ("usr/local/sbin/rtk-base-configure", 0o755),
+        "systemd/rtk-base/str2str.env": ("etc/rtk-base/str2str.env", 0o600),
+        "systemd/rtk-base/lan.nft": ("etc/rtk-base/lan.nft", 0o600),
+        "systemd/rtk-base/receiver.env": ("etc/rtk-base/receiver.env", 0o644),
+        "systemd/rtk-base/99-lawnberry-rtk-usb.rules": (
+            "etc/udev/rules.d/99-lawnberry-rtk-usb.rules",
+            0o644,
+        ),
+    },
+    "rtk-rover": {
+        "systemd/rtk-rover/rtk-gps-bridge.service": (
+            "etc/systemd/system/rtk-gps-bridge.service",
+            0o644,
+        ),
+        "systemd/rtk-rover/rtk-corrections.service": (
+            "etc/systemd/system/rtk-corrections.service",
+            0o644,
+        ),
+        "systemd/rtk-rover/lawnberry-backend-gps-bridge.conf": (
+            "etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf",
+            0o644,
+        ),
+        "systemd/rtk-rover/gpsd.default": ("etc/default/gpsd", 0o644),
+        "systemd/rtk-rover/rtk-ntrip.example": ("etc/default/rtk-ntrip", 0o600),
+    },
+}
+# Files that hold the machine's own settings: installed once, never replaced.
+KEPT = {
+    "etc/rtk-base/str2str.env",
+    "etc/rtk-base/lan.nft",
+    "etc/rtk-base/receiver.env",
+    "etc/default/rtk-ntrip",
+}
+
+
+def files_under(root: Path) -> set[str]:
+    return {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+
+
+def test_every_file_in_a_role_directory_belongs_to_its_role():
+    """A new file in systemd/rtk-base/ or systemd/rtk-rover/ is installed by its role (the install
+    test below proves the role installs exactly RTK_ROLES), or this fails."""
+    for role, directory in (("rtk-base", "systemd/rtk-base"), ("rtk-rover", "systemd/rtk-rover")):
+        present = {f"{directory}/{p.name}" for p in (REPO / directory).iterdir() if p.is_file()}
+        assert present - {f"{directory}/README.md"} == set(RTK_ROLES[role]), role
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_installs_its_files_unchanged_and_nothing_else(tmp_path, role):
+    dest = tmp_path / "dest"
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert files_under(dest) == {path for path, _ in RTK_ROLES[role].values()}
+    for source, (path, mode) in RTK_ROLES[role].items():
+        assert filecmp.cmp(dest / path, REPO / source, shallow=False), path
+        assert stat.S_IMODE((dest / path).stat().st_mode) == mode, path
+    if role == "rtk-base":
+        assert stat.S_IMODE((dest / "etc/rtk-base").stat().st_mode) == 0o700
+    assert "nothing was enabled" in result.stdout
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_keeps_the_machines_settings_and_replaces_the_rest(tmp_path, role):
+    dest = tmp_path / "dest"
+    local = "# written on this machine\n"
+    for path, _ in RTK_ROLES[role].values():
+        (dest / path).parent.mkdir(parents=True, exist_ok=True)
+        (dest / path).write_text(local)
+        (dest / path).chmod(0o640)
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    for source, (path, mode) in RTK_ROLES[role].items():
+        if path in KEPT:
+            assert (dest / path).read_text() == local, path
+            assert stat.S_IMODE((dest / path).stat().st_mode) == 0o640, path
+            assert f"Keeping {dest / path}" in result.stdout
+        else:
+            assert filecmp.cmp(dest / path, REPO / source, shallow=False), path
+            assert stat.S_IMODE((dest / path).stat().st_mode) == mode, path
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_dry_run_shows_every_file_and_writes_nothing(tmp_path, role):
+    dest = tmp_path / "dest"
+    result = installer("--role", role, "--dry-run", "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    for source, (path, mode) in RTK_ROLES[role].items():
+        assert f"{dest / path} ({mode:04o} root:root) from {source}" in result.stdout, path
+        if mode != 0o755:  # a program is named, not printed
+            assert (REPO / source).read_text() in result.stdout, source
+    assert "a real run would SUCCEED" in result.stdout
+    assert not dest.exists()
+
+
+def test_on_the_machine_only_the_rover_enables_units_and_only_the_base_reloads_udev():
+    rover = installer("--role", "rtk-rover", "--dry-run")
+    base = installer("--role", "rtk-base", "--dry-run")
+    assert rover.returncode == base.returncode == 0, rover.stderr + base.stderr
+    enable = "would run: systemctl enable rtk-gps-bridge.service rtk-corrections.service\n"
+    assert enable in rover.stdout and "udevadm" not in rover.stdout
+    # The base may start only once its receiver holds a verified position (the runbook).
+    assert "systemctl enable" not in base.stdout
+    assert "would run: udevadm control --reload-rules" in base.stdout
+    for out in (rover.stdout, base.stdout):
+        assert "would run: systemctl daemon-reload" in out
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_a_role_leaves_every_lawnberry_unit_alone(tmp_path, role):
+    dest = tmp_path / "dest"
+    stale = unit_dir(dest) / "lawnberry-sensors.service"  # the default role deletes this one
+    stale.parent.mkdir(parents=True)
+    stale.write_text("[Service]\n")
+    result = installer("--role", role, "--destdir", str(dest))
+    assert result.returncode == 0, result.stderr
+    assert stale.exists()
+    units = {p.name for p in unit_dir(dest).iterdir() if p.suffix in {".service", ".timer"}}
+    assert {u for u in units if u.startswith("lawnberry-")} == {"lawnberry-sensors.service"}
+    assert not (dest / "usr/local/sbin/lawnberry-renew-certificates.sh").exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--root", "/tmp"],
+        ["--user", "alice"],
+        ["--group", "staff"],
+        ["--operator-credential-file", "/tmp/cred"],
+        ["--rotate-auth-secret"],
+    ],
+)
+def test_a_role_refuses_the_default_roles_options(args):
+    result = installer("--role", "rtk-rover", "--dry-run", *args)
+    assert result.returncode == 2
+    assert "--role rtk-rover takes no --user" in result.stderr
+    assert "################" not in result.stdout
+
+
+@pytest.mark.parametrize("role", ["rtk-moon", "", "RTK-BASE", "default;id"])
+def test_an_unknown_role_is_a_usage_error(role):
+    result = installer("--role", role, "--dry-run", credential=STRONG)
+    assert result.returncode == 2
+    assert "--role must be default, rtk-base or rtk-rover" in result.stderr
+    assert "################" not in result.stdout
+
+
+def test_role_default_is_the_installer_without_a_role(tmp_path):
+    root = make_checkout(tmp_path / "mower")
+    args = ["--dry-run", "--user", "alice", "--root", str(root)]
+    plain = installer(*args, credential=STRONG)
+    named = installer(*args, "--role", "default", credential=STRONG)
+    assert plain.returncode == named.returncode == 0, plain.stderr
+    assert (plain.stdout, plain.stderr) == (named.stdout, named.stderr)
+    assert "rtk-" not in plain.stdout, "the default role installs no RTK unit"
+
+
+def test_a_role_file_missing_from_the_repository_stops_before_anything_is_written(tmp_path):
+    fake = fake_repo(tmp_path)
+    (fake / "systemd/rtk-rover/gpsd.default").unlink()
+    dest = tmp_path / "dest"
+    result = installer("--role", "rtk-rover", "--destdir", str(dest), repo=fake)
+    assert result.returncode == 1
+    assert "systemd/rtk-rover/gpsd.default is listed for --role rtk-rover" in result.stderr
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("role", sorted(RTK_ROLES))
+def test_the_role_units_have_valid_systemd_syntax(tmp_path, role):
+    if shutil.which("systemd-analyze") is None:
+        pytest.skip("systemd-analyze not installed")
+    dest = tmp_path / "dest"
+    assert installer("--role", role, "--destdir", str(dest)).returncode == 0
+    paths = sorted(str(p) for p in unit_dir(dest).glob("*.service"))
+    assert paths
+    verify = subprocess.run(
+        ["systemd-analyze", "verify", *paths], capture_output=True, text=True, timeout=120
+    )
+    mine = [
+        line
+        for line in (verify.stdout + verify.stderr).splitlines()
+        if str(dest) in line or any(Path(p).name in line for p in paths)
+    ]
+    # str2str, nft and rtk-base-configure are not installed here: only their absence may show.
+    genuine = [line for line in mine if not re.search(r"is not executable|No such file", line)]
+    assert genuine == []
+
+
+def test_the_base_dry_run_shows_the_receiver_setting_and_keeps_an_existing_one(tmp_path):
+    shown = installer("--role", "rtk-base", "--dry-run", "--destdir", str(tmp_path / "new"))
+    assert shown.returncode == 0, shown.stderr
+    assert f"{tmp_path / 'new'}/etc/rtk-base/receiver.env (0644 root:root)" in shown.stdout
+    assert "RTK_BASE_RECEIVER=/dev/serial/by-id/usb-Silicon_Labs_CP2102N" in shown.stdout
+
+    dest = tmp_path / "zero"
+    env = dest / "etc/rtk-base/receiver.env"
+    env.parent.mkdir(parents=True)
+    env.write_text("RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    kept = installer("--role", "rtk-base", "--dry-run", "--destdir", str(dest))
+    assert f"would keep {env}: it exists" in kept.stdout
+    installed = installer("--role", "rtk-base", "--destdir", str(dest))
+    assert installed.returncode == 0, installed.stderr
+    assert env.read_text() == "RTK_BASE_RECEIVER=/dev/ttyS0\n"
+
+
+# ---- --role rtk-base: the header-UART hold (the carrier GPS in reset) is a block of its own ----
+
+HALOW_BLOCK = (
+    "# >>> lawnberry halow ap\n[all]\ngpio=25=op,dh\ndtoverlay=netpanel-halow\n"
+    "# <<< lawnberry halow ap\n"
+)
+CONFIG = "# raspi\ndtparam=audio=on\n[cm4]\notg_mode=1\n" + HALOW_BLOCK + "[pi02]\nenable_uart=1\n"
+HOLD_BEGIN, HOLD_END = "# >>> lawnberry rtk base", "# <<< lawnberry rtk base"
+
+
+def zero_dest(tmp_path, receiver="/dev/ttyS0", hold="25", config=CONFIG):
+    """A --destdir tree like the Pi Zero's: a boot config and (optionally) its settings."""
+    dest = tmp_path / "zero"
+    if config is not None:
+        (dest / "boot/firmware").mkdir(parents=True)
+        (dest / "boot/firmware/config.txt").write_text(config)
+    if receiver is not None:
+        env = dest / "etc/rtk-base/receiver.env"
+        env.parent.mkdir(parents=True)
+        env.write_text(f"RTK_BASE_RECEIVER={receiver}\nRTK_BASE_UART_HOLD_GPIO={hold}\n")
+    return dest
+
+
+def base_install(dest, *extra):
+    return installer("--role", "rtk-base", "--destdir", str(dest), *extra)
+
+
+def backups(dest):
+    return sorted((dest / "boot/firmware").glob("config.txt.bak-*"))
+
+
+def test_the_hold_block_is_written_once_next_to_the_other_blocks(tmp_path):
+    dest = zero_dest(tmp_path)
+    result = base_install(dest)
+    assert result.returncode == 0, result.stderr
+    text = (dest / "boot/firmware/config.txt").read_text()
+    assert text.startswith(CONFIG), "everything that was there is untouched, in place"
+    block = text[len(CONFIG) :]
+    assert block.splitlines()[0] == HOLD_BEGIN and block.splitlines()[-1] == HOLD_END
+    assert "[all]" in block and block.count("gpio=25=op,dh") == 1
+    assert text.count(HOLD_BEGIN) == 1
+    (backup,) = backups(dest)
+    assert backup.read_text() == CONFIG and re.search(r"\.bak-\d{8}$", backup.name)
+    assert "takes effect at the next boot" in result.stdout
+
+
+def test_a_second_run_changes_nothing(tmp_path):
+    dest = zero_dest(tmp_path)
+    assert base_install(dest).returncode == 0
+    config = dest / "boot/firmware/config.txt"
+    first, mtime = config.read_text(), config.stat().st_mtime_ns
+    (backup,) = backups(dest)
+    again = base_install(dest)
+    assert again.returncode == 0
+    assert config.read_text() == first and config.stat().st_mtime_ns == mtime
+    assert backups(dest) == [backup] and backup.read_text() == CONFIG
+    assert "Wrote the" not in again.stdout
+
+
+def test_a_changed_gpio_replaces_only_its_own_block(tmp_path):
+    dest = zero_dest(tmp_path)
+    assert base_install(dest).returncode == 0
+    env = dest / "etc/rtk-base/receiver.env"
+    env.write_text("RTK_BASE_RECEIVER=/dev/serial0\nRTK_BASE_UART_HOLD_GPIO=24\n")
+    assert base_install(dest).returncode == 0
+    text = (dest / "boot/firmware/config.txt").read_text()
+    assert text.startswith(CONFIG) and text.count(HOLD_BEGIN) == 1
+    assert "gpio=24=op,dh" in text and text.count("gpio=25=op,dh") == 1  # the HaLow block's
+    assert text.rstrip().endswith(HOLD_END)
+    (backup,) = backups(dest)
+    assert backup.read_text() == CONFIG, "the backup is the file as it was before the first edit"
+
+
+def test_a_config_without_a_final_newline_still_gets_a_clean_block(tmp_path):
+    dest = zero_dest(tmp_path, config="dtparam=audio=on")
+    assert base_install(dest).returncode == 0
+    lines = (dest / "boot/firmware/config.txt").read_text().splitlines()
+    assert lines[0] == "dtparam=audio=on" and lines[1] == HOLD_BEGIN
+
+
+def test_the_dry_run_shows_the_block_and_writes_nothing(tmp_path):
+    dest = zero_dest(tmp_path)
+    result = base_install(dest, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert (
+        f"would append a '{HOLD_BEGIN}' block to {dest}/boot/firmware/config.txt" in result.stdout
+    )
+    assert "gpio=25=op,dh" in result.stdout and HOLD_END in result.stdout
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG
+    assert backups(dest) == []
+    assert base_install(dest).returncode == 0
+    current = base_install(dest, "--dry-run")
+    assert f"would keep {dest}/boot/firmware/config.txt" in current.stdout
+
+
+def test_the_default_install_never_touches_the_boot_config(tmp_path):
+    dest = zero_dest(tmp_path, receiver=None)  # no settings file: the CP2102N default, no hold
+    result = base_install(dest)
+    assert result.returncode == 0, result.stderr
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG
+    assert backups(dest) == []
+    # the shipped settings file has the hold empty
+    assert "\nRTK_BASE_UART_HOLD_GPIO=\n" in (dest / "etc/rtk-base/receiver.env").read_text()
+    dry = base_install(dest, "--dry-run")
+    assert HOLD_BEGIN not in dry.stdout.replace("RTK_BASE_UART_HOLD_GPIO", "")
+
+
+def test_no_block_unless_the_receiver_is_a_header_uart_on_a_pi(tmp_path):
+    usb = zero_dest(tmp_path / "usb", receiver="/dev/serial/by-id/usb-x-if00-port0")
+    shown = base_install(usb)
+    assert shown.returncode == 0, shown.stderr
+    assert (usb / "boot/firmware/config.txt").read_text() == CONFIG and backups(usb) == []
+    dry = base_install(usb, "--dry-run")
+    assert "is not a header UART" in dry.stdout
+    other = zero_dest(tmp_path / "orange", config=None)  # a header UART, but no Raspberry Pi
+    done = base_install(other)
+    assert done.returncode == 0, done.stderr
+    assert not (other / "boot").exists()
+    assert "not a Raspberry Pi" in base_install(other, "--dry-run").stdout
+
+
+@pytest.mark.parametrize("gpio", ["28", "abc", "-1", "2 5"])
+def test_a_bad_hold_gpio_stops_the_install_before_config_is_edited(tmp_path, gpio):
+    dest = zero_dest(tmp_path, hold=gpio)
+    result = base_install(dest)
+    assert result.returncode == 1
+    assert "not a GPIO number from 0 to 27" in result.stderr
+    assert (dest / "boot/firmware/config.txt").read_text() == CONFIG and backups(dest) == []

@@ -1,0 +1,5 @@
+PING 192.0.2.1 (192.0.2.1) from 192.168.1.184 halow0: 56(84) bytes of data.
+
+--- 192.0.2.1 ping statistics ---
+3 packets transmitted, 0 received, 100% packet loss, time 2039ms
+

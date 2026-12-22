@@ -105,19 +105,53 @@ export interface TractorState {
   tilt?: TiltStatus
   tilt_protection_active?: boolean
   engine_state?: EngineMark
-  /** Always false: nothing measures whether the engine runs. */
+  /** True: the mark is inferred from the INA3221 charging voltage, never commanded. */
   engine_run_sensor?: boolean
-  /** Always false: nothing can stop the engine from software. */
+  /** True when an engine-kill relay is fitted (energise-to-run; R23/R14). */
   engine_kill_output?: boolean
-  min_crank_s?: number
-  max_crank_s?: number
-  keepalive_timeout_s?: number
-  rest_s?: number
-  rest_remaining_s?: number
+  /** Why the engine mark is what it is ("not calibrated", the voltage, ...). */
+  engine_detail?: string | null
+  /** Charging voltage of the last reading (V). */
+  engine_voltage_v?: number | null
   /** GET /tractor/state only: a stop could not confirm every output (the `stop_confirmed` interlock). */
   stop_unconfirmed?: boolean
   /** The outputs that are not confirmed safe, e.g. ["left_lever"]. */
   stop_unconfirmed_for?: string[]
+  /** Operator attestation (R17): one is in force. Absent on an older backend. */
+  attested?: boolean
+  /** Seconds left on one nothing has used yet; null once a use holds it, or with none. */
+  attestation_expires_in_s?: number | null
+  /** The clear distance N it attests, in metres; null with none. */
+  attestation_distance_m?: number | null
+  /** What holds it: blade, mission, ai, caller_leg; null while nothing has used it. */
+  attestation_in_use_by?: string | null
+}
+
+// GET /tractor/attest (owner ruling R17): the sentence the operator confirms, null while the
+// clear distance N is not set (`cannot_attest` then says so), and the attestation in force.
+export interface AttestationInfo {
+  sentence: string | null
+  wording_version: number
+  required_distance_m: number | null
+  valid_for_s: number
+  /** Why no attestation can be given now (distance not set, E-stop, disabled); null when one can. */
+  cannot_attest: string | null
+  armed: boolean
+  attested: boolean
+  attestation_expires_in_s: number | null
+  attestation_distance_m: number | null
+  attestation_in_use_by: string | null
+  detail: string
+}
+
+// POST /tractor/attest answered 200. A refusal is HTTP 409 (503 while disabled) with `detail`.
+export interface AttestationAccepted {
+  status: 'attested'
+  attestation_id: number
+  distance_m: number
+  wording_version: number
+  expires_in_s: number
+  detail: string
 }
 
 // POST /tractor/{left-lever,right-lever,throttle,blade,stop-engine,emergency-stop,
@@ -125,21 +159,6 @@ export interface TractorState {
 export type TractorActuatorResponse =
   | { status: 'rejected'; reason: string }
   | ({ status: 'ok' } & Record<string, unknown>)
-
-// POST /tractor/starter/{start,keepalive,stop}. HTTP 200 for every answer except
-// 503 (platform disabled) and 401 (operator auth). `start` refused by an interlock
-// answers only {status:'rejected', reason}; keepalive's 'not cranking' carries the rest.
-export interface StarterReply {
-  status: 'ok' | 'rejected'
-  reason?: string
-  cranking?: boolean
-  crank_id?: number
-  crank_elapsed_s?: number
-  crank_end_reason?: CrankEndReason | null
-  engine?: EngineState
-  max_crank_s?: number
-  keepalive_timeout_s?: number
-}
 
 // POST /tractor/authorize, /tractor/revoke: ad-hoc literals, not from the service layer
 export interface TractorAuthResult {

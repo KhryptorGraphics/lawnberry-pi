@@ -1,6 +1,7 @@
-// The GPS Policy tab (GET/PUT /api/v2/settings/gps-policy): values with units, ranges from the
-// backend's `limits` (never hard-coded), client and backend errors beside their field, the
-// saved values re-read after a save, and the receiver reading marked when it is simulated.
+// The GPS Policy tab (GET/PUT /api/v2/settings/gps-policy): the mission fix gate's limits with
+// units, ranges from the backend's `limits` (never hard-coded), whether the gate uses them (only
+// when on AND saved), client and backend errors beside their field, the saved values re-read
+// after a save, and the receiver reading marked when it is simulated.
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -8,8 +9,9 @@ import GpsPolicyPanel from '@/components/settings/GpsPolicyPanel.vue'
 import { useSystemStore } from '@/stores/system'
 import * as apiModule from '@/services/api'
 
+// The backend's sentence (settings.py _GPS_EFFECT), shortened: the panel shows it verbatim.
 const EFFECT =
-  'Only while the status label navigation_mode is AUTONOMOUS ... a running mission is not stopped.'
+  'A saved, enabled policy is the mission fix gate: ... a larger saved value is read as 2 m.'
 // Odd limits on purpose: the panel must show these, not 0.05..50 from memory.
 const policy = (over: Record<string, unknown> = {}) => ({
   max_accuracy_m: 5.0,
@@ -91,7 +93,11 @@ describe('GPS Policy tab', () => {
     const w = await mountPanel()
     expect(w.get('[data-testid="gps-saved-accuracy"]').text()).toBe('5 m')
     expect(w.get('[data-testid="gps-saved-age"]').text()).toBe('10 s')
-    expect(w.get('[data-testid="gps-saved-enabled"]').text()).toBe('On')
+    // On but never saved: the gate is still on config/limits.yaml, so the badge does not say so.
+    expect(w.get('[data-testid="gps-saved-enabled"]').text()).toBe(
+      'On, but never saved: the gate uses config/limits.yaml'
+    )
+    expect(w.get('[data-testid="gps-policy-state"]').text()).toContain('Not saved: config limits')
     expect(w.get('[data-testid="gps-saved-at"]').text()).toContain('backend defaults')
     expect(w.get('[data-testid="gps-range-max_accuracy_m"]').text()).toContain(
       'Allowed 0.2 to 30 m; default 4 m'
@@ -101,8 +107,12 @@ describe('GPS Policy tab', () => {
     )
     expect(w.get('[data-testid="gps-policy-effect"]').text()).toBe(EFFECT)
     const limitsOf = w.get('[data-testid="gps-policy-limits-of"]').text()
-    expect(limitsOf).toContain('does not stop the drive, the blade or the engine')
+    expect(w.get('[data-testid="gps-policy-fallback"]').text()).toContain(
+      'never been saved, the fix gate still runs on config/limits.yaml'
+    )
+    expect(limitsOf).toContain('does not latch the E-stop')
     expect(limitsOf).toContain('every 1 s')
+    expect(limitsOf).not.toContain('does not stop a mission')
     expect(w.get('#gps-max-accuracy-m-applies').text()).toBe('Applies immediately')
     expect(w.get('#gps-enabled').attributes('role')).toBe('switch')
   })
@@ -195,6 +205,28 @@ describe('GPS Policy tab', () => {
     expect(w.get('[data-testid="gps-saved-enabled"]').text()).toContain('Off')
     expect(w.get('[data-testid="gps-policy-saved"]').text()).toContain('2.5 m')
     expect(w.get('[data-testid="gps-saved-at"]').text()).not.toContain('defaults')
+  })
+
+  it('says the policy is in force only when it is on and was saved', async () => {
+    const answers: Record<string, unknown> = {
+      [POLICY_URL]: policy({ updated_at: '2026-12-07T09:00:00+00:00' }),
+      [RTK_URL]: RTK,
+    }
+    api(answers)
+    const on = await mountPanel()
+    expect(on.get('[data-testid="gps-policy-state"]').text()).toContain('In force')
+    expect(on.get('[data-testid="gps-policy-state"]').attributes('data-tone')).toBe('signal')
+    expect(on.get('[data-testid="gps-saved-enabled"]').text()).toBe(
+      'On: the mission fix gate uses these values'
+    )
+
+    answers[POLICY_URL] = policy({ enabled: false, updated_at: '2026-12-07T09:00:00+00:00' })
+    const off = await mountPanel()
+    expect(off.get('[data-testid="gps-policy-state"]').text()).toContain('Off: config limits')
+    expect(off.get('[data-testid="gps-policy-state"]').attributes('data-tone')).toBe('warn')
+    expect(off.get('[data-testid="gps-saved-enabled"]').text()).toBe(
+      'Off: the gate uses config/limits.yaml'
+    )
   })
 
   it('marks the receiver reading as simulated when the data is simulated, and says when it is not known', async () => {

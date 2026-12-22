@@ -4,6 +4,7 @@ import ast
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -128,6 +129,7 @@ def _raw(tmp_path, **heartbeat) -> dict:
         "peer": {"name": "Pi 5", "address": PEER},
         "heartbeat": hb,
         "status_dir": str(tmp_path),
+        "state_dir": str(tmp_path),
     }
 
 
@@ -154,6 +156,7 @@ def test_config_defaults_are_the_documented_timing(tmp_path):
         (lambda r: r["heartbeat"].update(key="secret"), "unknown key 'heartbeat.key'"),
         (lambda r: r.update(key="secret"), "unknown key 'key'"),
         (lambda r: r.update(status_dir="run"), "status_dir"),
+        (lambda r: r.update(state_dir="var/lib/agent"), "state_dir"),
     ],
 )
 def test_config_problems_are_named(tmp_path, change, says):
@@ -161,6 +164,21 @@ def test_config_problems_are_named(tmp_path, change, says):
     change(raw)
     with pytest.raises(ConfigError, match=says):
         parse_config(raw)
+
+
+def test_the_default_directories_are_the_ones_the_unit_creates(tmp_path):
+    """The documented config names no directory, so the defaults must be the unit's own:
+    the status in its RuntimeDirectory, the latch in its StateDirectory (kept on a restart)."""
+    settings = {}
+    for line in (ROOT / "systemd" / "lawnberry-controller-agent.service").read_text().splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not line.startswith("#"):
+            settings[key.strip()] = value.strip()
+    raw = _raw(tmp_path)
+    del raw["status_dir"], raw["state_dir"]
+    cfg = parse_config(raw)
+    assert cfg.status_dir == "/run/" + settings["RuntimeDirectory"]
+    assert cfg.state_dir == "/var/lib/" + settings["StateDirectory"]
 
 
 def test_the_key_comes_only_from_the_environment_and_is_used_verbatim():
@@ -198,6 +216,16 @@ def test_status_and_rearm_without_a_running_agent_fail_plainly(tmp_path, monkeyp
     assert main(["--config", str(path), "--rearm"]) == 1
     assert "Nothing was re-armed" in capsys.readouterr().err
     assert not (tmp_path / agent_mod.REARM_REQUEST_FILE).exists()  # no request left behind
+
+
+def test_the_daemon_refuses_a_state_directory_it_cannot_use(tmp_path, monkeypatch, capsys):
+    """Running on without a usable place for the latch would let a restart forget a fault."""
+    (tmp_path / "file").write_text("")
+    path = tmp_path / "agent.json"
+    path.write_text(json.dumps({**_raw(tmp_path), "state_dir": str(tmp_path / "file" / "s")}))
+    monkeypatch.setenv(KEY_ENV, "0123456789abcdef")
+    assert main(["--config", str(path)]) == 2  # systemd does not restart on 2
+    assert "Cannot use state_dir" in capsys.readouterr().err
 
 
 # ------------------------------ the daemon, fake clock ------------------------------
@@ -370,6 +398,38 @@ def test_latch_holds_when_the_primary_returns_and_rearm_file_clears_it(rig):
         "rearmed",
         "not_latched",
     ]
+
+
+def test_a_latch_survives_the_restart_that_empties_the_run_directory(tmp_path, monkeypatch):
+    """systemd deletes RuntimeDirectory= on every stop; the latch is in the state directory."""
+    run, state = tmp_path / "run", tmp_path / "state"
+    run.mkdir()
+    state.mkdir()
+    cfg = parse_config({**_raw(tmp_path), "status_dir": str(run), "state_dir": str(state)})
+    clock = Clock()
+    first = Agent(cfg, KEY, clock_ms=clock, boot_id=0xB2, log_stream=io.StringIO())
+    monkeypatch.setattr(first, "open_socket", FakeSocket)
+    first.cycle(clock.now)
+    hello = pack(Heartbeat(Role.PRIMARY, 0xA1, 1, 0xB2, State.PEER_VALIDATED), KEY)
+    assert first.handle_datagram(hello, PEER, clock.now)
+    clock.now += 600
+    first.cycle(clock.now)
+    assert first.sup.state is State.FAULT_LATCHED
+    saved = {"active": True, "reason": "peer_timeout"}
+    assert json.loads((state / agent_mod.LATCH_FILE).read_text()) == saved
+    assert not (run / agent_mod.LATCH_FILE).exists()
+
+    shutil.rmtree(run)  # what systemd does to the RuntimeDirectory when the service stops
+    run.mkdir()  # and it is created again, empty, when the service starts
+    log = io.StringIO()
+    second = Agent(cfg, KEY, clock_ms=clock, boot_id=0xB3, log_stream=log)
+    monkeypatch.setattr(second, "open_socket", FakeSocket)
+    assert (second.sup.state, second.sup.fault_reason) == (State.FAULT_LATCHED, "peer_timeout")
+    second.cycle(clock.now)
+    assert unpack(second.sock.sent[-1][0], KEY).state is State.FAULT_LATCHED  # the Pi is told
+    status = json.loads((run / agent_mod.STATUS_FILE).read_text())["failover"]
+    assert (status["state"], status["reason"]) == ("fault_latched", "peer_timeout")
+    assert "latch_restored" in [json.loads(line)["event"] for line in log.getvalue().splitlines()]
 
 
 def test_a_corrupt_rearm_request_is_refused_not_obeyed(rig):

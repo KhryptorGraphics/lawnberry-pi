@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..models.tractor_control import LEVER_NEUTRAL_EPS, GateState, TractorInterlock
+from ..models.tractor_control import GateState, TractorInterlock
 from ..safety.estop_handler import clear_blockers, estop_active
 from ..safety.tractor_safety_monitor import TILT_NOT_READING
 
@@ -17,12 +17,12 @@ if TYPE_CHECKING:
     from .tractor_service import TractorControlService
 
 # Command names used in TractorInterlock.blocks.
-ALL_COMMANDS = ["levers", "throttle", "blade_on", "starter", "authorize", "clear_emergency"]
+ALL_COMMANDS = ["levers", "throttle", "blade_on", "authorize", "clear_emergency"]
 PLATFORM_DISABLED = "Tractor platform is disabled in config/tractor.yaml (enabled: false)"
 NOT_AUTHORIZED = "motors not authorized"
 STOP_NOT_CONFIRMED = "stop not confirmed"
 # The command each relay's missing GPIO pin refuses (TractorControlService.not_wired).
-RELAY_COMMANDS = {"starter": "starter", "blade_pto": "blade_on"}
+RELAY_COMMANDS = {"blade_pto": "blade_on", "engine_kill": "engine_kill"}
 
 
 def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]]:
@@ -33,15 +33,16 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     st = svc._state
     tilt = svc.tilt_status()
     stops = clear_blockers()  # the same set clear_emergency_stop() reads
+    # A fresh IMU reading is what "tilt protection active" means: tilt_status only reports
+    # active with a reading younger than its stale limit, so this is also the gate's met state.
+    imu_fresh = tilt.tilt_protection_active
+    imu_monitored = svc.tilt_provider is not None
     tilt_tripped = "tilt_detected" in stops
     held = ["clear_emergency", "authorize"]  # refused under a stop-class interlock
-    rest_left = svc._rest_remaining()
     actuation_fault = svc.actuation_fault
     blade_refusal = svc.blade_permit_refusal()
+    attestation = svc.attestation_view()
     not_wired = "; ".join(svc.not_wired.values())
-    levers_neutral = (
-        abs(st.left_lever) <= LEVER_NEUTRAL_EPS and abs(st.right_lever) <= LEVER_NEUTRAL_EPS
-    )
 
     def gate(
         gid: str,
@@ -90,12 +91,12 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "estop_clear",
             "E-stop clear",
             not estop_active(),
-            ["levers", "throttle", "blade_on", "starter", "authorize"],
+            ["levers", "throttle", "blade_on", "authorize"],
             "no emergency stop is latched",
             "emergency stop active",
             unmet_detail="emergency stop active: motion beyond neutral, throttle above idle, "
-            "blade-on, the starter and authorise are refused (neutral, idle, blade-off and "
-            "starter release are always accepted)",
+            "blade-on and authorise are refused (neutral, idle and blade-off are always "
+            "accepted)",
         ),
         gate(
             "authorized",
@@ -103,13 +104,11 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             st.authorized,
             # "levers" / "throttle" here mean motion beyond neutral and
             # throttle above idle: the safe direction is never refused (_blocker).
-            ["levers", "throttle", "blade_on", "starter"],
-            "authorised: motion beyond neutral, throttle above idle, blade-on and the "
-            "starter are allowed",
+            ["levers", "throttle", "blade_on"],
+            "authorised: motion beyond neutral, throttle above idle and blade-on are allowed",
             NOT_AUTHORIZED,
-            unmet_detail="not authorised: motion beyond neutral / throttle above idle, "
-            "blade-on and the starter are refused (neutral, idle, blade-off and starter "
-            "release are always accepted)",
+            unmet_detail="not authorised: motion beyond neutral, throttle above idle and "
+            "blade-on are refused (neutral, idle and blade-off are always accepted)",
         ),
         # A stop that is still running, or that could not confirm an output:
         # nothing may command motion until neutral has landed. The service
@@ -118,47 +117,32 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "stop_confirmed",
             "Last stop confirmed",
             not svc.stop_pending,
-            ["levers", "throttle", "blade_on", "starter"],
+            ["levers", "throttle", "blade_on"],
             "no stop is waiting to be confirmed",
             STOP_NOT_CONFIRMED,
             unmet_detail="stop not confirmed for: "
             + (", ".join(sorted(svc._unconfirmed)) or "the stop that is running")
-            + " -- neutral is being re-asserted; motion, blade-on and the starter are refused",
+            + " -- neutral is being re-asserted; motion and blade-on are refused",
         ),
-        gate(
-            "blade_off",
-            "Blade off",
-            not st.blade_engaged,
-            ["starter"],
-            "blade/PTO is off",
-            "blade/PTO must be disengaged to start",
-            active=svc.require_blade_off_to_start,
-        ),
-        gate(
-            "levers_neutral",
-            "Levers neutral",
-            levers_neutral,
-            ["starter"],
-            "both drive levers are neutral",
-            "drive levers must be neutral to start",
-            active=svc.require_levers_neutral_to_start,
-        ),
-        gate(
-            "crank_rest",
-            "Starter rested",
-            rest_left <= 0,
-            ["starter"],
-            "the starter may be cranked",
-            f"starter resting ({rest_left:.1f} s left)",
-        ),
+        # R4/R19: no starter, and no engine-run switch either. The signal is the INA3221
+        # charging voltage, whose threshold is null until it is measured on the mower; until
+        # then the gate blocks (a blade over an engine nobody can tell is running is not safe).
         gate(
             "engine_running",
-            "Engine marked running",
+            "Engine running",
             st.engine_running,
             ["blade_on"],
-            "marked running (assumed: there is no engine-run sensor)",
-            "engine must be running to engage blade",
+            "the charging voltage says the engine is running",
+            "engine-running signal not calibrated (engine_running_voltage in config/limits.yaml)"
+            if svc.engine_signal_uncalibrated
+            else "engine not running",
             active=svc.require_engine_running_for_blade,
+            unmet_detail=(
+                "the engine-running signal is not calibrated (engine_running_voltage in "
+                "config/limits.yaml): blade-on and missions are refused until it is measured"
+                if svc.engine_signal_uncalibrated
+                else (st.engine_detail or "engine must be running to engage blade")
+            ),
         ),
         gate(
             "not_reversing",
@@ -183,6 +167,23 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             active=tilt_tripped or tilt.tilt_protection_active,
             inactive=tilt.detail or TILT_NOT_READING,
             unmet_detail="tilt limit exceeded: the E-stop is latched and cannot be cleared",
+        ),
+        # An IMU that stops reading is not a rollover (no E-stop, ruling R29), and it is not
+        # nothing either: without it the blade is dropped, motion and throttle are revoked and
+        # authorisation stops until it reads again (tractor_safety_monitor._imu_lost does the
+        # revoke; this gate keeps every non-safe command refused until the reading returns).
+        gate(
+            "imu_reading",
+            "IMU reading fresh",
+            imu_fresh,
+            ["blade_on", "levers", "throttle", "authorize"],
+            "the IMU is reading",
+            "imu_not_reading",
+            active=imu_monitored or imu_fresh,
+            inactive=tilt.detail or TILT_NOT_READING,
+            unmet_detail="the IMU is not reading: blade-on, motion beyond neutral, throttle "
+            "above idle and authorise are refused until a reading returns (neutral, idle and "
+            "blade-off are always accepted)",
         ),
         # After an E-stop clear the tilt monitor could not vouch for (no fresh
         # reading, or a reading over the limit): the drive is free for recovery,
@@ -210,6 +211,20 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             active=bool(svc._blade_permits),
             inactive="no navigation permit is attached",
         ),
+        # Owner ruling R17 (D-05): a person states the area is clear before the blade engages
+        # (tractor_attestation). One attestation, one blade engagement or one autonomous start;
+        # the use that took it holds it while it lasts. Armed by the lifespan.
+        gate(
+            "attested",
+            "Operator attestation",
+            attestation.valid,
+            ["blade_on"],
+            attestation.detail,
+            attestation.refusal,
+            active=attestation.armed,
+            inactive=attestation.detail,
+            unmet_detail=attestation.detail,
+        ),
         gate(
             "obstacle",
             "No obstacle stop",
@@ -234,7 +249,7 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "Relay pins assigned",
             not svc.unassigned_relays,
             [c for name, c in RELAY_COMMANDS.items() if name in svc.not_wired],
-            "the starter and blade PTO relays have GPIO pins",
+            "the blade PTO and engine-kill relays have GPIO pins",
             not_wired,
             active=bool(svc.not_wired) or not svc.unassigned_relays,
             inactive="; ".join(r.fault for r in svc.unassigned_relays.values())
@@ -247,8 +262,9 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             svc.i2c_fault is None,
             ["levers", "throttle"],
             f"I2C bus {svc.servo_bus} (config/tractor.yaml pca9685.bus)",
-            f"{svc.i2c_fault}: the servo board (config/tractor.yaml pca9685.bus) cannot be "
-            "reached, so lever and throttle commands are refused",
+            f"{svc.i2c_fault}: the servo board on I2C bus {svc.servo_bus} "
+            "(config/tractor.yaml pca9685.bus) cannot be reached, so lever and throttle "
+            "commands are refused",
         ),
         # The actuation self-check (tractor_supervision): a servo board that reset or lost
         # its mode, a stuck writer, a failed write, a dead deadman or an unconfirmed stop.
@@ -258,13 +274,12 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "actuation_verified",
             "Actuation self-check",
             actuation_fault is None,
-            ["levers", "throttle", "blade_on", "starter", "authorize"],
+            ["levers", "throttle", "blade_on", "authorize"],
             "the servo outputs read back as written",
             f"actuation fault: {actuation_fault}",
             active=svc.supervision_required or actuation_fault is not None,
             inactive="the actuation self-check has not been started",
             unmet_detail=f"actuation fault: {actuation_fault}; the watchdog stops the mower; "
-            "motion beyond neutral, throttle above idle, blade-on, the starter and authorise "
-            "are refused",
+            "motion beyond neutral, throttle above idle, blade-on and authorise are refused",
         ),
     ]

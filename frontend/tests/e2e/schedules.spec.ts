@@ -17,7 +17,7 @@ const MOTION =
 const motionRequests = (backend: MockBackend) =>
   backend.getRequests().filter((r) => MOTION.test(r.path))
 const ENGINE_OFF =
-  'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
+  'Cannot start: the engine is not running (start it with the key first).'
 const NOT_AUTHORISED =
   'Cannot start: the tractor is not authorised (authorise it on the Tractor page first).'
 

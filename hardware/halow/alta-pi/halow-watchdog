@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""halow-watchdog: keep the Alta's HaLow client link (halow0) up and publish its state.
+
+Every few seconds it writes /run/halow-client/state.json atomically:
+  interface, driver_loaded, associated, ssid, bssid, signal_dbm, freq_mhz, ipv4,
+  gateway_reachable, since, reconnects, driver_reloads, last_event, updated
+(since/updated: unix seconds; since = start of the current associated/not-associated state).
+
+Detection and escalation (each step logged to the journal and to last_event):
+  - morse not loaded -> modprobe morse
+  - morse loaded but halow0 missing for 45 s -> driver reload
+  - firmware hung: >= 3 morse command timeouts in 60 s (kernel log) -> driver reload
+  - halow0 administratively down -> ip link set up
+  - halow-client not running -> start it; supplicant not answering for 30 s -> restart it
+  - supplicant idle (DISCONNECTED/INACTIVE) for 15 s -> wpa_cli reconnect
+  - associated without a lease for 40 s -> networkctl renew
+  - not associated for 60 s, or associated but the gateway / Orange Pi unreachable over halow0
+    for 90 s -> wpa_cli reassociate -> (30 s) restart halow-client -> (45 s) driver reload
+    (modprobe -r morse; modprobe morse: the probe resets the chip through RESET_N), with
+    reload back-off 60/120/300/600 s; healthy for 10 min resets the back-off.
+It also keeps traffic from the halow0 lease on halow0 (rule "from <lease> lookup 915").
+"""
+import collections
+import datetime
+import ipaddress
+import json
+import os
+import re
+import select
+import subprocess
+import threading
+import time
+
+IFACE = "halow0"
+STATE_PATH = "/run/halow-client/state.json"
+WPA_CLI = ["/usr/local/bin/wpa_cli_s1g", "-p", "/run/wpa_supplicant_s1g", "-i", IFACE]
+MORSE_CLI = "/usr/local/bin/morse_cli"
+CLIENT_UNIT = "halow-client.service"
+SPI_DEV = "/sys/bus/spi/devices/spi1.0"
+# Reachability targets besides the halow0 default gateway (the Orange Pi AP).
+EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.61").split()
+POLICY_TABLE = "915"
+POLICY_PRIO = "915"
+
+CYCLE = 3.0
+BOOT_GRACE = 90.0           # after boot: udev, the overlay and the driver bring the radio up
+START_GRACE = 10.0          # after a watchdog restart on a running system
+IDLE_RECONNECT = 15.0
+UNASSOC_LIMIT = 60.0
+UNREACH_LIMIT = 90.0
+NO_LEASE_RENEW = 40.0
+WPA_DEAD_LIMIT = 30.0
+IFACE_MISSING_LIMIT = 45.0
+PROBE_EVERY = 9.0
+FW_TIMEOUTS, FW_WINDOW = 3, 60.0
+RELOAD_BACKOFF = (60.0, 120.0, 300.0, 600.0)
+HEALTHY_RESET = 600.0
+KMSG_TIMEOUT = re.compile(r"morse.*(timed out|ret:-110\b)")
+KMSG_NOTE = re.compile(r"morse.*(Restarting HW|probe failed|device removed|failed to init SPI|"
+                       r"Chip busy timeout|firmware)", re.I)
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def run(cmd, timeout=10):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout}s"
+    except OSError as e:
+        return 127, "", str(e)
+
+
+class KmsgWatcher(threading.Thread):
+    """Collects morse command-timeout times from the kernel log."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.timeouts = collections.deque(maxlen=64)
+
+    def run(self):
+        fd = os.open("/dev/kmsg", os.O_RDONLY | os.O_NONBLOCK)
+        os.lseek(fd, 0, os.SEEK_END)
+        while True:
+            select.select([fd], [], [], 30)
+            while True:
+                try:
+                    rec = os.read(fd, 8192)
+                except BlockingIOError:
+                    break
+                except BrokenPipeError:     # records overwritten before we read them
+                    continue
+                msg = rec.decode(errors="replace").split(";", 1)[-1].split("\n", 1)[0]
+                if KMSG_TIMEOUT.search(msg):
+                    with self.lock:
+                        self.timeouts.append(time.monotonic())
+                elif KMSG_NOTE.search(msg):
+                    log(f"kernel: {msg}")
+
+    def recent(self, window):
+        now = time.monotonic()
+        with self.lock:
+            return sum(1 for t in self.timeouts if now - t <= window)
+
+    def clear(self):
+        with self.lock:
+            self.timeouts.clear()
+
+
+class Watchdog:
+    def __init__(self):
+        self.started = time.monotonic()
+        uptime = float(open("/proc/uptime").read().split()[0])
+        self.grace_until = self.started + (max(BOOT_GRACE - uptime, START_GRACE))
+        self.kmsg = KmsgWatcher()
+        self.kmsg.start()
+        old = {}
+        try:
+            with open(STATE_PATH) as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.reconnects = int(old.get("reconnects") or 0)
+        self.driver_reloads = int(old.get("driver_reloads") or 0)
+        self.last_event = old.get("last_event")
+        # Carry the link state over a watchdog restart so it is not counted as a reconnect.
+        self.associated = bool(old.get("associated"))
+        self.ever_associated = self.associated or self.reconnects > 0
+        self.since = old.get("since")
+        self.state_since_mono = time.monotonic()    # start of the current (dis)associated state
+        self.idle_since = None
+        self.down_cycles = 0
+        self.wpa_dead_since = None
+        self.missing_since = None
+        self.ipv4_since = None
+        self.no_lease_since = None
+        self.last_renew = 0.0
+        self.last_reconnect = 0.0
+        self.last_probe = 0.0
+        self.last_probe_ok = None
+        self.reachable = False
+        self.level = 0
+        self.next_step = 0.0
+        self.last_reload = None
+        self.reload_streak = 0
+        self.healthy_since = None
+        self.freq_cache = (None, 0.0, None)        # (bssid, time, mhz)
+        self.overlay_kicked = False
+
+    # ---------------------------------------------------------------- helpers
+    def event(self, text):
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.last_event = f"{stamp} {text}"
+        log(text)
+
+    def wpa(self, *args, timeout=5):
+        return run(WPA_CLI + list(args), timeout)
+
+    def wpa_status(self):
+        rc, out, _ = self.wpa("status")
+        if rc != 0 or "wpa_state=" not in out:
+            return None
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+    def signal_dbm(self):
+        rc, out, _ = self.wpa("signal_poll")
+        m = re.search(r"^RSSI=(-?\d+)", out, re.M) if rc == 0 else None
+        return int(m.group(1)) if m else None
+
+    def freq_mhz(self, bssid):
+        cb, ct, cmhz = self.freq_cache
+        now = time.monotonic()
+        if cb == bssid and now - ct < 60:
+            return cmhz
+        rc, out, _ = run([MORSE_CLI, "-i", IFACE, "channel"], 10)
+        m = re.search(r"Operating Frequency:\s*(\d+)", out) if rc == 0 else None
+        mhz = int(m.group(1)) / 1000.0 if m else None
+        self.freq_cache = (bssid, now, mhz)
+        return mhz
+
+    @staticmethod
+    def iface_flags():
+        try:
+            return int(open(f"/sys/class/net/{IFACE}/flags").read(), 16)
+        except OSError:
+            return None
+
+    @staticmethod
+    def ipv4():
+        rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", IFACE])
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+/\d+)", out) if rc == 0 else None
+        return m.group(1) if m else None
+
+    @staticmethod
+    def gateway():
+        rc, out, _ = run(["ip", "-4", "route", "show", "default", "dev", IFACE])
+        m = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", out) if rc == 0 else None
+        return m.group(1) if m else None
+
+    @staticmethod
+    def client_active():
+        rc, out, _ = run(["systemctl", "is-active", CLIENT_UNIT])
+        return out.strip() in ("active", "activating", "reloading")
+
+    def probe(self, gw):
+        targets = []
+        for t in ([gw] if gw else []) + EXTRA_PROBES:
+            if t not in targets:
+                targets.append(t)
+        for t in targets:
+            rc, _, _ = run(["ping", "-n", "-q", "-c", "1", "-W", "2", "-I", IFACE, t], 5)
+            if rc == 0:
+                return True
+        return False
+
+    def sync_policy(self, ip, gw):
+        """Rule 'from <lease> lookup 915' + table 915 (subnet and default via halow0)."""
+        rc, out, _ = run(["ip", "-4", "rule", "show", "table", POLICY_TABLE])
+        have = re.findall(r"from (\S+) lookup", out) if rc == 0 else []
+        want = ip.split("/")[0] if ip else None
+        for src in have:
+            if src != want:
+                run(["ip", "-4", "rule", "del", "from", src, "table", POLICY_TABLE])
+        if not want:
+            run(["ip", "-4", "route", "flush", "table", POLICY_TABLE])
+            return
+        if want not in have:
+            run(["ip", "-4", "rule", "add", "from", want, "table", POLICY_TABLE,
+                 "priority", POLICY_PRIO])
+        rc, out, _ = run(["ip", "-4", "route", "show", "table", POLICY_TABLE])
+        if f"src {want}" not in out or (gw and f"default via {gw} dev {IFACE}" not in out):
+            net = str(ipaddress.ip_interface(ip).network)
+            run(["ip", "-4", "route", "replace", net, "dev", IFACE, "src", want,
+                 "table", POLICY_TABLE])
+            if gw:
+                run(["ip", "-4", "route", "replace", "default", "via", gw, "dev", IFACE,
+                     "table", POLICY_TABLE])
+
+    # ---------------------------------------------------------------- actions
+    def reload_allowed(self, now):
+        if self.last_reload is None:
+            return True
+        gap = RELOAD_BACKOFF[min(self.reload_streak, len(RELOAD_BACKOFF) - 1)]
+        return now - self.last_reload >= gap
+
+    def restart_client(self, why):
+        self.event(f"restart halow-client: {why}")
+        run(["systemctl", "reset-failed", CLIENT_UNIT])
+        run(["systemctl", "restart", CLIENT_UNIT], 30)
+
+    def load_driver(self, why):
+        self.event(f"load morse driver: {why}")
+        rc, _, err = run(["modprobe", "morse"], 90)
+        if rc != 0:
+            self.event(f"modprobe morse failed: {err.strip()}")
+        self.driver_reloads += 1
+        self.last_reload = time.monotonic()
+        self.reload_streak += 1
+        self.kmsg.clear()
+
+    def reload_driver(self, why):
+        self.event(f"driver reload #{self.driver_reloads + 1}: {why}")
+        self.write_state(self.snapshot_partial())
+        run(["systemctl", "stop", CLIENT_UNIT], 30)
+        rc, _, err = run(["modprobe", "-r", "morse"], 90)
+        if rc != 0:
+            self.event(f"modprobe -r morse failed: {err.strip() or rc}")
+        for _ in range(20):
+            if not os.path.isdir("/sys/module/morse"):
+                break
+            time.sleep(0.5)
+        time.sleep(1)
+        rc, _, err = run(["modprobe", "morse"], 90)
+        if rc != 0:
+            self.event(f"modprobe morse failed: {err.strip() or rc}")
+        for _ in range(60):
+            if os.path.isdir(f"/sys/class/net/{IFACE}"):
+                break
+            time.sleep(0.5)
+        self.driver_reloads += 1
+        now = time.monotonic()
+        self.last_reload = now
+        self.reload_streak += 1
+        self.kmsg.clear()
+        self.missing_since = None
+        self.idle_since = None
+        self.wpa_dead_since = None
+        self.level = 3
+        self.next_step = now + 90.0
+
+    def escalate(self, now, why):
+        """Walk the escalation ladder for a persisting link problem."""
+        if self.level == 0:
+            self.event(f"reassociate: {why}")
+            self.wpa("reassociate")
+            self.level, self.next_step = 1, now + 30.0
+        elif now < self.next_step:
+            return
+        elif self.level == 1:
+            self.restart_client(why)
+            self.level, self.next_step = 2, now + 45.0
+        elif self.reload_allowed(now):
+            self.reload_driver(why)
+        else:
+            self.restart_client(f"{why} (driver reload backing off)")
+            self.next_step = now + 60.0
+
+    # ---------------------------------------------------------------- state
+    def snapshot_partial(self):
+        return {
+            "interface": IFACE,
+            "driver_loaded": os.path.isdir("/sys/module/morse"),
+            "associated": self.associated,
+            "ssid": None, "bssid": None, "signal_dbm": None, "freq_mhz": None,
+            "ipv4": self.ipv4() if os.path.isdir(f"/sys/class/net/{IFACE}") else None,
+            "gateway_reachable": False,
+            "since": self.since,
+            "reconnects": self.reconnects,
+            "driver_reloads": self.driver_reloads,
+            "last_event": self.last_event,
+            "updated": int(time.time()),
+        }
+
+    @staticmethod
+    def write_state(state):
+        tmp = STATE_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f, indent=1)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, STATE_PATH)
+
+    # ---------------------------------------------------------------- main loop
+    def cycle(self):
+        now = time.monotonic()
+        wall = int(time.time())
+        in_grace = now < self.grace_until
+        driver = os.path.isdir("/sys/module/morse")
+        present = os.path.isdir(f"/sys/class/net/{IFACE}")
+        status = self.wpa_status() if present else None
+        wpa_state = status.get("wpa_state") if status else None
+        assoc = wpa_state == "COMPLETED"
+
+        # association bookkeeping
+        if assoc != self.associated or self.since is None:
+            if assoc:
+                if self.ever_associated and not self.associated:
+                    self.reconnects += 1
+                self.event(f"associated to {status.get('ssid')} ({status.get('bssid')})")
+                self.ever_associated = True
+                self.last_probe_ok = None
+                self.reachable = False
+                self.last_probe = 0.0
+            elif self.associated:
+                self.event(f"association lost (wpa_state={wpa_state or 'n/a'})")
+            self.associated = assoc
+            self.since = wall
+            self.state_since_mono = now
+
+        ip = self.ipv4() if present else None
+        gw = self.gateway() if ip else None
+        if ip and self.ipv4_since is None:
+            self.ipv4_since = now
+        elif not ip:
+            self.ipv4_since = None
+        if present:
+            self.sync_policy(ip if assoc else None, gw)
+
+        if assoc and ip and now - self.last_probe >= PROBE_EVERY:
+            self.last_probe = now
+            ok = self.probe(gw)
+            if ok:
+                self.last_probe_ok = now
+            if ok != self.reachable:
+                log(f"gateway {'reachable' if ok else 'unreachable'} over {IFACE}")
+            self.reachable = ok
+        if not (assoc and ip):
+            self.reachable = False
+
+        healthy = assoc and ip and self.reachable
+        if healthy:
+            if self.level:
+                log("link healthy again")
+            self.level = 0
+            self.healthy_since = self.healthy_since or now
+            if now - self.healthy_since >= HEALTHY_RESET:
+                self.reload_streak = 0
+        else:
+            self.healthy_since = None
+
+        state = {
+            "interface": IFACE,
+            "driver_loaded": driver,
+            "associated": assoc,
+            "ssid": status.get("ssid") if assoc else None,
+            "bssid": status.get("bssid") if assoc else None,
+            "signal_dbm": self.signal_dbm() if assoc else None,
+            "freq_mhz": self.freq_mhz(status.get("bssid")) if assoc else None,
+            "ipv4": ip,
+            "gateway_reachable": bool(self.reachable),
+            "since": self.since,
+            "reconnects": self.reconnects,
+            "driver_reloads": self.driver_reloads,
+            "last_event": self.last_event,
+            "updated": wall,
+        }
+        self.write_state(state)
+
+        if in_grace:
+            return
+        self.supervise(now, driver, present, status, wpa_state, assoc, ip)
+
+    def supervise(self, now, driver, present, status, wpa_state, assoc, ip):
+        if not os.path.exists(SPI_DEV):
+            if not self.overlay_kicked:
+                self.event("radio SPI device spi1.0 missing: starting halow-overlay.service")
+                run(["systemctl", "start", "halow-overlay.service"], 30)
+                self.overlay_kicked = True
+            return
+        if not driver:
+            if self.reload_allowed(now):
+                self.load_driver("morse module not loaded")
+            return
+        if self.kmsg.recent(FW_WINDOW) >= FW_TIMEOUTS and self.reload_allowed(now):
+            self.reload_driver(f"firmware not answering ({self.kmsg.recent(FW_WINDOW)} "
+                               f"command timeouts in {FW_WINDOW:.0f} s)")
+            return
+        if not present:
+            self.missing_since = self.missing_since or now
+            if now - self.missing_since >= IFACE_MISSING_LIMIT and self.reload_allowed(now):
+                self.reload_driver(f"{IFACE} missing for {now - self.missing_since:.0f} s")
+            return
+        self.missing_since = None
+
+        flags = self.iface_flags()
+        if flags is not None and not flags & 0x1:
+            self.down_cycles += 1
+            if self.down_cycles >= 2:
+                self.event(f"{IFACE} administratively down: ip link set up")
+                run(["ip", "link", "set", IFACE, "up"])
+                self.down_cycles = 0
+        else:
+            self.down_cycles = 0
+
+        if not self.client_active():
+            self.event("halow-client not running: starting it")
+            run(["systemctl", "reset-failed", CLIENT_UNIT])
+            run(["systemctl", "start", CLIENT_UNIT], 30)
+            self.wpa_dead_since = None
+            return
+        if status is None:
+            self.wpa_dead_since = self.wpa_dead_since or now
+            if now - self.wpa_dead_since >= WPA_DEAD_LIMIT:
+                self.restart_client(f"supplicant not answering for {now - self.wpa_dead_since:.0f} s")
+                self.wpa_dead_since = None
+            return
+        self.wpa_dead_since = None
+
+        if wpa_state in ("DISCONNECTED", "INACTIVE"):
+            self.idle_since = self.idle_since or now
+            if now - self.idle_since >= IDLE_RECONNECT and now - self.last_reconnect >= 30:
+                self.event(f"supplicant idle ({wpa_state}) for {now - self.idle_since:.0f} s: reconnect")
+                self.wpa("reconnect")
+                self.last_reconnect = now
+        else:
+            self.idle_since = None
+
+        if not assoc:
+            down_for = now - self.state_since_mono
+            if down_for >= UNASSOC_LIMIT:
+                self.escalate(now, f"not associated for {down_for:.0f} s")
+            return
+
+        if not ip:
+            self.no_lease_since = self.no_lease_since or now
+            waited = now - self.no_lease_since
+            if waited >= NO_LEASE_RENEW and now - self.last_renew >= 60:
+                self.event(f"associated without a lease for {waited:.0f} s: networkctl renew")
+                run(["networkctl", "renew", IFACE])
+                self.last_renew = now
+            if waited >= UNREACH_LIMIT:
+                self.escalate(now, f"no DHCP lease for {waited:.0f} s")
+            return
+        self.no_lease_since = None
+
+        ref = max(self.state_since_mono, self.ipv4_since or 0, self.last_probe_ok or 0)
+        if not self.reachable and now - ref >= UNREACH_LIMIT:
+            self.escalate(now, f"gateway unreachable over {IFACE} for {now - ref:.0f} s")
+
+    def loop(self):
+        log(f"halow-watchdog started (grace {self.grace_until - self.started:.0f} s)")
+        while True:
+            t0 = time.monotonic()
+            self.cycle()
+            time.sleep(max(0.5, CYCLE - (time.monotonic() - t0)))
+
+
+if __name__ == "__main__":
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    Watchdog().loop()

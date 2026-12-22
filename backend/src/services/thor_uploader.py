@@ -186,6 +186,8 @@ class ThorUploaderService:
 
     async def initialize(self) -> bool:
         """Initialize the uploader service."""
+        if self.initialized:  # once: loading the queue again would overwrite live tasks
+            return True
         try:
             # Verify dependencies
             if not HAS_AIOHTTP:

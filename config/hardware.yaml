@@ -10,19 +10,23 @@ gps:
   uart_device: /dev/ttyAMA0
   baudrate: 115200
 imu:
-  # The Raspberry Pi Sense HAT fitted to the Pi 5 (2026-12-04): its LSM9DS1 accelerometer and
-  # gyroscope at I2C 0x6A on bus 1. The HAT's ID EEPROM loads the rpi-sense overlay, which turns
-  # I2C1 on although config.txt has dtparam=i2c_arm=off. See docs/imu-bno085.md, "Sense HAT".
+  # The Sense HAT sits on the Libre Alta's header, and the Alta streams its LSM9DS1 to the Pi
+  # over the direct Ethernet link: one datagram per 20 ms, authenticated with the controller
+  # link key (alta_imu/stream.py builds it, this driver reads it). docs/imu-on-the-alta.md.
   type: LSM9DS1
-  # transport: lsm9ds1-i2c (Sense HAT; smbus2, already a dependency)
+  # transport: remote-udp  (the Alta's Sense HAT over the controller link; this file's default)
+  #          | lsm9ds1-i2c (a Sense HAT on this board's I2C bus; smbus2)
   #          | uart-shtp   (BNO085, SH-2 over UART at 3 Mbaud; needs the adafruit_bno08x library)
   #          | uart-rvc    (BNO085 UART-RVC mode, 115200 baud; no library needed)
   #          | i2c         (BNO085, SH-2 over I2C 0x4A/0x4B)
-  # The BNO085 on UART4 (/dev/ttyAMA4) is the alternative; it has never been read.
-  transport: lsm9ds1-i2c
-  i2c_bus: 1
-  i2c_address: 0x6A
-  stale_after_s: 0.5     # a sample older than this is not a reading
+  transport: remote-udp
+  listen_address: 10.73.56.1   # this board on the controller link
+  port: 47801                 # the IMU stream's port (the heartbeat is 47800, detections 47802)
+  peer_address: 10.73.56.2     # the Alta; frames from any other address are dropped
+  key_env: LAWNBERRY_CONTROLLER_LINK_KEY   # 64 hex characters, never in this file
+  # 0.2 s, not the 0.5 s a local chip allowed: the stream arrives every 20 ms, and the tilt
+  # cutoff's budget is 200 ms (docs/imu-on-the-alta.md).
+  stale_after_s: 0.2     # a sample older than this is not a reading
   # Which sensor axis points along each mower axis (x forward, y left, z up).
   # UNVERIFIED: identity is a placeholder until the HAT is on the mower and the owner tilts it.
   mounting: { x: "+x", y: "+y", z: "+z" }
@@ -30,24 +34,30 @@ sensors:
   tof:
     - left
     - right
-  # Optional advanced configuration for ToF sensors (VL53L0X)
-  # Uncomment and adjust if your wiring differs from defaults
+  # VL53L0X pair on I2C bus 3, the software bus of owner ruling R22 (GPIO22 SDA, GPIO23 SCL;
+  # spec/hardware.yaml pins.i2c_buses). This block, ina3221 and bme280 below must put each
+  # device where spec/hardware.yaml pins.i2c_addresses has it: the pin checker compares them.
   tof_config:
-    bus: 1            # I2C bus number
+    bus: 3            # I2C bus number (/dev/i2c-3)
     left_address: 0x29
     right_address: 0x30
     ranging_mode: best_accuracy   # options: short|better_accuracy|best_accuracy|long_range|high_speed
-    # XSHUT pins: none while the Sense HAT is fitted. GPIO23 (pin 16) is the HAT's joystick
-    # interrupt, an input the backend must not drive; spec/hardware.yaml lists the pin as a known
-    # conflict (docs/tractor-platform.md, Open decisions, row 18). No ToF sensor answers on the
-    # bus. Assign both pins again when the ToF pair is fitted.
-    # left_shutdown_gpio: 22
-    # right_shutdown_gpio: 23
+    # XSHUT pins: GPIO17 (left, header pin 11) and GPIO27 (right, header pin 13) in
+    # spec/hardware.yaml. Commented until the ToF pair is fitted: a pin named here is driven at
+    # start-up to give the right sensor its own address. No ToF sensor answers yet.
+    # left_shutdown_gpio: 17
+    # right_shutdown_gpio: 27
     timing_budget_us: 200000     # optional: improve accuracy, adjust if needed
 power_monitor: true
 ina3221:
+  bus: 3            # the software I2C bus, as tof_config
+  address: 0x40
   # Battery channel (ch3) uses 50A/75mV shunt => 0.0015 ohm
   shunt_ohms_ch3: 0.0015
+# BME280 environmental sensor (temperature, humidity, pressure), on the same bus.
+bme280:
+  bus: 3
+  address: 0x76
 # Drive, throttle, blade PTO and starter are the tractor actuators: config/tractor.yaml.
 
 # Camera configuration
@@ -58,7 +68,8 @@ camera:
     width: 1920
     height: 1080
     framerate: 30
-  # Stereo image pair; metric depth needs calibration data and is not produced yet.
+  # Stereo image pair. The dashboard's depth view is a relative disparity map of the unrectified
+  # eyes: there is no calibration here, so metric depth is not produced (docs/stereo-depth.md).
   stereo:
     enabled: true
     type: usb-stereo     # usb-stereo | simulated
@@ -66,6 +77,22 @@ camera:
     width: 2560          # Combined stereo width
     height: 960
     framerate: 30
+    # UVC picture controls the camera service writes whenever it opens the camera. The camera keeps
+    # whatever it was last given until it loses power, so without this the picture is whatever an
+    # earlier session left: gain 8, gamma 300 and sharpness 50 gave the grainy, crushed
+    # black-and-white picture of 2026-12-12. These are the camera's own declared defaults
+    # (`v4l2-ctl --list-ctrls`, 2026-12-12), with automatic exposure (3) on. Names are V4L2's.
+    controls:
+      auto_exposure: 3
+      white_balance_automatic: 1
+      gain: 1
+      gamma: 100
+      sharpness: 2
+      contrast: 0
+      saturation: 64
+      brightness: 0
+      hue: 0
+      backlight_compensation: 1
 
 # Flat alternatives (uncomment to use):
 # gps_type: zed-f9p-usb

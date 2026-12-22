@@ -1,0 +1,59 @@
+BSS 02:00:00:00:00:04(on wlan0) -- associated
+	last seen: 1.2 [boottime]
+	freq: 2422.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -27.00 dBm
+	SSID: Binky
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: PSK
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC (0x0000)
+BSS 02:00:00:00:00:21(on wlan0)
+	last seen: 1.2 [boottime]
+	freq: 2437.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -71.00 dBm
+	SSID: Binky
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: PSK
+BSS 02:00:00:00:00:22(on wlan0)
+	last seen: 1.2 [boottime]
+	freq: 5180.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy SpectrumMgmt (0x0111)
+	signal: -58.00 dBm
+	SSID: Dev-5G
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+BSS 02:00:00:00:00:23(on wlan0)
+	last seen: 1.2 [boottime]
+	freq: 2412.0
+	beacon interval: 100 TUs
+	capability: ESS ShortSlotTime (0x0401)
+	signal: -80.00 dBm
+	SSID: Guest
+BSS 02:00:00:00:00:24(on wlan0)
+	last seen: 1.2 [boottime]
+	freq: 2462.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -84.00 dBm
+	SSID: Office
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: IEEE 802.1X
+BSS 02:00:00:00:00:25(on wlan0)
+	last seen: 1.2 [boottime]
+	freq: 2452.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -90.00 dBm
+	SSID:

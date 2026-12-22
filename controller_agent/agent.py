@@ -6,7 +6,8 @@ says it would do (``outputs.fault_response``) and commands nothing.
 One thread, one UDP socket. Intervals use the monotonic clock; the wall clock
 appears only as a label in the status file and the log.
 
-The fault latch is kept in ``LATCH_FILE`` in the status directory, written
+The fault latch is kept in ``LATCH_FILE`` in the state directory (``state_dir``,
+which outlives a restart and a reboot; the status directory does not), written
 atomically on every latch edge (set or cleared), with the Pi's rules: the
 in-memory latch comes first and a write error is logged and never prevents it;
 no file means clear; an unreadable or malformed file means come up LATCHED.
@@ -107,7 +108,7 @@ class Agent:
         self._status_due_ms = now
         self._log_last: dict[str, int] = {}
         self._log_suppressed: dict[str, int] = {}
-        self._latch_path = os.path.join(cfg.status_dir, LATCH_FILE)
+        self._latch_path = os.path.join(cfg.state_dir, LATCH_FILE)
         self._latch_saved = self._restore_latch(now)
 
     # -- persisted fault latch -------------------------------------------------------

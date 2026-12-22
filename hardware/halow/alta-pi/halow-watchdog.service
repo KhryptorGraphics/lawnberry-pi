@@ -1,0 +1,16 @@
+[Unit]
+Description=HaLow client watchdog: supervise halow0 and publish /run/halow-client/state.json
+After=halow-overlay.service systemd-networkd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/halow-watchdog
+Restart=always
+RestartSec=5
+RuntimeDirectory=halow-client
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

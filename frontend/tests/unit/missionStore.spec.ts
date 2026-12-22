@@ -84,7 +84,7 @@ describe('mission store', () => {
 
       expect(result).toEqual({ ok: false, reason: ENGINE_NOT_RUNNING_REASON })
       expect(ENGINE_NOT_RUNNING_REASON).toContain('the engine is not running')
-      expect(ENGINE_NOT_RUNNING_REASON).toContain('press-and-hold starter')
+      expect(ENGINE_NOT_RUNNING_REASON).toContain('start it with the key')
       expect(store.lastError).toBe(ENGINE_NOT_RUNNING_REASON)
       expect(api.post).not.toHaveBeenCalled()
       expect(store.startRefusal).toBe(ENGINE_NOT_RUNNING_REASON)

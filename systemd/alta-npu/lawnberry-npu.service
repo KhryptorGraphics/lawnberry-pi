@@ -1,0 +1,48 @@
+# Libre Alta only (see systemd/alta-npu/README.md): the advisory detector on the NPU.
+# Python, Mesa's Teflon delegate and tflite-runtime live in a Debian bookworm root
+# (build-rootfs.sh); the package, the models and /etc/lawnberry are bound into it read-only.
+# Type=notify: READY comes after the model is compiled for the NPU (about a minute), and the
+# loop sends WATCHDOG every frame.
+[Unit]
+Description=LawnBerry advisory detector on the Alta NPU, streaming to the Pi 5
+Wants=lawnberry-npu-overlay.service network-online.target
+After=lawnberry-npu-overlay.service network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=lawnberry-npu
+Group=lawnberry
+SupplementaryGroups=render
+EnvironmentFile=-/etc/lawnberry/link.env
+Environment=PYTHONPATH=/opt/lawnberry PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The service has no home directory; Mesa's shader cache would try to create one there.
+Environment=MESA_SHADER_CACHE_DISABLE=true
+RootDirectory=/opt/lawnberry-npu/rootfs
+MountAPIVFS=yes
+BindReadOnlyPaths=/opt/lawnberry/alta_npu /opt/lawnberry-npu/models /etc/lawnberry
+RuntimeDirectory=lawnberry-npu
+RuntimeDirectoryMode=0755
+# Keep the last status.json after a stop or a crash, for whoever looks next.
+RuntimeDirectoryPreserve=yes
+BindPaths=/run/lawnberry-npu
+WorkingDirectory=/
+ExecStart=/usr/bin/python3 -m alta_npu --config /etc/lawnberry/npu.json
+TimeoutStartSec=300
+WatchdogSec=20
+Restart=always
+RestartSec=5
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=600M
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

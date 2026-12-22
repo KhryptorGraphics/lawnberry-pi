@@ -33,10 +33,11 @@ The platform exposes the five discrete actuators below, driven by two controller
   validated**. What exists in the backend is an observe-only heartbeat service
   (`services/controller_link_service.py`, `GET /api/v2/controllers`): it reports the peer and takes
   no action when the peer is lost, and it stays off until `config/controllers.yaml` is filled in.
-- **HaLow links are per controller.** The Pi 5 and the Alta each have their own HaLow link to an
-  access point. Today both are on the Pi Zero access point; a second access point on a different
-  channel is planned so each controller has its own. Which transport carries the Pi-to-Alta
-  heartbeat (HaLow or a direct Ethernet cable) is not selected.
+- **HaLow links are per controller.** The Pi 5 and the Alta are both stations of the Orange Pi 4 Pro
+  access point (`orangepi4pro-halow0`) and each reports its own link; the Pi Zero access point is
+  retired (`hardware/halow/`, `docs/halow-topology.md`). The Pi and the Alta are also
+  joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30); the heartbeat
+  transport is set in `docs/controller-link-setup.md`.
 
 ## Actuators
 
@@ -45,7 +46,7 @@ The platform exposes the five discrete actuators below, driven by two controller
 | left_lever | positional | Pi PCA9685 (I2C PWM, ch 0), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
 | throttle | positional | Designed for the **Alta's** PCA9685, ch 1. **Today `config/tractor.yaml` drives it from the Pi's PCA9685 ch 1**, because the Alta's I2C bus and address are undecided (open decision 6) | 0 (engine idle) .. 1 (full RPM) |
 | right_lever | positional | Pi PCA9685 (I2C PWM, ch 2), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| starter | momentary relay | GPIO (pin open) | **press-and-hold** crank with a maximum crank time; stops on release or link loss |
+| starter | **none — removed (R4)** | — | software cannot crank: a person starts the engine with the key at the mower |
 | blade (PTO) | software on/off | **No engaging contact is designed** (conflict C1 below) | engage / disengage by software is the owner's requirement, not a working function |
 
 Direction is intrinsic to each lever's own position — there is no separate
@@ -79,13 +80,15 @@ still to be verified) is what engages the blade.
 
 ## Safety interlocks (standard lawn-tractor, ANSI/OPEI-style)
 
-- **Engine start** only when *authorized + both levers neutral + blade off*.
-  A hydrostatic ZTR has no clutch pedal, so there is no separate
-  clutch-pressed condition to check. Starting is **press-and-hold with a maximum crank time**; it
-  stops on release or on loss of the link, and there is no software-latched start. Starting needs
-  **a person at the mower**: the OEM interlock requires the levers in PARK (see "Physical
-  integration decisions", item 3). There is no autonomous start. (See "Configuration"
-  for the state of `config/tractor.yaml`.)
+- **Engine start is by hand (R4, 2026-12-07, supersedes D6).** Software cannot crank: the starter
+  relay, its endpoints and keepalive, the crank state and the dashboard control are gone from the
+  code and the config. A person starts the engine at the mower with the key, because the OEM
+  interlock requires the levers in PARK (see "Physical integration decisions", item 3), which the
+  drive linkage cannot reach. There is no autonomous start.
+- **The engine-running mark is the charging voltage on the INA3221 (R19).** Its threshold is a
+  measurement on the mower; until it is measured the state reads *unknown* — never "running"
+  because a command was sent, never "off" by default. An autonomous run needs the mark to be
+  running.
 - **Blade/PTO** engages only when *authorized*, with the *engine running*, *not in reverse* and
   after the operator attestation (constitution 7.0.0, Principle VI);
   entering reverse (both levers negative — see the actuator table above)
@@ -121,6 +124,28 @@ The bench tests for all of this, including the measured time from a controller f
 state, are in [`tractor-acceptance-criteria.md`](tractor-acceptance-criteria.md) (section 1); none
 has been run.
 
+**Servo-board brown-out (ruling R11).** The actuation self-check reads the PCA9685 back every
+cycle. There used to be no brown-out detector: a board that lost power was one more failed
+read-back, the watchdog latched the E-stop, and only a backend restart set the chip up again
+(a restart has dropped the Pi off HaLow before). The brown-out is now derived from the
+registers the read-back already reads: MODE1 back at its power-on value (asleep with
+auto-increment cleared, a pair the driver never writes) or PRESCALE back at its power-on 0x1E.
+On it the self-check latches the E-stop first (which revokes the authorisation), sets the chip
+up again on the driver's writer thread, and writes the safe outputs onto it (levers neutral,
+throttle idle, blade off). The next cycle verifies the chip and feeds the watchdog again. The
+E-stop stays latched (reason `pca9685_brownout`) until an operator clears it and authorises
+again: a power dip never resumes motion by itself. Datasheet register semantics, tested on a
+register-file model only; confirm on the breakout.
+
+**Obstacle hold on a manual command (ruling R9).** With `apply_to_manual: true`
+(`config/limits.yaml` `obstacle_stop`, shipped `false`), an obstacle hold stands down an
+operator or teleop command that is already in force, not only the next one: the blade drops
+and both levers go to neutral at once (before, the command ran on until its deadman, up to
+`command_deadman.max_hold_ms`). The throttle and the authorisation are left as they are and
+no E-stop latches; the tractor state's `interlock_reason` reads `motion held: <reason>` while
+the hold lasts, and the operator drives again once the guard releases. With the shipped
+`false` a person's commands are not limited at all, as before.
+
 ## Physical integration decisions
 
 Sourced from the Toro operator's manuals (the earlier **TimeCutter Max 50 in, form
@@ -148,10 +173,11 @@ questions that were previously guesses — those are marked **confirmed**.
 3. **Autonomous engine start is physically impossible with this linkage
    (confirmed).** The manual's interlock requires the blade switch OFF *and*
    the levers **in PARK (outboard)** before the engine will crank. Software's
-   `require_levers_neutral_to_start` checks levers **centred** — a different
-   position. These are not equivalent and must not be conflated. The starter
-   relay can energise the solenoid, but the OEM interlock will refuse to
-   crank unless a human has first placed the levers in PARK. **Operating
+   "levers neutral" means levers **centred** — a different
+   position. These are not equivalent and must not be conflated. (There is
+   no starter relay any more, R4, and the two `require_*_to_start` interlock
+   flags went with it.) The OEM interlock will refuse to crank unless a human
+   has first placed the levers in PARK. **Operating
    sequence: human starts the engine with levers in PARK, moves them to
    centre, then hands over to autonomous control.**
 4. **Seat / operator-presence switch (confirmed behaviour, decision open).**
@@ -200,11 +226,13 @@ fabricating.
 
 `config/tractor.yaml` maps actuators to PWM channels / GPIO relays and sets the
 interlock flags. `pca9685.bus` is the Linux I2C bus number of the servo board
-(`/dev/i2c-<bus>`, default 1); it is configurable, and a bus that does not exist on the
-computer is reported as the `servo_bus` interlock (open decision 17). The relay pins
-(`relays.starter.gpio`, `relays.blade_pto.gpio`) are unassigned (`null`) and the platform
-does not enable until both are set to pins that pass `scripts/check_hardware_pin_conflicts.py`
-(open decision 5). Set `enabled: true` on the converted mower. When enabled, the
+(`/dev/i2c-<bus>`; the shipped value is **3**, the software `i2c-gpio` bus on GPIO22/GPIO23 of
+owner ruling R22, `deployment-guide.md` "Software I2C bus"); it is configurable, and a bus that
+does not exist on the computer, or a board that does not answer on it, is reported as the
+`servo_bus` interlock naming the configured bus (open decision 17). The relay pins
+(`relays.blade_pto.gpio`, `relays.engine_kill.gpio`) carry the owner's pins — 26 and 20 (R23) —
+and the platform does not enable until they are set to pins that pass
+`scripts/check_hardware_pin_conflicts.py`; there is no starter relay (R4). Set `enabled: true` on the converted mower. When enabled, the
 autonomous AI loop drives the mower via `ActionPrediction.to_tractor_command()`
 (mapped into left/right lever + throttle + blade PTO). The AI model's own action-prediction
 output space still describes a
@@ -213,11 +241,10 @@ the steering-to-twin-lever mixing inside `to_tractor_command()` is an open item
 for the actuation/navigation workstream, not yet resolved here.
 
 **State of `config/tractor.yaml` at the time of this alignment pass** (another phase is editing
-it, so re-check it before relying on this): the model is 77603 and the starter is press-and-hold
-(`max_crank_s`, `keepalive_timeout_s`, `rest_s`); the throttle is still on the Pi's PCA9685 channel 1
-instead of the Alta's; the blade is still a single latching GPIO relay (conflict C1); the relay GPIO
-numbers are unassigned (`null`): the earlier placeholders 5 and 26 were removed because GPIO 5 is
-the HaLow card's RESET line.
+it, so re-check it before relying on this): the model is 77603; there is no starter section (R4);
+the throttle is still on the Pi's PCA9685 channel 1 instead of the Alta's; the blade is still a
+single latching GPIO relay (conflict C1); the relays are the PTO on GPIO 26 and the engine kill on
+GPIO 20 (R23), and GPIO 5 stays free because it is the HaLow card's RESET line.
 
 ## API & UI
 
@@ -639,8 +666,10 @@ Pi's replay rule protects the Pi only):
   two copies, nothing compares them;
 - persisting and resuming coverage state (`ThorStrategist.save/load`) across Thor restarts
   is not wired into the client;
-- obstacle detections: the Pi's uplink carries none yet (the detector has no feed into the
-  link), so the strategist never replans around obstacles; the Pi's own stop is independent;
+- obstacle detections: the Pi's uplink carries the camera service's Hailo detections, placed on
+  the ground from the camera geometry (`detections` in `config/thor_link.yaml`); while that
+  geometry is not measured it carries none and `GET /api/v2/thor/link` says so. The Pi's own
+  stop is independent of them;
 - HaLow addressing and firewalling (UDP 47101 between the two hosts only) and the measured
   far-yard round trip and loss (audit M-52).
 
@@ -682,8 +711,8 @@ documents point here and do not restate guesses. Nothing below is built or verif
 | 15 | ~~Whether lever and throttle commands should require authorisation~~ **Resolved 2026-11-22: they do.** | The backend refuses a lever command off neutral (beyond ±0.05) and a throttle command above idle when the tractor is not authorised (`"motors not authorized"`), as it does blade-on and the starter. The safe direction is never refused for lack of authorisation: levers to neutral, throttle to idle, blade off, starter release, revoke, E-stop. The safe direction is also accepted while the E-stop is latched. Revoking also writes both levers to neutral, the throttle to idle and the blade off. An E-stop revokes authorisation and clearing it does not restore it; authorising is refused (409) while the E-stop is latched or a tilt/obstacle interlock is active. A mission start or resume is refused (409 `not_authorized`) on an unauthorised tractor, a revoke mid-mission pauses it at once (not on the next control tick), and the AI drive loop neither starts nor continues without it; autonomy never authorises by itself. Only one thing drives at a time: a second mission or the AI loop is refused while a mission is active (409 `another_mission_active`). Software only, checked in SIM; not validated on the mower. | Nothing |
 
 | 16 | ~~Header pin 32 / GPIO12 has two roles~~ **Resolved 2026-12-04 (owner ruling R24).** | The two ToF interrupt rows (pin 31 / GPIO6 and pin 32 / GPIO12), which no driver used, were removed from `spec/hardware.yaml`; pin 32 is only the BNO085's TXD4 and its `known_conflicts` entry is gone. | - |
-| 17 | I2C1 on the Pi 5 | `/boot/firmware/config.txt` on the deployed Pi has `dtparam=i2c_arm=off`, because GPIO3 (SCL1) is the HaLow card's WAKE line. Since the Sense HAT was fitted (2026-12-04) its ID EEPROM loads the `rpi-sense` overlay, which turns I2C1 back on: `/dev/i2c-1` exists and the HAT's chips answer at 0x1c, 0x46, 0x5c, 0x5f and 0x6a (item 18). The PCA9685 servo board (0x41) and the INA3221 power monitor (0x40), both configured on bus 1, did not answer. The software reports a missing bus instead of failing generically: the tractor state has a `servo_bus` interlock ("I2C bus 1 is not enabled on this computer", lever and throttle commands refused; neutral, idle and every stop are still accepted), and `GET /api/v2/sensors/power/status` and the diagnostics power row carry the same sentence. **Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus (`i2c-gpio`) on two free pins;** the two pins are not named yet, so `pca9685.bus` in `config/tractor.yaml` and the INA3221 `bus` in `config/hardware.yaml` are unchanged. | Steering, throttle, battery reading, ToF, weather sensor, OLED on the Pi |
-| 18 | The Sense HAT and the HaLow card share pins | The Sense HAT (fitted 2026-12-04) uses GPIO2/3 for I2C1, GPIO23 for its joystick interrupt, and GPIO25 and GPIO8 to program its ATtiny88. The HaLow card uses GPIO3 (WAKE), GPIO25, and SPI0 with CE0 on GPIO8. The two cannot both work as wired. On 2026-12-04, with the HAT fitted, the HaLow driver's probe failed at boot (`morse_spi_find_token failed`); the owner set HaLow aside for now. GPIO23 is also the ToF right XSHUT in the registry: the deployed backend held it low as an output until the XSHUT pins were taken out of its `config/hardware.yaml` the same day. The shipped config names no XSHUT pin, and the pin checker refuses an XSHUT on a pin with an open conflict. `spec/hardware.yaml` lists pins 5, 16, 22 and 24 in `known_conflicts` with this row as their decision; a tractor relay on any of them still fails the check. Options: take the IMU off the HAT (the BNO085 on UART4, or an LSM9DS1 breakout on the R22 software bus); move the HaLow card's lines; or drop one of the two. | HaLow on the Pi 5; the ToF pair's XSHUT; removing the `known_conflicts` entries |
+| 17 | I2C1 on the Pi 5 | `/boot/firmware/config.txt` on the deployed Pi has `dtparam=i2c_arm=off`, because GPIO3 (SCL1) is the HaLow card's WAKE line. Since the Sense HAT was fitted (2026-12-04) its ID EEPROM loads the `rpi-sense` overlay, which turns I2C1 back on: `/dev/i2c-1` exists and the HAT's chips answer at 0x1c, 0x46, 0x5c, 0x5f and 0x6a (item 18). The PCA9685 servo board (0x41) and the INA3221 power monitor (0x40), both configured on bus 1, did not answer. The software reports a missing bus instead of failing generically: the tractor state has a `servo_bus` interlock ("I2C bus 1 is not enabled on this computer", lever and throttle commands refused; neutral, idle and every stop are still accepted), and `GET /api/v2/sensors/power/status` and the diagnostics power row carry the same sentence. **Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus (`i2c-gpio`) on two free pins; 2026-12-07: GPIO22 (SDA, header pin 15) and GPIO23 (SCL, header pin 16), `/dev/i2c-3`.** `pca9685.bus` in `config/tractor.yaml` and the ToF, INA3221 and BME280 `bus` keys in `config/hardware.yaml` are now 3; `spec/hardware.yaml` `pins.i2c_buses` holds the `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line and the pin checker verifies it. The line is **not yet in `/boot/firmware/config.txt`** on the deployed Pi (WP12 applies it with one reboot), so `/dev/i2c-3` does not exist there and the `servo_bus` interlock reads "I2C bus 3 is not enabled on this computer"; with the bus present and no board, it names the board at 0x41. Checked on the Pi 2026-12-07: only `/dev/i2c-11`, `-13`, `-14` exist (the RP1's and the camera's, not the header), and GPIO22, GPIO23, GPIO17 and GPIO27 are unclaimed. The PCA9685's SDA/SCL wires go to header pins 15/16, not pins 3/5: the carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route pins 3 and 5 and were not regenerated. | Steering, throttle, battery reading, ToF, weather sensor, OLED on the Pi |
+| 18 | The Sense HAT and the HaLow card share pins | The Sense HAT (fitted 2026-12-04) uses GPIO2/3 for I2C1, GPIO23 for its joystick interrupt, and GPIO25 and GPIO8 to program its ATtiny88. The HaLow card uses GPIO3 (WAKE), GPIO25, and SPI0 with CE0 on GPIO8. The two cannot both work as wired. On 2026-12-04, with the HAT fitted, the HaLow driver's probe failed at boot (`morse_spi_find_token failed`); the owner set HaLow aside for now. GPIO23 was also the ToF right XSHUT in the registry: the deployed backend held it low as an output until the XSHUT pins were taken out of its `config/hardware.yaml` the same day. Since 2026-12-07 GPIO22/23 are the software I2C bus (item 17) and the XSHUT lines are GPIO17 (left) and GPIO27 (right), commented in `config/hardware.yaml` until the ToF pair is fitted; the pin checker refuses an XSHUT on a pin with an open conflict. `spec/hardware.yaml` lists pins 5, 16, 22 and 24 in `known_conflicts` with this row as their decision; a tractor relay on any of them still fails the check. Options: take the IMU off the HAT (the BNO085 on UART4, or an LSM9DS1 breakout on the R22 software bus); move the HaLow card's lines; or drop one of the two. | HaLow on the Pi 5; the ToF pair's XSHUT; removing the `known_conflicts` entries |
 
 Items 9 to 17 were surfaced by the 2026-11-22 alignment work from the code and the deployed Pi's
 configuration, and item 18 by the 2026-12-04 capture of the Pi 5. None is an owner ruling unless

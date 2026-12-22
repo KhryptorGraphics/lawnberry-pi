@@ -185,3 +185,478 @@ enabled); readiness sections 1 and 2 are not checked. Rollback: `git checkout fe
 
 Issue #15 is closed with this evidence. Still not done in step 2.3: no tag, and
 `install_services.sh` was not run.
+
+The Sense HAT's yaw after a stall (review finding, fixed)
+
+The LSM9DS1 filter starts again after any gap of more than 0.1 s between samples (and a
+reopened bus builds a new one): the gyro offset is learned anew and the yaw counts from a new
+zero. The driver kept calling that yaw `power_on`, and it reached the heading estimator about
+1.5 s after the last sample: inside the 2 s silence limit, and a jump of at most 180 deg over
+that time passes the 180 deg/s turn-rate limit. The estimator took the restart for a turn.
+
+| Step | Result |
+|---|---|
+| Reproduced, unfixed `main` (`6975794`), SIM, the real `_Lsm9ds1Source` on a fake bus into `HeadingEstimator` | 6 s north, then a 90 deg clockwise pivot: fused heading 90.7 deg. A 0.5 s stall with the mower standing still: **fused heading 0.0 deg, reported valid**, the mower facing 90 deg. |
+| Fix | every start of the yaw gets its own `heading_reference`: `power_on` for the driver's first, then `filter_restart_<n>` after each filter restart or reopened bus (the count is the driver's, so it survives a reopen). The estimator's existing reference check drops the offset. |
+| Tests | `tests/unit/test_lsm9ds1.py`: the stall scenario through `HeadingEstimator` (no valid heading after the restart, reason "reference changed"), a reopened bus gives a new reference, the filter counts its restarts. All three fail on `6975794` and pass with the fix. |
+
+Not changed: the offset is still cleared on a gap, so after a stall the yaw needs a still
+second to return (`STATUS.md`, "Found, not fixed").
+Device capture, 2026-12-07 (WP0.5)
+
+Read on the three boards over SSH; committed under `verification_artifacts/2026-12-07-*-capture/`
+with every Wi-Fi, SAE, NTRIP and operator credential redacted. No coordinates were committed.
+
+| Board | Result |
+|---|---|
+| Pi 5 `192.168.1.60` | `main` `eaf88e0`; uncommitted login edit in `backend/src/api/rest_v1.py` and `backend/src/api/routers/auth.py`; `eth0` carrier 0; no `/apps/lawnberry-pi/.env`; the only runtime secret file is `/etc/lawnberry/operator-auth.env` (root 0600) |
+| Alta `192.168.1.63` | `eth0` carrier 0; Sense HAT on `/dev/i2c-1` at 0x6a/0x1c/0x5c/0x5f/0x46; `etnaviv` not loaded; `ldto list` has no `npu` overlay; `npu@ff100000` DT node present; Python 3.10.12; 223 GB free |
+| Orange Pi `192.168.1.61` | `rtk-base` inactive/disabled; `lan.nft` accepts 192.168.0.0/16 on tcp/5017 and 2101; nothing on :5017. The stored survey record said `valid: 1`, 2465 observations at 06:47:45 UTC, but a live read (`rtk-base-configure --survey-status`, 07:32:46 UTC) returned **`valid: 2`, 3600 observations**: the survey completed, the receiver holds the survey state, and the file was a stale cache |
+
+The survey reading is a lesson worth keeping: the survey state lives in the receiver, so no process
+on the host has to be running for it to continue, and `survey-status.json` is only as fresh as the
+last `--survey-status` call that wrote it. `kp` on the Orange Pi needs a sudo password (`sudo -n` is
+denied for every command tried); the Pi 5 and Alta allow passwordless sudo.
+
+# WP8a: battery, temperature and start gates (2026-12-07)
+
+| Item | Result |
+|---|---|
+| R13 limits | `config/limits.yaml` and the models now carry 12.0 V low, 11.5 V critical, `battery_sustain_s: 10`. Unit tests over the shipped limits pass. |
+| Live triggers | `safety/live_triggers.py` samples the power and environmental readings on the obstacle monitor's 20 Hz cycle: critical sustained 10 s latches, recovery above 11.5 V clears, the 12.0 V level warns only, and a stale power reading decides nothing. 9 tests. |
+| Not stop-class | `LOW_BATTERY` and `HIGH_TEMPERATURE` are not in `STOP_CLASS_INTERLOCKS`, so the trigger does not latch the E-stop: it refuses a mission start and shows in telemetry. Whether a flat battery must latch the stop is an owner ruling, recorded in STATUS. |
+| Start gates | `MissionService._drive_refusal` refuses on an active low-battery interlock and on `get_planning_advice` saying `no-mow`; `insufficient-data` is not a refusal. 4 tests. |
+| Weather rules | The advice gained rain (`precipitation_mm`) and wind (`wind_speed_ms`) rules; no source supplies either yet, which `PROVIDES_NOTE` already says. Thresholds are ASSUMED. |
+| Dead method | `NavigationService.start_autonomous_navigation` deleted (GitNexus impact: no callers; text search: only its definition and `tests/unit/test_weather_rules.py`, both removed). |
+### WP1: the direct Ethernet link, 2026-12-07 (R20)
+
+| Step | Result |
+|---|---|
+| Carrier | `eth0` carrier 1 on both boards after the Pi's power cycle; the Alta's `dmesg` had trained 1 Gbps at 02:53 before the outage |
+| Netplan | `/etc/netplan/60-lawnberry-controller-link.yaml` (0600) on both, `netplan generate` + `networkctl reload` + `networkctl reconfigure eth0` (never `netplan apply`) |
+| Addresses | Pi `10.73.56.1/30`, Alta `10.73.56.2/30`, link-local off, no gateway, no DNS |
+| Pass | `ping -c 20 -i 0.2 -I eth0` 0% loss both ways; `ip route get` shows `dev eth0` from each side; SSH over `192.168.1.x` still answers on both |
+| Latency | Alta→Pi min/avg/max 0.466/0.527/0.876 ms; Pi→Alta showed one 1001 ms outlier (first contact) then sub-millisecond |
+| Key | generated on the Pi (64 hex), in `/apps/lawnberry-pi/.env` (0600) and `/etc/lawnberry/link.env` (0640 root:lawnberry) on the Alta; never printed |
+| Measured after | the Alta's IMU stream: `sent` rising, 80-byte datagrams at 50 Hz to `10.73.56.1:47801` seen by `tcpdump` on the Pi |
+
+### WP9: the Hailo on the Pi 5, 2026-12-07
+
+| Step | Result |
+|---|---|
+| `hailortcli fw-control identify` | Device Architecture **HAILO8L**; Part Number HM21LB1C2LAE; Product Name HAILO-8L AI ACC M.2 B+M KEY MODULE EXT TMP; Firmware Version 4.24.0 (release, app, extended context switch buffer) |
+| Holder at the time | `fuser /dev/hailo0` as `kp` listed none; `sudo fuser -v` afterwards showed the camera service's python process holding it. `identify` ran beside it; the detector stayed `active` with its inference count rising |
+| Naming | the module is a Hailo-8L everywhere; `scripts/hailo_compile.sh --hw-arch` defaults to `hailo8l` |
+| Shared device (one scheduled VDevice, round robin) | with the detector released, a check from `/tmp` (nothing installed) configured the detector HEF (`yolo26s`, 640x640x3) and a second HEF in the VLA slot (`mobilenet_v1_h8l.hef`, 224x224x3, a stand-in: no VLA HEF exists) on one VDevice |
+| Alternating inferences | 20 (10 each), every output finite. Detector 27.4-29.9 ms (first 29.85, then 27.4-28.6); second model 6.5-7.1 ms |
+| Slot rules | configuring a held slot again refused; the VDevice stayed open with the second model after the detector let go, closed after both; a fresh detector on a new VDevice afterwards worked (27.3 ms) |
+| After | no holder of `/dev/hailo0`; `reload_detector` gave `active`, `hardware_available: true`; the scripts were deleted from `/tmp` |
+
+### Stereo camera feeds the Hailo detector, 2026-12-07
+
+Branch `complete/stereo-hailo`, camera service run from a checkout of it on the Pi 5 in place of
+`lawnberry-camera.service` (backend stopped for the run, both units restarted after, `/health`
+200).
+
+| Check | Result |
+|---|---|
+| `stereo_status` | `active`, 2560x960 pairs, 1280 per eye, frame age 0.04 s |
+| `detector_status` | `active`, `zoo-yolo26s-coco`, 80 classes, Hailo present, `source` `stereo_left` |
+| CSI stream at the same time | `streaming`, `Picamera2 (imx219)` |
+| Analyses per second (10 s window) | 16.3 with capture and inference in turn; 27.7 with them overlapped |
+| Hailo inference | 21.97 ms, 23.11 ms |
+| `get_stereo_frame` | left and right eyes, 960x1280x3 each, age 0.08 s |
+| `/dev/video0` and `/dev/hailo0` holders | the camera service only |
+| Tests needing OpenCV, on the Pi | 36 passed (stereo feed, stereo driver, Hailo detections, camera AI) |
+| Live content (06:24 local, dark room) | **Not verified.** The left eye read mean 2.6 of 255 (max 19) and the CSI camera in the same room read 0.6, so 494 sampled frames with zero detections say nothing about the model. Re-run with the room lit and a person or chair in view |
+| Real photo through the service's own preprocess, Hailo and decode, shaped like a left eye (1280x960) | `bus` 0.96 and four `person` (0.94, 0.87, 0.86, 0.70), 27.5 ms on the Hailo (34.3 ms with preprocessing and decode), every box inside 1280x960 |
+
+Before this change the backend process held `/dev/video0` (the stereo camera) and the camera
+service ran YOLO26s on the CSI frames.
+### The IMU on the Alta, 2026-12-07 (WP2)
+
+| Step | Result |
+|---|---|
+| Alta tab, reproduced? | No. With the sampler ahead of it (state `running`, 119 Hz configured, 120.7 Hz measured, 10,246 samples), a second instance of the same code rendered the whole IMU tab — sampler card, fused roll/pitch, three live charts, vibration, environment, calibration — with no console error. `status()` and `analysis()` both serialize strictly, so the planned NaN hypothesis was not the cause; the cause was not reproduced. |
+| Fix applied anyway (by outcome) | `_json_safe` in the panel's JSON writer plus `allow_nan=False`: a non-finite float becomes `null`, tested by feeding a NaN sample through `/api/imu`. The IMU renderer now says "IMU data unavailable" when the panel returns no reading instead of throwing. Deployed to `/opt/altapanel`; service restarted. |
+| Chip ownership | `alta_imu/` (standalone, stdlib only) owns `/dev/i2c-1`: sampler moved from `altapanel/sensehat.py`, tilt filter copied from the backend with a 2000-sample parity test, 50 Hz datagram, socket API. `panels/altapanel/imu_client.py` is the only path the panel has to the chip. |
+| Pi side | `BNO085Driver` transport `remote-udp`: binds `10.73.56.1:47801`, accepts only the configured peer with a valid MAC and an RFC 1982 sequence under the same boot id, retires an ended boot id, and maps `yaw_epoch` into `heading_reference` (`alta_<boot>:<epoch>`). 13 tests, including the driver end to end and the 0.2 s staleness. |
+| IMU loss | Revoke and safe stop once on the transition to no reading, no E-stop latch; the `imu_reading` gate blocks blade-on, motion, throttle and authorise until a reading returns. Tests cover the transition, the refusal, and that a monitor that never had a reading does not revoke. |
+| Not yet measured | Nothing on the mower: the mounting matrix is still identity, and the 0.2 s freshness follows the tilt-cutoff budget, not a measurement of this link. The device pass needs the Pi back. |
+
+Two stop-path tests changed with the `imu_reading` gate, and their new expectation is the ruling
+itself: with the IMU gone, `authorize()`, motion and the blade are all refused (`imu_not_reading`),
+the E-stop clear is never blocked, and the blade stays off through `tilt_verified` as before. The
+shutdown suite's monitor now supplies a level reading instead of none, because a monitor that never
+reads holds that gate, which is its own test.
+
+### WP4: the NPU node and the detector, 2026-12-07 (R18)
+
+| Step | Result |
+|---|---|
+| WP4.1 `ldto enable npu` | `npu does not exist and cannot be added` on this vendor tree |
+| WP4.1 hand overlay | `systemd/alta-npu/lawnberry-npu.dts` (`&npu { status = "okay"; }`), compiled with `dtc -@`, applied through configfs `overlays/lawnberry-npu`; status `applied`; node `status` reads `okay` |
+| A wrong turn, corrected | the first check looked for a Rockchip `rknpu` driver (none in this kernel) and concluded the NPU could not run. The A311D's NPU is a VeriSilicon VIPNano-QI, a Vivante core, driven by the in-tree `etnaviv` |
+| WP4.1 driver | `modprobe etnaviv` after the overlay: `etnaviv-gpu ff100000.npu: model: GC8000, revision: 7120`, "etnaviv has been instantiated on a NPU, for which the UAPI is still experimental", `[drm] Initialized etnaviv 1.4.0 ... on minor 3`; `/dev/dri/renderD129` (root:render 0660). `halow0` stayed associated |
+| WP4.2 runtime root | `debootstrap --variant=minbase bookworm /opt/lawnberry-npu/rootfs` (verified with Debian's current `debian-archive-keyring`; Ubuntu 22.04's keyring predates bookworm's keys), then `mesa-teflon-delegate 25.0.7-2~bpo12+1` from bookworm-backports (`/usr/lib/teflon/libteflon.so`), Python 3.11.2, NumPy 1.24.2, Pillow 9.4.0, `tflite-runtime 2.14.0` from PyPI. Reproducible as `systemd/alta-npu/build-rootfs.sh` |
+| WP4.2 model | `ssdlite_mobiledet_coco_qat_postprocess.tflite` SHA-256 `32c486140391eb4dc43fca7113ad392be632dc5366687f2731f73d740678693f`; `coco_labels.txt` SHA-256 `dc183f003fc753c4c43fae6fdf7f387559449573f13fa32e517fb7453fd380f1` (Coral test data) |
+| NPU vs CPU, Pi camera frame | 20 inferences each on one 1920x1080 frame from the Pi's `/api/v2/camera/frame`, resized to 320x320: CPU (XNNPACK) p50 208.7 ms, p95 211.6 ms; Teflon p50 30.4 ms, p95 32.4 ms, first 25.0 ms; Teflon load 63.9 s (the graph compiles for the NPU at load). No object at 30 % or more in that frame on either |
+| NPU vs CPU, a person | `alta_npu --once --frame grace_hopper.jpg` (Coral `grace_hopper.bmp`, SHA-256 `c43444bf3b1b1e3080551ca194bd231da4b67f20fc91454502915a6b806b614f`) as user `lawnberry-npu` with the unit's sandbox (RootDirectory, `DevicePolicy=closed`, `DeviceAllow=char-drm rw`, group `render`): Teflon load 62.8 s, inference 27.0 ms, "tie" 68 % and "person" 68 %; CPU: "tie" and "person" 67-68 % plus a partial "person" at 41.8 % that the NPU scored under 40 % |
+| WP4.3 the unit | `lawnberry-npu.service` (Type=notify) reported ready after 62.6 s ("teflon delegate, model loaded in 62.6 s, 5 frames/s to 10.73.56.1:47802"), 0 restarts, key loaded (`sending: true`), status file written every second (SoC 44.3 C). The Pi's deployed backend has no `npu-frame` route yet: 140 feed errors in 30 s, answered 404 and then 429 by the Pi's rate limiter; the loop now backs off up to 5 s while the feed fails. Stopped until the Pi side is deployed |
+### WP3: the controller heartbeat over the Ethernet link, 2026-12-07
+
+| Step | Result |
+|---|---|
+| Pi `.env` | copied to `.env.bak-20261207-wp3` first, then seven `LAWNBERRY_CONTROLLER_*` lines appended (role `primary`, names, `10.73.56.1`, peer `10.73.56.2`, transport `ethernet`, port `47800`); mode 0600 unchanged; the key line was already set. Backend restarted 10:59:57 UTC; `GET /api/v2/controllers` answered 8 s later with `heartbeat.state: running`, `designed_transport: true`, `47800` bound on `10.73.56.1` |
+| Alta install | user `lawnberry-agent` created; `controller_agent/` (committed files only, `git archive`) to `/opt/lawnberry/controller_agent`; `/etc/lawnberry/controller-agent.json` (`10.73.56.2` to `10.73.56.1`, `ethernet`, `47800`); unit installed and `enable --now` at 11:10:55 UTC, reading the key from the existing `/etc/lawnberry/link.env`. `--check`: `OK: backup at 10.73.56.2:47800, peer 10.73.56.1, ethernet, every 200 ms, key present (64 bytes)` |
+| Directories | `/run/lawnberry-controller-agent` holds `status.json`; `/var/lib/lawnberry-controller-agent` (`lawnberry-agent`, 0750) holds `fault-latch.json` |
+| Both sides after the start | Pi: `peer ok`, `hears_us true`, `reported peer_validated`, `rejected 0`; Alta `--status`: `peer ok`, `hears_us true`, `failover peer_validated`, `authority observe` |
+| Hard line | `tcpdump` on the Pi, filter `udp port 47800`, 10 s per interface: `eth0` 92 lines (both directions); `halow0` and `wlan0` `0 packets captured` |
+
+#### Heartbeat age, 5 minutes (11:11:29 to 11:16:29 UTC, the Pi's API polled from the Pi)
+
+| Measure | Result |
+|---|---|
+| Samples answered | 619 (the backend's per-client limit of 2 requests/s refused the rest with 429; the sampler asked 4 times a second) |
+| `peer.last_seen_age_ms` | min 1, p50 100, p95 193, p99 199, **max 294**; none at or above 400 |
+| `peer.status` / `failover.state` | `ok` in 619 of 619 / `peer_validated` in 619 of 619; one peer session id throughout |
+| Counters over the window | `received` +1498 (5 Hz for 300 s is 1500), `rejected` +0 |
+| Alta's own log, 11:10:56 to 11:17:57 | no `late` or `lost` edge in those 7 minutes (the first one is the 431 ms gap logged at 11:17:57) |
+| Wire, 50 s capture on the Pi's `eth0` with kernel timestamps (gaps under 1 s; the three deliberate silences left out) | Alta to Pi: 173 gaps, min 196, p50 200, p99 202, max 202 ms; Pi to Alta: 250 gaps, min 199, p50 200, p99 234, max 238 ms; none of either at 300 ms or more |
+| Pi's stamp of a heartbeat against the wire | the Pi's "last seen" time was 3 to 8 ms after the datagram's capture time in all three silences below: it does not process heartbeats late |
+
+A second 5-minute window (11:19:58 to 11:24:58) is not a clean sample and is not used: another
+agent restarted `lawnberry-backend` on the Pi at 11:23:27 and 11:25:18 (journal: `sudo systemctl
+stop lawnberry-backend lawnberry-camera` from `/tmp/lb-stereo`), which is what the Alta logged as
+`late`, `lost`, and a `peer_timeout` latch at 11:23:28. Two further `late` edges outside those
+restarts (age 431 ms at 11:17:57, 402 ms at 11:25:02) came while the Pi was busy with other work
+(load average 2.0 to 2.6 and a python process at 132 % CPU at 11:27 and 11:31; the cause of those
+two gaps was not measured). Neither is a loss: the margin to 600 ms is what a loaded Pi eats.
+
+#### Peer loss, the latch and the re-arm
+
+| Step | Result |
+|---|---|
+| Alta agent stopped (5 runs, the stop sent over an ssh session opened beforehand) | the Pi's API first showed `peer: lost`, `failover: fault_latched`, reason `peer_timeout` **404, 450, 563, 628, 735 ms (median 563)** after the stop command was issued; the Pi's own heartbeat age on that first `lost` poll was 606 to 617 ms in four runs and 795 ms in the fifth (a late poll). The polls were 50 ms apart while the limiter's burst of 20 lasted, then about one answered poll every 500 ms |
+| Wire view (3 stops, 2 polls/s) | last Alta datagram on the wire, then the Pi's API: `late` at +405 ms (age 400), `lost` at +612, +658 and +911 ms after it. The Pi flips to `late` at 400 ms and `lost` at 600 ms of silence, as designed |
+| An earlier derived figure, withdrawn | the loop also computed "the last heartbeat relative to the stop command" from poll time minus age; it came out up to 200 ms before the command, which is impossible. The wire capture shows the Pi's ages are right, so the fault was in that estimate (workstation and Pi clocks, response latency), and it is not reported |
+| Latch survives a backend restart | with the latch held and the agent stopped, `sudo systemctl restart lawnberry-backend` (11:19:03 to the API answering at 11:19:10): `fault_latched`, reason `peer_timeout`, `rearm_required: true`, log line "Controller fault latch restored after restart (peer_timeout)" |
+| Re-arm while the peer is lost | `POST /api/v2/controllers/rearm {"operator_confirmed": true}` answered **409** "Cannot re-arm: the peer controller is still lost" |
+| Agent started again | peer `ok` at once; the agent came up `fault_latched`, reason `peer_reported_fault` (the Pi told it); the Pi stayed latched, `reported fault_latched` |
+| Alta's latch survives its own restart | `fault-latch.json` `{"active": true, "reason": "peer_reported_fault"}` in `/var/lib/lawnberry-controller-agent` (0644, owner `lawnberry-agent`); `systemctl restart lawnberry-controller-agent` at 11:19:27: `latch_restored`, `fault_latched`, five `would_do` lines in `--status` |
+| Re-arm, both sides | Pi `POST` re-arm: **200**, `failover.state: peer_validated` (11:19:39); Alta `python3 -m controller_agent --rearm`: `rearmed: fault latch cleared; state peer_validated (nothing on the machine changed)`, exit 0, file now `{"active": false, "reason": null}` |
+| Five stop, start, re-arm cycles | in each of the five per-run result lines: Pi `fault_latched`/`peer_timeout` at the first `lost`, and again after the agent returned; Pi re-arm HTTP 200; Alta `rearmed (exit 0)`; then `peer ok`, `peer_validated`. The script's last line printed `false` for `all_latched_peer_timeout` and `all_rearmed` because it compared tuples with lists: that is a bug in the measuring script, not a failure (the per-run lines are the evidence). The three-stop capture was re-armed the same way |
+| Final state | agent `active` and `enabled`; Pi `peer ok`, `peer_validated`, `rejected 0`; Alta `peer_validated`; latch file `{"active": false, "reason": null}`. `authority` stays `observe` on both sides; nothing was actuated |
+
+Auth: `OPERATOR_AUTH_REQUIRED=0` in the deployed backend unit, so the re-arm route accepted the
+request without a token (`require_operator_auth` returns at once). With it on, it needs a bearer
+token from `/api/v2/auth/login` or an `X-Session-Id` manual-control session.
+
+A restart of the backend is a Pi loss to the Alta: at 11:23:27 the other agent's restart made the
+Alta latch `peer_timeout`, and when the backend returned the Pi latched too (`peer_reported_fault`);
+both were re-armed by hand before the next test (Pi 200, Alta `rearmed`). After every backend restart with the Alta attached, both sides must be
+re-armed (documented in `docs/controller-link-setup.md`).
+
+`systemd-run -p EnvironmentFile=` on the Alta, 2026-12-07: `KEY=primary   # note` is read as
+`primary   # note` (a trailing comment stays in the value); `KEY="Pi 5"` and `KEY=Pi 5` both read
+`Pi 5`. The old `.env` example in `docs/controller-link-setup.md` had trailing comments on every
+line and would have left the link `not_configured`; the example now puts comments on their own
+lines.
+
+## 2026-12-07 - WP6: the Pi 5 panel (pi5panel) replaces three panels
+
+- Pi 5 (192.168.1.60): `/opt/pi5panel` installed from PR #50; `pi5panel.service` enabled, listening on :1337. The admin
+  password was set with `python3 -m pi5panel passwd` fed from stdin (never in argv or a file in git).
+- Old panels disabled and inactive (their unit files kept): `wifi-halow-admin`, `gps-admin`, `wificommand`,
+  `wifi-halow-hostapd`, `wifi-halow-dnsmasq`, `wificommand-hostapd`, `wificommand-dnsmasq`. `ss -ltn` shows only :1337;
+  :8088 and :1377 are closed. `/apps/lawnberry-pi/wifi-admin` moved to `~/lawnberry-backups/2026-12-07/`.
+  Rollback: `panels/pi5panel/README.md`.
+- Live check: the Playwright smoke (`PI5PANEL_URL=http://192.168.1.60:1337`) passed at 390 and 1365 px for all eleven tabs
+  with no console error and no sideways scroll; screenshots looked at. Observed live: RTK fixed with 35 satellites, the
+  GigaDev-BASE profile and the own-base profile adopted from gps-admin, Vision showing the CSI frame at mean brightness 0
+  ("dark, not a camera fault"), Detectors "route not available on this backend" (PR #41 not deployed).
+- Found by the browser, not by unit tests: index.html loaded app.js as a classic script (blank page). Found by a captured
+  fixture: `morse_cli channel` output is tab-indented.
+- `lawnberry-backend` was not restarted. Not verified: the write paths on the live Pi (Wi-Fi join, HaLow settings, source
+  switch) were not exercised, so no link was interrupted.
+### WP7: the RTK base and the rover's own-base input, 2026-12-07
+
+Read on the Orange Pi (`192.168.1.61`) and the Pi 5 (`192.168.1.60`) between 11:00 and 11:35 UTC.
+No service or configuration was changed on either board (temporary files were created and deleted).
+The records in `/var/lib/rtk-base` were read through a list of named fields, so no coordinate reached
+a transcript or this file.
+
+| Item | Result |
+|---|---|
+| Survey, from the records (not a live read) | `survey-started.json`: started 06:06:44 UTC, 3600 s. `survey-status.json`, last written by a live `--survey-status` at 07:32:46 UTC: `valid: 2`, 3600 observations, mean accuracy **5.7 m**, position present. The lock's own copy of the survey evidence (`accepted-position.json`): `valid: 2`, mean accuracy 5.6 m. |
+| Why no live `--survey-status` | The base is running. The tool stops `rtk-base.service`, reads the receiver and starts it again, so a read would have interrupted the stream; and a receiver locked in fixed mode no longer sends the status message (the tool's failure record from 04:25 UTC is that very error: `no checksummed PQTMSVINSTATUS received within 5 seconds`). The records are what its last successful read wrote. |
+| Workflow stage | Locked at 07:33:19 UTC (source `survey`). The Orange Pi's boot ID differs from the one recorded at the lock, `cold_boot_verified: true`, and `fixed-verified` exists (both written 10:37:02 UTC). So the plan's WP7.3 and WP7.4 had been carried out before this task, by someone this task did not see; it did none of them. |
+| Service | `rtk-base.service` active since 10:37:18 UTC with 0 restarts, `UnitFileState=disabled`. `str2str` publishes TCP 5017 and the NTRIP caster on 2101 that netpanel's stream settings add; both listen. |
+| Stream on `:5017`, 11:04 to 11:28 UTC | Decoded with an independent CRC-24Q parser and again with netpanel's own `rtcm.Framer` (same result), 0 CRC failures. In 90 s: 541 frames, 1005 and the MSM7 messages 1077, 1087, 1097, 1117 and 1127 about once a second each, **no ephemeris message** (1019, 1020, 1042, 1046). **Every MSM message is empty**: satellite mask 0, 22-byte payload, 301 of 301 in 60 s. No NMEA sentence appeared in a 10 s look. A rover cannot get a fix from this. The cause (antenna, sky view, receiver state) is not diagnosed: reading the receiver means stopping the service. |
+| What the route would say | By reading `rtk_base.py` (PR #32), not by calling it (it is not deployed): `reachable` is true for any CRC-valid frame and `message_types` lists the numbers, so this stream would show as answering with all five MSM types. The runbook's S5 and the dashboard card's caution say so. |
+| Rover, Pi 5 | `/etc/default/rtk-ntrip` selects `RTK_SOURCE=ntrip` (RTK2go `WardFontaine`); `rtk-corrections` active since 02:25:58 EST (07:25:58 UTC) with 0 restarts, untouched. 8 GGA sentences in 8 s: quality 4 in all, 35 satellites, correction age 1.0 to 2.0 s. |
+| The new input, run for real | `str2str -in tcpcli://192.168.1.61:5017 -out file://<temporary file> -s 10000 -r 5000`, 9 s, on the Pi 5 (the unit's own-base options, writing to a file and not to the bridge on :5016): connected over `wlan0`, 1485 bytes, 54 RTCM frames, 0 CRC failures (the empty MSM stream above). File deleted. The route and the firewall path from the rover therefore work. |
+| Deployed variant | The Pi has gps-admin's `rtk-corrections.service` (`RTK_SOURCE`, `RTK_TCP_*`). The repository unit keys on `RTK_BASE_ADDR` as the plan says; the Pi's file has `RTK_SOURCE=ntrip` and no `RTK_BASE_ADDR`, so the new unit takes the caster there, as before. |
+| Firewall | `nft -c -f systemd/rtk-base/lan.nft` passes on the Orange Pi (nftables v1.1.6, syntax check only, nothing loaded). The deployed `/etc/rtk-base/lan.nft` is netpanel's: it accepts 10/8, 172.16/12 and 192.168/16 on 5017 and 2101 before its drop. The repository file is the default for a base without netpanel; the installer never replaces an existing one. |
+| Repository against the boards | `rtk-base.service` and `rtk-base-configure` in the repository had drifted from the Orange Pi's (the unit lacked `EnvironmentFile` and the start limit, the tool lacked `--duration`, the no-fix survey report and the failure record). Both now equal the board's (sha256 `b85cd036...` and `12ed16c0...`); the udev rule was already identical. The tests that pinned the old read-only `--status` were changed to the deployed behaviour. |
+
+### HaLow topology in the repository, 2026-12-07 (WP11)
+
+| Check | Result |
+|---|---|
+| Access point | Orange Pi 4 Pro, `hostapd_s1g` on `halow0`, SSID `orangepi4pro-halow0`, S1G operating class 71, channel 28 (the Pi 5 reads 5640 MHz), `br-ap` holding `192.168.1.61/32` |
+| Stale addresses on the Pi 5's `halow0` | before: `192.168.77.1/24`, `10.41.254.3/16` and the lease `192.168.1.184/24`. Sources: `/etc/systemd/network/60-halow0.network.d/90-wificommand.conf` (the old wificommand AP mode) and `95-pizero-station.conf` (a fixed peer address on the Pi Zero AP's subnet). Nothing else in `/etc/netplan`, `/etc/systemd/network`, `/usr/local/sbin`, `/etc/default`, `/etc/NetworkManager`, `/apps/lawnberry-pi/.env` or `/etc/lawnberry` assigned or used them; `/etc/dnsmasq.d/wificommand.conf` still names 192.168.77.1 but its service is inactive |
+| Change | both drop-ins copied to `~/lawnberry-backups/2026-12-07/` on the Pi 5 and removed; `95-orangepi-station.conf` (DHCP only) added; `networkctl reload` and `networkctl reconfigure halow0`, run over `wlan0` with the rollback ready (copy the two files back, delete the new one, same two commands). The link was never down for SSH |
+| After | `ip -4 -o addr show halow0 | wc -l` = 1 (`192.168.1.184/24`, metric 700), associated to `a8:dd:9f:4d:c6:b1`, `ping -I halow0 -c 5 192.168.1.61` 0 % loss, 3.7 / 4.7 / 5.5 ms; source rule `from 192.168.1.184 lookup 915` and `halow-lan-routes.timer`, `halow-failover.service` active |
+| Orange Pi `iw dev halow0 station dump` | exactly two stations: `a8:dd:9f:4d:c6:17` (the Alta, whose `halow0` reads that address) and `6e:58:aa:1e:1d:ee` (the Pi 5). Same two before and after the change |
+| Updated `halow_station_check.sh` on the Pi 5 (read-only, routing file from the repository) | all PASS, the two `scan_freq` lines SKIP (`HALOW_SCAN_FREQ` unset; the live wpa config does not pin the scan) |
+| Updated `halow_link_watch.sh` on the Pi 5 (`HALOW_WATCH_DRY_RUN=1`, state in `/tmp`) | associated, the ping bound to `halow0` to `192.168.1.61` answered, `down` = 0 |
+| Live differences found and followed | Pi 5 `wpa_supplicant-halow0.conf` has one network block (the plan assumed two); Pi 5 `halow-txcap` reads `HALOW_TX_DBM` (26 dBm) where the repository's copy forced 27 dBm; the Alta's overlay is the WM1302 `halow-wm1302.dts` (the repository carried the Heltec one), its supplicant is `halow-client`/`halow-watchdog` (the repository carried `halow-link.sh`), and it has no `/etc/default/halow-routing` |
+| Not verified | `halow-routing.pi5` was run from `/tmp`; it is not installed in `/etc/default/` on the Pi 5, and the installed `halow-*.sh` copies are still the old ones (WP12 deploys). Nothing was changed on the Alta or the Orange Pi |
+### WP2e: the IMU, end to end on the bench, 2026-12-07
+
+| Step | Result |
+|---|---|
+| Alta sampler | `lawnberry-imu` active; `/status` reports `state: running`, all four sensors present, bus `/dev/i2c-1` |
+| Alta stream | `stream.sent` rising, `dropped: 0`, peer `10.73.56.1:47801` |
+| Af the Pi | `tcpdump -ni eth0 'udp port 47801'` → 80-byte datagrams from `10.73.56.2`, 50 Hz |
+| Pi backend (branch `complete/wp2-altanu-imu`) | `/api/v2/sensors/imu/status` → `source: real`, `age_s: 0.019`, roll −3.49°, pitch 0.74°, `heading_reference: alta_55951c60_0` |
+| IMU loss | the Alta's unit stopped for ~4 s: the endpoint read `source: unavailable`, `detail: no datagram from the Alta IMU node`, `stream: {accepted: 0, peer 10.73.56.2}` — no stale reading was served, and no 0.0 age |
+| Recovery | unit restarted: back to `source: real` within 4 s, with a **new** `heading_reference` (`alta_55951c60_0`) — a restarted sender is a new heading session, as the yaw fix requires |
+| Fixed on the way | `/sensors/imu/status` hardcoded `last_read_age_s=0.0` and `running=True`; it now reports the driver's word, the age it reached, why, and the stream counters (5 tests) |
+### WP8c: the starter is removed (R4/R19, R23/R14), 2026-12-07
+
+| Item | Result |
+|---|---|
+| Software cannot crank | `tractor_starter.py`, the three `/tractor/starter/*` routes, the relay, the crank state fields, the config block and the front end (`StarterHold.vue`, `useHoldToCrank.ts`, the API calls, the store's `applyStarterReply`) are gone. `test_tractor_starter.py` and `StarterHold.spec.ts` deleted; every other test that cranked now sets the engine the way production does. |
+| Engine mark | `TractorState.engine_detail`/`engine_voltage_v`; `TractorControlService.note_charging_voltage` judges the mark from the INA3221 reading the live-trigger sample already carries. `engine_running_voltage`/`engine_running_sustain_s` are `null` in `config/limits.yaml`: the `engine_running` gate refuses blade-on and missions with "engine-running signal not calibrated" until they are measured. |
+| Engine kill | `relays.engine_kill { gpio: 20, active_high: true }` (R23/R14), energise-to-run: parked off at `initialize`, dropped by `_relays_off` and by `stop_engine`, reported as `engine_kill_output`. Included in `unassigned_relays`, so it keeps the platform disabled on the mower until the harness is confirmed. |
+| PTO pin | `relays.blade_pto.gpio: 26` (R23); `check_hardware_pin_conflicts.py` passes with both pins in `spec/hardware.yaml`… (pending, WP8.7). |
+| Tests | backend unit + contract suites and the front end's 757 unit tests pass; `vue-tsc --build` clean; ruff check/format clean. |
+| Not done | The constitution amendment (WP12, one amendment for every changed MUST) and the acceptance criteria' bench measurements, which need the mower. |
+
+## WP8.8: software I2C bus (R22), Pi 5 check, 2026-12-07 11:01 UTC (read only; config.txt untouched)
+
+| Item | Result |
+|---|---|
+| `ls /dev/i2c-*` on the Pi 5 | `/dev/i2c-11`, `/dev/i2c-13`, `/dev/i2c-14` only (`i2cdetect -l`: a DesignWare adapter and two `107d5082x0.i2c` adapters). No `/dev/i2c-1` (the Sense HAT left) and no `/dev/i2c-3`. |
+| config.txt | `dtparam=i2c_arm=off`; no `i2c-gpio` line. `/boot/firmware/overlays/i2c-gpio.dtbo` exists; its README: params `i2c_gpio_sda`, `i2c_gpio_scl`, `bus` (non-zero preferred bus number), clock delay default 2 us = about 100 kHz. |
+| GPIO22, GPIO23, GPIO17, GPIO27 (and GPIO2/3) | `gpioinfo` (libgpiod 1.6.3, gpiochip0 = pinctrl-rp1): all `unused input`; RP1 `pinmux-pins`: `(MUX UNCLAIMED) (GPIO UNCLAIMED)`. Free. (`pinctrl` is not installed; the RP1 debugfs gave the same answer.) |
+| Registry | `python3 scripts/check_hardware_pin_conflicts.py` exits 0 (and `--self-test`); GPIO 26 (PTO) and 20 (engine kill) of #34 do not collide with 22/23/17/27. |
+| Not done | The `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line is not in config.txt and the Pi was not rebooted (WP12). No I2C device is connected, so nothing was probed on bus 3; pull-ups on GPIO22/23 are not measured. The carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route the PCA9685 to header pins 3/5. |
+
+## WP12.1-3: `v3.0.0-rc1` tagged and deployed to the Pi 5, 2026-12-07 16:31 UTC
+
+- Tag `v3.0.0-rc1` = `49cb6ea3` (main, CI green: lint, sim-tests, secret-scan, docs drift, TODO policy). Previous
+  commit on the Pi: `029a906e`, no tracked local change (`git diff` 0 lines).
+- Steps: `docs/runbooks/deploy.md` as rewritten in this change (checkout, `npm run build` 46 s, backend and
+  frontend units from the tag with the old ones in `/root/lawnberry-units.bak-20261207`, `/opt/pi5panel` synced,
+  restart of camera, backend, frontend and panel). The full installer was not run: it would enable units that
+  are off on this Pi.
+- After: all four services active; `/health` 200; UI 200 and `/api/v2/camera/stereo/status` 200 through the UI
+  server; IMU running (`last_read_age_s` 0.016); stereo camera `active`, 2560x960, frame count rising, left and
+  right frames 1280x960 JPEG with mean brightness 142; MJPEG stream delivers parts; Hailo detector online on
+  `stereo_left_*` frames (`zoo-yolo26s-coco`); tractor `enabled: false`, not authorised, blade off; no
+  warning-level line from the three units in the first 12 minutes.
+- The Pi Camera v2 frame is black (1920x1080, mean 2.2, max 21 of 255): the camera answers, the scene or the
+  lens is dark. The Alta detector reads that frame, so "0 detections" from it says nothing yet.
+- `lawnberry-npu` on the Alta was stopped and disabled before the deploy; started by hand against the deployed
+  `/api/v2/camera/npu-frame`: teflon delegate on the NPU, 5.0 fps, p95 43.6 ms, the Pi accepts every result
+  (0 rejected). It is still disabled at boot.
+- Not done: the I2C overlay line and the rewiring to GPIO22/23 (no `/dev/i2c-1` or `/dev/i2c-3` on the Pi, so
+  the PCA9685, INA3221, BME280 and ToF pair do not answer); the units listed as "left as installed" in the
+  runbook; `--role rtk-rover` (the rover is in use).
+
+## WP4.5: the Alta detector's 30-minute gate, 2026-12-07 16:35-17:38 UTC (not passed: one item open)
+
+`lawnberry-npu` (teflon delegate, `ssdlite_mobiledet_coco_qat_postprocess.tflite`) started by hand at 16:33:46 UTC
+against the deployed `/api/v2/camera/npu-frame?size=320`. Both ends sampled once a minute for 1904 s (31 samples),
+then the Pi's IMU status polled for a further 1800 s with the detector still running.
+
+| Criterion (plan WP4.5) | Measured | |
+|---|---|---|
+| 30 minutes at 5 Hz | 4.998 frames/s on the Alta, 5.0 accepted/s on the Pi; lowest reported fps 4.95 | met |
+| No lock-up; SSH uninterrupted | all 31 samples answered on both boards; errors feed/frame/infer/send 0; 0 restarts; 0 rejected by the Pi; largest result age seen 269 ms | met |
+| Pi IMU age never over 0.2 s | second window: 3619 readings (about 2 per second), largest age 0.081 s, p99 0.035 s, none over 0.2 s; stream rejected 0. 5001 of the 8620 polls got no answer, which matches a 120-per-minute request limit (not confirmed); 30 polls at 5 Hz afterwards all returned 200 | met for the readings taken |
+| SoC temperature under 80 C | 44.4 C at most | met |
+| `infer_ms_p95` under 150 | 43.7 ms at most (p50 43.5) | met |
+| A person or pet in view detected | not possible: the Pi Camera v2 frame is black (mean 2.2 of 255) | **open** |
+| Memory | `MemoryCurrent` 347 MB after 34 minutes (limit 600 MB) | recorded |
+
+After 64 minutes: 19300 frames, 5.02 fps, p95 43.7 ms, 44.0 C, 0 errors, 0 restarts. `lawnberry-npu` is running and
+**not enabled at boot**: the plan enables it only when every row is met.
+
+### WP4.5 continuity, measured 2026-12-08 16:22 UTC
+
+The 30-minute gate's continuity is now read from systemd on the Alta, not inferred (Marshal SSH via the
+direct link `10.73.56.2`; the Alta's WiFi stick rejects SSH): `lawnberry-npu`
+`ActiveEnterTimestamp=2026-12-07 16:33:46 UTC`, `ActiveState=active`, `NRestarts=0` -> **23.8 hours
+continuous** at the time of the check, with the two measured 5 fps samples (38,797 -> 38,872 accepted
+over 15 s, infer 42-44 ms, age 115-172 ms) in the same window. The person-in-view row remains the only
+open gate row (Pi Camera v2 frame still black, mean 1.8/255), so `lawnberry-npu` stays disabled at boot.
+
+## Pi Zero 2 W as HaLow access point and RTK base: state at 17:40 UTC, 2026-12-07 (board not answering)
+
+- RTK hat in jumper position B works while GPIO25 is held high: `rtk-base-configure --status` on `/dev/ttyS0`
+  gave `firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1 ephemeris=0`; a temporary `str2str` stream gave the rover RTK
+  fixed for 300 consecutive epochs (panel verdict "confirmed"). The unit's GPIO hold check, run under systemd with
+  the unit's environment: exit 0 as installed, exit 1 with its message on a pin that is not output-high, exit 0
+  with the setting empty. `rtk-base` is installed, disabled and has never been started (no position record).
+- HaLow: morse 2.2.3 (DKMS, single-job build). Boots at 25, 8 and 1 MHz (ZeroHalowAp) ended in
+  `morse_firmware_prepare failed: -5`. On a later boot at 25 MHz the firmware loaded on every attempt (56 of 56
+  over 2 h 13 min) but `halow0` could not be set up: 1704 SPI errors (-71), 224 command timeouts, 55 driver
+  restarts; `hostapd_s1g` exits with "Could not set interface halow0 flags (UP): Connection timed out".
+- Ruled out by test on that boot: the RTK receiver's 1 Hz pulse on GPIO18 (off, on, off for about 2 minutes each
+  with `PAIR752`, not saved: firmware loads 3/3, 4/4, 3/3; the carrier routes header pin 12 to mini-PCIe finger 8,
+  which the Wio-WM6108 V30 schematic leaves unconnected), and which Wi-Fi radio carries the uplink (USB dongle,
+  then the built-in radio: 5 more loads, none failed). The carrier's buck regulator enable is tied to 5 V.
+  GPIO25 reaches only the carrier's GPS reset: fingers 19 and 25 are unconnected on the card.
+- Rule breaches by an agent, both reverted: four live `modprobe -r morse` / `modprobe morse` runs and one boot
+  with `spi_use_edge_irq=1` (`hardware/halow/alta-pi/GOAL-halow-uplink.md` forbids both).
+- **Last command before the board stopped answering (17:27 UTC):** `dtoverlay=netpanel-halow` changed to
+  `dtoverlay=netpanel-halow,speed=4000000` in `/boot/firmware/config.txt` (backup `config.txt.bak-20261207-speed`),
+  `systemctl stop netpanel-ap@halow0`, `systemctl reboot`. No answer on 192.168.1.16, 192.168.1.36 or
+  `pizero.local` for 15 minutes, and a ping sweep of the LAN from the Pi 5 found neither radio. About 100
+  minutes earlier the uplink profile had been bound to the built-in radio (`connection.interface-name wlan0`,
+  backup `/root/nm-connections.bak-20261207b`), so the USB dongle can no longer take the uplink. The owner
+  reports the board stayed powered and never left; at 17:52 UTC its address still did not resolve from the Pi 5
+  (`ip neigh`: INCOMPLETE, ssh: no route to host). Why it does not answer is unresolved: the probing itself
+  (SSH every 30 s with a 10 s connect timeout) has not been ruled out, nor a slow boot or a different address.
+  Probing is now one ping from the Pi 5 every 5 minutes, SSH only after two good pings. Pending on the board: `speed=4000000` (the owner asked
+  for 8 MHz if it works; 8 MHz has not been tried since the firmware started loading).
+- Not tried: a cold power cycle with the card reseated, and a boot with only the HaLow carrier fitted.
+- 8 MHz boot (the owner's ask), 2026-12-07 19:08 UTC: the same failure as 25 and 1 MHz — the firmware
+  download dies about 0.75 s in (`cmd53_write fn=2 0x00000000:14 ... ret:-71`), `probe failed -5`, no
+  `halow0`. The clock is ruled out in the cold-boot regime as well. The config is left at
+  `speed=8000000`. The stop rule applies: the next step is physical — power off, reseat the mini-PCIe
+  card, boot with only the HaLow carrier fitted, then re-stack with the RTK hat in position B.
+
+## WP12.1: the final tag `v3.0.0`, cut and deployed to the Pi 5, 2026-12-07 18:52 UTC
+
+- `v3.0.0` = `1681f3ef` (main, CI green: lint, sim-tests, secret-scan, docs drift, TODO policy).
+  Deployed per `docs/runbooks/deploy.md`: checkout the tag, restart camera, backend, frontend and
+  panel. No frontend, systemd or panel file changed between `v3.0.0-rc1` (`49cb6ea3`) and this tag,
+  so the bundle and the units were not rebuilt.
+- After: `git describe --tags` = `v3.0.0`, clean tree; backend, frontend, camera and `pi5panel`
+  active; `/health` 200; UI 200; stereo camera `active` 2560x960 with a 0.04 s old frame.
+- The owner items still open are unchanged and listed in `STATUS.md`.
+## WP8.8 on the Pi 5: the software I2C bus is enabled, 2026-12-07 19:03 UTC (one reboot)
+
+- `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` added to `/boot/firmware/config.txt`
+  in its own `# >>> lawnberry i2c software bus (R22)` block (backup `config.txt.bak-20261207-i2c`),
+  one reboot. GPIO22/23 were recorded free at 11:01 UTC.
+- After: `dmesg` shows `i2c-gpio 300000002.i2c: using lines 593 (SDA) and 594 (SCL)`; `/dev/i2c-3`
+  exists; `i2cdetect -y -r 3` is empty (no device wired yet); the `servo_bus` gate no longer
+  blames the bus (it checks the bus exists; board-absent is reported when the platform is
+  enabled, which is `false`); backend, frontend, camera and panel active; `/health` 200;
+  `git describe --tags` = `v3.0.0`, clean tree.
+- The PCA9685, INA3221 and BME280 still need wiring to GPIO22/23 (owner).
+
+## Owner decisions and enactment, 2026-12-07
+
+- **VLA image input:** the owner selected the USB stereo camera's left eye. The AI loop's frame
+  recorder already captures the stereo pair from the camera service; the VLA's `image` input
+  now consumes `MowerDataFrame.stereo_left`. The Pi Camera v2 remains the Alta NPU feed.
+- **Alta NPU boot:** at the owner's direction, `lawnberry-npu` was enabled and confirmed active
+  on `ubuntu@192.168.1.63`. The last Pi Camera v2 sample was black (mean 1.8/255); therefore
+  the manual person/pet detection check is unverified, not passed.
+- **Pi 5 units:** the owner chose backup, certificate renewal and remote access. The backup and
+  certificate timers are enabled/active; `lawnberry-remote-access.service` is enabled/active.
+- **Pi Zero:** the owner chose the Zero 2 W as the permanent Orange Pi replacement and chose
+  to carry the Orange Pi's saved RTK position, without publishing the coordinates. The last
+  check found `speed=10000000`, no `halow0`, and both `netpanel-ap@halow0` and `rtk-base`
+  inactive; the kernel still reports Morse SPI firmware preparation/probe failure. AP+RTK
+  coexistence remains unverified and needs hardware recovery.
+
+- Post-enable check: `lawnberry-npu` remained enabled/active (`state=running`, `delegate=teflon`,
+  `fps=5.0`, `frames=116394`). A direct Alta-to-Pi request for
+  `/api/v2/camera/npu-frame?size=320` returned HTTP 200, 2,304 bytes in 33 ms. The status file
+  still carries an earlier feed-timeout `last_error`; the successful probe does not prove there
+  are no intermittent errors.
+
+## Pi Zero 2 W HaLow: the 10 MHz boot and the end of the software levers, 2026-12-08 10:23 UTC
+
+Boot `bd08a325`, owner power cycle, jumper A, RTK hat on the header, USB Wi-Fi dongle removed,
+`dtoverlay=netpanel-halow,speed=10000000`, `options morse spi_inter_block_delay_bytes=250`, and the
+90 s `morse-halow` `ExecStartPre` delay. The firmware loads at boot+109 s, then the **first data block
+write** fails exactly as on every earlier boot:
+
+```
+morse_spi spi0.0: Loaded firmware from morse/mm6108.bin, size 478456, crc32 0xf2bfb6fc
+morse_spi_find_data_ack failed
+morse_spi spi0.0: spi: cmd53_write fn=2 0x00000000:15 r=0x10050002 b=0x00100002 (ret:-71)
+morse_firmware_prepare failed -> probe failed -5
+```
+
+Counters this boot: `fw_load=1 prepare_failed=1 probe_failed=1 spi_-71=7`, no `halow0`.
+
+| Lever tried across boots | Result |
+|---|---|
+| SPI clock 25, 8, 4, 1, 10 MHz | identical first-block `ret:-71`; 4/8/10 MHz in the cold regime |
+| `spi_inter_block_delay_bytes` 1 then 250 | no change |
+| 90 s settle before `modprobe morse` | probe at boot+109 s fails the same way |
+| USB Wi-Fi dongle removed | no change |
+| True cold power cycle | warm and cold boots both fail; cold dies at the first block, warm later |
+
+The RTK half is independently solved on jumper A: the receiver answers on the CP2102N USB bridge
+(`firmware=LC29HBSNR11A01S mode=2 MSM=0 1005=1`), GPIO25 is held output-high by its boot block, and
+`/etc/rtk-base/receiver.env` points at the by-id path. `rtk-base` itself is **disabled** and fails to
+start with `no fixed-position record or accepted candidate` - exactly the pending position decision
+(lock a survey, or carry the Orange Pi's record over). The plan enables it only after the lock and the
+cold-cycle attestation (WP7.3-4), so this is the expected state, not a fault. The HaLow half has no
+software lever left. The card or the Seeed
+WM1302 carrier is the suspect; the next step is a different card (Heltec) or carrier (owner hardware).
+
+## v3.0.1 deploy: the VLA reads the USB stereo left eye, 2026-12-08 17:55 UTC
+
+- Tag `v3.0.1` = `ffa1c672` (main: #68 the VLA source change + #69 the record dedupe). The tag was
+  cut only after the push run's `sim-tests` reached `completed/success`; lint, secret-scan, TODO
+  policy and docs drift were already green on the head.
+- Pi 5: `git checkout -qf v3.0.1`; `git describe --tags` = `v3.0.1`, tracked tree clean. No frontend,
+  systemd or dependency change since `v3.0.0`, so only the backend restarted (no `uv sync`, no
+  `npm build`).
+- `backend/src/services/ai_inference_service.py` carries the stereo-left input (three `stereo_left`
+  references): the VLA reads the USB stereo camera's left eye; the Pi Camera v2 feed stays for the
+  Alta NPU - the owner's device split.
+- After: backend, camera and frontend `active`; `/health` 200. IMU `source: real`, age 0.012 s.
+  Stereo `active` 2560x960, frame age 0.04 s. Detectors: hailo online, alta_npu online, delegate
+  `npu`.
+- `/health` `overall_status: critical` is the pre-existing not-wired sensor state, not a v3.0.1
+  regression (`backend/src/core/health.py` is unchanged between `v3.0.0` and `v3.0.1`): gps, imu and
+  stereo_camera healthy; environmental `not_fitted`; **tof** and **power** are declared on software
+  I2C bus 3 (R22) but their boards are not wired yet, so they read `offline/critical`. Open
+  observation for the owner, not a deploy blocker: tof/power read `critical` while environmental
+  reads `not_fitted` although all three are declared in `config/hardware.yaml` - the
+  fitted/not-fitted mapping is inconsistent for declared-but-unreachable sensors.
+
+## Pi Zero 2 W becomes the HaLow access point: the Heltec card works on the Seeed carrier, 2026-12-08 18:21 UTC
+
+The owner seated the Heltec HT-HC01P V2 (MM6108-MF08551, Mini PCIe) on the Seeed WM1302 carrier
+that had been holding the failing Quectel FGH100M / Wio-WM6108 card. On a fresh boot the Morse
+driver probes it and `halow0` comes up as an access point - the card swap unblocks the Pi Zero
+HaLow AP that every software lever (SPI clock 25/8/4/1/10 MHz, inter-block delay 1/250, the 90 s
+settle, dongle out, warm and cold boots) had failed to bring up with the Seeed card. The SPI
+pinout is compatible after all; the earlier "not a drop-in" reading was too pessimistic about the
+edge wiring.
+
+Measured on the Zero (boot `c04fb61e`):
+
+- `morse-halow` and `netpanel-ap@halow0` both active; `halow0` UP, bridged into `br-ap`.
+- AP: SSID `orangepi4pro-halow0`, channel 28, operating frequency 916 MHz, **operating BW 8 MHz**
+  (the GOAL file's mandatory bandwidth), primary BW 2 MHz.
+- `page_stats`: Beacon Tx 3134, Data Tx climbing, **Page write fail: 0**, No page: 0 - the SPI
+  link to the card is solid, unlike the Seeed card's `cmd53_write ret:-71`.
+- Stations: `Num assoc STAs: 2`. The **Pi 5** (`26:bd:ed:01:2b:d6`) reports "Connected to
+  c2:5a:30:53:a6:e3 ... SSID orangepi4pro-halow0" (the Zero's AP MAC); the **Alta**
+  (`a8:dd:9f:4d:c6:17`) is fully associated (AUTH/ASSOC/AUTHORIZED, WPA2-SAE) with rx 133 / tx 84.
+  Both mower boards reconnected to the Zero as stations - the Zero has replaced the Orange Pi as
+  the mesh access point.
+
+Caveat - board config file: the driver still loads `bcf_fgh100mhaamd.bin` (the Quectel/Seeed
+card's BCF). Heltec's FAQ requires `bcf_mf08551.bin` for the MM6108-MF08551 and warns other BCFs
+"may result in abnormal RF power output"; that file is not in `/lib/firmware/morse/`. TX is capped
+at 26 dBm by `tx_max_power_mbm=2600`, so commanded power cannot run away, but the RF calibration
+is for the wrong module. Follow-up: obtain `bcf_mf08551.bin` (or the closest US MF BCF) and re-test.
+
+This retires the "Pi Zero is retired" line in the topology docs: the Zero is now the HaLow
+access point and, with the LC29H on jumper A / the USB bridge, the intended RTK base host.

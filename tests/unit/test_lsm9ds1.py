@@ -24,6 +24,7 @@ from backend.src.drivers.sensors.lsm9ds1 import (
     decode,
     tilt_angles,
 )
+from backend.src.nav.heading_estimator import HeadingConfig, HeadingEstimator, Motion, angle_diff
 
 DT = 1.0 / ODR_HZ
 LEVEL = (0.0, 0.0, 1.0)
@@ -152,7 +153,7 @@ def test_a_long_gap_between_samples_starts_the_filter_again():
     filt = TiltFilter()
     settle(filt, accel=up_for(25, 0))
     filt.update(STILL, LEVEL, 5.0)  # the reader stalled; the board may have moved meanwhile
-    assert filt.bias_known is False and filt.yaw_deg is None
+    assert filt.bias_known is False and filt.yaw_deg is None and filt.restarts == 1
     settle(filt, seconds=0.5)
     assert tilt_angles(filt.up)[0] == pytest.approx(0.0, abs=0.5)
 
@@ -368,3 +369,88 @@ def test_the_hardware_config_accepts_the_sense_hat_as_the_imu(tmp_path):
     (tmp_path / "limits.yaml").write_text("{}\n")
     hardware, _ = ConfigLoader(config_dir=str(tmp_path)).load()
     assert hardware.imu_type == "lsm9ds1-i2c"
+
+
+# ------------------------------ a yaw that starts again is a new reference ------------------------
+
+LAT0, LON0 = 40.0, -75.0
+M_PER_DEG = math.pi / 180.0 * 6_371_000.0
+
+
+class StepClock:
+    """The reader's clock, moved by the test."""
+
+    def __init__(self, t: float = 100.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def test_a_stalled_reader_leaves_no_heading_built_on_the_old_yaw(monkeypatch):
+    """A stall restarts the yaw at zero. Under its old reference the restart reached the heading
+    estimator about 1.5 s after the last sample: inside its 2 s silence limit and, a jump of at
+    most 180 deg over that time, inside its turn-rate limit. It was taken for a turn, and the
+    fused heading moved by the yaw at the stall while the mower stood still."""
+    bus = FakeBus()
+    install_smbus(monkeypatch, bus)
+    clock = StepClock()
+    source = bno085_driver._Lsm9ds1Source(ImuConfig.from_dict(SENSE_HAT), clock=clock)
+    est = HeadingEstimator(HeadingConfig(yaw_sign=-1))  # the filter's yaw grows counter-clockwise
+    north = 0.0
+    references: list[str] = []
+
+    def run(seconds: float, motion: Motion, speed: float = 0.0, clockwise_dps: float = 0.0):
+        nonlocal north
+        bus.gyro = (0.0, 0.0, -clockwise_dps)  # z is up: a clockwise turn is negative about it
+        for _ in range(round(seconds / 0.2)):  # a GPS fix at 5 Hz, IMU samples in between
+            est.note_motion(clock.t, motion)
+            for _ in range(round(0.2 * ODR_HZ)):
+                clock.t += DT
+                for s in source.poll():
+                    references.append(s.heading_reference)
+                    if s.yaw is not None:
+                        est.add_imu(clock.t, None, s.yaw, s.heading_reference)
+            north += speed * 0.2
+            est.add_fix(clock.t, LAT0 + north / M_PER_DEG, LON0, 0.02, "RTK_FIXED")
+
+    run(3.0, Motion.STOPPED)  # gravity seen, gyro offset learned
+    run(6.0, Motion.FORWARD, speed=0.5)  # courses north pair the yaw with the compass
+    out = est.estimate(clock.t)
+    assert out.source == "imu_fused" and abs(angle_diff(out.heading_deg, 0.0)) < 3.0
+    run(2.0, Motion.PIVOT, clockwise_dps=45.0)  # 90 deg clockwise, in place
+    out = est.estimate(clock.t)
+    assert out.source == "imu_fused" and abs(angle_diff(out.heading_deg, 90.0)) < 3.0
+    run(0.4, Motion.STOPPED)
+    clock.t += 0.5  # the reader stalls: nobody sees what the board does meanwhile
+    run(1.4, Motion.STOPPED)  # the gyro offset is learned again and the yaw restarts at zero
+
+    out = est.estimate(clock.t)
+    assert not out.valid  # the old offset on the new zero read 0 deg; the mower faces 90
+    assert "reference changed" in out.reason
+    assert references[0] == "power_on" and references[-1] != "power_on"
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_bus_gives_the_yaw_a_new_reference(real, monkeypatch):
+    """A bus error makes the driver open the chip again, with a new filter: a new zero."""
+    bus = FakeBus()
+    install_smbus(monkeypatch, bus)
+    driver = BNO085Driver(SENSE_HAT)
+    await driver.initialize()
+    await driver.start()
+
+    async def renewed():
+        o = await driver.read_orientation()
+        return o if o and o["heading_reference"] != "power_on" else None
+
+    try:
+        first = await wait_for(driver.read_orientation)
+        assert first["heading_reference"] == "power_on"
+        bus.fail_reads = True
+        assert await wait_for(lambda: driver.reopens >= 2)
+        bus.fail_reads = False
+        o = await wait_for(renewed)
+        assert o is not None and o["heading_reference"].startswith("filter_restart_")
+    finally:
+        await driver.stop()

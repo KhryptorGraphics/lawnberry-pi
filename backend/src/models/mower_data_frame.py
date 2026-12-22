@@ -16,6 +16,7 @@ Data Format:
 
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -100,22 +101,49 @@ class IMUData:
     calibration_status: str = "unknown"
 
 
+#: What a range slot holds when there is no ToF reading: farther than either ToF can see (a
+#: VL53L0X reads to about 2 m), so "nothing measured" never reads as an obstacle.
+NO_TOF_READING_CM = 500.0
+
+
+def _range_slot_cm(distance_mm: float | None) -> float:
+    """One ToF distance as a range slot: cm, capped at ``NO_TOF_READING_CM`` (also for none)."""
+    if distance_mm is None or not math.isfinite(distance_mm) or distance_mm < 0:
+        return NO_TOF_READING_CM
+    return min(distance_mm / 10.0, NO_TOF_READING_CM)
+
+
 @dataclass
 class UltrasonicData:
-    """Ultrasonic sensor array data (HC-SR04 x3)."""
+    """The three range slots of the recorded dataset and of the model's sensor vector.
 
-    front_left_cm: float = 0.0
-    front_center_cm: float = 0.0
-    front_right_cm: float = 0.0
-    min_distance_cm: float = 0.0  # Minimum of all readings
+    They were the HC-SR04 array, which is deleted (owner decision D4). They carry the front ToF
+    pair now: left, the nearer of the two, right, in cm, ``NO_TOF_READING_CM`` where there is no
+    reading (``from_tof``); ``min_distance_cm`` repeats the nearer one.
+    """
+
+    front_left_cm: float = NO_TOF_READING_CM
+    front_center_cm: float = NO_TOF_READING_CM
+    front_right_cm: float = NO_TOF_READING_CM
+    min_distance_cm: float = NO_TOF_READING_CM
+
+    @classmethod
+    def from_tof(cls, tof: ToFData) -> UltrasonicData:
+        left, nearer, right = tof.range_slots_cm()
+        return cls(left, nearer, right, nearer)
 
 
 @dataclass
 class ToFData:
-    """Time-of-Flight sensor data (VL53L0X x2)."""
+    """The front ToF pair (VL53L0X, left and right) in mm; None: no valid reading."""
 
-    left_mm: float = 0.0  # Blade height left
-    right_mm: float = 0.0  # Blade height right
+    left_mm: float | None = None
+    right_mm: float | None = None
+
+    def range_slots_cm(self) -> tuple[float, float, float]:
+        """(left, nearer, right) in cm, as the three range slots carry them."""
+        left, right = _range_slot_cm(self.left_mm), _range_slot_cm(self.right_mm)
+        return left, min(left, right), right
 
 
 @dataclass
@@ -424,6 +452,7 @@ __all__ = [
     "ActionSource",
     "GPSData",
     "IMUData",
+    "NO_TOF_READING_CM",
     "UltrasonicData",
     "ToFData",
     "MotorState",

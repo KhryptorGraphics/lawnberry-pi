@@ -1,15 +1,16 @@
 # House RTK Base Station — Implementation Specification
-Status: hardware ordered; implementation pending arrival. Target: LawnBerry Pi mower.
+Status: receiver installed on the Orange Pi 4 Pro; the base unit stays disabled until a final-mount survey supplies a fixed coordinate. Target: LawnBerry Pi mower.
 
 ## Hardware and topology
-- Base: Raspberry Pi Zero 2 W (planned), Waveshare LC29H(BS) GNSS HAT (claimed SKU 25280; verify physical label and vendor documentation on arrival), stationary outdoor active L1/L5 GNSS antenna.
-- Rover: Raspberry Pi 5 with LC29H(DA) GNSS HAT and matching L1/L5 antenna.
-- Network: Pi Zero 2 W connects to home LAN via Wi-Fi; existing HaLow access point routes correction traffic to mower. Do not assume Pi Zero has a HaLow radio.
-- Flow: satellites -> fixed antenna -> LC29H(BS) -> Pi Zero UART -> RTCM transport -> home LAN/HaLow -> Pi 5 -> LC29H(DA).
+- Base: Orange Pi 4 Pro running the base station service, Quectel LC29H(BS) receiver (Waveshare HAT, claimed SKU 25280; verify the printed label and vendor documentation), reachable as a USB serial bridge (CP2102N) on its stable by-id path, with a stationary outdoor active L1/L5 GNSS antenna.
+- Rover: Raspberry Pi 5 with LC29H(DA) GNSS HAT and matching L1/L5 antenna. This is the mower.
+- Network: both boards are HaLow stations of the Orange Pi 4 Pro access point (`orangepi4pro-halow0`); the Pi 5 reaches the Alta over a direct Ethernet cable. Base corrections reach the rover over the home LAN and that HaLow link. The Pi Zero 2 W is retired from this role.
+- Flow: satellites -> fixed antenna -> LC29H(BS) -> CP2102N USB -> `str2str` -> raw RTCM3 on `tcp://<base>:5017` -> home LAN/HaLow -> Pi 5 -> LC29H(DA).
+- The route `GET /api/v2/rtk/base` reports whether that stream is configured, reachable and which RTCM3 message types it carries; it reads `RTK_BASE_ADDR`/`RTK_BASE_PORT` (default 5017) and opens no socket when the base is unconfigured.
 - Hardware connector, antenna voltage/bias, UART pin mapping, voltage levels, serial baud, RTCM message set, and vendor-specific survey-in commands MUST be verified from exact shipped hardware/manual before wiring/configuring. Never assume rover and base are interchangeable.
 
 ## Functional requirements
-1. Headless Raspberry Pi OS Lite service managed by systemd, starts on boot and recovers from serial/network interruption.
+1. Headless service managed by systemd on the Orange Pi 4 Pro (`systemd/rtk-base/rtk-base.service`), starts on boot and recovers from serial/network interruption.
 2. Detect and configure the GNSS serial device without taking over the OS serial console; avoid conflicting GPIO services.
 3. Obtain base position via supported survey-in, or enter externally surveyed known antenna coordinates. Record datum/reference frame, coordinate epoch, antenna reference point and measured antenna height; do not claim survey-in alone guarantees centimeter absolute accuracy.
 4. Stream supported RTCM 3 correction messages from base to one or more rover clients using a documented, configurable TCP or NTRIP interface. Prefer established maintained software; avoid bespoke RTCM parsing when not needed.
@@ -26,7 +27,7 @@ Mount rigidly with clear sky, away from reflective metal and tree canopy; weathe
 - Add `docs/rtk-base-station.md` (this spec), `config/rtk-base.example.env`, a base station deployment/service, and rover integration adapter only after identifying existing code layout.
 - Separate base station and rover configs. Provide an offline mock RTCM source and simulated disconnect tests before connecting hardware.
 - Tests: serial reconnect, startup without hardware, RTCM framing/transport integrity, stale correction timeout, authentication, LAN-to-HaLow routing, rover FIX/FLOAT transitions, and graceful shutdown.
-- Provide setup instructions for Pi Zero 2 W, antenna survey/known-point workflow, systemd installation, logs, network ports and firewall.
+- Provide setup instructions for the Orange Pi 4 Pro base (the runbook is `docs/rtk-base-station-lc29h-bs.md`), antenna survey/known-point workflow, systemd installation, logs, network port 5017 and firewall (`systemd/rtk-base/lan.nft`).
 - Do not enable unattended mower movement or blade operation during RTK bring-up.
 
 ## Acceptance criteria
@@ -36,4 +37,4 @@ Mount rigidly with clear sky, away from reflective metal and tree canopy; weathe
 - Verify static open-sky RTK FIX with measured horizontal error against a surveyed reference; record results and conditions. Do not promise a fixed centimeter error without field validation.
 
 ## Hardware-arrival checklist
-Confirm LC29H(BS) printed marking and firmware, antenna L1/L5 support and connector, Pi Zero GPIO pinout/serial voltage, RTCM output capabilities, and actual HaLow network routing. Photograph labels and record firmware versions before implementing hardware-specific commands.
+Confirm LC29H(BS) printed marking and firmware, antenna L1/L5 support and connector, the exact CP2102N by-id serial path and baud rate, RTCM output capabilities, and actual HaLow network routing. Photograph labels and record firmware versions before implementing hardware-specific commands.

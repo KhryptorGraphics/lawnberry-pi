@@ -1,0 +1,149 @@
+# /etc/systemd/system/altapanel.service
+[Unit]
+Description=altapanel Alta admin panel (port 1337)
+After=network.target systemd-networkd.service
+
+[Service]
+WorkingDirectory=/opt/altapanel
+ExecStart=/usr/bin/python3 -m altapanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/altapanel
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/halow-client.service
+[Unit]
+Description=HaLow client: S1G wpa_supplicant on halow0 (Orange Pi AP)
+Documentation=file:///etc/halow-client/settings.json
+# Started whenever the radio's netdev appears (WantedBy below), stopped when it goes away
+# (driver reload); halow-watchdog supervises the link and escalates.
+BindsTo=sys-subsystem-net-devices-halow0.device
+After=sys-subsystem-net-devices-halow0.device halow-overlay.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=wpa_supplicant_s1g
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=no
+ExecStart=/usr/local/sbin/wpa_supplicant_s1g -D nl80211 -i halow0 -c /etc/halow-client/wpa_supplicant_s1g.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=sys-subsystem-net-devices-halow0.device
+
+# /etc/systemd/system/halow-watchdog.service
+[Unit]
+Description=HaLow client watchdog: supervise halow0 and publish /run/halow-client/state.json
+After=halow-overlay.service systemd-networkd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/halow-watchdog
+Restart=always
+RestartSec=5
+RuntimeDirectory=halow-client
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/halow-overlay.service
+[Unit]
+Description=Apply the Seeed WM1302 HaLow HAT overlay (Libre Alta header, MM6108 on spicc1)
+# The overlay creates spi1.0; udev then loads morse (DKMS morse-alta 2.2.2) with
+# /etc/modprobe.d/morse.conf. Source: /usr/local/lib/halow/halow-wm1302.dts.
+DefaultDependencies=no
+After=sys-kernel-config.mount systemd-modules-load.service
+Wants=sys-kernel-config.mount
+Before=network-pre.target
+ConditionPathExists=/usr/local/lib/halow/halow-wm1302.dtbo
+ConditionPathExists=!/sys/kernel/config/device-tree/overlays/halow
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir /sys/kernel/config/device-tree/overlays/halow && cat /usr/local/lib/halow/halow-wm1302.dtbo > /sys/kernel/config/device-tree/overlays/halow/dtbo && cat /sys/kernel/config/device-tree/overlays/halow/status'
+
+[Install]
+WantedBy=sysinit.target
+=== /etc/altapanel ===
+total 8
+drwx------ 1 root root   34 Dec  7 06:32 .
+drwxr-xr-x 1 root root 3834 Dec  7 02:41 ..
+-rw------- 1 root root  172 Dec  7 02:34 auth.json
+-rw------- 1 root root  533 Dec  7 06:32 imu.json
+=== imu.json ===
+{
+  "config": {
+    "accel_range": 2,
+    "gyro_range": 245,
+    "odr": 119,
+    "shock_g": 1.0,
+    "tilt_deg": 25.0,
+    "filter_tau_s": 1.0
+  },
+  "calibration": {
+    "gyro_bias": [
+      3.9885175619834707,
+      4.700377066115705,
+      -1.89705061983471
+    ],
+    "gyro_at": 1796625133.7510166,
+    "level": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "level_at": null,
+    "mag": null
+  }
+}
+=== netplan ===
+# This file is generated from information provided by the datasource.  Changes
+# to it will not persist across an instance reboot.  To disable cloud-init's
+# network configuration capabilities, write a file
+# /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg with the following:
+# network: {config: disabled}
+network:
+    ethernets:
+        eth0:
+            dhcp4: true
+            optional: true
+    version: 2
+=== boot extra ===
+dtparam=i2c_arm=on
+dtparam=spi=on
+=== halow state ===
+{
+ "interface": "halow0",
+ "driver_loaded": true,
+ "associated": true,
+ "ssid": "orangepi4pro-halow0",
+ "bssid": "a8:dd:9f:4d:c6:b1",
+ "signal_dbm": -28,
+ "freq_mhz": 916.0,
+ "ipv4": "192.168.1.93/24",
+ "gateway_reachable": true,
+ "since": 1796621954,
+ "reconnects": 8,
+ "driver_reloads": 2,
+ "last_event": "2026-12-07T05:39:14Z associated to orangepi4pro-halow0 (a8:dd:9f:4d:c6:b1)",
+ "updated": 1796627729
+}

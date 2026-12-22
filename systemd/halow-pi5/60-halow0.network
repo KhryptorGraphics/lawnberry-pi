@@ -1,0 +1,10 @@
+# Managed by wifi-halow-admin. Edits are overwritten on Apply.
+[Match]
+Name=halow0
+
+[Network]
+DHCP=ipv4
+
+[DHCPv4]
+RouteMetric=700
+UseDomains=false

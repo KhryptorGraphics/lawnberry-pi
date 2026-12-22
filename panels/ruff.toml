@@ -1,0 +1,10 @@
+# The panels are standalone standard-library applications that were written and
+# tested on their boards before they entered this repository. Their layout is the
+# device copies' layout, so this config matches it instead of rewriting ~200 lines
+# of working UI code: a longer line budget, Python 3.10 (the Alta runs 3.10.12),
+# and no automatic reformatting.
+line-length = 120
+target-version = "py310"
+
+[format]
+exclude = ["*"]

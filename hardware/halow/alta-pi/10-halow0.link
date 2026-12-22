@@ -1,0 +1,8 @@
+# Name the Morse HaLow radio (MM6108 on the Alta's spicc1, SPI device spi1.0) halow0.
+[Match]
+Path=platform-ffd15000.spi*
+Type=wlan
+
+[Link]
+Name=halow0
+NamePolicy=

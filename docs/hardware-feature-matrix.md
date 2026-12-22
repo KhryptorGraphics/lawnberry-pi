@@ -81,7 +81,7 @@ and nothing acts on them yet: `tractor-platform.md`, open decision 9):
 | **ToF Left** | VL53L0X | I2C (0x29) | 30-2000mm | ✅ Implemented | Left side obstacles |
 | **ToF Right** | VL53L0X | I2C (0x30) | 30-2000mm | ✅ Implemented | Right side obstacles |
 | **Mono Vision** | Raspberry Pi Camera 2 | CSI | Visual range | ✅ Implemented | RGB scene capture |
-| **Stereo Vision** | ELP-USB960P2CAM-V90 | USB | Visual range with depth cues | ✅ Implemented | Stereo depth and recording |
+| **Stereo Vision** | ELP-USB960P2CAM-V90 | USB | Visual range with depth cues | ⚠️ Relative depth view only | Operator's colour disparity view of the unrectified eyes (`docs/stereo-depth.md`); no calibration, so no metric depth or obstacle distance; left eye feeds the Hailo detector |
 
 **Sensor Fusion Matrix:**
 - ✅ Multi-sensor obstacle detection
@@ -191,7 +191,7 @@ unchecked and nothing has been tested on the mower.
 | **WiFi** | 802.11n/ac | ✅ Implemented | Primary connectivity |
 | **Ethernet** | Gigabit | ✅ Available | Backup/setup |
 | **Bluetooth** | 5.0 | ⚠️ Available | Maintenance only |
-| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta each have their own link to an access point (both on the Pi Zero access point today; a second access point on a different channel is planned) |
+| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta are both stations of the Orange Pi 4 Pro access point (`orangepi4pro-halow0`); the Pi Zero access point is retired |
 
 ### Internal Communication
 

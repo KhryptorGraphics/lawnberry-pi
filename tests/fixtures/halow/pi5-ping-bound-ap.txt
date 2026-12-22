@@ -1,0 +1,8 @@
+PING 192.168.1.61 (192.168.1.61) from 192.168.1.184 halow0: 56(84) bytes of data.
+64 bytes from 192.168.1.61: icmp_seq=1 ttl=64 time=3.94 ms
+64 bytes from 192.168.1.61: icmp_seq=2 ttl=64 time=15.5 ms
+64 bytes from 192.168.1.61: icmp_seq=3 ttl=64 time=4.87 ms
+
+--- 192.168.1.61 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2002ms
+rtt min/avg/max/mdev = 3.942/8.096/15.482/5.236 ms

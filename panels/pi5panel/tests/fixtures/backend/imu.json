@@ -1,0 +1,35 @@
+{
+ "initialized": true,
+ "running": true,
+ "last_read_age_s": 0.028,
+ "last_reading": {
+  "roll": -3.502536054429448,
+  "pitch": 0.7101420641498382,
+  "yaw": null,
+  "accel_x": -0.12944777929857373,
+  "accel_y": -0.5962443300537764,
+  "accel_z": 9.740945647945999,
+  "gyro_x": null,
+  "gyro_y": null,
+  "gyro_z": null,
+  "mag_x": null,
+  "mag_y": null,
+  "mag_z": null,
+  "calibration_status": "gyro_offset_estimated",
+  "timestamp": "2026-12-07T11:01:48.119839Z",
+  "source": "real",
+  "yaw_relative": -0.04500000178813934,
+  "heading_reference": "alta_55951c60_0",
+  "age_s": 0.028
+ },
+ "source": "real",
+ "detail": null,
+ "stream": {
+  "accepted": 8198,
+  "rejected": 0,
+  "boot_id": 1435835488,
+  "seq": 674658,
+  "yaw_epoch": 0,
+  "peer": "10.73.56.2"
+ }
+}

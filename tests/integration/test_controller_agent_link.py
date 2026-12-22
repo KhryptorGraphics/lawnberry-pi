@@ -8,6 +8,7 @@ Documented timing (200 ms, lost at 600 ms). Nothing here touches hardware.
 import asyncio
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -43,7 +44,8 @@ class AgentProcess:
     """The backup agent as a child process, with its stderr kept for failure messages."""
 
     def __init__(self, tmp_path: Path, port: int) -> None:
-        self.dir = tmp_path / "run"
+        self.dir = tmp_path / "run"  # as the unit's RuntimeDirectory: emptied on a stop
+        self.state_dir = tmp_path / "state"  # as its StateDirectory: kept; the agent creates it
         self.config = tmp_path / "controller-agent.json"
         self.config.write_text(
             json.dumps(
@@ -52,6 +54,7 @@ class AgentProcess:
                     "peer": {"name": "pi", "address": "127.0.0.1"},
                     "heartbeat": {"transport": "ethernet", "port": port},
                     "status_dir": str(self.dir),
+                    "state_dir": str(self.state_dir),
                 }
             )
         )
@@ -216,8 +219,10 @@ async def test_pi_service_and_backup_agent_full_fault_and_rearm_cycle(tmp_path):
         events = [json.loads(line)["event"] for line in agent.log().splitlines()]
         assert events[-1] == "agent_stopped" and events.count("would_do") == 10  # two latches
 
-        # 7. The latch survives the agent's own restart (persisted in its status directory).
+        # 7. The latch survives the agent's own restart, also when the run directory is emptied
+        # as systemd empties RuntimeDirectory= on a stop: it is kept in the state directory.
         stopped_boot = agent.state()[0]
+        shutil.rmtree(agent.dir)
         agent.start()
         await _until(
             lambda: (

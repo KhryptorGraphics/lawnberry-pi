@@ -177,8 +177,13 @@ carry it, so `links.peer` is always `unavailable` with every other field null.
 | `state` | string | `up`, `degraded`, `down`, `unknown`, `unavailable` | up, degraded, down or unknown from the link service; 'unavailable' when nothing reports this link (no service running, or the peer's link). | real |
 | `interface` | string or null |  | HaLow network interface name. null = no HaLow interface found. | real |
 | `associated` | boolean or null |  | Associated with its access point. null = not probed. | real |
-| `peer_reachable` | boolean or null |  | The probed address answered over the radio. null = not probed. | real |
-| `peer_addr` | string or null |  | Address the link check probes (the access point). | config |
+| `ssid` | string or null |  | SSID of the access point it is associated with, as `iw dev <interface> link` prints it. null = not probed or not associated. Optional: an older backend omits it. | real |
+| `bssid` | string or null |  | BSSID (radio MAC address) of that access point. null = not probed or not associated. Optional: an older backend omits it. | real |
+| `expected_ssid` | string or null |  | The access point this controller should be on (`HALOW_EXPECTED_SSID`). null = not configured, and then the SSID is not judged. Optional: an older backend omits it. | config |
+| `on_expected_ap` | boolean or null |  | Associated with `expected_ssid`. null = no SSID expected, or not probed. Optional: an older backend omits it. | real |
+| `peer_reachable` | boolean or null |  | The probed address answered the probe bound to the HaLow interface (`ping -I <interface>`), i.e. over the radio. null = not probed. | real |
+| `peer_addr` | string or null |  | Address the link check probes (the access point, `HALOW_PEER_ADDR`). null = not configured: nothing is probed. | config |
+| `route_dev` | string or null |  | Information only: the interface the routing table picks for `peer_addr`. A second uplink to the same LAN (the Pi 5's `wlan0`) is normal and never degrades the link. null = not probed or no peer configured. Optional: an older backend omits it. | real |
 | `rtt_ms` | number or null |  | Round-trip time of the last probe. | real |
 | `consecutive_failures` | integer or null |  | Failed probes in a row. null = not probed. | real |
 | `reconnect_attempts` | integer or null |  | Recovery attempts by this process since the link was last up. null = not probed. | real |
@@ -192,16 +197,21 @@ carry it, so `links.peer` is always `unavailable` with every other field null.
 
 | Value | Meaning |
 |---|---|
-| `up` | The access point answered over the radio and the traffic used the HaLow interface. |
-| `degraded` | Associated, but the probe failed or the traffic took another interface; also held for the first failed checks before `down` (hysteresis). |
-| `down` | Not associated and the probe failed, for `failure_threshold` checks in a row. |
-| `unknown` | Not checked yet, or this host has no HaLow interface. Not the same as `down`. |
+| `up` | Associated (to `expected_ssid` when one is set) and the access point answered the probe bound to the HaLow interface. |
+| `degraded` | Associated, but the bound probe went unanswered, or the access point is not `expected_ssid`; also held for the first failed checks before `down` (hysteresis). |
+| `down` | Not associated (nothing is probed), for `failure_threshold` checks in a row. |
+| `unknown` | Nothing about the radio could be measured: not checked yet, no HaLow interface on this host, no `peer_addr` configured (`last_error` starts "peer not configured"), or the probe could not run on this host (no `ping`, or no CAP_NET_RAW). Not the same as `down`, never counted as a failed check, and it never starts recovery. |
 | `unavailable` | The HaLow link service is not running in this backend. |
 
+The routing table is not part of the verdict. Both stations also reach the house LAN over Wi-Fi
+with a lower route metric, so `route_dev` names the Wi-Fi on a healthy radio; the probe is bound to
+the HaLow interface instead (`docs/halow-topology.md` has the decision and the measurements).
+
 Before the first check, and when no HaLow interface exists, nothing was probed: `associated`,
-`peer_reachable`, `rtt_ms`, `consecutive_failures` and `reconnect_attempts` are null. When
-`last_checked` is older than three check cycles (3 x (10 s + 3 s) by default) the link monitor has
-stopped refreshing it; the state is the last observation and `detail` says it is stale.
+`ssid`, `bssid`, `on_expected_ap`, `peer_reachable`, `route_dev`, `rtt_ms`,
+`consecutive_failures` and `reconnect_attempts` are null. When `last_checked` is older than three
+check cycles (3 x (10 s + 3 s) by default) the link monitor has stopped refreshing it; the state
+is the last observation and `detail` says it is stale.
 
 
 ### State meanings
@@ -364,8 +374,13 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
         "state": "unknown",
         "interface": null,
         "associated": null,
+        "ssid": null,
+        "bssid": null,
+        "expected_ssid": null,
+        "on_expected_ap": null,
         "peer_reachable": null,
-        "peer_addr": "10.41.254.1",
+        "peer_addr": null,
+        "route_dev": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -379,8 +394,13 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
         "state": "unavailable",
         "interface": null,
         "associated": null,
+        "ssid": null,
+        "bssid": null,
+        "expected_ssid": null,
+        "on_expected_ap": null,
         "peer_reachable": null,
         "peer_addr": null,
+        "route_dev": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -397,7 +417,10 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
 
 ### 4.2 Real hardware with the shipped configuration (nothing configured)
 
-The `halow` block shows the local link up; the interface name and round trip are sample values.
+The `halow` block shows the local link up; the round trip is a sample value. The interface, SSID,
+BSSID, probe address and route are the Pi 5's as measured on 2026-12-07, with `HALOW_PEER_ADDR`
+and `HALOW_EXPECTED_SSID` set: its route to the access point is its Wi-Fi (`wlan0`), and the link
+is still up because the probe bound to `halow0` was answered.
 
 ```json
 {
@@ -516,10 +539,15 @@ The `halow` block shows the local link up; the interface name and round trip are
     "links": {
       "local": {
         "state": "up",
-        "interface": "wlan1",
+        "interface": "halow0",
         "associated": true,
+        "ssid": "orangepi4pro-halow0",
+        "bssid": "a8:dd:9f:4d:c6:b1",
+        "expected_ssid": "orangepi4pro-halow0",
+        "on_expected_ap": true,
         "peer_reachable": true,
-        "peer_addr": "10.41.254.1",
+        "peer_addr": "192.168.1.61",
+        "route_dev": "wlan0",
         "rtt_ms": 6.9,
         "consecutive_failures": 0,
         "reconnect_attempts": 0,
@@ -533,8 +561,13 @@ The `halow` block shows the local link up; the interface name and round trip are
         "state": "unavailable",
         "interface": null,
         "associated": null,
+        "ssid": null,
+        "bssid": null,
+        "expected_ssid": null,
+        "on_expected_ap": null,
         "peer_reachable": null,
         "peer_addr": null,
+        "route_dev": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -663,18 +696,23 @@ associated but the access point stopped answering two checks ago (sample values)
   },
   "halow": {
     "state": "degraded",
-    "detail": "This controller's HaLow link is degraded (3 packets transmitted, 0 received). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
+    "detail": "This controller's HaLow link is degraded (probe to 192.168.1.61 over halow0 failed (3 packets, no reply)). The peer controller's HaLow link (the Libre Alta's, when this is the Pi) is not observable from this controller: the heartbeat does not carry it, and each controller reports only its own.",
     "links": {
       "local": {
         "state": "degraded",
-        "interface": "wlan1",
+        "interface": "halow0",
         "associated": true,
+        "ssid": "orangepi4pro-halow0",
+        "bssid": "a8:dd:9f:4d:c6:b1",
+        "expected_ssid": "orangepi4pro-halow0",
+        "on_expected_ap": true,
         "peer_reachable": false,
-        "peer_addr": "10.41.254.1",
+        "peer_addr": "192.168.1.61",
+        "route_dev": "wlan0",
         "rtt_ms": null,
         "consecutive_failures": 2,
         "reconnect_attempts": 0,
-        "last_error": "3 packets transmitted, 0 received",
+        "last_error": "probe to 192.168.1.61 over halow0 failed (3 packets, no reply)",
         "last_change": "2026-11-22T11:59:53Z",
         "last_checked": "2026-11-22T12:00:03Z",
         "recovery_mode": "observe",
@@ -684,8 +722,13 @@ associated but the access point stopped answering two checks ago (sample values)
         "state": "unavailable",
         "interface": null,
         "associated": null,
+        "ssid": null,
+        "bssid": null,
+        "expected_ssid": null,
+        "on_expected_ap": null,
         "peer_reachable": null,
         "peer_addr": null,
+        "route_dev": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -820,8 +863,13 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
           "state": "unknown",
           "interface": null,
           "associated": null,
+          "ssid": null,
+          "bssid": null,
+          "expected_ssid": null,
+          "on_expected_ap": null,
           "peer_reachable": null,
-          "peer_addr": "10.41.254.1",
+          "peer_addr": null,
+          "route_dev": null,
           "rtt_ms": null,
           "consecutive_failures": null,
           "reconnect_attempts": null,
@@ -835,8 +883,13 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
           "state": "unavailable",
           "interface": null,
           "associated": null,
+          "ssid": null,
+          "bssid": null,
+          "expected_ssid": null,
+          "on_expected_ap": null,
           "peer_reachable": null,
           "peer_addr": null,
+          "route_dev": null,
           "rtt_ms": null,
           "consecutive_failures": null,
           "reconnect_attempts": null,
@@ -1052,8 +1105,12 @@ and address (6).
   `heartbeat.state` is `error` and the bind is retried in the background (after 1 s, then
   doubling up to 30 s) until it succeeds.
 - `halow.links.local` is this controller's HaLow link from the HaLow link service, read when the
-  status is built (the service checks every 10 s). `halow.links.peer` is always `unavailable`: the
-  heartbeat does not carry the peer's link. Each controller's own backend reports its own link.
+  status is built (the service checks every 10 s; `POST /api/v2/halow/link/check` runs one check
+  at once, never recovering anything, and the dashboard's "Check now" calls it).
+  `halow.links.peer` is always `unavailable`: the heartbeat does not carry the peer's link. Each
+  controller's own backend reports its own link.
+- Nothing is probed until `HALOW_PEER_ADDR` is set (the link reads `unknown`, "peer not
+  configured"), and the SSID is judged only when `HALOW_EXPECTED_SSID` is set.
 - `halow` is `unavailable` only when the HaLow link service is not running in this backend (it
   failed to start, or the backend predates the wiring in `main.py`).
 - The backend on the Libre Alta is assumed to be this same service with `role: backup`; that has

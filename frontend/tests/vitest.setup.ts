@@ -64,7 +64,11 @@ const tractorAuthorize = vi.fn()
 // undefined unless a test sets them, which the stores treat as "unexpected response".
 const getControllers = vi.fn()
 const rearmControllers = vi.fn()
+const checkHalowLink = vi.fn()
 const getPowerChannels = vi.fn()
+// Operator attestation (R17): GET serves the sentence, POST attests.
+const getAttestation = vi.fn()
+const postAttestation = vi.fn()
 
 vi.mock('@/services/api', () => ({
   __esModule: true,
@@ -88,7 +92,10 @@ vi.mock('@/services/api', () => ({
   tractorAuthorize,
   getControllers,
   rearmControllers,
+  checkHalowLink,
   getPowerChannels,
+  getAttestation,
+  postAttestation,
 }))
 
 type TopicCallbackEntry = {
@@ -103,7 +110,7 @@ const wsInstances: Array<{
   topicCallbacks: Map<string, TopicCallbackEntry[]>
 }> = []
 
-const useWebSocketMock = vi.fn((type: 'telemetry' | 'control' = 'telemetry', handlers?: { onMessage?: (msg: any) => void }) => {
+const useWebSocketMock = vi.fn((type: 'telemetry' = 'telemetry', handlers?: { onMessage?: (msg: any) => void }) => {
   const topicCallbacks = new Map<string, TopicCallbackEntry[]>()
 
   const instance = {
@@ -200,9 +207,12 @@ beforeEach(() => {
   emergencyStop.mockReset()
   clearEmergencyStop.mockReset()
   telemetryApi.getCurrent.mockReset()
+  getAttestation.mockReset()
+  postAttestation.mockReset()
   tractorAuthorize.mockReset()
   getControllers.mockReset()
   rearmControllers.mockReset()
+  checkHalowLink.mockReset()
   getPowerChannels.mockReset()
   useWebSocketMock.mockClear()
   localStorage.clear()

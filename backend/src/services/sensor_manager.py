@@ -108,24 +108,27 @@ class GPSSensorInterface:
         self.coordinator = coordinator
         self.last_reading: GpsReading | None = None
         self.status = SensorStatus.OFFLINE
-        # Concrete driver (lazy, SIM-safe)
+        # Why there is no driver, when there is none. No driver is no receiver to read: the
+        # GNSS stays OFFLINE with this as the reason, never a stand-in position.
+        self.unavailable_reason: str | None = None
         try:
             from ..drivers.sensors.gps_driver import GPSDriver  # type: ignore
 
             self._driver = GPSDriver({"mode": gps_mode})
-        except Exception:  # pragma: no cover - keep SIM-safe
+        except Exception as exc:
             self._driver = None
+            self.unavailable_reason = f"GPS driver unavailable: {type(exc).__name__}: {exc}"
+            logger.error("%s", self.unavailable_reason)
 
     async def initialize(self) -> bool:
-        """Initialize GPS sensor"""
+        """Start the driver. Without one the GNSS is OFFLINE and ``unavailable_reason`` says why."""
+        if self._driver is None:
+            self.status = SensorStatus.OFFLINE
+            return False
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                self.status = SensorStatus.ONLINE
-            else:
-                # Fallback placeholder
-                self.status = SensorStatus.ONLINE
+            await self._driver.initialize()
+            await self._driver.start()
+            self.status = SensorStatus.ONLINE
             return True
 
         except Exception as e:
@@ -148,7 +151,9 @@ class GPSSensorInterface:
     def fix_status(self) -> dict[str, Any]:
         """fresh / stale / unavailable and the age of the driver's latest fix."""
         getter = getattr(getattr(self, "_driver", None), "fix_status", None)
-        return getter() if callable(getter) else {"state": "unavailable", "age_s": None}
+        if callable(getter):
+            return getter()
+        return {"state": "unavailable", "age_s": None, "reason": self.unavailable_reason}
 
     def get_last_nmea(self) -> dict[str, str]:
         getter = getattr(getattr(self, "_driver", None), "get_last_nmea", None)
@@ -160,23 +165,11 @@ class GPSSensorInterface:
         Never the previous reading: ``last_reading`` goes None with it, so a
         consumer of either cannot take an old position for the current one.
         """
-        if self.status == SensorStatus.OFFLINE:
+        if self.status == SensorStatus.OFFLINE or getattr(self, "_driver", None) is None:
             return None
 
         try:
-            if getattr(self, "_driver", None) is not None:
-                reading = await self._driver.read_position()
-            else:
-                # Placeholder data
-                reading = GpsReading(
-                    latitude=40.7128,
-                    longitude=-74.0060,
-                    altitude=10.0,
-                    accuracy=3.0,
-                    satellites=8,
-                    mode=self.gps_mode,
-                )
-
+            reading = await self._driver.read_position()
             self.last_reading = reading
             self.status = SensorStatus.ONLINE
             return reading
@@ -365,14 +358,15 @@ class ToFSensorInterface:
 class EnvironmentalSensorInterface:
     """BME280 environmental sensor interface"""
 
-    def __init__(self, coordinator: SensorCoordinator):
+    def __init__(self, coordinator: SensorCoordinator, driver_config: dict[str, Any] | None = None):
         self.coordinator = coordinator
         self.last_reading: EnvironmentalReading | None = None
         self.status = SensorStatus.OFFLINE
         try:
             from ..drivers.sensors.bme280_driver import BME280Driver  # type: ignore
 
-            self._driver = BME280Driver({})
+            # Its bus and address (config/hardware.yaml `bme280`); the driver's defaults otherwise.
+            self._driver = BME280Driver(dict(driver_config or {}))
         except Exception:  # pragma: no cover
             self._driver = None
 
@@ -574,67 +568,70 @@ class PowerSensorInterface:
 
 
 class StereoCameraSensorInterface:
-    """ELP USB Stereo Camera interface (BEAD-050)."""
+    """ELP USB stereo camera (BEAD-050), read through the camera service.
+
+    camera-stream.service is the camera's only owner (constitution): it opens the stereo
+    camera, runs the Hailo detector on its left eye and answers ``stereo_status`` and
+    ``get_stereo_frame`` on its socket. This process never opens the device.
+    """
+
+    _STATES = {"active": SensorStatus.ONLINE, "failed": SensorStatus.ERROR}
 
     def __init__(self, coordinator: SensorCoordinator, config: dict[str, Any] | None = None):
         self.coordinator = coordinator
         self.config = config or {}
         self.status = SensorStatus.OFFLINE
-        self.frame_count = 0
         self.enabled = self.config.get("enabled", True) is not False
-        self._driver = None
-        if not self.enabled:
-            return
-        try:
-            from ..drivers.sensors.stereo_camera_driver import StereoCameraDriver
+        self.error: str | None = None
 
-            self._driver = StereoCameraDriver(self.config)
-        except Exception:  # pragma: no cover
-            self._driver = None
+    async def _service_status(self) -> dict[str, Any] | None:
+        """The camera service's ``stereo_status``; None (and ``error`` set) when unreachable."""
+        from . import camera_ipc_client
 
-    async def initialize(self) -> bool:
-        """Initialize stereo camera."""
         if not self.enabled:
             self.status = SensorStatus.OFFLINE
-            return False
+            self.error = "the stereo camera is not enabled in config/hardware.yaml"
+            return None
         try:
-            if self._driver is not None:
-                await self._driver.initialize()
-                await self._driver.start()
-                self.status = SensorStatus.ONLINE
-                return True
-            else:
-                self.status = SensorStatus.ONLINE
-                return True
-        except Exception as e:
-            logger.error(f"Failed to initialize stereo camera: {e}")
-            self.status = SensorStatus.ERROR
-            return False
+            data = await camera_ipc_client.stereo_status()
+        except camera_ipc_client.CameraServiceError as exc:
+            self.status = SensorStatus.OFFLINE
+            self.error = str(exc)
+            return None
+        self.status = self._STATES.get(data.get("state"), SensorStatus.OFFLINE)
+        self.error = data.get("error")
+        return data
+
+    async def initialize(self) -> bool:
+        """Ask the camera service for the stereo camera; True when it is delivering frames."""
+        await self._service_status()
+        return self.status == SensorStatus.ONLINE
 
     async def capture_metadata(self) -> dict[str, Any] | None:
-        """Capture frame and return metadata (not the actual frame)."""
-        if self.status != SensorStatus.ONLINE:
+        """Frame count and sizes of the newest stereo pair; None while there is none."""
+        data = await self._service_status()
+        if data is None or self.status != SensorStatus.ONLINE or data.get("width") is None:
             return None
+        eye = (data["height"], data["eye_width"], 3)
+        return {
+            "frame_count": data.get("frame_count", 0),
+            "width": data["width"],
+            "height": data["height"],
+            "left_shape": eye,
+            "right_shape": eye,
+            "age_s": data.get("last_frame_age_s"),
+        }
 
-        try:
-            if self._driver is not None:
-                # SIM: telemetry only needs the shape, and a synthetic frame costs
-                # ~50 ms of event-loop CPU, so reuse the driver's last one.
-                frame = getattr(self._driver, "last_frame", None) if _sim() else None
-                if frame is None:
-                    frame = await self._driver.capture()
-                if frame is not None:
-                    self.frame_count += 1
-                    return {
-                        "frame_count": self.frame_count,
-                        "width": frame.combined.shape[1] if frame.combined is not None else 0,
-                        "height": frame.combined.shape[0] if frame.combined is not None else 0,
-                        "left_shape": frame.left.shape if frame.left is not None else None,
-                        "right_shape": frame.right.shape if frame.right is not None else None,
-                    }
+    async def capture_frames(self) -> dict[str, Any] | None:
+        """The newest stereo pair (``left``/``right`` BGR arrays, ``age_s``); None if none."""
+        from . import camera_ipc_client
+
+        if not self.enabled:
             return None
-        except Exception as e:
-            logger.error(f"Stereo camera capture failed: {e}")
+        try:
+            return await camera_ipc_client.get_stereo_frame()
+        except camera_ipc_client.CameraServiceError as exc:
+            self.error = str(exc)
             return None
 
 
@@ -648,6 +645,7 @@ class SensorManager:
         power_config: dict | None = None,
         stereo_config: dict | None = None,
         imu_config: dict | None = None,
+        env_config: dict | None = None,
     ):
         self.coordinator = SensorCoordinator()
 
@@ -655,7 +653,9 @@ class SensorManager:
         self.gps = GPSSensorInterface(gps_mode, self.coordinator)
         self.imu = IMUSensorInterface(self.coordinator, imu_config=imu_config)
         self.tof = ToFSensorInterface(self.coordinator, tof_config=tof_config)
-        self.environmental = EnvironmentalSensorInterface(self.coordinator)
+        self.environmental = EnvironmentalSensorInterface(
+            self.coordinator, driver_config=env_config
+        )
         self.power = PowerSensorInterface(self.coordinator, driver_config=power_config)
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
 
@@ -765,10 +765,11 @@ class SensorManager:
                 logger.warning(f"Extreme temperature: {env.temperature}°C")
 
     async def get_sensor_status(self) -> dict[str, Any]:
-        """Get status of all sensors"""
+        """Get status of all sensors (``gps_reason``: why the GNSS has no driver, else None)"""
         return {
             "initialized": self.initialized,
             "gps_status": self.gps.status,
+            "gps_reason": self.gps.unavailable_reason,
             "gps_mode": self.gps.gps_mode,
             "imu_status": self.imu.status,
             "tof_status": self.tof.status,

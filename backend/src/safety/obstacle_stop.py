@@ -528,9 +528,13 @@ class ObstacleStopMonitor:
         triggers: SafetyTriggerManager | None = None,
         autonomy_active: Callable[[], bool] = lambda: False,
         interval_s: float = 0.05,
+        live_triggers: Any = None,
     ) -> None:
         self.guard = guard
         self._sensor_provider = sensor_provider
+        # Battery and temperature are raised from the same readings this loop already samples
+        # (safety/live_triggers.py); None keeps the cycle to obstacles.
+        self.live_triggers = live_triggers
         self._handlers = tuple(hold_handlers)
         self._triggers = triggers or get_safety_trigger_manager()
         self._autonomy_active = autonomy_active
@@ -570,7 +574,12 @@ class ObstacleStopMonitor:
 
     async def step(self) -> ObstacleAssessment:
         """One cycle: sample, assess, publish interlocks, hold if required."""
-        sample_sensor_manager(self.guard, self._sensor_provider())
+        manager = self._sensor_provider()
+        sample_sensor_manager(self.guard, manager)
+        if self.live_triggers is not None and manager is not None:
+            self.live_triggers.update(
+                getattr(manager, "power", None), getattr(manager, "environmental", None)
+            )
         assessment = self.guard.assess()
         self.last_assessment = assessment
         self.cycles += 1

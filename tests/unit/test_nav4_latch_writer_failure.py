@@ -1,12 +1,13 @@
 """A latch writer that cannot take the job never stops an E-stop from stopping (NAV-01).
 
 ``latch_estop`` runs BEFORE the relays (``TractorStopMixin.emergency_stop``: latch, then the
-starter and PTO relays, all before the first ``await``). It starts the off-loop database write at
+PTO and engine-kill relays, all before the first ``await``). It starts the off-loop database
+write at
 the edge. That start used to be unguarded: a ``RuntimeError("can't start new thread")`` from the
 executor (the first stop of a process is the first submit; the unit runs under ``MemoryMax``), or
 a store that could not be resolved, left the stop after the in-memory latch and BEFORE the PTO
-relay, the starter relay, the levers and the throttle. The machine kept running under a stop that
-said it was latched.
+relay, the engine-kill relay, the levers and the throttle. The machine kept running under a
+stop that said it was latched.
 
 Faults are injected at the writer (an executor whose ``submit`` raises, and a real executor whose
 thread refuses to start); the tractor is the real service on the SIM bus.
@@ -70,21 +71,22 @@ def tractor(monkeypatch):
 
 
 async def _mowing(svc: TractorControlService) -> None:
-    """Engine running, blade on, levers forward, throttle up, starter relay energized."""
+    """Engine running (charging voltage), blade on, levers forward, throttle up."""
     svc.authorize()
-    assert (await svc.start_crank())["status"] == "ok"
-    svc._crank_started_at -= 1.0
-    assert svc.stop_crank()["engine"] == "running"
+    svc.engine_running_voltage = 13.5
+    svc.engine_running_sustain_s = 0.0
+    svc.note_charging_voltage(14.2)
+    assert svc.state.engine_running
     assert (await svc.engage_blade(True))["status"] == "ok"
     assert (await svc.set_throttle(0.8))["status"] == "ok"
     assert (await svc.set_levers(0.6, 0.6))["status"] == "ok"
-    svc.starter.set(True)
+    svc.engine_kill.set(True)
 
 
 def _assert_stopped(svc: TractorControlService) -> None:
     assert _safety_state["emergency_stop_active"] is True
     assert svc.blade_pto.state is False and svc.state.blade_engaged is False
-    assert svc.starter.state is False
+    assert svc.engine_kill.state is False
     assert svc.left_lever.value == 0.0 and svc.right_lever.value == 0.0
     assert svc.throttle.value == 0.0
     assert svc.state.authorized is False

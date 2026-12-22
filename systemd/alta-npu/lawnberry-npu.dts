@@ -1,0 +1,13 @@
+// Enable the Libre Alta's NPU (Amlogic A311D, VeriSilicon VIPNano-QI; etnaviv reports it as a
+// Vivante GC8000 revision 7120). The vendor device tree carries the node /npu@ff100000 with
+// status "disabled", and `ldto` ships no overlay for it, so this one is built here:
+//   dtc -@ -I dts -O dtb -o lawnberry-npu.dtbo lawnberry-npu.dts
+// and applied at boot through configfs by lawnberry-npu-overlay.service, which then loads
+// etnaviv. etnaviv creates its DRM device only for NPU nodes that are enabled when the module
+// loads, so the overlay must come first.
+/dts-v1/;
+/plugin/;
+
+&npu {
+    status = "okay";
+};

@@ -1,0 +1,12 @@
+# netpanel is a standalone standard-library panel. It runs on the Orange Pi 4 Pro
+# with Python 3.10 and its lines are written against a 120 column budget, so the
+# root 100 column limit does not apply. It is not `ruff format`-ed, so formatting
+# is skipped for this directory instead of being reported as drift.
+line-length = 120
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[format]
+exclude = ["*"]

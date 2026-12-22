@@ -319,26 +319,75 @@ class HealthService:
 
         return self._sensor_status_to_payload(status)
 
+    def _unfitted_sensors(self) -> set[str]:
+        """Sensor components ``config/hardware.yaml`` does not declare fitted.
+
+        Named as the sensor manager names them (``environmental_status`` is ``environmental``)
+        and read through the loader's own normalisation, so the flat and the nested forms of the
+        file mean the same here as at start-up. Without a readable file nothing is excused:
+        every sensor is judged on its status, as the hardware check reports the file itself.
+        """
+        config, error = self._load_hardware_config()
+        if error or config is None:
+            return set()
+        from .config_loader import ConfigLoader
+
+        declared = ConfigLoader._normalize_hardware_yaml(config)
+        camera = declared.get("camera")
+        stereo = camera.get("stereo") if isinstance(camera, dict) else None
+        fitted = {
+            "gps": declared.get("gps_type") is not None,
+            "imu": declared.get("imu_type") is not None,
+            "tof": bool(declared.get("tof_sensors")),
+            "environmental": bool(declared.get("env_sensor")),
+            "power": bool(declared.get("power_monitor")),
+            "stereo_camera": isinstance(stereo, dict) and stereo.get("enabled") is not False,
+        }
+        return {name for name, is_fitted in fitted.items() if not is_fitted}
+
     def _sensor_status_to_payload(self, status: dict[str, Any]) -> dict[str, Any]:
+        """Roll the sensor manager's statuses up into one level.
+
+        A sensor the hardware configuration does not declare fitted reads ``not_fitted`` and
+        takes no part in the level: an absent BME280 is not a fault. A declared sensor that is
+        offline stays critical. A component the configuration has no key for is judged on its
+        status, so a new sensor is never hidden by this rule.
+        """
+        unfitted = self._unfitted_sensors()
         components: dict[str, Any] = {}
         overall = HealthLevel.HEALTHY
+        judged = 0
         for key, value in status.items():
             if not key.endswith("_status"):
                 continue
             component_name = key.removesuffix("_status")
+            if component_name in unfitted:
+                components[component_name] = {
+                    "status": "not_fitted",
+                    "health": "not_fitted",
+                    "detail": "not declared fitted in the hardware configuration",
+                }
+                continue
             component_status = str(value).lower()
             component_level = self._map_sensor_status_to_health(component_status)
             components[component_name] = {
                 "status": component_status,
                 "health": component_level.value,
             }
+            reason = status.get(f"{component_name}_reason")
+            if reason:
+                components[component_name]["detail"] = str(reason)
             overall = _merge_status(overall, component_level)
+            judged += 1
 
         if not components:
             overall = HealthLevel.UNKNOWN
             detail = "No sensor components reported status"
+        elif not judged:
+            overall = HealthLevel.UNKNOWN
+            detail = "No fitted sensor reported status"
         elif overall is HealthLevel.HEALTHY:
-            detail = "All sensors reporting healthy"
+            detail = "All fitted sensors reporting healthy"
         else:
             detail = "Sensor issues detected"
 

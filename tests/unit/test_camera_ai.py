@@ -66,6 +66,9 @@ STATUS_KEYS = {
     "hardware_available",
     "error",
     "health",
+    "source",
+    "source_state",
+    "source_error",
 }
 
 
@@ -162,7 +165,7 @@ async def test_release_waits_for_in_flight_hardware_inference():
     service._ai_detector_state = "active"
     service._ai_spec = DetectorSpec("yolo26", 640, ("a",), 0.25, 100, "t")
     lb = letterbox_params(640, 640, 640)
-    service._frame_to_tensor = lambda frame: ("tensor", lb)
+    service._frame_to_tensor = lambda frame, image_bgr=None: ("tensor", lb)
     service._decode_detections = lambda result, lb: [{"result": result}]
 
     frame = _frame()
@@ -193,7 +196,7 @@ async def test_hardware_inference_failure_is_reported_then_cleared():
     service._ai_detector_state = "active"
     service._ai_spec = DetectorSpec("yolo26", 640, ("a",), 0.25, 100, "t")
     lb = letterbox_params(640, 640, 640)
-    service._frame_to_tensor = lambda frame: ("tensor", lb)
+    service._frame_to_tensor = lambda frame, image_bgr=None: ("tensor", lb)
     service._decode_detections = lambda result, lb: [{"result": result}]
 
     for _ in range(2):

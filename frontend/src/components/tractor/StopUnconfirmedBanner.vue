@@ -11,7 +11,7 @@
         for: {{ words.join(', ') }}</template>.
     </p>
     <p class="stop-unconfirmed__line">
-      Treat the mower as still live. Drive, throttle, blade-on and the starter are locked until the stop lands.
+      Treat the mower as still live. Drive, throttle and blade-on are locked until the stop lands.
     </p>
     <!-- The backend's own sentence, as it sent it. -->
     <p v-if="detail && !compact" class="stop-unconfirmed__detail" data-testid="stop-unconfirmed-detail">{{ detail }}</p>

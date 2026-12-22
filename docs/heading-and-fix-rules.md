@@ -94,7 +94,10 @@ course and IMU yaw. Until then `imu_fused` is not used. Set it to `1` or `-1` on
 been checked on the mower.
 
 The offset is dropped when the IMU may have restarted: samples stop for `heading_imu_gap_s`,
-the reference string changes, or the yaw jumps faster than a mower can turn. It ages (the
+the reference string changes, or the yaw jumps faster than a mower can turn. The Sense HAT
+driver names each restart of its yaw (`filter_restart_<n>`): after a short stall its yaw
+comes back from a new zero well within `heading_imu_gap_s`, and as a jump no faster than a
+turn, so neither of the other two checks would see it. It ages (the
 reported uncertainty grows with the assumed gyro drift, `heading_imu_drift_deg_per_min`,
 6°/min) and expires after `heading_offset_max_age_s` (60 s) without a course refresh,
 standing or driving alike. Review 4 (`sim6_drift.py`) ran 1–6°/min of gyro drift: at 300 s
@@ -178,6 +181,7 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `heading_max_uncertainty_deg` | 8.0 | A heading more uncertain (1-sigma) than this is missing: levers neutral, pause after the heading grace. 8° is 14 cm of cross-track per metre; a course is accepted at 5°. |
 | `position_max_age_s` | 2.0 | Likewise a GPS fix. |
 | `autonomy_min_fix` | `rtk_fixed` | The fix type a mission and AI mode need. `rtk_float` is the only relaxation. Anything else (DGPS, single, none, unknown) is a missing position whatever accuracy it reports. |
+| `rtk_max_correction_age_s` | 30.0 | An RTK fix whose corrections are older than this is a missing position. An RTK fix (fixed, or float where allowed) that reports no correction age is missing too: "correction age unknown" (R12). |
 | `position_max_accuracy_m` | 2.0 | A fix reporting worse accuracy is missing. Overridden by a saved GPS policy. Capped at 2.0 m in code for both. |
 | `geofence_margin_m` | 0.5 | Containment margin of a mower that stands still: inside the saved boundary and outside every exclusion zone. |
 | `geofence_reaction_s` | 1.0 | ASSUMED time from the stop command to standstill. The margin in force is `geofence_margin_m` plus the distance covered in this time at the commanded ground speed. |
@@ -332,11 +336,21 @@ and with lever lag the mower overran its waypoints.
   `r1d_ai_noframe.py`: 15 s, 7.3 m, blade on). A run of such ticks lasting
   `ai_no_prediction_stop_s` (2 s) ends AI mode; `ai_stop_reason` in the navigation status
   says why.
-- **Return to base** is refused while a mission or the AI loop drives (409: it used to
-  replace the running mission's path, which then ended "completed" part-way), and refused
-  without the fix a mission start needs (`status: rejected`, `position_unavailable` /
-  `heading_unavailable`): a path planned from a single-point or float fix is planned from
-  the wrong place.
+- **Return to base** drives home (ruling R7). Each planned leg runs in the leg loop a mission
+  leg runs in (`drive_caller_leg`), with the blade off, so every mission gate applies: the
+  start is refused (`status: rejected`, the reason and what to do) while the E-stop is
+  latched (`estop`), while a mission, the AI loop or another return drives (409, or
+  `another_mission_active`), without the RTK fix and heading a mission start needs
+  (`position_unavailable` / `heading_unavailable`), without authorisation
+  (`not_authorized`), without the engine marked running (`engine_not_running`), and when a
+  leg leaves the saved boundary or crosses an exclusion zone, or no boundary is saved
+  (`geofence`). On the way, every tick has the fix gate (neutral, then the stop after the
+  grace), the boundary fence (a breach latches the E-stop), the obstacle guard and the
+  tractor's chokepoint (E-stop, tilt, actuation, the obstacle limiter). A gate that ends it,
+  a revoke or an E-stop stops it at neutral with `return_home_stop_reason` in the navigation
+  status; it never resumes by itself. While it drives, a mission or AI start is refused and
+  the autonomy stop ends it. Before R7 it only planned a path and set `RETURN_HOME`, and
+  nothing drove it.
 
 ## What the operator sees and does
 
@@ -368,8 +382,8 @@ refilled from the last good one.
 
 `NavigationService.start_sensor_feed` reads GPS and IMU at `nav_feed_hz` and feeds
 `update_navigation_state`. The WebSocket hub starts it with its telemetry loop and stops it
-with that loop. A telemetry client that sets the telemetry cadence to 1 Hz no longer slows
-navigation to its 1.0 s heading limit. The telemetry loop still feeds navigation too (it
+with that loop. The cadence a telemetry client sets (5 to 10 Hz since R1) does not set the
+navigation rate, so a slow client cannot bring back the 1.0 s heading limit. The telemetry loop still feeds navigation too (it
 carries the obstacle sensors); a sample seen twice is ignored.
 
 ## Not done, not verified

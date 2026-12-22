@@ -1,0 +1,66 @@
+{
+ "detectors": [
+  {
+   "id": "hailo",
+   "online": true,
+   "state": "active",
+   "model": "zoo-yolo26s-coco",
+   "hardware_available": true,
+   "error": null,
+   "frame": {
+    "frame_id": "stereo_000412",
+    "timestamp": "2026-12-07T11:00:19.131169Z",
+    "age_s": 0.12,
+    "width": 1280,
+    "height": 960,
+    "source": "hardware"
+   },
+   "detections": [
+    {
+     "class": "person",
+     "confidence": 0.87,
+     "bbox": [
+      210,
+      180,
+      430,
+      820
+     ]
+    },
+    {
+     "class": "dog",
+     "confidence": 0.61,
+     "bbox": [
+      760,
+      560,
+      980,
+      800
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alta_npu",
+   "online": true,
+   "delegate": "npu",
+   "age_ms": 180,
+   "accepted": 4310,
+   "rejected": 0,
+   "boot_id": 3141592653,
+   "infer_ms": 31,
+   "last_rejection": null,
+   "detail": "1 detection on the NPU, frame 180 ms old.",
+   "detections": [
+    {
+     "class_id": 0,
+     "score": 74,
+     "box": [
+      0.38,
+      0.14,
+      0.8,
+      0.24
+     ]
+    }
+   ]
+  }
+ ]
+}

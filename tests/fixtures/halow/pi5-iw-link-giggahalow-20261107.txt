@@ -1,0 +1,11 @@
+Connected to a8:dd:9f:4d:c6:17 (on halow0)
+	SSID: giggahalow
+	freq: 5520.0
+	RX: 27540024 bytes (248834 packets)
+	TX: 72127 bytes (1053 packets)
+	signal: -23 dBm
+	rx bitrate: 325.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 1
+	tx bitrate: 325.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 1
+	bss flags: short-slot-time
+	dtim period: 2
+	beacon int: 100

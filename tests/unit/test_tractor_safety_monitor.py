@@ -387,3 +387,122 @@ class TestTractorSafetyMonitorHeartbeat:
                 Watchdog(EstopHandler(MotorAuthorization()), timeout_ms=1000),
                 tilt_threshold_degrees=30.0,
             )
+
+
+class TestImuLossIsASafeState:
+    """An IMU that stops reading: revoke and stop, no E-stop latch (owner ruling R29).
+
+    The blade must be dropped and motion revoked, but the machine is not latched: an
+    absent reading is not evidence of a rollover, and the operator can recover and
+    re-authorise once the IMU reads again.
+    """
+
+    @staticmethod
+    def _enabled_tractor():
+        return TractorControlService(config={"enabled": True})
+
+    @pytest.mark.asyncio
+    async def test_a_lost_reading_revokes_and_stops_without_an_estop(self):
+        from backend.src.safety.estop_handler import estop_active
+
+        svc = self._enabled_tractor()
+        svc.authorize()
+        svc.state.blade_engaged = True  # a running PTO, without going through the blade gate
+
+        reading = {"value": (1.0, 0.5)}
+
+        async def imu_reader():
+            return reading["value"]
+
+        monitor = TractorSafetyMonitor(
+            svc,
+            _watchdog(),
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SafetyTriggerManager(),
+            imu_reader=imu_reader,
+        )
+        await monitor._check_tilt()
+        assert svc.state.authorized is True
+
+        reading["value"] = None  # the stream stopped
+        await monitor._check_tilt()
+
+        assert svc.state.authorized is False, "authorisation must be revoked on IMU loss"
+        assert svc.state.blade_engaged is False, "the blade must be dropped on IMU loss"
+        assert svc.state.left_lever == 0.0 and svc.state.right_lever == 0.0
+        assert svc.state.throttle == 0.0
+        assert estop_active() is False, "IMU loss must not latch the E-stop"
+
+    @pytest.mark.asyncio
+    async def test_authorise_is_refused_until_a_reading_returns(self):
+        svc = self._enabled_tractor()
+        reading = {"value": (0.0, 0.0)}
+
+        async def imu_reader():
+            return reading["value"]
+
+        monitor = TractorSafetyMonitor(
+            svc,
+            _watchdog(),
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SafetyTriggerManager(),
+            imu_reader=imu_reader,
+        )
+        await monitor._check_tilt()
+        reading["value"] = None
+        await monitor._check_tilt()
+
+        gates = {item.id: item for item in svc.get_state().interlocks}
+        assert gates["imu_reading"].state == "unmet"
+        assert "blade_on" in gates["imu_reading"].blocks
+        assert "authorize" in gates["imu_reading"].blocks
+
+        refused = svc.authorize()
+        assert refused["status"] == "rejected"
+        assert "imu" in (refused.get("reason") or "").lower()
+
+        reading["value"] = (0.5, -0.5)  # the stream came back
+        await monitor._check_tilt()
+        gates = {item.id: item for item in svc.get_state().interlocks}
+        assert gates["imu_reading"].state == "met"
+        assert svc.authorize()["status"] == "ok"
+
+    @pytest.mark.asyncio
+    async def test_silence_before_any_reading_does_not_revoke(self):
+        """A monitor that starts with no reading has nothing to revoke; it warns instead."""
+        svc = self._enabled_tractor()
+        svc.authorize()
+
+        async def imu_reader():
+            return None
+
+        monitor = TractorSafetyMonitor(
+            svc,
+            _watchdog(),
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SafetyTriggerManager(),
+            imu_reader=imu_reader,
+        )
+        await monitor._check_tilt()
+        assert svc.state.authorized is True
+
+    @pytest.mark.asyncio
+    async def test_a_disabled_platform_is_not_touched(self):
+        """Nothing can be driving on a disabled platform, so there is nothing to stop."""
+        svc = TractorControlService(config={"enabled": False})
+        reading = {"value": (0.0, 0.0)}
+
+        async def imu_reader():
+            return reading["value"]
+
+        monitor = TractorSafetyMonitor(
+            svc,
+            _watchdog(),
+            tilt_threshold_degrees=30.0,
+            trigger_manager=SafetyTriggerManager(),
+            imu_reader=imu_reader,
+        )
+        await monitor._check_tilt()
+        reading["value"] = None
+        await monitor._check_tilt()
+        assert svc.enabled is False

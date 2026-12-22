@@ -175,8 +175,15 @@ class SafetyLimits(BaseModel):
         description="Roll or pitch at or beyond this cuts the blade (a bound above 60 never fires)",
     )
     tilt_cutoff_latency_ms: int = Field(default=200, ge=1)
-    battery_low_voltage: float = Field(default=10.0, gt=0, le=60.0)
-    battery_critical_voltage: float = Field(default=9.5, gt=0, le=60.0)
+    battery_low_voltage: float = Field(default=12.0, gt=0, le=60.0)
+    battery_critical_voltage: float = Field(default=11.5, gt=0, le=60.0)
+    # A critical reading must last this long before the trigger latches (R13): a crank's sag is
+    # not a flat battery. 0 means "latch on the first reading".
+    battery_sustain_s: float = Field(default=10.0, ge=0, le=600.0)
+    # R4/R19: the engine mark is the charging voltage, never a command. Both null until the
+    # owner measures them with the engine running; null refuses blade-on and missions.
+    engine_running_voltage: float | None = Field(default=None, ge=0, le=60.0)
+    engine_running_sustain_s: float | None = Field(default=None, ge=0, le=600.0)
     motor_current_max_amps: float = Field(default=5.0, gt=0, le=100.0)
     watchdog_timeout_ms: int = Field(
         default=1000,
@@ -193,6 +200,10 @@ class SafetyLimits(BaseModel):
     # safe-stops and pauses. It never resumes by itself.
     sensor_loss_grace_s: float = Field(default=2.0, ge=0.0, le=10.0)
     obstacle_stop: ObstacleStopLimits = Field(default_factory=ObstacleStopLimits)
+    # Owner ruling R17 (decision brief D-05): the clear distance N, in metres, the operator
+    # attests before the blade engages or an autonomous run starts. None (null) until the owner
+    # gives N: no attestation can be given, so both stay refused (services/tractor_attestation).
+    attestation_clear_distance_m: float | None = _opt(gt=0, le=100.0)
 
     # ---- navigation keys: validated here, defaulted where they are read --------------------
     heading_max_age_s: float | None = _opt(gt=0, le=10.0)
@@ -279,7 +290,7 @@ class SafetyLimits(BaseModel):
     @field_validator("battery_critical_voltage")
     @classmethod
     def critical_below_low(cls, v: float, info):
-        low = info.data.get("battery_low_voltage", 10.0)
+        low = info.data.get("battery_low_voltage", 12.0)
         if v >= low:
             raise ValueError("battery_critical_voltage must be < battery_low_voltage")
         return v

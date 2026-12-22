@@ -12,6 +12,8 @@
 #   sudo bash systemd/install_services.sh                  # account = $SUDO_USER, root = this checkout
 #   sudo bash systemd/install_services.sh --user kp --operator-credential-file /root/cred
 #   bash systemd/install_services.sh --dry-run             # print the rendered units, write nothing
+#   sudo bash systemd/install_services.sh --role rtk-rover # the RTK rover units on the Pi 5;
+#   sudo bash systemd/install_services.sh --role rtk-base  # the RTK base on the Orange Pi (run_role)
 #
 # Operator auth is OFF in the shipped backend unit (OPERATOR_AUTH_REQUIRED=0; turning it on is owner
 # decision D-15, open). While the effective value (<root>/.env overrides the unit) is not 1, the
@@ -55,10 +57,23 @@ INSTALL_UNITS=(
 #    the hardware watchdog, is never installed either. Install them by hand only if that rule changes.
 #  - lawnberry-controller-agent.service: runs on the Libre Alta backup controller, not on the Pi
 #    (docs/controller-link-setup.md).
+# Unit files in the subdirectories of this directory (halow-pi5/, rtk-base/, rtk-rover/,
+# controller-link/) are source-of-truth copies of what runs on a board, never rendered or installed
+# by this script, and the lists below and the check on them cover only the files directly in this
+# directory. They are, with the reason each is not installed here:
+#  - halow-pi5/halow-bringup.service, halow-preferred-scan.{service,timer}: installed on the Pi 5 by
+#    hand when the HaLow card was set up (bringup loads the driver after a health preflight); they
+#    are not repo-owned units on the Pi 5 and the preferred-scan timer is a retired Pi Zero
+#    fallback helper. Their files and the networkd drop-ins are the record, not an install set.
+#  - the Orange Pi's netpanel-*.service and the Alta's halow-client/halow-watchdog/halow-overlay
+#    (hardware/halow/): other boards, other installers (panels/netpanel, hardware/halow/alta-pi).
+#  - lawnberry-imu.service: runs on the Libre Alta, which owns the Sense HAT; the Pi reads the
+#    stream it sends over the direct Ethernet link (docs/imu-on-the-alta.md).
 NOT_INSTALLED_UNITS=(
   halow-link-watch.service
   halow-link-watch.timer
   lawnberry-controller-agent.service
+  lawnberry-imu.service
 )
 # Scripts that root-run units execute, "<source in this repository>:<name under /usr/local/sbin>".
 # Each is copied there as root:root 0755 on every run (a re-run replaces the copy) and the unit
@@ -123,6 +138,7 @@ DESTDIR=""
 CRED_FILE=""
 ROTATE=0
 DRY_RUN=0
+ROLE=default
 
 usage() {
   cat <<'EOF'
@@ -149,6 +165,12 @@ file and install them.
   --destdir DIR      stage the system files (/etc/systemd, /usr/local/sbin) under DIR; no
                      systemctl, no root needed. For packaging and tests.
   --dry-run          print the rendered units and every action, write nothing, need no root
+  --role ROLE        what to install: default (the LawnBerry units on the Pi; everything else
+                     in this text), rtk-base (the RTK base station on the Orange Pi, from
+                     systemd/rtk-base/) or rtk-rover (the receiver bridge and correction feed on
+                     the Pi 5, from systemd/rtk-rover/). The two RTK roles take no --user,
+                     --group, --root or credential option and read or write no LawnBerry unit,
+                     checkout or <root>/.env.
   -h, --help         this text
 
 Operator auth is off in the shipped backend unit (OPERATOR_AUTH_REQUIRED=0, owner decision D-15
@@ -173,6 +195,22 @@ again after changing scripts/renew_certificates.sh or scripts/halow_*.sh.
 Never installed: halow-link-watch.{service,timer} and 10-watchdog.conf (owner rule 2026-11-08:
 a HaLow board is recovered by a cold power cycle only; no hardware watchdog, D3) and
 lawnberry-controller-agent.service (it runs on the backup controller, not on the Pi).
+
+--role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
+that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env,
+lan.nft and receiver.env when they do not exist yet (netpanel rewrites the first two from
+/etc/rtk-base/stream.json; receiver.env names the receiver's serial device, the CP2102N bridge
+until it is edited, e.g. to /dev/ttyS0 on the Pi Zero). With RTK_BASE_RECEIVER on a header UART
+(/dev/ttyS0, /dev/serial0) and RTK_BASE_UART_HOLD_GPIO=<n> in receiver.env (empty by default), it
+also writes a '# >>> lawnberry rtk base' block with gpio=<n>=op,dh to /boot/firmware/config.txt
+(once; a .bak-<date> copy first; no other block is touched; effective at the next boot): the
+carrier's onboard GPS must be held in reset for the receiver to own the UART. It
+enables nothing: the base may start only once its receiver holds a verified position
+(docs/runbooks/rtk-base.md). --role rtk-rover installs rtk-gps-bridge.service,
+rtk-corrections.service, /etc/default/gpsd, the backend's gps-bridge drop-in and
+/etc/default/rtk-ntrip when it does not exist yet (it holds the caster login and the rover's
+position), and enables rtk-gps-bridge and rtk-corrections.
+
 Exit status: 0 ok, 1 error, 2 usage (including a --root that is a system directory or not a
 LawnBerry checkout), 3 refused (credential or secret policy). With --dry-run the status is what
 a real run would return.
@@ -192,13 +230,13 @@ usage_error() {
 
 while (($#)); do
   case "$1" in
-    --user | --group | --root | --operator-credential-file | --destdir)
+    --user | --group | --root | --operator-credential-file | --destdir | --role)
       (($# >= 2)) || usage_error "$1 needs a value"
       opt="$1"
       val="$2"
       shift 2
       ;;
-    --user=* | --group=* | --root=* | --operator-credential-file=* | --destdir=*)
+    --user=* | --group=* | --root=* | --operator-credential-file=* | --destdir=* | --role=*)
       opt="${1%%=*}"
       val="${1#*=}"
       shift
@@ -225,8 +263,243 @@ while (($#)); do
     --root) LB_ROOT="$val" ;;
     --operator-credential-file) CRED_FILE="$val" ;;
     --destdir) DESTDIR="$val" ;;
+    --role) ROLE="$val" ;;
   esac
 done
+
+case "$ROLE" in
+  default | rtk-base | rtk-rover) ;;
+  *) usage_error "--role must be default, rtk-base or rtk-rover (got: '$ROLE')" ;;
+esac
+
+normalize_destdir() { # strip trailing slashes; DESTDIR must be absolute and not / itself
+  [[ -n "$DESTDIR" ]] || return 0
+  while [[ "$DESTDIR" != "/" && "$DESTDIR" == */ ]]; do DESTDIR="${DESTDIR%/}"; done
+  [[ "$DESTDIR" == /* && "$DESTDIR" != "/" ]] || die "--destdir '$DESTDIR' must be an absolute path"
+}
+
+# ---------------------------------------------------------------------------------------
+# --role rtk-base | rtk-rover: the RTK units and the files they read. The base runs on the
+# Orange Pi with the LC29H(BS) (systemd/rtk-base/); the receiver bridge and the correction feed
+# run on the Pi 5 (systemd/rtk-rover/). None of them is a template or knows the service account,
+# the checkout or <root>/.env, so this path reads none of those and installs, enables or removes
+# no lawnberry unit. Each file is "<source in this repository>:<destination>:<mode>", plus ":keep"
+# for a file that holds this machine's settings and is never replaced once it exists: the
+# rover's caster login and position, and the base's stream outputs and firewall rules (netpanel
+# rewrites those two from /etc/rtk-base/stream.json) and receiver device (receiver.env).
+# ---------------------------------------------------------------------------------------
+# The base's receiver on a header UART (jumper B on a Pi): the Seeed WM1302 carrier's own L76K GPS
+# shares that UART and stays quiet only while one GPIO (header pin 22 = GPIO25) is driven high from
+# boot. The line belongs to this role: a block of its own in /boot/firmware/config.txt, written when
+# /etc/rtk-base/receiver.env holds RTK_BASE_UART_HOLD_GPIO=<n> and RTK_BASE_RECEIVER is a header
+# UART. It takes effect at the next boot; rtk-base.service only checks it (ExecStartPre).
+UART_HOLD_BEGIN="# >>> lawnberry rtk base"
+UART_HOLD_END="# <<< lawnberry rtk base"
+UART_HOLD_NOTE=""
+
+env_setting() { # env_setting FILE KEY: the value of KEY=value in a settings file (quotes dropped)
+  local value
+  value="$(sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1 || true)"
+  value="${value%\"}" value="${value#\"}" value="${value%\'}" value="${value#\'}"
+  printf '%s' "$value"
+}
+
+uart_hold_block() { # sets UART_HOLD_BLOCK (empty when there is nothing to write) and UART_HOLD_NOTE
+  local env="$DESTDIR/etc/rtk-base/receiver.env" receiver gpio
+  UART_HOLD_BLOCK="" UART_HOLD_NOTE=""
+  [[ -f "$env" ]] || env="$REPO_DIR/systemd/rtk-base/receiver.env"
+  receiver="$(env_setting "$env" RTK_BASE_RECEIVER)"
+  gpio="$(env_setting "$env" RTK_BASE_UART_HOLD_GPIO)"
+  [[ -n "$gpio" ]] || return 0
+  if ! [[ "$gpio" =~ ^[0-9]{1,2}$ ]] || ((10#$gpio > 27)); then
+    die "RTK_BASE_UART_HOLD_GPIO='$gpio' in $env is not a GPIO number from 0 to 27"
+  fi
+  gpio=$((10#$gpio))
+  case "$receiver" in
+    /dev/ttyS0 | /dev/serial0) ;;
+    *)
+      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver ($receiver) is not a header UART: config.txt is not changed"
+      return 0
+      ;;
+  esac
+  if [[ ! -f "$DESTDIR/boot/firmware/config.txt" ]]; then
+    UART_HOLD_NOTE="receiver on a header UART but no $DESTDIR/boot/firmware/config.txt (not a Raspberry Pi): the GPIO$gpio hold is not written"
+    return 0
+  fi
+  UART_HOLD_BLOCK="$UART_HOLD_BEGIN
+[all]
+# The WM1302 carrier's own L76K GPS shares the UART (header pins 8/10) and stays in reset only
+# while GPIO$gpio (header pin 22 for GPIO25) is driven high: hold it from boot so the LC29H(BS)
+# owns the UART. Owned by install_services.sh --role rtk-base; takes effect at the next boot.
+gpio=$gpio=op,dh
+$UART_HOLD_END"
+}
+
+config_block_text() { # config_block_text FILE: the lines of this role's block in FILE, if any
+  awk -v b="$UART_HOLD_BEGIN" -v e="$UART_HOLD_END" '$0==b {on=1} on {print} $0==e {on=0}' "$1"
+}
+
+apply_uart_hold() { # --dry-run shows the plan; a real run edits config.txt once and never another block
+  local cfg="$DESTDIR/boot/firmware/config.txt" current tmp new stamp
+  uart_hold_block
+  if [[ -z "$UART_HOLD_BLOCK" ]]; then
+    [[ -z "$UART_HOLD_NOTE" ]] || echo "################ $UART_HOLD_NOTE"
+    return 0
+  fi
+  current="$(config_block_text "$cfg")"
+  if [[ "$current" == "$UART_HOLD_BLOCK" ]]; then
+    echo "################ would keep $cfg: its '$UART_HOLD_BEGIN' block is current"
+    return 0
+  fi
+  if ((DRY_RUN)); then
+    if [[ -n "$current" ]]; then
+      echo "################ would replace the '$UART_HOLD_BEGIN' block in $cfg (a .bak-<date> copy is kept; no other block is touched):"
+    else
+      echo "################ would append a '$UART_HOLD_BEGIN' block to $cfg (a .bak-<date> copy is kept; no other block is touched):"
+    fi
+    printf '%s\n' "$UART_HOLD_BLOCK"
+    return 0
+  fi
+  stamp="$(date +%Y%m%d)"
+  [[ -e "$cfg.bak-$stamp" ]] || cp -a "$cfg" "$cfg.bak-$stamp"
+  tmp="$(mktemp)"
+  new="$(mktemp)"
+  printf '%s\n' "$UART_HOLD_BLOCK" >"$new"
+  if [[ -n "$current" ]]; then # replace this role's block in place
+    awk -v b="$UART_HOLD_BEGIN" -v e="$UART_HOLD_END" -v f="$new" '
+      $0==b {while ((getline line < f) > 0) print line; skip=1}
+      !skip {print}
+      $0==e {skip=0}' "$cfg" >"$tmp"
+  else
+    {
+      cat "$cfg"
+      [[ ! -s "$cfg" || -z "$(tail -c1 "$cfg")" ]] || echo
+      cat "$new"
+    } >"$tmp"
+  fi
+  cat "$tmp" >"$cfg" # keeps the file's owner and mode
+  rm -f "$tmp" "$new"
+  echo "Wrote the '$UART_HOLD_BEGIN' block to $cfg (backup $cfg.bak-$stamp); it takes effect at the next boot."
+}
+
+run_role() {
+  local files=() dirs=() enable=() owner=() entry src dest mode keep dir
+  case "$ROLE" in
+    rtk-base)
+      dirs=("/etc/rtk-base:0700")
+      files=(
+        "systemd/rtk-base/rtk-base.service:/etc/systemd/system/rtk-base.service:0644"
+        "systemd/rtk-base/rtk-base-configure:/usr/local/sbin/rtk-base-configure:0755"
+        "systemd/rtk-base/str2str.env:/etc/rtk-base/str2str.env:0600:keep"
+        "systemd/rtk-base/lan.nft:/etc/rtk-base/lan.nft:0600:keep"
+        "systemd/rtk-base/receiver.env:/etc/rtk-base/receiver.env:0644:keep"
+        "systemd/rtk-base/99-lawnberry-rtk-usb.rules:/etc/udev/rules.d/99-lawnberry-rtk-usb.rules:0644"
+      )
+      ;;
+    rtk-rover)
+      files=(
+        "systemd/rtk-rover/rtk-gps-bridge.service:/etc/systemd/system/rtk-gps-bridge.service:0644"
+        "systemd/rtk-rover/rtk-corrections.service:/etc/systemd/system/rtk-corrections.service:0644"
+        "systemd/rtk-rover/lawnberry-backend-gps-bridge.conf:/etc/systemd/system/lawnberry-backend.service.d/gps-bridge.conf:0644"
+        "systemd/rtk-rover/gpsd.default:/etc/default/gpsd:0644"
+        "systemd/rtk-rover/rtk-ntrip.example:/etc/default/rtk-ntrip:0600:keep"
+      )
+      enable=(rtk-gps-bridge.service rtk-corrections.service)
+      ;;
+  esac
+  for entry in "${files[@]}"; do # a missing source stops the run before anything is written
+    [[ -f "$REPO_DIR/${entry%%:*}" ]] || die "${entry%%:*} is listed for --role $ROLE but is not in $REPO_DIR"
+  done
+
+  if ((DRY_RUN)); then
+    echo "=== install_services.sh --role $ROLE --dry-run: nothing is written ==="
+    echo "system files    : ${DESTDIR:-/}"
+    echo
+    for entry in "${dirs[@]}"; do
+      dir="$DESTDIR${entry%%:*}"
+      [[ -d "$dir" ]] || echo "################ would create $dir (${entry##*:} root:root)"
+    done
+    for entry in "${files[@]}"; do
+      IFS=: read -r src dest mode keep <<<"$entry"
+      dest="$DESTDIR$dest"
+      if [[ -n "$keep" && -e "$dest" ]]; then
+        echo "################ would keep $dest: it exists and holds this machine's settings"
+      elif [[ "$mode" == 0755 ]]; then
+        echo "################ would install $dest ($mode root:root) from $src"
+      else
+        echo "################ $dest ($mode root:root) from $src"
+        cat "$REPO_DIR/$src"
+        echo
+      fi
+    done
+    if [[ "$ROLE" == rtk-base ]]; then apply_uart_hold; fi
+    if [[ -z "$DESTDIR" ]]; then
+      if [[ "$ROLE" == rtk-base ]]; then echo "################ would run: udevadm control --reload-rules"; fi
+      echo "################ would run: systemctl daemon-reload"
+      if ((${#enable[@]})); then echo "################ would run: systemctl enable ${enable[*]}"; fi
+    fi
+    echo
+    echo "dry-run result: a real run would SUCCEED"
+    return 0
+  fi
+
+  if [[ -z "$DESTDIR" ]] && ((EUID != 0)); then
+    die "this script must be run as root (use sudo), or use --dry-run / --destdir"
+  fi
+  if ((EUID == 0)); then owner=(-o root -g root); fi
+  echo "Installing the $ROLE files${DESTDIR:+ (staged in $DESTDIR)}..."
+  for entry in "${dirs[@]}"; do
+    dir="$DESTDIR${entry%%:*}"
+    [[ -d "$dir" ]] || install -d -m "${entry##*:}" "${owner[@]}" "$dir"
+  done
+  for entry in "${files[@]}"; do
+    IFS=: read -r src dest mode keep <<<"$entry"
+    dest="$DESTDIR$dest"
+    if [[ -n "$keep" && -e "$dest" ]]; then
+      echo "Keeping $dest: it exists and holds this machine's settings."
+      continue
+    fi
+    mkdir -p "$(dirname "$dest")"
+    install -m "$mode" "${owner[@]}" "$REPO_DIR/$src" "$dest"
+  done
+  if [[ "$ROLE" == rtk-base ]]; then apply_uart_hold; fi
+  if [[ -n "$DESTDIR" ]]; then
+    echo "DESTDIR set: not running systemctl or udevadm; nothing was enabled."
+    return 0
+  fi
+  if [[ "$ROLE" == rtk-base ]]; then udevadm control --reload-rules; fi
+  systemctl daemon-reload
+  if ((${#enable[@]})); then systemctl enable "${enable[@]}"; fi
+
+  if [[ "$ROLE" == rtk-base ]]; then
+    cat <<'EOF'
+
+RTK base files installed. rtk-base.service was neither enabled nor started: it may start only
+once the receiver holds a verified position (survey, lock, cold power cycle, verify; see
+docs/runbooks/rtk-base.md). Then:
+  sudo systemctl enable --now rtk-base
+A running base reads a changed unit, str2str.env or lan.nft at its next start:
+  sudo systemctl restart rtk-base
+EOF
+  else
+    cat <<'EOF'
+
+RTK rover units installed and enabled (not started). Fill in /etc/default/rtk-ntrip (the caster
+login and the rover's position, or RTK_BASE_ADDR for the own base), then:
+  sudo systemctl restart rtk-gps-bridge rtk-corrections gpsd
+The backend reads the bridge's feed (gps-bridge.conf) from its next start.
+EOF
+  fi
+}
+
+if [[ "$ROLE" != default ]]; then
+  if [[ -n "$LB_USER$LB_GROUP$LB_ROOT$CRED_FILE" ]] || ((ROTATE)); then
+    usage_error "--role $ROLE takes no --user, --group, --root, --operator-credential-file or --rotate-auth-secret: it installs no LawnBerry unit and reads no account, checkout or <root>/.env"
+  fi
+  normalize_destdir
+  run_role
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------------------
 # resolve and validate what gets substituted
@@ -289,11 +562,7 @@ resolve_root() {
   LB_ROOT="$real"
 }
 resolve_root
-
-if [[ -n "$DESTDIR" ]]; then
-  while [[ "$DESTDIR" != "/" && "$DESTDIR" == */ ]]; do DESTDIR="${DESTDIR%/}"; done
-  [[ "$DESTDIR" == /* && "$DESTDIR" != "/" ]] || die "--destdir '$DESTDIR' must be an absolute path"
-fi
+normalize_destdir
 
 if [[ -z "$LB_USER" ]]; then
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then

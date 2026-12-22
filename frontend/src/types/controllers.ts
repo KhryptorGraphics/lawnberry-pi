@@ -114,8 +114,23 @@ export interface HalowLink {
   state: string
   interface: string | null
   associated: boolean | null
+  /** SSID of the access point it is associated with. Optional: an older backend omits it. */
+  ssid?: string | null
+  /** BSSID (radio MAC) of that access point. Optional: an older backend omits it. */
+  bssid?: string | null
+  /** HALOW_EXPECTED_SSID; null = not configured (the SSID is not judged). Optional. */
+  expected_ssid?: string | null
+  /** Associated with the expected SSID; null = none expected, or not probed. Optional. */
+  on_expected_ap?: boolean | null
+  /** Answered the probe bound to the HaLow interface, i.e. over the radio. */
   peer_reachable: boolean | null
+  /** HALOW_PEER_ADDR; null = not configured, nothing is probed. */
   peer_addr: string | null
+  /**
+   * Information only: the interface the routing table picks for peer_addr. Another uplink to
+   * the same LAN never degrades the link. Optional: an older backend omits it.
+   */
+  route_dev?: string | null
   rtt_ms: number | null
   consecutive_failures: number | null
   reconnect_attempts: number | null
@@ -250,8 +265,13 @@ const HALOW_LINK: Shape = {
   state: str,
   interface: strN,
   associated: boolN,
+  ssid: optional(strN),
+  bssid: optional(strN),
+  expected_ssid: optional(strN),
+  on_expected_ap: optional(boolN),
   peer_reachable: boolN,
   peer_addr: strN,
+  route_dev: optional(strN),
   rtt_ms: numN,
   consecutive_failures: intN,
   reconnect_attempts: intN,

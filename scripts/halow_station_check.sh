@@ -2,16 +2,22 @@
 # shellcheck disable=SC2317,SC2329  # the helper functions run through check(), which ShellCheck cannot see
 # halow-station-check.sh - does this HaLow station still have its reconnect settings?
 #
-# Run as root on the Pi 5 or the Alta after a cold power cycle, a reflash, or wificommand's Apply
-# (which rewrites the wpa_supplicant config and drops the scan pin). Prints one PASS/FAIL line
-# per setting and exits 1 if any fails. The expected values are the 2026-11-08 settings in
-# hardware/halow/alta-pi/README.md ("Station settings", "Lease restart", "Scan pinned").
-# AP1's part is checked there with: ps w | grep 'relayd.*-p 20'
+# Run as root on the Pi 5 or the Alta after a cold power cycle, a reflash, or a panel's Apply
+# (which rewrites the wpa_supplicant config and can drop the scan pin). Prints one PASS/FAIL line
+# per setting (SKIP for a pin nobody configured) and exits 1 if any fails. The expected values are
+# the 2026-11-08 settings in hardware/halow/alta-pi/README.md ("Station settings", "Lease
+# restart", "Scan pinned").
+#
+# The access point's channel comes from the station's own settings, /etc/default/halow-routing
+# (HALOW_SCAN_FREQ, in MHz as `iw dev <if> link` prints it), never from a constant here: the
+# access point has changed twice. Without HALOW_SCAN_FREQ the station is not expected to pin its
+# scan and the two scan_freq checks print SKIP. HALOW_ROUTING_FILE names another settings file.
 set -u
+ROUTING_FILE=${HALOW_ROUTING_FILE:-/etc/default/halow-routing}
 # shellcheck source=/dev/null  # the station's own settings, read at run time
-[ -r /etc/default/halow-routing ] && . /etc/default/halow-routing
+[ -r "$ROUTING_FILE" ] && . "$ROUTING_FILE"
 IFACE=${HALOW_IF:-halow0}
-FREQ=${HALOW_SCAN_FREQ:-5520}        # AP1's channel as the stations see it
+FREQ=${HALOW_SCAN_FREQ:-}            # the access point's channel as this station sees it; unset = no pin
 TABLE=${HALOW_TABLE:-915}
 P=/sys/module/mac80211/parameters
 rc=0
@@ -35,9 +41,14 @@ check "mac80211 max_nullfunc_tries=10 (live)" test "$(cat $P/max_nullfunc_tries)
 check "mac80211 probe_wait_ms=5000 (live)" test "$(cat $P/probe_wait_ms)" = 5000
 check "mac80211 options kept for boot (/etc/modprobe.d/mac80211-halow.conf)" \
     grep -qs 'max_nullfunc_tries=10 probe_wait_ms=5000' /etc/modprobe.d/mac80211-halow.conf
-check "scan_freq=$FREQ in $WPA_CONF" \
-    grep -qE "^[[:space:]]*scan_freq=${FREQ}[[:space:]]*$" "$WPA_CONF"
-check "scan_freq=$FREQ live" test "$(live_freq)" = "$FREQ"
+if [ -n "$FREQ" ]; then
+    check "scan_freq=$FREQ in $WPA_CONF" \
+        grep -qE "^[[:space:]]*scan_freq=${FREQ}[[:space:]]*$" "$WPA_CONF"
+    check "scan_freq=$FREQ live" test "$(live_freq)" = "$FREQ"
+else
+    echo "SKIP scan_freq in $WPA_CONF (HALOW_SCAN_FREQ is not set in $ROUTING_FILE)"
+    echo "SKIP scan_freq live (HALOW_SCAN_FREQ is not set in $ROUTING_FILE)"
+fi
 check "halow-lan-routes.timer active" systemctl -q is-active halow-lan-routes.timer
 check "halow-dhcp-kick.sh installed and run by halow-lan-routes.service" kick_wired
 if systemctl cat halow-failover.service >/dev/null 2>&1; then

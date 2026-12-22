@@ -102,8 +102,8 @@ class SafetyThresholds(BaseModel):
     obstacle_emergency_distance_m: float = 0.2  # Emergency stop distance
 
     # Power safety
-    battery_critical_voltage: float = 10.0  # Critical battery voltage
-    battery_low_voltage: float = 11.0  # Low battery warning
+    battery_critical_voltage: float = 11.5  # Critical battery voltage (R13)
+    battery_low_voltage: float = 12.0  # Low battery warning (R13)
     max_motor_current_a: float = 5.0  # Maximum motor current
     motor_temperature_limit_c: float = 80.0  # Motor temperature limit
 

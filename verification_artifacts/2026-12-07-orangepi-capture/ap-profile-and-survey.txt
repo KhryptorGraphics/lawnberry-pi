@@ -1,0 +1,38 @@
+=== /etc/netpanel/ap ===
+total 12
+drwx------ 2 root root 4096 Dec  6 23:10 .
+drwx------ 3 root root 4096 Dec  6 23:09 ..
+-rw------- 1 root root  125 Dec  6 23:10 halow0.json
+--- /etc/netpanel/ap/*
+sed: can't read /etc/netpanel/ap/*: No such file or directory
+=== survey now ===
+{'captured_at': '2026-12-07T06:47:45+00:00', 'observations': 2465, 'serial_path': '/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0', 'time_of_week': 2448.0, 'valid': 1}
+=== rtk-base-configure help ===
+usage: rtk-base-configure [-h] (--status | --survey | --survey-status |
+                          --rtcm-only | --lock X Y Z | --lock-arp X Y Z |
+                          --verify-fixed) [--port PORT]
+                          [--arp-source ARP_SOURCE] [--duration SECONDS]
+                          [--restore-rtcm] [--attest-receiver-cold-cycle]
+
+Safely configure and verify a Quectel LC29H(BS) RTK base station.
+
+options:
+  -h, --help            show this help message and exit
+  --status
+  --survey
+  --survey-status
+  --rtcm-only
+  --lock X Y Z
+  --lock-arp X Y Z
+  --verify-fixed
+  --port PORT
+  --arp-source ARP_SOURCE
+                        Independent survey reference for --lock-arp (required
+                        with that action)
+  --duration SECONDS    Survey duration for --survey, 600-86400 seconds
+                        (default 43200)
+  --restore-rtcm
+  --attest-receiver-cold-cycle
+                        Operator attests that both the Orange Pi and LC29H(BS)
+                        lost power and were powered on after the current
+                        accepted position was locked

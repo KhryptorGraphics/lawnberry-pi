@@ -135,9 +135,10 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             "enabled" if ntrip_enabled else "disabled",
         )
 
-        # Extract typed ToF configuration from app.state.hardware_config
+        # Extract the typed ToF, INA3221 and BME280 configuration from app.state.hardware_config
         tof_cfg: dict | None = None
         power_cfg: dict | None = None
+        env_cfg: dict | None = None
         if self._app_state and getattr(self._app_state, "hardware_config", None):
             try:
                 hwc = self._app_state.hardware_config
@@ -151,9 +152,13 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
                     power_cfg["ina3221"] = pc.model_dump(exclude_none=True)
                 if not power_cfg:
                     power_cfg = None
+                bc = getattr(hwc, "bme280_config", None)
+                if bc is not None:
+                    env_cfg = bc.model_dump(exclude_none=True)
             except Exception:
                 tof_cfg = None
                 power_cfg = None
+                env_cfg = None
 
         camera_cfg = getattr(hw_cfg, "camera", None) if hw_cfg is not None else None
         stereo_entry = getattr(camera_cfg, "stereo", None)
@@ -176,6 +181,7 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             power_config=power_cfg,
             stereo_config=stereo_cfg,
             imu_config=imu_cfg,
+            env_config=env_cfg,
         )
         await self._sensor_manager.initialize()
         if ntrip_enabled:
@@ -280,8 +286,9 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             )
 
     async def set_cadence(self, client_id: str, cadence_hz: float):
-        # Clamp cadence between 1-10 Hz
-        cadence_hz = max(1.0, min(10.0, cadence_hz))
+        # R1: the floor is 5 Hz, not 1. A dashboard that asks for 1 Hz must not slow the
+        # state the operator watches (the controllers topic has its own 5 Hz period).
+        cadence_hz = max(5.0, min(10.0, cadence_hz))
         self.telemetry_cadence_hz = cadence_hz
 
         # Send confirmation

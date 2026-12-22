@@ -26,8 +26,31 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   the yard datum, heading sin/cos, speed, RTK fix/HDOP/satellite confidence) and
   maintains a causal 64×64 **coverage map** of already-mowed cells.
 - **Inference inputs.** `ai_inference_service._preprocess` emits the deployed
-  (distilled) model's inputs: `image (1,3,224,224)`, `sensors (1,20 =
-  gps8+imu9+ultra3)`, `coverage_map (1,1,64,64)`.
+  (distilled) model's inputs: `image (1,3,224,224)` from the USB stereo camera's
+  `stereo_left` BGR frame (converted to RGB during preprocessing); the Pi Camera v2
+  remains the Alta NPU detector's input. Also `sensors (1,20)` and
+  `coverage_map (1,1,64,64)`. The 20 sensor values are the 8 location features, the
+  9 IMU values (roll, pitch, yaw /180; acceleration /10; angular rate /5), and three
+  **range slots**, once the ultrasonic array (deleted, D4), now the front ToF pair:
+  left, the nearer of the two, right, in cm /100. A side with no valid ToF reading
+  holds 500 cm (5.0 after scaling): farther than a VL53L0X sees, so "nothing measured"
+  never reads as an obstacle. Recordings carry the same three values
+  (`MowerDataFrame.ultrasonic`, filled from `tof` by the recorder), so training and
+  runtime agree. The model's own obstacle check (nearer slot under 30 cm: throttle 0)
+  reads the same values and is skipped when no ToF is fitted (`sensors.tof` in
+  `config/hardware.yaml`); the obstacle guard at the lever chokepoint is separate.
+- **Missing inputs are never filled in.** A frame without all nine IMU values, a GNSS
+  position or a camera image is not inferred (`missing_model_input`): the AI loop
+  counts it (`ai_input_skips`, `ai_input_missing` in the navigation status, e.g.
+  "IMU not reading"), applies nothing that tick (levers neutral) and, after
+  `ai_no_prediction_stop_s` of such ticks, ends AI mode.
+- **Tensor names and layout.** The HEF names its vstreams `<network>/<layer>`; a
+  sidecar `<hef>.json` (`{"schema": "lawnberry-vla/1", "input_names": {...},
+  "output_names": {...}}`) maps the student's names onto them. An output no name maps
+  is an error, never a default prediction. Image-like inputs go to the HEF as NHWC.
+- **One Hailo owner.** The camera service runs the detector and the VLA on one
+  scheduled VDevice; the backend sends the tensors over its socket (`load_vla`,
+  `infer_vla`) and never opens `/dev/hailo0`.
 - **Autonomous loop.** `navigation_service` builds a live frame, infers with the
   current location features + coverage snapshot, applies the prediction through
   the existing safety-gated motor path, then causally marks mowed cells.
@@ -55,3 +78,43 @@ model sees positions from a different distribution than it trained on.
 2. The Hailo SDK on the Pi to compile the ONNX → HEF.
 3. RTK fixed solution (NTRIP configured) so location features are accurate.
 4. On-device hardware-in-the-loop safety validation.
+
+## Obstacle-detector frames from the yard
+
+The obstacle detector is trained on the Thor from real photos only. Pictures from the
+mower's own cameras are collected with `scripts/capture_yard_frames.py` while the mower
+is driven around the yard:
+
+```bash
+# on the Pi, as the service user, from /apps/lawnberry-pi
+.venv/bin/python scripts/capture_yard_frames.py                 # until Ctrl-C
+.venv/bin/python scripts/capture_yard_frames.py --minutes 30
+.venv/bin/python scripts/capture_yard_frames.py --cameras picam,stereo_left,stereo_right
+```
+
+- **Read-only.** Frames come from the camera service over its socket (`get_frame` for the
+  Pi camera, `get_stereo_frame` for the stereo pair); the script opens no camera and sends
+  no motion, blade or camera-setting command. JPEGs are saved as the service sends them.
+- **Defaults:** the Pi camera and the stereo left eye, one round every 0.5 s. A frame
+  within 4 dHash bits of the last one saved from the same camera is skipped, so a parked
+  mower adds nothing: on the Pi, parked, a 21 s run saved 1 frame per camera and skipped
+  41. Sizes measured on the Pi: Pi camera 1920x1080 about 62 KB, stereo eye about 210 KB
+  at quality 92, so at most about 2 GB per hour of driving at the defaults.
+- **Output:** `data/yard_frames/<UTC start>/<camera>/*.jpg`, `frames.jsonl` (per frame:
+  time, camera, SHA-256, dHash, source frame id and time, the newest reading of
+  `/api/v2/sensors/gps/status` as served and its age, `null` when there is no fix) and
+  `session.json` (arguments, counts, errors by cause, silent cameras, stop reason;
+  rewritten every 30 s, so a crash keeps the counts).
+- **Private by default:** each session directory is created exclusively (a second run in
+  the same second gets `<UTC start>-1`) and owner-only, with every file `0600`; files are
+  written through exclusive temporary files that never follow a symlink.
+- **Stops** after `--minutes`, on Ctrl-C or SIGTERM, when free space falls below
+  `--min-free-gb` (default 5), before a frame would take the session past `--max-gb`
+  (default 20), or when no camera has produced a new frame for `--give-up-s` (default 60).
+  A camera that keeps returning its cached last frame counts as silent; one that falls
+  silent while another still works is named in the status line and in `session.json`.
+- **To the Thor:** a pull script in the Thor's training-data tree (not in this
+  repository) copies finished sessions over SSH and checks every frame's SHA-256 against
+  `frames.jsonl`; the boxes are drawn there automatically (no hand-drawn boxes). The
+  frames show the yard, anyone in it and GNSS positions: they stay on the Pi and the Thor
+  and are never committed (`data/` is git-ignored).

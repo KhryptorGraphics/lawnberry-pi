@@ -14,10 +14,22 @@
         </div>
         <div class="card-body">
           <!-- A failed read is said out loud: no "LOADING…" forever, no default that looks like an answer. -->
-          <p v-if="statusError" class="health-warn" role="alert" data-testid="ai-status-error">
+          <p
+            v-if="statusError"
+            class="health-warn"
+            role="alert"
+            data-testid="ai-status-error"
+          >
             Could not read the AI status ({{ statusError }}).
             <span v-if="status">What is shown is the last reading, {{ statusAgeText }} old.</span>
-            <button class="link-btn" type="button" data-testid="ai-status-retry" @click="refreshAll">Retry</button>
+            <button
+              class="link-btn"
+              type="button"
+              data-testid="ai-status-retry"
+              @click="refreshAll"
+            >
+              Retry
+            </button>
           </p>
           <div class="status-rows">
             <div class="row"><span>Mode</span><strong>{{ status?.mode ?? 'not reported' }}</strong></div>
@@ -82,7 +94,12 @@
           <button class="btn btn-xs btn-secondary" :disabled="busy" @click="resetMetrics">Reset</button>
         </div>
         <div class="card-body">
-          <p v-if="metricsError" class="health-warn" role="alert" data-testid="ai-metrics-error">
+          <p
+            v-if="metricsError"
+            class="health-warn"
+            role="alert"
+            data-testid="ai-metrics-error"
+          >
             Could not read the inference metrics ({{ metricsError }}).
             <span v-if="metrics">These are the last ones read.</span>
             <button class="link-btn" type="button" @click="loadMetrics">Retry</button>
@@ -125,27 +142,11 @@
         </div>
       </div>
 
-      <!-- Datasets -->
-      <div class="card">
-        <div class="card-header">
-          <h3>Datasets</h3>
-          <button class="btn btn-xs btn-secondary" :disabled="busy" @click="loadDatasets">Refresh</button>
-        </div>
-        <div class="card-body">
-          <table v-if="datasets.length" class="ds-table">
-            <thead><tr><th>Dataset</th><th>Labels</th><th /></tr></thead>
-            <tbody>
-              <tr v-for="d in datasets" :key="d.id">
-                <td>{{ d.name }}</td>
-                <td>{{ d.label_count }}</td>
-                <td><button class="btn btn-xs btn-info" :disabled="busy" @click="exportDataset(d)">Export</button></td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else-if="datasetsError" class="health-warn">⚠️ Couldn't load datasets. <button class="link-btn" type="button" @click="loadDatasets">Retry</button></p>
-          <p v-else class="text-muted">No datasets available.</p>
-        </div>
-      </div>
+      <!-- Both object detectors (GET /api/v2/ai/detectors, topic telemetry.detections); advisory. -->
+      <DetectorsCard />
+
+      <!-- The Thor link and its training uploads (GET /api/v2/thor/{link,uploads}); read only. -->
+      <ThorLinkCard />
     </div>
   </div>
 </template>
@@ -156,6 +157,8 @@ import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
 import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
+import ThorLinkCard from '@/components/ai/ThorLinkCard.vue'
+import DetectorsCard from '@/components/ai/DetectorsCard.vue'
 
 interface AIStatus {
   enabled: boolean
@@ -186,18 +189,11 @@ interface AIHealth {
   healthy: boolean
   message: string
 }
-interface Dataset {
-  id: string
-  name: string
-  label_count: number
-}
 
 const api = useApiService()
 const status = ref<AIStatus | null>(null)
 const metrics = ref<AIMetrics | null>(null)
 const health = ref<AIHealth | null>(null)
-const datasets = ref<Dataset[]>([])
-const datasetsError = ref(false)
 const modelPath = ref('')
 const busy = ref(false)
 const toast = useToastStore()
@@ -302,15 +298,6 @@ async function loadHealth() {
     /* ignore */
   }
 }
-async function loadDatasets() {
-  try {
-    datasets.value = (await api.get('/api/v2/ai/datasets')).data || []
-    datasetsError.value = false
-  } catch {
-    datasets.value = []
-    datasetsError.value = true
-  }
-}
 async function refreshAll() {
   await Promise.all([loadStatus(), loadMetrics(), loadHealth()])
 }
@@ -366,20 +353,9 @@ async function resetMetrics() {
     busy.value = false
   }
 }
-async function exportDataset(d: Dataset) {
-  busy.value = true
-  try {
-    const r = (await api.post(`/api/v2/ai/datasets/${d.id}/export`, { format: 'YOLO' })).data
-    notify(`Export started for ${d.name} (${r?.format || 'YOLO'})`)
-  } catch (e) {
-    notify(detail(e) || `Failed to export ${d.name}`, false)
-  } finally {
-    busy.value = false
-  }
-}
 
 onMounted(async () => {
-  await Promise.all([refreshAll(), loadDatasets()])
+  await refreshAll()
   timer = setInterval(refreshAll, 3000)
 })
 onUnmounted(() => {
@@ -438,9 +414,6 @@ onUnmounted(() => {
 .badge-on { background: rgb(var(--green-rgb) / 0.15); color: var(--status-ok); border: 1px solid var(--status-ok); text-shadow: 0 0 10px rgb(var(--green-rgb) / calc(0.7 * var(--glow-alpha))); }
 .badge-off { background: rgb(var(--ink-rgb) / 0.15); color: var(--text-muted); border: 1px solid var(--text-muted); }
 .badge-unknown { background: transparent; color: var(--status-unknown); border: 1px dashed var(--status-unknown); }
-.ds-table { width: 100%; border-collapse: collapse; }
-.ds-table th, .ds-table td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.15); }
-.ds-table th { color: var(--text-muted); font-weight: 600; }
 .btn {
   padding: 0.75rem 1.5rem;
   border-radius: 6px;

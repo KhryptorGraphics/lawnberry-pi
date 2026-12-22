@@ -9,14 +9,23 @@ rpi:
 controllers:
   primary:
     name: "Raspberry Pi 5"
-    halow_link: "own HaLow link to an access point"
+    halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
   backup:
     name: "Libre Alta"
-    halow_link: "own HaLow link to an access point"
+    halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
     # The Alta's PCA9685 (throttle, channel 1; multiplexer select) has no I2C bus or address yet.
     # Open decision: docs/tractor-platform.md, "Open decisions". Register the address in
     # pins.i2c_addresses below once decided so the conflict check covers it.
-  halow_access_points: "Both controllers are on the Pi Zero access point today; a second access point on a different channel is planned so each has its own."
+  # Measured on the boards 2026-12-07 (hardware/halow/, docs/halow-topology.md). The Pi Zero 2 W
+  # access point (giggahalow, 10.41.254.1) is retired.
+  halow_access_points:
+    - name: "Orange Pi 4 Pro"
+      address: "192.168.1.61"
+      ssid: "orangepi4pro-halow0"
+      radio: "Seeed WM1302 HAT, Wio-WM6108 (Morse Micro MM6108), S1G operating class 71, channel 28"
+      role: "access point, bridged into the house LAN (hostapd_s1g, WPA3-SAE)"
+      stations: ["Raspberry Pi 5", "Libre Alta"]
+      source: "hardware/halow/orange-pi/ap/"
 
 navigation:
   gps:
@@ -41,11 +50,16 @@ sensors:
   display:
     oled: { model: "SSD1306 128x64", bus: "I2C", address: 0x3C }
   orientation:
-    # Fitted 2026-12-04: a Raspberry Pi Sense HAT. Its LSM9DS1 (accelerometer + gyroscope at 0x6A,
-    # magnetometer at 0x1C) is the IMU the backend reads (config/hardware.yaml `imu:`,
-    # transport lsm9ds1-i2c); first read on the Pi 5 on 2026-12-04, not yet on the mower.
+    # On the Libre Alta (moved 2026-12-07), not on the Pi 5: a Raspberry Pi Sense HAT whose
+    # LSM9DS1 (accelerometer + gyroscope at 0x6A, magnetometer at 0x1C) is the IMU the mower
+    # steers on. `lawnberry-imu` on the Alta owns the chip and streams it to the Pi over the
+    # direct Ethernet link (config/hardware.yaml `imu:`, transport remote-udp; UDP 47801).
     # Its ID EEPROM loads the rpi-sense overlay, which turns I2C1 (GPIO2/3) on.
-    sense_hat: { model: "Raspberry Pi Sense HAT (LSM9DS1)", bus: "I2C", address: 0x6A }
+    sense_hat:
+      model: "Raspberry Pi Sense HAT (LSM9DS1)"
+      board: "Libre Alta"
+      bus: "I2C"
+      address: 0x6A
     # The alternative, not fitted: docs/imu-bno085.md. It needs dtoverlay=uart4-pi5 + a cold
     # power cycle, and its PS0/PS1 strapping (UART-RVC at 115200 vs SH-2 at 3000000) is unchecked.
     bno085: { model: "BNO085", uart: "UART4", optional: true, preferred_baud: 3000000 }
@@ -56,7 +70,7 @@ ai_acceleration:
     interface: "USB"
     isolated_venv: true
   hailo:
-    type: "Hailo-8 AI Hat"
+    type: "Hailo-8L M.2 AI accelerator (HM21LB1C2LAE)"
     optional: true
   cpu:
     runtimes: ["tflite", "opencv-dnn"]
@@ -93,7 +107,14 @@ power:
 comms:
   wifi: { enabled: true }
   bluetooth: { version: "5.0", optional: true }
-  ethernet: { bench_only: true }   # Not for mower runtime
+  # R20: the Pi 5 and the Libre Alta are joined by a direct Ethernet cable (no switch), one
+  # /30: Pi 10.73.56.1, Alta 10.73.56.2. It carries the IMU stream (UDP 47801), the controller
+  # heartbeat (47800) and the Alta NPU's detections (47802); nothing else uses it and it is not
+  # a mower-runtime field network. systemd/controller-link/ holds both netplan files.
+  ethernet:
+    transport: ethernet
+    bench_only: false
+    link: { pi5: 10.73.56.1/30, alta: 10.73.56.2/30 }
 
 tractor:
   # Toro TimeCutter MAX Havoc MyRIDE 60 in zero-turn mower, model 77603 (gas engine, twin-lever
@@ -135,20 +156,28 @@ tractor:
       - blade_pto
   pca9685:
     bus: "I2C"
-    address: 0x41  # The Pi's board. 0x40 (the board default) collides with INA3221 in
-                    # i2c_addresses below, so the A0 jumper must be bridged to reach 0x41.
+    address: 0x41  # The Pi's board, on I2C bus 3 (config/tractor.yaml pca9685.bus; the software
+                    # bus in pins.i2c_buses below). 0x40 (the board default) collides with the
+                    # INA3221 on the same bus, so the A0 jumper must be bridged to reach 0x41.
                     # Verified conflict-free by scripts/check_hardware_pin_conflicts.py
                     # against config/tractor.yaml.
   constraints:
     - "config/tractor.yaml relays.*.gpio MUST NOT collide with any pins.gpio_used[].gpio entry below (the HaLow card's pins included)."
     - "No header pin in pins.gpio_used may carry two roles, except a pair listed in pins.known_conflicts with the open decision it waits on."
-    - "config/tractor.yaml pca9685.address (once set) MUST NOT collide with any key in i2c_addresses below, and MUST NOT be 0x40."
+    - "config/tractor.yaml pca9685.bus MUST be a bus declared in pins.i2c_buses below, and pca9685.address MUST NOT collide with any address listed on that bus in pins.i2c_addresses below (0x40 is the INA3221's)."
     - "Enforced by scripts/check_hardware_pin_conflicts.py, wired into .github/workflows/hardware-guard.yml."
 
 pins:
   gpio_used:
-    - { pin: 15, gpio: 22, role: "ToF Left Shutdown" }
-    - { pin: 16, gpio: 23, role: "ToF Right Shutdown" }
+    # Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus, because the
+    # header's I2C1 stays off (GPIO3, its SCL, is the HaLow card's WAKE). GPIO22 and GPIO23 make
+    # /dev/i2c-3 (pins.i2c_buses below; chosen 2026-12-07).
+    - { pin: 15, gpio: 22, role: "I2C bus 3 SDA (i2c-gpio)" }
+    - { pin: 16, gpio: 23, role: "I2C bus 3 SCL (i2c-gpio)" }
+    # The VL53L0X XSHUT lines moved here from GPIO22/23 when the bus took those pins. Nothing is
+    # wired to them yet: config/hardware.yaml names them in comments until the ToF pair is fitted.
+    - { pin: 11, gpio: 17, role: "ToF Left Shutdown" }
+    - { pin: 13, gpio: 27, role: "ToF Right Shutdown" }
     # The two ToF interrupt rows (pin 31 / GPIO6, pin 32 / GPIO12) were removed by owner ruling
     # R24 (plan/2026-11-22-alignment/00-decisions.md): no driver used them, and pin 32 now has
     # one role, the BNO085's TXD4 (Pi 5 uart4-pi5: TXD4 on GPIO12, RXD4 on GPIO13).
@@ -166,16 +195,9 @@ pins:
     - { pin: 19, gpio: 10, role: "HaLow card SPI0 MOSI" }
     - { pin: 23, gpio: 11, role: "HaLow card SPI0 SCLK" }
     - { pin: 22, gpio: 25, role: "HaLow card (halow-dw overlay, per docs/imu-bno085.md)" }
-    # Sense HAT (fitted 2026-12-04). Pins from the pinout.xyz Sense HAT board file; GPIO23 is the
-    # joystick interrupt the Pi's device tree names (rpi-sense node, keys-int-gpios). The HAT's
-    # I2C1 and the HaLow card's WAKE share GPIO3, and its ATtiny88 programming lines share GPIO25
-    # and GPIO8 with the HaLow card: the two cannot both work as wired (known_conflicts below).
-    - { pin: 3,  gpio: 2,  role: "Sense HAT I2C1 SDA" }
-    - { pin: 5,  gpio: 3,  role: "Sense HAT I2C1 SCL" }
-    - { pin: 16, gpio: 23, role: "Sense HAT joystick interrupt (keys-int)" }
-    - { pin: 18, gpio: 24, role: "Sense HAT IMU interrupt (pinout.xyz; no driver uses it)" }
-    - { pin: 22, gpio: 25, role: "Sense HAT ATtiny88 programming reset" }
-    - { pin: 24, gpio: 8,  role: "Sense HAT ATtiny88 programming chip select" }
+    # The Sense HAT's rows are gone from this board: the HAT is on the Libre Alta (2026-12-07),
+    # so GPIO2/3/23/24/25/8 no longer carry it here. The Alta's header layout is not in this
+    # registry yet; its I2C bus 1 and the same pin set are the ones its board file names.
     # Tractor relays: no rows. Their GPIO numbers are owned by config/tractor.yaml
     # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry;
     # they are unassigned (null) until the owner decides (docs/tractor-platform.md).
@@ -184,32 +206,31 @@ pins:
   # the pin, or a missing `decision` fails), and fails on an entry that no longer matches a
   # conflict. Remove the entry when the decision is made. Nothing is wired on a waived pin, and
   # config/hardware.yaml may not drive one, until then.
-  known_conflicts:
-    - pin: 5
-      roles: ["HaLow card WAKE (GPIO3 is also SCL1)", "Sense HAT I2C1 SCL"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 16
-      roles: ["ToF Right Shutdown", "Sense HAT joystick interrupt (keys-int)"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 22
-      roles: ["HaLow card (halow-dw overlay, per docs/imu-bno085.md)", "Sense HAT ATtiny88 programming reset"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
-    - pin: 24
-      roles: ["HaLow card SPI0 CE0", "Sense HAT ATtiny88 programming chip select"]
-      decision: "docs/tractor-platform.md, Open decisions, row 18 (the Sense HAT and the HaLow card share pins)"
+  # The four Sense HAT conflicts that lived here are settled by moving the HAT to the Alta
+  # (2026-12-07): the Pi 5 keeps the HaLow card's pins, the Alta carries the HAT.
+  known_conflicts: []
 
+  # The Pi's I2C buses, by Linux number (/dev/i2c-<bus>), each with the line in
+  # /boot/firmware/config.txt that makes it (docs/deployment-guide.md, "Software I2C bus").
+  # scripts/check_hardware_pin_conflicts.py parses the line: its SDA and SCL GPIOs must be the
+  # bus's own rows in gpio_used above, so no relay or other role can take them unnoticed.
+  # The header's I2C1 (bus 1) is not listed: the deployed Pi has dtparam=i2c_arm=off.
+  i2c_buses:
+    3: { overlay: "dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23" }
+
+  # The devices on each bus of i2c_buses (an address conflicts only on its own bus).
+  # config/hardware.yaml must put each device the backend sets up on the bus and address listed
+  # here (sensors.tof_config, ina3221, bme280), and the PCA9685 of config/tractor.yaml sits on
+  # pca9685.bus. The SSD1306 has no driver in the backend; it is listed so nothing else takes
+  # its address. The Sense HAT's addresses (0x1C, 0x46, 0x5C, 0x5F, 0x6A) are on the Libre
+  # Alta's bus 1 since 2026-12-07, not on this board.
   i2c_addresses:
-    "0x29": "VL53L0X Left"
-    "0x30": "VL53L0X Right"
-    "0x3C": "SSD1306 OLED"
-    "0x40": "INA3221"
-    "0x76": "BME280"
-    # Sense HAT, all answering on the Pi 5's bus 1 on 2026-12-04
-    "0x1C": "Sense HAT LSM9DS1 magnetometer"
-    "0x46": "Sense HAT LED matrix and joystick controller (ATtiny88)"
-    "0x5C": "Sense HAT LPS25H pressure"
-    "0x5F": "Sense HAT HTS221 humidity"
-    "0x6A": "Sense HAT LSM9DS1 accelerometer and gyroscope"
+    3:
+      "0x29": "VL53L0X Left"
+      "0x30": "VL53L0X Right"
+      "0x3C": "SSD1306 OLED"
+      "0x40": "INA3221"
+      "0x76": "BME280"
 
   serial_uart_used:
     - { uart: "UART0", role: "GPS", preferred_baud: 115200 }

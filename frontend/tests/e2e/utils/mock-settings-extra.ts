@@ -151,33 +151,35 @@ const REMOTE: FieldSpec[] = [
   }),
 ]
 
+// nav/gps_degradation.py GPS_POLICY_LIMITS: max_accuracy_m is capped at 2 m (nav/fix_limits.py).
 export const GPS_POLICY_LIMITS = {
-  max_accuracy_m: { min: 0.05, max: 50.0, default: 5.0, unit: 'm' },
+  max_accuracy_m: { min: 0.05, max: 2.0, default: 2.0, unit: 'm' },
   max_fix_age_s: { min: 1.0, max: 120.0, default: 10.0, unit: 's' },
 } as const
 type GpsNumberKey = keyof typeof GPS_POLICY_LIMITS
 
+// settings.py _GPS_DETAIL and _GPS_EFFECT, verbatim.
 const GPS_DETAIL =
-  'nav/gps_degradation.py re-reads gps_policy_v2.json on every monitor tick (GPSDegradationMonitor._effective), about once a second, so a change applies without a restart. A monitor built with an explicit config would ignore it; main.py builds none.'
+  'Two readers, neither needs a restart. The mission fix gate (nav/fix_limits.py FixLimitsCache, consulted on every drive tick by services/navigation_fix.py) reads gps_policy_v2.json at most once a second: a saved, enabled policy sets its accuracy limit and its hold before the pause; off, or never saved, the gate uses config/limits.yaml (position_max_accuracy_m, sensor_loss_grace_s). The GPS-loss monitor (nav/gps_degradation.py) re-reads it on every tick, about once a second.'
 const GPS: FieldSpec[] = [
   f('max_accuracy_m', 'number', 'immediately', GPS_DETAIL, {
     unit: 'm',
     min: 0.05,
-    max: 50.0,
-    default: 5.0,
+    max: 2.0,
+    default: 2.0,
   }),
   f(
     'max_fix_age_s',
     'number',
     'immediately',
-    `${GPS_DETAIL} The age is measured from RobotState.last_updated, not from a GPS fix timestamp.`,
+    `${GPS_DETAIL} In the fix gate it is how long a lost or degraded position holds the levers at neutral before the mission pauses (time lost inside the sliding window adds up). The monitor compares it with the age of RobotState.last_updated, not of a GPS fix.`,
     { unit: 's', min: 1.0, max: 120.0, default: 10.0 }
   ),
   f('enabled', 'boolean', 'immediately', GPS_DETAIL, { default: true }),
 ]
 
 const GPS_EFFECT =
-  'Only while the status label navigation_mode is AUTONOMOUS (set by POST /api/v2/nav/mode; starting a mow does not set it), a reading worse than these limits changes that label to MANUAL. The label is not read by anything that drives the mower, so a running mission is not stopped.'
+  'A saved, enabled policy is the mission fix gate: a position worse than max_accuracy_m holds the levers neutral and pauses the mission after max_fix_age_s; resume is explicit. It also sets the label the monitor reports. The policy can only tighten the gate: driving itself always needs an RTK fix (fixed, or float if config/limits.yaml autonomy_min_fix allows it), whatever accuracy another fix type reports, and max_accuracy_m cannot be set above 2 m (a larger saved value is read as 2 m).'
 
 export type SettingsGroup = 'system' | 'security' | 'remote_access' | 'maps'
 const FIELDS: Record<SettingsGroup, FieldSpec[]> = {
@@ -282,7 +284,7 @@ interface GpsPolicy {
 /** GET/PUT /api/v2/settings/gps-policy and GET /api/v2/settings/schema. */
 export class MockSettingsExtra implements MockFeature {
   public policy: GpsPolicy = {
-    max_accuracy_m: 5.0,
+    max_accuracy_m: 2.0,
     max_fix_age_s: 10.0,
     enabled: true,
     updated_at: null,

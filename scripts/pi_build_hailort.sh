@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build HailoRT + PCIe driver for the mower Pi's Hailo-8 from Hailo's public sources.
+# Build HailoRT + PCIe driver for the mower Pi's Hailo-8L from Hailo's public sources.
 # Build only; installation is a separate step (scripts/pi_install_hailort.sh).
 #
 #   scripts/pi_build_hailort.sh [VERSION]        # default 4.24.0 (Model Zoo v2.19 / DFC 3.34)

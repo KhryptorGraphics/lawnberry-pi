@@ -1,0 +1,91 @@
+=== BOOT CONFIG ===
+[all]
+# Hailo NPU: run PCIe at Gen3 for full bandwidth
+dtparam=pciex1_gen=3
+arm_64bit=1
+# Morse Micro 6.12 kernel for the HaLow radio (vendor-matched SPI stack).
+# REVERT: restore the two commented lines below and remove the morse ones.
+#kernel=vmlinuz
+#initramfs initrd.img followkernel
+kernel=kernel_2712-morse.img
+device_tree=bcm2712-rpi-5-b-morse.dtb
+cmdline=cmdline.txt
+initramfs initrd-morse.img followkernel
+
+# Enable the audio output, I2C and SPI interfaces on the GPIO header. As these
+# parameters related to the base device-tree they must appear *before* any
+# other dtoverlay= specification
+dtparam=audio=on
+# Heltec HT-HC01P_V2 uses GPIO3 (physical pin 5) as WAKE, which conflicts
+# with the standard header I2C1 SCL function. Disable only header I2C1.
+# The Heltec HT-HC01P HAT uses GPIO3 (pin 5) as the radio's WAKE line,
+# which is also I2C1 SCL. Leaving I2C1 enabled lets bus traffic toggle
+# WAKE. (lawnberry sensors are on i2c_bus=1 -> relocate them if needed.)
+dtparam=i2c_arm=off
+dtparam=spi=on
+
+# Heltec HC01P-V2 HaLow card in the Heltec HT-HC01P Pi HAT adapter,
+# on the RP1 DW hardware SPI (spi0) under the Morse 6.12 kernel.
+# Reset=GPIO5, IRQ=GPIO25. Bring-up: halow-bringup.service.
+# Reduce SPI0 to a single chip select (CS0/GPIO8). WITHOUT this the SPI
+# controller drives GPIO7 as CS1, but the Heltec HT-HC01P HAT wires GPIO7
+# to the radio's BUSY *output* -> two outputs contending on one net.
+dtoverlay=spi0-1cs
+dtoverlay=halow-dw
+
+# Heltec HT-HC01P_V2 Wi-Fi HaLow HAT on SPI0.
+# This overlay reduces SPI0 to CS0 only, disables spidev0.0/spidev0.1,
+# and binds the MM6108 module to the Morse Micro SPI driver.
+dtdebug=1
+
+# Comment out the following line if the edges of the desktop appear outside
+# the edges of your display
+disable_overscan=1
+
+# If you have issues with audio, you may try uncommenting the following line
+# which forces the HDMI output into HDMI mode instead of DVI (which doesn't
+# support audio output)
+#hdmi_drive=2
+
+# Enable the KMS ("full" KMS) graphics overlay, leaving GPU memory as the
+# default (the kernel is in control of graphics memory with full KMS)
+dtoverlay=vc4-kms-v3d
+disable_fw_kms_setup=1
+
+# Enable the serial pins
+enable_uart=1
+
+# Autoload overlays for any recognized cameras or displays that are attached
+# to the CSI/DSI ports. Please note this is for libcamera support, *not* for
+# the legacy camera stack
+camera_auto_detect=1
+display_auto_detect=1
+
+# Config settings specific to arm64
+dtoverlay=dwc2
+
+[pi4]
+max_framebuffers=2
+arm_boost=1
+
+[pi3+]
+# Use a smaller contiguous memory area, specifically on the 3A+ to avoid an
+# OOM oops on boot. The 3B+ is also affected by this section, but it shouldn't
+# cause any issues on that board
+dtoverlay=vc4-kms-v3d,cma-128
+
+[pi02]
+# The Zero 2W is another 512MB board which is occasionally affected by the same
+# OOM oops on boot.
+dtoverlay=vc4-kms-v3d,cma-128
+
+[cm4]
+# Enable the USB2 outputs on the IO board (assuming your CM4 is plugged into
+# such a board)
+dtoverlay=dwc2,dr_mode=host
+
+[all]
+
+# BNO085 IMU on UART4 (GPIO12 TX / GPIO13 RX, header pins 32/33). Added 2026-11-22; takes
+# effect at the next COLD power cycle. Remove this line to undo.
+dtoverlay=uart4-pi5

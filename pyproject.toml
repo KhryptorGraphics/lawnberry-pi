@@ -81,6 +81,9 @@ markers = [
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+# Device captures under verification_artifacts/ are stored verbatim (they are evidence), so the
+# formatter must not rewrite them and the linter must not judge them.
+extend-exclude = ["verification_artifacts"]
 
 [tool.ruff.lint]
 select = ["E","F","I","UP","B"]

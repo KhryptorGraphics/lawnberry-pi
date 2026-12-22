@@ -201,10 +201,35 @@ class HalowLink(BaseModel):
     associated: bool | None = Field(
         None, description="Associated with its access point. null = not probed."
     )
-    peer_reachable: bool | None = Field(
-        None, description="The probed address answered over the radio. null = not probed."
+    ssid: str | None = Field(
+        None, description="SSID of the access point it is associated with. null = not probed."
     )
-    peer_addr: str | None = Field(None, description="Address the link check probes.")
+    bssid: str | None = Field(
+        None, description="BSSID (radio MAC) of that access point. null = not probed."
+    )
+    expected_ssid: str | None = Field(
+        None,
+        description="The access point this controller should be on (HALOW_EXPECTED_SSID). "
+        "null = not configured.",
+    )
+    on_expected_ap: bool | None = Field(
+        None,
+        description="Associated with the expected SSID. null = no SSID expected, or not probed.",
+    )
+    peer_reachable: bool | None = Field(
+        None,
+        description="The probed address answered the probe bound to the HaLow interface, i.e. "
+        "over the radio. null = not probed.",
+    )
+    peer_addr: str | None = Field(
+        None, description="Address the link check probes. null = not configured."
+    )
+    route_dev: str | None = Field(
+        None,
+        description="Information only: the interface the routing table picks for peer_addr. "
+        "Another uplink to the same LAN is normal and does not degrade the link. null = not "
+        "probed or no peer configured.",
+    )
     rtt_ms: float | None = Field(None, description="Round-trip time of the last probe.")
     consecutive_failures: int | None = Field(None, description="Failed probes in a row.")
     reconnect_attempts: int | None = Field(

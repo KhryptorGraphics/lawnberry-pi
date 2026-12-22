@@ -9,6 +9,9 @@ import { MockCoverage } from './mock-coverage'
 import { MockSettingsExtra } from './mock-settings-extra'
 import { MockDiagnostics } from './mock-diagnostics'
 import { MockTeach } from './mock-teach'
+import { MockStereo } from './mock-stereo'
+import { MockAi } from './mock-ai'
+import { MockImu } from './mock-imu'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -429,6 +432,12 @@ export class MockBackend {
   /** Teach-and-repeat: a spec feeds position samples; saved zones land in the saved map. */
   public readonly teach = this.use(new MockTeach(() => this.savedMap))
 
+  /** The AI page's read-only status routes (Thor link and uploads), shipped state by default. */
+  public readonly ai = this.use(new MockAi())
+
+  /** GET /sensors/imu/status: what the SIM backend answers; a spec sets `.status` to the Alta's stream. */
+  public readonly imu = this.use(new MockImu())
+
   // --- dual-controller status (plan/2026-11-22-alignment/05-controller-api.md) ----
   // The payloads are the document's own examples; a test patches them or swaps the situation.
   /** What GET /controllers and the telemetry.controllers topic carry. null: the route answers {}. */
@@ -452,6 +461,9 @@ export class MockBackend {
   public lastSavedConfiguration: any = null
 
   public readonly trainingRequests: any[] = []
+
+  /** The USB stereo camera behind /api/v2/camera/stereo/* (a spec sets its state and picture). */
+  public readonly stereo = new MockStereo()
 
   /** Requests no route here answers (they get a 404, as the backend would give). */
   public readonly unknownRequests: string[] = []
@@ -753,6 +765,19 @@ export class MockBackend {
       })
     }
 
+    // The project's own base station probe (backend/src/api/routers/rtk_base.py). The mock mower has no
+    // RTK_BASE_ADDR, so this is the route's own "not configured" answer.
+    if (method === 'GET' && pathname === '/api/v2/rtk/base') {
+      return respond(200, {
+        configured: false,
+        address: null,
+        port: null,
+        reachable: false,
+        rtcm_age_s: null,
+        message_types: [],
+      })
+    }
+
     // The per-component health table: {items, latency_summary_ms, next_since}. No sensor values in it.
     if (method === 'GET' && pathname === '/api/v2/telemetry/stream') {
       const now = Date.now()
@@ -995,6 +1020,9 @@ export class MockBackend {
     const sim = this.tractor.handle(method, pathname, body)
     if (sim)
       return sim.status === 204 ? route.fulfill({ status: 204 }) : respond(sim.status, sim.payload)
+
+    const stereo = this.stereo.answer(method, pathname, new URL(request.url()).searchParams)
+    if (stereo) return route.fulfill(stereo)
 
     if (method === 'POST' && pathname === '/api/v2/camera/start') {
       return respond(200, { started: true })

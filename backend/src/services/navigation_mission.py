@@ -35,6 +35,25 @@ class MissionDriveMixin:
     """execute_mission / go_to_waypoint / set_speed for NavigationService."""
 
     _caller_leg_driving = False  # a drive_caller_leg leg is running (autonomy_active)
+    _leg_arrived = False  # the last go_to_waypoint leg reached its waypoint (not a gate)
+
+    def attestation_blocker(self, continue_use: str | None = None) -> str | None:
+        """Why autonomy may not start now for lack of the operator's attestation (R17); None
+        when it may. Like the authorisation: the operator attests, autonomy only checks and
+        takes it (``claim_attestation``). ``continue_use``: see the tractor's own method.
+        """
+        from .tractor_service import get_tractor_service
+
+        tractor = get_tractor_service()
+        return tractor.attestation_blocker(continue_use) if tractor.enabled else None
+
+    def claim_attestation(self, use: str, alive: Callable[[], bool], **kw: Any) -> None:
+        """A start takes the operator's attestation; ``alive`` says how long its run lasts."""
+        from .tractor_service import get_tractor_service
+
+        tractor = get_tractor_service()
+        if tractor.enabled:
+            tractor.claim_attestation(use, alive, **kw)
 
     def load_containment(self):
         """The saved boundary and exclusion zones as this run's per-tick fence.
@@ -296,17 +315,25 @@ class MissionDriveMixin:
         *,
         blade_allowed: bool = True,
         source: str = "caller_leg",
+        run_alive: Callable[[], bool] | None = None,
     ) -> str | None:
-        """Drive one leg that belongs to no mission (the Thor plan follower), every gate on.
+        """Drive one leg that belongs to no mission (the Thor plan follower, a return to base),
+        every gate on.
 
         Returns why the leg was refused before anything moved, or None once it has been driven
-        (arrived, or ended by a gate). Refused while a mission or the AI loop drives, without
+        (arrived, ``_leg_arrived``; or ended by a gate). Refused while a mission or the AI loop
+        drives, without
         authorisation or a running engine, without a usable saved boundary, or when the
         straight leg from here leaves it or crosses an exclusion zone (the mission start check,
-        with the per-tick margin at the leg's speed). While the leg runs it counts as an
-        autonomous run (``autonomy_active``: the obstacle monitor and the blade permit see it)
-        and the saved boundary is its per-tick fence (a breach latches the E-stop), exactly as
-        for a mission leg; ``should_continue`` is polled at the top of every tick.
+        with the per-tick margin at the leg's speed), and without the operator's attestation
+        (R17). While the leg runs it counts as an autonomous run (``autonomy_active``: the
+        obstacle monitor and the blade permit see it) and the saved boundary is its per-tick
+        fence (a breach latches the E-stop), exactly as for a mission leg; ``should_continue``
+        is polled at the top of every tick.
+
+        The first leg of a run takes the attestation; ``run_alive`` says how long the caller's
+        run lasts (the follower: until it stands down), and the legs that follow while it is
+        true go on under it. Without ``run_alive`` the run is this one leg.
         """
         from types import SimpleNamespace
 
@@ -322,8 +349,17 @@ class MissionDriveMixin:
         blocker = self.mission_path_blocker(SimpleNamespace(waypoints=[waypoint]))
         if blocker is not None:
             return blocker
+        blocker = self.attestation_blocker(continue_use="caller_leg")
+        if blocker is not None:
+            return blocker
         previous = self._containment
         self._containment = fence
+        self.claim_attestation(
+            "caller_leg",
+            run_alive or (lambda: self._caller_leg_driving),
+            continue_use=True,
+            source=source,
+        )
         self._caller_leg_driving = True
         try:
             await self.go_to_waypoint(
@@ -361,6 +397,7 @@ class MissionDriveMixin:
         from .tractor_service import get_tractor_service
 
         caller_leg = should_continue is not None
+        self._leg_arrived = False
         if caller_leg and mission_id is not None:
             raise ValueError("a caller-gated leg belongs to no mission")
         mission_service = None if caller_leg else get_mission_service()
@@ -441,6 +478,7 @@ class MissionDriveMixin:
 
             if distance_to_target <= self.waypoint_tolerance:
                 logger.info(f"Waypoint reached: {waypoint.lat}, {waypoint.lon}")
+                self._leg_arrived = True
                 await self._stop_platform()  # Stop at waypoint
                 if caller_leg:
                     pass  # a leg of no mission: the path's index is not its to move

@@ -15,27 +15,15 @@ describe('deriveInterlocks', () => {
     expect(unmet(rows, 'start')).toEqual([])
   })
 
-  it('lists ALL the unmet start interlocks, not only the first', () => {
-    const rows = deriveInterlocks(
-      makeTractorState({ authorized: false, left_lever: 0.4, right_lever: -0.2, blade_engaged: true })
-    )
-    expect(ids(rows, 'start')).toEqual(['authorised', 'levers-neutral', 'blade-off'])
-    const levers = rows.find((r) => r.id === 'levers-neutral')!
-    expect(levers.why).toContain('Left lever is forward (0.40)')
-    expect(levers.why).toContain('Right lever is back (-0.20)')
-  })
-
-  it('treats exactly the backend deadband as neutral', () => {
-    const at = deriveInterlocks(makeTractorState({ authorized: true, left_lever: 0.05 }))
-    const over = deriveInterlocks(makeTractorState({ authorized: true, left_lever: 0.06 }))
-    expect(ids(at, 'start')).toEqual([])
-    expect(ids(over, 'start')).toEqual(['levers-neutral'])
+  it('lists every unmet interlock that holds the blade, not only the first', () => {
+    const rows = deriveInterlocks(makeTractorState({ authorized: false, blade_engaged: false }))
+    expect(ids(rows, 'blade')).toEqual(['authorised', 'engine-running'])
   })
 
   it('blocks everything when disabled in config or latched', () => {
     const rows = deriveInterlocks(makeTractorState({ enabled: false, emergency_stop_active: true, authorized: true }))
     expect(ids(rows, 'drive')).toEqual(['platform', 'estop'])
-    expect(ids(rows, 'start')).toEqual(['platform', 'estop'])
+    expect(ids(rows, 'blade')).toEqual(['platform', 'estop', 'engine-running'])
   })
 
   it('blocks the blade on engine not running and on reverse, and says why in plain words', () => {
@@ -43,7 +31,7 @@ describe('deriveInterlocks', () => {
       makeTractorState({ authorized: true, engine_running: false, reversing: true, left_lever: -0.5, right_lever: -0.5 })
     )
     expect(ids(rows, 'blade')).toEqual(['engine-running', 'not-reversing'])
-    expect(rows.find((r) => r.id === 'engine-running')!.why).toContain('no engine-run sensor')
+    expect(rows.find((r) => r.id === 'engine-running')!.why).toContain('charging voltage')
   })
 
   it('takes tilt and obstacle from the safety chain and only they block the E-stop clear', () => {
@@ -70,14 +58,14 @@ describe('interlocksFromBackend: wiring reasons', () => {
   it('relay_pins and servo_bus keep the backend detail and their blocks', async () => {
     const { interlocksFromBackend, unmet } = await import('@/utils/tractorInterlocks')
     const rows = interlocksFromBackend([
-      { id: 'relay_pins', label: 'Relay pins assigned', state: 'unmet', blocks: ['starter', 'blade_on'], detail: 'starter relay pin not assigned — see docs/tractor-platform.md open decisions' },
+      { id: 'relay_pins', label: 'Relay pins assigned', state: 'unmet', blocks: ['engine_kill', 'blade_on'], detail: 'engine kill relay pin not assigned — see docs/tractor-platform.md open decisions' },
       { id: 'servo_bus', label: 'Servo bus present', state: 'unmet', blocks: ['levers', 'throttle'], detail: 'I2C bus 1 is not enabled on this computer: the servo board cannot be reached, so lever and throttle commands are refused' },
-      { id: 'relay_pins_sim', label: 'Relay pins assigned', state: 'inactive', blocks: [], detail: 'starter, blade relay pins not assigned (simulation)' },
+      { id: 'relay_pins_sim', label: 'Relay pins assigned', state: 'inactive', blocks: [], detail: 'blade, engine kill relay pins not assigned (simulation)' },
     ] as any)
-    expect(rows[0]).toMatchObject({ ok: false, why: expect.stringContaining('starter relay pin not assigned') })
+    expect(rows[0]).toMatchObject({ ok: false, why: expect.stringContaining('engine kill relay pin not assigned') })
     expect(rows[1]).toMatchObject({ ok: false, why: expect.stringContaining('I2C bus 1 is not enabled') })
     expect(rows[2]).toMatchObject({ ok: null, inactive: true })
-    expect(unmet(rows, 'start').map((r) => r.id)).toContain('relay_pins')
+    expect(unmet(rows, 'blade').map((r) => r.id)).toContain('relay_pins')
     expect(unmet(rows, 'drive').map((r) => r.id)).toContain('servo_bus')
   })
 })

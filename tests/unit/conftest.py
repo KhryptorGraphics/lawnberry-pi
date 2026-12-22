@@ -81,4 +81,4 @@ async def rig5(monkeypatch, tmp_path):
 
     yield make
     for sim in built:
-        await finish(*sim.missions.mission_tasks.values(), sim.nav._ai_task)
+        await finish(*sim.missions.mission_tasks.values(), sim.nav._ai_task, sim.nav._home_task)

@@ -1,0 +1,25 @@
+network:
+  version: 2
+  ethernets:
+    eth0:
+      optional: true
+      dhcp4: true
+      dhcp6: true
+  wifis:
+    wlan0:
+      optional: true
+      dhcp4: true
+      regulatory-domain: US
+      access-points:
+        Dev-2.4:
+          auth:
+            key-management: psk
+            password: <redacted>
+network:
+  wifis:
+    wlan0:
+      access-points:
+        Binky:
+          auth:
+            key-management: psk
+            password: <redacted>

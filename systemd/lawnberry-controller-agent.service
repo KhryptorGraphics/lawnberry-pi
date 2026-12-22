@@ -7,7 +7,9 @@
 # Install steps and the files this unit expects: docs/controller-link-setup.md
 #   /opt/lawnberry/controller_agent/        the package (copied from the repository)
 #   /etc/lawnberry/controller-agent.json    config (addresses, port, transport)
-#   /etc/lawnberry/controller-agent.env     LAWNBERRY_CONTROLLER_LINK_KEY=... (root, 0600)
+#   /etc/lawnberry/link.env                 LAWNBERRY_CONTROLLER_LINK_KEY=... (root:lawnberry,
+#                                           0640; the one link key, shared with the IMU stream).
+#                                           systemd reads it as root, so this user needs no access.
 
 [Unit]
 Description=LawnBerry backup-controller heartbeat agent (observe-only)
@@ -22,14 +24,19 @@ Type=simple
 User=lawnberry-agent
 Group=lawnberry-agent
 WorkingDirectory=/opt/lawnberry
-EnvironmentFile=/etc/lawnberry/controller-agent.env
+EnvironmentFile=/etc/lawnberry/link.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 -m controller_agent --config /etc/lawnberry/controller-agent.json
 
 # /run/lawnberry-controller-agent: status.json and the re-arm request/answer files.
+# systemd empties it on every stop and a reboot clears /run: nothing kept here outlives the run.
 RuntimeDirectory=lawnberry-controller-agent
 RuntimeDirectoryMode=0755
+# /var/lib/lawnberry-controller-agent: fault-latch.json. It must outlive a stop, a crash
+# restart and a reboot: only a deliberate re-arm clears a latch (failover design lines 110-112).
+StateDirectory=lawnberry-controller-agent
+StateDirectoryMode=0750
 
 Restart=always
 RestartSec=1

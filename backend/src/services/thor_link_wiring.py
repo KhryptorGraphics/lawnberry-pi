@@ -51,6 +51,8 @@ from ..core.simulation import is_simulation_mode
 from ..models.geofence import Geofence, LatLng
 from ..models.thor_link import MAX_UPLINK_HZ, UPLINK_HZ, LinkKeyError
 from ..nav.geofence_validator import GeofenceShape, build_shape
+from ..nav.zone_coverage import load_zone_rings
+from .hailo_detections import CameraGeometry, DetectionFeed
 from .thor_link_service import (
     KEY_SECRET_NAME,
     ThorLinkService,
@@ -191,6 +193,60 @@ class FenceSettings(BaseModel):
         return zones
 
 
+class DetectionSettings(BaseModel):
+    """Obstacle detections on the uplink: the camera service's Hailo detector, on the ground.
+
+    A box becomes a bearing and a range only through the camera's geometry, measured on the
+    mower (``hailo_detections.CameraGeometry``): the fields of view of the frames the detector
+    sees, the lens height, the tilt below the horizontal, the direction it looks and where it
+    sits relative to the GNSS antenna. Every value without a default is null until measured,
+    and while one is null no detection goes up (the link status says so). Advisory: the Thor
+    plans around detections; nothing local stops on them.
+    """
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    hfov_deg: float | None = Field(None, gt=0, lt=180, allow_inf_nan=False)
+    vfov_deg: float | None = Field(None, gt=0, lt=180, allow_inf_nan=False)
+    height_m: float | None = Field(None, gt=0, le=5, allow_inf_nan=False)
+    pitch_down_deg: float | None = Field(None, ge=0, lt=90, allow_inf_nan=False)
+    yaw_deg: float = Field(0.0, ge=-180, le=180, allow_inf_nan=False)
+    forward_offset_m: float = Field(0.0, ge=-5, le=5, allow_inf_nan=False)
+    right_offset_m: float = Field(0.0, ge=-5, le=5, allow_inf_nan=False)
+    max_range_m: float = Field(20.0, gt=0, le=200, allow_inf_nan=False)
+    min_conf: float = Field(0.4, ge=0, le=1, allow_inf_nan=False)
+    max_age_s: float = Field(0.5, gt=0, le=5, allow_inf_nan=False)
+    poll_hz: float = Field(5.0, gt=0, le=20, allow_inf_nan=False)
+
+    def unmeasured(self) -> list[str]:
+        """The camera geometry values still null."""
+        names = ("hfov_deg", "vfov_deg", "height_m", "pitch_down_deg")
+        return [name for name in names if getattr(self, name) is None]
+
+    def geometry(self) -> CameraGeometry | None:
+        """The measured geometry; None while a value is null."""
+        if self.unmeasured():
+            return None
+        return CameraGeometry(
+            hfov_deg=self.hfov_deg,
+            vfov_deg=self.vfov_deg,
+            height_m=self.height_m,
+            pitch_down_deg=self.pitch_down_deg,
+            yaw_deg=self.yaw_deg,
+            forward_offset_m=self.forward_offset_m,
+            right_offset_m=self.right_offset_m,
+            max_range_m=self.max_range_m,
+        )
+
+
+def detections_off_reason(settings: DetectionSettings) -> str | None:
+    """Why no detection goes up the uplink, or None when they do."""
+    unmeasured = settings.unmeasured()
+    if not unmeasured:
+        return None
+    return f"camera geometry not measured ({', '.join(unmeasured)} null in {CONFIG_FILE})"
+
+
 class ThorLinkSettings(BaseModel):
     """Everything configurable about the link; the defaults are OFF and closed."""
 
@@ -226,6 +282,7 @@ class ThorLinkSettings(BaseModel):
     )
     max_position_age_s: float = Field(1.0, gt=0, allow_inf_nan=False)
     geofence: FenceSettings | None = None
+    detections: DetectionSettings = Field(default_factory=DetectionSettings)
 
     @model_validator(mode="before")
     @classmethod
@@ -308,6 +365,7 @@ class ThorLinkRuntime:
     link: ThorLinkService
     follower: ThorPlanFollower
     settings: ThorLinkSettings
+    detections: DetectionFeed | None = None  # None: no detections on the uplink
 
     def status(self) -> dict[str, Any]:
         link = self.link
@@ -327,6 +385,11 @@ class ThorLinkRuntime:
             "uplinks_degraded": link.uplinks_degraded,
             "detections_dropped": link.detections_dropped,
             "follower": self.follower.status(),
+            "detections": (
+                self.detections.status()
+                if self.detections is not None
+                else {"reason": detections_off_reason(self.settings.detections)}
+            ),
         }
 
 
@@ -375,6 +438,15 @@ async def start_thor_link(
         from .navigation_service import NavigationService
 
         nav = NavigationService.get_instance()
+    det = cfg.detections
+    geometry = det.geometry()
+    feed = None
+    if geometry is not None:
+        feed = DetectionFeed(
+            geometry, min_conf=det.min_conf, max_age_s=det.max_age_s, period_s=1.0 / det.poll_hz
+        )
+    else:
+        logger.info("Thor link: no detections on the uplink: %s", detections_off_reason(det))
     follower = ThorPlanFollower(
         nav,
         tractor,
@@ -387,6 +459,7 @@ async def start_thor_link(
             neutral_timeout_s=cfg.neutral_timeout_s,
         ),
         fence,
+        detections=feed.uplink_detections if feed is not None else None,
     )
     try:
         link = ThorLinkService(
@@ -414,6 +487,8 @@ async def start_thor_link(
         ) from exc
     try:
         await follower.start()
+        if feed is not None:
+            await feed.start()
     except BaseException:
         await link.stop()
         raise
@@ -424,18 +499,88 @@ async def start_thor_link(
         "/".join(cfg.require_fix),
         "on" if fence is not None else "off",
     )
-    return ThorLinkRuntime(link=link, follower=follower, settings=cfg)
+    return ThorLinkRuntime(link=link, follower=follower, settings=cfg, detections=feed)
 
 
 async def stop_thor_link(runtime: ThorLinkRuntime | None) -> None:
     """Stop following, then close the link. Never raises: it runs inside shutdown."""
     if runtime is None:
         return
-    for name, stop in (("follower", runtime.follower.stop), ("link", runtime.link.stop)):
+    stops = [("follower", runtime.follower.stop), ("link", runtime.link.stop)]
+    if runtime.detections is not None:
+        stops.append(("detection feed", runtime.detections.stop))
+    for name, stop in stops:
         try:
             await stop()
         except Exception:
             logger.exception("Thor link: stopping the %s failed", name)
+
+
+_SAME_VERTEX_DEG = 1e-7  # about 1 cm
+
+
+def _near(p: tuple[float, float], q: tuple[float, float]) -> bool:
+    return abs(p[0] - q[0]) <= _SAME_VERTEX_DEG and abs(p[1] - q[1]) <= _SAME_VERTEX_DEG
+
+
+def _open_ring(ring: Any) -> list[tuple[float, float]]:
+    points = [(float(a), float(b)) for a, b in ring]
+    if len(points) > 1 and _near(points[0], points[-1]):
+        points.pop()  # a closed ring repeats its first vertex
+    return points
+
+
+def _same_ring(a: Any, b: Any) -> bool:
+    """The same polygon: the same vertices in the same cyclic order, from any start, either way."""
+    a, b = _open_ring(a), _open_ring(b)
+    if not a or len(a) != len(b):
+        return False
+    for ring in (b, b[::-1]):
+        for shift in range(len(ring)):
+            if all(_near(p, ring[(i + shift) % len(ring)]) for i, p in enumerate(a)):
+                return True
+    return False
+
+
+def _same_rings(a: Any, b: Any) -> bool:
+    """The same set of polygons, in any order."""
+    rest = list(b)
+    if len(a) != len(rest):
+        return False
+    for ring in a:
+        match = next((i for i, other in enumerate(rest) if _same_ring(ring, other)), None)
+        if match is None:
+            return False
+        rest.pop(match)
+    return True
+
+
+def compare_fence_with_saved_map(
+    fence: FenceSettings | None, data_dir: str | None = None
+) -> dict[str, Any]:
+    """Whether the link's geofence (plan acceptance) is the saved map's mowing area.
+
+    A Thor plan passes two fences: the link's ``geofence`` (every waypoint) and the saved map
+    (every leg, through the navigation gates). Nothing makes them the same; this says whether
+    they are: one boundary and the no-go zones equal to the map's boundary and exclusion zones,
+    vertex for vertex within about 1 cm, from any starting vertex and in either direction.
+    """
+    if fence is None:
+        return {"equal": None, "reason": "the link has no geofence"}
+    try:
+        boundaries, exclusions = load_zone_rings(data_dir)
+    except (OSError, ValueError) as exc:
+        return {"equal": None, "reason": f"the saved map cannot be read: {exc}"}
+    if not boundaries:
+        return {"equal": None, "reason": "no saved boundary"}
+    if len(boundaries) != 1 or not _same_ring(fence.boundary, boundaries[0]):
+        return {"equal": False, "reason": "the link's boundary is not the saved boundary"}
+    if not _same_rings(fence.no_go, exclusions):
+        return {
+            "equal": False,
+            "reason": "the link's no-go zones are not the saved exclusion zones",
+        }
+    return {"equal": True, "reason": None}
 
 
 def tractor_safety_running(safety: Any) -> bool:

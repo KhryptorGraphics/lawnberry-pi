@@ -1,0 +1,7 @@
+{
+  "ssid": "orangepi4pro-halow0",
+  "passphrase": "<redacted>",
+  "country": "US",
+  "dhcp": true,
+  "route_metric": 700
+}

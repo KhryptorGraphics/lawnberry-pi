@@ -13,7 +13,6 @@
     "format": "prettier --write src/",
     "type-check": "vue-tsc --build --force",
     "test": "vitest run",
-    "test:ui": "vitest run --runInBand --dir tests/ui --passWithNoTests",
     "test:e2e": "npm run build && playwright install --with-deps chromium && playwright test",
     "test:e2e:headed": "npm run build && playwright install --with-deps chromium && playwright test --headed"
   },

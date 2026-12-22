@@ -2,8 +2,9 @@
 
 Today the only regular caller of ``NavigationService.update_navigation_state`` is the
 WebSocket hub's telemetry loop, whose period is ``1 / telemetry_cadence_hz`` and which
-any client can set to 1 Hz with ``set_cadence`` (``websocket_hub.py``): that alone is the
-1.0 s heading limit. ``start_sensor_feed`` is the navigation side of the fix: a task that
+any client could set to 1 Hz with ``set_cadence`` (``websocket_hub.py``; 5 Hz is the floor
+since R1): that alone was the 1.0 s heading limit. ``start_sensor_feed`` is the navigation
+side of the fix: a task that
 reads only the position and heading sensors at ``nav_feed_hz`` (``config/limits.yaml``,
 default 5) and feeds the service itself. Whoever owns the sensor manager starts it: the
 WebSocket hub does, together with its telemetry loop (``_start_navigation_feed``), and

@@ -4,13 +4,32 @@
 estop_latency_ms: 100
 tilt_threshold_degrees: 30.0
 tilt_cutoff_latency_ms: 200
-battery_low_voltage: 10.0
-battery_critical_voltage: 9.5
+# Owner ruling R13: the mower's 12 V battery has a starter and an alternator, not the bench
+# pack these came from. Below the low limit the battery is warned about; below the critical
+# one it must be sustained for battery_sustain_s before the trigger latches, so the sag of a
+# crank or a hard turn is not read as a flat battery (measured values still owed, STATUS.md).
+# R4/R19: there is no starter and no engine-run switch. The engine mark is the INA3221
+# charging voltage at or above this level for engine_running_sustain_s. Both are null
+# until measured on the mower with the engine running; while they are null the
+# engine_running gate refuses blade-on and missions ("signal not calibrated").
+engine_running_voltage: null
+engine_running_sustain_s: null
+battery_low_voltage: 12.0
+battery_critical_voltage: 11.5
+battery_sustain_s: 10.0
 motor_current_max_amps: 5.0
 watchdog_timeout_ms: 1000
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
+# Operator attestation (owner ruling R17, decision brief D-05). Before the blade engages or an
+# autonomous run starts the operator confirms, on the Manual Control page: "I confirm nobody is
+# on the seat, and nobody is within N m of the mower or in line with the deck discharge. I can
+# see the mower and reach the E-STOP control." N is this value in metres. One attestation is
+# good for one blade engagement or one autonomous start, and is void after an E-stop, a revoke
+# or 60 s unused. null until the owner gives N: no attestation can be given, so blade-on and
+# every autonomous start are refused ("attestation distance not set").
+attestation_clear_distance_m: null
 # Mission: seconds without heading or position before it safe-stops and pauses.
 # Counted as the time lost inside the last fix_loss_window_s, so a fix that
 # flaps faster than this still pauses.
@@ -43,9 +62,11 @@ position_max_accuracy_m: 2.0
 # unknown type are a MISSING position whatever accuracy they report: review 4 drove a
 # single-point fix reporting 0.9 m to a mission "completed" 3.9 m off target.
 autonomy_min_fix: rtk_fixed
-# An RTK fix whose corrections are KNOWN to be older than this (GGA field 13, the age of the
-# differential data) is treated as no RTK fix: refused at start, held then paused mid-run. A
-# receiver that does not report the age is judged by its fix type alone. Range 0-120 s.
+# An RTK fix whose corrections are older than this (GGA field 13, the age of the differential
+# data) is treated as no RTK fix: refused at start, held then paused mid-run. An RTK fix (fixed,
+# or float where autonomy_min_fix allows it) that reports NO age is refused too, "correction age
+# unknown" (R12): an unknown age is not a fresh one, so a GGA that lost the field cannot pass as
+# RTK. Range 0-120 s.
 rtk_max_correction_age_s: 30.0
 # Per-tick containment (missions and the AI loop): the RTK position must stay this far
 # inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.

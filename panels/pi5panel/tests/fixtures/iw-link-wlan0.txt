@@ -1,0 +1,11 @@
+Connected to 02:00:00:00:00:04 (on wlan0)
+	SSID: Binky
+	freq: 2422.0
+	RX: 183841805 bytes (231562 packets)
+	TX: 8677495 bytes (46065 packets)
+	signal: -27 dBm
+	rx bitrate: 72.2 MBit/s
+	tx bitrate: 72.2 MBit/s
+	bss flags: 
+	dtim period: 1
+	beacon int: 100

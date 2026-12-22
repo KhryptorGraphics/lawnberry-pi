@@ -14,9 +14,11 @@ from fastapi.testclient import TestClient
 from backend.src.api.routers import halow as halow_router_module
 from backend.src.models.halow_link import LinkState
 from backend.src.services.halow_link_service import (
+    PEER_NOT_CONFIGURED,
     HaLowLinkConfig,
     HaLowLinkService,
 )
+from tests.unit._halow_recordings import AP, AP_BSSID, AP_SSID, RecordedHost
 
 
 class _StubService:
@@ -128,10 +130,12 @@ def test_service_status_model_round_trips():
     assert HaLowLinkStatus(**payload).state is LinkState.DEGRADED
 
 
-def test_link_config_defaults_are_usable():
+def test_link_config_has_no_peer_and_no_expected_ssid_by_default():
+    """Nothing is probed until a deployment names its access point."""
     config = HaLowLinkConfig()
-    assert config.peer_addr == "10.41.254.1"
-    assert config.unit_for("wlan0") == "wpa_supplicant@wlan0"
+    assert config.peer_addr is None
+    assert config.expected_ssid is None
+    assert config.unit_for("halow0") == "wpa_supplicant@halow0"
 
 
 def test_link_config_does_not_guess_the_local_address():
@@ -180,14 +184,27 @@ def test_main_config_uses_the_local_address_when_given(monkeypatch):
     assert config.reapply_address is True
 
 
-def test_main_config_reads_the_peer_and_interface(monkeypatch):
+def test_main_config_reads_the_peer_the_expected_ssid_and_the_interface(monkeypatch):
     from backend.src.main import _halow_link_config
 
-    monkeypatch.setenv("HALOW_PEER_ADDR", "10.41.254.9")
+    monkeypatch.setenv("HALOW_PEER_ADDR", AP)
+    monkeypatch.setenv("HALOW_EXPECTED_SSID", AP_SSID)
     monkeypatch.setenv("HALOW_IFACE", "halow0")
     config = _halow_link_config()
-    assert config.peer_addr == "10.41.254.9"
+    assert config.peer_addr == AP
+    assert config.expected_ssid == AP_SSID
     assert config.interface == "halow0"
+
+
+def test_main_config_has_no_peer_and_no_expected_ssid_without_the_environment(monkeypatch):
+    """The retired Pi Zero's 10.41.254.1 is no longer a default anyone probes."""
+    from backend.src.main import _halow_link_config
+
+    monkeypatch.delenv("HALOW_PEER_ADDR", raising=False)
+    monkeypatch.delenv("HALOW_EXPECTED_SSID", raising=False)
+    config = _halow_link_config()
+    assert config.peer_addr is None
+    assert config.expected_ssid is None
 
 
 def test_main_config_leaves_recovery_off_by_default(monkeypatch):
@@ -210,3 +227,71 @@ def test_main_config_can_enable_recovery_explicitly(monkeypatch):
 def test_link_service_is_importable_and_constructible():
     service = HaLowLinkService(HaLowLinkConfig())
     assert service.status.state is LinkState.UNKNOWN
+
+
+def _live_app(host: RecordedHost, **cfg) -> tuple[TestClient, HaLowLinkService]:
+    """The router over a real service whose commands answer with recorded output."""
+    service = HaLowLinkService(
+        HaLowLinkConfig(probe_timeout_s=3.0, **cfg),
+        run=host.run,
+        driver_of=host.driver_of,
+        list_interfaces=host.list_interfaces,
+    )
+    halow_router_module.bind_halow_link_service(service)
+    return TestClient(_app()), service
+
+
+def test_check_now_runs_one_check_and_returns_the_access_point_fields():
+    """POST /halow/link/check on the Pi 5's recordings: up over the radio, route on wlan0."""
+    host = RecordedHost()
+    try:
+        client, service = _live_app(host, peer_addr=AP, expected_ssid=AP_SSID)
+        assert service.status.last_checked is None
+        body = client.post("/api/v2/halow/link/check").json()
+        assert body["state"] == "up"
+        assert (body["interface"], body["associated"], body["peer_reachable"]) == (
+            "halow0",
+            True,
+            True,
+        )
+        assert (body["ssid"], body["bssid"]) == (AP_SSID, AP_BSSID)
+        assert (body["expected_ssid"], body["on_expected_ap"]) == (AP_SSID, True)
+        assert (body["peer_addr"], body["route_dev"]) == (AP, "wlan0")
+        assert body["last_error"] is None and body["last_checked"] is not None
+        assert host.pings() == [["ping", "-I", "halow0", "-c", "3", "-W", "3", AP]]
+        # The GET serves the same snapshot the check just took.
+        assert client.get("/api/v2/halow/link").json() == body
+    finally:
+        halow_router_module.bind_halow_link_service(None)
+
+
+def test_check_now_without_a_peer_says_so_and_probes_nothing():
+    host = RecordedHost()
+    try:
+        client, _ = _live_app(host)
+        body = client.post("/api/v2/halow/link/check").json()
+        assert body["state"] == "unknown"
+        assert body["last_error"] == PEER_NOT_CONFIGURED
+        assert body["peer_addr"] is None and body["ssid"] == AP_SSID
+        assert host.pings() == []
+    finally:
+        halow_router_module.bind_halow_link_service(None)
+
+
+def test_check_now_on_a_down_link_never_recovers_even_in_actuate_mode():
+    host = RecordedHost(associated=False)
+    try:
+        client, _ = _live_app(
+            host,
+            peer_addr=AP,
+            enable_recovery=True,
+            failure_threshold=1,
+            recovery_threshold=1,
+            local_addr="10.41.7.9/16",
+        )
+        body = client.post("/api/v2/halow/link/check").json()
+        assert body["state"] == "down"
+        assert body["last_error"] == "not associated"
+        assert not host.ran("systemctl restart") and not host.ran("ip addr add")
+    finally:
+        halow_router_module.bind_halow_link_service(None)

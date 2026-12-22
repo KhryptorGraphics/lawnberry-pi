@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,10 @@ def load_tool():
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
+    # Hermetic: a developer machine's /etc/rtk-base/receiver.env or RTK_BASE_RECEIVER must not
+    # decide which port a test opens.
+    module.RECEIVER_ENV_FILE = "/nonexistent/rtk-base/receiver.env"
+    os.environ.pop("RTK_BASE_RECEIVER", None)
     return module
 
 
@@ -132,7 +137,10 @@ def receiver_responses():
     }
 
 
-def test_status_is_read_only_and_restores_service(monkeypatch, tmp_path, capsys):
+def test_status_records_the_receiver_state_privately_and_restores_service(
+    monkeypatch, tmp_path, capsys
+):
+    """netpanel's "Read receiver status" runs --status and shows receiver-state.json."""
     tool = load_tool()
     port = FakePort(receiver_responses())
     service_calls = []
@@ -168,11 +176,18 @@ def test_status_is_read_only_and_restores_service(monkeypatch, tmp_path, capsys)
     ]
     assert service_calls[-1] == ["systemctl", "start", "rtk-base.service"]
     assert serial_options["exclusive"] is True
-    assert not (tmp_path / "state").exists()
+    state_file = tmp_path / "state" / "receiver-state.json"
+    assert state_file.stat().st_mode & 0o777 == 0o600
+    assert json.loads(state_file.read_text())["pairs"] == {
+        "msm_mode": 1,
+        "arp_1005": 1,
+        "ephemeris": 1,
+    }
     assert "-2472446.4619" not in capsys.readouterr().out
 
 
-def test_status_failure_does_not_write_evidence(monkeypatch, tmp_path, capsys):
+def test_a_failed_status_read_is_recorded_for_the_panel(monkeypatch, tmp_path, capsys):
+    """netpanel shows the last failure from last-operation.json, read-only actions included."""
     tool = load_tool()
     monkeypatch.setattr(
         tool,
@@ -184,7 +199,11 @@ def test_status_failure_does_not_write_evidence(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(tool, "STATE_DIR", str(tmp_path / "state"))
 
     assert tool.main(["--status"]) == 1
-    assert not (tmp_path / "state").exists()
+    record = json.loads((tmp_path / "state" / "last-operation.json").read_text())
+    assert record["operation"] == "status"
+    assert record["result"] == "failed"
+    assert record["write_attempted"] is False
+    assert record["error"] == "no reply"
     assert "no reply" in capsys.readouterr().err
 
 
@@ -392,9 +411,9 @@ def expected_verification_lifecycle(active, serial_accessed=True):
     return calls
 
 
-def write_fixed_record(tool, ecef=None):
+def write_fixed_record(tool, ecef=None, serial_path="/dev/ttyS7"):
     record = {
-        "serial_path": "/dev/ttyS7",
+        "serial_path": serial_path,
         "firmware": "LC29HBSNR11A01S,2023/02/13,15:22:59",
         "ecef_m": ecef or ["-2472446.4619", "4828304.1363", "3343730.2653"],
     }
@@ -458,6 +477,44 @@ def test_survey_starts_one_long_survey_without_starting_forwarder(monkeypatch, t
     assert (tmp_path / "state" / "survey-started.json").exists()
     assert not (tmp_path / "state" / "fixed-verified").exists()
     assert not (tmp_path / "state" / "accepted-position.json").exists()
+
+
+def test_a_survey_duration_goes_to_the_receiver_and_the_record(monkeypatch, tmp_path, capsys):
+    """netpanel offers 1-24 h surveys: --duration sets the receiver's own survey length."""
+    tool = load_tool()
+    port = StatefulPort()
+    patch_execution(monkeypatch, tool, port, tmp_path)
+
+    assert tool.main(["--survey", "--duration", "3600"]) == 0
+
+    assert "PQTMCFGSVIN,W,1,3600,15.0,0.0,0.0,0.0" in port.sent
+    started = json.loads((tmp_path / "state" / "survey-started.json").read_text())
+    assert started["duration_s"] == 3600
+    assert "1-hour survey started" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--survey", "--duration", "599"],
+        ["--survey", "--duration", "86401"],
+        ["--survey-status", "--duration", "3600"],
+    ],
+    ids=["too-short", "too-long", "not-a-survey"],
+)
+def test_a_bad_duration_fails_before_hardware_access(monkeypatch, argv):
+    tool = load_tool()
+    service_calls = []
+    monkeypatch.setattr(
+        tool.subprocess, "run", lambda command, **kwargs: service_calls.append(command)
+    )
+    monkeypatch.setattr(tool.serial, "Serial", lambda *args, **kwargs: pytest.fail("opened tty"))
+
+    with pytest.raises(SystemExit) as error:
+        tool.main([*argv, "--port", "/dev/ttyS7"])
+
+    assert error.value.code == 2
+    assert service_calls == []
 
 
 def test_lock_saves_verified_ecef_without_creating_ready_record(monkeypatch, tmp_path):
@@ -604,6 +661,23 @@ def test_survey_status_reads_without_sending_commands(monkeypatch, tmp_path):
     ]
     assert port.sent == []
     assert ["systemctl", "start", "rtk-base.service"] in service_calls
+
+
+def test_survey_status_without_a_position_fix_reports_the_observation_count(
+    monkeypatch, tmp_path, capsys
+):
+    """Before its first fix the receiver sends the time, mean and accuracy fields empty."""
+    tool = load_tool()
+    port = StatefulPort(passive_status="PQTMSVINSTATUS,1,,1,0,0,57,3600,,,,")
+    patch_execution(monkeypatch, tool, port, tmp_path)
+
+    assert tool.main(["--survey-status"]) == 0
+
+    status = json.loads((tmp_path / "state" / "survey-status.json").read_text())
+    assert status["valid"] == 1
+    assert status["observations"] == 57
+    assert status["ecef_m"] is None and status["mean_accuracy_m"] is None
+    assert "no position fix yet (57 observations)" in capsys.readouterr().out
 
 
 def test_state_record_preserves_exact_receiver_ecef_text_for_rollback():
@@ -894,3 +968,108 @@ def test_pre_start_verify_never_calls_systemctl(monkeypatch, tmp_path):
     assert tool.main(["--verify-fixed", "--port", "/dev/ttyS7"]) == 0
 
     assert service_calls == [["fuser", "-s", "/dev/ttyS7"]]
+
+
+# ---- the receiver port is one setting: RTK_BASE_RECEIVER (environment, else receiver.env) ----
+
+CP2102N = (
+    "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
+    "de1fc8fe5934f111bbaed94dbe0872e1-if00-port0"
+)
+
+
+def settings_file(tmp_path, text, mode=0o644):
+    path = tmp_path / "receiver.env"
+    path.write_text(text)
+    path.chmod(mode)
+    return str(path)
+
+
+def test_the_default_port_is_the_cp2102n_bridge_without_any_setting(monkeypatch):
+    tool = load_tool()
+    monkeypatch.delenv("RTK_BASE_RECEIVER", raising=False)
+    assert tool.default_port() == CP2102N
+    assert tool.build_parser().parse_args(["--status"]).port == CP2102N
+
+
+def test_the_settings_file_names_the_default_port(monkeypatch, tmp_path):
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(
+        tmp_path, "# comment\nOTHER=1\nRTK_BASE_RECEIVER=/dev/ttyS0\n"
+    )
+    assert tool.build_parser().parse_args(["--status"]).port == "/dev/ttyS0"
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, 'RTK_BASE_RECEIVER="/dev/ttyS0"\n')
+    assert tool.default_port() == "/dev/ttyS0"
+
+
+def test_the_environment_beats_the_file_and_an_explicit_port_beats_both(monkeypatch, tmp_path):
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    monkeypatch.setenv("RTK_BASE_RECEIVER", "/dev/ttyAMA0")
+    assert tool.build_parser().parse_args(["--status"]).port == "/dev/ttyAMA0"
+    assert tool.build_parser().parse_args(["--status", "--port", "/dev/ttyS7"]).port == "/dev/ttyS7"
+    monkeypatch.setenv("RTK_BASE_RECEIVER", "")  # an empty value is "not set"
+    assert tool.default_port() == "/dev/ttyS0"
+
+
+@pytest.mark.parametrize(
+    "text, mode",
+    [("RTK_BASE_RECEIVER=ttyS0\n", 0o644), ("RTK_BASE_RECEIVER=/dev/ttyS0\n", 0o666)],
+    ids=["relative", "world-writable"],
+)
+def test_a_bad_settings_file_fails_before_hardware_access(monkeypatch, tmp_path, text, mode):
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, text, mode)
+    monkeypatch.setattr(tool.subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    monkeypatch.setattr(tool.serial, "Serial", lambda *a, **k: pytest.fail("opened tty"))
+    with pytest.raises(SystemExit) as error:
+        tool.main(["--survey-status"])
+    assert error.value.code == 2
+
+
+def test_a_read_only_command_reaches_the_receiver_the_settings_name(monkeypatch, tmp_path):
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    port = FakePort(receiver_responses())
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
+    opened = []
+    monkeypatch.setattr(tool.serial, "Serial", lambda *a, **kw: opened.append((a, kw)) or port)
+
+    assert tool.main(["--status"]) == 0
+
+    assert opened[0][0][0] == "/dev/ttyS0" and opened[0][1]["exclusive"] is True
+    assert ["fuser", "-s", "/dev/ttyS0"] in service_calls
+    state = json.loads((tmp_path / "state" / "receiver-state.json").read_text())
+    assert state["serial_path"] == "/dev/ttyS0"
+
+
+def test_a_record_made_on_the_usb_bridge_is_refused_on_the_header_uart(
+    monkeypatch, tmp_path, capsys
+):
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    port = StatefulPort()
+    service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
+    write_fixed_record(tool, serial_path=CP2102N)
+
+    assert tool.main(["--verify-fixed", "--restore-rtcm"]) == 1
+
+    assert port.sent == []
+    assert ["fuser", "-s", "/dev/ttyS0"] not in service_calls
+    assert "does not match selected serial path" in capsys.readouterr().err
+    assert json.loads(Path(tool.FIXED_RECORD).read_text())["serial_path"] == CP2102N
+
+
+def test_a_receiver_that_does_not_answer_fails_the_start_check(monkeypatch, tmp_path, capsys):
+    """The carrier's L76K GPS on the same UART (9600 baud NMEA read at 115200 baud) gives no
+    checksummed LC29HBS reply: --verify-fixed, the unit's second ExecStartPre, exits 1."""
+    tool = load_tool()
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=/dev/ttyS0\n")
+    port = FakePort({"PQTMVERNO": b"\xfb\xfc\xfe$GNGGA,,,,,,0,00,99.99,,,,,,*56\r\n"})
+    patch_execution(monkeypatch, tool, port, tmp_path)
+    write_fixed_record(tool, serial_path="/dev/ttyS0")
+
+    assert tool.main(["--verify-fixed"]) == 1
+
+    assert "no checksummed LC29HBS firmware response" in capsys.readouterr().err
+    assert port.sent == ["PQTMVERNO"]

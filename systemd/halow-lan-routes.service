@@ -1,7 +1,7 @@
 # Keeps traffic from the HaLow DHCP lease on HaLow: one rule "from <lease> lookup 915" and its
-# table (and, behind the Orange Pi NAT AP, the LAN routes via 192.168.50.1). Triggered by
-# halow-lan-routes.timer; see scripts/halow_lan_routes.sh. The interface defaults to halow0
-# (Pi 5); the Alta sets HALOW_IF=wlan0 in /etc/default/halow-routing. First, halow-dhcp-kick.sh
+# table (the LAN routes via the house router, which the Orange Pi access point bridges to).
+# Triggered by halow-lan-routes.timer; see scripts/halow_lan_routes.sh. The interface defaults to
+# halow0 (Pi 5 and Alta); /etc/default/halow-routing can set another. First, halow-dhcp-kick.sh
 # restarts DHCP when the station has been associated without a lease for two runs (a failed kick
 # does not stop the route helper).
 [Unit]

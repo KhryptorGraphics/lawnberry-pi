@@ -4,6 +4,11 @@ JSON, not YAML, so the agent needs nothing outside the standard library. The
 keys mirror ``config/controllers.yaml`` on the Pi. The shared key is read only
 from the environment (``LAWNBERRY_CONTROLLER_LINK_KEY``); a key in the file is
 an error, as is any unknown name.
+
+Two directories, because systemd keeps them differently: ``status_dir`` (the
+unit's ``RuntimeDirectory``, emptied on every stop) holds the status file and the
+re-arm request and answer; ``state_dir`` (its ``StateDirectory``, kept across a
+restart and a reboot) holds the fault latch, which only a deliberate re-arm clears.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from .protocol import HEARTBEAT_PERIOD_MS, LATE_AFTER_MISSED, LOST_AFTER_MISSED
 KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
 DEFAULT_CONFIG = "/etc/lawnberry/controller-agent.json"
 DEFAULT_STATUS_DIR = "/run/lawnberry-controller-agent"
+DEFAULT_STATE_DIR = "/var/lib/lawnberry-controller-agent"
 # "wifi-bench" is not a designed transport (design section 3: HaLow or Ethernet).
 # It exists so a bench run over the WiFi stick is labelled as what it is.
 TRANSPORTS = ("ethernet", "halow", "wifi-bench")
@@ -28,6 +34,8 @@ _ALLOWED = {
     "peer": {"name", "address"},
     "heartbeat": {"transport", "port", "period_ms", "lost_after_missed", "late_after_missed"},
 }
+# Top-level keys besides the sections: where the agent keeps its files.
+_DIRECTORY_KEYS = ("status_dir", "state_dir")
 
 
 class ConfigError(Exception):
@@ -46,6 +54,7 @@ class AgentConfig:
     lost_after_missed: int
     late_after_missed: int
     status_dir: str
+    state_dir: str
 
 
 def _int(value: Any, low: int, high: int) -> bool:
@@ -63,7 +72,7 @@ def parse_config(raw: Any) -> AgentConfig:
     """Validate a decoded config document. Raises ConfigError listing every problem."""
     if not isinstance(raw, dict):
         raise ConfigError("the config file must contain one JSON object")
-    problems = [f"unknown key '{k}'" for k in raw if k not in (*_ALLOWED, "status_dir")]
+    problems = [f"unknown key '{k}'" for k in raw if k not in (*_ALLOWED, *_DIRECTORY_KEYS)]
     sections: dict[str, dict[str, Any]] = {}
     for name, allowed in _ALLOWED.items():
         section = raw.get(name, {})
@@ -101,8 +110,10 @@ def parse_config(raw: Any) -> AgentConfig:
         if not _int(timing[name], 1, high):
             problems.append(f"heartbeat.{name} must be a whole number from 1 to {high}")
     status_dir = raw.get("status_dir", DEFAULT_STATUS_DIR)
-    if not isinstance(status_dir, str) or not os.path.isabs(status_dir):
-        problems.append("status_dir must be an absolute path")
+    state_dir = raw.get("state_dir", DEFAULT_STATE_DIR)
+    for name, value in (("status_dir", status_dir), ("state_dir", state_dir)):
+        if not isinstance(value, str) or not os.path.isabs(value):
+            problems.append(f"{name} must be an absolute path")
     if problems:
         raise ConfigError("; ".join(problems))
     return AgentConfig(
@@ -113,6 +124,7 @@ def parse_config(raw: Any) -> AgentConfig:
         transport=hb["transport"],
         port=hb["port"],
         status_dir=status_dir,
+        state_dir=state_dir,
         **timing,
     )
 

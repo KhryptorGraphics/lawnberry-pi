@@ -86,8 +86,10 @@ class TractorStopMixin:
             if not names:
                 break
             logger.error("Tractor stop still NOT CONFIRMED for: %s; retrying", ", ".join(names))
-            if "starter" in names and self._guarded("starter", lambda: self.starter.set(False), []):
-                self._confirmed("starter")
+            if "engine_kill" in names and self._guarded(
+                "engine kill", lambda: self.engine_kill.set(False), []
+            ):
+                self._confirmed("engine_kill")
             if "blade_pto" in names:
                 self._blade_off([])
             await self._servos_neutral(tuple(n for n in names if n in SERVOS))
@@ -152,18 +154,17 @@ class TractorStopMixin:
         failed.append(name)
         return False
 
-    def _relays_off(self, crank_end_reason: str = "emergency_stop") -> list[str]:
-        """Starter and blade/PTO relays off. Synchronous; returns the ones that failed.
+    def _relays_off(self, reason: str = "emergency_stop") -> list[str]:
+        """Blade/PTO and engine-kill relays off. Synchronous; returns the ones that failed.
 
-        Each step is guarded on its own, so one dead GPIO never skips the other
-        relay or the servo writes that follow.
+        Each step is guarded on its own, so one dead GPIO never skips the other relay or the
+        servo writes that follow. There is no starter relay (R4/R19); the engine-kill relay
+        (R23/R14) is energise-to-run, so dropping it is the safe direction.
         """
         failed: list[str] = []
-        self._deauthorize("shutdown" if crank_end_reason == "shutdown" else None)
-        # Crank bookkeeping only: its failure is covered by the relay write below.
-        self._guarded("starter crank bookkeeping", lambda: self._end_crank(crank_end_reason), [])
-        if self._guarded("starter", lambda: self.starter.set(False), failed):
-            self._confirmed("starter")
+        self._deauthorize("shutdown" if reason == "shutdown" else None)
+        if self._guarded("engine kill", lambda: self.engine_kill.set(False), failed):
+            self._confirmed("engine_kill")
         self._blade_off(failed)
         return failed
 

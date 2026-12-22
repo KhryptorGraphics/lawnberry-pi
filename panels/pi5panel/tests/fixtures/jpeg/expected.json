@@ -1,0 +1,47 @@
+{
+ "bright-420.jpg": {
+  "mean": 156.501,
+  "width": 96,
+  "height": 72
+ },
+ "bright-444.jpg": {
+  "mean": 156.524,
+  "width": 96,
+  "height": 72
+ },
+ "bright-422.jpg": {
+  "mean": 142.784,
+  "width": 96,
+  "height": 72
+ },
+ "dark-420.jpg": {
+  "mean": 7.127,
+  "width": 96,
+  "height": 72
+ },
+ "black.jpg": {
+  "mean": 0.0,
+  "width": 96,
+  "height": 72
+ },
+ "gray.jpg": {
+  "mean": 103.004,
+  "width": 96,
+  "height": 72
+ },
+ "restart-420.jpg": {
+  "mean": 138.764,
+  "width": 96,
+  "height": 72
+ },
+ "odd-size-420.jpg": {
+  "mean": 119.672,
+  "width": 77,
+  "height": 53
+ },
+ "progressive.jpg": {
+  "mean": 138.549,
+  "width": 96,
+  "height": 72
+ }
+}

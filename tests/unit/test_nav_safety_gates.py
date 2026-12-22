@@ -27,7 +27,14 @@ def nav(monkeypatch, tmp_path):
 async def _feed(nav, rtk="RTK_FIXED", accuracy=0.02, imu=None):
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=40.0, longitude=-75.0, accuracy=accuracy, rtk_status=rtk),
+            gps=GpsReading(
+                latitude=40.0,
+                longitude=-75.0,
+                accuracy=accuracy,
+                rtk_status=rtk,
+                # An RTK fix carries the age of its corrections (R12 refuses one without).
+                correction_age_s=1.0 if rtk in ("RTK_FIXED", "RTK_FLOAT") else None,
+            ),
             imu=imu or ImuReading(yaw=90.0),
         )
     )

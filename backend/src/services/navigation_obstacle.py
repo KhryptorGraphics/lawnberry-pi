@@ -7,7 +7,10 @@ and the tick drives nothing; otherwise the forward demand is scaled down to the 
 cannot answer is a hold. Without an attached guard (the unit-test rigs) nothing changes.
 
 The tractor service's own chokepoint is the other half (the tractor package's hook); the
-seams here are ``autonomy_active`` and ``blade_permit``.
+seams here are ``autonomy_active`` and ``blade_permit``. The obstacle monitor's hold handler
+(``hold_for_obstacle``) stands an autonomous run down here and hands everything else to the
+tractor (``hold_command_in_force``): a command already in force whose source the tractor's
+limiter claims is stood down too, a person's only with ``apply_to_manual: true`` (ruling R9).
 """
 
 from __future__ import annotations
@@ -18,11 +21,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: Command-source labels of the autonomous drive loops (a mission leg, the AI loop, the drive
-#: helper they share). None is in ``safety.obstacle_stop.MANUAL_SOURCES``, so the tractor's own
-#: chokepoint limiter (``attach_motion_limiter``) caps them as well as the per-tick gate here.
+#: Command-source labels of the autonomous drive loops (a mission leg, the AI loop, a return to
+#: base, the drive helper they share). None is in ``safety.obstacle_stop.MANUAL_SOURCES``, so
+#: the tractor's own chokepoint limiter (``attach_motion_limiter``) caps them as well as the
+#: per-tick gate here.
 MISSION_SOURCE = "mission"
 AI_SOURCE = "ai"
+HOME_SOURCE = "return_home"
 NAVIGATION_SOURCE = "navigation"
 
 
@@ -107,16 +112,22 @@ class ObstacleGateMixin:
         self._obstacle_stood_down = False
 
     async def hold_for_obstacle(self, _assessment: Any = None) -> None:
-        """The obstacle monitor's hold handler: stand an autonomous run down at once.
+        """The obstacle monitor's hold handler: stand down what the hold covers, at once.
 
         Called every monitor cycle while the guard says STOP; cheap when already stood down
-        and nothing moves. Manual driving is left alone.
+        and nothing moves. An autonomous run is stood down here (blade off, then levers
+        neutral). Without one, a command already in force is the tractor's to judge
+        (``hold_command_in_force``): it is stood down only when the tractor's limiter claims
+        its source, so a person's command (``operator``, ``teleop``) only with
+        ``apply_to_manual: true`` (ruling R9); with the shipped ``false`` manual driving is
+        left alone.
         """
-        if not self.autonomy_active():
-            return
         from .tractor_service import get_tractor_service
 
         tractor = get_tractor_service()
+        if not self.autonomy_active():
+            await tractor.hold_command_in_force()
+            return
         state = getattr(tractor, "state", None)
         moving = bool(getattr(state, "moving", False) or getattr(state, "blade_engaged", False))
         if self._obstacle_stood_down and not moving:

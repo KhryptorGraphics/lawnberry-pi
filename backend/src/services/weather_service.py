@@ -9,6 +9,10 @@ from ..core.simulation import is_simulation_mode
 from ..core.weather_client import OpenWeatherClient
 
 PROVIDES_NOTE = "No rain, wind or forecast source is configured."
+# ASSUMED limits for starting a mission; nothing has measured what the deck tolerates. The
+# advice returns no-mow past them, and MissionService refuses a start on it.
+MOW_MAX_PRECIPITATION_MM = 0.0  # any rain at all
+MOW_MAX_WIND_SPEED_MS = 9.0  # about 20 mph / force 5
 UNAVAILABLE_REASON = (
     "No temperature, humidity or pressure reading is available: the BME280 sensor is not "
     "initialised or is offline, and no external weather source is configured."
@@ -133,11 +137,24 @@ class WeatherService:
         }
 
     def get_planning_advice(self, current: dict[str, Any]) -> dict[str, Any]:
-        # Simple rule: if we lack data, return insufficient-data; else proceed
-        reasons = []
+        """Whether a mission may start now: ``proceed``, ``no-mow`` or ``insufficient-data``.
+
+        Rain and wind are read only when a source supplies them (``precipitation_mm``,
+        ``wind_speed_ms``); no rain, wind or forecast source is configured yet, so on the mower
+        this returns ``proceed`` or ``insufficient-data``. The thresholds are ASSUMED: measure
+        what the deck and the operator tolerate on the mower.
+        """
         if current.get("temperature_c") is None or current.get("humidity_percent") is None:
             return {"advice": "insufficient-data", "reasons": ["no-sensor-data"]}
-        # Placeholder: could add rain/wind thresholds here
+        reasons = []
+        rain = current.get("precipitation_mm")
+        if isinstance(rain, (int, float)) and rain > MOW_MAX_PRECIPITATION_MM:
+            reasons.append(f"rain {rain:g} mm")
+        wind = current.get("wind_speed_ms")
+        if isinstance(wind, (int, float)) and wind >= MOW_MAX_WIND_SPEED_MS:
+            reasons.append(f"wind {wind:g} m/s")
+        if reasons:
+            return {"advice": "no-mow", "reasons": reasons}
         return {"advice": "proceed", "reasons": reasons}
 
 

@@ -1,0 +1,20 @@
+[
+ {
+  "dst": "default",
+  "gateway": "192.168.1.1",
+  "dev": "wlan0",
+  "protocol": "dhcp",
+  "prefsrc": "192.168.1.60",
+  "metric": 600,
+  "flags": []
+ },
+ {
+  "dst": "default",
+  "gateway": "192.168.1.1",
+  "dev": "halow0",
+  "protocol": "dhcp",
+  "prefsrc": "192.168.1.184",
+  "metric": 700,
+  "flags": []
+ }
+]

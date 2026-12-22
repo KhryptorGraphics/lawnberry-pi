@@ -19,7 +19,13 @@ FAR = MissionWaypoint(lat=40.01, lon=-75.0, blade_on=True)
 
 def _fix(yaw: float = 90.0) -> SensorData:
     return SensorData(
-        gps=GpsReading(latitude=40.0, longitude=-75.0, accuracy=0.02, rtk_status="RTK_FIXED"),
+        gps=GpsReading(
+            latitude=40.0,
+            longitude=-75.0,
+            accuracy=0.02,
+            rtk_status="RTK_FIXED",
+            correction_age_s=1.0,
+        ),
         imu=ImuReading(yaw=yaw),
     )
 
@@ -81,10 +87,9 @@ async def test_a_heading_alone_never_makes_a_position(clocked):
 async def test_a_replayed_imu_sample_is_not_a_fresh_heading(clocked):
     """Item 2c: the same reading handed out again must not look fresh."""
     nav, now = clocked
-    gps = lambda: GpsReading(latitude=40.0, longitude=-75.0, rtk_status="RTK_FIXED")  # noqa: E731
     cached = ImuReading(yaw=90.0)
     for _ in range(15):
-        await nav.update_navigation_state(SensorData(gps=gps(), imu=cached))
+        await nav.update_navigation_state(SensorData(gps=_fix().gps, imu=cached))
         now[0] += 0.1
     assert nav.fix_blocker()[0] is MissionReason.HEADING_UNAVAILABLE
 
@@ -93,7 +98,9 @@ async def test_an_old_sample_in_a_new_wrapper_is_aged_by_its_own_age(clocked):
     nav, now = clocked
     await nav.update_navigation_state(
         SensorData(
-            gps=GpsReading(latitude=40.0, longitude=-75.0, rtk_status="RTK_FIXED"),
+            gps=GpsReading(
+                latitude=40.0, longitude=-75.0, rtk_status="RTK_FIXED", correction_age_s=1.0
+            ),
             imu=ImuReading(yaw=1.0, age_s=5),
         )
     )

@@ -990,3 +990,709 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
   anything but `fully_calibrated`, the HAT's learned gyro offset included), unlike the
   dashboard's. Nothing calls it (GitNexus impact: no callers; text search: only its
   definition), so it was left alone.
+- Review finding, fixed: the LSM9DS1 filter restarts its yaw after a >0.1 s gap (and a reopened
+  bus builds a new filter), but the label stayed `power_on`; the restart reached the heading
+  estimator inside its 2 s silence and 180 deg/s jump limits and was fused as a turn (SIM:
+  0.0 deg reported valid with the mower facing 90). Each yaw start now has its own reference
+  (`filter_restart_<n>`), so the estimator drops its offset. The offset is still cleared on
+  a gap: the yaw needs a still second to return (STATUS.md).
+pture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+  verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
+  capture holds and how to read one before touching a board.
+R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
+  has a live caller (`safety/live_triggers.py`, sampled by the obstacle monitor's cycle). A start
+  now refuses on a low-battery interlock and on rain/wind past the planning advice; the advice
+  reads rain and wind only when a source supplies them, and no source does yet. The uncalled
+  `NavigationService.start_autonomous_navigation` and its two tests are gone (impact: no callers).
+- R20 landed: the Pi 5 and the Alta are on a direct cable with one /30 (10.73.56.1 / .2) and no
+  gateway; the netplan files are in systemd/controller-link/. The shared key lives only in the
+  boards' env files. Measured on the bench: 0% loss both ways, 0.5 ms Alta→Pi; the Alta's IMU
+  stream is 80-byte frames at 50 Hz over eth0.
+- The secret scanner reads a credential-shaped name next to a chosen-looking literal, in comments
+  too, and a pull request is judged by the base branch's scanner and allow list. The Alta panel's
+  fetch same-origin mode option tripped it (a browser enum value beside a credential-shaped name):
+  excused in `spec/secret_scan_allow.txt` by digest in its own change, since an entry cannot
+  excuse the pull request that introduces it. Test fixtures use placeholders instead
+  (`bench_passphrase`). docs/secret-scanning.md.
+
+## 2026-12-07 - WP9: one Hailo owner, the VLA over the camera socket, the Thor routes
+
+- The Pi's module identifies as HAILO8L (HM21LB1C2LAE, firmware 4.24.0): the name is Hailo-8L
+  everywhere, `spec/hardware.yaml` included, and `hailo_compile.sh --hw-arch` defaults to
+  `hailo8l`.
+- The camera service is the Hailo's only owner: the detector and the VLA share one scheduled
+  VDevice (`HailoDevice` slots; measured on the Pi, RESULTS.md); the backend sends tensors over
+  the camera socket (`load_vla`, `infer_vla`) and reads the detector with `get_detections`.
+- `VLAModelConfig` maps the student's tensors to the HEF's `<network>/<layer>` vstreams (sidecar
+  `lawnberry-vla/1`); an unmapped output raises; image inputs go NHWC.
+- The three range slots carry the front ToF (cm, 500 without a reading); a frame missing the IMU,
+  the GNSS position or the image is not inferred and is counted ("IMU not reading"), so the AI
+  loop never fights the IMU-loss safe state with a made-up IMU.
+- `/api/v2/ai/enable` and `/disable` start and stop AI navigation (the refusal reason comes back);
+  `GET /api/v2/thor/link` and `/thor/uploads`; the uploader starts with the backend when
+  `THOR_UPLOAD_ENABLED=1`; `rtk_max_correction_age_s` is read again when limits.yaml changes.
+- Hailo detections reach the Thor uplink only through a measured camera geometry
+  (`detections` in `config/thor_link.yaml`, null until measured). Removed: the placeholder AI
+  dataset list and export job, `services/ai_service.py`, `ControlMode.AI_ASSISTED`.
+- The Pi ran a hand-edited login: `/api/v2/auth/login` and `/api/v1/auth/login` accepted the
+  literal pair admin/admin (mapping it to the operator credential). Landed as
+  `complete/wp0-auth-login`: the admin username now pairs with the operator credential only,
+  any other username is rejected, and the contract test that pinned admin/admin was updated.
+  The simulation shortcut (any non-empty credential) hides this, so the new integration test
+  verifies against one known passphrase with simulation off.
+- RTK base status is now a read-only backend route: `GET /api/v2/rtk/base` probes the base
+  stream named by `RTK_BASE_ADDR`/`RTK_BASE_PORT` (default 5017) once per 5 s and reports
+  `{configured, address, port, reachable, rtcm_age_s, message_types}`. It counts only
+  CRC-24Q-valid RTCM3 frames and decodes their 12-bit message numbers, so the dashboard can
+  show 1005/1006 and the MSM types without parsing the stream itself; a refused or silent
+  connection is a report (`reachable: false`), never a 500. The base host/role statements in
+  `docs/rtk-base-station.md` and section 5 of `docs/rtk-base-station-lc29h-bs.md` now name the
+  Orange Pi 4 Pro with the CP2102N by-id LC29H(BS) port, the Pi 5 as rover and `tcp://<base>:5017`
+  as the stream. Not measured against a live base.
+## 2026-12-07 - netpanel (the Orange Pi's network and RTK-base panel) enters the repository
+
+- `panels/netpanel/` now holds the panel that runs on the Orange Pi 4 Pro at `:1337`: the package
+  taken from `/home/kp/netpanel` on the board, its `tests/` (with the board's `hostapd_cli_s1g`,
+  `iw`, Morse and LC29H(BS) fixtures) and its static frontend, plus a README with the install path
+  (`/opt/netpanel`), state directory (`/etc/netpanel`), the `passwd` command and its three units.
+  `panels/netpanel/ruff.toml` sets this directory's lint policy (Python 3.10, 120 columns, no
+  `ruff format`), and the suite runs in CI as one step of `sim-tests.yml`:
+  `python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel` (149 tests); a
+  `tests/__init__.py` puts the tests directory on `sys.path` so their `from fakes import ...`
+  style keeps working from the repository root. Style-only changes to the copied sources: `zip()`
+  calls name `strict=`, `typing.Callable`/`Sequence` come from `collections.abc`, and fifteen lines
+  over 120 columns were wrapped.
+
+- 2026-12-07, cameras and detectors (owner): the USB stereo camera feeds the Hailo-8L; the Pi
+  Camera v2 feeds the Alta's NPU; the two run different models (YOLO26s on the Hailo,
+  SSDLite MobileDet on the Alta). camera-stream.service now opens the stereo camera too and runs
+  the detector on its left eye; the CSI frames are no longer run through the Hailo. The backend
+  reads the stereo camera over the camera socket (`stereo_status`, `get_stereo_frame`) instead of
+  opening /dev/video0, which it held until now. On the Pi: 27.7 analyses/s, 22-23 ms per
+  inference, CSI streaming alongside; capture overlapped with inference took it from 16.3/s.
+- Constitution 8.0.0 (2026-12-07): a MUST was withdrawn (press-and-hold engine start), so the bump
+  is major. R4 makes the starter manual-key only, R19 makes the INA3221 charging voltage the
+  engine-running mark (unknown until measured), R13 the battery thresholds, R14/R23 the kill relay
+  and pins, R20 the direct Ethernet link, R18 keeps AI advisory and says a missing detector is
+  reported as absent. Nothing is proven on the mower; the acceptance rows still need the machine.
+- Runbooks (docs/runbooks/): bench bring-up, the direct link, the IMU stream, deploying a build,
+  recovery. Written from what failed on the bench, with the real messages: `install -d` resets
+  /etc/lawnberry to 0750 and the IMU unit then dies on `Permission denied: imu.json` (the
+  directory needs o+x); `netplan apply` bounces Wi-Fi and HaLow, so it is forbidden; the link key
+  moves between boards over ssh and is never printed or retyped.
+## 2026-12-07 - HaLow monitor: the probe is bound to the radio (WP10.2, WP11 part)
+
+- The access point is the Orange Pi 4 Pro (`orangepi4pro-halow0`); the Pi 5 and the Alta are
+  stations with house-LAN leases through NetPanel's relay, and both also have Wi-Fi on that LAN
+  with a lower metric. `ip route get 192.168.1.61` on the Pi 5 says `dev wlan0` while
+  `ping -I halow0` answers 3 of 3 at 4-5 ms, so the old route rule called a healthy radio
+  `degraded`. Decision (docs/halow-topology.md): the probe is bound to the HaLow interface,
+  `route_dev` is reported as information only; up = associated (to the expected SSID when set)
+  and the bound probe answered, degraded = associated but unanswered or on another SSID, down = not
+  associated. Recovery ladder and observe-only default unchanged.
+- New fields `ssid`, `bssid`, `expected_ssid` (`HALOW_EXPECTED_SSID`), `on_expected_ap`,
+  `route_dev` in the link status, the controllers report, the contract document and the
+  dashboard. `HALOW_PEER_ADDR` has no default any more: unset means "peer not configured" and
+  nothing is probed (the retired Pi Zero's 10.41.254.1 was being probed by default).
+  `POST /api/v2/halow/link/check` runs one read-only check; the panel's "Check now" calls it.
+- Tests replay real command output recorded on the Pi 5, the Alta and the Orange Pi
+  (`tests/fixtures/halow/`, named in `tests/unit/_halow_recordings.py`). The deployed Pi 5
+  backend unit has no CAP_NET_RAW, so its probe cannot run there until the repository unit is
+  deployed; the monitor then reports `unknown` with the reason, not `down`.
+- The Alta's NPU runs: it is a VeriSilicon VIPNano-QI (etnaviv: GC8000 rev 7120). A first
+  check looked for a Rockchip rknpu driver and wrongly concluded it could not. A hand-built
+  overlay enables `npu@ff100000`, in-tree `etnaviv` binds it (`/dev/dri/renderD129`), and
+  Mesa's Teflon delegate (Debian bookworm-backports, in a bookworm root at
+  `/opt/lawnberry-npu/rootfs`) runs SSDLite MobileDet at 30 ms p50 against 209 ms on the CPU.
+  `alta_npu/` is the production detector: the Pi's camera frame over the link at 5 Hz, the
+  LBDT v1 datagram the Pi's receiver reads, a notify-type unit with a watchdog, and a status
+  file. The graph compiles at load (about 63 s), so READY comes after it. Advisory only.
+- 2026-12-07 WP4, the Pi's side of the Alta NPU detector: `GET /api/v2/camera/npu-frame` serves the
+  latest frame as a square JPEG stamped with the Pi's monotonic clock (`X-Frame-Mono-Ms`), to the
+  Alta and the loopback only; `services/peer_detector_service.py` receives the Alta's LBDT v1
+  datagrams on 10.73.56.1:47802 with the IMU stream's rules (peer address, exact length, MAC, boot
+  id sessions, RFC 1982 sequence) and ages each set on the Pi's clock from that echo, so the boards
+  need no clock sync; `GET /api/v2/ai/detectors` lists the Hailo and the Alta NPU, each saying why
+  it is offline; `telemetry.detections` carries the Alta's entry at 5 Hz. Advisory: no safety,
+  gate or navigation code reads it (owner ruling still open). The frame route needed its own
+  rate-limit allowance: under the global 2/s, burst 20, the Alta's 5 Hz would be refused within
+  about 7 s (a test registers the production limits to hold this). docs/alta-npu-detections.md.
+- 2026-12-07 WP4/WP9 swap (as agreed with WP9): #45 merged the one Hailo owner, so
+  `GET /api/v2/ai/detectors` now takes its `hailo` block from `services/hailo_detections.py`
+  (`await hailo_detector_entry()`: state, model, the newest analysed frame with its age and size,
+  and its boxes in that frame's pixels, `detections_error` when none was analysed) instead of the
+  interim `_hailo_detector()` this branch carried. The two route tests now pin that shape. The
+  `alta_npu` block and `telemetry.detections` are unchanged.
+
+## 2026-12-07 - WP3: the controller heartbeat over the Ethernet link, and the Alta's latch in /var/lib
+
+- The Pi's backend and the Alta's `controller_agent` now exchange the heartbeat over the direct link
+  (`10.73.56.1` and `10.73.56.2`, UDP 47800, transport `ethernet`); the Pi is configured by
+  environment (`/apps/lawnberry-pi/.env`), the Alta by `/etc/lawnberry/controller-agent.json` and the
+  key in `/etc/lawnberry/link.env`. Observe-only as before: `outputs.py` and `authority` unchanged.
+- The agent kept `fault-latch.json` in its `RuntimeDirectory`, which systemd empties on every stop,
+  so its latch never survived a restart. `AgentConfig` gained `state_dir` (default
+  `/var/lib/lawnberry-controller-agent`, the unit's new `StateDirectory=`); `status_dir` keeps the
+  status file and the re-arm files. The daemon refuses to start (exit 2) without a writable
+  `state_dir`. Tests: the latch is restored after the run directory is emptied, the defaults equal
+  the unit's directories, the refusal.
+- Measured on the bench (RESULTS.md, "WP3"): peer `ok` for 5 minutes with the age at most 294 ms;
+  a stopped agent is reported `lost` and latched 404 to 735 ms after the command; the latch survives
+  a backend restart and is cleared only by a re-arm on each side.
+- Found: a restart of the Pi's backend latches both controllers (the Alta sees a lost Pi), so both
+  sides need a re-arm after every deploy; and systemd's `EnvironmentFile=` keeps a trailing
+  `# comment` in the value, so the setup document's `.env` example (inline comments) would have left
+  the link `not_configured`. The example now has comments on their own lines.
+## 2026-12-07 - pi5panel (WP6, in progress)
+
+- `panels/pi5panel/`: the Pi 5 panel (standard library, scrypt admin password, setup code,
+  `_guarded` confirm pattern, background jobs with rollback) with Overview, Network, HaLow, Alta
+  link, GPS/RTK, IMU, Vision, Mower, Services, Devices and System tabs, and 375 unit tests on
+  fakes. Found by a captured fixture: `morse_cli channel` output is tab-indented and was not parsed.
+- HTTP tests (route table: every route needs a session; throttle; CSRF; guarded own-link), CLI
+  tests, `tests/devserver.py` (the real panel on fakes) and a Playwright smoke at 390/1365 px with
+  its own CI job. Found by the browser: the page loaded app.js as a classic script (blank page);
+  now `type="module"`. Vision shows a dark frame as brightness, not as an error.
+- WP7 (RTK base and rover): the rover's `rtk-corrections.service` now takes the project's own base
+  when `RTK_BASE_ADDR` is set in `/etc/default/rtk-ntrip` (raw RTCM3 from tcp://addr:5017) and the
+  NTRIP caster when it is empty, so the way back from the base is one empty value and a restart.
+  `install_services.sh --role rtk-base|rtk-rover` installs the RTK units and files (the default role
+  prints the same bytes as before); the base's `str2str.env` and `lan.nft` are installed once and
+  never replaced, because netpanel rewrites both from its stream settings. The repository's base
+  unit and tool had drifted from the Orange Pi's and now equal the board's. The base on the board
+  was found locked, verified and running, but its stream carries only empty MSM messages (no
+  satellite in any of them), which the new route and the old tests cannot see: the runbook
+  (docs/runbooks/rtk-base.md) checks the content before any cutover, and
+  `scripts/rtk_cutover_check.py` is the 300-epoch, 20-minute rule as a program. Measurements in
+  RESULTS.md. Lesson: a vitest `beforeEach(() => mock.mockReset())` returns the mock, which vitest
+  then calls as a cleanup hook after every test; use braces.
+
+- 2026-12-07, HaLow topology in the repository (WP11): the Orange Pi 4 Pro is the HaLow access
+  point (`orangepi4pro-halow0`, bridged into the house LAN), the Pi 5 and the Alta are its
+  stations, the Pi Zero access point is retired. The three boards' live HaLow files are now the
+  source of truth: `hardware/halow/orange-pi/ap/` (hostapd profile, `netpanel-ap@`, relay, bridge
+  NetworkManager rules, overlay), `systemd/halow-pi5/` (bring-up, the one-block wpa config,
+  networkd drop-ins, `halow-routing.pi5`) and `hardware/halow/alta-pi/` (`halow-client`,
+  `halow-watchdog`, `halow-overlay` for the WM1302 HAT; `install.sh` now builds that overlay). The
+  SAE passphrase is the placeholder `<redacted>` in every example file. `halow_station_check.sh` and
+  `halow_link_watch.sh` read the scan channel and the AP address from `/etc/default/halow-routing`
+  (the old 5520 MHz and 10.41.254.1 constants are gone; the watch pings bound to the HaLow
+  interface). `scripts/halow_txcap.sh` and its unit match the live 26 dBm, `HALOW_TX_DBM` version.
+  On the Pi 5 the stale `192.168.77.1/24` and `10.41.254.3/16` on `halow0` came from two networkd
+  drop-ins (wificommand and Pi Zero station files); they were backed up to
+  `~/lawnberry-backups/2026-12-07/` and replaced by `95-orangepi-station.conf`; `halow0` holds one
+  address and the AP lists both stations. Unit files in subdirectories of `systemd/` are not in the
+  installer's lists (the list check reads only the files directly in `systemd/`); the installer's
+  header says so and why.
+- 2026-12-07 WP8 items 5, 13, 14, 15 (`complete/wp8b-cadence-health`). R12 now covers every
+  RTK fix the gate admits (float too, where allowed): no correction age blocks autonomy with
+  "correction age unknown". The sim job runs on Python 3.11 and 3.12 (R2). `/health` reports a
+  sensor config/hardware.yaml does not declare as `not_fitted` and leaves it out of the level; a
+  GNSS whose driver cannot be imported is OFFLINE with the import error, never the old New York
+  placeholder position. Dead surface gone: `safety/interlock_validator.py`, the `/ws/control`
+  socket and its handshake (the UI never opened it), five skipped tests naming removed code, and
+  `/api/v1/status`'s constant 85.2 % battery (now the sensor manager's reading or null). Main's
+  sim job was red from R12 because the nav test rigs fed RTK_FIXED fixes with no age; those rigs
+  were fixed on #39 (a real RTK fix carries its correction age).
+## 2026-12-07 - pi5panel Vision tab: the stereo camera
+
+- The Vision tab gained a "USB stereo camera" panel: the camera service's state (streaming, failed
+  with its error, disabled, unknown), frame count and age, and a still of each eye refreshed every
+  2 s while the tab is open, with each frame's age and mean brightness. Panel routes
+  `GET /api/vision/stereo` and `GET /api/vision/stereo/frame?eye=left|right` proxy the backend's
+  `/api/v2/camera/stereo/status` and `/frame` (contract: status JSON or `{status: unavailable}`;
+  JPEG with `X-Frame-Age-S` and `X-Frame-Id`, 503 plus a reason when stale or failed). A backend
+  without the routes (404) shows "stereo route not available on this backend".
+- Brightness is measured in the panel without an image library: `pi5panel/jpegstats.py` averages
+  the luma DC coefficients of a baseline JPEG (the Huffman stream is walked, nothing is
+  dequantised or transformed; about 100 ms for a 1280x960 frame, measured once per frame id).
+  Checked against Pillow's full decode on 4:4:4, 4:2:2, 4:2:0, grey, restart-interval and
+  odd-size files (within 0.3 of 255, 2 for a partial edge block); a progressive file reports its
+  size and no brightness. A fresh dark frame is called "a dark scene reads near 0: not a camera
+  fault".
+- `Backend.get_image` is the byte-level twin of `get` (cached, the backend's `reason`/`detail` in
+  the error). Tests on fakes for every route and state, and the Playwright smoke gained the dark,
+  failed, disabled, route-missing and refused-frame states (extra development servers). Not
+  deployed: the Pi's backend has no stereo routes until the WP12 deploy.
+## 2026-12-07 - Runbooks for acceptance, the HaLow range, the prints and the field (WP12.4)
+
+- Four pages in docs/runbooks/: safety acceptance (the twelve sections as a procedure, ladder
+  stage and blank rows per item, R25/R26 as the only thresholds), the HaLow range test, printing
+  and fitting the mounts, and the supervised field trials (R25-R30). Every route cited was
+  checked against the app's real route table, every link and repo path against the tree.
+- The HaLow sweep harness (`halow-distance-sweep.sh`) hard-codes the retired AP1 (`10.41.254.1`,
+  `wlh0`, `/var/run/hostapd_s1g`), so the range page gives the same readings with the Orange Pi's
+  names (`halow0`, `/run/netpanel/hostapd`) and keeps the harness's CSV columns. The station's
+  route says `wlan0` on a healthy radio, so throughput is believed only when the `halow0` byte
+  counters moved by the payload.
+- The dashboard's `completion_percentage` is waypoints reached over waypoints planned, not mowed
+  area, so R27's 97 % needs its own measurement; the page says so and asks the owner to accept
+  the method before the run. `scripts/rtk_diagnostics_watch.py` and `scripts/hil_probe.py` default
+  to port 8000; the backend listens on 8081.
+- Fixed in passing: the field protocol's port (8000 to 8081), Test 1's API stop route
+  (`emergency-stop`, not `emergency_stop`) and Test 4's pass line (R27's 97 %); readiness
+  section 3 no longer claims 401s that do not exist while `OPERATOR_AUTH_REQUIRED=0`, says
+  admin/admin is no longer a login, and section 9 names the Tractor page instead of a control view.
+## 2026-12-07 - the stereo camera in the dashboard (StereoFeedBackend)
+
+- Cause of "the stereo camera is not showing up in the web interface": no route served it. The
+  camera service has owned the stereo camera since #46 and answers `stereo_status` and
+  `get_stereo_frame` on its socket; the backend and the dashboard only ever used the Pi Camera v2.
+- Backend: `GET /api/v2/camera/stereo/{status,frame,stream.mjpeg}` (`api/routers/camera.py`),
+  `camera_ipc_client.get_stereo_jpegs` (the JPEGs as bytes, no decode and re-encode) and a
+  `CameraServiceUnavailable` for an absent socket. The stream refuses with 503 and the reason
+  before it starts when the camera is not delivering, backs off 0.5 to 2 s and ends after 30 s
+  without a frame once running, composes `both` server-side at half size, and keeps at most 4
+  streams. Rate limits: status and frame like the other camera polls; the stream 2/s burst 10, not
+  exempt like the CSI stream.
+- Dashboard: `StereoCameraCard` and `useStereoFeed` on the Tractor page, next to the Pi Camera v2
+  card (now labelled: stereo = the Hailo detector's camera, Pi Camera v2 = the Alta NPU detector's).
+  The picture is withdrawn when frames stop; brightness is measured in the browser on the displayed
+  frame; a dark frame is "Dark scene", not a fault. The Playwright mock answers the new routes.
+- 2026-12-07 WP8 R7/R9/R11 (branch complete/wp8c-nav-rulings). R7: `NavigationService.return_home`
+  now drives its planned legs through `drive_caller_leg` (blade off, source `return_home`) in a
+  task of its own; every mission gate refuses or ends it with a reason (`MissionRefused` before
+  anything moves, `return_home_stop_reason` after), `MissionService.driver()` counts it as the
+  driver, and the autonomy stop ends it. Before, it only planned a path and nothing drove it.
+  R9: with `apply_to_manual: true` the obstacle hold handler hands a command already in force to
+  `TractorControlService.hold_command_in_force`, which drops the blade and puts the levers at
+  neutral when the limiter claims its source; `interlock_reason` names the hold, no E-stop.
+  R11: the PCA9685 read-back reports the power-on registers as a brown-out (`PCA9685ResetError`);
+  the actuation self-check latches the E-stop, runs the chip set-up again on the writer thread
+  (`reinitialize`) and writes the safe outputs; the latch stays until an operator clears and
+  authorises. Tests on the rig5 plant, the real guard and tractor, and a datasheet register file
+  (`tests/unit/pca9685_chip.py`). docs/tractor-platform.md, docs/heading-and-fix-rules.md.
+
+## 2026-12-07 - WP10: the operator dashboard says what the backend now does
+
+- GPS policy (Settings): it is the mission fix gate's accuracy limit and hold before a pause, used
+  only once it is saved and on (`nav/fix_limits.py` needs `updated_at`), else `config/limits.yaml`
+  applies; the tab's badge says which, and `_GPS_DETAIL` names both readers. The e2e mock now
+  mirrors the 2 m cap and the backend's effect sentence.
+- /ai has a Thor card (WP9's `/api/v2/thor/link` and `/uploads`): off, config error, not running,
+  safe hold and its reason in words, the geofence against the saved map, the upload queue.
+- Cleanup: `test:ui`, the scaffold spec and the dead Playwright `testIgnore` are gone; a `Window`
+  augmentation types `__TopProgress`, and the unit-system reader walks `unknown` without `any`.
+- docs/operator-dashboard.md: a taught path runs from Planning, E-stop latches and clears are
+  audit rows, the GPS policy row and the AI datasets are gone.
+- IMU source card on /telemetry (`/api/v2/sensors/imu/status`): real, simulated or no reading, where
+  it is read (the Alta's Sense HAT over Ethernet when the stream block is there), the driver's age,
+  its reason and the sender's counters. A backend before #29 answers none of source, detail or
+  stream: the card says "Not reported" and shows no age (its constant 0.0 is not one).
+- Detectors card on /ai (`/api/v2/ai/detectors`, topic `telemetry.detections` for the Alta entry):
+  names each detector's camera and model, and shows offline, never reported, stale and zero
+  detections as the backend reports them. The backend reports no frame brightness, so a black
+  frame at night reads as "no detections", not as healthy or broken.
+- The HaLow panel fields and Check now
+  are in #42; the Pi's `.env` now has HALOW_PEER_ADDR and HALOW_EXPECTED_SSID (backup
+  `.env.bak-20261207-wp10`), effective at the next backend restart.
+
+## 2026-12-07 - Operator attestation gate (R17, WP8 item 12)
+
+- What: blade-on and every autonomous start (mission start and resume, the AI loop, caller legs,
+  so the Thor plan follower) now need the operator's attestation of the owner's D-05 sentence
+  with clear distance N from `config/limits.yaml` `attestation_clear_distance_m` (null: the owner
+  has not given N, so nothing can be attested and both stay refused). New
+  `services/tractor_attestation.py`, the `attested` gate, `GET/POST /api/v2/tractor/attest`, audit
+  rows for every attestation and every use, and an "Attest area clear" dialog on Manual Control.
+- Why: ruling R17. One attestation is one use; the use that takes it holds it while it lasts (the
+  blade while engaged, a run until it ends), so a mission can still engage its blade; void on an
+  E-stop, any loss of authorisation, or 60 s unused.
+- Armed by the lifespan (`arm_attestation`); a rig that never arms it (unit tests) reads the gate
+  inactive, as with the blade permit. If arming raised, the lifespan's tractor block fails closed
+  (E-stop, self-check required): `tests/integration/test_attestation_lifespan.py` proves both.
+- Open: the owner's N; a multi-leg caller passes `run_alive` to `drive_caller_leg` so one
+  attestation covers its run (R7 return-home: `run_alive=self.returning_home`).
+## 2026-12-07 - two tests that failed by the clock
+
+- `test_camera_stereo_feed.py::test_a_camera_that_stops_delivering_is_released_and_reopened` failed once in CI
+  (run 47840105536, a docs-only head): it waited up to 5 s to *see* the state `failed`, which the reopened
+  camera overwrites with `active` on its first frame. It now reads the state and reason at the release itself.
+- `test_caching.py::test_last_modified_and_if_modified_since_on_settings` failed once (run 47840475372,
+  200 instead of 304) and was right: with no saved profile `/api/v2/settings/system` answered `Last-Modified:
+  now`, so a conditional request across a second boundary never got a 304. An unsaved profile now dates from
+  process start (`_UNSAVED_PROFILE_SINCE`); a new test moves the clock and fails on the old code.
+
+- The Sense HAT moved to the Alta and the Pi now reads it over the Ethernet link:
+  `alta_imu/` owns the chip (sampler moved out of the panel, a copy of the backend's
+  TiltFilter with a parity test, a 50 Hz authenticated datagram, an HTTP-over-Unix-socket
+  API), `panels/altapanel/` asks it over `/run/lawnberry-imu/api.sock`, and the Pi's
+  `BNO085Driver` gained `transport: remote-udp`. The panel's JSON writer now refuses
+  non-finite floats (`allow_nan=False`) and its IMU tab says "data unavailable" instead
+  of rendering nothing; the earlier NaN hypothesis did not reproduce on a fresh instance.
+  An IMU that stops reading revokes and stops without latching the E-stop (R29), and the
+  new `imu_reading` gate keeps blade, motion, throttle and authorise refused until it
+  returns. The Sense HAT's four Pi pins, and the conflicts that listed them, are gone.
+- WP2e proven on the bench: the Pi reads the Alta's Sense HAT over the direct link (`source: real`,
+  age 19 ms), and with the Alta's unit stopped it reads `unavailable` with "no datagram from the
+  Alta IMU node" instead of a stale sample at age 0. `heading_reference` changes with the sender's
+  boot id, so a restart is a new heading session.
+- The IMU status endpoint used to answer `last_read_age_s: 0.0, running: true` no matter what; it
+  now reports the driver's own account. Found because the loss test showed age 0.0 with no reading.
+- A capture folder is evidence, not configuration: secrets redacted, no coordinates, files kept
+  verbatim (ruff excludes verification_artifacts). docs/device-captures.md says what each board's
+  capture holds and how to read one before touching a board.
+- R13 landed: 12.0 V low / 11.5 V critical with a 10 s sustain, and the trigger manager finally
+  has a live caller (`safety/live_triggers.py`, sampled by the obstacle monitor's cycle). A start
+  now refuses on a low-battery interlock and on rain/wind past the planning advice; the advice
+  reads rain and wind only when a source supplies them, and no source does yet. The uncalled
+  `NavigationService.start_autonomous_navigation` and its two tests are gone (impact: no callers).
+- R4/R19: the starter is gone — no relay, no crank endpoints, no keepalive, no crank state, no
+  `tractor_starter.py`, no `StarterHold.vue`/`useHoldToCrank.ts`. Software cannot crank; a person
+  starts the engine with the key. `engine_running` is judged from the INA3221 charging voltage
+  (`engine_running_voltage`/`engine_running_sustain_s`, both null until measured, which refuses
+  blade-on and missions with "not calibrated"). R23/R14 added the engine-kill relay (GPIO 20,
+  energise-to-run, dropped on every stop) and assigned the PTO pin 26; `enabled` stays false.
+  The client's "start" interlock category and its two rows went with the crank. Constitution
+  amendment is WP12's (one amendment covers every changed MUST).
+
+## 2026-12-07 - rtk-base: the receiver's serial device is one setting (`RTK_BASE_RECEIVER`)
+
+`rtk-base.service` and `rtk-base-configure` hard-coded the CP2102N by-id path. The Pi Zero 2 W
+carries the LC29H(BS) on the header UART `/dev/ttyS0` (HAT jumpers in position B), so the device is
+now `RTK_BASE_RECEIVER` in `/etc/rtk-base/receiver.env` (installed once and never replaced by
+`--role rtk-base`, default the CP2102N path so the Orange Pi is unchanged). The unit's wait, both
+`--verify-fixed` pre-starts and the `str2str` input (relative to `/dev/`) use it, the tool reads
+the same file for its `--port` default, and the udev rule restarts the base only when the setting
+is a by-id path. The fixed-position record stays bound to its `serial_path`; nothing can rewrite
+it. A receiver that does not verify (the carrier's L76K still live on the UART) fails the strict
+pre-start, so `str2str` never starts. Runbook and `docs/rtk-base-station-lc29h-bs.md` section 2
+updated (jumper B works when the header UART is free; the earlier "B returned only fb fc fe" was
+the L76K at 9600 baud read at 115200).
+- 2026-12-07 rtk-base follow-up: the GPIO25 hold that keeps the WM1302 carrier's L76K GPS in reset
+  belongs to the base role, not to the HaLow agent. `RTK_BASE_UART_HOLD_GPIO` in `receiver.env`
+  (empty by default) makes `--role rtk-base` write a `# >>> lawnberry rtk base` block with
+  `gpio=<n>=op,dh` in `/boot/firmware/config.txt` (once, `.bak-<date>` first, no other block
+  touched, shown by `--dry-run`, effective at boot), and `rtk-base.service` checks with
+  `pinctrl get` that the pin reads output-high and fails the start with a message otherwise; it
+  never drives the pin.
+
+- WP8.8 (R22): the Pi's I2C devices move to the software bus `/dev/i2c-3` on GPIO22 (SDA) and
+  GPIO23 (SCL): `pca9685.bus`, the ToF pair, INA3221 and BME280 are on bus 3, and the ToF XSHUT
+  lines are GPIO17/GPIO27 (commented in `config/hardware.yaml` until fitted). The registry now
+  declares each bus by its `dtoverlay=i2c-gpio` line (`pins.i2c_buses`), lists devices per bus,
+  and the pin checker ties the line's pins to `pins.gpio_used` rows and compares every device in
+  `config/hardware.yaml` against the registry. Why code changed too: Blinka's
+  `busio.I2C(board.SCL, board.SDA)` can only open I2C1, so the VL53L0X driver now opens the
+  configured bus by number; the BME280's bus/address and the ToF bus used to be ignored. The
+  `servo_bus` gate names the configured bus and also reports a board that does not answer on a
+  bus that exists. The overlay line is NOT in the Pi's config.txt (WP12 applies it).
+
+## 2026-12-07 - `v3.0.0-rc1` on the Pi 5, and the deploy runbook says what a deploy replaces
+
+- `docs/runbooks/deploy.md` claimed `config/` survives a deploy. It does not: five YAML files there are
+  tracked and `git checkout -f` replaces them (rc1 brought bus 3 and the relay pins that way). The runbook
+  now lists what is replaced, has the config diff as a pre-deploy step, the frontend build, the unit
+  comparison (`--destdir`), the panel sync, the checks that were run and a complete undo.
+- A full `install_services.sh` run enables every unit in its list; on this Pi `lawnberry-health` is disabled
+  and the backup, certificate and remote-access units were never installed. Only the backend/frontend pair
+  was installed for rc1. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
+
+## 2026-12-07 - the Alta detector gate and the Pi Zero, as measured
+
+- WP4.5: five of the six gate rows are met (5 Hz for 30 minutes, no error or restart, IMU age 0.081 s at most,
+  44.4 C, p95 43.7 ms). The manual person check is open because the Pi Camera v2 image is black, so
+  `lawnberry-npu` stays disabled at boot.
+- The Pi Zero stopped answering after a reboot with `speed=4000000` on the HaLow overlay line; the uplink had
+  been bound to the built-in radio earlier, which removed the USB dongle as a second way in. Do not bind the
+  only uplink profile to one radio on a board with no console; add a second profile for the other radio instead.
+- Evidence for both is in `plan/2026-12-04-completion/RESULTS.md`.
+## 2026-12-07 - the VLA config's unused stereo input size is removed
+
+- `VLAModelConfig.stereo_input_size` was read nowhere: the model's only image input is built from
+  `frame.pi_camera_rgb` at `rgb_input_size`. Which camera should feed the model (the owner gave the USB
+  stereo camera to the Hailo detector and the Pi Camera v2 to the Alta NPU) is an open owner decision;
+  nothing changes until a model is trained.
+
+## 2026-12-07 - records: constitution 8.1.0, STATUS, AGENTS.md, CLAUDE.md
+
+- Constitution 8.1.0 (minor): the IMU-loss rule (#29, R29) is a new MUST; the Pi-Alta link (R20) and the
+  IMU host are written into Principle VI; the actuator set is four plus the kill relay (R4/R14); "Open gaps"
+  is a list from the code. Both copies (`.specify/memory/constitution.md`, `docs/constitution.md`) move
+  together. 8.0.0's report named a Principle VIII transport edit and a peer-failsafe row that the body never
+  received; they are in the text now. What the code does on IMU loss was read from
+  `tractor_safety_monitor.py`, `tractor_gates.py` and `tractor_stop.py`, not from the PR text.
+- Found while reading: the stop paths drop `engine_kill` including on an E-stop, and nothing ever energises
+  it; R13's "each sustained 10 s" is implemented for 11.5 V only. Both are recorded as open, not changed.
+- `plan/2026-12-04-completion/STATUS.md` is rewritten for today: merged PRs by work package, the device
+  state from the lead's brief, deployed against not deployed, the owner items (the plan's list verbatim,
+  then the bench items), and each old row either kept or dropped with the ruling that settled it.
+- `AGENTS.md` guidelines re-derived from `main` (the old text described RoboHAT, `/control/drive` and
+  `blade_service`); `CLAUDE.md` corrected where `main` differs (starter, `type-check`, Python 3.12,
+  controllers.yaml, `-sensors` unit). The GitNexus and PLUR blocks are untouched.
+
+## 2026-12-07 - the final tag
+
+- `v3.0.0` cut on `1681f3ef` and deployed to the Pi 5: checkout, restart, health 200, UI 200,
+  stereo camera active. Nothing was rebuilt: no frontend, systemd or panel file changed between
+  `v3.0.0-rc1` and the tag. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
+## 2026-12-07 - the Pi 5's software I2C bus is on
+
+- The overlay line of R22 is in the Pi 5's `config.txt` in its own block and one reboot proved
+  `/dev/i2c-3` with an empty scan. The devices still need wiring; the gate now names the board,
+  not the bus, once the platform is enabled. Evidence in `plan/2026-12-04-completion/RESULTS.md`.
+
+
+## 2026-12-07 - owner-selected camera and device boot decisions
+
+- The owner selected the USB stereo camera's left eye for VLA image input; the Pi Camera v2
+  remains the Alta NPU detector feed. The VLA preprocessing and input checks now use
+  `MowerDataFrame.stereo_left`.
+- The owner explicitly chose to enable `lawnberry-npu` at boot despite the unverified manual
+  person-in-view check. It is enabled and active; this is not evidence that the black camera
+  image detects a person.
+- The owner selected all three Pi 5 services (backup, certificate renewal and remote access);
+  their timers/service are enabled and active.
+- The owner chose the Pi Zero 2 W as the permanent Orange Pi replacement and chose to carry
+  over the Orange Pi's saved RTK position. The Zero's radio still fails to create `halow0`;
+  the AP and RTK base are inactive, so combined operation is not verified.
+- After boot enablement, the Alta detector remained running on Teflon at 5 Hz; a direct Alta-to-Pi
+  npu-frame fetch returned 200 in 33 ms. Its status still carries a previous timeout string, so
+  this single successful probe does not certify uninterrupted feed health.
+
+## 2026-12-08 - WP4.5 continuity measured; the Zero's 10 MHz boot ends the software levers
+
+- Wilcoxon Alta `lawnberry-npu`: ActiveEnterTimestamp 2026-12-07 16:33:46 UTC, NRestarts=0, 23.8 h later -
+  the 30-minute gate's continuity is measured, not inferred. Read through the Pi over the direct link
+  (`10.73.56.2`); the Alta's WiFi stick refuses SSH from Thor.
+- Pi Zero HaLow at 10 MHz (plus inter-block delay 250 and the 90 s hold): same first-data-block
+  `cmd53_write ... ret:-71` as every other clock. All software levers are spent; the card or carrier is
+  the suspect. RTK on jumper A is solved separately.
+- Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
+
+
+## 2026-12-08 17:55 UTC - v3.0.1 deployed to the Pi 5
+
+- Tag v3.0.1 = ffa1c672, push CI green (waited on sim-tests). Pi at v3.0.1, clean tree, backend
+  restarted only. IMU real age 0.012 s, stereo active, both detectors online (alta_npu delegate npu).
+- sensors:critical is pre-existing (tof + power declared on bus 3 but boards not wired; environmental
+  not_fitted). health.py unchanged v3.0.0..v3.0.1, so not a regression. Flagged the
+  critical-vs-not_fitted inconsistency for declared-but-unreachable sensors as an owner decision.
+
+## 2026-12-08 18:21 UTC - the Heltec card works; the Pi Zero is the HaLow AP
+
+- Heltec HT-HC01P V2 on the Seeed WM1302 carrier probes and `halow0` comes up as an AP (the Seeed
+  card never did at any clock). 8 MHz BW, channel 28/916 MHz, Page write fail 0.
+- Both mower boards reconnected as stations: Pi 5 (26:bd:ed:01:2b:d6) connected to the Zero AP;
+  Alta (a8:dd:9f:4d:c6:17) associated. The Zero replaced the Orange Pi as mesh AP.
+- Caveat: still on the Quectel BCF (bcf_fgh100mhaamd.bin); Heltec wants bcf_mf08551.bin (absent).
+  TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
+
+
+## 2026-12-12 19:00 UTC - Detector trainer: resume, receipts and recipe checks
+
+Landed the resumable/gated trainer the GPU worker actually runs (`workshop/train_detector.py`),
+re-cut onto `main` from the superseded `feat/halow-reconnect-resilience` branch (PR #75, which also
+carried a HaLow half that `main` already has in newer form):
+
+- **Trainer:** `resume_checkpoint`, `write_receipt`, `staged_digest`, `recipe_mismatch`,
+  `results_epochs`, plus the `--resume/--patience/--compile/--workers/--fraction/--cache` flags that
+  `run_variants.py` passes. `evaluate_gate`, `stage_dataset`, `per_class_metrics` and `write_yaml`
+  are byte-identical to `main`, so this is additive rather than a competing implementation.
+- **Hash invariant:** the file stays byte-identical to the worker-pinned revision
+  (`sha256 8c29186a…`); the no-reformat rule matters because the trainer validates its own recipe on
+  resume and would reject a rewritten checkpoint with `recipe_mismatch`.
+- **Tests:** new `tests/unit/test_train_detector_resume.py`; `gate`/`metrics` extended. The resume
+  test originally imported torch, which CI's sim environment lacks — replaced with a `sys.modules`
+  stub so both write and read paths run without the wheel, while the checkpoint file still exists on
+  disk for the trainer's `is_file()` guard.
+- **Docs:** `docs/code_structure_overview.md` regenerated via `scripts/sync_code_structure.py --fix`
+  (the `drift-check` job requires the generated interface list to follow the source).
+
+Research context: this trainer produced the yard3 comparison arms A (`a_full`) and B (`b_full`);
+neither was promoted. The frozen baseline `yolo26s_yard2_final` remains the deployed detector, no
+HEF was compiled, and the evidence is archived under
+`/home/kp/lawnberry-data/experiments/yard3_full_evidence/`.
+
+## 2026-12-12 - the stereo card opens on a depth view; the camera's picture controls are set on every open
+
+- Report: the bottom camera card showed live stereo video that looked grainy and black and white, and
+  should show depth. Both are addressed in the Tractor page's `StereoCameraCard`.
+- **The grain was not a decode defect.** The camera offers only `MJPG` (`v4l2-ctl --list-formats-ext`),
+  OpenCV decodes it to BGR, nothing on the stereo path converts to grey, and the eyes are split at the
+  exact middle. The sensor is colour (frames from the Pi hold strongly red pixels). What the Pi's
+  camera held on 2026-12-12, read-only with `v4l2-ctl --list-ctrls`: gain 8 (max, default 1), gamma
+  300 (max, default 100), sharpness 50 (default 2), contrast 48 (default 0), manual exposure 60. A UVC
+  camera keeps its controls until it loses power and `StereoCameraDriver` never wrote any, so the
+  picture was whatever an earlier session left.
+- Those values are exactly what the Pi's uncommitted picture-control code (not on any branch; 866
+  added lines in `camera.py`, `camera_ipc_client.py`, `camera_stream_service.py`, `camera_stream.py`,
+  `main.py`, `rate_limiting.py` on top of ffa1c672) writes from `data/camera_picture.json`
+  (`gain: 1.0`, `gamma: 1.0` map to the V4L2 maxima through `usb_control_values`) after every open
+  (`camera_stream_service.py:1900` there). The model's own defaults for both are 0.0, so the extremes
+  were set by hand. That code runs after the driver's baseline and wins: reset those two values when
+  deploying (see the deploy note in the PR), or the grain returns.
+- Fix: `camera.stereo.controls` in `config/hardware.yaml` is the baseline (the camera's declared
+  defaults, automatic exposure). `StereoCameraDriver.apply_controls` writes it with `VIDIOC_S_CTRL` on
+  a second descriptor inside the camera service (control ioctls only; the camera still streams from
+  one owner), reads each back, and reports `applied`/`failed` in `stereo_status.controls`.
+- Depth view: `services/stereo_depth.py` (StereoSGBM on the eyes shrunk to 480 px, 48 disparities,
+  flat spots blanked, fixed far-to-near colour ramp, unmatched black). The camera service computes it
+  only when asked (`get_stereo_depth`), at most 5 maps/s for all viewers, on its own worker. The
+  router serves it as `eye=depth` on `/stereo/frame` and `/stereo/stream.mjpeg`; the card defaults to
+  Depth, offers Left/Right/Both, shows a key and says it is relative, and a hidden tab closes the
+  stream. There is no calibration in the repository, so the eyes are unrectified and the map is in
+  pixels of disparity, never metres (`docs/stereo-depth.md`).
+- Simulation: `SIM_MODE=1` generates a pair with real parallax (ground 4.5 px, box 13.5 px at the
+  working size); tests measure it back through the matcher.
+- Not verified on the hardware: the picture after the baseline is written (the Pi was inspected
+  read-only), the Pi 5's cost per depth map (15-38 ms measured on the Thor host with a real Pi pair),
+  and how the depth map looks outdoors. The Pi 5 panel's Vision tab still shows the two eye stills.
+
+## 2026-12-13 - the Pi's picture-control code is in git; the USB mapping is neutral at 0.0; the panel shows depth
+
+- The Pi's uncommitted camera work is now in git, verbatim, on `pi5/camera-picture-snapshot`:
+  `4e9b9552` (six modified backend files + the untracked `backend/src/cli/camera_picture.py`, on
+  ffa1c672) and `710d503a` (the deployed `/opt/pi5panel` `server.py`, `sensors.py`,
+  `static/view-vision.js`). Every file's sha256 equals the Pi's (read-only ssh, 2026-12-13).
+  `fix/stereo-depth-pi5` is that snapshot plus the depth commit (cherry-picked as `b95aa2c9`; the
+  only conflict was the end of this journal) plus the commits below.
+- Defect found in the snapshot: the USB mapping was linear over (min, max), so 0.0 was the middle of
+  the range, not the camera's default (gain 4, gamma 200, sharpness 50, contrast 48 for a neutral
+  picture; the hand-set gain/gamma 1.0 in `camera_picture.json` meant gain 8 and gamma 300). It
+  ran after the hardware.yaml baseline and overrode it. `usb_control_values` is now piecewise
+  through the camera's `(min, default, max)` like the CSI side; the defaults come from
+  `StereoCameraDriver.control_ranges` (VIDIOC_QUERYCTRL), then `v4l2-ctl`, then the baseline.
+  Deploy `camera_picture.json` with every field 0.0. Tests: `tests/unit/test_camera_picture_usb_mapping.py`.
+- Pi 5 panel Vision tab: the stereo picture is the depth map (key, matched share, honest states, a
+  button for the two eyes); the panel fetches only what the tab shows. Staged in
+  `/tmp/pi5panel-deploy/`, not deployed.
+- `/tmp/pi-deploy/deploy.sh` and `rollback.sh` are written; only the dry run was run. Nothing on
+  the Pi was changed and nothing was pushed.
+
+## 2026-12-13 - deployed to the Pi 5 and verified there (stamp 20261213-0124)
+
+The entry above ends with "not deployed": that is now out of date. The stereo fix, the USB mapping
+fix and the panel depth view were deployed to the Pi 5 at 2026-12-13T01:24Z (the Pi's clock) with
+`/tmp/pi-deploy/deploy.sh --yes`, after the dry run and after checking what a dry run cannot:
+both app services run as `kp` (Group `video`), so `scp` + `mv` keeps them writable; the panel files
+are `root`-owned and are installed with their current owner and mode; `pi5panel` needs
+passwordless sudo, which `kp` has; the Pi's venv has OpenCV 4.6.0 with SGBM. The payload's 11 files
+hash-match the Pi after the deploy, checked again afterwards.
+
+What the Pi reported afterwards:
+- camera controls now read `gain 1 gamma 100 sharpness 2 contrast 0 saturation 64`,
+  `auto_exposure 3`. Before: `gain 8 gamma 300 sharpness 50` - the hand-set `gain 1.0 / gamma 1.0`
+  in `camera_picture.json` mapped linearly onto the maxima.
+- `depth.available: true`; `GET /api/v2/camera/stereo/frame?eye=depth` -> `200 image/jpeg`, a
+  480x360 map at `valid_fraction` 0.33 (`depth_000002`, age 0.11 s) in a dark room at night.
+- the panel's depth route answers `401` unauthenticated (guarded, existing), and its
+  `Stereo.state('depth')` returns a real map from the real backend.
+- the live left-eye frame is colour again: mean saturation 0.24 on lit pixels, 8% grey. It is dark
+  (p50 luma 11) because the room is unlit at night, not because the camera is monochrome - and with
+  `gain` pinned to its default (= its minimum, 1) the camera cannot brighten that scene. That is the
+  intended trade: the grain WAS the maximum gain.
+
+Rollback: backups carry `20261213-0124` (app files `<file>.bak-20261213-0124`, panel files under
+`/opt/pi5panel/backups/panel-20261213-0124/`); `rollback.sh --stamp 20261213-0124` restores them.
+The deploy bundle and the pre-deploy panel copies are kept in
+`~/lawnberry-data/experiments/pi-deploy-20261213/`, because `/tmp` is not durable.
+
+One defect this deploy carries forward, found while verifying and NOT introduced by the depth work:
+`tests/unit/test_global_rate_limiter.py::test_polling_cannot_starve_commands` passes at pristine
+`ffa1c672` and fails at the snapshot `4e9b9552`. Cause: the Pi's `live_read_overrides` in
+`rate_limiting.py` gives `/api/v2/sensors` and `/api/v2/tractor/state` their own 20/s bucket, so
+hammering tractor state no longer exhausts the bucket `/ping` shares. Commands keep their own
+bucket, so "commands cannot be starved" still holds; the test encodes an assumption the override
+deliberately changes. Left as the Pi runs it. Merging needs a decision: keep the override and
+restate the test, or drop the override.
+
+Branches pushed (`pi5/camera-picture-snapshot`, `fix/stereo-depth-pi5`); draft PR #77. It reports
+CONFLICTING only because it is based on `ffa1c672`, which `main` has since moved past - the same
+shape as PR #75.
+
+## 2026-12-13 20:35 UTC - Interlock events reach SafetyMonitor again on the default platform
+
+What was wrong (the defect the tilt-test entry records as "found, not fixed"). `lifespan` binds
+`monitor = get_safety_monitor()` and registers `_handler`, a closure over that name, as the
+interlock event handler (`set_safety_event_handler`, wired by `981ec649`, 2025-10-22). #77
+(`8df0369d`) added the default-platform branch, which rebinds the same name:
+`monitor = TractorSafetyMonitor(...)`. The closure reads the name when an interlock fires, so with
+`config/tractor.yaml` `enabled: false` (as shipped) it asked the tilt monitor for
+`handle_interlock_event`, which it does not have. The `AttributeError` is raised inside `_handler`
+itself, while the coroutine for `create_task` is being built, and the `except` there catches only
+`RuntimeError`; `SafetyTriggerManager._activate` and `_clear` swallow it with
+`except Exception: pass`. So for every interlock type (tilt, obstacle, low battery, high
+temperature) no event reached `SafetyMonitor`: nothing in its list behind `/diagnostics`, no
+observability record (`origin safety.monitor`), no `system.safety` broadcast. Not lost: the E-stop
+latch, which `_activate` sets before it calls the handler. The dashboard's safety chain re-reads
+`/api/v2/status` every 15 s, so its tilt and obstacle flags were late, not wrong. At `0d61af57`
+(before #77) `monitor` was bound once.
+
+The fix. In `backend/src/main.py` the local in the default-platform `else:` branch is now
+`tilt_monitor` (`tilt_monitor.start()`, `TractorSafety(monitor=tilt_monitor)`), with a comment
+saying why it is not `monitor`. Nothing else changes. The `_event_bridge` closure above `_handler`
+is defined and never registered; it is left as it is.
+
+The test. `tests/integration/test_interlock_event_bridge_default_platform.py` (5 tests) runs the
+real `lifespan` on the disabled platform, with the services that are not safety wiring stubbed, a
+fresh `SafetyMonitor` as the process singleton, and the real `SafetyTriggerManager` and latch. One
+test feeds a tilt over the limit through the tilt monitor's own IMU reader: the E-stop latches
+(`interlock:tilt_detected`), and the event reaches the monitor, is kept in its list, recorded in
+observability and broadcast once on `system.safety`. Four more fire the tilt, obstacle,
+low-battery and high-temperature interlocks through the trigger manager: each activate and its
+clear arrive in order, the first two with a latch and the advisory two without. Red on `8df0369d`
+(5 failed, each at the wait for the event to reach `SafetyMonitor`; the first test's latch
+assertions pass before it), green with the rename (5 passed). The lifespan runs from a fixture, so
+its shutdown also runs when an assertion fails.
+
+Constitutional compliance (8.1.0, Principle VI). The E-stop path and the latch are unchanged
+(`SafetyTriggerManager._activate`, `latch_estop`, `trigger_emergency_stop`, the persisted row and
+the operator clear). The change restores delivery of interlock events to `SafetyMonitor`, which
+only records and broadcasts and has no hardware control. Tilt cutoff behaviour is unchanged: the
+limit, the 50 ms poll, the latch and the blade-off call are the same code; the cutoff time was not
+measured here and is not claimed. Default OFF, operator authorisation and the blade interlocks are
+untouched.
+
+Not verified: anything on the hardware or the Pi (neither was touched; whether the Pi's running
+copy has this gap was not checked); the enabled-platform branch, where `monitor` is not rebound and
+which this change's test does not run.
+
+## 2026-12-14 04:30 UTC - Yard frames for the obstacle detector: `scripts/capture_yard_frames.py`
+
+Why. The owner directed that the obstacle detector be trained on real data only and will drive
+the mower around the yard to collect it, with boxes drawn automatically on the Thor. Nothing on
+the Pi saved camera frames for that: `perimeter_recorder` keeps every frame of a session in memory
+until it stops (raw arrays, a few MB per frame at its 10 fps default), which suits short VLA
+sessions, not an hour of driving, and the camera service's `auto_save_frames` lives on the
+stream status (not on `stream.configuration`), so `configure` cannot switch it on at runtime and
+it covers the Pi camera only.
+
+What. A standalone script that asks the camera service for frames over its socket (`get_frame`,
+`get_stereo_frame`, the protocol `camera_ipc_client.py` speaks; nothing is imported from
+`backend.src`, whose services package loads about sixty modules and writes `logs/` into the
+working directory) and writes each JPEG as received. Same-frame and near-duplicate (dHash within
+4 bits) frames are skipped per camera. `frames.jsonl` records each frame with the newest GNSS
+reading and its age; `session.json` the arguments, counts and stop reason. Stops on time, signal,
+low disk, session size, or a silent camera service. Read-only towards the mower.
+
+Checks. `tests/unit/test_capture_yard_frames.py` (9 passed): a parked sequence saves one frame, a
+panned view is kept, cameras are independent, each stop reason fires. ruff check and format
+clean; `sync_code_structure.py --fix` added the script's row. On the Pi (`kp@192.168.1.60`,
+backend and camera active, mower parked) a 21 s run with all three cameras: rc 0, stop reason
+`time`, saved 1 frame per camera, 41 skipped as duplicates per camera, 0 errors, RTK fix attached,
+valid JPEGs, no `.part` files; the run wrote to `/tmp` and was deleted afterwards.
+
+GitNexus. The impact gate ran after the script and test were written, not before them (missed;
+recorded here). Results: `get_current_frame` upstream LOW (2), `send_command` upstream LOW (9);
+`_get_stereo_frame` is not in the index (built from a checkout that predates #77), so its
+consumers were confirmed by text search (`camera_ipc_client.get_stereo_frame`,
+`sensor_manager`, the camera router). No existing symbol is changed.
+
+Not verified: a real drive (frame rate and disk use while moving, GNSS while moving); the Pi's
+service user is `kp`, not `pi` as AGENTS.md says.
+
+Review round (2026-12-14 05:45 UTC, Sourcery and Codex on #80). Fixed: captured files and the
+session tree are owner-only (`umask 077`, session directory `0700`, files `0600`); each session
+directory is created exclusively, with `-1`, `-2` suffixes on a same-second collision; every file
+goes through an `O_EXCL | O_NOFOLLOW` temporary file and a rename; a camera that keeps returning
+its cached frame no longer resets the give-up timer (per-camera liveness on new source frame ids;
+stop when none produces, name the silent ones); a GNSS response without a fix clears the position
+instead of repeating the last one, and the reading is kept whole (accuracy source, correction
+age); errors are kept by cause; `session.json` is rewritten every 30 s; the session stops before
+a frame would cross `--max-gb`. Answered, not changed: a JPEG is written before its index line on
+purpose (every line names a complete file; a crash leaves at most one unindexed JPEG, which the
+pull step ignores); test names follow this repository's existing tests. GitNexus impact before
+these edits: the script's symbols have callers only in the script and its test (LOW, or UNKNOWN
+for names the index could not resolve); same-named functions elsewhere are unrelated.
+Tests: 14 passed (5 new).

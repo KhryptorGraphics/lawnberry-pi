@@ -44,7 +44,7 @@ export interface MissionStatus {
 // authorised, no boundary, wrong state) is the backend's to refuse: POST /start
 // answers 409 {detail, reason} before any state changes, and that detail is shown.
 export const ENGINE_NOT_RUNNING_REASON =
-  'Cannot start: the engine is not running (crank it with the press-and-hold starter first).'
+  'Cannot start: the engine is not running (start it with the key first).'
 export const ESTOP_LATCHED_REASON =
   'Emergency stop active - clear it before starting or resuming a mission.'
 /** Said when a mission turns to "failed" and the status carries no reason_detail. */

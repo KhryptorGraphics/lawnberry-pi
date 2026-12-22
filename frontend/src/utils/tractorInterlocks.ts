@@ -6,7 +6,7 @@ import type { TractorInterlockItem, TractorState } from '@/types/control'
  * The backend reports only ONE string (`interlock_reason`, the last refusal)
  * and refuses with the FIRST failing check. This list is derived on the client
  * from the same state fields, in the same terms as tractor_service.py's
- * `_crank_blocker` / `engage_blade`, so every row that is not met is shown, not
+ * `engage_blade` (there is no crank), so every row that is not met is shown, not
  * just the first. It is display only: the backend stays the authority, and a
  * command is never blocked from here without the reason being on screen.
  *
@@ -18,7 +18,7 @@ import type { TractorInterlockItem, TractorState } from '@/types/control'
 /** Same deadband the backend uses for "neutral" (LEVER_NEUTRAL_EPS). */
 export const LEVER_NEUTRAL_EPS = 0.05
 
-export type Blocks = 'start' | 'blade' | 'drive' | 'clear' | 'authorize'
+export type Blocks = 'blade' | 'drive' | 'clear' | 'authorize'
 
 export interface InterlockRow {
   /** Client-derived rows use the names below; the backend's own list uses its ids (platform_enabled, estop_clear ...). */
@@ -71,7 +71,7 @@ export function deriveInterlocks(
       id: 'platform',
       label: 'Tractor enabled in config',
       ok: off(s?.enabled === true),
-      blocks: ['start', 'blade', 'drive'],
+      blocks: ['blade', 'drive'],
       why: 'The tractor is disabled in config/tractor.yaml (enabled: false). The backend refuses every command except stop and release. Set enabled: true and restart the backend.',
       short: 'Set enabled: true in config/tractor.yaml and restart the backend.',
     },
@@ -79,7 +79,7 @@ export function deriveInterlocks(
       id: 'estop',
       label: 'E-stop clear',
       ok: off(!s?.emergency_stop_active),
-      blocks: ['start', 'blade', 'drive'],
+      blocks: ['blade', 'drive'],
       why: 'The E-stop is latched. Nothing moves until it is cleared from the bar at the bottom of the screen.',
       short: 'Clear it from the bar at the bottom.',
     },
@@ -87,32 +87,16 @@ export function deriveInterlocks(
       id: 'authorised',
       label: 'Motors authorised',
       ok: off(s?.authorized === true),
-      blocks: ['start', 'blade', 'drive'],
+      blocks: ['blade', 'drive'],
       why: 'Not authorised. Press Authorise. An E-stop or Revoke removes authorisation.',
       short: 'Press Authorise.',
-    },
-    {
-      id: 'levers-neutral',
-      label: 'Both drive levers neutral',
-      ok: off(leverBits.length === 0),
-      blocks: ['start'],
-      why: `${leverBits.join(' and ')}. The engine cannot be cranked until both levers are neutral.`,
-      short: `${leverBits.join(' and ')}.`,
-    },
-    {
-      id: 'blade-off',
-      label: 'Blade (PTO) off',
-      ok: off(!s?.blade_engaged),
-      blocks: ['start'],
-      why: 'The blade is engaged. Disengage it before cranking.',
-      short: 'Disengage it first.',
     },
     {
       id: 'engine-running',
       label: 'Engine marked running',
       ok: off(s?.engine_running === true),
       blocks: ['blade'],
-      why: 'The engine is not marked running, so the blade cannot be engaged. (There is no engine-run sensor: the mark comes from releasing the starter.)',
+      why: 'The engine is not marked running, so the blade cannot be engaged. (No crank and no engine-run switch: the mark comes from the INA3221 charging voltage.)',
       short: 'The engine is not marked running. Crank it first.',
     },
     {
@@ -146,7 +130,6 @@ const BACKEND_BLOCKS: Record<string, Blocks> = {
   levers: 'drive',
   throttle: 'drive',
   blade_on: 'blade',
-  starter: 'start',
   clear_emergency: 'clear',
   authorize: 'authorize',
 }
