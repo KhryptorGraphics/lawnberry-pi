@@ -22,13 +22,13 @@ PANEL_PORT = 1337
 TTL_S = 15
 
 MACHINES = (
-    {"id": "orangepi", "name": "Orange Pi 4 Pro", "hostname": "orangepi4pro",
+    {"id": "pizero", "name": "Raspberry Pi Zero 2 W", "hostname": "pizero",
      "role": "RTK base station + HaLow access point",
-     "lan": ["192.168.1.61"], "halow": "", "halow_note": "access point (br-ap); clients reach it at 192.168.1.61",
-     "panel": "http://192.168.1.61:1337/"},
+     "lan": ["192.168.1.16"], "halow": "", "halow_note": "access point (br-ap); clients reach it at 192.168.1.16",
+     "panel": "http://192.168.1.16:1337/"},
     {"id": "pi5", "name": "Raspberry Pi 5", "hostname": "pi5",
      "role": "Rover (LC29H-DA GNSS, LawnBerry)",
-     "lan": ["192.168.1.60"], "halow": "192.168.1.184", "halow_note": "",
+     "lan": ["192.168.1.60"], "halow": "192.168.1.197", "halow_note": "",
      "panel": "http://192.168.1.60:1337/"},
     {"id": "alta", "name": "Libre Computer Alta", "hostname": "ubuntu-22",
      "role": "Mower second computer, Sense HAT IMU",

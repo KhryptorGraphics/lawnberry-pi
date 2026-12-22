@@ -660,3 +660,27 @@ is for the wrong module. Follow-up: obtain `bcf_mf08551.bin` (or the closest US 
 
 This retires the "Pi Zero is retired" line in the topology docs: the Zero is now the HaLow
 access point and, with the LC29H on jumper A / the USB bridge, the intended RTK base host.
+
+## Pi Zero fresh RTK survey and the panel re-pointed at the Zero, 2026-12-08 21:54 UTC
+
+The owner chose a fresh survey over carrying the Orange Pi record. `rtk-base-configure
+--survey --duration 1200` ran on the Zero's LC29H(BS), polled every 60 s to completion:
+**valid=2, 1200 observations, mean accuracy 5.2 m**. Accuracy hovered 4.7-5.7 m the whole
+run and never converged toward centimetres, matching the Orange Pi's 5.7 m survey on the
+same antenna - the limit is antenna sky view / multipath, not survey length. The ECEF
+magnitude is Earth-radius (a plausible surface fix); per the no-coordinates rule the fix
+itself is not recorded here. The base is **not locked**: a ~5 m fixed position would give
+every rover ~5 m absolute error, so the owner chooses between locking as-is, a longer
+survey, or improving the antenna first.
+
+netpanel was re-pointed at the Zero, which replaced the Orange Pi:
+- `devices.py` self-board slot is now the Pi Zero (hostname `pizero`, 192.168.1.16, "RTK
+  base station + HaLow access point"). Self-detection keys off `socket.gethostname()`, so
+  the Zero is now "this machine" instead of a dead Orange Pi reading unreachable.
+- Pi 5 HaLow lease 192.168.1.184 -> 192.168.1.197: ARP on br-ap shows 26:bd:ed:01:2b:d6 at
+  .197, the Pi 5's MAC in the HaLow AP record above. Alta stays 192.168.1.93 (confirmed).
+- Base-station tab and machines-note strings are board-agnostic ("this board").
+- `system.py` UPLINK address corrected to 192.168.1.16. Open, not guessed: the Zero's uplink
+  is wlan0 DHCP ("preconfigured"); UPLINK still expects SSID "Binky" and a static address,
+  and `uplink()` warns on a non-manual method, so the Overview uplink badge reads "check"
+  until the owner decides static-uplink-vs-accept-DHCP. The 151-test panel suite passes.

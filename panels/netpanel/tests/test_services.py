@@ -54,7 +54,7 @@ class FakeSystemd:
         if argv[:2] == ["systemctl", "show"]:
             return CommandResult(0, SHOW, "")
         if argv[0] == "journalctl":
-            return CommandResult(0, "2026-12-07T05:39:04+00:00 orangepi4pro systemd[1]: Started.\n", "")
+            return CommandResult(0, "2026-12-07T05:39:04+00:00 pizero systemd[1]: Started.\n", "")
         return CommandResult(0, "", "")
 
     def restarts(self):
@@ -140,7 +140,7 @@ class ServicesApiTest(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["halow"]["badge"]["kind"], "error")
         self.assertEqual(body["uplink"]["device"], "wlan0")
-        self.assertEqual([m["id"] for m in body["devices"]["machines"]], ["orangepi", "pi5", "alta"])
+        self.assertEqual([m["id"] for m in body["devices"]["machines"]], ["pizero", "pi5", "alta"])
         self.assertEqual(body["rtk"]["badge"]["label"], "unavailable")
 
 

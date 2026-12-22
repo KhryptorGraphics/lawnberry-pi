@@ -77,14 +77,14 @@ class ProberTest(unittest.TestCase):
         # answered over wlan0 and make a dead HaLow link look healthy.
         self.net.routes = {"192.168.1.93": "br-ap"}
         probe = self.prober(start=synchronous)
-        probe.results(devices.targets("orangepi4pro"))
-        card = devices.cards("orangepi4pro", probe.results(devices.targets("orangepi4pro")))
+        probe.results(devices.targets("pizero"))
+        card = devices.cards("pizero", probe.results(devices.targets("pizero")))
         pi5 = next(m for m in card["machines"] if m["id"] == "pi5")
         self.assertFalse(pi5["halow"]["ok"])
         self.assertEqual(pi5["halow"]["error"], "down: no route via br-ap (route uses wlan0)")
         self.assertEqual(pi5["badge"]["kind"], "warn")
-        self.assertIn("HaLow 192.168.1.184: down: no route via br-ap", pi5["badge"]["reason"])
-        self.assertNotIn("192.168.1.184", [call[-1] for call in self.net.pings()])
+        self.assertIn("HaLow 192.168.1.197: down: no route via br-ap", pi5["badge"]["reason"])
+        self.assertNotIn("192.168.1.197", [call[-1] for call in self.net.pings()])
         alta = next(m for m in card["machines"] if m["id"] == "alta")
         self.assertTrue(alta["halow"]["ok"])
 
@@ -122,19 +122,19 @@ class ProberTest(unittest.TestCase):
 
 class CardsTest(unittest.TestCase):
     def test_this_machine_is_not_probed_and_unreachable_machines_are_red(self):
-        targets = devices.targets("orangepi4pro")
-        self.assertFalse(any(t["address"] == "192.168.1.61" for t in targets))
+        targets = devices.targets("pizero")
+        self.assertFalse(any(t["address"] == "192.168.1.16" for t in targets))
         results = {t["key"]: {"ok": False, "loss_pct": 100, "rtt_ms": None, "error": "no reply"} for t in targets}
-        card = devices.cards("orangepi4pro", {"results": results, "age_s": 3.0, "measuring": False})
+        card = devices.cards("pizero", {"results": results, "age_s": 3.0, "measuring": False})
         machines = {m["id"]: m for m in card["machines"]}
-        self.assertTrue(machines["orangepi"]["self"])
-        self.assertEqual(machines["orangepi"]["badge"]["kind"], "ok")
+        self.assertTrue(machines["pizero"]["self"])
+        self.assertEqual(machines["pizero"]["badge"]["kind"], "ok")
         self.assertEqual(machines["alta"]["badge"]["kind"], "error")
         self.assertEqual([p["address"] for p in machines["alta"]["lan"]], ["192.168.1.80", "192.168.1.63"])
         self.assertEqual(machines["pi5"]["panel"], "http://192.168.1.60:1337/")
 
     def test_before_the_first_measurement(self):
-        card = devices.cards("orangepi4pro", {"results": {}, "age_s": None, "measuring": True})
+        card = devices.cards("pizero", {"results": {}, "age_s": None, "measuring": True})
         pi5 = next(m for m in card["machines"] if m["id"] == "pi5")
         self.assertTrue(pi5["halow"]["pending"])
         self.assertEqual(pi5["badge"]["label"], "measuring")
