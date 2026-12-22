@@ -4,20 +4,15 @@ The two PETG halves close around a **3.75 in (95.25 mm) square post**. The rigid
 **96.85 × 96.85 mm**, 1 mm wider in both axes than the previous print (0.80 mm per face
 on a centered nominal post). Measure both axes at the mounting height. Paint, swelling, corner
 shape and print error can change the fit. This is not an adjustable clamp.
-The collar's front face sits **32 mm** behind the box back wall to clear the rear antenna posts.
+The collar's front face sits **38 mm** behind the box back wall to clear the reinforced hanger.
 
 The receiver has **2.7 mm of material** beside the widest cut, up from 1 mm. The vertical
 dovetail shoulders have a 3 mm nominal flare per side and resist pull-apart in the print layers.
 
-**2026-11-27: the box-to-clamp connection was strengthened on both sides** (details and
-calculations in [MOUNT_INTERFACE.md](MOUNT_INTERFACE.md)). The saddle on this front half is now
-106 mm wide with a 10 mm floor, 7.1 mm tongues, a 1.6 mm latch leaf, 6 mm rear wall and shelf arms
-that reach 85 mm under the box. The backing overlaps the rear wall by 5.4 mm and spreads to about
-115 mm across the collar jaw. Calculated with the GNSS mast fitted, the weakest path now has a
-margin of 2.5, where the old saddle's arms would have been overloaded. These are calculations,
-not a rated load. **Reprint the front half together with the new enclosure base**: neither fits
-its old counterpart (the new box will not seat on an old saddle, and the new tongues are too thick
-for an old box's pockets). The rear half is unchanged.
+The front half uses a **16 mm** saddle floor and shelf arms (up from 10 mm) with a taller tapered
+backing into the collar. See [the mount interface](MOUNT_INTERFACE.md#current-reinforced-saddle)
+for the load comparison. Reprint the box base and front half together: the older hanger does not
+fit the 11.1 mm tongues. The dovetails and rear half are unchanged.
 
 | Print one of each | Purpose |
 |---|---|
@@ -25,7 +20,8 @@ for an old box's pockets). The rear half is unchanged.
 | [`post_mount_mechanisms_print.stl`](post_mount_mechanisms_print.stl) | Rear half with captured dovetail rails and integral anti-lift snap tabs (unchanged). |
 
 Print the two parts flat as exported, in PETG. Keep support out of the rail sockets.
-Inspect the short latch-keeper bridges and the saddle in the slicer. Do not mix with older halves.
+Inspect the short latch-keeper bridges and the saddle in the slicer. The earlier 80 mm box hanger
+does not fit this saddle.
 
 ## Install
 

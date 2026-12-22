@@ -1,14 +1,18 @@
-// Tool-free GNSS mast: a rail dock under the box's hinge side, rear cable outlet at the SMA-F port.
+// GNSS mast: a tool-free rail dock under the hinge side, with bolted tube joints.
 // Process: PETG, 0.4 mm nozzle, 0.2 mm layers; strengthened 50 x 50 x 5 mm square tubes. The dock
 // (2026-12-04) is sized for the owner's 1.0 mm nozzle and 0.5 mm layers: its walls and lips are >= 2 mm.
 // Two horizontal tube sections feed the 40 mm-radius 90-degree elbow and vertical riser. The lower
 // tube's 89 mm rail slides into a channel under the box floor and a thumb latch holds it; the rear
 // spigot is cable-only.
-// Weather: the conduit is outside the sealed box. It sheds rain (snap-on drip hat, no upward-facing
-// opening into the lumen, drip seat under the riser) and drains what enters (bottom windows, pocket
-// weep, open sheltered root). Snap retention, wind/fatigue, cable OD and antenna fit are unqualified.
+// Weather: the conduit is outside the sealed box. It sheds rain (snap-on drip hat, drip seat
+// under the riser) and drains through underside weeps and the open sheltered rear cable fitting.
+// Bolt-joint and snap retention, wind/fatigue, cable OD and antenna fit are unqualified.
 
-mast_segment_len_mm = 381;        // each tube section is 15 in overall, exactly 381 mm
+mast_segment_len_mm = 381;        // the extension and the riser are 15 in overall, exactly 381 mm
+// Owner 2026-12-21: "the section of the mast that connects to the basestation box using the
+// groove on the bottom of the box" 3 in longer. It grows at its front end: its rail, latch and
+// lid stop stay where they are under the box, and the other sections move 76.2 mm further out.
+mast_lower_len_mm = mast_segment_len_mm + 3 * 25.4;   // 18 in, 457.2 mm
 mast_tube_w_mm = 50;              // strengthened square-hollow section
 mast_tube_wall_mm = 5;
 mast_tube_bore_mm = mast_tube_w_mm - 2 * mast_tube_wall_mm;
@@ -21,32 +25,9 @@ mast_snap_leaf_len_mm = 20;
 mast_snap_tooth_mm = 0.8;
 mast_snap_root_overlap_mm = 0.8; // Two nozzle widths embed snap ramps into their leaves.
 mast_snap_tooth_z_mm = 20;
-mast_socket_window_w_mm = 6;
+mast_socket_window_w_mm = 6;       // Rear cable fitting only.
 mast_socket_window_h_mm = 4;
-mast_switch_plane_y_mm = mast_tube_w_mm / 2 + 2.5;
-mast_switch_plane_z_mm = mast_tube_w_mm / 2 + 6.0;
-mast_switch_pivot_x_mm = 8;
-mast_switch_pin_r_mm = 2;
-mast_switch_pin_gap_mm = 0.7;
-mast_switch_pin_gap_vertical_mm = 1.2;
-mast_switch_pin_hole_x_r_mm = mast_switch_pin_r_mm + mast_switch_pin_gap_vertical_mm;
-mast_switch_pin_hole_y_r_mm = mast_switch_pin_r_mm + mast_switch_pin_gap_mm;
-mast_switch_head_root_r_mm = mast_switch_pin_r_mm - 0.2;
-mast_switch_head_r_mm = 3.8;
-mast_switch_head_h_mm = mast_switch_head_r_mm - mast_switch_head_root_r_mm; // 45-degree retaining ramp
-mast_switch_head_flat_half_width_mm = mast_switch_pin_r_mm + 0.05;
-mast_switch_head_gap_mm = 0.1;
-mast_switch_mount_z_support_depth_mm = 6.5;
-mast_switch_mount_z_wall_overlap_mm = 0.5;
-mast_switch_lever_t_y_mm = 3;
-mast_switch_lever_t_z_mm = 5;
-mast_switch_pivot_r_mm = 4.5;
-mast_switch_cover_w_mm = 8;
-mast_switch_cover_h_y_mm = 6;
-mast_switch_cover_h_z_mm = 5;
-mast_switch_arm_len_mm = 15.5;
-mast_switch_open_deg = 0;
-mast_switch_closed_deg = 180;
+mast_socket_window_end_mm = 8;
 mast_top_plug_est_d_mm = 10;       // ESTIMATE: straight SMA plug envelope (../mounts/antenna_mount.scad gn_plug_d)
 mast_top_cable_d_mm = mast_top_plug_est_d_mm * 1.15; // +15%: clear width of the riser notch and hat duct
 mast_top_notch_depth_mm = 12;      // U-notch in the riser's -x wall top; the cable passes under the hat plate
@@ -80,31 +61,21 @@ mast_riser_drip_mm = 2;            // riser overhangs the elbow outlet seat, so 
 mast_tube_x_mm = -70;               // lower tube axis (box frame); the tube runs under the box floor
 mast_tube_z_mm = -25;               // its top face lies on the box bottom, z = 0
 mast_root_y_mm = ib(port_rtk)[1];   // rear cable outlet; not structural
-mast_lower_print_z_mm = mast_tube_w_mm / 2; // the lower tube prints on its -x face
 mast_elbow_out = [0, 1, 0];
 mast_elbow_shoulder = [0, mast_bend_offset_mm, mast_bend_offset_mm];
 mast_elbow_mid = [0, mast_bend_offset_mm * (1 - cos(45)),
                   mast_bend_offset_mm * sin(45)];
 mast_elbow_root_overlap_mm = 1.0;  // Avoid face-only contact where both spigots meet the elbow shell.
+// Side-to-side M4 through-bolt. A ramped web ties the spigot walls together around the hole.
+mast_joint_hole_d_mm = 4.6;
+mast_joint_bolt_y_mm = 12;
+mast_joint_web_heel_mm = 5;
+mast_joint_bolt_inset_mm = (mast_spigot_len_mm - mast_elbow_root_overlap_mm) / 2;
+mast_cable_connector_d_mm = 18.4;
 mast_elbow_throat_relief_mm = 0.4; // 0.2 mm per side to avoid a coincident outlet-bore seam.
 mast_extension_body_len_mm = mast_segment_len_mm - mast_spigot_len_mm + mast_elbow_root_overlap_mm;
-mast_horizontal_run_mm = mast_segment_len_mm + mast_extension_body_len_mm;
-mast_switch_lower_arm_len_mm = mast_switch_pivot_x_mm + mast_lower_print_z_mm - 1.5;
-mast_switch_riser_arm_len_mm = mast_tube_w_mm / 2 - mast_switch_pivot_x_mm - 1.5;
-mast_exposed_joint_sides = [-1];   // exposed horizontal joints: bottom snap, window and lever only
-// Window-lever pivot heights along each piece, and the socket windows' inset from the piece ends.
-mast_lower_switch_z_mm = mast_segment_len_mm - mast_spigot_len_mm + mast_snap_tooth_z_mm;
-mast_extension_switch_z_mm = mast_extension_body_len_mm - mast_spigot_len_mm + mast_snap_tooth_z_mm;
-mast_riser_switch_z_mm = mast_spigot_len_mm - mast_snap_tooth_z_mm;
-mast_socket_window_end_mm = 8;
-// Installed window levers: [piece (0 lower tube, 1 extension, 2 riser), side, window bottom z].
-mast_switch_sites = concat(
-    [for (s = mast_exposed_joint_sides)
-        [0, s, mast_segment_len_mm - mast_socket_window_end_mm - mast_socket_window_h_mm]],
-    [for (s = mast_exposed_joint_sides)
-        [1, s, mast_extension_body_len_mm - mast_socket_window_end_mm - mast_socket_window_h_mm]],
-    [for (s = [-1, 1]) [2, s, mast_socket_window_end_mm]]);
-echo(str("MASTLEVERS n=", len(mast_switch_sites)));
+mast_horizontal_run_mm = mast_lower_len_mm + mast_extension_body_len_mm;
+mast_joint_drain_d_mm = 3;
 
 // ---- box-to-mast dock (2026-12-04) -------------------------------------------------------------
 // Owner: the old connection "looks puny and like it might have a conflict problem with hinges".
@@ -115,43 +86,35 @@ echo(str("MASTLEVERS n=", len(mast_switch_sites)));
 // the hinge face above the box's bottom plane: it is clear of every knuckle span, of the lid, skirt
 // and knuckle sweep over the full 0-184 deg swing, and of the pin's path (all gated).
 // Box frame: x across (0 = centre), y back from the front face, z up from the box bottom. mm.
-// Rail section, x from the rail axis. The lower tube prints on its -x face, so every -x facing
-// rail surface must lean at least 45 deg off vertical there:
-//   root 12 wide on the tube top; -x flank a 43 deg chamfer (a 47 deg overhang in the print);
-//   +x side a square hook, 2.5 mm out over a 2.5 mm box lip (it bears flat: no wedge).
-// Channel: the rail plus 0.5 mm running clearance, a 47 deg roof over the chamfer, a 9 mm bridge
-// 0.8 mm over the rail top (room for bridge sag), and a floor pad in the box 2.5 mm over that.
-mast_dock_x_mm = -64.25;            // rail axis: the channel stays 0.8 mm off both base knuckles
-mast_dock_root_hw_mm = 6;           // rail root half-width
-mast_dock_hook_z_mm = 3;            // hook underside above the tube top
-mast_dock_hook_mm = 2.5;            // hook overhang, +x
-mast_dock_h_mm = 6.5;               // rail height: a 3.5 mm hook head
-mast_dock_flank_deg = 43;
-mast_dock_roof_deg = 47;
+// A T-rail with two square hooks gives each side a flat bearing shelf, without wedging
+// the channel walls outward. Center the 18 mm channel in the left hinge gap.
+mast_dock_x_mm = -62;
+mast_dock_root_hw_mm = 6;
+mast_dock_hook_z_mm = 5.3;          // 4.8 mm lip under each hook after running clearance
+mast_dock_hook_mm = 2.5;            // overhang on each side of the rail
+mast_dock_h_mm = 10.2;
 mast_dock_c_mm = 0.5;               // running clearance (1.0 mm nozzle)
 mast_dock_roof_c_mm = 0.8;
-mast_dock_roof_t_mm = 2.5;
-mast_dock_embed_mm = 0.5;           // rail root fused into the tube top
+mast_dock_roof_t_mm = 4;
+mast_dock_embed_mm = 0.8;           // rail root fused into the tube top
 mast_dock_y0_mm = 1;                // rail front end, seated: 1 mm behind the front face
 mast_dock_len_mm = 89;              // ends short of the root spigot's top window
 mast_dock_end_c_mm = 0.4;           // seated gap to the channel's closed end: the push stop
-mast_dock_pad_wall_mm = 2.5;
+mast_dock_pad_wall_mm = 5;
 mast_dock_lead_mm = 2;              // lead-in taper at the rail's back end
 mast_dock_y1_mm = mast_dock_y0_mm + mast_dock_len_mm;
 mast_dock_end_y_mm = mast_dock_y1_mm + mast_dock_end_c_mm;
-// channel -x edge at the box bottom, 0.5 mm square off the chamfer
-mast_dock_void_x0_mm = -mast_dock_root_hw_mm - mast_dock_c_mm / sin(mast_dock_flank_deg);
-function mast_dock_void_xl(z) = mast_dock_void_x0_mm + z / tan(mast_dock_roof_deg);
-mast_dock_void_x1_mm = mast_dock_root_hw_mm + mast_dock_hook_mm + mast_dock_c_mm;
+mast_dock_neck_clear_hw_mm = mast_dock_root_hw_mm + mast_dock_c_mm;
+mast_dock_void_hw_mm = mast_dock_neck_clear_hw_mm + mast_dock_hook_mm;
 mast_dock_void_top_mm = mast_dock_h_mm + mast_dock_roof_c_mm;
 mast_dock_pad_top_mm = mast_dock_void_top_mm + mast_dock_roof_t_mm;
-mast_dock_pad_x0_mm = mast_dock_x_mm + mast_dock_void_xl(t_f) - mast_dock_pad_wall_mm;
-mast_dock_pad_x1_mm = mast_dock_x_mm + mast_dock_void_x1_mm + mast_dock_pad_wall_mm;
+mast_dock_pad_x0_mm = mast_dock_x_mm - mast_dock_void_hw_mm - mast_dock_pad_wall_mm;
+mast_dock_pad_x1_mm = mast_dock_x_mm + mast_dock_void_hw_mm + mast_dock_pad_wall_mm;
 mast_dock_pad_y1_mm = mast_dock_end_y_mm + mast_dock_pad_wall_mm;
 mast_dock_pilot_floor_mm = mast_dock_void_top_mm + 2.2;  // standoff pilots over the channel stop here
 
-// Thumb latch: a 6 x 2 mm spring finger along the lower tube's top -x edge (it lies on the bed
-// when the tube prints), rooted 23 mm behind the front face. Its 0.8 mm tooth snaps into a pocket
+// Thumb latch: a 6 x 2 mm spring finger along the lower tube's top -x edge,
+// rooted 23 mm behind the front face. Its 0.8 mm tooth snaps into a pocket
 // under the box's front-left corner; its front 8 mm stands out in front of the box, left of the
 // hinge knuckle span, as the press tab. It sits in a rabbet open to the top and to the tube's -x
 // face, so it drains sideways; a pad inside the lumen keeps 2 mm under the rabbet.
@@ -195,13 +158,18 @@ mast_latch_full_deg = atan(mast_latch_front_mm / mast_latch_Lf);
 
 // Lid stop. Not part of the dock: it has to stand in the lid's sweep. A wedge on the tube top
 // about 35 mm in front of the hinge face meets the lid's top face 8.5 mm behind its front edge.
-mast_stop_deg = 129.2;              // first contact: the probes see clear at 128, contact at 130
+// 2026-12-15: sized for the 46 mm box (z_a - rim_dz) so the printed mast stays as it is. The
+// 2.5 x deeper box's hinge stands rim_dz higher; its lid passes over the wedge to its own ~190 deg
+// stop, clear of the whole mast (probe_base_station.py checks 0-184 deg).
+mast_stop_deg = 129.2;              // first contact on the 46 mm box
 mast_stop_t_mm = 12;                // contact point on the lid top, from the axis foot (closed y = 4)
 mast_stop_y_mm = y_a + mast_stop_t_mm * cos(mast_stop_deg) - (Hb + t_l - z_a) * sin(mast_stop_deg);
-mast_stop_z_mm = z_a + mast_stop_t_mm * sin(mast_stop_deg) + (Hb + t_l - z_a) * cos(mast_stop_deg);
+mast_stop_z_mm = z_a - rim_dz + mast_stop_t_mm * sin(mast_stop_deg)
+    + (Hb + t_l - z_a) * cos(mast_stop_deg);
 mast_stop_x1_mm = -58;
 mast_stop_top_w_mm = 6;
 mast_stop_depth_mm = 10;
+mast_stop_flank_deg = 43;
 
 // The 2026-11-27 dock, kept only as the knuckle gate's negative control and for the strength
 // comparison: two 12 x 9.5 x 6 mm lugs on the hinge face (6 mm exposed), 45 mm apart.
@@ -245,8 +213,8 @@ mast_pitch_wind = mast_sum([for (p = mast_wind_fa) mast_force(p) * p[3]]);
 mast_pitch_dead = mi_mast_N * (mast_ref_y - (Do - mi_mast_v));
 // New dock. Yaw: the rail root in shear across the tube's layers, as a couple along its length.
 // Pitch: the hook pulls down near the front and the tube top bears on the floor behind, triangular
-// (peak 3 M / L^2 per mm). Roll: the hook against the nearer tube top edge. The hook line's
-// capacity per mm is the weakest of the box lip and the hook head in shear and bending.
+// (peak 3 M / L^2 per mm). Count only one hook, not twice its capacity. For roll, the hook
+// on the lifting side bears against the opposite tube edge. Use the shorter of the two arms.
 mast_t_in = mi_s_in / 2;
 mast_dock_lip_t = mast_dock_hook_z_mm - mast_dock_c_mm;
 mast_dock_head_t = mast_dock_h_mm - mast_dock_hook_z_mm;
@@ -255,9 +223,8 @@ mast_dock_q = min(mi_t_il * mast_dock_lip_t,
                   mi_s_in * pow(mast_dock_lip_t, 2) / (6 * (mast_dock_hook_mm / 2 + mast_dock_c_mm)),
                   mi_t_il * mast_dock_head_t,
                   mi_s_il * pow(mast_dock_head_t, 2) / (6 * mast_dock_hook_mm / 2));
-mast_hook_x = mast_dock_x_mm + mast_dock_root_hw_mm + mast_dock_hook_mm / 2;
-mast_roll_lever = min(mast_tube_x_mm + mast_tube_w_mm / 2 - mast_hook_x,
-                      mast_hook_x - (mast_tube_x_mm - mast_tube_w_mm / 2));
+mast_roll_lever = mast_tube_w_mm / 2 + mast_dock_root_hw_mm + mast_dock_hook_mm / 2
+    - abs(mast_dock_x_mm - mast_tube_x_mm);
 mast_dock_cap_pitch = mast_dock_q * pow(mast_dock_len_mm, 2) / 3;
 mast_dock_cap_roll = mast_dock_q * mast_dock_len_mm * mast_roll_lever;
 mast_q_side = 3 * mast_pitch_dead / pow(mast_dock_len_mm, 2)
@@ -319,8 +286,8 @@ echo(str("DOCKGATE press=", mast_latch_full_deg, " insert=", mast_dock_len_mm + 
 
 // dock checks
 for (xc = hinge_x, s = base_segs(xc))
-    assert(mast_dock_x_mm + mast_dock_void_x1_mm <= s[0] - 0.8
-           || mast_dock_x_mm + mast_dock_void_x0_mm >= s[1] + 0.8, "dock channel cuts a base knuckle");
+    assert(mast_dock_x_mm + mast_dock_void_hw_mm <= s[0] - 0.8
+           || mast_dock_x_mm - mast_dock_void_hw_mm >= s[1] + 0.8, "dock channel cuts a base knuckle");
 assert(mast_latch_x0_mm + mast_latch_w_mm <= hinge_x[0] - set_half - 1,
        "latch tab inside the left knuckle span");
 assert(mast_dock_y1_mm <= mast_root_y_mm - mast_socket_window_end_mm - mast_socket_window_h_mm - 1,
@@ -339,7 +306,7 @@ assert(mast_latch_top_mm - mast_latch_t_mm - mast_latch_press_mm * mast_latch_sh
        && mast_latch_top_mm - mast_latch_t_mm - mast_latch_front_mm >= mast_latch_floor_tab_mm + 0.3,
        "pressed latch finger bottoms in its rabbet");
 assert(min(mast_dock_m) >= 2, "dock margin under 2 at the design gust");
-assert(mast_stop_x1_mm - mast_stop_top_w_mm - (mast_stop_z_mm + 0.5) / tan(mast_dock_flank_deg)
+assert(mast_stop_x1_mm - mast_stop_top_w_mm - (mast_stop_z_mm + 0.5) / tan(mast_stop_flank_deg)
        >= mast_tube_x_mm - mast_tube_w_mm / 2 + 2 && mast_stop_x1_mm <= mast_tube_x_mm + mast_tube_w_mm / 2,
        "lid stop off the tube top");
 
@@ -367,172 +334,93 @@ module mast_spigot_leaf_positive() {
               mast_snap_leaf_w_mm, 2]);
 }
 
-module mast_spigot(root_exit = false, leaf_sides = [-1, 1]) {
+// A teardrop roof preserves the round M4 clearance without bridging above the bore.
+module mast_joint_across_x(z, side = 1)
+    along_x(-mast_tube_w_mm / 2 - 4, mast_tube_w_mm + 8)
+        translate([side * mast_joint_bolt_y_mm, z]) children();
+
+module mast_joint_bolt_hole(z, side = 1) mast_joint_across_x(z, side) hull() {
+    circle(d = mast_joint_hole_d_mm, $fn = 64);
+    translate([0, mast_joint_hole_d_mm / sqrt(2) - 0.01]) square(0.02, center = true);
+}
+
+module mast_spigot_bolt_web(z) {
     half_w = mast_spigot_w_mm / 2;
+    y0 = mast_joint_bolt_y_mm - mast_joint_web_heel_mm;
+    y1 = half_w - mast_spigot_wall_mm + 0.35;
+    ramp = y1 - y0;
+    along_x(-half_w + 0.01, mast_spigot_w_mm - 0.02)
+        polygon([[y1, z - 4 - ramp], [y1, z + 4 + ramp], [y0, z + 4], [y0, z - 4]]);
+}
+
+module mast_spigot(root_exit = false) {
+    half_w = mast_spigot_w_mm / 2;
+    bore = mast_spigot_w_mm - 2 * mast_spigot_wall_mm;
     difference() {
         union() {
-            hull() {
-                mast_cross_slice([0, 0, 0], 0, mast_spigot_w_mm - 2);
-                mast_cross_slice([0, 0, 1.5], 0, mast_spigot_w_mm);
+            difference() {
+                union() {
+                    hull() {
+                        mast_cross_slice([0, 0, 0], 0, mast_spigot_w_mm - 2);
+                        mast_cross_slice([0, 0, 1.5], 0, mast_spigot_w_mm);
+                    }
+                    translate([-half_w, -half_w, 1.49])
+                        cube([mast_spigot_w_mm, mast_spigot_w_mm, mast_spigot_len_mm - 1.49]);
+                }
+                translate([-bore / 2, -bore / 2, -1])
+                    cube([bore, bore, mast_spigot_len_mm + 2]);
             }
-            translate([-half_w, -half_w, 1.49])
-                cube([mast_spigot_w_mm, mast_spigot_w_mm,
-                      mast_spigot_len_mm - 1.49]);
+            if (!root_exit) mast_spigot_bolt_web(mast_joint_bolt_inset_mm);
         }
-        translate([-mast_spigot_w_mm / 2 + mast_spigot_wall_mm,
-                   -mast_spigot_w_mm / 2 + mast_spigot_wall_mm, -1])
-            cube([mast_spigot_w_mm - 2 * mast_spigot_wall_mm,
-                  mast_spigot_w_mm - 2 * mast_spigot_wall_mm,
-                  mast_spigot_len_mm + 2]);
-        for (side = leaf_sides) {
-            translate([-3.2, side > 0 ? half_w - mast_spigot_wall_mm : -half_w - 0.1,
-                       5])
-                cube([6.4, mast_spigot_wall_mm + 0.2, mast_spigot_len_mm - 4]);
-            translate([-3.2, side > 0 ? half_w - mast_spigot_wall_mm : -half_w - 0.1,
-                       mast_snap_tooth_z_mm - 1])
-                cube([6.4, mast_spigot_wall_mm + 0.2, 2]);
-        }
-        if (root_exit)
+        if (root_exit) {
+            // Only the sheltered cable fitting retains its original snap leaves.
+            for (side = [-1, 1]) {
+                translate([-3.2, side > 0 ? half_w - mast_spigot_wall_mm - 0.7 : -half_w - 0.1,
+                           5])
+                    cube([6.4, mast_spigot_wall_mm + 0.9, mast_spigot_len_mm - 4]);
+                translate([-3.2, side > 0 ? half_w - mast_spigot_wall_mm : -half_w - 0.1,
+                           mast_snap_tooth_z_mm - 1])
+                    cube([6.4, mast_spigot_wall_mm + 0.2, 2]);
+            }
             translate([mast_spigot_w_mm / 2 - 4, 0, mast_spigot_len_mm - 4])
                 rotate([0, 90, 0]) cylinder(d = mast_root_cable_d_mm, h = 16, center = true, $fn = 32);
+        } else mast_joint_bolt_hole(mast_joint_bolt_inset_mm);
     }
-    for (side = leaf_sides)
-        if (side > 0) rotate([0, 0, 90]) mast_spigot_leaf_positive();
-        else mirror([0, 1, 0]) rotate([0, 0, 90]) mast_spigot_leaf_positive();
+    if (root_exit)
+        for (side = [-1, 1]) mast_mirror_y(side)
+            rotate([0, 0, 90]) mast_spigot_leaf_positive();
 }
-module mast_switch_profile_2d(arm_len, cover_offset_y, cover_h) difference() {
-    union() {
-        circle(r = mast_switch_pivot_r_mm, $fn = 48);
-        hull() {
-            circle(r = mast_switch_pivot_r_mm + 0.3, $fn = 48);
-            translate([8, cover_offset_y]) circle(r = cover_h / 2);
-        }
-        translate([8 - mast_switch_cover_w_mm / 2, cover_offset_y - cover_h / 2])
-            square([mast_switch_cover_w_mm, cover_h]);
-        hull() {
-            circle(r = mast_switch_pivot_r_mm + 0.3, $fn = 48);
-            translate([arm_len, cover_offset_y]) circle(r = 1.5, $fn = 32);
-        }
-    }
-    scale([mast_switch_pin_hole_x_r_mm / mast_switch_pin_hole_y_r_mm, 1])
-        circle(r = mast_switch_pin_hole_y_r_mm, $fn = 48);
-}
-
-module mast_switch_capture_head() {
-    // A hull forms the D-section frustum without coplanar boolean faces.
-    hull() {
-        cylinder(r = mast_switch_head_root_r_mm, h = 0.05, $fn = 32);
-        translate([0, -(mast_switch_head_r_mm - mast_switch_head_flat_half_width_mm),
-                   mast_switch_head_h_mm - 0.05])
-            cylinder(r = mast_switch_head_flat_half_width_mm, h = 0.05, $fn = 32);
-        translate([0, mast_switch_head_r_mm - mast_switch_head_flat_half_width_mm,
-                   mast_switch_head_h_mm - 0.05])
-            cylinder(r = mast_switch_head_flat_half_width_mm, h = 0.05, $fn = 32);
-    }
-}
-
-module mast_switch_mount_y(side, z) {
-    x = mast_switch_pivot_x_mm;
-y0 = side > 0 ? mast_tube_w_mm / 2 - 1.5 : -mast_tube_w_mm / 2 - 0.5;
-translate([x - 3, y0, z - 3]) cube([6, 2, 6]);
-translate([x, side * mast_switch_plane_y_mm, z]) rotate([90, 0, 0])
-    cylinder(r = mast_switch_pin_r_mm, h = 6.2, center = true, $fn = 32);
-translate([x, side * (mast_switch_plane_y_mm + mast_switch_lever_t_y_mm / 2
-                      + mast_switch_head_gap_mm), z])
-    rotate([side > 0 ? -90 : 90, 0, 0]) mast_switch_capture_head();
-}
-
-module mast_switch_mount_z(side, z) {
-    x = mast_switch_pivot_x_mm;
-    y0 = side > 0
-        ? mast_tube_w_mm / 2 - mast_switch_mount_z_wall_overlap_mm
-        : -mast_tube_w_mm / 2 - mast_switch_mount_z_support_depth_mm
-          + mast_switch_mount_z_wall_overlap_mm;
-    translate([x - 3, y0, z - 4.4])
-        cube([6, mast_switch_mount_z_support_depth_mm, 0.8]);
-    translate([x, side * mast_switch_plane_z_mm, z])
-        cylinder(r = mast_switch_pin_r_mm, h = 8.8, center = true, $fn = 32);
-    translate([x, side * mast_switch_plane_z_mm,
-               z + mast_switch_lever_t_z_mm / 2 + mast_switch_head_gap_mm])
-        mast_switch_capture_head();
-}
-
-module mast_switch_lever_y(side, z, angle = mast_switch_open_deg,
-                           arm_len = mast_switch_arm_len_mm) {
-    translate([mast_switch_pivot_x_mm, side * mast_switch_plane_y_mm, z])
-        rotate([0, angle, 0]) rotate([90, 0, 0])
-            linear_extrude(height = mast_switch_lever_t_y_mm, center = true)
-                mast_switch_profile_2d(arm_len, 0, mast_switch_cover_h_y_mm);
-}
-
-module mast_switch_lever_z(side, z, angle = mast_switch_open_deg,
-                           arm_len = mast_switch_arm_len_mm) {
-    translate([mast_switch_pivot_x_mm, side * mast_switch_plane_z_mm, z])
-        rotate([0, 0, angle]) scale([1, side, 1])
-            linear_extrude(height = mast_switch_lever_t_z_mm, center = true)
-                mast_switch_profile_2d(arm_len, 2.5, mast_switch_cover_h_z_mm);
-}
-
-// One installed window lever in its piece's frame, slid shift_mm along its pin toward the head.
-module mast_site_lever(site, angle = mast_switch_closed_deg, shift_mm = 0) {
-    s = site[1];
-    if (site[0] == 2)
-        translate([0, 0, shift_mm])
-            mast_switch_lever_z(s, mast_riser_switch_z_mm, angle, mast_switch_riser_arm_len_mm);
-    else translate([0, s * shift_mm, 0])
-        mast_switch_lever_y(s, site[0] == 0 ? mast_lower_switch_z_mm : mast_extension_switch_z_mm,
-                            angle, site[0] == 0 ? mast_switch_lower_arm_len_mm : mast_switch_arm_len_mm);
-}
-// The way each lever turns open -> closed without crossing its tube: the riser levers swing
-// outboard; the horizontal ones turn in their own plane, which lies outside the tube.
-function mast_site_swing_sign(site) = site[0] == 2 ? site[1] : 1;
-
 
 // ---- box-to-mast dock geometry (parameters above) ----------------------------------------------
 // 2D (x, z) children extruded along +y from y, over yl; the second centres x on the rail axis.
 module mast_y_prism(y, yl) translate([0, y + yl, 0]) rotate([90, 0, 0]) linear_extrude(yl) children();
 module mast_dock_prism(y, yl) translate([mast_dock_x_mm, 0, 0]) mast_y_prism(y, yl) children();
 
-// Rail body (chamfered) and hook head, both convex, x from the rail axis; i insets the lead-in.
-module mast_dock_body_2d(i = 0) {
-    a = mast_dock_root_hw_mm;
-    h = mast_dock_h_mm;
-    f = mast_dock_flank_deg;
-    e = mast_dock_embed_mm;
-    polygon([[-a + i / sin(f) - e / tan(f), -e], [a - i, -e], [a - i, h - i],
-             [-a + i / sin(f) + (h - i) / tan(f), h - i]]);
+// Overlapping neck and full-width head, with the rear ends eased for insertion.
+module mast_dock_profile(head, inset = 0) {
+    a = mast_dock_root_hw_mm + (head ? mast_dock_hook_mm : 0) - inset;
+    z0 = head ? mast_dock_hook_z_mm + inset : -mast_dock_embed_mm;
+    translate([-a, z0]) square([2 * a, mast_dock_h_mm - inset - z0]);
 }
-module mast_dock_head_2d(i = 0) {
-    a = mast_dock_root_hw_mm;
-    polygon([[a - 0.01, mast_dock_hook_z_mm + i], [a + mast_dock_hook_mm - i, mast_dock_hook_z_mm + i],
-             [a + mast_dock_hook_mm - i, mast_dock_h_mm - i], [a - 0.01, mast_dock_h_mm - i]]);
-}
-// The rail as installed (k = 0 body, 1 head); sweep stretches it forward: its insertion path.
-module mast_dock_rail_piece(k, sweep = 0) {
-    y0 = mast_dock_y0_mm - sweep;
+// Sweep extends the front end to represent the whole insertion path.
+module mast_dock_rail(sweep = 0) for (head = [false, true]) {
     y1 = mast_dock_y1_mm;
-    ld = mast_dock_lead_mm;
-    if (k == 0) hull() {
-        mast_dock_prism(y0, 0.01) mast_dock_body_2d();
-        mast_dock_prism(y1 - ld, 0.01) mast_dock_body_2d();
-        mast_dock_prism(y1 - 0.01, 0.01) mast_dock_body_2d(0.8);
-    } else hull() {
-        mast_dock_prism(y0, 0.01) mast_dock_head_2d();
-        mast_dock_prism(y1 - ld - 1, 0.01) mast_dock_head_2d();
-        mast_dock_prism(y1 - ld, 0.01) mast_dock_head_2d(0.8);
+    lead = mast_dock_lead_mm;
+    hull() {
+        mast_dock_prism(mast_dock_y0_mm - sweep, 0.01) mast_dock_profile(head);
+        mast_dock_prism(y1 - lead - (head ? 1 : 0), 0.01) mast_dock_profile(head);
+        mast_dock_prism(y1 - (head ? lead : 0.01), 0.01) mast_dock_profile(head, 0.8);
     }
 }
-module mast_dock_rail(sweep = 0) for (k = [0, 1]) mast_dock_rail_piece(k, sweep);
 
 // Box half: the channel (open at the front face and the bottom) and the latch pocket, cut from the
 // base; the floor pad that roofs the channel inside the box.
 module mast_dock_channel_2d() {
-    a = mast_dock_root_hw_mm;
-    c = mast_dock_c_mm;
+    a = mast_dock_neck_clear_hw_mm;
+    b = mast_dock_void_hw_mm;
+    lip = mast_dock_lip_t;
     t = mast_dock_void_top_mm;
-    polygon([[mast_dock_void_xl(-1), -1], [a + c, -1], [a + c, mast_dock_hook_z_mm - c],
-             [mast_dock_void_x1_mm, mast_dock_hook_z_mm - c], [mast_dock_void_x1_mm, t],
-             [mast_dock_void_xl(t), t]]);
+    polygon([[-a, -1], [a, -1], [a, lip], [b, lip], [b, t], [-b, t], [-b, lip], [-a, lip]]);
 }
 module mast_latch_pocket()
     translate([mast_latch_x0_mm - mast_latch_pocket_c_mm, mast_latch_catch_y_mm - mast_latch_play_mm, -1])
@@ -596,7 +484,7 @@ module mast_latch_lumen_pad() {
 }
 module mast_stop_horn() {
     x0t = mast_stop_x1_mm - mast_stop_top_w_mm;
-    x0b = x0t - (mast_stop_z_mm + 0.5) / tan(mast_dock_flank_deg);
+    x0b = x0t - (mast_stop_z_mm + 0.5) / tan(mast_stop_flank_deg);
     mast_y_prism(mast_stop_y_mm - mast_stop_depth_mm, mast_stop_depth_mm) polygon([
         [x0b, -0.5], [mast_stop_x1_mm, -0.5], [mast_stop_x1_mm, mast_stop_z_mm], [x0t, mast_stop_z_mm]]);
 }
@@ -618,29 +506,32 @@ module mast_dock_hinge_keepout() {
     translate([x0, y_a, z_a]) rotate([0, 90, 0]) cylinder(d = hp_head_d + 2, h = x1 - x0, $fn = 32);
 }
 
-module mast_socket_window(side, z0)
-    translate([-mast_socket_window_w_mm / 2,
-               side > 0 ? mast_tube_w_mm / 2 - mast_tube_wall_mm - 0.1 : -mast_tube_w_mm / 2 - 0.1, z0])
-        cube([mast_socket_window_w_mm, mast_tube_wall_mm + 0.2, mast_socket_window_h_mm]);
-
-module mast_socket_windows(len_mm, start_sides, end_sides, root_exit = false) {
-    for (side = start_sides) mast_socket_window(side, mast_socket_window_end_mm);
-    for (side = end_sides)
-        mast_socket_window(side, len_mm - mast_socket_window_end_mm - mast_socket_window_h_mm);
-    if (root_exit)
-        translate([mast_tube_w_mm / 2 - 3, 0, 4])
-            rotate([0, 90, 0]) cylinder(d = mast_root_cable_d_mm, h = 16, center = true, $fn = 32);
+module mast_root_socket_cuts() {
+    for (side = [-1, 1]) mast_mirror_y(side)
+        translate([-mast_socket_window_w_mm / 2, mast_tube_bore_mm / 2 - 0.1,
+                   mast_socket_window_end_mm])
+            cube([mast_socket_window_w_mm, mast_tube_wall_mm + 0.2, mast_socket_window_h_mm]);
+    translate([mast_tube_w_mm / 2 - 3, 0, 4])
+        rotate([0, 90, 0]) cylinder(d = mast_root_cable_d_mm, h = 16, center = true, $fn = 32);
 }
 
-module mast_tube_piece(len_mm = mast_segment_len_mm, start_sides = [-1, 1], end_sides = [-1, 1],
-                       root_exit = false) {
-    difference() {
-        translate([-mast_tube_w_mm / 2, -mast_tube_w_mm / 2, 0])
-            cube([mast_tube_w_mm, mast_tube_w_mm, len_mm]);
-        translate([-mast_tube_bore_mm / 2, -mast_tube_bore_mm / 2, -1])
-            cube([mast_tube_bore_mm, mast_tube_bore_mm, len_mm + 2]);
-        mast_socket_windows(len_mm, start_sides, end_sides, root_exit);
-    }
+// The old release window also drained the tube. Put its replacement weep on the underside,
+// beyond the spigot tip so the seated spigot cannot block it.
+module mast_horizontal_drain(len_mm, d = mast_joint_drain_d_mm)
+    translate([0, -mast_tube_w_mm / 2 - 1, len_mm - mast_spigot_len_mm - 4])
+        rotate([-90, 0, 0]) cylinder(d = d, h = mast_tube_wall_mm + 2, $fn = 32);
+
+module mast_horizontal_socket_cuts(len_mm) {
+    mast_joint_bolt_hole(len_mm - mast_joint_bolt_inset_mm);
+    mast_horizontal_drain(len_mm);
+}
+
+module mast_tube_piece(len_mm = mast_segment_len_mm) difference() {
+    translate([-mast_tube_w_mm / 2, -mast_tube_w_mm / 2, 0])
+        cube([mast_tube_w_mm, mast_tube_w_mm, len_mm]);
+    translate([-mast_tube_bore_mm / 2, -mast_tube_bore_mm / 2, -1])
+        cube([mast_tube_bore_mm, mast_tube_bore_mm, len_mm + 2]);
+    children();
 }
 
 module mast_elbow90() {
@@ -673,8 +564,7 @@ module mast_elbow90() {
             mast_cross_slice(p1, 90, spigot_bore + mast_elbow_throat_relief_mm);
         }
     }
-    translate([0, 0, -mast_spigot_len_mm + mast_elbow_root_overlap_mm])
-        mast_spigot(leaf_sides = mast_exposed_joint_sides);
+    translate([0, 0, -mast_spigot_len_mm + mast_elbow_root_overlap_mm]) mast_spigot();
     translate(outlet_origin) rotate([90, 0, 0]) mast_spigot();
 }
 
@@ -687,9 +577,10 @@ module mast_to_lower_local()
 module mast_lower_tube_piece(finger = true) {
     difference() {
         union() {
-            mast_tube_piece(end_sides = mast_exposed_joint_sides, root_exit = true);
-            for (side = mast_exposed_joint_sides)
-                mast_switch_mount_y(side, mast_lower_switch_z_mm);
+            mast_tube_piece(mast_lower_len_mm) {
+                mast_root_socket_cuts();
+                mast_horizontal_socket_cuts(mast_lower_len_mm);
+            }
             mast_to_lower_local() { mast_dock_rail(); mast_stop_horn(); mast_latch_lumen_pad(); }
         }
         mast_to_lower_local() mast_latch_rabbet();
@@ -704,13 +595,10 @@ module mast_extension_root_collar() difference() {
 }
 
 module mast_horizontal_extension_piece() union() {
-    mast_tube_piece(len_mm = mast_extension_body_len_mm, start_sides = [],
-                    end_sides = mast_exposed_joint_sides);
-    translate([0, 0, -mast_spigot_len_mm + mast_elbow_root_overlap_mm])
-        mast_spigot(leaf_sides = mast_exposed_joint_sides);
+    mast_tube_piece(mast_extension_body_len_mm)
+        mast_horizontal_socket_cuts(mast_extension_body_len_mm);
+    translate([0, 0, -mast_spigot_len_mm + mast_elbow_root_overlap_mm]) mast_spigot();
     mast_extension_root_collar();
-    for (side = mast_exposed_joint_sides)
-        mast_switch_mount_y(side, mast_extension_switch_z_mm);
 }
 
 module mast_mirror_y(side) if (side > 0) children(); else mirror([0, 1, 0]) children();
@@ -741,11 +629,8 @@ module mast_riser_cable_notch() {
 // Open-topped riser: the hat closes it. No end windows; the hat catches sit on the y faces.
 module mast_riser_piece() difference() {
     union() {
-        mast_tube_piece(end_sides = []);
-        for (side = [-1, 1]) {
-            mast_switch_mount_z(side, mast_riser_switch_z_mm);
-            mast_riser_hat_bump(side);
-        }
+        mast_tube_piece() mast_joint_bolt_hole(mast_joint_bolt_inset_mm, -1);
+        for (side = [-1, 1]) mast_riser_hat_bump(side);
     }
     mast_riser_cable_notch();
 }
@@ -843,14 +728,13 @@ module mast_place(piece) {
     root = [mast_tube_x_mm, mast_root_y_mm, mast_tube_z_mm];
     elbow_in = root - [0, mast_horizontal_run_mm, 0];
     if (piece == 0) translate(root) rotate([90, 0, 0]) children();
-    else if (piece == 1) translate(root - [0, mast_segment_len_mm, 0]) rotate([90, 0, 0]) children();
+    else if (piece == 1) translate(root - [0, mast_lower_len_mm, 0]) rotate([90, 0, 0]) children();
     else if (piece == 2)
         translate(elbow_in + [0, -mast_bend_offset_mm, mast_bend_offset_mm]) children();
     else translate(elbow_in) rotate([90, 0, 0]) children();
 }
 
-// Everything installed except the window levers.
-module mast_hosts() {
+module mast_assembly() {
     mast_root_cable_spigot();
     mast_place(0) mast_lower_tube_piece();
     mast_place(1) mast_horizontal_extension_piece();
@@ -858,77 +742,39 @@ module mast_hosts() {
     mast_place(2) { mast_riser_piece(); mast_top_hat(); }
 }
 
-// The window levers as installed; only = one index into mast_switch_sites, or -1 for all.
-module mast_levers(angle = mast_switch_closed_deg, shift_mm = 0, only = -1)
-    for (i = [0 : len(mast_switch_sites) - 1])
-        if (only < 0 || only == i)
-            mast_place(mast_switch_sites[i][0]) mast_site_lever(mast_switch_sites[i], angle, shift_mm);
-
-module mast_assembly() {
-    mast_hosts();
-    mast_levers();
+// Frame centered on each assembled through-hole. The elbow turns the riser's spigot over in Y.
+module mast_joint_probe_pose(joint) {
+    d = mast_joint_bolt_inset_mm;
+    if (joint == 0) mast_place(0) translate([0, 0, mast_lower_len_mm - d]) children();
+    else if (joint == 1) mast_place(1) translate([0, 0, mast_extension_body_len_mm - d]) children();
+    else mast_place(2) translate([0, 0, d]) mirror([0, 1, 0]) children();
 }
 
-// ---- window-lever gates (probe_base_station.py) -----------------------------------------------
-// Each switched window's footprint as a thin slab 1.2..1.8 mm outside the tube face, inside the
-// cover pad of a closed lever.
-module mast_window_cover_slabs()
-    for (site = mast_switch_sites) mast_place(site[0])
-        translate([-mast_socket_window_w_mm / 2,
-                   site[1] > 0 ? mast_tube_w_mm / 2 + 1.2 : -mast_tube_w_mm / 2 - 1.8, site[2]])
-            cube([mast_socket_window_w_mm, 0.6, mast_socket_window_h_mm]);
-
-// The straight 15 mm sight line into each window from outside: the pen tip's release path.
-module mast_window_sight_prisms()
-    for (site = mast_switch_sites) mast_place(site[0])
-        translate([-mast_socket_window_w_mm / 2 + 0.1,
-                   site[1] > 0 ? mast_tube_w_mm / 2 + 0.05 : -mast_tube_w_mm / 2 - 15.05,
-                   site[2] + 0.1])
-            cube([mast_socket_window_w_mm - 0.2, 15, mast_socket_window_h_mm - 0.2]);
-
-// Every lever at each step of its open -> closed swing; sign = -1 swings the wrong way.
-module mast_levers_swept(sign = 1, step_deg = 10)
-    for (i = [0 : len(mast_switch_sites) - 1], a = [0 : step_deg : mast_switch_closed_deg])
-        mast_place(mast_switch_sites[i][0])
-            mast_site_lever(mast_switch_sites[i], sign * mast_site_swing_sign(mast_switch_sites[i]) * a);
-
 module mast_print() {
-    // Three 381 mm tube sections print flat with a full face on the bed; two are horizontal in
-    // the installed assembly. The lower tube lies on its -x face: its latch finger lies on the bed,
-    // and the dock rail and lid stop stand out sideways with their -x flanks at 47 deg.
-    translate([mast_segment_len_mm, 20, mast_lower_print_z_mm])
-        rotate([0, -90, 0]) {
-            mast_lower_tube_piece();
-            for (side = mast_exposed_joint_sides)
-                mast_switch_lever_y(side, mast_lower_switch_z_mm, mast_switch_closed_deg,
-                                    mast_switch_lower_arm_len_mm);
-        }
-    translate([0, 115, mast_tube_w_mm / 2]) rotate([0, 90, 0]) {
-        mast_riser_piece();
-        for (side = [-1, 1])
-            mast_switch_lever_z(side, mast_riser_switch_z_mm, mast_switch_open_deg,
-                                mast_switch_riser_arm_len_mm);
-    }
-    translate([mast_spigot_len_mm - mast_elbow_root_overlap_mm, 200,
-               mast_tube_w_mm / 2]) rotate([0, 90, 0]) {
-        mast_horizontal_extension_piece();
-        for (side = mast_exposed_joint_sides)
-            mast_switch_lever_y(side, mast_extension_switch_z_mm, mast_switch_open_deg);
-    }
-    translate([70, 270, mast_elbow_outer_w_mm / 2])
+    // End-down sections keep the cable bore vertical. Keep the installed dock and joint profiles:
+    // use slicer supports for tube overhangs and a brim around each narrow footprint.
+    translate([45, 45, 0]) mast_lower_tube_piece();
+    // The spigot tip includes the lower half of a 0.2 mm slice.
+    extension_shift = mast_spigot_len_mm - mast_elbow_root_overlap_mm + 0.1;
+    translate([125, 45, extension_shift]) mast_horizontal_extension_piece();
+    translate([205, 45, 0]) mast_riser_piece();
+    translate([55, 135, mast_elbow_outer_w_mm / 2])
         rotate([0, 90, 0]) mast_elbow90();
-    translate([245, 360, mast_spigot_len_mm + 0.1]) rotate([90, 0, 0])
+    translate([141, 126, mast_spigot_len_mm + 0.1]) rotate([90, 0, 0])
         mast_root_cable_spigot_local();
     // The hat prints plate-down: skirt, tabs and ring stand up from the plate.
-    translate([200, 285, mast_segment_len_mm + mast_hat_plate_t_mm]) rotate([180, 0, 0])
+    translate([213, 147, mast_segment_len_mm + mast_hat_plate_t_mm]) rotate([180, 0, 0])
         mast_top_hat();
 }
 
 
 
 
-assert(mast_segment_len_mm <= 400, "A 15-inch tube must fit the 400 mm bed");
-assert(mast_tube_bore_mm >= 18.4, "Tube lumen must pass the connector-sized cable end");
+assert(max(mast_lower_len_mm, mast_segment_len_mm) + 0.1 <= 490,
+       "The upright tubes must fit the printer's usable Z");
+assert(mast_tube_bore_mm >= mast_cable_connector_d_mm, "Tube lumen must pass the connector-sized cable end");
+assert(mast_spigot_w_mm / 2 - mast_spigot_wall_mm + mast_joint_bolt_y_mm - mast_joint_web_heel_mm
+       >= mast_cable_connector_d_mm, "Bolted spigot web blocks the connector passage");
 assert(mast_tube_wall_mm >= 2.4, "Tube wall too thin for the first printed mast");
 assert(1.5 * mast_hat_skirt_t_mm * mast_hat_tab_defl_mm / pow(mast_hat_tab_len_mm, 2) <= 0.012,
        "Hat tab bending strain above 1.2 %");

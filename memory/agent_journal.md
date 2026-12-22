@@ -1696,3 +1696,35 @@ pull step ignores); test names follow this repository's existing tests. GitNexus
 these edits: the script's symbols have callers only in the script and its test (LOW, or UNKNOWN
 for names the index could not resolve); same-named functions elsewhere are unrelated.
 Tests: 14 passed (5 new).
+
+## 2026-12-22 - Base station: one-piece round-pole box, 4 in power box, longer mast
+
+Why. The owner reworked the porch base-station box between 2026-12-13 and 2026-12-21: room for the
+boards and their cables, a place for the two power bricks, antennas on posts instead of the lid, and
+a pole mount that holds. The printed round-pole clamp's front jaw had broken under load (owner,
+2026-12-20); by calculation its weakest section was two thin strips of saddle floor.
+
+What. CAD, prints and docs in `hardware/base_station/` (`feat/basestation-round-pole-clamps`). The
+box is 266.2 x 211.6 mm inside and 106.25 mm deep, with a flat floor and a drop-in plate for the
+boards. For a round pole (7.60 or 10.925 in round) the base and the clamp's front jaw print as one
+piece. Five antenna posts stand on the print bed and the lid has no antenna port. A 4 in wide power
+box hangs under the floor. The mast's lower tube is 3 in longer (457.2 mm), and the mount is rated
+for a 17.5 N mast at 715 mm. `hardware/base_station/PROGRESS.md` is the dated record, with the
+owner's words. `docs/runbooks/mounts-and-prints.md` named two prints that no longer exist and the
+removed lid port; it now names the current prints and both mounts.
+
+Checks. The last full `probe_base_station.py` run passed (336 checks, 2026-12-21). The two geometry
+changes after it, the power box's fit and the mast's length, passed their own probes (26 and 156)
+with every other print compiling to the same CSG as before. `probe_round_post_mount.py` and
+`probe_post_mount.py` pass. With `main` merged in: ruff check and format, `check_docs_drift.sh`,
+`sync_code_structure.py --check`, `check_no_secrets.py` and `check_constitution.sh` pass. No
+backend, frontend, E-stop, motor, blade or geofence code is touched.
+
+GitNexus. `detect-changes` runs out of memory (12 GB heap) on the commits that carry STL and PNG
+files. Through the graph instead: nothing outside `hardware/base_station` imports or calls anything
+in it, and the mast commit's one changed function, `mast_print_layout_ok`, is LOW (5 dependents, all
+in that folder).
+
+Not verified: no print, fit or load test of this revision is recorded, and every strength figure is
+a calculation. The box-to-clamp joint and both clamps are not checked for the mast's 48 N m twist in
+a 35 m/s gust, so the mast comes down ahead of high winds.

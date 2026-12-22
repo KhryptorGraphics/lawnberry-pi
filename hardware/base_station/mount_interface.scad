@@ -11,10 +11,10 @@
 // sides". Both halves grew together: plate 3 -> 5, webs 3 -> 4, pockets 6 -> 8 deep (tongues
 // 5.1 -> 7.1 thick), hanger 80 -> 100 wide (coupon 44 -> 50: room for 8 mm tongues beside its webs).
 hg_w = coupon ? 50 : 100;    // hanger plate width
-hg_off = 8;                  // pocket depth: back wall outer face -> plate front face
-hg_t = 5;                    // plate thickness
-hg_h = 24;                   // plate height, z = 0..hg_h
-hg_web = 4;                  // three webs (both ends and centre) -> two pockets open top and bottom
+hg_off = 12;                 // pocket depth: back wall outer face -> plate front face
+hg_t = 6;                    // plate thickness
+hg_h = 26.5;                 // roof ramps over the deeper pockets, below the lid clearance limit
+hg_web = 5;                  // three webs (both ends and centre) -> two pockets open at bottom
 lug_w = 12;                  // latch lug on the plate's rear face, bottom centre
 lug_p = 2.5;                 // lug protrusion
 lug_h = 6;                   // lug flat top (z)
@@ -22,19 +22,18 @@ lug_lead = 50;               // lead-in under the lug, degrees from horizontal (
 
 // ---- mount half: saddle -----------------------------------------------------------------------
 sd_c = 0.45;                 // tongue clearance per face (x and v)
-sd_tf = 10;                  // saddle floor and shelf-arm thickness (floor top at z = 0)
+sd_tf = 16;                  // saddle floor and shelf-arm thickness (floor top stays at z = 0)
 sd_front = -4;               // floor front edge (v): under the box back wall
 sd_arms = coupon ? [] : [[-36, -6], [26, 50]];   // shelf arms under the box floor, x ranges:
                              // clear of the gland (x 10 +-13.5) and the RTK jack (x -45 +-7)
 sd_arm_len = 85;             // arms reach this far in front of the back wall (past the box centre)
-tg_h = hg_h - 4;             // tongue height
+tg_h = 20;                   // keep the lead-ins below the longer pocket roof ramps
 notch_w = 18;                // finger notch through the floor, under the lug: push the leaf here
 lf_L = 90;                   // leaf span between its legs (x)
 lf_t = 1.6;                  // leaf and leg thickness (4 lines): bends in the layer plane
 lf_c = 0.5;                  // plate rear face -> leaf front face
 lf_top = 22;                 // leaf top (z), level with the rear wall: tall bridge over the window
-leg_len = 7;                 // legs: leaf ends -> rear wall; they give in x so the leaf does not
-                             // have to stretch when it bows
+leg_len = 4.6;               // only the clearance needed to bow the leaf and its legs
 win_w = lug_w + 1.5;         // window in the leaf for the lug
 win_z0 = -0.6;               // window bottom
 lz_c = 0.5;                  // lug top -> window top edge (the bridge) with the box seated
@@ -42,6 +41,7 @@ ck_c = 0.3;                  // plate rear face -> rigid cheeks (rear stops besi
 sd_rw = 6;                   // rear wall thickness: the post clamp grows from here
 rw_top = 22;                 // rear wall and cheek top (z): under the lid skirt
 sd_w = max(hg_w + 6, lf_L + 12);   // saddle width
+sd_bridge_rise = 12;         // extra bridge height at the post end of each front jaw
 
 // ---- derived ----------------------------------------------------------------------------------
 lf_v0 = hg_off + hg_t + lf_c;                 // leaf front face (v)
@@ -80,16 +80,25 @@ up_lug = lug_w * lug_h * mi_t_il;
 uplift_cap = min(up_lintel, up_leaf_ends, up_lug);
 // Dead loads. The GNSS mast (base_station_mast.scad) hangs off the box front: 1.59 kg by its CAD
 // volume at 1.27 g/cm3, centroid 543 mm ahead of the back wall, both rounded up here.
-// probe_base_station.py checks the installed mast against these two numbers.
-mi_W = 9.81;                 // 1 kg box ...
-mi_box_v = 60;               // ... at its centre, this far ahead of the back wall
-mi_mast_N = 16.5;
-mi_mast_v = 560;            // 2026-12-04 rail dock: the installed mast's CAD centroid is at 550
+// probe_base_station.py checks the installed mast and the loaded box against these numbers.
+// 2026-12-15: the box is 2.5 x deeper and 4 in longer front to back, with the power box under it.
+// Its printed parts as solid PETG plus the assumed hardware (BOX_HARDWARE in the probe: boards,
+// radios, five antennas with their pigtails, the bricks and the hanging cord) come to 4.43 kg,
+// centred 119 mm ahead of the back wall; 5 kg at 130 mm leaves room for heavier hardware. The
+// mast keeps its place on the box front, now 652 mm out. 2026-12-21: the mast's lower tube is
+// 3 in longer (owner), so its printed parts are 16.4 N at 695 mm. The rating keeps about 1 N of
+// room above them, as the earlier 16.5 N did, for the antenna, cable and bolts, counted at the
+// riser 964 mm out: 17.5 N at 712 mm, rounded up to 715.
+mi_W = 5 * 9.81;             // 5 kg box ...
+mi_box_v = 130;              // ... centred this far ahead of the back wall, at most
+mi_mast_N = 17.5;            // the mast's printed parts, antenna, cable and bolts
+mi_mast_v = 715;
 // The dead load tips the box forward about the arm tips; the lug under the leaf holds its back
 // down. Two accidental 100 N loads on top of it:
 //  (a) straight DOWN at the box centre: the arms carry everything;
-//  (b) straight OUT (away from the post) at the lid top, z = 50: the latch takes the moment, the
-//      tongues take the 100 N at their tips.
+//  (b) straight OUT (away from the post) at z = 50, the 2026-11 lid top: the latch takes the
+//      moment, the tongues take the 100 N at their tips. The deeper box's lid top is higher;
+//      base_station_enclosure.scad echoes the latch load for a push there.
 // Worst case for the arm roots: every vertical load and the latch pull bear on the arm tips.
 arm_w = len(sd_arms) == 0 ? 0 : sd_arms[0][1] - sd_arms[0][0] + sd_arms[1][1] - sd_arms[1][0];
 arm_Z = arm_w * pow(sd_tf, 2) / 6;
@@ -105,6 +114,7 @@ tg_stress = 100 * (tg_h - 1) / tg_Z;          // across layers
 tg_moment_cap = mi_s_il * tg_Z;               // N mm
 
 assert(lf_strain <= 0.015, "saddle leaf strain over 1.5 % (bends in the layer plane)");
+assert(lf_push_max <= 15, "saddle leaf release exceeds the 15 N fingertip budget");
 assert(uplift_cap >= 100, "saddle uplift capacity under 100 N");
 assert(lf_engage >= 1.5 && lf_engage <= lf_t + 1.0, "lug must poke right through the leaf");
 assert(leg_len >= lf_defl + 2, "no room behind the leaf to bow");
@@ -119,12 +129,14 @@ echo(str("MOUNT hanger ", hg_w, " x ", hg_t, " x ", hg_h, " standing ", hg_off, 
          round(lf_strain * 10000) / 100, " %, push <= ", round(lf_push_max * 10) / 10,
          " N; uplift capacity ", round(uplift_cap), " N (lintel ", round(up_lintel), ", leaf ends ",
          round(up_leaf_ends), ", lug ", round(up_lug), ")"));
-echo(str("MOUNT loads, 1 kg box + mast ", mi_mast_N, " N at ", mi_mast_v, " mm: arms ", arm_w, " x ",
+echo(str("MOUNT loads, ", mi_W / 9.81, " kg box at ", mi_box_v, " mm + mast ", mi_mast_N, " N at ",
+         mi_mast_v, " mm: arms ", arm_w, " x ",
          sd_tf, " mm, ", round(arm_stress * 10) / 10, " MPa of ", mi_s_in,
          "; latch (a) ", round(latch_a), " / (b) ", round(latch_b), " N of ", round(uplift_cap),
          "; tongues ", round(tg_stress * 10) / 10, " MPa of ", mi_s_il,
          " across layers; tongues alone carry ", round(tg_moment_cap), " N mm"));
 echo(str("MOUNTMAST N=", mi_mast_N, " v=", mi_mast_v));
+echo(str("MOUNTBOX N=", mi_W, " v=", mi_box_v));
 
 // ---- the saddle (mount half), in box coordinates ------------------------------------------------
 module sd_box(x0, x1, v0, v1, z0, z1) translate([x0, v0, z0]) cube([x1 - x0, v1 - v0, z1 - z0]);

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible mast-only probe slice including lid/saddle clearance gates.
-
-Intentional partial-suite helper for mast geometry validation only; not part of
-the full probe_base_station.py driver. Imports are runtime-resolved from the
-sibling probe_base_station module.
-"""
+"""Run the mast and dock checks without the full enclosure build and sweep."""
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -15,22 +10,13 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 from probe_base_station import (  # noqa: E402
     SCAD,
-    dock_cases,
     echo_fields,
-    islands,
-    mast_lever_cases,
-    mast_lever_count,
-    mast_section_lengths_ok,
-    mast_tubes_on_bed,
+    mast_dock_cases,
+    mast_print_layout_ok,
     scad,
 )
 
 CASES = [
-    ("exposed socket tops closed", "probe_mast_exposed_tops_closed", (), False),
-    ("exposed bottom windows open", "probe_mast_exposed_bottom_windows_open", (), True),
-    ("exposed joints seated clear", "probe_mast_joints_seated_clear", (), False),
-    ("extension tooth hold 1 mm", "probe_mast_extension_hold_1mm", (), True),
-    ("elbow tooth hold 1 mm", "probe_mast_elbow_hold_1mm", (), True),
     ("riser drip seat", "probe_mast_riser_drip_seat", (), False),
     ("hat covers riser from above", "probe_mast_hat_sky_closed", (), False),
     ("hat skirt gap >= 2 mm", "probe_mast_hat_skirt_gap", (), False),
@@ -60,9 +46,7 @@ CASES += [
 ]
 with TemporaryDirectory() as _tmp:
     _rc, _log = scad(Path(_tmp) / "echo.csg", "print")
-DOCK_GATE = echo_fields(_log, "DOCKGATE")
-CASES += [(f"dock {n}", "probe_dock_vs_base", d, e) for n, d, e in dock_cases(DOCK_GATE)]
-CASES += mast_lever_cases(mast_lever_count())
+CASES += mast_dock_cases(echo_fields(_log, "DOCKGATE"))
 
 
 def _run(item_with_tmp):
@@ -93,11 +77,7 @@ if __name__ == "__main__":
                 failed += 1
 
         stl = BASE / "base_station_mast_print.stl"
-        starts = islands(stl)
-        print(f"{stl.name}: mid-air starts {len(starts)}")
-        assert not starts, f"{len(starts)} mid-air starts"
-        assert mast_section_lengths_ok(stl), "tube length check failed"
-        assert mast_tubes_on_bed(stl), "tube bed contact check failed"
+        assert mast_print_layout_ok(stl), "mast print layout failed"
 
         total = len(results)
         print(f"\n{total - failed}/{total} mast probes passed")

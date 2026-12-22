@@ -46,7 +46,10 @@ def main() -> int:
         box_probe.write_text(
             f"use <{SCAD}>\nuse <{HERE / 'base_station_enclosure.scad'}>\n"
             "box_drop_mm = 0;\n"
-            "module seated_box() post_box_pose(enclosure_depth_mm()) { base(); lid(); }\n"
+            # The printed base for this mount: the flat-floor base with the hanger, whose posts
+            # stand on its print bed, 11.5 mm under the box floor (2026-12-21).
+            "module seated_box() post_box_pose(enclosure_depth_mm())"
+            " { base(flat_floor = true); lid(); }\n"
             "intersection() {\n"
             "    post_mount_rigid_seat();\n"
             "    if (box_drop_mm > 0) minkowski() {\n"
@@ -86,13 +89,13 @@ def main() -> int:
                     stage / "box_margin.stl",
                     "box_probe",
                     "-D",
-                    "box_rear_clearance_mm=31",
+                    "box_rear_clearance_mm=37",
                     empty=True,
                     source=box_probe,
                 )
             )
-            # The rear posts project past the box wall. Verify that moving the
-            # collar 8 mm closer actually catches that interference.
+            # The rear posts project past the box wall. Verify that a collar
+            # moved into that space actually catches the interference.
             jobs.append(
                 pool.submit(
                     export,
