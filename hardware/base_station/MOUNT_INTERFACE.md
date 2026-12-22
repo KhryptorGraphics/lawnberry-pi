@@ -242,7 +242,7 @@ every rail-dock margin is at least 2.
 
 **Not checked:** the flat-floor base, bolted tube joints, box-to-clamp interface and clamp grip on
 the post under the same gust. The table stops at the standard dock; the 100 N cases do not cover a
-41 N m yaw or pitch from wind high on the riser. Take the mast down ahead of high winds.
+48 N m yaw or pitch from wind high on the riser. Take the mast down ahead of high winds.
 
 The coupon's test saddle has **no arms**: its tongues alone carry about 2.1 N m. It is a fit and
 latch test, not a load test.

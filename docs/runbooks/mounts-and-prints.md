@@ -5,16 +5,20 @@ anything is powered. It sequences the repository's own documents; it adds no fig
 sources are [`hardware/mounts/README.md`](../../hardware/mounts/README.md) (dimensional evidence and the
 printable inventory), [`hardware/mounts/INSTALL.md`](../../hardware/mounts/INSTALL.md) (where each part goes),
 [`hardware/mounts/PRINT_LIST_77603.md`](../../hardware/mounts/PRINT_LIST_77603.md) (the 77603 print list) and,
-for the base-station box and its post clamp, [`hardware/base_station/README.md`](../../hardware/base_station/README.md)
-and [`POST_MOUNT.md`](../../hardware/base_station/POST_MOUNT.md). It is GOAL steps 5.1 and 5.4.
+for the base-station box, [`hardware/base_station/README.md`](../../hardware/base_station/README.md) with
+[`ROUND_POST_MOUNT.md`](../../hardware/base_station/ROUND_POST_MOUNT.md) (round pole) or
+[`POST_MOUNT.md`](../../hardware/base_station/POST_MOUNT.md) (3.75 in square post). It is GOAL steps
+5.1 and 5.4.
 
 **Nothing has been printed or fitted.** Every part passes the repository's mesh, print-in-place and
 clearance gates; the documents say in so many words that this is geometry, not strength, creep,
-ingress or powered-steering qualification. Every result row below is blank.
+ingress or powered-steering qualification. Every result row below is blank. The one exception is the
+base station: the owner printed earlier revisions of its box and round-pole clamp, and that clamp's
+front jaw broke under load (2026-12-20). The parts named here replace them.
 
 **What it touches.** A printer, then the mower **unpowered**: the hitch plate, the two lap-bar
 levers and the throttle lever, the electronics box and the camera tower; and, at the porch, the
-base-station box on its post. No cable is connected to a live supply at any step on this page.
+base-station box on its pole or post. No cable is connected to a live supply at any step on this page.
 
 ## Before anything is printed
 
@@ -53,7 +57,8 @@ base-station box on its post. No cable is connected to a live supply at any step
 | Half-jaw sway braces | lying flat with the bar along bed Y; the jaw touches the bed, the web and end land are raised: **supports under the raised web, end land and jaw return**; inspect and clear every nut slot |
 | Camera housings | supports under raised tube, camera bay and local lugs; none on socket mating faces, lens apertures, gasket tracks or insert pilots; none inside the enclosed USB duct |
 | Hardware | steel M6 nuts at the arm roots, M5 and M4 steel nuts in their slots; M2.5 steel through-bolts at the servo; never a printed thread in a load path |
-| Base-station box, lid, pin, mast (`hardware/base_station/`) | PETG, 0.4 mm nozzle, 0.2 mm layers, no supports **except the two lids** (top-up, on supports), 18 solid bottom layers, 7 wall loops, 6 top layers, seam at the rear, a light colour |
+| Base-station box, lid, pin, power box, mast (`hardware/base_station/`) | PETG, 0.4 mm nozzle, 0.2 mm layers, 18 solid bottom layers, 7 wall loops, 6 top layers, seam at the rear, a light colour; no supports **except** under the two lids (top-up), the mast's three upright tubes (with an outer brim on each) and, where needed, the base's recess roofs |
+| Base-station round-pole base and keys | solid infill over the jaw, the end rear posts' bridges and the first 60 mm of floor in front of the back wall (the strength figures assume it); keys solid; no supports or brim in the racks, the rails, the pole seat, the mast slot or the power box slots |
 
 ## Print order
 
@@ -118,19 +123,34 @@ is "Printable inventory" in `hardware/mounts/README.md`.
 set to the **measured** antenna base-tube OD, 25-40 mm; the export is 32). Print list section 5
 and 6 give orientation.
 
-### 6. The base-station box, post clamp and mast (porch)
+### 6. The base-station box, clamp and mast (porch)
 
 Print order from `hardware/base_station/README.md`: `base_station_bore_gauge.stl` first (about
-20 minutes: pick the bore the antenna base slides into snugly), then `base_station_fit_plate.stl`
-(about 40 minutes; drop the real boards on the posts), then the coupons (`base_station_coupon_print.stl`,
-`base_station_coupon_lid_print.stl`, `base_station_coupon_pin_print.stl` and
-`base_station_saddle_test_print.stl`, about an hour), and only then `base_station_print.stl`,
-`base_station_lid_print.stl`, `base_station_pin_print.stl`, the post clamp halves
-`post_mount_frame_print.stl` and `post_mount_mechanisms_print.stl` (one of each; do not mix with
-older halves) and, as one separate job, `base_station_mast_print.stl` (10 bodies). The repository's
-README still names the box's second board as a Raspberry Pi Zero 2 W with a HaLow HAT; that access
-point is retired ([`docs/halow-topology.md`](../halow-topology.md)), so check which boards will actually
-sit in the box before printing the plate posts.
+20 minutes: pick the bore the antenna base slides into snugly), then
+`base_station_fit_plate_no_pad.stl` (the insert the boards stand on: put the real boards on its
+posts), then the coupons (`base_station_coupon_print.stl`, `base_station_coupon_lid_print.stl`,
+`base_station_coupon_pin_print.stl` and, for a square post, `base_station_saddle_test_print.stl`,
+about an hour), and only then the base for your mount, with its clamp:
+
+- **Round pole** ([`ROUND_POST_MOUNT.md`](../../hardware/base_station/ROUND_POST_MOUNT.md)): the
+  base carries the clamp's front jaw. Measure round the pole, then print one row of this table and
+  two `round_post_mount_key_print.stl`. Rear jaws and keys printed before 2026-12-20 do not fit.
+
+  | Round the pole | Base | Rear jaw |
+  |---|---|---|
+  | 7.60 in | `base_station_round_8in_print.stl` | `round_post_mount_8in_rear_print.stl` |
+  | 10.925 in | `base_station_round_11_5in_print.stl` | `round_post_mount_11_5in_rear_print.stl` |
+
+- **3.75 in square post** ([`POST_MOUNT.md`](../../hardware/base_station/POST_MOUNT.md)):
+  `base_station_print_no_risers.stl` and the post clamp halves `post_mount_frame_print.stl` and
+  `post_mount_mechanisms_print.stl` (one of each; do not mix with older halves).
+
+Either mount then needs `base_station_lid_print.stl`, `base_station_pin_print.stl`, the power box
+`base_station_power_box_print.stl` with its `base_station_cord_keeper_print.stl` and, as one
+separate job, `base_station_mast_print.stl` (6 bodies; its lower tube stands 457.2 mm tall). The
+insert is laid out for an Orange Pi 4 Pro and a Raspberry Pi Zero 2 W with the RTK base HAT and a
+HaLow HAT; the Zero's access point is retired ([`docs/halow-topology.md`](../halow-topology.md)), so
+check which boards will actually sit in the box before printing it.
 
 ## Build and verify the files (engineer, needs OpenSCAD)
 
@@ -140,7 +160,8 @@ These regenerate and check the geometry; they print nothing and touch no hardwar
 ```bash
 python3 hardware/mounts/build_printables.py          # rebuild every variant, check mesh, bed-zero, size, publish STL + 3MF
 python3 hardware/mounts/preflight_77603.py           # render each catalogued 77603 piece, report ALL failures in one pass; publishes nothing
-( cd hardware/base_station && python3 probe_base_station.py )   # the box: meshes, hinge sweep, clips, lid port, mount interface
+( cd hardware/base_station && python3 probe_base_station.py )   # both boxes, lid, power box, mast: meshes, hinge sweep, clips, clearances, dead loads (about 35 min)
+( cd hardware/base_station && python3 probe_round_post_mount.py )   # the round-pole clamp: pole fit, key capture, wedge closure and release
 ( cd hardware/base_station && python3 probe_post_mount.py )    # the post clamp: square fit, rail capture, saddle, enclosure descent
 ```
 
@@ -186,29 +207,38 @@ are in `INSTALL.md`; this table is the sequence and the checks.
   165 kg-cm (about 16 N-m): roughly 295 N at the 55 mm adapter pin radius and about 540 N at a
   30 mm horn. That is a hazard estimate, not a permitted operating force.
 
-### Base-station box and post (GOAL step 5.1)
+### Base-station box on its pole or post (GOAL step 5.1)
 
-Print the bore gauge, fit plate, coupons and saddle test piece first, then check on the coupon
-(the full list is "What to check on the coupon" in the base-station README): the lid closes over
-the back edge without touching it, in the hinge play both ways; the skirt gap is about 3.83 mm at
-the coupon's bottom edge and about 1.7 mm at the front and sides; each clip clicks and the lid stays
-down; the pin slides in from the left and snaps past the last knuckle, and pulls out with the
-prongs squeezed; pull up on the back of the closed lid with about 5 kg: the clips hold and the
-straps do not walk outward; open and close ten times with no white stress marks at a clip root;
-the saddle's spring leaf is free of its floor all the way round, the hanger clicks onto it, lifts
-off only by pushing the leaf, and rocks by under about 0.5 mm. Pour water into a post bore and
-watch it leave by the weep hole and the open shaft, not the slot. Do the lid-port water test with
-dry paper under the port before any electronics go in.
+Print the bore gauge, the insert and the coupons first (with the saddle test piece for a square
+post), then check on the coupon (the full list is "What to check on the coupon" in the base-station
+README): the lid closes over the back edge without touching it, in the hinge play both ways; the
+skirt gap is about 3.83 mm at the coupon's bottom edge and about 1.7 mm at the front and sides; each
+clip clicks and the lid stays down; the pin slides in from the left and snaps past the last knuckle,
+and pulls out with the prongs squeezed; pull up on the back of the closed lid with about 5 kg: the
+clips hold and the straps do not walk outward; open and close ten times with no white stress marks
+at a clip root. Pour water into a post bore and watch it leave by the weep hole and the open shaft,
+not the slot. For a square post, check too that the saddle's spring leaf is free of its floor all
+the way round, and that the hanger clicks onto it, lifts off only by pushing the leaf, and rocks by
+under about 0.5 mm.
 
-Fit the post clamp to a 3.75 in (95.25 mm) square post: measure both axes at the mounting height
-first (the opening is 96.85 mm); establish a **positive lower stop** before hanging the box; the
-collar does not tighten and the latch tabs are not a stop; use an independent safety tether
-wherever a fall could cause harm; the two halves meet with both tabs clicking; lower the box
+**Round pole.** The box is half of the clamp, so the empty base goes on the pole first, with its
+five antenna jacks already fitted: no insert, power box or mast yet. Establish a **positive lower
+stop**, hold the jaw's seat against the pole with the box level, put the rear jaw on the far side and
+press the two keys down by hand, alternating sides, until both pawls latch and the box does not move
+on the pole. If it slips with both keys seated, or a key binds before its pawl latches, take it down;
+do not hammer the keys. Use an independent safety tether wherever a fall could cause harm. Before the
+box goes up for good, load it on the pole at least as hard as the load that broke the previous front
+jaw.
+
+**Square post.** Fit the post clamp to a 3.75 in (95.25 mm) square post: measure both axes at the
+mounting height first (the opening is 96.85 mm); establish a **positive lower stop** before hanging
+the box; the collar does not tighten and the latch tabs are not a stop; use an independent safety
+tether wherever a fall could cause harm; the two halves meet with both tabs clicking; lower the box
 onto the saddle with it unloaded and check the latch engages.
 
-**Wind.** The mast's 35 m/s gust is calculated only as far as the dock; the box-to-clamp interface
-and the post clamp were **not** checked for the mast's 41 N-m twist
-([`plan/2026-12-04-completion/STATUS.md`](../../plan/2026-12-04-completion/STATUS.md), "Found, not fixed").
+**Wind.** The mast's 35 m/s gust is calculated only as far as the dock; the box-to-clamp joint and
+the grip of either clamp were **not** checked for the mast's 48 N-m twist
+([`MOUNT_INTERFACE.md`](../../hardware/base_station/MOUNT_INTERFACE.md), "Not checked").
 Take the mast down ahead of high winds. The RTK base's locked position holds only while its antenna
 stays where it was surveyed, so a mast taken down and put back is verified or re-surveyed before
 its corrections are used.
@@ -230,13 +260,16 @@ its corrections are used.
 | Section 4 fit: rods hand-cycled through neutral, reverse and PARK | | | | |
 | Section 6 fit: hitch anti-rotation path (stop-work until present) | | | | |
 | Section 7 fit: tower, cameras, image from each | | | | |
-| Base-station coupon checks 1-11 | | | | |
+| Base-station coupon checks 1-8 (9-11: square post only) | | | | |
+| Round-pole base on its pole, lower stop, both keys latched, load test | | | | |
 | Post clamp on the 3.75 in post, lower stop, latch | | | | |
 
 ## Undo
 
 Everything on this page is unpowered and reversible: undo the bolts in the reverse order (the
 box comes off by undoing the four M4 bolts from under the layer; nothing inside is unhooked), pull
-the two rod pins and lift each lock lever past its over-centre point to remove a rod; take the
-base-station box off its saddle by pushing the leaf's bottom strip toward the post and lifting about
-25 mm, after unplugging short antenna leads. Nothing here drills the OEM bar or the mower.
+the two rod pins and lift each lock lever past its over-centre point to remove a rod. On a square
+post, take the base-station box off its saddle by pushing the leaf's bottom strip toward the post and
+lifting about 25 mm, after unplugging short antenna leads. On a round pole, take out the mast, the
+power box and the insert, support the box, pull each key's pawl outward and slide the key up, then
+lift the rear jaw and the box away. Nothing here drills the OEM bar or the mower.
