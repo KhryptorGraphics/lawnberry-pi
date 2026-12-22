@@ -48,26 +48,26 @@ collar, on two thin strips of floor beside the latch leaf's slot.
   The lid lost its antenna port, whose antenna moved to the middle rear post
   ([README](README.md)).
 
-Times the design load each section holds, 7.60 in pole (the 5 kg box and the mast, with 100 N
-pushed down on the box):
+Times the design load each section holds, 7.60 in pole (the 5 kg box and the mast, rated 16.5 N at
+700 mm since its lower tube grew 3 in on 2026-12-21, with 100 N pushed down on the box):
 
 | Section | Two pieces (2026-12-12, broke) | One piece (2026-12-21) |
 |---|---:|---:|
 | Saddle floor at the leaf slot's ends | 0.8 | no saddle |
 | Saddle arms | 3.5 | no saddle |
 | Jaw where it leaves the box's back wall | no jaw | over 500 |
-| Slab and floor in line with the jaw and the end posts' bridges, nothing else counted | no jaw | 12.9 |
-| Keys: side walls, across the print layers | 0.2 | 5.0 |
-| Front jaw, where the rails meet it | 1.0 | 11.1 |
-| Rails, where they leave the jaws | 2.3 | 11.1 |
-| Rear jaw wall | 1.9 | 17.1 |
+| Slab and floor in line with the jaw and the end posts' bridges, nothing else counted | no jaw | 12.6 |
+| Keys: side walls, across the print layers | 0.2 | 4.9 |
+| Front jaw, where the rails meet it | 1.0 | 10.9 |
+| Rails, where they leave the jaws | 2.3 | 10.9 |
+| Rear jaw wall | 1.9 | 16.8 |
 
-The keys, at just under 5 times, are now the weakest part between the box and the pole; the box
-side of the joint holds 12.9 times even counting only the slab and floor in line with the jaw and
+The keys, at 4.9 times, are now the weakest part between the box and the pole; the box
+side of the joint holds 12.6 times even counting only the slab and floor in line with the jaw and
 the end posts' bridges (the walls and the backing inside the back wall carry part of it too). The
 10.925 in base gives the same joint figures. On that pole the box tips the clamp 4 % harder
-(23.6 N m against 22.7), so the clamp holds a little less: keys 4.7, front jaw and rails 10.5,
-rear jaw wall 16.3 times. These are calculations, not tests: assumed PETG strengths
+(24.2 N m against 23.3), so the clamp holds a little less: keys 4.7, front jaw and rails 10.4,
+rear jaw wall 16.0 times. These are calculations, not tests: assumed PETG strengths
 (`mount_interface.scad`), solid plastic in those sections, and for the clamp an assumed split of
 the load between the jaws and the keys (`round_post_mount.scad`, strength estimate;
 `base_station_enclosure.scad`, round-pole jaw).

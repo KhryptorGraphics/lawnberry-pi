@@ -16,6 +16,27 @@ longer printed: the boards stand on the drop-in insert,
 [`base_station_fit_plate_no_pad.stl`](base_station_fit_plate_no_pad.stl). The flat-floor base
 with the hanger stays for the square-post mount.
 
+**2026-12-21 (mast): the mast's lower tube is 3 in longer.** Owner: "within the
+base_station_mast_print.stl file, there are three mast sections, the one that connects to the
+basestation box needs to be 3 inches longer"; "All i want is the section of the mast that connects
+to the basestation box using the groove on the bottom of the box to be 3 inches longer".
+
+- **Lower tube:** 457.2 mm (18 in; was 381). It grows at its front end. Its rail, latch and lid
+  stop stay where they were under the box, so it docks as before; the extension, elbow and riser
+  are unchanged and stand 76.2 mm further out, the elbow about 706 mm beyond the hinge edge. The
+  RTK lead runs 76.2 mm further.
+- **Print:** the lower tube stands 457.2 mm tall on the mast plate, so the printer needs 458 mm of
+  usable Z (it has 490). If the other five mast parts are already printed, print the lower tube
+  alone from [`base_station_mast_print.stl`](base_station_mast_print.stl).
+- **Load:** the printed mast is 16.4 N centred 695 mm ahead of the back wall (was 15.6 N at 650).
+  The mount's calculations now use 16.5 N at 700 mm (was 660); every asserted margin still holds,
+  and no other print changed. At the 35 m/s design gust the dock's yaw margin falls from 3.06 to
+  2.63 (it reaches 1 at about 57 m/s, was 61; the build asserts at least 2). A 100 N outward pull
+  at the lid top loads the latch to 228 N of 576, a margin of 2.53 (was 2.6; under the rule of 3,
+  as before). On the round pole the keys hold 4.9 times the design load on the 7.60 in pole (was
+  just under 5) and 4.7 on the 10.925 in pole.
+- **Reprint:** the mast's lower tube only.
+
 **2026-12-21 (last): the power box is 4 in wide.** Owner: "make the power block enclosure 4 inches
 wide (instead of about 6 which it is now) (moving the second slot it fits into on the bottom of the
 basestation box away from the edge of the wall)"; asked what plugs in inside the power box, "My cord
@@ -346,10 +367,10 @@ roof (see *Dock* below; the standard base, which roofed it inside the box with a
 longer printed). The rear root spigot aligns the cable exit with the existing SMA-F bulkhead and
 is not structural.
 
-The 381 mm lower tube runs under the box from the rear SMA-F cable route and out past the hinge
-face.
+The 457.2 mm (18 in) lower tube runs under the box from the rear SMA-F cable route and out past
+the hinge face (381 mm until 2026-12-21).
 The second 381 mm tube extends this horizontal run in line with it; its 30.2 mm spigot overlaps the
-lower tube, adding 351.8 mm of exposed reach. The 90-degree, 40 mm-radius elbow sits about 630 mm
+lower tube, adding 351.8 mm of exposed reach. The 90-degree, 40 mm-radius elbow sits about 706 mm
 beyond the hinge edge; the 381 mm vertical riser reaches about 396 mm above the box bottom and the
 hat plate about 401 mm. On the 46 mm deep box a stop wedge on the lower tube limited lid travel
 to about 129°. The 2026-12-15 box's hinge stands 63.75 mm higher: its lid passes over the wedge
@@ -358,7 +379,7 @@ at about 183°), clear of the mast in the CAD probes (see the 2026-12-15 section
 
 | Part | Geometry |
 |---|---|
-| Tube sections (3) | 381 mm each; 50 x 50 mm outside; 5 mm walls; 40 mm lumen. Two horizontal runs and one vertical riser. |
+| Tube sections (3) | The lower tube 457.2 mm, the extension and the riser 381 mm; 50 x 50 mm outside; 5 mm walls; 40 mm lumen. Two horizontal runs and one vertical riser. |
 | Elbow (1) | 90-degree hollow elbow; 40 mm centreline radius; 62 mm reinforced bend. The inlet is flush with the 50 mm tube; the outlet seat is 46 mm, so the riser overhangs it by 2 mm. Both ends flare to 62 mm at 45°. 39.2 mm, 3 mm-wall spigots. |
 | Dock rail and latch | An 89 mm T-rail with a 12 mm neck, a 17 mm two-sided head and a 6 × 2 mm thumb latch. Either existing two-lip base fits; the older single-lip base does not. |
 | Tube joint fasteners (3) | One Ø4.6 mm passage through both socket walls and the seated spigot at each structural joint. Use M4 × 60 bolts. The reinforced spigot webs keep the bolts out of the cable path. |
@@ -394,10 +415,10 @@ hinges". It was two 12 x 9.5 x 6 mm lugs on the hinge face, both inside the left
 Standard-base dock loads (hand calculation in `base_station_mast.scad`, echoed as `DOCKLOADS`,
 `DOCK` and `OLDDOCK`; **calculated, not tested**). Design gust 35 m/s (126 km/h). Drag coefficients: 2.0 on
 the tubes, elbow and hat, 1.2 on the antenna, assumed 70 mm across x 25 mm. Dead load: the 16.5 N at
-660 mm the mount is sized for (560 mm on the 117 mm deep box; the mast sits at the same place on
-the box front). Allowables as in `mount_interface.scad`: 40 MPa along the layers,
-12 MPa in tension and 8 MPa in shear across them. Demand, wind plus dead load: yaw 41.4 N m,
-roll 6.8 N m, pitch 15.2 N m (7.3 of it dead load), side force 86.9 N, pull-off 39.7 N.
+700 mm the mount is sized for (660 mm until the lower tube grew 3 in on 2026-12-21; 560 mm on the
+117 mm deep box). Allowables as in `mount_interface.scad`: 40 MPa along the layers,
+12 MPa in tension and 8 MPa in shear across them. Demand, wind plus dead load: yaw 48.2 N m,
+roll 6.6 N m, pitch 15.9 N m (8.0 of it dead load), side force 92.6 N, pull-off 39.7 N.
 
 | | Old wall lugs | New rail dock |
 |---|---|---|
@@ -405,9 +426,9 @@ roll 6.8 N m, pitch 15.2 N m (7.3 of it dead load), side force 86.9 N, pull-off 
 | Pitch capacity | 45.2 N m | 101.4 N m (hook line 38.4 N/mm over 89 mm) |
 | Roll capacity | 13.8 N m | 82.9 N m |
 | Pull-off (latch) | 113 N | 192 N |
-| Margin: yaw | **0.34** (fails at about 20 m/s) | 3.06 (reaches 1 at about 61 m/s) |
-| Margin: side and roll | 1.54 | 6.52 |
-| Margin: fore-aft | 2.97 | 6.66 |
+| Margin: yaw | **0.29** (fails at about 19 m/s) | 2.63 (reaches 1 at about 57 m/s) |
+| Margin: side and roll | 1.53 | 6.32 |
+| Margin: fore-aft | 2.85 | 6.38 |
 | Margin: pull-off | 2.84 | 4.84 |
 
 The build asserts every new margin is at least 2. CSG gates (`probe_base_station.py`):
@@ -480,7 +501,7 @@ outward to remove it. Retention under wind load is not qualified.
 Print in PETG with a 0.4 mm nozzle and 0.2 mm layers. The lower tube stands rear end down,
 the extension spigot end down, and the riser elbow end down. Print the elbow side-down, the
 rear fitting upright and the drip hat plate-down, as exported. Use an outer brim on each
-381 mm tube. The lower tube's cable exit interrupts the first-layer rim, and the extension
+tube. The lower tube's cable exit interrupts the first-layer rim, and the extension
 lands on the narrower spigot ring. Paint removable supports on the tube parts only:
 
 - **Lower tube:** under the dock rail and lid stop. Check the rear cable-exit arch.
@@ -489,12 +510,12 @@ lands on the narrower spigot ring. Paint removable supports on the tube parts on
 - **Riser:** under both hat catches.
 
 Keep supports out of the bolt passages, weeps, cable bores and snap gaps. The plate measures
-233.0 × 187.8 × 381.1 mm before brims; allow 382 mm of usable Z and leave room for the brims.
+233.0 × 187.8 × 457.2 mm before brims; allow 458 mm of usable Z and leave room for the brims.
 
-The printed mast alone is estimated at 15.6 N, centred 650 mm ahead of the back wall
-(548 mm on the 117 mm deep box; solid PETG in CAD; excludes the antenna, cable and fasteners).
-The mount is sized for 16.5 N at 660 mm. Check the complete assembly's weight and balance, and
-load-test it before mounting outdoors.
+The printed mast alone is estimated at 16.4 N, centred 695 mm ahead of the back wall (15.6 N at
+650 mm until the lower tube grew 3 in on 2026-12-21; 548 mm on the 117 mm deep box; solid PETG in
+CAD; excludes the antenna, cable and fasteners). The mount is sized for 16.5 N at 700 mm. Check
+the complete assembly's weight and balance, and load-test it before mounting outdoors.
 
 ![Three upright tubes, elbow, rear cable fitting and drip hat on the mast print plate](prev_base_station_mast_print.png)
 
@@ -607,13 +628,13 @@ Published STL SHA-256 prefixes (2026-12-21, last): round-pole base `15de23b9faa0
 326 × 314.8 × 125.7 mm) and `6e5b52a9e213` (10.925 in, 326 × 328.3 × 125.7 mm), flat-floor base
 with the hanger `958aab8ea9aa` (326 × 260.7 × 125.7 mm), power box `4adfb7cd62eb` (113.0 × 110 ×
 138 mm), cord keeper `6daf8ea6ddca`, lid `08f15c3c94e3` (289.2 × 238.8 × 84.4 mm), coupon lid
-`83b7a0f36165`, mast print `df60b31e7ddb`, no-pad fit plate `077fd6e02849`.
+`83b7a0f36165`, mast print `996b4b2cdc68`, no-pad fit plate `077fd6e02849`.
 These identify the published files. Re-exporting can reorder identical facets and change the
 hash. Compare mesh bounds, volume and facets without relying on facet order, and check critical
 sections such as the Ø13.8 mm antenna bore.
 
-The bolt-only mast's canonical mesh SHA-256 is
-`7e00b6e2679f24783033bc6257c46b6450ebf0fb4e2997e486ad01b9527eb618`.
+The bolt-only mast's canonical mesh SHA-256 (with the 457.2 mm lower tube, 2026-12-21) is
+`1693b522fbb9d4777d8c464ed8bd371f1bab70892cbd4c9307e3f4b0e2fa5816`.
 `canonical_mesh_digest` in `../mounts/build_printables.py` ignores facet and vertex order,
 not changes to the triangulation.
 
@@ -803,7 +824,7 @@ Every one of these except the weights is a named parameter at the top of the `.s
      must exit 1. On the current coupon it detected 0.30 mm nominal, 0.60 mm forward and 0.58 mm
      downward penetration. The same arc without the override exited 0 with no sampled penetration
      in any of the four poses.
-5. **Mount interface** (see `MOUNT_INTERFACE.md`): the hanger and both saddles pass the mesh gate and the island check in their print poses; the box drops 30 mm onto the saddle touching nothing but the spring leaf; seated, it is clear, and moving it 0.6 mm sideways, fore-aft or up hits solid (up: the leaf, and only the leaf). The installed mast's CAD weight and centroid must stay within the dead load the mount is sized for (16.5 N at 660 mm), and so must the loaded box (5 kg, centred up to 130 mm ahead): the flat-floor base, lid, no-pad plate, pin, power box and keeper as solid PETG, plus the assumed hardware, each item where it sits (Measure before printing, item 11). The round-pole box is counted the same way without its jaw, which belongs to the clamp; the box and the jaw together must tip the pole no harder than the rated box would.
+5. **Mount interface** (see `MOUNT_INTERFACE.md`): the hanger and both saddles pass the mesh gate and the island check in their print poses; the box drops 30 mm onto the saddle touching nothing but the spring leaf; seated, it is clear, and moving it 0.6 mm sideways, fore-aft or up hits solid (up: the leaf, and only the leaf). The installed mast's CAD weight and centroid must stay within the dead load the mount is sized for (16.5 N at 700 mm), and so must the loaded box (5 kg, centred up to 130 mm ahead): the flat-floor base, lid, no-pad plate, pin, power box and keeper as solid PETG, plus the assumed hardware, each item where it sits (Measure before printing, item 11). The round-pole box is counted the same way without its jaw, which belongs to the clamp; the box and the jaw together must tip the pole no harder than the rated box would.
 6. **CSG probes on the closed box:**
    - the lid clears the base, and its plate seats on the rim;
    - Both clip straps catch under their pegs when the lid is lifted past the **0.7 mm** latch underlap;
@@ -855,7 +876,7 @@ The model also asserts, at compile time:
 - **SMA jacks:** panel ≤ 3.175 mm, with at least 5.54 mm of thread left outside for the antenna's coupling nut.
 - **Prints:** the base, the top-up lid and the pin each fit the printer.
 - **Round-pole jaw:** the slab and floor in line with the jaw and the end posts' bridges alone hold
-  at least 3 times the design load (12.9 calculated); the jaw stays under the rim. The clamp's own
+  at least 3 times the design load (12.6 calculated); the jaw stays under the rim. The clamp's own
   sections: keys 3 times, rails and jaw walls 2 times (`round_post_mount.scad`).
 - **Hinge:**
   - pin play (0.6 mm) ≤ the 1.395 mm play allowance; knuckle wall over the pin bore's teardrop ≥ 2.5 mm;
@@ -874,7 +895,7 @@ The model also asserts, at compile time:
   - the heat-shrink end has room for a drip loop.
 - **Clips:** modeled root strain ≤ 0.6 % at the 4.1 mm design travel, lid and peg capacity ≥ 700 N each,
   and at least 0.5 mm of modeled overlap with the stop after axial play, print allowance and gasket load.
-- **Mount** (`mount_interface.scad`): leaf strain ≤ 1.5 %; uplift capacity ≥ 100 N; with the box and the mast's dead load, margins of 2 on the arms, 3 on the latch and 3 on the tongues for the two 100 N cases (the outward one at z = 50); the hanger stays under the lid skirt; the rear antenna posts' root gussets clear the saddle. The enclosure echoes the latch load for the outward pull at its own lid top (2.6 on the 2026-12-15 box).
+- **Mount** (`mount_interface.scad`): leaf strain ≤ 1.5 %; uplift capacity ≥ 100 N; with the box and the mast's dead load, margins of 2 on the arms, 3 on the latch and 3 on the tongues for the two 100 N cases (the outward one at z = 50); the hanger stays under the lid skirt; the rear antenna posts' root gussets clear the saddle. The enclosure echoes the latch load for the outward pull at its own lid top (2.53 with the 2026-12-21 mast; 2.6 before).
 - **Power box:** its slots stay clear of the saddle arm seats, the RTK jack's well and the end
   wall, with ≥ 4 mm of slab over them; the pass-through opens inside it, clear of the slots; the
   socket end's section passes the cord hole and the keeper fits inside; lifted over the gate it
@@ -908,8 +929,8 @@ The model also asserts, at compile time:
 - **Power box:** not sealed. The cord hole faces down and the keeper narrows it, but insects and
   damp air get in; the bricks' own heat leaves through it. The pass-through putty is all that
   separates it from the board box. Keep the extension cord's drip loop below the box.
-- **Latch margin on the taller box:** see the 2026-12-15 section at the top (2.6 for a 100 N
-  outward pull at the lid top).
+- **Latch margin on the taller box:** see the 2026-12-15 section at the top (2.53 for a 100 N
+  outward pull at the lid top with the 2026-12-21 mast; 2.6 before it grew).
 - **Box weight:** calculated, not weighed. The 4.34 kg (4.42 kg on the base with the hanger) rests
   on assumed hardware weights (Measure before printing, item 11), and the 5 kg rating (centred up
   to 130 mm ahead of the back wall) on assumed PETG strengths; no mount has been load-tested. On a

@@ -1453,14 +1453,14 @@ else if (part == "probe_mast_joint_windows_closed") difference() {
 else if (part == "probe_mast_joint_drains_clear") intersection() {
     mast_assembly();
     union() {
-        mast_place(0) mast_horizontal_drain(mast_segment_len_mm, mast_joint_drain_d_mm - 0.2);
+        mast_place(0) mast_horizontal_drain(mast_lower_len_mm, mast_joint_drain_d_mm - 0.2);
         mast_place(1) mast_horizontal_drain(mast_extension_body_len_mm, mast_joint_drain_d_mm - 0.2);
     }
 }
 // All three spigots seat without interference and pull free with the bolts removed.
 else if (part == "probe_mast_joints_seated_clear") union() {
     intersection() {
-        translate([0, 0, mast_segment_len_mm + mast_joint_test_gap])
+        translate([0, 0, mast_lower_len_mm + mast_joint_test_gap])
             mast_horizontal_extension_piece();
         mast_lower_tube_piece();
     }

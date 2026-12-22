@@ -175,7 +175,13 @@ def mast_print_layout_ok(stl_path: Path) -> bool:
         len(parts) == 6
         and len(tubes) == 3
         and all(abs(part.bounds[0, 2]) < 0.001 for part in parts)
-        and all(abs(height - 381) < 0.15 for height, _ in tubes)
+        # the extension and the riser are 381 mm; the lower tube, 3 in longer, 457.2 mm
+        and all(
+            abs(height - expected) < 0.15
+            for height, expected in zip(
+                sorted(height for height, _ in tubes), (381, 381, 457.2), strict=True
+            )
+        )
         and all(
             area >= minimum
             for area, minimum in zip(

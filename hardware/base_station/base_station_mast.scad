@@ -8,7 +8,11 @@
 // under the riser) and drains through underside weeps and the open sheltered rear cable fitting.
 // Bolt-joint and snap retention, wind/fatigue, cable OD and antenna fit are unqualified.
 
-mast_segment_len_mm = 381;        // each tube section is 15 in overall, exactly 381 mm
+mast_segment_len_mm = 381;        // the extension and the riser are 15 in overall, exactly 381 mm
+// Owner 2026-12-21: "the section of the mast that connects to the basestation box using the
+// groove on the bottom of the box" 3 in longer. It grows at its front end: its rail, latch and
+// lid stop stay where they are under the box, and the other sections move 76.2 mm further out.
+mast_lower_len_mm = mast_segment_len_mm + 3 * 25.4;   // 18 in, 457.2 mm
 mast_tube_w_mm = 50;              // strengthened square-hollow section
 mast_tube_wall_mm = 5;
 mast_tube_bore_mm = mast_tube_w_mm - 2 * mast_tube_wall_mm;
@@ -70,7 +74,7 @@ mast_joint_bolt_inset_mm = (mast_spigot_len_mm - mast_elbow_root_overlap_mm) / 2
 mast_cable_connector_d_mm = 18.4;
 mast_elbow_throat_relief_mm = 0.4; // 0.2 mm per side to avoid a coincident outlet-bore seam.
 mast_extension_body_len_mm = mast_segment_len_mm - mast_spigot_len_mm + mast_elbow_root_overlap_mm;
-mast_horizontal_run_mm = mast_segment_len_mm + mast_extension_body_len_mm;
+mast_horizontal_run_mm = mast_lower_len_mm + mast_extension_body_len_mm;
 mast_joint_drain_d_mm = 3;
 
 // ---- box-to-mast dock (2026-12-04) -------------------------------------------------------------
@@ -573,9 +577,9 @@ module mast_to_lower_local()
 module mast_lower_tube_piece(finger = true) {
     difference() {
         union() {
-            mast_tube_piece() {
+            mast_tube_piece(mast_lower_len_mm) {
                 mast_root_socket_cuts();
-                mast_horizontal_socket_cuts(mast_segment_len_mm);
+                mast_horizontal_socket_cuts(mast_lower_len_mm);
             }
             mast_to_lower_local() { mast_dock_rail(); mast_stop_horn(); mast_latch_lumen_pad(); }
         }
@@ -724,7 +728,7 @@ module mast_place(piece) {
     root = [mast_tube_x_mm, mast_root_y_mm, mast_tube_z_mm];
     elbow_in = root - [0, mast_horizontal_run_mm, 0];
     if (piece == 0) translate(root) rotate([90, 0, 0]) children();
-    else if (piece == 1) translate(root - [0, mast_segment_len_mm, 0]) rotate([90, 0, 0]) children();
+    else if (piece == 1) translate(root - [0, mast_lower_len_mm, 0]) rotate([90, 0, 0]) children();
     else if (piece == 2)
         translate(elbow_in + [0, -mast_bend_offset_mm, mast_bend_offset_mm]) children();
     else translate(elbow_in) rotate([90, 0, 0]) children();
@@ -741,7 +745,7 @@ module mast_assembly() {
 // Frame centered on each assembled through-hole. The elbow turns the riser's spigot over in Y.
 module mast_joint_probe_pose(joint) {
     d = mast_joint_bolt_inset_mm;
-    if (joint == 0) mast_place(0) translate([0, 0, mast_segment_len_mm - d]) children();
+    if (joint == 0) mast_place(0) translate([0, 0, mast_lower_len_mm - d]) children();
     else if (joint == 1) mast_place(1) translate([0, 0, mast_extension_body_len_mm - d]) children();
     else mast_place(2) translate([0, 0, d]) mirror([0, 1, 0]) children();
 }
@@ -766,7 +770,8 @@ module mast_print() {
 
 
 
-assert(mast_segment_len_mm + 0.1 <= 490, "The upright tubes must fit the printer's usable Z");
+assert(max(mast_lower_len_mm, mast_segment_len_mm) + 0.1 <= 490,
+       "The upright tubes must fit the printer's usable Z");
 assert(mast_tube_bore_mm >= mast_cable_connector_d_mm, "Tube lumen must pass the connector-sized cable end");
 assert(mast_spigot_w_mm / 2 - mast_spigot_wall_mm + mast_joint_bolt_y_mm - mast_joint_web_heel_mm
        >= mast_cable_connector_d_mm, "Bolted spigot web blocks the connector passage");

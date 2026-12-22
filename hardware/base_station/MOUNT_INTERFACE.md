@@ -54,9 +54,9 @@ measured):
 
 The asserts now require margins of 2 (arms), 3 (latch) and 3 (tongues) with the mast fitted.
 `probe_base_station.py` exports the installed mast and fails if its weight or centroid exceeds
-the 16.5 N at 560 mm the mount was then sized for (660 mm since 2026-12-15). **The halves do not
-mix:** print the new box base and the new clamp front half (with its saddle) together; the clamp's
-rear half is unchanged.
+the 16.5 N at 560 mm the mount was then sized for (660 mm from 2026-12-15, 700 mm since
+2026-12-21). **The halves do not mix:** print the new box base and the new clamp front half (with
+its saddle) together; the clamp's rear half is unchanged.
 
 ## 2026-12-15: the larger, deeper box
 
@@ -200,13 +200,13 @@ Test piece for the coupon: `openscad -D coupon=true -D 'part="saddle_print"' mou
 
 ## Calculated capacities (asserted in `mount_interface.scad`, echoed on every build)
 
-| Load (all with the 5 kg box at v = -130 and the 16.5 N mast at v = -660; until 2026-12-15, the 1 kg box at -60 and the mast at -560) | Path | Figure | Margin |
+| Load (all with the 5 kg box at v = -130 and the 16.5 N mast at v = -700; the mast at -660 from 2026-12-15 until its lower tube grew 3 in on 2026-12-21; before that, the 1 kg box at -60 and the mast at -560) | Path | Figure | Margin |
 |---|---|---|---|
 | Uplift | lug top under the window bridge, leaf to its legs | 576 N (lug root 576, lintel 759, leaf ends 973) | - |
-| Dead load alone | the box tips forward about the arm tips; the leaf holds its back down | latch 112 N | 5.1 on 576 N |
-| (a) + 100 N straight down at the box centre | all vertical load and the latch pull taken at the arm tips | arms 11.3 MPa along the layers | 3.5 on 40 MPa |
-| (b) + 100 N straight out at z = 50 (the lid top until 2026-12-15) | the latch takes the moment, the tongues take the 100 N | latch 160 N; tongue roots 1.3 MPa across layers | 3.6 on 576 N; about 9 on 12 MPa |
-| (b) at the current lid top (z = 113.75), echoed by the enclosure, not asserted | as (b) | latch 221 N | **2.6** on 576 N, under the rule of 3 |
+| Dead load alone | the box tips forward about the arm tips; the leaf holds its back down | latch 119 N | 4.9 on 576 N |
+| (a) + 100 N straight down at the box centre | all vertical load and the latch pull taken at the arm tips | arms 11.5 MPa along the layers | 3.5 on 40 MPa |
+| (b) + 100 N straight out at z = 50 (the lid top until 2026-12-15) | the latch takes the moment, the tongues take the 100 N | latch 166 N; tongue roots 1.3 MPa across layers | 3.5 on 576 N; about 9 on 12 MPa |
+| (b) at the current lid top (z = 113.75), echoed by the enclosure, not asserted | as (b) | latch 228 N | **2.53** on 576 N, under the rule of 3 |
 | Sideways, fore-aft | tongues in the pockets, plate on the cheeks | captured within 0.45 mm (probes) | - |
 | Leaf bowing 2.3 mm to latch or release | bends in the layer plane | strain 0.83 % (limit 1.5 %), modeled push 12.1 N (limit 15 N) | - |
 
@@ -227,17 +227,17 @@ the geometry and fit checks.
 Standard-base calculation, not a physical load test (`base_station_mast.scad`, echoed as
 `DOCKLOADS`, `DOCK`, `OLDDOCK`): a
 35 m/s gust (Cd 2.0 on tubes, elbow and hat; 1.2 on an assumed 70 x 25 mm antenna) plus the 16.5 N
-dead load at 660 mm (560 mm on the 117 mm deep box; the mast's place on the box front did not
-change). The allowables are the ones used here.
+dead load at 700 mm (660 mm until the mast's lower tube grew 3 in on 2026-12-21; 560 mm on the
+117 mm deep box). The allowables are the ones used here.
 
 | Dock load | Demand | Old lugs: capacity, margin | Rail dock: capacity, margin |
 |---|---|---|---|
-| Yaw (side gust on the riser, about z) | 41.4 N m | 14.1 N m, **0.34** | 126.7 N m, 3.06 |
-| Side force and roll | 86.9 N, 6.8 N m | 13.8 N m roll, 1.54 | 38.4 N/mm hook line, 82.9 N m roll, 6.52 |
-| Fore-aft pitch, dead + wind | 15.2 N m (7.3 dead) | 45.2 N m, 2.97 | 101.4 N m, 6.66 |
+| Yaw (side gust on the riser, about z) | 48.2 N m | 14.1 N m, **0.29** | 126.7 N m, 2.63 |
+| Side force and roll | 92.6 N, 6.6 N m | 13.8 N m roll, 1.53 | 38.4 N/mm hook line, 82.9 N m roll, 6.32 |
+| Fore-aft pitch, dead + wind | 15.9 N m (8.0 dead) | 45.2 N m, 2.85 | 101.4 N m, 6.38 |
 | Pull-off | 39.7 N | 113 N, 2.84 | 192 N, 4.84 |
 
-The old lugs' yaw margin reaches 1 at about 20 m/s; the rail's at about 61 m/s. The build asserts
+The old lugs' yaw margin reaches 1 at about 19 m/s; the rail's at about 57 m/s. The build asserts
 every rail-dock margin is at least 2.
 
 **Not checked:** the flat-floor base, bolted tube joints, box-to-clamp interface and clamp grip on
@@ -277,10 +277,10 @@ latch test, not a load test.
   down is lug against leaf);
 - seated: clear; moved 0.6 mm in +x, -x, +y, -y: solid contact; moved 0.6 mm up: contact with the
   leaf, and no contact when the leaf is removed (so the leaf is what holds it down).
-- The bolt-only mast's printed parts are 15.6 N at 650 mm ahead of the back wall (548 mm on the
-  117 mm deep box; CAD volume, solid PETG at 1.27 g/cm³). This excludes the antenna, cable and
-  fasteners. Compare the complete assembly with the 16.5 N at 660 mm mast load used in
-  `mount_interface.scad`.
+- The bolt-only mast's printed parts are 16.4 N at 695 mm ahead of the back wall (15.6 N at
+  650 mm until its lower tube grew 3 in on 2026-12-21; 548 mm on the 117 mm deep box; CAD volume,
+  solid PETG at 1.27 g/cm³). This excludes the antenna, cable and fasteners. Compare the complete
+  assembly with the 16.5 N at 700 mm mast load used in `mount_interface.scad`.
 - The loaded box on its hanger is 4.42 kg at 114 mm ahead of the back wall (2026-12-21), 1.57 kg
   of it assumed hardware; the probe fails if it exceeds the 5 kg at 130 mm used in
   `mount_interface.scad`.

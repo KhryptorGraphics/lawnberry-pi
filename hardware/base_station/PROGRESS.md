@@ -801,3 +801,39 @@ before; the 26 power box and cord keeper probes pass on all three bases; the pow
 passes the mesh gate and the island check; the probes that hold it (mast, saddle, ports, lid at
 90°, 128°, 164° and 188°, contents) pass, as do both dead-load gates. No physical print or fit
 test was performed.
+
+## 2026-12-21 (mast): lower tube 3 in longer
+
+Owner: "within the base_station_mast_print.stl file, there are three mast sections, the one that
+connects to the basestation box needs to be 3 inches longer"; "All i want is the section of the mast
+that connects to the basestation box using the groove on the bottom of the box to be 3 inches
+longer".
+
+- **Lower tube** (`base_station_mast.scad`, `mast_lower_len_mm`): 457.2 mm (was 381), grown at
+  its front end. Its rail, latch, lid stop and lumen pad are placed in box coordinates, so they
+  stay where they were under the box; the extension, elbow, riser and hat move 76.2 mm further
+  out (the elbow from about 630 to about 706 mm beyond the hinge edge). The extension and the
+  riser keep `mast_segment_len_mm`, 381 mm. The print layout gate expects upright tubes of 381,
+  381 and 457.2 mm; the printer-Z assert takes the taller.
+- **Mount rating** (`mount_interface.scad`): the printed mast is 16.4 N at 695 mm (was 15.6 N at
+  650), past the 660 mm the mount was sized for, so the dead-load gate failed. `mi_mast_v` is now
+  700 mm (16.5 N unchanged), and every calculation that uses it reran with its assert: arms
+  11.5 MPa of 40 (was 11.3); latch (a) 162 / (b) 166 N of 576 (155 / 160); dead load alone
+  119 N (112); the outward pull at the 113.75 mm lid top, echoed and not asserted, 228 N, a
+  margin of 2.53 (2.6). Round pole: keys 4.9 and 4.7 times the design load on the 7.60 and
+  10.925 in poles (just under 5 and 4.7), rails and collar 10.9 and 10.4, the jaw's slab 12.6
+  (12.9). The dock at the 35 m/s gust: yaw 48.2 N m (41.4), margin 2.63 (3.06; asserted at least
+  2), reaching 1 at about 57 m/s (61); side and roll 6.32, fore-aft 6.38, pull-off 4.84.
+- **Prints:** only `base_station_mast_print.stl` changed: 233.0 × 187.8 × 457.2 mm (was 381.1),
+  1318 cm³ (1249). Compiled to CSG, the other 19 prints (both round-pole bases, the base with the
+  hanger, the coupon, both lids and pins, the plate, power box, keeper, gauge, both saddles, the
+  square clamp's two prints, both rear jaws and the key) are identical to the previous commit.
+
+Checked: the mast's gates from `probe_base_station.py`, run on their own: the mesh gate (6
+solids, 457.2 mm tall, inside the 490 mm build height); the layout gate (upright tubes 381.0,
+381.1 and 457.2 mm on 900, 282 and 856 mm² of bed); no mid-air starts on the three parts printed
+without supports; the dead load (16.4 N at 695 mm of 16.5 N at 700 mm); and 156 CSG probes: the
+dock, the three joints, the hat, the saddle, port and power box clearances, the dock and the mast
+clear of the lid at every 4° from 0° to 188°, and the negative controls. The full
+`probe_base_station.py` run was not repeated, because no other print's geometry changed. No
+physical print or load test was performed.
