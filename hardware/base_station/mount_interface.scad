@@ -86,11 +86,13 @@ uplift_cap = min(up_lintel, up_leaf_ends, up_lug);
 // radios, five antennas with their pigtails, the bricks and the hanging cord) come to 4.43 kg,
 // centred 119 mm ahead of the back wall; 5 kg at 130 mm leaves room for heavier hardware. The
 // mast keeps its place on the box front, now 652 mm out. 2026-12-21: the mast's lower tube is
-// 3 in longer (owner), which puts the mast's 16.4 N at 695 mm; every check below uses 700 mm.
+// 3 in longer (owner), so its printed parts are 16.4 N at 695 mm. The rating keeps about 1 N of
+// room above them, as the earlier 16.5 N did, for the antenna, cable and bolts, counted at the
+// riser 964 mm out: 17.5 N at 712 mm, rounded up to 715.
 mi_W = 5 * 9.81;             // 5 kg box ...
 mi_box_v = 130;              // ... centred this far ahead of the back wall, at most
-mi_mast_N = 16.5;
-mi_mast_v = 700;
+mi_mast_N = 17.5;            // the mast's printed parts, antenna, cable and bolts
+mi_mast_v = 715;
 // The dead load tips the box forward about the arm tips; the lug under the leaf holds its back
 // down. Two accidental 100 N loads on top of it:
 //  (a) straight DOWN at the box centre: the arms carry everything;

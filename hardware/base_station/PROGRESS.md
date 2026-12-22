@@ -837,3 +837,21 @@ dock, the three joints, the hat, the saddle, port and power box clearances, the 
 clear of the lid at every 4° from 0° to 188°, and the negative controls. The full
 `probe_base_station.py` run was not repeated, because no other print's geometry changed. No
 physical print or load test was performed.
+
+## 2026-12-21 (mast, later): room in the mast rating for the antenna, cable and bolts
+
+The rating set above, 16.5 N at 700 mm, sat 0.1 N above the printed parts (16.4 N at 695 mm),
+while the docs tell the owner to check the complete mast, with its antenna, cable and bolts,
+against it; the 16.5 N at 660 mm before it left 0.9 N above the printed 15.6 N.
+`mount_interface.scad` now rates the mast at 17.5 N at 715 mm: the printed parts plus 1.1 N
+counted at the riser, 964 mm out (712 mm, rounded up). Every assert still holds: arms 11.8 MPa of
+40 (11.5 at 700 mm); latch (a) 170 / (b) 175 N of 576 (162 / 166); dead load alone 127 N (119);
+the outward pull at the 113.75 mm lid top, echoed and not asserted, 236 N, a margin of 2.44
+(2.53). Round pole: keys 4.8 and 4.6 times on the 7.60 and 10.925 in poles (4.9 and 4.7), rails
+and collar 10.7 and 10.2, rear jaw wall 16.4 and 15.7, the jaw's slab 12.2 (12.6), the block where
+the jaw leaves the wall 498. Dock at 35 m/s: yaw margin 2.63 (wind alone, unchanged), side and
+roll 6.04, fore-aft 6.09 (8.7 N m of dead pitch).
+
+Checked: all 20 prints compile, with no failed assert, to the same CSG as the previous commit, so
+no print changed; the mast dead-load gate passes (16.4 N at 695 mm of 17.5 N at 715 mm). No
+physical print or load test was performed.
