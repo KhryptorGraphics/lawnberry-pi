@@ -8,7 +8,7 @@ loops, driven through the sensor feed on a fake clock, with lever lag. SIM only.
 import pytest
 from ai_frames import model_ready_frame
 from fastapi import HTTPException
-from nav_rig5 import ll, rect, until
+from nav_rig5 import ll, rect, save_home, until
 
 from backend.src.models import NavigationMode, Position
 from backend.src.models.action_prediction import ActionPrediction
@@ -225,7 +225,7 @@ async def test_after_a_long_hold_the_blade_waits_for_a_second_of_motion(rig5):
 # ------------------------------------------------------------------ 8: return to base
 
 
-async def test_return_to_base_is_refused_while_a_mission_drives(rig5):
+async def test_return_to_base_is_refused_while_a_mission_drives(rig5, tmp_path):
     """r1e: it reset the path, said "returning", and the mission ended "completed" at 19.6 m."""
     sim = rig5(BIG)
     plant = sim.plant
@@ -238,7 +238,7 @@ async def test_return_to_base_is_refused_while_a_mission_drives(rig5):
     await sim.missions.start_mission(mission.id)
     status, state = sim.missions.mission_statuses[mission.id], sim.nav.navigation_state
     assert await until(lambda: state.current_waypoint_index >= 1, plant, 120.0)
-    sim.nav.set_home_position(Position(latitude=ll(0, 0)[0], longitude=ll(0, 0)[1]))
+    save_home(tmp_path, 0, 0)
     with pytest.raises(HTTPException) as refused:
         await AutonomyService().return_to_base()
     assert refused.value.status_code == 409 and "mission" in refused.value.detail
@@ -249,7 +249,7 @@ async def test_return_to_base_is_refused_while_a_mission_drives(rig5):
 
 
 @pytest.mark.parametrize("gps_mode", ["single", "float", "nofix"])
-async def test_return_to_base_is_refused_without_the_fix_a_mission_needs(rig5, gps_mode):
+async def test_return_to_base_is_refused_without_the_fix_a_mission_needs(rig5, tmp_path, gps_mode):
     """Review 4, found not fixed: ``return_home`` planned a path from any position at all,
     a single-point fix included, past the gate every mission start has."""
     sim = rig5(BIG)
@@ -259,7 +259,7 @@ async def test_return_to_base_is_refused_without_the_fix_a_mission_needs(rig5, g
     sim.nav.navigation_state.current_position = Position(
         latitude=ll(3, 3)[0], longitude=ll(3, 3)[1]
     )  # a position is there; it is not RTK fixed
-    sim.nav.set_home_position(Position(latitude=ll(0, 0)[0], longitude=ll(0, 0)[1]))
+    save_home(tmp_path, 0, 0)
     result = await AutonomyService().return_to_base()
     assert result["status"] == "rejected" and result["reason"] == "position_unavailable"
     assert "RTK" in result["detail"] or "unknown" in result["detail"]
@@ -267,10 +267,10 @@ async def test_return_to_base_is_refused_without_the_fix_a_mission_needs(rig5, g
     assert not sim.tractor.state.moving
 
 
-async def test_return_to_base_is_accepted_with_rtk_fixed_and_a_heading(rig5):
+async def test_return_to_base_is_accepted_with_rtk_fixed_and_a_heading(rig5, tmp_path):
     sim = rig5(BIG)
     await sim.plant.idle(1.0)
-    sim.nav.set_home_position(Position(latitude=ll(0, 5)[0], longitude=ll(0, 5)[1]))
+    save_home(tmp_path, 0, 5)
     result = await AutonomyService().return_to_base()
     assert result["status"] == "returning"
     assert sim.nav.navigation_state.navigation_mode == NavigationMode.RETURN_HOME
@@ -279,12 +279,12 @@ async def test_return_to_base_is_accepted_with_rtk_fixed_and_a_heading(rig5):
 # ------------------------------------------- R7: return to base drives through every gate
 
 
-async def test_return_to_base_drives_home_through_the_leg_loop_with_the_blade_off(rig5):
+async def test_return_to_base_drives_home_through_the_leg_loop_with_the_blade_off(rig5, tmp_path):
     """R7: return_home used to plan a path and set RETURN_HOME with nothing to drive it."""
     sim = rig5(BIG)
     plant, state = sim.plant, sim.nav.navigation_state
     await plant.idle(1.0)
-    sim.nav.set_home_position(Position(latitude=ll(0, 20)[0], longitude=ll(0, 20)[1]))
+    save_home(tmp_path, 0, 20)
     assert (await AutonomyService().return_to_base())["status"] == "returning"
     assert await until(lambda: not sim.nav.returning_home(), plant, 120.0)
     assert state.path_status == "completed" and state.navigation_mode == NavigationMode.IDLE
@@ -294,13 +294,13 @@ async def test_return_to_base_drives_home_through_the_leg_loop_with_the_blade_of
 
 
 @pytest.mark.parametrize("gate", ["not_authorized", "engine_not_running", "estop", "geofence"])
-async def test_return_to_base_is_refused_with_the_gate_that_refuses_it(rig5, gate):
+async def test_return_to_base_is_refused_with_the_gate_that_refuses_it(rig5, tmp_path, gate):
     """R7: before, every one of these was accepted as "returning" (nothing checked them)."""
     sim = rig5(BIG)
     plant, state = sim.plant, sim.nav.navigation_state
     await plant.idle(1.0)
     home = (0, 300) if gate == "geofence" else (0, 20)  # 300 m north: outside the boundary
-    sim.nav.set_home_position(Position(latitude=ll(*home)[0], longitude=ll(*home)[1]))
+    save_home(tmp_path, *home)
     if gate == "not_authorized":
         sim.tractor.revoke()
     elif gate == "engine_not_running":
@@ -315,11 +315,11 @@ async def test_return_to_base_is_refused_with_the_gate_that_refuses_it(rig5, gat
     assert not sim.nav.returning_home() and not sim.tractor.state.moving
 
 
-async def test_a_revoke_ends_the_return_with_its_reason_and_it_never_resumes(rig5):
+async def test_a_revoke_ends_the_return_with_its_reason_and_it_never_resumes(rig5, tmp_path):
     sim = rig5(BIG)
     plant, tractor = sim.plant, sim.tractor
     await plant.idle(1.0)
-    sim.nav.set_home_position(Position(latitude=ll(0, 60)[0], longitude=ll(0, 60)[1]))
+    save_home(tmp_path, 0, 60)
     assert (await AutonomyService().return_to_base())["status"] == "returning"
     assert await until(lambda: tractor.state.moving, plant, 10.0)
     with pytest.raises(MissionRefused) as refused:  # one driver at a time

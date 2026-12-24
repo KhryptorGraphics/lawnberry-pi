@@ -15,10 +15,12 @@ import random
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from _tractor_fakes import alta_heard
 from yielding_bus import YieldingBus
 
 from backend.src.models import SensorData
 from backend.src.models.sensor_data import GpsReading, ImuReading
+from backend.src.nav.mower_outline import MowerOutline
 from backend.src.services import mission_service as mission_module
 from backend.src.services import navigation_ai as nav_ai_module
 from backend.src.services import navigation_mission as nav_mission_module
@@ -65,11 +67,48 @@ def write_map(tmp, boundaries, exclusions=()) -> None:
     (tmp / "map_configuration_v2.json").write_text(json.dumps({"zones": zones}))
 
 
-class Plant:
-    """A twin-lever mower and the sensors that observe it."""
+def save_home(tmp, e: float, n: float) -> None:
+    """Put Home at (east, north) on the saved map, the way the map page saves it."""
+    path = tmp / "map_configuration_v2.json"
+    config, (lat, lon) = json.loads(path.read_text()), ll(e, n)
+    zones = [z for z in config["zones"] if z["zone_type"] != "home"]
+    point = {"type": "Point", "coordinates": [lon, lat]}
+    config["zones"] = [*zones, {"zone_id": "home", "zone_type": "home", "geometry": point}]
+    position = {"latitude": lat, "longitude": lon}
+    config["markers"] = [
+        {"marker_id": "home", "marker_type": "home", "is_home": True, "position": position}
+    ]
+    path.write_text(json.dumps(config))
 
-    def __init__(self, nav, tractor, e=0.0, n=0.0, heading=0.0, imu="absolute", tau=0.0):
+
+class Plant:
+    """A twin-lever mower and the sensors that observe it.
+
+    ``e``, ``n`` is the point it turns about. The GPS antenna sits ``antenna_fwd`` metres
+    ahead of it (negative: behind) and ``antenna_right`` beside it, so it swings when the
+    mower pivots. ``gps_period``: seconds between two fixes (0: one with every IMU sample).
+    ``vmax`` and ``track`` are the real ones, whatever the software takes them to be.
+    """
+
+    def __init__(
+        self,
+        nav,
+        tractor,
+        e=0.0,
+        n=0.0,
+        heading=0.0,
+        imu="absolute",
+        tau=0.0,
+        antenna_fwd=0.0,
+        antenna_right=0.0,
+        gps_period=0.0,
+        vmax=VMAX,
+        track=TRACK,
+    ):
         self.nav, self.tractor = nav, tractor
+        self.antenna_fwd, self.antenna_right = antenna_fwd, antenna_right
+        self.gps_period, self._gps_due = gps_period, 0.0
+        self.vmax, self.track = vmax, track
         self.t = 1000.0
         self.e, self.n, self.h = e, n, math.radians(heading)  # h: clockwise from north
         self.imu = imu  # absolute | relative | off
@@ -87,7 +126,7 @@ class Plant:
 
     def physics(self, dt: float) -> None:
         st = self.tractor.state
-        cl, cr = st.left_lever * VMAX, st.right_lever * VMAX
+        cl, cr = st.left_lever * self.vmax, st.right_lever * self.vmax
         steps = max(1, round(dt / 0.02))
         h = dt / steps
         for _ in range(steps):
@@ -100,7 +139,7 @@ class Plant:
             v = (self.vl + self.vr) / 2
             self.e += v * math.sin(self.h) * h
             self.n += v * math.cos(self.h) * h
-            self.h += (self.vl - self.vr) / TRACK * h  # left faster -> clockwise (right)
+            self.h += (self.vl - self.vr) / self.track * h  # left faster -> clockwise (right)
         self.imu_err += self.drift_dps * dt
 
     async def advance_by(self, dt: float) -> None:
@@ -111,12 +150,19 @@ class Plant:
         st = self.tractor.state
         self.log.append((self.t, self.e, self.n, st.left_lever, st.right_lever, st.blade_engaged))
         stamp = EPOCH + timedelta(seconds=self.t)
+        sin, cos = math.sin(self.h), math.cos(self.h)
+        e = self.e + self.antenna_fwd * sin + self.antenna_right * cos
+        n = self.n + self.antenna_fwd * cos - self.antenna_right * sin
         lat, lon = ll(
-            self.e + self._rng.gauss(0, self.noise) if self.noise else self.e,
-            self.n + self._rng.gauss(0, self.noise) if self.noise else self.n,
+            e + self._rng.gauss(0, self.noise) if self.noise else e,
+            n + self._rng.gauss(0, self.noise) if self.noise else n,
         )
         gps = None
         mode = self.gps_mode
+        if self.t < self._gps_due - 1e-6:
+            mode = "none"
+        else:
+            self._gps_due = max(self._gps_due + self.gps_period, self.t)
         if mode in ("nmea_fixed", "nmea_nofix"):
             gps = self.nmea_reading(lat, lon, 4 if mode == "nmea_fixed" else 0)
         elif mode in _GPS:
@@ -194,12 +240,23 @@ class Plant:
         await self.idle(1.0)
 
 
-def build(monkeypatch, tmp_path, boundaries, exclusions=(), **plant_kw) -> SimpleNamespace:
-    """Real navigation, mission and tractor services around a Plant, on a fake clock."""
+def build(
+    monkeypatch, tmp_path, boundaries, exclusions=(), outline=False, **plant_kw
+) -> SimpleNamespace:
+    """Real navigation, mission and tractor services around a Plant, on a fake clock.
+
+    The default mower is a point with a 0.6 m cut in rows 0.54 m apart, so tests of other rules
+    get by with small yards. ``outline=True`` is the real machine (``nav/mower_outline.py``).
+    """
     monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path / "no-config"))  # code defaults
+    if not outline:
+        monkeypatch.setattr(MowerOutline, "reach_m", 0.0)
+        monkeypatch.setattr(MowerOutline, "swing_m", 0.0)
+        monkeypatch.setattr(MowerOutline, "cutting_width_m", 0.6)
+        monkeypatch.setattr(MowerOutline, "pass_spacing_m", 0.54)
     write_map(tmp_path, boundaries, exclusions)
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     bus = YieldingBus(tractor)
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()

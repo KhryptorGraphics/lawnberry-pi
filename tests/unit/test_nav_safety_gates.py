@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.models import LatLng, SensorData
 from backend.src.models.mission import MissionReason
@@ -67,7 +68,8 @@ def test_an_unknown_autonomy_min_fix_falls_back_to_rtk_fixed(monkeypatch, tmp_pa
     monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path))
     service = NavigationService()
     assert service.autonomy_min_fix == "rtk_fixed"
-    assert service.geofence_margin_m == 0.8
+    assert service.fence.clearance_m == 0.8
+    assert service.geofence_margin_m == pytest.approx(0.8 + service.fence.reach_m)
 
 
 def test_no_source_can_set_an_accuracy_limit_above_the_cap(monkeypatch, tmp_path):
@@ -137,7 +139,7 @@ def test_containment_without_a_boundary_cannot_be_built():
 
 
 async def test_the_ai_loop_is_refused_without_a_saved_boundary(nav, monkeypatch):
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()
     monkeypatch.setattr(NavigationService, "_instance", nav)
@@ -151,7 +153,7 @@ async def test_the_ai_loop_is_refused_without_a_saved_boundary(nav, monkeypatch)
 
 
 async def test_the_tractor_records_every_non_straight_lever_command(monkeypatch):
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()
     tractor.state.engine = tractor_module.EngineState.RUNNING
@@ -187,7 +189,7 @@ async def test_one_lever_to_neutral_and_back_is_a_recorded_turn(monkeypatch):
     The one-lever neutral does not go through ``set_levers``; it used to be uncounted, so
     a tap between two looks left the held heading valid.
     """
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()
     tractor.state.engine = tractor_module.EngineState.RUNNING

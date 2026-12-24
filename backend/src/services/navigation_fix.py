@@ -226,6 +226,8 @@ class FixGateMixin:
                 f"({est.uncertainty_deg:.0f} degrees, limit {limit:g}). Drive the mower "
                 "forward a few metres in a straight line by hand.",
             )
+        if est.source == "imu_absolute" and self.fence.outline.measured:
+            est = self._checked_compass(est)
         self._heading_est = est
         state = self.navigation_state
         state.heading_source, state.heading_uncertainty_deg = est.source, est.uncertainty_deg
@@ -236,6 +238,8 @@ class FixGateMixin:
             state.heading, self._heading_at = est.heading_deg, now - est.sample_age_s
         else:
             state.heading = None
+        left, right = self._wheel_speeds() or (0.0, 0.0)
+        self._pose.note(now, (left + right) / 2.0, state.heading)
 
     def heading_report(self) -> dict[str, Any]:
         """The heading block every position payload carries: value, source, uncertainty, why not."""

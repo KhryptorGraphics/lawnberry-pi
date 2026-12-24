@@ -33,6 +33,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.off_loop import store
+from ..core.tasks import end_task
 from ..services.mission_service import (
     MissionEvent,
     add_mission_listener,
@@ -98,10 +100,7 @@ class HistoryRecorder:
     async def stop(self) -> None:
         remove_mission_listener(self.on_event)
         task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await end_task(task, "Job history recorder")
 
     async def _run(self) -> None:
         while True:
@@ -137,7 +136,7 @@ class HistoryRecorder:
             return
         batch, self._pending = self._pending, []
         try:
-            await asyncio.to_thread(self._write, batch)
+            await store.run(self._write, batch)
         except StoreError:
             logger.exception("Job history not saved; retrying")
             self._pending = batch + self._pending

@@ -198,12 +198,9 @@ class MissionService:
         unauthorized = self.nav_service.authorization_blocker()
         if unauthorized:
             return MissionRefused(MissionReason.NOT_AUTHORIZED, f"Cannot {verb}: {unauthorized}.")
-        engine = self.nav_service.engine_blocker()
-        if engine:
-            return MissionRefused(MissionReason.ENGINE_NOT_RUNNING, f"Cannot {verb}: {engine}.")
-        battery = self._battery_blocker()
-        if battery:
-            return MissionRefused(MissionReason.LOW_BATTERY, f"Cannot {verb}: {battery}.")
+        blocker = self.nav_service.run_blocker()  # the engine, the battery, the interlocks
+        if blocker:
+            return MissionRefused(blocker.reason, f"Cannot {verb}: {blocker.why}.")
         weather = self._weather_blocker()
         if weather:
             return MissionRefused(MissionReason.WEATHER, f"Cannot {verb}: {weather}.")
@@ -228,21 +225,6 @@ class MissionService:
         self.nav_service.claim_attestation(
             "mission", lambda: not task.done(), mission_id=mission_id, source="mission"
         )
-
-    @staticmethod
-    def _battery_blocker() -> str | None:
-        """Why a flat battery forbids a start; None when no battery interlock is in force."""
-        from ..models.safety_interlock import InterlockState, InterlockType
-        from ..safety.safety_triggers import get_safety_trigger_manager
-
-        for interlock in get_safety_trigger_manager().list_active():
-            if (
-                interlock.interlock_type is InterlockType.LOW_BATTERY
-                and interlock.state is InterlockState.ACTIVE
-            ):
-                volts = interlock.trigger_value
-                return f"battery is low ({volts:.1f} V)" if volts is not None else "battery is low"
-        return None
 
     @staticmethod
     def _weather_blocker() -> str | None:

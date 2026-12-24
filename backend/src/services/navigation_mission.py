@@ -17,11 +17,15 @@ from ..models import (
     Position,
     Waypoint,
 )
+from ..models.mission import MissionReason
+from ..nav.motion_watch import MotionWatch
+from ..nav.path_follower import PathFollower
 from ..safety.estop_handler import (
     levers_neutral_or_estop,
     run_to_completion,
     trigger_emergency_stop,
 )
+from .navigation_guards import RunBlocker
 from .navigation_obstacle import MISSION_SOURCE, NAVIGATION_SOURCE, limit_speeds
 from .navigation_support import EngineNotRunning
 
@@ -31,11 +35,20 @@ logger = logging.getLogger(__name__)
 PIVOT_HEADINGS = ("imu_fused", "imu_absolute")
 
 
+_NO_ROOM_TO_TURN = RunBlocker(
+    MissionReason.GEOFENCE,
+    "the mower has lost its line beside the fence and has no room there to turn on the spot",
+    "Drive it at least two metres inwards by hand, then resume.",
+)
+
+
 class MissionDriveMixin:
     """execute_mission / go_to_waypoint / set_speed for NavigationService."""
 
     _caller_leg_driving = False  # a drive_caller_leg leg is running (autonomy_active)
     _leg_arrived = False  # the last go_to_waypoint leg reached its waypoint (not a gate)
+    # Why the last leg ended early, for the operator. None: it arrived, or the caller ended it.
+    _leg_end_reason: str | None = None
 
     def attestation_blocker(self, continue_use: str | None = None) -> str | None:
         """Why autonomy may not start now for lack of the operator's attestation (R17); None
@@ -70,7 +83,7 @@ class MissionDriveMixin:
             [[LatLng(latitude=lat, longitude=lng) for lat, lng in ring] for ring in rings]
             for rings in load_zone_rings()
         )
-        return Containment(boundaries, exclusions, self.fence.margin_m, self.fence.reaction_s)
+        return Containment(boundaries, exclusions, limits=self.fence)
 
     def _leg_speed(self, waypoint: Any) -> float:
         """Ground speed (m/s) a leg to ``waypoint`` is driven at: its speed percentage."""
@@ -95,10 +108,10 @@ class MissionDriveMixin:
     async def _geofence_breach(self) -> bool:
         """One drive tick of containment: latch the E-stop on a breach. True when latched.
 
-        The current (RTK, fresh: the fix gate ran first) position must be inside the
-        saved boundary and clear of every exclusion zone by the margin in force:
-        ``geofence_margin_m`` plus the distance covered in ``geofence_reaction_s`` at
-        the ground speed the levers command. A breach is not a soft pause: the shared
+        At the current (RTK, fresh: the fix gate ran first) position the machine must be
+        inside the saved boundary and clear of every exclusion zone, and must stay so until
+        it would have stopped from the speed the levers command (``Containment``). A breach
+        is not a soft pause: the shared
         E-stop latches (levers neutral, blade off, throttle idle), which parks the
         mission with reason ``geofence``. The latch cancels the calling task, so the
         stop runs in its own task and the cancellation is re-raised after it.
@@ -108,14 +121,15 @@ class MissionDriveMixin:
         caller that bypasses both (``go_to_waypoint`` / ``_ai_inference_loop`` directly,
         as older unit tests do) gets here unfenced. Make this a latch when they have a map.
         """
-        fence, here = self._containment, self.navigation_state.current_position
+        fence = self._containment
         if fence is None:
             return False
         try:
+            here, pose = self._position_now(), self._fence_pose()
             why = (
                 "at an unknown position"
                 if here is None
-                else fence.breach(here.latitude, here.longitude, self._commanded_ground_speed())
+                else fence.breach(*here, self._commanded_ground_speed(), pose)
             )
         except Exception as exc:
             why = f"where the boundary could not be checked ({exc})"
@@ -163,6 +177,19 @@ class MissionDriveMixin:
         since = self._moving_since
         return since is not None and now - since >= self.blade_reengage_delay_s
 
+    async def _end_leg(self, mission_id: str | None, blocker: RunBlocker) -> None:
+        """End the leg for good: pause its mission, then blade off, levers neutral, throttle
+        idle. Only a person resumes it."""
+        from .mission_service import get_mission_service
+
+        logger.error("Mission: %s; pausing.", blocker.why)
+        self._leg_end_reason = blocker.why
+        if mission_id:
+            get_mission_service().pause_for(
+                mission_id, blocker.reason, f"Paused: {blocker.why}. {blocker.advice}"
+            )
+        await self.safe_stop(str(blocker.reason))
+
     def mission_path_blocker(self, mission: "Mission", index: int = 0) -> str | None:  # noqa: F821
         """Why a mission may not be driven from waypoint ``index`` on; None when it may.
 
@@ -184,7 +211,7 @@ class MissionDriveMixin:
             return "the mower's position is unknown"
         try:
             from ..models import LatLng
-            from ..nav.geofence_validator import transit_blocker
+            from ..nav.geofence_validator import first_blocked_leg
             from ..nav.zone_coverage import load_zone_rings
 
             boundaries, exclusions = (
@@ -195,23 +222,24 @@ class MissionDriveMixin:
                 return (
                     "no mowing boundary is saved, so the transit back to the path cannot be checked"
                 )
-            # ponytail: transit_blocker rebuilds the zone polygons per leg; build
-            # them once if a mission's waypoint count ever makes a start slow.
             points = [LatLng(latitude=here.latitude, longitude=here.longitude)] + [
                 LatLng(latitude=wp.lat, longitude=wp.lon) for wp in mission.waypoints[index:]
             ]
-            for leg, (start, end) in enumerate(zip(points, points[1:], strict=False)):
-                margin = self.fence.margin_at(self._leg_speed(mission.waypoints[index + leg]))
-                blocker = transit_blocker(boundaries, exclusions, start, end, margin)
-                if blocker is None:
-                    continue
-                if leg == 0:
-                    return blocker
-                return blocker.replace(
-                    "the transit to the saved waypoint",
-                    f"the leg from waypoint {index + leg} to {index + leg + 1}",
-                )
-            return None
+            if self.fence.follows_line:
+                return self._outline_path_blocker(points, mission.waypoints, index)
+            margins = [
+                self.fence.margin_at(self._leg_speed(wp)) for wp in mission.waypoints[index:]
+            ]
+            found = first_blocked_leg(boundaries, exclusions, points, margins)
+            if found is None:
+                return None
+            leg, blocker = found
+            if leg == 0:
+                return blocker
+            return blocker.replace(
+                "the transit to the saved waypoint",
+                f"the leg from waypoint {index + leg} to {index + leg + 1}",
+            )
         except Exception as exc:
             logger.exception("Mission boundary check failed")
             return f"the boundary check could not be run ({exc})"
@@ -279,6 +307,8 @@ class MissionDriveMixin:
         blade_off_until_start: bool,
     ) -> None:
         """The waypoint loop of ``execute_mission``; this loop owns the waypoint index."""
+        follower: PathFollower | None = None
+        followed_from = 0
         while self.navigation_state.current_waypoint_index < len(
             self.navigation_state.planned_path
         ):
@@ -292,10 +322,15 @@ class MissionDriveMixin:
                 return
 
             index = self.navigation_state.current_waypoint_index
+            if follower is None:
+                follower, followed_from = self._follow(mission.waypoints[index:]), index
+            if follower is not None:
+                follower.leg = index - followed_from + 1
             await self.go_to_waypoint(
                 mission.waypoints[index],
                 blade_allowed=not (blade_off_until_start and index == start_index),
                 mission_id=mission.id,
+                follower=follower,
             )
 
             # The go_to_waypoint method is blocking until the waypoint is reached or interrupted.
@@ -320,9 +355,9 @@ class MissionDriveMixin:
         """Drive one leg that belongs to no mission (the Thor plan follower, a return to base),
         every gate on.
 
-        Returns why the leg was refused before anything moved, or None once it has been driven
-        (arrived, ``_leg_arrived``; or ended by a gate). Refused while a mission or the AI loop
-        drives, without
+        Returns why the leg was refused before anything moved, or why a gate ended it on the
+        way. None: it arrived (``_leg_arrived``), or ``should_continue`` ended it. Refused while
+        a mission or the AI loop drives, without
         authorisation or a running engine, without a usable saved boundary, or when the
         straight leg from here leaves it or crosses an exclusion zone (the mission start check,
         with the per-tick margin at the leg's speed), and without the operator's attestation
@@ -339,9 +374,12 @@ class MissionDriveMixin:
 
         if self.autonomy_active():
             return "a mission or the AI loop is driving"
-        blocker = self.authorization_blocker() or self.engine_blocker()
-        if blocker is not None:
-            return blocker
+        unauthorized = self.authorization_blocker()
+        if unauthorized:
+            return unauthorized
+        standing = self.run_blocker()  # the engine, the battery, the interlocks
+        if standing:
+            return standing.why
         try:
             fence = self.load_containment()
         except Exception as exc:
@@ -368,7 +406,7 @@ class MissionDriveMixin:
         finally:
             self._caller_leg_driving = False
             self._containment = previous
-        return None
+        return self._leg_end_reason
 
     async def go_to_waypoint(
         self,
@@ -378,6 +416,7 @@ class MissionDriveMixin:
         *,
         should_continue: Callable[[], bool] | None = None,
         source: str = MISSION_SOURCE,
+        follower: PathFollower | None = None,
     ):
         """Navigate to a single waypoint and block until arrival.
 
@@ -390,7 +429,8 @@ class MissionDriveMixin:
         commanded; the first False soft-stops the platform and returns without arriving.
         Such a leg never reads the mission service and never moves the path's waypoint
         index. ``source`` labels the tractor commands: never a manual source, so the tractor's
-        chokepoint limiter caps every leg (a mission's as well as a caller's).
+        chokepoint limiter caps every leg (a mission's as well as a caller's). ``follower``
+        holds the whole path this waypoint is on; without one the leg is a path of its own.
         """
         from ..models.tractor_control import TractorCommand
         from .mission_service import get_mission_service
@@ -398,6 +438,7 @@ class MissionDriveMixin:
 
         caller_leg = should_continue is not None
         self._leg_arrived = False
+        self._leg_end_reason = None
         if caller_leg and mission_id is not None:
             raise ValueError("a caller-gated leg belongs to no mission")
         mission_service = None if caller_leg else get_mission_service()
@@ -411,6 +452,7 @@ class MissionDriveMixin:
         holding = False
         held_since: float | None = None
         pivoting = False
+        self._watch = MotionWatch(self.max_speed)
         while True:
             if caller_leg and not should_continue():
                 logger.info("Waypoint navigation halted by the caller's gate.")
@@ -425,13 +467,20 @@ class MissionDriveMixin:
                     await self._stop_platform()
                     return
 
-            if self.authorization_blocker():
+            unauthorized = self.authorization_blocker()
+            if unauthorized:
                 # Revoked mid-mission: neutral levers, and the mission is paused
                 # so that authorising again does not restart the motion.
                 logger.warning("Tractor authorisation lost; pausing waypoint navigation.")
+                self._leg_end_reason = unauthorized
                 await self._stop_platform()
                 if mission_id:
                     mission_service.pause_unauthorized(mission_id)
+                return
+
+            blocker = self.run_blocker()
+            if blocker:
+                await self._end_leg(mission_id, blocker)
                 return
 
             # No position or no heading (never seen, or stale): never drive on,
@@ -441,16 +490,9 @@ class MissionDriveMixin:
             # is safe-stopped and paused -- it does not resume by itself.
             may_drive, pause = self._fix_gate()
             if pause:
-                logger.error(
-                    "Mission: %s for %.1f s; pausing.", pause[1], self._grace_for(pause[0])
-                )
-                if mission_id:
-                    mission_service.pause_for(
-                        mission_id,
-                        pause[0],
-                        f"Paused: {pause[1]}. Resume when it is available again.",
-                    )
-                await self.safe_stop("sensor_loss")
+                logger.error("Mission: no fix for %.1f s.", self._grace_for(pause[0]))
+                advice = "Resume when it is available again."
+                await self._end_leg(mission_id, RunBlocker(*pause, advice))
                 return
             if not may_drive:
                 if not holding:
@@ -462,6 +504,7 @@ class MissionDriveMixin:
                 continue
             holding = False
             if await self._geofence_breach():
+                self._leg_end_reason = "the mower left its boundary: emergency stop"
                 return
             # The obstacle stop (an attached guard): a hold drives nothing this tick, blade
             # off and levers neutral; otherwise the forward speed is capped below.
@@ -472,14 +515,24 @@ class MissionDriveMixin:
                 continue
             self._obstacle_released()
 
-            distance_to_target = self.path_planner.calculate_distance(
-                self.navigation_state.current_position, target_pos
-            )
+            if follower is None:
+                follower = self._follow([waypoint])
+            look = None
+            if follower is not None:
+                here = self._position_now()
+                look = follower.look(*here, self._leg_speed(waypoint), self.waypoint_tolerance)
+                distance_to_target, arrived = look.to_stop_m, look.passed
+            else:
+                distance_to_target = self.path_planner.calculate_distance(
+                    self.navigation_state.current_position, target_pos
+                )
+                arrived = distance_to_target <= self.waypoint_tolerance
 
-            if distance_to_target <= self.waypoint_tolerance:
+            if arrived:
                 logger.info(f"Waypoint reached: {waypoint.lat}, {waypoint.lon}")
                 self._leg_arrived = True
-                await self._stop_platform()  # Stop at waypoint
+                if look is None or look.stop or caller_leg:
+                    await self._stop_platform()  # Stop at waypoint
                 if caller_leg:
                     pass  # a leg of no mission: the path's index is not its to move
                 elif self.navigation_state.advance_waypoint():
@@ -491,8 +544,12 @@ class MissionDriveMixin:
                 break
 
             # Calculate heading and apply motor commands
-            heading_to_target = self.path_planner.calculate_bearing(
-                self.navigation_state.current_position, target_pos
+            heading_to_target = (
+                look.steer_deg
+                if look is not None
+                else self.path_planner.calculate_bearing(
+                    self.navigation_state.current_position, target_pos
+                )
             )
 
             current_heading = self.navigation_state.heading
@@ -503,6 +560,10 @@ class MissionDriveMixin:
             turn_effort = max(
                 -1.0, min(1.0, heading_error / 45.0)
             )  # Normalize error to [-1, 1] over a 90 degree arc
+            if look is not None:
+                turn_effort = follower.effort(
+                    look, current_heading, heading_error, self._leg_speed(waypoint), self._clock()
+                )
 
             # A large heading change (a row end, the start of a transit): turn on the
             # spot before driving on, so the turn needs no room towards the fence.
@@ -510,7 +571,10 @@ class MissionDriveMixin:
                 self.pivot_exit_deg if pivoting else self.pivot_enter_deg
             )
             if pivoting and not self._heading_survives_a_pivot():
-                await self._pause_for_turn(mission_id, mission_service)
+                await self._pause_for_turn(mission_id)
+                return
+            if pivoting and look is not None and not self._room_to_turn():
+                await self._end_leg(mission_id, _NO_ROOM_TO_TURN)
                 return
 
             # Set speed (scale by waypoint speed preference when provided), slowing
@@ -566,17 +630,18 @@ class MissionDriveMixin:
                     ),
                 )
                 try:
-                    # Labelled autonomous, so the chokepoint's obstacle limiter caps the
-                    # command too, independently of the per-tick gate above.
-                    await tractor.apply(cmd, source=source)
+                    blocker = await self.drive(cmd, source)
                 except Exception as e:
                     logger.error(f"Failed to apply tractor command: {e}")
+                    self._leg_end_reason = f"a drive command failed ({e}): emergency stop"
                     try:
                         await tractor.emergency_stop()
                     except Exception:
                         pass
                     return
-                self._refresh_heading(self._clock())  # a commanded pivot ends a held heading now
+                if blocker:
+                    await self._end_leg(mission_id, blocker)
+                    return
 
                 # Simulation of movement
                 await asyncio.sleep(0.2)  # Control loop at 5Hz
@@ -586,6 +651,7 @@ class MissionDriveMixin:
                 await self.set_speed(left_speed, right_speed)
             except Exception as e:
                 logger.error(f"Failed to set motor speed: {e}")
+                self._leg_end_reason = f"a drive command failed ({e})"
                 try:
                     await self.set_speed(0.0, 0.0)
                 except Exception:
@@ -604,23 +670,17 @@ class MissionDriveMixin:
         """
         return not self._fed or self.navigation_state.heading_source in PIVOT_HEADINGS
 
-    async def _pause_for_turn(self, mission_id: str | None, mission_service: Any) -> None:
+    async def _pause_for_turn(self, mission_id: str | None) -> None:
         """A turn on the spot is needed and the heading would not survive it: stop, pause."""
         from ..models.mission import MissionReason
 
-        source = self.navigation_state.heading_source or "none"
-        logger.error(
-            "Mission: a turn on the spot is needed but the heading is %s; pausing.", source
+        why = (
+            "the next leg needs a turn on the spot and the heading in use "
+            f"({self.navigation_state.heading_source or 'none'}) would not survive it: drive "
+            "straight, turn and drive straight again by hand so an IMU heading is learned"
         )
-        if mission_id:
-            mission_service.pause_for(
-                mission_id,
-                MissionReason.HEADING_UNAVAILABLE,
-                f"Paused: the next leg needs a turn on the spot and the heading in use "
-                f"({source}) would not survive it. An IMU heading is needed: drive straight, "
-                "turn, drive straight again by hand so it is learned, then resume.",
-            )
-        await self.safe_stop("turn_needs_imu_heading")
+        blocker = RunBlocker(MissionReason.HEADING_UNAVAILABLE, why, "Then resume.")
+        await self._end_leg(mission_id, blocker)
 
     async def set_speed(self, left_speed: float, right_speed: float) -> None:
         """Drive helper: left/right ground speeds onto the tractor's twin drive levers.

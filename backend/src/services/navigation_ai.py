@@ -12,7 +12,9 @@ from ..core.simulation import is_simulation_mode
 from ..models import (
     NavigationMode,
 )
+from ..nav.home_route import HomeError, load_home
 from ..nav.location_features import CoverageMap
+from ..nav.motion_watch import MotionWatch
 from .ai_inference_service import missing_model_input
 from .navigation_obstacle import AI_SOURCE, limit_speeds
 
@@ -28,6 +30,9 @@ class AiDriveMixin:
 
     #: Why the last ``start_ai_navigation`` refused, in words (None after a start).
     ai_start_refusal: str | None = None
+    #: What the AI run's local frame starts at: ``home`` (the Home saved on the map), or the
+    #: stand-in used without one (``fence_origin``, ``mower_position``, ``none``).
+    ai_datum_source: str | None = None
 
     def _refuse_ai(self, reason: str) -> bool:
         """Log and keep why AI navigation does not start; False, for ``return``."""
@@ -75,6 +80,10 @@ class AiDriveMixin:
         driver = missions.driver() if missions is not None else None
         if driver is not None or self.ai_driving():  # only one thing may drive
             return self._refuse_ai(f"{driver or 'the AI loop'} is already driving")
+
+        blocker = self.run_blocker()  # the engine, the battery, the interlocks
+        if blocker:
+            return self._refuse_ai(blocker.why)
 
         # The same fix requirement as a mission: no position or heading, no motion.
         missing = self.fix_blocker()
@@ -139,28 +148,47 @@ class AiDriveMixin:
         self._ai_holding = False
         self._ai_hold_since = None
         self._ai_idle_since = None
+        self._watch = MotionWatch(self.max_speed)
         self.ai_stop_reason = None
         self._unusable_predictions = 0
         self._ai_task = asyncio.create_task(self._ai_inference_loop())
         self.claim_attestation("ai", self.ai_driving, source=AI_SOURCE)  # held while it runs
 
-        logger.info("Started AI-controlled navigation (datum=%s)", self._ai_datum)
+        logger.info(
+            "Started AI-controlled navigation (datum=%s from %s)",
+            self._ai_datum,
+            self.ai_datum_source,
+        )
         return True
 
     def _select_ai_datum(self) -> tuple[float, float]:
-        """Local-frame origin: home position, else geofence origin, else current
-        position. Must match the training datum (config/training.yaml yard_datum)
-        for the location features to be in the same frame."""
-        hp = self.navigation_state.home_position
-        if hp is not None:
-            return (hp.latitude, hp.longitude)
+        """Local-frame origin: the Home saved on the map, else the geofence origin, else the
+        current position; ``ai_datum_source`` names which. Must match the training datum
+        (config/training.yaml yard_datum) for the location features to be in the same frame:
+        only Home can."""
+        try:
+            home = load_home()
+        except HomeError as exc:
+            logger.warning("AI navigation: %s", exc)
+            home = None
         boundaries = self.navigation_state.safety_boundaries
-        if boundaries and boundaries[0]:
-            return (boundaries[0][0].latitude, boundaries[0][0].longitude)
         cp = self.navigation_state.current_position
-        if cp is not None:
-            return (cp.latitude, cp.longitude)
-        return (0.0, 0.0)
+        if home is not None:
+            self.ai_datum_source, datum = "home", home
+        elif boundaries and boundaries[0]:
+            origin = boundaries[0][0]
+            self.ai_datum_source, datum = "fence_origin", (origin.latitude, origin.longitude)
+        elif cp is not None:
+            self.ai_datum_source, datum = "mower_position", (cp.latitude, cp.longitude)
+        else:
+            self.ai_datum_source, datum = "none", (0.0, 0.0)
+        if home is None:
+            logger.warning(
+                "AI navigation: no Home on the map, so the local frame starts at the %s, "
+                "which is not the frame the model was trained in",
+                self.ai_datum_source.replace("_", " "),
+            )
+        return datum
 
     async def _ai_inference_loop(self) -> None:
         """Drive autonomous mowing from the VLA model.
@@ -259,26 +287,35 @@ class AiDriveMixin:
             self._ai_idle_since = now
         if now - self._ai_idle_since < self.ai_no_prediction_stop_s:
             return
-        self.ai_stop_reason = (
+        await self._end_ai_run(
             f"no usable prediction for {self.ai_no_prediction_stop_s:g} s "
             "(no camera frame, a failed inference or low confidence)"
         )
-        logger.error("AI navigation: %s; stopping AI mode.", self.ai_stop_reason)
+
+    async def _end_ai_run(self, why: str) -> None:
+        """End AI mode for good: blade off, levers neutral, throttle idle, and ``why`` for the
+        operator, who alone starts it again. Cancels the loop, whose own end is the same stop."""
+        self.ai_stop_reason = why
+        logger.error("AI navigation: %s; stopping AI mode.", why)
         self.halt_for_estop()
+        await self.safe_stop("ai_loop")
 
     async def _ai_may_drive(self) -> bool:
-        """The mission fix gate for AI motion: False means no motion this tick.
+        """The guards of a mission leg for AI motion: False means no motion this tick.
 
+        Whatever ends a mission (``run_blocker``) ends AI mode, on a held tick too.
         While the position or heading is missing (or degraded past the limit in force,
         or inside the hold-off after a loss) the levers go neutral once. A loss that
         adds up to the grace leaves AI mode, as a revoked authorisation does: starting
         again is the operator's act.
         """
+        blocker = self.run_blocker()
+        if blocker:
+            await self._end_ai_run(blocker.why)
+            return False
         may_drive, pause = self._fix_gate()
         if pause:
-            logger.error("AI navigation: %s; stopping AI mode.", pause[1])
-            await self._stop_platform()
-            self.halt_for_estop()
+            await self._end_ai_run(pause[1])
             return False
         if not may_drive:
             if not self._ai_holding:
@@ -420,8 +457,10 @@ class AiDriveMixin:
                 cmd.left_lever, cmd.right_lever, obstacle.lever_cap
             )
             cmd.blade_engaged = self._blade_now(tractor, cmd.blade_engaged)
-            await tractor.apply(cmd, source=AI_SOURCE)  # autonomous: the chokepoint caps it too
-            return True
+            blocker = await self.drive(cmd, AI_SOURCE)
+            if blocker:
+                await self._end_ai_run(blocker.why)
+            return blocker is None
 
         # Differential-drive path: convert prediction to left/right motor speeds.
         motor_commands = prediction.to_motor_commands()
@@ -461,10 +500,7 @@ class AiDriveMixin:
         await self._stop_platform()  # levers neutral; an unconfirmed neutral is escalated
         if count >= MAX_CONSECUTIVE_UNUSABLE_PREDICTIONS:
             self._unusable_predictions = 0
-            self.ai_stop_reason = (
+            await self._end_ai_run(
                 f"the AI model output was not a finite number {count} times in a row"
             )
-            logger.error("AI navigation: %s; stopping AI mode.", self.ai_stop_reason)
-            self.halt_for_estop()  # the loop's finally is the safe stop
-            await self.safe_stop("ai_unusable_prediction")
         return False

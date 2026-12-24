@@ -14,12 +14,15 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from ..core.off_loop import Lane
 from ..models.mission import MissionReason, MissionWaypoint
-from ..nav.zone_coverage import waypoints_from_map_config
+from ..nav.zone_coverage import mission_plan
 from .mission_service import MissionRefused, driver_label, get_mission_service
 from .navigation_service import NavigationService
 
 logger = logging.getLogger(__name__)
+
+_PLANS = Lane("mow-plan")  # up to seconds of geometry; not on the event loop
 
 
 class AutonomyService:
@@ -71,10 +74,11 @@ class AutonomyService:
                 f"The autonomous run {self._mission_id} is {own.status} - stop it first.",
             )
             return self._rejected(self._mission_id, (await self.status())["mode"], refusal)
-        mission = None
+        mission = plan = None
         try:
             if waypoints is None:
-                waypoints, name = waypoints_from_map_config(zone_ids), "autonomous-mow"
+                waypoints, plan = await _PLANS.run(mission_plan, zone_ids)
+                name = "autonomous-mow"
             elif not isinstance(waypoints, list):
                 raise ValueError("The job's waypoints are not a list.")
             else:
@@ -94,10 +98,11 @@ class AutonomyService:
             "mode": "autonomous",
             "mission_id": mission.id,
             "waypoint_count": len(waypoints),
+            "detail": None if plan is None else plan.summary(),
         }
 
     async def stop(self) -> dict[str, Any]:
-        """Stop whatever is driving (any mission, the AI loop) and return to idle."""
+        """Stop whatever is driving (any mission, the AI loop, a return) and return to idle."""
         mission_service = self._mission_service()
         nav = NavigationService.get_instance()
         mid = self._active_id(mission_service)
@@ -111,13 +116,22 @@ class AutonomyService:
                 logger.exception("Autonomy stop: aborting mission %s failed", target)
         if nav.ai_driving():
             await nav.stop_ai_navigation()
-        if nav.returning_home():
-            await nav.stop_return_home()
+        await nav.stop_return_home()  # also one that is still being planned
         await nav.safe_stop("autonomy_stop")  # also when nothing was found driving
         self._mission_id = None
         return {"status": "stopped", "mode": "idle", "mission_id": mid}
 
     async def pause(self) -> dict[str, Any]:
+        nav = NavigationService.get_instance()
+        if nav.returning_home():
+            # A return has no paused state: whoever asks for a pause gets the mower stopped.
+            await nav.stop_return_home()
+            return {
+                "status": "stopped",
+                "mode": (await self.status())["mode"],
+                "mission_id": self._mission_id,
+                "detail": "The return to base was stopped. It has no pause: start it again.",
+            }
         mid = self._active_id(self._mission_service())
         if not mid:
             return {"status": "idle", "mode": "idle", "mission_id": None}
@@ -140,11 +154,13 @@ class AutonomyService:
         return {"status": "running", "mode": "autonomous", "mission_id": self._mission_id}
 
     async def return_to_base(self) -> dict[str, Any]:
-        """Command the mower to navigate back to its home/dock position.
+        """Drive the mower to the Home saved on the map, blade off (ruling R7).
 
+        Only this call starts a return: no mission end, battery or weather event does.
         Refused (HTTP 409) while a mission or the AI loop is driving: it used to replace
         the running mission's path, which then ended "completed" part-way. The route
-        module is not this service's, so the refusal is raised here.
+        module is not this service's, so the refusal is raised here. Every other refusal
+        answers ``status: rejected`` with its reason; ``status()`` follows the run.
         """
         driver = self._mission_service().driver()
         if driver is not None:
@@ -155,14 +171,14 @@ class AutonomyService:
             )
         nav = NavigationService.get_instance()
         try:
-            ok = await nav.return_home()
-        except MissionRefused as exc:  # no RTK fix or no heading: the start gate's reason
+            await nav.return_home()
+        except MissionRefused as exc:
             return self._rejected(self._mission_id, "idle", exc)
         return {
-            "status": "returning" if ok else "error",
-            "mode": "return_home" if ok else "idle",
+            "status": "returning",
+            "mode": "return_home",
             "mission_id": self._mission_id,
-            "detail": None if ok else "No home position set or no current position fix",
+            "detail": nav.return_home_report()["detail"],
         }
 
     async def status(self) -> dict[str, Any]:
@@ -174,8 +190,12 @@ class AutonomyService:
             st = await mission_service.get_mission_status(mid)
             mission_status = st.status
             completion = float(st.completion_percentage or 0.0)
+        nav = NavigationService.get_instance()
+        returning = nav.returning_home()
         active = mission_status in {"running", "paused"}
-        if mission_status == "running":
+        if returning:
+            mode = "return_home"
+        elif mission_status == "running":
             mode = "autonomous"
         elif mission_status == "paused":
             mode = "paused"
@@ -183,10 +203,11 @@ class AutonomyService:
             mode = "idle"
         return {
             "mode": mode,
-            "active": active,
+            "active": active or returning,
             "mission_id": mid if active else None,
             "mission_status": mission_status,
             "completion_percentage": completion,
+            "return_home": nav.return_home_report(),
         }
 
 

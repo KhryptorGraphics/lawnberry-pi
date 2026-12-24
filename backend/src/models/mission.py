@@ -20,12 +20,14 @@ class MissionReason(StrEnum):
     INVALID_STATE = "invalid_state"  # refusals only: wrong state for the action
     # Only one thing may drive: another mission's task or the AI loop is live.
     ANOTHER_MISSION_ACTIVE = "another_mission_active"
-    LOW_BATTERY = "low_battery"  # the battery interlock is in force: no start
+    LOW_BATTERY = "low_battery"  # the battery interlock is in force: no start, no going on
+    INTERLOCK = "interlock"  # another safety interlock is active (too hot): likewise
     WEATHER = "weather"  # rain or wind past the planning advice: no start
     # R17: no operator attestation in force that the area is clear: no start or resume.
     ATTESTATION_REQUIRED = "attestation_required"
     HEADING_UNAVAILABLE = "heading_unavailable"  # no heading: refused, or lost mid-mission
     POSITION_UNAVAILABLE = "position_unavailable"  # no position fix: likewise
+    NOT_MOVING = "not_moving"  # told to move and does not: stuck, or the wheels spin
     ERROR = "error"
 
 

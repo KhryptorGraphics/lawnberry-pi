@@ -29,10 +29,10 @@ def test_the_margin_in_force_is_the_base_plus_the_distance_to_stop():
     assert fence_margin_m(0.5, 0.4, 1.0) == pytest.approx(0.9)
     assert fence_margin_m(0.5, -0.4, 1.0) == pytest.approx(0.9)  # a speed, not a direction
     limits = FenceLimits.from_limits({})
-    assert (limits.margin_m, limits.reaction_s) == (0.5, 1.0)
-    assert limits.margin_at(0.8) == pytest.approx(1.3)
+    assert (limits.clearance_m, limits.reaction_s) == (0.5, 1.0)
+    assert limits.margin_at(0.8) - limits.reach_m == pytest.approx(1.3)
     tuned = FenceLimits.from_limits({"geofence_margin_m": 0.8, "geofence_reaction_s": 0.5})
-    assert tuned.margin_at(0.4) == pytest.approx(1.0)
+    assert tuned.margin_at(0.4) - tuned.reach_m == pytest.approx(1.0)
 
 
 def test_an_exclusion_zone_has_the_same_margin_outwards():
