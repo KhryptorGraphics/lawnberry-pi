@@ -34,7 +34,7 @@ done
 echo "==> Preparing ${TARGET}"
 mkdir -p "${TARGET}" "${DEST}"
 rm -rf "${TARGET}/dataset_receiver"
-cp -r "${REPO_ROOT}/thor/dataset_receiver" "${TARGET}/dataset_receiver"
+cp -R "${REPO_ROOT}/thor/dataset_receiver" "${TARGET}/dataset_receiver"
 find "${TARGET}/dataset_receiver" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 if [ -f "${TARGET}/config.yaml" ]; then

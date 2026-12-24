@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if ! ip -4 -o addr show 2>/dev/null | grep -qF " ${SOURCE_ADDRESS}/"; then
+if ! grep -qF " ${SOURCE_ADDRESS}/" <<<"$(ip -4 -o addr show 2>/dev/null)"; then
   echo "WARNING: this board does not hold ${SOURCE_ADDRESS} now, so the relay cannot reach the Pi." >&2
   echo "Check the cable, and systemd/controller-link/60-lawnberry-controller-link.alta.yaml." >&2
 fi
@@ -49,7 +49,7 @@ fi
 echo "==> Installing the package to ${INSTALL_DIR}"
 sudo mkdir -p "${INSTALL_DIR}"
 sudo rm -rf "${INSTALL_DIR}/stereo_relay"
-sudo cp -r "${REPO_ROOT}/stereo_relay" "${INSTALL_DIR}/stereo_relay"
+sudo cp -R "${REPO_ROOT}/stereo_relay" "${INSTALL_DIR}/stereo_relay"
 sudo find "${INSTALL_DIR}/stereo_relay" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 echo "==> Writing ${CONFIG_FILE}"

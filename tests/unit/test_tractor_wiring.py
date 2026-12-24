@@ -42,7 +42,10 @@ def test_no_relay_pin_means_the_platform_does_not_enable(on_the_mower, relays):
     assert svc.get_state().enabled is False
 
 
-async def test_the_unassigned_relay_refuses_on_and_accepts_off(on_the_mower):
+async def test_the_unassigned_relay_refuses_on_and_accepts_off(on_the_mower, monkeypatch):
+    from backend.src.services import tractor_service
+
+    monkeypatch.setattr(tractor_service, "i2c_bus_fault", lambda bus: None)  # wherever this runs
     svc = alta_heard(
         TractorControlService(config={"enabled": True, "relays": {"blade_pto": {"gpio": 27}}})
     )

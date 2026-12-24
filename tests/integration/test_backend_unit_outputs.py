@@ -222,10 +222,12 @@ class BackendUnit:
         return took
 
     def said(self, who: str = "safe outputs:") -> list[str]:
-        """What the helper (or "outputs guard:") reported so far, one line per run."""
+        """What the helper (or "outputs guard:") reported so far, one line per run. Not that a user
+        manager may lock less memory than the guard asks for (GitHub's runners)."""
         if not self.log.exists():
             return []
-        return [line for line in self.log.read_text().splitlines() if line.startswith(who)]
+        lines = self.log.read_text().splitlines()
+        return [x for x in lines if x.startswith(who) and "memory not locked" not in x]
 
     def tail(self) -> str:
         log = self.log.read_text()[-3000:] if self.log.exists() else "(no log)"

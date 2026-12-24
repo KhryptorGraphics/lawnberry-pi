@@ -382,7 +382,9 @@ async def test_the_web_servers_own_log_lines_do_not_wait_for_the_disk(tmp_path):
     root = logging.getLogger()
     before, level = root.handlers[:], root.level
     logs = {name: logging.getLogger(name) for name in ("uvicorn", "uvicorn.access")}
-    kept = {log: (log.handlers[:], log.propagate, log.level) for log in logs.values()}
+    errors = logging.getLogger("uvicorn.error")  # a server another test started set its level
+    kept = {log: (log.handlers[:], log.propagate, log.level) for log in (*logs.values(), errors)}
+    errors.setLevel("INFO")
     for name, form in (("uvicorn", DefaultFormatter), ("uvicorn.access", AccessFormatter)):
         handler = Late()
         fields = "%(request_line)s %(status_code)s" if name == "uvicorn.access" else "%(message)s"

@@ -128,9 +128,9 @@ fi
 echo "==> Preparing ${TARGET}"
 mkdir -p "${TARGET}/models"
 rm -rf "${TARGET}/stereo_sense" "${TARGET}/yard_perception"
-cp -r "${REPO_ROOT}/thor/stereo_sense" "${TARGET}/stereo_sense"
+cp -R "${REPO_ROOT}/thor/stereo_sense" "${TARGET}/stereo_sense"
 # Names, sidecar and TFLite decoder, shared with the Alta (the unit puts this on PYTHONPATH).
-cp -r "${REPO_ROOT}/yard_perception" "${TARGET}/yard_perception"
+cp -R "${REPO_ROOT}/yard_perception" "${TARGET}/yard_perception"
 find "${TARGET}/stereo_sense" "${TARGET}/yard_perception" -name '__pycache__' -type d \
   -exec rm -rf {} + 2>/dev/null || true
 cp "${CALIBRATION}" "${TARGET}/stereo_calibration.yaml"

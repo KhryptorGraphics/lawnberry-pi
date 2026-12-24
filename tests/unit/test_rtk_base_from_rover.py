@@ -484,7 +484,7 @@ def test_the_lock_with_an_old_survey_is_refused_before_the_rover_is_asked(site):
     site.base(**{"fixed-verified": {"ecef_m": ecef()}})
     assert tool.main(["--lock"]) == 1
     assert site.given() == [] and tool.ROVER_PROGRAM[:20] not in site.log("ssh")
-    assert site.log("ssh").count("-c") == 1, "only the base's state was read"
+    assert site.log("ssh").count(" -c ") == 1, "only the base's state was read"
 
 
 def test_a_rover_on_the_own_base_locks_nothing(site, capsys):
