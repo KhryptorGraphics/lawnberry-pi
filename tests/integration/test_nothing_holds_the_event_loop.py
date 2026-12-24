@@ -9,6 +9,7 @@ process of its own, lets it run, calls every GET route and the common writes, an
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import subprocess
@@ -29,6 +30,8 @@ def test_the_running_backend_touches_no_disk_on_the_event_loop(tmp_path):
     assert report["routes"] > 60 and set(report["writes"].values()) <= {200, 201, 202, 204}, report
     assert report["described"], "the first request for /docs would build the API description"
     assert report["touched"] == {}, "on the event loop's thread: see core/off_loop.py"
+    # Python's own clean-up stops every thread: up to 226 ms on the Pi 5 if it looks at everything.
+    assert report["clean_up_s"] < report["clean_up_of_everything_s"] / 3, report
 
 
 # ---- in the process of its own ------------------------------------------------------------------
@@ -60,6 +63,12 @@ class _Watch:
         # The kernel's own files are no disk; a source file is FastAPI's, once for each route.
         if where is not None and not path.startswith(("/proc/", "/sys/")) and path[-3:] != ".py":
             self.touched.setdefault(where, f"{self.doing}: {event} {path}")
+
+
+def _clean_up_s() -> float:
+    started = time.perf_counter()
+    gc.collect()
+    return time.perf_counter() - started
 
 
 async def _main() -> None:
@@ -132,12 +141,17 @@ async def _main() -> None:
         await write("POST", "/control/emergency-stop")
         await write("POST", "/tractor/emergency-stop")
         watch.doing = None
+        clean_up_s = min(_clean_up_s() for _ in range(3))
+        gc.unfreeze()
+        clean_up_of_everything_s = min(_clean_up_s() for _ in range(3))
     report = {
         "touched": watch.touched,
         "writes": writes,
         "routes": routes,
         "proof": seen,
         "described": described,
+        "clean_up_s": clean_up_s,
+        "clean_up_of_everything_s": clean_up_of_everything_s,
     }
     Path("report.json").write_text(json.dumps(report))
 

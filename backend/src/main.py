@@ -3,6 +3,7 @@ service startup and shutdown in the lifespan handler.
 """
 
 import asyncio
+import gc
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -516,6 +517,9 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.exception("Teach service start failed")
     await websocket_hub.start_telemetry_loop()
+    # Python's garbage collector stops every thread while it looks at all objects: up to 226 ms on
+    # the Pi 5, every five minutes. Nearly all are the libraries loaded by now; it leaves them out.
+    gc.freeze()
     # From here on systemd ends a process whose event loop hangs. The beat goes on through the
     # shutdown below, which also runs when uvicorn stops by itself.
     notify("READY=1")
@@ -595,6 +599,7 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
     heartbeat.cancel()
+    gc.unfreeze()
     observability.finish_writing()
 
 
