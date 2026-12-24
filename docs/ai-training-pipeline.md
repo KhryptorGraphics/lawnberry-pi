@@ -1,8 +1,10 @@
 # AI Training & Deployment Pipeline (Pi ↔ Thor)
 
-How a manually-driven mow becomes an autonomous, location-aware policy on the
-Pi. The Pi only records data and runs INT8 inference; training/distillation runs
-on the NVIDIA Thor server.
+How a manually-driven mow is meant to become an autonomous, location-aware policy
+on the Pi. The Pi only records data and runs INT8 inference; training/distillation
+runs on the NVIDIA Thor server. No such policy has been trained yet. The receiver,
+the collector and the training scripts below belong to the `~/thordrive/mower`
+project, outside this repository.
 
 ## Data flow
 
@@ -11,7 +13,7 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   └─ auto-uploads on stop      (THOR_UPLOAD_ENABLED=1, THOR_BASE_URL → Thor receiver)
        └─ Thor upload receiver  :15454  → data/real/uploaded/<session>/<task>/session.msgpack
             └─ session collector        → data/real/sessions/<id>.msgpack
-                 └─ train_vla.py  → distill_hailo.py → Hailo .hef
+                 └─ train_vla.py  → distill_hailo.py → ONNX → Hailo .hef
                       └─ deploy .hef to Pi → autonomous AI navigation
 ```
 
@@ -19,17 +21,21 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
 
 - **Recording → upload.** Finishing a recording queues it for upload when
   `THOR_UPLOAD_ENABLED=1`; point `THOR_BASE_URL` at Thor's receiver
-  (`http://<thor-host>:15454`). See `.env.example` and
-  `backend/src/services/thor_uploader.py`.
+  (`http://<thor-host>:15454`). Neither is set on the Pi today. See `.env.example`
+  and `backend/src/services/thor_uploader.py`. The Thor's installed receiver is
+  the mower project's (`thor-upload-receiver.service`); this repository has its own
+  on the same port (`thor/dataset_receiver`, `scripts/install_thor_receiver.sh`,
+  keeps `<session>.msgpack`), not installed. Run one of the two.
 - **What a recording holds.** The start button of the Ops page records up to 10 frames a second, as fast as
   the disk takes them, one file in `data/recordings`. Each frame has position, IMU, front ranges and
   battery as the backend last read them (not older than 1 s), both cameras, and under `command` what
   the tractor service last commanded: `left`, `right`, `throttle`, `blade`, `source` (the names of a
   capture's `commands.jsonl`), `authorized` and `age_s`. A value that was not there is null, never 0,
   and the session's `missing` says what and in how many frames. `action` (`steering`, `throttle`) is
-  null: nothing turns the two levers into it yet, so `train_vla.py` skips such frames and says how
+  null: nothing turns the two levers into it yet, so `train_vla.py` skips every such frame and says how
   many. Pictures need `msgpack` and `msgpack-numpy`; without them the file is JSON, has no pictures and
-  is not uploaded.
+  is not uploaded. The uploader needs `aiohttp`. None of the three is in `pyproject.toml`, and the Pi
+  has no `msgpack-numpy` today, so it records without pictures.
 - **Location features (runtime).** `backend/src/nav/location_features.py` turns
   RTK GPS into an 8-d local-ENU feature vector (position east/north relative to
   the yard datum, heading sin/cos, speed, RTK fix/HDOP/satellite confidence) and
@@ -52,7 +58,9 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   position or a camera image is not inferred (`missing_model_input`): the AI loop
   counts it (`ai_input_skips`, `ai_input_missing` in the navigation status, e.g.
   "IMU not reading"), applies nothing that tick (levers neutral) and, after
-  `ai_no_prediction_stop_s` of such ticks, ends AI mode.
+  `ai_no_prediction_stop_s` of such ticks, ends AI mode. The IMU reading has no
+  yaw and no angular rates today (`sensor_manager.read_imu`), so no live frame
+  passes this check: AI mode would not drive even with a model.
 - **Tensor names and layout.** The HEF names its vstreams `<network>/<layer>`; a
   sidecar `<hef>.json` (`{"schema": "lawnberry-vla/1", "input_names": {...},
   "output_names": {...}}`) maps the student's names onto them. An output no name maps
@@ -68,15 +76,17 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
 ## Thor side (separate `~/thordrive/mower` project)
 
 Teacher (`train_vla.py`) and the Hailo student (`distill_hailo.py`) consume the
-same location + coverage features. Run under the `gr00t-thor` env (the only one
-with `msgpack_numpy` + torch + torchvision). Train on `data/real/sessions`,
-distil to a 3-input ONNX (`image`, `sensors`, `coverage_map`), compile to `.hef`
-with the Hailo DFC on the Pi, then deploy.
+same location + coverage features; both need `msgpack_numpy`, torch and
+torchvision. Train on `data/real/sessions`, distil to a 3-input ONNX (`image`,
+`sensors`, `coverage_map`), compile to a `hailo8l` `.hef` with the Hailo Dataflow
+Compiler on an x86 machine (it does not run on the Pi or the Thor), then deploy.
+Today the student has one output, `actions`, while the Pi needs `steering` (21
+values), `throttle` (11) and `blade` (1), so a HEF made from it is refused.
 
 ## Yard-datum contract (required for location features to work)
 
 Training and runtime must share one local coordinate frame. Set Home on the
-Maps page and copy its latitude/longitude into the Thor training config
+Maps page and copy its latitude/longitude into the mower project's training config
 `config/training.yaml: data.yard_datum`. If they differ, the
 model sees positions from a different distribution than it trained on.
 
@@ -84,15 +94,16 @@ model sees positions from a different distribution than it trained on.
 
 1. A real `.hef` trained on actual mow data (the first mow is manual — no model
    needed to collect it).
-2. The Hailo SDK on the Pi to compile the ONNX → HEF.
+2. The Hailo Dataflow Compiler on an x86 machine to compile the ONNX → HEF
+   (`autonomy-toolchain-matrix.md`).
 3. RTK fixed solution (NTRIP configured) so location features are accurate.
 4. On-device hardware-in-the-loop safety validation.
 
 ## Obstacle-detector frames from the yard
 
-The obstacle detector is trained on the Thor from real photos only. Pictures from the
-mower's own cameras are collected with `scripts/capture_yard_frames.py` while the mower
-is driven around the yard:
+The obstacle detector is trained on the Thor from real photos only; the 61-class yard
+detector in training now runs nowhere yet. Pictures from the mower's own cameras are
+collected with `scripts/capture_yard_frames.py` while the mower is driven around the yard:
 
 ```bash
 # on the Pi, as the service user, from /apps/lawnberry-pi

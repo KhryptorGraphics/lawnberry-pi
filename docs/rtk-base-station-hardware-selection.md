@@ -1,10 +1,10 @@
 # LawnBerry-Pi RTK base station hardware selection
 
-Status: **conditional comparison only**. Existing owner-stated Quectel LC29H-BS/DA architecture must be checked before purchasing a replacement; receiver ownership and performance are not confirmed.
+Status: **comparison only, settled**. The mower uses the Quectel pair below: the LC29H(BS) base is on the Pi Zero 2 W and the LC29H(DA) rover on the Pi 5 (`runbooks/rtk-base.md`, `gps-ntrip-setup.md`). The ZED-F9P alternative was not taken.
 
-## Preferred first check: existing/planned Quectel LC29H-BS base + LC29H-DA rover
+## In use: Quectel LC29H-BS base + LC29H-DA rover
 
-**Manufacturer confirmation:** The **LC29H-BS** explicitly supports **survey-in/fixed-coordinate RTCM base-station corrections**; **LC29H-DA** is an RTK-capable rover specified for 1 Hz RTK. Verify the owner's actual board inventory, correction message support, update-rate requirement and firmware before placing an order. A new ZED-F9P is **not automatically required**. [Quectel series hardware specification](https://www.quectel.com/content/uploads/2022/06/Quectel_LC29H_Series_Hardware_Design_V1.2.pdf); [LC29H BS RTCM protocol](https://quectel.com/content/uploads/2024/02/Quectel_LC29HBS_GNSS_Protocol_Specification_V1.0.pdf); [variant overview](https://www.quectel.com/product/gnss-lc29h/). See [continued manufacturer-source research](2026-10-30-followup-hardware-research-findings.md).
+**Manufacturer confirmation:** The **LC29H-BS** explicitly supports **survey-in/fixed-coordinate RTCM base-station corrections**; **LC29H-DA** is an RTK-capable rover specified for 1 Hz RTK. [Quectel series hardware specification](https://www.quectel.com/content/uploads/2022/06/Quectel_LC29H_Series_Hardware_Design_V1.2.pdf); [LC29H BS RTCM protocol](https://quectel.com/content/uploads/2024/02/Quectel_LC29HBS_GNSS_Protocol_Specification_V1.0.pdf); [variant overview](https://www.quectel.com/product/gnss-lc29h/). See [continued manufacturer-source research](2026-10-30-followup-hardware-research-findings.md).
 
 ## Optional alternate receiver, only if a capability gap is established
 

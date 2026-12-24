@@ -71,7 +71,7 @@ async def test_tof_reading_inside_threshold_raises_the_obstacle_interlock(api_cl
     safety = (await api_client.get("/api/v2/status")).json()["safety_status"]
     assert safety["safety_interlocks"] == ["obstacle_detected"]
     assert safety["obstacle_detected"] is True
-    assert safety["tilt_detected"] is False
+    assert safety["tilt_detected"] is None  # no tilt monitor runs here: not "level"
 
 
 @pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_tof_threshold_boundary_per_side(api_client, nav_state, position, 
         assert body["safety"] is None
         assert nav_state.active_interlocks == []
         assert safety["safety_interlocks"] == []
-        assert safety["obstacle_detected"] is False
+        assert safety["obstacle_detected"] is None  # the injector read nothing: not "clear"
     assert body["override"] == {"position": position, "distance_m": threshold + offset_m}
 
 

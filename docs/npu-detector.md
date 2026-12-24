@@ -26,7 +26,8 @@ drives it.
 
 `ssdlite_mobiledet_coco_qat_postprocess.tflite` (SSDLite MobileDet, COCO, quantisation-aware
 trained, uint8 input 320 x 320, with the `TFLite_Detection_PostProcess` op) and its
-`coco_labels.txt`, from the Coral test data. SHA-256:
+`coco_labels.txt`, from the Coral test data. This is what the Alta runs today and what a new board
+starts with. The yard detector (`alta-npu-detections.md`) is in training and not on the Alta. SHA-256:
 
 | File | SHA-256 |
 |---|---|
@@ -93,7 +94,8 @@ keeping their relative paths.
 
 ```bash
 sudo sh systemd/alta-npu/build-rootfs.sh   # the bookworm root, Teflon, tflite-runtime, the model
-sudo sh systemd/alta-npu/install.sh        # user, overlay, package, config, units; enables nothing
+sudo sh systemd/alta-npu/install.sh        # user, overlay, package, units; enables nothing. A new
+                                           # npu.json names the model above; an existing one is kept
 sudo systemctl start lawnberry-npu-overlay # node enabled, etnaviv loaded
 sudo dmesg | grep etnaviv                  # "bound ff100000.npu", "model: GC8000, revision: 7120"
 sudo systemctl start lawnberry-npu         # about a minute to ready (the NPU compile)

@@ -73,14 +73,9 @@ def new_secret() -> str:
 
 
 def backend_requires_auth(value: str | None) -> bool:
-    """Whether the backend enforces operator auth for an ``OPERATOR_AUTH_REQUIRED`` value.
-
-    ``None`` means unset. Mirrors ``backend/src/api/deps.py::require_operator_auth``, which reads
-    ``os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1"`` as "disabled": only the exact value ``1``
-    or no value at all enforce it. If the backend's parser changes, this must change with it, so
-    the installer never disagrees with what the backend enforces.
-    """
-    return value is None or value == "1"
+    """Whether the backend enforces operator auth for an ``OPERATOR_AUTH_REQUIRED`` value
+    (``None`` = unset): the parser the backend itself reads the flag with."""
+    return policy.parse_operator_auth_flag(value)[0]
 
 
 def unit_auth_flag(unit_text: str) -> str | None:

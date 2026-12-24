@@ -450,6 +450,20 @@ def test_a_video_that_does_not_fit_the_fault_is_refused(data, capsys):
     assert "relay off, safe value issued" in capsys.readouterr().err
 
 
+def test_a_name_used_again_is_judged_on_its_newest_recording(data, capsys):
+    """The recorder takes a name again once the recording of it was rejected, and keeps the next
+    rejected one as name.rejected.<time>. A repeated run must not be judged on the old drive."""
+    fault_run(data, "pi_alta_link", 2.4)  # the first try: stopped too late
+    old = data / "captures" / "run.rejected"
+    old.rename(data / "captures" / "first")
+    fault_run(data, "pi_alta_link", 0.8)  # the repeat, in time
+    old.rename(data / "captures" / "run.rejected.20261201T120500")
+    (data / "captures" / "first").rename(old)
+    words = ["--video", "pi_alta_link=0.6,1.1"]
+    row = fault_row(data, capsys, *words)
+    assert row["verdict"] == "pass" and row["numbers"]["stop_commanded_s"] < 1.0
+
+
 def test_inject_notes_the_fault_on_the_recorders_clock(data, capsys, monkeypatch):
     words = ["inject", "--data", str(data)]
     assert ft.main([*words, "gnss_loss", "true"]) == 2  # nothing is recorded

@@ -93,6 +93,9 @@ class FakeNav:
     def run_blocker(self):
         return self.blocker
 
+    def obstacle_sensor_blocker(self):
+        return None
+
     async def drive_caller_leg(
         self,
         waypoint,

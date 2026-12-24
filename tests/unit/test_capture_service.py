@@ -252,6 +252,14 @@ async def test_real_tractor_hook_feeds_capture(tmp_path: Path) -> None:
     assert tractor.on_change is None
 
 
+def test_without_a_setting_recordings_stay_in_the_programs_own_folder(tmp_path, monkeypatch):
+    """Like every other service. An absolute default of one computer took simulated recordings
+    into the training data there."""
+    monkeypatch.delenv("LAWNBERRY_DATA_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert CaptureService().data_dir.resolve() == tmp_path / "data" / "captures"
+
+
 @pytest.mark.asyncio
 async def test_start_rejects_bad_names_and_collisions(tmp_path: Path) -> None:
     svc, _, _, _ = _service(tmp_path)

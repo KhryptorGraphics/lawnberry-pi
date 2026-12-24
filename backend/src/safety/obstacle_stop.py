@@ -119,6 +119,11 @@ class ObstacleAssessment:
     def obstacle_sources(self) -> tuple[str, ...]:
         return tuple(name for name, _ in self.obstacles)
 
+    @property
+    def obstacle_m(self) -> float | None:
+        """How far away the nearest obstacle that holds is; None when no source reports one."""
+        return min((d for _, d in self.obstacles if d is not None), default=None)
+
 
 def limit_pair(a: float, b: float, cap: float) -> tuple[float, float]:
     """Scale ``(a, b)`` so the larger forward component does not exceed ``cap``.

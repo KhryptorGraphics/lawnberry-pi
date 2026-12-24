@@ -8,16 +8,15 @@ per inference as measured on the Alta on 2026-12-07. A `class_id` is an index in
 list of names; the datagram says which list that is, and only from that list does the Pi name
 the box ([Names](#names)).
 
-**The model changed on 2026-12-10.** `alta_npu/config.py` and `systemd/alta-npu/npu.json` now
-default to the yard detector (`/opt/lawnberry-npu/models/yard_yolo26s.tflite` with
-`yard_classes.txt`, the classes of `workshop/classes.py` in order), and `alta_npu/detector.py`
-recognises it by its six `one2one` head tensors and decodes them with
-`yard_perception/yolo26.py` - the same decoder the Thor uses. The COCO SSDLite model is still
-supported (the postprocess branch runs when the six heads are absent). **Until the yard model
-file is copied to the Alta the detector reports "no detector" with the file's own error**: that is
-the honest state of a default pointing at a model that has not been deployed, and it is visible in
-`GET /api/v2/ai/detectors`. Deploy it with the steps in the plan, or point `model`/`labels` back
-at the COCO files.
+**The yard detector is not on the Alta yet**: it is in training (2026-12-24). The program can run it:
+`alta_npu/detector.py` recognises it by its six `one2one` head tensors and decodes them with
+`yard_perception/yolo26.py`, the same decoder the Thor uses. Once it is exported
+(`python -m workshop.export_detector tflite --tag <run tag>`), copy the model and its
+`yard_classes.txt` (the classes of `workshop/classes.py` in order) to `/opt/lawnberry-npu/models/` and
+name both as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then that file, the shipped
+`systemd/alta-npu/npu.json` and the code's defaults name the COCO model, which `build-rootfs.sh`
+installs. A configured file that is not there is reported as `detector_problem` in the status file,
+and no detections reach the Pi (`docs/npu-detector.md`).
 
 The same Alta process also segments each frame into cut grass, uncut grass and not grass and
 sends that grid on its own port, 47803 (LBCL v1): `docs/alta-cutline.md`.
@@ -149,6 +148,7 @@ doubling to 10 s) and the `detail` says so until it succeeds.
       "model": null,
       "hardware_available": false,
       "error": null,
+      "detector": {"state": "down", "age_s": null},
       "frame": null,
       "detections": [],
       "detections_error": "No analysed frame yet"
@@ -172,9 +172,11 @@ doubling to 10 s) and the `detail` says so until it succeeds.
 }
 ```
 
-The `hailo` entry is the camera service's detector on the Pi's Hailo and the boxes it found in the
-newest frame it analysed (`services/hailo_detections.py`): `frame` carries that frame's id, time,
-age and size, `detections` its boxes in that frame's pixels as `class`, `confidence`, `bbox`, and
+A third entry, `thor_stereo`, is the Thor's stereo layer (`docs/stereo-thor-perception.md`), left
+out above. The `hailo` entry is the camera service's detector on the Pi's Hailo and the boxes it
+found in the newest frame it analysed (`services/hailo_detections.py`): `frame` carries that
+frame's id, time, age, size and source, `detections` its boxes in that frame's pixels as `class`,
+`confidence`, `bbox`, `detector` whether it is `live`, `stale`, `down` or `off`, and
 `detections_error` says why there are none yet. In the `alta_npu` entry, `delegate` is `npu` or
 `cpu` (flag bit 0 of the latest set), `model_id` and `class_list` (`yard`, `coco` or null) are
 the datagram's ([Names](#names); both null for a detector that does not say), `class` is the

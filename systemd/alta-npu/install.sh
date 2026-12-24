@@ -2,7 +2,7 @@
 # Install the Alta's NPU detector. Libre Alta only, as root, after build-rootfs.sh:
 #   sudo sh systemd/alta-npu/install.sh
 # The Alta has no checkout: copy alta_npu/ and systemd/alta-npu/ over, keeping their relative
-# paths, and run this from the copy. It installs and enables nothing at boot (README.md, "Gate").
+# paths, and run this from the copy. It enables nothing at boot (docs/npu-detector.md, "Gate").
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)

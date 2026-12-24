@@ -1,12 +1,18 @@
 """No made-up numbers: host metrics are read or reported as null, and the
 status booleans follow the real latch and interlocks. SIM only."""
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
 from backend.src.core import system_metrics
 from backend.src.main import app
+from backend.src.models.tractor_control import TiltStatus
+from backend.src.safety import obstacle_stop
 from backend.src.safety.safety_triggers import get_safety_trigger_manager
+from backend.src.services import tractor_service as tractor_module
+from backend.src.services.tractor_service import TractorControlService
 from backend.src.services.websocket_hub import websocket_hub
 
 
@@ -84,7 +90,57 @@ async def client():
         yield c
 
 
-async def test_status_safety_booleans_follow_the_interlocks(client):
+def _sensors(monkeypatch, *, enabled: bool, reading: bool) -> None:
+    """A tractor platform, and whether its tilt and obstacle sensors read."""
+    tractor = TractorControlService(config={"enabled": enabled})
+    tractor.tilt_provider = lambda: TiltStatus(tilt_protection_active=reading)
+    monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
+    guard = SimpleNamespace(assess=lambda: SimpleNamespace(faults=() if reading else ("tof_left",)))
+    monkeypatch.setattr(obstacle_stop, "get_obstacle_guard", lambda: guard)
+
+
+async def _safety_on_every_route(client) -> list[dict]:
+    v2 = (await client.get("/api/v2/status")).json()["safety_status"]
+    v1 = (await client.get("/api/v1/status")).json()["safety_status"]
+    dashboard = (await client.get("/api/v2/dashboard/status")).json()["safety_status"]
+    metrics = (await client.get("/api/v2/dashboard/metrics")).json()["safety"]
+    assert metrics.pop("interlocks_active") == len(v2["safety_interlocks"])
+    metrics.pop("emergency_stops")
+    return [v2, v1, dashboard, metrics]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "reading", "expected"),
+    [
+        # parked, everything reading
+        (True, True, {"tilt_detected": False, "obstacle_detected": False, "blade_safety_ok": True}),
+        # the sensors read, but nothing gates a blade on a disabled platform
+        (
+            False,
+            True,
+            {"tilt_detected": False, "obstacle_detected": False, "blade_safety_ok": None},
+        ),
+        # no tilt or obstacle reading: unknown, never "clear"
+        (True, False, {"tilt_detected": None, "obstacle_detected": None, "blade_safety_ok": None}),
+    ],
+    ids=["reading", "platform-disabled", "not-reading"],
+)
+async def test_what_nothing_measures_is_null_on_every_status_route(
+    client, monkeypatch, enabled, reading, expected
+):
+    _sensors(monkeypatch, enabled=enabled, reading=reading)
+    for safety in await _safety_on_every_route(client):
+        assert safety == {"emergency_stop_active": False, "safety_interlocks": [], **expected}
+
+    get_safety_trigger_manager().trigger_tilt(40.0, 0.0, 30.0)  # latches the E-stop
+    for safety in await _safety_on_every_route(client):
+        assert safety["emergency_stop_active"] is True
+        assert safety["blade_safety_ok"] is False and safety["tilt_detected"] is True
+        assert safety["safety_interlocks"] == ["tilt_detected"]
+
+
+async def test_status_safety_booleans_follow_the_interlocks(client, monkeypatch):
+    _sensors(monkeypatch, enabled=True, reading=True)
     safety = (await client.get("/api/v2/status")).json()["safety_status"]
     assert safety == {
         "emergency_stop_active": False,

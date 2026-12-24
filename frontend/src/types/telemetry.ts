@@ -2,7 +2,7 @@
  * Telemetry types for LawnBerry Pi v2
  * Hardware telemetry data structures for frontend consumption
  */
-import type { TractorState } from './control'
+import type { ObstacleHold, TractorState } from './control'
 import type { ControllersStatus } from './controllers'
 
 export interface TelemetryLatencyBadge {
@@ -315,6 +315,8 @@ export interface JobsProgressMessage {
   remaining_time_min: number
   status: 'running' | 'paused' | 'idle'
   source: string
+  /** The obstacle stop's hold on the run that drives now, of any kind (a return and AI too). */
+  obstacle_hold?: ObstacleHold | null
 }
 
 export interface SystemSafetyInterlock {

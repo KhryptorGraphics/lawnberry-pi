@@ -4,7 +4,7 @@ Covers ``mission_service.build_jobs_progress_payload`` which replaced the former
 random stub in the telemetry hub (websocket_hub._broadcast_additional_topics).
 """
 
-from backend.src.models.mission import MissionStatus
+from backend.src.models.mission import MissionStatus, ObstacleHold
 from backend.src.services.mission_service import (
     MissionService,
     build_jobs_progress_payload,
@@ -20,6 +20,9 @@ class _NavState:
 class _FakeNav:
     def __init__(self) -> None:
         self.navigation_state = _NavState()
+
+    def obstacle_hold_report(self):
+        return None
 
 
 class _Mission:
@@ -65,6 +68,24 @@ async def test_paused_mission_reports_last_known_progress() -> None:
     payload = await build_jobs_progress_payload(svc)
     assert payload["status"] == "paused"
     assert payload["progress_percent"] == 33.0
+
+
+def _held(run: str) -> ObstacleHold:
+    return ObstacleHold(
+        run=run, cause="obstacle", detail="obstacle ahead", since="2026-12-24T10:00Z"
+    )
+
+
+async def test_the_hold_of_a_run_that_is_no_mission_is_passed_on() -> None:
+    payload = await build_jobs_progress_payload(None, _held("return_home"))
+    assert payload["status"] == "idle"
+    assert payload["obstacle_hold"]["run"] == "return_home"
+
+
+async def test_a_mission_hold_is_not_shown_beside_a_mission_that_no_longer_runs() -> None:
+    payload = await build_jobs_progress_payload(_service_with("paused"), _held("mission"))
+    assert payload["status"] == "paused"
+    assert payload["obstacle_hold"] is None
 
 
 async def test_current_mission_service_accessor_is_safe() -> None:

@@ -6,9 +6,9 @@
 # Example nested form used by tests:
 #
 gps:
-  type: LC29H-DA       # Quectel LC29H(DA) HAT via UART at 115200
-  uart_device: /dev/ttyAMA0
-  baudrate: 115200
+  # The port is not set here: GPS_DEVICE in the backend's environment names it (on the Pi 5 the
+  # bridge's feed, systemd/rtk-rover/). Without it the driver tries /dev/ttyAMA0 at 115200 first.
+  type: LC29H-DA       # Quectel LC29H(DA) HAT
 imu:
   # The Sense HAT sits on the Libre Alta's header, and the Alta streams its LSM9DS1 to the Pi
   # over the direct Ethernet link: one datagram per 20 ms, authenticated with the controller

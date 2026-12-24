@@ -1,7 +1,8 @@
 # Bench bring-up: the three boards
 
-The bench is the Pi 5 (rover), the Libre Alta (backup controller and IMU host) and the RTK
-base / HaLow AP. This page is the order that works, and what each step proves.
+The bench is the Pi 5 (rover), the Libre Alta (backup controller and IMU host) and the Pi 5's
+HaLow access point. This page is the order that works, and what each step proves. The RTK base
+and the Alta's access point are on the Pi Zero 2 W (`192.168.1.16`, [`rtk-base.md`](rtk-base.md)).
 
 ## 1. Power and reach
 
@@ -22,13 +23,14 @@ address before anything else is worth checking.
 ## 3. The Pi's services
 
 ```bash
-systemctl is-active lawnberry-backend lawnberry-frontend wifi-halow-admin
+systemctl is-active lawnberry-backend lawnberry-frontend pi5panel
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/health   # 200
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:1337/        # 200 (the panel)
 ```
 
-Ports that belong to what: `1337` wifi-halow-admin (the panel the operator sees), `1377`
-wificommand, `3000` the Vue frontend, `8081` the backend, `8088` gps-admin.
+Ports that belong to what: `1337` pi5panel (the Pi's admin panel), `3000` the Vue frontend,
+`8081` the backend. `wifi-halow-admin` (`1337`), `wificommand` (`1377`) and `gps-admin`
+(`8088`), which pi5panel replaced, stay disabled.
 
 ## 4. The IMU
 
@@ -110,7 +112,8 @@ switch the servo power off, push each lever and let go. One "NO" and the mower s
 | Right lever | | | | |
 
 **Undo.** `.venv/bin/python -m backend.src.cli.lever_calibration undo` goes back to the values
-before (the file `config/tractor.local.yaml.bak`); a second undo takes that back.
+before (the file `config/tractor.local.yaml.bak`); a second undo takes that back. A running
+backend keeps the values it started with: `sudo systemctl restart lawnberry-backend`.
 
 **Again** after any work on a rod, an adapter, a clamp, a servo or the servo board, and when a lever
 no longer stands at neutral. A deploy keeps the values: the file is not in git. A file that is
@@ -118,6 +121,6 @@ broken or incomplete keeps the platform switched off and the backend names what 
 
 ## 6. What the bench cannot tell you
 
-The NPU cannot run (no `rknpu` in this vendor kernel: `docs/npu-detector.md`), the HaLow link
-is a short-range AP association here and not the field link, and no acceptance criterion in
-`docs/tractor-acceptance-criteria.md` is met by bench work.
+Whether a detector sees what it has to see ([`detector-approach-tests.md`](detector-approach-tests.md)).
+The HaLow link is a short-range AP association here and not the field link, and no acceptance
+criterion in `docs/tractor-acceptance-criteria.md` is met by bench work.

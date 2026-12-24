@@ -105,6 +105,16 @@
                 The backend does not record why a job paused. {{ RESUME_NOTE }}
               </p>
 
+              <p
+                v-if="job.hold"
+                class="note"
+                :class="{ 'note--fault': job.hold.cause === 'sensor' }"
+                :role="job.hold.cause === 'sensor' ? 'alert' : 'status'"
+                :data-testid="`job-${job.id}-hold`"
+              >
+                <strong>{{ HOLD_TITLE }}</strong> {{ holdText(job.hold) }}
+              </p>
+
               <div v-if="job.status === 'running'" class="job-progress">
                 <div class="progress-bar">
                   <div class="progress-fill" :style="{ transform: `scaleX(${(job.progress ?? 0) / 100})` }" />
@@ -132,7 +142,14 @@
 </template>
 
 <script setup lang="ts">
-import { RESUME_BUTTON_ARIA, RESUME_BUTTON_LABEL, RESUME_NOTE } from '@/utils/missionText'
+import type { ObstacleHold } from '@/types/control'
+import {
+  HOLD_TITLE,
+  holdText,
+  RESUME_BUTTON_ARIA,
+  RESUME_BUTTON_LABEL,
+  RESUME_NOTE,
+} from '@/utils/missionText'
 
 // Presentational card for the "Current Jobs" tab. All state/logic lives in
 // PlanningView.vue; this renders props and emits lifecycle actions up.
@@ -145,6 +162,8 @@ interface MowJob {
   scheduled_start?: string
   progress?: number
   estimated_remaining?: number | null
+  /** Set while the job runs and the obstacle stop keeps the mower standing. */
+  hold?: ObstacleHold | null
 }
 
 defineProps<{

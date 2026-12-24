@@ -194,13 +194,13 @@ describe('MissionPlannerView.vue', () => {
 
   describe('with a mission on the mower', () => {
     const waypoints = [{ id: 'a', lat: 1, lon: 1, blade_on: false, speed: 50 }]
-    async function mountWithMission(opts: { status: string; tractor?: Parameters<typeof makeTractorState>[0] }) {
+    async function mountWithMission(opts: { status: string; tractor?: Parameters<typeof makeTractorState>[0]; hold?: () => unknown }) {
       mockedApi.get.mockImplementation((url: string) => {
         if (url === '/api/v2/missions/list') {
           return Promise.resolve({ data: [{ id: 'm1', name: 'Front lawn', waypoints, created_at: 'x' }] })
         }
         if (url === '/api/v2/missions/m1/status') {
-          return Promise.resolve({ data: { mission_id: 'm1', status: opts.status, completion_percentage: 40, current_waypoint_index: 0 } })
+          return Promise.resolve({ data: { mission_id: 'm1', status: opts.status, completion_percentage: 40, current_waypoint_index: 0, obstacle_hold: opts.hold?.() ?? null } })
         }
         return Promise.resolve({ data: { provider: 'osm' } })
       })
@@ -277,6 +277,53 @@ describe('MissionPlannerView.vue', () => {
       const wrapper = await mountWithMission({ status: 'idle' })
       await wrapper.get('.mission-item').trigger('click')
       expect((btn(wrapper, 'mission-start').element as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    const HOLD = {
+      run: 'mission',
+      cause: 'sensor',
+      detail: 'The left distance sensor does not read, so the mower stands.',
+      distance_m: null,
+      sensors: ['tof_left'],
+      since: '2026-12-24T10:31:00Z',
+    }
+
+    it('says why a running mission stands and since when, and drops it when the mower goes on', async () => {
+      vi.useFakeTimers()
+      try {
+        let hold: unknown = HOLD
+        const wrapper = await mountWithMission({ status: 'running', hold: () => hold })
+        const note = btn(wrapper, 'mission-hold').text()
+        expect(note).toContain('Standing still, not finished')
+        expect(note).toContain('The left distance sensor does not read')
+        expect(note).toContain(`Since ${new Date(HOLD.since).toLocaleTimeString()}`)
+        expect(btn(wrapper, 'mission-status-badge').text()).toBe('Running')
+
+        hold = null
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(wrapper.find('[data-testid="mission-hold"]').exists()).toBe(false)
+        wrapper.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('reads the chosen mission again when the page is opened again, so no old hold stays up', async () => {
+      vi.useFakeTimers()
+      try {
+        let hold: unknown = HOLD
+        const first = await mountWithMission({ status: 'running', hold: () => hold })
+        first.unmount()
+        const again = mount(MissionPlannerView)
+        await flushPromises()
+        expect(again.find('[data-testid="mission-hold"]').exists()).toBe(true)
+        hold = null
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(again.find('[data-testid="mission-hold"]').exists()).toBe(false)
+        again.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })

@@ -20,4 +20,4 @@ async def test_system_selftest_endpoint():
         # summary should contain expected keys
         summary = data["summary"]
         assert "i2c_bus_present" in summary
-        assert "serial_port_present" in summary
+        assert "gps_present" in summary

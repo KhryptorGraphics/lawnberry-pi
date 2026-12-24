@@ -5,13 +5,15 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...core.globals import _debug_overrides
 from ...core.off_loop import bulk
 from ...core.simulation import is_simulation_mode
 from ...services.websocket_hub import websocket_hub
+from ..deps import require_operator_auth
+from ..status import SafetyStatus, robot_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -25,14 +27,6 @@ class Position(BaseModel):
     altitude: float | None = None
     accuracy: float | None = None
     gps_mode: str | None = None
-
-
-class SafetyStatus(BaseModel):
-    emergency_stop_active: bool = False
-    tilt_detected: bool = False
-    obstacle_detected: bool = False
-    blade_safety_ok: bool = True
-    safety_interlocks: list[str] = []
 
 
 class MowerStatus(BaseModel):
@@ -159,7 +153,6 @@ def power_bus_fault(power: Any) -> str | None:
 @router.get("/dashboard/status", response_model=MowerStatus)
 async def dashboard_status():
     from ...core.robot_state_manager import get_robot_state_manager
-    from ...safety.estop_handler import estop_active
     from ...services.navigation_service import NavigationService
     from ...services.tractor_service import get_tractor_service
 
@@ -179,7 +172,7 @@ async def dashboard_status():
         position=pos,
         battery_percentage=float(state.battery.percentage or 0.0),
         navigation_state=nav.navigation_state.navigation_mode.value,
-        safety_status=SafetyStatus(emergency_stop_active=estop_active()),
+        safety_status=robot_status()["safety_status"],
         # The blade is the tractor's PTO relay (D4 removed the push-mower blade driver).
         blade_commanded=get_tractor_service().state.blade_engaged,
         last_updated=datetime.now(UTC),
@@ -544,7 +537,7 @@ class InjectToFRequest(BaseModel):
     distance_m: float
 
 
-@router.post("/debug/sensors/inject-tof")
+@router.post("/debug/sensors/inject-tof", dependencies=[Depends(require_operator_auth)])
 async def inject_tof(req: InjectToFRequest):
     """Debug-only: inject a ToF distance reading (simulation/testing only).
 
@@ -590,7 +583,7 @@ class InjectTiltRequest(BaseModel):
     pitch_deg: float | None = None
 
 
-@router.post("/debug/sensors/inject-tilt")
+@router.post("/debug/sensors/inject-tilt", dependencies=[Depends(require_operator_auth)])
 async def inject_tilt(req: InjectTiltRequest):
     """Debug-only: inject tilt (roll/pitch) to simulate IMU tilt event."""
     _require_simulation()

@@ -35,8 +35,8 @@ There is **no purpose-built, pixel-labelled cut-vs-uncut dataset** at useful sca
 
 | source | licence | state |
 |---|---|---|
-| **Bremen grassseg** (Gruhlke 2018) - 7,500 robot-perspective images, binary `mowable`/`non-mowable` | not stated on the page; treat as research use | **downloadable**, 29.4 GB, being fetched here |
-| **YCOR** (Yamaha-CMU Off-Road) - 1,076 images, `traversable grass` / `high vegetation` / `non-traversable low vegetation` | **CC BY 4.0** | **dead**: its Box share (`cmu.box.com/s/3fngoljhcwhqf2z5cbepufh331qtesxt`) returns 404 on every download form |
+| **Bremen grassseg** (Gruhlke 2018) - 7,500 robot-perspective images, binary `mowable`/`non-mowable` | not stated on the page; treat as research use | **downloadable**, 29.4 GB; the full download here is incomplete; `real/ground_v1` took 942 of its frames by HTTP range requests |
+| **YCOR** (Yamaha-CMU Off-Road) - 1,076 images, `traversable grass` / `high vegetation` / `non-traversable low vegetation` | **CC BY 4.0** | on this host (`real/cutline_v1/ycor`), and the cut-line network was pretrained on it; its Box share (`cmu.box.com/s/3fngoljhcwhqf2z5cbepufh331qtesxt`) returned 404 |
 | Roboflow `detect grass height` - 1,287 images, `ShortGrass`/`Long_Grass` boxes | Roboflow community terms | needs an account; not fetched |
 | Roboflow "Cut vs Uncut" - 28 images | unknown | seed only |
 
@@ -57,13 +57,20 @@ precedent for exactly this.
 
 ## What is on this host
 
+`data/real` is `~/lawnberry-data/real` on the Thor.
+
 | path | contents | state |
 |---|---|---|
 | `data/real/coco/val2017` | 5,000 images | complete |
 | `data/real/coco/annotations` | `instances_val2017.json` etc. | complete |
 | `data/real/coco_yard/images/val`, `labels/val` | **3,549 images / labels** converted from val2017 | complete |
-| `data/real/coco/train2017.zip` | 19 GB | downloading (`coco-dl` service) |
-| `data/real/bremen/grassseghb.zip` | 29.4 GB | downloading (`bremen-dl` service) |
+| `data/real/coco/train2017.zip` | 19 GB | complete |
+| `data/real/coco_yard/images/train`, `labels/train` | **84,019 images / labels** converted from train2017 | complete |
+| `data/real/bremen/grassseghb.zip` | 29.4 GB | incomplete; no download running |
+
+The yard detector in training now (`datasets/real_v2_8c9b4e7e80b0`, 155,102 training photos, none
+synthetic) also draws on sets this page does not list (Open Images, Visual Genome, ADE20K,
+camera-trap and litter photos); their licences are not recorded here.
 
 Converted instance counts (val2017, after dropping the 66 unmapped categories):
 
@@ -73,7 +80,7 @@ planter 342   bicycle 314     toy 305      ball 260
 ```
 
 **Precondition for real-data training:** `data/real/coco_yard/images/train` must exist (converted
-from train2017 with `--split train`) before `--real data/real/coco_yard` is passed to
+from train2017 with `--split train`; it does) before `--real data/real/coco_yard` is passed to
 `workshop.train_detector`. Without it `has_splits` is false and the val images are md5-split into
 training.
 
@@ -113,7 +120,7 @@ sprinkler_head, rock, house, fence, shed, wall, bed, edging, path, driveway, mul
 unknown_obstacle, stump, droppings, post, gate, greenhouse, stairs, clothesline, gravel,
 stepping_stone, hole, ditch.
 
-Those are the SDG classes: every one of the 60 has a render source (asset or generator, pinned by
-`tests/unit/test_sdg_class_coverage.py`), and the mower's own captures are the only real source
-for them. Do not report the detector as covering a class until it has either real boxes or a
-deliberate synthetic-only note.
+Those were planned as synthetic renders: every class then had a render source (asset or generator,
+pinned by `tests/unit/test_sdg_class_coverage.py`). Since then the list has 61 classes (`limbs`, real
+photos only), and the owner has ruled synthetic data out (2026-12-13). Do not report the detector as
+covering a class until it has either real boxes or a deliberate synthetic-only note.

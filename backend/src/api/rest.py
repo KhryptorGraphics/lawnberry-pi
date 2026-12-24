@@ -78,7 +78,7 @@ def get_map_zones(request: Request):
     return JSONResponse(content=data, headers=headers)
 
 
-@router.post("/map/zones", response_model=list[Zone])
+@router.post("/map/zones", response_model=list[Zone], dependencies=[Depends(require_operator_auth)])
 def post_map_zones(zones: list[Zone]):
     global _zones_store
     _zones_store = zones
@@ -132,7 +132,9 @@ def get_map_locations(request: Request):
     return JSONResponse(content=data, headers=headers)
 
 
-@router.put("/map/locations", response_model=MapLocations)
+@router.put(
+    "/map/locations", response_model=MapLocations, dependencies=[Depends(require_operator_auth)]
+)
 def put_map_locations(locations: MapLocations):
     global _locations_store
     _locations_store = locations

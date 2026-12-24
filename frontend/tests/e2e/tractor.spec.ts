@@ -124,6 +124,27 @@ for (const size of SIZES) {
       await expect.poll(() => backend.tractor.state.left_lever).toBe(0)
     })
 
+    test('a held key drives the lever only while it is down', async ({ page }) => {
+      const backend = new MockBackend()
+      backend.setTractorState({ authorized: true })
+      await openTractor(page, backend)
+      const slider = tid(page, 'left-lever-slider')
+      await slider.focus()
+
+      await page.keyboard.down('PageUp')
+      await expect.poll(() => backend.tractor.state.left_lever).toBeGreaterThan(0)
+      const sent = posts(backend, 'left-lever').length
+      await expect.poll(() => posts(backend, 'left-lever').length, { timeout: 4000 }).toBeGreaterThan(sent + 1) // held
+      await page.keyboard.up('PageUp')
+
+      await expect.poll(() => backend.tractor.state.left_lever).toBe(0)
+      await expect(slider).toBeFocused() // it was not the focus that ended it
+      await expect(slider).toHaveValue('0')
+      const after = posts(backend, 'left-lever').length
+      await page.waitForTimeout(1500)
+      expect(posts(backend, 'left-lever').length).toBe(after)
+    })
+
     test('"Both levers to neutral" zeroes both levers, one request at a time', async ({ page }) => {
       const backend = new MockBackend()
       backend.setTractorState({ authorized: true, left_lever: 0.6, right_lever: -0.4 })

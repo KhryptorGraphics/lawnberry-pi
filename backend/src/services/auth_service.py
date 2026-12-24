@@ -22,6 +22,7 @@ import jwt
 import pyotp
 
 from ..core.context import get_correlation_id
+from ..core.credential_policy import assess_operator_credential, parse_operator_auth_flag
 from ..core.off_loop import Lane
 from ..core.simulation import is_simulation_mode
 from ..models import (
@@ -40,6 +41,18 @@ logger = logging.getLogger(__name__)
 
 #: One bcrypt check takes a processor for a quarter of a second or more, by design.
 PASSWORDS = Lane("password")
+
+NO_CREDENTIAL = (
+    "Login is disabled: the operator credential is unset, weak or a published default. Set a "
+    "strong LAWN_BERRY_OPERATOR_CREDENTIAL in .env (scripts/provision_env.py does it) and "
+    "restart lawnberry-backend."
+)
+
+
+def operator_auth_required() -> bool:
+    """Whether operator auth is on, read with the installer's parser: only ``0``, ``false``,
+    ``no`` and ``off`` turn it off."""
+    return parse_operator_auth_flag(os.getenv("OPERATOR_AUTH_REQUIRED"))[0]
 
 
 @dataclass
@@ -241,9 +254,20 @@ class AuthService:
         self.jwt_manager = JWTManager()
         self.rate_limiter = RateLimiter(failure_limit=5, lockout_seconds=30)
 
+        self._simulation_mode = is_simulation_mode()
+
         # Single shared operator credential (per constitutional requirement)
         default_secret = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", operator_credential)
         self.operator_credential_hash = self._hash_credential(default_secret)
+        # The hash of a credential the installer would refuse (unset, weak, a published
+        # default): nobody logs in with it while operator auth is on.
+        problems = assess_operator_credential(default_secret)
+        self._refused_hash = self.operator_credential_hash if problems else None
+        if problems and not self._simulation_mode and operator_auth_required():
+            logger.warning(
+                "Operator login is disabled: LAWN_BERRY_OPERATOR_CREDENTIAL %s",
+                "; ".join(problems),
+            )
 
         # Active sessions
         self.active_sessions: dict[str, UserSession] = {}
@@ -252,7 +276,6 @@ class AuthService:
         self.session_timeout_hours = 8
         self.require_https = False  # Would be True in production
         self.audit_logging_enabled = True
-        self._simulation_mode = is_simulation_mode()
 
     def _hash_credential(self, credential: str) -> str:
         """Hash the operator credential"""
@@ -265,10 +288,49 @@ class AuthService:
             return f"ip:{client_ip}"
         return "anon"
 
-    def _validate_credential(self, credential: str) -> bool:
-        if self._simulation_mode:
+    def is_live(self, session: UserSession) -> bool:
+        """Still a login: neither logged out nor expired."""
+        return self.active_sessions.get(session.session_id) is session and not session.is_expired()
+
+    def credential_refusal(self) -> str | None:
+        """Why no operator credential can log in; ``None`` when one can.
+
+        Only outside ``SIM_MODE`` and while operator auth is on: with it off the login guards
+        nothing and works as before.
+        """
+        if (
+            self._simulation_mode
+            or self.operator_credential_hash != self._refused_hash
+            or not operator_auth_required()
+        ):
+            return None
+        return NO_CREDENTIAL
+
+    def validate_credential(self, credential: str, *, accept_simulated: bool = True) -> bool:
+        """Blocking bcrypt check: callers on the event loop run it in :data:`PASSWORDS`.
+
+        With ``SIM_MODE`` any non-empty credential passes unless ``accept_simulated`` is False.
+        """
+        if self._simulation_mode and accept_simulated:
             return bool(credential)
+        if self.credential_refusal():
+            return False
         return self.password_manager.verify_password(credential, self.operator_credential_hash)
+
+    def check_attempt(self, key: str) -> None:
+        """Count one try by ``key``; 429 when it is locked out or tries too often."""
+        self.rate_limiter.assert_not_locked(key)
+        retry_after = self.rate_limiter.record_attempt(key)
+        if retry_after is not None:
+            logger.warning(
+                "auth.login.rate_limited",
+                extra={"correlation_id": get_correlation_id(), "client_key": key},
+            )
+            raise AuthenticationError(
+                "Too many authentication attempts",
+                status_code=429,
+                retry_after=retry_after,
+            )
 
     def _issue_token_for_session(self, session: UserSession) -> AuthResult:
         token, expires_at = self.jwt_manager.create_token(
@@ -290,24 +352,18 @@ class AuthService:
         client_identifier: str | None = None,
         client_ip: str | None = None,
         user_agent: str | None = None,
+        accept_simulated: bool = True,
     ) -> AuthResult:
         """Authenticate with shared operator credential."""
 
-        key = self._client_key(client_identifier, client_ip)
-        self.rate_limiter.assert_not_locked(key)
+        refusal = self.credential_refusal()
+        if refusal:
+            logger.warning("auth.login.disabled: %s", refusal)
+            raise AuthenticationError(refusal, status_code=401)
 
+        key = self._client_key(client_identifier, client_ip)
         # Throttle the attempt rate (counts successes and failures alike).
-        retry_after = self.rate_limiter.record_attempt(key)
-        if retry_after is not None:
-            logger.warning(
-                "auth.login.rate_limited",
-                extra={"correlation_id": get_correlation_id(), "client_key": key},
-            )
-            raise AuthenticationError(
-                "Too many authentication attempts",
-                status_code=429,
-                retry_after=retry_after,
-            )
+        self.check_attempt(key)
 
         if not credential:
             retry_after = self.rate_limiter.record_failure(key)
@@ -325,7 +381,9 @@ class AuthService:
                 retry_after=retry_after,
             )
 
-        valid = await PASSWORDS.run(self._validate_credential, credential)
+        valid = await PASSWORDS.run(
+            self.validate_credential, credential, accept_simulated=accept_simulated
+        )
         # Again: other attempts of this client may have failed while this one was checked.
         self.rate_limiter.assert_not_locked(key)
         if not valid:

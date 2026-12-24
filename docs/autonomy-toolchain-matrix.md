@@ -18,10 +18,10 @@ it: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
 
 | Host | Access | Identity | Status |
 |---|---|---|---|
-| Mower Pi `pi5` | From the Thor: `ssh kp@192.168.50.20` (needs the Thor's `192.168.50.0/24 via 192.168.1.140` route). From other LAN hosts: `ssh -J orangepi@192.168.1.140 kp@192.168.50.20` | Pi 5 8 GB, Ubuntu 24.04.4, kernel 6.8.0-raspi, Python 3.12.3. **Hailo-8L** (part `HM21LB1C2LAE`) on PCIe Gen3, firmware + HailoRT **4.24.0** (built from source: `scripts/pi_build_hailort.sh`, installed: `scripts/pi_install_hailort.sh`; apt 4.20 pkgs held). Backend on port **8081**. GNSS: **Quectel LC29H-DA** on `/dev/ttyAMA0` (RTK-fixed reached per `~/PI-SETUP-README.md`), not ZED-F9P. Cameras `/dev/video0-2`. | **verified** |
+| Mower Pi `pi5` | From any house-LAN host: `ssh kp@192.168.1.60` (Wi-Fi), or over HaLow at the lease it has then (`docs/halow-topology.md`, "The Pi 5's HaLow address"). `192.168.50.20`, the Thor's `192.168.50.0/24` route and the `orangepi@192.168.1.140` jump host belonged to the retired NAT access point | Pi 5 8 GB, Ubuntu 24.04.4, kernel 6.8.0-raspi, Python 3.12.3. **Hailo-8L** (part `HM21LB1C2LAE`) on PCIe Gen3, firmware + HailoRT **4.24.0** (built from source: `scripts/pi_build_hailort.sh`, installed: `scripts/pi_install_hailort.sh`; apt 4.20 pkgs held). Backend on port **8081**. GNSS: **Quectel LC29H-DA** on `/dev/ttyAMA0` (RTK-fixed reached per `~/PI-SETUP-README.md`), not ZED-F9P. Cameras `/dev/video0-2`. | **verified** |
 | x86 workshop `utrainn` | `ssh kp@192.168.1.53` | Ubuntu, 96 cores **without AVX2**, 377 GB RAM, driver 580.178.04, Docker 29.8.2 + `nvidia` runtime, xrdp running. V100 32 GB (reports `Tesla PG500-216`, sm_70, PCI 21:00), P100 16 GB (sm_60, PCI 04:00), 3080 Ti 12 GB (sm_86, PCI 07:00). | **verified**. 3080 Ti: CUDA works (correct 4096² FP16 matmul), but the power sensor reads ~416 W at idle, so `SW Power Cap` pins it at 1200 MHz in P2 (5.2 FP16 TFLOPS). Link is PCIe Gen3 **x4**. The GPUs are shared with other user jobs (`longcat-video` ~26 GB on the V100, `phosphene-nvidia` ~6 GB on the 3080 Ti). **Since December 2026:** the P100 is gone; the 3080 Ti (now PCI 04:00, index 0) runs the owner's 620.70.06 driver and needs `LD_LIBRARY_PATH=/home/kp/nv620/lib620` (checked with `nvidia-smi` only); the V100 belongs to the owner's language models (VFIO guest). Do not reload either driver (`docs/CODEMAPS/architecture.md`). |
 | Thor `agx-thor` | local shell on the Thor itself | aarch64, Ubuntu 24.04.5, 131.86 GB RAM, 1213 GB free, driver 595.78, Vulkan 1.4 with RT extensions. Isaac Sim **6.1.0-rc.26 (arm64, native)** at `~/isaacsim` plus the `nvcr.io/nvidia/isaac-sim:6.0.0` **arm64** container. torch 2.14.0+cu130 works; no ultralytics. | **renders nucleus assets** (2026-12-10, driver 595.113): `ISAACSIM_GPU=1 ~/isaacsim/python.sh -m workshop.isaac_sdg --frames 1` wrote a 1280x720 JPEG, a YOLO label and a manifest in 162 s, assets fetched from the Omniverse S3 root — **~107 s/frame** beauty, so a probe, not a production render (the 3080 Ti stays the fast host). The generated asset config also names Objaverse USDs under `/data/assets/objaverse/…` that exist only on the workshop, so a render here needs a nucleus-only asset file, or the procedural classes alone. |
-| HaLow link | Pi `halow0` 192.168.50.20 → gateway 192.168.50.1 → LAN | Morse Micro MM6108 (Seeed WM6108) | **measured at one location** (below) |
+| HaLow link | Measured on the retired NAT access point: Pi `halow0` 192.168.50.20 → gateway 192.168.50.1 → LAN. Today `halow0` takes a house-LAN lease through the Orange Pi's relay (`docs/halow-topology.md`) | Morse Micro MM6108 (Seeed WM6108) | **measured at one location** (below) |
 
 ## Hardware deviations from the goal's fixed-hardware list
 
@@ -65,10 +65,11 @@ the AP (192.168.50.1). These numbers are not Pi → Thor. 4 MHz, channel 40; Pi 
 | Guard trips / SPI failures during the tests | 0 / 0 |
 
 A 500 kbit/s monitoring stream plus 10 Hz control fits with RTT far below the 0.5 s safe-hold
-timeout. The Thor reaches the Pi directly (`ssh kp@192.168.50.20`, backend `http://192.168.50.20:8081`)
-through the route `192.168.50.0/24 via 192.168.1.140` in its NetworkManager profile "Wired connection 2".
-That `/24` overrides the unused Docker network `app-network` (`192.168.48.0/20`, which contains the HaLow
-subnet). Other LAN hosts use the jump host `orangepi@192.168.1.140` or the AP's forwards
+timeout. On that NAT access point (retired), the Thor reached the Pi directly (`ssh kp@192.168.50.20`,
+backend `http://192.168.50.20:8081`) through the route `192.168.50.0/24 via 192.168.1.140` in its
+NetworkManager profile "Wired connection 2". That `/24` overrode the unused Docker network `app-network`
+(`192.168.48.0/20`, which contains that subnet). Other LAN hosts used the jump host
+`orangepi@192.168.1.140` or the AP's forwards
 (`192.168.1.140:2222` → Pi ssh, `:1337` → Pi web UI). The Pi's home WiFi is near-dead in the shed
 (−83 dBm, ~43% loss), so on the Pi `halow-lan-routes.timer` (every 15 s, station mode only) keeps
 `192.168.1.0/24` and `192.168.1.1` routed via HaLow (metric 500 vs wlan0's 600). It restored a

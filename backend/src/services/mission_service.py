@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from fastapi import Depends
 
 from ..models import NavigationMode
-from ..models.mission import Mission, MissionReason, MissionStatus, MissionWaypoint
+from ..models.mission import (
+    Mission,
+    MissionReason,
+    MissionStatus,
+    MissionWaypoint,
+    ObstacleHold,
+)
 from ..safety.estop_handler import estop_active, latch_reason
 from ..services.navigation_service import EngineNotRunning, NavigationService
 
@@ -201,6 +207,11 @@ class MissionService:
         blocker = self.nav_service.run_blocker()  # the engine, the battery, the interlocks
         if blocker:
             return MissionRefused(blocker.reason, f"Cannot {verb}: {blocker.why}.")
+        silent = self.nav_service.obstacle_sensor_blocker()  # an obstacle itself is no refusal
+        if silent:
+            return MissionRefused(
+                MissionReason.OBSTACLE_SENSOR_UNAVAILABLE, f"Cannot {verb}: {silent}."
+            )
         weather = self._weather_blocker()
         if weather:
             return MissionRefused(MissionReason.WEATHER, f"Cannot {verb}: {weather}.")
@@ -447,8 +458,12 @@ class MissionService:
 
     async def get_mission_status(self, mission_id: str) -> MissionStatus:
         status = self._status_or_404(mission_id)
+        status.obstacle_hold = None
 
         if status.status == "running":
+            hold = self.nav_service.obstacle_hold_report()
+            if hold is not None and hold.run == "mission":
+                status.obstacle_hold = hold
             nav_state = self.nav_service.navigation_state
             status.current_waypoint_index = nav_state.current_waypoint_index
             if len(nav_state.planned_path) > 0:
@@ -488,8 +503,16 @@ def current_mission_service() -> "MissionService | None":
     return _mission_service_instance
 
 
+def _with_hold(payload: dict[str, object], hold: ObstacleHold | None) -> dict[str, object]:
+    """A mission's hold is shown only beside that mission running; another run's, always."""
+    shown = hold is not None and (hold.run != "mission" or payload["status"] == "running")
+    payload["obstacle_hold"] = hold.model_dump(mode="json") if shown else None
+    return payload
+
+
 async def build_jobs_progress_payload(
     service: "MissionService | None",
+    hold: ObstacleHold | None = None,
 ) -> dict[str, object]:
     """Build the ``jobs.progress`` WebSocket payload from live mission state.
 
@@ -502,6 +525,9 @@ async def build_jobs_progress_payload(
     job by name) is best-effort until missions and planning jobs share an
     identity; ``remaining_time_min`` is not tracked yet and is reported as 0
     (the dashboard hides it when zero).
+
+    ``hold`` is the obstacle stop's hold on the run that drives now, of any kind
+    (``NavigationService.obstacle_hold_report``); it goes out as ``obstacle_hold``.
     """
     idle: dict[str, object] = {
         "current_job": "",
@@ -511,7 +537,7 @@ async def build_jobs_progress_payload(
         "source": "idle",
     }
     if service is None:
-        return idle
+        return _with_hold(idle, hold)
 
     # Prefer a running mission; fall back to a paused one.
     active_id: str | None = None
@@ -522,7 +548,7 @@ async def build_jobs_progress_payload(
         if mission_status.status == "paused" and active_id is None:
             active_id = mission_id
     if active_id is None:
-        return idle
+        return _with_hold(idle, hold)
 
     status = await service.get_mission_status(active_id)
     mission = service.missions.get(active_id)
@@ -533,10 +559,11 @@ async def build_jobs_progress_payload(
         if status.status == "paused"
         else "idle"
     )
-    return {
+    payload: dict[str, object] = {
         "current_job": mission.name if mission is not None else active_id,
         "progress_percent": round(float(status.completion_percentage or 0.0), 1),
         "remaining_time_min": 0,
         "status": ui_status,
         "source": "mission",
     }
+    return _with_hold(payload, hold)

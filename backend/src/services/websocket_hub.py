@@ -114,21 +114,8 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             gps_mode = GpsMode.LC29H_UART
             ntrip_enabled = bool(getattr(hw_cfg, "gps_ntrip_enabled", False))
 
-        # Hint GPS device if a common device node is present
-        try:
-            if not os.environ.get("GPS_DEVICE"):
-                candidates = [
-                    "/dev/ttyACM1",
-                    "/dev/ttyACM0",
-                    "/dev/ttyAMA0",
-                    "/dev/ttyUSB0",
-                ]
-                for candidate in candidates:
-                    if os.path.exists(candidate):
-                        os.environ["GPS_DEVICE"] = candidate
-                        break
-        except Exception:
-            pass
+        # No GPS_DEVICE hint: the driver tries the port of the configured receiver type first
+        # (audit SAF-S1). A USB port that happens to exist says nothing about what is on it.
 
         logger.info(
             "Initializing SensorManager with GPS mode %s (NTRIP %s)",
@@ -201,10 +188,7 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
         if is_simulation_mode():
             return
         forwarder = NtripForwarder.from_environment(gps_mode=gps_mode)
-        if forwarder is None:
-            logger.warning(
-                "NTRIP forwarding requested but configuration is incomplete; set NTRIP_* env vars"
-            )
+        if forwarder is None:  # and the log says why
             return
         try:
             await forwarder.start()

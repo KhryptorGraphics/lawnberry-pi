@@ -4,6 +4,7 @@ import apiService from '@/services/api'
 import { failureMessage } from '@/utils/apiError'
 import type { MissionReason } from '@/utils/missionText'
 import { useTractorStore } from '@/stores/tractor'
+import type { ObstacleHold } from '@/types/control'
 
 // Define the types right in the store file for simplicity
 export interface Waypoint {
@@ -36,6 +37,8 @@ export interface MissionStatus {
   failure_reason?: MissionReason | null
   /** The sentence for the operator. */
   reason_detail?: string | null
+  /** Set while it is running and the obstacle stop keeps the mower standing. */
+  obstacle_hold?: ObstacleHold | null
 }
 
 // The two refusals this page can see coming from the tractor state, so the Start
@@ -142,6 +145,14 @@ export const useMissionStore = defineStore('mission', () => {
     }
   })
 
+  /** Why the current mission stands although it is running, and since when. */
+  const currentHold = computed<ObstacleHold | null>(() => {
+    const id = currentMission.value?.id
+    const st = id ? statuses.value[id] : undefined
+    if (missionStatus.value !== 'running' || st?.status !== 'running') return null
+    return st.obstacle_hold ?? null
+  })
+
   /** Paused, and the E-stop is the likely cause. Inferred: the backend does not record why. */
   const pausedByEstop = computed(
     () =>
@@ -189,12 +200,16 @@ export const useMissionStore = defineStore('mission', () => {
       const next: Record<string, MissionStatus> = {}
       for (const s of found) if (s) next[s.mission_id] = s
       statuses.value = next
-      // After a reload nothing is selected, and a paused mission would be unreachable.
-      if (!currentMission.value) {
+      // After a reload nothing is selected, and a paused mission would be unreachable. One chosen
+      // before the page was left is taken up again: the polling stopped with the page.
+      const chosen = currentMission.value?.id
+      if (!chosen) {
         const active =
           missions.value.find((m) => next[m.id]?.status === 'running') ??
           missions.value.find((m) => next[m.id]?.status === 'paused')
         if (active) selectMission(active.id)
+      } else if (next[chosen]) {
+        selectMission(chosen)
       }
     } catch (error) {
       missions.value = []
@@ -244,7 +259,13 @@ export const useMissionStore = defineStore('mission', () => {
       const s = response.data.status
       if (s === 'completed' || s === 'aborted' || s === 'failed') stopStatusPolling()
     } catch {
-      // A missed poll is not a state change; the next one decides.
+      // A missed poll is not a state change; the next one decides. An old hold is not left up,
+      // though: the mower it calls standing may drive again by now.
+      const id = currentMission.value?.id
+      const st = id ? statuses.value[id] : undefined
+      if (id && st?.obstacle_hold) {
+        statuses.value = { ...statuses.value, [id]: { ...st, obstacle_hold: null } }
+      }
     }
   }
 
@@ -368,6 +389,7 @@ export const useMissionStore = defineStore('mission', () => {
     startRefusal,
     resumeRefusal,
     currentReason,
+    currentHold,
     pausedByEstop,
     addWaypoint,
     removeWaypoint,

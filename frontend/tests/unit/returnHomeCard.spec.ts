@@ -106,6 +106,38 @@ describe('ReturnHomeCard', () => {
     expect(disabled('return-home-stop')).toBe(false)
   })
 
+  const hold = (run: 'mission' | 'return_home') => ({
+    run,
+    cause: 'obstacle' as const,
+    detail: 'Obstacle 0.30 m ahead, so the mower waits.',
+    distance_m: 0.3,
+    sensors: [],
+    since: '2026-12-24T10:31:00Z',
+  })
+
+  it('says why the return stands and since when, and drops it when the mower goes on', async () => {
+    const leg = 'Driving to Home, blade off: leg 1 of 3.'
+    await show({ ...nav('returning', leg), obstacle_hold: hold('return_home') })
+    const note = find('return-home-hold').text()
+    expect(note).toContain('Standing still, not finished')
+    expect(note).toContain('Obstacle 0.30 m ahead')
+    expect(note).toContain(`Since ${new Date('2026-12-24T10:31:00Z').toLocaleTimeString()}`)
+    expect(find('return-home-state').text()).toContain('Returning')
+    // It stands: the line above must not claim that it drives.
+    expect(find('return-home-state').text()).not.toContain('Driving')
+    expect(find('return-home-state').text()).toContain('Returning. Leg 1 of 3, blade off.')
+
+    status.mockResolvedValue({ ...nav('returning', leg), obstacle_hold: null })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(find('return-home-hold').exists()).toBe(false)
+    expect(find('return-home-state').text()).toContain(leg)
+  })
+
+  it("does not put a mission's hold on the return", async () => {
+    await show({ ...nav('arrived', 'Home is reached.'), obstacle_hold: hold('mission') })
+    expect(find('return-home-hold').exists()).toBe(false)
+  })
+
   it('cannot be started while the E-stop is latched', async () => {
     await show(nav('none'), { emergency_stop_active: true })
     expect(disabled('return-home-start')).toBe(true)

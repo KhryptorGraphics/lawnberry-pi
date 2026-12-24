@@ -20,7 +20,10 @@ from every edge: 3.2 m standing or turning, 3.6 m at 0.4 m/s, and 4.3 m for cove
 has to be more than 8.7 m wide.
 
 **With the antenna measured** the software knows the point the mower turns about, and with the
-heading how the machine lies on the map:
+heading how the machine lies on the map. The figures for a measured antenna, here and below,
+take the front end as measured too (`mower_front_m` 1.5 m). With that unmeasured the front
+counts as the whole length: turning then needs 2.8 m from every edge, and a lawn more than
+6.1 m wide.
 
 - *Turning on the spot* it is a circle about that point: 2.4 m from every edge. A lawn has to be more
   than 5.2 m wide.

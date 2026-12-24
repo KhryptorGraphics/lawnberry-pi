@@ -30,7 +30,11 @@ class Eye:
         u, v = np.meshgrid(np.arange(size[0] * 2) / 2 - 0.25, np.arange(size[1] * 2) / 2 - 0.25)
         pixels = np.stack([u, v], axis=-1).reshape(-1, 1, 2)
         end = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 100, 1e-12)
-        flat = cv2.undistortPointsIter(pixels, k, d, None, None, end).reshape(-1, 2)
+        if hasattr(cv2, "undistortPointsIter"):  # OpenCV 4
+            flat = cv2.undistortPointsIter(pixels, k, d, None, None, end)
+        else:
+            flat = cv2.undistortPoints(pixels, k, d, criteria=end)
+        flat = flat.reshape(-1, 2)
         self.rays = np.column_stack([flat, np.ones(len(flat))])
 
     def see(self, axes: np.ndarray, at: np.ndarray, square: float, middle=(0.0, 0.0)) -> np.ndarray:

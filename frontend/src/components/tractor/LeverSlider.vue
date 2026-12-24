@@ -23,6 +23,8 @@
         @pointerdown="onPointerDown"
         @blur="endGesture('blur')"
         @lostpointercapture="endGesture('cancel')"
+        @keydown="onKeyDown"
+        @keyup="onKeyUp"
         @keydown.esc.prevent="onEscape"
       >
     </div>
@@ -75,7 +77,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:modelValue': [value: number]
-  /** The gesture ended: pointer up/cancel, focus left, or capture was lost. Once per gesture. */
+  /**
+   * The gesture ended: pointer up/cancel, the last movement key came up, focus left, or capture
+   * was lost. Once per gesture.
+   */
   release: [value: number]
   /** Escape: this lever to neutral now. */
   neutral: []
@@ -85,6 +90,10 @@ const input = ref<HTMLInputElement | null>(null)
 const inputId = `ctl-${props.testid}`
 let gestureActive = false
 let pointerId: number | null = null
+/** The keys that move a range input. Letting go of one that moved it is letting go (SF-08). */
+const MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'])
+const keysDown = new Set<string>()
+let movedByKey = false
 
 const describedBy = computed(() =>
   [
@@ -125,7 +134,18 @@ const confirmedText = computed(() => {
 function onInput(event: Event) {
   const v = Number((event.target as HTMLInputElement).value)
   gestureActive = true
+  if (keysDown.size > 0) movedByKey = true
   emit('update:modelValue', v)
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (MOVE_KEYS.has(event.key)) keysDown.add(event.key)
+}
+
+function onKeyUp(event: KeyboardEvent) {
+  if (!keysDown.delete(event.key) || keysDown.size > 0) return
+  // A pointer still down is still holding the lever: its own release ends the gesture.
+  if (movedByKey && pointerId === null) endGesture('release')
 }
 
 function onPointerDown(event: PointerEvent) {
@@ -145,6 +165,8 @@ const onWindowBlur = () => endGesture('blur')
 
 function cleanup() {
   pointerId = null
+  keysDown.clear()
+  movedByKey = false
   window.removeEventListener('pointerup', onWindowUp)
   window.removeEventListener('pointercancel', onWindowUp)
   window.removeEventListener('blur', onWindowBlur)

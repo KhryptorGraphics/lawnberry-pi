@@ -158,14 +158,6 @@ if [[ -f "$ROOT_DIR/.env" ]]; then
   source "$ROOT_DIR/.env"
 fi
 
-install_units_once() {
-  local unit_src="$ROOT_DIR/systemd"
-  local unit_dst="/etc/systemd/system"
-  sudo install -m 0644 -o root -g root "$unit_src/lawnberry-cert-renewal.service" "$unit_dst/" || true
-  sudo install -m 0644 -o root -g root "$unit_src/lawnberry-cert-renewal.timer" "$unit_dst/" || true
-  sudo systemctl daemon-reload || true
-}
-
 ensure_nginx_https() {
   if ! command -v nginx >/dev/null 2>&1; then
     echo "[setup][https] Installing nginx..."
@@ -187,7 +179,12 @@ maybe_setup_lets_encrypt() {
 }
 
 enable_cert_renew_timer() {
-  install_units_once
+  # systemd/install_services.sh renders and installs the units; the files in systemd/ are
+  # templates (@LB_ROOT@) and are never copied over them from here.
+  if ! systemctl cat lawnberry-cert-renewal.timer >/dev/null 2>&1; then
+    echo "[setup][https] Certificate renewal is not installed yet: run sudo systemd/install_services.sh"
+    return 0
+  fi
   echo "[setup][https] Enabling certificate renewal/validation timer"
   sudo systemctl enable --now lawnberry-cert-renewal.timer || true
   # Prefer our new timer over legacy ACME timer if present

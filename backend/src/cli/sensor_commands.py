@@ -1,68 +1,29 @@
+"""Sensor checks from a shell.
+
+- ``SIM_MODE=0 python -m backend.src.cli.sensor_commands tof``: commission the VL53L0X pair
+- ``python -m backend.src.cli.sensor_commands test``: every sensor as the running backend sees it
+"""
+
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
+import sys
 from typing import Any
 
-try:
-    import typer  # type: ignore
+import httpx
 
-    _HAS_TYPER = True
-except Exception:  # keep CLI optional in tests
-    typer = None  # type: ignore
-    _HAS_TYPER = False
+from .safety_commands import DEFAULT_URL, TIMEOUT
 
 
-async def _collect_snapshot() -> dict[str, Any]:
-    # For now, pull from debug overrides and health endpoint patterns
-    # In future, integrate with SensorManager.
-    from ..core.globals import _debug_overrides
-
-    snapshot = {
-        "tof_left": {
-            "value": _debug_overrides.get("tof_left_distance_m"),
-            "unit": "m",
-            "status": "ok",
-        },
-        "tof_right": {
-            "value": _debug_overrides.get("tof_right_distance_m"),
-            "unit": "m",
-            "status": "ok",
-        },
-        "imu_roll": {
-            "value": _debug_overrides.get("imu_roll_deg"),
-            "unit": "deg",
-            "status": "ok",
-        },
-        "imu_pitch": {
-            "value": _debug_overrides.get("imu_pitch_deg"),
-            "unit": "deg",
-            "status": "ok",
-        },
-    }
-    return snapshot
-
-
-def _format_table(snapshot: dict[str, Any]) -> str:
-    lines = ["SENSOR            VALUE     UNIT   STATUS"]
-    for name, entry in snapshot.items():
-        val = entry.get("value")
-        unit = entry.get("unit", "")
-        status = entry.get("status", "unknown")
-        lines.append(f"{name:<16} {str(val):<8} {unit:<5} {status}")
-    return "\n".join(lines)
-
-
-async def sensors_live_loop(interval_s: float = 1.0) -> None:
-    try:
-        while True:
-            snap = await _collect_snapshot()
-            table = _format_table(snap)
-            os.system("clear")
-            print(table)
-            await asyncio.sleep(interval_s)
-    except KeyboardInterrupt:
-        return
+def _show_health(client: httpx.Client) -> int:
+    """Print each sensor's state in the running backend, which holds the buses."""
+    response = client.get("/api/v2/sensors/health")
+    response.raise_for_status()
+    for name, part in response.json()["components"].items():
+        print(f"{name:<14} {part['status']}")
+    return 0
 
 
 def _tof_config() -> dict[str, Any]:
@@ -143,26 +104,25 @@ async def _tof_check() -> int:
     return 0
 
 
-if _HAS_TYPER:
-    sensor_app = typer.Typer()
+def main(argv: list[str] | None = None, client: httpx.Client | None = None) -> int:
+    """Run one command; ``client`` replaces the connection to ``--base-url`` in tests."""
+    parser = argparse.ArgumentParser(description="Sensor checks")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("tof", help="commission the VL53L0X pair: addresses, XSHUT, a range each")
+    test = commands.add_parser("test", help="every sensor as the running backend sees it")
+    test.add_argument("--base-url", default=os.getenv("LAWNBERRY_API_URL", DEFAULT_URL))
+    args = parser.parse_args(argv)
+    if args.command == "tof":
+        return asyncio.run(_tof_check())
 
-    @sensor_app.command()
-    def tof() -> None:
-        """Commission the VL53L0X pair: addresses, XSHUT sequence, a range from each."""
-        raise typer.Exit(asyncio.run(_tof_check()))
-
-    @sensor_app.command()
-    def test(live: bool = True):
-        """Run sensor diagnostics live table (1 Hz)."""
-        if live:
-            asyncio.run(sensors_live_loop())
-        else:
-            snap = asyncio.run(_collect_snapshot())
-            print(_format_table(snap))
+    client = client or httpx.Client(base_url=args.base_url, timeout=TIMEOUT, trust_env=False)
+    try:
+        with client:
+            return _show_health(client)
+    except httpx.HTTPError as exc:
+        print(f"UNKNOWN: no answer from {args.base_url} ({exc})", file=sys.stderr)
+        return 1
 
 
-if __name__ == "__main__":  # python -m backend.src.cli.sensor_commands tof
-    if _HAS_TYPER:
-        sensor_app()
-    else:
-        raise SystemExit(asyncio.run(_tof_check()))
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,6 +22,7 @@ from backend.src.safety.estop_handler import (
 )
 from backend.src.safety.motor_authorization import MotorAuthorization
 from backend.src.safety.watchdog import (
+    _STOP_GRACE_S,
     ACTUATION_SOURCE,
     DEFAULT_SOURCE,
     SAFETY_MONITOR_SOURCE,
@@ -238,6 +239,15 @@ def test_snapshot_reports_per_source_age_and_staleness():
 
 
 # ------------------------------------------------------------ the real loop
+# These wait for what must happen, not for a time in which it should: a trip ends only when the
+# latch is on the disk, and that takes as long as the disk needs.
+
+
+async def _until(happened, meanwhile=lambda: None) -> None:
+    async with asyncio.timeout(10):
+        while not happened():
+            meanwhile()
+            await asyncio.sleep(0.01)
 
 
 async def test_the_running_loop_keeps_stopping_the_machine_while_a_source_is_silent():
@@ -258,10 +268,10 @@ async def test_the_running_loop_keeps_stopping_the_machine_while_a_source_is_sil
         poll_interval_s=0.005,
     )
     await wd.start()
-    await asyncio.sleep(0.4)
+    await _until(lambda: stops >= 3)
     started = time.monotonic()
     await wd.stop()
-    assert time.monotonic() - started < 0.5, "stop() is prompt"
+    assert time.monotonic() - started < _STOP_GRACE_S, "the loop ends by itself"
     assert stops >= 3 and wd.trips == stops
     assert not auth.is_enabled()
 
@@ -275,18 +285,14 @@ async def test_the_running_loop_rearms_by_itself_when_the_feeder_returns():
 
     wd = Watchdog(
         EstopHandler(MotorAuthorization()),
-        timeout_ms=40,
+        timeout_ms=300,  # a busy machine may be late with a beat below without being silent
         on_timeout=on_timeout,
         retrip_interval_s=0.02,
         poll_interval_s=0.005,
     )
     await wd.start()
-    await asyncio.sleep(0.15)
-    assert wd.tripped
-    for _ in range(10):  # the feeder comes back
-        wd.heartbeat()
-        await asyncio.sleep(0.01)
-    assert not wd.tripped
+    await _until(lambda: wd.tripped)
+    await _until(lambda: not wd.tripped, meanwhile=wd.heartbeat)  # the feeder comes back
     settled = stops
     for _ in range(10):
         wd.heartbeat()
@@ -322,9 +328,9 @@ async def test_the_loop_survives_an_internal_error():
 
     wd.evaluate = flaky  # type: ignore[method-assign]
     await wd.start()
-    await asyncio.sleep(0.25)
+    await _until(lambda: stops >= 1)
     await wd.stop()
-    assert calls > 3 and stops >= 1
+    assert calls > 3
 
 
 async def test_stop_is_idempotent_and_restart_works():

@@ -209,6 +209,102 @@ describe('TractorControlView hold to run', () => {
     })
   })
 
+  // Letting go of the key that moved a slider is letting go of it, as lifting a finger is (SF-08).
+  describe('letting go of a key', () => {
+    /** As the browser does it: keydown, then the value moves. The key stays down. */
+    async function keyMove(id: string, key: string, value: number) {
+      await byId(id).trigger('keydown', { key })
+      await drag(id, value)
+    }
+    const keyUp = (id: string, key: string) => byId(id).trigger('keyup', { key })
+    const leftSent = () => calls(api.tractorLeftLever)
+
+    it('springs the lever to neutral when the key comes up, and sends nothing after', async () => {
+      await mountView({ authorized: true })
+
+      await keyMove('left-lever-slider', 'ArrowUp', 0.6)
+      await keyUp('left-lever-slider', 'ArrowUp')
+      await flushPromises()
+      expect(leftSent().at(-1)).toEqual([0, undefined])
+      const count = leftSent().length
+      await vi.advanceTimersByTimeAsync(3 * HOLD_MS)
+      expect(leftSent().length).toBe(count)
+    })
+
+    it('stops re-sending when the key comes up (spring off): the mower times it out', async () => {
+      await mountView({ authorized: true })
+      await byId('spring-toggle').setValue(false)
+
+      await keyMove('left-lever-slider', 'PageUp', 0.6)
+      await vi.advanceTimersByTimeAsync(RESEND_MS + 50)
+      await keyUp('left-lever-slider', 'PageUp')
+      const count = leftSent().length
+      await vi.advanceTimersByTimeAsync(3 * HOLD_MS)
+
+      expect(leftSent().length).toBe(count)
+      expect(leftSent().every(([v]) => v === 0.6)).toBe(true)
+    })
+
+    it('lets go only when the last of two held keys comes up', async () => {
+      await mountView({ authorized: true })
+
+      await keyMove('left-lever-slider', 'ArrowUp', 0.3)
+      await keyMove('left-lever-slider', 'PageUp', 0.5)
+      await keyUp('left-lever-slider', 'ArrowUp')
+      await vi.advanceTimersByTimeAsync(2 * RESEND_MS)
+      expect(leftSent().some(([v]) => v === 0)).toBe(false)
+
+      await keyUp('left-lever-slider', 'PageUp')
+      await flushPromises()
+      expect(leftSent().at(-1)).toEqual([0, undefined])
+    })
+
+    it('still lets go when the focus is lost with the key down', async () => {
+      await mountView({ authorized: true })
+
+      await keyMove('left-lever-slider', 'End', 1)
+      await byId('left-lever-slider').trigger('blur')
+      await flushPromises()
+
+      expect(leftSent().at(-1)).toEqual([0, undefined])
+    })
+
+    it('leaves a mouse drag alone when a key that moved nothing comes up', async () => {
+      await mountView({ authorized: true })
+
+      await byId('left-lever-slider').trigger('pointerdown', { pointerId: 7 })
+      await drag('left-lever-slider', 1)
+      await byId('left-lever-slider').trigger('keydown', { key: 'ArrowUp' }) // already at the end
+      await keyUp('left-lever-slider', 'ArrowUp')
+      await vi.advanceTimersByTimeAsync(2 * RESEND_MS)
+      expect(leftSent().some(([v]) => v === 0)).toBe(false)
+
+      window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 7 }))
+      await flushPromises()
+      expect(leftSent().at(-1)).toEqual([0, undefined])
+    })
+
+    it('lets go of the throttle without sending idle and without making the slider jump', async () => {
+      await mountView({ authorized: true })
+      let answer: (reply: { status: string; throttle: number }) => void = () => undefined
+      // Executor form: CI runs vitest on Node 20, which has no Promise.withResolvers.
+      vi.mocked(api.tractorThrottle).mockImplementation(
+        () => new Promise((resolve) => (answer = resolve as typeof answer))
+      )
+      const slider = byId('throttle-slider').element as HTMLInputElement
+
+      await keyMove('throttle-slider', 'ArrowRight', 0.05)
+      await keyUp('throttle-slider', 'ArrowRight')
+      expect(slider.value).toBe('0.05') // not snapped back to the last report while unanswered
+
+      answer({ status: 'ok', throttle: 0.05 })
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(3 * HOLD_MS)
+      expect(slider.value).toBe('0.05')
+      expect(calls(api.tractorThrottle)).toEqual([[0.05, HOLD_MS]]) // once: not re-sent, no idle
+    })
+  })
+
   it('tells the operator the controls are hold to run', async () => {
     await mountView({ authorized: true })
     expect(wrapper!.text()).toContain('Hold to run')

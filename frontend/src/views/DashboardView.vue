@@ -16,8 +16,9 @@
         :connection-status-class="connectionStatusClass"
         :connection-status="connectionStatus"
         :system-status="systemStatus"
-        :current-mode="currentMode"
+        :current-mode="shownMode"
         :progress="progress"
+        :hold="runHold"
       />
 
       <!-- Power / Battery (mower) or Engine (tractor) — platform flag defaults
@@ -108,6 +109,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { systemApi, telemetryApi, weatherApi, maintenanceApi } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
+import type { ObstacleHold } from '@/types/control'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useSystemStore } from '@/stores/system'
 import { usePowerStore } from '@/stores/power'
@@ -160,6 +162,11 @@ const { unitSystem } = storeToRefs(preferences)
 // Core system state
 const currentMode = ref('IDLE')
 const progress = ref(0)
+const runHold = ref<ObstacleHold | null>(null)
+// jobs.progress speaks of missions only: a held return or AI run must not read IDLE.
+const shownMode = computed(() =>
+  runHold.value && !currentMode.value.startsWith('RUNNING') ? 'RUNNING' : currentMode.value
+)
 const uptime = ref('0h 0m')
 const systemStatus = ref('Unknown')
 const connectionStatus = ref('Disconnected')
@@ -660,6 +667,11 @@ const applyTofMetrics = (payload: any) => {
   tofRight.value = coerceTofReading(rightSrc)
 }
 
+// A hold is not left up without the socket that would take it down: the mower may drive on.
+watch(connected, (on) => {
+  if (!on) runHold.value = null
+})
+
 watch(unitSystem, () => {
   if (hasGpsFix.value) {
     gpsStatus.value = gpsAccuracySummary.value
@@ -996,6 +1008,7 @@ function registerTelemetrySubscriptions() {
     if (data.progress_percent !== undefined) {
       progress.value = data.progress_percent
     }
+    runHold.value = data.obstacle_hold ?? null
     if (data.current_job && data.status) {
       const status = data.status === 'running' ? `RUNNING: ${data.current_job}` : 'IDLE'
       if (currentMode.value !== status) {

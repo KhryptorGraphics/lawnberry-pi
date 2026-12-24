@@ -8,12 +8,13 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..core.persistence import persistence
 from ..safety.estop_handler import EstopClearRefused, estop_active
 from ..safety.estop_handler import clear_emergency_stop as _clear_shared_latch
+from .deps import require_operator_auth
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def _blade_hold() -> str | None:
         return "tractor state unreadable"
 
 
-@router.post("/control/emergency_clear")
+@router.post("/control/emergency_clear", dependencies=[Depends(require_operator_auth)])
 async def clear_emergency_stop(payload: EmergencyClearRequest, request: Request):
     """Clear emergency stop after explicit operator confirmation.
 

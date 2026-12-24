@@ -8,676 +8,162 @@
 > unlock step are all bypassed. Everything below describes the system as it behaves
 > when auth is switched back on.
 >
-> **To re-enable:** set `Environment=OPERATOR_AUTH_REQUIRED=1` in the unit file
-> and restart the backend. Nothing else was removed — the login view, the JWT
-> auth service, and every credential path are intact. Do this before exposing
-> the unit beyond a trusted LAN.
+> **To re-enable:** set a credential, then `OPERATOR_AUTH_REQUIRED=1` in
+> `/apps/lawnberry-pi/.env` (it overrides the unit) and restart the backend
+> ([Turning authentication on](#turning-authentication-on)). Do this before exposing
+> the unit beyond a trusted LAN;
+> [What the switch does not protect](#what-the-switch-does-not-protect) lists what stays
+> open.
 >
-> Enforcement points that honour the flag: `api/deps.py::require_operator_auth`,
-> and in `api/routers/auth.py` `_resolve_manual_session`, `manual_unlock`, and
-> `manual_unlock_status`. The fail-closed contract is unchanged when auth is
-> required: an unlock error never grants control.
-
-This guide covers setting up and configuring the multi-level authentication system in LawnBerry Pi v2, from basic password authentication to enterprise-grade security.
+> Only `0`, `false`, `no` or `off` turn it off; anything else, or no value, turns it on.
 
 ## Table of Contents
 
-1. [Overview](#overview)
-2. [Security Levels](#security-levels)
-3. [Password Authentication](#password-authentication)
-4. [TOTP Two-Factor Authentication](#totp-two-factor-authentication)
-5. [Google OAuth Integration](#google-oauth-integration)
-6. [Cloudflare Tunnel Authentication](#cloudflare-tunnel-authentication)
-7. [Session Management](#session-management)
-8. [Security Best Practices](#security-best-practices)
-9. [Troubleshooting](#troubleshooting)
+1. [Login](#login)
+2. [What the switch does not protect](#what-the-switch-does-not-protect)
+3. [Turning authentication on](#turning-authentication-on)
+4. [Locked out](#locked-out)
+5. [Secrets tool](#secrets-tool)
+6. [Authentication level](#authentication-level)
+7. [Forwarders, tunnels and client addresses](#forwarders-tunnels-and-client-addresses)
 
-## Overview
+## Login
 
-LawnBerry Pi v2 features a configurable authentication system with four security levels:
-
-1. **Password**: Basic username/password authentication
-2. **TOTP**: Password + Time-based One-Time Password (2FA)
-3. **Google OAuth**: Google account authentication with domain restrictions
-4. **Tunnel Auth**: Cloudflare tunnel authentication (highest security)
-
-Each level provides increasing security and may disable lower-level authentication methods.
-
-### Key Features
-
-- **Progressive Enhancement**: Start simple, upgrade security as needed
-- **Session Management**: Configurable timeout and concurrent session limits
-- **Audit Logging**: Complete authentication event logging
-- **Rate Limiting**: Protection against brute force attacks
-- **Backup Recovery**: TOTP backup codes and account recovery options
-
-## Security Levels
-
-### Level 1: Password Authentication
-
-**Use Case**: Basic home networks, initial setup
-**Security**: Basic protection against unauthorized access
-**Requirements**: Username and password only
-
-### Level 2: TOTP Two-Factor Authentication
-
-**Use Case**: Enhanced home security, remote access scenarios
-**Security**: Significantly improved protection with 2FA
-**Requirements**: Password + TOTP code from authenticator app
-
-### Level 3: Google OAuth
-
-**Use Case**: Integration with existing Google Workspace/Gmail accounts
-**Security**: Enterprise-grade OAuth with optional domain restrictions
-**Requirements**: Valid Google account, optional domain membership
-
-### Level 4: Cloudflare Tunnel Authentication
-
-**Use Case**: Maximum security with zero-trust architecture
-**Security**: Highest level, relies on Cloudflare Access policies
-**Requirements**: Cloudflare tunnel setup with Access policies
-
-## Password Authentication
-
-Basic username/password authentication suitable for initial setup and secure local networks.
-
-### Login payloads
-
-`POST /api/v2/auth/login` (and the legacy `/api/v1/auth/login`) accepts either
-`{"credential": "<operator credential>"}`, or `{"username": "admin", "password": "<operator credential>"}`.
-The username must be `admin` and the password must be the operator credential
-(`LAWN_BERRY_OPERATOR_CREDENTIAL`); the literal pair `admin`/`admin` is rejected, because it was a
-default anybody could guess and the deployed unit had it disabled by hand. Any other username is
-rejected before the credential is checked.
-
-### Initial Setup
+There is one operator credential, `LAWN_BERRY_OPERATOR_CREDENTIAL`. `POST /api/v2/auth/login`
+(and the legacy `/api/v1/auth/login`) takes `{"credential": "..."}` or
+`{"username": "admin", "password": "..."}`; `admin`/`admin` and other usernames are rejected.
 
 ```bash
-# Set initial admin password during first setup
-lawnberry-pi config auth --level password --set-password
-
-# Or use interactive setup
-lawnberry-pi config auth --setup-wizard
-```
-
-### Configuration Options
-
-```bash
-# Configure password requirements
-lawnberry-pi config auth --password-policy \
-    --min-length 12 \
-    --require-uppercase \
-    --require-lowercase \
-    --require-numbers \
-    --require-symbols
-
-# Set session timeout
-lawnberry-pi config auth --session-timeout 60  # 60 minutes
-
-# Enable password change requirement
-lawnberry-pi config auth --require-password-change \
-    --change-interval 90  # 90 days
-```
-
-### Password Management
-
-```bash
-# Change admin password
-lawnberry-pi auth change-password
-
-# Reset password (requires physical access)
-sudo lawnberry-pi auth reset-password --user admin
-
-# View password policy
-lawnberry-pi config auth --show-policy
-```
-
-### Example Configuration
-
-```yaml
-# /etc/lawnberry/auth-config.yml
-security_level: password
-password_policy:
-  min_length: 12
-  require_uppercase: true
-  require_lowercase: true
-  require_numbers: true
-  require_symbols: false
-  max_age_days: 90
-session_config:
-  timeout_minutes: 60
-  max_concurrent_sessions: 3
-  remember_me_days: 30
-```
-
-## TOTP Two-Factor Authentication
-
-Time-based One-Time Password (TOTP) adds significant security by requiring a second factor from your mobile device.
-
-### Setup Process
-
-```bash
-# Enable TOTP authentication
-lawnberry-pi config auth --level totp --setup-totp
-
-# This will:
-# 1. Generate a secret key
-# 2. Display QR code for mobile app
-# 3. Generate backup codes
-# 4. Test TOTP verification
-```
-
-### Mobile App Setup
-
-1. **Install Authenticator App**:
-   - Google Authenticator (iOS/Android)
-   - Authy (iOS/Android/Desktop)
-   - Microsoft Authenticator (iOS/Android)
-   - 1Password (iOS/Android/Desktop)
-
-2. **Scan QR Code**: Use app to scan the displayed QR code
-
-3. **Verify Setup**: Enter the 6-digit code to confirm
-
-### Backup Codes
-
-TOTP setup generates 10 backup codes for account recovery:
-
-```bash
-# Generate new backup codes
-lawnberry-pi auth totp --regenerate-backup-codes
-
-# View remaining backup codes
-lawnberry-pi auth totp --show-backup-codes
-
-# Use backup code for login (emergency)
-# Enter backup code instead of TOTP during login
-```
-
-### TOTP Configuration
-
-```bash
-# Configure TOTP settings
-lawnberry-pi config auth --totp-window 1 \  # Allow 1 step tolerance
-    --totp-rate-limit 5 \                   # Max 5 attempts per minute
-    --backup-codes-count 10                 # Generate 10 backup codes
-
-# Disable TOTP (downgrade to password)
-lawnberry-pi config auth --level password --disable-totp
-```
-
-### Recovery Process
-
-If you lose access to your TOTP device:
-
-1. **Use Backup Code**: Use one of your saved backup codes
-2. **Physical Reset**: Access Pi directly and reset auth level
-3. **Recovery Key**: Use recovery key if configured
-
-```bash
-# Physical recovery (requires sudo access on Pi)
-sudo lawnberry-pi auth recovery --reset-totp --user admin
-
-# Set up TOTP again after recovery
-lawnberry-pi config auth --level totp --setup-totp
-```
-
-## Google OAuth Integration
-
-Integrate with Google accounts for seamless authentication using existing corporate or personal Google accounts.
-
-### Prerequisites
-
-1. **Google Cloud Project**: Create project at [console.cloud.google.com](https://console.cloud.google.com)
-2. **OAuth 2.0 Client**: Configure OAuth client credentials
-3. **Domain Control**: Optional domain restrictions
-
-### Google Cloud Setup
-
-1. **Create Project**:
-   - Go to Google Cloud Console
-   - Create new project: "LawnBerry Pi Auth"
-
-2. **Enable APIs**:
-   ```bash
-   # Enable Google+ API for user info
-   # Navigate to APIs & Services > Library
-   # Search and enable "Google+ API"
-   ```
-
-3. **Create OAuth Client**:
-   - Go to APIs & Services > Credentials
-   - Create OAuth 2.0 Client ID
-   - Application type: Web application
-   - Authorized redirect URIs:
-     - `https://your-domain.com/auth/google/callback`
-     - `http://localhost:3000/auth/google/callback` (for local testing)
-
-4. **Download Credentials**: Download JSON credentials file
-
-### LawnBerry Configuration
-
-```bash
-# Configure Google OAuth
-lawnberry-pi config auth --level google \
-    --google-client-id "YOUR_CLIENT_ID.googleusercontent.com" \
-    --google-client-secret "YOUR_CLIENT_SECRET" \
-    --google-redirect-uri "https://your-domain.com/auth/google/callback"
-
-# Optional: Restrict to specific domains
-lawnberry-pi config auth --google-allowed-domains "yourdomain.com,anotherdomain.com"
-
-# Optional: Require specific group membership
-lawnberry-pi config auth --google-required-groups "lawnberry-users@yourdomain.com"
-```
-
-### Domain Restrictions
-
-```bash
-# Allow only specific email domains
-lawnberry-pi config auth --google-allowed-domains "company.com"
-
-# Allow specific email addresses
-lawnberry-pi config auth --google-allowed-emails "user1@gmail.com,user2@company.com"
-
-# Combine domain and email restrictions
-lawnberry-pi config auth --google-allowed-domains "company.com" \
-    --google-allowed-emails "contractor@external.com"
-```
-
-### Testing Google OAuth
-
-```bash
-# Test OAuth configuration
-lawnberry-pi auth test-google-oauth --client-id YOUR_CLIENT_ID
-
-# Verify user authentication
-lawnberry-pi auth verify-google-user --email user@domain.com
-```
-
-### Example Google OAuth Configuration
-
-```yaml
-# /etc/lawnberry/auth-config.yml
-security_level: google_oauth
-google_auth_config:
-  client_id: "123456789.googleusercontent.com"
-  client_secret: "encrypted_secret"
-  allowed_domains:
-    - "company.com"
-    - "yourdomain.com"
-  allowed_emails:
-    - "admin@external.com"
-  require_verified_email: true
-  session_duration_hours: 8
-```
-
-## Cloudflare Tunnel Authentication
-
-The highest security level using Cloudflare Access for zero-trust authentication.
-
-### Prerequisites
-
-1. **Cloudflare Account**: With domain management
-2. **Cloudflare Tunnel**: Configured and running
-3. **Cloudflare Access**: Access subscription (free tier available)
-
-### Cloudflare Access Setup
-
-1. **Enable Cloudflare Access**:
-   - Go to Cloudflare Dashboard > Access
-   - Set up Access for your domain
-   - Configure identity providers (Google, Azure AD, etc.)
-
-2. **Create Access Application**:
-   - Name: LawnBerry Pi
-   - Domain: `lawnberry.yourdomain.com`
-   - Type: Self-hosted
-
-3. **Configure Access Policies**:
-   ```yaml
-   # Example policy
-   name: "LawnBerry Pi Access Policy"
-   decision: "allow"
-   rules:
-     - emails:
-         - "admin@yourdomain.com"
-         - "user@yourdomain.com"
-     - email_domains:
-         - "yourdomain.com"
-   ```
-
-### LawnBerry Configuration
-
-```bash
-# Enable Cloudflare tunnel authentication
-lawnberry-pi config auth --level tunnel \
-    --tunnel-provider cloudflare \
-    --required-headers "CF-Access-Authenticated-User-Email" \
-    --verify-jwt-signature
-
-# Configure session settings for tunnel auth
-lawnberry-pi config auth --tunnel-session-timeout 120  # 2 hours
-```
-
-### Header Validation
-
-Cloudflare provides authentication headers that LawnBerry validates:
-
-```bash
-# Configure required headers
-lawnberry-pi config auth --tunnel-required-headers \
-    "CF-Access-Authenticated-User-Email" \
-    "CF-Ray" \
-    "CF-Visitor"
-
-# Optional: Configure user mapping
-lawnberry-pi config auth --tunnel-user-header "CF-Access-Authenticated-User-Email"
-```
-
-### Testing Tunnel Authentication
-
-```bash
-# Test tunnel authentication
-lawnberry-pi auth test-tunnel --simulate-headers
-
-# Verify Access policy
-curl -H "CF-Access-Authenticated-User-Email: user@domain.com" \
-     https://lawnberry.yourdomain.com/api/v1/auth/verify
-```
-
-## Session Management
-
-Configure session behavior, timeouts, and concurrent access controls.
-
-### Session Configuration
-
-```bash
-# Configure session timeouts
-lawnberry-pi config auth --session-timeout 60 \      # 60 minutes
-    --absolute-timeout 480 \                         # 8 hours absolute max
-    --idle-timeout 30                                # 30 minutes idle
-
-# Configure concurrent sessions
-lawnberry-pi config auth --max-concurrent-sessions 3 \
-    --session-collision-policy "terminate_oldest"
-
-# Configure remember-me functionality
-lawnberry-pi config auth --remember-me-duration 30  # 30 days
-```
-
-### Session Security
-
-```bash
-# Enable secure session features
-lawnberry-pi config auth --secure-sessions \
-    --rotate-session-ids \
-    --bind-to-ip \
-    --require-https
-
-# Configure CSRF protection
-lawnberry-pi config auth --csrf-protection \
-    --csrf-token-lifetime 3600  # 1 hour
-```
-
-### Session Monitoring
-
-```bash
-# View active sessions
-lawnberry-pi auth sessions --list
-
-# Terminate specific session
-lawnberry-pi auth sessions --terminate SESSION_ID
-
-# Terminate all sessions for user
-lawnberry-pi auth sessions --terminate-user admin
-
-# View session statistics
-lawnberry-pi auth sessions --stats
-```
-
-## Security Best Practices
-
-### Password Policies
-
-```bash
-# Enforce strong password policy
-lawnberry-pi config auth --password-policy \
-    --min-length 16 \
-    --require-uppercase \
-    --require-lowercase \
-    --require-numbers \
-    --require-symbols \
-    --no-dictionary-words \
-    --no-personal-info
-
-# Set password history
-lawnberry-pi config auth --password-history 12  # Remember last 12 passwords
-```
-
-### Rate Limiting
-
-```bash
-# Configure authentication rate limits
-lawnberry-pi config auth --rate-limits \
-    --login-attempts 5 \
-    --lockout-duration 1800 \  # 30 minutes
-    --progressive-delay
-```
-
-### Audit Logging
-
-```bash
-# Enable comprehensive audit logging
-lawnberry-pi config auth --audit-logging \
-    --log-successful-logins \
-    --log-failed-attempts \
-    --log-session-events \
-    --log-config-changes
-
-# View audit logs
-lawnberry-pi auth audit --tail 100
-lawnberry-pi auth audit --filter "failed_login" --since "1 hour ago"
-```
-
-### Security Monitoring
-
-```bash
-# Enable security monitoring
-lawnberry-pi config security --monitoring \
-    --alert-failed-logins 10 \
-    --alert-concurrent-sessions 5 \
-    --alert-suspicious-activity
-
-# Set up email alerts
-lawnberry-pi config security --email-alerts admin@yourdomain.com
-```
-
-## Troubleshooting
-
-### Common Issues
-
-#### Password Authentication Issues
-
-1. **Forgot Password**:
-   ```bash
-   # Reset password with physical access
-   sudo lawnberry-pi auth reset-password --user admin
-   
-   # Follow prompts to set new password
-   ```
-
-2. **Account Locked**:
-   ```bash
-   # Check lockout status
-   lawnberry-pi auth status --user admin
-   
-   # Unlock account
-   sudo lawnberry-pi auth unlock --user admin
-   ```
-
-#### TOTP Issues
-
-1. **TOTP Codes Not Working**:
-   ```bash
-   # Check time synchronization
-   sudo ntpdate -s time.nist.gov
-   
-   # Verify TOTP configuration
-   lawnberry-pi auth totp --verify-config
-   
-   # Test with backup code
-   # Use backup code instead of TOTP code
-   ```
-
-2. **Lost TOTP Device**:
-   ```bash
-   # Use backup code to login
-   # Then regenerate TOTP setup
-   lawnberry-pi config auth --level totp --setup-totp --force
-   ```
-
-#### Google OAuth Issues
-
-1. **OAuth Callback Errors**:
-   ```bash
-   # Verify redirect URI configuration
-   lawnberry-pi config auth --show-google-config
-   
-   # Check Google Cloud Console settings
-   # Ensure redirect URI matches exactly
-   ```
-
-2. **Domain Restriction Errors**:
-   ```bash
-   # Check allowed domains
-   lawnberry-pi config auth --show-allowed-domains
-   
-   # Add domain if needed
-   lawnberry-pi config auth --google-allowed-domains "newdomain.com"
-   ```
-
-#### Tunnel Authentication Issues
-
-1. **Missing Headers**:
-   ```bash
-   # Check Cloudflare Access configuration
-   # Verify Access policy is applied
-   
-   # Test headers manually
-   curl -v https://lawnberry.yourdomain.com/api/v1/status
-   ```
-
-2. **JWT Verification Errors**:
-   ```bash
-   # Check JWT signature verification
-   lawnberry-pi auth test-tunnel --verify-jwt
-   
-   # Update Cloudflare certificates
-   lawnberry-pi auth tunnel --update-certs
-   ```
-
-3. **DNS NXDOMAIN for Tunnel Hostname**:
-
-If your browser console shows `net::ERR_NAME_NOT_RESOLVED` for your tunnel domain (e.g., `lawnberry.yourdomain.com`), the public DNS record is missing or misconfigured.
-
-Steps to fix:
-
-1) Verify from the Pi that DNS is missing:
-
-```bash
-getent hosts lawnberry.yourdomain.com || host lawnberry.yourdomain.com
-```
-
-2) Restore the hostname in Cloudflare Zero Trust:
-
-- Cloudflare Dashboard → Zero Trust → Access → Tunnels → select your tunnel → Public Hostnames → Add application
-- Hostname: `lawnberry.yourdomain.com`
-- Service: `http://localhost:3000` (frontend server)
-- Save and wait ~1–2 minutes for propagation
-
-3) Confirm Cloudflare created the DNS record in the domain’s DNS app:
-
-- DNS → Check for a CNAME `lawnberry` pointing to `<tunnel-uuid>.cfargotunnel.com` with Proxied = ON
-
-4) Restart the connector (optional but helps pick up config):
-
-```bash
-sudo systemctl restart cloudflared
-sudo systemctl status cloudflared --no-pager
-```
-
-5) Re-test resolution and connectivity from the Pi:
-
-```bash
-getent hosts lawnberry.yourdomain.com
-curl -sS https://lawnberry.yourdomain.com/ | head -c 200
-curl -sS -X POST https://lawnberry.yourdomain.com/api/v2/auth/login \
+curl -X POST http://localhost:8081/api/v2/auth/login \
     -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"admin"}'
+    -d '{"credential":"your-operator-credential"}'
 ```
 
-Notes:
-- If you prefer direct backend access too, add a second public hostname mapping `lawnberry-backend.yourdomain.com` → `http://localhost:8081`.
-- Cloudflare tunnels created via token (no local config.yml) manage hostnames from the dashboard; local `/etc/cloudflared/config.yml` may not exist.
-
-4. **WebSocket 401 Unauthorized (remote access)**:
-
-When accessing the UI through a tunnel/proxy, browsers cannot set custom headers on WebSocket upgrades. The backend now supports passing the session token via query params. Ensure:
-
-- You are logged in to the UI (a valid token is stored in localStorage).
-- The frontend will automatically append `?access_token=<token>` to the telemetry/control WS URLs.
-- If using Cloudflare Access, the `CF-Access-Jwt-Assertion` header is accepted for WS authorization when Access policy already authenticated the user.
-
-If you still see WS failures, live telemetry will fall back to REST polling. Check the browser console network tab for 401/403 responses on `/api/v2/ws/telemetry` or `/ws/telemetry` and adjust Access policies accordingly.
-
-### Debug Commands
+- With authentication on, an unset, weak (under 12 characters) or published default credential
+  logs nobody in, and the login says so. The installer refuses the same ones then.
+- In the dashboard: **Sign In** in the header. Every page still opens without it; writes answer
+  401 and there is no live telemetry.
+- A token lasts 8 hours. `POST /api/v2/auth/refresh` renews it, `/logout` ends it, and
+  `GET /api/v2/auth/profile` says whose it is. Logout and expiry also close that login's
+  WebSockets. Sessions are held in memory: a backend restart signs everyone out.
+- Five wrong attempts from one address lock it out for 30 s (429), and ten attempts a minute is
+  the limit (`AUTH_LOCKOUT_FAILURES`, `AUTH_LOCKOUT_SECONDS`, `AUTH_RATE_LIMIT_MAX_ATTEMPTS`,
+  `AUTH_RATE_LIMIT_WINDOW`). Through the UI server the address is the browser's. Choose a long
+  credential.
+- The E-stop never needs a login. Releasing its latch does:
 
 ```bash
-# Test authentication configuration
-lawnberry-pi auth test --all-levels
-
-# Check authentication status
-lawnberry-pi auth status --verbose
-
-# View authentication logs
-sudo journalctl -u lawnberry-backend | grep auth
-
-# Validate configuration
-lawnberry-pi config auth --validate
+token=$(curl -s -X POST http://localhost:8081/api/v2/auth/login -H 'Content-Type: application/json' \
+    -d '{"credential":"your-operator-credential"}' \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -X POST http://localhost:8081/api/v2/control/emergency_clear -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' -d '{"confirmation": true}'
 ```
 
-### Recovery Procedures
+- With `SIM_MODE=1` any non-empty credential logs in on `/api/v2/auth/login`.
 
-#### Emergency Access
+## What the switch does not protect
+
+With `OPERATOR_AUTH_REQUIRED=1` a write needs the token (or a manual-unlock session, below), and
+so do the telemetry and status WebSockets. These stay open:
+
+- Reading. `GET` requests answer without a login: position, telemetry, camera frames, recordings
+  and the backend's log among them.
+- Stopping: E-stop (also nav mode `EMERGENCY_STOP`), stop-engine, revoke, mission pause and abort.
+- The Thor's stereo results, which are signed with the link key.
+
+The credential and token travel in plain HTTP (a WebSocket carries the token in its address), so
+use HTTPS or a LAN you trust.
+
+## Turning authentication on
+
+On the Pi, in `/apps/lawnberry-pi`:
 
 ```bash
-# Physical recovery mode (requires Pi access)
-sudo systemctl stop lawnberry-backend
-sudo lawnberry-pi auth emergency-access --enable
-
-# This creates temporary password: "emergency123"
-# Login and reconfigure authentication
-sudo systemctl start lawnberry-backend
+f=$(mktemp) && nano "$f"    # one line: the new credential, no quotes
+python3 scripts/provision_env.py --env-file .env --credential-file "$f"; shred -u "$f"
 ```
 
-#### Configuration Backup/Restore
+This writes the credential (and, once, the token signing key) into `.env`, and refuses a weak or
+default one (exit 3, nothing written). Then add the line `OPERATOR_AUTH_REQUIRED=1` to `.env` and
+restart:
 
 ```bash
-# Backup authentication configuration
-lawnberry-pi config backup --auth-only --file auth-backup.json
-
-# Restore authentication configuration
-lawnberry-pi config restore --auth-only --file auth-backup.json
+sudo systemctl restart lawnberry-backend
 ```
 
-### Getting Help
+Do not restart while the mower is authorised, the blade is engaged or the engine is running, and
+re-arm both controllers afterwards ([`runbooks/deploy.md`](runbooks/deploy.md), step 6).
 
-For authentication issues:
+A systemd drop-in can load another env file after `.env`, and what that file sets wins:
+`sudo systemctl cat lawnberry-backend` shows it. The deployed Pi has one, for
+`/etc/lawnberry/operator-auth.env`.
 
-1. **Check logs**: `sudo journalctl -u lawnberry-backend | grep auth`
-2. **Verify config**: `lawnberry-pi config auth --validate`
-3. **Test connectivity**: `lawnberry-pi auth test --connectivity`
-4. **Emergency access**: Use physical recovery if needed
+With authentication on, these send no token and are refused: the Pi panel's re-arm button,
+`python -m backend.src.cli.safety_commands clear-estop`, `scripts/stop_time_bench.py` and
+`scripts/test_websocket_load.py`. `scripts/teleop.py` takes `--token`.
 
-Remember to always test authentication changes in a controlled environment before applying to production systems.
+## Locked out
+
+SSH to the Pi is the way back in. There is no recovery password and no backup code.
+
+- **429 "Too many authentication attempts":** wait 30 s.
+- **401 "Login is disabled":** the credential is unset, weak or a published default; set one as
+  above.
+- **Forgotten credential:** set a new one as above and restart. If a file loaded after `.env` sets
+  it, change it there, with `sudo`.
+- **Or switch authentication off:** `OPERATOR_AUTH_REQUIRED=0` in `.env`, then restart.
+- **401 on a save or a command** while signed in: the session ended (8 hours, or a restart). Sign
+  in again.
+
+Failed logins are in the journal: `sudo journalctl -u lawnberry-backend | grep auth`.
+
+## Secrets tool
+
+`backend.src.cli.secrets_cli` keeps keys in `config/secrets.json` (mode 0600, git-ignored). An
+environment variable of the same name wins over the file.
+
+```bash
+cd /apps/lawnberry-pi
+.venv/bin/python -m backend.src.cli.secrets_cli set THOR_LINK_KEY "$(openssl rand -hex 32)"
+.venv/bin/python -m backend.src.cli.secrets_cli get THOR_LINK_KEY
+.venv/bin/python -m backend.src.cli.secrets_cli rotate THOR_LINK_KEY "$(openssl rand -hex 32)"
+.venv/bin/python -m backend.src.cli.secrets_cli validate
+```
+
+The backend reads `THOR_LINK_KEY` (the Thor needs the same one) and `API_KEY_SECRET` (only with
+`API_KEY_REQUIRED=1`) from it. `validate` checks `JWT_SECRET`, which signs nothing, and creates it
+if missing. The login credential and the token key are not read from this file: they live in `.env`.
+
+## Authentication level
+
+Settings > Security stores a level: password only, password + TOTP, Google, or Cloudflare tunnel.
+It does not change how you sign in, which always takes the one credential. It only picks the default
+method of the manual-unlock route (`POST /api/v2/control/manual-unlock`), which the dashboard does
+not call. That route takes `MANUAL_CONTROL_PASSWORD` if set, else the operator credential, under
+the same attempt limit and lockout, and gives a write session for 60 minutes that signing out does
+not end. Cloudflare and Google unlocks answer 501, and so does TOTP, which nothing sets up.
+
+## Forwarders, tunnels and client addresses
+
+The request rate limits, the WebSocket limits and the login lockout count each client by its
+address (`core/peer_address.py`). A forwarder's `X-Forwarded-For` is believed only if the
+forwarder is listed, as `ADDRESS[/PREFIX][=SHAPE]`: `single` (the default) means it replaces the
+header with one hop, `last` that it appends the address it saw. Nobody is trusted by default, and
+one bad entry empties the whole list. List only a forwarder that sets the header itself (never
+`ssh -R`, `socat` or `frp`).
+
+| Setup | Connects from | Declaration |
+| --- | --- | --- |
+| UI server to backend (shipped) | `127.0.0.2` (`BACKEND_SOURCE_ADDRESS`) | backend `LAWN_BERRY_TRUSTED_PROXIES`: `127.0.0.2=single` |
+| nginx on the Pi, `scripts/setup_https.sh` (shipped) | `127.0.0.3` (`proxy_bind`) | backend and UI server (`UI_TRUSTED_PROXIES`): `127.0.0.3=last` |
+| cloudflared or ngrok on the Pi, to port 3000 | `127.0.0.1` | UI server: `UI_TRUSTED_PROXIES=127.0.0.3=last,127.0.0.1=last` |
+| a tunnel straight to port 8081 | `127.0.0.1` | `.env`: `LAWN_BERRY_TRUSTED_PROXIES=127.0.0.2=single,127.0.0.3=last,127.0.0.1=last` |
+
+Declare `127.0.0.1` only when the tunnel agent is the only thing that forwards outside traffic from
+that address. The backend reads `.env`; for the UI server use a drop-in:
+
+```bash
+sudo systemctl edit lawnberry-frontend     # [Service] Environment=UI_TRUSTED_PROXIES=127.0.0.3=last,127.0.0.1=last
+sudo systemctl restart lawnberry-frontend
+```

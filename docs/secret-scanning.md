@@ -4,7 +4,8 @@
 name (`password`, `passphrase`, `secret`, `token`, `apiKey`, `credential`, `psk`, …) with a
 literal that looks chosen or generated. It runs in CI (`secret-scan.yml`) on every pull request,
 against the **base branch's** copy of the scanner and of `spec/secret_scan_allow.txt`, so a change
-cannot loosen the rule it is judged by.
+cannot loosen the rule it is judged by. The commit hook of `scripts/install-hooks.sh` runs it on the
+staged lines (`--staged`).
 
 ## When it is a real finding
 

@@ -4,17 +4,21 @@ This document summarizes common operational procedures and API references releva
 
 ## Services
 - Backend API (FastAPI/Uvicorn): port 8081
-- Web UI (Vite dev): port 3000 (proxy to /api → /api/v2)
+- Web UI: port 3000 (`frontend/server.mjs` serves the built pages and proxies /api to the backend; `npm run dev`, Vite on :3000, for development)
 - WebSocket: ws://127.0.0.1:8081/api/v2/ws/telemetry
 
 ## TLS/HTTPS Operations
 
-TLS is managed automatically:
-- On first setup, nginx is installed and configured with a self-signed certificate.
-- If `LB_DOMAIN` and `LETSENCRYPT_EMAIL` are set in `.env`, the system provisions a valid Let’s Encrypt certificate and switches nginx to use it.
-- A daily renewal timer validates and renews certificates; on issues or imminent expiry, the system falls back to self-signed to maintain availability.
+On the deployed Pi there is nothing to renew: it has no nginx and no certificate, and the dashboard
+and the API are plain HTTP on the house network (checked 2026-12-24). The renewal run is skipped
+where there is neither nginx nor a Let's Encrypt directory.
 
-Useful commands:
+HTTPS is set up by `scripts/setup.sh` (see `lets-encrypt.md`):
+- nginx is installed and configured with a self-signed certificate.
+- If `LB_DOMAIN` and `LETSENCRYPT_EMAIL` are set in `.env`, a Let’s Encrypt certificate is provisioned and nginx switched to it.
+- A daily timer validates and renews it; on issues or imminent expiry it falls back to self-signed.
+
+Useful commands on a host set up that way:
 ```bash
 # Check renewal timer status and last/next run
 systemctl list-timers | grep lawnberry-cert-renewal
@@ -53,21 +57,14 @@ Environment variables (set in `.env`):
 - GET/POST http://127.0.0.1:8081/api/v2/map/zones
 - GET/PUT http://127.0.0.1:8081/api/v2/map/locations
 - GET/PUT http://127.0.0.1:8081/api/v2/map/configuration → map configuration CRUD
-- POST http://127.0.0.1:8081/api/v2/map/provider-fallback → trigger provider fallback
-- GET/POST/DELETE http://127.0.0.1:8081/api/v2/planning/jobs
+- GET/POST http://127.0.0.1:8081/api/v2/planning/jobs; DELETE .../jobs/{id}; POST .../jobs/{id}/start|pause|resume|cancel
 
 ## Control
-- POST http://127.0.0.1:8081/api/v2/tractor/* → mower actuation (levers, throttle, blade, starter, authorize/revoke, emergency-stop/clear-emergency); see `tractor-platform.md`
+- POST http://127.0.0.1:8081/api/v2/tractor/* → mower actuation (levers, throttle, blade, attest, stop-engine, authorize/revoke, emergency-stop/clear-emergency); see `tractor-platform.md`. With the platform disabled (as shipped) commands answer 503 and an E-stop is cleared with `control/emergency_clear`
 - POST http://127.0.0.1:8081/api/v2/control/emergency-stop
 - POST http://127.0.0.1:8081/api/v2/control/emergency_clear → clear E-stop with confirmation
 
 The bench checks for the stop paths are in `tractor-acceptance-criteria.md` (section 2).
-
-### Removed from the design (D4)
-The push-mower control surface is removed by owner decision D4: the `/api/v2/control/drive` and
-`/api/v2/control/blade` routes, the `/api/v2/hardware/robohat` status route (RoboHAT drive
-controller), and the `/control` page's virtual joystick. `/control` redirects to `/tractor`
-(`operator-dashboard.md`).
 
 ## AI
 - POST http://127.0.0.1:8081/api/v2/ai/enable / disable: start and stop AI navigation (a refusal
@@ -83,22 +80,21 @@ controller), and the `/control` page's virtual joystick. `/control` redirects to
 ## Systemd
 See systemd/*.service and systemd/install_services.sh for installation. Backend service listens on port 8081.
 
-Certificate renewal units:
+Certificate renewal units (nothing to renew on the deployed Pi):
 - `lawnberry-cert-renewal.service` — on-demand renewal/validation + nginx reload + fallback
 - `lawnberry-cert-renewal.timer` — runs the renewal daily with randomized delay
 
 ## WebSocket Topics
 The V2 API provides WebSocket subscriptions for real-time data:
-- `telemetry`: Real-time sensor and system telemetry data
-- `control`: Control command echoes and lockout status
-- `maps`: Map updates and provider status changes
-- `ai`: AI processing results and status updates
+- `telemetry.{power,navigation,sensors,environmental,tof,stereo_camera,motors,system,weather,tractor,controllers,detections}`
+- `system.{health,performance,connectivity,safety}`
+- `jobs.progress`
 
 Connect to ws://127.0.0.1:8081/api/v2/ws/telemetry and send:
 ```json
 {
-  "action": "subscribe",
-  "topic": "telemetry"
+  "type": "subscribe",
+  "topic": "telemetry.power"
 }
 ```
 
@@ -108,7 +104,8 @@ Per constitutional requirements:
 - **Pi 4B**: API responses ≤350ms (p95)
 - **WebSocket**: ≤100ms message delivery
 
-Use `scripts/test_performance_degradation.py` to validate latency compliance.
+Use `python3 scripts/test_performance_degradation.py --base-url http://127.0.0.1:8081 --target 0.25`
+to check latency (its default port, 8001, is not the backend's).
 
 ## Recording a Run
 To analyse a run afterwards, record it: `POST /api/v2/capture/start` with a name before it and
@@ -119,9 +116,9 @@ from it; the steps are in [`docs/runbooks/field-trials.md`](runbooks/field-trial
 ## Offline Documentation
 Generate offline documentation bundle:
 ```bash
-cd .
-python scripts/generate_docs_bundle.py
-# Output: verification_artifacts/docs-bundle/lawnberry-docs-{timestamp}.tar.gz
+python3 scripts/generate_docs_bundle.py
+# Output: verification_artifacts/docs-bundle/docs-bundle.tar.gz and manifest.json
+python3 scripts/generate_docs_bundle.py --check-only    # exit 1: no bundle, over 90 days, or stale documents in it
 ```
 
 ## Emergency Stop Recovery
@@ -138,11 +135,27 @@ curl -X POST http://127.0.0.1:8081/api/v2/control/emergency_clear \
 
 The system will return status EMERGENCY_CLEARED.
 
+The same from a shell on the Pi, in `/apps/lawnberry-pi`. Exit status 0 means the running backend
+confirmed it; without its answer the command says `NOT STOPPED`:
+
+```bash
+.venv/bin/python -m backend.src.cli.safety_commands stop
+.venv/bin/python -m backend.src.cli.safety_commands status
+.venv/bin/python -m backend.src.cli.safety_commands clear-estop --force
+```
+
+`NOT STOPPED` or `STOP NOT CONFIRMED`: write the safe outputs without the backend (levers neutral,
+throttle idle, blade and engine-kill relays off). It names every output it could not confirm:
+
+```bash
+.venv/bin/python -m backend.src.cli.safe_outputs
+```
+
 ## Blade Safety Lockout
-The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running condition has no sensor yet. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
+The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running mark needs the INA3221 (not fitted) and `engine_running_voltage` (not set), and the attestation needs its distance (not set), so blade-on is refused today. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
 
 ## IMU Calibration
-The IMU on the deployed Pi 5 is the Sense HAT's LSM9DS1 (`imu-bno085.md`, "Sense HAT (LSM9DS1)"). Its only calibration is the gyroscope's zero-rate offset, which the driver learns by itself whenever the board is still for a whole one-second window (about 2 s after start on the bench); until then the calibration status is `gyro_offset_unknown` and there is no yaw. After starting the backend, keep the mower still for a few seconds, then check that `orientation_health` is `healthy` in /api/v2/dashboard/telemetry. The magnetometer is not used, so there is no figure-eight. The mounting orientation is not yet measured (`imu-bno085.md`, "Mounting calibration procedure").
+The IMU is the Sense HAT's LSM9DS1 on the Libre Alta, streamed to the Pi (`imu-on-the-alta.md`). Its only calibration is the gyroscope's zero-rate offset, which the Alta's `lawnberry-imu` learns by itself whenever the board is still for a whole one-second window; until then the calibration status is `gyro_offset_unknown` and there is no yaw. After that service starts, keep the mower still for a few seconds, then check that `calibration_status` in /api/v2/sensors/imu/status is `gyro_offset_estimated` (`orientation_health` `healthy` in /api/v2/dashboard/telemetry). The magnetometer is not used, so there is no figure-eight. The mounting orientation is not yet measured (`imu-bno085.md`, "Mounting calibration procedure").
 - BNO085 (alternative, not fitted): warm up the system for 2 minutes, then perform figure-eight motions and gentle tilts on all axes
 - In simulation (SIM_MODE=1), calibration is bypassed
 
@@ -150,14 +163,17 @@ The IMU on the deployed Pi 5 is the Sense HAT's LSM9DS1 (`imu-bno085.md`, "Sense
 - Receiver: Quectel LC29H-DA via UART; optional non-RTK alternative: Neo-8M via UART
 - NTRIP corrections:
   - If the rover already receives corrections directly (configured in u-center), no further changes are needed on the Pi.
-  - When letting the Pi forward RTCM data, ensure `gps_ntrip_enabled: true` in `config/hardware.yaml` and update the `.env` file with the required `NTRIP_*` caster settings (host, mountpoint, credentials, serial device).
-  - Restart the backend service after modifying `.env` so the connection is re-established.
-- Validate GPS health via GET /api/v2/sensors/health and /api/v2/fusion/state
+  - The deployed Pi uses `rtk-corrections.service`, set in `/etc/default/rtk-ntrip` (`systemd/rtk-rover/README.md`).
+  - Only without that bridge, let the backend forward RTCM: `gps_ntrip_enabled: true` in `config/hardware.yaml`, the `NTRIP_*` caster settings in `.env`, then restart the backend.
+- Validate GPS health via GET /api/v2/sensors/gps/status and /api/v2/sensors/gps/rtk/diagnostics
 
 ## Geofence Definition
 Draw boundaries, exclusion zones and mowing zones on the Maps page, or use the map configuration
 API. What it refuses, and how far the mower stays from every edge, is in
-[`coverage-and-fence.md`](coverage-and-fence.md):
+[`coverage-and-fence.md`](coverage-and-fence.md).
+
+The PUT below **replaces the whole saved map**, every boundary and zone. It is an example with
+made-up corners: never send it to a mower that has a map.
 ```bash
 curl -X PUT http://127.0.0.1:8081/api/v2/map/configuration \
   -H "Content-Type: application/json" \
@@ -166,20 +182,20 @@ curl -X PUT http://127.0.0.1:8081/api/v2/map/configuration \
 
 ## Telemetry Latency Troubleshooting
 If dashboard telemetry latency exceeds targets:
-- Reduce cadence via settings or WebSocket set_cadence
-- Check CPU/memory usage; Pi 4B may require lower rates
+- Reduce a client's cadence with WebSocket set_cadence (the hub keeps it at 5 to 10 Hz)
+- Check CPU/memory usage
 - See also Performance Optimization below
 
 ## Performance Optimization
 - Prefer Pi 5 for higher telemetry rates (target ≤250ms p95)
-- On Pi 4B, reduce telemetry rate and background tasks (target ≤350ms p95)
+- On Pi 4B, reduce background tasks (target ≤350ms p95)
 - Use scripts/test_performance_degradation.py to measure and tune
 
 ## Documentation Troubleshooting
 If documentation bundle generation fails:
 - Check scripts/generate_docs_bundle.py output
 - Ensure docs/ exists and markdown files are readable
-- Re-run: python scripts/generate_docs_bundle.py --format tarball
+- Re-run: python3 scripts/generate_docs_bundle.py
 
 ## Verification Artifacts
 Create verification artifacts to record validation evidence:
@@ -195,14 +211,15 @@ curl -X POST http://127.0.0.1:8081/api/v2/verification-artifacts \
 - Branding checksum validation ensures asset integrity
 
 ## Branding Assets
-Branding assets are validated via checksum in settings. Provide a 64-character SHA-256 string; invalid lengths return error BRANDING_ASSET_MISMATCH.
+Branding assets are validated via checksum in settings. A `branding_checksum` sent to PUT /api/v2/settings must equal the one GET returns; anything else answers 422 BRANDING_ASSET_MISMATCH.
 
 ## Constitutional Compliance
-All API endpoints include remediation metadata in error responses:
+Some error responses include remediation metadata:
 ```json
 {
-  "detail": "Validation error message",
-  "remediation_link": "/docs/troubleshooting#validation-errors"
+  "error_code": "BRANDING_ASSET_MISMATCH",
+  "detail": "Branding checksum does not match the deployed asset",
+  "remediation_url": "/docs/installation-setup-guide.md#branding-assets"
 }
 ```
 
@@ -210,59 +227,28 @@ All API endpoints include remediation metadata in error responses:
 
 ### Automated CI Gates
 
-The CI pipeline includes the following mandatory quality gates that must pass before merge:
+The workflows in `.github/workflows/` (which fail on what: the table in `AGENTS.md`):
 
-#### 1. Lint and Format
-- **Ruff linting**: Enforces Python code style
-- **Ruff formatting**: Ensures consistent code formatting
-- **Black formatting**: Additional Python formatting validation
-- **Mypy type checking**: Strict type checking (currently non-blocking)
-- **TODO policy**: Blocks unapproved TODOs (only TODO(v3) allowed)
+| Workflow | Job | Checks |
+|---|---|---|
+| `lint.yml` | ruff | `ruff check`, `ruff format --check` |
+| `sim-tests.yml` | sim (Python 3.11 and 3.12) | the backend suite in SIM_MODE, the panel tests, a `/health` smoke test |
+| `webui-build.yml` (PR) | build-ui, pi5panel-e2e | Vitest, the build, Playwright |
+| `deps-lock.yml` (PR) | uv-lock-check | `uv.lock` current, banned platform strings |
+| `docs-drift.yml` | drift-check | code without docs, `docs/code_structure_overview.md` drift |
+| `pr-hygiene.yml` (PR) | guard | deleted workflows; journal and docs with code |
+| `todo-policy-check.yml` | check-todos | only `TODO(v3): ... - Issue #N` |
+| `hardware-guard.yml` (PR) | manifest-check | pin and address conflicts, `spec/hardware.yaml` entries |
+| `config-lint.yml` (PR) | lint | shellcheck, unit files |
+| `secret-scan.yml` | scan | credential-shaped literals in added lines |
 
-#### 2. Constitutional Compliance
-- **Forbidden packages**: Blocks pycoral/edgetpu (ARM64 compliance)
-- **Import scanning**: Detects forbidden imports in source code
-- **ARM64 reminder**: Documents platform-specific requirements
-
-#### 3. Test Suite
-- **Contract tests**: Validates all V2 API endpoints (tests/contract/)
-- **Integration tests**: Validates service coordination (tests/integration/)
-- **Unit tests**: Validates core services and stores (tests/unit/)
-- **SIM_MODE**: All tests run in simulation mode for CI
-
-#### 4. Telemetry Export
-- **Export functionality**: Validates telemetry data export
-- **Format validation**: Ensures export formats are valid (JSON/CSV)
-
-#### 5. UI Regression
-- **Frontend unit tests**: Validates Vue 3 components and stores
-- **Build verification**: Ensures frontend builds without errors
-- **Bundle validation**: Checks dist/ artifacts are created
-
-#### 6. Performance Validation
-- **Latency testing**: Validates API latency ≤350ms (CI target)
-- **Degradation detection**: Alerts on performance regressions
-- **Production targets**: ≤250ms (Pi 5), ≤350ms (Pi 4B)
-
-#### 7. Documentation Drift
-- **Markdown formatting**: Validates markdown consistency
-- **Drift detection**: Prevents uncommitted documentation changes
-- **Bundle freshness**: Ensures documentation bundle is up-to-date (<90 days old)
+`dep-audit.yml` and `codeql.yml` are advisory. There is no latency, export or mypy gate.
 
 ### Branch Protection Rules
 
-Configure the following branch protection rules for the main branch:
+`main` has no branch protection on GitHub (checked 2026-12-24). If it is turned on:
 
-1. **Require status checks to pass before merging**:
-   - lint-and-format
-   - constitutional-compliance
-   - test
-   - telemetry-export-test
-   - ui-regression-test
-   - performance-validation
-   - contract-test-suite
-   - integration-test-suite
-   - docs-drift-check
+1. **Require status checks to pass before merging**: the jobs of the workflows above that run on every pull request
 
 2. **Require branches to be up to date before merging**: Enabled
 
@@ -275,48 +261,38 @@ Configure the following branch protection rules for the main branch:
 #### Lint/Format Failures
 ```bash
 # Auto-fix linting issues
-ruff check --fix .
+uvx ruff@0.15.19 check --fix .
 
 # Auto-format code
-ruff format .
-
-# Check types
-mypy --strict src
+uvx ruff@0.15.19 format .
 ```
 
 #### Test Failures
 ```bash
 # Run specific test suite
-pytest tests/contract/ -v
-pytest tests/integration/ -v
-pytest tests/unit/ -v
+SIM_MODE=1 uv run pytest tests/contract/ -v
+SIM_MODE=1 uv run pytest tests/integration/ -v
+SIM_MODE=1 uv run pytest tests/unit/ -v
 
 # Run with detailed output
-pytest tests/contract/test_rest_api_telemetry.py -vv
+SIM_MODE=1 uv run pytest tests/contract/test_rest_api_telemetry.py -vv
 
 # Frontend tests
-cd frontend && npm run test:unit
+cd frontend && npm test
 ```
 
-#### Performance Failures
+#### Latency and WebSocket Checks (not in CI, against a running backend)
 ```bash
-# Run performance tests locally
-python scripts/test_performance_degradation.py --threshold-ms 250
+python3 scripts/test_performance_degradation.py --base-url http://127.0.0.1:8081 --target 0.25
 
-# Check WebSocket performance
-python scripts/test_websocket_load.py
+# Prints a few telemetry.power frames from 127.0.0.1:8081
+python3 scripts/test_websocket_load.py
 ```
 
 #### Documentation Drift
 ```bash
-# Format documentation
-mdformat docs spec
-
-# Regenerate documentation bundle
-python scripts/generate_docs_bundle.py
-
-# Check bundle freshness
-python scripts/generate_docs_bundle.py --check-only
+bash scripts/check_docs_drift.sh
+python3 scripts/sync_code_structure.py --check --base origin/main   # --fix rewrites the overview
 ```
 
 #### UI Regression
@@ -327,7 +303,7 @@ npm ci
 npm run build
 
 # Run tests
-npm run test:unit
+npm test
 ```
 
 ### Local Pre-Commit Validation
@@ -336,38 +312,15 @@ Run the full CI suite locally before pushing:
 
 ```bash
 # Backend checks
-ruff check .
-ruff format --check .
-SIM_MODE=1 pytest tests/
+uvx ruff@0.15.19 check .
+uvx ruff@0.15.19 format --check .
+SIM_MODE=1 uv run pytest -q
 
 # Frontend checks
 cd frontend
-npm run test:unit
+npm test
 npm run build
-
-# Performance validation
-python scripts/test_performance_degradation.py --threshold-ms 250
-
-# Documentation validation
-python scripts/generate_docs_bundle.py --check-only
 ```
-
-### CI Performance Metrics
-
-Target CI pipeline execution times:
-- **Lint and Format**: <2 minutes
-- **Test Suite**: <5 minutes
-- **UI Regression**: <3 minutes
-- **Performance Validation**: <2 minutes
-- **Total Pipeline**: <15 minutes
-
-### Monitoring CI Health
-
-Track CI health metrics:
-- **Pass rate**: Target >95%
-- **Pipeline duration**: Monitor for degradation
-- **Flaky tests**: Investigate and fix intermittent failures
-- **Resource usage**: Monitor GitHub Actions minutes
 
 ### Emergency Bypass Procedures
 
@@ -389,6 +342,6 @@ If CI is blocking a critical hotfix:
 ## Notes
 - All commands and scripts are designed for ARM64 (Ubuntu 24.04, as deployed).
 - Avoid adding platform-specific dependencies.
-- All V2 API endpoints follow constitutional audit logging requirements.
+- Some actions are written to the audit log.
 - Settings profiles use versioning to prevent concurrent modification conflicts.
-- CI gates enforce constitutional compliance and quality standards per FR-013.
+- CI gates enforce the standards per FR-013.

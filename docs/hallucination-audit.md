@@ -13,31 +13,31 @@ was built or validated. Grounding is now `spec/hardware.yaml`, `config/*.yaml` a
 | 1 | Secondary USB cameras | Closed | Removed from `installation-setup-guide.md`. The ELP USB stereo camera is baseline (`config/hardware.yaml`); no other USB camera is. |
 | 2 | Ultrasonic sensors | Closed — removed (D4) | Listed only under "Removed from the design (D4/D7)" in `hardware-overview.md` and `hardware-feature-matrix.md`; `ultrasonic-wiring-guide.md` is labelled removed. The later four-sensor target (register D-13) is superseded by D4. |
 | 3 | LiDAR | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`; absent from the install guide and the overview. |
-| 4 | Physical weather station | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`; weather comes from the weather API service. |
+| 4 | Physical weather station | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`; weather readings come only from the BME280 (not fitted), and no external weather source is called (`backend/src/api/routers/weather.py`). |
 | 5 | Cellular modem | Closed | Absent from every reconciled document. |
 | 6 | RC receiver | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`, with the handset E-stop (no added physical E-stop, D3). |
 | 7 | Jetson Nano / Movidius NCS | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`. |
 | 8 | Night-vision camera, pan/tilt mount | Closed — not in baseline | "Not in baseline" in `hardware-feature-matrix.md`. |
 | 9 | Perimeter wire sensors | Closed | Absent from every reconciled document. |
 | 10 | u-blox NEO-9M | Closed — not in baseline | Kept only as a doc-level suggestion under "Not in baseline" in `installation-setup-guide.md`. |
-| 11 | Non-BNO085 IMUs | Superseded 2026-12-04 | The owner fitted a Raspberry Pi Sense HAT to the Pi 5; its LSM9DS1 is now the IMU the backend reads (`spec/hardware.yaml` `sense_hat`, `imu-bno085.md`). BNO055 and MPU-9250 stay unsupported backups under "Not in baseline"; the BNO085 is the alternative, not fitted. |
+| 11 | Non-BNO085 IMUs | Superseded 2026-12-04 | The owner fitted a Raspberry Pi Sense HAT to the Pi 5 (on the Libre Alta since 2026-12-07); its LSM9DS1, streamed to the Pi, is the IMU the backend reads (`spec/hardware.yaml` `sense_hat`, `imu-on-the-alta.md`). BNO055 and MPU-9250 stay unsupported backups under "Not in baseline"; the BNO085 is the alternative, not fitted. |
 | 12 | Pi Camera Module v3 as primary | Closed | The install guide names the Pi Camera v2. |
 | 13 | BTS7960 driver | Closed | Absent; the push-mower drive it was compared with is removed (D4). |
-| N1 | OLED SSD1306 (former non-finding) | Open fact, not a hallucination | In `spec/hardware.yaml`; fitting on the mower is not recorded, and it did not answer on the deployed Pi's bus 1, which is on only because the Sense HAT's overlay enables it (`tractor-platform.md`, open decisions 17 and 18). |
+| N1 | OLED SSD1306 (former non-finding) | Open fact, not a hallucination | In `spec/hardware.yaml` on I2C bus 3, with no driver; fitting on the mower is not recorded, and it did not answer on the Pi's bus 1 while the Sense HAT sat there (`tractor-platform.md`, open decision 17). |
 | N2 | L298N fallback (former non-finding) | Closed — removed (D4) | No longer baseline; listed only under "Removed" sections. |
-| N3 | Coral USB / Hailo (former non-finding) | Corrected | The accelerator is the Hailo-8L (M.2, PCIe), installed and benchmarked (C-23); Coral USB stays optional in its isolated venv. |
+| N3 | Coral USB / Hailo (former non-finding) | Corrected | The Pi's accelerator is the Hailo-8L (M.2, PCIe), installed and benchmarked (C-23); the Alta's NPU runs an advisory detector (R18). There is no Coral code or Coral venv, though `spec/hardware.yaml` still lists Coral. |
 
 Findings added by the 2026-11-22 requirements register and closed in the same reconciliation:
 
 | Register | Item | Status | Where it stands now |
 |---|---|---|---|
 | C-01 | Mower model | Closed (D1) | Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603; the earlier model appears only under "Legacy references" in `tractor-platform.md` and `hardware.md`. |
-| C-08 | Rover GNSS | Closed | Quectel LC29H-DA on UART; the other receiver appears only under "Not in baseline" or as a base-station candidate (register D-11, open). |
+| C-08 | Rover GNSS | Closed | Quectel LC29H-DA on UART; the RTK base is an LC29H(BS) on the Pi Zero 2 W (`runbooks/rtk-base.md`), and the ZED-F9P is not fitted. |
 | C-10 | Operating system | Closed | Ubuntu 24.04, Python 3.12 as deployed (constitution 7.0.0, Principle I). |
 | C-22 | Missing acceptance criteria | Closed | `tractor-acceptance-criteria.md` restored and rewritten to D1-D8. |
 | C-23 | AI accelerator | Closed | Hailo-8L, measured on HailoRT 4.24.0. |
-| C-28 | IMU status | Closed (documented), updated 2026-12-04 | The Sense HAT's LSM9DS1 is fitted to the Pi 5 and read by the backend on the bench; it is not on the mower, and the tilt cutoff is inactive while the tractor platform is disabled (`imu-bno085.md`; `tractor-platform.md`, open decision 9). |
-| C-29 | Battery | Closed (documented) | The mower's 12 V starting battery; the `config/limits.yaml` thresholds are flagged as not yet reviewed for it. |
+| C-28 | IMU status | Closed (documented), updated 2026-12-24 | The Sense HAT's LSM9DS1 is on the Libre Alta and streamed to the Pi; it is not on the mower. The tilt monitor acts with the tractor platform disabled too (`deployment-guide.md`; `tractor-platform.md`, open decision 9). |
+| C-29 | Battery | Closed (documented), updated 2026-12-24 | The mower's 12 V starting battery; the `config/limits.yaml` thresholds are the owner's (R13: 12.0 V warn, 11.5 V critical), measured values still owed. |
 | L-01..L-08 | Push-mower and charging hardware | Closed (D4, D7) | Listed only in "Removed from the design" sections. |
 | minor | Pi 5 RAM | Closed | 8 GB as deployed (`autonomy-toolchain-matrix.md`). |
 

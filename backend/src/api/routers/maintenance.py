@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.persistence import persistence
@@ -18,6 +18,7 @@ from ...services.calibration_service import (
 from ...services.hw_selftest import run_selftest
 from ...services.timezone_service import detect_system_timezone
 from ...services.websocket_hub import websocket_hub
+from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -128,7 +129,11 @@ def get_system_timezone() -> TimezoneResponse:
 # -------------------- IMU Calibration --------------------
 
 
-@router.post("/maintenance/imu/calibrate", response_model=IMUCalibrationResultPayload)
+@router.post(
+    "/maintenance/imu/calibrate",
+    response_model=IMUCalibrationResultPayload,
+    dependencies=[Depends(require_operator_auth)],
+)
 async def post_calibrate_imu(request: Request) -> IMUCalibrationResultPayload:
     """Run IMU calibration. SIM returns a simulated result; hardware answers 501
     (not available on this platform) until a tractor routine exists."""

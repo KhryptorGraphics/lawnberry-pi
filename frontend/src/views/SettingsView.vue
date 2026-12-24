@@ -188,8 +188,9 @@
         <div class="card-body">
           <p class="notice notice--warn" data-testid="security-unapplied">
             <strong>Not enforced: authentication is off.</strong>
-            The backend reads this level each time someone signs in, so a change counts from the next sign-in. This
-            deployment has authentication off by owner decision, so nobody signs in and the level is not enforced.
+            Signing in always takes the operator credential, whatever this says. The level only picks how the
+            manual-control unlock asks when a request names no method, and only Password works today. This
+            deployment has authentication off by owner decision, so nobody signs in.
           </p>
           <div class="form-group">
             <label for="auth-level">Authentication Level</label>
@@ -218,8 +219,8 @@
 
           <p class="hint" data-testid="security-removed">
             Session timeout, require HTTPS and auto-lock are not on this page any more. The backend keeps them if
-            an older page saved them, but nothing validates or reads them; the sign-in code uses its own built-in
-            60-minute sessions.
+            an older page saved them, but nothing validates or reads them; a sign-in lasts 8 hours and a manual
+            unlock 60 minutes, both built in.
           </p>
 
           <StoredSecrets

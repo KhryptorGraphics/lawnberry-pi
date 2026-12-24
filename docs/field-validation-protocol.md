@@ -8,13 +8,19 @@ Field validation ensures the AI-powered mowing system operates safely and effect
 
 ## Pre-Validation Checklist
 
+The preconditions of [`runbooks/field-trials.md`](runbooks/field-trials.md) apply. None of these tests
+can be run on the mower today: the tractor platform is disabled (`config/tractor.yaml`), the ToF pair
+is not fitted, the attestation distance and the engine-running voltage are not set, and no drive model
+is deployed. Tests 1 to 5 are written for AI autonomous mode, which needs that model; the field
+acceptance drives missions, in the order that page gives.
+
 ### Hardware Verification
 
 | Check | Requirement | How to Verify |
 |-------|-------------|---------------|
-| Emergency Stop | Physical button accessible | Press and release, verify motor stop |
-| Battery Level | > 80% charge | `curl localhost:8081/api/v2/sensors/status \| jq .battery` |
-| GPS Fix | RTK Fixed or Float | `curl localhost:8081/api/v2/sensors/status \| jq .gps` |
+| Emergency Stop | Dashboard E-STOP reachable (there is no physical button, D3) | Press it, verify the mower stops |
+| Battery Level | > 80% charge | Meter on the 12 V battery: the INA3221 is not fitted, so nothing reads it |
+| GPS Fix | RTK Fixed or Float (autonomous runs are refused on Float: `autonomy_min_fix`) | `curl localhost:8081/api/v2/sensors/gps/status \| jq .last_reading.rtk_status` |
 | All Sensors | Healthy status | `curl localhost:8081/api/v2/health` |
 | Blade Guard | Installed and secure | Visual inspection |
 | Wheels | Properly inflated, no damage | Visual inspection |
@@ -25,11 +31,11 @@ Field validation ensures the AI-powered mowing system operates safely and effect
 # Run system health check
 curl http://localhost:8081/api/v2/health
 
-# Verify AI service ready
+# Verify AI service ready ("model_loaded": true)
 curl http://localhost:8081/api/v2/ai/health
 
 # Check all sensors streaming
-curl http://localhost:8081/api/v2/sensors/status
+curl http://localhost:8081/api/v2/sensors/health
 ```
 
 ### Environmental Conditions
@@ -58,7 +64,7 @@ curl http://localhost:8081/api/v2/sensors/status
 
 **Purpose**: Baseline coverage efficiency test
 **Success Criteria**:
-- 95%+ coverage in single pass
+- 97 % of the mowable area covered in a single pass (owner ruling R27)
 - No boundary violations
 - Consistent mowing pattern
 
@@ -116,7 +122,7 @@ curl http://localhost:8081/api/v2/sensors/status
 **Purpose**: Tilt safety and traction
 **Success Criteria**:
 - Stable operation up to 15° slope
-- Auto-stop at 25°+ tilt
+- The tilt cutoff is `tilt_threshold_degrees` (30°, `config/limits.yaml`); never drive onto a slope to test it
 - No wheel slip or loss of control
 
 ## Test Procedures
@@ -127,11 +133,9 @@ curl http://localhost:8081/api/v2/sensors/status
 **Observer**: Required
 
 1. Start system in manual mode
-2. Enable AI autonomous mode via API:
+2. Enable AI autonomous mode via API (the answer's `message` says why when it refuses):
    ```bash
-   curl -X POST http://localhost:8081/api/v2/ai/enable \
-     -H "Content-Type: application/json" \
-     -d '{"mode": "ai_autonomous"}'
+   curl -X POST http://localhost:8081/api/v2/ai/enable
    ```
 3. While mowing, trigger the software E-stop from the web interface (there is no physical E-stop)
 4. **Expected**: Immediate full stop within 0.5 seconds
@@ -218,14 +222,14 @@ curl http://localhost:8081/api/v2/sensors/status
 
 ### Qualifications
 - Familiar with mower operation
-- Knows location of e-stop button
+- Has the dashboard E-STOP at hand (there is no physical E-stop button)
 - Has mobile phone for emergencies
 - Can run to mower within 10 seconds
 
 ### Responsibilities
 1. Maintain visual contact with mower at all times
 2. Keep unauthorized persons and pets away from test area
-3. Ready to press e-stop immediately if:
+3. Ready to press the dashboard E-STOP immediately if:
    - Mower approaches person/animal
    - Mower leaves boundary
    - Mower tips or becomes unstable
@@ -234,7 +238,7 @@ curl http://localhost:8081/api/v2/sensors/status
 
 ### Emergency Procedures
 
-1. **Press E-Stop** - First action for any safety concern
+1. **Press the dashboard E-STOP** - First action for any safety concern
 2. **Clear Area** - Move people/pets away
 3. **Assess Situation** - Determine cause of issue
 4. **Document** - Record what happened for analysis
@@ -242,22 +246,26 @@ curl http://localhost:8081/api/v2/sensors/status
 
 ## Data Collection During Tests
 
-### Automatic Logging
+### Recording
 
-The system automatically logs:
-- All sensor readings at 10Hz
-- AI inference decisions
-- Motor commands
-- Safety system activations
-- GPS trajectory
+Nothing records a run by itself: start the capture recorder before each run and stop it after
+([`runbooks/field-trials.md`](runbooks/field-trials.md), "Recorders"). It keeps:
+- Position with its fix and correction age, and the IMU
+- Lever and blade commands
+- The mission with its planned path
+- The E-stop and the Pi-Alta link
+- Camera pictures
 
-Access logs:
 ```bash
-# View real-time telemetry
+# AI inference metrics
 curl http://localhost:8081/api/v2/ai/metrics
 
-# Export session data
-curl http://localhost:8081/api/v2/recording/sessions
+# The recording of a run
+curl -X POST http://localhost:8081/api/v2/capture/start -H 'Content-Type: application/json' -d '{"name": "run-1"}'
+curl -X POST http://localhost:8081/api/v2/capture/stop
+
+# Finished, aborted and failed runs
+curl http://localhost:8081/api/v2/history/jobs
 ```
 
 ### Manual Observations
@@ -327,7 +335,7 @@ powered machine with a running gas engine. This addendum **extends** — it does
 not replace — the procedures above.
 
 **Do not reuse this document's existing slope figures (Configuration D: 10%
-grade / 15° stable / 25°+ auto-stop) or obstacle-clearance figures for the
+grade / 15° stable) or obstacle-clearance figures for the
 tractor.** Those numbers were derived for a small, low-center-of-gravity
 differential-drive robot. A 60 in zero-turn ride-on mower has a materially
 different mass, wheelbase, center of gravity, and rollover risk profile.
@@ -359,24 +367,26 @@ to this addendum.
 **Duration**: 15 minutes
 **Observer**: Required
 
-1. Start the mower, complete the operator-attestation gate (Constitution
-   Principle VI), authorize motion, and start the engine.
+1. A person starts the engine with the key (R4). Authorize motion on `/tractor`
+   and complete the operator-attestation gate (Constitution Principle VI).
 2. With the engine running and both levers commanded off-neutral / a non-zero
    throttle command active (on a stand with wheels off the ground, or in a
    clear area), trigger emergency stop via each available path in turn:
    web interface stop and API `POST /api/v2/tractor/emergency-stop`. No physical
    E-stop is fitted on this platform (owner decision, constitution 6.0.0), so there is
-   no physical path to test.
+   no physical path to test. Once the engine-kill relay is wired an E-stop drops it and
+   stops the engine (`tractor-platform.md`, open decision 22).
 3. For each path, visually/mechanically confirm the E-stop effects stated in
-   `docs/tractor-platform.md` ("Safety interlocks"; acceptance criteria are not yet
-   written): blade/PTO disengages, the left lever reaches neutral, the right lever
+   `docs/tractor-platform.md` ("Safety interlocks"; the acceptance items are in
+   `docs/tractor-acceptance-criteria.md`): blade/PTO disengages, the left lever reaches neutral, the right lever
    reaches neutral, throttle reaches idle — and that the **engine keeps running**
    (this is the platform's specified emergency-stop behavior, not a defect; the
    engine is shut off only on a controller fault). Note that the blade cannot be
    engaged from software until the PTO wiring is designed (conflict C1,
    `docs/tractor-platform.md`), so the blade step applies only once it can.
 4. Confirm authorization is revoked and a subsequent drive command is
-   rejected until `clear_emergency` is explicitly called by an operator.
+   rejected until an operator clears the E-stop (`POST /api/v2/tractor/clear-emergency`)
+   and authorizes again.
 
 **Pass Criteria**: All 3 effects observed on the physical machine for every
 stop path, within the latency tiers in Constitution Principle VI (relay:
@@ -384,9 +394,8 @@ stop path, within the latency tiers in Constitution Principle VI (relay:
 <500ms). Measure each lever's physical settle **separately** — an E-stop
 drives both simultaneously, which is the worst-case load. The servos run at 12V,
 not the earlier 24V design, so the 500ms tier has to be measured, not assumed.
-This test's result is necessary evidence, not sufficient evidence: acceptance
-criteria and sign-off requirements for this platform are not yet written
-(`docs/tractor-platform.md`, "Open decisions").
+This test's result is necessary evidence, not sufficient evidence: sign-off is per
+item of `docs/tractor-acceptance-criteria.md`, and none is met.
 
 ### Test 7: Human-Exclusion-Zone Check
 
@@ -418,3 +427,4 @@ exclusion zone as a human, not software, responsibility.
 | 1.2 | 2026-09-01 | Claude | Platform swapped from Craftsman-class Ackermann tractor to 50" Toro TimeCutter zero-turn (Constitution v4.0.0). Test 6 rewritten for the 3-effect e-stop (both levers to neutral) — it previously instructed verifying a clutch and gear selector this platform does not have — with per-lever settle measurement called out. Added the no-positive-parking-brake slope caveat |
 | 1.3 | 2026-11-22 | Claude | Aligned the tractor addendum to the owner decisions of 2026-11-21: 60 in model 77603; the 15° / 292 kg figures are marked as the earlier 50 in model's, not the 77603's; no physical E-stop path; E-stop effects cited from `tractor-platform.md`; 24V settle-time rationale removed (servo power is 12V); acceptance criteria noted as not yet written |
 | 1.4 | 2026-12-07 | Claude | Backend port is 8081 (the commands named 8000); Test 1's API stop is `POST /api/v2/control/emergency-stop` (the route with the underscore does not exist); Test 4's coverage pass line is the owner's 97 % of the mowable area (R27), not 90 % |
+| 1.5 | 2026-12-24 | Claude | No physical E-stop button; sensor routes and recording commands that exist; what keeps the tests from running today; Configuration A at R27's 97 %; push-mower 25° auto-stop removed from Configuration D |

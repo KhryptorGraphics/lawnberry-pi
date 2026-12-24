@@ -16,6 +16,7 @@ import mmap
 import os
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -203,6 +204,21 @@ def test_the_dataset_counts_are_read_from_the_data_dir(client):
     assert datasets["recordings"] == 2
     assert datasets["captures"] == 1
     assert datasets["newest_recording_at"] is not None
+
+
+def test_the_page_counts_backups_and_nothing_else_in_their_folder(client):
+    http, root, config, data = client
+    backups = root / "backups"
+    (backups / "restore-pre-20261224_120000").mkdir(parents=True)  # the newest thing there
+    for day in (22, 23):
+        archive = backups / f"lawnberry-backup-202612{day}_031500.tar.gz"
+        archive.write_bytes(b"x")
+        archive.with_name(archive.name + ".sha256").write_text("x", encoding="utf-8")
+        os.utime(archive, (1_798_000_000 + day, 1_798_000_000 + day))
+
+    backup = http.get("/api/v2/ops/inventory").json()["backup"]
+    assert backup["count"] == 2
+    assert datetime.fromisoformat(backup["newest_at"]).timestamp() == 1_798_000_023
 
 
 def test_backup_is_refused_without_the_opt_in(client):

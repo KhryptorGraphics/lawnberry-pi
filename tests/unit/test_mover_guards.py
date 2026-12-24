@@ -335,7 +335,14 @@ async def test_a_short_wait_stays_a_wait(mover, wait):
     sim = mover.sim
     if wait == "fix" and isinstance(mover, ThorPlan):
         pytest.skip("the follower ends its leg on any lost fix, by its own rule")
-    held = SimpleNamespace(hold=False, speed_cap_mps=None, lever_cap=None, reasons=("a dog",))
+    held = SimpleNamespace(
+        hold=False,
+        speed_cap_mps=None,
+        lever_cap=None,
+        reasons=("a dog",),
+        faults=(),
+        obstacle_m=None,
+    )
     sim.nav.attach_obstacle_guard(SimpleNamespace(assess=lambda: held))
     await under_way(mover)
     if wait == "obstacle":

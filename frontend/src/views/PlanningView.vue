@@ -158,7 +158,7 @@ import {
   RESUME_DONE,
   resumeConfirmMessage,
 } from '@/utils/missionText'
-import type { AutonomyResult } from '@/types/control'
+import type { AutonomyResult, ObstacleHold } from '@/types/control'
 import { useRoute, useRouter } from 'vue-router'
 import { useSchedulesStore, type DueItem } from '@/stores/schedules'
 import JobsCard from '@/components/planning/JobsCard.vue'
@@ -187,6 +187,7 @@ interface MowJob {
   scheduled_start?: string
   progress?: number
   estimated_remaining?: number | null
+  hold?: ObstacleHold | null
 }
 
 interface ZoneCard {
@@ -235,7 +236,12 @@ const tabs = [
 // the mower is actually doing comes from GET /navigation/status, and a job is
 // running or paused only if that mission is the job's own.
 const rawJobs = ref<MowJob[]>([])
-const nav = ref<{ active: boolean; mission_id: string | null; mission_status: string | null } | null>(null)
+const nav = ref<{
+  active: boolean
+  mission_id: string | null
+  mission_status: string | null
+  obstacle_hold: ObstacleHold | null
+} | null>(null)
 const stateNote = ref<string | null>(null)
 const progress = ref<Record<string, { progress: number; remaining: number | null }>>({})
 const jobsLoaded = ref(false)
@@ -252,7 +258,14 @@ const jobs = computed<MowJob[]>(() =>
   rawJobs.value.map((job) => {
     const status = liveStatus(job)
     const p = progress.value[job.name]
-    return { ...job, status, ...(status === 'running' && p ? { progress: p.progress, estimated_remaining: p.remaining } : {}) }
+    const held = nav.value?.obstacle_hold
+    return {
+      ...job,
+      status,
+      // The obstacle stop's hold of this job's own mission: it shows as running and stands.
+      hold: status === 'running' && held?.run === 'mission' ? held : null,
+      ...(status === 'running' && p ? { progress: p.progress, estimated_remaining: p.remaining } : {}),
+    }
   })
 )
 
@@ -411,7 +424,12 @@ function started(what: string, detail?: string | null): string {
 async function refreshNav() {
   try {
     const status = await getNavigationStatus()
-    nav.value = { active: !!status.active, mission_id: status.mission_id, mission_status: status.mission_status }
+    nav.value = {
+      active: !!status.active,
+      mission_id: status.mission_id,
+      mission_status: status.mission_status,
+      obstacle_hold: status.obstacle_hold ?? null,
+    }
     stateNote.value = null
   } catch (error) {
     nav.value = null

@@ -513,6 +513,36 @@ def test_a_new_leak_fails_the_diff_scan_and_the_value_is_never_printed(repo: Pat
     assert FAKE not in out
 
 
+def test_the_commit_hook_refuses_a_staged_leak_and_nothing_else(repo: Path):
+    """``scripts/install-hooks.sh``. Its scan was not executable, so no commit went through."""
+    for name in ("install-hooks.sh", "pre-commit-todo-check.sh"):
+        shutil.copy(ROOT / "scripts" / name, repo / "scripts" / name)
+    _commit(repo, "old.md", f"ssh with sudo `{FAKE}`\n")  # from before the hook
+    subprocess.run(["bash", "scripts/install-hooks.sh"], cwd=repo, check=True, env=GIT_ENV)
+
+    (repo / "a.md").write_text("clean\nthe token: str of the reply\n")
+    (repo / "old.md").write_text(f"ssh with sudo `{FAKE}`\nmore\n")  # the old leak is not new
+    (repo / "loose.md").write_text(f"ssh with sudo `{FAKE}2`\n")  # not staged
+    _git(repo, "add", "a.md", "old.md")
+    assert _git(repo, "commit", "-qm", "harmless", check=False).returncode == 0
+
+    _git(repo, "add", "loose.md")
+    refused = _git(repo, "commit", "-qm", "a leak", check=False)
+    out = (refused.stdout + refused.stderr).decode()
+    assert refused.returncode != 0
+    assert "loose.md:1: sudo-literal" in out and FAKE not in out
+
+
+def test_the_staged_scan_works_before_the_first_commit(tmp_path: Path):
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "check_no_secrets.py", tmp_path / "scripts")
+    (tmp_path / "b.md").write_text(f"ssh with sudo `{FAKE}`\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "b.md")
+    proc = _run(tmp_path, "--staged")
+    assert proc.returncode == 1 and "b.md:1: sudo-literal" in proc.stdout
+
+
 def test_an_unchanged_tree_passes_the_diff_scan(repo: Path):
     assert _run(repo, "--base", "HEAD").returncode == 0
 

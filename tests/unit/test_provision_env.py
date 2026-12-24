@@ -417,10 +417,10 @@ def test_unit_auth_flag_reads_the_unit_the_way_systemd_does(text, expected):
 
 @pytest.mark.parametrize(
     ("value", "required"),
-    [(None, True), ("1", True), ("0", False), ("true", False), ("", False), (" 1", False)],
+    [(None, True), ("1", True), ("0", False), ("off", False), ("true", True), ("", True)],
 )
 def test_the_gate_agrees_with_what_the_backend_enforces(value, required):
-    """api/deps.py: os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1" disables auth."""
+    """services/auth_service.operator_auth_required: only 0/false/no/off disable auth."""
     assert pe.backend_requires_auth(value) is required
 
 

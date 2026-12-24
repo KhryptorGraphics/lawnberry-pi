@@ -84,6 +84,9 @@ class AiDriveMixin:
         blocker = self.run_blocker()  # the engine, the battery, the interlocks
         if blocker:
             return self._refuse_ai(blocker.why)
+        silent = self.obstacle_sensor_blocker()  # an obstacle itself is no refusal
+        if silent:
+            return self._refuse_ai(silent)
 
         # The same fix requirement as a mission: no position or heading, no motion.
         missing = self.fix_blocker()
@@ -126,12 +129,12 @@ class AiDriveMixin:
             why = getattr(ai_service, "not_ready_reason", None) or "it refused"
             return self._refuse_ai(f"the AI inference service could not be enabled: {why}")
 
-        # The awaits above may have outlived the attestation (an E-stop, a revoke, its 60 s):
-        # look again, then take it with no await in between.
-        unattested = self.attestation_blocker()
-        if unattested:
+        # The awaits above may have outlived a sensor or the attestation (an E-stop, a revoke,
+        # its 60 s): look again, then take it with no await in between.
+        late = self.obstacle_sensor_blocker() or self.attestation_blocker()
+        if late:
             await ai_service.disable()
-            return self._refuse_ai(unattested)
+            return self._refuse_ai(late)
 
         self.ai_start_refusal = None
 
@@ -264,6 +267,7 @@ class AiDriveMixin:
             logger.info("AI inference loop cancelled")
             raise
         finally:
+            self._forget_obstacle_hold()
             # However the loop ends: levers neutral, PTO off, throttle idle.
             await self.safe_stop("ai_loop")
 

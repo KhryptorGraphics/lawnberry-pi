@@ -326,6 +326,14 @@ def test_the_composite_takes_the_lower_cap():
     assert "tof: 1.0 m" in verdict.reasons
 
 
+def test_the_composite_says_which_sensor_is_silent_and_how_far_the_obstacle_is():
+    silent = VisionAssessment(True, 0.0, 0.0, ("tof_left: no data",), faults=("tof_left",))
+    vision = _guard(FakeStereo(obstacles=[_obstacle(0.2)]))
+    verdict = CompositeObstacleGuard(FakeToF(silent), vision).assess()
+    assert verdict.faults == ("tof_left",)
+    assert verdict.obstacle_m == pytest.approx(0.2)
+
+
 def test_a_vision_clear_never_raises_a_tof_cap():
     tof = FakeToF(VisionAssessment(False, 0.2, 0.25, ()))
     vision = _guard(FakeStereo(obstacles=[_obstacle(8.0)]))

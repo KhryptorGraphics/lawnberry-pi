@@ -25,13 +25,13 @@ class Config:
     # "teflon": Mesa's TensorFlow Lite delegate on the etnaviv NPU; "cpu": the fallback.
     delegate: str = "teflon"
     teflon_library: str = "/usr/lib/teflon/libteflon.so"
-    # The object detector; empty: none.
-    model: str = "/opt/lawnberry-npu/models/yard_yolo26s.tflite"
+    # The object detector; empty: none. By default the one build-rootfs.sh installs.
+    model: str = "/opt/lawnberry-npu/models/ssdlite_mobiledet_coco_qat_postprocess.tflite"
     # One name per line, for a model that carries no names of its own (an Ultralytics export
     # does, and then this file is not read).
-    labels: str = "/opt/lawnberry-npu/models/yard_classes.txt"
+    labels: str = "/opt/lawnberry-npu/models/coco_labels.txt"
     # The cut-line segmenter (its sidecar is the same path with .json); empty: none.
-    cutline_model: str = "/opt/lawnberry-npu/models/cutline.tflite"
+    cutline_model: str = ""
     # The Pi 5's camera, resized there to the model's input, over the direct link.
     feed_url: str = "http://10.73.56.1:8081/api/v2/camera/npu-frame?size=320"
     feed_timeout_s: float = 1.0

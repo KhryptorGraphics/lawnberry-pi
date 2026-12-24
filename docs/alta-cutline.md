@@ -9,9 +9,10 @@ training, the export, the Alta's runner, the wire format, and the estimate on th
 on it is an owner decision, to be taken after it has been checked on this mower.
 
 **Not yet in service.** The model computes correctly on the Alta's NPU beside the detector (run by
-hand on 2026-12-22, "Measured on the Alta" below), but it is not installed there, and the Pi's
-running backend does not have the receiver yet. It has been pretrained on public data only; no
-image from this mower's camera has been used. The list of open items is at the end.
+hand on 2026-12-22, "Measured on the Alta" below), but it is not installed there
+(`cutline_model` is empty in the Alta's `npu.json`). The Pi's backend has the receiver and listens
+on 47803; nothing sends to it. The model has been pretrained on public data only; no image from
+this mower's camera has been used. The list of open items is at the end.
 
 ```
 Pi 5 camera (Pi Camera v2) --> GET /api/v2/camera/npu-frame?size=320 (stretched, JPEG q70)
@@ -58,8 +59,8 @@ Every op is one the Alta's NPU runs, read from the Alta's Mesa (`mesa-teflon-del
 
 ## Training
 
-`workshop/train_cutline.py` (on the Thor, `thor-yardenv`, CPU at nice 19 while the GPU belongs to
-the teacher sweep):
+`workshop/train_cutline.py` (on the Thor, `thor-yardenv`, on the CPU at nice 19 while the GPU is
+busy with other training):
 
 ```bash
 python -m workshop.train_cutline prepare --cache ~/lawnberry-data/research/cutline/cache
@@ -181,15 +182,15 @@ retries. Ten failed inferences in a row of either model restart the process.
 
 | key | default | |
 |---|---|---|
-| `cutline_model` | `/opt/lawnberry-npu/models/cutline.tflite` | its sidecar is the same path with `.json`; empty: no cut line |
+| `cutline_model` | `""` | the model's absolute path, its sidecar beside it with `.json`; empty: no cut line |
 | `cutline_port` | `47803` | must differ from `port` (47802) |
-| `model` | `/opt/lawnberry-npu/models/yard_yolo26s.tflite` | empty is now allowed: no detector |
+| `model` | the COCO detector that `build-rootfs.sh` installs | empty: no detector |
 
 Deploy (on the Alta, as root). `install.sh` installs the code, not models: copy
 `cutline.tflite` and `cutline.json` over from the export directory on the Thor first
-(`~/lawnberry-data/research/cutline/runs/pre_wide_cycle2/export/`), as for the detector's model. The
-Alta's `/etc/lawnberry/npu.json` is kept by the installer: it still names the COCO detector, and
-`cutline_model` takes the default above.
+(`~/lawnberry-data/research/cutline/runs/pre_wide_cycle2/export/`). Before the restart set
+`"cutline_model": "/opt/lawnberry-npu/models/cutline.tflite"` in `/etc/lawnberry/npu.json`, which the
+installer never replaces.
 
 ```bash
 install -m 0644 cutline.tflite cutline.json /opt/lawnberry-npu/models/
@@ -331,8 +332,8 @@ sudo tcpdump -ni eth0 -c 10 udp port 47803
    ([`runbooks/cutline-data.md`](runbooks/cutline-data.md)).
 2. **The fine-tune** on those frames, and a hand-checked validation set from this lawn. The trainer
    reads the labels' format, but has no option yet to add them to its sources.
-3. **Install it**: on the Alta (above) and, for anything to receive it, this backend on the Pi.
-   Then the 30-minute gate of `docs/npu-detector.md` with both models.
+3. **Install it** on the Alta (above); the Pi already has the receiver. Then the 30-minute gate of
+   `docs/npu-detector.md` with both models.
 4. **Camera geometry** in `config/cutline.yaml`: measure it with `scripts/camera_calibrate.py`.
 5. **Steering** on the estimate: an owner decision, after the above.
 

@@ -29,8 +29,8 @@ export function useSafetyChain() {
   async function refresh() {
     try {
       const status = await getSafetyStatus()
-      tilt.value = !!status.safety_status.tilt_detected
-      obstacle.value = !!status.safety_status.obstacle_detected
+      tilt.value = status.safety_status.tilt_detected
+      obstacle.value = status.safety_status.obstacle_detected
       error.value = null
     } catch {
       error.value = 'Could not read the safety chain state.'

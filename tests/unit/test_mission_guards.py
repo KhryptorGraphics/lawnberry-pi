@@ -437,3 +437,12 @@ async def test_a_leg_of_no_mission_ends_the_same_way_and_says_why(engine, what):
     assert ended.why == sim.nav._leg_end_reason
     assert ("engine is not running" if what == "engine" else "has not moved") in ended.why
     assert not sim.nav._leg_arrived and not sim.nav.autonomy_active()
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 181.0, -181.0])
+def test_a_waypoint_is_a_place_on_the_globe(bad):
+    """Python's JSON reads NaN, and the steering would make full speed of it."""
+    assert MissionWaypoint(lat=-90.0, lon=180.0).lon == 180.0
+    for place in ({"lat": bad, "lon": 0.0}, {"lat": 0.0, "lon": bad}):
+        with pytest.raises(ValueError):
+            MissionWaypoint(**place)

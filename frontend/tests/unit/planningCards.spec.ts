@@ -626,6 +626,42 @@ describe('PlanningView', () => {
     })
   })
 
+  describe('a job that stands still', () => {
+    const hold = {
+      run: 'mission',
+      cause: 'obstacle',
+      detail: 'Obstacle 0.30 m ahead, so the mower waits.',
+      distance_m: 0.3,
+      sensors: [],
+      since: '2026-12-24T10:31:00Z',
+    }
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    it('says why under the running job, and drops it when the mower goes on', async () => {
+      navMock.status.mockResolvedValue({ ...navRunning(), obstacle_hold: hold })
+      const view = await mountView([job({ status: 'running', mission_id: 'm' })])
+      const card = view.findComponent(JobsCard)
+      const note = card.get('[data-testid="job-j1-hold"]').text()
+      expect(note).toContain('Standing still, not finished')
+      expect(note).toContain('Obstacle 0.30 m ahead')
+      expect(card.text()).toContain('Running')
+
+      navMock.status.mockResolvedValue({ ...navRunning(), obstacle_hold: null })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(card.find('[data-testid="job-j1-hold"]').exists()).toBe(false)
+    })
+
+    it("does not put another run's hold under a job", async () => {
+      navMock.status.mockResolvedValue({
+        ...navRunning(),
+        obstacle_hold: { ...hold, run: 'return_home' },
+      })
+      const view = await mountView([job({ status: 'running', mission_id: 'm' })])
+      expect(view.find('[data-testid="job-j1-hold"]').exists()).toBe(false)
+    })
+  })
+
   describe('stopping and deleting', () => {
     it('stops a running job through the cancel route, never by deleting its record', async () => {
       navMock.status.mockResolvedValue(navRunning())

@@ -298,6 +298,7 @@ class MissionDriveMixin:
             )
         finally:
             self._mission_driving = False
+            self._forget_obstacle_hold()
 
     async def _drive_waypoints(
         self,
@@ -406,6 +407,7 @@ class MissionDriveMixin:
         finally:
             self._caller_leg_driving = False
             self._containment = previous
+            self._forget_obstacle_hold()
         return self._leg_end_reason
 
     async def go_to_waypoint(
@@ -689,8 +691,16 @@ class MissionDriveMixin:
         (``config/tractor.yaml`` ``enabled: false``) there is no drive output:
         in SIM_MODE the commanded speed is tracked for the UI, on hardware the
         call raises instead of pretending to move.
+
+        A speed that is not a finite number is refused: the levers go to neutral and the call
+        raises, so a mission leg ends as on any failed drive command. It is never clamped:
+        ``min(max_speed, nan)`` is full speed.
         """
         from .tractor_service import get_tractor_service
+
+        if not (math.isfinite(left_speed) and math.isfinite(right_speed)):
+            await self.set_speed(0.0, 0.0)
+            raise ValueError(f"non-finite speed demand ({left_speed}, {right_speed}) refused")
 
         # Clamp inputs for safety
         ls = max(-self.max_speed, min(self.max_speed, float(left_speed)))

@@ -39,6 +39,22 @@ export interface ReturnHomeRun {
   ended_at: string | null
 }
 
+/**
+ * A run that drives by itself standing still because of the obstacle stop, as the mission, the
+ * navigation and the AI status and `jobs.progress` carry it (`obstacle_hold`, ObstacleHold in
+ * backend/src/models/mission.py). The run's state does not change and it drives on by itself.
+ */
+export interface ObstacleHold {
+  run: 'mission' | 'return_home' | 'ai' | 'thor_plan'
+  cause: 'obstacle' | 'sensor' | 'clearing'
+  /** The backend's sentence for the operator. */
+  detail: string
+  distance_m: number | null
+  sensors: string[]
+  /** When this hold began (ISO 8601). */
+  since: string
+}
+
 /** GET /navigation/status. `mode` is `return_home` while the mower drives to Home. */
 export interface NavigationStatus {
   mode: string
@@ -47,6 +63,7 @@ export interface NavigationStatus {
   mission_status: string | null
   completion_percentage: number
   return_home?: ReturnHomeRun
+  obstacle_hold?: ObstacleHold | null
 }
 
 // Zero-turn mower: twin-lever hydrostatic drive (two servos push the mower's

@@ -16,7 +16,7 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ...core.off_loop import Lane, bulk
@@ -24,6 +24,7 @@ from ...nav import coverage_planner as cp
 from ...nav import zone_coverage as zc
 from ...nav.geoutils import haversine_m
 from ...nav.mower_outline import MowerOutline
+from ..deps import require_operator_auth
 
 router = APIRouter()
 
@@ -262,7 +263,7 @@ def _plan(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@router.post("/coverage/preview")
+@router.post("/coverage/preview", dependencies=[Depends(require_operator_auth)])
 async def post_preview(request: Request) -> JSONResponse:
     raw = await request.body()
     try:

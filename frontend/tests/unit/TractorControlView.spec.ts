@@ -9,6 +9,7 @@ import { useTractorStore } from '@/stores/tractor'
 import apiClient from '@/services/api'
 import * as api from '@/services/api'
 import type { TractorState } from '@/types/control'
+import type { SafetyStatus } from '@/types/system'
 import { makeTractorState } from './helpers/tractorFixtures'
 import { HOLD_MS, RESEND_MS } from '@/composables/useCommandSender'
 
@@ -25,7 +26,7 @@ function wsCallbacks(topic: string): Array<{ callback: (data: any) => void }> {
   return instances.flatMap((entry) => entry.topicCallbacks.get(topic) ?? [])
 }
 
-async function mountView(overrides: Partial<TractorState> = {}) {
+async function mountView(overrides: Partial<TractorState> = {}, safety: Partial<SafetyStatus> = {}) {
   vi.mocked(api.getTractorState).mockResolvedValue(makeTractorState(overrides))
   vi.mocked(api.getSafetyStatus).mockResolvedValue({
     battery_percentage: 0,
@@ -36,6 +37,7 @@ async function mountView(overrides: Partial<TractorState> = {}) {
       obstacle_detected: false,
       blade_safety_ok: true,
       safety_interlocks: [],
+      ...safety,
     },
     motor_status: 'idle',
     last_updated: new Date().toISOString(),
@@ -123,6 +125,15 @@ describe('TractorControlView', () => {
       expect(text('fact-estop')).toBe('unknown')
       expect(sliderDisabled('left-lever-slider')).toBe(true)
       expect(byId('left-lever-slider-disabled-reason').text()).toContain('No state from the mower')
+    })
+
+    // Without the backend's own list the page derives the rows; null is "nothing measures it".
+    it('never shows tilt or obstacle as met when nothing measures them', async () => {
+      await mountView({}, { tilt_detected: null, obstacle_detected: null })
+
+      for (const id of ['interlock-tilt', 'interlock-obstacle']) {
+        expect(byId(id).text()).toContain('Not known yet')
+      }
     })
 
     it('follows the mower from a telemetry.tractor tick, including an equal timestamp', async () => {

@@ -638,7 +638,8 @@ def test_acme_systemd_timer_configuration(tmp_path):
     script = sources[exec_start]
     assert script.is_file(), f"the unit runs {exec_start}, made from {script}, which does not exist"
     # the unit is skipped (not failed) until the installer has put this very file there
-    assert unit["Unit"]["ConditionPathExists"] == exec_start
+    text = (REPO / "systemd" / "lawnberry-cert-renewal.service").read_text()
+    assert exec_start in re.findall(r"^ConditionPathExists=(.+)$", text, re.MULTILINE)
     syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=30)
     assert syntax.returncode == 0, syntax.stderr
 

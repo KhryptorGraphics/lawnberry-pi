@@ -24,10 +24,10 @@ Mount rigidly with clear sky, away from reflective metal and tree canopy; weathe
 
 ## Claude Code implementation tasks
 - Inspect existing repository GNSS/NTRIP/RTK components before editing; reuse interfaces and avoid breaking current CORS NTRIP client.
-- Add `docs/rtk-base-station.md` (this spec), `config/rtk-base.example.env`, a base station deployment/service, and rover integration adapter only after identifying existing code layout.
+- Add `docs/rtk-base-station.md` (this spec), a base station deployment/service (`systemd/rtk-base/`), and rover integration adapter only after identifying existing code layout.
 - Separate base station and rover configs. Provide an offline mock RTCM source and simulated disconnect tests before connecting hardware.
 - Tests: serial reconnect, startup without hardware, RTCM framing/transport integrity, stale correction timeout, authentication, LAN-to-HaLow routing, rover FIX/FLOAT transitions, and graceful shutdown.
-- Provide setup instructions for the Orange Pi 4 Pro base (the runbook is `docs/rtk-base-station-lc29h-bs.md`), antenna survey/known-point workflow, systemd installation, logs, network port 5017 and firewall (`systemd/rtk-base/lan.nft`).
+- Provide setup instructions for the Pi Zero 2 W base (the runbook is `docs/runbooks/rtk-base.md`; receiver notes in `docs/rtk-base-station-lc29h-bs.md`), antenna survey/known-point workflow, systemd installation, logs, network port 5017 and firewall (`systemd/rtk-base/lan.nft`).
 - Do not enable unattended mower movement or blade operation during RTK bring-up.
 
 ## Acceptance criteria

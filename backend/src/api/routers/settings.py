@@ -526,9 +526,8 @@ _SECURITY_FIELDS = [
         "level",
         "enum",
         "immediately",
-        "get_security_level() (settings.py) reads the store on every call; "
-        "the login handler in api/routers/auth.py calls it on each login to pick the "
-        "sign-in method.",
+        "Read on each manual-control unlock that names no method (api/routers/auth.py), "
+        "to pick one. Signing in does not use it.",
         choices=sorted(_SECURITY_LEVELS),
         unsupported="Unsupported security level: {value}",
         default="password_only",

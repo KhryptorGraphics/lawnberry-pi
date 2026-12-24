@@ -3,6 +3,9 @@ import { ref, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia, storeToRefs } from 'pinia'
 
+// The telemetry socket: a test sends a message through the handler the view subscribed.
+const { topics } = vi.hoisted(() => ({ topics: new Map<string, (data: unknown) => void>() }))
+
 // Mock API modules first, before importing components
 vi.mock('@/services/api', () => ({
   systemApi: {
@@ -36,7 +39,9 @@ vi.mock('@/services/websocket', () => ({
       connect: vi.fn(async () => {
         connected.value = true
       }),
-      subscribe: vi.fn(),
+      subscribe: vi.fn((topic: string, handler: (data: unknown) => void) => {
+        topics.set(topic, handler)
+      }),
       unsubscribe: vi.fn(),
       setCadence: vi.fn(),
     }
@@ -138,6 +143,42 @@ describe('DashboardView unit preferences', () => {
     expect(wrapper.vm.pressureDisplay).toBe('29.88')
     expect(wrapper.vm.tofLeftDisplay).toBe('47.2')
 
+    wrapper.unmount()
+  })
+
+  it('says beside the mode why a run stands, and drops it when the mower goes on', async () => {
+    vi.mocked(settingsApi.getSettings).mockResolvedValue({ system: { unit_system: 'metric' } })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(DashboardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const progress = { current_job: 'Front lawn', status: 'running', progress_percent: 10 }
+    const hold = {
+      run: 'return_home',
+      cause: 'sensor',
+      detail: 'The left distance sensor does not read, so the mower stands.',
+      distance_m: null,
+      sensors: ['tof_left'],
+      since: '2026-12-24T10:31:00Z',
+    }
+
+    const send = topics.get('jobs.progress') as (data: unknown) => void
+    send({ ...progress, obstacle_hold: hold })
+    await nextTick()
+    const row = wrapper.get('[data-testid="dashboard-hold"]').text()
+    expect(row).toContain('Standing still, not finished')
+    expect(row).toContain('Return to Home')
+    expect(row).toContain('The left distance sensor does not read')
+
+    send({ ...progress, obstacle_hold: null })
+    await nextTick()
+    expect(wrapper.find('[data-testid="dashboard-hold"]').exists()).toBe(false)
+
+    // A return or an AI run is no job: jobs.progress says idle. A held one does not read IDLE.
+    send({ current_job: '', status: 'idle', progress_percent: 0, obstacle_hold: hold })
+    await nextTick()
+    expect(wrapper.get('[data-testid="dashboard-mode"]').text()).not.toContain('IDLE')
+    expect(wrapper.get('[data-testid="dashboard-mode"]').text()).toContain('RUNNING')
     wrapper.unmount()
   })
 

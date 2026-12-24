@@ -2,15 +2,17 @@
 
 import hashlib
 import json
-import os
 from datetime import UTC, datetime
 from email.utils import format_datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from ..core.peer_address import client_host, request_peer_key
 from ..services.auth_service import AuthenticationError, primary_auth_service
+from .deps import require_operator_auth
+from .status import SafetyStatus, robot_status
 
 router = APIRouter()
 
@@ -18,14 +20,6 @@ _auth_service = primary_auth_service
 
 
 # --- Status Endpoint Models ---
-class SafetyStatus(BaseModel):
-    emergency_stop_active: bool = False
-    tilt_detected: bool = False
-    obstacle_detected: bool = False
-    blade_safety_ok: bool = True
-    safety_interlocks: list[str] = []
-
-
 class SystemStatus(BaseModel):
     battery_percentage: float | None = None
     navigation_state: str = "IDLE"
@@ -106,34 +100,30 @@ def _battery_percentage() -> float | None:
 
 
 @router.get("/status", response_model=SystemStatus)
-def get_status():
-    """Get system status snapshot."""
+async def get_status():
+    """Get system status snapshot: the robot state ``/api/v2/status`` reports."""
     return SystemStatus(
         battery_percentage=_battery_percentage(),
-        navigation_state="IDLE",
-        safety_status=SafetyStatus(),
-        motor_status="idle",
         last_updated=datetime.now(UTC),
+        **robot_status(),
     )
 
 
 @router.post("/auth/login", response_model=AuthResponse)
 async def auth_login(payload: AuthLoginRequest, request: Request):
     """Start login flow (MFA compatible)."""
-    expected_secret = os.getenv("LAWN_BERRY_OPERATOR_CREDENTIAL", "operator123")
     credential = payload.credential
     if credential is None and payload.username is not None and payload.password is not None:
         credential = payload.password if payload.username == "admin" else ""
 
-    if credential != expected_secret:
-        raise HTTPException(status_code=401, detail="Authentication failed")
-
     try:
         result = await _auth_service.authenticate(
             credential or "",
-            client_identifier=request.headers.get("X-Client-Id"),
-            client_ip=request.client.host if request.client else None,
+            client_identifier=request_peer_key(request),
+            client_ip=client_host(request),
             user_agent=request.headers.get("User-Agent"),
+            # v1 checks the credential itself, in SIM_MODE too.
+            accept_simulated=False,
         )
     except AuthenticationError as exc:
         raise HTTPException(
@@ -170,7 +160,9 @@ def get_zones(request: Request):
     return JSONResponse(content=data, headers=headers)
 
 
-@router.post("/maps/zones", response_model=list[Zone])
+@router.post(
+    "/maps/zones", response_model=list[Zone], dependencies=[Depends(require_operator_auth)]
+)
 def create_zones(zones: list[Zone]):
     """Create or update zones."""
     global _zones_store
@@ -192,7 +184,12 @@ def get_jobs():
     return _jobs_store
 
 
-@router.post("/mow/jobs", response_model=Job, status_code=201)
+@router.post(
+    "/mow/jobs",
+    response_model=Job,
+    status_code=201,
+    dependencies=[Depends(require_operator_auth)],
+)
 def create_job(job_data: dict):
     """Queue a new mowing job."""
     global _job_counter, _jobs_store
