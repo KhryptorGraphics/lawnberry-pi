@@ -8,9 +8,11 @@ recorded, accepted blocker.
 Last run: 2026-10-06.
 
 **Gone from the Thor since 2026-12-23:** the owner deleted `~/thordrive/nvidia-sim` and `~/thordrive/isaacsim`
-to free that disk. What this file says about GR00T N1.7, Cosmos and 3DGRUT on the Thor is a record of what
-ran there, not an installation; both folders are in the owner's backup of 2026-12-03. Nothing the mower or
-its trainings use was in them: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+to free that disk. GR00T N1.7, Cosmos and 3DGRUT no longer run there: what this file says about them on the
+Thor is a record. Of Cosmos, 43 GB are left in `/home/kp/cosmos-work`: the framework's Python environment
+without its code, and the Cosmos3-Nano weights without 5 of their 67 files. Everything that was deleted is in
+the owner's backup of 2026-12-03 and nowhere else on the Thor. Nothing the mower or its trainings use was in
+it: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
 
 ## Hosts
 
