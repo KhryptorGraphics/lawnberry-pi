@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -48,6 +49,35 @@ def test_a_route_never_installs_a_bare_sensor_manager(client, monkeypatch, route
     assert client.get(f"/api/v2/sensors/{route}").status_code == 200
     assert calls == [route]
     assert websocket_hub._sensor_manager is None  # the route did not assign one either
+
+
+async def test_who_asks_during_the_set_up_waits_for_it(monkeypatch):
+    """The telemetry loop sets the sensors up for seconds; /health, the dashboard ask meanwhile."""
+    manager = sensor_manager_module.SensorManager()
+    names = ["environmental", "gps", "imu", "power", "stereo_camera", "tof"]
+    calls: list[str] = []
+    ready = asyncio.Event()
+
+    def slow(name: str):
+        async def set_up() -> bool:
+            calls.append(name)
+            await ready.wait()
+            return True
+
+        return set_up
+
+    for name in names:
+        monkeypatch.setattr(getattr(manager, name), "initialize", slow(name))
+    first = asyncio.create_task(manager.initialize())
+    await asyncio.sleep(0)  # the telemetry loop's comes first
+    with pytest.raises(TimeoutError):  # /health gives up after a while; the set-up goes on
+        await asyncio.wait_for(manager.initialize(), 0.05)
+    asking = asyncio.create_task(manager.initialize())
+    ready.set()
+    assert await first and await asking
+    assert sorted(calls) == names, "a sensor was set up twice"
+    await manager.shutdown()
+    assert await manager.initialize() and len(calls) == 2 * len(names)
 
 
 def _power(bus: int):

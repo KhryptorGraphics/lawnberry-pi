@@ -2013,6 +2013,7 @@ a 35 m/s gust, so the mast comes down ahead of high winds.
   Python's garbage collector looking at all 178,000 objects of the loaded libraries (measured on the Pi: 150 to 171 ms
   for one look). `gc.freeze()` at the end of the start-up leaves them out: 0.9 ms at most. The tilt stop has 200 ms.
   With rc1 the loop stood still 21 times in 110 minutes, with rc2 not once in 21. No fan is connected to the Pi 5.
+  `SensorManager.initialize()` let `/health` start a second set-up while the first was running; one waits for the other now.
   In the test process one look takes 100 to 500 ms and once failed a test on GitHub; `tests/unit/loop_gap.py` leaves
   it out too.
 - `scripts/rtk_base_from_rover.py` gives the moved RTK base its position from the rover. Its dry run on the live rover

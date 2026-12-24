@@ -676,10 +676,16 @@ class SensorManager:
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
 
         self.initialized = False
+        self._set_up = asyncio.Lock()
         self.validation_enabled = True
 
     async def initialize(self) -> bool:
-        """Initialize all sensors"""
+        """Initialize all sensors, once. The telemetry loop does so at the start; who asks for it
+        meanwhile (``/health``, the dashboard) waits for that instead of opening each one again."""
+        async with self._set_up:
+            return self.initialized or await self._initialize()
+
+    async def _initialize(self) -> bool:
         logger.info("Initializing sensor manager")
 
         results = await asyncio.gather(
