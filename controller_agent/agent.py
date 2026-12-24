@@ -415,6 +415,17 @@ class Agent:
             self.log("status_write_failed", repeating=True, error=str(exc))
 
     # -- main loop -------------------------------------------------------------------
+    def _wake_ms(self, now: int, next_cycle: int) -> int:
+        """When to wake next: at the next cycle, or the moment the peer would be lost.
+
+        Looking at the peer only once per cycle adds up to a whole period to the detection,
+        which then exceeds the 0.7 s of owner ruling R25.
+        """
+        last = self.sup.peer.last_rx_ms
+        if last is None or last + self.sup.lost_after_ms <= now:
+            return next_cycle
+        return min(next_cycle, last + self.sup.lost_after_ms)
+
     def run(self, stop: threading.Event) -> None:
         """Run until ``stop`` is set. Sleeps between cycles; never spins."""
         cfg = self.cfg
@@ -431,23 +442,25 @@ class Agent:
         next_cycle = self._clock_ms()
         try:
             while not stop.is_set():
+                # First of all: after a stall, a heartbeat that is waiting must not count as lost.
+                self._receive_ready()
                 now = self._clock_ms()
                 if now >= next_cycle:
                     self.cycle(now)
                     next_cycle += cfg.period_ms
                     if next_cycle <= now:  # the process was stalled: do not send a burst
                         next_cycle = now + cfg.period_ms
-                wait_s = max(1, next_cycle - self._clock_ms()) / 1000
+                else:
+                    self.sup.tick(now)
+                    self._note_changes(now)
+                wait_s = max(1, self._wake_ms(now, next_cycle) - self._clock_ms()) / 1000
                 if self.sock is None:
                     stop.wait(wait_s)
                     continue
                 try:
-                    ready, _, _ = select.select([self.sock], [], [], wait_s)
+                    select.select([self.sock], [], [], wait_s)
                 except (OSError, ValueError) as exc:
                     self._drop_socket(self._clock_ms(), f"socket failed: {exc}")
-                    continue
-                if ready:
-                    self._receive_ready()
         finally:
             if self.sock is not None:
                 self.sock.close()

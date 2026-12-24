@@ -87,7 +87,7 @@ class TractorStopMixin:
                 break
             logger.error("Tractor stop still NOT CONFIRMED for: %s; retrying", ", ".join(names))
             if "engine_kill" in names and self._guarded(
-                "engine kill", lambda: self.engine_kill.set(False), []
+                "engine_kill", lambda: self.engine_kill.set(False), []
             ):
                 self._confirmed("engine_kill")
             if "blade_pto" in names:
@@ -163,7 +163,7 @@ class TractorStopMixin:
         """
         failed: list[str] = []
         self._deauthorize("shutdown" if reason == "shutdown" else None)
-        if self._guarded("engine kill", lambda: self.engine_kill.set(False), failed):
+        if self._guarded("engine_kill", lambda: self.engine_kill.set(False), failed):
             self._confirmed("engine_kill")
         self._blade_off(failed)
         return failed

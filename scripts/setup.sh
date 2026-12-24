@@ -73,7 +73,8 @@ tilt_cutoff_latency_ms: 200    # MUST be <= 200ms
 battery_low_voltage: 11.5
 battery_critical_voltage: 10.0
 motor_current_max_amps: 10.0
-watchdog_timeout_ms: 1000
+watchdog_timeout_ms: 600
+outputs_guard_timeout_ms: 500
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80
 tof_obstacle_distance_meters: 0.2

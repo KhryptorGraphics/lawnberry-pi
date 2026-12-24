@@ -19,6 +19,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.core.globals import _safety_state
 from backend.src.safety import estop_handler
@@ -65,7 +66,7 @@ def writer_threads(monkeypatch):
 
 @pytest.fixture
 def tractor(monkeypatch):
-    svc = TractorControlService(config={"enabled": True})
+    svc = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", svc)
     return svc
 

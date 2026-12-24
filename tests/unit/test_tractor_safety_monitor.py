@@ -19,6 +19,9 @@ import pytest
 
 os.environ.setdefault("SIM_MODE", "1")
 
+from _tractor_fakes import alta_heard
+
+from backend.src.safety import safety_triggers  # noqa: E402
 from backend.src.safety.estop_handler import EstopHandler  # noqa: E402
 from backend.src.safety.motor_authorization import MotorAuthorization  # noqa: E402
 from backend.src.safety.safety_triggers import SafetyTriggerManager  # noqa: E402
@@ -29,6 +32,16 @@ from backend.src.safety.watchdog import (  # noqa: E402
     Watchdog,
 )
 from backend.src.services.tractor_service import TractorControlService  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+async def _the_stop_ends_with_the_test():
+    """A tilt starts the E-stop in a task of its own, on the process-wide tractor. A test that
+    returned first took the event loop from under it: that tractor then had a stop running for
+    ever, and every later test that clears an E-stop was refused."""
+    yield
+    if safety_triggers._safing_tasks:
+        await asyncio.wait(set(safety_triggers._safing_tasks), timeout=5)
 
 
 def _tractor() -> TractorControlService:
@@ -399,7 +412,7 @@ class TestImuLossIsASafeState:
 
     @staticmethod
     def _enabled_tractor():
-        return TractorControlService(config={"enabled": True})
+        return alta_heard(TractorControlService(config={"enabled": True}))
 
     @pytest.mark.asyncio
     async def test_a_lost_reading_revokes_and_stops_without_an_estop(self):

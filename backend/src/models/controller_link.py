@@ -41,7 +41,7 @@ class FailoverState(StrEnum):
     NOT_CONFIGURED = "not_configured"
     BOOT_DISARMED = "boot_disarmed"
     PEER_VALIDATED = "peer_validated"
-    RUN_AUTHORIZED = "run_authorized"  # never produced in the observe-only phase
+    RUN_AUTHORIZED = "run_authorized"  # never produced by this backend
     FAULT_LATCHED = "fault_latched"
 
 
@@ -142,23 +142,29 @@ class Failover(BaseModel):
     since: datetime | None = Field(description="When this state was entered. null if not running.")
     since_age_s: float | None = Field(description="Seconds in this state.")
     reason: str | None = Field(
-        description="Cause of a latched fault: peer_timeout or peer_reported_fault (also after a "
-        "restart: the latch is persisted), 'persisted latch unreadable' when the stored latch "
-        "could not be read at start, 'unknown' when it carried no reason. else null."
+        description="Cause of a latched fault: peer_timeout, peer_session_changed (it "
+        "restarted) or peer_reported_fault (also after a restart: the latch is persisted), "
+        "'persisted latch unreadable' when the stored latch could not be read at start, "
+        "'unknown' when it carried no reason. else null."
     )
     rearm_required: bool = Field(
         description="true while fault_latched: the latch does not clear when the peer returns "
         "or the backend restarts."
     )
-    action_taken: Literal["none"] = Field(
-        description="This phase is observe-only: the state is reported, no output is commanded."
+    action_taken: Literal["none", "stopped", "stop_not_confirmed"] = Field(
+        description="What this controller did about the fault that is latched now. none: nothing "
+        "(no fault, a latch restored after a restart, or authority is observe). stopped: "
+        "authorisation revoked and every output confirmed safe. stop_not_confirmed: the stop "
+        "runs, or an output did not confirm it."
     )
     detail: str = Field(description="The state in plain words.")
     documented_response: list[str] = Field(
-        description="What the design documents say a surviving controller must do (not done here)."
+        description="What the design documents say a surviving controller must do. authority "
+        "and action_taken say what this one does."
     )
     needed_to_act: list[str] = Field(
-        description="Undecided or unbuilt items that block wiring the documented response."
+        description="Undecided or unbuilt items between this controller and the documented "
+        "response. While authority is observe the first item says why."
     )
 
 
@@ -230,6 +236,20 @@ class HalowLink(BaseModel):
         "Another uplink to the same LAN is normal and does not degrade the link. null = not "
         "probed or no peer configured.",
     )
+    beyond_addr: str | None = Field(
+        None,
+        description="The address behind the access point that the second probe asks: the gateway "
+        "of the HaLow interface's default route, or HALOW_BEYOND_ADDR. null = not checked.",
+    )
+    beyond_reachable: bool | None = Field(
+        None,
+        description="It answered over the radio. false for several checks makes the link degraded: "
+        "the access point passes nothing on. null = not checked.",
+    )
+    beyond_failures: int | None = Field(
+        None,
+        description="Checks in a row in which the access point answered and beyond_addr did not.",
+    )
     rtt_ms: float | None = Field(None, description="Round-trip time of the last probe.")
     consecutive_failures: int | None = Field(None, description="Failed probes in a row.")
     reconnect_attempts: int | None = Field(
@@ -275,14 +295,17 @@ class ControllersStatus(BaseModel):
     simulated: bool = Field(
         description="true only under SIM_MODE: peer, heartbeat, failover and mux are simulated."
     )
-    authority: Literal["observe"] = Field(
-        description="This service only observes. It never commands the multiplexer or a relay."
+    authority: Literal["observe", "stop"] = Field(
+        description="observe: a lost peer is reported and nothing is stopped "
+        "(config/tractor.yaml: the platform is not enabled, or interlocks.stop_on_peer_loss is "
+        "disabled). stop: a lost peer makes this controller revoke the authorisation and stop "
+        "on its own outputs. The multiplexer and the peer's outputs are never commanded."
     )
     estop_latched: bool = Field(description="The shared E-stop latch (read-only, measured).")
     local: LocalController = Field(description="This controller.")
     peer: PeerController = Field(description="The other controller, as seen from this one.")
     heartbeat: HeartbeatLink = Field(description="The heartbeat link and its settings.")
-    failover: Failover = Field(description="Failover state machine (observe-only).")
+    failover: Failover = Field(description="Failover state machine.")
     mux: ServoMux = Field(description="Steering-source multiplexer (Pololu #2806).")
     relays: RelayChain = Field(description="Blade (PTO) and engine-stop outputs per controller.")
     halow: Halow = Field(description="HaLow link per controller (local from the link service).")

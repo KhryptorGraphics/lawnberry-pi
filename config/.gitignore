@@ -1,2 +1,4 @@
 # Sensitive configuration overrides (not committed)
 hardware.local.yaml
+# The lever and throttle calibration measured at the mower, and its backup
+tractor.local.yaml*

@@ -1,8 +1,8 @@
 # Dual-controller link: Raspberry Pi 5 (primary) and Libre Alta (backup).
 #
-# OBSERVE-ONLY. The backend exchanges a heartbeat with the peer controller and
-# reports peer and failover state on GET /api/v2/controllers. It does not stop
-# the mower, switch the servo multiplexer or drive a relay on peer loss.
+# The backend exchanges a heartbeat with the peer controller and reports peer and
+# failover state on GET /api/v2/controllers. A lost peer stops the mower (owner ruling R36,
+# config/tractor.yaml interlocks.stop_on_peer_loss); without a heartbeat it does not enable.
 #
 # Nothing runs until every "null" below is filled in AND the shared key is set
 # in the environment variable LAWNBERRY_CONTROLLER_LINK_KEY (same value on both

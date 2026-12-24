@@ -6,6 +6,8 @@ Tests that depend on timing use this bus.
 
 import asyncio
 
+from _tractor_fakes import alta_heard
+
 LEFT, THROTTLE, RIGHT = 0, 1, 2
 SAFE_US = {LEFT: 1500, RIGHT: 1500, THROTTLE: 1000}
 
@@ -151,7 +153,7 @@ def stalling_service(monkeypatch):
     from backend.src.services import tractor_service as tractor_module
 
     chip = StallingChip().install(monkeypatch)
-    svc = tractor_module.TractorControlService(config={"enabled": True})
+    svc = alta_heard(tractor_module.TractorControlService(config={"enabled": True}))
     svc._pca9685._hw_ok = True
     svc._state.engine = tractor_module.EngineState.RUNNING
     monkeypatch.setattr(tractor_module, "_tractor_service", svc)

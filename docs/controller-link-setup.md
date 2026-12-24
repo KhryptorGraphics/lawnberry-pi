@@ -3,17 +3,22 @@
 **Status (2026-12-07): running on the bench between the Pi 5 and the Libre Alta, over the direct
 Ethernet link.** The Pi side lives in the backend
 (`backend/src/services/controller_link_service.py`). The Alta side is the standalone program in
-`controller_agent/`, installed on the Alta as `lawnberry-controller-agent.service`. Both are
-**observe-only**: they exchange a heartbeat, classify the peer, run the failover state machine and
-report it. Neither stops the engine, opens a PTO contact, moves a servo or drives a relay. The
-bench measurements are in `plan/2026-12-04-completion/RESULTS.md`, section "WP3".
+`controller_agent/`, installed on the Alta as `lawnberry-controller-agent.service`. Both exchange a
+heartbeat, classify the peer, run the failover state machine and report it. What a lost peer does:
+
+- **The Pi stops the mower** (owner ruling R36, `interlocks.stop_on_peer_loss` in
+  `config/tractor.yaml`; [`tractor-platform.md`](tractor-platform.md), "Losing the second
+  controller"). Without this link configured the mower platform does not enable.
+- **The Alta only reports.** It has no outputs.
+
+The bench measurements are in `plan/2026-12-04-completion/RESULTS.md`, section "WP3".
 
 ## What the link is
 
 | Item | Value | Source |
 | --- | --- | --- |
 | Heartbeat period | 200 ms each way | failover design, line 98 |
-| Peer lost | three missed, 600 ms | failover design, line 100 |
+| Peer lost | three missed, 600 ms; both programs look at that moment, not at their next send | failover design, line 100; owner ruling R25 allows 700 ms |
 | Peer shown "late" | 400 ms (display only, not in the design) | `controller_peer.py` lines 34-36 |
 | Packet | 52 bytes: 20-byte body + HMAC-SHA256 | `plan/2026-11-22-alignment/05-controller-api.md` |
 | Freshness | the receiver's own monotonic clock; no timestamp is sent | failover design, line 99 |
@@ -72,9 +77,9 @@ mower's link.
 
 ## Still for the owner to decide
 
-**Whether peer loss should act at all** (stop the engine, open the PTO permission). That needs
-the open electrical decisions in `docs/tractor-platform.md` "Open decisions" items 2, 3, 5, 6
-and 8. Until then both sides only report.
+**What the Alta switches when it loses the Pi** (stop the engine, open the PTO permission). That
+needs the open electrical decisions in `docs/tractor-platform.md` "Open decisions" items 2, 3, 6 and
+8. Until then the Alta only reports.
 
 ## The shared key
 
@@ -284,12 +289,15 @@ which the Pi stamps within 10 ms of the wire); then it shows `peer.status: lost`
 `ok`, **the latch stays**, and the restarted agent latches too (`peer_reported_fault`), because
 the Pi tells it so. A recovered link never re-arms anything (failover design, line 112).
 
+A restart that is over within the 600 ms (`sudo systemctl restart lawnberry-controller-agent` can be)
+counts as a loss too: the new session gives it away, and the Pi latches `peer_session_changed`.
+
 The same happens the other way round. A restart of the Pi's backend (a deploy, a crash,
 `sudo systemctl restart lawnberry-backend`) silences the Pi's heartbeat until the backend is up
-again, so the Alta latches `peer_timeout` 600 ms in. The backend comes back with the latch it had
-stored (or disarmed, if it had none), hears the Alta report its fault, and latches
-(`peer_reported_fault`). **After every restart of the backend with the Alta attached, re-arm both
-sides.**
+again, so the Alta latches (`peer_timeout`, or `peer_session_changed` if it was that quick). The
+backend comes back with the latch it had stored (or disarmed, if it had none), hears the Alta report
+its fault, and latches (`peer_reported_fault`). **After every restart of the backend with the Alta
+attached, re-arm both sides.**
 
 Each controller clears only its own latch, and refuses while it cannot hear the other:
 
@@ -308,7 +316,9 @@ Each controller clears only its own latch, and refuses while it cannot hear the 
   It prints `rearmed: ...`, `not_latched: ...` or `refused: ...` (for example "the peer is still
   lost"), and exits 0, 0 or 1. The running agent makes the decision, not the command.
 
-Do both. Either order works.
+Do both. Either order works. The Pi refuses to authorise the mower until its own side is re-armed; a
+re-arm authorises nothing by itself. The Pi does not wait for the Alta's re-arm, but until then the
+Alta cannot report a new fault.
 
 **The latch survives a restart, and a restart never clears it.** Each program writes its latch
 when it is set and when it is re-armed: the Pi in its database (`system_config` row 3 of
@@ -326,14 +336,16 @@ When the agent latches it writes five `would_do` log lines and lists them in `--
 throttle idle, steering neutral (reported as `NEUTRAL_NOT_COMMANDABLE`). That is the documented
 response (failover design, lines 121-123). None of it is carried out.
 
-## What remains observe-only, and why
+## What only reports, and why
 
-- **No output exists on either controller for a peer fault.** The agent has no GPIO, I2C, relay or
-  PCA9685 code. The one place to add outputs later is `controller_agent/outputs.py`
-  (`fault_response`).
-- Blocked by `docs/tractor-platform.md` "Open decisions": the engine-kill contact form (2), the
-  relay coil supply (3), the relay GPIO pins (5), the Alta's I2C bus and address (6), a PTO
-  contact for each controller (8).
+- **The Pi, while the mower platform is not enabled.** `authority` reads `observe`, and the first item
+  of `failover.needed_to_act` says why. With the platform enabled it reads `stop`, and
+  `failover.action_taken` says whether the stop was confirmed.
+- **The Alta, always.** The agent has no GPIO, I2C, relay or PCA9685 code. The one place to add
+  outputs later is `controller_agent/outputs.py` (`fault_response`).
+- The Alta's outputs are blocked by `docs/tractor-platform.md` "Open decisions": the engine-kill
+  contact form (2), the relay coil supply (3), the Alta's I2C bus and address (6), a PTO contact for
+  each controller (8). Its relay pins are not decided either.
 - **The agent keeps its latch where a restart cannot remove it.** `fault-latch.json` is in the
   unit's `StateDirectory=` (`/var/lib/lawnberry-controller-agent`), not in its
   `RuntimeDirectory=` (`/run/lawnberry-controller-agent`), which systemd empties on every stop,
@@ -345,6 +357,6 @@ response (failover design, lines 121-123). None of it is carried out.
 - A controller that has never heard its peer stays `boot_disarmed` and does not latch. The design
   pseudocode (failover design, line 139) would latch there; both programs follow the Pi-side
   behaviour.
-- The 600 ms is the design's first candidate (failover design, line 100). The bench measured how
-  soon the Pi reports the stopped agent lost; there is no stopping time to measure while nothing
-  acts.
+- The 600 ms is the design's first candidate (failover design, line 100). Over loopback:
+  200 cable pulls while mowing were detected within 602 ms on the Pi and 600 ms on the Alta, and
+  the Pi's outputs were safe within 604 ms. The stopping time on the mower is not measured.

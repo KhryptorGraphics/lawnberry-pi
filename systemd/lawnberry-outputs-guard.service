@@ -1,0 +1,52 @@
+[Unit]
+Description=LawnBerry outputs guard: safe levers, throttle and relays when the backend hangs
+# Stopped, started and restarted with the backend, so both always run the same code. The backend
+# is ordered after this one: it starts later and stops first.
+PartOf=lawnberry-backend.service
+
+[Service]
+# backend/src/cli/outputs_guard.py says what it does and why the backend's own WatchdogSec cannot
+# do it. It opens neither the I2C bus nor a GPIO until it has to write the safe outputs of a
+# backend that told it which they are; with the tractor platform disabled no backend ever does.
+Type=notify
+NotifyAccess=main
+User=@LB_USER@
+Group=@LB_GROUP@
+Environment=PYTHONPATH=@LB_ROOT@
+Environment=PYTHONUNBUFFERED=1
+Environment=SIM_MODE=0
+# LAWNBERRY_GPIOCHIP, when the backend has one, is needed here too.
+EnvironmentFile=-@LB_ROOT@/.env
+ExecStart=@LB_ROOT@/.venv/bin/python -m backend.src.cli.outputs_guard
+RuntimeDirectory=lawnberry-outputs-guard
+# lgpio puts its notification FIFO into the current directory.
+WorkingDirectory=%t/lawnberry-outputs-guard
+
+# Load on the Pi must not delay it: ahead of everything else for the CPU, last to be killed when
+# memory runs out, and locked in memory (the swap file is on the SD card).
+Nice=-15
+OOMScoreAdjust=-900
+LimitMEMLOCK=infinity
+
+# The backend refuses to authorise without it and stops the mower when it is lost, so a guard that
+# crashed or hangs is started again soon.
+Restart=always
+RestartSec=1
+WatchdogSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+UMask=077
+SupplementaryGroups=gpio i2c
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lawnberry-outputs-guard
+
+[Install]
+WantedBy=multi-user.target

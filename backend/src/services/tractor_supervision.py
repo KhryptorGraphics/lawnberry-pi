@@ -4,7 +4,8 @@ The watchdog's ``actuation`` heartbeat must be evidence about the actuation path
 loop that turns. ``supervise_once`` runs every ``actuation_supervision.interval_ms``
 (``config/tractor.yaml``) and fires the heartbeat only when:
 
-- no actuator fault is outstanding (servo bus present, no failed PCA9685 write);
+- no actuator fault is outstanding (servo bus present, no failed PCA9685 write, every relay pin
+  reads back as last written);
 - an armed command hold has a running deadman that is not overdue;
 - every output a stop wrote was confirmed safe, and a latched E-stop really is at the safe
   state (levers neutral, throttle idle, blade off);
@@ -68,7 +69,8 @@ class TractorSupervisionMixin:
             return self._supervision_fault
         if self.supervision_required and not self.supervising:
             return NOT_RUNNING
-        return None
+        # A lost guard stops the mower from the beat (core/service_manager.py), not from here.
+        return self._guard_refusal() if self._guard_refusal is not None else None
 
     def attach_heartbeat(self, beat: Callable[[], None] | None) -> None:
         """Set the callback a clean ``supervise_once`` fires (``None`` detaches)."""
@@ -133,6 +135,9 @@ class TractorSupervisionMixin:
         )
 
     def _hardware_fault(self) -> str | None:
+        relays = self.check_relays()
+        if relays:
+            return relays
         if self.i2c_fault:
             return f"servo bus fault: {self.i2c_fault}"
         faults = self._pca9685.write_faults
@@ -143,7 +148,8 @@ class TractorSupervisionMixin:
 
     def _deadman_fault(self) -> str | None:
         """A command hold that nothing is going to expire (the machine would keep driving)."""
-        armed = [d for d in (self._lever_deadline, self._throttle_deadline) if d is not None]
+        holds = (self._lever_deadline, self._throttle_deadline, self._blade_deadline)
+        armed = [d for d in holds if d is not None]
         if not armed:
             return None
         task = self._deadman_task

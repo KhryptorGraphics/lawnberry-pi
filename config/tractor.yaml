@@ -3,8 +3,7 @@
 # The mower's gas engine and hydrostatic transaxles are untouched: two
 # high-torque servos physically push/pull the existing twin drive levers.
 # Positional actuators (left lever, throttle, right lever) are PCA9685 I2C
-# PWM channels (0-indexed). Starter and blade PTO are GPIO relays on the Pi; their
-# pins are NOT ASSIGNED yet (see relays below).
+# PWM channels (0-indexed). The blade PTO and the engine kill are GPIO relays on the Pi.
 # Calibrate the microsecond endpoints on the bench so each actuator hits its
 # real mechanical limits before driving the machine.
 #
@@ -46,6 +45,9 @@ park_drain_s: 2.0
 # A client may ask for its own hold (duration_ms) up to max_hold_ms. The tractor
 # page holds for 2 s and re-sends a held slider every 0.5 s; the navigation loop
 # re-commands at 5 Hz. A closed tab or a dropped link stops the mower within one hold.
+# A blade that a person engaged goes off with them: max_hold_ms after that person's last command.
+# The tractor page keeps it on while it is open, visible and connected. A mission's blade follows
+# the mission.
 command_deadman:
   default_hold_ms: 500
   max_hold_ms: 2000
@@ -55,9 +57,10 @@ command_deadman:
 # back over its own I2C writer: MODE1 (awake, no pending RESTART), PRESCALE and each channel's
 # last written pulse. Only a clean check feeds the watchdog's actuation heartbeat
 # (config/limits.yaml watchdog_timeout_ms, at least 3 intervals); a board that reset, lost its
-# mode or stopped answering trips the watchdog, which latches the E-stop. 20-5000 ms.
+# mode or stopped answering trips the watchdog, which latches the E-stop. The relay pins are read
+# back in the same cycle. 20-5000 ms.
 actuation_supervision:
-  interval_ms: 250
+  interval_ms: 200
 
 actuators:
   # Left drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
@@ -67,13 +70,11 @@ actuators:
   # Right drive lever: bidirectional, -1 (full reverse) .. +1 (full forward), detent-centered.
   right_lever: { channel: 2, us_min: 1000, us_center: 1500, us_max: 2000, bidirectional: true }
 
-# RELAY PINS ARE UNASSIGNED (gpio: null) -- open owner decision, docs/tractor-platform.md
-# "Open decisions". The earlier placeholders were starter GPIO 5 and blade PTO GPIO 26.
-# GPIO 5 is the HaLow card's RESET line on the deployed Pi (the halow-dw overlay also owns
-# GPIO 3 WAKE, 4, 9, 10, 11), and the PTO used to point there: that would have driven the
-# radio's reset. While a pin is null the backend does not enable the platform, and
-# scripts/check_hardware_pin_conflicts.py fails on any pin that spec/hardware.yaml already
-# lists (26 and 20 are registered there, R23).
+# Relay pins (owner ruling R23), driven through lgpio. Outside SIM_MODE a pin that cannot be
+# opened, written or read back is a fault: authorise is refused naming the pin, and a stop that
+# could not write it is not confirmed. While a pin is null the backend does not enable the
+# platform. Never GPIO 5: it is the HaLow card's RESET line (the card also owns GPIO 3, 4, 9, 10
+# and 11). scripts/check_hardware_pin_conflicts.py fails on a pin spec/hardware.yaml already lists.
 relays:
   # There is no starter relay (owner rulings R4/R19): software cannot crank the engine.
   # A person starts it with the key, and the engine mark is inferred from the charging
@@ -96,3 +97,10 @@ interlocks:
   # Reverse Operation System: reverse is defined as BOTH levers pulled back
   # together (a single lever back is a pivot turn) -- no blade in reverse.
   disengage_blade_in_reverse: true
+  # Owner ruling R36: the mower stops when the second controller (the Alta) falls silent for
+  # 600 ms (detected within 0.7 s, ruling R25), restarts or reports a fault. The authorisation is
+  # revoked, the blade and the engine-kill relay drop, levers go to neutral and the throttle to
+  # idle, and authorise stays refused until the Alta is heard again AND a person re-arms on the
+  # Controllers page. Without a configured heartbeat (config/controllers.yaml) the platform does
+  # not enable. A missing key means true.
+  stop_on_peer_loss: true
