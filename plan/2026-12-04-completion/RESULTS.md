@@ -687,3 +687,20 @@ access point and, with the LC29H on jumper A / the USB bridge, the intended RTK 
 - Live netpanel on the Zero (:1337, `/opt/netpanel`) was patched to the same add+flush pattern
   and restarted (backup `rtkbase.py.bak-20261209`); `render_nft` now returns add+flush and no
   `destroy`, so a stream edit through the panel cannot reintroduce the nft 1.0.6 failure.
+
+## v3.1.0-rc1 on the Pi 5 and the Alta, 2026-12-24 02:10 to 02:20 UTC
+
+- Tag `v3.1.0-rc1` = `ad7ce1f3`, the head of #82 (not merged yet), on which all 17 checks passed.
+- Pi 5: from `v3.0.1` with ten files edited by hand (all of it in the tag, or replaced there by a later
+  form). Installed as `docs/runbooks/deploy.md` says, the three units together. `git status` is clean.
+  Backend, outputs guard, camera, web server and panel active, no restart, no warning in the journal.
+  Tilt over the cable at 0.01 s, both eyes of the stereo pair, the Hailo detector `live`, the radio `up`
+  and answered from behind the access point. `/health` went from `critical` to `degraded`; what is left is
+  the power monitor, which the owner switched off.
+- Alta: from the same tag as `docs/runbooks/deploy-alta.md` says. Agent, tilt sender, NPU detector and panel
+  active, no restart; the detector runs at 5 frames/s in 44 ms. The cut line is installed and switched off
+  (`"cutline_model": ""`): its model has not learned this lawn.
+- Seven pages opened in a browser without an error.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The mower platform
+  stays `enabled: false`, so nothing is driven and the guard only waits.
+- Not measured: anything on the mower.
