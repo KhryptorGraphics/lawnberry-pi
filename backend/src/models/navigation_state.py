@@ -114,8 +114,6 @@ class NavigationState(BaseModel):
 
     # Safety and constraints
     safety_boundaries: list[list[Position]] = Field(default_factory=list)  # Polygon boundaries
-    no_go_zones: list[list[Position]] = Field(default_factory=list)  # Exclusion areas
-    home_position: Position | None = None
     docking_position: Position | None = None
 
     # Performance metrics

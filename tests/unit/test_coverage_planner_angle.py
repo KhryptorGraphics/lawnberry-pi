@@ -1,6 +1,6 @@
 """Tests for arbitrary-angle serpentine coverage planning."""
 
-from backend.src.nav.coverage_planner import plan_coverage
+from backend.src.nav.coverage_planner import plan_zones
 
 
 def _rectangle(lat0=0.0, lng0=0.0, width_m=20.0, height_m=10.0):
@@ -14,22 +14,23 @@ def _rectangle(lat0=0.0, lng0=0.0, width_m=20.0, height_m=10.0):
     ]
 
 
-def test_plan_coverage_zero_angle_baseline():
+def test_plan_zones_zero_angle_baseline():
     boundary = _rectangle()
-    path, rows, length = plan_coverage(boundary, spacing_m=1.0, angle_deg=0.0)
-    assert rows > 0
-    assert len(path) > 0
-    assert length > 0
+    plan = plan_zones([("", boundary)], spacing_m=1.0, angle_deg=0.0)
+    assert plan.rows > 0
+    assert len(plan.points) > 0
+    assert plan.length_m > 0
 
 
-def test_plan_coverage_supports_nonzero_angle():
+def test_plan_zones_supports_nonzero_angle():
     boundary = _rectangle()
     # A 90-degree rotation should still produce a real coverage path
     # (previously this returned an empty path).
-    path, rows, length = plan_coverage(boundary, spacing_m=1.0, angle_deg=90.0)
-    assert rows > 0, "Angled coverage produced no rows"
+    plan = plan_zones([("", boundary)], spacing_m=1.0, angle_deg=90.0)
+    path = plan.points
+    assert plan.rows > 0, "Angled coverage produced no rows"
     assert len(path) > 0, "Angled coverage produced no path"
-    assert length > 0
+    assert plan.length_m > 0
 
     # Rotated passes should remain near the field footprint.
     lats = [p[0] for p in path]
@@ -44,8 +45,8 @@ def test_plan_coverage_supports_nonzero_angle():
     assert max(lngs) <= max(b_lngs) + span_lng
 
 
-def test_plan_coverage_arbitrary_angle_runs():
+def test_plan_zones_arbitrary_angle_runs():
     boundary = _rectangle()
-    path, rows, _ = plan_coverage(boundary, spacing_m=1.0, angle_deg=37.0)
-    assert rows > 0
-    assert len(path) > 0
+    plan = plan_zones([("", boundary)], spacing_m=1.0, angle_deg=37.0)
+    assert plan.rows > 0
+    assert len(plan.points) > 0

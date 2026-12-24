@@ -182,6 +182,9 @@ def classify_levers(left: float | None, right: float | None, cfg: HeadingConfig)
 
 
 _SAMPLE_SPACING_S = 1.0  # course/IMU pairs closer than this are one measurement
+_COMPASS_CHECK_DEG = 1.0  # a compass is only checked against a course this certain (1-sigma)
+_COMPASS_LEARN = 0.3  # share of each new check: one a second
+_STEADY_DEG = 3.0  # the IMU's yaw stays inside this on a straight stretch
 
 
 @dataclass
@@ -192,6 +195,14 @@ class _Pt:
     acc: float  # effective 1-sigma horizontal accuracy, metres
     quality: str
     cmd_m: float = 0.0  # distance the levers have commanded since the motion began
+    yaw: float | None = None  # what a north-referenced IMU said at that time
+    rel: float | None = None  # and the IMU's relative yaw
+
+    def turned_from(self, other: _Pt) -> bool:
+        return any(
+            a is not None and b is not None and angle_diff(a, b) > _STEADY_DEG
+            for a, b in ((self.yaw, other.yaw), (self.rel, other.rel))
+        )
 
 
 @dataclass
@@ -220,6 +231,7 @@ class HeadingEstimator:
         self._course_reason = "no GPS track yet"
         # IMU
         self._abs: tuple[float, float] | None = None  # (t, yaw)
+        self._compass_off: float | None = None  # degrees, clockwise positive
         self._rel: tuple[float, float] | None = None  # (t, yaw_relative)
         self._ref: str | None = None
         self._sign = self.cfg.yaw_sign if self.cfg.yaw_sign in (-1, 1) else 0
@@ -321,8 +333,16 @@ class HeadingEstimator:
                 self._seg.clear()  # a position jump, not motion
                 self._origin = (lat, lon)
                 e = n = 0.0
-        self._seg.append(_Pt(t, e, n, acc, rtk_status, self._cmd_m))
+        yaw, rel = (
+            None if said is None or abs(t - said[0]) > cfg.pair_max_dt_s else said[1]
+            for said in (self._abs, self._rel)
+        )
+        self._seg.append(_Pt(t, e, n, acc, rtk_status, self._cmd_m, yaw, rel))
         while self._seg and t - self._seg[0].t > cfg.course_window_s:
+            self._seg.popleft()
+        # The track begins after the last turn the IMU felt. In a bend an antenna that is not
+        # above the turning point does not travel the way the mower faces.
+        while any(p.turned_from(self._seg[-1]) for p in self._seg):
             self._seg.popleft()
         self._fit()
 
@@ -375,6 +395,14 @@ class HeadingEstimator:
         sigma = math.degrees(math.atan2(acc, baseline))
         self._course = _Course(norm360(course), sigma, p1.t, baseline)
         self._course_reason = ""
+        yaws = [p.yaw for p in seg if p.yaw is not None]
+        if len(yaws) == len(seg) and sigma <= _COMPASS_CHECK_DEG:
+            mean, _ = circular_mean(yaws, [1.0] * len(yaws))
+            wrong = wrap180(mean - course)
+            if self._compass_off is None:
+                self._compass_off = wrong
+            else:
+                self._compass_off += _COMPASS_LEARN * (wrong - self._compass_off)
         self._learn(p1.t, self._course.heading, sigma)
 
     # ------------------------------------------------------------------ the IMU
@@ -467,6 +495,14 @@ class HeadingEstimator:
         else:
             course_note = self._course_reason
         return HeadingEstimate(None, None, "none", None, self._reason(fused_note, course_note))
+
+    def compass_error(self) -> float:
+        """How far a north-referenced IMU heading was off the direction of travel on the last
+        straight stretch, clockwise positive; 0 while none was driven.
+
+        A compass on a mower sits beside an engine: nothing else tells that it is wrong.
+        """
+        return self._compass_off or 0.0
 
     def _fused_blocker(self, now: float, max_input_age_s: float) -> str | None:
         """Why the IMU cannot give a heading now: None when it can, "" when it has no yaw."""

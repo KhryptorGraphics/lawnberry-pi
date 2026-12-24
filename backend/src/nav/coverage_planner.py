@@ -1,366 +1,361 @@
-from __future__ import annotations
+"""Coverage path planner for lawn mowing, as the missions and the preview use it.
 
-"""Coverage path planner for lawn mowing: parallel passes joined inside the lawn.
+The planner moves the mower's *position*: the point it turns about, or its GPS antenna while
+the antenna's place on the mower is not measured (``mower_outline``).
 
-Generates parallel scanlines across the boundary polygon (shrunk by the fence inset) and
-subtracts exclusion polygons (grown by it). The passes are driven in serpentine order;
-a join that would leave the mowable region is routed round the obstacle with the blade
-off (``coverage_route.TransitRouter``).
+* Measured: laps along the edges with the outline of the machine just clear of them, then rows
+  that turn on what the laps have cut (``lap_plan``).
+* Not measured: rows only, inside the boundary shrunk by the fence inset and off the exclusion
+  zones grown by it (``fence_limits``), which holds whichever way the mower faces. A pass lies
+  along every level edge, so nothing is left out between the last pass and the edge.
 
-The scanlines are plain interval arithmetic; the inset and the routing use shapely.
+Rows are driven in serpentine order; a join that would leave the allowed ground is routed round
+the obstacle with the blade off (``coverage_route.TransitRouter``).
 """
 
-import importlib.util  # noqa: E402
-import math  # noqa: E402
-from collections.abc import Iterable  # noqa: E402
-from typing import Any  # noqa: E402
+from __future__ import annotations
 
-from .coverage_route import TransitRouter  # noqa: E402
-from .fence_limits import FenceLimits  # noqa: E402
-from .geoutils import haversine_m, point_in_polygon  # noqa: E402
+import importlib.util
+import math
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+from .coverage_route import TransitRouter
+from .fence_limits import COVERAGE_SPEED_MPS, FenceLimits
+from .geoutils import point_in_polygon
+from .lap_plan import LapPlan, Step
+from .mower_outline import MowerOutline
+from .outline_fence import OutlineFence
 
 LatLng = tuple[float, float]
-Interval = tuple[float, float]
-
-
-def _rotate_points(points: Iterable[LatLng], pivot: LatLng, theta_deg: float) -> list[LatLng]:
-    """Rotate lat/lng points about a pivot by theta degrees.
-
-    Uses an equirectangular scaling (longitude scaled by cos(lat)) so the
-    rotation preserves real-world distances for a local area.
-    """
-    lat0, lng0 = pivot
-    coslat = math.cos(math.radians(lat0)) or 1e-9
-    theta = math.radians(theta_deg)
-    cos_t, sin_t = math.cos(theta), math.sin(theta)
-    rotated: list[LatLng] = []
-    for lat, lng in points:
-        x = (lng - lng0) * coslat
-        y = lat - lat0
-        xr = x * cos_t - y * sin_t
-        yr = x * sin_t + y * cos_t
-        rotated.append((lat0 + yr, lng0 + xr / coslat))
-    return rotated
-
-
-def _horizontal_intersections(polygon: Iterable[LatLng], y: float) -> list[float]:
-    """Compute longitudes where a horizontal scanline at latitude y intersects the polygon.
-
-    Uses half-open edge inclusion to avoid double counting at vertices.
-    """
-    pts = list(polygon)
-    n = len(pts)
-    xs: list[float] = []
-    for i in range(n):
-        (y1, x1) = pts[i]
-        (y2, x2) = pts[(i + 1) % n]
-        # Skip horizontal edges
-        if y1 == y2:
-            continue
-        # Check if scanline crosses the edge in half-open sense [min, max)
-        ymin = min(y1, y2)
-        ymax = max(y1, y2)
-        if not (y >= ymin and y < ymax):
-            continue
-        t = (y - y1) / (y2 - y1)
-        x = x1 + t * (x2 - x1)
-        xs.append(x)
-    xs.sort()
-    return xs
-
-
-def _intervals_from_intersections(xs: list[float]) -> list[Interval]:
-    """Pair sorted intersections into inside intervals along scanline."""
-    intervals: list[Interval] = []
-    for i in range(0, len(xs) - 1, 2):
-        a, b = xs[i], xs[i + 1]
-        if b > a:
-            intervals.append((a, b))
-    return intervals
-
-
-def _subtract_intervals(source: list[Interval], holes: list[list[Interval]]) -> list[Interval]:
-    """Subtract hole intervals from source boundary intervals (1D on scanline).
-
-    Args:
-        source: list of non-overlapping [a,b] with a<b
-        holes: list of lists of non-overlapping [a,b] intervals to subtract
-    Returns:
-        list of non-overlapping intervals with holes removed
-    """
-    result = source[:]
-    for hole_list in holes:
-        new_result: list[Interval] = []
-        for a, b in result:
-            cur: list[Interval] = [(a, b)]
-            for h1, h2 in hole_list:
-                tmp: list[Interval] = []
-                for s1, s2 in cur:
-                    # No overlap
-                    if h2 <= s1 or h1 >= s2:
-                        tmp.append((s1, s2))
-                    else:
-                        # Cut out the overlapping part
-                        if h1 > s1:
-                            tmp.append((s1, min(h1, s2)))
-                        if h2 < s2:
-                            tmp.append((max(h2, s1), s2))
-                cur = [(x1, x2) for (x1, x2) in tmp if x2 > x1]
-            new_result.extend(cur)
-        # Normalize/merge adjacent small gaps
-        new_result.sort()
-        merged: list[Interval] = []
-        for seg in new_result:
-            if not merged:
-                merged.append(seg)
-            else:
-                (m1, m2) = merged[-1]
-                if abs(seg[0] - m2) < 1e-12:  # touch
-                    merged[-1] = (m1, seg[1])
-                elif seg[0] > m2:
-                    merged.append(seg)
-        result = merged
-    return result
-
+XY = tuple[float, float]
+Pass = tuple[XY, XY]
 
 _M_PER_DEG = 111_320.0
+# Corners of a shrunk or grown polygon stay square; one sharper than about 84 degrees is cut
+# off, still outside the distance, so a narrow tip does not close off half the lawn.
+_SQUARE = {"join_style": 2, "mitre_limit": 1.5}
+MAX_ROWS = 2000
+# Laps beside the fence are driven slower: the mower needs less room to stop.
+EDGE_SPEED_MPS = 0.24
 
 
 class CoverageError(ValueError):
     """No coverage path can be planned; the message is written for the operator."""
 
 
-def default_edge_inset_m() -> float:
-    """How far passes stay inside the boundary and off every exclusion zone.
+class _Frame:
+    """Metres east and north of a point of the yard."""
 
-    The fence margin in force at coverage speed plus the worst simulated turn overshoot
-    (``nav/fence_limits.py``, ``config/limits.yaml``). Applied here, in the one planner,
-    so the coverage preview shows the path a mission drives.
-    """
-    return FenceLimits.load().coverage_inset_m()
-
-
-def _offset_ring(ring: list[LatLng], by_m: float) -> list[LatLng]:
-    """``ring`` grown (``by_m`` > 0) or shrunk (< 0); ``[]`` when nothing is left.
-
-    A ring that splits when shrunk keeps its largest piece.
-    """
-    from shapely.geometry import Polygon  # type: ignore
-
-    lat0, lon0 = ring[0]
-    kx = _M_PER_DEG * math.cos(math.radians(lat0))
-    poly = Polygon([((lon - lon0) * kx, (lat - lat0) * _M_PER_DEG) for lat, lon in ring])
-    poly = poly.buffer(0).buffer(by_m, join_style=2)
-    if poly.is_empty:
-        return []
-    if poly.geom_type == "MultiPolygon":
-        poly = max(poly.geoms, key=lambda g: g.area)
-    return [(lat0 + y / _M_PER_DEG, lon0 + x / kx) for x, y in poly.exterior.coords]
-
-
-def _scan_rows(
-    boundary: list[LatLng], holes: list[list[LatLng]], spacing_m: float, max_rows: int
-) -> tuple[list[tuple[LatLng, LatLng]], int]:
-    """East-west passes across ``boundary`` less ``holes``, in serpentine order.
-
-    Returns (passes as (start, end), rows scanned).
-    """
-    ys = [p[0] for p in boundary]
-    y_min, y_max = min(ys), max(ys)
-    dy = (spacing_m if spacing_m > 0 else 0.6) / _M_PER_DEG
-    segments: list[tuple[LatLng, LatLng]] = []
-    row_idx = 0
-    y = y_min
-    while y <= y_max + 1e-12 and row_idx < max_rows:
-        intervals = _intervals_from_intersections(_horizontal_intersections(boundary, y))
-        if holes:
-            intervals = _subtract_intervals(
-                intervals,
-                [_intervals_from_intersections(_horizontal_intersections(h, y)) for h in holes],
-            )
-        if row_idx % 2 == 0:  # left -> right
-            segments.extend(((y, xa), (y, xb)) for xa, xb in intervals)
-        else:  # right -> left
-            segments.extend(((y, xb), (y, xa)) for xa, xb in reversed(intervals))
-        row_idx += 1
-        y += dy
-    return segments, row_idx
-
-
-def _zone_passes(
-    ring: list[LatLng],
-    exclusions: list[list[LatLng]],
-    spacing_m: float,
-    angle_deg: float,
-    max_rows: int,
-    inset_m: float,
-) -> tuple[list[tuple[LatLng, LatLng]], int]:
-    """The passes of one zone, ``inset_m`` inside it and off every exclusion zone."""
-    holes = exclusions
-    if inset_m > 0:
-        ring = _offset_ring(ring, -inset_m)
-        if len(ring) < 3:
-            return [], 0  # narrower than twice the inset: nothing to mow safely
-        holes = [g for p in exclusions if len(g := _offset_ring(p, inset_m)) >= 3]
-    if abs(angle_deg) <= 1e-6:
-        return _scan_rows(ring, holes, spacing_m, max_rows)
-    # Rotate the field so passes run east-west, plan, then rotate back.
-    pivot = (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
-    segments, rows = _scan_rows(
-        _rotate_points(ring, pivot, -angle_deg),
-        [_rotate_points(h, pivot, -angle_deg) for h in holes],
-        spacing_m,
-        max_rows,
-    )
-    back = _rotate_points([pt for seg in segments for pt in seg], pivot, angle_deg)
-    return list(zip(back[0::2], back[1::2], strict=True)), rows
-
-
-class _Transits:
-    """Joins between passes inside the mowable region, in (lat, lng)."""
-
-    def __init__(
-        self,
-        yard: list[list[LatLng]],
-        exclusions: list[list[LatLng]],
-        inset_m: float,
-        corner_clearance_m: float,
-    ) -> None:
-        from shapely.geometry import Polygon  # type: ignore
-        from shapely.ops import unary_union  # type: ignore
-
-        self._lat0, self._lon0 = yard[0][0]
+    def __init__(self, origin: LatLng) -> None:
+        self._lat0, self._lon0 = origin
         self._kx = _M_PER_DEG * math.cos(math.radians(self._lat0))
 
-        def poly(ring: list[LatLng]):
-            return Polygon([self._xy(p) for p in ring]).buffer(0)
+    def polygon(self, ring: list[LatLng]) -> Any:
+        from shapely.geometry import Polygon  # type: ignore
 
-        region = unary_union([poly(r) for r in yard])
-        holes = [poly(h) for h in exclusions]
-        if inset_m > 0:
-            region = region.buffer(-inset_m, join_style=2)
-            holes = [h.buffer(inset_m, join_style=2) for h in holes]
-        if holes:
-            region = region.difference(unary_union(holes))
-        self._router = TransitRouter(region, corner_clearance_m)
+        points = [
+            ((lon - self._lon0) * self._kx, (lat - self._lat0) * _M_PER_DEG) for lat, lon in ring
+        ]
+        return Polygon(points).buffer(0)
 
-    def _xy(self, p: LatLng) -> tuple[float, float]:
-        return ((p[1] - self._lon0) * self._kx, (p[0] - self._lat0) * _M_PER_DEG)
+    def latlng(self, p: XY) -> LatLng:
+        return self._lat0 + p[1] / _M_PER_DEG, self._lon0 + p[0] / self._kx
 
-    def route(self, a: LatLng, b: LatLng) -> list[LatLng] | None:
-        """Turn points between ``a`` and ``b``: [] for a straight join, None for no route."""
-        via = self._router.route(self._xy(a), self._xy(b))
-        if via is None:
-            return None
-        return [(self._lat0 + y / _M_PER_DEG, self._lon0 + x / self._kx) for x, y in via]
+
+def _parts(region: Any) -> list[Any]:
+    """The separate polygons of a region, south to north."""
+    parts = [
+        g for g in getattr(region, "geoms", [region]) if g.geom_type == "Polygon" and g.area > 1e-6
+    ]
+    return sorted(parts, key=lambda g: g.bounds[1::-1])
+
+
+def _row_heights(part: Any, spacing_m: float) -> list[float]:
+    """One height along every level edge of ``part``, and evenly spaced ones between them,
+    never more than ``spacing_m`` apart."""
+    _, low, _, high = part.bounds
+    level = {low, high}
+    for ring in (part.exterior, *part.interiors):
+        points = list(ring.coords)
+        for (_, y0), (_, y1) in zip(points, points[1:], strict=False):
+            if abs(y0 - y1) < 1e-3:
+                level.add(y0)
+    heights = [low]
+    for y in sorted(level)[1:]:
+        below = heights[-1]
+        gap = y - below
+        if gap < 1e-3:
+            continue
+        steps = max(1, math.ceil(gap / spacing_m - 1e-9))
+        heights.extend(below + gap * i / steps for i in range(1, steps + 1))
+    return heights
+
+
+def _spans(part: Any, y: float) -> list[tuple[float, float]]:
+    """Where the height ``y`` lies inside ``part``: (from, to), west to east."""
+    from shapely.geometry import LineString  # type: ignore
+
+    west, south, east, north = part.bounds
+    y = min(max(y, south + 1e-6), north - 1e-6)  # on the edge itself rounding decides
+    cut = part.intersection(LineString([(west - 1.0, y), (east + 1.0, y)]))
+    lines = [g for g in getattr(cut, "geoms", [cut]) if g.geom_type == "LineString"]
+    spans: list[tuple[float, float]] = []
+    for a, b in sorted((g.bounds[0], g.bounds[2]) for g in lines if not g.is_empty):
+        if spans and a - spans[-1][1] < 1e-6:  # split where the line touches a corner
+            spans[-1] = (spans[-1][0], max(b, spans[-1][1]))
+        else:
+            spans.append((a, b))
+    return [(a, b) for a, b in spans if b - a > 1e-3]
+
+
+def zone_passes(
+    region: Any, spacing_m: float, angle_deg: float, max_rows: int
+) -> tuple[list[Pass], int]:
+    """(passes across ``region`` in serpentine order, rows)."""
+    from shapely.affinity import rotate  # type: ignore
+    from shapely.geometry import MultiPoint  # type: ignore
+
+    if region.is_empty:
+        return [], 0
+    # The field is turned so that the passes run east-west, and the passes are turned back.
+    pivot = region.centroid
+    turned = rotate(region, -angle_deg, origin=pivot) if abs(angle_deg) > 1e-6 else region
+    passes: list[Pass] = []
+    rows = 0
+    for part in _parts(turned):
+        heights = _row_heights(part, spacing_m)
+        if rows + len(heights) > max_rows:
+            raise CoverageError(
+                f"This needs more than {max_rows} passes. Use a larger spacing, or draw smaller "
+                "mowing zones and mow them one after the other."
+            )
+        for i, y in enumerate(heights):
+            spans = _spans(part, y)
+            if i % 2 == 0:
+                passes.extend(((a, y), (b, y)) for a, b in spans)
+            else:
+                passes.extend(((b, y), (a, y)) for a, b in reversed(spans))
+        rows += len(heights)
+    if turned is not region and passes:
+        back = rotate(MultiPoint([p for leg in passes for p in leg]), angle_deg, origin=pivot)
+        points = [(p.x, p.y) for p in back.geoms]
+        passes = list(zip(points[0::2], points[1::2], strict=True))
+    return passes, rows
+
+
+class PlanPoint(NamedTuple):
+    lat: float
+    lng: float
+    mow: bool  # the blade is on for the leg that ENDS here
+    slow: bool = False  # a lap beside the fence, driven at the edge speed
+
+
+@dataclass(frozen=True)
+class CoveragePlan:
+    """A path and what comes of it. ``mowable_m2``: the zones less the exclusion zones and the
+    margin the mower's outline keeps (R27 is about this area); ``cut_m2``: what the deck
+    covers of it; ``lost``: zones, or parts of them, with no way for the mower to them."""
+
+    points: list[PlanPoint]
+    rows: int
+    length_m: float  # driven with the blade on
+    mowable_m2: float
+    cut_m2: float
+    lost: list[str]
+    antenna_measured: bool
+    clearance_m: float
+
+    @property
+    def share(self) -> float:
+        return self.cut_m2 / self.mowable_m2 if self.mowable_m2 > 0.0 else 0.0
+
+    def summary(self) -> str:
+        """What the operator gets, in one or a few sentences."""
+        said = (
+            f"This mows {100.0 * self.share:.0f} % of the mowable area ({self.cut_m2:.0f} of "
+            f"{self.mowable_m2:.0f} m2; {self.clearance_m:g} m along every edge does not count). "
+            "The rest is a strip along the edges and the corners, which the mower cannot reach "
+            "without a part of it coming too close."
+        )
+        if self.lost:
+            said += (
+                f" There is no way for the mower to {' and '.join(self.lost)}: the way there is "
+                "too narrow, or there is none. Mow it as a separate job."
+            )
+        if not self.antenna_measured:
+            said += (
+                " Much more is possible once the antenna's place on the mower is measured "
+                "(antenna_ahead_m and antenna_right_m in config/limits.yaml)."
+            )
+        return said
+
+
+def _too_narrow(name: str, inset_m: float, zone_inset_m: float, outline: MowerOutline) -> str:
+    unmeasured = (
+        ""
+        if outline.measured
+        else " This distance is large because the antenna's place on the mower is not measured yet "
+        "(antenna_ahead_m and antenna_right_m in config/limits.yaml)."
+    )
+    return (
+        f"Zone {name!r} is too narrow to mow: to turn, the mower stays {inset_m:.2f} m inside the "
+        "boundary and off every exclusion zone, so that no part of it crosses them, and "
+        f"nothing is left. A lawn needs to be more than {2 * inset_m:.1f} m wide, and a mowing "
+        f"zone inside it more than {2 * zone_inset_m:.1f} m.{unmeasured}"
+    )
 
 
 def plan_zones(
     zones: list[tuple[str, list[LatLng]]],
     exclusion_polys: list[list[LatLng]] | None = None,
-    spacing_m: float = 0.6,
+    spacing_m: float | None = None,
     angle_deg: float = 0.0,
-    max_rows: int = 2000,
+    max_rows: int = MAX_ROWS,
     edge_inset_m: float | None = None,
     yard: list[list[LatLng]] | None = None,
-) -> tuple[list[tuple[float, float, bool]], int, float]:
-    """One coverage path over ``zones`` ((zone id, boundary ring), mowed in that order).
+    speed_mps: float = COVERAGE_SPEED_MPS,
+) -> CoveragePlan:
+    """One coverage path over ``zones`` ((name, ring), mowed in that order).
 
-    Returns (points as (lat, lng, mow), rows, mowed length in m). ``mow`` says whether
-    the blade is on for the leg that ENDS at the point: on along a pass and for the short
-    step to the next pass, off for the leg to the first point and for every transit (a
-    join longer than two spacings, or one that had to be routed round something).
+    With the antenna measured: laps along the edges, then rows (``lap_plan``). Not measured (or
+    turning in arcs), or with ``edge_inset_m`` given: rows only, that far inside the yard and
+    off every exclusion zone (default: ``FenceLimits.coverage_inset_m`` at ``speed_mps``).
 
-    Passes stay ``edge_inset_m`` (default: ``default_edge_inset_m``) inside their zone and
-    off every exclusion zone. Joins that would leave that region are routed inside it;
-    ``yard`` lists every boundary ring a transit may use (default: the zones themselves).
-    Raises ``CoverageError`` naming the zone when a zone is too narrow to hold a pass or a
-    pass cannot be reached.
+    ``yard`` lists every boundary ring (default: the zones themselves). What is cut stays
+    inside the zones. The blade is on along a pass and for a short step to the next one, off
+    for the way to the first pass and for every transit round something. ``spacing_m``: the
+    largest distance between passes (default: ``MowerOutline.pass_spacing_m``).
+
+    Ground the mower cannot get to is left out and named in the plan. Raises ``CoverageError``
+    when nothing at all can be mowed, or when more than ``max_rows`` rows would be needed.
     """
+    from shapely.ops import unary_union  # type: ignore
+
     limits = FenceLimits.load()
-    inset = limits.coverage_inset_m() if edge_inset_m is None else max(0.0, float(edge_inset_m))
-    exclusions = [list(p) for p in exclusion_polys or [] if len(p) >= 3]
-    # The mower turns one arrival radius short of a waypoint: transit corners keep that clear.
-    transits = _Transits(
-        [list(r) for r in yard or [r for _, r in zones]],
-        exclusions,
-        inset,
-        limits.arrival_radius_m,
+    outline = limits.outline
+    spacing = max(spacing_m or outline.pass_spacing_m, 0.1)
+    rings = [list(r) for r in yard or [r for _, r in zones]]
+    frame = _Frame(rings[0][0])
+    whole = unary_union([frame.polygon(r) for r in rings])
+    beds = [frame.polygon(p) for p in exclusion_polys or [] if len(p) >= 3]
+    areas = [(name, frame.polygon(ring)) for name, ring in zones]
+    south, north = whole.bounds[1::2]
+    if (north - south) / spacing > max_rows:
+        raise CoverageError(
+            f"This needs more than {max_rows} passes. Use a larger spacing, or draw smaller "
+            "mowing zones and mow them one after the other."
+        )
+    if limits.follows_line and edge_inset_m is None:
+        fence = OutlineFence(whole, beds, limits)
+        edge_speed = min(speed_mps, EDGE_SPEED_MPS)
+        done = LapPlan(fence, areas, spacing, angle_deg, speed_mps, edge_speed)
+        inset, steps, rows, lost, cut = (
+            done.turn_keep_m,
+            done.steps,
+            done.rows,
+            done.lost,
+            done.cut,
+        )
+    else:
+        inset = limits.coverage_inset_m(speed_mps) if edge_inset_m is None else edge_inset_m
+        inset = max(0.0, float(inset))
+        steps, rows, lost, cut = _plain_rows(
+            whole, beds, areas, inset, spacing, angle_deg, max_rows, limits
+        )
+    if not any(step.mow for step in steps):
+        zone_inset = min(inset, outline.cutting_width_m / 2.0)
+        raise CoverageError(_too_narrow(zones[0][0], inset, zone_inset, outline))
+    mowable = unary_union([a for _, a in areas]).intersection(whole.buffer(-limits.clearance_m))
+    if beds:
+        mowable = mowable.difference(unary_union(beds).buffer(limits.clearance_m))
+    return CoveragePlan(
+        points=[PlanPoint(*frame.latlng(s.to), s.mow, s.slow) for s in steps],
+        rows=rows,
+        length_m=sum(
+            math.dist(a.to, b.to) for a, b in zip(steps, steps[1:], strict=False) if b.mow
+        ),
+        mowable_m2=mowable.area,
+        cut_m2=mowable.intersection(cut).area,
+        lost=lost,
+        antenna_measured=outline.measured,
+        clearance_m=limits.clearance_m,
     )
-    points: list[tuple[float, float, bool]] = []
-    rows, length_m, reached = 0, 0.0, None
-    for zone_id, ring in zones:
-        passes, zone_rows = _zone_passes(
-            list(ring), exclusions, spacing_m, angle_deg, max_rows, inset
-        )
-        if not passes:
-            raise CoverageError(
-                f"Zone {zone_id!r} is too narrow to mow: passes stay {inset:.2f} m inside "
-                f"the boundary and off every exclusion zone, and nothing is left. It needs "
-                f"to be more than {2 * inset:.1f} m wide."
-            )
-        rows += zone_rows
-        for start, end in passes:
-            if not points:
-                points.append((*start, False))  # the mower's own way to the first pass
-            elif points[-1][:2] != start:
-                last = points[-1][:2]
-                via = transits.route(last, start)
-                if via is None:
-                    where = (
-                        f"Part of zone {zone_id!r} cannot be reached from the rest of it"
-                        if reached == zone_id
-                        else f"Zone {zone_id!r} cannot be reached from zone {reached!r}"
-                    )
-                    raise CoverageError(
-                        f"{where} without leaving the mowing boundary or coming within "
-                        f"{inset:.2f} m of its edge or of an exclusion zone. Mow it as a "
-                        "separate job, or redraw the map so the parts connect."
-                    )
-                step = not via and haversine_m(*last, *start) <= 2.0 * max(spacing_m, 0.1)
-                points.extend((lat, lng, False) for lat, lng in via)
-                points.append((*start, step))
-            points.append((*end, True))
-            length_m += haversine_m(*start, *end)
-            reached = zone_id
-    return points, rows, length_m
 
 
-def plan_coverage(
-    boundary: list[LatLng],
-    exclusion_polys: list[list[LatLng]] | None = None,
-    spacing_m: float = 0.6,
-    angle_deg: float = 0.0,
-    max_rows: int = 2000,
-    edge_inset_m: float | None = None,
-) -> tuple[list[LatLng], int, float]:
-    """Compute a serpentine coverage path across boundary with optional holes.
+def _plain_rows(
+    whole: Any,
+    beds: list[Any],
+    areas: list[tuple[str, Any]],
+    inset: float,
+    spacing: float,
+    angle_deg: float,
+    max_rows: int,
+    limits: FenceLimits,
+) -> tuple[list[Step], int, list[str], Any]:
+    """Rows wherever the mower may be at any heading: (steps, rows, lost, what is cut)."""
+    import shapely  # type: ignore
+    from shapely.geometry import LineString, Point  # type: ignore
+    from shapely.ops import unary_union  # type: ignore
 
-    ``angle_deg`` rotates the pass direction; 0 produces east-west passes.
-    ``edge_inset_m`` keeps the path that far inside the boundary and off the holes
-    (default: ``default_edge_inset_m``). Joins between passes are routed round the holes.
-    Returns (path_points, row_count, length_m); ``([], 0, 0.0)`` when no path can be
-    planned (``plan_zones`` says why).
-    """
-    if not boundary or len(boundary) < 3:
-        return ([], 0, 0.0)
-    try:
-        points, rows, length_m = plan_zones(
-            [("", list(boundary))], exclusion_polys, spacing_m, angle_deg, max_rows, edge_inset_m
-        )
-    except CoverageError:
-        return ([], 0, 0.0)
-    return ([(lat, lng) for lat, lng, _ in points], rows, length_m)
+    cut_m = limits.outline.cutting_width_m
+    allowed = whole.buffer(-inset, **_SQUARE)
+    if beds:
+        allowed = allowed.difference(unary_union(beds).buffer(inset, **_SQUARE))
+    # The mower turns one arrival radius short of a waypoint: transit corners keep that clear.
+    router = TransitRouter(allowed, limits.arrival_radius_m)
+    parts = [part.buffer(0.02) for part in _parts(allowed)]
+    jobs = []
+    length_in = [0.0] * len(parts)
+    for name, area in areas:
+        region = area.buffer(-min(inset, cut_m / 2.0), **_SQUARE).intersection(allowed)
+        passes, _ = zone_passes(region, spacing, angle_deg, max_rows)
+        placed = [
+            (next((i for i, p in enumerate(parts) if p.covers(Point(start))), -1), (start, end))
+            for start, end in passes
+        ]
+        for part, (start, end) in placed:
+            if part >= 0:
+                length_in[part] += math.dist(start, end)
+        jobs.append((name, region.buffer(0.01), placed))
+    # One job stays in one part of the lawn: there is no way from it to another.
+    home = max(range(len(parts)), key=length_in.__getitem__, default=-1)
+
+    steps: list[Step] = []
+    lost: list[str] = []
+    rows = 0
+    for name, inside, placed in jobs:
+        mine = [leg for part, leg in placed if part == home]
+        if len(mine) < len(placed) or not mine:
+            lost.append(f"part of {name}" if mine else name)
+        rows += len({round(start[1], 3) for start, _ in mine}) if angle_deg == 0.0 else len(mine)
+        for start, end in mine:
+            last = steps[-1].to if steps else None
+            if last is None:
+                steps.append(Step(start))
+            elif last != start:
+                via = router.route(last, start) or []
+                step = (
+                    not via
+                    and math.dist(last, start) <= 2.0 * spacing
+                    and inside.covers(LineString([last, start]))
+                )
+                steps += [Step(p) for p in via]
+                steps.append(Step(start, mow=step))
+            steps.append(Step(end, mow=True))
+    cut = shapely.union_all(
+        [
+            LineString([a.to, b.to]).buffer(cut_m / 2.0, cap_style="flat")
+            for a, b in zip(steps, steps[1:], strict=False)
+            if b.mow and a.to != b.to
+        ]
+    )
+    return steps, rows, lost, cut
 
 
 # --- Pattern registry and geometry helpers (read by api/routers/coverage.py) ----------------
-# Additive: nothing above this line reads these names.
 
-# What nav/zone_coverage.py uses for the mission pipeline. zone_coverage imports this module, so
-# it cannot be imported here; tests/unit/test_coverage_preview.py fails if these drift.
-DEFAULT_SWATH_M = 0.6
-DEFAULT_OVERLAP = 0.1
-MAX_ROWS = 2000  # plan_coverage's default max_rows: rows past it are silently not planned
+_NOMINAL = MowerOutline()
 
 
 def _param(name: str, lo: float, hi: float, default: float, unit: str, description: str) -> dict:
@@ -385,9 +380,9 @@ PATTERN_REGISTRY: dict[str, dict[str, Any]] = {
                 "spacing_m",
                 0.1,
                 5.0,
-                round(DEFAULT_SWATH_M * (1.0 - DEFAULT_OVERLAP), 3),
+                round(_NOMINAL.pass_spacing_m, 3),
                 "m",
-                "Distance between passes. When omitted it is swath_m x (1 - overlap).",
+                "Largest distance between passes. When omitted it is swath_m x (1 - overlap).",
             ),
             _param(
                 "angle_deg",
@@ -401,7 +396,7 @@ PATTERN_REGISTRY: dict[str, dict[str, Any]] = {
                 "overlap",
                 0.0,
                 0.5,
-                DEFAULT_OVERLAP,
+                round(_NOMINAL.overlap, 3),
                 "fraction",
                 "Fraction of the swath each pass overlaps the last. Ignored if spacing_m is set.",
             ),
@@ -421,10 +416,13 @@ PATTERN_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 UNSUPPORTED_PARAMETERS: list[dict[str, str]] = [
-    {"name": "headland_passes", "reason": "The planner has no headland pass."},
+    {
+        "name": "headland_passes",
+        "reason": "The planner lays as many laps along the edge as the turns of the rows need.",
+    },
     {
         "name": "turn_radius",
-        "reason": "Passes are straight lines joined by straight moves; turns are not modelled.",
+        "reason": "The mower turns on the spot between rows; the laps bend as tightly as it fits.",
     },
 ]
 
@@ -444,6 +442,18 @@ def pattern_availability(pattern_id: str) -> tuple[bool, str | None]:
     if need and not module_available(need):
         return False, f"The '{need}' package is not installed on this host."
     return True, None
+
+
+def pattern_parameters(pattern_id: str) -> list[dict[str, Any]]:
+    """The parameters of a registry pattern; the one missions use shows the configured defaults."""
+    entry = PATTERN_REGISTRY[pattern_id]
+    outline = MowerOutline.load()
+    configured = (
+        {"spacing_m": round(outline.pass_spacing_m, 3), "overlap": round(outline.overlap, 3)}
+        if entry["used_by_missions"]
+        else {}
+    )
+    return [{**p, "default": configured.get(p["name"], p["default"])} for p in entry["parameters"]]
 
 
 def polygon_area_m2(ring: list[LatLng]) -> float:
