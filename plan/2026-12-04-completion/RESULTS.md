@@ -693,7 +693,9 @@ access point and, with the LC29H on jumper A / the USB bridge, the intended RTK 
 - Tag `v3.1.0-rc1` = `ad7ce1f3`, the head of #82 (not merged yet), on which all 17 checks passed.
 - Pi 5: from `v3.0.1` with ten files edited by hand (all of it in the tag, or replaced there by a later
   form). Installed as `docs/runbooks/deploy.md` says, the three units together. `git status` is clean.
-  Backend, outputs guard, camera, web server and panel active, no restart, no warning in the journal.
+  Backend, outputs guard, camera, web server and panel active, no restart, no warning in the first minutes.
+  After that the new loop watch reported a hold of 169 to 226 ms every four to six minutes: Python's garbage
+  collector, fixed after this tag.
   Tilt over the cable at 0.01 s, both eyes of the stereo pair, the Hailo detector `live`, the radio `up`
   and answered from behind the access point. `/health` went from `critical` to `degraded`; what is left is
   the power monitor, which the owner switched off.

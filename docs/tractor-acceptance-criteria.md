@@ -113,8 +113,8 @@ real units, a few runs under load (`tests/integration/test_backend_unit_outputs.
 
 | From the fault to the safe pulses and relays off | Limit | Longest | Where |
 |---|---|---|---|
-| Backend hung (`SIGSTOP`): noticed 0.4 to 0.5 s after the fault, then killed and written | 700 ms | **559 ms** (median 503) | Pi |
-| Backend killed (`SIGKILL`) | 700 ms | **88 ms** (median 63) | Pi |
+| Backend hung (`SIGSTOP`): noticed 0.4 to 0.5 s after the fault, then killed and written | 700 ms | **554 ms** (median 524) | Pi |
+| Backend killed (`SIGKILL`) | 700 ms | **69 ms** (median 54) | Pi |
 | Outputs guard hung; killed | 700 ms | 569 ms; 71 ms | development machine |
 | Backend and outputs guard hung together | 700 ms | 758 ms: **over the limit**, up to 1.26 s with the levers' travel | development machine |
 | Levers' and throttle's travel after that (R26) | 500 ms | **not measured** | mower |
@@ -124,20 +124,21 @@ a beat (`outputs_guard_timeout_ms`); a beat is due every 100 ms.
 
 | Longest gap between two beats on the Pi, mower authorised and driving | Gap |
 |---|---|
-| 10 minutes idle, 4 Wi-Fi scans among them | 161 ms |
-| 10 minutes with 8101 requests to 84 routes of the API, 3 Wi-Fi scans among them | **329 ms** |
-| Map saved, coverage preview, start of a mission of 400 waypoints | 153 ms (253 ms in six repeats) |
-| Recording and capture; the same with a disk 0.3 s late | 152 ms; 145 ms |
-| First page load of a fresh backend, 60 times | 200 ms |
+| 10 minutes idle | 121 ms |
+| 10 minutes with 10514 requests to 84 routes of the API | 166 ms |
+| Map saved, coverage preview, start of a mission of 400 waypoints | 130 ms |
+| Recording and capture; the same with a disk 0.3 s late | 113 ms; 123 ms |
+| First page load of a fresh backend, 60 times | **186 ms** |
 
-No healthy backend was ended; the smallest margin is 171 ms. The CPU quota is part of the gaps: it
-stopped the simulated backend for 30 % of the time under requests. Three runs of 20 s with requests
-gave 169 to 260 ms with it and 123 to 219 ms with `CPUQuota=200%`. Not in these times: loading the
+No healthy backend was ended; the smallest margin is 314 ms. The CPU quota is part of the gaps: it
+stopped the simulated backend for 2.5 % of the time under requests. Not in these times: loading the
 real `lgpio`, the real I2C bus, and the real cameras and sensors.
 
-All numbers from the Pi are from before the last two changes to the backend: a thread writes
-uvicorn's log lines too, and with the platform enabled the sensors are set up before the watchdog
-starts. Both take work off the event loop. They were tested on the development machine only.
+A run earlier the same day gave 329 ms under requests, with 8101 of them in the ten minutes. Three
+things changed in between: a thread writes uvicorn's log lines too, the sensors are set up before the
+watchdog starts, and Python's garbage collector no longer looks at the loaded libraries. The collector
+alone had stopped the installed backend for 169 to 226 ms every four to six minutes; the tilt stop has
+200 ms.
 
 A log line of the backend's last millisecond before a kill can be missing from the journal (20 of 20
 lost at once, 0 of 20 after 1 ms). The lines `outputs guard:` and `safe outputs:` do not depend on it:

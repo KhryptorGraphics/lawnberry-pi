@@ -160,10 +160,10 @@ scripts/stop_time_bench_on_the_pi.sh                 # about 30 minutes, PI=kp@1
 It runs a simulated backend from a folder under `/tmp`, on a port of its own, and touches no service,
 data or device. "longest gap" is how long the event loop of a healthy backend was held; it must stay
 below `outputs_guard_timeout_ms` (`config/limits.yaml`), or the guard ends healthy backends. "to safe
-outputs" must stay at or below 700 ms. On 2026-12-23 they were 329 ms and 559 ms; repeat the run when
+outputs" must stay at or below 700 ms. On 2026-12-23 they were 166 ms and 554 ms; repeat the run when
 the backend or the system has changed, and write both into the table in
 [`docs/tractor-acceptance-criteria.md`](../tractor-acceptance-criteria.md), section 1. It warms the Pi
-by about 5 C (77.6 C at most): stop it at 80 C.
+by up to 8 C (79 C at most): stop it at 80 C.
 
 - A longest gap above 350 ms: do not enable the platform. Run it again with `--quota none`. If the
   gap is short then, raise `CPUQuota` in `systemd/lawnberry-backend.service`; if not, find what holds

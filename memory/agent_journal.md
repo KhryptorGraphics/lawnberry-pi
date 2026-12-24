@@ -2002,8 +2002,8 @@ a 35 m/s gust, so the mast comes down ahead of high winds.
   scores the ground model when its training ends.
 - **A backend that hangs or dies leaves no output on** (`cli/outputs_guard.py`, `cli/safe_outputs.py`,
   `lawnberry-outputs-guard.service`). On the Pi 5, in simulation with files for the servo board and the relays: safe
-  outputs at most 559 ms after a hang and 88 ms after a kill (limit 700 ms, R25); a healthy event loop was held for
-  329 ms at most (the guard waits 500). Holds found on the real Pi and fixed: the Wi-Fi signal read during a scan, the
+  outputs at most 554 ms after a hang and 69 ms after a kill (limit 700 ms, R25); a healthy event loop was held for
+  186 ms at most (the guard waits 500). Holds found on the real Pi and fixed: the Wi-Fi signal read during a scan, the
   boundary check at a mission start, log lines that waited for the disk, sensor drivers loading after the watchdog had
   started. Open: backend and guard hung together took 758 ms; the levers' travel is not measured.
 - **`v3.1.0-rc1` runs on the Pi 5 and the Alta** (`plan/2026-12-04-completion/RESULTS.md`). Seen there: reloading a page
@@ -2011,5 +2011,7 @@ a 35 m/s gust, so the mast comes down ahead of high winds.
   And the new watch on the event loop reported it standing still for 169 to 226 ms every four to six minutes. That was
   Python's garbage collector looking at all 178,000 objects of the loaded libraries (measured on the Pi: 150 to 171 ms
   for one look). `gc.freeze()` at the end of the start-up leaves them out: 0.9 ms at most. The tilt stop has 200 ms.
+  In the test process one look takes 100 to 500 ms and once failed a test on GitHub; `tests/unit/loop_gap.py` leaves
+  it out too.
 - `scripts/rtk_base_from_rover.py` gives the moved RTK base its position from the rover. Its dry run on the live rover
   refused rightly: the rover's antenna is unplugged.
