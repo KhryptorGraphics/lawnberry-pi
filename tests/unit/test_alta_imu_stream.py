@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import math
 import socket
 
@@ -188,6 +189,47 @@ def test_the_status_carries_the_counters():
     assert status["sent"] == 1 and status["boot_id"] == sender.boot_id
     assert status["peer"] == "10.73.56.1:47801"
     assert status["seq"] == 1
+
+
+class LateLink(FakeSock):
+    """The cable's address appears ``ready_at`` seconds into a clock that only sleeping moves."""
+
+    def __init__(self, monkeypatch, ready_at, error=errno.EADDRNOTAVAIL):
+        super().__init__()
+        self.now, self.ready_at, self.error = 100.0, 100.0 + ready_at, error
+        monkeypatch.setattr(stream.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(stream.time, "sleep", self.sleep)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def bind(self, address):
+        if self.now < self.ready_at:
+            raise OSError(self.error, "bind")
+        super().bind(address)
+
+
+def test_the_sender_waits_for_the_cables_address_after_a_boot(monkeypatch):
+    sock = LateLink(monkeypatch, ready_at=30.0)
+    stream._bind_local(sock, "10.73.56.2")
+    assert sock.address == ("10.73.56.2", 0)
+    assert sock.now == 130.0
+
+
+def test_the_wait_for_the_cable_ends_and_systemd_takes_over(monkeypatch):
+    sock = LateLink(monkeypatch, ready_at=3600.0)
+    with pytest.raises(OSError) as refused:
+        stream._bind_local(sock, "10.73.56.2")
+    assert refused.value.errno == errno.EADDRNOTAVAIL
+    # Under five starts in ten seconds, or systemd gives the unit up (StartLimitBurst).
+    assert 10.0 < sock.now - 100.0 <= stream.LINK_WAIT_S + 1.0
+
+
+def test_any_other_bind_error_is_not_waited_out(monkeypatch):
+    sock = LateLink(monkeypatch, ready_at=3600.0, error=errno.EACCES)
+    with pytest.raises(OSError):
+        stream._bind_local(sock, "10.73.56.2")
+    assert sock.now == 100.0
 
 
 def test_the_sender_binds_the_local_address():

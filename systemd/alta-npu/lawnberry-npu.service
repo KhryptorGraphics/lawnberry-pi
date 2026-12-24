@@ -1,10 +1,12 @@
-# Libre Alta only (see systemd/alta-npu/README.md): the advisory detector on the NPU.
+# Libre Alta only (see systemd/alta-npu/README.md): the advisory detector and the cut-line
+# segmenter on the NPU (docs/npu-detector.md, docs/alta-cutline.md).
 # Python, Mesa's Teflon delegate and tflite-runtime live in a Debian bookworm root
 # (build-rootfs.sh); the package, the models and /etc/lawnberry are bound into it read-only.
-# Type=notify: READY comes after the model is compiled for the NPU (about a minute), and the
-# loop sends WATCHDOG every frame.
+# Type=notify: READY comes after the models are compiled for the NPU (about a minute for the
+# detector; the segmenter's far smaller graph is not measured yet), and the loop sends WATCHDOG
+# every frame.
 [Unit]
-Description=LawnBerry advisory detector on the Alta NPU, streaming to the Pi 5
+Description=LawnBerry advisory detector and cut line on the Alta NPU, streaming to the Pi 5
 Wants=lawnberry-npu-overlay.service network-online.target
 After=lawnberry-npu-overlay.service network-online.target
 
@@ -20,7 +22,7 @@ Environment=PYTHONPATH=/opt/lawnberry PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE
 Environment=MESA_SHADER_CACHE_DISABLE=true
 RootDirectory=/opt/lawnberry-npu/rootfs
 MountAPIVFS=yes
-BindReadOnlyPaths=/opt/lawnberry/alta_npu /opt/lawnberry-npu/models /etc/lawnberry
+BindReadOnlyPaths=/opt/lawnberry/alta_npu /opt/lawnberry/yard_perception /opt/lawnberry-npu/models /etc/lawnberry
 RuntimeDirectory=lawnberry-npu
 RuntimeDirectoryMode=0755
 # Keep the last status.json after a stop or a crash, for whoever looks next.

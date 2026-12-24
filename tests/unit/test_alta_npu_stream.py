@@ -102,6 +102,36 @@ def test_sixteen_detections_fit():
     assert len(stream.unpack(data, KEY).detections) == 16
 
 
+def test_the_list_and_the_model_ride_in_bytes_a_receiver_may_ignore():
+    """Today's Pi checks length, version and MAC, reads flags bit 0 and skips the last field."""
+    said = _pack(detections=[PERSON] * 16, name_list=stream.LIST_COCO, model_id=0x32C4)
+    silent = _pack(detections=[PERSON] * 16)
+
+    assert len(said) == len(silent) == 220  # the largest set fits as before
+    assert said[:4] == silent[:4] and said[4] == 1 and said[5] == 0x01 | 2 << 1
+    assert said[6:26] == silent[6:26] and said[28:-32] == silent[28:-32]
+    assert (said[26:28], silent[26:28]) == (b"\x32\xc4", b"\x00\x00")
+    assert said[-32:] == hmac.new(KEY, said[:-32], hashlib.sha256).digest()
+    back = stream.unpack(said, KEY)
+    assert (back.name_list, back.model_id, back.npu) == (stream.LIST_COCO, 0x32C4, True)
+    assert stream.unpack(silent, KEY).name_list == stream.LIST_UNSAID
+
+
+@pytest.mark.parametrize("damage", [(5, 0x02), (26, 0x01)])
+def test_the_mac_covers_the_list_and_the_model(damage):
+    at, bit = damage
+    data = bytearray(_pack(name_list=stream.LIST_YARD, model_id=0x32C4))
+    data[at] ^= bit
+    with pytest.raises(WireError, match="MAC"):
+        stream.unpack(bytes(data), KEY)
+
+
+@pytest.mark.parametrize("overrides", [{"name_list": 8}, {"model_id": 0x10000}])
+def test_a_list_or_model_the_fields_cannot_hold_is_refused(overrides):
+    with pytest.raises(WireError):
+        _pack(**overrides)
+
+
 def test_the_session_id_is_never_zero():
     assert all(stream.new_boot_id() for _ in range(1000))
 

@@ -4,18 +4,22 @@ Network byte order; 28 + 10 x count + 32 bytes::
 
     4s  magic          b"LBDT"
     B   version        1
-    B   flags          bit 0: the frame ran on the NPU (Teflon delegate); the other bits are 0
+    B   flags          bit 0: the frame ran on the NPU (Teflon delegate); bits 1-3: the name list
+                       the class ids index (LIST_*); the other bits are 0
     H   count          detections that follow, 0 to 16
     I   boot_id        random per process start, never 0
     I   seq            datagrams sent this session mod 2**32; the first one is 1
     Q   frame_mono_ms  the X-Frame-Mono-Ms header of the frame, echoed unchanged
     H   infer_ms       inference time in milliseconds, capped at 65535
-    H   reserved       0
+    H   model_id       the first two bytes of the model file's SHA-256, big-endian
     then, count times:
-      B   class_id     index into the model's label file
+      B   class_id     index into the model's name list
       B   score        percent, 0 to 100
       4H  ymin, xmin, ymax, xmax   0 to 65535 of the frame side
     32s HMAC-SHA256 of every byte before it, key bytes.fromhex(LAWNBERRY_CONTROLLER_LINK_KEY)
+
+Bits 1-3 and model_id were once always 0, and a receiver may still ignore them: the datagram's
+length and every other field are unchanged. List 0 means the sender says neither.
 
 The receiver is backend/src/services/peer_detector_service.py on the Pi. It judges freshness on
 its own clock from the echoed frame time, so no clock of this machine is in the datagram.
@@ -34,12 +38,17 @@ from dataclasses import dataclass
 MAGIC = b"LBDT"
 VERSION = 1
 FLAG_NPU = 0x01
+LIST_SHIFT = 1
+LIST_UNSAID = 0
+LIST_YARD = 1  # yard_perception.classes.NAMES
+LIST_COCO = 2  # yard_perception.classes.COCO_NAMES
+LIST_OTHER = 7  # a list the receiver does not know, or none that fits the model; also the mask
 MAX_DETECTIONS = 16
 BOX_SCALE = 65535
 DETECT_PORT = 47802
 KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
 
-# magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, reserved
+# magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, model_id
 HEADER = struct.Struct("!4sBBHIIQHH")
 # class_id, score, ymin, xmin, ymax, xmax
 DETECTION = struct.Struct("!BB4H")
@@ -65,6 +74,8 @@ class Datagram:
     frame_mono_ms: int
     infer_ms: int
     detections: tuple[WireDetection, ...]
+    name_list: int = LIST_UNSAID
+    model_id: int = 0
 
 
 def datagram_length(count: int) -> int:
@@ -85,6 +96,8 @@ def pack(
     infer_ms: int,
     npu: bool,
     detections: Sequence[WireDetection],
+    name_list: int = LIST_UNSAID,
+    model_id: int = 0,
 ) -> bytes:
     """The datagram for one frame. Raises WireError for a value the format cannot carry."""
     if len(detections) > MAX_DETECTIONS:
@@ -93,17 +106,19 @@ def pack(
     _check("seq", seq, 0xFFFFFFFF)
     _check("frame_mono_ms", frame_mono_ms, 0xFFFFFFFFFFFFFFFF, 1)
     _check("infer_ms", infer_ms, 0xFFFF)
+    _check("name_list", name_list, LIST_OTHER)
+    _check("model_id", model_id, 0xFFFF)
     body = bytearray(
         HEADER.pack(
             MAGIC,
             VERSION,
-            FLAG_NPU if npu else 0,
+            (FLAG_NPU if npu else 0) | name_list << LIST_SHIFT,
             len(detections),
             boot_id,
             seq,
             frame_mono_ms,
             infer_ms,
-            0,
+            model_id,
         )
     )
     for det in detections:
@@ -121,7 +136,7 @@ def unpack(data: bytes, key: bytes) -> Datagram:
     """Read a datagram back, checking everything the Pi checks except the session rules."""
     if len(data) < HEADER.size + MAC_LEN:
         raise WireError(f"{len(data)} bytes, shorter than an empty datagram")
-    magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, reserved = (
+    magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, model_id = (
         HEADER.unpack_from(data)
     )
     if magic != MAGIC or version != VERSION:
@@ -133,13 +148,22 @@ def unpack(data: bytes, key: bytes) -> Datagram:
     signed, mac = data[:-MAC_LEN], data[-MAC_LEN:]
     if not hmac.compare_digest(mac, hmac.new(key, signed, hashlib.sha256).digest()):
         raise WireError("the MAC does not match")
-    if flags & ~FLAG_NPU or reserved:
+    if flags & ~(FLAG_NPU | LIST_OTHER << LIST_SHIFT):
         raise WireError("reserved bits are set")
     detections = tuple(
         WireDetection(class_id, score, (ymin, xmin, ymax, xmax))
         for class_id, score, ymin, xmin, ymax, xmax in DETECTION.iter_unpack(signed[HEADER.size :])
     )
-    return Datagram(bool(flags & FLAG_NPU), boot_id, seq, frame_mono_ms, infer_ms, detections)
+    return Datagram(
+        bool(flags & FLAG_NPU),
+        boot_id,
+        seq,
+        frame_mono_ms,
+        infer_ms,
+        detections,
+        name_list=flags >> LIST_SHIFT & LIST_OTHER,
+        model_id=model_id,
+    )
 
 
 def new_boot_id() -> int:

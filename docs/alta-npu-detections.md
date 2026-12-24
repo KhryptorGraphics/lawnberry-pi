@@ -4,9 +4,23 @@ The Pi 5's half of the Alta's object detector (plan WP4, item 4): the camera fra
 analyses, the receiver for the detections it sends back, and where the operator sees them. The
 Alta's half is `alta_npu/` (the detector process and its LBDT v1 sender, PR #36). It runs
 `ssdlite_mobiledet_coco_qat_postprocess.tflite` through Mesa's Teflon delegate on the NPU, 27-32 ms
-per inference as measured on the Alta on 2026-12-07. A `class_id` is a line number of that
-model's `coco_labels.txt` (one label per line, 90 lines, unused ids read `n/a`); the Pi reports
-the id only and holds no label table.
+per inference as measured on the Alta on 2026-12-07. A `class_id` is an index into the model's
+list of names; the datagram says which list that is, and only from that list does the Pi name
+the box ([Names](#names)).
+
+**The model changed on 2026-12-10.** `alta_npu/config.py` and `systemd/alta-npu/npu.json` now
+default to the yard detector (`/opt/lawnberry-npu/models/yard_yolo26s.tflite` with
+`yard_classes.txt`, the classes of `workshop/classes.py` in order), and `alta_npu/detector.py`
+recognises it by its six `one2one` head tensors and decodes them with
+`yard_perception/yolo26.py` - the same decoder the Thor uses. The COCO SSDLite model is still
+supported (the postprocess branch runs when the six heads are absent). **Until the yard model
+file is copied to the Alta the detector reports "no detector" with the file's own error**: that is
+the honest state of a default pointing at a model that has not been deployed, and it is visible in
+`GET /api/v2/ai/detectors`. Deploy it with the steps in the plan, or point `model`/`labels` back
+at the COCO files.
+
+The same Alta process also segments each frame into cut grass, uncut grass and not grass and
+sends that grid on its own port, 47803 (LBCL v1): `docs/alta-cutline.md`.
 
 **Advisory only: nothing in `backend/src/safety/obstacle_stop.py`, `backend/src/services/tractor_gates.py`
 or the navigation code reads these detections.** They are shown to the operator and nothing else;
@@ -28,10 +42,11 @@ backend PeerDetectorService <--UDP 10.73.56.2 -> 10.73.56.1:47802, LBDT v1, HMAC
 |---|---|
 | Body | The camera service's latest frame (IPC `get_frame`), stretched to `size` x `size` and re-encoded as JPEG at quality 70. Stretched, not letterboxed: a box given as fractions of the square is the same fractions of the full camera frame. |
 | `size` | Clamped to 64..1280; default 320 (the Alta model's input). |
-| `X-Frame-Mono-Ms` | This host's `time.monotonic()` in whole milliseconds when the frame was fetched from the camera service. The Alta echoes it in its datagram, so the Pi ages the detections on its own clock: no clock synchronisation between the boards is needed. |
+| `X-Frame-Mono-Ms` | This host's `time.monotonic()` in whole milliseconds when the frame was captured. The Alta echoes it in its datagram, so the Pi ages the detections on its own clock, from the capture: no clock synchronisation between the boards is needed. |
+| `X-Frame-Age-S` | The frame's age in seconds as it was sent. |
 | `Cache-Control` | `no-store` |
 | 403 | Any client but the configured controller peer and this host. The peer is `LAWNBERRY_DETECT_PEER` (default `10.73.56.2`) or the controller link's peer address (`config/controllers.yaml`, `LAWNBERRY_CONTROLLER_PEER_ADDRESS`). A loopback request that a local forwarder (the UI server, nginx) relays for another machine, named in `X-Forwarded-For`, is refused too. |
-| 503 | Plain text reason: the camera service is not running, has no frame yet, or sent a frame that cannot be decoded. |
+| 503 | Plain text reason: the camera service is not running, has no frame yet, its newest frame is older than 0.5 s or of unknown age (the text says how old), or it sent a frame that cannot be decoded. |
 | Rate limit | Its own allowance in the global limiter (12/s, burst 36), so the Alta's 5 Hz is never refused. |
 | Cost | Measured on the Pi 5 on 2026-12-07 with the same Pillow calls on 20 frames from its running camera service (1920 x 1080 JPEG): 15 ms per frame to 320 x 320 (median; slowest 61 ms), about 2 KB out. At 5 Hz that is under a tenth of one core. The route itself was not deployed for this measurement. |
 
@@ -43,13 +58,13 @@ UDP from the Alta (`10.73.56.2`) to `10.73.56.1:47802`, one per analysed frame, 
 |---|---|---|---|
 | 0-3 | `4s` | magic | `LBDT` |
 | 4 | `B` | version | 1 |
-| 5 | `B` | flags | bit 0 set: inferred on the NPU; clear: on the CPU. Other bits are not read. |
+| 5 | `B` | flags | bit 0 set: inferred on the NPU; clear: on the CPU. Bits 1-3: the name list the class ids index (see [Names](#names)). Other bits are not read. |
 | 6-7 | `H` | count | detections that follow, 0-16 |
 | 8-11 | `I` | boot_id | random per detector process start, never 0 |
 | 12-15 | `I` | seq | send count mod 2^32; the first datagram is 1 |
 | 16-23 | `Q` | frame_mono_ms | the `X-Frame-Mono-Ms` of the frame the detections came from |
 | 24-25 | `H` | infer_ms | inference time |
-| 26-27 | `H` | reserved | sent as 0, not read |
+| 26-27 | `H` | model_id | the first two bytes of the model file's SHA-256, big-endian; not read with list 0 |
 | then 10 per detection | `B` `B` `4H` | class_id, score, ymin, xmin, ymax, xmax | score in percent (0-100); box corners as 0-65535 of the frame side |
 | last 32 | `32s` | mac | HMAC-SHA256 of every byte before it, key `bytes.fromhex(LAWNBERRY_CONTROLLER_LINK_KEY)` |
 
@@ -73,11 +88,36 @@ IMU stream:
 Everything else is counted in `rejected`, its reason kept in `last_rejection`; nothing a datagram
 contains can stop the receiver.
 
+## Names
+
+| List (flags bits 1-3) | The Pi names `class_id` from |
+|---|---|
+| 0 | nothing: the detector does not say which list or model it uses ("unknown model") |
+| 1 | the yard list, `yard_perception/classes.py` `NAMES` (a copy of `workshop/classes.py`, 61 names) |
+| 2 | the COCO model's `coco_labels.txt`, `yard_perception/classes.py` `COCO_NAMES` |
+| 7, or a code this Pi does not know | nothing |
+
+An id without a name keeps its bare number: a name from another model's list would be wrong (the
+yard's id 2 is `wildlife`, COCO's is `car`). The Alta takes the names the model file carries
+(Ultralytics exports do), else the `labels` file, and only when they can be that model's: a
+YOLO26 head needs exactly as many names as it has classes, and the SSD model is refused the yard
+list. Otherwise it sends list 7 and its status file says why (`names_problem`).
+
+The two ends are updated apart, so every mix works:
+
+- **A detector from before these fields** sends 0 in both: the Pi shows its boxes as
+  "unknown model" with class ids.
+- **A Pi from before them** checks the same length, version and MAC, reads flags bit 0 and not
+  the last header field, so it accepts the new datagram and shows the boxes by id. The Pi 5
+  panel from before them names ids from a table of its own, whatever model made them: install
+  the panel together with the backend.
+
 ## Freshness
 
-The age of the latest accepted set is `now - frame_mono_ms` on the Pi's monotonic clock: the
-frame's fetch, the Alta's inference, the datagram's flight and the time since it arrived. A set
-older than 2.0 s is reported `online: false` with no detections.
+The age of the latest accepted set is `now - frame_mono_ms` on the Pi's monotonic clock: it
+counts from the frame's capture, through the Alta's fetch and inference and the datagram's
+flight, to the time since it arrived. A set older than 2.0 s is reported `online: false` with
+no detections.
 
 ## Configuration
 
@@ -118,7 +158,9 @@ doubling to 10 s) and the `detail` says so until it succeeds.
       "online": true,
       "delegate": "npu",
       "age_ms": 143,
-      "detections": [{"class_id": 0, "score": 75, "box": [0.0, 0.25, 0.50001, 1.0]}],
+      "model_id": "32c4",
+      "class_list": "coco",
+      "detections": [{"class_id": 0, "class": "person", "score": 75, "box": [0.0, 0.25, 0.50001, 1.0]}],
       "accepted": 1204,
       "rejected": 0,
       "boot_id": 168496141,
@@ -134,8 +176,10 @@ The `hailo` entry is the camera service's detector on the Pi's Hailo and the box
 newest frame it analysed (`services/hailo_detections.py`): `frame` carries that frame's id, time,
 age and size, `detections` its boxes in that frame's pixels as `class`, `confidence`, `bbox`, and
 `detections_error` says why there are none yet. In the `alta_npu` entry, `delegate` is `npu` or
-`cpu` (flag bit 0 of the latest set), `score` is in percent and `box` is
-`[ymin, xmin, ymax, xmax]` as fractions of the frame. The `telemetry.detections` WebSocket topic
+`cpu` (flag bit 0 of the latest set), `model_id` and `class_list` (`yard`, `coco` or null) are
+the datagram's ([Names](#names); both null for a detector that does not say), `class` is the
+box's name or null, `score` is in percent and `box` is `[ymin, xmin, ymax, xmax]` as fractions
+of the frame. The `telemetry.detections` WebSocket topic
 carries the same `alta_npu` entry at 5 Hz.
 
 ## Checking it on the Pi
