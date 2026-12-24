@@ -11,7 +11,9 @@ There is no on-chip NMS; YOLO26's one-to-one head is NMS-free, so decoding is a
 sigmoid, a top-k and a threshold (zoo ``_yolo6_decode`` + ``yolo26_filter``).
 
 Each HEF ships with a JSON sidecar (``<hef stem>.json`` next to the resolved HEF)
-holding class names and thresholds; see :func:`load_detector_spec`.
+holding class names and confidence limits: one for every class (``conf_threshold``) and, if
+wanted, its own for single classes (``class_conf_thresholds``). A box that is returned has
+passed the limit of its class; see :func:`load_detector_spec`.
 
 numpy only; ``cv2`` is imported lazily inside :func:`letterbox`.
 """
@@ -20,15 +22,24 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 SPEC_SCHEMA = "lawnberry-detector/1"
+# A sidecar with a ``logit_offset``. The decoders from before that key ignore it and know only /1:
+# they refuse this file instead of running the model without its correction.
+SPEC_SCHEMA_OFFSET = "lawnberry-detector/2"
+# A sidecar with ``class_conf_thresholds``; it may have a ``logit_offset`` too. A decoder that
+# does not know them reads /1 and /2 only and refuses it, instead of running every class at the
+# single limit.
+SPEC_SCHEMA_CLASS_CONF = "lawnberry-detector/3"
+_SCHEMAS = (SPEC_SCHEMA, SPEC_SCHEMA_OFFSET, SPEC_SCHEMA_CLASS_CONF)
 LETTERBOX_FILL = 114
+MAX_LOGIT_OFFSET = 3.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +50,21 @@ class DetectorSpec:
     conf_threshold: float
     max_det: int
     tag: str
+    # Added to every class logit before the sigmoid. Quantization lowers a HEF's confidences as a
+    # whole while it still ranks the boxes almost like the float model; measured against that model
+    # (``eval_detector.py --baseline``) and put back here, ``conf_threshold`` and every threshold
+    # downstream (uplink, planner) keep their meaning.
+    logit_offset: float = 0.0
+    # Confidence limits of single classes, by name; every other class has ``conf_threshold``.
+    class_conf_thresholds: Mapping[str, float] = field(default_factory=dict)
+
+    @functools.cached_property
+    def conf_limits(self) -> np.ndarray:
+        """The limit of every class, by class id (float32, as the scores it is compared with)."""
+        return np.array(
+            [self.class_conf_thresholds.get(n, self.conf_threshold) for n in self.class_names],
+            dtype=np.float32,
+        )
 
 
 @dataclass(frozen=True)
@@ -59,6 +85,22 @@ def _positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def check_class_conf(limits: Any, class_names: Sequence[str]) -> dict[str, float]:
+    """``class_conf_thresholds`` as it may stand in a sidecar of ``class_names``; ``ValueError``
+    for anything else, a class the model does not have above all."""
+    if not isinstance(limits, Mapping):
+        raise ValueError("class_conf_thresholds must be an object of class name to limit")
+    unknown = sorted(set(limits) - set(class_names))
+    if unknown:
+        raise ValueError(
+            f"class_conf_thresholds names classes the model does not have: {', '.join(unknown)}"
+        )
+    for name, value in limits.items():
+        if isinstance(value, bool) or not isinstance(value, int | float) or not 0.0 < value < 1.0:
+            raise ValueError(f"class_conf_thresholds[{name!r}] must be in (0, 1)")
+    return {name: float(value) for name, value in limits.items()}
+
+
 def load_detector_spec(hef_path: str | Path) -> DetectorSpec:
     """Load the sidecar spec of ``hef_path``; ``tag`` defaults to the HEF stem."""
     return load_spec_file(spec_path_for(hef_path))
@@ -71,8 +113,9 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: spec must be a JSON object")
-    if raw.get("schema") != SPEC_SCHEMA:
-        raise ValueError(f"{path}: schema {raw.get('schema')!r} != {SPEC_SCHEMA!r}")
+    schema = raw.get("schema")
+    if schema not in _SCHEMAS:
+        raise ValueError(f"{path}: schema {schema!r} is none of {', '.join(_SCHEMAS)}")
     if raw.get("arch") != "yolo26":
         raise ValueError(f"{path}: unsupported arch {raw.get('arch')!r}")
     input_size = raw.get("input_size")
@@ -87,6 +130,28 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
     max_det = raw.get("max_det", 100)
     if not _positive_int(max_det):
         raise ValueError(f"{path}: max_det must be a positive int")
+    offset = raw.get("logit_offset", None if schema == SPEC_SCHEMA_OFFSET else 0.0)
+    if (
+        isinstance(offset, bool)
+        or not isinstance(offset, int | float)
+        or not -MAX_LOGIT_OFFSET <= offset <= MAX_LOGIT_OFFSET
+    ):
+        raise ValueError(f"{path}: logit_offset must be within +-{MAX_LOGIT_OFFSET}")
+    if offset and schema == SPEC_SCHEMA:
+        raise ValueError(
+            f"{path}: a logit_offset needs schema {SPEC_SCHEMA_OFFSET!r}: under {schema!r} an "
+            "older decoder would leave it out without a word"
+        )
+    limits = raw.get("class_conf_thresholds", {})
+    if "class_conf_thresholds" in raw and schema != SPEC_SCHEMA_CLASS_CONF:
+        raise ValueError(
+            f"{path}: class_conf_thresholds needs schema {SPEC_SCHEMA_CLASS_CONF!r}: under "
+            f"{schema!r} an older decoder would leave them out without a word"
+        )
+    try:
+        limits = check_class_conf(limits, names)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
     tag = raw.get("tag") or path.stem
     return DetectorSpec(
         arch="yolo26",
@@ -95,6 +160,8 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
         conf_threshold=float(conf),
         max_det=max_det,
         tag=str(tag),
+        logit_offset=float(offset),
+        class_conf_thresholds=limits,
     )
 
 
@@ -172,6 +239,8 @@ def decode_yolo26(
 
     Sigmoid is monotonic, so the top-k anchors are chosen on raw max logits and
     only those ``k x nc`` scores and the finally selected boxes are computed.
+    Every box returned has passed the limit of its class; one whose class has its
+    own limit carries it as ``conf_limit``.
     """
     nc = len(spec.class_names)
     levels = _pair_levels(outputs, nc)
@@ -188,10 +257,10 @@ def decode_yolo26(
     best = logits.max(axis=1)
     anchor_idx = np.argpartition(-best, k - 1)[:k] if k < n else np.arange(n)
     anchor_idx = anchor_idx[np.argsort(-best[anchor_idx], kind="stable")]
-    cand = (1.0 / (1.0 + np.exp(-logits[anchor_idx]))).reshape(-1)
+    cand = (1.0 / (1.0 + np.exp(-(logits[anchor_idx] + spec.logit_offset)))).reshape(-1)
     pair_idx = np.argsort(-cand, kind="stable")[:k]
     pair_scores = cand[pair_idx]
-    keep = pair_scores >= spec.conf_threshold
+    keep = pair_scores >= spec.conf_limits[pair_idx % nc]
     pair_idx = pair_idx[keep]
     pair_scores = pair_scores[keep]
     sel_anchor = anchor_idx[pair_idx // nc]
@@ -208,22 +277,28 @@ def decode_yolo26(
     for box, cls, score in zip(out, sel_class, pair_scores, strict=True):
         if box[2] <= box[0] or box[3] <= box[1]:
             continue
-        detections.append(
-            {
-                "class": spec.class_names[int(cls)],
-                "class_id": int(cls),
-                "confidence": float(score),
-                "bbox": [float(v) for v in box],
-            }
-        )
+        name = spec.class_names[int(cls)]
+        detection = {
+            "class": name,
+            "class_id": int(cls),
+            "confidence": float(score),
+            "bbox": [float(v) for v in box],
+        }
+        limit = spec.class_conf_thresholds.get(name)
+        if limit is not None:
+            detection["conf_limit"] = limit
+        detections.append(detection)
     detections.sort(key=lambda det: det["confidence"], reverse=True)
     return detections
 
 
 __all__ = [
     "SPEC_SCHEMA",
+    "SPEC_SCHEMA_CLASS_CONF",
+    "SPEC_SCHEMA_OFFSET",
     "DetectorSpec",
     "Letterbox",
+    "check_class_conf",
     "decode_yolo26",
     "letterbox",
     "letterbox_params",

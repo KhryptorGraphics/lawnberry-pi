@@ -47,11 +47,14 @@
    "rejected": 0,
    "boot_id": 3141592653,
    "infer_ms": 31,
+   "model_id": "32c4",
+   "class_list": "coco",
    "last_rejection": null,
    "detail": "1 detection on the NPU, frame 180 ms old.",
    "detections": [
     {
      "class_id": 0,
+     "class": "person",
      "score": 74,
      "box": [
       0.38,
