@@ -11,6 +11,7 @@ import AIView from '@/views/AIView.vue'
 import TelemetryView from '@/views/TelemetryView.vue'
 import MetricWidget from '@/components/MetricWidget.vue'
 import { useMissionStore } from '@/stores/mission'
+import { useToastStore } from '@/stores/toast'
 import { MISSION_REASONS, missionReasonWords } from '@/utils/missionText'
 import apiClient, { getOpsInventory } from '@/services/api'
 
@@ -176,6 +177,40 @@ describe('AIView', () => {
     expect(text('ai-inference')).toBe('Not running: AI is disabled')
   })
 
+  it('says why the AI run stands, and drops it when the mower goes on', async () => {
+    vi.useFakeTimers()
+    try {
+      const hold = { run: 'ai', cause: 'obstacle', detail: 'Obstacle 0.30 m ahead, so the mower waits.', distance_m: 0.3, sensors: [], since: '2026-12-24T10:31:00Z' }
+      const map = { '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } }
+      route({ ...map, '/api/v2/ai/status': { ...status, obstacle_hold: hold } })
+      const view = mount(AIView)
+      wrapper = view
+      await flushPromises()
+      expect(text('ai-hold')).toContain('Standing still, not finished')
+      expect(text('ai-hold')).toContain('Obstacle 0.30 m ahead')
+      expect(text('ai-safety')).toBe('obstacle stop holds')
+
+      route({ ...map, '/api/v2/ai/status': { ...status, obstacle_hold: null } })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(view.find('[data-testid="ai-hold"]').exists()).toBe(false)
+      expect(text('ai-safety')).toBe('clear')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a refused start says why, never that AI is enabled', async () => {
+    route({ '/api/v2/ai/status': { ...status, enabled: false, mode: 'manual' }, '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } })
+    apiClient.post.mockResolvedValue({ data: { success: false, enabled: false, mode: 'manual', message: 'the left distance sensor does not read (check that it is fitted and wired)' } })
+    const view = mount(AIView)
+    wrapper = view
+    await flushPromises()
+    await view.findAll('button').find((b) => b.text() === 'Enable AI')?.trigger('click')
+    await flushPromises()
+    const toasts = useToastStore().toasts.map((t) => [t.type, t.message])
+    expect(toasts).toEqual([['error', 'AI not enabled: the left distance sensor does not read (check that it is fitted and wired).']])
+  })
+
   it('a failed status is UNAVAILABLE with Retry; no LOADING forever, no "clear" safety', async () => {
     route({ '/api/v2/ai/status': err(503, 'ai service down'), '/api/v2/ai/metrics': err(503), '/api/v2/ai/health': err(503) })
     wrapper = mount(AIView)
@@ -316,7 +351,7 @@ describe('mission reasons', () => {
   beforeEach(() => setActivePinia(createPinia()))
   it('every MissionReason the backend defines has plain words; an unknown one is never shown raw', () => {
     // backend/src/models/mission.py MissionReason, 2026-11-22.
-    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'attestation_required', 'not_moving', 'interlock', 'error']
+    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'attestation_required', 'not_moving', 'interlock', 'obstacle_sensor_unavailable', 'error']
     expect([...MISSION_REASONS].sort()).toEqual([...backendEnum].sort())
     for (const reason of backendEnum) {
       const words = missionReasonWords(reason)

@@ -337,6 +337,11 @@ class ThorPlanFollower:
         if blocker is not None:
             self.refusal = blocker.why
             return str(blocker.reason)
+        if not self._driving:  # this leg would start a run: a silent sensor refuses it
+            silent = self._nav.obstacle_sensor_blocker()
+            if silent is not None:
+                self.refusal = silent
+                return "obstacle_sensor"
         for gate in t.interlocks:
             # The tractor's own gates, evaluated by the code that refuses the commands: any
             # that refuses lever motion now (an unconfirmed stop, the servo bus, the actuation

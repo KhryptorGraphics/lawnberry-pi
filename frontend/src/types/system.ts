@@ -12,9 +12,10 @@ export interface Position {
 
 export interface SafetyStatus {
   emergency_stop_active: boolean
-  tilt_detected: boolean
-  obstacle_detected: boolean
-  blade_safety_ok: boolean
+  /** null: nothing measures it (this and the two below). */
+  tilt_detected: boolean | null
+  obstacle_detected: boolean | null
+  blade_safety_ok: boolean | null
   safety_interlocks: string[]
 }
 
@@ -32,19 +33,14 @@ export interface MowerStatus {
 }
 
 // GET /api/v2/status (backend/src/api/status.py). `tilt_detected` and
-// `obstacle_detected` are true only while that interlock is ACTIVE. The
-// `safety_interlocks` list also carries cleared-pending-acknowledgement
-// entries, so a name in it does not mean the interlock is still tripping.
+// `obstacle_detected` are true only while that interlock is ACTIVE, and null
+// while nothing measures what it watches. The `safety_interlocks` list also
+// carries cleared-pending-acknowledgement entries, so a name in it does not
+// mean the interlock is still tripping.
 export interface StatusV2 {
   battery_percentage: number
   navigation_state: string
-  safety_status: {
-    emergency_stop_active: boolean
-    tilt_detected: boolean
-    obstacle_detected: boolean
-    blade_safety_ok: boolean
-    safety_interlocks: string[]
-  }
+  safety_status: SafetyStatus
   motor_status: string
   last_updated: string
 }

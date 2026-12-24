@@ -99,6 +99,24 @@ def _patch_empty_mission_service(monkeypatch) -> None:
     )
 
 
+# --------------------- set_speed ---------------------
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+async def test_set_speed_refuses_a_demand_that_is_not_a_number(monkeypatch, bad):
+    tractor = _FakeTractor(enabled=True)
+    _patch_tractor(monkeypatch, tractor)
+    nav = NavigationService()
+
+    await nav.set_speed(0.4, 0.2)  # a normal demand drives, as fractions of max_speed
+    for demand in ((bad, 0.2), (0.2, bad)):
+        with pytest.raises(ValueError):
+            await nav.set_speed(*demand)
+
+    assert tractor.levers_calls == [(0.5, 0.25), (0.0, 0.0), (0.0, 0.0)]  # never full speed
+    assert nav.navigation_state.target_velocity == 0.0
+
+
 # --------------------- go_to_waypoint: tractor command math ---------------------
 
 

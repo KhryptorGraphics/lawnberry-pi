@@ -11,6 +11,7 @@
         Drives to the Home saved on the map, blade off, round the exclusion zones, and stops there. Only this button
         starts it: a finished mission, a low battery or rain leave the mower where it is.
       </p>
+      <!-- Held, it does not drive: the backend's "Driving to Home" must not stand above the hold. -->
       <p
         v-if="run && run.state !== 'none'"
         class="notice"
@@ -19,8 +20,17 @@
         data-testid="return-home-state"
       >
         <strong>{{ STATE_WORDS[run.state] ?? run.state }}.</strong>
-        {{ run.detail }}
+        {{ hold ? `Leg ${run.leg} of ${run.legs}, blade off.` : run.detail }}
         <template v-if="run.ended_at">({{ new Date(run.ended_at).toLocaleTimeString() }})</template>
+      </p>
+      <p
+        v-if="hold"
+        class="notice"
+        :class="hold.cause === 'sensor' ? 'notice--fault' : 'notice--warn'"
+        :role="hold.cause === 'sensor' ? 'alert' : 'status'"
+        data-testid="return-home-hold"
+      >
+        <strong>{{ HOLD_TITLE }}</strong> {{ holdText(hold) }}
       </p>
       <p
         v-if="error || unreadable"
@@ -66,8 +76,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { getNavigationStatus, returnToHome, stopAutonomous } from '@/services/api'
 import { useConfirmStore } from '@/stores/confirm'
 import { useMissionStore } from '@/stores/mission'
-import type { ReturnHomeRun } from '@/types/control'
+import type { ObstacleHold, ReturnHomeRun } from '@/types/control'
 import { failureMessage } from '@/utils/apiError'
+import { HOLD_TITLE, holdText } from '@/utils/missionText'
 
 const STATE_WORDS: Record<string, string> = {
   returning: 'Returning',
@@ -79,6 +90,7 @@ const POLL_MS = 1500
 const confirm = useConfirmStore()
 const missions = useMissionStore()
 const run = ref<ReturnHomeRun | null>(null)
+const hold = ref<ObstacleHold | null>(null)
 const error = ref<string | null>(null)
 const unreadable = ref<string | null>(null)
 const busy = ref(false)
@@ -87,11 +99,14 @@ let timer: number | null = null
 
 async function refresh() {
   try {
-    run.value = (await getNavigationStatus())?.return_home ?? null
+    const status = await getNavigationStatus()
+    run.value = status?.return_home ?? null
+    hold.value = status?.obstacle_hold?.run === 'return_home' ? status.obstacle_hold : null
     unreadable.value = null
   } catch (e) {
     // An old "returning" or "arrived" must not stand as if it were now.
     run.value = null
+    hold.value = null
     unreadable.value = failureMessage(e, 'Whether the mower is returning cannot be read')
   }
 }

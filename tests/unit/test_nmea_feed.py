@@ -7,6 +7,7 @@ returned the RMC alone (no fix quality, no satellites) every other call.
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 import threading
 import time
@@ -184,6 +185,22 @@ def test_a_corrupt_line_is_counted_and_does_not_blank_the_fix():
     assert feed.rejected == 2
 
 
+@pytest.mark.parametrize(
+    "junk",
+    ["\xb5\x62\x01\x07\x5c\x00\x0e\x11", "$GNGGA,175426.000,3117.3"],
+    ids=["binary-frame", "cut-sentence"],
+)
+def test_bytes_in_front_of_a_sentence_cost_it_nothing_and_the_checksum_still_decides(junk):
+    gga, rmc = epoch("175426.000")[:2]
+    damaged = epoch("175427.000")[0].replace(",4,28,", ",0,00,")  # checksum now wrong
+    port = FakePort([junk + gga, rmc, junk + damaged])
+    feed = make_feed([port])
+    pump(feed, port)
+    fix, _age = feed.snapshot()
+    assert is_complete(fix)
+    assert feed.rejected == 1
+
+
 def test_a_fix_ages_and_the_driver_stops_handing_it_out_when_stale(monkeypatch):
     clock = Clock()
     port = FakePort(epoch("175426.000"))
@@ -243,6 +260,73 @@ def test_gpsd_is_asked_only_while_no_nmea_port_delivers():
     feed = make_feed([port], fallback=lambda: calls.append(1))
     pump(feed, port)
     assert calls == []  # a delivering port: gpsd never overrides the RTK fix
+
+
+# ------------------------------ gpsd ------------------------------
+
+
+class FakeGpsd:
+    """A gpsd connection that answers the WATCH with ``reports``, one JSON object per line."""
+
+    def __init__(self, *reports: dict):
+        self.data = "".join(json.dumps(r) + "\n" for r in reports).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def settimeout(self, _seconds):
+        pass
+
+    def sendall(self, _data):
+        pass
+
+    def recv(self, size):
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+
+def tpv(**fields) -> dict:
+    report = {"class": "TPV", "mode": 3, "time": "2026-12-24T10:00:00.000Z"}
+    return {**report, "lat": 31.2896, "lon": -92.6362, **fields}
+
+
+def ask_gpsd(monkeypatch, driver: GPSDriver, *reports: dict):
+    monkeypatch.setattr(gps_driver.socket, "create_connection", lambda *a, **k: FakeGpsd(*reports))
+    return driver._read_from_gpsd()
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        tpv(mode=1),
+        tpv(mode=0),
+        tpv(mode=None),
+        tpv(lat=float("nan")),
+        tpv(lon=float("inf")),
+        tpv(lat=91.0),
+        tpv(lon=-181.0),
+        tpv(time=None),
+        tpv(time="later"),
+    ],
+    ids=["mode1", "mode0", "no-mode", "nan", "inf", "lat91", "lon181", "no-time", "bad-time"],
+)
+def test_a_gpsd_report_that_is_not_a_fix_is_no_fix(monkeypatch, report):
+    driver = GPSDriver({"mode": GpsMode.LC29H_UART.value})
+    assert ask_gpsd(monkeypatch, driver, report) is None
+
+
+def test_a_gpsd_fix_counts_once_for_each_receiver_time(monkeypatch):
+    driver = GPSDriver({"mode": GpsMode.LC29H_UART.value})
+    first = ask_gpsd(monkeypatch, driver, tpv(mode=1), tpv(mode=2))  # skips to the fix
+    assert (first.latitude, first.longitude) == (31.2896, -92.6362)
+
+    assert ask_gpsd(monkeypatch, driver, tpv()) is None  # the same receiver time again
+    assert ask_gpsd(monkeypatch, driver, tpv(time="2026-12-24T09:59:59.000Z")) is None
+    later = ask_gpsd(monkeypatch, driver, tpv(time="2026-12-24T10:00:01.000Z", lat=31.2897))
+    assert later.latitude == 31.2897
 
 
 # ------------------------------ the driver ------------------------------

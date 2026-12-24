@@ -22,7 +22,11 @@ async def test_a_commanded_pto_is_reported_as_commanded_not_observed(monkeypatch
     from backend.src.main import app
     from backend.src.services import tractor_service
 
-    fake = SimpleNamespace(state=SimpleNamespace(blade_engaged=commanded))
+    fake = SimpleNamespace(
+        state=SimpleNamespace(blade_engaged=commanded),
+        enabled=False,
+        tilt_status=lambda: SimpleNamespace(tilt_protection_active=False),
+    )
     monkeypatch.setattr(tractor_service, "get_tractor_service", lambda: fake)
 
     transport = httpx.ASGITransport(app=app)

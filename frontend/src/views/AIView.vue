@@ -47,9 +47,18 @@
             </div>
             <div class="row" :class="{ warn: status?.safety_engaged }">
               <span>Safety</span>
-              <strong>{{ safetyText }}</strong>
+              <strong data-testid="ai-safety">{{ safetyText }}</strong>
             </div>
           </div>
+          <!-- Not from a stale reading: the mower it calls standing may drive again by now. -->
+          <p
+            v-if="status?.obstacle_hold && !statusError"
+            :class="['health-warn', { 'health-warn--wait': status.obstacle_hold.cause !== 'sensor' }]"
+            :role="status.obstacle_hold.cause === 'sensor' ? 'alert' : 'status'"
+            data-testid="ai-hold"
+          >
+            <strong>{{ HOLD_TITLE }}</strong> {{ holdText(status.obstacle_hold) }}
+          </p>
           <div class="actions">
             <button class="btn btn-success" :disabled="busy || !status || status.enabled" @click="enableAI">Enable AI</button>
             <button class="btn btn-secondary" :disabled="busy || !status || !status.enabled" @click="disableAI">Disable AI</button>
@@ -178,6 +187,8 @@ import MetricWidget from '@/components/MetricWidget.vue'
 import ThorLinkCard from '@/components/ai/ThorLinkCard.vue'
 import { getOpsInventory } from '@/services/api'
 import type { OpsModel } from '@/types/ops'
+import type { ObstacleHold } from '@/types/control'
+import { HOLD_TITLE, holdText } from '@/utils/missionText'
 import DetectorsCard from '@/components/ai/DetectorsCard.vue'
 import CutlineCard from '@/components/ai/CutlineCard.vue'
 
@@ -193,6 +204,7 @@ interface AIStatus {
   success_rate: number
   avg_latency_ms: number
   current_fps: number
+  obstacle_hold?: ObstacleHold | null
 }
 interface AIMetrics {
   total_inferences: number
@@ -263,7 +275,8 @@ const inferenceText = computed(() => {
 const safetyText = computed(() => {
   const s = status.value
   if (!s) return 'not reported'
-  return s.safety_engaged ? s.safety_reason || 'engaged' : 'clear'
+  if (s.safety_engaged) return s.safety_reason || 'engaged'
+  return s.obstacle_hold ? 'obstacle stop holds' : 'clear'
 })
 
 const rateVariant = computed(() => {
@@ -329,8 +342,10 @@ async function refreshAll() {
 async function enableAI() {
   busy.value = true
   try {
-    await api.post('/api/v2/ai/enable', { mode: 'ai_autonomous' })
-    notify('AI autonomous control enabled')
+    // A refused start is an answer, not an error: success is false and message says why.
+    const { data } = await api.post<{ success: boolean; message: string }>('/api/v2/ai/enable', { mode: 'ai_autonomous' })
+    if (data.success) notify('AI autonomous control enabled')
+    else toast.show(`AI not enabled: ${data.message.replace(/\.?$/, '.')}`, 'error', 6000)
     await refreshAll()
   } catch (e) {
     notify(detail(e) || 'Failed to enable AI', false)
@@ -445,6 +460,7 @@ onUnmounted(() => {
 .hint { margin-top: 0.75rem; color: var(--text-muted); font-size: 0.9rem; }
 .hint code { background: rgb(var(--cyan-rgb) / 0.08); color: var(--signal-cyan); padding: 0.05rem 0.3rem; border-radius: 4px; }
 .health-warn { margin-top: 0.75rem; color: var(--status-fault); }
+.health-warn--wait { color: var(--status-warn); }
 .link-btn { background: none; border: none; padding: 0; color: var(--status-fault); cursor: pointer; text-decoration: underline; font: inherit; }
 .text-muted { color: var(--text-muted); }
 .load-model { display: flex; flex-direction: column; gap: 0.5rem; }

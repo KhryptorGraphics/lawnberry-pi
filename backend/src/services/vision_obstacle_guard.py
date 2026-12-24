@@ -26,7 +26,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..models.safety_limits import ObstacleStopLimits
@@ -53,6 +53,10 @@ class VisionAssessment:
     speed_cap_mps: float | None
     lever_cap: float | None
     reasons: tuple[str, ...] = ()
+    #: ToF sources without usable data. The vision layer adds none: it fails open.
+    faults: tuple[str, ...] = ()
+    #: How far away the obstacle that holds is. Not compared: a moving distance logs nothing new.
+    obstacle_m: float | None = field(default=None, compare=False)
 
 
 _NO_VERDICT = VisionAssessment(False, None, None, ())
@@ -159,7 +163,7 @@ class VisionObstacleGuard:
         cap = self.model.max_speed_for_range(ahead, extra_latency_s=float(age_ms) / 1000.0)
         where = f"thor stereo: obstacle {ahead:.2f} m ahead of the front edge"
         if cap <= 0.0:
-            return self._remember(VisionAssessment(True, 0.0, 0.0, (where,)))
+            return self._remember(VisionAssessment(True, 0.0, 0.0, (where,), obstacle_m=ahead))
         return self._remember(
             VisionAssessment(
                 False,
@@ -208,7 +212,8 @@ class CompositeObstacleGuard:
 
     ``hold`` is OR (either one holds), the caps are the lower of the two, and the reasons are
     both, so a log line says which layer acted. A vision "clear" therefore never loosens a ToF
-    hold: the caps can only come down.
+    hold: the caps can only come down. The silent sensors are the ToF guard's; the obstacle's
+    distance is the nearer of the two.
     """
 
     def __init__(self, primary: Any, vision: Any) -> None:
@@ -226,6 +231,8 @@ class CompositeObstacleGuard:
             speed_cap_mps=_lower(first.speed_cap_mps, second.speed_cap_mps),
             lever_cap=_lower(first.lever_cap, second.lever_cap),
             reasons=tuple(first.reasons) + tuple(second.reasons),
+            faults=tuple(first.faults),
+            obstacle_m=_lower(first.obstacle_m, second.obstacle_m),
         )
 
 

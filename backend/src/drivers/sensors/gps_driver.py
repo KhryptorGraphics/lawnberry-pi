@@ -27,6 +27,7 @@ import weakref
 from dataclasses import dataclass
 from typing import Any
 
+from ...core.freshness import parse_stamp
 from ...core.simulation import is_simulation_mode
 from ...models.sensor_data import GpsMode, GpsReading
 from ..base import HardwareDriver
@@ -34,11 +35,13 @@ from .nmea_feed import (
     _RTK_ACCURACY_M,
     MAX_LINE_BYTES,
     NmeaFeed,
+    is_coordinate,
     map_fix_quality,
     parse_gga,
     parse_gst,
     parse_nmea_coord,
     parse_rmc,
+    time_follows,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,9 @@ class GPSDriver(HardwareDriver):
         )
         self._last_read: GpsReading | None = None
         self._last_read_ts: float | None = None
+        # The last gpsd fix taken: its receiver time (of the day) and when it was taken
+        self._gpsd_seconds: float | None = None
+        self._gpsd_at: float | None = None
         self._sim_counter: int = 0
         # The shared reader of the port (lazy; never created in SIM_MODE)
         self._feed: NmeaFeed | None = None
@@ -344,7 +350,7 @@ class GPSDriver(HardwareDriver):
         """Try reading a TPV report from gpsd if available.
 
         Uses a raw TCP socket to 127.0.0.1:2947 to avoid external deps.
-        Returns a GpsReading if lat/lon are present, else None.
+        Returns a GpsReading for the first TPV that is a new fix, else None.
         """
         host = os.environ.get("GPSD_HOST", "127.0.0.1")
         port = int(os.environ.get("GPSD_PORT", "2947"))
@@ -373,7 +379,7 @@ class GPSDriver(HardwareDriver):
                         if obj.get("class") == "TPV":
                             lat = obj.get("lat")
                             lon = obj.get("lon")
-                            if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+                            if self._take_gpsd_fix(obj):
                                 alt = (
                                     obj.get("alt")
                                     if isinstance(obj.get("alt"), (int, float))
@@ -407,6 +413,31 @@ class GPSDriver(HardwareDriver):
                 return None
         except Exception:
             return None
+
+    def _take_gpsd_fix(self, tpv: dict[str, Any]) -> bool:
+        """The NMEA feed's rules for a gpsd report (audit GPS-11): a 2D or 3D fix, a position
+        that is one, and a receiver time that goes on. True takes it as the last fix."""
+        mode, lat, lon = tpv.get("mode"), tpv.get("lat"), tpv.get("lon")
+        stamp = parse_stamp(tpv.get("time"))
+        if not (
+            isinstance(mode, int)
+            and mode >= 2
+            and stamp is not None
+            and isinstance(lat, (int, float))
+            and is_coordinate(lat, "lat")
+            and isinstance(lon, (int, float))
+            and is_coordinate(lon, "lon")
+        ):
+            return False
+        seconds = stamp.hour * 3600 + stamp.minute * 60 + stamp.second + stamp.microsecond / 1e6
+        now = time.monotonic()
+        # The same time again is the same report, however long ago it was first seen
+        if seconds == self._gpsd_seconds or not time_follows(
+            self._gpsd_seconds, seconds, self._gpsd_at, now
+        ):
+            return False
+        self._gpsd_seconds, self._gpsd_at = seconds, now
+        return True
 
 
 _FEEDS: dict[tuple, NmeaFeed] = {}

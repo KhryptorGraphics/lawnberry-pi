@@ -226,8 +226,8 @@
             <input v-model="spring" type="checkbox" data-testid="spring-toggle">
             <span>
               <strong>Spring to neutral on release.</strong>
-              A lever returns to neutral when you let go of it (touch or mouse) or leave it (keyboard). Escape
-              sends the focused lever to neutral.
+              A lever returns to neutral when you let go of it (finger, mouse button, or the arrow, Page, Home
+              or End key that moved it) or leave it. Escape sends the focused lever to neutral.
             </span>
           </label>
 
@@ -649,7 +649,9 @@ function onMove(channel: Channel, value: number) {
 function onRelease(channel: Channel) {
   editing[channel] = false
   if (channel !== 'throttle' && spring.value) return onNeutral([channel])
-  syncFromState()
+  // With a write still unanswered the report is older than the slider, which would jump back:
+  // the sender's onIdle shows the mower's value once the answer is in.
+  if (!sending.value) syncFromState()
 }
 
 function onNeutral(channels: Array<'left' | 'right'>, fromButton = false) {

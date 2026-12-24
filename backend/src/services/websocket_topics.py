@@ -332,9 +332,13 @@ class TopicsMixin:
             build_jobs_progress_payload,
             current_mission_service,
         )
+        from ..services.navigation_service import NavigationService
 
         try:
-            job_data = await build_jobs_progress_payload(current_mission_service())
+            job_data = await build_jobs_progress_payload(
+                current_mission_service(),
+                NavigationService.get_instance().obstacle_hold_report(),
+            )
         except Exception:
             # Telemetry must never break on job-progress derivation.
             job_data = {
@@ -343,6 +347,7 @@ class TopicsMixin:
                 "remaining_time_min": 0,
                 "status": "idle",
                 "source": "idle",
+                "obstacle_hold": None,
             }
         await self.broadcast_to_topic("jobs.progress", job_data)
 

@@ -323,13 +323,15 @@ def test_redaction_reuses_the_privacy_filter_patterns():
 
 @pytest.fixture
 def quiet_services(monkeypatch, tmp_path):
-    """No sensor manager, no camera socket, no controller link; a throwaway database."""
+    """No sensor manager, camera socket, controller link or safety event; a throwaway database."""
     from backend.src.core import persistence as persistence_module
+    from backend.src.safety import safety_monitor
     from backend.src.services import camera_ipc_client, controller_link_service
     from backend.src.services.websocket_hub import websocket_hub
 
     monkeypatch.setattr(websocket_hub, "_sensor_manager", None)
     monkeypatch.setattr(websocket_hub, "_ntrip_forwarder", None)
+    monkeypatch.setattr(safety_monitor, "_monitor", None)
     monkeypatch.setattr(camera_ipc_client, "SOCKET_PATH", str(tmp_path / "no-such.sock"))
     monkeypatch.setattr(controller_link_service, "_controller_link_service", None)
     layer = PersistenceLayer(str(tmp_path / "t.db"))

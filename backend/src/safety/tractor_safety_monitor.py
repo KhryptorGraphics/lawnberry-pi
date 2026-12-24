@@ -45,9 +45,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TILT_NOT_READING = "tilt sensor not reading — tilt protection inactive"
-#: Off simulation, the IMU reads but no tilt monitor runs (the tractor platform is disabled).
+#: Off simulation, the IMU reads but no tilt monitor runs. Both platforms start one, so it failed
+#: to start or was stopped.
 TILT_UNMONITORED = (
-    "the IMU reads, but the tilt monitor is not running (tractor platform disabled) — "
+    "the IMU reads, but the tilt monitor is not running (see the backend's log) — "
     "tilt protection inactive"
 )
 #: Command-source label of the tilt cutoff's blade-off (capture logs): a safety action, never a
@@ -79,7 +80,7 @@ async def _default_imu_reader() -> tuple[float, float] | None:
 
 
 def unmonitored_tilt(limit_deg: float | None) -> TiltStatus:
-    """Tilt while no monitor is running (platform disabled): it never protects.
+    """Tilt while no monitor is running (it failed to start, or was stopped): it never protects.
 
     In SIM the roll/pitch that telemetry reports are shown, marked simulated,
     so the two read-outs agree. Off SIM there is never a value: the detail says

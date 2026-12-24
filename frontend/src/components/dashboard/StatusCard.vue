@@ -19,8 +19,17 @@
       </div>
       <div class="status-row">
         <span class="status-label">MODE:</span>
-        <span class="status-value">{{ currentMode }}</span>
+        <span class="status-value" data-testid="dashboard-mode">{{ currentMode }}</span>
       </div>
+      <p
+        v-if="hold"
+        class="status-hold"
+        :class="{ 'status-hold--fault': hold.cause === 'sensor' }"
+        :role="hold.cause === 'sensor' ? 'alert' : 'status'"
+        data-testid="dashboard-hold"
+      >
+        <strong>{{ HOLD_TITLE }}</strong> {{ HOLD_RUN_WORDS[hold.run] }}: {{ holdText(hold) }}
+      </p>
       <div class="status-row">
         <span class="status-label">PROGRESS:</span>
         <span class="status-value">{{ progress.toFixed(0) }}%</span>
@@ -30,6 +39,9 @@
 </template>
 
 <script setup lang="ts">
+import type { ObstacleHold } from '@/types/control'
+import { HOLD_RUN_WORDS, HOLD_TITLE, holdText } from '@/utils/missionText'
+
 defineProps<{
   systemStatusClass: string
   uptime: string
@@ -38,6 +50,8 @@ defineProps<{
   systemStatus: string
   currentMode: string
   progress: number
+  /** The run that stands because of the obstacle stop; null when none does. */
+  hold: ObstacleHold | null
 }>()
 </script>
 
@@ -143,5 +157,17 @@ defineProps<{
 
 .status-value.status-unknown {
   color: var(--text-muted);
+}
+
+.status-hold {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--status-warn);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.status-hold--fault {
+  border-color: var(--status-fault);
 }
 </style>

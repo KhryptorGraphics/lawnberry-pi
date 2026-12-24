@@ -1,9 +1,11 @@
-"""Pydantic models for missions: waypoints, mission records, creation requests, status and status
-reasons.
+"""Pydantic models for missions: waypoints, mission records, creation requests, status, status
+reasons and the obstacle stop's hold of a run.
 """
 
 import uuid
+from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -27,6 +29,8 @@ class MissionReason(StrEnum):
     ATTESTATION_REQUIRED = "attestation_required"
     HEADING_UNAVAILABLE = "heading_unavailable"  # no heading: refused, or lost mid-mission
     POSITION_UNAVAILABLE = "position_unavailable"  # no position fix: likewise
+    # A distance sensor of the obstacle stop has no usable data: no start (on the way: a hold).
+    OBSTACLE_SENSOR_UNAVAILABLE = "obstacle_sensor_unavailable"
     NOT_MOVING = "not_moving"  # told to move and does not: stuck, or the wheels spin
     ERROR = "error"
 
@@ -35,8 +39,9 @@ class MissionWaypoint(BaseModel):
     """A single waypoint in a mission."""
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    lat: float = Field(..., description="Latitude of the waypoint.")
-    lon: float = Field(..., description="Longitude of the waypoint.")
+    # A NaN is refused with the rest: the steering's min() and max() would make full speed of it.
+    lat: float = Field(..., ge=-90, le=90, description="Latitude of the waypoint.")
+    lon: float = Field(..., ge=-180, le=180, description="Longitude of the waypoint.")
     blade_on: bool = Field(
         default=False, description="Whether the blade is active for this waypoint."
     )
@@ -61,6 +66,20 @@ class MissionCreationRequest(BaseModel):
     waypoints: list[MissionWaypoint] = Field(..., min_length=1)
 
 
+class ObstacleHold(BaseModel):
+    """A run that drives by itself, standing still because of the obstacle stop.
+
+    Nothing is paused or latched: the mower drives on by itself when the cause is gone.
+    """
+
+    run: Literal["mission", "return_home", "ai", "thor_plan"]
+    cause: Literal["obstacle", "sensor", "clearing"]
+    detail: str = Field(description="The sentence for the operator.")
+    distance_m: float | None = None  # cause "obstacle": the nearest one
+    sensors: list[str] = Field(default_factory=list)  # cause "sensor": the sources without data
+    since: datetime = Field(description="When this hold began (UTC).")
+
+
 class MissionStatus(BaseModel):
     mission_id: str
     status: str  # e.g., "running", "paused", "completed", "aborted"
@@ -70,3 +89,5 @@ class MissionStatus(BaseModel):
     pause_reason: MissionReason | None = None
     failure_reason: MissionReason | None = None
     reason_detail: str | None = None
+    # Set while the run is "running" and the obstacle stop keeps the mower standing.
+    obstacle_hold: ObstacleHold | None = None

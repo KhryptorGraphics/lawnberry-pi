@@ -65,6 +65,26 @@ TIMELINE_RESET_S = 10.0
 _DAY_S = 86400.0
 
 
+def is_coordinate(value: float, axis: str) -> bool:
+    """True for a finite latitude (``axis`` ``"lat"``) or longitude within its range."""
+    return math.isfinite(value) and abs(value) <= (90.0 if axis == "lat" else 180.0)
+
+
+def time_follows(
+    previous: float | None, seconds: float | None, accepted_at: float | None, now: float
+) -> bool:
+    """True when an epoch at receiver time ``seconds`` (of the day) may follow ``previous``.
+
+    It moved forward (the midnight wrap included), or nothing has been accepted since
+    ``accepted_at`` for ``TIMELINE_RESET_S``: the receiver really reset its clock.
+    """
+    if previous is None or seconds is None:
+        return True
+    if 0.0 < (seconds - previous) % _DAY_S < _DAY_S / 2:
+        return True
+    return accepted_at is not None and now - accepted_at > TIMELINE_RESET_S
+
+
 def nmea_checksum_ok(line: str) -> bool:
     """True for ``$...*HH`` whose XOR of the bytes between ``$`` and ``*`` is HH."""
     if not line.startswith("$") or len(line) < 4 or line[-3] != "*":
@@ -104,8 +124,7 @@ def parse_nmea_coord(val: str, hemi: str, axis: str | None = None) -> float | No
         if not (math.isfinite(minutes) and 0.0 <= minutes < 60.0):
             return None
         dec = degrees + minutes / 60.0
-        limit = 90.0 if (axis == "lat" or hemi in ("N", "S")) else 180.0
-        if dec > limit:
+        if not is_coordinate(dec, "lat" if axis == "lat" or hemi in ("N", "S") else "lon"):
             return None
         return -dec if hemi in ("S", "W") else dec
     except Exception:
@@ -243,14 +262,7 @@ class EpochAssembler:
 
     def _forward(self, seconds: float | None) -> bool:
         """True when an epoch at ``seconds`` may follow the current one."""
-        if self._seconds is None or seconds is None:
-            return True
-        delta = (seconds - self._seconds) % _DAY_S
-        if 0.0 < delta < _DAY_S / 2:
-            return True  # forward, the midnight wrap included
-        return (
-            self._accepted_at is not None and self._clock() - self._accepted_at > TIMELINE_RESET_S
-        )
+        return time_follows(self._seconds, seconds, self._accepted_at, self._clock())
 
     def feed(self, line: str) -> GpsReading | None:
         """Take one checksum-valid sentence; return a fix when it completes or refines one."""
@@ -447,6 +459,8 @@ class NmeaFeed:
             self._last_valid = self._clock()
         raw = self._port.readline(MAX_LINE_BYTES)  # raises when the feed is gone
         line = raw.decode("ascii", errors="ignore").strip() if raw else ""
+        # A binary frame or a cut line in front of a sentence must not cost it (audit GPS-13)
+        line = line[max(line.rfind("$"), 0) :]
         if line and nmea_checksum_ok(line):
             self._last_valid = self._clock()
             refused = self._assembler.refused
@@ -475,6 +489,7 @@ __all__ = [
     "EpochAssembler",
     "NmeaFeed",
     "gga_correction_age",
+    "is_coordinate",
     "map_fix_quality",
     "nmea_checksum_ok",
     "parse_gga",
@@ -484,4 +499,5 @@ __all__ = [
     "parse_utc_seconds",
     "rmc_status",
     "rmc_veto",
+    "time_follows",
 ]

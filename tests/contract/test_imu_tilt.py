@@ -58,7 +58,7 @@ async def test_tilt_over_threshold_raises_the_tilt_interlock(api_client, nav_sta
     safety = (await api_client.get("/api/v2/status")).json()["safety_status"]
     assert safety["safety_interlocks"] == ["tilt_detected"]
     assert safety["tilt_detected"] is True
-    assert safety["obstacle_detected"] is False
+    assert safety["obstacle_detected"] is None  # no ToF is read here: not "clear"
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_cleared_tilt_stays_listed_until_acknowledged_but_is_no_longer_det
     triggers.clear_tilt()
     safety = (await api_client.get("/api/v2/status")).json()["safety_status"]
     assert safety["safety_interlocks"] == ["tilt_detected"]
-    assert safety["tilt_detected"] is False
+    assert safety["tilt_detected"] is None  # no tilt monitor runs here: not "level"
     assert [i.state for i in nav_state.active_interlocks] == [InterlockState.CLEARED_PENDING_ACK]
 
 

@@ -118,6 +118,15 @@
                 · waypoint {{ missionStore.waypointIndex + 1 }} of {{ missionStore.currentMission.waypoints.length }}</template>
             </span>
           </p>
+          <p
+            v-if="missionStore.currentHold"
+            class="notice"
+            :class="{ 'notice--fault': missionStore.currentHold.cause === 'sensor' }"
+            :role="missionStore.currentHold.cause === 'sensor' ? 'alert' : 'status'"
+            data-testid="mission-hold"
+          >
+            <strong>{{ HOLD_TITLE }}</strong> {{ holdText(missionStore.currentHold) }}
+          </p>
           <!-- The backend's own reason, when it sends one, replaces the inference below. -->
           <p
             v-if="missionStore.missionStatus === 'paused' && missionStore.currentReason?.pause"
@@ -237,6 +246,8 @@ import ReturnHomeCard from '@/components/mission/ReturnHomeCard.vue';
 import { useMissionStore } from '@/stores/mission';
 import { useTractorStore } from '@/stores/tractor';
 import {
+  HOLD_TITLE,
+  holdText,
   RESUME_BUTTON_ARIA,
   RESUME_BUTTON_LABEL,
   RESUME_CONFIRM_BUTTON,

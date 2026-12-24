@@ -208,6 +208,7 @@ class AutonomyService:
             "mission_status": mission_status,
             "completion_percentage": completion,
             "return_home": nav.return_home_report(),
+            "obstacle_hold": nav.obstacle_hold_report(),
         }
 
 

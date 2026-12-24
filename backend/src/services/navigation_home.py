@@ -124,6 +124,9 @@ class ReturnHomeMixin:
         blocker = self.run_blocker()  # the engine, the battery, the interlocks
         if blocker:
             return self._home_refused(blocker.reason, blocker.why)
+        silent = self.obstacle_sensor_blocker()  # an obstacle itself is no refusal
+        if silent:
+            return self._home_refused(MissionReason.OBSTACLE_SENSOR_UNAVAILABLE, silent)
         missing = self.fix_blocker()  # also expires a stale fix
         return self._home_refused(*missing) if missing else None
 
