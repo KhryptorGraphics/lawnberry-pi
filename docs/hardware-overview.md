@@ -261,10 +261,10 @@ covered only by the peer controller's heartbeat. Nothing has been built or valid
 - Automatic reconnection and fallback
 - Range: 100+ meters from access point
 
-**Wi-Fi HaLow**: the Orange Pi 4 Pro is the HaLow access point (SSID `orangepi4pro-halow0`,
-`192.168.1.61`, bridged into the house LAN). The Pi 5 and the Libre Alta are its two stations and
-each report their own link. The Pi Zero 2 W access point is retired. The Pi 5 and the Alta are also
-joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30).
+**Wi-Fi HaLow**: two access points, both bridged into the house LAN. The Orange Pi 4 Pro serves the
+Pi 5; the Pi Zero 2 W serves the Libre Alta, which falls back to the Orange Pi while the Pi Zero is
+away. Each station reports its own link. Addresses and names: `docs/halow-topology.md`. The Pi 5 and
+the Alta are also joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30).
 
 ### Wired Interfaces
 **Available Ports**:
@@ -323,7 +323,7 @@ joined by a direct Ethernet cable (`systemd/controller-link/`, 10.73.56.0/30).
 
 **Communication Safety**:
 - Software watchdog on motor control
-- Peer heartbeat between the Pi 5 and the Libre Alta (designed; the backend side is observe-only today)
+- Peer heartbeat between the Pi 5 and the Libre Alta (losing the Alta stops the mower, owner ruling R36; the Alta commands no output)
 - Dashboard E-STOP (software); there is no physical or remote-handset E-stop (owner decision D3)
 
 ## Telemetry and Monitoring

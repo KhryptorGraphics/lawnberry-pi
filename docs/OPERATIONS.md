@@ -47,7 +47,7 @@ Environment variables (set in `.env`):
 - GET http://127.0.0.1:8081/api/v2/dashboard/status → system status
 - GET http://127.0.0.1:8081/api/v2/dashboard/telemetry → telemetry snapshot
 - GET http://127.0.0.1:8081/api/v2/telemetry/stream → telemetry stream
-- GET http://127.0.0.1:8081/api/v2/telemetry/export → export telemetry data
+- GET http://127.0.0.1:8081/api/v2/telemetry/export → rows of the diagnostic telemetry table (only the simulation helper fills it: empty on the mower)
 
 ## Map & Planning
 - GET/POST http://127.0.0.1:8081/api/v2/map/zones
@@ -110,13 +110,11 @@ Per constitutional requirements:
 
 Use `scripts/test_performance_degradation.py` to validate latency compliance.
 
-## Telemetry Export
-Export telemetry data for analysis:
-```bash
-curl -X POST http://127.0.0.1:8081/api/v2/telemetry/export \
-  -H "Content-Type: application/json" \
-  -d '{"start_time": "2025-01-01T00:00:00Z", "end_time": "2025-01-31T23:59:59Z", "format": "json"}'
-```
+## Recording a Run
+To analyse a run afterwards, record it: `POST /api/v2/capture/start` with a name before it and
+`POST /api/v2/capture/stop` after it. The recording holds position, IMU, commands, mission state and
+camera frames. `scripts/field_trial_results.py` computes coverage, cross-track error and breaches
+from it; the steps are in [`docs/runbooks/field-trials.md`](runbooks/field-trials.md).
 
 ## Offline Documentation
 Generate offline documentation bundle:
@@ -157,7 +155,9 @@ The IMU on the deployed Pi 5 is the Sense HAT's LSM9DS1 (`imu-bno085.md`, "Sense
 - Validate GPS health via GET /api/v2/sensors/health and /api/v2/fusion/state
 
 ## Geofence Definition
-Use the map configuration API to define boundaries and exclusion zones:
+Draw boundaries, exclusion zones and mowing zones on the Maps page, or use the map configuration
+API. What it refuses, and how far the mower stays from every edge, is in
+[`coverage-and-fence.md`](coverage-and-fence.md):
 ```bash
 curl -X PUT http://127.0.0.1:8081/api/v2/map/configuration \
   -H "Content-Type: application/json" \

@@ -243,9 +243,9 @@ curl http://localhost:8081/health
    ```
 
 3. **Lever and Throttle Calibration**
-   Calibrate each PCA9685 channel's `us_min`, `us_center` and `us_max` on the bench, in
-   `config/tractor.yaml` (`tractor-platform.md`). The earlier differential-motor calibration belongs
-   to the removed push-mower.
+   At the mower, with the engine off: step 5 of [`runbooks/bench-bring-up.md`](runbooks/bench-bring-up.md).
+   The command stores the values in `config/tractor.local.yaml`, which a deploy leaves alone. Without
+   them the platform stays off on real hardware.
 
 ## Advanced Features
 
