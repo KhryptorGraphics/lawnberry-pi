@@ -14,7 +14,7 @@ from netpanel.runner import CommandResult
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "lc29h-msm7.rtcm")
 CONFIGURE = "/usr/local/sbin/rtk-base-configure"
-SURVEY_ECEF = ["-109828.5338", "-5505718.6278", "3207190.2170"]   # trailing zero must survive
+SURVEY_ECEF = ["-238237.5691", "-4510510.9654", "4488496.1410"]   # trailing zero must survive
 
 
 def fixture_bytes() -> bytes:
@@ -170,7 +170,7 @@ class RtcmParserTest(unittest.TestCase):
 
 class GeodesyTest(unittest.TestCase):
     def test_round_trip_is_sub_millimetre(self):
-        for lat, lon, height in ((30.38433569, -91.14278942, -18.771), (0, 0, 0), (-45.5, 170.25, 1234.5),
+        for lat, lon, height in ((45.01234567, -93.02345678, 251.234), (0, 0, 0), (-45.5, 170.25, 1234.5),
                                  (89.9999, 12, 50), (-89.5, -179.9, -100)):
             xyz = rtcm.geodetic_to_ecef(lat, lon, height)
             back = rtcm.geodetic_to_ecef(*rtcm.ecef_to_geodetic(*xyz))
@@ -180,9 +180,9 @@ class GeodesyTest(unittest.TestCase):
     def test_known_points(self):
         self.assertEqual(rtcm.geodetic_to_ecef(0, 0, 0), (6378137.0, 0.0, 0.0))
         lat, lon, height = rtcm.ecef_to_geodetic(*map(float, SURVEY_ECEF))
-        self.assertAlmostEqual(lat, 30.384335, places=5)
-        self.assertAlmostEqual(lon, -91.142789, places=5)
-        self.assertAlmostEqual(height, -18.78, delta=0.05)
+        self.assertAlmostEqual(lat, 45.012346, places=5)
+        self.assertAlmostEqual(lon, -93.023457, places=5)
+        self.assertAlmostEqual(height, 251.23, delta=0.05)
 
 
 class StreamConfigTest(unittest.TestCase):
@@ -404,7 +404,7 @@ class ActionTest(BackendCase):
         self.assertEqual(self.steps("lock_survey"), [[CONFIGURE, "--lock", *SURVEY_ECEF]])
 
     def test_lock_known_coordinates(self):
-        steps = self.steps("lock_known", mode="geodetic", lat=30.38433569, lon=-91.14278942, height=-18.771,
+        steps = self.steps("lock_known", mode="geodetic", lat=45.01234567, lon=-93.02345678, height=251.234,
                            source="-- OPUS solution 2026-12-01")
         argv = steps[0]
         self.assertEqual(argv[:2], [CONFIGURE, "--lock-arp"])
@@ -412,7 +412,7 @@ class ActionTest(BackendCase):
         for got, want in zip(argv[2:5], map(float, SURVEY_ECEF), strict=False):
             self.assertAlmostEqual(float(got), want, delta=0.01)
         self.assertEqual(self.steps("lock_known", mode="ecef", x=SURVEY_ECEF[0], y=SURVEY_ECEF[1], z=SURVEY_ECEF[2],
-                                    source="report")[0][2:5], ["-109828.5338", "-5505718.6278", "3207190.2170"])
+                                    source="report")[0][2:5], ["-238237.5691", "-4510510.9654", "4488496.1410"])
         for bad in ({"mode": "ecef", "x": 1, "y": 2, "z": 3, "source": "x"},
                     {"mode": "geodetic", "lat": 91, "lon": 0, "height": 0, "source": "x"},
                     {"mode": "geodetic", "lat": 30, "lon": 0, "height": 0, "source": " "},

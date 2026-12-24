@@ -50,7 +50,7 @@ _QUERIES = (["device", "show"], ["device", "wifi", "list"], ["connection", "show
 _STATS = itertools.chain(["morse-stats-1.json"], itertools.repeat("morse-stats-2.json"))
 _MMRC = itertools.chain(["mmrc-table-1.csv"], itertools.repeat("mmrc-table-2.csv"))
 RTK_STAGES = ("surveying", "survey-complete", "locked", "verified")
-SURVEY_ECEF = ["-109828.5338", "-5505718.6278", "3207190.2170"]
+SURVEY_ECEF = ["-238237.5691", "-4510510.9654", "4488496.1410"]
 
 
 def fixture(name: str) -> str:
