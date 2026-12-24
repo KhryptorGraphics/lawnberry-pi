@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from _tractor_fakes import alta_heard
 
 from backend.src.models.navigation_state import NavigationState
 from backend.src.models.thor_link import MAX_UPLINK_HZ, SIM_LINK_KEY
@@ -72,7 +73,7 @@ async def _start(tractor, settings, **kw):
 
 @pytest.fixture
 def tractor():
-    t = TractorControlService(config={"enabled": True})
+    t = alta_heard(TractorControlService(config={"enabled": True}))
     t.authorize()
     t.state.engine = EngineState.RUNNING
     return t
@@ -339,7 +340,12 @@ async def test_the_policy_in_the_config_reaches_the_link_and_the_follower(tracto
         assert follower._cfg.allow_blade is True and follower._cfg.speed_percent == 25
         assert follower._cfg.require_fix == ("rtk_fixed", "rtk_float")
         assert follower._fence is link._geofence
-        assert link._build_uplink == follower.build_uplink and follower._link is link
+        built = link._build_uplink()
+        assert built.model_copy(update={"detector": None, "t_ms": 0}) == (
+            follower.build_uplink().model_copy(update={"t_ms": 0})
+        )
+        assert built.detector.state == "off"  # no camera geometry in this rig: nothing looks
+        assert follower._link is link
     finally:
         await stop_thor_link(runtime)
 

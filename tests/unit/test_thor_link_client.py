@@ -27,6 +27,7 @@ from backend.src.models import thor_link as wire
 from backend.src.models.thor_link import (
     MAX_DATAGRAM_BYTES,
     SIM_LINK_KEY,
+    Detection,
     Downlink,
     LinkKeyError,
     Uplink,
@@ -294,6 +295,19 @@ def test_the_summary_says_what_the_pi_last_reported():
 # ---------------------------------- the strategist ----------------------------------
 
 
+def _until_moving(ask, deadline_s: float = 10.0) -> Downlink:
+    """Ask again (a new ``seq`` each time) until the answer is not a pause."""
+    deadline = time.monotonic() + deadline_s
+    seq = 100
+    while time.monotonic() < deadline:
+        seq += 1
+        down = ask(seq)
+        if not down.pause:
+            return down
+        time.sleep(0.01)
+    raise AssertionError(f"still paused: {down.plan_id!r}")
+
+
 def test_the_strategist_plans_its_first_transit_from_where_the_mower_really_is():
     from backend.src.nav.thor_strategist import ThorStrategist
 
@@ -310,31 +324,21 @@ def test_the_strategist_plans_its_first_transit_from_where_the_mower_really_is()
             plan_id="yard",
         )
 
-    here = ll(28, 1.4)
-    report = up(0, lat=here[0], lon=here[1])
-
+    here = ll(25, 5)  # right of the block; the first row starts left of it
     plain = build()
     legs = [plain.frame.xy(here)] + [(leg.x, leg.y) for leg in plain.legs[:3]]
     assert not plain.leg_is_legal(legs[0], legs[1]), "the unadapted plan starts across the block"
 
-    adapted = build()
-    reply = client_mod.StrategistPlanner(adapted).on_uplink(report)
-    assert not reply.pause and reply.plan_id == "yard"
-    start = adapted.frame.xy(here)
-    pts = [start] + [adapted.frame.xy((w.lat, w.lon)) for w in reply.waypoints[:6]]
-    assert all(adapted.leg_is_legal(a, b) for a, b in zip(pts, pts[1:], strict=False))
-    # replanning happens once per session, not on every uplink
-    calls: list = []
-    real_replan = adapted.replan
-    adapted.replan = lambda start=None: (calls.append(start), real_replan(start=start))[1]
-    planner = client_mod.StrategistPlanner(adapted)
-    planner.on_uplink(up(1, lat=here[0], lon=here[1]))
-    planner.on_uplink(up(2, lat=here[0], lon=here[1]))
-    assert len(calls) == 1, "one replan for the session, not one per uplink"
-    planner.on_uplink(up(0, sid=78, lat=here[0], lon=here[1]))
-    assert len(calls) == 2, "a restarted Pi with nothing reached gets its own first transit"
-    planner.on_uplink(up(0, sid=79, lat=here[0], lon=here[1], waypoint_index=3))
-    assert len(calls) == 2, "but never once the Pi reports progress: that plan is under way"
+    s = build()
+    assert s.on_uplink(up(0, lat=here[0], lon=here[1])).pause, "no plan from here yet"
+    reply = _until_moving(lambda seq: s.on_uplink(up(seq, lat=here[0], lon=here[1])))
+    assert reply.plan_id == "yard"
+    pts = [s.frame.xy(here)] + [s.frame.xy((w.lat, w.lon)) for w in reply.waypoints[:6]]
+    assert all(s.leg_is_legal(a, b) for a, b in zip(pts, pts[1:], strict=False))
+    # planned once: the reports after it get the same plan, and so does a restarted Pi
+    for seq, sid in ((500, 77), (501, 77), (0, 78)):
+        again = s.on_uplink(up(seq, sid=sid, lat=here[0], lon=here[1]))
+        assert not again.pause and again.waypoints == reply.waypoints
 
 
 def test_the_strategist_is_not_replanned_from_a_report_it_cannot_trust():
@@ -342,10 +346,111 @@ def test_the_strategist_is_not_replanned_from_a_report_it_cannot_trust():
 
     s = ThorStrategist([(45.0, -93.0), (45.0, -92.999), (45.0009, -92.999), (45.0009, -93.0)])
     before = [(leg.x, leg.y) for leg in s.legs]
-    planner = client_mod.StrategistPlanner(s)
-    assert planner.on_uplink(up(0, fix="rtk_float")).pause
-    assert planner.on_uplink(up(1, lat=None, lon=None)).pause
+    assert s.on_uplink(up(0, fix="rtk_float")).pause
+    assert s.on_uplink(up(1, lat=None, lon=None)).pause
     assert [(leg.x, leg.y) for leg in s.legs] == before
+
+
+def test_the_answer_never_waits_for_planning(monkeypatch):
+    from backend.src.nav import thor_strategist
+
+    m = 111_195.0
+
+    def ll(east, north):
+        return 45.0 + north / m, -93.0 + east / (m * math.cos(math.radians(45.0)))
+
+    s = thor_strategist.ThorStrategist([ll(0, 0), ll(30, 0), ll(30, 30), ll(0, 30)])
+    real_plan = thor_strategist._plan
+
+    def slow_plan(*args):
+        time.sleep(1.5)  # three times what the Pi waits for an answer
+        return real_plan(*args)
+
+    monkeypatch.setattr(thor_strategist, "_plan", slow_plan)
+    c = ThorLinkClient(KEY, s.on_uplink)
+    here = ll(15, 6)
+    seen = {
+        "lat": here[0],
+        "lon": here[1],
+        "heading_deg": 270.0,  # towards the first row's start, so the rock is on the next leg
+        "waypoint_index": 0,
+        "detector": {"state": "live", "age_s": 0.0},
+        "detections": [Detection(cls="rock", bearing_deg=0.0, range_m=8.0, conf=0.9)],
+    }
+
+    def ask(seq: int) -> Downlink:
+        data = datagram(seq, **{**seen, "t_ms": 100 * seq})
+        started = time.monotonic()
+        reply = c.handle(data, PI)
+        assert time.monotonic() - started < 0.5, "the answer waited for the plan"
+        return decode_downlink(reply, KEY)
+
+    first = ask(1)
+    assert first.pause and first.plan_id.startswith("planning: rock"), first.plan_id
+    assert ask(2).pause, "still planning"
+    assert _until_moving(ask).waypoints
+
+
+def test_an_operator_signal_reaches_the_strategists_keep_outs(tmp_path):
+    boundary = tmp_path / "yard.json"
+    m = 111_195.0
+
+    def ll(east, north):
+        return [45.0 + north / m, -93.0 + east / (m * math.cos(math.radians(45.0)))]
+
+    boundary.write_text(json.dumps({"boundary": [ll(0, 0), ll(30, 0), ll(30, 30), ll(0, 30)]}))
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--listen", f"127.0.0.1:{port}", "--boundary", str(boundary)]
+        + ["--key-file", str(_key_file(tmp_path))],
+        env=_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    here = ll(15, 8)
+    seq = 0
+
+    def ask(*, rock: bool) -> Downlink | None:
+        nonlocal seq
+        seq += 1
+        boxes = [Detection(cls="rock", bearing_deg=0.0, range_m=1.2, conf=0.9)] if rock else []
+        reply = _ask(
+            port,
+            datagram(
+                seq,
+                sid=5,
+                t_ms=100 * seq,
+                lat=here[0],
+                lon=here[1],
+                heading_deg=0.0,
+                detector={"state": "live", "age_s": 0.0},
+                detections=boxes,
+            ),
+        )
+        return None if reply is None else decode_downlink(reply, KEY)
+
+    try:
+        deadline = time.monotonic() + 30
+        down = None
+        while down is None and time.monotonic() < deadline:  # interpreter, shapely, first plan
+            down = ask(rock=True)
+        assert down is not None and down.pause, "a rock right ahead"
+        time.sleep(0.2)
+        assert ask(rock=False).pause, "not looked at from far enough: it stays"
+        proc.send_signal(signal.SIGRTMIN)
+        deadline = time.monotonic() + 10
+        down = ask(rock=False)
+        while down.pause and time.monotonic() < deadline:
+            time.sleep(0.05)
+            down = ask(rock=False)
+        assert not down.pause and down.waypoints, down.plan_id
+        proc.send_signal(signal.SIGINT)
+        assert proc.wait(timeout=10) == 0
+    finally:
+        proc.kill()
+        _, err = proc.communicate(timeout=10)
+    assert "keep-outs cleared by the operator" in err
 
 
 def test_plans_load_from_json_files(tmp_path):

@@ -7,6 +7,7 @@ carries a whole 224x224x3 float frame on one line).
 
 import asyncio
 import math
+import time
 
 import numpy as np
 import pytest
@@ -123,7 +124,8 @@ def test_a_foot_at_or_above_the_horizon_or_too_far_is_not_placed():
 
 
 def _feed(geometry, objects, age_s=0.05):
-    data = {"frame_id": "f", "width": 640, "height": 480, "age_s": age_s}
+    captured = time.monotonic_ns() // 1_000_000 - int(age_s * 1000)
+    data = {"frame_id": "f", "width": 640, "height": 480, "captured_mono_ms": captured}
     data["annotations"] = _annotations(*objects)
 
     async def fetch():

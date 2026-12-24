@@ -849,7 +849,8 @@ async def test_the_margin_keeps_waypoints_and_legs_off_the_fence_line():
     assert not rig.link.safe_hold and rig.link.rejects["geofence"] == 2
 
 
-async def test_real_strategist_plans_are_accepted_end_to_end():
+def _strategist_in_the_yard():
+    """The yard with a bed in it, the real strategist for it and the link's fence."""
     ll, yard = _yard()
     s = ThorStrategist(yard, [[ll(25, 15), ll(35, 15), ll(35, 25), ll(25, 25)]])
     fence = build_shape(
@@ -859,7 +860,12 @@ async def test_real_strategist_plans_are_accepted_end_to_end():
             buffer_distance_m=1.0,
         )
     )
-    lat, lon = ll(1, 1)
+    return ll, s, fence
+
+
+async def test_real_strategist_plans_are_accepted_end_to_end():
+    ll, s, fence = _strategist_in_the_yard()
+    lat, lon = ll(6, 6)  # far enough in for the Pi to start a leg from
     progress = {"i": 0}
     rig = Rig(
         geofence=fence,
@@ -881,6 +887,32 @@ async def test_real_strategist_plans_are_accepted_end_to_end():
     expected = s.waypoints()[plan.start_index]
     assert plan.waypoints[0].lat == pytest.approx(expected.lat, abs=1e-7)
     assert plan.waypoints[0].lon == pytest.approx(expected.lon, abs=1e-7)
+
+
+async def test_a_mower_left_by_the_edge_is_sent_no_leg_and_a_person_is_asked_for():
+    """Inside the link's fence, but nearer to the edge than the Pi starts a leg from."""
+    ll, s, fence = _strategist_in_the_yard()
+    lat, lon = ll(1, 1)
+    rig = Rig(
+        geofence=fence,
+        build_uplink=lambda: Uplink(
+            seq=0, t_ms=0, lat=lat, lon=lon, fix="rtk_fixed", waypoint_index=0
+        ),
+    )
+    try:
+        for _ in range(500):  # the plan from here is tried beside the answers
+            await rig.tick()
+            down = s.on_uplink(decode_uplink(rig.wire.sent[-1][0], KEY))
+            assert down.pause and not down.waypoints
+            rig.deliver(encode(down, KEY))
+            rig.clock.t += 0.1
+            if down.plan_id.startswith("help"):
+                break
+            await asyncio.sleep(0.01)
+        assert down.plan_id.startswith("help: drive"), down.plan_id
+        assert rig.link.current_plan() is None and rig.link.rejected == 0
+    finally:
+        s.close()
 
 
 # ------------------------- rejection accounting, logging ----------------------

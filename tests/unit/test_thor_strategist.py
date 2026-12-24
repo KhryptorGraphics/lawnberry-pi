@@ -1,9 +1,29 @@
 """W6 strategist: in-sim coverage, no-go compliance, obstacle replan, resume."""
 
 import math
+from concurrent.futures import Executor, Future
 
 from backend.src.models.thor_link import MAX_WAYPOINTS, Detection, Uplink
 from backend.src.nav.thor_strategist import StrategyConfig, ThorStrategist
+
+
+class Inline(Executor):
+    """Plans at once, in the calling thread, so the answer after carries the plan."""
+
+    def __init__(self) -> None:
+        self.jobs = 0
+
+    def submit(self, fn, /, *args, **kwargs):
+        self.jobs += 1
+        done: Future = Future()
+        done.set_result(fn(*args, **kwargs))
+        return done
+
+
+def _again(up: Uplink, seq: int, **kw) -> Uplink:
+    """The same report once more: same place, a new counter."""
+    return up.model_copy(update={"seq": seq, **kw})
+
 
 LAT0, LON0 = 40.0, -75.0
 K = 111_320.0 * math.cos(math.radians(LAT0))
@@ -50,14 +70,14 @@ def test_full_coverage_with_zero_violations():
 
 
 def test_reported_obstacle_is_avoided_by_replan():
-    s = ThorStrategist(YARD, [BED])
+    s = ThorStrategist(YARD, [BED], executor=Inline())
     idx = 4
-    down = s.on_uplink(
-        _fixed(s, idx, detections=[Detection(cls="toy", bearing_deg=0.0, range_m=3.0, conf=0.9)])
-    )
+    seen = _fixed(s, idx, detections=[Detection(cls="toy", bearing_deg=0.0, range_m=7.0, conf=0.9)])
+    assert s.on_uplink(seen).pause, "held while the way round is planned"
+    down = s.on_uplink(_again(seen, 5000))
     assert not down.pause and down.start_index == idx
-    assert s.state.obstacles_xy and s.violations() == []
-    obs = s.state.obstacles_xy[0]
+    assert s.state.keep_outs and s.violations() == []
+    obs = (s.state.keep_outs[0].x, s.state.keep_outs[0].y)
     from shapely.geometry import LineString, Point
 
     keep = Point(obs).buffer(s.cfg.obstacle_radius_m)
@@ -121,48 +141,37 @@ def test_resume_after_interruption(tmp_path):
     assert r.coverage_fraction() > 0.97 and r.violations() == []
 
 
-def _counting_replans(s: ThorStrategist) -> list:
-    """Replace ``replan`` by a counter that keeps the plan: the (slow) planner is not under test."""
-    calls: list = []
-    planned = list(s.legs)
-
-    def counting(start=None):
-        calls.append(start)
-        s.legs = list(planned)  # ``on_uplink`` truncated them just before calling replan
-
-    s.replan = counting
-    return calls
-
-
 def test_the_same_obstacle_reported_on_every_uplink_is_one_keep_out_and_one_replan():
     """A visible obstacle is in every 10 Hz uplink: it used to add a keep-out (and replan against a
     growing union of circles) each time, for as long as it stayed in view."""
-    s = ThorStrategist(YARD, [BED])
-    replans = _counting_replans(s)
-    toy = Detection(cls="toy", bearing_deg=0.0, range_m=3.0, conf=0.9)
+    planning = Inline()
+    s = ThorStrategist(YARD, [BED], executor=planning)
+    toy = Detection(cls="toy", bearing_deg=0.0, range_m=7.0, conf=0.9)
+    seen = _fixed(s, 4, detections=[toy])
+    s.on_uplink(seen)
     for i in range(300):
-        down = s.on_uplink(_fixed(s, 4, seq=5000 + i, detections=[toy]))
+        down = s.on_uplink(_again(seen, 5000 + i))
         assert not down.pause
-    assert len(s.state.obstacles_xy) == 1, "300 sightings of one obstacle"
-    assert len(replans) == 1, "and one replan, not 300"
+    assert len(s.state.keep_outs) == 1, "300 sightings of one obstacle"
+    assert planning.jobs == 1, "and one replan, not 300"
     # a different obstacle, more than a keep-out radius away, is a second one
-    far = Detection(cls="rock", bearing_deg=90.0, range_m=6.0, conf=0.9)
-    s.on_uplink(_fixed(s, 4, seq=9000, detections=[toy, far]))
-    assert len(s.state.obstacles_xy) == 2 and len(replans) == 2
+    far = Detection(cls="rock", bearing_deg=90.0, range_m=9.0, conf=0.9)
+    s.on_uplink(_again(seen, 9000, detections=[toy, far]))
+    assert len(s.state.keep_outs) == 2 and planning.jobs == 2
 
 
 def test_the_number_of_remembered_obstacles_is_capped_and_the_oldest_go_first():
-    s = ThorStrategist(YARD, [BED], config=StrategyConfig(max_obstacles=5))
-    _counting_replans(s)
+    s = ThorStrategist(YARD, [BED], config=StrategyConfig(max_obstacles=5), executor=Inline())
     ring = [
         Detection(cls="rock", bearing_deg=i * 18.0 - 171.0, range_m=4.0, conf=0.9)
         for i in range(20)  # twenty distinct obstacles, 1.25 m apart on a ring around the mower
     ]
+    seen = _fixed(s, 4)
     for i, det in enumerate(ring):
-        s.on_uplink(_fixed(s, 4, seq=6000 + i, detections=[det]))
-    assert len(s.state.obstacles_xy) == 5
-    here = s.frame.xy(s.frame.ll(s.legs[4].x, s.legs[4].y))
+        s.on_uplink(_again(seen, 6000 + i, detections=[det]))
+    assert len(s.state.keep_outs) == 5
+    here = s.frame.xy((seen.lat, seen.lon))
     bearings = sorted(
-        round(math.degrees(math.atan2(x - here[0], y - here[1]))) for x, y in s.state.obstacles_xy
+        round(math.degrees(math.atan2(k.x - here[0], k.y - here[1]))) for k in s.state.keep_outs
     )
     assert bearings == sorted(round(d.bearing_deg) for d in ring[-5:]), "the five newest remain"

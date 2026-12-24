@@ -13,7 +13,10 @@ Plans:
                       "blade": false}, ...]}`` (or a bare waypoint list), served in order in
                       windows of at most 16.
     --boundary FILE   JSON ``{"boundary": [[lat, lon], ...], "no_go": [[[lat, lon], ...]]}``: the
-                      coverage strategist (``nav/thor_strategist.py``) plans a mow of it.
+                      coverage strategist (``nav/thor_strategist.py``) plans a mow of it, goes
+                      round what the Pi's detector reports, and also pauses while that detector
+                      is not live, while a new plan is being made and while something is too
+                      close. Its pauses say why in ``plan_id``.
 
 Key: ``--key-file`` (hex, mode 0600; wins), else ``THOR_LINK_KEY`` (hex, >= 32 bytes; generate
 with ``openssl rand -hex 32``), the same value as on the Pi. Without a key it refuses to start,
@@ -33,8 +36,10 @@ What this endpoint does so the Pi can trust it (the Thor-side obligations):
     fault, or the plan is finished; the Pi keeps every safety decision regardless;
   * never sends anything that does not answer an authentic uplink.
 
-SIGUSR1 pauses (every answer becomes a pause), SIGUSR2 resumes; SIGINT/SIGTERM stop. ``--pi``
-takes one IP address per use (no networks or hostnames); a mistyped one is an error at start-up.
+SIGUSR1 pauses (every answer becomes a pause), SIGUSR2 resumes; SIGINT/SIGTERM stop. SIGRTMIN
+(``kill -s RTMIN <pid>``) says the yard is clear: a ``--boundary`` plan forgets every keep-out.
+``--pi`` takes one IP address per use (no networks or hostnames); a mistyped one is an error at
+start-up.
 """
 
 from __future__ import annotations
@@ -174,37 +179,6 @@ class StaticPlanner:
         )
 
 
-class StrategistPlanner:
-    """Adapts ``ThorStrategist``: a coverage plan of a boundary, replanned from reports.
-
-    The strategist plans the first leg from the first stripe's start. The first time a
-    session reports a usable fix with nothing reached yet, the plan is rebuilt so its first
-    transit starts from where the mower really is.
-    """
-
-    def __init__(self, strategist: Any, require_fix: str = "rtk_fixed") -> None:
-        self.strategist = strategist
-        self.require_fix = require_fix
-        self._replanned_for: int | None = None
-
-    def on_uplink(self, up: Uplink) -> Downlink:
-        s = self.strategist
-        if (
-            self._replanned_for != up.sid
-            and up.lat is not None
-            and up.lon is not None
-            and up.fix == self.require_fix
-            and (up.waypoint_index or 0) == 0
-            and s.state.next_index == 0
-        ):
-            self._replanned_for = up.sid
-            try:
-                s.replan(start=s.frame.xy((up.lat, up.lon)))
-            except Exception:
-                log.exception("replan from the reported position failed; keeping the plan")
-        return s.on_uplink(up)
-
-
 def _waypoints_from(items: Iterable[dict[str, Any]]) -> list[Waypoint]:
     return [Waypoint.model_validate(item) for item in items]
 
@@ -228,7 +202,7 @@ def load_planner(*, plan: str | None, boundary: str | None, require_fix: str) ->
         StrategyConfig(require_fix=require_fix),
         plan_id=str(data.get("plan_id", "plan")),
     )
-    return StrategistPlanner(strategist, require_fix).on_uplink
+    return strategist.on_uplink
 
 
 # ------------------------------------ endpoint ------------------------------------
@@ -440,6 +414,9 @@ async def run(args: argparse.Namespace) -> int:
     except (LinkKeyError, ValueError, KeyError, TypeError, OSError) as exc:
         print(f"thor_link_client: {exc}", file=sys.stderr)
         return 2
+    # A --boundary plan is computed on a second thread beside the answers: hand the interpreter
+    # over every millisecond, not every five, so that an answer is not kept waiting for it.
+    sys.setswitchinterval(0.001)
     client = await ThorLinkClient.serve(key, planner, host, port, allowed_pi=allowed_pi)
     log.info(
         "listening on %s:%d; Pi allowlist %s", host, client.port, allowed_pi or "off (HMAC only)"
@@ -447,11 +424,22 @@ async def run(args: argparse.Namespace) -> int:
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+    strategist = getattr(planner, "__self__", None)  # a --boundary plan has keep-outs
+
+    def forget() -> None:
+        clear = getattr(strategist, "clear_keep_outs", None)
+        if clear is None:
+            log.info("SIGRTMIN: a waypoint plan has no keep-outs")
+            return
+        clear()
+        log.warning("SIGRTMIN: keep-outs cleared by the operator")
+
     for sig_name, action in (
         ("SIGINT", stop.set),
         ("SIGTERM", stop.set),
         ("SIGUSR1", lambda: setattr(client, "paused", True)),
         ("SIGUSR2", lambda: setattr(client, "paused", False)),
+        ("SIGRTMIN", forget),
     ):
         sig = getattr(signal, sig_name, None)
         if sig is not None:
@@ -464,6 +452,9 @@ async def run(args: argparse.Namespace) -> int:
                 log.info("%s", client.summary())
     finally:
         client.close()
+        close = getattr(strategist, "close", None)
+        if close is not None:
+            close()
     return 0
 
 

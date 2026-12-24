@@ -41,9 +41,11 @@ from backend.src.models.tractor_control import LEVER_NEUTRAL_EPS, EngineState
 from backend.src.safety.estop_handler import estop_active
 from backend.src.safety.safety_triggers import SafetyTriggerManager
 from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor
+from backend.src.services import camera_ipc_client
 from backend.src.services.navigation_service import NavigationService
 from backend.src.services.thor_link_service import HoldReason
 from backend.src.services.thor_link_wiring import (
+    DetectionSettings,
     FenceSettings,
     ThorLinkRuntime,
     ThorLinkSettings,
@@ -223,6 +225,33 @@ class Stack:
         ]
 
 
+# A camera 1.2 m up, tilted 20 degrees down, on a 640x480 picture.
+CAMERA = DetectionSettings(hfov_deg=66, vfov_deg=41, height_m=1.2, pitch_down_deg=20, poll_hz=20)
+# A person whose feet are 2 m straight ahead in that picture.
+PERSON = {"class": "person", "confidence": 0.9, "bbox": [300, 150, 340, 364]}
+
+
+class FakeCamera:
+    """The camera service as the Pi's detection feed asks it: a detector and its boxes."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.boxes: list[dict] = []
+        self.state = "active"
+        monkeypatch.setattr(camera_ipc_client, "send_command", self.send)
+
+    async def send(self, command: str, **_kw) -> dict:
+        return {
+            "status": "success",
+            "data": {
+                "captured_mono_ms": int(time.monotonic() * 1000),
+                "detector": {"state": self.state, "enabled": True},
+                "width": 640,
+                "height": 480,
+                "annotations": [{"type": "object_detection", "objects": list(self.boxes)}],
+            },
+        }
+
+
 @contextlib.asynccontextmanager
 async def pi_stack(
     monkeypatch,
@@ -233,11 +262,13 @@ async def pi_stack(
     start: tuple[float, float] = (5.0, 5.0),
     authorize: bool = True,
     client_key: bytes = KEY,
+    detections: DetectionSettings | None = None,
 ):
     """A Pi with the link on, a Thor client answering, and an authorized, running mower."""
     monkeypatch.setenv("SIM_MODE", "1")
     monkeypatch.setenv("THOR_LINK_KEY", KEY.hex())
     tractor = TractorControlService(config={"enabled": True})
+    tractor.attach_peer_link(lambda: None)  # the second controller is heard
     monkeypatch.setattr("backend.src.services.tractor_service.get_tractor_service", lambda: tractor)
     save_the_yard_as_the_map(monkeypatch)
     if authorize:
@@ -260,6 +291,7 @@ async def pi_stack(
         uplink_hz=40,
         allow_blade=allow_blade,
         geofence=fence(),
+        detections=detections or DetectionSettings(),
     )
     runtime = await start_thor_link(
         tractor, safety_monitor_running=True, gnss=plant.snapshot, nav=nav, settings=settings
@@ -331,9 +363,11 @@ async def test_real_strategist_plan_is_followed_over_the_wire(monkeypatch):
     """The Thor's actual planner, fed only by the Pi's real uplinks, over real UDP."""
     from backend.src.nav.thor_strategist import ThorStrategist
 
+    FakeCamera(monkeypatch)
     strategist = ThorStrategist([ll(0, 0), ll(30, 0), ll(30, 30), ll(0, 30)], plan_id="yard")
-    planner = thor_client.StrategistPlanner(strategist)
-    async with pi_stack(monkeypatch, planner=planner.on_uplink, start=(2.0, 2.0)) as s:
+    async with pi_stack(
+        monkeypatch, planner=strategist.on_uplink, start=(10.0, 10.0), detections=CAMERA
+    ) as s:
         await drive_to_first_leg(s)
         assert s.link.plan.plan_id == "yard" and 1 <= len(s.link.plan.waypoints) <= MAX_WAYPOINTS
         first = s.link.plan.waypoints[0]
@@ -343,6 +377,43 @@ async def test_real_strategist_plan_is_followed_over_the_wire(monkeypatch):
             lambda: s.client.last_uplink.waypoint_index >= 1 and strategist.state.next_index >= 1,
             what="the strategist to record the Pi's progress",
         )
+
+
+async def test_a_person_and_a_dead_detector_hold_the_mower_and_it_goes_on_after(monkeypatch):
+    """Camera, the Pi's detection feed, the link and the Thor's planner, all the way round."""
+    from backend.src.nav.thor_strategist import StrategyConfig, ThorStrategist
+
+    camera = FakeCamera(monkeypatch)
+    strategist = ThorStrategist(
+        [ll(0, 0), ll(30, 0), ll(30, 30), ll(0, 30)],
+        config=StrategyConfig(living_linger_s=0.5, living_linger_max_s=1.0),
+        plan_id="yard",
+    )
+    async with pi_stack(
+        monkeypatch, planner=strategist.on_uplink, start=(10.0, 10.0), detections=CAMERA
+    ) as s:
+
+        def paused() -> bool:
+            return s.link.safe_hold and s.link.hold_reason is HoldReason.PAUSED
+
+        await drive_to_first_leg(s)
+        camera.boxes = [PERSON]
+        await eventually(paused, what="the Thor to pause for a person")
+        await eventually(s.neutral, what="neutral")
+        seen = s.client.last_uplink
+        assert seen.detector.state == "live" and seen.detections[0].cls == "person"
+        assert seen.detections[0].range_m == pytest.approx(2.0, abs=0.2)
+        await holds_for(paused, 0.6, "held while they stand there")
+        camera.boxes = []
+        await eventually(lambda: not s.link.safe_hold, what="a plan once they are gone")
+        await operator_must_authorise_again(s)
+
+        camera.state = "failed"  # the detector dies: the same empty list, another state
+        await eventually(paused, what="the Thor to pause on a dead detector")
+        await holds_for(paused, 0.6, "held while nothing is looking")
+        camera.state = "active"
+        await eventually(lambda: not s.link.safe_hold, what="a plan once it looks again")
+        await operator_must_authorise_again(s)
 
 
 def _en(lat: float, lon: float) -> tuple[float, float]:
@@ -514,6 +585,7 @@ async def test_a_fake_thor_that_reads_every_uplink_but_lacks_the_key_is_never_ob
     monkeypatch.setenv("SIM_MODE", "1")
     monkeypatch.setenv("THOR_LINK_KEY", KEY.hex())
     tractor = TractorControlService(config={"enabled": True})
+    tractor.attach_peer_link(lambda: None)  # the second controller is heard
     monkeypatch.setattr("backend.src.services.tractor_service.get_tractor_service", lambda: tractor)
     save_the_yard_as_the_map(monkeypatch)
     tractor.authorize()
