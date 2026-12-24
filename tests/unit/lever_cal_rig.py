@@ -6,7 +6,8 @@ behind ``smbus2``, writes what the three channels emit to ``pulses.jsonl`` after
 and hands over to ``lever_calibration.main``.
 
 Files in the working directory steer it: ``fault`` (``brownout`` once, ``dead`` for good),
-``unit_state`` (what systemd says about the backend) and ``proc/`` (the process list it sees).
+``unit_state`` (what systemd says about the backend), ``proc/`` (the process list it sees) and
+``end_now`` (a SIGTERM that arrives while it reads that list).
 """
 
 from __future__ import annotations
@@ -200,6 +201,15 @@ def _run(work: Path, args: list[str]) -> int:
         replace(src, dst)
 
     os.replace = replaced
+    look = cli.backend_running
+
+    def looked() -> str | None:
+        if (work / "end_now").exists():
+            (work / "end_now").unlink()
+            os.kill(os.getpid(), signal.SIGTERM)
+        return look()
+
+    cli.backend_running = looked
     cli.PROC, cli.BUS_NODE = work / "proc", str(work / "i2c-{bus}")
     cli.STEP_PAUSE_S = cli.GLIDE_PAUSE_S = 0.001
     cli.SETTLE_S, cli.WATCH_S = 0.01, 0.05

@@ -198,7 +198,9 @@ class Console:
     def _check(self) -> None:
         if not self._stopped and time.monotonic() >= self._next_watch:
             self._next_watch = time.monotonic() + WATCH_S
-            self._stopped = self._watch()
+            # A signal may set the mark during the look: "nothing found" must not erase it.
+            if found := self._watch():
+                self._stopped = found
         if self._stopped:
             raise Stop(self._stopped)
 

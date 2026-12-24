@@ -309,7 +309,17 @@ def test_an_abort_at_any_stage_goes_to_the_last_known_neutral_then_off(work, run
 
 
 @pytest.mark.parametrize(
-    "how", ["ctrl_c", "ctrl_z", "term", "terminal_closed", "no_key", "backend_starts", "brownout"]
+    "how",
+    [
+        "ctrl_c",
+        "ctrl_z",
+        "term",
+        "term_during_the_look_for_the_backend",
+        "terminal_closed",
+        "no_key",
+        "backend_starts",
+        "brownout",
+    ],
 )
 def test_however_a_session_ends_the_lever_is_at_neutral_and_the_servo_off(work, run, how):
     session = run("calibrate", "left_lever", IDLE_S="2" if how == "no_key" else "60")
@@ -320,6 +330,8 @@ def test_however_a_session_ends_the_lever_is_at_neutral_and_the_servo_off(work, 
         session.send("\x1a")
     elif how == "term":
         session.process.send_signal(signal.SIGTERM)
+    elif how == "term_during_the_look_for_the_backend":
+        (work / "end_now").touch()
     elif how == "terminal_closed":
         session.hang_up()
     elif how == "backend_starts":

@@ -1970,6 +1970,8 @@ a 35 m/s gust, so the mast comes down ahead of high winds.
   Controllers page. The Alta's agent now looks at the moment the peer counts as lost; before, it could take 813 ms.
 - **The levers have a calibration** (`cli/lever_calibration.py`, `docs/runbooks/bench-bring-up.md` step 5), kept in
   `config/tractor.local.yaml`. Without it the platform stays off on real hardware.
+  Once a second it looks whether the backend was started; a Ctrl-C or SIGTERM during that look was lost, and the lever
+  stayed out of neutral until the next key or 120 s. Found by the pull request's checks, fixed.
 - **Nothing stands on the event loop for long any more:** 38 ms at most over 92 GET routes, against up to 1.4 s before
   (lists of recordings, saving a recording, the operations page, `/openapi.json`). Measured on the Thor.
 - **The recorder** starts from the operations page, writes each frame straight to disk, keeps missing values missing and
