@@ -12,7 +12,7 @@ import TelemetryView from '@/views/TelemetryView.vue'
 import MetricWidget from '@/components/MetricWidget.vue'
 import { useMissionStore } from '@/stores/mission'
 import { MISSION_REASONS, missionReasonWords } from '@/utils/missionText'
-import apiClient from '@/services/api'
+import apiClient, { getOpsInventory } from '@/services/api'
 
 let wrapper: VueWrapper | null = null
 afterEach(() => {
@@ -187,6 +187,75 @@ describe('AIView', () => {
     expect(wrapper!.text()).not.toContain('CPU / simulation')
     expect(wrapper!.text()).not.toMatch(/Safety\s*clear/)
   })
+
+  it('offers the Pi HEFs the inventory reports, and keeps a free path as the fallback', async () => {
+    route({
+      '/api/v2/ai/status': status,
+      '/api/v2/ai/metrics': metrics,
+      '/api/v2/ai/health': { healthy: true, message: 'ok' },
+    })
+    vi.mocked(getOpsInventory).mockResolvedValue({
+      models: [
+        {
+          host: 'pi5',
+          state: 'deployed',
+          model: 'yolo26s_yard1',
+          classes: 26,
+          path: '/data/hailo/models/yolo26s_yard1.hef',
+        },
+        { host: 'thor', state: 'offline', model: null, classes: null, path: null },
+      ],
+      calibration: {
+        path: '',
+        present: false,
+        rms: null,
+        baseline_m: null,
+        created_at: null,
+        mount: null,
+        detail: null,
+      },
+      datasets: {
+        recordings: 0,
+        newest_recording_at: null,
+        captures: 0,
+        newest_capture_at: null,
+        root: '',
+      },
+      backup: {
+        path: '',
+        newest_at: null,
+        count: 0,
+        timer: 'lawnberry-backup.timer',
+        next_run: null,
+        privileged: false,
+      },
+    })
+    wrapper = mount(AIView)
+    await flushPromises()
+
+    const select = wrapper!.get('[data-testid="ai-model-choice"]')
+    const options = select.findAll('option').map((option) => option.text())
+    // The Pi's HEF and the free-text escape hatch; the Thor's TFLite is not deployable here.
+    expect(options).toHaveLength(2)
+    expect(options[0]).toContain('yolo26s_yard1')
+    expect(options[0]).toContain('26 classes')
+    expect(wrapper!.find('#model-path').exists()).toBe(false)
+
+    await select.setValue('__other__')
+    expect(wrapper!.find('#model-path').exists()).toBe(true)
+  })
+
+  it('without an inventory the path field is still there to deploy from', async () => {
+    route({
+      '/api/v2/ai/status': status,
+      '/api/v2/ai/metrics': metrics,
+      '/api/v2/ai/health': { healthy: true, message: 'ok' },
+    })
+    wrapper = mount(AIView)
+    await flushPromises()
+    expect(wrapper!.get('[data-testid="ai-model-choice"]').findAll('option')).toHaveLength(1)
+    expect(wrapper!.find('#model-path').exists()).toBe(true)
+  })
 })
 
 describe('Telemetry cards say how old each reading is', () => {
@@ -247,7 +316,7 @@ describe('mission reasons', () => {
   beforeEach(() => setActivePinia(createPinia()))
   it('every MissionReason the backend defines has plain words; an unknown one is never shown raw', () => {
     // backend/src/models/mission.py MissionReason, 2026-11-22.
-    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'attestation_required', 'error']
+    const backendEnum = ['estop', 'operator', 'engine_not_running', 'not_authorized', 'geofence', 'resume_refused', 'invalid_state', 'attestation_required', 'not_moving', 'interlock', 'error']
     expect([...MISSION_REASONS].sort()).toEqual([...backendEnum].sort())
     for (const reason of backendEnum) {
       const words = missionReasonWords(reason)

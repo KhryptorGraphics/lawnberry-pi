@@ -113,6 +113,10 @@ export const useTractorStore = defineStore('tractor', () => {
   async function setBlade(engaged: boolean) {
     return mergeOkFields(await tractorBlade(engaged))
   }
+  /** "Still here" for the blade engagement `engagement`: keeps it on, never switches it on. */
+  async function holdBlade(engagement: number) {
+    return tractorBlade(true, engagement)
+  }
   /** Marks the engine off in software; the backend has no engine-kill output. */
   async function stopEngine() {
     return mergeOkFields(await tractorStopEngine())
@@ -277,6 +281,7 @@ export const useTractorStore = defineStore('tractor', () => {
     setRightLever,
     setThrottle,
     setBlade,
+    holdBlade,
     stopEngine,
     authorize,
     revoke,

@@ -225,6 +225,7 @@
         </p>
       </div>
     </section>
+    <ReturnHomeCard />
   </div>
 </template>
 
@@ -232,6 +233,7 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import MissionWaypointList from '@/components/MissionWaypointList.vue';
 import MissionMap from '@/components/mission/MissionMap.vue';
+import ReturnHomeCard from '@/components/mission/ReturnHomeCard.vue';
 import { useMissionStore } from '@/stores/mission';
 import { useTractorStore } from '@/stores/tractor';
 import {

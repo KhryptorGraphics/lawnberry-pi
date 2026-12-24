@@ -51,6 +51,14 @@ export interface CoveragePlan {
   length_m: number
   travel_length_m?: number
   area_m2: number
+  /** The zones less the exclusions and the fence margin: what the 97 % of R27 are counted on. */
+  mowable_m2: number
+  cut_m2: number
+  share_percent: number
+  /** Zones, or parts of them, that the mower has no way to. */
+  left_out: string[]
+  /** What the mow leaves and why, in sentences for the operator. */
+  summary: string
   estimated_time_s: number
   ground_speed_ms: number
   matches_mission_path: boolean
@@ -97,12 +105,12 @@ export const isRecordedPattern = (p: CoveragePattern) =>
 /** POST accepts the pattern only when it is available and previewable. */
 export const canPreview = (p: CoveragePattern) => p.available && p.previewable !== false
 
-/** What the operator does about each refusal, after the backend's own sentence. */
+/** What the operator does about each refusal, after the backend's own sentence. `no_path` needs
+ * none: the planner's sentence says what to change. */
 export const RECOVERY: Record<string, string> = {
   no_boundary: 'Draw and save a boundary first.',
-  zone_not_found: 'Save the map, or choose Whole boundary.',
+  zone_not_found: 'Save the map, or choose Whole yard.',
   zone_too_small: 'Draw a larger zone, or use a smaller spacing.',
-  no_path: 'The exclusion zones leave nothing to mow here: check them on the map.',
   legacy_map_sections:
     'The saved map is in the old format: edit the boundary in this editor and save it again.',
   unreadable_map: 'Save the map again from this editor.',

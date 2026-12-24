@@ -34,6 +34,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/diagnostics',
     keywords: 'logs services safety events version uptime',
   },
+  {
+    name: 'Ops',
+    path: '/ops',
+    keywords: 'inventory deployed models hef calibration datasets backup capture recording',
+  },
   { name: 'Docs', path: '/docs', keywords: 'documentation help' },
   { name: 'Settings', path: '/settings' },
 ]

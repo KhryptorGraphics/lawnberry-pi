@@ -460,6 +460,17 @@
     >
       <GpsPolicyPanel :fields="schema?.groups?.gps_policy?.fields ?? []" :schema-state="schemaState" />
     </div>
+
+    <!-- Camera picture: exposure and tone, applied to the running stream -->
+    <div
+      v-if="activeTab === 'camera'"
+      id="panel-camera"
+      class="settings-section"
+      role="tabpanel"
+      aria-labelledby="camera"
+    >
+      <CameraPictureCard />
+    </div>
   </div>
 </template>
 
@@ -470,6 +481,7 @@ import { useToastStore } from '@/stores/toast'
 import { usePreferencesStore } from '@/stores/preferences'
 import { failureMessage } from '@/utils/apiError'
 import AppliesNote from '@/components/settings/AppliesNote.vue'
+import CameraPictureCard from '@/components/controls/CameraPictureCard.vue'
 import GpsPolicyPanel from '@/components/settings/GpsPolicyPanel.vue'
 import StoredSecrets from '@/components/settings/StoredSecrets.vue'
 import { findSecrets, withSecretWrites, type SecretWrite, type StoredSecret } from '@/utils/secrets'
@@ -625,6 +637,7 @@ const tabs = [
   { id: 'remote', label: 'Remote Access' },
   { id: 'maps', label: 'Maps' },
   { id: 'gps', label: 'GPS Policy' },
+  { id: 'camera', label: 'Camera' },
 ]
 
 // Settings objects: only the keys the backend has.

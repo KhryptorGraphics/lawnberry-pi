@@ -45,6 +45,15 @@
       the mower then stays unauthorised until you authorise it again.
     </div>
     <div
+      v-if="state?.blade_dropped_reason && !state.blade_engaged"
+      class="banner banner--warn"
+      role="alert"
+      data-testid="banner-blade-dropped"
+    >
+      <strong>The mower switched the blade off.</strong>
+      Reason: {{ state.blade_dropped_reason }}. It stays off until you engage it again here.
+    </div>
+    <div
       v-if="state && linkStale"
       class="banner banner--warn"
       role="alert"
@@ -296,6 +305,10 @@
             <p v-else-if="!state?.blade_engaged" id="blade-why" class="hint">
               Engaging asks you to confirm that people, pets and obstacles are clear. Disengaging does not.
             </p>
+            <p class="hint" data-testid="blade-hold-hint">
+              A blade engaged here stays on only while this page is open, visible and connected. Otherwise the
+              mower switches it off within {{ HOLD_S }} s.
+            </p>
             <ul v-if="bladeBlockers.length && !state?.blade_engaged" class="why-list" data-testid="blade-blockers">
               <li v-for="row in bladeBlockers" :key="row.id">{{ row.short }}</li>
             </ul>
@@ -398,6 +411,7 @@ import {
   createCommandSender,
   type Channel,
 } from '@/composables/useCommandSender'
+import { useBladeHold } from '@/composables/useBladeHold'
 import { useSafetyChain } from '@/composables/useSafetyChain'
 import { useWebSocket } from '@/services/websocket'
 import { STALE_AFTER_MS, formatAge } from '@/utils/freshness'
@@ -416,6 +430,7 @@ import InterlockList from '@/components/tractor/InterlockList.vue'
 const tractor = useTractorStore()
 const confirm = useConfirmStore()
 const safety = useSafetyChain()
+const bladeHold = useBladeHold()
 
 const state = computed(() => tractor.state)
 
@@ -543,7 +558,11 @@ async function onBladeClick() {
     danger: true,
   })
   if (!ok) return
-  return run('blade', 'Engage blade', () => tractor.setBlade(true))
+  return run('blade', 'Engage blade', async () => {
+    const result = await tractor.setBlade(true)
+    bladeHold.engaged(result)
+    return result
+  })
 }
 
 // --- levers and throttle ---------------------------------------------------

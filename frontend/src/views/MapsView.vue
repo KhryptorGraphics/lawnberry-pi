@@ -143,6 +143,19 @@
                 <button class="btn btn-sm btn-info" @click="editBoundaryOnMap">🗺️ Edit boundary on map</button>
               </div>
             </div>
+            <div v-if="mapStore.otherBoundaries.length" class="pin-list" data-testid="other-boundaries">
+              <p class="text-muted">
+                The map holds more lawns than the one this editor edits. They are kept when you save.
+              </p>
+              <div v-for="z in mapStore.otherBoundaries" :key="z.zone_id" class="pin-item">
+                <div class="pin-info">
+                  <div class="pin-name">{{ z.name || z.zone_id }}</div>
+                </div>
+                <div class="pin-actions">
+                  <button class="btn btn-xs btn-danger" :aria-label="`Delete lawn ${z.name || z.zone_id}`" @click.stop="removeOtherBoundary(z)">🗑️</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -166,7 +179,7 @@
               <input v-model="pinForm.isHome" type="checkbox">
               Designate as home location
             </label>
-            <small class="form-text text-muted">Home is the default return spot when other conditions are not met.</small>
+            <small class="form-text text-muted">Return to base drives to this point, blade off. It never starts by itself.</small>
           </div>
 
           <div class="form-group">
@@ -324,7 +337,7 @@ import { useMapStore } from '@/stores/map'
 import { useToastStore } from '@/stores/toast'
 import { useConfirmStore } from '@/stores/confirm'
 import { useFocusTrap } from '@/composables/useFocusTrap'
-import type { MarkerSchedule, MapMarker, Zone } from '@/stores/map'
+import type { MarkerSchedule, MapMarker, Zone, ZoneEnvelope } from '@/stores/map'
 
 const api = useApiService()
 const mapStore = useMapStore()
@@ -534,16 +547,22 @@ function editMarker(m: MapMarker) {
   showPinEditor.value = true
 }
 
-async function deleteMarker(m: MapMarker) {
-  if (!(await confirmStore.ask(`Delete marker "${m.label || m.marker_type}"?`))) return
+/** Change the map and save it; the reason of a refusal is shown and the change taken back. */
+async function commit(change: () => void, done: string, failed: string): Promise<boolean> {
   try {
-    mapStore.removeMarker(m.marker_id)
-    await mapStore.saveConfiguration()
-    toast.show('Marker removed', 'success', 1500)
+    await mapStore.commitChange(change)
+    toast.show(done, 'success', 1800)
+    return true
   } catch (error) {
     console.error(error)
-    toast.show('Failed to delete marker', 'error')
+    toast.show(mapStore.error || failed, 'error', 6000)
+    return false
   }
+}
+
+async function deleteMarker(m: MapMarker) {
+  if (!(await confirmStore.ask(`Delete marker "${m.label || m.marker_type}"?`))) return
+  await commit(() => mapStore.removeMarker(m.marker_id), 'Marker removed', 'Failed to delete marker')
 }
 
 function selectMarker(m: MapMarker) {
@@ -576,57 +595,33 @@ async function savePin() {
   const markerType = pinForm.value.isHome ? 'home' : 'custom'
   const label = pinForm.value.name || undefined
 
-  // Snapshot so a failed save can be rolled back — updateMarker/addMarker
-  // mutate the local store immediately, before the backend confirms it.
-  const previousMarker = editingMarkerId.value
-    ? mapStore.configuration?.markers.find(m => m.marker_id === editingMarkerId.value)
-    : null
-  const previousSnapshot = previousMarker ? { ...previousMarker } : null
-  const newMarkerId = editingMarkerId.value ?? `marker_${Date.now()}`
-
-  if (editingMarkerId.value) {
-    mapStore.updateMarker(editingMarkerId.value, {
-      label,
-      marker_type: markerType,
-      position: { latitude: pinForm.value.lat, longitude: pinForm.value.lon },
-      icon: pinForm.value.icon,
-      metadata,
-      schedule,
-      is_home: pinForm.value.isHome
-    })
-  } else {
-    mapStore.addMarker(
-      markerType,
-      { latitude: pinForm.value.lat, longitude: pinForm.value.lon },
-      {
-        markerId: newMarkerId,
-        label,
-        icon: pinForm.value.icon,
-        metadata,
-        schedule,
-        isHome: pinForm.value.isHome
+  const pin = {
+    label,
+    icon: pinForm.value.icon,
+    metadata,
+    schedule,
+  }
+  const position = { latitude: pinForm.value.lat, longitude: pinForm.value.lon }
+  const isHome = pinForm.value.isHome
+  const saved = await commit(
+    () => {
+      if (editingMarkerId.value) {
+        mapStore.updateMarker(editingMarkerId.value, {
+          ...pin,
+          marker_type: markerType,
+          position,
+          is_home: isHome
+        })
+      } else {
+        mapStore.addMarker(markerType, position, { ...pin, isHome })
       }
-    )
-  }
-
-  try {
-    await mapStore.saveConfiguration()
-    toast.show('Marker saved', 'success', 1800)
-    closePinEditor()
-  } catch (e) {
-    console.error(e)
-    // Roll back the optimistic local mutation — the backend never actually
-    // persisted it, so the UI shouldn't keep showing it as saved. Modal
-    // stays open so the operator's edits aren't lost either.
-    if (previousSnapshot) {
-      mapStore.updateMarker(previousSnapshot.marker_id, previousSnapshot)
-    } else {
-      mapStore.removeMarker(newMarkerId)
-    }
-    toast.show('Failed to save marker — changes were not kept', 'error')
-  } finally {
-    savingPin.value = false
-  }
+    },
+    'Marker saved',
+    'Failed to save marker'
+  )
+  savingPin.value = false
+  // After a refusal the form stays open with what was typed.
+  if (saved) closePinEditor()
 }
 
 function closePinEditor() {
@@ -649,6 +644,7 @@ onMounted(async () => {
   try {
     if (!mapStore.configuration) {
       await mapStore.loadConfiguration('default')
+      if (mapStore.error) toast.show(mapStore.error, 'error', 6000)
     }
   } catch (error) {
     console.error('Failed to load map configuration:', error)
@@ -725,39 +721,24 @@ function iconForMarker(type: string) {
 
 async function removeMow(z: Zone) {
   if (!(await confirmStore.ask(`Delete mowing zone "${z.name}"?`))) return
-  try {
-    mapStore.removeMowingZone(z.id)
-    await mapStore.saveConfiguration()
-    toast.show('Mowing zone removed', 'success', 1500)
-  } catch (error) {
-    console.error(error)
-    toast.show('Failed to delete mowing zone', 'error')
-  }
+  await commit(() => mapStore.removeMowingZone(z.id), 'Mowing zone removed', 'Failed to delete mowing zone')
 }
 
 async function renameZone(z: Zone) {
   const name = prompt('Zone name', z.name)
   if (!name) return
-  mapStore.updateZoneName(z.id, name)
-  try {
-    await mapStore.saveConfiguration()
-    toast.show('Zone renamed', 'success', 1500)
-  } catch (error) {
-    console.error(error)
-    toast.show('Failed to rename zone', 'error')
-  }
+  await commit(() => mapStore.updateZoneName(z.id, name), 'Zone renamed', 'Failed to rename zone')
 }
 
 async function removeExclusion(z: Zone) {
   if (!(await confirmStore.ask(`Delete exclusion zone "${z.name}"?`))) return
-  try {
-    mapStore.removeExclusionZone(z.id)
-    await mapStore.saveConfiguration()
-    toast.show('Exclusion zone removed', 'success', 1500)
-  } catch (error) {
-    console.error(error)
-    toast.show('Failed to delete exclusion zone', 'error')
-  }
+  await commit(() => mapStore.removeExclusionZone(z.id), 'Exclusion zone removed', 'Failed to delete exclusion zone')
+}
+
+async function removeOtherBoundary(z: ZoneEnvelope) {
+  const id = z.zone_id
+  if (!id || !(await confirmStore.ask(`Delete the lawn "${z.name || id}" from the map?`))) return
+  await commit(() => mapStore.removeOtherZone(id), 'Lawn removed', 'Failed to delete the lawn')
 }
 
 function editMarkerOnMap(m: MapMarker) {

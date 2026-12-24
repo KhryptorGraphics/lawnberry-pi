@@ -54,6 +54,8 @@ const tractorStarterStop = vi.fn()
 const getSafetyStatus = vi.fn()
 const getNavigationStatus = vi.fn()
 const startAutonomous = vi.fn()
+const returnToHome = vi.fn()
+const stopAutonomous = vi.fn()
 const tractorStopEngine = vi.fn()
 // The one E-stop function and its clear counterpart (services/api.ts).
 const emergencyStop = vi.fn()
@@ -66,6 +68,19 @@ const getControllers = vi.fn()
 const rearmControllers = vi.fn()
 const checkHalowLink = vi.fn()
 const getPowerChannels = vi.fn()
+// Ops page (services/api.ts): the inventory, the one privileged action, and the data buttons.
+const getOpsInventory = vi.fn()
+const runOpsBackup = vi.fn()
+const checkOpsCalibration = vi.fn()
+const loadAiModel = vi.fn()
+const startCapture = vi.fn()
+const stopCapture = vi.fn()
+const startRecording = vi.fn()
+const stopRecording = vi.fn()
+const getRecordingSessions = vi.fn()
+// Camera picture controls (Settings -> Camera).
+const getCameraPicture = vi.fn()
+const setCameraPicture = vi.fn()
 // Operator attestation (R17): GET serves the sentence, POST attests.
 const getAttestation = vi.fn()
 const postAttestation = vi.fn()
@@ -85,6 +100,8 @@ vi.mock('@/services/api', () => ({
   getSafetyStatus,
   getNavigationStatus,
   startAutonomous,
+  returnToHome,
+  stopAutonomous,
   tractorStopEngine,
   emergencyStop,
   clearEmergencyStop,
@@ -94,6 +111,17 @@ vi.mock('@/services/api', () => ({
   rearmControllers,
   checkHalowLink,
   getPowerChannels,
+  getOpsInventory,
+  runOpsBackup,
+  checkOpsCalibration,
+  loadAiModel,
+  startCapture,
+  stopCapture,
+  startRecording,
+  stopRecording,
+  getRecordingSessions,
+  getCameraPicture,
+  setCameraPicture,
   getAttestation,
   postAttestation,
 }))
@@ -193,6 +221,17 @@ beforeEach(() => {
   apiClient.delete.mockReset()
   apiClient.patch.mockReset()
   getTractorState.mockReset()
+  getOpsInventory.mockReset()
+  runOpsBackup.mockReset()
+  checkOpsCalibration.mockReset()
+  loadAiModel.mockReset()
+  startCapture.mockReset()
+  stopCapture.mockReset()
+  startRecording.mockReset()
+  stopRecording.mockReset()
+  getRecordingSessions.mockReset()
+  getCameraPicture.mockReset()
+  setCameraPicture.mockReset()
   tractorLeftLever.mockReset()
   tractorRightLever.mockReset()
   tractorThrottle.mockReset()
@@ -203,6 +242,8 @@ beforeEach(() => {
   getSafetyStatus.mockReset()
   getNavigationStatus.mockReset()
   startAutonomous.mockReset()
+  returnToHome.mockReset()
+  stopAutonomous.mockReset()
   tractorStopEngine.mockReset()
   emergencyStop.mockReset()
   clearEmergencyStop.mockReset()

@@ -12,6 +12,8 @@ import { MockTeach } from './mock-teach'
 import { MockStereo } from './mock-stereo'
 import { MockAi } from './mock-ai'
 import { MockImu } from './mock-imu'
+import { MockOps } from './mock-ops'
+import { MockRecording } from './mock-recording'
 
 export interface WebSocketScriptEntry {
   /** Delay before dispatching message after socket opens (ms) */
@@ -432,8 +434,14 @@ export class MockBackend {
   /** Teach-and-repeat: a spec feeds position samples; saved zones land in the saved map. */
   public readonly teach = this.use(new MockTeach(() => this.savedMap))
 
-  /** The AI page's read-only status routes (Thor link and uploads), shipped state by default. */
+  /** The AI page's read-only status routes (detectors, cut line, Thor link and uploads), shipped state by default. */
   public readonly ai = this.use(new MockAi())
+
+  /** GET /api/v2/ops/inventory (the AI and ops pages): a fresh Pi by default. */
+  public readonly ops = this.use(new MockOps())
+
+  /** GET /api/v2/recording/sessions (the ops page): none recorded by default. */
+  public readonly recording = this.use(new MockRecording())
 
   /** GET /sensors/imu/status: what the SIM backend answers; a spec sets `.status` to the Alta's stream. */
   public readonly imu = this.use(new MockImu())
@@ -504,10 +512,13 @@ export class MockBackend {
     this.controllersFeed = false
   }
 
-  /** The payload as the backend would build it now: the same body, a fresh timestamp. */
+  /**
+   * The payload as the backend would build it now: the same body, a fresh timestamp. With its
+   * fraction of a second, like the backend's: the page orders the topic against a re-arm by it.
+   */
   private controllersNow() {
     if (!this.controllers) return null
-    return { ...this.controllers, timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z') }
+    return { ...this.controllers, timestamp: new Date().toISOString() }
   }
 
   setTractorState(partial: Record<string, unknown>) {

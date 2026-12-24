@@ -49,6 +49,61 @@ describe('HalowLinkPanel', () => {
     expect(local.get('[data-testid="halow-expected"]').text()).toContain('not configured')
   })
 
+  it('reads an unset peer as "Not configured", never as a fault', () => {
+    // The backend has no HALOW_PEER_ADDR: nothing was probed, so there is no verdict to give.
+    const status = controllersExample('sim-ok')
+    Object.assign(status.halow.links.local, { state: 'unknown', peer_addr: null, expected_ssid: null })
+    status.halow.state = 'unknown'
+    status.halow.detail =
+      "This controller's HaLow link is unknown (peer not configured (set HALOW_PEER_ADDR to " +
+      "the access point's address)). The peer controller's link is not observable from this " +
+      'controller.'
+    const wrapper = mountPanel(status)
+    const notice = wrapper.get('[data-testid="halow-not-configured"]')
+    expect(notice.text()).toContain('HaLow link check')
+    expect(notice.text()).toContain('HALOW_PEER_ADDR')
+    // Both the panel's badge and this controller's row say the same thing.
+    expect(wrapper.get('[data-testid="halow-local"]').text()).toContain('Not configured')
+    expect(wrapper.text()).toContain('Not configured')
+    expect(wrapper.text()).not.toContain('Down')
+  })
+
+  it('still reports a measured link, not the configuration notice, when a peer is set', () => {
+    const status = piStatus()
+    status.halow.detail = "This controller's HaLow link is up. The peer controller's link is not reported."
+    const wrapper = mountPanel(status)
+    expect(wrapper.find('[data-testid="halow-not-configured"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="halow-detail"]').text()).toContain('HaLow link is up')
+  })
+
+  it('says that the access point passes nothing on, and that the controller is not to blame', () => {
+    const status = piStatus()
+    const cutOff = { beyond_addr: '192.168.1.1', beyond_reachable: false, beyond_failures: 5 }
+    Object.assign(status.halow.links.local, { ...cutOff, state: 'degraded' })
+    const wrapper = mountPanel(status)
+    const local = wrapper.get('[data-testid="halow-local"]')
+    expect(local.get('[data-testid="halow-cut-off"]').text()).toContain('nothing behind it does')
+    expect(local.get('[data-testid="halow-beyond"]').text()).toBe(
+      'no, 192.168.1.1 has been silent for 5 checks in a row'
+    )
+    expect(local.text()).toContain('Degraded')
+  })
+
+  it('makes no alarm of one silent round, of an unchecked one or of an older backend', () => {
+    const beyondOf = (fields: object) => {
+      const status = piStatus()
+      Object.assign(status.halow.links.local, fields)
+      const wrapper = mountPanel(status)
+      expect(wrapper.find('[data-testid="halow-cut-off"]').exists()).toBe(false)
+      return wrapper.get('[data-testid="halow-local"] [data-testid="halow-beyond"]').text()
+    }
+    const router = { beyond_addr: '192.168.1.1' }
+    expect(beyondOf({ ...router, beyond_reachable: false, beyond_failures: 1 })).toContain('1 check in a row')
+    expect(beyondOf({ ...router, beyond_reachable: true, beyond_failures: 0 })).toBe('yes, from 192.168.1.1')
+    expect(beyondOf({ beyond_addr: null, beyond_reachable: null, beyond_failures: 0 })).toBe('not checked')
+    expect(beyondOf({ beyond_reachable: undefined })).toBe('not reported')
+  })
+
   it('offers Check now on this controller only: the peer link is not observable here', () => {
     const wrapper = mountPanel(piStatus())
     expect(wrapper.get('[data-testid="halow-local"]').find('[data-testid="halow-check"]').exists()).toBe(true)

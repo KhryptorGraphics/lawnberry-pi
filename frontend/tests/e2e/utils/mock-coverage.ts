@@ -2,14 +2,15 @@ import type { HttpMethod } from './mock-backend'
 import type { MockAnswer, MockFeature } from './mock-feature'
 
 // GET /api/v2/coverage/patterns and POST /api/v2/coverage/preview, with the rules of
-// backend/src/api/routers/coverage.py and the scanline planner of nav/coverage_planner.py,
-// ported line for line so the numbers move with the parameters as they do on the mower.
+// backend/src/api/routers/coverage.py and plain scanlines in place of the planner of
+// nav/coverage_planner.py: the numbers move with the parameters, but passes run to the
+// boundary here, while the mower keeps its own size and the fence margin away from it.
 
 type LatLng = [number, number]
 type Interval = [number, number]
 
-const DEFAULT_SWATH_M = 0.6
-const DEFAULT_OVERLAP = 0.1
+const DEFAULT_SWATH_M = 1.524
+const DEFAULT_OVERLAP = 0.168
 const MAX_ROWS = 2000
 const MAX_WAYPOINTS = 2000
 const MAX_PREVIEW_POINTS = 5000
@@ -57,7 +58,7 @@ const REGISTRY = [
         5.0,
         Math.round(DEFAULT_SWATH_M * (1 - DEFAULT_OVERLAP) * 1000) / 1000,
         'm',
-        'Distance between passes. When omitted it is swath_m x (1 - overlap).'
+        'Largest distance between passes. When omitted it is swath_m x (1 - overlap).'
       ),
       param(
         'angle_deg',
@@ -93,10 +94,10 @@ const REGISTRY = [
 ]
 
 const UNSUPPORTED = [
-  { name: 'headland_passes', reason: 'The planner has no headland pass.' },
+  { name: 'headland_passes', reason: 'The planner lays as many laps along the edge as the turns of the rows need.' },
   {
     name: 'turn_radius',
-    reason: 'Passes are straight lines joined by straight moves; turns are not modelled.',
+    reason: 'The mower turns on the spot between rows; the laps bend as tightly as it fits.',
   },
 ]
 
@@ -207,7 +208,7 @@ function rotate(points: LatLng[], pivot: LatLng, deg: number): LatLng[] {
   })
 }
 
-/** nav/coverage_planner.plan_coverage: (path, rows, length of the passes). */
+/** Scanlines across the boundary less the holes: (path, rows, length of the passes). */
 function planCoverage(
   boundary: LatLng[],
   holes: LatLng[][],
@@ -230,7 +231,7 @@ function planCoverage(
   }
   const ys = boundary.map((p) => p[0])
   const yMax = Math.max(...ys)
-  const dy = (spacing <= 0 ? 0.6 : spacing) / 111320
+  const dy = spacing / 111320
   const path: LatLng[] = []
   let rows = 0
   let length = 0
@@ -390,38 +391,44 @@ export class MockCoverage implements MockFeature {
         throw new PreviewError(
           'legacy_map_sections',
           null,
-          `The saved map has geometry under '${legacy}', which the planner does not read.`
+          `The preview cannot run: the saved map has geometry under '${legacy}', which is not read.`
         )
       }
     }
     const boundaries: Array<{ id: string; ring: LatLng[] }> = []
+    const plots: Array<{ id: string; ring: LatLng[] }> = []
     const holes: LatLng[][] = []
     for (const zone of map.zones ?? []) {
-      if (zone.zone_type !== 'boundary' && zone.zone_type !== 'exclusion') continue
+      if (!['boundary', 'exclusion', 'mow'].includes(zone.zone_type)) continue
       const ring = ringOf(zone)
       if (ring.length < 3) {
         throw new PreviewError(
           'unreadable_map',
           null,
-          `The ${zone.zone_type} zone '${zone.zone_id}' has no usable polygon.`
+          `The saved map cannot be read: ${zone.zone_type} zone '${zone.zone_id}' has no usable polygon.`
         )
       }
       if (zone.zone_type === 'boundary') boundaries.push({ id: zone.zone_id, ring })
+      else if (zone.zone_type === 'mow') plots.push({ id: zone.zone_id, ring })
       else holes.push(ring)
     }
     if (!boundaries.length)
-      throw new PreviewError('no_boundary', null, 'The saved map has no boundary zone to plan.')
-    const chosen = zoneId === null ? boundaries : boundaries.filter((z) => z.id === zoneId)
+      throw new PreviewError(
+        'no_boundary',
+        null,
+        'No boundary is saved on the map, so there is nothing to plan.'
+      )
+    const chosen =
+      zoneId === null ? boundaries : [...boundaries, ...plots].filter((z) => z.id === zoneId)
     if (!chosen.length)
       throw new PreviewError(
         'zone_not_found',
         'zone_id',
-        `No boundary zone has the id '${zoneId}'.`
+        `No boundary or mowing zone has the id '${zoneId}'.`
       )
 
     // 4. plan each zone
     const notes: string[] = []
-    const skipped: Array<[string, string]> = []
     const path: LatLng[] = []
     const used: string[] = []
     let rows = 0
@@ -430,31 +437,24 @@ export class MockCoverage implements MockFeature {
     for (const zone of chosen) {
       const gross = areaM2(zone.ring)
       if (gross < MIN_AREA_M2) {
-        skipped.push(['zone_too_small', `Zone '${zone.id}' is under 1 m2.`])
-        continue
+        throw new PreviewError(
+          'zone_too_small',
+          zoneId ? 'zone_id' : null,
+          `Zone '${zone.id}' is under 1 m2.`
+        )
       }
       const within: LatLng[][] = []
       for (const h of holes) {
         const anyIn = h.some((p) => inside(p, zone.ring))
         if (!anyIn && !zone.ring.some((p) => inside(p, h))) continue
         within.push(h)
-        if (!h.every((p) => inside(p, zone.ring))) {
-          notes.push(
-            `An exclusion crosses the boundary of zone '${zone.id}'; it is subtracted in full, so the area may be under-stated.`
-          )
-        }
       }
       const [zp, zr, zl] = planCoverage(zone.ring, holes, spacing, angle)
       if (zp.length < 2) {
-        skipped.push([
-          within.length ? 'no_path' : 'zone_too_small',
-          `The planner found no pass inside zone '${zone.id}'.`,
-        ])
-        continue
-      }
-      if (zr >= MAX_ROWS) {
-        notes.push(
-          `Zone '${zone.id}' reached the planner's ${MAX_ROWS}-row limit, so the far side of the zone is not planned.`
+        throw new PreviewError(
+          'no_path',
+          zoneId ? 'zone_id' : null,
+          `Zone '${zone.id}' is too narrow to mow.`
         )
       }
       path.push(...zp)
@@ -463,12 +463,6 @@ export class MockCoverage implements MockFeature {
       area += Math.max(gross - within.reduce((t, h) => t + areaM2(h), 0), 0)
       used.push(zone.id)
     }
-    if (!path.length) {
-      const [code, message] = skipped.find(([c]) => c === 'no_path') ??
-        skipped[0] ?? ['no_path', 'The planner produced no path.']
-      throw new PreviewError(code, zoneId ? 'zone_id' : null, message)
-    }
-    for (const [, message] of skipped) notes.push(`Skipped: ${message}`)
 
     let travel = 0
     for (let i = 1; i < path.length; i++) travel += haversine(path[i - 1], path[i])
@@ -477,18 +471,18 @@ export class MockCoverage implements MockFeature {
       angle === 0 &&
       Math.abs(spacing - DEFAULT_SWATH_M * (1 - DEFAULT_OVERLAP)) < 1e-9 &&
       total <= MAX_WAYPOINTS
-    if (!matches && total > MAX_WAYPOINTS) {
+    if (total > MAX_WAYPOINTS) {
       notes.push(
-        `A mission stops at ${MAX_WAYPOINTS} waypoints; this plan has ${total}, so a mission would cover only the first part of it.`
+        `A mission holds ${MAX_WAYPOINTS} waypoints and this plan has ${total}: a mission of it would be refused. Draw smaller mowing zones and mow them one after the other.`
       )
     }
     if (spacingIn !== null && overlapIn !== null)
       notes.push('overlap was ignored because spacing_m was given.')
     notes.push(
-      'Exclusions are subtracted as whole polygons: an exclusion counts in full when any corner lies inside the boundary.'
+      'The area subtracts an exclusion as a whole polygon when any corner of it lies inside the zone.'
     )
     notes.push(
-      'length_m and estimated_time_s cover the passes only; the short moves between passes are in travel_length_m.'
+      'length_m and estimated_time_s cover the passes only; the moves between passes are in travel_length_m.'
     )
     if (total > MAX_PREVIEW_POINTS)
       notes.push(`path holds the first ${MAX_PREVIEW_POINTS} of ${total} points.`)
@@ -512,6 +506,11 @@ export class MockCoverage implements MockFeature {
       length_m: r2(length),
       travel_length_m: r2(travel),
       area_m2: r2(area),
+      mowable_m2: r2(area * 0.95),
+      cut_m2: r2(area * 0.8),
+      share_percent: 84.2,
+      left_out: [],
+      summary: `This mows 84 % of the mowable area (${Math.round(area * 0.8)} of ${Math.round(area * 0.95)} m2).`,
       estimated_time_s: Math.round((length / speed) * 10) / 10,
       ground_speed_ms: speed,
       matches_mission_path: matches,

@@ -153,7 +153,10 @@ async function onRearm() {
   const confirmed = await confirm.ask({
     title: 'Clear the latched peer fault?',
     message:
-      'This clears the fault shown on this backend and nothing on the mower: the software does not yet act on a lost peer, so no output changes. Do it only after you have inspected the mower and the other controller. The other controller keeps its own latch.',
+      (store.status?.authority === 'stop'
+        ? 'After this the mower can be authorised again. Nothing moves by itself. '
+        : 'This clears the fault shown on this backend and changes nothing on the mower. ') +
+      'Do it only after you have inspected the mower and the other controller. The other controller keeps its own latch.',
     confirmLabel: 'Clear fault',
     cancelLabel: 'Keep latched',
     danger: true,

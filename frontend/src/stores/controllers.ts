@@ -48,8 +48,8 @@ export const useControllersStore = defineStore('controllers', () => {
     now.value = lastReceivedAt.value
     error.value = null
     const ts = Date.parse(next.timestamp)
-    // Strictly older is out of order. Equal is accepted: the stamp has one-second
-    // resolution and ticks arrive in order on one socket.
+    // Strictly older is out of order: a tick built before a re-arm can arrive after its
+    // answer. Equal is accepted (Date.parse keeps milliseconds of the backend's microseconds).
     if (!force && !Number.isNaN(ts) && ts < appliedServerTs) return
     status.value = next
     if (!Number.isNaN(ts)) appliedServerTs = ts

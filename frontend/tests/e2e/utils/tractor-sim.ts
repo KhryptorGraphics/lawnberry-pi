@@ -370,6 +370,7 @@ export class TractorSim {
           mission_id: null,
           mission_status: null,
           completion_percentage: 0,
+          return_home: { state: 'none', detail: null, leg: 0, legs: 0, ended_at: null },
         },
       }
     }

@@ -542,6 +542,9 @@ const applyBatteryMetrics = (payload: any) => {
   }
   if (typeof voltage === 'number' && !Number.isNaN(voltage)) {
     batteryVoltage.value = voltage
+  } else if (battery || power) {
+    // The backend says there is no voltage now: the last one must not stand there as live.
+    batteryVoltage.value = batteryLevel.value = batteryPower.value = null
   }
 
   if (typeof cur === 'number' && !Number.isNaN(cur)) {

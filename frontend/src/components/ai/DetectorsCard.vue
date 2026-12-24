@@ -5,8 +5,9 @@
     </header>
     <div class="t-panel__body">
       <p class="t-muted t-small t-text">
-        Advisory: nothing here stops the mower. Each detector looks through a different camera with a
-        different model, so their counts are not comparable.
+        Detectors are advisory; the Thor stereo obstacle guard can slow/hold autonomous navigation
+        (not the safety stop). Each detector looks through a different camera with a different
+        model, so their counts are not comparable.
       </p>
 
       <div
@@ -87,6 +88,9 @@ export interface HailoEntry {
   model: string | null
   hardware_available: boolean
   error: string | null
+  /** Whether the detector is looking now, judged by the newest frame its model processed.
+   * `state` above is only what the camera service says of it, which a hung detector leaves active. */
+  detector: { state: 'live' | 'stale' | 'down' | 'off'; age_s: number | null }
   frame: {
     frame_id?: string | null
     age_s?: number | null
@@ -102,20 +106,60 @@ export interface AltaEntry {
   online: boolean
   delegate: string | null
   age_ms: number | null
-  detections: Array<{ class_id: number; score: number }>
+  detections: Array<{ class_id: number; class?: string | null; score: number }>
+  /** Which model made the boxes and the list that names them; null: the Alta does not say. */
+  model_id?: string | null
+  class_list?: string | null
   accepted?: number
   rejected?: number
   infer_ms?: number | null
   last_rejection?: string | null
   detail?: string | null
 }
-type Entry = HailoEntry | AltaEntry
+export interface ThorObstacle {
+  kind: 'obstacle'
+  label: string | null
+  score: number
+  distance_m: number
+  bearing_deg: number
+  width_m: number
+  height_m: number
+}
+/** The navigation-level vision guard's last verdict (backend/src/services/vision_obstacle_guard.py). */
+export interface ThorGuard {
+  enabled: boolean
+  hold: boolean
+  speed_cap_mps: number | null
+  lever_cap: number | null
+  reasons: string[]
+  applies_to_manual: boolean
+}
+export interface ThorEntry {
+  id: 'thor_stereo'
+  online: boolean
+  delegate: string | null
+  age_ms: number | null
+  frame_id: string | null
+  boot_id: number | null
+  seq: number | null
+  model: string | null
+  calibration_id: string | null
+  depth_valid: boolean
+  obstacles: ThorObstacle[]
+  detections: Array<{ label: string; score: number; distance_m: number | null }>
+  /** What the semantic detector did; unless live, an empty list says nothing. Null: not said. */
+  detector?: { state: 'live' | 'stale' | 'down' | 'off'; reason: string | null } | null
+  accepted?: number
+  rejected?: number
+  last_rejection?: string | null
+  error?: string | null
+  guard: ThorGuard | null
+}
+type Entry = HailoEntry | AltaEntry | ThorEntry
 
 const URL = '/api/v2/ai/detectors'
 const TOPIC = 'telemetry.detections'
 const POLL_MS = 3000
-/** A Hailo frame older than this is not "now": the camera service analyses ~25 frames a second. */
-const HAILO_STALE_S = 2
 
 interface Row {
   id: string
@@ -154,10 +198,17 @@ async function load() {
   }
 }
 
-// The Alta's entry also arrives on the WebSocket at 5 Hz: it replaces that entry only.
+// The Alta's entry and the Thor's stereo entry arrive on the WebSocket at 5 Hz: one message
+// carries both (the Alta's entry, with the Thor's nested under `thor_stereo`), so replacing
+// them together is what keeps one card from showing fresh data beside a frozen one.
 function onDetections(data: unknown) {
-  if (!detectors.value || !isEntry(data) || data.id !== 'alta_npu') return
-  detectors.value = detectors.value.map((d) => (d.id === 'alta_npu' ? data : d))
+  if (!detectors.value || !isEntry(data)) return
+  const incoming: Entry[] = []
+  if (data.id === 'alta_npu') incoming.push(data)
+  const thor = (data as unknown as Record<string, unknown>).thor_stereo
+  if (isEntry(thor)) incoming.push(thor)
+  if (incoming.length === 0) return
+  detectors.value = detectors.value.map((d) => incoming.find((e) => e.id === d.id) ?? d)
   readAt.value = Date.now()
 }
 
@@ -169,25 +220,33 @@ function count(n: number): string {
 const ZERO_NOTE =
   'No detections. The backend does not say whether the frame was dark (a black frame at night gives none), so this is neither a healthy nor a broken reading.'
 
+/** A reason of the vision guard as a sentence, without the guard's own prefixes. */
+function plainReason(reason: string): string {
+  const said = reason.replace(/^thor stereo: (no verdict: )?/, '')
+  return `${said.charAt(0).toUpperCase()}${said.slice(1)}${said.endsWith('.') ? '' : '.'}`
+}
+
 function hailoRow(d: HailoEntry): Row {
-  const age = d.frame?.age_s
+  const state = d.detector.state
+  const live = state === 'live'
+  // The frame's age says it in full; the detector's own stops at about a day.
+  const age = d.frame?.age_s ?? d.detector.age_s
+  const old = typeof age === 'number' ? `: last frame ${formatAge(age * 1000)} old` : ''
   const simulated = d.frame?.source === 'simulation'
   let badge: Row['badge']
-  if (!d.online) {
-    badge = { tone: 'warn', text: d.state ? `Offline: ${d.state}` : 'Offline', stale: false }
-  } else if (!d.frame) {
-    badge = { tone: 'unknown', text: 'No frame yet', stale: false }
-  } else if (simulated) {
-    badge = { tone: 'sim', text: 'Simulated', stale: false }
-  } else if (typeof age === 'number' && age > HAILO_STALE_S) {
-    badge = { tone: 'warn', text: 'Stale', stale: true }
-  } else {
-    badge = { tone: 'ok', text: 'Online', stale: false }
-  }
+  if (state === 'off') badge = { tone: 'unknown', text: 'Off', stale: false }
+  else if (state === 'down') badge = { tone: 'warn', text: `Down${old}`, stale: false }
+  else if (state === 'stale') badge = { tone: 'warn', text: `Stale${old}`, stale: true }
+  else if (simulated) badge = { tone: 'sim', text: 'Simulated', stale: false }
+  else badge = { tone: 'ok', text: 'Live', stale: false }
   const facts: Row['facts'] = [
     { key: 'model', label: 'Model', value: d.model ?? 'not reported' },
     { key: 'hardware', label: 'Hailo', value: d.hardware_available ? 'Present' : 'Not present' },
   ]
+  // What the camera service says, where it explains why nothing is live; never its "active".
+  if (!live && d.state && d.state !== 'active') {
+    facts.push({ key: 'service', label: 'Camera service', value: d.state })
+  }
   if (d.frame) {
     facts.push({
       key: 'age',
@@ -198,17 +257,19 @@ function hailoRow(d: HailoEntry): Row {
       facts.push({ key: 'size', label: 'Frame size', value: `${d.frame.width} x ${d.frame.height}` })
     }
   }
-  const shown = d.detections.length
-    ? `${count(d.detections.length)}: ${d.detections
-        .slice(0, 8)
-        .map((o) => `${o.class ?? 'unknown'} ${typeof o.confidence === 'number' ? Math.round(o.confidence * 100) + ' %' : ''}`.trim())
-        .join(', ')}`
-    : d.frame
-      ? '0 detections'
-      : 'not reported'
+  const shown = !d.frame
+    ? 'not reported'
+    : !live
+      ? 'not known: the detector is not live'
+      : d.detections.length
+        ? `${count(d.detections.length)}: ${d.detections
+            .slice(0, 8)
+            .map((o) => `${o.class ?? 'unknown'} ${typeof o.confidence === 'number' ? Math.round(o.confidence * 100) + ' %' : ''}`.trim())
+            .join(', ')}`
+        : '0 detections'
   facts.push({ key: 'count', label: 'Now', value: shown })
   const notes = [d.error, d.detections_error].filter(Boolean)
-  if (d.online && d.frame && !d.detections.length && !simulated) notes.push(ZERO_NOTE)
+  if (live && !d.detections.length && !simulated) notes.push(ZERO_NOTE)
   return {
     id: 'hailo',
     title: 'Hailo',
@@ -225,7 +286,9 @@ function altaRow(d: AltaEntry): Row {
   if (d.online) badge = { tone: 'ok', text: 'Online', stale: false }
   else if (age === null || age === undefined) badge = { tone: 'unknown', text: 'Never reported', stale: false }
   else badge = { tone: 'warn', text: 'Offline: last set is old', stale: true }
+  const model = !d.model_id ? 'unknown model' : `${d.model_id} (${d.class_list ? `${d.class_list} names` : 'no names'})`
   const facts: Row['facts'] = [
+    { key: 'model', label: 'Model', value: model },
     { key: 'delegate', label: 'Runs on', value: d.delegate === 'npu' ? 'NPU' : d.delegate === 'cpu' ? 'CPU' : 'not reported' },
     {
       key: 'age',
@@ -236,7 +299,7 @@ function altaRow(d: AltaEntry): Row {
       key: 'count',
       label: 'Now',
       value: d.online
-        ? `${count(d.detections.length)}${d.detections.length ? ': ' + d.detections.slice(0, 8).map((o) => `class ${o.class_id} ${o.score} %`).join(', ') : ''}`
+        ? `${count(d.detections.length)}${d.detections.length ? ': ' + d.detections.slice(0, 8).map((o) => `${o.class ?? `class ${o.class_id}`} ${o.score} %`).join(', ') : ''}`
         : 'none shown while offline',
     },
   ]
@@ -249,10 +312,92 @@ function altaRow(d: AltaEntry): Row {
   return {
     id: 'alta_npu',
     title: 'Alta NPU',
-    what: "Reads the Pi Camera v2 stream (SSDLite MobileDet) on the Libre Alta's NPU, sent over the Ethernet link.",
+    what: "Reads the Pi Camera v2 stream on the Libre Alta's NPU, sent over the Ethernet link.",
     badge,
     facts,
     note: notes.length ? notes.join(' ') : null,
+  }
+}
+
+function thorDetected(d: ThorEntry): string {
+  const detector = d.detector
+  if (!d.online) return 'not known'
+  if (detector && detector.state !== 'live') {
+    const state = { stale: 'Stale', down: 'Down', off: 'Off' }[detector.state]
+    return `${state}: ${detector.reason ?? 'no reason given'}`
+  }
+  if (!d.detections.length) return detector ? '0 detections' : 'not reported'
+  const seen = d.detections
+    .slice(0, 8)
+    .map((o) => `${o.label} ${Math.round(o.score * 100)} %${o.distance_m === null ? '' : ` at ${o.distance_m.toFixed(1)} m`}`)
+    .join(', ')
+  return `${count(d.detections.length)}: ${seen}`
+}
+
+function thorRow(d: ThorEntry): Row {
+  const age = d.age_ms
+  let badge: Row['badge']
+  if (d.online) badge = { tone: 'ok', text: 'Online', stale: false }
+  else if (age === null || age === undefined) badge = { tone: 'unknown', text: 'Never reported', stale: false }
+  else badge = { tone: 'warn', text: 'Offline: last result is old', stale: true }
+  const nearest = d.obstacles.length ? d.obstacles[0] : null
+  const reasons = d.guard?.enabled ? d.guard.reasons : []
+  // Reasons with neither a hold nor a cap: the guard is saying why it has no verdict.
+  const doubted = reasons.length > 0 && !d.guard?.hold && d.guard?.speed_cap_mps === null
+  const facts: Row['facts'] = [
+    { key: 'state', label: 'State', value: d.online ? 'Delivering results' : 'No fresh result' },
+    {
+      key: 'age',
+      label: 'Newest result',
+      value: typeof age === 'number' ? `${age < 1000 ? `${age} ms` : formatAge(age)} old` : 'none received',
+    },
+    {
+      key: 'nearest',
+      label: 'Nearest obstacle',
+      // An empty list says nothing without a fresh result that has depth: never "clear" then.
+      value: nearest
+        ? `${nearest.distance_m.toFixed(2)} m at ${nearest.bearing_deg.toFixed(1)}°`
+        : !d.online || !d.depth_valid
+          ? 'not known'
+          : doubted
+            ? 'none reported'
+            : 'none in the corridor',
+    },
+    { key: 'depth', label: 'Depth', value: d.depth_valid ? 'Valid grid' : 'No usable depth' },
+    { key: 'detector', label: 'Detector', value: thorDetected(d) },
+    { key: 'calibration', label: 'Calibration', value: d.calibration_id || 'not reported' },
+  ]
+  if (d.guard) {
+    const guard = d.guard
+    facts.push({
+      key: 'guard',
+      label: 'Vision guard',
+      value: !guard.enabled
+        ? 'off'
+        : guard.hold
+          ? 'holding'
+          : guard.speed_cap_mps === null
+            ? 'no verdict: the ToF guard alone decides'
+            : `cap ${guard.speed_cap_mps.toFixed(2)} m/s`,
+    })
+  }
+  if (reasons.length) {
+    facts.push({ key: 'why', label: 'Why', value: reasons.map(plainReason).join(' ') })
+  }
+  if (typeof d.accepted === 'number') {
+    facts.push({ key: 'link', label: 'Results', value: `${d.accepted} accepted, ${d.rejected ?? 0} rejected` })
+  }
+  const notes = [d.error, d.last_rejection ? `Last rejection: ${d.last_rejection}` : null].filter(Boolean)
+  return {
+    id: 'thor_stereo',
+    title: 'Thor stereo (depth)',
+    what: "Computes metric depth from the USB stereo pair on the Thor and sends obstacles back over the Alta's relay.",
+    badge,
+    facts,
+    note: [
+      ...notes,
+      'Advisory to navigation: the vision guard can slow/hold autonomous motion; the safety stop is separate.',
+    ].join(' '),
   }
 }
 
@@ -270,7 +415,13 @@ function otherRow(d: Entry): Row {
 
 const rows = computed<Row[]>(() =>
   (detectors.value ?? []).map((d) =>
-    d.id === 'hailo' ? hailoRow(d as HailoEntry) : d.id === 'alta_npu' ? altaRow(d as AltaEntry) : otherRow(d)
+    d.id === 'hailo'
+      ? hailoRow(d as HailoEntry)
+      : d.id === 'alta_npu'
+        ? altaRow(d as AltaEntry)
+        : d.id === 'thor_stereo'
+          ? thorRow(d as ThorEntry)
+          : otherRow(d)
   )
 )
 

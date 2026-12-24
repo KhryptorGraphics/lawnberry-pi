@@ -26,8 +26,8 @@
         These are set in <code>config/controllers.yaml</code> and the backend's environment on the controller,
         and take effect when the backend restarts. This page cannot change them, and it cannot restart the
         backend: do that only with physical access to the mower, because a restart has dropped the Pi off HaLow
-        until it was power-cycled. Even when they are set, the software only reports a lost controller; it does
-        not act on it.
+        until it was power-cycled. The mower platform does not enable until they are set: losing the other
+        controller stops the mower, and without the heartbeat nobody would notice the loss.
       </p>
     </div>
   </section>

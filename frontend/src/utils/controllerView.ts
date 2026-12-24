@@ -197,7 +197,7 @@ export function failoverWords(state: FailoverStateValue | string): string {
     case 'run_authorized':
       return 'Run authority is granted. The backend says this is never produced in this phase.'
     case 'fault_latched':
-      return 'The latch is held in memory on this backend. It stays when the peer returns and clears only on a deliberate re-arm.'
+      return 'This backend keeps the latch, also over a restart. It stays when the peer returns and clears only on a deliberate re-arm.'
     default:
       return 'The backend reported a state this page does not know.'
   }
@@ -209,7 +209,9 @@ export function latchReasonWords(reason: string | null): string | null {
     case 'peer_timeout':
       return 'The peer went silent for longer than the lost threshold after it had been heard.'
     case 'peer_reported_fault':
-      return 'The peer reported a fault latch of its own.'
+      return 'The peer reported a fault latch of its own. It latches when it loses this controller, so a restart of this backend ends here too.'
+    case 'peer_session_changed':
+      return 'The peer restarted. A restart counts as a loss, however short it was.'
     default:
       return reason
   }

@@ -72,6 +72,11 @@ const router = createRouter({
       component: () => import('@/views/MissionPlannerView.vue'),
     },
     {
+      path: '/ops',
+      name: 'Ops',
+      component: () => import('@/views/OpsView.vue'),
+    },
+    {
       path: '/login',
       name: 'Login',
       component: () => import('@/views/LoginView.vue'),

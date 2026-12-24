@@ -62,14 +62,25 @@ describe('ControllersView', () => {
       expect(wrapper!.text()).toContain('This backend')
     })
 
-    it('states what it does not do, and never says the mower was stopped', async () => {
-      await mountPage(controllersExample('sim-ok'))
-      expect(text('authority-note')).toContain('This page reports the link. The software does not yet act on a lost peer.')
+    it('while nothing would stop, says so with the backend’s reason, and never says the mower was stopped', async () => {
+      const reason = 'The mower platform is not enabled (config/tractor.yaml), so nothing is driven.'
+      const example = controllersExample('sim-ok')
+      await mountPage(patched(example, { failover: { needed_to_act: [reason, ...example.failover.needed_to_act] } }))
+      expect(text('authority-note')).toContain('A lost peer stops nothing right now.')
+      expect(text('authority-note')).toContain(reason)
       expect(text('authority-note')).toContain('Authority is "observe"')
-      expect(wrapper!.text()).toContain('Designed, not wired')
+      expect(wrapper!.text()).toContain('not all of it wired')
       expect(wrapper!.text()).toContain('The backup never takes over driving')
       expect(text('not-detected')).toContain('a controller that hangs while it still sends heartbeats')
       expect(wrapper!.text()).not.toMatch(/the mower was stopped/i)
+    })
+
+    it('says that a lost peer stops the mower when the backend is set to do so', async () => {
+      const acting = patched(realOk(), { authority: 'stop' })
+      await mountPage(acting)
+      expect(text('authority-note')).toContain('A lost peer stops the mower.')
+      expect(wrapper!.text()).toContain('Failover state (stops the mower)')
+      expect(wrapper!.text()).not.toContain('stops nothing')
     })
 
     it('shows the thresholds from the payload, and the reported age as reported', async () => {
@@ -112,6 +123,11 @@ describe('ControllersView', () => {
     it('does not tell the owner to restart the backend casually', async () => {
       await mountPage(controllersExample('unconfigured'))
       expect(text('not-configured')).toContain('only with physical access to the mower')
+    })
+
+    it('says that the mower platform does not enable without the heartbeat', async () => {
+      await mountPage(controllersExample('unconfigured'))
+      expect(text('not-configured')).toContain('does not enable until they are set')
     })
   })
 
@@ -172,6 +188,11 @@ describe('ControllersView', () => {
       expect(has('rearm-button')).toBe(true)
     })
 
+    it('a peer that restarted is named as such', async () => {
+      await mountPage(patched(latchedPeerBack(), { failover: { reason: 'peer_session_changed' } }))
+      expect(text('latch-reason')).toContain('The peer restarted')
+    })
+
     it('a healthy peer with the latch still held shows both facts', async () => {
       await mountPage(latchedPeerBack())
       expect(text('peer-status')).toContain('OK')
@@ -188,7 +209,7 @@ describe('ControllersView', () => {
       await mountPage(latchedPeerBack())
       await rearmButton().trigger('click')
       expect(pending()).toMatchObject({ title: 'Clear the latched peer fault?', confirmLabel: 'Clear fault', cancelLabel: 'Keep latched' })
-      expect(pending()?.message).toContain('nothing on the mower')
+      expect(pending()?.message).toContain('changes nothing on the mower')
       useConfirmStore().cancel()
       await flushPromises()
       expect(api.rearmControllers).not.toHaveBeenCalled()
@@ -205,6 +226,20 @@ describe('ControllersView', () => {
       expect(api.rearmControllers).toHaveBeenCalledTimes(1)
       expect(text('failover-state')).toContain('Peer validated')
       expect(has('rearm-button')).toBe(false)
+      expect(text('rearm-message')).toContain('Nothing on the mower changed')
+    })
+
+    it('a topic message built before the re-arm and arriving after it does not bring the fault back', async () => {
+      await mountPage(latchedPeerBack())
+      vi.mocked(api.rearmControllers).mockResolvedValue(
+        patched(realOk(), { timestamp: '2026-11-22T12:00:09.300412Z' })
+      )
+      await rearmButton().trigger('click')
+      useConfirmStore().confirm()
+      await flushPromises()
+      wsEmit('telemetry.controllers', patched(latchedPeerBack(), { timestamp: '2026-11-22T12:00:09.100731Z' }))
+      await flushPromises()
+      expect(text('failover-state')).toContain('Peer validated')
       expect(text('rearm-message')).toContain('Nothing on the mower changed')
     })
 
@@ -235,9 +270,17 @@ describe('ControllersView', () => {
       await mountPage(latchedPeerBack())
       const note = text('rearm-button') + wrapper!.get('#rearm-note').text()
       expect(note).toContain('Re-arm: clear fault')
-      expect(note).toContain('clears the fault shown here and nothing on the mower')
+      expect(note).toContain('clears the fault shown here. Nothing on the mower changes.')
       expect(note).toContain('Each controller holds its own latch')
       expect(note).not.toMatch(/restart/i)
+    })
+
+    it('says that the mower can be authorised again when a lost peer stops it', async () => {
+      await mountPage(patched(latchedPeerBack(), { authority: 'stop', failover: { action_taken: 'stopped' } }))
+      expect(wrapper!.get('#rearm-note').text()).toContain('lets the mower be authorised again')
+      expect(text('authority-note')).toContain('the mower was stopped, every output confirmed')
+      await rearmButton().trigger('click')
+      expect(pending()?.message).toContain('the mower can be authorised again. Nothing moves by itself.')
     })
   })
 

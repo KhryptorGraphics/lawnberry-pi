@@ -83,7 +83,7 @@ export interface Failover {
   since_age_s: number | null
   reason: string | null
   rearm_required: boolean
-  action_taken: 'none'
+  action_taken: 'none' | 'stopped' | 'stop_not_confirmed'
   detail: string
   documented_response: string[]
   needed_to_act: string[]
@@ -131,6 +131,14 @@ export interface HalowLink {
    * the same LAN never degrades the link. Optional: an older backend omits it.
    */
   route_dev?: string | null
+  /**
+   * The address behind the access point that a second probe asks, whether it answered over the
+   * radio, and how many checks in a row it did not. null = not checked. Optional: an older
+   * backend omits them.
+   */
+  beyond_addr?: string | null
+  beyond_reachable?: boolean | null
+  beyond_failures?: number | null
   rtt_ms: number | null
   consecutive_failures: number | null
   reconnect_attempts: number | null
@@ -153,7 +161,8 @@ export interface ControllersStatus {
   timestamp: string
   source: 'hardware' | 'simulated'
   simulated: boolean
-  authority: 'observe'
+  /** 'stop': a lost peer stops the mower. 'observe': it is only reported. */
+  authority: 'observe' | 'stop'
   estop_latched: boolean
   local: LocalController
   peer: PeerController
@@ -272,6 +281,9 @@ const HALOW_LINK: Shape = {
   peer_reachable: boolN,
   peer_addr: strN,
   route_dev: optional(strN),
+  beyond_addr: optional(strN),
+  beyond_reachable: optional(boolN),
+  beyond_failures: optional(intN),
   rtt_ms: numN,
   consecutive_failures: intN,
   reconnect_attempts: intN,
