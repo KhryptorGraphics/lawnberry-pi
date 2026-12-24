@@ -1,0 +1,15 @@
+[Unit]
+Description=Stereo relay: Pi 5 MJPEG over the cable -> Thor; signed results back
+After=network-online.target halow-client.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/lawnberry-stereo-relay
+ExecStart=/usr/bin/python3 -m stereo_relay --config /etc/lawnberry/stereo-relay.json
+EnvironmentFile=-/etc/lawnberry/link.env
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

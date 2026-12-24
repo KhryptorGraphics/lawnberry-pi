@@ -1,0 +1,16 @@
+[Unit]
+Description=Thor stereo depth and obstacle sensing
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kp
+Environment=PYTHONPATH=/home/kp/mower/stereo_sense
+WorkingDirectory=/home/kp/mower/stereo_sense
+ExecStart=/home/kp/mower/stereo_sense/.venv/bin/python -m stereo_sense
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

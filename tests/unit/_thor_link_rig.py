@@ -5,6 +5,8 @@ sender do (echo ``sid``/``seq`` as ``sid``/``ack``, sign with the shared key) an
 state, which is exactly what makes a Thor restart a non-event.
 """
 
+from _tractor_fakes import alta_heard
+
 from backend.src.models.thor_link import Downlink, Uplink, Waypoint, decode_uplink, encode
 from backend.src.models.tractor_control import EngineState
 from backend.src.services.thor_link_service import ThorLinkService
@@ -44,7 +46,7 @@ class Rig:
     def __init__(self, *, clock: FakeClock | None = None, key: bytes = KEY, **kw) -> None:
         kw.setdefault("timeout_s", 0.5)
         self.clock = clock or FakeClock()
-        self.tractor = TractorControlService(config={})
+        self.tractor = alta_heard(TractorControlService(config={}))
         self.link = ThorLinkService(self.tractor, THOR, clock=self.clock, key=key, **kw)
         self.wire = FakeWire()
         self.link._transport = self.wire
