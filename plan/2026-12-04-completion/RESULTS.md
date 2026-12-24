@@ -706,3 +706,19 @@ access point and, with the LC29H on jumper A / the USB bridge, the intended RTK 
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The mower platform
   stays `enabled: false`, so nothing is driven and the guard only waits.
 - Not measured: anything on the mower.
+
+## v3.1.0-rc2 on the Pi 5, 2026-12-24 04:02 to 04:25 UTC
+
+- Tag `v3.1.0-rc2` = `9a2e92b3`, the head of #82 (not merged yet), on which all 17 checks passed. New against
+  rc1: the garbage collector leaves the loaded libraries out, and the general limit is 5 requests a second and
+  60 at once. None of the changed files runs on the Alta, which stays on rc1.
+- Installed like rc1. All five services active, no restart, the same addresses answer.
+- Holds of the event loop over 100 ms: with rc1 21 in 110 minutes, 169 to 226 ms, six of them over 200 ms.
+  With rc2 none in the 21 minutes after the start-up. During the start-up both versions hold it for 3.3 s and
+  1.7 s while the sensor drivers load; with the platform enabled they load before the watchdog starts.
+- The camera service logged about 1,000 warnings an hour, "Connection lost": the backend opens one connection
+  for each picture and hangs up. No fault. It is a debug line after this tag.
+- Processor: 70 to 73 C with nothing to do, 79 C during the bench. `vcgencmd get_throttled` says 0x80000: the
+  soft temperature limit was reached since the start on 22 December. The Pi's device tree has the fan
+  `disabled`, so none is connected; `hardware/mounts/carrier_77603/README.md` plans an Active Cooler.
+- Not measured: anything on the mower.
