@@ -63,6 +63,8 @@ STATUS_KEYS = {
     "tag",
     "classes",
     "conf_threshold",
+    "class_conf_thresholds",
+    "enabled",
     "hardware_available",
     "error",
     "health",
