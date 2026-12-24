@@ -14,9 +14,16 @@ try:  # pyserial is optional in CI/staging environments
 except Exception:  # pragma: no cover - pyserial absent on CI
     serial = None  # type: ignore
 
+from ..drivers.sensors.gps_driver import is_port_url
 from ..models.sensor_data import GpsMode
 
 logger = logging.getLogger(__name__)
+
+#: The two waits of the corrections service (``-r`` and ``-s`` in systemd/rtk-rover): before
+#: connecting again, whatever ended the last session, because RTK2go blocks a client that
+#: reconnects quickly; and for the next byte of a caster that has fallen silent.
+RECONNECT_S = 30.0
+SILENT_S = 30.0
 
 
 @dataclass(slots=True)
@@ -57,9 +64,26 @@ class NtripForwarder:
 
     @classmethod
     def from_environment(cls, gps_mode: GpsMode | None = None) -> NtripForwarder | None:
+        """The client the environment asks for, or None and the reason in the log."""
+        # Without either variable: the port of the configured receiver type, as the driver's
+        serial_device = (
+            os.getenv("NTRIP_SERIAL_DEVICE")
+            or os.getenv("GPS_DEVICE")
+            or ("/dev/ttyACM0" if gps_mode == GpsMode.F9P_USB else "/dev/ttyAMA0")
+        )
+        if is_port_url(serial_device):  # a feed to read, not a port to write corrections to
+            logger.info(
+                "The receiver is read through %s: its corrections come from the service that "
+                "owns the port (rtk-corrections), not from the backend",
+                serial_device,
+            )
+            return None
         host = os.getenv("NTRIP_HOST")
         mountpoint = os.getenv("NTRIP_MOUNTPOINT")
         if not host or not mountpoint:
+            logger.warning(
+                "NTRIP forwarding requested but configuration is incomplete; set NTRIP_* env vars"
+            )
             return None
 
         # Robust numeric parsing with sensible defaults
@@ -70,9 +94,6 @@ class NtripForwarder:
             port = 2101
         username = os.getenv("NTRIP_USERNAME")
         password = os.getenv("NTRIP_PASSWORD")
-        serial_device = (
-            os.getenv("NTRIP_SERIAL_DEVICE") or os.getenv("GPS_DEVICE") or "/dev/ttyAMA0"
-        )
         default_baud = (
             115200 if gps_mode in {GpsMode.F9P_USB, GpsMode.F9P_UART, GpsMode.LC29H_UART} else 9600
         )
@@ -198,48 +219,37 @@ class NtripForwarder:
         logger.info("Stopped NTRIP forwarder")
 
     async def _run(self) -> None:
-        backoff = 2.0
         while not self._stop_event.is_set():
             try:
                 await self._pump_once()
-                backoff = 2.0
-            except asyncio.CancelledError:
-                raise
+                logger.warning("The NTRIP caster closed the connection")
             except Exception as exc:
-                logger.warning("NTRIP forwarder error: %s", exc)
+                logger.warning("NTRIP forwarder error: %s", str(exc) or type(exc).__name__)
                 await self._close_serial()
-                if self._stop_event.is_set():
-                    break
-                await asyncio.sleep(min(backoff, 60.0))
-                backoff = min(backoff * 2.0, 60.0)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), RECONNECT_S)
         await self._close_serial()
 
     async def _pump_once(self) -> None:
+        await self._open_serial()  # first: a caster is not bothered for a port that is not there
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(self._settings.host, self._settings.port),
             timeout=10.0,
         )
-        request = self._build_request()
-        writer.write(request)
-        await writer.drain()
-
-        header = await reader.readuntil(b"\r\n\r\n")
-        if b"200" not in header:
-            writer.close()
-            await writer.wait_closed()
-            raise RuntimeError(
-                f"NTRIP caster rejected connection: {header.decode('ascii', errors='ignore').strip()}"  # noqa: E501
-            )
-
-        await self._open_serial()
         gga_task: asyncio.Task[None] | None = None
-        if self._settings.gga_sentence:
-            gga_task = asyncio.create_task(self._send_gga(writer))
-
         try:
+            writer.write(self._build_request())
+            await writer.drain()
+            header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10.0)
+            if b"200" not in header:
+                raise RuntimeError(
+                    f"NTRIP caster rejected connection: {header.decode('ascii', errors='ignore').strip()}"  # noqa: E501
+                )
+            if self._settings.gga_sentence:
+                gga_task = asyncio.create_task(self._send_gga(writer))
             self._connected = True
             while not self._stop_event.is_set():
-                chunk = await reader.read(4096)
+                chunk = await asyncio.wait_for(reader.read(4096), SILENT_S)
                 if not chunk:
                     break
                 await self._write_serial(chunk)

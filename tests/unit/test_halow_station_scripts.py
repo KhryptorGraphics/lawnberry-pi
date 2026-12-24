@@ -124,6 +124,18 @@ def test_a_missing_routing_file_is_the_same_as_an_empty_one(station):
     assert [ln.split(" ")[0] for ln in scan_lines(result)] == ["SKIP", "SKIP"]
 
 
+def test_on_the_alta_the_station_check_judges_its_watchdog_not_the_pis_lease_timer(station):
+    tmp_path, env = station
+    # The Alta has halow-watchdog, which renews a missing lease and keeps the source rule; the
+    # Pi's halow-lan-routes timer and DHCP kick are not installed there.
+    (tmp_path / "bin" / "systemctl").write_text(
+        '#!/bin/bash\ncase "$*" in *halow-watchdog.service*) exit 0 ;; esac\nexit 1\n'
+    )
+    result = run(STATION_CHECK, env, HALOW_IF="halowx")
+    assert "PASS halow-watchdog.service active" in result.stdout.splitlines(), result.stdout
+    assert "halow-lan-routes" not in result.stdout, result.stdout
+
+
 # ---------------------------------------------------------------------------- link watch
 
 

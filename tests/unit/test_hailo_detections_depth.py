@@ -215,8 +215,9 @@ async def test_a_raw_box_is_ranged_over_the_ground_from_the_rectified_depth(tmp_
 
     # The depth as the Thor computes it: along the rectified axis, in the rectified grid.
     rotation, _ = cv2.Rodrigues(np.array(R))
+    move = np.array(T).reshape(3, 1)
     r1, _, p1, *_ = cv2.stereoRectify(
-        k, d, k, d, (640, 480), rotation, np.array(T), flags=cv2.CALIB_ZERO_DISPARITY, alpha=0
+        k, d, k, d, (640, 480), rotation, move, flags=cv2.CALIB_ZERO_DISPARITY, alpha=0
     )
     rectified = r1 @ point
     u_r = p1[0, 0] * rectified[0] / rectified[2] + p1[0, 2]

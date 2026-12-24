@@ -216,10 +216,15 @@ class Recording:
 
 
 def find(data: Path, name: str) -> Path:
-    for folder in (data / "captures" / name, data / "captures" / f"{name}.rejected", Path(name)):
+    """The recording ``name``; its newest one when the name was used again after a rejected one."""
+    captures, later = data / "captures", f"{name}.rejected."
+    again = sorted(
+        (f for f in captures.glob("*.rejected.*") if f.name.startswith(later)), reverse=True
+    )
+    for folder in (captures / name, *again, captures / f"{name}.rejected", Path(name)):
         if (folder / "manifest.json").is_file():
             return folder
-    raise InputError(f"there is no recording {name!r} in {data / 'captures'}")
+    raise InputError(f"there is no recording {name!r} in {captures}")
 
 
 def read_recording(folder: Path) -> Recording:
@@ -255,7 +260,7 @@ def read_recording(folder: Path) -> Recording:
     marks = folder / MARKS
     noted = [json.loads(line) for line in marks.read_text().splitlines()] if marks.exists() else []
     return Recording(
-        name=folder.name.removesuffix(".rejected"),
+        name=folder.name.split(".rejected")[0],
         folder=folder,
         commands=Commands(commands, zero),
         state=State(state, zero),

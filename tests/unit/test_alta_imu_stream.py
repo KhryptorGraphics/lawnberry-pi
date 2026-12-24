@@ -182,6 +182,39 @@ def test_a_dead_link_is_counted_not_raised():
     assert "unreachable" in sender.error
 
 
+class SimulatedTime:
+    """The sender's clock and its stop event: waiting is what lets the time pass."""
+
+    def __init__(self, until):
+        self.now, self.until = 0.0, until
+
+    def __call__(self):
+        return self.now
+
+    def wait(self, seconds):
+        self.now += max(seconds, 0.0)
+
+    def is_set(self):
+        return self.now >= self.until
+
+
+@pytest.mark.parametrize("work_s", [0.0005, 0.003, 0.012])
+def test_it_sends_fifty_a_second_however_long_a_turn_takes(work_s):
+    sender = make_sender(FRESH)
+    sender._clock = sender._stop = time = SimulatedTime(until=10.0)
+    sent = []
+
+    def tick():
+        sent.append(time.now)
+        time.now += 0.5 if len(sent) == 100 else work_s  # one turn hangs for half a second
+
+    sender.tick = tick
+    sender._run()
+    gaps = [later - earlier for earlier, later in zip(sent, sent[1:], strict=False)]
+    assert 474 <= len(sent) <= 477  # 9.5 s at 50 a second: what was missed is not sent in a burst
+    assert min(gaps) > 0.9 * stream.INTERVAL_S
+
+
 def test_the_status_carries_the_counters():
     sender = make_sender(FRESH)
     sender.tick()
@@ -256,7 +289,7 @@ def test_an_unauthenticated_frame_from_another_magic_is_refused():
             key=KEY,
         )
     )
-    frame[0:4] = b"XXXX"
+    frame[0:4] = b"NOPE"
     import hashlib
     import hmac
 

@@ -9,6 +9,10 @@ After=network-online.target
 # could otherwise make root run anything at the next timer. Until the installer has run, this
 # condition is false and the run is skipped (not failed).
 ConditionPathExists=/usr/local/sbin/lawnberry-renew-certificates.sh
+# Skipped too where there is nothing to renew: no web server and no certificate (the deployed Pi
+# serves plain HTTP on the house network). "|": one of the two is enough for the job to run.
+ConditionPathExists=|/usr/sbin/nginx
+ConditionPathExists=|/etc/letsencrypt/live
 
 [Service]
 Type=oneshot

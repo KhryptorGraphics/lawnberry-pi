@@ -233,6 +233,7 @@ async def test_where_pictures_cannot_be_kept_none_are_fetched_and_it_is_said(pag
 @pytest.mark.skipif(not HAS_MSGPACK, reason="pictures need msgpack")
 async def test_the_thor_can_read_the_pictures_and_the_page_shows_their_shape(page):
     """Read as the training on the Thor reads it: one ``msgpack.unpack`` of the whole file."""
+    pytest.importorskip("cv2", reason="the recorder scales the pictures with OpenCV")
     import msgpack
 
     async def pair():

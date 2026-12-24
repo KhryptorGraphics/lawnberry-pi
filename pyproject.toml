@@ -39,6 +39,12 @@ dependencies = [
     "requests>=2.31.0",
     # Image handling for camera frame processing / AI preprocessing (aarch64 wheels)
     "pillow>=10.0.0",
+    # Recorded drives and their upload to the Thor (aarch64 wheels): without the msgpack pair a
+    # recording is JSON and has no pictures, without the other two nothing is uploaded.
+    "msgpack>=1.0.3",
+    "msgpack-numpy>=0.4.8",
+    "aiohttp>=3.9.0",
+    "lz4>=4.0.2",
 ]
 
 # Optional extras for hardware backends (install with: pip install .[hardware])
@@ -54,6 +60,12 @@ hardware = [
     "lgpio>=0.2.2; platform_machine == 'aarch64' or platform_machine == 'armv7l'",
     "python-periphery>=2.4.1",
     "RPi.GPIO>=0.7.1; platform_machine == 'armv7l'",
+]
+
+# Only for tests (`uv sync --dev`, as CI does). On the Pi OpenCV is the system's package.
+[dependency-groups]
+dev = [
+    "opencv-python-headless>=4.6",
 ]
 
 [tool.setuptools.packages.find]

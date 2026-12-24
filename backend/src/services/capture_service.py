@@ -169,7 +169,7 @@ class CaptureService:
         state_interval: float = DEFAULT_STATE_INTERVAL_S,
         flush_every: int = DEFAULT_FLUSH_EVERY,
     ):
-        base = data_dir or os.getenv("LAWNBERRY_DATA_DIR") or "/home/kp/lawnberry-data"
+        base = data_dir or os.getenv("LAWNBERRY_DATA_DIR") or "data"
         self.data_dir = Path(base) / "captures"
         self._sensor_provider = sensor_provider
         self._tractor_provider = tractor_provider

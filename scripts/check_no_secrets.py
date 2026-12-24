@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when a credential-looking literal is committed.
 
-Two modes:
+Three modes:
 
 * ``--base REF``  scan every line that ``REF..HEAD`` ADDS, however it got into the history: the
   patch of each commit, the combined diff of each merge commit (what a conflict resolution wrote
@@ -10,6 +10,7 @@ Two modes:
   it still fails, while a leak that predates ``REF`` neither hides a new one nor blocks unrelated
   work. CI runs this on a pull request with the BASE branch's copy of this script and allow-list
   (``.github/workflows/secret-scan.yml``), so a pull request cannot loosen its own check.
+* ``--staged``    scan the lines the next commit would add (the hook ``install-hooks.sh`` installs).
 * ``--tree``      scan every tracked file at HEAD (every file under the repository root when that is
   not a git checkout: a source tarball, ``git archive`` or a Docker build context).
 
@@ -517,6 +518,11 @@ def scan_net(base: str, allow: set[str]) -> list[Finding]:
     return _added_findings(_diff_text("diff", *DIFF_FLAGS, start, "HEAD"), allow)
 
 
+def scan_staged(allow: set[str]) -> list[Finding]:
+    """The lines in the index that HEAD does not have (everything before the first commit)."""
+    return _added_findings(_diff_text("diff", "--cached", *DIFF_FLAGS), allow)
+
+
 def scan_diff(base: str, allow: set[str]) -> list[Finding]:
     """Every line ``base..HEAD`` adds, however it got there (``scan_commits`` and ``scan_net``)."""
     _git("rev-parse", "--verify", f"{base}^{{commit}}")  # an unknown base fails closed
@@ -530,11 +536,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--base", help="scan lines added by REF..HEAD (commits, merges, net diff)")
+    mode.add_argument("--staged", action="store_true", help="scan the lines a commit would add")
     mode.add_argument("--tree", action="store_true", help="scan every tracked file at HEAD")
     args = ap.parse_args(argv)
     try:
         allow = load_allow()
-        findings = scan_tree(allow) if args.tree else scan_diff(args.base, allow)
+        if args.tree:
+            findings = scan_tree(allow)
+        else:
+            findings = scan_staged(allow) if args.staged else scan_diff(args.base, allow)
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         print(f"check_no_secrets: could not scan: {exc}", file=sys.stderr)
         return 2

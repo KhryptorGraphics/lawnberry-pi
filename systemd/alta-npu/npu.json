@@ -1,9 +1,9 @@
 {
   "delegate": "teflon",
   "teflon_library": "/usr/lib/teflon/libteflon.so",
-  "model": "/opt/lawnberry-npu/models/yard_yolo26s.tflite",
-  "labels": "/opt/lawnberry-npu/models/yard_classes.txt",
-  "cutline_model": "/opt/lawnberry-npu/models/cutline.tflite",
+  "model": "/opt/lawnberry-npu/models/ssdlite_mobiledet_coco_qat_postprocess.tflite",
+  "labels": "/opt/lawnberry-npu/models/coco_labels.txt",
+  "cutline_model": "",
   "feed_url": "http://10.73.56.1:8081/api/v2/camera/npu-frame?size=320",
   "feed_timeout_s": 1.0,
   "local": "10.73.56.2",

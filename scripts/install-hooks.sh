@@ -32,8 +32,8 @@ if [ -f "$REPO_ROOT/scripts/pre-commit-todo-check.sh" ]; then
 fi
 
 # Run secret scan if available
-if [ -f "$REPO_ROOT/scripts/pre-commit-secret-scan.sh" ]; then
-  "$REPO_ROOT/scripts/pre-commit-secret-scan.sh"
+if [ -f "$REPO_ROOT/scripts/check_no_secrets.py" ]; then
+  python3 "$REPO_ROOT/scripts/check_no_secrets.py" --staged
 fi
 
 exit 0

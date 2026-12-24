@@ -179,12 +179,12 @@ class Sender:
         self._sock.close()
 
     def _run(self) -> None:
-        began = self._clock()
+        due = self._clock()
         while not self._stop.is_set():
             self.tick()
-            delay = INTERVAL_S - (self._clock() - began)
-            began = self._clock()
-            self._stop.wait(max(0.001, delay))
+            # Counted from when this turn was due; after a stall from now, or a burst would follow.
+            due = max(due + INTERVAL_S, self._clock())
+            self._stop.wait(max(0.001, due - self._clock()))
 
     # ---- one frame
 

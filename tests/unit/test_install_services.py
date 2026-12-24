@@ -822,7 +822,7 @@ def test_the_renewal_unit_runs_only_the_root_owned_copy_the_installer_puts_in_sb
     s = unit_settings(unit_text(unit_dir(dest) / "lawnberry-cert-renewal.service"))
     assert s[("Service", "ExecStart")] == [RENEWAL_SCRIPT], "one path: no shell, no arguments"
     assert (dest / s[("Service", "ExecStart")][0].lstrip("/")).is_file()
-    assert s[("Unit", "ConditionPathExists")] == [RENEWAL_SCRIPT], "skipped, not failed, before"
+    assert RENEWAL_SCRIPT in s[("Unit", "ConditionPathExists")], "skipped, not failed, before"
     assert s[("Service", "WorkingDirectory")] == ["/"], "not the checkout"
     assert last(s, "Service", "User") == "root" and last(s, "Service", "Group") == "root"
     env = dict(item.partition("=")[::2] for item in s[("Service", "Environment")])
@@ -837,6 +837,33 @@ def test_the_renewal_unit_runs_only_the_root_owned_copy_the_installer_puts_in_sb
     assert last(s, "Service", "PrivateDevices") == "true"
     assert "CAP_SYS_ADMIN" not in last(s, "Service", "CapabilityBoundingSet")
     assert last(s, "Service", "TimeoutStartSec") not in ("", "infinity", "0")
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
+@pytest.mark.parametrize(
+    ("present", "runs"),
+    [
+        ([], False),
+        (["/usr/sbin/nginx"], True),
+        (["/etc/letsencrypt/live"], True),  # a certificate with no web server is a real fault
+    ],
+)
+def test_the_renewal_is_skipped_where_there_is_nothing_to_renew(tmp_path, present, runs):
+    """The deployed Pi has no nginx and no certificate. The run failed there every night
+    ("Missing command: nginx"), so ``systemctl --failed`` always named a unit that meant nothing."""
+    for path in [RENEWAL_SCRIPT, *present]:
+        target = tmp_path / path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+    s = unit_settings((SYSTEMD / "lawnberry-cert-renewal.service").read_text())
+    conditions = [
+        "ConditionPathExists=" + value.replace("/", f"{tmp_path}/", 1)
+        for value in s[("Unit", "ConditionPathExists")]
+    ]
+    result = subprocess.run(
+        ["systemd-analyze", "condition", *conditions], capture_output=True, text=True, timeout=30
+    )
+    assert (result.returncode == 0) is runs, result.stdout + result.stderr
 
 
 # What the renewal job writes, by what writes it: scripts/renew_certificates.sh (openssl for the
@@ -1401,3 +1428,40 @@ def test_a_bad_hold_gpio_stops_the_install_before_config_is_edited(tmp_path, gpi
     assert result.returncode == 1
     assert "not a GPIO number from 0 to 27" in result.stderr
     assert (dest / "boot/firmware/config.txt").read_text() == CONFIG and backups(dest) == []
+
+
+# ---- scripts/setup.sh leaves the installed units alone --------------------------------------
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_setup_never_copies_an_unrendered_unit_over_an_installed_one(tmp_path, installed):
+    """setup.sh used to ``install`` the repo's unit templates (``@LB_ROOT@`` and all) into
+    /etc/systemd/system, over the copies install_services.sh had rendered."""
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "setup.sh", tmp_path / "scripts" / "setup.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "sudo.log"
+    stubs = {
+        "sudo": f'echo "$*" >> "{calls}"',
+        "systemctl": f'[ "$1" != cat ] || exit {0 if installed else 1}',
+        **dict.fromkeys(("uv", "cloudflared", "ngrok", "nginx"), "exit 0"),
+    }
+    for name, body in stubs.items():
+        script = bin_dir / name
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    done = subprocess.run(
+        ["bash", str(tmp_path / "scripts" / "setup.sh")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+        check=True,
+    )
+    sudo_calls = calls.read_text().splitlines()
+    assert not [c for c in sudo_calls if "/etc/systemd/system" in c]
+    enabled = "systemctl enable --now lawnberry-cert-renewal.timer" in sudo_calls
+    assert enabled is installed
+    assert installed or "install_services.sh" in done.stdout

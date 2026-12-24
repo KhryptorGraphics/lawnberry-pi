@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,16 @@ SHIPPED = Path(__file__).resolve().parents[2] / "systemd" / "alta-npu" / "npu.js
 
 def test_the_shipped_file_is_the_defaults():
     assert load(str(SHIPPED)) == Config()
+
+
+def test_a_new_board_is_told_to_run_what_its_installer_brings():
+    """A model that no step installs ends the program at every start."""
+    build = SHIPPED.with_name("build-rootfs.sh").read_text(encoding="utf-8")
+    brought = dict(re.findall(r"^(MODEL|LABELS)=(\S+)$", build, re.MULTILINE))
+    cfg = load(str(SHIPPED))
+    assert Path(cfg.model).name == brought["MODEL"]
+    assert Path(cfg.labels).name == brought["LABELS"]
+    assert cfg.cutline_model == ""
 
 
 def test_the_defaults_are_the_link_and_the_plan():

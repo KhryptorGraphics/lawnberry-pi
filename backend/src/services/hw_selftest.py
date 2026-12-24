@@ -1,7 +1,8 @@
 """Hardware self-test utilities for on-device validation.
 
-Designed to be safe on CI and devices without hardware enabled:
-- Imports optional deps (smbus2, pyserial) lazily inside functions
+Designed to be safe on a running mower, on CI and on devices without hardware:
+- Never opens a serial port: the receiver's port has an owner
+- Imports optional deps (smbus2, cv2) lazily inside functions
 - Catches permission and missing-device errors
 - Returns a structured report instead of raising
 """
@@ -13,27 +14,6 @@ import json
 import os
 import socket
 from typing import Any
-
-EXPECTED_I2C = {
-    "bme280": [0x76, 0x77],
-    "ina3221": [0x40, 0x41],
-    "vl53l0x": [0x29, 0x30],
-    "bno085": [0x4A, 0x4B],  # BNO085 IMU
-}
-
-SERIAL_CANDIDATES = [
-    "/dev/ttyUSB0",
-    "/dev/ttyAMA0",  # Pi 5 primary UART for GPS
-    "/dev/ttyS0",
-    "/dev/serial0",
-]
-
-# GPS module candidates (LC29H typically on ttyAMA0 at 115200)
-GPS_SERIAL_CONFIGS = [
-    {"device": "/dev/ttyAMA0", "baudrate": 115200},  # LC29H default
-    {"device": "/dev/ttyUSB0", "baudrate": 115200},  # USB GPS fallback
-    {"device": "/dev/ttyACM0", "baudrate": 115200},  # ZED-F9P USB
-]
 
 
 def _group_names() -> list[str]:
@@ -50,131 +30,74 @@ def _group_names() -> list[str]:
         return []
 
 
-def i2c_probe(bus_num: int = 1) -> dict[str, Any]:
-    report: dict[str, Any] = {
-        "available": False,
-        "bus": f"/dev/i2c-{bus_num}",
-        "error": None,
-        "present": {},
-    }
-    dev_path = f"/dev/i2c-{bus_num}"
-    if not os.path.exists(dev_path):
-        report["error"] = f"missing {dev_path}"
-        return report
+def _configured_i2c() -> dict[str, tuple[int, list[int]]]:
+    """Where ``config/hardware.yaml`` puts each I2C device: name -> (bus, addresses)."""
+    from ..core.config_loader import ConfigLoader
 
+    hardware, _ = ConfigLoader().load()
+    devices: dict[str, tuple[int, list[int]]] = {}
+    if (tof := hardware.tof_config) is not None:
+        pair = [a for a in (tof.left_address, tof.right_address) if a is not None]
+        devices["vl53l0x"] = (1 if tof.bus is None else tof.bus, pair)
+    for name, block, address in (  # the drivers' own defaults, for a key left out
+        ("ina3221", hardware.ina3221_config, 0x40),
+        ("bme280", hardware.bme280_config, 0x76),
+    ):
+        if block is not None:
+            bus = 1 if block.bus is None else block.bus
+            devices[name] = (bus, [address if block.address is None else block.address])
+    return devices
+
+
+def i2c_probe() -> dict[str, Any]:
+    """Which of the configured I2C devices answer: one byte is read from each, none written."""
+    report: dict[str, Any] = {"available": False, "buses": [], "error": None, "present": {}}
     try:
+        devices = _configured_i2c()
         from smbus2 import SMBus  # type: ignore
-    except Exception as e:  # ImportError or others
-        report["error"] = f"smbus2 unavailable: {e}"
-        return report
-
-    try:
-        with SMBus(bus_num) as bus:
-            report["available"] = True
-            # Probe only expected addresses to keep it fast/safe
-            present: dict[str, list[str]] = {}
-            for name, addrs in EXPECTED_I2C.items():
-                found: list[str] = []
-                for addr in addrs:
-                    try:
-                        # Use read_byte to probe; many devices NACK -> catch
-                        bus.read_byte(addr)
-                        found.append(hex(addr))
-                    except Exception:
-                        # Not present or no permission
-                        continue
-                if found:
-                    present[name] = found
-            report["present"] = present
     except Exception as e:
-        report["error"] = str(e)
-
-    return report
-
-
-def serial_probe(paths: list[str] | None = None) -> dict[str, Any]:
-    report: dict[str, Any] = {
-        "available": False,
-        "candidates": [],
-        "opened": None,
-        "error": None,
-    }
-    paths = paths or SERIAL_CANDIDATES
-    existing = [p for p in paths if os.path.exists(p)]
-    report["candidates"] = existing
-    if not existing:
+        report["error"] = f"{type(e).__name__}: {e}"
         return report
 
-    try:
-        import serial  # type: ignore
-    except Exception as e:
-        report["error"] = f"pyserial unavailable: {e}"
-        return report
-
-    for dev in existing:
-        try:
-            with serial.Serial(dev, baudrate=9600, timeout=0.2) as ser:  # type: ignore
-                # Non-blocking peek
-                try:
-                    ser.reset_input_buffer()
-                except Exception:
-                    pass
-                _ = ser.read(16)
-                report["available"] = True
-                report["opened"] = dev
-                break
-        except Exception:
+    for bus_num in sorted({bus for bus, _ in devices.values()}):
+        dev_path = f"/dev/i2c-{bus_num}"
+        report["buses"].append(dev_path)
+        if not os.path.exists(dev_path):
+            report["error"] = f"missing {dev_path}"
             continue
+        try:
+            with SMBus(bus_num) as bus:
+                report["available"] = True
+                for name, (on_bus, addresses) in devices.items():
+                    if on_bus != bus_num:
+                        continue
+                    for address in addresses:
+                        try:
+                            bus.read_byte(address)
+                        except Exception:  # not there, or no permission
+                            continue
+                        report["present"].setdefault(name, []).append(hex(address))
+        except Exception as e:
+            report["error"] = str(e)
     return report
 
 
 def gps_probe() -> dict[str, Any]:
-    """Probe for LC29H or other GPS module via serial, checking for NMEA output."""
-    report: dict[str, Any] = {
-        "available": False,
-        "device": None,
-        "baudrate": None,
-        "nmea_received": False,
-        "fix_quality": None,
-        "error": None,
-    }
+    """What the backend's own GPS reader has.
 
-    try:
-        import serial  # type: ignore
-    except Exception as e:
-        report["error"] = f"pyserial unavailable: {e}"
+    No port is opened: the receiver's port belongs to that reader, or on the Pi 5 to the RTK
+    bridge, and a second one would take bytes from it.
+    """
+    from .websocket_hub import websocket_hub
+
+    report: dict[str, Any] = {"available": False, "fix": None, "rtk_status": None}
+    gps = getattr(getattr(websocket_hub, "_sensor_manager", None), "gps", None)
+    if gps is None:
         return report
-
-    for cfg in GPS_SERIAL_CONFIGS:
-        device = cfg["device"]
-        baud = cfg["baudrate"]
-        if not os.path.exists(device):
-            continue
-
-        try:
-            with serial.Serial(device, baudrate=baud, timeout=1.5) as ser:
-                ser.reset_input_buffer()
-                # Read multiple lines to find NMEA sentence
-                data = ser.read(1024).decode("ascii", errors="ignore")
-                if "$G" in data:  # NMEA sentences start with $G (GNGGA, GNRMC, etc.)
-                    report["available"] = True
-                    report["device"] = device
-                    report["baudrate"] = baud
-                    report["nmea_received"] = True
-                    # Try to extract fix quality from GGA sentence
-                    for line in data.split("\n"):
-                        if "GGA" in line:
-                            parts = line.split(",")
-                            if len(parts) > 6:
-                                try:
-                                    report["fix_quality"] = int(parts[6])
-                                except ValueError:
-                                    pass
-                            break
-                    break
-        except Exception:
-            continue
-
+    report["fix"] = gps.fix_status()
+    report["available"] = report["fix"]["state"] in ("fresh", "simulated")
+    if report["available"] and gps.last_reading is not None:
+        report["rtk_status"] = gps.last_reading.rtk_status
     return report
 
 
@@ -334,8 +257,7 @@ def picamera_probe() -> dict[str, Any]:
 def run_selftest() -> dict[str, Any]:
     """Run comprehensive hardware self-test for all LawnBerry Pi components."""
     groups = _group_names()
-    i2c = i2c_probe(bus_num=1)
-    serial = serial_probe()
+    i2c = i2c_probe()
     gps = gps_probe()
     stereo = stereo_camera_probe()
     picamera = picamera_probe()
@@ -346,15 +268,9 @@ def run_selftest() -> dict[str, Any]:
         "bme280_present": bool(i2c.get("present", {}).get("bme280")),
         "ina3221_present": bool(i2c.get("present", {}).get("ina3221")),
         "vl53l0x_present": bool(i2c.get("present", {}).get("vl53l0x")),
-        "bno085_present": bool(i2c.get("present", {}).get("bno085")),
-        # Serial/UART
-        "serial_port_present": bool(serial.get("candidates")),
-        "serial_open_ok": bool(serial.get("opened")),
-        # GPS (LC29H)
-        "gps_present": gps.get("available", False),
-        "gps_device": gps.get("device"),
-        "gps_nmea_received": gps.get("nmea_received", False),
-        "gps_fix_quality": gps.get("fix_quality"),
+        # The receiver, as the backend's own reader sees it
+        "gps_present": gps["available"],
+        "gps_rtk_status": gps["rtk_status"],
         # Cameras
         "stereo_camera_present": stereo.get("available", False),
         "stereo_camera_device": stereo.get("device"),
@@ -369,22 +285,12 @@ def run_selftest() -> dict[str, Any]:
 
     # Overall health: at minimum need either GPS or I2C sensors working
     overall_ok = (
-        (
-            summary["i2c_bus_present"]
-            and (
-                summary["bme280_present"]
-                or summary["ina3221_present"]
-                or summary["vl53l0x_present"]
-                or summary["bno085_present"]
-            )
-        )
-        or summary["gps_present"]
-        or summary["serial_open_ok"]
-    )
+        summary["i2c_bus_present"]
+        and (summary["bme280_present"] or summary["ina3221_present"] or summary["vl53l0x_present"])
+    ) or summary["gps_present"]
 
     return {
         "i2c": i2c,
-        "serial": serial,
         "gps": gps,
         "stereo_camera": stereo,
         "picamera": picamera,

@@ -72,3 +72,43 @@ def test_boards_that_hardly_tilt_do_not_give_a_focal_length(monkeypatch, tmp_pat
     code, found = run(monkeypatch, tmp_path, sweep(30, 0.7, 0.9, tilt=0.06), "--max-rms", "10")
     assert code == 1 and found is None
     assert "tilt the board" in capsys.readouterr().err
+
+
+def corners(count: int, tilt: float, seed: int) -> list[np.ndarray]:
+    """What the finder makes of boards shown to the left eye, 0.12 px of noise included."""
+    rng, seen = np.random.default_rng(seed), []
+    k = lens(F, F, 320.0, 240.0)
+    while len(seen) < count:
+        turn = np.array([*rng.uniform(-tilt, tilt, 2), rng.uniform(-0.1, 0.1)])
+        z = rng.uniform(0.5, 1.3)
+        middle = np.array([*rng.uniform(-1, 1, 2) * (320 / F * z, 240 / F * z), z])
+        at = middle - cv2.Rodrigues(turn)[0] @ GRID.mean(0)
+        dots = cv2.projectPoints(GRID, turn, at.reshape(3, 1), k, D)[0].reshape(-1, 2)
+        if (dots > 4).all() and (dots < np.array(tool.EYE_SIZE) - 4).all():
+            noisy = dots + rng.normal(0, 0.12, dots.shape)
+            seen.append(noisy.astype(np.float32).reshape(-1, 1, 2))
+    return seen
+
+
+GRID = np.zeros((54, 3), np.float32)
+GRID[:, :2] = np.mgrid[0:9, 0:6].T.reshape(-1, 2) * SQUARE
+
+
+@pytest.mark.parametrize("degrees", [0, 1, 2, 3.5])
+def test_a_wrong_focal_length_never_counts_as_known(degrees):
+    """OpenCV's own error estimate was asked before: of boards held flat it calls a focal length
+    exact that is many times too long."""
+    for seed in range(6):
+        boards = corners(18, np.radians(degrees), seed)
+        rms, k, d, *_ = cv2.calibrateCamera([GRID] * 18, boards, tool.EYE_SIZE, None, None)
+        spread = tool.focal_spread(boards, GRID, tool.EYE_SIZE, rms, k, d)
+        assert spread > tool.FOCAL_SPREAD or k[0, 0] == pytest.approx(F, rel=0.03)
+
+
+def test_a_well_tilted_sweep_says_how_well_the_focal_length_is_known():
+    for seed in range(6):
+        boards = corners(30, np.radians(35), seed)
+        rms, k, d, *_ = cv2.calibrateCamera([GRID] * 30, boards, tool.EYE_SIZE, None, None)
+        spread = tool.focal_spread(boards, GRID, tool.EYE_SIZE, rms, k, d)
+        assert spread <= tool.FOCAL_SPREAD
+        assert abs(k[0, 0] / F - 1) < 4 * spread

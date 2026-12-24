@@ -9,7 +9,8 @@ for the owner: docs/runbooks/cutline-data.md. Run on the Pi or the Thor (OpenCV,
     camera_calibrate.py lens http://127.0.0.1:8081/api/v2/camera/stream.mjpeg
     camera_calibrate.py mount --board a.jpg 2.50 0.00 --board b.jpg 3.50 0.60
 
-``lens``: move a 9 x 6 inner-corner board through the whole picture, near and far, tilted both ways.
+``lens``: move a 9 x 6 inner-corner board through the whole picture, near and far, tilted about 30
+degrees both ways.
 Pictures are the camera's own (``frame`` in the configuration) or the square stretch of them that
 the Alta gets (``/api/v2/camera/npu-frame?size=1280``); the numbers are those of ``frame`` either
 way. Another size is another crop of the sensor, so another lens: it is refused.
@@ -135,17 +136,19 @@ def calibrate_lens(
         raise Refused(f"{len(boards)} usable boards, {wanted} needed")
     if empty := empty_ninths(boards, frame):
         problems.append(f"no board reached the {', '.join(empty)} of the picture")
-    rms, k, d, _, _, spread, _, _ = cv2.calibrateCameraExtended(
-        [grid] * len(boards), [b.reshape(-1, 1, 2) for b in boards], tuple(frame), None, None
-    )
+    size, views = tuple(frame), [b.reshape(-1, 1, 2) for b in boards]
+    rms, k, d, _, _ = cv2.calibrateCamera([grid] * len(boards), views, size, None, None)
     lens = Intrinsics(
         fx=k[0, 0], fy=k[1, 1], cx=k[0, 2], cy=k[1, 2], distortion=tuple(d.reshape(-1)[:5])
     )
     if not rms <= max_rms:
         problems.append(f"the boards fit only to {rms:.2f} px, {max_rms:g} allowed: hold it still")
-    focal = focal_spread(k, spread)
+    focal = focal_spread(views, grid, size, rms, k, d)
     if not focal <= FOCAL_SPREAD:
-        problems.append(f"the focal length is only known to {100 * focal:.1f} %: tilt the board")
+        problems.append(
+            f"the focal length is only known to within {100 * focal:.1f} %: "
+            "tilt the board about 30 degrees, both ways"
+        )
     if folds := lens_error_px(lens, frame):
         problems.append(f"the distortion does not hold at the picture's edge ({folds:.1f} px off)")
     if problems:

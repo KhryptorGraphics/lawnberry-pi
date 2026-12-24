@@ -361,12 +361,11 @@ def test_the_loop_needs_one_model_at_least():
 # -- configuration -------------------------------------------------------------------------------
 
 
-def test_the_cut_line_defaults_are_its_model_and_the_next_port():
+def test_the_cut_line_is_off_until_its_model_is_named_and_has_the_next_port():
     cfg = Config()
-    assert cfg.cutline_model == "/opt/lawnberry-npu/models/cutline.tflite"
+    assert cfg.model and cfg.cutline_model == ""  # detector only
     assert (cfg.port, cfg.cutline_port) == (47802, 47803)
-    assert parse({"cutline_model": ""}).cutline_model == ""  # detector only
-    assert parse({"model": ""}).model == ""  # cut line only
+    assert parse({"model": "", "cutline_model": "/m/cutline.tflite"}).model == ""  # cut line only
 
 
 @pytest.mark.parametrize(
