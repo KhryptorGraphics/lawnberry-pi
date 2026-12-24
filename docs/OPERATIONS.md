@@ -144,6 +144,13 @@ confirmed it; without its answer the command says `NOT STOPPED`:
 .venv/bin/python -m backend.src.cli.safety_commands clear-estop --force
 ```
 
+`NOT STOPPED` or `STOP NOT CONFIRMED`: write the safe outputs without the backend (levers neutral,
+throttle idle, blade and engine-kill relays off). It names every output it could not confirm:
+
+```bash
+.venv/bin/python -m backend.src.cli.safe_outputs
+```
+
 ## Blade Safety Lockout
 The constitution (7.0.0, Principle VI) requires blade engagement to be refused unless the motors are authorized, the engine is running, the mower is not in reverse (both levers negative) and the operator attestation has been given; entering reverse or an E-stop disengages the blade. The blade runs while the mower drives forward or pivots. Whether the backend enforces each condition on the mower is checked in `tractor-acceptance-criteria.md` (sections 6 and 9); the engine-running mark needs the INA3221 (not fitted) and `engine_running_voltage` (not set), and the attestation needs its distance (not set), so blade-on is refused today. If a blade command is rejected, check active interlocks and remediate hazards before retrying. Software cannot yet engage the PTO on the machine: no engaging contact is designed (conflict C1, `tractor-platform.md`).
 

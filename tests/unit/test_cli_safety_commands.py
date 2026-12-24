@@ -60,6 +60,7 @@ def test_a_stop_the_backend_does_not_confirm_is_not_called_one(backend, capsys):
     said = capsys.readouterr()
     assert "Stopped" not in said.out
     assert "STOP NOT CONFIRMED" in said.err and "left lever not confirmed" in said.err
+    assert "backend.src.cli.safe_outputs" in said.err  # what to do now
 
 
 @pytest.mark.parametrize(
@@ -78,6 +79,7 @@ def test_without_a_backend_nothing_is_reported_as_done(command, says, capsys):
     said = capsys.readouterr()
     assert said.out == ""
     assert said.err.startswith(says) and url in said.err
+    assert ("backend.src.cli.safe_outputs" in said.err) == (command == ["stop"])
 
 
 def test_stop_status_and_clear_on_the_real_routes(capsys):

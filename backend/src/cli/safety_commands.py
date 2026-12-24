@@ -19,6 +19,10 @@ import httpx
 
 DEFAULT_URL = "http://127.0.0.1:8081"  # systemd/lawnberry-backend.service
 TIMEOUT = httpx.Timeout(10.0, connect=3.0)
+BY_HAND = (
+    "To stop without the backend, on the Pi in its checkout: "
+    ".venv/bin/python -m backend.src.cli.safe_outputs"
+)
 
 
 def _refused(what: str, response: httpx.Response) -> int:
@@ -43,7 +47,9 @@ def show_status(client: httpx.Client) -> int:
 def stop(client: httpx.Client) -> int:
     response = client.post("/api/v2/control/emergency-stop")
     if response.status_code != 200:
-        return _refused("STOP NOT CONFIRMED", response)
+        code = _refused("STOP NOT CONFIRMED", response)
+        print(BY_HAND, file=sys.stderr)
+        return code
     print("Stopped, and the E-stop is latched. To release it: clear-estop --force")
     return 0
 
@@ -82,6 +88,8 @@ def main(argv: list[str] | None = None, client: httpx.Client | None = None) -> i
             return run(client)
     except httpx.HTTPError as exc:
         print(f"{failed}: no answer from {args.base_url} ({exc})", file=sys.stderr)
+        if run is stop:
+            print(BY_HAND, file=sys.stderr)
         return 1
 
 
