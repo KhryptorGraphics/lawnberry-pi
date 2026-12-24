@@ -7,10 +7,12 @@ Use the provided script to replace the self-signed certificate with a real Let's
 - Port 80 reachable from the internet for HTTP-01, or Cloudflare-managed DNS and an API token for DNS-01
 - nginx already configured by `scripts/setup_https.sh` (self-signed works initially)
 
+Once ports 80 and 443 reach the Pi from the internet, so does the whole mower: with authentication off, nothing asks who is there ([`authentication-config.md`](authentication-config.md)).
+
 ## HTTP-01 (Webroot) Flow
 ```bash
 # Replace with your domain and email
-sudo DOMAIN=lawnberry.yourdomain.com EMAIL=you@yourdomain.com ./scripts/setup_lets_encrypt.sh
+sudo DOMAIN=lawnberry.yourdomain.com EMAIL=you@yourdomain.com bash scripts/setup_lets_encrypt.sh
 ```
 
 This will:
@@ -24,14 +26,14 @@ This will:
 ```bash
 sudo DOMAIN=lawnberry.yourdomain.com \
   ALT_DOMAINS="api.lawnberry.yourdomain.com,static.lawnberry.yourdomain.com" \
-  EMAIL=you@yourdomain.com ./scripts/setup_lets_encrypt.sh
+  EMAIL=you@yourdomain.com bash scripts/setup_lets_encrypt.sh
 ```
 
 ## DNS-01 (Cloudflare) Flow
 ```bash
 # Create a Cloudflare API token with Zone DNS:Edit for your zone
 sudo DOMAIN=lawnberry.yourdomain.com EMAIL=you@yourdomain.com \
-  CLOUDFLARE_API_TOKEN=cf_xxx ./scripts/setup_lets_encrypt.sh
+  CLOUDFLARE_API_TOKEN=cf_xxx bash scripts/setup_lets_encrypt.sh
 ```
 
 ## Verify
@@ -45,5 +47,5 @@ systemctl list-timers | grep certbot
 
 ## Notes
 - The script updates both `/etc/nginx/nginx.conf` and the LawnBerry site files if they reference the self-signed paths.
-- Legacy `lawnberry-acme-renew.*` systemd units are disabled in favor of certbot’s timers.
-- For multi-host setups (separate api subdomain), extend nginx and request SANs as desired (e.g., `-d lawnberry.yourdomain.com -d api.lawnberry.yourdomain.com`).
+- Legacy `lawnberry-acme-renew.*` systemd units are disabled in favor of certbot’s timers. `lawnberry-cert-renewal.timer` (from `install_services.sh`) also checks daily and falls back to a self-signed certificate under 7 days; it reads `LB_DOMAIN` or `DOMAIN` from `.env`.
+- With an `api.` name in `ALT_DOMAINS` (or `API_DOMAIN`), the script writes separate UI and API server blocks. Those do not connect from `127.0.0.3`, so the backend counts every client behind them as one address.

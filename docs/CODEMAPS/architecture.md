@@ -1,4 +1,4 @@
-<!-- Updated: 2026-12-10 for the Thor/WSL toolchain measurement | First generated: 2026-10-06 | Token estimate: ~1000 -->
+<!-- Updated: 2026-12-24 (platform, control flow and boot) | First generated: 2026-10-06 | Token estimate: ~1000 -->
 # Architecture
 
 LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn). The Raspberry Pi 5 is the primary controller and the Libre Alta the backup controller; each has its own HaLow link to an access point. The failsafe is software-only (constitution 6.0.0): the two are meant to monitor each other by heartbeat. The heartbeat runs in the backend (`controller_link_service`) and on the Alta (`controller_agent/`). Losing the Alta makes the Pi stop the mower (owner ruling R36); the Alta commands no output and only reports. The same service can be configured as the backup role; whatever runs on the Alta must speak the same 52-byte heartbeat format (`plan/2026-11-22-alignment/05-controller-api.md`). The Thor and the workshop machine are off the runtime safety path. Nothing below is validated on the mower.
@@ -18,7 +18,7 @@ LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn).
  │ lawnberry-camera.service owns the camera ─unix sock─► camera_ipc_client (backend)         │
  └──────────┬────────────────────────────────────────────┬──────────────────────────────────┘
             │ UDP heartbeat, 52-byte datagram,           │ WiFi HaLow, compact JSON UDP (≤1,200 B),
-            │ controller_link_service (loss stops mower; │ thor_link_service (not wired into main.py)
+            │ controller_link_service (loss stops mower; │ thor_link_service (off until configured)
             │ off until config/controllers.yaml is set)  ▼
             ▼                                   NVIDIA Thor: coverage strategist (nav/thor_strategist.py);
    Libre Alta (backup controller)               decides WHERE, never WHETHER safe
@@ -29,7 +29,7 @@ LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn).
 ```
 
 ## Platforms
-- **mower** (the only platform; dormant, `config/tractor.yaml enabled:false`): Toro 77603 zero-turn. Lever and throttle servos on a PCA9685, starter and PTO relays on GPIO. `config/tractor.yaml` still drives all three servos from one PCA9685; the design puts the throttle on the Alta's (see `docs/tractor-platform.md`).
+- **mower** (the only platform; dormant, `config/tractor.yaml enabled:false`): Toro 77603 zero-turn. Lever and throttle servos on one PCA9685 (the throttle stays on the Pi's, owner ruling R6), PTO and engine-kill relays on GPIO; there is no starter relay (R4). See `docs/tractor-platform.md`.
 - The push-mower platform (RoboHAT RP2040 drive, IBT-4 blade, ultrasonic sensors) is removed from the design and from the code.
 
 ## Build and training hosts (off the runtime safety path)
@@ -305,8 +305,9 @@ counts the **evaluation** set. A spec is required for ONNX (`schema`, `arch: yol
 ```
 tier 1  Pi 5 Hailo-8L      drivers/ai/yolo26.py (HEF + sidecar), camera_ipc_client → left eye
 tier 2  Alta NPU           alta_npu/ (TFLite on Teflon; one frame, two models):
-                           detector → LBDT :47802 → peer_detector_service.py
-                           cut line → LBCL :47803 → cutline_service.py (fit, advisory)
+           detector → LBDT :47802 → peer_detector_service.py
+           cut line → LBCL :47803 → cutline_service.py (fit, advisory; the deployed Alta
+           has no cut-line model)
 tier 3  Thor stereo        thor/stereo_sense/ (SGBM depth 32x24, obstacles, detector)
                            → stereo_relay/ on the Alta (cable ⇄ Wi-Fi, signs the link key)
                            → backend/src/services/thor_stereo_service.py (verify, age)
@@ -330,7 +331,7 @@ drivers/sensors/* → sensor_manager → websocket_hub
 ```
 TractorControlView / scripts/teleop.py → POST /api/v2/tractor/* → middleware chain
   → api/routers/tractor.py (503 while enabled:false)
-  → tractor_service: _gates() interlock list refuses or allows
+  → tractor_service: tractor_gates.build_gates() interlock list refuses or allows
   → drivers/actuators/pca9685_driver (I2C) and relay GPIO
 ```
 
@@ -340,26 +341,29 @@ any stop entry point (shell E-stop → /tractor/emergency-stop, legacy /control/
   nav mode EMERGENCY_STOP, geofence breach, tilt/obstacle trigger, tractor watchdog)
   → safety/estop_handler.latch_estop: set the latch, park running missions as paused,
     cancel the AI drive loop
-  → tractor_service.emergency_stop: starter and PTO relays off, authorisation revoked,
+  → tractor_service.emergency_stop: engine-kill and PTO relays off, authorisation revoked,
     levers neutral and throttle idle (own task, each write retried once)
   → latch persisted to SQLite; restored at the next start
-The engine is left running. Clearing is an explicit operator action and is refused while a
-tilt or obstacle interlock is active. Stop routes are exempt from rate limiting.
+Nothing energises the engine-kill relay yet, so the engine is left running (dropping that
+energise-to-run relay would stop a wired one, against D5: `docs/tractor-platform.md`, open
+decision 22). Clearing is an explicit operator action and is refused while a tilt or obstacle
+interlock is active. Stop routes are exempt from rate limiting.
 ```
 
 ## Boot (lifespan, backend/src/main.py)
 1. Load the config into `app.state`: hardware.yaml and limits.yaml via core/config_loader.
 2. Restore the E-stop latch from the database (an unreadable row comes up latched).
-3. Start the GPS degradation monitor.
+3. Start the GPS degradation monitor and the HaLow link monitor.
 4. Run the safety-limits validation.
-5. If the tractor is enabled, initialize it (levers neutral, throttle idle, both relays off) and start the tractor watchdog and the tractor safety monitor.
-6. Start the controller link service. It opens no socket until it is fully configured, and never in SIM, where it reports a simulated peer marked `simulated`.
-7. Start the camera client and the telemetry loop.
+5. If the tractor is enabled, initialize it (levers neutral, throttle idle, both relays off) and start the tractor watchdog, the actuation self-check and the tractor safety monitor. If it is not, start only the tractor safety monitor (tilt).
+6. Start the obstacle monitor, then the Thor link (off unless configured) and the training uploads (`THOR_UPLOAD_ENABLED=1`).
+7. Start the controller link service and the Alta's detector and cut-line receivers. The link opens no socket until it is fully configured, and never in SIM, where it reports a simulated peer marked `simulated`.
+8. In SIM only, embed a camera. Start the schedule, job-history and teach services, then the telemetry loop. The camera itself belongs to `lawnberry-camera`, reached over its socket.
 
 On shutdown the tractor outputs are parked first (same writes as a stop, without latching).
 
 ## Constraints (see docs/constitution.md)
-- **Camera ownership:** camera-stream.service alone owns the camera; everything else consumes it over IPC.
+- **Camera ownership:** `lawnberry-camera.service` alone owns the camera; everything else consumes it over IPC.
 - **Dependencies:** Coral/edgetpu packages are banned from the main env.
 - **Simulation:** `SIM_MODE=1` makes every hardware path simulated (CI and off-Pi).
 - **Driver imports:** hardware libraries are imported lazily inside functions.

@@ -46,9 +46,9 @@
       </div>
 
       <div class="quick-actions">
-        <button class="btn btn-primary" @click="showQuickStart">⚡ Quick Start</button>
-        <button class="btn btn-secondary" @click="showTroubleshooting">🔧 Troubleshooting</button>
-        <button class="btn btn-info" @click="showAPIRef">📖 API Reference</button>
+        <button v-if="featured.length" class="btn btn-primary" @click="selectDoc(featured[0])">⚡ Quick Start</button>
+        <button v-if="troubleshootingDoc" class="btn btn-secondary" @click="selectDoc(troubleshootingDoc)">🔧 Troubleshooting</button>
+        <button v-if="apiDoc" class="btn btn-info" @click="selectDoc(apiDoc)">📖 API Reference</button>
       </div>
     </div>
 
@@ -97,24 +97,24 @@
             <p>Your comprehensive guide to setup, configuration, and operation</p>
           </div>
 
-          <!-- Featured Guides -->
+          <!-- The documents a person at the mower needs, as far as the backend lists them -->
           <div class="featured-guides">
             <div
-              v-for="guide in featuredGuides"
-              :key="guide.id"
+              v-for="doc in featured"
+              :key="doc.id"
               class="guide-card"
               tabindex="0"
               role="button"
-              :aria-label="`Open guide: ${guide.title}`"
-              @click="selectDoc(guide)"
-              @keydown.enter="selectDoc(guide)"
-              @keydown.space.prevent="selectDoc(guide)"
+              :aria-label="`Open guide: ${doc.title}`"
+              @click="selectDoc(doc)"
+              @keydown.enter="selectDoc(doc)"
+              @keydown.space.prevent="selectDoc(doc)"
             >
-              <div class="guide-icon">{{ guide.icon }}</div>
+              <div class="guide-icon">{{ doc.icon }}</div>
               <div class="guide-content">
-                <h3>{{ guide.title }}</h3>
-                <p>{{ guide.description }}</p>
-                <span class="guide-time">{{ guide.estimatedTime }}</span>
+                <h3>{{ doc.title }}</h3>
+                <p>{{ doc.description }}</p>
+                <span class="guide-time">{{ doc.readTime }} read</span>
               </div>
             </div>
           </div>
@@ -130,14 +130,7 @@
                   <span class="status-value">{{ totalDocs }} docs available</span>
                 </div>
               </div>
-              <div class="status-item">
-                <div class="status-icon">📱</div>
-                <div class="status-info">
-                  <span class="status-label">Offline Access</span>
-                  <span class="status-value">Enabled</span>
-                </div>
-              </div>
-              <div class="status-item">
+              <div v-if="lastUpdated" class="status-item">
                 <div class="status-icon">🔄</div>
                 <div class="status-info">
                   <span class="status-label">Last Updated</span>
@@ -168,79 +161,12 @@
           <div class="document-body">
             <h1>{{ selectedDoc.title }}</h1>
             <div class="document-meta">
-              <span>📅 Updated: {{ formatDate(selectedDoc.lastUpdated) }}</span>
+              <span v-if="selectedDoc.lastUpdated">📅 Updated: {{ formatDate(selectedDoc.lastUpdated) }}</span>
               <span>⏱️ Read time: {{ selectedDoc.readTime }}</span>
-              <span v-if="selectedDoc.difficulty">🎯 {{ selectedDoc.difficulty }}</span>
             </div>
 
             <div class="content-wrapper">
-              <div v-if="selectedDoc.type === 'setup_guide'" class="setup-guide">
-                <!-- Step-by-step setup guide -->
-                <div class="guide-progress">
-                  <div class="progress-bar">
-                    <div 
-                      class="progress-fill" 
-                      :style="{ transform: `scaleX(${currentStep / (selectedDoc.steps?.length ?? 1)})` }"
-                    />
-                  </div>
-                  <span class="progress-text">Step {{ currentStep }} of {{ selectedDoc.steps?.length ?? 0 }}</span>
-                </div>
-
-                <div class="step-content">
-                  <div 
-                    v-for="(step, index) in selectedDoc.steps" 
-                    :key="index"
-                    class="setup-step"
-                    :class="{ 
-                      active: index === currentStep - 1,
-                      completed: index < currentStep - 1 
-                    }"
-                  >
-                    <div class="step-header">
-                      <div class="step-number">{{ index + 1 }}</div>
-                      <h3>{{ step.title }}</h3>
-                    </div>
-                    <div v-if="index === currentStep - 1" class="step-body">
-                      <div class="step-description" v-html="renderMarkdown(step.description)" />
-                      <div v-if="step.code" class="code-block">
-                        <div class="code-header">
-                          <span>{{ step.codeLanguage || 'bash' }}</span>
-                          <button class="copy-btn" @click="copyCode(step.code)">📋 Copy</button>
-                        </div>
-                        <pre><code>{{ step.code }}</code></pre>
-                      </div>
-                      <div v-if="step.warning" class="warning-box">
-                        ⚠️ {{ step.warning }}
-                      </div>
-                      <div class="step-actions">
-                        <button 
-                          v-if="index > 0"
-                          class="btn btn-secondary"
-                          @click="currentStep = index"
-                        >
-                          ← Previous
-                        </button>
-                        <button 
-                          v-if="index < (selectedDoc.steps?.length ?? 0) - 1"
-                          class="btn btn-primary"
-                          @click="currentStep = index + 2"
-                        >
-                          Next →
-                        </button>
-                        <button 
-                          v-else
-                          class="btn btn-success"
-                          @click="completeGuide"
-                        >
-                          ✅ Complete Guide
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div v-else class="standard-content">
+              <div class="standard-content">
                 <div class="content" v-html="renderMarkdown(selectedDoc.content ?? '')" />
                 
                 <!-- Table of Contents for longer documents -->
@@ -295,24 +221,23 @@ interface DocInfo {
   title: string
   description?: string
   content?: string
-  type: 'guide' | 'setup_guide' | 'reference' | 'troubleshooting'
+  type: 'guide' | 'reference' | 'troubleshooting'
   category: string
   icon: string
-  lastUpdated: Date
+  // The listed file's date; the built-in summaries have none.
+  lastUpdated?: Date
   readTime: string
-  difficulty?: 'Beginner' | 'Intermediate' | 'Advanced'
   tags: string[]
   toc?: { id: string; title: string }[]
-  steps?: {
-    title: string
-    description: string
-    code?: string
-    codeLanguage?: string
-    warning?: string
-  }[]
-  estimatedTime?: string
   // Attached by performSearch()'s extractExcerpt() — only present on search-result entries.
   excerpt?: string
+}
+
+// One entry of GET /api/v2/docs/list.
+interface DocEntry {
+  path: string
+  size_bytes: number
+  last_modified: string
 }
 
 interface DocSection {
@@ -329,136 +254,45 @@ const searchQuery = ref('')
 const searchResults = ref<DocInfo[]>([])
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const expandedSections = ref<string[]>(['getting-started'])
-const currentStep = ref(1)
 
 // UI state
 const statusMessage = ref('')
 const statusSuccess = ref(false)
 
-// Featured guides for welcome page
-const featuredGuides = ref<DocInfo[]>([
-  {
-    id: 'quick-start',
-    title: 'Quick Start Guide',
-    description: 'Get your LawnBerry Pi up and running in 30 minutes',
-    type: 'setup_guide',
-    category: 'getting-started',
-    icon: '🚀',
-    lastUpdated: new Date(),
-    readTime: '30 min',
-    difficulty: 'Beginner',
-    tags: ['setup', 'beginner'],
-    estimatedTime: '30 minutes',
-    steps: [
-      {
-        title: 'Hardware Setup',
-        description: 'Connect your Raspberry Pi and sensors according to the hardware specification.',
-        code: 'sudo systemctl enable lawnberry-backend\nsudo systemctl start lawnberry-backend',
-        warning: 'Ensure all connections are secure before powering on'
-      },
-      {
-        title: 'Software Installation',
-        description: 'Install the LawnBerry Pi software stack.',
-        code: 'git clone https://github.com/lawnberry/lawnberry-pi\ncd lawnberry-pi\n./install.sh'
-      },
-      {
-        title: 'Initial Configuration',
-        description: 'Configure your system settings and network.',
-        code: 'sudo lawnberry-pi config --setup-wizard'
-      }
-    ]
+// The documents a person at the mower needs, in the order of the welcome cards. A card (and
+// Quick Start, which opens the first) is offered only for a document the backend lists.
+const FEATURED_DOCS: Partial<Record<string, { title: string; description: string; icon: string }>> = {
+  'runbooks/bench-bring-up.md': {
+    title: 'Bench bring-up',
+    description: 'The order to bring up the boards, and what each step proves',
+    icon: '🚀'
   },
-  {
-    id: 'remote-access-setup',
-    title: 'Remote Access Setup',
-    description: 'Configure secure remote access with Cloudflare or ngrok',
-    type: 'setup_guide',
-    category: 'networking',
-    icon: '🌐',
-    lastUpdated: new Date(),
-    readTime: '20 min',
-    difficulty: 'Intermediate',
-    tags: ['remote', 'security', 'cloudflare'],
-    estimatedTime: '20 minutes',
-    steps: [
-      {
-        title: 'Choose Remote Access Method',
-        description: 'Select between Cloudflare Tunnel (recommended) or ngrok for remote access.',
-        warning: 'Cloudflare Tunnel provides better security and reliability'
-      },
-      {
-        title: 'Configure Cloudflare Tunnel',
-        description: 'Set up Cloudflare Tunnel for secure remote access.',
-        code: 'sudo cloudflared tunnel create lawnberry\nsudo cloudflared tunnel route dns lawnberry yourdomain.com'
-      },
-      {
-        title: 'Enable ACME TLS',
-        description: 'Configure automatic TLS certificate provisioning.',
-        code: 'lawnberry-pi config remote-access --enable-acme --domain yourdomain.com'
-      }
-    ]
+  'runbooks/recovery.md': {
+    title: 'Recovery',
+    description: 'A board is unreachable, or a service will not start',
+    icon: '🚨'
   },
-  {
-    id: 'auth-setup',
-    title: 'Authentication Setup',
-    description: 'Configure security levels from basic password to enterprise auth',
-    type: 'setup_guide',
-    category: 'security',
-    icon: '🔐',
-    lastUpdated: new Date(),
-    readTime: '15 min',
-    difficulty: 'Intermediate',
-    tags: ['auth', 'security', 'totp'],
-    estimatedTime: '15 minutes',
-    steps: [
-      {
-        title: 'Basic Password Setup',
-        description: 'Set up basic password authentication.',
-        code: 'lawnberry-pi config auth --level password --set-password'
-      },
-      {
-        title: 'Enable Two-Factor Authentication',
-        description: 'Add TOTP for enhanced security.',
-        code: 'lawnberry-pi config auth --level totp --setup-totp'
-      },
-      {
-        title: 'Google OAuth Integration',
-        description: 'Configure Google OAuth for enterprise security.',
-        code: 'lawnberry-pi config auth --level google --client-id YOUR_CLIENT_ID'
-      }
-    ]
+  'operator-dashboard.md': {
+    title: 'Operator dashboard',
+    description: 'What each page of this dashboard does',
+    icon: '🖥️'
   },
-  {
-    id: 'maps-api-setup',
-    title: 'Maps API Configuration',
-    description: 'Set up Google Maps API or configure OpenStreetMap fallback',
-    type: 'setup_guide',
-    category: 'mapping',
-    icon: '🗺️',
-    lastUpdated: new Date(),
-    readTime: '10 min',
-    difficulty: 'Beginner',
-    tags: ['maps', 'google', 'osm'],
-    estimatedTime: '10 minutes',
-    steps: [
-      {
-        title: 'Google Maps API Key',
-        description: 'Obtain and configure Google Maps API key for premium mapping.',
-        code: 'lawnberry-pi config maps --provider google --api-key YOUR_API_KEY'
-      },
-      {
-        title: 'OpenStreetMap Fallback',
-        description: 'Configure OpenStreetMap as fallback or primary provider.',
-        code: 'lawnberry-pi config maps --provider osm --enable-fallback'
-      },
-      {
-        title: 'GPS Policy Configuration',
-        description: 'Configure GPS behavior and dead reckoning policies.',
-        code: 'lawnberry-pi config gps --dead-reckoning-limit 120 --reduced-speed-factor 0.5'
-      }
-    ]
+  'deployment-guide.md': {
+    title: 'Deployment guide',
+    description: 'Installing and running the software',
+    icon: '📦'
+  },
+  'authentication-config.md': {
+    title: 'Authentication',
+    description: 'Login, the auth switch, and getting back in',
+    icon: '🔐'
+  },
+  'remote-access-setup.md': {
+    title: 'Remote access',
+    description: 'Tunnels to reach the mower from outside, and their risk',
+    icon: '🌐'
   }
-])
+}
 
 // Documentation sections structure
 const docSections = computed<DocSection[]>(() => [
@@ -515,10 +349,18 @@ const docSections = computed<DocSection[]>(() => [
 // Computed properties
 const totalDocs = computed(() => docs.value.length)
 const lastUpdated = computed(() => {
-  const latest = docs.value.reduce((latest, doc) => 
-    doc.lastUpdated > latest ? doc.lastUpdated : latest, new Date(0))
-  return formatDate(latest)
+  const dates = docs.value.flatMap(doc => doc.lastUpdated ?? []).map(Number)
+  return dates.length ? formatDate(new Date(Math.max(...dates))) : null
 })
+
+const featured = computed(() =>
+  Object.keys(FEATURED_DOCS).flatMap(path => docs.value.find(doc => doc.id === path) ?? [])
+)
+const troubleshootingDoc = computed(() =>
+  docs.value.find(doc => doc.id === 'runbooks/recovery.md') ??
+  docs.value.find(doc => doc.id === 'troubleshooting-guide')
+)
+const apiDoc = computed(() => docs.value.find(doc => doc.id === 'api-reference'))
 
 const relatedDocs = computed(() => {
   if (!selectedDoc.value) return []
@@ -544,11 +386,11 @@ function toggleSection(sectionId: string) {
 
 async function selectDoc(doc: DocInfo) {
   selectedDoc.value = doc
-  currentStep.value = 1
+  if (!expandedSections.value.includes(doc.category)) expandedSections.value.push(doc.category)
   scrollToTop()
   
   // Load content from API if not already loaded
-  if (!doc.content && !doc.steps) {
+  if (!doc.content) {
     try {
       // Backend contract: GET /api/v2/docs/{path} returns the raw markdown body
       // as text/plain (doc.id holds the document's relative path).
@@ -599,24 +441,6 @@ function extractExcerpt(doc: DocInfo, query: string): string {
   return (start > 0 ? '...' : '') + content.substring(start, end) + (end < content.length ? '...' : '')
 }
 
-// Methods - Quick Actions
-function showQuickStart() {
-  const quickStart = featuredGuides.value.find(g => g.id === 'quick-start')
-  if (quickStart) selectDoc(quickStart)
-}
-
-function showTroubleshooting() {
-  expandedSections.value.push('troubleshooting')
-  const troubleshootingDocs = docs.value.filter(doc => doc.category === 'troubleshooting')
-  if (troubleshootingDocs.length > 0) selectDoc(troubleshootingDocs[0])
-}
-
-function showAPIRef() {
-  expandedSections.value.push('api')
-  const apiDocs = docs.value.filter(doc => doc.category === 'api')
-  if (apiDocs.length > 0) selectDoc(apiDocs[0])
-}
-
 // Methods - Document Actions
 function printDoc() {
   window.print()
@@ -645,18 +469,6 @@ function downloadDoc() {
   a.download = `${selectedDoc.value.title.replace(/[^a-zA-Z0-9]/g, '_')}.md`
   a.click()
   URL.revokeObjectURL(url)
-}
-
-function copyCode(code: string) {
-  navigator.clipboard.writeText(code)
-  showStatus('Code copied to clipboard!', true)
-}
-
-// Methods - Setup Guide
-function completeGuide() {
-  showStatus('🎉 Guide completed! Great job!', true)
-  // Could track completion status in localStorage
-  localStorage.setItem(`guide_completed_${selectedDoc.value?.id}`, 'true')
 }
 
 // Methods - Utilities
@@ -715,22 +527,17 @@ function mapDocCategory(docId: string): string {
   return 'reference'
 }
 
-// Initialize documentation with featured guides and real backend docs
+// The backend's documents; the built-in summaries only when it lists none.
 async function loadDocumentation() {
   try {
-    // Load featured guides as base documentation
-    docs.value = [...featuredGuides.value]
-    
     // Try to load real documentation from backend API
     try {
       // Backend contract: GET /api/v2/docs/list -> [{ path, size_bytes, last_modified }]
       const response = await api.get('/api/v2/docs/list')
-      const entries: any[] = Array.isArray(response.data)
-        ? response.data
-        : (response.data?.docs ?? [])
+      const entries: DocEntry[] = Array.isArray(response.data) ? response.data : []
       if (entries.length > 0) {
-        const backendDocs: DocInfo[] = entries.map((doc: any) => {
-          const docPath: string = doc.path ?? doc.id
+        const backendDocs: DocInfo[] = entries.map((doc) => {
+          const docPath = doc.path
           return {
             id: docPath,
             title: docTitleFromPath(docPath),
@@ -738,21 +545,21 @@ async function loadDocumentation() {
             category: mapDocCategory(docPath),
             icon: '📄',
             lastUpdated: new Date(doc.last_modified),
-            readTime: `${Math.max(1, Math.ceil((doc.size_bytes ?? doc.size ?? 0) / 1000))} min`,
+            readTime: `${Math.max(1, Math.ceil(doc.size_bytes / 1000))} min`,
             tags: [docPath, 'documentation'],
+            ...FEATURED_DOCS[docPath]
             // Content will be loaded on-demand when doc is selected
           }
         })
 
-        // Replace offline docs with real backend docs
-        docs.value = [...featuredGuides.value, ...backendDocs]
+        docs.value = backendDocs
       }
     } catch (error) {
       // Backend docs API not available — fall through to offline documentation below
     }
     
     // Add fallback offline documentation if backend fetch failed
-    if (docs.value.length <= featuredGuides.value.length) {
+    if (docs.value.length === 0) {
       const offlineDocs: DocInfo[] = [
       {
         id: 'hardware-spec',
@@ -761,7 +568,6 @@ async function loadDocumentation() {
         type: 'reference',
         category: 'hardware',
         icon: '🔩',
-        lastUpdated: new Date(),
         readTime: '2 min',
         tags: ['hardware', 'zero-turn', 'raspberry-pi', 'sensors'],
         content: `
@@ -773,7 +579,7 @@ reachable. The full, current documents live in the repository's \`docs/\` folder
 ## Machine
 - **Mower**: Toro TimeCutter 77603 zero-turn (60 in deck), gas engine
 - **Drive**: twin-lever hydrostatic, one servo per lever, plus a throttle servo
-- **Blades**: the dashboard has a blade (PTO) on/off control; the PTO switching circuit is not yet designed
+- **Blades**: blade (PTO) on/off on the Control page. Blade-on needs authorisation and an attestation that the area is clear; the contact that would switch the PTO clutch is not designed yet
 
 ## Controllers
 - **Primary**: Raspberry Pi 5 with a Hailo 8L accelerator (runs this dashboard's backend)
@@ -783,9 +589,9 @@ reachable. The full, current documents live in the repository's \`docs/\` folder
 
 ## Sensors
 - GNSS: Quectel LC29H-DA with RTK corrections over NTRIP
-- IMU: BNO085
+- IMU: the Raspberry Pi Sense HAT on the Libre Alta, streamed to the Pi over the cable
 - Cameras: Pi camera and USB stereo camera
-- Time-of-flight range sensors
+- Time-of-flight pair, battery monitor (INA3221) and BME280: not fitted or not reading
 
 ## Emergency stop
 - Levers to neutral, blades off; the engine keeps running at idle
@@ -799,7 +605,6 @@ reachable. The full, current documents live in the repository's \`docs/\` folder
         type: 'reference',
         category: 'api',
         icon: '🔌',
-        lastUpdated: new Date(),
         readTime: '3 min',
         tags: ['api', 'rest', 'websocket'],
         content: `
@@ -808,7 +613,7 @@ reachable. The full, current documents live in the repository's \`docs/\` folder
 A short list of the endpoints this dashboard uses. All paths are under \`/api/v2\`.
 
 ## Access
-This deployment has no login gate (single operator on the local network).
+This deployment has no login gate (single operator on the local network). Write routes ask for a login unless the backend runs with \`OPERATOR_AUTH_REQUIRED=0\`, as shipped.
 
 ## State and telemetry
 
@@ -822,23 +627,27 @@ Lever positions, throttle, blade, engine, authorisation and E-stop latch.
 Live topics such as \`telemetry.system\`, \`telemetry.navigation\` and \`telemetry.tractor\`.
 
 ## Manual control
+While the mower platform is disabled (\`config/tractor.yaml\`, as shipped), commands answer 503. Emergency-stop, stop-engine and revoke are always accepted.
 
 ### POST /api/v2/tractor/authorize and /api/v2/tractor/revoke
 Allow or withdraw manual actuation.
 
 ### POST /api/v2/tractor/left-lever, /right-lever, /throttle, /blade
-Set one actuator. Refused while unauthorised or while the E-stop is latched.
+Set one actuator. Anything but neutral, idle or blade off is refused while unauthorised or while the E-stop is latched.
+
+### GET and POST /api/v2/tractor/attest
+The sentence, and the operator's statement that the area is clear. Blade-on and every autonomous start need it.
 
 ### POST /api/v2/tractor/emergency-stop
 Latch the emergency stop. Always available.
 
 ### POST /api/v2/tractor/clear-emergency
-Release the latch after the operator confirms.
+Release the latch; the mower stays unauthorised. While the platform is disabled, use \`POST /api/v2/control/emergency_clear\` with \`{"confirmation": true}\`.
 
 ## Settings
 
 ### GET /api/v2/settings
-Retrieve system configuration.
+The saved settings profile.
         `
       },
       {
@@ -848,8 +657,7 @@ Retrieve system configuration.
         type: 'troubleshooting',
         category: 'troubleshooting',
         icon: '🚨',
-        lastUpdated: new Date(),
-        readTime: '15 min',
+        readTime: '2 min',
         tags: ['troubleshooting', 'debug', 'issues'],
         content: `
 # Troubleshooting Guide
@@ -859,28 +667,26 @@ Retrieve system configuration.
 **Solution**: 
 1. Check antenna connection
 2. Verify clear sky view
-3. Configure dead reckoning fallback
+3. Check the fix and the RTK corrections on the RTK page; autonomous driving needs an RTK fix
 
 ## Network Connectivity
 **Problem**: Cannot access web interface
 **Solution**:
-1. Check the HaLow link and the network configuration
-2. Verify firewall settings
-3. Test local network connectivity
+1. Check the HaLow link on the Controllers page
+2. Test from the same network: \`curl http://<mower>:8081/health\`
 
 ## Sensor Malfunctions
 **Problem**: Sensors not responding
 **Solution**:
 1. Check power connections
-2. Verify I2C/GPIO configuration
-3. Run hardware self-test
+2. Verify I2C/GPIO configuration (the mower's devices are on I2C bus 3)
+3. The IMU is on the Libre Alta: no reading means its stream over the cable is missing
 
 ## Performance Issues
 **Problem**: System running slowly
 **Solution**:
 1. Check CPU/memory usage
-2. Optimize AI model settings
-3. Review log files for errors
+2. Review log files for errors on the Diagnostics page
         `
       }
     ]
@@ -1322,150 +1128,6 @@ watch(searchQuery, (newQuery) => {
   flex-wrap: wrap;
 }
 
-/* Setup Guide */
-.setup-guide {
-  max-width: 800px;
-}
-
-.guide-progress {
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 1rem;
-  margin-bottom: 2rem;
-}
-
-.progress-bar {
-  width: 100%;
-  height: 8px;
-  background: var(--surface-2);
-  border-radius: 4px;
-  overflow: hidden;
-  margin-bottom: 0.5rem;
-}
-
-.progress-fill {
-  height: 100%;
-  width: 100%;
-  transform-origin: left;
-  background: linear-gradient(90deg, var(--accent-green), var(--info));
-  transition: transform 0.3s ease;
-}
-
-.progress-text {
-  color: var(--text);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.setup-step {
-  margin-bottom: 2rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.setup-step.active {
-  border-color: var(--accent-green);
-  box-shadow: 0 0 20px rgb(var(--mint-rgb) / calc(0.1 * var(--glow-alpha)));
-}
-
-.setup-step.completed {
-  border-color: var(--info);
-  opacity: 0.7;
-}
-
-.step-header {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 1rem;
-  background: var(--surface-2);
-}
-
-.step-number {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--accent-green);
-  color: var(--text-on-accent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: bold;
-  font-size: 0.875rem;
-}
-
-.step-header h3 {
-  color: var(--text);
-  margin: 0;
-}
-
-.step-body {
-  padding: 1.5rem;
-}
-
-.step-description {
-  margin-bottom: 1.5rem;
-  line-height: 1.6;
-}
-
-.code-block {
-  background: var(--surface-1);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  margin: 1rem 0;
-}
-
-.code-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.5rem 1rem;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border-strong);
-  font-size: 0.875rem;
-}
-
-.copy-btn {
-  background: none;
-  border: none;
-  color: var(--info);
-  cursor: pointer;
-  font-size: 0.875rem;
-  min-height: 44px;
-  min-width: 44px;
-}
-
-.code-block pre {
-  margin: 0;
-  padding: 1rem;
-  overflow-x: auto;
-}
-
-.code-block code {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text);
-}
-
-.warning-box {
-  background: rgb(var(--orange-rgb) / 0.15);
-  border: 1px solid rgb(var(--orange-rgb) / 0.5);
-  border-radius: 4px;
-  padding: 1rem;
-  margin: 1rem 0;
-  color: var(--warning);
-}
-
-.step-actions {
-  display: flex;
-  gap: 1rem;
-  justify-content: flex-end;
-  margin-top: 2rem;
-}
-
 /* Standard Content */
 .standard-content {
   max-width: 800px;
@@ -1670,15 +1332,6 @@ watch(searchQuery, (newQuery) => {
   background: var(--info);
 }
 
-.btn-success {
-  background: var(--accent-green);
-  color: var(--text-on-accent);
-}
-
-.btn-success:hover {
-  background: var(--accent-green-hover);
-}
-
 .btn-sm {
   padding: 0.375rem 0.75rem;
   font-size: 0.875rem;
@@ -1741,10 +1394,6 @@ watch(searchQuery, (newQuery) => {
     grid-template-columns: 1fr;
   }
   
-  .step-actions {
-    flex-direction: column;
-  }
-
   .alert {
     position: relative;
     top: auto;

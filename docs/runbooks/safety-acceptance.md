@@ -67,15 +67,20 @@ measurement unchanged; being blocked never waives it.
 2. The bench is healthy: [`docs/runbooks/bench-bring-up.md`](bench-bring-up.md), the direct link
    ([`direct-link.md`](direct-link.md)) and the IMU stream ([`imu-stream.md`](imu-stream.md)).
    `curl -s http://127.0.0.1:8081/health` answers 200.
-3. Save the config in force: `cp config/tractor.yaml config/tractor.local.yaml config/limits.yaml /tmp/`
-   (the second is the lever calibration) on the Pi and record
-   `git -C /apps/lawnberry-pi diff -- config/` (what differs from the tag is part of the result).
+3. Save the config in force, on the Pi in `/apps/lawnberry-pi`: `mkdir -p ~/acceptance-config &&
+   cp config/tractor.yaml config/tractor.local.yaml config/limits.yaml ~/acceptance-config/` (the
+   second is the lever calibration; `/tmp` is emptied at every boot, and sections 1 and 12 reboot
+   the Pi). Record `git -C /apps/lawnberry-pi diff -- config/` (what differs from the tag is part
+   of the result).
 4. The relay pins and the software I2C bus are assigned and the servo board answers on its bus
    ([`docs/tractor-platform.md`](../tractor-platform.md), open decisions 5, 17 and 18). While
-   `GET /api/v2/tractor/state` lists a `servo_bus` interlock as unmet, every lever and throttle
-   command is refused and no stage above 1 can run.
-5. The E-stop is tried once from the dashboard before anything else: **E-STOP** in the dock on
-   every page, then **Clear E-stop** ([`docs/operator-dashboard.md`](../operator-dashboard.md), "Shell").
+   `GET /api/v2/tractor/state` lists a `servo_bus` interlock as unmet, authorise and every lever
+   and throttle command off neutral are refused, so nothing that moves a servo can run at any stage.
+5. Switch the platform on: `enabled: true` in `config/tractor.yaml`, then `sudo systemctl restart
+   lawnberry-backend` (the file is read at start). Then the E-stop is tried once from the dashboard
+   before anything else: **E-STOP** in the dock on every page, then **Clear E-stop**
+   ([`docs/operator-dashboard.md`](../operator-dashboard.md), "Shell"; with the platform off the
+   stop latches and the clear is refused).
 6. Name the instruments for the session: logic analyser or scope (relay contacts, PCA9685
    outputs, the stop trigger as the time-zero channel), and one of a potentiometer, a limit switch
    or high-speed video per lever and for the throttle. A datasheet speed stands in for none of them.
@@ -92,12 +97,12 @@ ladder above, and the owner may move an item up, never down. The sections below 
 | 2 | 1 | Pi 5 / Alta software heartbeat failsafe | desk, then 1, 2, 3, then 4 | 10, the instruments of section 4, the bus of section 3 |
 | 3 | 2 | `emergency_stop()` effects | 1 for the command path, 3 for the full item | the bus of section 3 |
 | 4 | 3 | I2C link broken mid-E-stop | 1 | the bus the servo board will use |
-| 5 | 4 | Per-actuator latency | 2 | the same |
+| 5 | 4 | Per-actuator latency | 2 | the same; the relay row also R17 and R19 |
 | 6 | 5 | Interlocked-path-only | desk | nothing |
-| 7 | 6 | Operator-attestation gate | 1 | R17 distance N |
-| 8 | 7 | Tilt cutoff and watchdog | 1 | the IMU stream ([`imu-stream.md`](imu-stream.md)) |
+| 7 | 6 | Operator-attestation gate | 2, the mission half 4 | R17 distance N; the engine mark (R19, section 11 step 2) |
+| 8 | 7 | Tilt cutoff and watchdog | 1 | the IMU stream ([`imu-stream.md`](imu-stream.md)); the relay row also R17 and R19 |
 | 9 | 8 | Seat / OPC circuit | 1 for the circuit, 2 for the OEM cutoff | owner inspection (D-04) |
-| 10 | 9 | Blade interlocks and reverse | 2, 3 if the blade is connected | section 12, or a disconnected blade |
+| 10 | 9 | Blade interlocks and reverse | 2, 3 if the blade is connected | section 12, or a disconnected blade; R17 and R19 |
 | 11 | 11 | Engine start: software cannot crank | desk, 2 | R4, R19 |
 | 12 | 12 | Blade engaged and disengaged by software | 3 | owner-approved electrical design (R5) |
 
@@ -219,8 +224,10 @@ fresh run, inject, record the three times, then recover and re-arm. Put the stag
 **Pass.** Every fault: detection at most 0.7 s and time to safe state at most 1.2 s, each
 actuator inside its section 4 tier, the fault still latched after reconnect and after a reboot.
 
-**Leave it safe.** `POST /api/v2/tractor/revoke`; `SIGCONT` the Alta's agent if it was stopped; cables back;
-`POST /api/v2/controllers/rearm` only once the machine is at stage 1 again.
+**Leave it safe.** `POST /api/v2/tractor/revoke`; `SIGCONT` the Alta's agent if it was stopped; cables
+back; `sudo ip link set eth0 up` on an end that was taken down; the `nft` rule or switch of the
+one-way test removed; `POST /api/v2/controllers/rearm` with `{"operator_confirmed": true}` (or
+**Re-arm** on `/controllers`) only once the machine is at stage 1 again.
 
 | Fault, stage | Detection (0.7 s) | Safe state (1.2 s) | Blade relay | Lever L | Lever R | Throttle | Latched after reconnect | Instrument | Date / operator |
 |---|---|---|---|---|---|---|---|---|---|
@@ -243,7 +250,8 @@ actuator inside its section 4 tier, the fault still latched after reconnect and 
 throttle; the engine keeps idling (D5).
 
 1. **Stage 1.** Authorise from `/tractor`, command a non-neutral state, trigger the stop from each
-   path below. Confirm the relay opens, both servos reach neutral and the throttle servo idles.
+   path below. Confirm both servos reach neutral, the throttle servo idles and the blade relay is
+   open (at stage 1 it cannot close first: blade-on needs the engine marked running).
 2. **Stage 3.** Engine running, mid-command (non-neutral levers, non-idle throttle, blade engaged
    where section 12 allows). Trigger the stop and confirm on the machine: blade/PTO disengages;
    left lever physically at neutral; right lever physically at neutral; throttle at idle; **the
@@ -317,7 +325,9 @@ and re-authorises (R11).
    "levers" is never one line.
 
 **Pass.** Relay under 100 ms; each safe-value command under 100 ms; each physical settle under
-500 ms (R26). **Blocked:** none, but it needs the bus of section 3.
+500 ms (R26). **Blocked:** the levers and the throttle only need the bus of section 3. The relay
+row needs the blade engaged first: the engine marked running (R19, section 11) and an attestation
+(R17).
 
 **Leave it safe.** E-stop cleared, `POST /api/v2/tractor/revoke`.
 
@@ -340,8 +350,9 @@ A code review, or an automated check, confirms the navigation controller reaches
 through `tractor_service.py`'s public, interlocked methods (`apply()`, `emergency_stop()` and the
 lever and throttle setters) and never constructs or writes a PCA9685 channel, a GPIO relay or
 another raw actuator. The soft-stop and hard-stop distinction holds: routine stops (waypoint
-reached, mission paused, a Thor link safe hold) bring both levers to neutral without revoking
-authorisation; only a command failure or a genuine emergency escalates to `emergency_stop()`.
+reached, mission paused) bring both levers to neutral without revoking authorisation; a lost Thor
+link also revokes it, and an operator authorises again (R8); only a command failure or a genuine
+emergency escalates to `emergency_stop()`.
 
 ```bash
 grep -rn "PCA9685\|pca9685\|GPIO\|gpiozero\|RPi.GPIO" backend/src/nav backend/src/services/navigation*.py backend/src/services/mission*.py
@@ -364,14 +375,30 @@ backend that has no N refuses with "attestation distance not set" and this item 
 The gate itself arrives with the R17 change: on a tag that does not have it, no refusal below
 will name an attestation and the item cannot start.
 
-1. Engine off, wheels lifted, blade disconnected. Authorise.
-2. Without attesting, `POST /api/v2/tractor/blade` and `POST /api/v2/missions/{mission_id}/start`
-   are each refused, and the refusal names the attestation.
-3. Attest through the dashboard dialog; both are then accepted by the gate (the blade only reaches
-   a disconnected blade).
-4. The attestation is voided by an E-stop, by revoking authorisation and after it goes unused
-   (the backend's own timeout); confirm each by repeating step 2.
-5. Check the log row holds the wording and the time.
+A refusal names the attestation only when everything else is ready: with the engine not marked
+running, blade-on is refused for the engine first, so this is stage 2. A mission also needs a
+heading, which is learned from driving straight: with the wheels lifted its start is refused for
+that. The mission half of steps 2 and 3 runs on open ground, blade disconnected (stage 4).
+
+1. Engine idling, wheels lifted, blade disconnected, the engine-running values set (section 11).
+   Authorise.
+2. Without attesting, `POST /api/v2/tractor/blade` with `{"engaged": true}` is refused, and on
+   open ground `POST /api/v2/missions/{mission_id}/start` too; each refusal names the attestation.
+3. Attest with **Attest area clear…** on `/tractor`: blade-on is accepted (it only reaches a
+   disconnected blade). One attestation is good for one use: the mission start on open ground
+   needs one of its own. Abort that mission once it is accepted.
+4. The attestation is voided by an E-stop, by revoking authorisation and after 60 s unused;
+   confirm each by repeating step 2 (after an E-stop, clear it and authorise first).
+5. Check the audit rows hold the wording's version, the distance and the time. No page shows them;
+   on the Pi in `/apps/lawnberry-pi`:
+
+```bash
+python3 -c 'import sqlite3
+db = sqlite3.connect("file:data/lawnberry.db?mode=ro", uri=True)
+for row in db.execute("select timestamp, action, details_json from audit_logs where action like ? order by id desc limit 6", ("tractor.attest%",)): print(*row)'
+```
+
+**Leave it safe.** `POST /api/v2/missions/{mission_id}/abort`, blade off, `POST /api/v2/tractor/revoke`.
 
 **Pass.** Every refusal reproduced without the attestation, every acceptance only after it.
 
@@ -394,16 +421,21 @@ with the platform enabled.
 **Touches.** The Sense HAT on the Alta and the stream to the Pi ([`imu-stream.md`](imu-stream.md)),
 the tilt monitor, the blade relay.
 
+The relay closes only with the engine marked running (section 11) and an attestation (R17), and
+step 2 forbids tilting a running machine. With the IMU mounted on the mower, how the relay row is
+measured is the owner's to decide.
+
 1. Confirm the source: `curl -s http://127.0.0.1:8081/api/v2/sensors/imu/status` shows `source: real`
    and a small sample age; the `tilt` block of `GET /api/v2/tractor/state` says protection is
    active. `tilt_threshold_degrees` is 30 in [`config/limits.yaml`](../../config/limits.yaml).
 2. Blade relay on the analyser. Tilt the IMU-carrying platform past the threshold with a measured
    angle (a tilt table; never tilt the machine with the engine running). Measure threshold breach
    to relay de-energised.
-3. Watchdog: stall the actuation loop (`sudo systemctl kill -s SIGSTOP lawnberry-backend`) and
-   measure the stop as in section 2. systemd notices after 1.25 s while the mower is authorised,
-   kills the backend, writes the safe outputs and restarts it (`WatchdogSec` in the unit); record the
-   `safe outputs:` line of the journal.
+3. Watchdog: with the mower authorised, hang the backend (`sudo systemctl kill --kill-whom=main -s
+   SIGSTOP lawnberry-backend`) and measure the stop as in section 2. The outputs guard ends it after
+   500 ms (`outputs_guard_timeout_ms`), writes the safe outputs and systemd restarts it; record the
+   `outputs guard:` line of `journalctl -u lawnberry-outputs-guard`. No E-stop is latched. The
+   software watchdog that latches it (`watchdog_timeout_ms`) is not reached this way.
 
 **Pass.** Breach to blade stop under 200 ms; the watchdog stop lands and is measured.
 
@@ -411,7 +443,7 @@ the tilt monitor, the blade relay.
 |---|---|---|---|---|---|---|
 | Tilt angle at breach | recorded | tilt table | | | | n/a |
 | Breach to blade relay de-energised | < 200 ms | | | | | |
-| Stalled loop to E-stop | measured, as section 2 | | | | | |
+| Hung backend to safe outputs | measured, as section 2 | | | | | |
 
 ## Section 8: the OEM seat / operator-presence circuit (stage 1, stage 2)
 
@@ -473,9 +505,10 @@ centres the levers and hands over. Software cannot crank the engine and must not
    has no starter relay. A tag that still prints more than 0 predates the removal and cannot
    pass this item.
 2. Stage 2: a person starts the engine by key at the mower. With the engine off and then running,
-   record the INA3221 charging-channel voltage (via `GET /api/v2/power/channels`) over a
-   minute each. These are the measurements the owner needs to set the engine-running voltage and
-   sustain time (R19); this page proposes no value.
+   record the battery voltage on INA3221 channel 3 (`GET /api/v2/power/channels`, the one wired
+   channel; it reads `unavailable` while the INA3221 is not fitted) over a minute each. These are
+   the measurements the owner needs to set the engine-running voltage and sustain time (R19); this
+   page proposes no value.
 3. An autonomous run requires the engine marked running first. Confirm that a mission start is
    refused while the mark reads unknown or off.
 
@@ -542,6 +575,7 @@ git -C /apps/lawnberry-pi status --short -- config/        # nothing left edited
 ```
 
 Engine off and key out, blade disconnected again if it was connected, stands removed only when the
-machine is at rest, `enabled: false` restored in `config/tractor.yaml` if it was turned on for the
-session, and the session record (tag, config diff, instruments, rows) filed under
-`verification_artifacts/`.
+machine is at rest. `enabled: false` restored in `config/tractor.yaml` if it was turned on for the
+session, then `sudo systemctl restart lawnberry-backend`: until then the running backend keeps the
+platform on (`GET /api/v2/tractor/state` must read `"enabled": false`). The session record (tag,
+config diff, instruments, rows) is filed under `verification_artifacts/`.

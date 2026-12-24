@@ -54,6 +54,12 @@ Both stations also have Wi-Fi on the same LAN with a lower route metric. That is
 Wi-Fi is the faster uplink while it works) and it is why the routing table cannot be used to judge
 the radio.
 
+**Two access points close together desense each other.** Measured on 2026-12-11 (PR #75) with both
+at 26 dBm a few metres apart and the Pi 5 on the Orange Pi: the serving link still passed 250 of
+250 pings; under load it averaged 18.9 ms with 27.1 % receive checksum (FCS) errors while both
+access points ran, and 25.2 ms with 19.9 % while the Pi Zero's was stopped. The loss did not move,
+the error rate did. Put the two apart, or turn one down, before relying on both at range.
+
 ### The Pi 5's HaLow address
 
 It is a lease from the house router, and it changes: `.184` on 2026-12-07, `.197` on 2026-12-10,

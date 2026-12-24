@@ -5,12 +5,16 @@ Hailo on the stereo camera's left eye, the Alta's NPU on the Pi Camera v2, and t
 first two produce boxes with no metric depth. This page documents the third: stereo depth on the
 Thor, its path to the mower, and the one thing it is allowed to do.
 
+**Not running (2026-12-24).** Neither the relay nor the Thor service is installed, there is no
+calibration and the front edge is not measured, so the guard gives no verdict.
+
 ## The path
 
 ```
 ELP stereo pair (2560x960, ~60 mm baseline)
-  └─ lawnberry-camera.service            composes one 1280x480 JPEG per pair (left | right)
+  └─ lawnberry-camera.service            captures the pair
      └─ GET http://10.73.56.1:8081/api/v2/camera/stereo/stream.mjpeg?eye=both&fps=5&quality=45
+        │                                the backend composes one 1280x480 JPEG (left | right)
         └─ stereo_relay on the Alta     pulls over the cable, serves over Wi-Fi, copies bytes
            └─ GET http://192.168.1.63:8090/stereo.mjpeg                     (Thor, .64)
               └─ thor/stereo_sense      rectify -> SGBM -> depth (mower out) -> grid + obstacles
@@ -34,8 +38,11 @@ drops a part that does not carry the capture stamp.
 | Host | Address | What it runs |
 |---|---|---|
 | Pi 5 | `10.73.56.1` (cable) | the camera stream and the result endpoint (`:8081`) |
-| Alta | `10.73.56.2` (cable), `192.168.1.63` (Wi-Fi) | `stereo-relay` (`:8090`) |
-| Thor | `192.168.1.64` (Wi-Fi) | `thor-stereo-sense` |
+| Alta | `10.73.56.2` (cable), `192.168.1.63` (Wi-Fi) | `stereo-relay` (`:8090`), not installed yet |
+| Thor | `192.168.1.64` (Wi-Fi) | `thor-stereo-sense`, not installed yet |
+
+Until the relay is installed, the Alta's `lawnberry-video-relay` serves the Pi Camera on `:8090`
+of its HaLow address; the installer replaces it.
 
 Between the Pi and the Alta everything crosses the direct cable (owner ruling R20,
 `systemd/controller-link/`): the two addresses are fixed, so no file depends on a radio lease
@@ -91,7 +98,8 @@ Depth needs a calibration and a measured mount; both are inputs, not code.
 
 1. `scripts/stereo_calibrate.py` reads the `both` stream with a 9x6/25 mm chessboard and writes
    `config/stereo_calibration.yaml` (RMS <= 0.5 px, baseline 0.05-0.08 m and the focal length certain
-   to 1 %, or it refuses; a board that has not moved is not counted).
+   to 1 %, or it refuses; a board that has not moved is not counted). Tilt the board about 30 degrees,
+   both ways: with less than 15 degrees most sweeps are refused.
 2. `scripts/stereo_geometry.py` writes the measured height, pitch, yaw, offsets and front edge
    into every file that holds them on the host it runs on: `config/stereo.yaml`, the
    `detections` block of `config/thor_link.yaml`, and the installed Thor service's settings.
@@ -126,7 +134,7 @@ Against the stopping distances in `config/limits.yaml` (all UNVALIDATED), past t
   sightline ahead of the mower is not seen at all, low things most. How far that reaches depends
   on the mount alone: with the lens 1.6 m up and a seat top 1.15 m high 0.9 m ahead of it, the
   ground stays hidden to about 1.1 m past a 2.1 m front edge, further than the hold distance; at
-  1.7 m, to about 0.7 m. The ToF sensors are the layer for what is low and close.
+  1.7 m, to about 0.7 m. The ToF sensors (not fitted yet) are the layer for what is low and close.
 - **Range is coarse far out** (6 cm between the lenses, 640 px an eye). In rendered pairs a
   person read 0.05-0.2 m short up to 2.5 m past the front edge and up to 0.6 m off beyond 3 m.
   The model's `sensor_uncertainty_m` (0.10 m) was set for the ToF sensors; measure the stereo
@@ -136,14 +144,15 @@ Against the stopping distances in `config/limits.yaml` (all UNVALIDATED), past t
 ## Install and verify
 
 ```bash
-# Thor (calibration first; --tag or --model: a yard model's ONNX export, thor/stereo_sense/README.md)
+# Thor (calibration first; --tag or --model: a yard model's ONNX export, thor/stereo_sense/README.md.
+# The yard model is still in training; without one the depth layer runs and the boxes stay off)
 ./scripts/install_thor_stereo.sh --calibration config/stereo_calibration.yaml --tag <run tag>
 
-# Alta (with the cable up)
+# Alta (with the cable up; it has no checkout: copy stereo_relay/, scripts/ and systemd/ over)
 ./scripts/install_stereo_relay_alta.sh
 
 # Pi: copy the backend files, restart, and check
-systemctl restart lawnberry-backend
+sudo systemctl restart lawnberry-backend
 curl -sS http://192.168.1.60:8081/api/v2/ai/detectors | jq '.detectors[]|select(.id=="thor_stereo")'
 ```
 

@@ -26,7 +26,7 @@ The four env vars (`LD_LIBRARY_PATH`, `LIBCAMERA_IPA_MODULE_PATH`,
 are on `lawnberry-camera.service` only, not system-wide and not on
 `lawnberry-backend.service`.
 
-**This does not yet reach the browser** — see "Known remaining gap" below.
+At that point this did not yet reach the browser (next section).
 The kernel-side device tree was never the problem either: `dmesg` already
 showed the `-raspi` kernel flavor had fully probed the IMX219 and registered
 it as `/dev/video0` before any of this work started.
@@ -39,8 +39,8 @@ Camera Feed panel, verified in-browser.**
 
 ### 1. `/api/v2/camera/*` routes didn't exist
 
-`ControlView.vue` calls `/api/v2/camera/status`, `/frame`, `/stream.mjpeg`,
-`/start` — all 404'd; no router defined them (only referenced as strings in
+`ControlView.vue` (since replaced by `TractorControlView.vue`) called `/api/v2/camera/status`,
+`/frame`, `/stream.mjpeg`, `/start` — all 404'd; no router defined them (only referenced as strings in
 `middleware/rate_limiting.py`'s config). Fixed with a thin proxy
 (`api/routers/camera.py` + `services/camera_ipc_client.py`) over the
 dedicated `lawnberry-camera.service`'s IPC socket — per the constitution,
@@ -103,8 +103,8 @@ compiled into libcamera at build time, not loaded dynamically. Ubuntu
 lists the IMX219 — only the USB stereo camera enumerates (generic UVC
 pipeline handler, needs no Pi-specific patches).
 
-This is why the USB stereo camera works and the CSI camera doesn't, and why
-it looks like "camera offline" in Manual Control if the UI/consumer expects
+That was why the USB stereo camera worked and the CSI camera did not, and why
+it looked like "camera offline" in Manual Control when the UI/consumer expected
 the primary (CSI) camera.
 
 ## Environment fixes already applied on-device (not tracked by git)
@@ -133,7 +133,8 @@ able to run `Picamera2.global_camera_info()` to diagnose it:
    otherwise.
 
 Run `scripts/setup_pi5_csi_camera_env.sh` to (re)apply these idempotently on
-a fresh deploy.
+a fresh deploy. It installs the newest `picamera2`; the libcamera tag below matches 0.3.36.
+`picamera2` is not in `uv.lock`, so `uv sync` removes it: run the script again after a sync.
 
 ## What was investigated and ruled out for the actual fix
 

@@ -1,32 +1,33 @@
-<!-- Generated: 2026-10-06 | Files scanned: pyproject.toml, frontend/package.json, systemd/, workshop/requirements.txt | Token estimate: ~600 -->
+<!-- Updated: 2026-12-24 | Generated: 2026-10-06 | Files scanned: pyproject.toml, frontend/package.json, systemd/, workshop/requirements.txt | Token estimate: ~600 -->
 # Dependencies
 
-## Backend Python (pyproject.toml, Python 3.11)
+## Backend Python (pyproject.toml, Python >=3.11,<3.13; the Pi runs 3.12)
 - **Core:** fastapi, uvicorn, pydantic, websockets, httpx, python-multipart, PyYAML, structlog, python-dotenv, requests.
 - **Auth/crypto:** PyJWT, passlib, pyotp, google-auth.
 - **Geo/math:** shapely, timezonefinder, numpy, pillow.
-- **Hardware:** smbus2, pyserial. The `[hardware]` extra adds adafruit-blinka, adafruit-circuitpython-vl53l0x, lgpio, python-periphery and RPi.GPIO. All hardware imports are lazy.
-- **Tests:** pytest, pytest-asyncio. Lint and format with ruff only (never black).
+- **Hardware:** smbus2, pyserial. The `[hardware]` extra adds adafruit-blinka, adafruit-circuitpython-vl53l0x, adafruit-circuitpython-bno08x, lgpio, python-periphery and RPi.GPIO. All hardware imports are lazy.
+- **Tests:** pytest, pytest-asyncio, pytest-timeout. Lint and format with ruff only (never black).
 
 ## Frontend npm
-vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridlayer.googlemutant, @googlemaps/js-api-loader, markdown-it, dompurify, vue-draggable-next. The WebSocket is the browser's own (no socket.io). `@vueuse/core`, `chart.js` and `vue-chartjs` were removed as unused. The server side uses express, http-proxy-middleware, compression and morgan.
+vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, markdown-it, dompurify, vue-draggable-next. The WebSocket is the browser's own (no socket.io). `@vueuse/core`, `chart.js` and `vue-chartjs` were removed as unused. The server side uses express, http-proxy-middleware, compression and morgan.
 
 ## External services
 - **RTK corrections:** NTRIP caster (services/ntrip_client.py, `NTRIP_*` env).
-- **Maps:** Google Maps JS / tiles (`maps_settings`) and OpenStreetMap via Leaflet.
-- **Weather:** core/weather_client.py with services/weather_service.py.
-- **TLS:** Let's Encrypt ACME (services/acme_service.py, the cli/acme_renew timer).
+- **Maps:** USGS / NAIP imagery, OpenStreetMap and OpenTopoMap via Leaflet (no Google code).
+- **Weather:** no external source is called (core/weather_client.py is a placeholder); services/weather_service.py reads the BME280.
+- **TLS:** Let's Encrypt via certbot (`lawnberry-cert-renewal.timer`, scripts/renew_certificates.sh); services/acme_service.py.
 - **Remote access:** services/remote_access_service.py.
 
 ## On-device runtime (Pi 5)
 - **Accelerator:** Hailo-8L with HailoRT 4.24.0 (scripts/pi_build_hailort.sh, pi_install_hailort.sh); HEFs target `hailo8l`.
 - **Camera:** libcamera/picamera2, owned by lawnberry-camera.service.
 - **systemd units:**
-  - lawnberry-{backend,frontend,camera,sensors,database,health,remote-access}.service
-  - {acme-renew,cert-renewal,backup} timers
+  - lawnberry-{database,outputs-guard,backend,health,frontend,camera,remote-access}.service
+  - lawnberry-{cert-renewal,backup} timers, and halow-{lan-routes,failover,txcap} (all installed by systemd/install_services.sh)
+  - On the Libre Alta: lawnberry-{imu,controller-agent,npu}
   - Never restart the backend remotely: doing so has taken HaLow down.
 
-## HaLow network (Orange Pi 4 Pro)
+## HaLow network (two access points)
 - **Current (2026-12-23):** two access points (`hostapd_s1g`, WPA3-SAE), each bridged into the
   house LAN as `br-ap`: the Orange Pi 4 Pro serves the Pi 5, the Pi Zero 2 W serves the Libre Alta,
   which falls back to the Orange Pi. Each station holds one house-LAN lease on `halow0`.
@@ -111,6 +112,10 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
 - **Thor:** reaches 192.168.50.0/24 only through the route `192.168.50.0/24 via 192.168.1.140` in NetworkManager "Wired connection 2". Docker's unused `app-network` (192.168.48.0/20) overlaps it. Other LAN hosts use `ssh -J orangepi@192.168.1.140` or `192.168.1.140:2222` / `:1337`.
 
 ## HaLow station on the Libre Alta (192.168.1.x, DHCP — read the address at runtime)
+Since 2026-12-23 the Alta carries a Seeed WM1302 HAT (Wio-WM6108), interface `halow0`, station of the
+Pi Zero with the Orange Pi as its fallback (`halow-topology.md`); its watchdog reloads the `morse`
+driver as a last step. What follows was measured with the Heltec HT-HC01P card it replaced
+(`wlan0` there is that card); `install.sh` still builds the patched SPI driver.
 - **Notes of record and patch sources:** `hardware/halow/alta-pi/README.md` (repo) and `~/halow/alta/` on the board. The `morse` module and the patched `spi-meson-spicc-fast` driver are built from `hardware/halow/alta-pi/`; `install.sh` rebuilds and installs both, then a **cold power cycle** is required.
 - **Why the patch exists:** the Amlogic SPI driver called `clk_set_rate()` on every transfer, and the clock-tree search cost ~4.8 ms per transfer regardless of size — capping the link at ~89 kbit/s. The patch caches the rate. Measured after: 30 µs per transfer, ping RTT 13 ms, and an upload of 2.08–2.11 Mbit/s sustained for 10 minutes on two cold boots (01:06 and 06:12), verified against the AP's own HaLow byte counters.
 - **The wedge was a self-inflicted setting.** `spi_inter_block_delay_bytes=64` was forced at 01:47 to chase download and carried on every later boot; every one wedged within 85–293 s, one with no deliberate load. The MM6108 needs 40,000 ns between blocks (`mm6108.c:77`), which the driver computes as **80 bytes** at 16 MHz — forcing 64 cut that short. Restoring the driver default reproduced the clean result on a second cold boot (06:12): 0 failures in the first 60 s, no removal through 5 min idle, then **2.08 Mbit/s for 10 minutes, radio never removed, AP counters 164 MB**. The bulk-read retry (changed alongside it) was then isolated live on the same card — re-enabled for 5 idle minutes, no removal — so `inter=64` is the isolated cause. Under load `lost=698` / `recovered=8176`: the chip still answers short reads with `0x04` intermittently; undiagnosed, now lower priority. Next lead: `spi_clock_speed` is forced to 16 MHz while the overlay's `spi-max-frequency` is 8 MHz.
@@ -125,5 +130,5 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, leaflet.gridla
 - **Isaac Sim:** nvcr.io/nvidia/isaac-sim:6.0.0 on the RTX 3080 Ti (scripts/isaacsim-headless.sh, isaacsim-rdp.sh).
 - **Python env** (`$LB/env`): torch 2.7.1+cu126, transformers 4.57.1 (pinned), and ultralytics for YOLO26 training.
 - **Auto-labelling:** MM Grounding DINO (workshop/autolabel.py).
-- **Hailo:** Dataflow Compiler 3.34.0 (needs a Hailo login) and model zoo v2.19.0.
+- **Hailo:** Dataflow Compiler 3.34.0 (needs a Hailo login) and model zoo v2.19.1.
 - **3D assets:** Objaverse CC-BY assets (workshop/objaverse_*.py).

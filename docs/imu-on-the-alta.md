@@ -53,7 +53,7 @@ never looks like a fresh one.
 The Pi accepts a datagram only when it comes from `peer_address`, is 80 bytes, carries
 a valid MAC, and its `seq` follows the last accepted one by RFC 1982 within the same
 `boot_id`. A new `boot_id` starts a session and retires the old one; a new
-`yaw_epoch` changes `heading_reference` (`alta_<boot_id>:<epoch>`), which is how the
+`yaw_epoch` changes `heading_reference` (`alta_<boot_id>_<epoch>`), which is how the
 heading estimator knows to drop its offset instead of taking the new zero for a turn.
 
 ## Configuration
@@ -94,7 +94,8 @@ imu:
 
 An IMU that stops reading is **not** a rollover, so the E-stop is not latched: the
 machine may be recovered and re-authorised. What it must not do is keep cutting or
-driving on the last command (owner ruling R29):
+driving on the last command (owner ruling R29). With the tractor platform enabled (it
+ships disabled, and then a lost IMU stops nothing and tilt protection is just inactive):
 
 - `TractorSafetyMonitor._imu_lost` revokes authorisation and runs the safe stop once,
   with a WARNING log line, on the transition from a reading to no reading;
@@ -107,16 +108,22 @@ and `tests/unit/test_imu_remote_udp.py` covers the real path with `_sim` patched
 
 ## Deploying
 
-Alta:
+Alta, the first time (it has no checkout: copy `alta_imu/` and `systemd/` over; later
+updates: `runbooks/deploy-alta.md`):
 
 ```bash
-sudo useradd --system --home /var/lib/lawnberry-imu lawnberry-imu
-sudo groupadd --system lawnberry && sudo usermod -aG lawnberry,dialout lawnberry-imu
-sudo mkdir -p /opt/lawnberry && sudo cp -a alta_imu /opt/lawnberry/
+sudo groupadd -f --system lawnberry
+id lawnberry-imu >/dev/null 2>&1 || sudo useradd --system --home /var/lib/lawnberry-imu lawnberry-imu
+sudo usermod -aG lawnberry,dialout lawnberry-imu
+sudo install -d -m 0755 /etc/lawnberry /opt/lawnberry   # 0755: the unit's user reads imu.json
+sudo cp -a alta_imu /opt/lawnberry/
 sudo install -m 0644 systemd/lawnberry-imu.service /etc/systemd/system/
-sudo install -d -m 0750 -o root -g root /etc/lawnberry
-sudo install -m 0640 -o root -g lawnberry /etc/lawnberry/link.env
-sudo install -m 0640 /etc/altapanel/imu.json /var/lib/lawnberry-imu/imu.json   # once
+# write /etc/lawnberry/imu.json (the block under "Configuration") and link.env (the key), then:
+sudo chown root:lawnberry /etc/lawnberry/imu.json /etc/lawnberry/link.env
+sudo chmod 0640 /etc/lawnberry/imu.json /etc/lawnberry/link.env
+sudo install -d -o lawnberry-imu -g lawnberry -m 0750 /var/lib/lawnberry-imu
+# once, if the panel ran the sensor before:
+sudo install -o lawnberry-imu -g lawnberry -m 0640 /etc/altapanel/imu.json /var/lib/lawnberry-imu/imu.json
 sudo systemctl daemon-reload && sudo systemctl enable --now lawnberry-imu
 ```
 

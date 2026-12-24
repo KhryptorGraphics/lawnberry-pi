@@ -19,19 +19,22 @@ estimate under `hardware/mounts/` were written for the earlier 50 in model (see 
 references" at the end) and are sourcing and estimate references only, not an order sheet or a
 fit for the 77603.
 
-The platform exposes the five discrete actuators below, driven by two controllers.
+The platform has the four actuators below (the starter row records its removal) and an
+energise-to-run engine-kill relay on the Pi (GPIO 20; every stop drops it, nothing energises it yet:
+open decision 11).
 
 ## Controllers and links
 
 - **Raspberry Pi 5 — primary controller.** Runs the backend, the dashboard and normal motion.
-- **Libre Alta — backup controller.** A running second controller that watches the Pi and holds
-  the throttle servo and the multiplexer select line. It never takes over mowing; it only stops.
+- **Libre Alta — backup controller.** A running second controller that watches the Pi. The design
+  gives it the multiplexer select line (the throttle servo stays on the Pi, R6) and lets it only
+  stop, never take over mowing; today it commands no output (it reports).
 - **Failsafe is software-only (owner decision, constitution 6.0.0).** The two controllers monitor
   each other by heartbeat. There is no external hardware watchdog and no added physical E-stop.
   The design is in `2026-10-30-primary-backup-software-control.md` and
-  `2026-10-30-software-only-dual-controller-failover-design.md`; it is **not validated**, and the
-  Alta's half does not exist (its outputs are undecided). The Pi's half **stops the mower**
-  (owner ruling R36): see [Losing the second controller](#losing-the-second-controller).
+  `2026-10-30-software-only-dual-controller-failover-design.md`; it is **not validated**, and of the
+  Alta's half only the heartbeat exists (its outputs are undecided). The Pi's half **stops the
+  mower** (owner ruling R36): see [Losing the second controller](#losing-the-second-controller).
 - **HaLow links are per controller.** The Pi 5 is a station of the Orange Pi's access point, the Alta
   of the Pi Zero's with the Orange Pi as its fallback (R32); each reports its own link
   (`docs/halow-topology.md`). The Pi and the Alta are also joined by a direct Ethernet cable
@@ -43,7 +46,7 @@ The platform exposes the five discrete actuators below, driven by two controller
 | Actuator | Type | Drive | Range / semantics |
 |----------|------|-------|-------------------|
 | left_lever | positional | Pi PCA9685 (I2C PWM, ch 0), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
-| throttle | positional | Designed for the **Alta's** PCA9685, ch 1. **Today `config/tractor.yaml` drives it from the Pi's PCA9685 ch 1**, because the Alta's I2C bus and address are undecided (open decision 6) | 0 (engine idle) .. 1 (full RPM) |
+| throttle | positional | Pi PCA9685 (I2C PWM, ch 1). It stays on the Pi's board (owner ruling R6, 2026-12-04; it was first designed for the Alta's), so a dead Pi holds the last throttle | 0 (engine idle) .. 1 (full RPM) |
 | right_lever | positional | Pi PCA9685 (I2C PWM, ch 2), through the servo multiplexer | −1 (full reverse) .. 0 (neutral) .. +1 (full forward) |
 | starter | **none — removed (R4)** | — | software cannot crank: a person starts the engine with the key at the mower |
 | blade (PTO) | software on/off | **No engaging contact is designed** (conflict C1 below) | engage / disengage by software is the owner's requirement, not a working function |
@@ -272,9 +275,9 @@ questions that were previously guesses — those are marked **confirmed**.
 | Throttle | continuous-variable lever, SLOW–FAST |
 | Bypass levers | both sides of the engine; disengage hydro drive for pushing |
 
-These figures are from the 50 in manual and **have not been replaced with the 77603's**: its
-weight, rated slope and 60 in cutting width are not recorded here. Do not treat the 15° as the
-77603's limit.
+These figures are from the 50 in manual and **have not been replaced with the 77603's**: its rated
+slope is not recorded here (its weight and cutting width are under "Open decisions"). Do not treat
+the 15° as the 77603's limit.
 
 **Model**: the deployment target is the **Toro TimeCutter MAX Havoc MyRIDE 60 in, model 77603**
 (owner decision D1, 2026-11-21). Earlier work targeted a 50 in model (see "Legacy references").
@@ -295,23 +298,24 @@ and the platform does not enable while a pin is missing;
 starter relay (R4). Set `enabled: true` on the converted mower. When enabled, the autonomous AI loop drives the mower via `ActionPrediction.to_tractor_command()`
 (mapped into left/right lever + throttle + blade PTO). The AI model's own action-prediction
 output space still describes a
-single differential-style steering axis (see `docs/ai-architecture.md`); owning
-the steering-to-twin-lever mixing inside `to_tractor_command()` is an open item
-for the actuation/navigation workstream, not yet resolved here.
+single differential-style steering axis (see `docs/ai-architecture.md`); `to_tractor_command()`
+mixes it into the two levers (the arcade mix of `to_motor_commands()`), untested on the mower.
 
-**State of `config/tractor.yaml` at the time of this alignment pass** (another phase is editing
-it, so re-check it before relying on this): the model is 77603; there is no starter section (R4);
-the throttle is still on the Pi's PCA9685 channel 1 instead of the Alta's; the blade is still a
+**State of `config/tractor.yaml`:** the model is 77603; there is no starter section (R4);
+the throttle is on the Pi's PCA9685 channel 1 (R6); the blade is still a
 single latching GPIO relay (conflict C1); the relays are the PTO on GPIO 26 and the engine kill on
 GPIO 20 (R23), and GPIO 5 stays free because it is the HaLow card's RESET line.
 
 ## API & UI
 
 - REST: `/api/v2/tractor/*` — state, per-actuator setpoints (left lever, right
-  lever, throttle), blade, press-and-hold starter (`starter/start`, `starter/keepalive`,
-  `starter/stop`), authorize/revoke, stop-engine, emergency-stop/clear. The routes are in
-  `backend/src/api/routers/tractor.py`. Command routes answer 503 while `enabled: false`,
-  except commands in the safe direction (neutral lever, idle throttle, blade off).
+  lever, throttle) and a combined `command`, blade, the operator attestation (`attest`),
+  authorize/revoke, stop-engine, emergency-stop/clear-emergency. There is no starter route (R4). The
+  routes are in `backend/src/api/routers/tractor.py`. Command routes answer 503 while the platform is
+  not enabled. Revoke, stop-engine and emergency-stop are always accepted; neutral, idle and blade
+  off too once the outputs have been initialised, which `enabled: false` never does. An E-stop
+  latched on a disabled platform (a tilt does that) is cleared with `POST
+  /api/v2/control/emergency_clear`, not `clear-emergency`.
 - REST: `/api/v2/controllers`, `/api/v2/controllers/rearm` and `/api/v2/power/channels`
   (`backend/src/api/routers/controllers.py`).
 - UI: the manual-control view (`/tractor`) and the controllers view (`/controllers`). What each
@@ -576,12 +580,15 @@ carries on with local control only. It never starts a weaker link.
    (or `--boundary yard.json` for a coverage plan), listening where `thor_port` points.
 4. Restart the backend. Expect `Thor link on: blade forbidden, speed 50%, fix rtk_fixed, fence
    on`, then `Thor link: fresh plan received, leaving safe hold` once the Thor answers. The
-   client's status line (every 5 s) shows the Pi's fix, hold and progress. The running
-   service's counters are on `app.state.thor_link.status()` (there is no REST route yet).
-5. A person authorizes the tractor and starts the engine locally, as for any other run
-   (`POST /api/v2/tractor/authorize`, the starter). The link never authorises, starts the
-   engine or clears a latch, and the follower drives only while the tractor is authorized with
-   its engine running. After every hold (Thor silent, paused, stale) authorise again.
+   client's status line (every 5 s) shows the Pi's fix, hold and progress. The Pi's side is
+   `GET /api/v2/thor/link` (running, fresh, plan age, geofence, counters).
+5. A person starts the engine at the mower with the key, authorizes the tractor
+   (`POST /api/v2/tractor/authorize`) and attests (`POST /api/v2/tractor/attest`, R17), as for any
+   other run. The link never authorises, attests, starts the engine or clears a latch, and the
+   follower drives only while the tractor is authorized and attested with its engine running. After
+   every hold (Thor silent, paused, stale) authorise again; after every stand-down of the follower,
+   attest again. Today it cannot drive: `engine_running_voltage` and
+   `attestation_clear_distance_m` are null.
 
 **While it is on, the link owns the mower's motion.** With no usable plan (Thor silent,
 paused or stale) it holds, and it stops (and de-authorises) anything that moves the mower,
@@ -673,9 +680,9 @@ run against a Thor that never pauses):
 |---|---|
 | E-stop | Levers neutral, authorization revoked, every command refused. The plan stays valid on the wire and nothing moves. After a human clears the latch the mower does **not** restart until a human authorizes it again. |
 | Tilt | Latches the E-stop: blade off, drive stopped. Level again does not clear it; an authenticated `clear-emergency` and a new authorisation do. |
-| Stale position, degraded fix, outside the fence, a mission running | Stands down; resumes by itself when the condition clears. |
+| Stale position, degraded fix, outside the fence, a mission running | Stands down; it goes on when the condition has cleared and a person has attested again (R17). |
 | A limiter at `TractorControlService.set_levers` | Plan commands pass through `apply()` and so through it: a leg is held back there exactly like a mission leg, and the follower does not know or care. |
-| No authorization, engine not running | Never drives. |
+| No authorization, no attestation, engine not running | Never drives. |
 | Thor silent or paused | Hold: the common safe stop, authorization revoked; the follower's leg ends at its next tick, and after the Thor is back an operator authorises again. |
 
 **Obstacles.** The follower has no obstacle logic of its own. A plan leg gets exactly what a
@@ -744,8 +751,8 @@ Pi's replay rule protects the Pi only):
 
 - **Resume after a hold needs an operator**: every hold and every pause of the Thor revokes the
   authorisation, a short wait for a person to pass included, so a mower
-  never drives again on a returning Thor alone. Whether that should be relaxed for short
-  link blips (audit SD-3) is undecided.
+  never drives again on a returning Thor alone. That holds for short link blips too (owner ruling
+  R8).
 - `/tractor/*` and the control routes do not consult the hold (audit WP-P3-02): while held,
   the link stops and de-authorises instead of rejecting.
 - Timing is proven only on a real clock over loopback in `SIM_MODE` and on a fake clock; time
@@ -767,20 +774,20 @@ documents point here and do not restate guesses. Nothing below is built or verif
 | 3 | Relay coil supply | The 5 V relay modules need a regulated 5 V; the source is undecided. | All relays |
 | 4 | Servo multiplexer supply | Pololu #2806; losing its supply gives no signal, not neutral; no supply branch is chosen. | Steering through the multiplexer |
 | 5 | ~~Relay GPIO pins~~ **Resolved 2026-12-04 (owner ruling R23).** | Blade PTO GPIO 26, engine kill GPIO 20 (`config/tractor.yaml`). GPIO 5, an earlier placeholder, is the HaLow card's **RESET** line; the card also owns GPIO 3 (WAKE), 4, 9, 10 and 11. While a pin is null the backend does not enable the platform, and `scripts/check_hardware_pin_conflicts.py` (CI: hardware-guard) fails on a relay pin that `spec/hardware.yaml` `pins.gpio_used` already lists. | - |
-| 6 | The Alta's I2C bus and address | Its PCA9685 carries the throttle (ch 1) and the multiplexer select line; the address is "to verify" and must not collide with the Pi's. | Throttle, steering source select |
+| 6 | The Alta's I2C bus and address | Its PCA9685 carries the multiplexer select line (the throttle stays on the Pi's board, R6); the address is "to verify" and must not collide with the Pi's. | Steering source select |
 | 7 | Converter makes and models | Two steering converters and two battery-to-USB-C converters are owned; their models and ratings are not on record, which is why the carrier uses slotted pads. | Power budget, mounting |
 | 8 | The PTO engaging contact (conflict C1 in `plan/2026-11-22-alignment/00-decisions.md`) | The carrier has two permission contacts in series; none engages the PTO. The software drives one `blade_pto` relay output and the dashboard offers blade on/off. | Blade on/off from software |
-| 9 | A real IMU read | **2026-12-04: the Sense HAT's LSM9DS1 was read on the Pi 5 bench** by this repository's driver (`imu.transport: lsm9ds1-i2c`): readings from 0.06 s after start, the gyroscope offset learned after 2 s, roll and pitch steady to within 0.2 deg at rest, relative yaw drift 0.15 deg/min over 73 s (`plan/2026-12-04-completion/RESULTS.md`). Not yet measured: the HAT on the mower, its mounting, the tilt cutoff on the machine. The yaw is relative to start-up and is published only as `yaw_relative`, so a heading still needs a GPS course first (`docs/heading-and-fix-rules.md`); without one a mission start or resume is refused on hardware (409 `heading_unavailable`), and a mission that loses heading or position holds neutral, then safe-stops and pauses after `sensor_loss_grace_s` (`config/limits.yaml`, 2 s). | Tilt protection on the mower; autonomous driving |
+| 9 | A real IMU read | **2026-12-04: the Sense HAT's LSM9DS1 was read on the Pi 5 bench** by this repository's driver (`imu.transport: lsm9ds1-i2c`): readings from 0.06 s after start, the gyroscope offset learned after 2 s, roll and pitch steady to within 0.2 deg at rest, relative yaw drift 0.15 deg/min over 73 s (`plan/2026-12-04-completion/RESULTS.md`). Not yet measured: the HAT on the mower, its mounting, the tilt cutoff on the machine. Since 2026-12-07 the HAT is on the Libre Alta and the Pi reads it over the cable (`imu.transport: remote-udp`). The yaw is relative to start-up and is published only as `yaw_relative`, so a heading still needs a GPS course first (`docs/heading-and-fix-rules.md`); without one a mission start or resume is refused on hardware (409 `heading_unavailable`), and a mission that loses heading or position holds neutral, then safe-stops and pauses after `sensor_loss_grace_s` (`config/limits.yaml`, 2 s). | Tilt protection on the mower; autonomous driving |
 | 10 | The engine-running voltage | The engine counts as running while the INA3221 reads the charging voltage (R19). The threshold, `engine_running_voltage` in `config/limits.yaml`, is not measured yet, so missions and the blade are refused. Measure it with the blade engaging: one reading below it pauses a mission. | Missions, blade |
 | 11 | Engine-kill output | The relay is configured on GPIO 20 (R14, R23), energise to run. Nothing energises it and the kill lead is not inspected, so software cannot stop the engine yet. `stop-engine`, the E-stop and the peer failsafe drop it (see item 2). | Stopping the engine from software |
 | 12 | ~~Hardware triggers for the obstacle and geofence stops~~ **Built.** | `safety/live_triggers.py` and `safety/obstacle_stop.py` act on live readings, and every leg is checked against the saved map on each tick. Checked in simulation, not on the mower. | - |
 | 13 | ~~The Alta-side heartbeat~~ **Built.** | `controller_agent/` runs on the Alta and exchanges the 52-byte packet of `plan/2026-11-22-alignment/05-controller-api.md` with the Pi over the cable, five times a second. It reports only and commands no output (items 6 and 19). | - |
 | 14 | ~~Schedules, GPS-loss policy and coverage-plan routes~~ **Built.** | `/api/v2/schedules`, `/api/v2/settings/gps-policy`, `/api/v2/coverage/preview`. | - |
-| 15 | ~~Whether lever and throttle commands should require authorisation~~ **Resolved 2026-11-22: they do.** | The backend refuses a lever command off neutral (beyond ±0.05) and a throttle command above idle when the tractor is not authorised (`"motors not authorized"`), as it does blade-on and the starter. The safe direction is never refused for lack of authorisation: levers to neutral, throttle to idle, blade off, starter release, revoke, E-stop. The safe direction is also accepted while the E-stop is latched. Revoking also writes both levers to neutral, the throttle to idle and the blade off. An E-stop revokes authorisation and clearing it does not restore it; authorising is refused (409) while the E-stop is latched or a tilt/obstacle interlock is active. A mission start or resume is refused (409 `not_authorized`) on an unauthorised tractor, a revoke mid-mission pauses it at once (not on the next control tick), and the AI drive loop neither starts nor continues without it; autonomy never authorises by itself. Only one thing drives at a time: a second mission or the AI loop is refused while a mission is active (409 `another_mission_active`). Software only, checked in SIM; not validated on the mower. | Nothing |
+| 15 | ~~Whether lever and throttle commands should require authorisation~~ **Resolved 2026-11-22: they do.** | The backend refuses a lever command off neutral (beyond ±0.05) and a throttle command above idle when the tractor is not authorised (`"motors not authorized"`), as it does blade-on. The safe direction is never refused for lack of authorisation: levers to neutral, throttle to idle, blade off, revoke, E-stop. The safe direction is also accepted while the E-stop is latched. Revoking also writes both levers to neutral, the throttle to idle and the blade off. An E-stop revokes authorisation and clearing it does not restore it; authorising is refused (409) while the E-stop is latched or a tilt/obstacle interlock is active. A mission start or resume is refused (409 `not_authorized`) on an unauthorised tractor, a revoke mid-mission pauses it at once (not on the next control tick), and the AI drive loop neither starts nor continues without it; autonomy never authorises by itself. Only one thing drives at a time: a second mission or the AI loop is refused while a mission is active (409 `another_mission_active`). Software only, checked in SIM; not validated on the mower. | Nothing |
 
 | 16 | ~~Header pin 32 / GPIO12 has two roles~~ **Resolved 2026-12-04 (owner ruling R24).** | The two ToF interrupt rows (pin 31 / GPIO6 and pin 32 / GPIO12), which no driver used, were removed from `spec/hardware.yaml`; pin 32 is only the BNO085's TXD4 and its `known_conflicts` entry is gone. | - |
-| 17 | I2C1 on the Pi 5 | `/boot/firmware/config.txt` on the deployed Pi has `dtparam=i2c_arm=off`, because GPIO3 (SCL1) is the HaLow card's WAKE line. Since the Sense HAT was fitted (2026-12-04) its ID EEPROM loads the `rpi-sense` overlay, which turns I2C1 back on: `/dev/i2c-1` exists and the HAT's chips answer at 0x1c, 0x46, 0x5c, 0x5f and 0x6a (item 18). The PCA9685 servo board (0x41) and the INA3221 power monitor (0x40), both configured on bus 1, did not answer. The software reports a missing bus instead of failing generically: the tractor state has a `servo_bus` interlock ("I2C bus 1 is not enabled on this computer", lever and throttle commands refused; neutral, idle and every stop are still accepted), and `GET /api/v2/sensors/power/status` and the diagnostics power row carry the same sentence. **Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus (`i2c-gpio`) on two free pins; 2026-12-07: GPIO22 (SDA, header pin 15) and GPIO23 (SCL, header pin 16), `/dev/i2c-3`.** `pca9685.bus` in `config/tractor.yaml` and the ToF, INA3221 and BME280 `bus` keys in `config/hardware.yaml` are now 3; `spec/hardware.yaml` `pins.i2c_buses` holds the `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line and the pin checker verifies it. The line is **not yet in `/boot/firmware/config.txt`** on the deployed Pi (WP12 applies it with one reboot), so `/dev/i2c-3` does not exist there and the `servo_bus` interlock reads "I2C bus 3 is not enabled on this computer"; with the bus present and no board, it names the board at 0x41. Checked on the Pi 2026-12-07: only `/dev/i2c-11`, `-13`, `-14` exist (the RP1's and the camera's, not the header), and GPIO22, GPIO23, GPIO17 and GPIO27 are unclaimed. The PCA9685's SDA/SCL wires go to header pins 15/16, not pins 3/5: the carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route pins 3 and 5 and were not regenerated. | Steering, throttle, battery reading, ToF, weather sensor, OLED on the Pi |
-| 18 | The Sense HAT and the HaLow card share pins | The Sense HAT (fitted 2026-12-04) uses GPIO2/3 for I2C1, GPIO23 for its joystick interrupt, and GPIO25 and GPIO8 to program its ATtiny88. The HaLow card uses GPIO3 (WAKE), GPIO25, and SPI0 with CE0 on GPIO8. The two cannot both work as wired. On 2026-12-04, with the HAT fitted, the HaLow driver's probe failed at boot (`morse_spi_find_token failed`); the owner set HaLow aside for now. GPIO23 was also the ToF right XSHUT in the registry: the deployed backend held it low as an output until the XSHUT pins were taken out of its `config/hardware.yaml` the same day. Since 2026-12-07 GPIO22/23 are the software I2C bus (item 17) and the XSHUT lines are GPIO17 (left) and GPIO27 (right), commented in `config/hardware.yaml` until the ToF pair is fitted; the pin checker refuses an XSHUT on a pin with an open conflict. `spec/hardware.yaml` lists pins 5, 16, 22 and 24 in `known_conflicts` with this row as their decision; a tractor relay on any of them still fails the check. Options: take the IMU off the HAT (the BNO085 on UART4, or an LSM9DS1 breakout on the R22 software bus); move the HaLow card's lines; or drop one of the two. | HaLow on the Pi 5; the ToF pair's XSHUT; removing the `known_conflicts` entries |
+| 17 | I2C1 on the Pi 5 | `/boot/firmware/config.txt` on the deployed Pi has `dtparam=i2c_arm=off`, because GPIO3 (SCL1) is the HaLow card's WAKE line. While the Sense HAT sat on this Pi (2026-12-04 to 2026-12-07) its ID EEPROM overlay turned I2C1 back on, and the servo board (0x41) and the INA3221 (0x40), then configured on bus 1, did not answer; the HAT is on the Libre Alta now (item 18). The software reports a missing bus instead of failing generically: the tractor state has a `servo_bus` interlock ("I2C bus 3 is not enabled on this computer", lever and throttle commands refused; neutral, idle and every stop are still accepted), and `GET /api/v2/sensors/power/status` and the diagnostics power row carry the same sentence once the power monitor is marked fitted (`power_monitor: false` today). **Owner ruling R22 (2026-12-04): the Pi's I2C devices go on a software bus (`i2c-gpio`) on two free pins; 2026-12-07: GPIO22 (SDA, header pin 15) and GPIO23 (SCL, header pin 16), `/dev/i2c-3`.** `pca9685.bus` in `config/tractor.yaml` and the ToF, INA3221 and BME280 `bus` keys in `config/hardware.yaml` are now 3; `spec/hardware.yaml` `pins.i2c_buses` holds the `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=22,i2c_gpio_scl=23` line and the pin checker verifies it. The line is in `/boot/firmware/config.txt` on the deployed Pi and `/dev/i2c-3` exists (checked 2026-12-24); with the platform enabled and no board answering, the `servo_bus` interlock names the board at 0x41. The PCA9685's SDA/SCL wires go to header pins 15/16, not pins 3/5: the carrier CAD generators (`hardware/mounts/carrier_77603/wiring_*.py`) still route pins 3 and 5 and were not regenerated. | Steering, throttle, battery reading, ToF, weather sensor, OLED on the Pi |
+| 18 | ~~The Sense HAT and the HaLow card share pins~~ **Resolved 2026-12-07: the HAT is on the Libre Alta.** | On the Pi 5 the HAT (fitted 2026-12-04; I2C1 on GPIO2/3, joystick on GPIO23, ATtiny88 on GPIO25 and GPIO8) and the HaLow card (GPIO3 WAKE, GPIO25, SPI0 with CE0 on GPIO8) could not both work: on 2026-12-04 the HaLow driver's probe failed at boot (`morse_spi_find_token failed`). The Pi keeps the card's pins and reads the IMU from the Alta (`imu-on-the-alta.md`); `spec/hardware.yaml` `pins.known_conflicts` is empty. GPIO22/23 are the software I2C bus (item 17) and the XSHUT lines are GPIO17 (left) and GPIO27 (right), commented in `config/hardware.yaml` until the ToF pair is fitted. | - |
 | 19 | ~~Whether losing the second controller stops the mower~~ **Resolved 2026-12-23: it does (owner ruling R36).** | See "Losing the second controller". Tested in simulation, not on the mower. | - |
 
 | 20 | Whether a camera may stop the mower | The stereo guard slows and holds, and every pause of the Thor's plan stops the run; both are off until they are measured or enabled. The detectors only advise. The ToF sensors and the E-stop are independent of all of them. | Relying on a camera for people |
@@ -803,7 +810,7 @@ Also unresolved, noted during the alignment (not owner rulings):
   an owner decision are marked with its register ID.
 - The 77603's rated slope. Its weight (318 kg) and cutting width (152 cm) are in Toro's manual 3473-450C.
 - Lever self-centring (above, item 6).
-- Which code owns the steering-to-twin-lever mixing in `to_tractor_command()`.
+- Whether the arcade mix in `to_tractor_command()` is the right steering-to-twin-lever mixing.
 
 ## Code
 

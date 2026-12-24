@@ -13,8 +13,8 @@ This guide covers deploying and running the LawnBerry Pi autonomous mowing syste
 | Stereo Camera | ELP-USB960P2CAM-V90 | Depth perception |
 | Pi Camera 2 | IMX219 | RGB vision |
 | GPS Module | LC29H(DA) | RTK positioning |
-| ToF | VL53L0X x2 | Obstacle detection |
-| IMU | Raspberry Pi Sense HAT (LSM9DS1), fitted to the Pi 5; BNO085 on UART4 is the alternative | Orientation sensing (roll, pitch) |
+| ToF | VL53L0X x2 (not fitted yet) | Obstacle detection |
+| IMU | Raspberry Pi Sense HAT (LSM9DS1) on the Libre Alta, streamed to the Pi; BNO085 on UART4 is the alternative | Orientation sensing (roll, pitch) |
 
 ### Software Requirements
 
@@ -39,8 +39,7 @@ sudo apt-get install -y \
     i2c-tools
 
 # Enable required interfaces
-sudo raspi-config nonint do_serial_hw 0
-sudo raspi-config nonint do_serial_cons 1
+sudo raspi-config nonint do_serial 2      # serial port on, no login shell on it
 # No do_i2c: it would turn on the header's I2C1 (GPIO2/GPIO3), and GPIO3 is the HaLow card's
 # WAKE line. The mower's I2C devices are on a software bus: "Software I2C bus" below.
 sudo raspi-config nonint do_spi 0
@@ -112,7 +111,7 @@ pip install -e ".[hardware]"
 ### 3. Hailo Installation
 
 ```bash
-# Install Hailo runtime from Raspberry Pi repository
+# Install Hailo runtime from Raspberry Pi repository (it stops at 4.20)
 sudo apt-get install -y hailo-all
 
 # Verify installation
@@ -124,6 +123,10 @@ hailortcli --version
 # Should match kernel module version
 ```
 
+The deployed Pi runs HailoRT 4.24.0, built from Hailo's public sources with
+`scripts/pi_build_hailort.sh` and installed with `scripts/pi_install_hailort.sh`. Read the
+install script's header first: it stops the backend and needs physical access to the Pi.
+
 **Version Compatibility Note**: The kernel driver and userspace library must match. If you see version mismatch errors:
 
 1. Check current versions:
@@ -133,20 +136,21 @@ hailortcli --version
    ```
 
 2. Resolution options:
-   - Wait for Pi repo update
-   - Download matching version from Hailo Developer Zone
+   - Build the matching version (the two scripts above)
    - Use simulation mode for testing
 
 ### 4. Model Deployment
 
-Place trained models in the models directory:
+Two models, both Hailo HEFs compiled for `hailo8l`. The camera's object detector is
+`data/hailo/detector.hef` (a link) with its `detector.json`;
+`.venv/bin/python scripts/pi_detector_ctl.py reload` re-reads it. The drive (VLA) model is
+`data/models/lawnmower_vla.hef`, and none is deployed today:
 
 ```bash
 # Create models directory if needed
 mkdir -p /apps/lawnberry-pi/data/models
 
-# Copy model files (from Thor training server or pre-trained)
-# Models must be in Hailo HEF format
+# Copy the drive model (from the Thor training server)
 cp /path/to/lawnmower_vla.hef /apps/lawnberry-pi/data/models/
 ```
 
@@ -154,7 +158,8 @@ cp /path/to/lawnmower_vla.hef /apps/lawnberry-pi/data/models/
 
 ### Hardware Configuration
 
-Edit `config/hardware.yaml`:
+A deploy replaces `config/hardware.yaml`; put this Pi's own changes in
+`config/hardware.local.yaml`, which overlays it. The shipped file reads (in part):
 
 ```yaml
 # GPS Configuration
@@ -184,25 +189,17 @@ camera:
       auto_exposure: 3
       gain: 1
       gamma: 100
-
-# AI Configuration
-ai:
-  # Optional -- defaults to $LAWNBERRY_DATA_DIR/models/lawnmower_vla.hef
-  model_path: /apps/lawnberry-pi/data/models/lawnmower_vla.hef
-  target_fps: 10
-  min_confidence: 0.5
-  safety_threshold: 0.7
 ```
 
 ### NTRIP Configuration (for RTK GPS)
 
-Create `.env` file from template:
+On the deployed Pi, corrections come from `rtk-corrections.service`, set up in
+`/etc/default/rtk-ntrip` ([`systemd/rtk-rover/README.md`](../systemd/rtk-rover/README.md)); leave
+`NTRIP_HOST` unset there, because `rtk-gps-bridge` owns `/dev/ttyAMA0`.
 
-```bash
-cp .env.example .env
-```
-
-Edit `.env` with your NTRIP credentials:
+On a Pi without those units the backend forwards corrections itself. Create `.env` once
+(`cp -n .env.example .env`; never copy over an existing one, it holds the link key and the auth
+secret) and set:
 
 ```env
 NTRIP_HOST=your_caster.com
@@ -218,65 +215,62 @@ NTRIP_SERIAL_BAUD=115200
 
 ### Development Mode
 
+On a development machine:
+
 ```bash
 # Activate virtual environment
 source .venv/bin/activate
 
 # Run in simulation mode (for testing)
-SIM_MODE=1 python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8000
-
-# Run with hardware
-python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8000
+SIM_MODE=1 python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8081
 ```
+
+Without `SIM_MODE=1` the backend drives the real hardware. On the mower it runs as
+`lawnberry-backend`: never start a second one beside it.
 
 ### Production Deployment
 
-Use systemd for automatic startup:
+The services are systemd units installed by `systemd/install_services.sh`. On a new Pi:
 
 ```bash
-# Copy service file
-sudo cp systemd/lawnberry.service /etc/systemd/system/
-
-# Enable and start service
-sudo systemctl enable lawnberry
-sudo systemctl start lawnberry
-
-# Check status
-sudo systemctl status lawnberry
+cd /apps/lawnberry-pi
+(cd frontend && npm ci && npm run build)          # the pages the UI server on :3000 serves
+sudo bash systemd/install_services.sh --user kp   # installs and enables; starts nothing
+sudo systemctl start lawnberry-backend lawnberry-camera lawnberry-frontend
+systemctl status lawnberry-backend
 ```
+
+A new version or changed units on an installed Pi: [`runbooks/deploy.md`](runbooks/deploy.md)
+(deploy a tag; a full installer run also enables units that are off on purpose).
 
 ### Enabling AI Control
 
 Via REST API:
 
 ```bash
-# Enable AI autonomous mode
-curl -X POST http://localhost:8000/api/v2/ai/enable \
-  -H "Content-Type: application/json" \
-  -d '{"mode": "ai_autonomous"}'
+# Start AI navigation: "success" says whether it started, "message" why not
+curl -X POST http://localhost:8081/api/v2/ai/enable
 
-# Check status
-curl http://localhost:8000/api/v2/ai/status
+# Check status, stop
+curl http://localhost:8081/api/v2/ai/status
+curl -X POST http://localhost:8081/api/v2/ai/disable
 ```
 
-Via Web Interface:
-1. Navigate to http://your-pi-ip:8000
-2. Go to Control Panel
-3. Select "AI Autonomous" mode
-4. Click "Start"
+It passes every gate a mission start passes and needs a deployed drive model, so today it refuses.
+In the web interface (`http://your-pi-ip:3000`) the same is **Enable AI** on the **AI** page.
 
 ## Monitoring
 
 ### Real-time Telemetry
 
 Access WebSocket telemetry at:
-- `ws://localhost:8000/ws/telemetry`
+- `ws://localhost:8081/api/v2/ws/telemetry`
 
 ### Performance Metrics
 
 ```bash
 # Get AI inference metrics
-curl http://localhost:8000/api/v2/ai/metrics
+curl http://localhost:8081/api/v2/ai/metrics
 ```
 
 Key metrics to monitor:
@@ -289,13 +283,13 @@ Key metrics to monitor:
 
 ```bash
 # Overall system health
-curl http://localhost:8000/api/v2/health
+curl http://localhost:8081/api/v2/health
 
 # AI-specific health
-curl http://localhost:8000/api/v2/ai/health
+curl http://localhost:8081/api/v2/ai/health
 
 # Sensor status
-curl http://localhost:8000/api/v2/sensors/status
+curl http://localhost:8081/api/v2/sensors/health
 ```
 
 ## Troubleshooting
@@ -319,44 +313,54 @@ dmesg | grep hailo
 ### Camera Issues
 
 ```bash
+# The camera service owns both cameras: ask it
+curl -s http://127.0.0.1:8081/api/v2/camera/status
+curl -s http://127.0.0.1:8081/api/v2/camera/stereo/status
+
 # List video devices
 v4l2-ctl --list-devices
 
-# Test stereo camera
-python scripts/test_stereo_camera.py
-
-# Test Pi camera
-rpicam-hello --list-cameras
+# Open the stereo camera directly (stop the service first)
+sudo systemctl stop lawnberry-camera
+.venv/bin/python scripts/test_stereo_camera.py
+sudo systemctl start lawnberry-camera
 ```
+
+The Pi camera uses a local libcamera build ([`pi5-csi-camera-libcamera-status.md`](pi5-csi-camera-libcamera-status.md));
+`rpicam-hello` is not installed.
 
 ### GPS Not Getting Fix
 
 ```bash
-# Check serial port
+# The receiver belongs to rtk-gps-bridge; rtk-corrections feeds it
+systemctl status rtk-gps-bridge rtk-corrections
+
+# NMEA from the bridge (shows your position): the sixth field after $..GGA is the fix,
+# 4 = RTK fixed, 5 = float
+timeout 5 nc 127.0.0.1 5015 | grep GGA
+
+curl -s http://127.0.0.1:8081/api/v2/sensors/gps/rtk/diagnostics
+
+# Without the bridge: the port itself, with no login shell on it
 ls -la /dev/ttyAMA0
-
-# Test NMEA output
-sudo minicom -D /dev/ttyAMA0 -b 115200
-
-# Check if serial-getty is disabled
-sudo systemctl status serial-getty@ttyAMA0
+systemctl is-enabled serial-getty@ttyAMA0    # masked or disabled
 ```
 
 ### AI Inference Slow
 
 1. Verify Hailo hardware is being used:
    ```bash
-   curl http://localhost:8000/api/v2/ai/status | jq .using_hardware
+   curl http://localhost:8081/api/v2/ai/status | jq .using_hardware
    ```
 
 2. Check model is loaded:
    ```bash
-   curl http://localhost:8000/api/v2/ai/status | jq .model_loaded
+   curl http://localhost:8081/api/v2/ai/status | jq .model_loaded
    ```
 
 3. Review metrics:
    ```bash
-   curl http://localhost:8000/api/v2/ai/metrics | jq .avg_inference_time_ms
+   curl http://localhost:8081/api/v2/ai/metrics | jq .avg_inference_time_ms
    ```
 
 ## Safety Considerations
@@ -367,24 +371,55 @@ Before autonomous operation:
 
 1. [ ] Dashboard E-STOP reachable on the operator's device (there is no physical E-stop, D3)
 2. [ ] Boundary geofence configured
-3. [ ] Obstacle detection verified
-4. [ ] GPS fix obtained (RTK preferred)
-5. [ ] Mower 12V battery voltage above the `config/limits.yaml` low threshold (its 10.0 V / 9.5 V values were written alongside the removed LiFePO4 pack and are not yet reviewed for a starting battery; register C-29)
+3. [ ] Obstacle detection verified (the ToF pair fitted and reading)
+4. [ ] RTK fixed GPS (autonomy refuses anything less, `autonomy_min_fix`)
+5. [ ] Mower 12V battery voltage above the `config/limits.yaml` low threshold (12.0 V; critical 11.5 V, owner ruling R13; measured values still owed)
 6. [ ] Clear weather conditions
-7. [ ] Safety observer present; a person starts the engine (D6) and attests the area is clear
+7. [ ] Safety observer present; a person starts the engine with the key (R4) and attests the area is clear
+
+Autonomy cannot be run on the mower today: the tractor platform is disabled, the ToF pair is not
+fitted, and the attestation distance and engine-running voltage are not set. The full
+preconditions: [`runbooks/field-trials.md`](runbooks/field-trials.md).
 
 ### Safety Interlocks
 
 What the documents require, and what is known about it on this branch:
 - ToF detects an obstacle inside the configured distance (`tof_obstacle_distance_meters`). The
-  obstacle stop is triggered only from a simulation debug route (`tractor-platform.md`, open
-  decision 12).
-- IMU tilt above `tilt_threshold_degrees` (30° in `config/limits.yaml`) cuts the blade within
-  200 ms. **Not active**: the Sense HAT's IMU reads on the Pi 5, but the tilt monitor runs only
-  with the tractor platform enabled, and the cutoff has not been measured on the mower.
+  obstacle guard (`safety/obstacle_stop.py`) acts on the live ToF readings and holds autonomous
+  motion while a required reading is missing; no ToF is fitted yet.
+- IMU tilt at or above `tilt_threshold_degrees` (30° in `config/limits.yaml`) must cut the blade
+  within 200 ms. The 200 ms has not been measured on the mower; the tests are simulation tests
+  and assert no latency. What runs while the platform is disabled (the shipped default, and the
+  deployed Pi) is described under "Tilt on the default platform" below.
 - Loss of heading or position: the mission holds neutral, then safe-stops and pauses after
   `sensor_loss_grace_s` (2 s in `config/limits.yaml`).
-- AI confidence below threshold and critical battery voltage: not verified for this guide.
+- AI: a tick without a fresh, confident prediction commands neutral; `ai_no_prediction_stop_s`
+  (2 s) of them ends AI mode, blade off.
+- Battery: 12.0 V warns; 11.5 V for 10 s latches the low-battery stop (R13). The INA3221 is not
+  fitted, so nothing reads the battery today.
+
+#### Tilt on the default platform
+
+As of `main` at `cca58921` (2026-12-24). The tilt monitor (`TractorSafetyMonitor`) starts whether
+or not the tractor platform is enabled. With `enabled: false` (the shipped default) `main.py` runs
+it without the watchdog and without the actuation self-check. It reads the IMU through the sensor
+manager and waits 50 ms between two checks; nothing watches this loop on this platform, so a read
+that hangs stops the checks (after 1 s the state reads protection inactive). A reading with
+`|roll|` or `|pitch|` at or above `tilt_threshold_degrees` activates the `tilt_detected`
+interlock, which latches the shared E-stop (reason `interlock:tilt_detected`, written to the
+database, so the backend comes up latched after a restart) and runs the tractor's stop. Level
+again does not release it: the interlock moves to cleared-pending-acknowledgement and the latch
+waits for an operator clear, which is refused while the reading is still over the limit. A
+missing, NaN or infinite reading latches nothing and leaves protection **inactive**:
+`tilt_protection_active` is false, the tilt gate reads inactive with "tilt sensor not reading —
+tilt protection inactive", and the backend logs `Tilt sensor is not reading: tilt protection is
+INACTIVE` once per start. The monitor sends a blade-off only when the tractor service reports the
+blade engaged, and with the platform disabled the loss of a reading that was present revokes and
+stops nothing; the stop on a lost Alta (R36) does not act then either. The IMU mounting is still
+the identity placeholder ([`imu-on-the-alta.md`](imu-on-the-alta.md)), so the angles are the
+HAT's own pose and not the mower's: a stream that reads over the limit latches the E-stop wherever
+the HAT sits. Tests (simulation only): `tests/unit/test_tilt_default_platform_monitor.py` and
+`tests/integration/test_tilt_default_platform_lifespan.py`.
 
 ### Emergency Stop
 
@@ -392,54 +427,38 @@ Methods to stop the mower:
 1. The dashboard E-STOP control
 2. API: `POST /api/v2/tractor/emergency-stop` or `POST /api/v2/control/emergency-stop`
 
-Loss of the Thor link is not a stop on this branch: its safe hold is not wired into `main.py`,
-but losing the Alta stops the mower (`interlocks.stop_on_peer_loss` in `config/tractor.yaml`, owner
-ruling R36). Without a configured heartbeat the platform does not enable. After every restart of the
+With the Thor link enabled (`config/thor_link.yaml`, off as shipped), losing the Thor revokes the
+authorisation and stops the mower (safe hold). Losing the Alta stops the mower too
+(`interlocks.stop_on_peer_loss` in `config/tractor.yaml`, owner ruling R36). Without a configured heartbeat the platform does not enable. After every restart of the
 backend or of the Alta's agent a person re-arms: [`controller-link-setup.md`](controller-link-setup.md).
 
 There is no physical e-stop button (owner decision D3, constitution 6.0.0). On an E-stop the engine
-keeps idling (D5); it is shut off only on a controller fault. The bench checks are in
+keeps idling (D5); it is shut off only on a controller fault. (The E-stop also drops the
+engine-kill relay, which would stop the engine once wired: `tractor-platform.md`, open decision 22.) The bench checks are in
 `tractor-acceptance-criteria.md`; none has been run.
 
 ## Updating the System
 
 ### Software Updates
 
-```bash
-# Pull latest code
-cd /apps/lawnberry-pi
-git pull
-
-# Update dependencies
-pip install -e ".[hardware]"
-
-# Restart service
-sudo systemctl restart lawnberry
-```
+Deploy a tag as [`runbooks/deploy.md`](runbooks/deploy.md) says: check first, check out the tag,
+build the pages, install changed units, restart, re-arm both controllers, and how to undo.
 
 ### Model Updates
 
 ```bash
-# Stop service
-sudo systemctl stop lawnberry
-
-# Replace model file
+# Replace the drive model file
 cp /path/to/new_model.hef /apps/lawnberry-pi/data/models/lawnmower_vla.hef
 
-# Start service
-sudo systemctl start lawnberry
+# Restart the backend (the camera service restarts with it). With the platform enabled, re-arm
+# both controllers afterwards (runbooks/deploy.md, step 6)
+sudo systemctl restart lawnberry-backend
 
-# Verify new model loaded
-curl http://localhost:8000/api/v2/ai/health
+# Verify new model loaded ("model_loaded": true)
+curl http://localhost:8081/api/v2/ai/health
 ```
 
 ## Performance Tuning
-
-### Optimizing Inference
-
-1. **Reduce input resolution**: Smaller images = faster inference
-2. **Batch processing**: Group sensor updates for efficiency
-3. **Async operations**: Use non-blocking I/O throughout
 
 ### Memory Management
 
@@ -454,38 +473,28 @@ ps aux | grep python
 vcgencmd get_mem gpu
 ```
 
-### Power Management
-
-For battery-powered operation:
-- Reduce camera resolution when not needed
-- Lower inference FPS during idle
-- Disable unused sensors
-- Use governor: `cpufreq-set -g powersave`
-
 ## Logs and Debugging
 
 ### Log Locations
 
-- Application logs: `journalctl -u lawnberry`
-- Hailo logs: `/var/log/hailort.log`
+- Application logs: `journalctl -u lawnberry-backend`, `-u lawnberry-camera`, `-u lawnberry-frontend`
+- Hailo logs: `/apps/lawnberry-pi/hailort.log` (the camera service's folder), `dmesg | grep hailo`
 - System logs: `/var/log/syslog`
 
 ### Debug Mode
 
-```bash
-# Run with debug logging
-LOG_LEVEL=DEBUG python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8000
-```
+Set `log_level: DEBUG` in `config/logging.yaml` and restart `lawnberry-backend`; put it back after
+(the file is tracked, so a deploy replaces it).
 
 ### Common Log Patterns
 
 ```bash
 # View AI inference logs
-journalctl -u lawnberry | grep -i "ai\|inference\|hailo"
+journalctl -u lawnberry-backend -u lawnberry-camera | grep -i "ai\|inference\|hailo"
 
 # View safety events
-journalctl -u lawnberry | grep -i "safety\|emergency\|interlock"
+journalctl -u lawnberry-backend | grep -i "safety\|emergency\|interlock"
 
 # View sensor errors
-journalctl -u lawnberry | grep -i "sensor\|gps\|camera"
+journalctl -u lawnberry-backend -u lawnberry-camera | grep -i "sensor\|gps\|camera"
 ```

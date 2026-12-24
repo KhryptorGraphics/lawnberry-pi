@@ -33,8 +33,8 @@ carries the RTK base station, and the **Orange Pi 4 Pro**, which serves the Pi 5
 - **Services and devices** (`netpanel/services.py`, `netpanel/devices.py`): status, recent log and
   restart for the units the box depends on — `netpanel.service`, `netpanel-ap@halow0`,
   `netpanel-relay`, `morse-halow`, `intel5300-wifi`, `rtk-base`, `NetworkManager` — where a restart
-  that cuts a link other machines use requires the unit name typed, and reachability of the Pi 5,
-  the Alta and the mower.
+  that cuts a link other machines use requires the unit name typed, and reachability of the Pi 5
+  and the Alta.
 
 It never controls the mower: no motion, blade or mission route exists in this panel. Driving stays in
 the operator dashboard on the Pi 5 (`:3000`).
@@ -61,9 +61,10 @@ in memory, so a panel restart means signing in again.
 The suite is part of CI, run from the repository root:
 
 ```bash
-python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 149 tests
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 158 tests
 ```
 
-`tests/fakes.py` substitutes every external program and the backend; `tests/fixtures/` holds captures
-from the board (`hostapd_cli_s1g`, `iw station dump`, Morse statistics and MMR counters, an
-LC29H(BS) MSM7 stream), and `tests/devserver.py` serves the real handlers over them for browser work.
+In `panels/netpanel/tests/`, `fakes.py` substitutes every external program and the backend,
+`fixtures/` holds captures from the board (`hostapd_cli_s1g`, `iw station dump`, Morse statistics
+and MMR counters, an LC29H(BS) MSM7 stream), and `devserver.py` serves the real handlers over them
+for browser work.

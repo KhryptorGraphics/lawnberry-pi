@@ -1,5 +1,9 @@
 # Heltec HT-HC01P V2 in the Orange Pi 4 Pro M-key slot
 
+Research from before 2026-12-07. Since then the Orange Pi carries a Seeed WM1302 HAT on SPI3
+instead and is the Pi 5's HaLow access point ([`halow-topology.md`](halow-topology.md),
+`hardware/halow/orange-pi/ap/`); the M-key route was not taken.
+
 ## Verdict
 
 A Heltec HT-HC01P V2 cannot be enabled in the Orange Pi 4 Pro's M-key
@@ -37,20 +41,8 @@ transport was identified in the checked primary sources. The adapter's exact
 part number/schematic could change this conclusion only if it documents such an
 active bridge and a supported driver.
 
-## Safe architecture decision
+## Alternatives that were named
 
-Keep the Orange base station's radio disabled until that hardware path exists.
-The supported but **unqualified** Heltec route is the SPI3 HAT: its mapping is
-documented, but native SPI3 CS training and PD23 interrupt behavior still require
-hardware qualification. Do not enable that overlay for a card physically
-installed in the M-key slot, and do not change `Dev-2.4` on `wlan0` or its
-default route.
-
-Alternatives that avoid both the M-key and custom bridge work include a Heltec
-HT-H7608 V2 HaLow router/gateway with Ethernet, or an HT-HD01 USB-C network
-dongle connected to the Orange Pi. Those products need separate compatibility
-and regulatory verification before purchase.
-
-Base station 1 (Pi Zero) and base station 2 (Orange) can use separate
-non-overlapping channels and per-client SSID pinning once both radios and their
-LAN backhauls are operational.
+A Heltec HT-H7608 V2 HaLow router/gateway with Ethernet, or an HT-HD01 USB-C network
+dongle on the Orange Pi, avoid both the M-key and custom bridge work. Those products would need
+separate compatibility and regulatory verification before purchase.

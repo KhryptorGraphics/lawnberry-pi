@@ -1,7 +1,7 @@
 # Removed (D4): Ultrasonic Wiring Research — historical
 
 > **Removed from the design 2026-11-21 (owner decision D4).** Ultrasonic obstacle sensors are not
-> part of the mower; the backend's ultrasonic code is scheduled for deletion. Everything below this
+> part of the mower; the backend's ultrasonic driver is deleted. Everything below this
 > note is kept as history. Do not wire the sensors it describes. The four-JSN-SR04T target it
 > records is withdrawn, and the open register item for it (D-13) is moot under D4.
 

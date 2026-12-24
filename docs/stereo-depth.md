@@ -28,7 +28,7 @@ truth: depth from two pictures needs texture. Point it at the lawn.
 
 ## How it is computed
 
-Everything runs inside `camera-stream.service`, the camera's single owner. The backend and the
+Everything runs inside `lawnberry-camera.service`, the camera's single owner. The backend and the
 browser never open the device.
 
 1. The service already holds the newest stereo pair (`left`, `right`: 1280x960 BGR each).
@@ -135,9 +135,11 @@ depth view (it answers 400, 404 or 422 for `eye=depth`) is reported as predating
 service that says depth is unavailable is believed without asking for a frame, and a dark or blank
 scene (almost nothing matched) is called a scene, not a fault. The picture sliders are unchanged.
 
-## Getting metres (not done)
+## Getting metres (not this view)
 
-A depth in metres needs, in this order: a measured baseline (the mount CAD carries a 60 mm
-placeholder; the real distance between the lenses is unmeasured), a checkerboard calibration of both eyes
-(`cv2.stereoCalibrate`), rectification maps (`cv2.stereoRectify`, applied before matching), and then
-`Z = f * B / d`. None of that exists here, so none of it is invented.
+The Thor's stereo layer computes metres (`docs/stereo-thor-perception.md`): a checkerboard
+calibration of both eyes (`scripts/stereo_calibrate.py`, `cv2.stereoCalibrate`), rectification
+(`cv2.stereoRectify`, applied before matching) and then `Z = f * B / d`
+(`thor/stereo_sense/depth.py`). It has not run on the mower: there is no calibration file, and the
+real distance between the lenses is unmeasured (the mount CAD carries a 60 mm placeholder). This
+view stays relative.

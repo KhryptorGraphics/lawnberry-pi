@@ -1,71 +1,46 @@
 # AI Architecture - LawnBerry Pi Autonomous Mowing System
 
-> **Note 2026-11-21:** the ultrasonic input and the ultrasonic proximity override below describe the earlier push-mower design. The ultrasonic sensors are removed from the mower (owner decision D4); treat those inputs as legacy until the model and code are updated. The model's single steering output still has to be mixed into the twin drive levers (`tractor-platform.md`, "Configuration").
-
-> **Cameras and accelerators (owner, 2026-12-07):** the USB stereo camera (ELP-USB960P2CAM-V90) feeds the Hailo-8L, whose detector is YOLO26s (`zoo-yolo26s-coco`, `data/hailo/detector.hef`); it analyses the left eye (1280x960) of every stereo pair. The Pi Camera v2 (IMX219, CSI) stream feeds the Libre Alta's NPU detector, SSDLite MobileDet through Mesa's Teflon delegate (`docs/npu-detector.md`). The two detectors run different models on different cameras. `camera-stream.service` opens both cameras and the Hailo; the backend reads the stereo camera over its socket (`stereo_status`, `get_stereo_frame`) and never opens the device. Measured on the Pi, 2026-12-07: 27.7 analyses/s from the 30 fps camera, 22-23 ms per Hailo inference, with the CSI stream streaming at the same time. The dashboard's stereo card opens on a depth view (`docs/stereo-depth.md`): a relative disparity map the camera service computes from the same pair, on demand, for the operator. Neither detector nor the VLA reads it.
+> **Cameras and accelerators (owner, 2026-12-07):** the USB stereo camera (ELP-USB960P2CAM-V90) feeds the Hailo-8L, whose detector is YOLO26s (`zoo-yolo26s-coco`, `data/hailo/detector.hef`); it analyses the left eye (1280x960) of every stereo pair. The Pi Camera v2 (IMX219, CSI) stream feeds the Libre Alta's NPU detector, SSDLite MobileDet through Mesa's Teflon delegate (`docs/npu-detector.md`). The two detectors run different models on different cameras. `lawnberry-camera.service` opens both cameras and the Hailo; the backend reads the stereo camera over its socket (`stereo_status`, `get_stereo_frame`) and never opens the device. Measured on the Pi, 2026-12-07: 27.7 analyses/s from the 30 fps camera, 22-23 ms per Hailo inference, with the CSI stream streaming at the same time. The dashboard's stereo card opens on a depth view (`docs/stereo-depth.md`): a relative disparity map the camera service computes from the same pair, on demand, for the operator. Neither detector nor the VLA reads it.
 
 ## Overview
 
-The LawnBerry Pi AI system enables autonomous mowing through a Vision-Language-Action (VLA) model architecture. The system combines multi-modal sensor fusion with edge inference on the Hailo 8L accelerator.
+The mower's AI today is two advisory object detectors. The code can also drive from a Vision-Language-Action (VLA) model on the Hailo-8L, but no VLA model has been trained, so AI mode cannot start on the mower.
+
+| Model | State on 2026-12-24 |
+|-------|---------------------|
+| YOLO26s (COCO) on the Pi's Hailo-8L | running |
+| SSDLite MobileDet (COCO) on the Alta's NPU | running |
+| Yard detector, 61 classes (`alta-npu-detections.md`) | in training on the Thor; runs nowhere |
+| Cut-line segmenter (`alta-cutline.md`) | trained on public data; not installed |
+| Ground-type model (below) | training waits for the yard detector |
+| VLA (below) | not trained; code only |
 
 ## Architecture Diagram
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                    SENSOR INPUTS                                     │
-├─────────────────────────────────────────────────────────────────────┤
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐              │
-│  │ Stereo Camera│  │  Pi Camera 2 │  │  LC29H GPS   │              │
-│  │  1280x960x2  │  │  1920x1080   │  │   RTK/GNSS   │              │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘              │
-│         │                 │                 │                       │
-│  ┌──────┴───────┐  ┌──────┴───────┐  ┌──────┴───────┐              │
-│  │  BNO085 IMU  │  │ Ultrasonic   │  │   VL53L0X    │              │
-│  │  9-axis      │  │   HC-SR04x3  │  │   ToF x2     │              │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘              │
-└─────────┴──────────────────┴──────────────────┴─────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                    AI INFERENCE SERVICE                              │
-├─────────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │                   PREPROCESSING PIPELINE                      │   │
-│  │  ┌────────────┐  ┌────────────┐  ┌────────────────────────┐  │   │
-│  │  │ Image      │  │ Sensor     │  │ Feature Normalization  │  │   │
-│  │  │ Resize/Norm│  │ Encoding   │  │ GPS/IMU/Ultrasonic     │  │   │
-│  │  └────────────┘  └────────────┘  └────────────────────────┘  │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                              │                                       │
-│                              ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │                   HAILO 8L ACCELERATOR                        │   │
-│  │                   13 TOPS INT8 Inference                      │   │
-│  │  ┌────────────────────────────────────────────────────────┐  │   │
-│  │  │              VLA Model (lawnmower_vla.hef)              │  │   │
-│  │  │  Stereo Encoder → RGB Encoder → Sensor Fusion → Actions │  │   │
-│  │  └────────────────────────────────────────────────────────┘  │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                              │                                       │
-│                              ▼                                       │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │                   POSTPROCESSING                              │   │
-│  │  ┌────────────┐  ┌────────────┐  ┌────────────────────────┐  │   │
-│  │  │ Action     │  │ Confidence │  │ Safety Override Check  │  │   │
-│  │  │ Decoding   │  │ Scoring    │  │ Obstacle/Boundary      │  │   │
-│  │  └────────────┘  └────────────┘  └────────────────────────┘  │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                    CONTROL OUTPUTS                                   │
-├─────────────────────────────────────────────────────────────────────┤
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐              │
-│  │   Steering   │  │   Throttle   │  │    Blade     │              │
-│  │   -1.0..1.0  │  │   0.0..1.0   │  │   On/Off     │              │
-│  └──────────────┘  └──────────────┘  └──────────────┘              │
-└─────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ INPUTS (MowerDataFrame)                                              │
+│   USB stereo camera, left eye          -> image        1x3x224x224   │
+│   GPS (8), IMU (9), front ToF (3)      -> sensors      1x20          │
+│   cells already mowed                  -> coverage_map 1x1x64x64     │
+└──────────────────────────────────┬───────────────────────────────────┘
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ AIInferenceService (backend) -> infer_vla over the camera socket     │
+│   -> camera service -> Hailo-8L, models/lawnmower_vla.hef            │
+│      (no such model exists yet)                                      │
+└──────────────────────────────────┬───────────────────────────────────┘
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ DECODING: steering (21 bins), throttle (11 bins), blade (1 value),   │
+│ confidence; throttle 0 when the nearer ToF range is under 30 cm      │
+└──────────────────────────────────┬───────────────────────────────────┘
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ NavigationService.apply_ai_prediction: E-stop, authorisation, fix,   │
+│ boundary, obstacle stop -> twin drive levers and blade PTO, through  │
+│ the tractor's interlocks                                             │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Components
@@ -74,7 +49,7 @@ The LawnBerry Pi AI system enables autonomous mowing through a Vision-Language-A
 
 **Location**: `backend/src/services/ai_inference_service.py`
 
-The central service that orchestrates AI-based autonomous control:
+The service that runs the VLA model:
 
 ```python
 from backend.src.services.ai_inference_service import get_ai_inference_service
@@ -86,28 +61,24 @@ service = get_ai_inference_service()
 await service.initialize()
 await service.start()
 
-# Run inference on sensor data
+# Run inference on sensor data (raises on a missing input or a failed run)
 prediction = await service.infer(sensor_frame)
-
-# Check confidence before applying
-if prediction.confidence > 0.7:
-    motor_commands = prediction.to_motor_commands()
+motor_commands = prediction.to_motor_commands()
 ```
 
 **Features**:
 - Async lifecycle management (HardwareDriver pattern)
-- Hardware acceleration via Hailo 8L
-- Graceful fallback to simulation mode
-- Input preprocessing pipeline
-- Output postprocessing with confidence scoring
+- Runs the model through the camera service, the Hailo's one owner
+- Input preprocessing, output decoding with confidence scoring
+- Simulated only under `SIM_MODE=1`; on the mower a missing input or a failed run is an error, never a made-up prediction
 - Performance metrics tracking
-- Safety override integration
+- Safety override from the model's own ToF check
 
 ### 2. Hailo Driver
 
 **Location**: `backend/src/drivers/ai/hailo_driver.py`
 
-Manages the Hailo 8L AI accelerator:
+Drives the Hailo-8L. On the mower only the camera service opens the device:
 
 ```python
 from backend.src.drivers.ai.hailo_driver import HailoDriver
@@ -123,9 +94,8 @@ if driver.hardware_available:
 **Capabilities**:
 - Model loading from HEF format
 - Async inference execution
-- Temperature monitoring
 - Hardware health checks
-- Simulation fallback
+- Simulation: under `SIM_MODE=1`, and when the device or the model cannot be opened (`hardware_available` stays False; the camera service counts that as a failed detector)
 
 ### 3. Action Prediction Models
 
@@ -155,11 +125,9 @@ class ActionPrediction:
 The model predicts a single `steering` axis regardless of platform; the
 platform-specific mapping happens in these two methods. `to_motor_commands()`
 applies an arcade mix (steering biases the left/right balance around throttle)
-to produce differential wheel speeds for the push-mower. `to_tractor_command()`
-reuses that *exact same mix* and maps it onto the zero-turn's `left_lever` /
-`right_lever` fields — so both platforms are driven by one control model, not
-two. Engine throttle (RPM) is held at a steady mowing value on the tractor
-platform, not driven by the model. See `docs/tractor-platform.md`.
+to give a left and a right speed. `to_tractor_command()` maps that same mix onto
+the zero-turn's `left_lever` / `right_lever` fields. Engine throttle (RPM) is held
+at a steady mowing value, not driven by the model. See `docs/tractor-platform.md`.
 
 ### 4. Navigation Integration
 
@@ -181,8 +149,7 @@ await navigation_service.stop_ai_navigation()
 **Navigation Modes**:
 - `MANUAL` - Direct user control
 - `AUTO` - Waypoint-based navigation
-- `AI` - Full AI autonomous control
-- `AI_ASSISTED` - AI suggestions with human override
+- `AI` - AI autonomous control (needs a VLA model)
 
 ## REST API
 
@@ -199,50 +166,51 @@ await navigation_service.stop_ai_navigation()
 | GET | `/metrics` | Get inference metrics |
 | POST | `/metrics/reset` | Reset performance metrics |
 | GET | `/health` | Health check endpoint |
+| GET | `/detectors` | What every object detector reports (`alta-npu-detections.md`) |
+| GET | `/cutline` | The Alta's cut line, advisory (`alta-cutline.md`) |
+| POST | `/thor/stereo` | The Thor's stereo result, from the Alta's relay (`stereo-thor-perception.md`) |
 
 ### Example Usage
 
 ```bash
-# Enable AI control
-curl -X POST http://localhost:8000/api/v2/ai/enable \
-  -H "Content-Type: application/json" \
-  -d '{"mode": "ai_autonomous"}'
+# Enable AI control (a refusal answers success: false and says why)
+curl -X POST http://localhost:8081/api/v2/ai/enable
 
 # Check status
-curl http://localhost:8000/api/v2/ai/status
+curl http://localhost:8081/api/v2/ai/status
 
 # Get metrics
-curl http://localhost:8000/api/v2/ai/metrics
+curl http://localhost:8081/api/v2/ai/metrics
 ```
 
 ## VLA Model Architecture
 
-The Vision-Language-Action model is designed for lawn mowing:
+The model the Pi expects (none exists yet); the details are in `ai-training-pipeline.md`:
 
 ### Input Specifications
 
 | Input | Shape | Description |
 |-------|-------|-------------|
-| Stereo Left | 256x320x3 | Resized left camera |
-| Stereo Right | 256x320x3 | Resized right camera |
-| RGB | 224x224x3 | Pi Camera 2 frame |
-| Sensors | 9 | GPS, IMU, Ultrasonic features |
+| `image` | 1x3x224x224 | USB stereo camera, left eye |
+| `sensors` | 1x20 | 8 location features, 9 IMU values, 3 front ToF range slots |
+| `coverage_map` | 1x1x64x64 | Cells already mowed |
 
 ### Output Specifications
 
-| Output | Shape | Description |
-|--------|-------|-------------|
-| Steering | 21 | Probability distribution (-1.0 to 1.0) |
-| Throttle | 11 | Probability distribution (0.0 to 1.0) |
-| Blade | 2 | Binary classification (on/off) |
+| Output | Size | Description |
+|--------|------|-------------|
+| `steering` | 21 | Probability distribution (-1.0 to 1.0) |
+| `throttle` | 11 | Probability distribution (0.0 to 1.0) |
+| `blade` | 1 | On above 0.5 |
 
 ### Model Files
 
 Models are stored in HEF format for Hailo, under `LAWNBERRY_DATA_DIR`
 (`/apps/lawnberry-pi/data` on the Pi, `./data` otherwise):
-- VLA model: `$LAWNBERRY_DATA_DIR/models/lawnmower_vla.hef`
+- VLA model: `$LAWNBERRY_DATA_DIR/models/lawnmower_vla.hef` (none exists yet)
 - Object detector: `$LAWNBERRY_DATA_DIR/hailo/detector.hef`, a symlink to a
-  YOLO26 HEF with its JSON sidecar (`<target stem>.json`). Swap the link and run
+  YOLO26 HEF with its JSON sidecar (`<target stem>.json`); on the Pi today the
+  zoo YOLO26s. Swap the link and run
   `scripts/pi_detector_ctl.py reload` (no restart; it exits 1 when the detector
   did not come up). After a code update restart `lawnberry-camera` instead: a
   reload keeps the decoder the service started with.
@@ -252,7 +220,6 @@ Models are stored in HEF format for Hailo, under `LAWNBERRY_DATA_DIR`
   the 61-class detector"), or `/3` when it gives classes their own confidence
   limit (`class_conf_thresholds`). A decoder that does not know a sidecar's
   schema refuses it.
-- Depth placeholder: `$LAWNBERRY_DATA_DIR/hailo/scdepthv3.hef`
 
 Override either with an explicit `model_path` / `hef_path` in the service
 config. If no model is present, inference stays disabled and the service logs
@@ -261,11 +228,12 @@ never silent.
 
 ### Ground-type model (Thor, not on the mower)
 
-`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). When its
-training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to ONNX (scores
-per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on held-out
-pictures. The report is `experiments/ground_v1/result/REPORT.md`. Nothing steers or stops by the
-mask, and it is not compiled for the Hailo.
+`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). It is
+not trained yet: `thor-ground-v1.service` on the Thor waits for the yard detector to free the GPU.
+When its training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to
+ONNX (scores per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on
+held-out pictures; the report will be `~/lawnberry-data/experiments/ground_v1/result/REPORT.md`.
+Nothing steers or stops by the mask, and it is not compiled for the Hailo.
 
 ### Confidence limits per class
 
@@ -279,14 +247,15 @@ The values come from a scoring run on the chip (release the detector first:
 `scripts/pi_detector_ctl.py release`):
 
 ```bash
+# On the Pi, from the checkout.
 # 1. Per class, the highest limit at which recall still meets the gate of its tier
-scripts/eval_detector.py --backend hef --model P.hef --images DIR --labels DIR \
-  --out REPORT.json --conf 0.05 --class-limits LIMITS.json
+PYTHONPATH=. .venv/bin/python scripts/eval_detector.py --backend hef --model P.hef \
+  --images DIR --labels DIR --out REPORT.json --conf 0.05 --class-limits LIMITS.json
 # 2. Put them into the sidecar of the same HEF
-python -m workshop.export_detector class-limits --sidecar P.json --limits LIMITS.json
+.venv/bin/python -m workshop.export_detector class-limits --sidecar P.json --limits LIMITS.json
 # 3. Gate with them, on other photos than step 1 used
-scripts/eval_detector.py --backend hef --model P.hef --images DIR2 --labels DIR2 \
-  --out GATE.json --gate
+PYTHONPATH=. .venv/bin/python scripts/eval_detector.py --backend hef --model P.hef \
+  --images DIR2 --labels DIR2 --out GATE.json --gate
 ```
 
 A class with too few labelled boxes, or one that misses its gate at every limit,
@@ -323,15 +292,15 @@ their results age from the capture) and `X-Frame-Age-S`.
 
 The AI system respects safety constraints:
 
-1. **Obstacle Proximity**: Throttle reduced/stopped when ultrasonic < 30cm
-2. **Confidence Threshold**: Actions only applied if confidence > 0.5
-3. **Boundary Warning**: GPS geofence integration
-4. **Tilt Detection**: IMU-based slope safety
+1. **Obstacle Proximity**: the model's own check stops the throttle when the nearer front ToF range is under 30 cm (with no ToF reading, as today, it sees nothing); the obstacle stop at the lever chokepoint caps or holds as for a mission
+2. **Confidence Threshold**: Actions only applied if confidence is at least 0.5; a safety override is honoured whatever the confidence
+3. **Boundary**: AI mode does not start without the saved mowing boundary, and a breach latches the E-stop
+4. **Tilt Detection**: IMU-based tilt cutoff
 
 ### Safety Priority
 
 ```
-1. Emergency Stop (hardware) - Highest
+1. Emergency Stop (software; there is no physical E-stop) - Highest
 2. Safety Interlocks (software)
 3. AI Safety Overrides
 4. AI Predictions - Lowest
@@ -342,8 +311,7 @@ The AI system respects safety constraints:
 The AI service tracks comprehensive metrics:
 
 ```python
-@dataclass
-class InferenceMetrics:
+class InferenceMetrics(BaseModel):
     total_inferences: int
     successful_inferences: int
     failed_inferences: int
@@ -368,7 +336,7 @@ class InferenceMetrics:
 
 ## Simulation Mode
 
-When hardware is unavailable, the system falls back to simulation:
+Only `SIM_MODE=1` simulates the model; nothing falls back to it on its own:
 
 ```python
 # Set environment variable
@@ -381,30 +349,10 @@ if is_simulation_mode():
 ```
 
 Simulation features:
-- Realistic obstacle avoidance behavior
+- Steering away from the nearer front ToF range
 - Simulated inference latency (~15ms)
-- Confidence variation based on conditions
+- Confidence variation
 - Safety override simulation
-
-## Future Enhancements
-
-### Thor Training Server Integration
-
-The system is designed for future integration with NVIDIA Thor:
-
-1. **Model Training**: Isaac Sim + Cosmos for synthetic data
-2. **Distillation**: Full VLA → Edge-optimized model
-3. **OTA Updates**: Remote model deployment
-4. **Online Learning**: Continuous improvement from field data
-
-### Hailo Version Resolution
-
-Current status: Version mismatch (driver 4.21.0 vs library 4.20.0)
-
-Resolution options:
-1. Wait for Pi repo update to hailo-all 4.21.0
-2. Manual HailoRT 4.21.0 installation from Hailo Developer Zone
-3. Continue using simulation mode (current fallback)
 
 ## Testing
 
@@ -414,4 +362,4 @@ Run AI inference tests:
 SIM_MODE=1 python -m pytest tests/unit/test_ai_inference_service.py -v
 ```
 
-All 20 tests should pass in simulation mode.
+All tests should pass in simulation mode.

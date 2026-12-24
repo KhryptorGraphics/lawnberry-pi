@@ -9,14 +9,15 @@ are the things that can only be confirmed on-device.
 
 ## 1. Dependencies (aarch64)
 
-- [ ] `uv sync --frozen --all-extras` resolves and installs on the Pi (Linux aarch64).
+- [ ] The environment installs on the Pi (Linux aarch64): `.venv/bin/pip install -e ".[hardware]"`
+      (`uv` is not installed there; CI checks `uv.lock`).
 - [ ] New deps land cleanly: `google-auth`, `cryptography`, `pyasn1*` (all pure-python or
-      have aarch64 wheels). Confirm: `uv run python -c "import google.oauth2.id_token, cryptography; print('ok')"`.
-- [ ] `certbot` is installed (`which certbot`) — required by the ACME service.
+      have aarch64 wheels). Confirm: `.venv/bin/python -c "import google.oauth2.id_token, cryptography; print('ok')"`.
+- [ ] `certbot`: only for a TLS set-up (section 7); the deployed Pi has none.
 
 ## 2. Service bring-up
 
-- [ ] systemd units start: `systemctl status lawnberry-backend lawnberry-frontend lawnberry-camera lawnberry-sensors`.
+- [ ] systemd units start: `systemctl status lawnberry-database lawnberry-backend lawnberry-outputs-guard lawnberry-frontend lawnberry-camera`.
 - [ ] Backend runs with `SIM_MODE=0` (set in `lawnberry-backend.service`).
 - [ ] `curl -fsS http://127.0.0.1:8081/health` returns `status: healthy` with
       `message_bus / drivers / persistence / safety` all healthy on real hardware.
@@ -28,8 +29,10 @@ the value in force first. The shipped `systemd/lawnberry-backend.service` sets
 `OPERATOR_AUTH_REQUIRED=0` (owner ruling R3, 2026-12-04: authentication off). A line in the
 `EnvironmentFile` (`/apps/lawnberry-pi/.env`) overrides the unit's `Environment=`, so check both.
 
-- [ ] Record the value in force: `systemctl show lawnberry-backend -p Environment` and
-      `grep OPERATOR_AUTH_REQUIRED /apps/lawnberry-pi/.env`. Do not assume it from this page.
+- [ ] Record the value in force, from the running process (a drop-in also reads
+      `/etc/lawnberry/operator-auth.env`): `sudo cat /proc/$(systemctl show -p MainPID --value
+      lawnberry-backend)/environ | tr '\0' '\n' | grep OPERATOR_AUTH_REQUIRED`. Do not assume it
+      from this page.
 - [ ] The operator credential is set (`LAWN_BERRY_OPERATOR_CREDENTIAL`, never printed) and
       `POST /api/v2/auth/login` issues a bearer token for `{"username": "admin", "password":
       "<the credential>"}` or `{"credential": "<the credential>"}`. **The literal pair
@@ -38,11 +41,11 @@ the value in force first. The shipped `systemd/lawnberry-backend.service` sets
       `SIM_MODE=0` and record the 401.
 - [ ] Login rate-limit + lockout: repeated failed logins return `429` + `Retry-After`.
 - [ ] **If `OPERATOR_AUTH_REQUIRED=1`:** `PUT /api/v2/settings`, `PUT /api/v2/map/configuration`,
-      `POST /api/v2/planning/jobs`, AI export and `verification-artifacts` reject unauthenticated
-      writes (401) and accept an authenticated one; WebSocket topics
-      (`/api/v2/ws/telemetry|control|settings|notifications`) reject a handshake without a bearer
-      token (401) and accept one with it (101); Google OAuth (if enabled) rejects a tampered
-      `id_token` (fail-closed) and login does NOT fall back to a default identity.
+      `POST /api/v2/planning/jobs` and `verification-artifacts` reject unauthenticated
+      writes (401) and accept an authenticated one; from another computer, `/api/v2/ws/telemetry`
+      on :8081 and through the dashboard's :3000 refuses a socket without a token (401) and accepts
+      one with it (101), and so do the handshake routes `/api/v2/ws/settings` and
+      `/api/v2/ws/notifications`. There is no Google login route.
 - [ ] **If `OPERATOR_AUTH_REQUIRED=0` (the shipped state):** the same writes are accepted without a
       token **by design**, and so are control and the blade for anyone who can reach the mower's
       network (the consequence the owner accepted in R3). Record that observed state (one
@@ -52,40 +55,47 @@ the value in force first. The shipped `systemd/lawnberry-backend.service` sets
 ## 4. Hardware control paths (genuinely unvalidated off-device)
 
 - [ ] **Mower actuation**: a lever command through `POST /api/v2/tractor/*` moves the lever servos
-      on the mower and is rejected unless authorized (see `tractor-platform.md`; acceptance criteria
-      are not yet written, and nothing has been validated on the mower).
+      on the mower and is rejected unless authorized (see `tractor-platform.md`; the acceptance
+      items are in `tractor-acceptance-criteria.md`, none met). Not possible while
+      `config/tractor.yaml` has `enabled: false`: the routes answer 503.
 - [ ] **Blade**: software blade on/off is the owner's requirement, but no engaging contact is
       designed (conflict C1, `tractor-platform.md`); there is nothing to validate until it is.
 - [ ] **E-stop**: `POST /api/v2/tractor/emergency-stop` disengages the blade, returns both levers to
-      neutral and idles the throttle with the engine left running.
-- [ ] The earlier push-mower paths (RoboHAT serial, `POST /api/v2/control/drive|blade`) are legacy and
-      scheduled for deletion; they are not validated.
+      neutral and idles the throttle with the engine left running (a wired engine-kill relay would
+      stop it: `tractor-platform.md`, open decision 22).
 
 ## 5. Sensors → fusion (EKF)
 
-- [ ] GPS/RTK + IMU feed the SensorManager; `GET /api/v2/fusion/state` shows the EKF
-      converging: `uncertainty.position_std_m` shrinks with RTK fix and `quality` reaches
-      `good`; heading tracks the IMU.
-- [ ] Drive a known straight line and confirm fused `position.x/y` advances along the heading.
+- [ ] GPS/RTK and IMU read: `GET /api/v2/sensors/gps/status`, `GET /api/v2/sensors/imu/status`.
+- Missing: nothing feeds the EKF outside simulation, so `GET /api/v2/fusion/state` answers its
+  starting state on the mower. There is nothing to validate there until it is fed.
 
 ## 6. Camera AI (Hailo)
 
 - [ ] `lawnberry-camera.service` owns the camera; backend consumes via IPC (per constitution).
 - [ ] With a YOLO26 HEF behind `data/hailo/detector.hef` (plus its sidecar spec),
       `scripts/pi_detector_ctl.py status` reports `state: active`, `hardware_available: true`,
-      and frames carry `ai_annotations[*].source == "hardware"` with decoded `objects`.
-      Verify against a known object in view.
-- [ ] Inference latency (`processing_time_ms`) is within budget (Hailo 8L ~5–20 ms).
+      and `scripts/pi_detector_ctl.py frame` shows `ai_annotations[*].source == "hardware"` with
+      decoded `objects`. Verify against a known object in view.
+- [ ] Inference latency (`avg_inference_ms` in `status`) is under 50 ms (the deployed YOLO26s read
+      23 ms on 2026-12-24).
 
 ## 7. ACME / TLS (needs a real domain + DNS)
 
-- [ ] **Staging first** (`ACME_STAGING=1`): `python -m backend.src.cli.acme_renew --domain <d> --dry-run`
-      validates the HTTP-01 flow; then a real staging issuance writes
-      `<ACME_LE_DIR>/live/<domain>/fullchain.pem`.
-- [ ] Promote to production (`ACME_STAGING=0`), issue, and confirm nginx serves HTTPS.
-- [ ] `lawnberry-acme-renew.timer` runs and `acme_renew` renews certs within the 30-day window.
+Not in use: the deployed Pi has no nginx and no certificate and serves plain HTTP on the house
+network. Only if a domain is set up:
+
+- [ ] `sudo bash scripts/setup_https.sh`, then `sudo DOMAIN=<d> EMAIL=<e> ./scripts/setup_lets_encrypt.sh`
+      ([`lets-encrypt.md`](lets-encrypt.md)); nginx serves HTTPS.
+- [ ] `lawnberry-cert-renewal.timer` is active and `sudo certbot renew --dry-run` passes.
+- Missing: a staging issuance. Neither script has a staging switch, and no route or command calls
+  the backend's own certificate request.
 
 ## 8. Autonomous control & jobs
+
+Not possible on the mower today: the platform is disabled, the ToF pair is not fitted, and the
+attestation distance and engine-running voltage are not set
+([`runbooks/field-trials.md`](runbooks/field-trials.md), preconditions).
 
 Direct autonomous control API (auth-gated writes; status is open):
 
@@ -97,7 +107,8 @@ Direct autonomous control API (auth-gated writes; status is open):
 - [ ] `POST /api/v2/navigation/pause` halts motion (mode `paused`); `/resume` continues;
       `/stop` aborts and returns to `idle`.
 - [ ] `POST /api/v2/control/mode {"mode":"autonomous"|"idle"|"manual"}` starts/stops a run.
-- [ ] **E-stop during an autonomous run** aborts the mission cleanly and the status returns to idle.
+- [ ] **E-stop during an autonomous run** parks the mission `paused`; clearing the E-stop does not
+      restart it, and `/stop` returns to `idle`.
 
 Planning jobs (a saved job = an autonomous run over its zones):
 
@@ -125,12 +136,17 @@ Planning jobs (a saved job = an autonomous run over its zones):
 
 ## 10. Endurance & rollback
 
-- [ ] HIL suite on-device: `RUN_PLACEHOLDER_INTEGRATION=1 SIM_MODE=0 pytest tests/hil`.
-- [ ] Soak: `pytest tests/soak` (long-running) — telemetry stable, no leaks.
-- [ ] Telemetry performance budgets on the Pi: `RUN_PERF_TESTS=1 pytest tests/integration/test_telemetry_perf.py`.
-- [ ] Rollback path verified: `systemctl` stop/disable, restore previous release, restart.
+Run test commands in a copy of the checkout, not in `/apps/lawnberry-pi`: tests write `data/` where
+they run.
+
+- [ ] Read-only probe of the running backend:
+      `/apps/lawnberry-pi/.venv/bin/python scripts/hil_probe.py --base-url http://127.0.0.1:8081 --duration 600 --out /tmp/hil.csv`.
+- [ ] Soak (in simulation): `RUN_8H_SOAK=1 /apps/lawnberry-pi/.venv/bin/pytest tests/soak`.
+- [ ] Telemetry performance budgets on the Pi:
+      `RUN_PERF_TESTS=1 /apps/lawnberry-pi/.venv/bin/pytest tests/integration/test_telemetry_perf.py`.
+- [ ] Rollback path verified: "Undo" in [`runbooks/deploy.md`](runbooks/deploy.md).
 
 ## Known follow-ups (tracked, not blockers)
 
 - Camera-AI: class map / thresholds may need tuning for the deployed model.
-- ACME: production issuance is an ops cutover (requires the real domain/DNS to be live).
+- TLS: production issuance is an ops cutover (requires the real domain/DNS to be live).

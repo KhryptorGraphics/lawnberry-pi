@@ -222,8 +222,9 @@ The limits are the constitution's tiers (R26).
       `emergency_stop()`, the lever/throttle setters) and never constructs or writes a PCA9685
       channel, a GPIO relay or another raw actuator.
 - [ ] The soft-stop / hard-stop distinction holds: routine stops (waypoint reached, mission
-      paused, Thor-link safe hold) bring both levers to neutral without revoking authorization;
-      only a command failure or a genuine emergency escalates to `emergency_stop()`.
+      paused) bring both levers to neutral without revoking authorization; a lost Thor link also
+      revokes it, and an operator authorizes again (owner ruling R8); only a command failure or a
+      genuine emergency escalates to `emergency_stop()`.
 
 ## 6. Operator-attestation gate (Principle VI)
 
@@ -255,8 +256,7 @@ can be given ("attestation distance not set"), so blade-on and every autonomous 
 - [ ] IMU tilt cutoff (< 200 ms from threshold breach to blade stop) is wired to the mower's
       blade/PTO path and measured on the machine. The sensor is the Sense HAT's LSM9DS1 on the
       Alta, which streams it to the Pi over the cable (`docs/imu-on-the-alta.md`). **Blocked**: it
-      is not on the mower, its mounting is unmeasured, and the tilt monitor runs only with the
-      tractor platform enabled (`tractor-platform.md`, open decision 9).
+      is not on the mower and its mounting is unmeasured (`tractor-platform.md`, open decision 9).
 - [ ] The motor-watchdog heartbeat, with an automatic emergency stop on timeout, is wired to the
       mower's actuator loop (built; tested in simulation only), and the stop is measured as in
       section 2 when the loop is stalled.
@@ -351,7 +351,7 @@ instrumented, on-hardware observation, logged with the date, the operator and th
 
 | Item | Blocked on | Date | Verified By | Measured Result | Notes |
 |------|------------|------|-------------|-----------------|-------|
-| 1. Software heartbeat failsafe, time to safe state | acting on a lost peer (both sides); the Alta's outputs (open decision 6); D-01 | | | | |
+| 1. Software heartbeat failsafe, time to safe state | the Alta acting on a lost peer (the Pi's half is built, R36, tested in simulation); the Alta's outputs (open decision 6); D-01 | | | | |
 | 2. E-stop effects (engine keeps idling) | D-01 for the engine-kill relay | | | | |
 | 3. I2C fault injection | the servo board wired to bus 3 (open decision 17) | | | | |
 | 4. Per-actuator latency (left_lever / right_lever / throttle / blade relay / engine-kill relay) | measured pulses; D-01 for the engine-kill relay | | | | |

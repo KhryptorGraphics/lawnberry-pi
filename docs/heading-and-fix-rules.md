@@ -14,11 +14,12 @@ route), `test_nav_safety_gates.py`.
 
 ## Why this exists
 
-The BNO085 driver publishes `yaw_relative` (zero at power-up, `heading_reference:
-"power_on"`), not a compass heading (`docs/imu-bno085.md`). Steering by it would steer by
-an arbitrary angle. Navigation therefore takes its heading **only** from the heading
-estimator, which answers either a north-referenced heading or a plain reason why there is
-none. There is no automatic calibration drive: the mower never moves to find its heading.
+The IMU on this mower (the Sense HAT on the Libre Alta, `docs/imu-on-the-alta.md`) gives
+only `yaw_relative`, counted from where its filter last started, not a compass heading.
+Steering by it would steer by an arbitrary angle. Navigation therefore takes its heading
+**only** from the heading estimator, which answers either a north-referenced heading or a
+plain reason why there is none. There is no automatic calibration drive: the mower never
+moves to find its heading.
 
 ## How a heading is obtained
 
@@ -26,7 +27,7 @@ Sources, best first. The `heading_source` field names the one in use.
 
 | source | what it is | when it is valid |
 |---|---|---|
-| `imu_absolute` | `ImuReading.yaw`, which the driver sets only for a verified north-referenced yaw. The BNO085 driver never sets it today; simulation and tests do. | while samples are younger than `heading_max_age_s` |
+| `imu_absolute` | `ImuReading.yaw`, which the driver sets only for a verified north-referenced yaw. No IMU transport sets it today; simulation and tests do. | while samples are younger than `heading_max_age_s` |
 | `imu_fused` | `yaw_relative` plus an offset learned from GPS course | once the offset is learned; through pivots and standstill; until the offset expires or is dropped |
 | `gps_course` | direction of travel of the RTK fix track | while driving straight, and for `heading_course_hold_s` after stopping if no turn was commanded |
 | `none` | no heading; `heading_reason` says why and what to do | |
@@ -34,9 +35,9 @@ Sources, best first. The `heading_source` field names the one in use.
 ### GPS course
 
 Course comes from **successive RTK positions**, not from the receiver. `GpsReading` has
-`heading` and `speed` fields, but the NMEA feed path does not fill them (only the gpsd
-fallback does), so the estimator derives both from the fix track. The driver was not
-changed.
+`heading` and `speed` fields; the NMEA feed fills `speed` (from RMC) but not `heading`
+(only the gpsd fallback does), and the estimator uses neither: it derives course and
+speed from the fix track.
 
 A track yields a course only when all of these hold:
 
@@ -94,10 +95,10 @@ course and IMU yaw. Until then `imu_fused` is not used. Set it to `1` or `-1` on
 been checked on the mower.
 
 The offset is dropped when the IMU may have restarted: samples stop for `heading_imu_gap_s`,
-the reference string changes, or the yaw jumps faster than a mower can turn. The Sense HAT
-driver names each restart of its yaw (`filter_restart_<n>`): after a short stall its yaw
-comes back from a new zero well within `heading_imu_gap_s`, and as a jump no faster than a
-turn, so neither of the other two checks would see it. It ages (the
+the reference string changes, or the yaw jumps faster than a mower can turn. The reference
+names each restart of the Sense HAT's yaw (from the Alta, `alta_<boot id>_<epoch>`): after a
+short stall its yaw comes back from a new zero well within `heading_imu_gap_s`, and as a jump
+no faster than a turn, so neither of the other two checks would see it. It ages (the
 reported uncertainty grows with the assumed gyro drift, `heading_imu_drift_deg_per_min`,
 6°/min) and expires after `heading_offset_max_age_s` (60 s) without a course refresh,
 standing or driving alike. Review 4 (`sim6_drift.py`) ran 1–6°/min of gyro drift: at 300 s
@@ -293,7 +294,7 @@ latch and moves the mower back inside before a resume is accepted.
 
 ## Coverage missions from the map
 
-`nav/coverage_planner.plan_zones` (used by `zone_coverage.waypoints_from_map_config` and
+`nav/coverage_planner.plan_zones` (used by `zone_coverage.mission_plan` and
 the coverage preview) plans one path over the selected boundaries and mowing zones. Review 5
 (`r3b_coverage_drive.py`) found plain rectangles latching the E-stop by themselves: the
 row-end turns were arcs that swung the antenna 0.5 m past the pass line onto the margin,
@@ -374,7 +375,9 @@ and with lever lag the mower overran its waypoints.
     latched (`estop`), while a mission, the AI loop or another return drives (409, or
     `another_mission_active`), without authorisation (`not_authorized`), without the engine
     marked running (`engine_not_running`), with the low-battery interlock in force
-    (`low_battery`), without the RTK fix and heading a mission start needs
+    (`low_battery`), while a required distance sensor does not read
+    (`obstacle_sensor_unavailable`; a mission start is refused the same way, and the ToF
+    pair is not fitted yet), without the RTK fix and heading a mission start needs
     (`position_unavailable` / `heading_unavailable`), without a Home on the map
     (`invalid_state`), when Home or the mower is outside the fence or closer to its edge than
     the margin, or when there is no way round (`geofence`), and without the operator's
@@ -386,8 +389,9 @@ and with lever lag the mower overran its waypoints.
     a revoke, an E-stop, Stop or Pause stops it at neutral. It never resumes by itself.
   - `GET /api/v2/navigation/status` answers `mode: return_home` while it drives, and
     `return_home` with the state (`returning`, `arrived`, `stopped`), the reason and the leg.
-  - Only a person starts it. The end of a mission leaves the mower at the last waypoint. The
-    low-battery interlock and the weather advice only refuse the next start.
+  - Only a person starts it (the *Return to Home* card on the Mission Planner page,
+    `POST /api/v2/navigation/return`). The end of a mission leaves the mower at the last waypoint.
+    The low-battery interlock and the weather advice only refuse the next start.
 
 ## What the operator sees and does
 
@@ -412,12 +416,14 @@ refilled from the last good one.
 | `the IMU went silent` / `yaw jumped` / `reference changed` | The offset was dropped. Drive straight forward again. |
 | mission paused, `heading_unavailable` / `position_unavailable` | Fix the cause above, then press resume. |
 | mission paused, `the next leg needs a turn on the spot and the heading in use (gps_course) would not survive it` | The mission needs an IMU heading to pivot. Drive straight, turn, drive straight again by hand so the IMU offset is learned, then resume. |
-| coverage start rejected, `Zone ... is too narrow to mow` / `... cannot be reached from ...` | Mow the zones as separate jobs, or redraw the map so the parts connect with room to drive. |
+| coverage start rejected, `Zone ... is too narrow to mow` | Draw a larger zone, or measure the antenna (`coverage-and-fence.md`). |
+| preview or start says `There is no way for the mower to ...` (that part is left out) | Mow it as a separate job, or redraw the map so the parts connect with room to drive. |
 | AI mode ended, `ai_stop_reason: no usable prediction for 2 s ...` | Check the camera and the model; start AI mode again. |
 | `not_moving`: `the mower was told to drive but has not moved` | It is stuck, its wheels spin or its drive is released. Free it, then resume. |
 | `not_moving`: `the mower refuses to drive: ...` | A gate of the tractor's own. Clear what it names (the Tractor page lists the gates), then resume. |
 | `engine_not_running` on the way | Look at the mower. Start the engine with the key if it is off. If it runs, the power monitor or its battery lead does not read. |
 | `low_battery` / `interlock` | Find out why the battery is not charged, or let it cool down. The reason carries the measured value. |
+| start refused `obstacle_sensor_unavailable`, `the left and right distance sensors do not read` | Fit and wire the ToF pair (`docs/tof-commissioning.md`); none is fitted yet. |
 
 ## The sensor feed
 
@@ -435,7 +441,7 @@ carries the obstacle sensors); a sample seen twice is ignored.
 - The steering sign in `go_to_waypoint` was corrected in this work (a target clockwise of
   the heading now speeds up the left lever). The closed-loop simulation converges with
   it; the mower has not confirmed it.
-- RMC course and speed are not used because the feed does not expose them.
+- RMC course and speed are not used: the estimator takes both from the fix track.
 - Review 4's simulations (noise, lag, drift, non-RTK fixes, the fence) are ported to
   `tests/unit/test_nav_sim_scenarios.py`. They are simulations: the plant's speed per lever,
   its lag and the drift rates are assumptions.

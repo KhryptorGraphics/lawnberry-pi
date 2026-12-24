@@ -1,8 +1,9 @@
 # IMU: Sense HAT (LSM9DS1), and the BNO085
 
-The IMU fitted to the Pi 5 (2026-12-04) is the LSM9DS1 of a Raspberry Pi Sense HAT, read
-over I2C (`imu.transport: lsm9ds1-i2c`). What was measured on it is in "Sense HAT
-(LSM9DS1)" below. The rest of this page is about the BNO085, the alternative on UART4:
+The IMU is the LSM9DS1 of a Raspberry Pi Sense HAT. It was fitted to the Pi 5 on 2026-12-04
+(`imu.transport: lsm9ds1-i2c`) and moved to the Libre Alta on 2026-12-07; the Pi now reads its
+stream (`imu.transport: remote-udp`, `imu-on-the-alta.md`). What was measured on the Pi is in
+"Sense HAT (LSM9DS1)" below. The rest of this page is about the BNO085, the alternative on UART4:
 **nothing about the BNO085 has been run against the sensor.** Its driver is correct by
 construction and by test against the datasheet's example frame and hand-built frames;
 every BNO085 statement that depends on the real board is marked UNVERIFIED.
@@ -16,7 +17,7 @@ Tests: `tests/unit/test_bno085_driver.py`, `tests/unit/test_lsm9ds1.py`.
 
 | Situation | `read_orientation()` | driver `status()` | `GET /api/v2/tractor/state` |
 |---|---|---|---|
-| fresh sample (younger than `stale_after_s`, default 0.5 s) | roll, pitch, `yaw_relative`, accel | `source: real` | `tilt.source: "real"`, `tilt_protection_active: true` |
+| fresh sample (younger than `stale_after_s`, default 0.5 s; 0.2 s in the shipped config) | roll, pitch, `yaw_relative`, accel | `source: real` | `tilt.source: "real"`, `tilt_protection_active: true` |
 | no transport configured, device node absent, library missing, sensor silent, sample stale | `None` | `source: unavailable` + `detail` | `tilt.source: "unavailable"`, `tilt_protection_active: false` |
 | `SIM_MODE=1` | synthetic | `source: simulated` | `tilt.source: "simulated"` |
 
@@ -26,15 +27,17 @@ The `detail` is in the journal (`IMU unavailable: ...`, one line each time
 the cause changes; the tilt monitor adds its own single `Tilt sensor is not
 reading` line) and in the telemetry `imu.detail` field.
 
-The tractor state shows `real` only while the tractor safety monitor is running
-(tractor platform enabled); the monitor polls the IMU at 20 Hz.
+The tractor state shows `real` only while the tilt monitor is running (it starts with the
+tractor platform enabled or not); the monitor polls the IMU at 20 Hz.
 
 ## Sense HAT (LSM9DS1)
 
 The HAT's LSM9DS1 answers at I2C 0x6A (accelerometer and gyroscope) and 0x1C
-(magnetometer) on bus 1. The HAT's ID EEPROM loads the `rpi-sense` overlay, which turns
-I2C1 on although `config.txt` has `dtparam=i2c_arm=off`. The driver checks `WHO_AM_I`
-(0x68) before writing anything, then sets 119 Hz, 500 dps, +/-4 g and block data update.
+(magnetometer) on bus 1. On the Pi the HAT's ID EEPROM loaded the `rpi-sense` overlay, which
+turned I2C1 on although `config.txt` has `dtparam=i2c_arm=off`. The Pi's driver
+(`lsm9ds1-i2c`) checks `WHO_AM_I` (0x68) before writing anything, then sets 119 Hz, 500 dps,
++/-4 g and block data update. On the Alta `alta_imu` reads the chip instead, at 119 Hz,
+245 dps and +/-2 g by default (`imu-on-the-alta.md`).
 The magnetometer is not used: next to an engine and a steel deck, uncalibrated, it is not
 a heading.
 
@@ -52,7 +55,8 @@ roll, pitch and a relative yaw:
 - a gap of more than 0.1 s between two samples (a stalled reader) or a reopened bus starts
   the filter again: the offset is learned anew and the yaw counts from a new zero under a
   new reference (`filter_restart_1`, `filter_restart_2`, ...), so the heading estimator
-  drops its offset instead of taking the jump to the new zero for a turn.
+  drops its offset instead of taking the jump to the new zero for a turn. Over the Alta's
+  stream the reference is `alta_<boot_id>_<epoch>` instead.
 
 Measured on the Pi 5 bench, 2026-12-04, the HAT at rest in whatever pose the Pi stands in on
 the bench (no mounting set), 75 s through the repository's driver
@@ -75,8 +79,9 @@ reported, corrected toward gravity with the short 0.1 s constant (30 dps of offs
 costs about 3 deg), and there is no yaw. A smooth, steady rotation through the first still
 window would be learned as offset.
 
-The HAT shares GPIO3, GPIO8, GPIO23 and GPIO25 with the HaLow card and the ToF XSHUT
-(`docs/tractor-platform.md`, Open decisions, row 18). Bench check on the Pi:
+While it sat on the Pi, the HAT shared GPIO3, GPIO8, GPIO23 and GPIO25 with the HaLow card and
+the ToF XSHUT (`docs/tractor-platform.md`, Open decisions, row 18). Bench check (the journal on
+the Pi; `i2cdetect` on the Alta, where the HAT is now):
 
 ```bash
 journalctl -u lawnberry-backend -b | grep -i -E "imu unavailable|tilt sensor is not reading"
@@ -85,9 +90,11 @@ i2cdetect -y 1   # 1c, 46, 5c, 5f and 6a answer
 
 Expected: no `IMU unavailable` line, and the telemetry `imu` block with `source: "real"`,
 roll and pitch, `calibration_status: "gyro_offset_estimated"` a few seconds after start.
-`no LSM9DS1 at 0x6a on /dev/i2c-1 (WHO_AM_I reads ...)` means another chip answers there;
-`/dev/i2c-1 not present` means the HAT's overlay did not load (HAT not seated, or its ID
-EEPROM not read at boot).
+When the Alta's stream stops, the detail ends `(no datagram from the Alta IMU node)`
+(`runbooks/imu-stream.md`). With a HAT on the Pi (`lsm9ds1-i2c`), `no LSM9DS1 at 0x6a on
+/dev/i2c-1 (WHO_AM_I reads ...)` means another chip answers there, and `/dev/i2c-1 not
+present` that the HAT's overlay did not load (HAT not seated, or its ID EEPROM not read at
+boot).
 
 ## Transports
 
@@ -97,8 +104,10 @@ transport to another.
 
 | `transport` | Wire protocol | Needs | Gives |
 |---|---|---|---|
+| `remote-udp` | the Alta's sealed datagrams over the cable, 50 Hz (`imu-on-the-alta.md`); **in use** | the controller link key | roll, pitch, relative yaw, acceleration |
+| `lsm9ds1-i2c` | a Sense HAT on the Pi's own I2C | `smbus2`, `/dev/i2c-<bus>` | roll, pitch, relative yaw, acceleration |
 | `uart-rvc` | UART-RVC, 115200 8N1, 100 Hz, sensor talks unprompted | pyserial (installed) | roll, pitch, yaw relative to power-up, acceleration. No accuracy/calibration field exists in this mode. |
-| `uart-shtp` | SH-2/SHTP over UART, 3 000 000 baud | `adafruit_bno08x` (**not installed** on the Pi, and not in `pyproject.toml`) | rotation vector (quaternion) -> roll, pitch, yaw; acceleration |
+| `uart-shtp` | SH-2/SHTP over UART, 3 000 000 baud | `adafruit_bno08x` (in the `hardware` extra of `pyproject.toml`) | rotation vector (quaternion) -> roll, pitch, yaw; acceleration |
 | `i2c` | SH-2/SHTP over I2C, 0x4A or 0x4B | `adafruit_bno08x`, `/dev/i2c-<bus>` | same as `uart-shtp` |
 
 Without the library the SH-2 transports report `unavailable` with detail
@@ -126,8 +135,8 @@ The BNO08x samples its PS1/PS0 pins at reset (Hillcrest *BNO080 Datasheet*
 | 1 | 1 | SPI |
 
 **Nobody has checked how this board is strapped.** `spec/hardware.yaml` says
-UART4 at 3 000 000 baud, which implies PS1=1, PS0=0 (SHTP), so the shipped
-config is `transport: uart-shtp`. If the board is strapped for RVC, set
+UART4 at 3 000 000 baud, which implies PS1=1, PS0=0 (SHTP): `transport: uart-shtp`.
+(The shipped config is `remote-udp`, the Alta's HAT.) If the board is strapped for RVC, set
 `transport: uart-rvc` and `baud: 115200`. On the Adafruit breakout PS0 and PS1
 are solder jumpers on the back, both open (= I2C) as delivered - UNVERIFIED for
 the board on the mower.
@@ -164,15 +173,12 @@ searching for the next `AA AA`; `rejected_frames` counts bad checksums.
   (`heading_reference: "magnetic_unverified"`).
 
 In both cases the value is published as `yaw_relative`, and `ImuReading.yaw`
-stays null. This matters because `navigation_service.py` copies
-`sensor_data.imu.yaw` straight into `navigation_state.heading` (line 610) and
-steers by `bearing_to_waypoint - heading` (line 468), where the bearing is
-north-referenced. A relative yaw fed in there would steer the mower by an
-arbitrary offset. With `yaw` null, navigation has no heading and a mission
-refuses to drive (`HEADING_UNAVAILABLE`) - which is the honest state until a
-real heading exists. Getting one needs work outside this driver: GPS
-course-over-ground while moving, used to fix the offset of the relative yaw
-(or a verified, calibrated magnetic heading).
+stays null: a relative yaw used as a heading would steer the mower by an
+arbitrary offset. Navigation takes its heading only from
+`nav/heading_estimator.py` (`heading-and-fix-rules.md`): the relative yaw plus
+an offset learned from the GPS course, or the course itself while driving
+straight. With neither there is no heading, and a mission refuses to drive
+(`HEADING_UNAVAILABLE`).
 
 ## Mounting orientation - UNVERIFIED
 
@@ -212,15 +218,17 @@ the sensor's Z axis vertical (up or down), or use SH-2.
 - UART-RVC only needs sensor TX -> Pi RXD4 (pin 33); the sensor ignores its RX.
 - Header pin 32 / GPIO12 has this one role since ruling R24 (2026-12-04) removed the unused
   ToF interrupt rows from the spec.
-- I2C (SH-2 at 0x4A/0x4B) would use I2C1, which exists on this Pi only because the Sense
-  HAT's overlay turns it on: `/boot/firmware/config.txt` has `dtparam=i2c_arm=off`, because
-  GPIO3 is the HaLow card's WAKE line (`tractor-platform.md`, open decision 18).
+- I2C (SH-2 at 0x4A/0x4B) cannot use the header's I2C1 on this Pi: `/boot/firmware/config.txt`
+  has `dtparam=i2c_arm=off`, because GPIO3 is the HaLow card's WAKE line (`tractor-platform.md`,
+  open decision 17). The Pi's software bus is bus 3 (`i2c_bus: 3`).
 
 ## What only the owner can do
 
 Observed on the Pi (2026-11-22): only `/dev/ttyAMA0` (GPS, owned by
 `rtk-gps-bridge`) and `/dev/ttyAMA10` (debug) exist; no UART4 overlay is
-enabled; `adafruit_bno08x` is not in the venv.
+enabled; `adafruit_bno08x` is not in the venv. Read on 2026-12-24: `uart4-pi5` is
+in its `config.txt`, `/dev/ttyAMA4` exists and the venv has `adafruit_bno08x`; the
+sensor has still never been read. On another Pi:
 
 1. **Enable UART4.** Add to `/boot/firmware/config.txt`:
 
@@ -233,15 +241,13 @@ enabled; `adafruit_bno08x` is not in the venv.
    12-13. Pi 5 only") and `uart4-pi5.dtbo` is present. Do **not** use plain
    `uart4` (BCM2711 only, GPIOs 8-11). No overlay enabled in that `config.txt`
    claims GPIO12/13 (`halow-dw` takes SPI0 plus GPIO5 and GPIO25, read from the
-   overlay itself). UNVERIFIED: that the port then appears as `/dev/ttyAMA4`
-   (expected; check with `ls /dev/ttyAMA*` and put the real name in
-   `imu.device`), and that no running process drives GPIO12/13 (`pinctrl` is
-   not installed on the Pi, so the live pin state was not read).
+   overlay itself). The port appears as `/dev/ttyAMA4` (check with `ls /dev/ttyAMA*`
+   and put the real name in `imu.device`). UNVERIFIED: that no running process drives
+   GPIO12/13 (`pinctrl` is not installed on the Pi, so the live pin state was not read).
 2. **Cold power cycle** the Pi (power off, wait, power on). Never a warm reboot:
    the HaLow radio host does not survive one.
-3. For SH-2 (`uart-shtp`) only: install the library into the service venv,
-   `/apps/lawnberry-pi/.venv/bin/pip install adafruit-circuitpython-bno08x`,
-   and add it to the `hardware` extra in `pyproject.toml`.
+3. For SH-2 (`uart-shtp`) only: the library is in the `hardware` extra
+   (`uv sync --all-extras`).
 
 ## Checking the strapping
 
@@ -266,7 +272,8 @@ All of this is UNVERIFIED on the mower's board.
 
 ## Bench verification
 
-After the overlay, the power cycle and a backend start:
+After the overlay, the power cycle, the BNO085's `transport` in `config/hardware.yaml` and a
+backend start:
 
 ```bash
 journalctl -u lawnberry-backend -b | grep -i -E "imu unavailable|tilt sensor is not reading"

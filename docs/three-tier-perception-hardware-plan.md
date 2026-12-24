@@ -4,6 +4,8 @@
 
 Status: DESIGN PROPOSAL, not tested on physical mower. This document records user-approved investigation direction, not verified integration or authorization to operate actuators.
 
+Where the hardware stands on 2026-12-24: the Pi 5 is the mower's computer (Hailo-8L); the Alta runs an advisory detector on its NPU beside it (`npu-detector.md`); the Orange Pi 4 Pro is the Pi 5's HaLow access point and the Pi Zero 2 W the Alta's and the RTK base; the Thor's stereo layer is built and not running (`stereo-thor-perception.md`). The roles below are the proposal as it was written.
+
 ## Hardware roles
 - **Libre Computer Alta AML-A311D-CC (4 GB RAM, Amlogic A311D)**: candidate temporary mower computer while Pi 5 is unavailable; later a possible independent lightweight perception node. Integrated NPU advertised at ~5 TOPS; actual Linux driver, inference runtime, model compatibility, camera ingestion and thermal behavior MUST be validated. Four GB is a hypothesis, not a verified complete-stack RAM budget.
 - **Raspberry Pi 5 (8 GB)**: intended return as primary mower Linux host and carrier for the user's **Raspberry Pi AI HAT+ Hailo-8L (~13 TOPS)**. HAT+ requires Pi 5 PCIe ribbon connector and appropriate firmware/driver stack; **not GPIO-only**.

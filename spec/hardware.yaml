@@ -18,7 +18,8 @@ controllers:
     # pins.i2c_addresses below once decided so the conflict check covers it.
   # docs/halow-topology.md is the one place for these addresses and names;
   # tests/unit/test_halow_addresses.py compares them. The Pi Zero's first network (giggahalow,
-  # 10.41.254.1) is retired.
+  # 10.41.254.1) is retired. The radio fields are the last records: the HaLow cards moved between
+  # the boards on 2026-12-07/08, so read a board before relying on its field.
   halow_access_points:
     - name: "Orange Pi 4 Pro"
       address: "192.168.1.36"
@@ -31,6 +32,7 @@ controllers:
     - name: "Pi Zero 2 W"
       address: "192.168.1.16"
       ssid: "pizero-halow"
+      radio: "Heltec HT-HC01P V2 on the Seeed WM1302 carrier (Morse Micro MM6108), since 2026-12-08"
       role: "access point, bridged into the house LAN (hostapd_s1g, WPA3-SAE); RTK base station"
       stations: ["Libre Alta"]
       source: "panels/netpanel/, docs/runbooks/rtk-base.md"

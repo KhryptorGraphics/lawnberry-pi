@@ -1,22 +1,22 @@
 # Repository Guidelines
 
-Verified against `main` at `c5f6a02a` (2026-12-07). Where a statement here and the code disagree, the code is right: fix this file in the same change.
+Verified against `main` at `cca58921` plus the corrections of 2026-12-24. Where a statement here and the code disagree, the code is right: fix this file in the same change.
 
 ## Project Overview
 
 LawnBerry Pi v3 is the control software for an autonomous conversion of a Toro TimeCutter 77603 zero-turn mower (the one recognized platform, see `docs/tractor-platform.md`). Three layers:
 
-- **Pi 5 (primary controller).** The FastAPI backend (package `backend.src`, Python `>=3.11,<3.13`; the Pi runs 3.12) drives the RTK GPS, the stereo USB camera and the Pi camera, the VL53L0X ToF pair, INA3221, BME280, the PCA9685 servo board (left lever, right lever, throttle) and two GPIO relays (blade PTO, engine kill). A Hailo-8L on PCIe runs the camera detector. The camera service owns the Hailo and the cameras.
-- **Libre Alta (backup controller).** Standalone programs that import nothing from `backend/`: `alta_imu/` owns the Sense HAT and streams the IMU to the Pi, and `controller_agent/` is the Alta half of the heartbeat (both Python 3.10, standard library); `alta_npu/` runs an advisory object detector on the Pi camera's frames, inside its own Debian root (Python 3.11, `tflite-runtime`, NumPy, Pillow). They share the direct Ethernet link to the Pi (`10.73.56.0/30`).
+- **Pi 5 (primary controller).** The FastAPI backend (package `backend.src`, Python `>=3.11,<3.13`; the Pi runs 3.12) drives the RTK GPS, the stereo USB camera and the Pi camera, the VL53L0X ToF pair, INA3221, BME280, the PCA9685 servo board (left lever, right lever, throttle) and two GPIO relays (blade PTO, engine kill); the ToF pair, INA3221 and BME280 are not fitted or give no reading yet. A Hailo-8L on PCIe runs the camera detector. The camera service owns the Hailo and the cameras.
+- **Libre Alta (backup controller).** Standalone programs that import nothing from `backend/`: `alta_imu/` owns the Sense HAT and streams the IMU to the Pi, and `controller_agent/` is the Alta half of the heartbeat (both Python 3.10, standard library); `alta_npu/` runs an advisory object detector (and the cut-line segmenter, not installed yet) on the Pi camera's frames, inside its own Debian root (Python 3.11, `tflite-runtime`, NumPy, Pillow), with `yard_perception/`; `stereo_relay/` passes the stereo video to the Thor (not installed yet). They share the direct Ethernet link to the Pi (`10.73.56.0/30`).
 - **Operator surface.** A Vue 3 + TypeScript dashboard in `frontend/` (served by `frontend/server.mjs`, an Express static server and proxy). Board admin panels live in `panels/` (`altapanel` on the Alta, `netpanel` on the HaLow access point board, `pi5panel` on the Pi 5), standard library only.
 
 Things that are true now and easy to get wrong:
 
-- `config/tractor.yaml` ships `enabled: false`, and the deployed Pi runs it that way. While it is disabled the tractor watchdog, the actuation self-check, the tilt monitor and the IMU-loss rule do not start. Never set it `true` in a change; the owner does that on the mower.
+- `config/tractor.yaml` ships `enabled: false`, and the deployed Pi runs it that way. While it is disabled the tractor watchdog, the actuation self-check and the stops on a lost IMU or a lost Alta do not run; the tilt monitor does, and tilt over the limit latches the E-stop (`docs/deployment-guide.md`, "Tilt on the default platform"). Never set it `true` in a change; the owner does that on the mower.
 - Software cannot crank the engine (owner ruling R4): there is no starter relay, route or UI. The engine-running mark comes from the INA3221 charging voltage, whose thresholds in `config/limits.yaml` are `null` until measured.
-- The IMU is not on the Pi. The Sense HAT is on the Alta; the Pi's IMU driver reads its sealed stream (`imu.transport: remote-udp` in `config/hardware.yaml`). Losing it revokes authorisation and stops the mower without an E-stop latch.
-- Losing the Alta stops the mower, and a person re-arms it (owner ruling R36, `interlocks.stop_on_peer_loss`). The Alta itself has no outputs; its IMU and detector streams are advisory, and the detector is never a stop source.
-- Model training happens off the Pi (NVIDIA Thor, `thor/`, `workshop/`); the Pi runs inference only. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
+- The IMU is not on the Pi. The Sense HAT is on the Alta; the Pi's IMU driver reads its sealed stream (`imu.transport: remote-udp` in `config/hardware.yaml`). With the platform enabled, losing it revokes authorisation and stops the mower without an E-stop latch.
+- With the platform enabled, losing the Alta stops the mower, and a person re-arms it (owner ruling R36, `interlocks.stop_on_peer_loss`). The Alta itself has no outputs. Its detector stream is advisory and never a stop source; the tilt cutoff acts on its IMU stream.
+- Model training happens off the Pi (`workshop/`, on the NVIDIA Thor; `thor/` holds services meant to run there); the Pi runs inference only. Running today: the zoo YOLO26s (COCO) on the Pi's Hailo and SSDLite MobileDet (COCO) on the Alta's NPU. The 61-class yard detector is still in training and runs nowhere, and there is no VLA model. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
 - Some titles still say "v2" (`pyproject.toml`, the FastAPI title, `frontend/package.json`). It is the same codebase.
 - The governing rules are `.specify/memory/constitution.md` (version 8.1.0). Read the Open gaps list in its Principle VI before touching anything in `backend/src/safety/` or the tractor service.
 
@@ -26,10 +26,10 @@ Things that are true now and easy to get wrong:
 
 1. Network posture is logged, then `ConfigLoader()` puts `config_loader`, `hardware_config` and `safety_limits` on `app.state`; `websocket_hub.bind_app_state`.
 2. A persisted E-stop latch is restored (`safety/estop_handler.py`): the mower comes up latched if it went down latched.
-3. VL53L0X XSHUT addressing (real hardware only, lazy import), `GPSDegradationMonitor`, `HaLowLinkService`, `validate_on_start()`, then the safety monitor and its event handler.
-4. The tractor service. Only when `tractor.enabled`: `initialize()` and `start_tractor_safety` (watchdog, actuation self-check, tilt monitor; it fails closed).
-5. The obstacle monitor, the Thor link (off unless configured), Thor uploads (`THOR_UPLOAD_ENABLED=1`), the controller heartbeat and the Alta detection receiver (both no-ops without `config/controllers.yaml`/env and the link key, never in SIM).
-6. An embedded camera, in `SIM_MODE=1` only; schedules, recorder, teach; then `websocket_hub.start_telemetry_loop()`.
+3. VL53L0X XSHUT addressing (real hardware only, lazy import), `GPSDegradationMonitor`, `HaLowLinkService`, `validate_on_start()`, then the safety monitor and its event handler, the Thor stereo result service and the obstacle guard (ToF plus the stereo vision guard).
+4. The tractor service. When `tractor.enabled`: `initialize()` and `start_tractor_safety` (watchdog, actuation self-check, tilt monitor; it fails closed). Otherwise the tilt monitor alone (`TractorSafetyMonitor` without a watchdog).
+5. The obstacle monitor, the Thor link (off unless configured), Thor uploads (`THOR_UPLOAD_ENABLED=1`), the controller heartbeat and the Alta's detection and cut-line receivers (no-ops without `config/controllers.yaml`/env and the link key, never in SIM).
+6. An embedded camera, in `SIM_MODE=1` only; schedules, recorder, teach; then `websocket_hub.start_telemetry_loop()` and the beat to systemd and the outputs guard.
 
 Telemetry (the live path):
 
@@ -42,7 +42,7 @@ drivers/sensors/*  ->  services/sensor_manager.py (SensorManager.read_all_sensor
 
 - Topics include `telemetry.{power,navigation,sensors,environmental,tof,stereo_camera,motors,system,weather,tractor,controllers,detections}`, `system.{health,performance,connectivity,safety}` and `jobs.progress`. The telemetry rate floor is 5 Hz (R1): the hub clamps a client's cadence to 5 to 10 Hz and the controllers and detections topics run every 0.2 s. Payload types are `TelemetryTopicPayloadMap` in `frontend/src/types/telemetry.ts`, which does not list every topic yet.
 - **Camera.** Only `python -m backend.src.services.camera_stream_service` (unit `lawnberry-camera`) opens the cameras and the Hailo. The backend asks it over a Unix socket (`services/camera_ipc_client.py`): frames, stereo frames, detections, and the VLA (`load_vla`, `infer_vla`).
-- **Pi-Alta link.** UDP on `10.73.56.1` (Pi): 47800 heartbeat (`services/controller_link_service.py`, `controller_peer.py`), 47801 IMU (`drivers/sensors/bno085_driver.py`, class `_RemoteUdpSource`), 47802 detections (`services/peer_detector_service.py`). Every datagram is HMAC-sealed with `LAWNBERRY_CONTROLLER_LINK_KEY`; the wire formats are in `docs/imu-on-the-alta.md`, `docs/alta-npu-detections.md` and `docs/controller-link-setup.md`. Never print or commit the key.
+- **Pi-Alta link.** UDP on `10.73.56.1` (Pi): 47800 heartbeat (`services/controller_link_service.py`, `controller_peer.py`), 47801 IMU (`drivers/sensors/bno085_driver.py`, class `_RemoteUdpSource`), 47802 detections (`services/peer_detector_service.py`), 47803 cut line (`services/cutline_service.py`). Every datagram is HMAC-sealed with `LAWNBERRY_CONTROLLER_LINK_KEY`; the wire formats are in `docs/imu-on-the-alta.md`, `docs/alta-npu-detections.md` and `docs/controller-link-setup.md`. Never print or commit the key.
 - **Tractor.** Commands pass through one chokepoint, `services/tractor_service.py` (`TractorControlService`), which asks `services/tractor_gates.py` (`build_gates`) for the interlock list: authorisation, E-stop, tilt, `imu_reading`, `engine_running`, `attested`, servo bus, blade permit and more. Stops are `services/tractor_stop.py`; the self-check is `services/tractor_supervision.py`; actuator I/O is `drivers/actuators/pca9685_driver.py` and `tractor_actuators.py`.
 - **E-stop latch.** One latch, owned by `safety/estop_handler.py`, kept in-process in `core/globals.py` and persisted until an operator clears it. State lives in process memory, so the backend must run with `--workers 1`.
 - **Persistence.** SQLite through `core/persistence.py` (`PersistenceLayer`, versioned `MIGRATIONS`, default `data/lawnberry.db`) plus JSON and YAML files under `config/` and `LAWNBERRY_DATA_DIR`.
@@ -53,8 +53,8 @@ drivers/sensors/*  ->  services/sensor_manager.py (SensorManager.read_all_sensor
 - Current endpoints live under `/api/v2`: add a module in `backend/src/api/routers/<name>.py` (`router = APIRouter()`), then mount it in `main.py` with `prefix="/api/v2"`.
 - Older modules (`api/mission.py`, `navigation.py`, `fusion.py`, `dashboard.py`, `health.py`, `status.py`, `metrics.py`) are mounted without a prefix and write `/api/v2/...` in their decorators. Never mix the two styles; the path doubles.
 - `api/rest.py` is the legacy monolith (ruff carve-outs in `pyproject.toml`) and `api/rest_v1.py` serves `/api/v1`. Do not grow either.
-- Auth: write endpoints use `Depends(require_operator_auth)` (`api/deps.py`), which returns at once unless `OPERATOR_AUTH_REQUIRED=1`. The code default is `1`; `systemd/lawnberry-backend.service` and the test suite set `0` (owner ruling R3: authentication off). Login is `/api/v2/auth/login`; `admin`/`admin` is not a login. Manual drive endpoints use a `session_id` from `POST /api/v2/control/manual-unlock`.
-- Tractor command routes answer 503 while the platform is disabled, except commands in the safe direction (neutral lever, idle throttle, blade off).
+- Auth: write endpoints use `Depends(require_operator_auth)` (`api/deps.py`), which returns at once unless `OPERATOR_AUTH_REQUIRED=1`. The code default is `1`; `systemd/lawnberry-backend.service` and the test suite set `0` (owner ruling R3: authentication off). Login is `/api/v2/auth/login`; on the mower `admin`/`admin` is not a login (under `SIM_MODE=1` any non-empty password logs in). Manual drive endpoints use a `session_id` from `POST /api/v2/control/manual-unlock`.
+- With the platform disabled at start, every tractor command route answers 503, neutral, idle and blade-off too; emergency stop, revoke and stop-engine still answer.
 
 ## Key Directories
 
@@ -68,7 +68,9 @@ drivers/sensors/*  ->  services/sensor_manager.py (SensorManager.read_all_sensor
 | `backend/src/core/` | Config loader, persistence, observability, globals, health, `simulation.py` |
 | `backend/src/middleware/`, `models/`, `cli/` | Request middleware; shared Pydantic v2 models; operator and maintenance entry points |
 | `backend/src/compat_stubs/` | Test-only stand-ins for missing optional packages. Never import from production code |
-| `alta_imu/`, `alta_npu/`, `controller_agent/` | Standalone Libre Alta programs (Python 3.10, standard library); units in `systemd/` |
+| `alta_imu/`, `controller_agent/`, `alta_npu/`, `stereo_relay/` | Standalone Libre Alta programs (Python 3.10; `alta_npu/` on 3.11 in its own root); units in `systemd/` |
+| `yard_perception/` | Detector decoding and class lists shared by the Alta, the Thor and the backend |
+| `workshop/`, `thor/` | Model training and export; services that run on the Thor |
 | `panels/{altapanel,netpanel,pi5panel}/` | Board admin panels, standard library, each with `tests/` and `deploy/` |
 | `frontend/src/{views,components,stores,services,composables,types,utils,router}` | Vue app |
 | `frontend/tests/{unit,integration,e2e,e2e-live}` | Vitest specs and Playwright specs |
@@ -93,7 +95,7 @@ uv sync --frozen --all-extras --dev
 uv lock                      # required after editing dependencies in pyproject.toml
 
 # Run the API without hardware
-SIM_MODE=1 uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --reload
+SIM_MODE=1 uv run uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --reload
 
 # Lint and format (CI pins this ruff; uv sync does not install it)
 uvx ruff@0.15.19 check .           # add --fix to autofix
@@ -191,7 +193,7 @@ npm run test:e2e             # build + playwright install + playwright test
 
 ## Runtime/Tooling Preferences
 
-- **Python**: `>=3.11,<3.13`; `.python-version` pins 3.11 and CI runs the simulation suite on 3.11 and 3.12 (the Pi runs 3.12). The Alta runs 3.10, so `alta_imu/`, `controller_agent/`, `panels/altapanel` and `panels/netpanel` must stay 3.10-compatible; `alta_npu/` runs on 3.11 inside its own root.
+- **Python**: `>=3.11,<3.13`; `.python-version` pins 3.11 and CI runs the simulation suite on 3.11 and 3.12 (the Pi runs 3.12). The Alta runs 3.10, so `alta_imu/`, `controller_agent/`, `stereo_relay/`, `panels/altapanel` and `panels/netpanel` must stay 3.10-compatible; `alta_npu/` runs on 3.11 inside its own root.
 - **Packages**: `uv` with a committed `uv.lock` resolved for Linux aarch64. CI runs `uv lock --locked`, so dependency edits need `uv lock`. Hardware libraries are in the `[hardware]` extra.
 - **Linting**: ruff only, as `uvx ruff@0.15.19`. No mypy or pyright configuration exists.
 - **Node**: `>=18`, npm with `package-lock.json` (ESM). Do not add Bun, pnpm or yarn lockfiles. Toolchain: Vite 5, vue-tsc, Vitest 2 (jsdom), Playwright (chromium).
@@ -207,7 +209,7 @@ npm run test:e2e             # build + playwright install + playwright test
 - `tests/unit/`: one file per service, driver or middleware. Construct the service directly and `monkeypatch.setattr` its private I/O methods.
 - `tests/contract/`: one file per API surface or sensor (`test_rest_api_<area>.py`, `test_websocket_*.py`).
 - `tests/integration/`: multi-component flows (auth, telemetry, backups).
-- `tests/conftest.py` forces `SIM_MODE=1`, `OPERATOR_AUTH_REQUIRED=0` and permissive rate limits; tests of auth or lockout re-enable them with `monkeypatch.setenv`. It also resets the auth facade's counters and the network budgets between tests.
+- `tests/conftest.py` sets `SIM_MODE=1`, `OPERATOR_AUTH_REQUIRED=0` and permissive rate limits; tests of auth or lockout re-enable them with `monkeypatch.setenv`. It also resets the auth facade's counters, the network budgets and the E-stop latch between tests.
 - There is no global singleton reset beyond that. Reset what you touch (`module._service_instance = None`, `observability.reset_events_for_testing()`).
 - Test directories are not packages: a new test file must not reuse a basename that exists in another test directory.
 - Gated suites: `RUN_PERF_TESTS=1`, `RUN_HW_TESTS=1`, `RUN_8H_SOAK=1`. Markers: `integration`, `perf`, `hil`, `soak`. Some tests `importorskip` optional packages (`shapely`, `cv2`, `PIL`), so a green run with skips may not have exercised them.

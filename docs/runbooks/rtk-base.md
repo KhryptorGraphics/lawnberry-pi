@@ -18,7 +18,7 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 | What | Where |
 |---|---|
 | Unit, tool, udev rule (Pi Zero) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears, and only when `receiver.env` names a `/dev/serial/by-id/` path (or is absent); with the receiver on `/dev/ttyS0` it does nothing. |
-| The receiver's serial device | `/etc/rtk-base/receiver.env`: `RTK_BASE_RECEIVER=<absolute device path>` and `RTK_BASE_UART_HOLD_GPIO=<n>` (empty by default; see "On the Pi Zero"). `rtk-base.service` reads it (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input) and `rtk-base-configure` uses it as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer writes it once, with the CP2102N by-id path of the Orange Pi, and never replaces it; edit it for another board (`/dev/ttyS0` on the Zero). A fixed-position record is bound to the device it was made on, so changing the setting makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
+| The receiver's serial device | `/etc/rtk-base/receiver.env`: `RTK_BASE_RECEIVER=<absolute device path>` and `RTK_BASE_UART_HOLD_GPIO=<n>` (empty by default; see "On the Pi Zero"). `rtk-base.service` reads it (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input) and `rtk-base-configure` uses it as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer writes it once, with the CP2102N by-id path of the Orange Pi, and never replaces it; edit it for another device (`/dev/ttyS0` for the Zero's header UART). A fixed-position record is bound to the device it was made on, so changing the setting makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
 | What the base publishes | `/etc/rtk-base/str2str.env` and `/etc/rtk-base/lan.nft`. On the Pi Zero netpanel writes both from `/etc/rtk-base/stream.json` (its RTK base tab, which can also publish an NTRIP caster). The copies in the repository are the defaults for a base without netpanel; the installer never replaces a file that exists. |
 | Position records | `/var/lib/rtk-base/`: `survey-started.json`, `survey-status.json`, `accepted-position.json`, `fixed-verified`, `receiver-state.json`, `last-operation.json` |
 | Rover (Pi 5) | `/etc/systemd/system/rtk-corrections.service` and `/etc/default/rtk-ntrip` (`0600`), from `systemd/rtk-rover/` |
@@ -32,6 +32,7 @@ units and keeps an existing `/etc/default/rtk-ntrip`:
 git archive <tag> systemd scripts/validate_rtcm_capture.py \
   | ssh kp@192.168.1.16 'mkdir -p ~/lawnberry-systemd && tar -x -C ~/lawnberry-systemd'
 cd ~/lawnberry-systemd && sudo bash systemd/install_services.sh --role rtk-base --dry-run
+# then, on the Pi Zero, the same without --dry-run
 ```
 
 Everything below uses the receiver's port, read from the one setting (without `--port` the tool
@@ -80,6 +81,8 @@ sudo python3 - <<'PY'
 import json, os, subprocess
 
 D = "/var/lib/rtk-base"
+if not os.path.isdir(D):
+    raise SystemExit("no records yet: nothing was surveyed or locked on this machine")
 if not os.access(D, os.R_OK | os.X_OK):
     raise SystemExit("run this with sudo: /var/lib/rtk-base is root-only")
 
@@ -226,11 +229,14 @@ numbers, which an empty stream also has, so they cannot show it. Check the conte
   sudo timeout 65 str2str -in tcpcli://127.0.0.1:5017 -out file:///var/lib/rtk-base/captures/accept.rtcm
   sudo <venv>/bin/python ~/lawnberry-systemd/scripts/validate_rtcm_capture.py \
     /var/lib/rtk-base/captures/accept.rtcm \
-    --expected-position /var/lib/rtk-base/fixed-verified
+    --expected-position /var/lib/rtk-base/fixed-verified \
+    --require-msm 1087 --require-msm 1097 --require-msm 1127
   ```
 
-  It prints counts and message numbers only. It requires an ephemeris message, which a receiver
-  that tracks no satellite does not send. Delete the capture afterwards: it contains the position.
+  It prints counts and message numbers only. Without the `--require-msm` options it asks for GPS
+  (1077) alone; with them for GLONASS, Galileo and BeiDou as well. It requires an ephemeris
+  message, which a receiver that tracks no satellite does not send. Delete the capture afterwards:
+  it contains the position.
 
 An empty stream is not for the rover: look at the antenna (sky view, cable, connector) before S7.
 
@@ -287,10 +293,10 @@ therefore tries every half minute for about an hour (until then it gave up after
 ## When the base is away
 
 The rover goes on with the public station. On the Pi 5's panel (port 1337, *GPS / RTK*) switch to
-the RTK2go profile, or empty `RTK_BASE_ADDR` and `RTK_BASE_PORT` in `/etc/default/rtk-ntrip` and
-restart `rtk-corrections`: the `NTRIP_*` keys of the last public source stay in that file. The base's
-position was verified against the same station (`WardFontaine`), so the map stays where it is.
-Heights may differ: the base's height is from its own survey.
+the `rtk2go.com / WardFontaine` profile, or empty `RTK_BASE_ADDR` and `RTK_BASE_PORT` in
+`/etc/default/rtk-ntrip` and restart `rtk-corrections`: the `NTRIP_*` keys of the last public source
+stay in that file. The base's position was verified against the same station (`WardFontaine`), so
+the map stays where it is. Heights may differ: the base's height is from its own survey.
 
 Back: switch to *Own base station* on the panel once the base answers. The 20-minute rule of S7
 applies, so the receiver needs a clear sky. Only if the antenna stands exactly where it was; otherwise
@@ -345,8 +351,11 @@ unplugged until then, and the position locked on 2026-12-08 must not be used any
   --window-s 600` to see quality 4 on the caster again. Record the failed run: its `FAIL:` line, what
   S5 showed, and `journalctl -u rtk-corrections -n 30 --no-pager`.
 - **Stop the base:** `sudo systemctl disable --now rtk-base`. The udev rule starts it again when the
-  receiver is plugged in; `sudo systemctl mask rtk-base` keeps it down. A locked position is replaced
-  by a new survey (S1), or by `--lock-arp` with an independently surveyed coordinate.
+  receiver is plugged in, also at a boot. To keep it down take the rule away as well:
+  `sudo rm /etc/udev/rules.d/99-lawnberry-rtk-usb.rules && sudo udevadm control --reload-rules` (a
+  new `--role rtk-base` install puts it back). `systemctl mask` does not work here, the unit file
+  itself being in `/etc/systemd/system`. A locked position is replaced by a new survey (S1), or by
+  `--lock-arp` with an independently surveyed coordinate.
 
 ## If a command refuses
 
@@ -362,7 +371,7 @@ unplugged until then, and the position locked on 2026-12-08 must not be used any
 | `no checksummed PQTMSVINSTATUS received within 5 seconds` | the receiver is not surveying (it is locked) or sends nothing: expected after S2, a cable fault during S1 |
 | `--lock requires valid=2 survey status` | the survey is not complete |
 | `--lock coordinates do not match the completed survey mean` | the status file is stale: S2's first line again |
-| the unit fails five starts in five minutes | systemd stops trying; fix the cause, then `sudo systemctl reset-failed rtk-base` |
+| the unit has failed 100 starts within two hours (about an hour of trying) | systemd stops trying; fix the cause, then `sudo systemctl reset-failed rtk-base` |
 
 ## Record (fill in; never a position)
 

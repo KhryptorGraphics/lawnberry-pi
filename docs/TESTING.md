@@ -4,29 +4,23 @@ This project prioritizes TDD and ARM64 compatibility. Below are the common workf
 
 ## 1) Python backend tests
 
-Create a virtual environment and install dependencies:
+Use a checkout of your own, never `/apps/lawnberry-pi`: its `.venv` runs the services, and tests
+write `data/` where they run.
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -e .
+uv sync --frozen --all-extras --dev     # what CI runs
+# without uv: python3 -m venv .venv && .venv/bin/pip install -e .
 ```
 
 Run the full test suite:
 
 ```bash
-pytest -q
+SIM_MODE=1 uv run pytest -q             # without uv: SIM_MODE=1 .venv/bin/pytest -q
 ```
 
 - Contract tests validate the FastAPI REST + WebSocket API.
 - Integration tests include backups/migration and more.
-- Placeholder integration tests (future work) are skipped by default.
-
-Run placeholder integration tests explicitly:
-
-```bash
-RUN_PLACEHOLDER_INTEGRATION=1 pytest -q tests/integration
-```
+- Gated tests are skipped by default: `RUN_PERF_TESTS=1`, `RUN_HW_TESTS=1`, `RUN_8H_SOAK=1`.
 
 ## 2) Frontend tests and lint (optional)
 
@@ -34,7 +28,7 @@ From `frontend/`:
 
 ```bash
 npm ci
-npm run lint
+npm run lint      # eslint --fix: it edits files
 npm run test
 npm run build
 ```
@@ -90,28 +84,28 @@ Update one of the following to satisfy the guard:
 - `README.md`
 - `.specify/memory/AGENT_JOURNAL.md`
 
-## 4) On-device hardware testing (RPi)
+## 5) On-device hardware testing (RPi)
 
-Run the backend and call the hardware self-test endpoint:
+Call the hardware self-test on the running backend; do not start a second one beside it:
 
 ```bash
-uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
-# Then from another shell on the Pi:
-curl http://localhost:8001/api/v2/system/selftest | jq
+curl http://localhost:8081/api/v2/system/selftest | jq
 ```
 
-Enable the hardware self-test integration test:
+It opens no serial port (the GPS part is what the running backend's own reader has) and reads one byte
+from each I2C device where `config/hardware.yaml` puts it, so it can run at any time.
+
+The hardware self-test integration test (from a copy of the checkout; it probes the hardware):
 
 ```bash
-RUN_HW_TESTS=1 pytest -q tests/integration/test_hardware_selftest.py
+RUN_HW_TESTS=1 /apps/lawnberry-pi/.venv/bin/pytest -q tests/integration/test_hardware_selftest.py
 ```
 
 Notes:
 - The self-test is safe on systems without hardware: it catches missing devices and returns a report.
 - For I2C/serial access, ensure the user is in groups `i2c` and `dialout`.
 
-## 5) Troubleshooting
+## 6) Troubleshooting
 
 - Ensure you’re on 64-bit Ubuntu 24.04 (the deployed OS).
 - Avoid non-ARM64 dependencies. If needed, propose a Pi-compatible alternative first.
-- If placeholder tests fail intentionally, run them only when implementing the corresponding features.

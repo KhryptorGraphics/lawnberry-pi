@@ -6,14 +6,22 @@ Pi), the `lawnberry-backend`, `lawnberry-frontend` and `lawnberry-camera` servic
 admin panel under `/opt/pi5panel`.
 
 **What a deploy replaces.** Everything git tracks, and that includes `config/hardware.yaml`,
-`config/limits.yaml`, `config/tractor.yaml`, `config/controllers.yaml` and
-`config/thor_link.yaml`. A `git checkout -f` overwrites a local edit to any of them. Only the
+`config/limits.yaml`, `config/tractor.yaml`, `config/controllers.yaml`, `config/thor_link.yaml`
+and `config/stereo.yaml` (the camera mount measurements that `scripts/stereo_geometry.py` writes
+into the last two). A `git checkout -f` overwrites a local edit to any of them. Only the
 untracked files survive by themselves: `.env`, `config/secrets.json`, `config/tractor.local.yaml`
-(the lever calibration, [`bench-bring-up.md`](bench-bring-up.md) step 5), `data/`, `logs/`, the
-`.env.bak-*` copies and `.local-libcamera/`. A tag that narrows a lever's travel in
-`config/tractor.yaml` below the calibration keeps the mower platform off until it is measured again.
+(the lever calibration, [`bench-bring-up.md`](bench-bring-up.md) step 5),
+`config/stereo_calibration.yaml`, `data/`, `logs/`, the `.env.bak-*` copies and
+`.local-libcamera/`. A tag that narrows a lever's travel in `config/tractor.yaml` below the
+calibration keeps the mower platform off until it is measured again.
 
-The steps below are the ones run for `v3.0.0-rc1` on 2026-12-07 (previous commit `029a906e`).
+The commands below use the tag to install and a folder in the home directory that keeps what runs
+now, for "Undo". `/tmp` will not do: a reboot empties it. Set both again in every new shell:
+
+```bash
+T=v3.1.0                    # the tag to install
+K=$HOME/before-$T           # commit, local edits, user interface, units and panel of the version before
+```
 
 ## The rule
 
@@ -29,8 +37,9 @@ git -C /apps/lawnberry-pi fetch --tags origin
 
 ```bash
 cd /apps/lawnberry-pi
-git rev-parse HEAD | tee /tmp/pi-prev-commit           # what "Undo" goes back to
-git diff > /tmp/pi-local-$(date +%Y%m%d).patch; wc -l /tmp/pi-local-*.patch   # 0 lines: nothing local
+# If mkdir fails, this tag was tried before: keep that folder, it holds the version before it.
+mkdir "$K" && git rev-parse HEAD > "$K/commit" && git diff --binary > "$K/local.patch"
+cat "$K/commit"; wc -l "$K/local.patch"                # 0 lines: nothing local
 git diff --stat -- config                              # a local config edit would be listed here
 curl -s http://127.0.0.1:8081/api/v2/tractor/state | python3 -c \
   'import sys,json; d=json.load(sys.stdin); print({k: d.get(k) for k in ("enabled","authorized","engine","blade_engaged")})'
@@ -39,15 +48,14 @@ curl -s http://127.0.0.1:8081/api/v2/tractor/state | python3 -c \
 Do not deploy while the mower is authorised, the blade is engaged or the engine is running:
 the restart drops the backend, and with it every command in force.
 
-Read what the new tag changes in the tracked configuration **before** it is on the Pi, from any
-clone:
+Read what the new tag changes in the tracked configuration **before** it is on the Pi:
 
 ```bash
-git diff $(cat /tmp/pi-prev-commit) v3.0.0-rc1 -- config | grep -E '^[+-]' | grep -vE '^[+-]\s*#'
+git diff HEAD "$T" -- config | grep -E '^[+-]' | grep -vE '^[+-]\s*#'
 ```
 
-For rc1 that named I2C bus 3 for the PCA9685, the ToF pair, the INA3221 and the BME280 (the
-Pi has neither bus 1 nor bus 3 until the overlay line of `docs/tractor-platform.md` is in
+For `v3.0.0-rc1` that named I2C bus 3 for the PCA9685, the ToF pair, the INA3221 and the BME280
+(the Pi has neither bus 1 nor bus 3 until the overlay line of `docs/tractor-platform.md` is in
 `config.txt` and the devices are wired to GPIO22/23), relay pins GPIO26 (blade PTO) and GPIO20
 (engine kill), and `enabled: false` for the tractor platform, which is why nothing drives them.
 
@@ -55,24 +63,25 @@ Pi has neither bus 1 nor bus 3 until the overlay line of `docs/tractor-platform.
 
 ```bash
 cd /apps/lawnberry-pi
-git checkout -qf v3.0.0-rc1
+git checkout -qf "$T"
 git log --oneline -1
 ```
 
-`pip install -e .` is not needed for a pure-Python change: the install is editable. Run it
-after a dependency change (`git diff <previous> <tag> -- pyproject.toml uv.lock`), and
-`npm ci` in `frontend/` after one in `frontend/package-lock.json`. rc1 changed neither.
+`pip install -e .` is not needed for a pure-Python change: the install is editable. After a
+dependency change (`git diff "$(cat "$K/commit")" "$T" -- pyproject.toml uv.lock`) run
+`.venv/bin/pip install -e .` (the system's `pip` refuses to install), and `npm ci` in
+`frontend/` after one in `frontend/package-lock.json`.
 
 ## 3. Build the frontend bundle
 
 ```bash
 cd /apps/lawnberry-pi/frontend
-rm -rf /tmp/dist-prev && cp -a dist /tmp/dist-prev     # the bundle being served now
+[ -d "$K/dist" ] || cp -a dist "$K/dist"               # the bundle being served now
 npm run build                                          # vue-tsc + vite: about 45 s on the Pi 5
 ```
 
 A failed build leaves a broken `dist`: put the saved one back (`rm -rf dist && cp -a
-/tmp/dist-prev dist`) and stop. The page is served from `dist` by `frontend/server.mjs`, so
+"$K/dist" dist`) and stop. The page is served from `dist` by `frontend/server.mjs`, so
 without this step the Pi keeps showing the previous user interface over the new backend.
 
 ## 4. Units: compare, then install only what changed for this deploy
@@ -95,14 +104,15 @@ together: the backend, its outputs guard, and the user-interface server (the bac
 proxy address the interface server connects from):
 
 ```bash
-sudo mkdir -p /root/lawnberry-units.bak-$(date +%Y%m%d)
 for u in lawnberry-backend lawnberry-outputs-guard lawnberry-frontend; do
   t=/etc/systemd/system/$u.service
-  if [ -e $t ]; then sudo cp -an $t /root/lawnberry-units.bak-$(date +%Y%m%d)/; fi
+  if [ -e $t ] && [ ! -e "$K/$u.service" ]; then cp $t "$K/"; fi
   sudo install -m 0644 /tmp/lb-units$t $t
 done
 sudo systemctl daemon-reload
 ```
+
+Any other unit that the comparison lists and that this tag changes goes in the same way.
 
 The backend's unit and its code go in together and are rolled back together: the unit waits for the
 backend to report that it is ready and stops one that never does after 120 s.
@@ -116,16 +126,16 @@ answer.
 The drop-ins in `/etc/systemd/system/lawnberry-backend.service.d/` (the GPS socket, the
 operator credential file, the Thor upload switch) are not touched by either path.
 
-Left as installed on 2026-12-07, each differing from the tag: `halow-lan-routes.service`,
-`halow-txcap.service` and their scripts under `/usr/local/sbin`, `lawnberry-database.service`,
-`lawnberry-health.service` (disabled), and the units the Pi has never had
-(`lawnberry-backup.*`, `lawnberry-cert-renewal.*`, `lawnberry-remote-access.service`). The RTK
-rover units belong to `--role rtk-rover` and are not part of an application deploy.
+On 2026-12-24 every installed unit was what `v3.1.0-rc2` renders, the backup, certificate-renewal
+and remote-access units included (`lawnberry-health` is disabled). One root script differs:
+`/usr/local/sbin/halow-lan-routes.sh` has `NAT_METRIC=650`, edited on the Pi on 2026-12-11, where
+the repository says 500; a full install puts 500 back. The RTK rover units belong to
+`--role rtk-rover` and are not part of an application deploy.
 
 ## 5. The admin panel
 
 ```bash
-sudo tar -C /opt -czf /root/pi5panel.bak-$(date +%Y%m%d).tgz pi5panel
+[ -e "$K/pi5panel.tgz" ] || sudo tar -C /opt -czf "$K/pi5panel.tgz" pi5panel
 sudo rsync -a --delete --exclude __pycache__ /apps/lawnberry-pi/panels/pi5panel/pi5panel/ /opt/pi5panel/pi5panel/
 sudo cmp /apps/lawnberry-pi/panels/pi5panel/deploy/pi5panel.service /etc/systemd/system/pi5panel.service
 ```
@@ -148,6 +158,11 @@ sudo journalctl -u lawnberry-backend -u lawnberry-camera -u lawnberry-frontend -
 
 `eye` is `left` or `right`; any other value is a 400. The camera service owns both cameras, so
 it is restarted with the backend.
+
+**Re-arm both sides.** The restart takes the heartbeat away from the Alta, so both controllers latch
+a fault and the Pi refuses to authorise the mower: **Re-arm** on the Controllers page for the Pi,
+and on the Alta `cd /opt/lawnberry && sudo python3 -m controller_agent --rearm`
+([`controller-link-setup.md`](../controller-link-setup.md)).
 
 ## 7. Before the platform is enabled: is the hang limit right for this Pi?
 
@@ -173,15 +188,21 @@ by up to 8 C (79 C at most): stop it at 80 C.
 
 ## Undo
 
+With `T` and `K` set as at the top; each part runs only if its step saved something:
+
 ```bash
-cd /apps/lawnberry-pi && git checkout -qf "$(cat /tmp/pi-prev-commit)"
-rm -rf frontend/dist && cp -a /tmp/dist-prev frontend/dist
-sudo systemctl stop lawnberry-outputs-guard; sudo rm -f /etc/systemd/system/lawnberry-outputs-guard.service
-for t in /root/lawnberry-units.bak-*/*.service; do sudo cp -a $t /etc/systemd/system/; done   # brings the guard back if there was one
-sudo tar -C /opt -xzf /root/pi5panel.bak-*.tgz
+cd /apps/lawnberry-pi
+git checkout -qf "$(cat "$K/commit")" && { [ ! -s "$K/local.patch" ] || git apply "$K/local.patch"; }
+[ -d "$K/dist" ] && rm -rf frontend/dist && cp -a "$K/dist" frontend/dist
+if [ -e "$K/lawnberry-backend.service" ]; then      # step 4 ran: the units as they were
+  [ -e "$K/lawnberry-outputs-guard.service" ] ||    # there was no guard before: take it away
+    { sudo systemctl stop lawnberry-outputs-guard; sudo rm -f /etc/systemd/system/lawnberry-outputs-guard.service; }
+  sudo cp "$K"/*.service /etc/systemd/system/
+fi
+[ -e "$K/pi5panel.tgz" ] && sudo tar -C /opt -xzf "$K/pi5panel.tgz"
 sudo systemctl daemon-reload
 sudo systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend pi5panel
 ```
 
-A deploy that fails its health check is undone the same way; the unit's own logs
-(`journalctl -u lawnberry-backend -n 50`) say why it did not come up.
+Then re-arm both sides as in step 6. A deploy that fails its health check is undone the same way;
+the unit's own logs (`journalctl -u lawnberry-backend -n 50`) say why it did not come up.

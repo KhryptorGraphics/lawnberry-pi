@@ -17,13 +17,13 @@ The bench measurements are in `plan/2026-12-04-completion/RESULTS.md`, section "
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Heartbeat period | 200 ms each way | failover design, line 98 |
-| Peer lost | three missed, 600 ms; both programs look at that moment, not at their next send | failover design, line 100; owner ruling R25 allows 700 ms |
-| Peer shown "late" | 400 ms (display only, not in the design) | `controller_peer.py` lines 34-36 |
+| Heartbeat period | 200 ms each way | failover design, line 102 |
+| Peer lost | three missed, 600 ms; both programs look at that moment, not at their next send | failover design, line 104; owner ruling R25 allows 700 ms |
+| Peer shown "late" | 400 ms (display only, not in the design) | `controller_peer.py`, `LATE_AFTER_MISSED` |
 | Packet | 52 bytes: 20-byte body + HMAC-SHA256 | `plan/2026-11-22-alignment/05-controller-api.md` |
-| Freshness | the receiver's own monotonic clock; no timestamp is sent | failover design, line 99 |
+| Freshness | the receiver's own monotonic clock; no timestamp is sent | failover design, line 103 |
 | Sequence | send count mod 2^32; newer by RFC 1982 serial arithmetic (see below) | `05-controller-api.md` section 7 |
-| Fault latch | held until a deliberate human re-arm on that controller, also across a restart | failover design, lines 110-112 |
+| Fault latch | held until a deliberate human re-arm on that controller, also across a restart | failover design, line 114 |
 
 Sequence rule, the same in both programs: after `0xFFFFFFFF` the next sequence is `0`. Within
 one session a heartbeat is accepted only if `0 < (seq - last) mod 2^32 < 2^31`, so duplicates,
@@ -34,7 +34,7 @@ the old session id is retired and its packets stay rejected.
 "Failover design" is `docs/2026-10-30-software-only-dual-controller-failover-design.md`.
 
 The backup never drives. It monitors, and on a fault it is meant to shut down, not take over
-(`docs/2026-10-30-primary-backup-software-control.md` line 13;
+(`docs/2026-10-30-primary-backup-software-control.md` line 14;
 `docs/2026-10-30-dual-controller-electrical-model.md` line 25).
 
 ## Transport, addresses and port
@@ -56,13 +56,17 @@ as `/etc/netplan/60-lawnberry-controller-link.yaml` (0600) and reload with
 `sudo netplan generate && sudo networkctl reload && sudo networkctl reconfigure eth0` — never
 `netplan apply`, which would bounce Wi-Fi and HaLow too.
 
-Every controller, IMU and detector datagram goes over that cable, and nothing else does:
+The datagrams between the two boards all go over that cable:
 
 | Port | Traffic |
 |---|---|
 | UDP 47800 | controller heartbeat (this document) |
 | UDP 47801 | IMU stream from the Alta (`docs/imu-on-the-alta.md`) |
-| UDP 47802 | Alta NPU detections |
+| UDP 47802 | Alta NPU detections (`docs/alta-npu-detections.md`) |
+| UDP 47803 | Alta cut-line estimate (`docs/alta-cutline.md`) |
+
+The Alta's detector also fetches its camera frames from the Pi's backend over it (HTTP, port
+8081).
 
 Every datagram is authenticated with the shared key in `LAWNBERRY_CONTROLLER_LINK_KEY`
 ([The shared key](#the-shared-key)). The key is never in this repository. `192.168.1.60` (Pi)
@@ -84,8 +88,8 @@ needs the open electrical decisions in `docs/tractor-platform.md` "Open decision
 ## The shared key
 
 One secret, identical on both machines. It is never written to a config file or to git. The same
-key authenticates the IMU stream (47801) and the detections (47802), so each machine holds it in
-one place.
+key authenticates the IMU stream (47801), the detections (47802) and the cut-line estimate
+(47803), so each machine holds it in one place.
 
 Generate it once, on either machine:
 
@@ -93,9 +97,10 @@ Generate it once, on either machine:
 python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Use the 64 hexadecimal characters exactly as printed (no quotes, no spaces). Both programs use the
-text of the variable byte for byte, so a stray space or quote on one side makes every packet fail
-authentication, and each side then counts the other's packets as rejected.
+Use the 64 hexadecimal characters exactly as printed (no quotes, no spaces). The heartbeat
+programs use the text of the variable byte for byte; the IMU, detector and cut-line programs
+decode it as 64 hex digits. A stray space or quote on one side makes packets fail
+authentication, and the receiver counts them as rejected.
 
 ## Install on the Alta
 
@@ -334,7 +339,7 @@ Under `SIM_MODE` the Pi persists nothing.
 When the agent latches it writes five `would_do` log lines and lists them in `--status` under
 `failover.would_do`, each with `"performed": false`: revoke permissions, PTO off, engine off,
 throttle idle, steering neutral (reported as `NEUTRAL_NOT_COMMANDABLE`). That is the documented
-response (failover design, lines 121-123). None of it is carried out.
+response (failover design, lines 123-129). None of it is carried out.
 
 ## What only reports, and why
 
@@ -355,8 +360,8 @@ response (failover design, lines 121-123). None of it is carried out.
   reported fault latches the restarted agent again.
 - `run_authorized` is never entered by either side.
 - A controller that has never heard its peer stays `boot_disarmed` and does not latch. The design
-  pseudocode (failover design, line 139) would latch there; both programs follow the Pi-side
+  pseudocode (failover design, line 143) would latch there; both programs follow the Pi-side
   behaviour.
-- The 600 ms is the design's first candidate (failover design, line 100). Over loopback:
+- The 600 ms is the design's first candidate (failover design, line 104). Over loopback:
   200 cable pulls while mowing were detected within 602 ms on the Pi and 600 ms on the Alta, and
   the Pi's outputs were safe within 604 ms. The stopping time on the mower is not measured.

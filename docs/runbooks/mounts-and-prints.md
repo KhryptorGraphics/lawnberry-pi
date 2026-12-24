@@ -149,8 +149,8 @@ Either mount then needs `base_station_lid_print.stl`, `base_station_pin_print.st
 `base_station_power_box_print.stl` with its `base_station_cord_keeper_print.stl` and, as one
 separate job, `base_station_mast_print.stl` (6 bodies; its lower tube stands 457.2 mm tall). The
 insert is laid out for an Orange Pi 4 Pro and a Raspberry Pi Zero 2 W with the RTK base HAT and a
-HaLow HAT; the Zero's access point is retired ([`docs/halow-topology.md`](../halow-topology.md)), so
-check which boards will actually sit in the box before printing it.
+HaLow HAT. Both are in use today: the Orange Pi is the Pi 5's access point, the Zero the Alta's
+access point and the RTK base ([`docs/halow-topology.md`](../halow-topology.md)).
 
 ## Build and verify the files (engineer, needs OpenSCAD)
 
@@ -240,8 +240,9 @@ onto the saddle with it unloaded and check the latch engages.
 the grip of either clamp were **not** checked for the mast's 48 N-m twist
 ([`MOUNT_INTERFACE.md`](../../hardware/base_station/MOUNT_INTERFACE.md), "Not checked").
 Take the mast down ahead of high winds. The RTK base's locked position holds only while its antenna
-stays where it was surveyed, so a mast taken down and put back is verified or re-surveyed before
-its corrections are used.
+stays where it was surveyed. The base cannot tell that the antenna moved, and its checks pass all
+the same, so a mast taken down and put back needs its new position before its corrections are used
+([`rtk-base.md`](rtk-base.md), "When the base moves").
 
 ## Result rows
 

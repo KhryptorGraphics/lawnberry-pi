@@ -660,6 +660,22 @@ is for the wrong module. Follow-up: obtain `bcf_mf08551.bin` (or the closest US 
 This retires the "Pi Zero is retired" line in the topology docs: the Zero is now the HaLow
 access point and, with the LC29H on jumper A / the USB bridge, the intended RTK base host.
 
+## Pi Zero fresh RTK survey and the panel re-pointed at the Zero, 2026-12-08 21:54 UTC
+
+The owner chose a fresh survey over carrying the Orange Pi record. `rtk-base-configure
+--survey --duration 1200` ran on the Zero's LC29H(BS), polled every 60 s to completion:
+**valid=2, 1200 observations, mean accuracy 5.2 m**. Accuracy hovered 4.7-5.7 m the whole
+run and never converged toward centimetres, matching the Orange Pi's 5.7 m survey on the
+same antenna: the limit is antenna sky view / multipath, not survey length. The fix itself
+is not recorded here. That position was not locked; the base was locked the next day from
+the rover's RTK-fixed solution (WP7.2-4 below).
+
+netpanel was re-pointed at the Zero in PR #74, which was not merged then. `main` had its
+device list and uplink address another way by 2026-12-24 (#82: no entry for the board the
+panel runs on, no stored HaLow leases, `UPLINK` at `192.168.1.16`, DHCP accepted), and
+took the PR's board-neutral wording ("this board" instead of "this Orange Pi") on
+2026-12-24.
+
 ## WP7.2-4: RTK base locked, cold-cycled and streaming (Pi Zero), 2026-12-09
 
 - Position locked and verified from the co-located LC29H(DA) rover's RTK-fixed (GGA quality 4)

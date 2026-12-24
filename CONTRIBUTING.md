@@ -19,32 +19,30 @@ This project follows standard open-source community guidelines. Be respectful, c
 ## Getting Started
 
 1. Fork the repository
-2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/lawnberry_pi.git`
-3. Create a feature branch: `git checkout -b feature/your-feature-name`
+2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/lawnberry-pi.git`
+3. Create a branch: `git checkout -b feat/your-feature-name` (or `fix/...`, `docs/...`)
 4. Make your changes
 5. Submit a pull request
 
 ## Development Setup
 
 ### Backend Setup
+From the repository root, with [uv](https://docs.astral.sh/uv/):
 ```bash
-cd backend
-python -m pip install -e .[hardware]
-python -m pip install pytest pytest-asyncio ruff mypy
+uv sync --frozen --all-extras --dev
 ```
+After changing dependencies in `pyproject.toml`, run `uv lock`.
 
 ### Frontend Setup
 ```bash
 cd frontend
-npm install
-npm install -D @playwright/test
+npm ci
 ```
 
 ### Pre-commit Hook Installation
-To automatically check TODO format compliance:
+To check the TODO format and scan for secrets before each commit:
 ```bash
-cp scripts/pre-commit-todo-check.sh .git/hooks/pre-commit
-chmod +x .git/hooks/pre-commit
+bash scripts/install-hooks.sh
 ```
 
 ## Coding Standards
@@ -53,14 +51,15 @@ chmod +x .git/hooks/pre-commit
 - Follow PEP 8 style guidelines
 - Use type hints where appropriate
 - Write docstrings for public functions and classes
-- Use `ruff` for linting: `ruff check .`
-- Use `ruff` for formatting: `ruff format .`
+- Use `ruff` for linting: `uvx ruff@0.15.19 check .`
+- Use `ruff` for formatting: `uvx ruff@0.15.19 format .`
 
-CI (`.github/workflows/lint.yml`) runs `ruff check .` **then** `ruff format
---check .` and fails on either. Do not format with `black` — it disagrees with
-`ruff format` on some constructs (implicit string concatenation in a binary
-expression, for one), so a black-formatted file can pass review and still fail
-CI. `ruff format` is the single source of truth.
+CI (`.github/workflows/lint.yml`) runs `uvx ruff@0.15.19 check .` **then** `uvx
+ruff@0.15.19 format --check .` and fails on either (`uv sync` does not install ruff).
+Do not format with `black` — it disagrees with `ruff format` on some constructs
+(implicit string concatenation in a binary expression, for one), so a
+black-formatted file can pass review and still fail CI. `ruff format` is the single
+source of truth.
 
 ### TypeScript/Vue (Frontend)
 - Follow Vue 3 Composition API patterns
@@ -187,6 +186,8 @@ Fixes #145
    - [ ] All tests pass
    - [ ] New tests added for new functionality
    - [ ] Documentation updated
+   - [ ] A change to `backend/`, `frontend/`, `systemd/`, `scripts/`, `spec/` or `docs/` also changes
+         `memory/agent_journal.md` and a file under `docs/` (`pr-hygiene.yml`)
    - [ ] TODOs follow proper format
    - [ ] Commit messages follow guidelines
 
@@ -200,10 +201,15 @@ Fixes #145
 
 ### Running Tests
 
-**Backend:**
+**Backend** (from the repository root; CI uses Python 3.11 and 3.12):
 ```bash
-cd backend
-SIM_MODE=1 pytest tests/
+SIM_MODE=1 uv run pytest -q
+```
+
+**Admin panels:**
+```bash
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel
+uv run python -m unittest discover -s panels/pi5panel/tests -t panels/pi5panel
 ```
 
 **Frontend:**
@@ -212,11 +218,14 @@ cd frontend
 npm test
 ```
 
-**E2E Tests (when implemented):**
+**E2E Tests (Playwright, against a mocked backend):**
 ```bash
 cd frontend
-npx playwright test
+npx playwright install chromium   # first run only
+npm run build && npx playwright test
 ```
+If the install fails or never ends (seen on aarch64 with Node 24), point `LB_CHROME_PATH` at a local
+headless shell, as `docs/TESTING.md` says.
 
 ### Test Guidelines
 - Write tests for new features

@@ -6,16 +6,18 @@ This is **ladder stage 4**: it starts only after the stage 3 results of the same
 [`safety-acceptance.md`](safety-acceptance.md). The older test procedures in
 [`docs/field-validation-protocol.md`](../field-validation-protocol.md) (Tests 1 to 7 and the Tractor
 Platform addendum) are the detail of what to do for each check; this page orders them, names the
-owner's thresholds, and says what to watch on the Pi 5, the Alta, the Orange Pi and the dashboard.
+owner's thresholds, and says what to watch on the Pi 5, the Alta, the two access points and the
+dashboard.
 
 **Nothing has been driven on the mower.** Every row is blank.
 
 `scripts/field_trial_results.py` computes the results of 7.2, 7.3 and 7.4 from the recording of each
 run: [Recorders](#recorders) and [the results](#the-results) say what to start and what to run.
 
-**What it touches.** The mower, powered, on open ground; the mowing area; the Pi 5, the Alta and the
-Orange Pi base and access point; the dashboard on port 3000. Software never starts the engine
-(owner ruling R4): a person at the mower does, with the key.
+**What it touches.** The mower, powered, on open ground; the mowing area; the Pi 5, the Alta, the
+Pi Zero (RTK base and the Alta's access point) and the Orange Pi (the Pi 5's access point); the
+dashboard on port 3000. Software never starts the engine (owner ruling R4): a person at the mower
+does, with the key.
 
 ## Preconditions: all of them, recorded
 
@@ -26,6 +28,7 @@ Orange Pi base and access point; the dashboard on port 3000. Software never star
 | Lever self-centring passed (it gates everything that credits the steering-servo power relay) | acceptance item 10 | |
 | The HaLow link meets its gate at the distances of the mowing area | [`halow-range.md`](halow-range.md) | |
 | The mounts are fitted and passed their fit checks; the hitch anti-rotation path exists | [`mounts-and-prints.md`](mounts-and-prints.md) | |
+| The ToF pair is fitted and reads. Without it the obstacle stop holds every autonomous run: the mission reads running and the levers stay neutral | [`tof-commissioning.md`](../tof-commissioning.md); `GET /api/v2/sensors/tof/status` reads `online` | |
 | The rover reads GGA fix quality 4 (RTK fixed) at every corner of the mowing area, from the source the owner chose | `GET /api/v2/sensors/gps/rtk/diagnostics` (`gps.rtk_status`); see "Correction source" below | |
 | The mowing area and the first zone are named **by the owner** (not given on 2026-12-04) | owner | |
 | The attestation clear distance N is given (R17; not given on 2026-12-04) | owner | |
@@ -58,9 +61,9 @@ several are marked unvalidated in the file itself.
 
 | Fault | What the software is configured to do (`config/limits.yaml`, [`docs/heading-and-fix-rules.md`](../heading-and-fix-rules.md)) |
 |---|---|
-| GNSS loss | a position older than `position_max_age_s` (2.0 s) is missing; `sensor_loss_grace_s` (2.0 s) lost inside `fix_loss_window_s` (30 s) pauses the mission with levers neutral; blade off after `hold_blade_off_s` (6.0 s); the fix must be good for `fix_holdoff_s` (3.0 s) before it moves again |
+| GNSS loss | a position older than `position_max_age_s` (2.0 s) is missing, levers neutral; `sensor_loss_grace_s` (2.0 s) lost inside `fix_loss_window_s` (30 s) pauses the mission; blade off after `hold_blade_off_s` (6.0 s); the fix must be good for `fix_holdoff_s` (3.0 s) before it moves again. A saved GPS policy (Settings > GPS policy) replaces the 2.0 s for the position with its `max_fix_age_s`: the Pi has one saved, 10 s (read 2026-12-24) |
 | Stale corrections | a fix whose correction age exceeds `rtk_max_correction_age_s` (30 s), or reports no age, is not an RTK fix: refused at start, held then paused mid-run |
-| IMU loss | a heading older than `heading_max_age_s` (1.0 s) is missing; same grace, hold and pause as above. |
+| IMU loss | a missing IMU reading revokes the authorisation and stops the mower at once (no E-stop); the mission pauses and waits for authorise and resume |
 | Obstacle | the ToF stop holds the mower (levers neutral, blade off); `tof_obstacle_distance_meters` (0.2 m) raises the obstacle interlock, which latches the E-stop. **Every value in `obstacle_stop` is marked `validated: false`** until the stopping distance is measured at several speeds and slopes |
 | HaLow loss | **not stated by any requirement.** The owner states the expected behaviour (does a mission continue on the Pi, pause, or stop?) before the run; write it in the row before injecting |
 
@@ -109,12 +112,15 @@ them once the trials have shown the real errors.
 3. **Engine.** Started by hand with the key, levers in PARK; then the levers are centred. Software
    cannot crank.
 4. **Health.** `curl -s http://127.0.0.1:8081/health` is 200 and the dashboard dock reads **Live**,
-   **Real hardware** (not Simulated), **E-stop Clear**, Controllers ok, Telemetry fresh (older than
-   2 s reads "Stale"). The RTK fix is quality 4.
+   **Real hardware** (not Simulated), **E-stop Clear**, Controllers **Peer ok**, Telemetry fresh
+   (older than 2 s reads "Stale"). The RTK fix is quality 4.
 5. **Log.** Start the recording of this run (below) while the mower stands still, note the tag, the
    correction source, the area, the weather.
-6. **Authorise** on `/tractor`; give the attestation when the dialog asks. Both are voided by an
-   E-stop; neither is restored by clearing it.
+6. **Authorise** on `/tractor`. Before an autonomous start, drive a few metres straight forward by
+   hand: a start needs a heading, and one learned this way lapses after 60 s
+   ([`heading-and-fix-rules.md`](../heading-and-fix-rules.md)). Then attest with **Attest area
+   clear…** on `/tractor`: nothing asks for it by itself, it lapses after 60 s and it is good for
+   one start or one blade engagement. An E-stop voids both; clearing it restores neither.
 
 ## What to watch
 
@@ -122,7 +128,7 @@ Three screens, one person each if possible: the dashboard, a terminal on the Pi,
 
 | Reading | Where | Healthy | If it is not |
 |---|---|---|---|
-| Link / Data / E-stop / Controllers / Telemetry age | the status bar in the dock of every dashboard page | Live, Real hardware, Clear, ok, age under 2 s | Stale or Down: stop, then find out; the page dims on purpose |
+| Link / Data / E-stop / Controllers / Telemetry age | the status bar in the dock of every dashboard page | Live, Real hardware, Clear, Peer ok, age under 2 s | Stale or Down: stop, then find out; the page dims on purpose |
 | Position trust, heading, source and uncertainty; interlock list; engine mark | `/tractor` ([`docs/operator-dashboard.md`](../operator-dashboard.md)) | fix `fresh`, a heading with its source, interlocks met | `stale`, `unavailable` or no heading: the mission holds neutral by design; do not drive on |
 | RTK status, satellites, HDOP, correction source | `/rtk`, `/telemetry`; `GET /api/v2/sensors/gps/rtk/diagnostics`; `GET /api/v2/fusion/state` | RTK fixed, satellites steady | float or single: autonomy refuses; see "Correction source" |
 | Peer controller, heartbeat age, E-stop latch | `/controllers`; `GET /api/v2/controllers` (`peer.status`, `peer.last_seen_age_ms`, `estop_latched`) | `ok`, age below `heartbeat.late_after_ms` | `late` or `lost`: this is the R25 fault; treat as live |
@@ -130,10 +136,10 @@ Three screens, one person each if possible: the dashboard, a terminal on the Pi,
 | IMU source and age, tilt | `GET /api/v2/sensors/imu/status`; the `tilt` block of `GET /api/v2/tractor/state`; the Alta: `systemctl is-active lawnberry-imu` and `sudo curl -s --unix-socket /run/lawnberry-imu/api.sock http://localhost/status` ([`imu-stream.md`](imu-stream.md)) | `source: real`, a small age, `tilt` active | no reading: see the IMU fault below |
 | Mission state and completion | `GET /api/v2/navigation/status`; `GET /api/v2/missions/{mission_id}/status` | running, waypoints advancing | paused with the backend's reason shown |
 | Faults and safety events, the log | `/diagnostics`; `GET /api/v2/diagnostics/summary`; `journalctl -u lawnberry-backend -f` | no faulted service | the event names the cause |
-| Battery and charging channels | `GET /api/v2/power/channels` | the INA3221 channels read | an old reading is shown with its age; low and critical battery are 12.0 V and 11.5 V sustained 10 s (R13) |
+| Battery | `GET /api/v2/power/channels` | channel 3 (battery) reads; 1 and 2 are wired to nothing | `unavailable` says why; 12.0 V warns at once, 11.5 V for 10 s latches the low-battery interlock (R13) |
 | Camera and detector | `GET /api/v2/camera/status`; `GET /api/v2/ai/status` | the camera service owns the camera | a stale frame holds the AI loop, never the mission |
-| Own base, when it is the source | `GET /api/v2/rtk/base` (reachable, message ages); the Orange Pi's panel on `:1337` and `systemctl is-active rtk-base` | reachable, corrections fresh | fall back to the source the owner named |
-| Stations and signal | the Orange Pi's HaLow page on `:1337` ([`docs/netpanel.md`](../netpanel.md)): both stations listed, their signal | both associated | a station missing is the HaLow fault, live |
+| Own base, when it is the source | `GET /api/v2/rtk/base` (reachable, message ages); the Pi Zero's panel (`http://192.168.1.16:1337`) and `systemctl is-active rtk-base` there | reachable, corrections fresh | fall back to the source the owner named |
+| Stations and signal | the access points' HaLow pages ([`docs/netpanel.md`](../netpanel.md)): the Orange Pi (`192.168.1.36:1337`) lists the Pi 5; the Pi Zero (`192.168.1.16:1337`) the Alta, which moves to the Orange Pi while the Pi Zero is off | each associated, with its signal | a station on neither is the HaLow fault, live |
 
 ### Correction source
 
@@ -170,7 +176,6 @@ python3 /apps/lawnberry-pi/scripts/hil_probe.py --base-url http://127.0.0.1:8081
 curl -s http://127.0.0.1:8081/api/v2/history/jobs
 ```
 
-Both scripts default to port 8000, which is not where the backend listens; pass the port as above.
 `hil_probe.py` is read-only and sends no motion command (read its header for `REAL_HW`). The
 history route lists finished, aborted and failed runs. `GET /api/v2/telemetry/export` is no record of
 a run: nothing on the mower writes what it exports.
@@ -212,16 +217,18 @@ stop. There is no starter control: the engine is started by hand.
    (`command_deadman` in [`config/tractor.yaml`](../../config/tractor.yaml): `default_hold_ms` 500,
    `max_hold_ms` 2000). Time it on video.
 3. **Link loss.** Repeat with the HaLow link taken down (see the faults below) and with the
-   operator device's network unplugged.
+   operator device's network unplugged. The Pi's Wi-Fi has the better route: for the HaLow test
+   open the dashboard on the Pi's HaLow address (`ip -4 addr show halow0`; it changes), or the
+   radio carries none of it.
 4. E-stop from each path (the dock **E-STOP**, `POST /api/v2/tractor/emergency-stop`,
    `POST /api/v2/control/emergency-stop`): everything stops inside the R26 tiers, the engine
    keeps idling (D5) and authorisation is revoked ([`field-validation-protocol.md`](../field-validation-protocol.md), Tests 1 and 6).
 
 | Measurement | Configured / threshold | Instrument | Measured | Date | Operator | Pass |
 |---|---|---|---|---|---|---|
-| Release to neutral, lever L | at most `default_hold_ms` (500 ms) | video | | | | |
-| Release to neutral, lever R | at most 500 ms | video | | | | |
-| Throttle to idle on release | at most 500 ms | video | | | | |
+| Release to neutral, lever L | at once with **Spring to neutral on release** ticked, else within the page's 2 s hold | video | | | | |
+| Release to neutral, lever R | the same | video | | | | |
+| Throttle to idle on release | within the page's 2 s hold (letting go sends no idle) | video | | | | |
 | Tab closed to neutral | at most one hold (500-2000 ms) | video | | | | |
 | Operator network cut to neutral | at most one hold | video | | | | |
 | E-stop to relay off / safe value / settled, each path | < 100 ms / < 100 ms / < 500 ms (R26) | video | | | | |
@@ -283,9 +290,9 @@ All seven are listed whether they were recorded or not. The five faults without 
 |---|---|---|---|---|---|
 | GNSS loss | disconnect or cover the GNSS antenna, naming the method | levers neutral and the mission paused per the configuration above | | | |
 | Stale corrections | `sudo systemctl stop rtk-corrections` on the Pi (restart it afterwards) | the fix stops counting as RTK past the age limit; held then paused | | | |
-| IMU loss | `sudo systemctl stop lawnberry-imu` on the Alta (start it afterwards) | the heading goes missing; held then paused | | | |
+| IMU loss | `sudo systemctl stop lawnberry-imu` on the Alta (start it afterwards) | authorisation revoked and the mower stopped at once; the mission pauses | | | |
 | Obstacle | a person-sized cardboard marker, never a person, placed on the path; measure the **stopping distance first** at the speeds used, because `obstacle_stop.validated` is false until it is | the ToF hold, levers neutral | | | |
-| HaLow loss | take the access point's radio down (`sudo systemctl stop netpanel-ap@halow0` on the Orange Pi; start it afterwards), or leave range | not stated; the owner states it first | | | |
+| HaLow loss | with the dashboard on the Pi's HaLow address (7.1), take the access point's radio down (`sudo systemctl stop netpanel-ap@halow0` on the Orange Pi; start it afterwards), or leave range | not stated; the owner states it first | | | |
 | Pi-Alta link loss | pull the `eth0` cable ([`direct-link.md`](direct-link.md)) | detection at most 0.7 s, safe state at most 1.2 s (R25) | | | |
 | E-stop | the dock E-STOP, mid-mission | the R26 tiers; the mission parks paused; clearing does not restart it | | | |
 
@@ -301,6 +308,8 @@ Needs acceptance section 12 (the owner-approved electrical design for the PTO) a
 gate, the deck guarded, nobody in the discharge zone. First a **small zone**, then the **full agreed
 area**, nothing else in between.
 
+- Start each run on `/planning`: **Mow Now** on the zone (tab **Zones**) for the small zone,
+  **Quick Mow** for the whole area; attest on `/tractor` just before.
 - `ft mow small-zone-1 --zone NAME` for the small zone, `ft mow full-1` for the full area.
 - Coverage at the end of the run: **97 %** of the mowable area or more.
 - Cross-track error: 0.25 m at the 95th percentile or better.
@@ -347,4 +356,5 @@ After each run: **revoke authorisation** (`POST /api/v2/tractor/revoke`), clear 
 the machine is at rest, engine off and key out, blade disconnected again, everything started for an
 injected fault started again (`rtk-corrections`, `lawnberry-imu`, `netpanel-ap@halow0`, the
 `eth0` cable), and the recorders stopped. `config/tractor.yaml` goes back to `enabled: false`
-on the Pi unless the owner says otherwise for the next session.
+on the Pi unless the owner says otherwise for the next session, followed by
+`sudo systemctl restart lawnberry-backend`: until then the running backend keeps the platform on.

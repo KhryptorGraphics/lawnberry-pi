@@ -1,9 +1,11 @@
-# RTK Base Station Runbook: Waveshare LC29H(BS) HAT on Orange Pi
+# RTK Base Station: Waveshare LC29H(BS) receiver
 
 Goal: centimetre-level RTK on the mower. The base (LC29H(BS)) sends RTCM3 corrections
 to the mower's rover (LC29H(DA)). Status of this document: written from vendor documents
-on 2026-11-22, **not yet run against the hardware**. Items marked UNVERIFIED must be
-checked on the bench before they are relied on.
+on 2026-11-22. The receiver has since run on the Orange Pi 4 Pro, and on the Pi Zero 2 W since
+2026-12-09; the procedure the tools follow is [`runbooks/rtk-base.md`](runbooks/rtk-base.md).
+Its antenna has been unplugged since 2026-12-23, while the base moves. Items marked UNVERIFIED
+must be checked on the bench before they are relied on.
 
 Sources:
 
@@ -28,14 +30,14 @@ Sources:
 2. Base holds a **fixed ECEF position (mode 2)** saved to flash, so the position is
    identical on every boot. A fresh survey on each boot gives a slightly different
    position each time, which shifts every mower map and boundary by the same amount.
-3. Base streams RTCM 1005 + MSM + ephemeris at 115200 baud to the Orange Pi, which
-   forwards it to the mower.
+3. The receiver sends RTCM 1005 + MSM + ephemeris at 115200 baud to the Pi Zero, which
+   serves it on TCP 5017 to the mower.
 4. Rover GGA fix quality reads 4 (RTK fixed) in the mowing area.
 
 ## 2. Bench checks (indoors, antenna optional)
 
 1. HAT jumper: **A** selects the USB receiver path, **B** selects the header UART
-   [WIKI]. The Orange Pi deployment uses **A** with a data-capable USB cable. **B**
+   [WIKI]. The deployment uses **A** with a data-capable USB cable. **B**
    works on a board whose header UART is free: on the Pi Zero 2 W the LC29H(BS) answers
    `$PQTMVERNO` on `/dev/ttyS0` at 115200 baud (firmware `LC29HBSNR11A01S,2023/02/13`). On the
    Seeed WM1302 carrier of that board the onboard L76K GPS shares header pins 8/10 and must be
@@ -44,13 +46,13 @@ Sources:
    9600 baud NMEA, read at 115200 baud, not a fault of the receiver. Position C remains
    unverified. Do not use USB and the header as competing receiver paths. Power: 5 V from header pins 2/4 or USB,
    under 40 mA [WIKI]. Header pins used [SCH]: 8/10 UART, 3/5 I2C, 7 (BCM4) WAKEUP,
-   12 (BCM18) PPS, 13 (BCM27) WI/RES (reserved). Keep those GPIOs free on the Orange Pi.
+   12 (BCM18) PPS, 13 (BCM27) WI/RES (reserved). Keep those GPIOs free on the host board.
    RESET is only on the push button.
 2. Serial: 115200 baud default [WIKI]. Frame format (8N1) is not stated in the
    documents read; 8N1 is assumed.
-3. Orange Pi: with both J1 jumpers at A, connect USB and require exactly one
-   CP2102N `/dev/serial/by-id/...-if00-port0` device. The deployed receiver path is
-   `/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_de1fc8fe5934f111bbaed94dbe0872e1-if00-port0`.
+3. USB host: with both J1 jumpers at A, connect USB and require exactly one
+   CP2102N `/dev/serial/by-id/...-if00-port0` device. The deployed receiver path is the
+   `RTK_BASE_RECEIVER` line of `systemd/rtk-base/receiver.env`.
    A replacement bridge must be identified and installed explicitly rather than
    silently substituted. The unit waits up to 60 seconds for the exact by-id
    path, so it does not depend on enumeration as ttyUSB0 or ttyUSB1. After any
@@ -64,7 +66,8 @@ Sources:
    (the CP2102N path above by default, `/dev/ttyS0` for position B on the Zero), read by the unit
    and by `rtk-base-configure`; the udev rule restarts the base only when it names a by-id path.
    The `rtk-base.service` unit holds the receiver with RTKLIB `str2str` and
-   publishes raw RTCM3 on TCP 5017; it does not run an NTRIP caster or TCP 5015.
+   publishes raw RTCM3 on TCP 5017; an NTRIP caster is added only if netpanel's RTK base tab
+   configures one (`/etc/rtk-base/stream.json`), and there is no TCP 5015.
 4. Link test, works without a fix: send `$PQTMVERNO*58`, expect
    `$PQTMVERNO,LC29HBS...` [BS-SPEC p.11]. The stream is otherwise binary RTCM, which
    looks like garbage in a terminal; that is normal
@@ -129,10 +132,10 @@ the antenna is physically moved.
 7. After the power cycle, `$PQTMCFGSVIN,R*26` must return mode 2 with the same X/Y/Z.
    `--status` performs the checksummed firmware/mode/RTCM readback without writing
    receiver settings or local state. It requires only exclusive serial access (the
-   `dialout` group on the Orange Pi) while the service is inactive; an active service
+   `dialout` group on the base host) while the service is inactive; an active service
    still requires authorized stop/recheck/restore permission. Mutation and fixed-
    verification evidence requires root-only `/var/lib/rtk-base/`.
-8. Store X/Y/Z only in root-only `/var/lib/rtk-base/` records on the Orange Pi,
+8. Store X/Y/Z only in root-only `/var/lib/rtk-base/` records on the base host,
    with firmware, serial path, survey evidence, and cold-cycle verification state.
    Do not put site coordinates or credentials in Git.
    `rtk-base-configure --lock X Y Z` requires a fresh `valid: 2` status and an exact
@@ -144,19 +147,19 @@ the antenna is physically moved.
    valid survey or independent ARP reference. A failed lock preserves
    the previous fixed and accepted records.
    `--verify-fixed --attest-receiver-cold-cycle` promotes it only after the
-   operator has confirmed that both the Orange Pi and receiver lost power, the
+   operator has confirmed that both the base host and receiver lost power, the
    Linux boot ID changed, and the receiver reports matching mode-2 coordinates.
    Later startup checks use the promoted `fixed-verified` record. A warm reboot
    alone is not a receiver power cycle and must not promote the candidate.
 
-The current receiver was reused in mode 2. Its fixed ECEF is read back consistently,
-but it is **not independently confirmed** for the current antenna phase center.
+The receiver was first reused in mode 2. Its fixed ECEF was read back consistently,
+but it was **not independently confirmed** for the antenna phase center.
 With the base and rover antennas placed side by side, the rover's independent DGPS
 position differed from the base fixed coordinate by approximately 21 m horizontally
 (and about 26 m in 3D). The cause is **unresolved**: a stale base coordinate, DGPS
 error, or both. The antenna moving during the survey invalidates that survey, but
-does not explain this side-by-side offset. The fixed ECEF is untrusted and must not
-be used for rover RTK. Do not overwrite it from DGPS: keep the mower on its existing external
+does not explain this side-by-side offset. That ECEF was replaced by the position of
+section 5. Do not take a base position from DGPS: keep the mower on its existing external
 corrections and complete a real final-mount base survey or an independently surveyed
 antenna-reference-point coordinate, followed by lock and cold-cycle readback, before
 any rover cutover.
@@ -180,8 +183,10 @@ an outside source (survey data, satellite imagery).
   RTCM3 on `tcp://<zero-lan-ip>:5017`; the rover is the Raspberry Pi 5 over the LAN/HaLow
   link. The backend's read-only `GET /api/v2/rtk/base` (fed by `RTK_BASE_ADDR`/`RTK_BASE_PORT`)
   reports whether that stream answers and which RTCM3 message types it carries.
-- `systemd/rtk-base/rtk-base.service` is **enabled and active** on the Zero. The fixed
-  position is locked and verified from the co-located LC29H(DA) rover's RTK-fixed solution
+- **Since 2026-12-23 the position below must not be used any more:** the base moves and needs a
+  new one (runbook, "When the base moves"). As set up before the move,
+  `systemd/rtk-base/rtk-base.service` was **enabled and active** on the Zero. The fixed
+  position was locked and verified from the co-located LC29H(DA) rover's RTK-fixed solution
   against WardFontaine, with the ellipsoidal height from the base's own SVIN survey
   (coordinates root-only in `/var/lib/rtk-base/`, never in the repo). A 12 s capture
   decoded 131/131 RTCM3 frames with 0 CRC errors. The receiver binds `/dev/ttyUSB0` (the

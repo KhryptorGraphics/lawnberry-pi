@@ -1,6 +1,6 @@
 # Device captures: what the boards look like before a change
 
-Before a change lands on one of the three boards, the board's state is read and committed under
+Before a change lands on a board, the board's state is read and committed under
 `verification_artifacts/<date>-<board>-capture/`. The capture is evidence, not configuration: it
 records what a board was doing, so a later result can be compared with it and a rollback can be
 put back exactly.
@@ -24,11 +24,13 @@ put back exactly.
 
 ## Reading one
 
-Each folder's `README.md` says which file holds what. A quick check before touching a board:
+Each folder's `README.md` says which file holds what. A quick check of the Pi 5's units before
+touching it (only its capture has a `units.txt`):
 
 ```bash
-ls verification_artifacts/<date>-<board>-capture/
-diff <(ssh <board> systemctl list-unit-files) verification_artifacts/<date>-<board>-capture/units.txt
+ls verification_artifacts/2026-12-07-pi5-capture/
+diff -w <(ssh kp@192.168.1.60 'systemctl list-unit-files --no-legend "lawnberry*" "wifi*" "gps*" "halow*" "rtk*"') \
+  verification_artifacts/2026-12-07-pi5-capture/units.txt
 ```
 
 The 2026-12-07 captures are the baseline for the completion work in
