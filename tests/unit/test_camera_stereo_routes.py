@@ -548,13 +548,13 @@ async def test_the_stereo_status_and_frame_limits_match_the_other_camera_polls(
     register_global_rate_limiter(app)
     transport = httpx.ASGITransport(app=app, client=("192.168.1.50", 50000))
     async with httpx.AsyncClient(transport=transport, base_url="http://lawnberry") as http:
-        status = [(await http.get("/api/v2/camera/stereo/status")).status_code for _ in range(40)]
-        frame = [(await http.get("/api/v2/camera/stereo/frame")).status_code for _ in range(40)]
+        status = [(await http.get("/api/v2/camera/stereo/status")).status_code for _ in range(99)]
+        frame = [(await http.get("/api/v2/camera/stereo/frame")).status_code for _ in range(99)]
         stream = [
             (await http.get("/api/v2/camera/stereo/stream.mjpeg?eye=up")).status_code
             for _ in range(14)
         ]
-    # the 36-request burst of the camera polls (the general limit would stop at 20) ...
+    # the 36-request burst of the camera polls ...
     assert status[:36] == [200] * 36 and 429 in status[36:]
     assert frame[:36] == [200] * 36 and 429 in frame[36:]
     # ... and a stream is not exempt like the CSI one: 10 starts, then refused

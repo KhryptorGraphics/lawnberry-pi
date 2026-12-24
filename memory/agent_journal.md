@@ -2006,5 +2006,7 @@ a 35 m/s gust, so the mast comes down ahead of high winds.
   329 ms at most (the guard waits 500). Holds found on the real Pi and fixed: the Wi-Fi signal read during a scan, the
   boundary check at a mission start, log lines that waited for the disk, sensor drivers loading after the watchdog had
   started. Open: backend and guard hung together took 758 ms; the levers' travel is not measured.
+- **`v3.1.0-rc1` runs on the Pi 5 and the Alta** (`plan/2026-12-04-completion/RESULTS.md`). Seen there: reloading a page
+  quickly was answered "too many requests"; the general limit is now 5 requests a second and 60 at once (was 2 and 20).
 - `scripts/rtk_base_from_rover.py` gives the moved RTK base its position from the rover. Its dry run on the live rover
   refused rightly: the rover's antenna is unplugged.

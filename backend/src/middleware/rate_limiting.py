@@ -218,10 +218,16 @@ class GlobalRateLimiter(BaseHTTPMiddleware):
         return False, retry_after
 
 
+# What one client may ask for in general, per second and at once. Opening a page of the web UI asks
+# for about 15 things, so 2/s and 20 (until 2026-12-23) refused parts of the second quick reload.
+GENERAL_RATE = 5.0
+GENERAL_BURST = 60
+
+
 def register_global_rate_limiter(app: FastAPI) -> None:
     """Register the global rate limiter middleware with env-based config."""
-    rate = float(os.getenv("GLOBAL_RATE_LIMIT_RATE", "2"))
-    burst = int(os.getenv("GLOBAL_RATE_LIMIT_BURST", "20"))
+    rate = float(os.getenv("GLOBAL_RATE_LIMIT_RATE", GENERAL_RATE))
+    burst = int(os.getenv("GLOBAL_RATE_LIMIT_BURST", GENERAL_BURST))
     # Exempt core health/docs and low-risk settings endpoints by default to avoid
     # test flakiness and allow bursty UI saves; can be overridden via env.
     exempt_default = (
@@ -272,7 +278,7 @@ def register_global_rate_limiter(app: FastAPI) -> None:
         ("/api/v2/camera/status", 12.0, 36),
         ("/api/v2/camera/frame", 12.0, 36),
         # The Alta's NPU detector fetches a frame per inference (5 Hz, docs/alta-npu-detections.md);
-        # under the general 2/s it would be refused after its first 20.
+        # the general limit leaves no room for a second reader on the same address.
         ("/api/v2/camera/npu-frame", 12.0, 36),
         # The stereo view polls its status and may take single frames like the CSI ones; a
         # stream is one request however long it runs (a reconnect is the repeat), and it is the
