@@ -56,7 +56,7 @@ There are no schedule, GPS-policy or coverage-plan routes.
 actuators/{pca9685_driver,tractor_actuators}, sensors/{gps,bno085,vl53l0x,ina3221,bme280,stereo_camera}_driver, ai/{hailo_driver,yolo26}, base.
 
 ## Navigation algorithms (`nav/`, unit-testable)
-coverage_patterns, coverage_planner, zone_coverage, path_planner, geofence_validator, obstacle_avoidance, odometry, gps_degradation, geoutils, location_features, thor_strategist.
+coverage_patterns, coverage_planner, zone_coverage, path_planner, geofence_validator, odometry, gps_degradation, geoutils, location_features, thor_strategist.
 
 ## Core (`core/`)
 config_loader, config, persistence (SQLite), ipc, message_bus, message_persistence, observability, health, logging, secrets_manager, env_validation, tls_status, robot_state_manager, simulation, system_metrics, driver_registry, weather_client.

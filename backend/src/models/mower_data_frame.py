@@ -406,35 +406,6 @@ class MowerDataFrame:
 
         return size
 
-    def get_telemetry_summary(self) -> dict[str, Any]:
-        """Get lightweight telemetry summary for real-time streaming."""
-        return {
-            "timestamp": self.timestamp.isoformat(),
-            "frame_id": self.frame_id,
-            "gps": {
-                "lat": round(self.gps.latitude, 7),
-                "lon": round(self.gps.longitude, 7),
-                "fix": self.gps.rtk_fix_type.value,
-                "sats": self.gps.num_satellites,
-            },
-            "imu": {
-                "roll": round(self.imu.roll, 1),
-                "pitch": round(self.imu.pitch, 1),
-                "yaw": round(self.imu.yaw, 1),
-            },
-            "ultrasonic_min_cm": round(self.ultrasonic.min_distance_cm, 1),
-            "blade_enabled": self.motor.blade_enabled,
-            "battery_soc": None
-            if self.power.battery_soc is None
-            else round(self.power.battery_soc, 1),
-            "state": self.mower_state.value,
-            "action": {
-                "steering": round(self.action.steering, 2),
-                "throttle": round(self.action.throttle, 2),
-                "source": self.action.source.value,
-            },
-        }
-
 
 @dataclass
 class RecordingSession:
