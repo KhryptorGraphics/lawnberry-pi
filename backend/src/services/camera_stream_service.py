@@ -2390,6 +2390,9 @@ class CameraStreamService:
                     )
                     disconnected_clients.add(client)
                     self.stream.statistics.transmission_errors += 1
+                except ConnectionError as e:  # the backend hangs up after each picture it takes
+                    logger.debug("Camera client hung up: %s", e)
+                    disconnected_clients.add(client)
                 except Exception as e:
                     logger.warning(f"Failed to send frame to client: {e}")
                     disconnected_clients.add(client)
