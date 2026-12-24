@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import time
 from collections.abc import Awaitable
 from typing import TypeVar
@@ -25,12 +26,15 @@ async def longest_gap(work: Awaitable[_T]) -> tuple[float, _T]:
             longest = max(longest, now - last - _BEAT_S)
             last = now
 
+    # As the backend does: a look at everything the whole suite keeps alive takes 100 to 500 ms.
+    gc.freeze()
     beating = asyncio.create_task(beat())
     await asyncio.sleep(_BEAT_S)
     try:
         result = await work
         await asyncio.sleep(_BEAT_S)  # a hold in the last turn counts too
     finally:
+        gc.unfreeze()
         beating.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await beating

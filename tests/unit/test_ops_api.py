@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 from backend.src.api.routers import ops as ops_module
 from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor
+from tests.unit.loop_gap import longest_gap
 
 
 def _app() -> FastAPI:
@@ -262,25 +263,9 @@ def _longest_gap(method: str, path: str) -> tuple[float, httpx.Response]:
     """
 
     async def measure() -> tuple[float, httpx.Response]:
-        gaps: list[float] = []
-
-        async def heartbeat() -> None:
-            last = time.perf_counter()
-            while True:
-                await asyncio.sleep(0.001)
-                now = time.perf_counter()
-                gaps.append(now - last)
-                last = now
-
         transport = httpx.ASGITransport(app=_app())
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-            beat = asyncio.create_task(heartbeat())
-            await asyncio.sleep(0.02)
-            gaps.clear()
-            response = await http.request(method, path)
-            await asyncio.sleep(0.01)  # the beat that closes the last gap
-            beat.cancel()
-        return max(gaps), response
+            return await longest_gap(http.request(method, path))
 
     loop = uvloop.new_event_loop()
     try:
