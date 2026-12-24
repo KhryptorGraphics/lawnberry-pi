@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 
 from backend.src.api.routers import ai_control, camera
-from backend.src.middleware.rate_limiting import register_global_rate_limiter
+from backend.src.middleware.rate_limiting import GENERAL_BURST, register_global_rate_limiter
 from backend.src.services import camera_ipc_client
 from backend.src.services import peer_detector_service as detector_module
 from backend.src.services.camera_stream_service import CameraStreamService
@@ -160,8 +160,8 @@ async def test_a_stranger_gets_403_even_without_a_camera(no_camera):
 
 
 async def test_the_alta_is_not_rate_limited_at_its_frame_rate(no_camera, monkeypatch):
-    """Under the production limits (2/s, burst 20) the 21st request of a burst is refused, but
-    not the Alta's frame requests: at 5 Hz it would run out of tokens after about 7 s."""
+    """The Alta's frame requests have an allowance of their own: at 5 Hz they would use up all the
+    general limit gives this address."""
     for name in ("RATE", "BURST", "EXEMPT", "OVERRIDES"):
         monkeypatch.delenv(f"GLOBAL_RATE_LIMIT_{name}", raising=False)  # tests/conftest.py's
     app = _app()
@@ -169,9 +169,10 @@ async def test_the_alta_is_not_rate_limited_at_its_frame_rate(no_camera, monkeyp
     transport = httpx.ASGITransport(app=app, client=ALTA)
     async with httpx.AsyncClient(transport=transport, base_url="http://lawnberry") as http:
         frames = [(await http.get("/api/v2/camera/npu-frame")).status_code for _ in range(30)]
-        others = [(await http.get("/api/v2/ai/detectors")).status_code for _ in range(30)]
+        general = 2 * GENERAL_BURST
+        others = [(await http.get("/api/v2/ai/detectors")).status_code for _ in range(general)]
     assert frames == [503] * 30
-    assert others[:20] == [200] * 20 and 429 in others[20:]
+    assert others[:GENERAL_BURST] == [200] * GENERAL_BURST and 429 in others
 
 
 @pytest.fixture
