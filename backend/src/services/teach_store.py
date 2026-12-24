@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..core.off_loop import store
 from .teach_geometry import LatLon
 
 logger = logging.getLogger(__name__)
@@ -154,15 +155,20 @@ async def save_zone_to_map(
     """Add a boundary or exclusion zone to the map configuration; returns ``saved``.
 
     The zone is ADDED in the ``zones`` format the map editor uses (GeoJSON
-    polygon, ``[lng, lat]``, ring repeated at the end). The map route's own PUT is
-    not used: its overlap rule refuses any exclusion that lies inside a boundary.
+    polygon, ``[lng, lat]``, ring repeated at the end), without the map route's PUT:
+    that one replaces the whole map and refuses it when it changed in between.
     """
+    return await store.run(_add_zone, kind, name, recording_id, ring)
+
+
+def _add_zone(kind: str, name: str, recording_id: str, ring: list[LatLon]) -> dict[str, str]:
+    """Reads, changes and writes without a wait in between, so that no other save comes between."""
     from ..api.routers import maps
 
     zone_id = f"teach-{recording_id}"
     coords = [[lon, lat] for lat, lon in ring]
     coords.append(list(coords[0]))
-    config = dict(await maps.get_map_configuration(simulate_fallback=None))
+    config = maps._load_config()
     zones = [z for z in (config.get("zones") or []) if z.get("zone_id") != zone_id]
     zones.append(
         {

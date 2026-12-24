@@ -9,7 +9,7 @@ import asyncio
 
 from ai_frames import model_ready_frame
 
-from backend.src.models import NavigationMode, Position, SensorData
+from backend.src.models import NavigationMode, SensorData
 from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mower_data_frame import GPSData, RTKFixType
 from backend.src.models.sensor_data import GpsReading, ImuReading
@@ -70,8 +70,7 @@ async def test_ai_loop_applies_and_grows_coverage(monkeypatch):
     await _feed(nav, 40.0, -83.0)
     nav.navigation_state.navigation_mode = NavigationMode.AI
     nav.navigation_state.target_velocity = 0.6
-    nav.set_home_position(Position(latitude=40.0, longitude=-83.0))
-    nav._ai_datum = nav._select_ai_datum()
+    nav._ai_datum = (40.0, -83.0)
     nav._coverage = CoverageMap(nav._ai_datum)
     nav._ai_loop_hz = 100.0  # fast ticks for the test
 

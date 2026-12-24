@@ -1,0 +1,16 @@
+[Unit]
+Description=Thor dataset receiver for the Pi's recorded sessions
+Documentation=docs/stereo-thor-perception.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kp
+WorkingDirectory=/home/kp/mower/dataset_receiver
+ExecStart=/home/kp/mower/dataset_receiver/.venv/bin/python -m dataset_receiver --config /home/kp/mower/dataset_receiver/config.yaml
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

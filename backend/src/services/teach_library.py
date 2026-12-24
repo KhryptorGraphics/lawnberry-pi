@@ -11,6 +11,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from ..core.off_loop import bulk, store
 from ..models.teach import TeachKind, TeachState
 from . import teach_store
 from .teach_review import TrackPoint, review_track
@@ -82,19 +83,22 @@ class TeachLibraryMixin:
         """One row per recording on disk, oldest first."""
         await self.startup()
         async with self._lock:
-            rows = []
-            for recording_id in self.store.ids():
-                try:
-                    rows.append(self._row(self._load(recording_id)[0]))
-                except (TeachNotFound, KeyError):
-                    logger.warning("Teach: recording %s is unreadable; not listed", recording_id)
-            return rows
+            return await bulk.run(self._rows)
+
+    def _rows(self) -> list[dict[str, Any]]:
+        rows = []
+        for recording_id in self.store.ids():
+            try:
+                rows.append(self._row(self._load(recording_id)[0]))
+            except (TeachNotFound, KeyError):
+                logger.warning("Teach: recording %s is unreadable; not listed", recording_id)
+        return rows
 
     async def get_recording(self, recording_id: str) -> dict[str, Any]:
         """A recording's row plus its whole track."""
         await self.startup()
         async with self._lock:
-            header, points = self._load(recording_id)
+            header, points = await bulk.run(self._load, recording_id)
             return {**self._row(header), "track": track_rows(points)}
 
     def _review(
@@ -125,7 +129,7 @@ class TeachLibraryMixin:
         """Simplified geometry, measurements and problems. Changes nothing."""
         await self.startup()
         async with self._lock:
-            return self._review(recording_id, simplify_tolerance_m, close)[1]
+            return (await bulk.run(self._review, recording_id, simplify_tolerance_m, close))[1]
 
     async def save(
         self,
@@ -140,7 +144,7 @@ class TeachLibraryMixin:
         """
         await self.startup()
         async with self._lock:
-            header, review = self._review(recording_id, simplify_tolerance_m, close)
+            header, review = await bulk.run(self._review, recording_id, simplify_tolerance_m, close)
             if header["state"] == TeachState.SAVED:
                 raise TeachConflict("This recording is already saved.")
             if header["state"] != TeachState.STOPPED:
@@ -152,15 +156,15 @@ class TeachLibraryMixin:
             geometry = [(lat, lon) for lat, lon in review["geometry"]]
             name = name or header["name"]
             if header["kind"] == TeachKind.PATH:
-                saved = teach_store.save_path_as_job(
-                    name, recording_id, geometry, review["length_m"]
+                saved = await store.run(
+                    teach_store.save_path_as_job, name, recording_id, geometry, review["length_m"]
                 )
             else:
                 saved = await teach_store.save_zone_to_map(
                     header["kind"], name, recording_id, geometry
                 )
             header.update(state=TeachState.SAVED.value, saved=saved, updated_at=now_iso())
-            self.store.write_header(header)
+            await store.run(self.store.write_header, header)
             self._forget(recording_id)
             logger.info(
                 "Teach recording %s saved as %s %s", recording_id, saved["type"], saved["id"]
@@ -171,12 +175,12 @@ class TeachLibraryMixin:
         """Remove a recording's files. What it was saved as (zone or job) is not touched."""
         await self.startup()
         async with self._lock:
-            header, _ = self._load(recording_id)
+            header, _ = await bulk.run(self._load, recording_id)
             if header["state"] in LIVE_STATES:
                 raise TeachConflict(
                     f"Cannot delete: the recording is {header['state']}. Use discard, or stop it."
                 )
-            self.store.delete(recording_id)
+            await store.run(self.store.delete, recording_id)
             self._forget(recording_id)
             return recording_id
 

@@ -18,12 +18,13 @@ Endpoints:
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ...core.off_loop import bulk
 from ...services.perimeter_recorder import (
     PerimeterRecordingService,
     RecordingState,
@@ -63,15 +64,22 @@ class RecordingSessionResponse(BaseModel):
     notes: str
     data_file: str | None = None
     video_file: str | None = None
+    missing: list[str] = Field(
+        default_factory=list, description="What was not there: at the start, or counted in frames"
+    )
+    ended_because: str | None = None
 
 
 class RecordingStatusResponse(BaseModel):
     """Response containing current recording status."""
 
-    state: str = Field(..., description="Current state: idle, recording, paused, stopping")
+    state: str = Field(..., description="idle, starting, recording, paused, stopping")
     recording: bool
     session_id: str | None = None
     session_name: str | None = None
+    ended_because: str | None = Field(
+        None, description="Why the last recording ended without anybody stopping it"
+    )
     frame_count: int = 0
     target_fps: float = 10.0
     avg_capture_time_ms: float = 0.0
@@ -115,10 +123,10 @@ async def start_recording(
         request: Session name, type, and optional notes.
 
     Returns:
-        Session metadata including ID and start time.
+        Session metadata including ID, start time and what is missing right now.
 
     Raises:
-        HTTPException: If already recording or service not initialized.
+        HTTPException: If already recording or the disk is almost full.
     """
     try:
         session = await recorder.start_recording(
@@ -129,15 +137,7 @@ async def start_recording(
 
         logger.info(f"Started recording session: {session.name} ({session.session_id})")
 
-        return RecordingSessionResponse(
-            session_id=session.session_id,
-            name=session.name,
-            start_time=session.start_time.isoformat(),
-            frame_count=0,
-            session_type=session.session_type,
-            notes=session.notes,
-            data_file=str(session.data_file) if session.data_file else None,
-        )
+        return RecordingSessionResponse(**session.to_dict())
 
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -166,32 +166,7 @@ async def stop_recording(
 
         logger.info(f"Stopped recording session: {session.name}, {session.frame_count} frames")
 
-        # Best-effort: queue the finished session for upload to the Thor training
-        # server. Gated by THOR_UPLOAD_ENABLED so it stays inert until configured.
-        if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1" and session.data_file:
-            try:
-                from ...services.thor_uploader import get_thor_uploader
-
-                uploader = get_thor_uploader()
-                await uploader.initialize()
-                await uploader.start_processing()
-                await uploader.queue_upload(str(session.data_file), session.session_id)
-                logger.info("Queued session %s for Thor upload", session.session_id)
-            except Exception as exc:
-                logger.warning("Failed to queue Thor upload for %s: %s", session.session_id, exc)
-
-        return RecordingSessionResponse(
-            session_id=session.session_id,
-            name=session.name,
-            start_time=session.start_time.isoformat(),
-            end_time=session.end_time.isoformat() if session.end_time else None,
-            frame_count=session.frame_count,
-            total_distance_m=session.total_distance_m,
-            mowing_area_m2=session.mowing_area_m2,
-            session_type=session.session_type,
-            notes=session.notes,
-            data_file=str(session.data_file) if session.data_file else None,
-        )
+        return RecordingSessionResponse(**session.to_dict())
 
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -272,6 +247,7 @@ async def get_recording_status(
         recording=health.get("state") == RecordingState.RECORDING,
         session_id=health.get("current_session"),
         session_name=health.get("current_session_name"),
+        ended_because=health.get("ended_because"),
         frame_count=health.get("frame_count", 0),
         target_fps=health.get("target_fps", 10.0),
         avg_capture_time_ms=health.get("avg_capture_time_ms", 0.0),
@@ -300,7 +276,7 @@ async def list_sessions(
     Returns:
         List of session metadata.
     """
-    all_sessions = recorder.list_sessions()
+    all_sessions = await bulk.run(recorder.list_sessions)
     total = len(all_sessions)
 
     # Apply pagination
@@ -317,7 +293,7 @@ async def get_session(
     session_id: str,
     include_frames: bool = Query(False, description="Include frame data (large)"),
     recorder: PerimeterRecordingService = Depends(get_perimeter_recorder),  # noqa: B008
-) -> dict[str, Any]:
+) -> Response:
     """Get a specific recording session.
 
     Returns detailed session information including optionally the
@@ -333,19 +309,17 @@ async def get_session(
     Raises:
         HTTPException: If session not found.
     """
-    session_data = await recorder.get_session(session_id)
+    if include_frames:
+        whole = await recorder.get_session_json(session_id)
+        answer = None if whole is None else Response(whole, media_type="application/json")
+    else:
+        head = await recorder.get_session(session_id)
+        answer = None if head is None else JSONResponse(head)
 
-    if session_data is None:
+    if answer is None:
         raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
 
-    if not include_frames and "frames" in session_data:
-        # Return just metadata with frame count
-        session_data = {
-            "session": session_data.get("session", {}),
-            "frame_count": len(session_data.get("frames", [])),
-        }
-
-    return session_data
+    return answer
 
 
 @router.delete("/sessions/{session_id}")
