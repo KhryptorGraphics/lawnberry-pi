@@ -5,6 +5,7 @@ on by default in production). The suite disables it globally; here we re-enable 
 to verify enforcement, and confirm reads stay open.
 """
 
+import asyncio
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -136,6 +137,14 @@ def real_login(monkeypatch):
     monkeypatch.setenv("AUTH_LOCKOUT_FAILURES", "5")
     monkeypatch.setenv("AUTH_LOCKOUT_SECONDS", "30")
     _service_with(monkeypatch, CREDENTIAL)
+
+
+@pytest.fixture
+def fresh_hub(monkeypatch):
+    """The telemetry hub, not started. The test client runs every socket in an event loop of its
+    own, and the hub's lock serves one loop, as on the mower: never open two sockets at once."""
+    monkeypatch.setattr(websocket_hub, "_telemetry_task", None)
+    monkeypatch.setattr(websocket_hub, "_telemetry_lock", asyncio.Lock())
 
 
 def _http(peer: str = LAN_CLIENT) -> httpx.AsyncClient:
@@ -278,9 +287,8 @@ def test_a_made_up_cloudflare_header_opens_no_socket(monkeypatch, auth_flag):
     assert _refused(client, TELEMETRY, headers={"CF-Access-Jwt-Assertion": "x"}) == 401
 
 
-@pytest.mark.usefixtures("real_login")
-def test_sockets_need_a_token_while_auth_is_on(monkeypatch):
-    monkeypatch.setattr(websocket_hub, "_telemetry_task", None)
+@pytest.mark.usefixtures("real_login", "fresh_hub")
+def test_sockets_need_a_token_while_auth_is_on():
     # The UI server connects from a loopback address: that admits nobody.
     client = TestClient(app, client=(UI_SERVER, 50000))
     for url in (TELEMETRY, "/ws/telemetry", STATUS):
@@ -343,26 +351,21 @@ def _closed_with(socket) -> int:
     pytest.fail("the socket stayed open")
 
 
-@pytest.mark.usefixtures("real_login")
+@pytest.mark.usefixtures("real_login", "fresh_hub")
 @pytest.mark.parametrize("ending", ["logout", "expiry"])
-def test_a_socket_ends_with_its_login(monkeypatch, ending):
-    monkeypatch.setattr(websocket_hub, "_telemetry_task", None)
+@pytest.mark.parametrize("url", [TELEMETRY, STATUS])
+def test_a_socket_ends_with_its_login(url, ending):
     client = TestClient(app, client=(UI_SERVER, 50000))
     token = client.post(LOGIN_ROUTES[0], json={"credential": CREDENTIAL}).json()["access_token"]
-    with (
-        client.websocket_connect(f"{TELEMETRY}?access_token={token}") as telemetry,
-        client.websocket_connect(f"{STATUS}?access_token={token}") as status,
-    ):
-        telemetry.receive_text()
-        status.receive_text()
+    with client.websocket_connect(f"{url}?access_token={token}") as socket:
+        socket.receive_text()
         if ending == "logout":
             client.post("/api/v2/auth/logout", headers={"Authorization": f"Bearer {token}"})
         else:
             sid = primary_auth_service.jwt_manager.verify_token(token)["sid"]
             session = primary_auth_service.active_sessions[sid]
             session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        assert _closed_with(telemetry) == 1008
-        assert _closed_with(status) == 1008
+        assert _closed_with(socket) == 1008
 
 
 @pytest.mark.asyncio
