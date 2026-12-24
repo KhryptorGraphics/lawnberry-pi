@@ -315,6 +315,9 @@ def is_done(frame: Frame, entry: dict | None, prompt: str) -> bool:
 def record(
     frame: Frame, entries: dict, prompt: str, reason: str | None, numbers: dict | None = None
 ) -> None:
+    if reason:  # what an earlier run kept of this frame leaves the training set with it
+        frame.picture.unlink(missing_ok=True)
+        frame.label_copy.unlink(missing_ok=True)
     entries[frame.rel] = {
         "digest": frame.digest,
         "seed": frame.seed,
@@ -334,8 +337,7 @@ def judge(frame: Frame, picture: Path, entries: dict, prompt: str) -> None:
     source = read_rgb(frame.image)
     boxes = read_boxes(frame.label, source.shape[1], source.shape[0])
     reason, numbers = check_picture(source, read_rgb(picture), boxes)
-    for stale in (frame.picture, frame.rejected, frame.label_copy):
-        stale.unlink(missing_ok=True)
+    frame.rejected.unlink(missing_ok=True)
     place = frame.rejected if reason else frame.picture
     place.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(picture, place)

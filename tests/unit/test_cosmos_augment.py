@@ -269,6 +269,22 @@ def test_a_frame_that_cannot_be_checked_is_not_rendered(tmp_path, machine):
     assert "cannot be checked: box 3" in bench.manifest()["b.jpg"]["reason"]
 
 
+@pytest.mark.parametrize("how", ["refuse", "move", "uncheckable"])
+def test_a_picture_kept_before_leaves_the_set_when_a_later_run_rejects_it(tmp_path, machine, how):
+    bench = Bench(tmp_path, names=("a", "b"))
+    assert bench.run() == 0
+    assert bench.kept() == ["a.jpg", "b.jpg"]
+
+    label = bench.source / "labels" / "b.txt"
+    label.write_text(labels() + ("0 0.44 0.104 0.125 0.125\n" if how == "uncheckable" else "\n"))
+    bench.plan({"b": how})
+    assert bench.run() == 0
+
+    assert bench.manifest()["b.jpg"]["verdict"] == "rejected"
+    assert bench.kept() == ["a.jpg"]  # the training reads the folders, not the manifest
+    assert [p.name for p in (bench.target / "labels").iterdir()] == ["a.txt"]
+
+
 def drop_guardrail(bench: Bench) -> None:
     folder = bench.models / "models--Qwen--Qwen3Guard-Gen-0.6B"
     (folder / "snapshots" / "abc" / "model.safetensors").unlink()
