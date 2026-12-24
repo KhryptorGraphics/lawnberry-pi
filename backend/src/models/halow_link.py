@@ -42,6 +42,9 @@ class HaLowLinkStatus(BaseModel):
     Attributes:
         state: Coarse health of the link.
         interface: The HaLow network interface the status was read from.
+        addresses: The IPv4 addresses that interface holds now. The station's
+            address is a DHCP lease that changes, so this is where another
+            board reads it; empty when it holds none.
         associated: Whether the station believes it is associated with an AP.
         ssid: SSID of the access point the station is associated with
             (``iw dev <iface> link``); None when not associated.
@@ -59,6 +62,14 @@ class HaLowLinkStatus(BaseModel):
             picks for ``peer_addr``. A station with a second uplink to the
             same LAN (the Pi 5's and the Alta's Wi-Fi) routes ordinary
             traffic there; the probe is bound to the radio either way.
+        beyond_addr: The address behind the access point that was asked: the
+            gateway of the HaLow interface's default route, or
+            ``HALOW_BEYOND_ADDR``; None when there is none, or the access point
+            did not answer.
+        beyond_reachable: Whether it answered over the radio; None when it was
+            not checked.
+        beyond_failures: Checks in a row in which the access point answered
+            and ``beyond_addr`` did not. Not a failure of this station.
         rtt_ms: Round-trip time of the last successful probe, if any.
         consecutive_failures: Probes that have failed back to back.
         reconnect_attempts: Recovery attempts made since the link last checked
@@ -70,6 +81,7 @@ class HaLowLinkStatus(BaseModel):
 
     state: LinkState = LinkState.UNKNOWN
     interface: str | None = None
+    addresses: list[str] = []
     associated: bool = False
     ssid: str | None = None
     bssid: str | None = None
@@ -78,6 +90,9 @@ class HaLowLinkStatus(BaseModel):
     peer_reachable: bool = False
     peer_addr: str | None = None
     route_dev: str | None = None
+    beyond_addr: str | None = None
+    beyond_reachable: bool | None = None
+    beyond_failures: int = 0
     rtt_ms: float | None = None
     consecutive_failures: int = 0
     reconnect_attempts: int = 0
@@ -114,9 +129,10 @@ class HaLowLinkStatus(BaseModel):
         """True when the link can carry traffic right now.
 
         ``DEGRADED`` does **not** count: it is the state where the station is
-        associated but the probe over the radio went unanswered, or the
-        station is on an access point other than the expected one - the
-        failures that look healthy from one end and dead from the other.
+        associated but the probe over the radio went unanswered, the
+        station is on an access point other than the expected one, or nothing
+        behind the access point answers - the failures that look healthy from
+        one end and dead from the other.
         Only a link whose peer answered *over the radio* is usable.
         """
         return self.state is LinkState.UP and self.peer_reachable

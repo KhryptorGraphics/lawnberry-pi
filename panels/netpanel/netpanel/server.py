@@ -73,6 +73,7 @@ class App:
         self.throttle = LoginThrottle()
         self.login_lock = threading.Lock()  # one password check at a time
         self.nm = NetworkManager(runner, lock=gate)
+        self.ap_backend = ap_backend
         self.aps = ApService(ap_backend, lock=gate, unavailable=ap_unavailable)
         self.rtk = RtkService(rtk_backend, unavailable=rtk_unavailable)
         # A checkpoint rollback would undo whatever an access-point apply did
@@ -83,9 +84,9 @@ class App:
         self.static = _static_files()
         self._runner = runner
         self._rtk_backend = rtk_backend
-        self.halow = HalowMonitor(runner, config_path=os.path.join(state_dir, "ap", f"{HALOW_IFACE}.json"),
-                                  names=devices.halow_names())
         self.prober = devices.Prober(runner)
+        self.halow = HalowMonitor(runner, config_path=os.path.join(state_dir, "ap", f"{HALOW_IFACE}.json"),
+                                  names=self.prober.names)
         self.services = Services(runner, notes=self._service_notes)
         self._profile_cache: tuple[float, dict | None] | None = None
         nm = self.nm
@@ -107,6 +108,11 @@ class App:
             "/api/revert": {"POST": self._revert},
             "/api/ap/apply": {"POST": lambda b: (202, {
                 "ok": True, "job": self.aps.apply(b.get("radio"), b.get("values"))})},
+            "/api/relay": {
+                "GET": lambda q: self._relay_state(),
+                "POST": lambda b: (202, self._relay_set(b))},
+            "/api/ap/restart": {"POST": lambda b: (202, self._ap_restart(b))},
+            "/api/ap/station": {"POST": lambda b: self._ap_station(b)},
             "/api/rtk": {"GET": lambda q: self.rtk.state()},
             "/api/rtk/action": {"POST": lambda b: (202, {"ok": True, "job": self.rtk.start(b.get("action"), b)})},
             "/api/rtk/stream": {"POST": lambda b: (202, {"ok": True, "job": self.rtk.start("stream", b)})},
@@ -127,6 +133,28 @@ class App:
     def _revert(self, body: dict) -> dict:
         warning = self.nm.checkpoints.revert()
         return {"ok": True, "pending": None, "warning": warning}
+
+    def _relay_state(self) -> dict:
+        if self.ap_backend is None:
+            raise PanelError("No access-point backend is installed.")
+        return {"status": self.ap_backend.relay_status(),
+                "settings": self.ap_backend.relay_settings()}
+
+    def _relay_set(self, body: dict) -> dict:
+        if self.ap_backend is None:
+            raise PanelError("No access-point backend is installed.")
+        return {"ok": True, "settings": self.ap_backend.set_relay_settings(body)}
+
+    def _ap_restart(self, body: dict) -> dict:
+        if self.ap_backend is None:
+            raise PanelError("No access-point backend is installed.")
+        return {"ok": True, "result": self.ap_backend.restart_ap(body.get("radio"))}
+
+    def _ap_station(self, body: dict) -> dict:
+        if self.ap_backend is None:
+            raise PanelError("No access-point backend is installed.")
+        return {"ok": True, "result": self.ap_backend.kick_station(body.get("radio"),
+                                                                    body.get("mac"))}
 
     # ---- overview
 
@@ -174,7 +202,7 @@ class App:
             return {"error": reason, "badge": {"kind": "error", "label": "unavailable", "reason": reason}}
         workflow, live, service = data["workflow"], data["live"], data["service"]
         receiving = bool(live.get("connected")) and live.get("data_age_s") is not None and live["data_age_s"] < 5
-        names = {address: m["name"] for m in devices.MACHINES for address in [*m["lan"], m["halow"]] if address}
+        names = {address: m["name"] for m in devices.MACHINES for address in m["lan"]} | self.prober.names()
         rovers = [{"remote": c["remote"], "output": c["output"], "name": names.get(c["remote"].rsplit(":", 1)[0], "")}
                   for c in data["clients"] if not c["local"]]
         stage = workflow["stage"]
@@ -222,7 +250,8 @@ class App:
         status = self._guard("the network status", self.nm.status)
         uplink = next((d for d in status.get("devices", []) if d["name"] == system.UPLINK["device"]), None)
         gateway = uplink["ipv4"]["gateway"] if uplink else ""
-        targets = devices.targets(self.hostname)
+        stations = self.prober.stations()
+        targets = devices.targets(self.hostname, stations)
         if gateway:
             targets.append({"key": "gateway", "address": gateway, "via": None})
         probe = self.prober.results(targets)
@@ -232,7 +261,7 @@ class App:
                 status, probe["results"].get("gateway", {"pending": True}) if gateway else None)),
             "halow": self._guard("the HaLow access point", self._halow_summary),
             "rtk": self._guard("the base station", self._rtk_summary),
-            "devices": devices.cards(self.hostname, probe),
+            "devices": devices.cards(self.hostname, probe, stations),
         }
 
     def _service_notes(self) -> dict:

@@ -17,7 +17,7 @@ export function linkView({ refresh }) {
     onclick: async () => {
       const go = await confirmDialog({
         title: "Re-arm the controller failover?",
-        body: ["This clears the reported failover latch after a controller fault. It is accepted only while the Alta is answering and hears this Pi.", "It changes what is reported; it does not command any output."],
+        body: ["This clears the reported failover latch after a controller fault. It is accepted only while the Alta is answering and hears this Pi.", "It moves nothing; afterwards the mower can be authorised again."],
         confirmLabel: "Re-arm",
         danger: true,
       });

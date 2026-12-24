@@ -1,4 +1,4 @@
-"""The HaLow tab: the Pi 5's station link (halow0) to the Orange Pi 4 Pro access point.
+"""The HaLow tab: the Pi 5's station link (halow0) to the pizero access point.
 
 The Pi 5 is a station only. halow0 is a Morse Micro MM6108 behind the `morse` driver:
 `halow-bringup.service` loads the driver, `wpa_supplicant@halow0.service` associates

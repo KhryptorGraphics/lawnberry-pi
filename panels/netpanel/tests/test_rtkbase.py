@@ -221,7 +221,7 @@ class StreamConfigTest(unittest.TestCase):
 
     def rules(self, **changes):
         text = rtkbase.render_nft(self.valid(**changes))
-        self.assertIn("destroy table inet lawnberry_rtk\ntable inet lawnberry_rtk {", text)
+        self.assertIn("add table inet lawnberry_rtk\nflush table inet lawnberry_rtk\ntable inet lawnberry_rtk {", text)
         return [line.strip() for line in text.splitlines() if line.strip().endswith(("accept", "drop"))]
 
     def test_firewall_rules_per_access_mode(self):

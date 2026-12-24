@@ -9,7 +9,7 @@ position left empty.
 
 | File | Installed on the Pi as | Does |
 |---|---|---|
-| `rtk-gps-bridge.service` | `/etc/systemd/system/` | the only owner of `/dev/ttyAMA0`: `str2str` serves the receiver's NMEA on TCP 5015 and writes whatever arrives on 127.0.0.1:5016 to the receiver |
+| `rtk-gps-bridge.service` | `/etc/systemd/system/` | the only owner of `/dev/ttyAMA0`: `str2str` serves the receiver's NMEA on TCP 5015 and writes whatever arrives on TCP 5016 to the receiver. It listens on every address, so the unit lets only this machine connect (`IPAddressAllow=localhost`) |
 | `rtk-corrections.service` | `/etc/systemd/system/` | `str2str` pulls RTCM3 from the source chosen in `/etc/default/rtk-ntrip` (below) and passes it to TCP 5016 |
 | `rtk-ntrip.example` | `/etc/default/rtk-ntrip` (root, 0600) | own base address, caster, port, mountpoint, login, GGA uplink position |
 | `gpsd.default` | `/etc/default/gpsd` | gpsd reads the bridge's TCP feed, never the serial port |
@@ -55,7 +55,7 @@ Then fill in `/etc/default/rtk-ntrip` and `systemctl restart rtk-corrections`.
   writes as activity, so at the original 10 s a caster that went silent was never noticed (15 min
   at 0 bps on 2026-12-04). Keep the 30 s reconnect delay: RTK2go blocks clients that reconnect
   quickly.
-- Set to the base's address (the Orange Pi, `192.168.1.61`): raw RTCM3 from the project's own
+- Set to the base's address (the Pi Zero 2 W, `192.168.1.16`): raw RTCM3 from the project's own
   base on `RTK_BASE_PORT` (5017 when empty), owner ruling R30. Nothing is sent to the base; a base
   silent for 10 s is dropped and tried again after 5 s.
 

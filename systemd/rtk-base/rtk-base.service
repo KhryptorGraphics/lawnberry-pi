@@ -2,10 +2,12 @@
 Description=RTK base station: verified LC29H(BS) RTCM3 -> TCP :5017 and NTRIP caster (see /etc/rtk-base/stream.json)
 After=network-online.target
 Wants=network-online.target
-# Without a verified position every start fails in ExecStartPre; give up after
-# five attempts instead of retrying forever (the panel's Start resets this).
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# After a power cut the receiver can stay deaf for minutes: on 2026-12-22 it ignored every check up
+# to 86 s after the start and answered at once a quarter of an hour later. So the start is tried
+# every half minute for about an hour. It does end: without a verified position every start fails in
+# ExecStartPre as well (the panel's Start resets this).
+StartLimitIntervalSec=2h
+StartLimitBurst=100
 
 [Service]
 Type=simple
@@ -34,7 +36,7 @@ ExecStartPre=/usr/sbin/nft -f /etc/rtk-base/lan.nft
 # the shell splits $STR2STR_OUTPUTS into separate arguments as systemd did.
 ExecStart=/bin/sh -c 'set -f; exec /usr/bin/str2str -in "serial://$${RTK_BASE_RECEIVER#/dev/}:115200:8:n:1" $$STR2STR_OUTPUTS'
 Restart=on-failure
-RestartSec=10s
+RestartSec=30s
 
 [Install]
 WantedBy=multi-user.target

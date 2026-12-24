@@ -7,9 +7,9 @@ ap_scan=1
 sae_pwe=1
 pmf=2
 
-# SSID: orangepi4pro-halow0
+# SSID: pizero-halow
 network={
-	ssid="orangepi4pro-halow0"
+	ssid="pizero-halow"
 	scan_ssid=1
 	proto=RSN
 	key_mgmt=SAE

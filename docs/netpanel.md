@@ -1,12 +1,12 @@
-# netpanel — the Orange Pi's network and RTK-base panel
+# netpanel — the access points' network and RTK-base panel
 
-Each board of the mower has its own panel on port 1337. This page describes the one on the
-**Orange Pi 4 Pro** (`192.168.1.61`), the board that is the HaLow access point for the Pi 5 and the
-Alta and carries the RTK base station.
+Each board of the mower has its own panel on port 1337. This page describes the one on the two HaLow
+access points (addresses: `halow-topology.md`): the **Pi Zero 2 W**, which serves the Alta and
+carries the RTK base station, and the **Orange Pi 4 Pro**, which serves the Pi 5.
 
 | Board | Panel | Port | Source | Install path | State directory |
 |---|---|---|---|---|---|
-| Orange Pi 4 Pro (HaLow AP, RTK base) | `netpanel` | 1337 | `panels/netpanel/` | `/opt/netpanel` | `/etc/netpanel` |
+| Pi Zero 2 W (HaLow AP, RTK base), Orange Pi 4 Pro (HaLow AP) | `netpanel` | 1337 | `panels/netpanel/` | `/opt/netpanel` | `/etc/netpanel` |
 
 ## What it manages
 
@@ -16,7 +16,11 @@ Alta and carries the RTK base station.
 - **The HaLow access point** (`netpanel/ap.py`, `netpanel/halow.py`): `halow0` runs under
   `netpanel-ap@halow0.service` and joins the `br-ap` bridge. `netpanel-relay.service` turns that
   bridge into an extension of the uplink's LAN — a DHCP relay plus proxy ARP, because a Wi-Fi
-  station uplink cannot carry other devices' MAC addresses. The page shows the stations, their
+  station uplink cannot carry other devices' MAC addresses. It also announces each station on the
+  LAN every 2 seconds: the Wi-Fi chips of both access points drop ARP requests for any address but
+  their own, so with proxy ARP alone the stations reach nobody and nobody reaches them, while the
+  link itself looks healthy. To check, open a connection to a station's HaLow address from a LAN
+  machine; `ip neigh show <address>` must then say `REACHABLE`. The page shows the stations, their
   signal and traffic, Morse driver counters and association events; the Morse driver reports
   placeholder 5 GHz numbers through nl80211, so the link numbers come from `hostapd_cli_s1g` and the
   driver's debugfs instead.

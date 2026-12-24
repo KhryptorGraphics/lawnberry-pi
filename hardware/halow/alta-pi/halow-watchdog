@@ -18,6 +18,8 @@ Detection and escalation (each step logged to the journal and to last_event):
     for 90 s -> wpa_cli reassociate -> (30 s) restart halow-client -> (45 s) driver reload
     (modprobe -r morse; modprobe morse: the probe resets the chip through RESET_N), with
     reload back-off 60/120/300/600 s; healthy for 10 min resets the back-off.
+  - on the fallback access point (settings.json, "fallback") -> a scan every 5 min: the supplicant
+    returns to the main network once a scan hears it
 It also keeps traffic from the halow0 lease on halow0 (rule "from <lease> lookup 915").
 """
 import collections
@@ -33,12 +35,14 @@ import time
 
 IFACE = "halow0"
 STATE_PATH = "/run/halow-client/state.json"
+SETTINGS = "/etc/halow-client/settings.json"
 WPA_CLI = ["/usr/local/bin/wpa_cli_s1g", "-p", "/run/wpa_supplicant_s1g", "-i", IFACE]
 MORSE_CLI = "/usr/local/bin/morse_cli"
 CLIENT_UNIT = "halow-client.service"
 SPI_DEV = "/sys/bus/spi/devices/spi1.0"
-# Reachability targets besides the halow0 default gateway (the Orange Pi AP).
-EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.61").split()
+# Reachability targets besides the halow0 default gateway: both access points, the Pi Zero and the
+# Orange Pi. One answer is enough.
+EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.16 192.168.1.36").split()
 POLICY_TABLE = "915"
 POLICY_PRIO = "915"
 
@@ -52,6 +56,7 @@ NO_LEASE_RENEW = 40.0
 WPA_DEAD_LIMIT = 30.0
 IFACE_MISSING_LIMIT = 45.0
 PROBE_EVERY = 9.0
+MAIN_SCAN_EVERY = 300.0
 FW_TIMEOUTS, FW_WINDOW = 3, 60.0
 RELOAD_BACKOFF = (60.0, 120.0, 300.0, 600.0)
 HEALTHY_RESET = 600.0
@@ -131,7 +136,9 @@ class Watchdog:
         self.associated = bool(old.get("associated"))
         self.ever_associated = self.associated or self.reconnects > 0
         self.since = old.get("since")
+        self.ssid = old.get("ssid")
         self.state_since_mono = time.monotonic()    # start of the current (dis)associated state
+        self.last_main_scan = self.state_since_mono
         self.idle_since = None
         self.down_cycles = 0
         self.wpa_dead_since = None
@@ -181,6 +188,26 @@ class Watchdog:
         mhz = int(m.group(1)) / 1000.0 if m else None
         self.freq_cache = (bssid, now, mhz)
         return mhz
+
+    @staticmethod
+    def main_ssid():
+        """The network the client prefers; None when the settings cannot be read."""
+        try:
+            with open(SETTINGS) as f:
+                return json.load(f)["ssid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def look_for_main(self, now):
+        """Scan while the fallback carries the link. A supplicant that is connected does not look
+        for a better network by itself, but it moves to the one with the higher priority when the
+        results of a scan show it."""
+        if now - max(self.last_main_scan, self.state_since_mono) < MAIN_SCAN_EVERY:
+            return
+        self.last_main_scan = now
+        main = self.main_ssid()
+        if main and self.ssid != main:
+            self.wpa("scan")
 
     @staticmethod
     def iface_flags():
@@ -345,8 +372,9 @@ class Watchdog:
         wpa_state = status.get("wpa_state") if status else None
         assoc = wpa_state == "COMPLETED"
 
-        # association bookkeeping
-        if assoc != self.associated or self.since is None:
+        # association bookkeeping; a move between the two access points can fit between two cycles
+        ssid = status.get("ssid") if assoc else None
+        if assoc != self.associated or self.since is None or (assoc and ssid != self.ssid):
             if assoc:
                 if self.ever_associated and not self.associated:
                     self.reconnects += 1
@@ -358,6 +386,7 @@ class Watchdog:
             elif self.associated:
                 self.event(f"association lost (wpa_state={wpa_state or 'n/a'})")
             self.associated = assoc
+            self.ssid = ssid
             self.since = wall
             self.state_since_mono = now
 
@@ -486,6 +515,7 @@ class Watchdog:
                 self.escalate(now, f"no DHCP lease for {waited:.0f} s")
             return
         self.no_lease_since = None
+        self.look_for_main(now)
 
         ref = max(self.state_since_mono, self.ipv4_since or 0, self.last_probe_ok or 0)
         if not self.reachable and now - ref >= UNREACH_LIMIT:

@@ -1,7 +1,8 @@
-# netpanel — Orange Pi network and RTK-base panel
+# netpanel — the access points' network and RTK-base panel
 
-`netpanel` is the LAN administration panel of the **Orange Pi 4 Pro** (`192.168.1.61`), the board that
-is the HaLow access point for the Pi 5 and the Alta and hosts the RTK base station's receiver. It is
+`netpanel` is the LAN administration panel of the two HaLow access points
+(`docs/halow-topology.md`): the **Pi Zero 2 W**, which serves the Alta and hosts the RTK base
+station's receiver, and the **Orange Pi 4 Pro**, which serves the Pi 5. It is
 a standalone standard-library Python 3.10 package: `http.server` and a hand-written single-page
 frontend, no framework, no build step, and no import from `backend/`.
 
@@ -13,7 +14,7 @@ The copy here is the source of record; it was taken from `/home/kp/netpanel` on 
 |---|---|
 | Overview | CPU, memory, SoC temperature, disk and uptime; the uplink (Binky) and its route |
 | Wi-Fi | NetworkManager profiles and scan; join and forget run inside a NetworkManager checkpoint that is rolled back unless it is confirmed |
-| Interfaces | NICs, addresses, routes, and reachability of the Pi 5, the Alta and the mower (pings bound to the bridge, cached) |
+| Interfaces | NICs, addresses, routes, and reachability of the Pi 5 and the Alta (cached). Their HaLow addresses are leases: they are looked up among this access point's stations, and a machine that is not there is "not known", not down |
 | HaLow access point | `halow0` AP behind `netpanel-ap@halow0`: associated stations, per-station signal and traffic from `hostapd_cli_s1g all_sta`, Morse counters (the driver reports placeholder 5 GHz numbers through nl80211, so these come from the driver's own debugfs and `mmrc_table_csv`), relay health and association events |
 | RTK base | The LC29H(BS) workflow — survey, lock, cold power cycle, verify, streaming — read from `/var/lib/rtk-base`, plus the live stream decoded from the service's local TCP output; editing what `rtk-base.service` publishes (`/etc/rtk-base/stream.json`, `str2str.env`, `lan.nft`) |
 | Services | Status, recent log and restart for the units this box depends on; a "danger" unit requires its name typed on the page |
@@ -50,7 +51,7 @@ Three units, installed from the board's service files (they are not shipped in t
 |---|---|
 | `netpanel.service` | The panel itself, running `python3 -m netpanel serve` |
 | `netpanel-ap@.service` | One instance per HaLow radio (`netpanel-ap@halow0`), running `python3 -m netpanel.ap run <radio>`: hostapd, the `br-ap` bridge, client bookkeeping |
-| `netpanel-relay.service` | `python3 -m netpanel.ap relay`: DHCP relay, proxy ARP on the uplink and towards the clients |
+| `netpanel-relay.service` | `python3 -m netpanel.ap relay`: DHCP relay, proxy ARP on the uplink and towards the clients, and an announcement of every client on the uplink every 2 s |
 
 The panel also reports `morse-halow.service` and `intel5300-wifi.service` (safe to restart, after a
 plain confirmation), `NetworkManager.service` (dangerous: the unit name must be typed on the page)

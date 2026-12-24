@@ -28,14 +28,21 @@ measurements behind it.
    (``HALOW_EXPECTED_SSID``),
 3. when a peer is configured (``HALOW_PEER_ADDR``), reads which interface the
    routing table would use for it (information only) and probes it over the
-   HaLow interface, measuring the round-trip time.
+   HaLow interface, measuring the round-trip time,
+4. when the access point answered, probes one address behind it the same way:
+   the gateway of the HaLow interface's own default route, or
+   ``HALOW_BEYOND_ADDR``. An access point can answer for itself while it passes
+   nothing on, and then the station is cut off with a perfect radio.
 
 The verdict:
 
 * ``UP`` - associated (to the expected SSID, when one is set) and the bound
   probe answered;
 * ``DEGRADED`` - associated, but the bound probe went unanswered, or the
-  station is on another SSID than the expected one;
+  station is on another SSID than the expected one, or the access point
+  answers and nothing behind it did for ``failure_threshold`` checks. This last
+  one is not the station's fault and restarting the station does not cure it,
+  so it is counted apart and never starts recovery;
 * ``DOWN`` - not associated (nothing is probed);
 * ``UNKNOWN`` - nothing could be measured: no HaLow interface, no peer
   configured (it never probes an address it was not given), or the probe could
@@ -80,10 +87,14 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from ..core.off_loop import Lane
 from ..models.halow_link import HaLowLinkStatus, LinkState
 
 logger = logging.getLogger(__name__)
+
+_PROBES = Lane("halow")
 
 # The kernel driver that binds a netdev to a HaLow (Morse Micro) radio.
 #
@@ -106,6 +117,9 @@ _SSID_RE = re.compile(r"^\s*SSID: (.*)$", re.MULTILINE)
 
 #: `ip route get <addr>` prints the outgoing device as `... dev <name> ...`.
 _ROUTE_DEV_RE = re.compile(r"\bdev\s+(\S+)")
+
+#: `ip -4 route show table main default dev <iface>` prints `default via <addr> ...`.
+_GATEWAY_RE = re.compile(r"^default\b.*?\bvia\s+(\d+\.\d+\.\d+\.\d+)", re.MULTILINE)
 
 #: `ip -4 -o addr show dev <iface>` prints `inet <addr>/<len> scope ...`.
 _ADDR_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)")
@@ -139,6 +153,74 @@ def _is_permission_denied(message: str) -> bool:
     return any(marker in lowered for marker in _PERMISSION_DENIED_MARKERS)
 
 
+#: The station's own supplicant configuration: the first ``network={...}`` block is the one
+#: the radio joins, so its SSID is the access point this station should be on.
+SUPPLICANT_PATH = "/etc/wpa_supplicant/wpa_supplicant-halow0.conf"
+
+#: One ``network={ ... }`` block. The block never nests, so the first ``}`` ends it.
+_NETWORK_BLOCK_RE = re.compile(r"network\s*=\s*\{(.*?)\}", re.DOTALL)
+
+#: A field line inside a block: ``ssid="orangepi4pro-halow0"`` or ``ssid=6f7261...``.
+_SSID_FIELD_RE = re.compile(r"^[ \t]*ssid[ \t]*=[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+
+
+def ssid_from_supplicant(path: str = SUPPLICANT_PATH) -> str | None:
+    """Return the SSID of the first ``network={...}`` block in a wpa_supplicant file.
+
+    The expected access point is already written in the station's supplicant file, so it
+    does not need to be written a second time as ``HALOW_EXPECTED_SSID``: the SSID is read
+    from the file the radio actually joins. Never raises - a host with no supplicant (or one
+    this process may not read) has no expected SSID, which is reported as "not configured".
+
+    wpa_supplicant writes a printable SSID as ``ssid="name"`` with ``\\xNN``, ``\\\\`` and
+    ``\\"`` escapes, and anything else as bare hex; both forms are decoded.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    block = _NETWORK_BLOCK_RE.search(text)
+    if block is None:
+        return None
+    field = _SSID_FIELD_RE.search(block.group(1))
+    if field is None:
+        return None
+    return _decode_ssid(field.group(1))
+
+
+def _decode_ssid(value: str) -> str | None:
+    """Decode one ``ssid=`` value: quoted with escapes, or bare hex. ``None`` if unusable."""
+    if not value.startswith('"'):
+        try:
+            return bytes.fromhex(value).decode("utf-8", "replace") or None
+        except ValueError:
+            return None
+    end = value.rfind('"')
+    if end <= 0:
+        return None
+    body = value[1:end]
+    out = bytearray()
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\" and index + 1 < len(body):
+            following = body[index + 1]
+            if following == "x" and index + 3 < len(body):
+                try:
+                    out.append(int(body[index + 2 : index + 4], 16))
+                except ValueError:
+                    return None
+                index += 4
+                continue
+            if following in ("\\", '"', "'"):
+                out.append(ord(following))
+                index += 2
+                continue
+        out.extend(char.encode("utf-8"))
+        index += 1
+    return out.decode("utf-8", "replace") or None
+
+
 #: The summary line iputils prints: ``rtt min/avg/max/mdev = 4.609/6.930/... ms``.
 #: The average (second field) is the useful number.
 _PING_SUMMARY_RE = re.compile(r"=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms")
@@ -153,12 +235,16 @@ class HaLowLinkConfig:
 
     interface: str | None = None
     #: The address the check probes over the radio: the access point (env
-    #: ``HALOW_PEER_ADDR``; the Orange Pi 4 Pro is 192.168.1.61). There is
+    #: ``HALOW_PEER_ADDR``; docs/halow-topology.md names it for each station). There is
     #: deliberately **no default**: probing an address nobody gave would
     #: report a healthy radio as broken, which the retired Pi Zero's
     #: 10.41.254.1 did. Unset, nothing is probed and the state is UNKNOWN with
     #: :data:`PEER_NOT_CONFIGURED`.
     peer_addr: str | None = None
+    #: The address behind the access point that the second probe asks (env
+    #: ``HALOW_BEYOND_ADDR``). Unset, it is the gateway of the interface's own
+    #: default route, and without such a route nothing behind it is checked.
+    beyond_addr: str | None = None
     #: The SSID this station should be associated with (env
     #: ``HALOW_EXPECTED_SSID``). Unset, the SSID is reported but not judged.
     expected_ssid: str | None = None
@@ -174,7 +260,8 @@ class HaLowLinkConfig:
     #: ICMP echo packets sent per probe. More than one, because the link
     #: carries a ~16.5 % retry rate and a single lost echo is normal.
     probe_count: int = 3
-    #: Consecutive failed probes before the link is declared DOWN.
+    #: Consecutive failed probes before the link is declared DOWN, and rounds
+    #: of silence behind an answering access point before it is DEGRADED.
     failure_threshold: int = 3
     #: Consecutive failed probes before recovery actions are attempted.
     recovery_threshold: int = 2
@@ -308,9 +395,10 @@ class HaLowLinkService:
         The probes are blocking subprocesses, and this service shares the
         event loop with the 20 Hz safety monitor and the 5 Hz telemetry
         websocket. A probe that stalled the loop for its timeout would
-        starve the motor watchdog, so every command runs in a worker thread.
+        starve the motor watchdog, so every command runs in a thread of this
+        service's own: a radio that does not answer keeps nothing else waiting.
         """
-        return await asyncio.to_thread(self._run, cmd, timeout)
+        return await _PROBES.run(self._run, cmd, timeout)
 
     # ------------------------------ lifecycle ------------------------------
 
@@ -354,7 +442,7 @@ class HaLowLinkService:
 
         Returns the refreshed status.
         """
-        iface = self.cfg.interface or self._resolve_interface()
+        iface = self.cfg.interface or await _PROBES.run(self._resolve_interface)
         now = self._now()
 
         if not iface:
@@ -366,6 +454,7 @@ class HaLowLinkService:
             )
             return self.status
 
+        addresses = await self._read_addresses(iface)
         link = await self._read_association(iface)
         on_expected_ap = self._on_expected_ap(link)
         peer = self.cfg.peer_addr
@@ -373,6 +462,12 @@ class HaLowLinkService:
         # Nothing is probed without an association (the bound probe cannot
         # cross a radio that is not associated) or without a peer address.
         probe = await self._probe_peer(iface, peer) if link.associated and peer else None
+        beyond_addr, beyond = None, None
+        if probe is not None and probe.reachable:
+            beyond_addr = await self._beyond_addr(iface)
+            if beyond_addr:
+                beyond = await self._probe_peer(iface, beyond_addr)
+        beyond_failures = self._count_beyond(link, probe, beyond)
 
         # The route is never part of the verdict: with a second uplink to the
         # same LAN the routing table prefers it on a healthy radio. The probe
@@ -422,24 +517,36 @@ class HaLowLinkService:
 
         self.status.consecutive_failures = failures
 
+        # Beside the count above, never in it: that one starts the ladder.
+        if observed is LinkState.UP and beyond_failures >= max(1, self.cfg.failure_threshold):
+            state = LinkState.DEGRADED
+            error = (
+                "the access point answers, nothing behind it does "
+                f"(no reply from {beyond_addr} in {beyond_failures} checks)"
+            )
+
         self._update(
             state,
             now=now,
             interface=iface,
+            addresses=addresses,
             link=link,
             on_expected_ap=on_expected_ap,
             peer_reachable=probe.reachable if probe else False,
             rtt_ms=probe.rtt_ms if probe else None,
             route_dev=route_dev,
+            beyond_addr=beyond_addr,
+            beyond_reachable=beyond.reachable if beyond and beyond.ran else None,
+            beyond_failures=beyond_failures,
             last_error=error,
         )
 
-        if state is LinkState.UP or (not measured and link.associated):
-            # A check with no fault ends the outage the ladder was working on:
-            # the link is up, or associated again where nothing more can be
-            # measured. Without the second case a host with no peer would never
-            # reset its attempts, and would stop restarting the supplicant for
-            # good after three separate outages.
+        if observed is LinkState.UP or (not measured and link.associated):
+            # A check with no fault of the station ends the outage the ladder was
+            # working on: the access point answers, or the station is associated
+            # again where nothing more can be measured. Without the second case a
+            # host with no peer would never reset its attempts, and would stop
+            # restarting the supplicant for good after three separate outages.
             self._recovery_attempts = 0
             self.status.reconnect_attempts = 0
         elif (
@@ -492,16 +599,21 @@ class HaLowLinkService:
         *,
         now: _dt.datetime,
         interface: str | None = None,
+        addresses: list[str] | None = None,
         link: _Association = _NOT_ASSOCIATED,
         on_expected_ap: bool | None = None,
         peer_reachable: bool = False,
         rtt_ms: float | None = None,
         route_dev: str | None = None,
+        beyond_addr: str | None = None,
+        beyond_reachable: bool | None = None,
+        beyond_failures: int = 0,
         last_error: str | None = None,
     ) -> None:
         previous = self.status.state
         self.status.state = state
         self.status.interface = interface if interface is not None else self.status.interface
+        self.status.addresses = addresses or []
         self.status.associated = link.associated
         self.status.ssid = link.ssid
         self.status.bssid = link.bssid
@@ -511,19 +623,24 @@ class HaLowLinkService:
         self.status.rtt_ms = rtt_ms
         self.status.peer_addr = self.cfg.peer_addr
         self.status.route_dev = route_dev
+        self.status.beyond_addr = beyond_addr
+        self.status.beyond_reachable = beyond_reachable
+        self.status.beyond_failures = beyond_failures
         self.status.last_error = last_error
         self.status.last_checked = now
         self.status.recovery_mode = "actuate" if self.cfg.enable_recovery else "observe"
         if previous != state:
             self.status.last_change = now
             logger.info(
-                "HaLow link %s -> %s (interface=%s associated=%s ssid=%s peer_reachable=%s)",
+                "HaLow link %s -> %s (interface=%s associated=%s ssid=%s peer_reachable=%s "
+                "beyond_reachable=%s)",
                 previous,
                 state,
                 self.status.interface,
                 link.associated,
                 link.ssid,
                 peer_reachable,
+                beyond_reachable,
             )
 
     # ------------------------------- probing -------------------------------
@@ -563,6 +680,13 @@ class HaLowLinkService:
             ssid=ssid.group(1) if ssid else None,
         )
 
+    async def _read_addresses(self, iface: str) -> list[str]:
+        """The IPv4 addresses on the interface; empty when they cannot be read."""
+        rc, out = await self._exec(
+            ["ip", "-4", "-o", "addr", "show", "dev", iface], self.cfg.probe_timeout_s
+        )
+        return [match.group(1) for match in _ADDR_RE.finditer(out)] if rc == 0 else []
+
     def _on_expected_ap(self, link: _Association) -> bool | None:
         """Whether the station is on the expected SSID; None when none is expected."""
         if self.cfg.expected_ssid is None:
@@ -587,8 +711,37 @@ class HaLowLinkService:
         match = _ROUTE_DEV_RE.search(out)
         return match.group(1) if match else None
 
+    async def _beyond_addr(self, iface: str) -> str | None:
+        """What to ask behind the access point; None when nothing there is known.
+
+        The default route of the HaLow interface itself, as
+        ``scripts/halow_wifi_failover.sh`` reads it: the best default route of
+        the host may be the Wi-Fi's. A gateway that is the access point is not
+        behind it.
+        """
+        beyond = self.cfg.beyond_addr
+        if beyond is None:
+            rc, out = await self._exec(
+                ["ip", "-4", "route", "show", "table", "main", "default", "dev", iface],
+                self.cfg.probe_timeout_s,
+            )
+            gateway = _GATEWAY_RE.search(out) if rc == 0 else None
+            beyond = gateway.group(1) if gateway else None
+        return beyond if beyond != self.cfg.peer_addr else None
+
+    def _count_beyond(self, link: _Association, probe: _Probe | None, beyond: _Probe | None) -> int:
+        """Checks in a row in which the access point answered and nothing behind it did.
+
+        A round in which the access point itself was silent says nothing about what lies
+        behind it, so it neither counts nor clears the count; a lost association does.
+        """
+        if beyond is not None and beyond.ran:
+            return 0 if beyond.reachable else self.status.beyond_failures + 1
+        silent = link.associated and probe is not None and not probe.reachable
+        return self.status.beyond_failures if silent else 0
+
     async def _probe_peer(self, iface: str, peer: str) -> _Probe:
-        """Probe the peer over the HaLow interface and measure the round trip.
+        """Probe an address over the HaLow interface and measure the round trip.
 
         ``ping -I <iface>`` binds the socket to the radio's interface, so the
         echo leaves through the radio whatever the routing table prefers, and
@@ -853,4 +1006,6 @@ __all__ = [
     "LinkState",
     "HALOW_DRIVER_TAGS",
     "PEER_NOT_CONFIGURED",
+    "SUPPLICANT_PATH",
+    "ssid_from_supplicant",
 ]

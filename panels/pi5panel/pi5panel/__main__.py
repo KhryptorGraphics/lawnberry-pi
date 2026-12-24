@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--rtk-env", default="/etc/default/rtk-ntrip")
     serve.add_argument("--nmea-host", default="127.0.0.1")
     serve.add_argument("--nmea-port", type=int, default=5015)
-    serve.add_argument("--base-address", default="192.168.1.61", help="own RTK base station")
+    serve.add_argument("--base-address", default="192.168.1.16", help="own RTK base station")
     serve.add_argument("--base-port", type=int, default=5017)
     serve.set_defaults(run=_serve)
 

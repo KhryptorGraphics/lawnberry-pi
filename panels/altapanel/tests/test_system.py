@@ -16,7 +16,7 @@ class BrokenRunner(FakeRunner):
 class NetworkParseTest(unittest.TestCase):
     def test_iw_link(self):
         link = parse_iw_link(IW_LINK)
-        self.assertEqual(link, {"connected": True, "bssid": "ca:c5:99:0c:20:d1", "ssid": "Binky <b>",
+        self.assertEqual(link, {"connected": True, "bssid": "02:00:00:00:00:11", "ssid": "Binky <b>",
                                 "freq_mhz": 2422.0, "signal_dbm": -41, "rx_bitrate": "65.0 MBit/s MCS 7",
                                 "tx_bitrate": "72.2 MBit/s MCS 7 short GI"})
         self.assertFalse(parse_iw_link("Not connected.\n")["connected"])

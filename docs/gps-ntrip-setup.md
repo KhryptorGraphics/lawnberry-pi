@@ -1132,7 +1132,7 @@ process may hold `/dev/ttyAMA0`:
 
 | Unit | Does |
 |---|---|
-| `rtk-gps-bridge.service` | the only owner of `/dev/ttyAMA0`. `str2str` serves the receiver's NMEA on TCP 5015 and relays anything arriving on TCP 5016 (localhost only) back to the receiver (`-b 2`) |
+| `rtk-gps-bridge.service` | the only owner of `/dev/ttyAMA0`. `str2str` serves the receiver's NMEA on TCP 5015 and relays anything arriving on TCP 5016 back to the receiver (`-b 2`). Only this machine may connect to the two ports (`IPAddressAllow=localhost` in the unit; `str2str` itself listens on every address) |
 | `rtk-corrections.service` | `str2str` pulls RTCM from the NTRIP caster in `/etc/default/rtk-ntrip` and sends it to TCP 5016 |
 | `gpsd.service` | reads `tcp://127.0.0.1:5015` |
 
@@ -1144,8 +1144,8 @@ port.
 Before this, the corrections service and the backend each opened the UART as well. A second reader
 on a serial port takes bytes from the first: about half of the NMEA lines failed their checksum and
 the backend's fix flapped between RTK fixed and nothing. Measured on the bench after the change:
-99 % of lines valid, GGA quality 4 (RTK fixed), correction age 1 to 2 s, caster mountpoint 73 km
-away. Not driven in the field.
+99 % of lines valid, GGA quality 4 (RTK fixed), correction age 1 to 2 s, on a far-off caster
+mountpoint. Not driven in the field.
 
 Do not set `NTRIP_*` for the backend on this Pi: its forwarder would open the UART again.
 The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-units` on the Pi.
@@ -1153,8 +1153,8 @@ The originals of both unit files are in `/apps/lawnberry-backups/2026-11-22-rtk-
 **2026-12-04:** the three files above, `/etc/default/gpsd` and the backend drop-in are now kept in
 the repository, as deployed, in `systemd/rtk-rover/` (its README says where each goes;
 `rtk-ntrip.example` has the login and the rover position left empty). The mountpoint moved from
-`deepsouth` (194 km away) to `WardFontaine`, the nearest public RTK2go base (8.1 km baseline by
-its own message 1006); the measured fix quality is in `plan/2026-12-04-completion/RESULTS.md`.
+`deepsouth` (too far away for a fix) to `WardFontaine`, the nearest public RTK2go base (a baseline
+under 10 km by its own message 1006); the measured fix quality is in `plan/2026-12-04-completion/RESULTS.md`.
 The GGA uplink now goes out every 60 s instead of 10 s: str2str counts its own GGA writes as
 activity, so with a GGA every 10 s its 30 s timeout never fired and a caster that went silent
 left the rover without corrections (15 minutes at 0 bps the same day, until a restart).

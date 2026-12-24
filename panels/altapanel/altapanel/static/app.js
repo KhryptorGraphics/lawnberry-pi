@@ -326,6 +326,7 @@ function probeCell(probe) {
   if (!probe) return h("span", { class: "muted", text: "…" });
   const via = probe.interface ? h("span", { class: "muted", text: ` via ${probe.interface}` }) : null;
   if (probe.self) return h("span", null, badge(probe.ok ? "this machine" : "down", probe.ok ? "ok" : "error"), via, probe.error ? ` ${probe.error}` : "");
+  if (probe.ok === null) return h("span", null, badge("not known"), " ", h("span", { class: "muted", text: probe.error || "" }));
   if (!probe.ok) return h("span", null, badge(probe.error && probe.error.startsWith("down") ? "down" : "unreachable", "error"), via, " ",
     h("span", { class: "muted", text: probe.error || "" }));
   return h("span", null, badge(`${probe.rtt_ms === null ? "?" : probe.rtt_ms.toFixed(1)} ms`, probe.loss_pct ? "warn" : "ok"), via,
@@ -340,7 +341,7 @@ function devicesCard(devices) {
         m.self ? h("span", { class: "muted", text: "this panel" })
           : h("a", { href: m.panel, target: "_blank", rel: "noopener", text: m.panel.replace(/^http:\/\//, "").replace(/\/$/, "") })),
       h("div", null, h("div", { class: "label", text: "LAN" }), h("code", { text: m.lan + (m.lan_alt ? ` / ${m.lan_alt}` : "") }), " ", probeCell(m.lan_probe)),
-      h("div", null, h("div", { class: "label", text: "HaLow" }), h("code", { text: m.halow }), " ", probeCell(m.halow_probe))))),
+      h("div", null, h("div", { class: "label", text: "HaLow" }), h("code", { text: m.halow || "" }), " ", probeCell(m.halow_probe))))),
     h("p", { class: "help", text: `${when} Latency is the average of 3 pings. Every ping is bound to its interface (ping -I): LAN pings ` +
       "to eth0, else the Wi-Fi dongle; HaLow pings to halow0. A link that is down is reported down and not pinged, so one link " +
       "never stands in for another." }),
@@ -601,11 +602,13 @@ RENDERERS.halow = () => {
   setMsg(u.statusNote, s && s.stale ? `The watchdog has not updated its state for ${fmtDuration(s.age_s)}; the values below may be out of date.` :
     !d.interface_present ? `The ${d.interface} interface does not exist right now.` : "", s && s.stale ? "error" : "");
   const yes = (v) => (v === true ? "yes" : v === false ? "no" : "unknown");
+  const net = d.settings || {};
+  const spare = s && s.ssid && s.ssid === net.fallback_ssid && s.ssid !== net.ssid;
   setIfChanged(u.statusFacts, s ? [s, Math.floor((s.duration_s || 0) / 10), d.interface_present] : null, () => [s ? facts([
     ["Interface", `${s.interface || d.interface}${d.interface_present ? "" : " (absent)"}`],
     ["Driver loaded", yes(s.driver_loaded)],
     ["Associated", yes(s.associated)],
-    ["SSID", s.ssid],
+    ["SSID", spare ? `${s.ssid} (fallback while ${net.ssid} is off the air)` : s.ssid],
     ["Access point", s.bssid],
     ["Signal (watchdog)", s.signal_dbm === null ? "" : `${s.signal_dbm} dBm`],
     ["Frequency", s.freq_mhz === null ? "" : `${s.freq_mhz} MHz`],

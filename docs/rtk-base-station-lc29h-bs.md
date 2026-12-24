@@ -171,32 +171,31 @@ an outside source (survey data, satellite imagery).
 ## 5. Corrections to the mower
 
 - The DA rover accepts 1005/1006 and MSM4/MSM5/MSM7 [APP ch. 3.1]. Send it the base
-  stream unmodified.
+  stream unmodified. The base emits 1005 (station ARP) and MSM7 1077/1087/1097/1117/1127
+  for GPS/GLONASS/Galileo/QZSS/BeiDou, plus ephemeris 1019/1020/1042/1046; there is no
+  1006, and 1005 alone carries the ARP the rover needs.
 - Base-to-rover distance: Quectel says no more than 15 km [APP]; Waveshare says under
   50 km [WIKI]. A yard is far inside either.
-- Transport from the Orange Pi to the mower (NTRIP caster, TCP, or the HaLow link) is a
-  project decision and is not covered by the vendor documents. The chosen transport is raw
-  RTCM3 on `tcp://<base>:5017` from this Orange Pi 4 Pro; the rover is the Raspberry Pi 5, which
-  reaches the base over the LAN and HaLow link. The backend's read-only
-  `GET /api/v2/rtk/base` (fed by `RTK_BASE_ADDR`/`RTK_BASE_PORT`) reports whether that stream
-  answers and which RTCM3 message types it carries.
-- `systemd/rtk-base/rtk-base.service` is **disabled and inactive intentionally** because
-  the fixed coordinate is unconfirmed and the antenna moved during the survey. Its
-  fixed-position record remains invalidated; do not restart it until a final-mount
-  survey or independent ARP survey supplies a valid coordinate. The unit forwards raw
-  TCP 5017, not a public caster. `systemd/rtk-base/lan.nft` allows loopback only and
-  drops other TCP 5017 input. Add a scoped `br-halow` allow for the measured `BASE_IP`
-  and `192.168.1.0/24` only after wired bridge readiness and LAN capture are proven.
-- The existing external `deepsouth` RTK2GO feed remains the rover's correction source
-  at approximately 73 km. The current table showed no closer candidate; Baton Rouge
-  is about 169.5 km and Houston about 312 km. The external NTRIP client is connected
-  and receiving bytes, but the backend telemetry request timed out, so the rover's
-  current authoritative RTK quality is unknown. Do not infer a DGPS regression from
-  ad-hoc parsing of the mixed NMEA/RTCM stream. A closer independent CORS/VRS requires
-  separate validation.
+- Host: the base runs on the **Pi Zero 2 W**, not the Orange Pi 4 Pro. Transport is raw
+  RTCM3 on `tcp://<zero-lan-ip>:5017`; the rover is the Raspberry Pi 5 over the LAN/HaLow
+  link. The backend's read-only `GET /api/v2/rtk/base` (fed by `RTK_BASE_ADDR`/`RTK_BASE_PORT`)
+  reports whether that stream answers and which RTCM3 message types it carries.
+- `systemd/rtk-base/rtk-base.service` is **enabled and active** on the Zero. The fixed
+  position is locked and verified from the co-located LC29H(DA) rover's RTK-fixed solution
+  against WardFontaine, with the ellipsoidal height from the base's own SVIN survey
+  (coordinates root-only in `/var/lib/rtk-base/`, never in the repo). A 12 s capture
+  decoded 131/131 RTCM3 frames with 0 CRC errors. The receiver binds `/dev/ttyUSB0` (the
+  promoted record's serial path; the by-id symlink resolves to the same CP2102N).
+  `systemd/rtk-base/lan.nft` uses `add table inet lawnberry_rtk` + `flush table inet
+  lawnberry_rtk` because nft 1.0.6 (the Zero's version) rejects `destroy table inet …`;
+  netpanel's `render_nft` emits the same pattern. The table allows loopback and the
+  LAN/HaLow subnet (`192.168.1.0/24` on `br-ap`/`wlan0`) and drops other TCP 5017.
+- The rover cutover is pending: measured 2026-12-09 the Pi 5 rover has `RTK_SOURCE=ntrip`,
+  `RTK_BASE_ADDR` empty and GGA quality 4 on the external feed (WardFontaine). To cut over,
+  set `RTK_BASE_ADDR` to the Zero's LAN IP in `/etc/default/rtk-ntrip` and restart
+  `rtk-corrections`; revert if GGA quality 4 does not hold for 300 epochs within 20 min.
 - Validate captures with `scripts/validate_rtcm_capture.py` and `pyrtcm==1.2.1`
-  in an isolated environment. The Pi 5 correction cutover is deferred until the
-  reserved bridge address is measured; no base-IP placeholder is deployable.
+  in an isolated environment.
 
 ## 6. Acceptance test
 

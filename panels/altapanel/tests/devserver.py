@@ -25,6 +25,7 @@ import threading  # noqa: E402
 from fakes import FakeI2c, FakeRunner, FakeSenseHatBus  # noqa: E402
 from test_imu import detect_output  # noqa: E402
 from altapanel.auth import PasswordStore  # noqa: E402
+from altapanel.devices import Devices  # noqa: E402
 from altapanel.halow import Halow  # noqa: E402
 from altapanel.imu import Imu  # noqa: E402
 from altapanel.network import Network  # noqa: E402
@@ -63,12 +64,12 @@ def main() -> int:
                     handle.write("#!/bin/sh\n")
                 os.chmod(path(name), 0o755)
             with open(path("settings.json"), "w") as handle:
-                json.dump({"ssid": "orangepi4pro-halow0", "passphrase": "placeholder_passphrase", "country": "US",
+                json.dump({"ssid": "pizero-halow0", "passphrase": "placeholder_passphrase", "country": "US",
                            "dhcp": True, "route_metric": 700}, handle)
             now = int(time.time())
             with open(path("state.json"), "w") as handle:
                 json.dump({"interface": "halow0", "driver_loaded": True, "associated": True,
-                           "ssid": "orangepi4pro-halow0", "bssid": "0c:bf:74:12:34:56", "signal_dbm": -58,
+                           "ssid": "pizero-halow0", "bssid": "0c:bf:74:12:34:56", "signal_dbm": -58,
                            "freq_mhz": 916.0, "ipv4": "192.168.1.184/24", "gateway_reachable": True,
                            "since": now - 4000, "reconnects": 1, "driver_reloads": 0,
                            "last_event": "2026-12-07T01:30:00Z associated", "updated": 4102444800}, handle)
@@ -94,8 +95,10 @@ def main() -> int:
 
         threading.Thread(target=vibrate, daemon=True).start()
         sensehat.start()
+        network = Network(runner, path("sys"))
         server = create_server("127.0.0.1", args.port, state_dir=path("state"), runner=runner,
-                               network=Network(runner, path("sys")), services=services,
+                               network=network, services=services,
+                               devices=Devices(runner, network, ask=lambda host: ["192.168.1.245"]),
                                halow=Halow(runner, services, state_path=path("state.json"),
                                            settings_path=path("settings.json"), apply_command=path("apply"),
                                            wpa_cli=path("wpa_cli"), morse_cli=runner.MORSE_CLI, sys_root=path("sys")),

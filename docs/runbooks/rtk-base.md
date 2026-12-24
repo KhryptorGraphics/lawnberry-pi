@@ -1,8 +1,9 @@
 # The RTK base station: from survey to the rover on its own base
 
-**What it is.** The base is a Quectel LC29H(BS) on a CP2102N USB bridge of the Orange Pi 4 Pro
-(`192.168.1.61`), or on the header UART `/dev/ttyS0` of the Pi Zero 2 W (`192.168.1.16`, jumpers in
-position B, see "On the Pi Zero" below). Which one is the setting `RTK_BASE_RECEIVER`. `rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
+**What it is.** The base is a Quectel LC29H(BS) on the CP2102N USB bridge of the Pi Zero 2 W
+(`192.168.1.16`, `/dev/ttyUSB0`), which replaced the Orange Pi 4 Pro (`192.168.1.61`) on 2026-12-09.
+Its header UART would work too (see "On the Pi Zero" below); the setting `RTK_BASE_RECEIVER` says which.
+`rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
 is the Pi 5 (`192.168.1.60`): its `rtk-corrections.service` takes corrections from the NTRIP caster
 (today RTK2go `WardFontaine`) or, when `RTK_BASE_ADDR` is set, from that stream (owner ruling R30).
 The base refuses to start until its receiver holds a position that was surveyed, locked, read back
@@ -16,9 +17,9 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 
 | What | Where |
 |---|---|
-| Unit, tool, udev rule (Orange Pi) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears, and only when `receiver.env` names a `/dev/serial/by-id/` path (or is absent); with the receiver on `/dev/ttyS0` it does nothing. |
+| Unit, tool, udev rule (Pi Zero) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears, and only when `receiver.env` names a `/dev/serial/by-id/` path (or is absent); with the receiver on `/dev/ttyS0` it does nothing. |
 | The receiver's serial device | `/etc/rtk-base/receiver.env`: `RTK_BASE_RECEIVER=<absolute device path>` and `RTK_BASE_UART_HOLD_GPIO=<n>` (empty by default; see "On the Pi Zero"). `rtk-base.service` reads it (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input) and `rtk-base-configure` uses it as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer writes it once, with the CP2102N by-id path of the Orange Pi, and never replaces it; edit it for another board (`/dev/ttyS0` on the Zero). A fixed-position record is bound to the device it was made on, so changing the setting makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
-| What the base publishes | `/etc/rtk-base/str2str.env` and `/etc/rtk-base/lan.nft`. On the Orange Pi netpanel writes both from `/etc/rtk-base/stream.json` (its RTK base tab, which can also publish an NTRIP caster). The copies in the repository are the defaults for a base without netpanel; the installer never replaces a file that exists. |
+| What the base publishes | `/etc/rtk-base/str2str.env` and `/etc/rtk-base/lan.nft`. On the Pi Zero netpanel writes both from `/etc/rtk-base/stream.json` (its RTK base tab, which can also publish an NTRIP caster). The copies in the repository are the defaults for a base without netpanel; the installer never replaces a file that exists. |
 | Position records | `/var/lib/rtk-base/`: `survey-started.json`, `survey-status.json`, `accepted-position.json`, `fixed-verified`, `receiver-state.json`, `last-operation.json` |
 | Rover (Pi 5) | `/etc/systemd/system/rtk-corrections.service` and `/etc/default/rtk-ntrip` (`0600`), from `systemd/rtk-rover/` |
 
@@ -29,7 +30,7 @@ units and keeps an existing `/etc/default/rtk-ntrip`:
 
 ```bash
 git archive <tag> systemd scripts/validate_rtcm_capture.py \
-  | ssh kp@192.168.1.61 'mkdir -p ~/lawnberry-systemd && tar -x -C ~/lawnberry-systemd'
+  | ssh kp@192.168.1.16 'mkdir -p ~/lawnberry-systemd && tar -x -C ~/lawnberry-systemd'
 cd ~/lawnberry-systemd && sudo bash systemd/install_services.sh --role rtk-base --dry-run
 ```
 
@@ -41,7 +42,7 @@ PORT=$(sudo sed -n 's/^RTK_BASE_RECEIVER=//p' /etc/rtk-base/receiver.env)
 echo "$PORT"
 ```
 
-### On the Pi Zero (header UART, jumpers in position B)
+### On the Pi Zero (header UART, jumpers in position B): not used today, the receiver is on USB
 
 The Zero carries a Seeed WM1302 Pi HAT with its own L76K GPS wired to header pins 8/10, the same
 UART the LC29H(BS) HAT uses in position B. The L76K must be held in reset, GPIO25 (header pin 22)
@@ -72,7 +73,7 @@ present its first pre-start fails, with a message, unless `pinctrl get 25` reads
 writes nothing. A HaLow installer that also sets `gpio=25=op,dh` is harmless (a duplicate line) but
 is not the owner: the base must not depend on it.
 
-## Where are we? (read-only, on the Orange Pi)
+## Where are we? (read-only, on the Pi Zero)
 
 ```bash
 sudo python3 - <<'PY'
@@ -143,7 +144,7 @@ last `--survey-status` call (`captured_at`): the survey itself lives in the rece
 ## S1. Survey (12 h)
 
 First put the rover back on the caster if it is on the base (see Back out): this step stops the
-base. Then, on the Orange Pi:
+base. Then, on the Pi Zero:
 
 ```bash
 sudo rtk-base-configure --survey --duration 43200 --port "$PORT"
@@ -153,7 +154,7 @@ It stops the base if it is running, deletes `accepted-position.json` and `fixed-
 the survey setting to the receiver and prints `12-hour survey started; forwarding remains stopped`.
 The survey runs inside the receiver, so no process on the host has to run. The tool does not save
 the survey setting to the receiver's flash, so assume that cutting power to the receiver or the
-Orange Pi ends it (the receiver notes list this as unconfirmed). Do not move the antenna.
+Pi Zero ends it (the receiver notes list this as unconfirmed). Do not move the antenna.
 
 Poll every ten minutes (or press Refresh survey status in netpanel):
 
@@ -183,12 +184,12 @@ PY
 ```
 
 Pass: `fixed ECEF read back and saved; cold-boot verification still required`. The numbers are in
-the process list of the Orange Pi for the second the tool runs. `--lock-arp` is for a coordinate
+the process list of the Pi Zero for the second the tool runs. `--lock-arp` is for a coordinate
 surveyed independently of this receiver; it needs `--arp-source` naming that survey.
 
 ## S3. Cold cycle (owner action A3)
 
-Remove power from the Orange Pi, which also removes the USB power of the receiver (and the
+Remove power from the Pi Zero, which also removes the USB power of the receiver (and the
 receiver's own supply if it has one), wait at least 10 s, restore it. A warm reboot is not enough:
 the tool refuses while the Linux boot ID is the one recorded at the lock, and it takes your word
 that the receiver lost power too, which it cannot see. Say in the record that you did it.
@@ -213,7 +214,7 @@ in 60 s, and no ephemeris message in 90 s); a rover cannot get a fix from that. 
 not diagnosed. `GET /api/v2/rtk/base` and the dashboard card report valid frames and their message
 numbers, which an empty stream also has, so they cannot show it. Check the content:
 
-- netpanel's RTK base tab (`http://192.168.1.61:1337`) decodes the live stream: message types,
+- netpanel's RTK base tab (`http://192.168.1.16:1337`) decodes the live stream: message types,
   satellites per constellation and their carrier-to-noise values. A rover needs about five or more satellites in common with the base; GPS and at
   least one other constellation should show satellites and carrier-to-noise values.
 - The acceptance check of `docs/rtk-base-station-lc29h-bs.md` section 6 on a 60 s capture: 1005
@@ -235,7 +236,7 @@ An empty stream is not for the rover: look at the antenna (sky view, cable, conn
 
 ## S6. The path from the rover
 
-On the Orange Pi, a rule must accept the rover before the drop (netpanel writes one for the private
+On the Pi Zero, a rule must accept the rover before the drop (netpanel writes one for the private
 networks; the default file accepts `192.168.1.0/24` on `br-ap` and `wlan0`):
 
 ```bash
@@ -246,13 +247,13 @@ From the Pi 5, over the route the rover will use (the house LAN on the bench, Ha
 repeat S6 and S7 over HaLow before relying on it):
 
 ```bash
-ip route get 192.168.1.61
-timeout 5 bash -c '</dev/tcp/192.168.1.61/5017' && echo "5017 open"
+ip route get 192.168.1.16
+timeout 5 bash -c '</dev/tcp/192.168.1.16/5017' && echo "5017 open"
 ```
 
 ## S7. Cut the rover over (the 20-minute rule)
 
-Only after S5 shows satellites. On the Pi 5 set `RTK_BASE_ADDR=192.168.1.61` in
+Only after S5 shows satellites. On the Pi 5 set `RTK_BASE_ADDR=192.168.1.16` in
 `/etc/default/rtk-ntrip` (leave `RTK_BASE_PORT` empty for 5017; keep the `NTRIP_*` lines, they are
 the way back), then:
 
@@ -274,6 +275,68 @@ not restart it on the shed Pi without physical access: it also stops the camera,
 a backend stop was followed by the HaLow radio going dark until a power cycle
 (`docs/autonomy-toolchain-matrix.md`).
 
+## After a power cut
+
+The base starts by itself, but the receiver may not answer at first: on 2026-12-22 the Pi Zero's ignored
+every check up to 86 s after the start and answered at once a quarter of an hour later. Why is not known;
+restarting ModemManager, which probes the port at every start, does not cause it. `rtk-base.service`
+therefore tries every half minute for about an hour (until then it gave up after 96 s and stayed down).
+`systemctl status rtk-base` says `activating (auto-restart)` meanwhile. After an hour, or to skip the wait:
+`sudo systemctl reset-failed rtk-base && sudo systemctl start rtk-base`, or *Start* on the panel.
+
+## When the base is away
+
+The rover goes on with the public station. On the Pi 5's panel (port 1337, *GPS / RTK*) switch to
+the RTK2go profile, or empty `RTK_BASE_ADDR` and `RTK_BASE_PORT` in `/etc/default/rtk-ntrip` and
+restart `rtk-corrections`: the `NTRIP_*` keys of the last public source stay in that file. The base's
+position was verified against the same station (`WardFontaine`), so the map stays where it is.
+Heights may differ: the base's height is from its own survey.
+
+Back: switch to *Own base station* on the panel once the base answers. The 20-minute rule of S7
+applies, so the receiver needs a clear sky. Only if the antenna stands exactly where it was; otherwise
+see "When the base moves".
+
+Done by hand on 2026-12-22, the Pi Zero being away; the file before it is
+`/etc/default/rtk-ntrip.bak-20261222-own-base`.
+
+## When the base moves
+
+The base cannot notice that it was moved. At a new place it starts by itself, passes every check and sends
+the position that was locked at the old one; S5 and the 20-minute rule of S7 pass as well. A rover on it is
+off by the distance moved, and with it the boundary. So after any move of the antenna,
+however small, it needs a new position, and the map stays valid only when that comes from the rover: its
+antenna beside the base's, RTK fixed on the public station the map belongs to. `scripts/rtk_base_from_rover.py`
+does that. Only the height comes from the base's own survey, which is good to metres only (6.1 m off to the side
+after 20 minutes on 2026-12-08).
+
+1. The rover is on the public station (see Back out) and RTK fixed. Fix the base's antenna for good, plug it in and
+   start its survey. This stops the base and deletes the old position:
+
+   ```bash
+   ssh kp@192.168.1.16 sudo rtk-base-configure --survey --duration 1200
+   ```
+
+2. Put the rover's antenna beside the base's, so that neither moves or covers the other. If their middles are some
+   centimetres apart, note how far the base's lies north and east of the rover's.
+3. After 20 minutes, on the Thor, in the repository:
+
+   ```bash
+   python3 scripts/rtk_base_from_rover.py --lock                       # antennas touching
+   python3 scripts/rtk_base_from_rover.py --lock --offset-cm 0 12 0    # base's antenna 12 cm east of the rover's
+   ```
+
+   It asks for the base's password once, averages 5 good minutes of the rover, compares them with the survey and
+   locks the position with `--lock-arp`. Without `--lock` it does all but the lock and changes nothing.
+4. It prints the rest: S3 (the power cut), S4 and S7. Look at S5 and S6 before S7.
+
+It refuses, and says what to do, when the rover is not fixed (three minutes without any fix, or no 5 good minutes
+within 15), when its antenna moves, when its corrections come from anywhere but the public station, when the base's
+survey is older than its last locked position, not finished or more than 15 m from the rover. The position is never
+shown; it goes to the base through standard input, and is in the base's process list for the half minute of the lock.
+
+Open since 2026-12-23: the Pi Zero's base moves for good into a printed box at a new place. Its antenna is
+unplugged until then, and the position locked on 2026-12-08 must not be used any more.
+
 ## Back out
 
 - **Rover back on the caster** (at any time, and the revert of S7 when the rule is not met in 20
@@ -290,7 +353,7 @@ a backend stop was followed by the HaLow radio going dark until a power cycle
 | Message | Meaning |
 |---|---|
 | `candidate promotion requires --attest-receiver-cold-cycle ...` | a locked position is waiting for S3 and S4's flag |
-| `cold boot has not occurred since the position was locked` | the Orange Pi has not rebooted since the lock: do S3 |
+| `cold boot has not occurred since the position was locked` | the Pi Zero has not rebooted since the lock: do S3 |
 | `no fixed-position record or accepted candidate` | nothing locked (a new survey deletes both): S1 to S3 |
 | `fixed-position record does not match selected serial path` | the wrong `--port`, or `RTK_BASE_RECEIVER` no longer names the device the position was locked on |
 | `GPIO25 is not output-high ...` (first pre-start), `no checksummed LC29HBS firmware response` on the header UART, or 9600 baud NMEA there | the carrier's L76K GPS is not held in reset and is talking on the receiver's pins: check `pinctrl get 25` reads output-high (`op -- -- | hi`), that `/boot/firmware/config.txt` holds the `lawnberry rtk base` block, and reboot after adding it. The base fails its start check and serves nothing until the receiver answers |
