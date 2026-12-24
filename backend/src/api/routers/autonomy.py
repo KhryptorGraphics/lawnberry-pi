@@ -41,7 +41,8 @@ async def navigation_resume() -> dict[str, Any]:
 
 @router.post("/navigation/return", dependencies=[Depends(require_operator_auth)])
 async def navigation_return() -> dict[str, Any]:
-    """Navigate back to the home/dock position."""
+    """Drive to the Home saved on the map, blade off. ``GET /navigation/status`` follows it
+    (``return_home``); ``POST /navigation/stop`` ends it."""
     return await get_autonomy_service().return_to_base()
 
 

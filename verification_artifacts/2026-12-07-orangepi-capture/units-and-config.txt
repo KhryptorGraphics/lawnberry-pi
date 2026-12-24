@@ -24,7 +24,7 @@ network:
     NM-6fca2cf7-b7fd-4e2d-90e9-c66b2f5999c6:
       renderer: NetworkManager
       match:
-        macaddress: "14:D9:2D:0B:D6:85"
+        macaddress: "02:00:00:00:00:36"
       addresses:
       - "192.168.1.61/24"
       nameservers:

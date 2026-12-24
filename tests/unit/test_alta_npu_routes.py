@@ -6,6 +6,7 @@ directory; the Alta NPU entry from a running detection receiver fed over loopbac
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import tempfile
@@ -79,16 +80,19 @@ def _publish_sim_frame(service: CameraStreamService) -> None:
     )
 
 
-async def test_npu_frame_is_a_stretched_square_jpeg_with_its_fetch_time(camera_service):
-    _publish_sim_frame(camera_service)
+async def test_npu_frame_is_a_stretched_square_jpeg_with_its_capture_time(camera_service):
     before = monotonic_ms()
+    _publish_sim_frame(camera_service)
+    captured = monotonic_ms()
+    await asyncio.sleep(0.05)
     response = await _get("/api/v2/camera/npu-frame")
-    after = monotonic_ms()
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
     assert response.headers["cache-control"] == "no-store"
-    assert before <= int(response.headers["x-frame-mono-ms"]) <= after
+    # The stamp is the picture's, not the request's: the Alta's result is aged from capture.
+    assert before <= int(response.headers["x-frame-mono-ms"]) <= captured
+    assert float(response.headers["x-frame-age-s"]) >= 0.05
     image = Image.open(io.BytesIO(response.content))
     assert (image.format, image.size) == ("JPEG", (320, 320))
     # Stretched, not letterboxed: the 16:9 card fills the square, so row 30 is still the card's
@@ -187,7 +191,7 @@ async def test_detectors_lists_the_hailo_and_the_alta_npu(camera_service, alta_r
     response = await _get("/api/v2/ai/detectors", client=STRANGER)
 
     assert response.status_code == 200
-    hailo, alta = response.json()["detectors"]
+    hailo, alta, thor = response.json()["detectors"]
     # The camera service's detector (services/hailo_detections.py): a fresh service has not
     # loaded it and has not analysed a frame, and the entry says both.
     assert hailo == {
@@ -197,20 +201,30 @@ async def test_detectors_lists_the_hailo_and_the_alta_npu(camera_service, alta_r
         "model": None,
         "hardware_available": False,
         "error": None,
+        "detector": {"state": "down", "age_s": None},
         "frame": None,
         "detections": [],
         "detections_error": "No analysed frame yet",
     }
     assert alta["id"] == "alta_npu" and alta["online"] is True and alta["delegate"] == "npu"
-    assert alta["detections"] == [{"class_id": 0, "score": 91, "box": [0.0, 0.0, 1.0, 0.50001]}]
+    # ``datagram`` sends what a detector that does not name its list sends: the id alone.
+    assert alta["detections"] == [
+        {"class_id": 0, "class": None, "score": 91, "box": [0.0, 0.0, 1.0, 0.50001]}
+    ]
     assert (alta["accepted"], alta["rejected"]) == (1, 0)
     assert alta.keys() == alta_receiver[0].status().keys()
+    # The Thor's stereo layer (services/thor_stereo_service.py): no key and no result in this
+    # rig, so it is offline with its own reason, and the vision guard never speaks.
+    assert thor["id"] == "thor_stereo" and thor["online"] is False
+    # No lifespan here, so no guard is installed: the key is present and null.
+    assert "guard" in thor and thor["guard"] is None
+    assert "depth_grid" not in thor
 
 
 async def test_detectors_says_why_each_is_offline(no_camera):
     response = await _get("/api/v2/ai/detectors")
 
-    hailo, alta = response.json()["detectors"]
+    hailo, alta, thor = response.json()["detectors"]
     assert hailo == {
         "id": "hailo",
         "online": False,
@@ -218,8 +232,10 @@ async def test_detectors_says_why_each_is_offline(no_camera):
         "model": None,
         "hardware_available": False,
         "error": camera_ipc_client.UNAVAILABLE_DETAIL,
+        "detector": {"state": "down", "age_s": None},
         "frame": None,
         "detections": [],
     }
     assert alta["online"] is False and alta["detections"] == []
     assert alta["detail"] == "SIM_MODE: the link to the Alta NPU is not opened in simulation."
+    assert thor["id"] == "thor_stereo" and thor["online"] is False

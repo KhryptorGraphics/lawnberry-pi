@@ -3,9 +3,10 @@
 - ``GET  /coverage/patterns`` the patterns the planner module really has (its registry).
 - ``POST /coverage/preview``  the path the serpentine planner would produce for the saved map.
 
-The mission pipeline (``nav.zone_coverage.waypoints_from_map_config``) uses only the serpentine
-scanline planner with spacing = 0.6 x (1 - overlap) at angle 0. ``matches_mission_path`` is true
-only when the preview used exactly those parameters.
+A mission (``nav.zone_coverage.mission_plan``) uses the same planner at angle 0 with the row
+distance of ``MowerOutline.pass_spacing_m``. ``matches_mission_path`` is true only when the
+preview used exactly those; a plan a mission would be refused for is refused here with the same
+sentence. ``share_percent`` is what of the mowable area (R27) the plan cuts.
 """
 
 from __future__ import annotations
@@ -18,11 +19,15 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from ...core.off_loop import Lane, bulk
 from ...nav import coverage_planner as cp
 from ...nav import zone_coverage as zc
 from ...nav.geoutils import haversine_m
+from ...nav.mower_outline import MowerOutline
 
 router = APIRouter()
+
+_PLANS = Lane("coverage-plan")  # seconds of geometry; the other pages do not wait for it
 
 MAX_PREVIEW_POINTS = 5000
 _MIN_AREA_M2 = 1.0
@@ -63,7 +68,8 @@ def _num(body: dict[str, Any], key: str, lo: float, hi: float, default: float | 
 
 
 @router.get("/coverage/patterns")
-async def get_patterns() -> dict[str, Any]:
+@bulk.route
+def get_patterns() -> dict[str, Any]:
     patterns = []
     for pid, entry in cp.PATTERN_REGISTRY.items():
         available, reason = cp.pattern_availability(pid)
@@ -73,7 +79,7 @@ async def get_patterns() -> dict[str, Any]:
             "available": available,
             "used_by_missions": entry["used_by_missions"],
             "previewable": entry["previewable"],
-            "parameters": [dict(p) for p in entry["parameters"]],
+            "parameters": cp.pattern_parameters(pid),
         }
         if reason:
             row["reason"] = reason
@@ -101,44 +107,19 @@ _KNOWN_KEYS = {
 }
 
 
-def _read_map() -> tuple[list[dict], list[list[cp.LatLng]]]:
-    """(boundary zones as {zone_id, ring}, exclusion rings). Refuses what it cannot fully read."""
-    path = zc._config_path()
-    if not path.exists():
-        raise PreviewError("no_boundary", None, "No map is saved, so there is no boundary to plan.")
+def _read_map() -> list[zc.MapZone]:
+    """The zones of the saved map. Refuses what it cannot fully read, or a map with no boundary."""
     try:
-        config = json.loads(path.read_text())
-        if not isinstance(config, dict):
-            raise ValueError("the map file is not a JSON object")
-    except (OSError, ValueError) as exc:
-        raise PreviewError("unreadable_map", None, f"The saved map cannot be read: {exc}") from exc
-    for legacy in ("boundaries", "exclusion_zones"):
-        if config.get(legacy):
-            raise PreviewError(
-                "legacy_map_sections",
-                None,
-                f"The saved map has geometry under '{legacy}', which the planner does not read.",
-            )
-    boundaries: list[dict] = []
-    exclusions: list[list[cp.LatLng]] = []
-    for zone in config.get("zones") or []:
-        kind = zone.get("zone_type")
-        if kind not in ("boundary", "exclusion"):
-            continue
-        ring = zc._ring_latlng(zone)
-        if len(ring) < 3:
-            raise PreviewError(
-                "unreadable_map",
-                None,
-                f"The {kind} zone {zone.get('zone_id')!r} has no usable polygon.",
-            )
-        if kind == "boundary":
-            boundaries.append({"zone_id": zone.get("zone_id"), "ring": ring})
-        else:
-            exclusions.append(ring)
-    if not boundaries:
-        raise PreviewError("no_boundary", None, "The saved map has no boundary zone to plan.")
-    return boundaries, exclusions
+        zones = zc.load_zones()
+    except zc.LegacyMapError as exc:
+        raise PreviewError("legacy_map_sections", None, f"The preview cannot run: {exc}.") from exc
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise PreviewError("unreadable_map", None, f"The saved map cannot be read: {exc}.") from exc
+    if not any(z.kind == "boundary" for z in zones):
+        raise PreviewError(
+            "no_boundary", None, "No boundary is saved on the map, so there is nothing to plan."
+        )
+    return zones
 
 
 def _parameters(body: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -147,13 +128,14 @@ def _parameters(body: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     overlap_in = _num(body, "overlap", spec["overlap"]["min"], spec["overlap"]["max"], None)
     spacing_in = _num(body, "spacing_m", spec["spacing_m"]["min"], spec["spacing_m"]["max"], None)
     angle = _num(body, "angle_deg", -180.0, 180.0, 0.0)
-    swath = _num(body, "swath_m", *_SWATH, zc.BASE_SWATH_M)
+    outline = MowerOutline.load()
+    swath = _num(body, "swath_m", *_SWATH, outline.cutting_width_m)
     speed = _num(body, "ground_speed_ms", *_SPEED, 0.8)
     if spacing_in is not None:
         spacing, source, overlap = spacing_in, "explicit", None
     else:
-        overlap = cp.DEFAULT_OVERLAP if overlap_in is None else overlap_in
-        spacing = max(swath * (1.0 - overlap), 0.1)  # the same formula zone_coverage uses
+        overlap = outline.overlap if overlap_in is None else overlap_in
+        spacing = max(swath * (1.0 - overlap), 0.1)  # as MowerOutline.pass_spacing_m
         source = "swath_m x (1 - overlap)"
     return {
         "spacing_m": round(spacing, 6),
@@ -197,106 +179,83 @@ def _check_body(body: Any) -> dict[str, Any]:
 def _plan(body: dict[str, Any]) -> dict[str, Any]:
     body = _check_body(body)
     params, overlap_ignored = _parameters(body)
-    boundaries, exclusions = _read_map()
+    zones = _read_map()
     zone_id = body.get("zone_id")
-    if zone_id is not None:
-        chosen = [z for z in boundaries if z["zone_id"] == zone_id]
-        if not chosen:
-            raise PreviewError(
-                "zone_not_found", "zone_id", f"No boundary zone has the id {zone_id!r}."
-            )
-    else:
-        chosen = boundaries
-
-    notes: list[str] = []
-    path: list[cp.LatLng] = []
-    rows = 0
-    length_m = 0.0
-    area_m2 = 0.0
-    used_ids: list[str] = []
-    skipped: list[tuple[str, str]] = []  # (code, message)
-    for zone in chosen:
-        ring = zone["ring"]
-        gross = cp.polygon_area_m2(ring)
-        if gross < _MIN_AREA_M2:
-            skipped.append(("zone_too_small", f"Zone {zone['zone_id']!r} is under 1 m2."))
-            continue
-        inside = []
-        for hole in exclusions:
-            any_in, all_in = cp.ring_touches(hole, ring)
-            covers = cp.ring_touches(ring, hole)[0]  # the exclusion swallows a corner of the zone
-            if any_in or covers:
-                inside.append(hole)
-                if not all_in:
-                    notes.append(
-                        f"An exclusion crosses the boundary of zone {zone['zone_id']!r}; it is "
-                        "subtracted in full, so the area may be under-stated."
-                    )
-        zone_path, zone_rows, zone_len = cp.plan_coverage(
-            ring,
-            exclusion_polys=exclusions or None,
+    if zone_id is not None and not any(
+        z.zone_id == zone_id and z.kind != "exclusion" for z in zones
+    ):
+        raise PreviewError(
+            "zone_not_found", "zone_id", f"No boundary or mowing zone has the id {zone_id!r}."
+        )
+    field = "zone_id" if zone_id else None
+    exclusions = [z.ring for z in zones if z.kind == "exclusion"]
+    try:
+        chosen = zc.choose_zones(zones, [zone_id] if zone_id else None)
+        area_m2 = 0.0
+        for zone in chosen:
+            gross = cp.polygon_area_m2(zone.ring)
+            if gross < _MIN_AREA_M2:
+                raise PreviewError("zone_too_small", field, f"Zone {zone.name!r} is under 1 m2.")
+            inside = [
+                hole
+                for hole in exclusions
+                if cp.ring_touches(hole, zone.ring)[0] or cp.ring_touches(zone.ring, hole)[0]
+            ]
+            area_m2 += max(gross - sum(cp.polygon_area_m2(h) for h in inside), 0.0)
+        plan = cp.plan_zones(
+            [(z.name, z.ring) for z in chosen],
+            exclusions,
             spacing_m=params["spacing_m"],
             angle_deg=params["angle_deg"],
+            yard=[z.ring for z in zones if z.kind == "boundary"],
         )
-        if len(zone_path) < 2:
-            code = "no_path" if inside else "zone_too_small"
-            skipped.append((code, f"The planner found no pass inside zone {zone['zone_id']!r}."))
-            continue
-        if zone_rows >= cp.MAX_ROWS:
-            notes.append(
-                f"Zone {zone['zone_id']!r} reached the planner's {cp.MAX_ROWS}-row limit, so the "
-                "far side of the zone is not planned."
-            )
-        path.extend(zone_path)
-        rows += zone_rows
-        length_m += zone_len
-        area_m2 += max(gross - sum(cp.polygon_area_m2(h) for h in inside), 0.0)
-        used_ids.append(zone["zone_id"])
-    if not path:
-        code, message = skipped[0] if skipped else ("no_path", "The planner produced no path.")
-        if any(c == "no_path" for c, _ in skipped):
-            code, message = next((c, m) for c, m in skipped if c == "no_path")
-        raise PreviewError(code, "zone_id" if zone_id else None, message)
-    for _, message in skipped:
-        notes.append(f"Skipped: {message}")
+    except cp.CoverageError as exc:
+        raise PreviewError("no_path", field, str(exc)) from exc
+    path = [(p.lat, p.lng) for p in plan.points]
 
+    notes: list[str] = []
     travel = sum(haversine_m(*a, *b) for a, b in zip(path, path[1:], strict=False))
     total = len(path)
     truncated = total > MAX_PREVIEW_POINTS
     matches = (
         params["angle_deg"] == 0.0
-        and abs(params["spacing_m"] - max(zc.BASE_SWATH_M * (1.0 - cp.DEFAULT_OVERLAP), 0.1)) < 1e-9
+        and abs(params["spacing_m"] - MowerOutline.load().pass_spacing_m) < 1e-6
         and total <= zc.MAX_WAYPOINTS
     )
-    if not matches and total > zc.MAX_WAYPOINTS:
+    if total > zc.MAX_WAYPOINTS:
         notes.append(
-            f"A mission stops at {zc.MAX_WAYPOINTS} waypoints; this plan has {total}, so a "
-            "mission would cover only the first part of it."
+            f"A mission holds {zc.MAX_WAYPOINTS} waypoints and this plan has {total}: a mission "
+            "of it would be refused. Draw smaller mowing zones and mow them one after the other."
         )
     if overlap_ignored:
         notes.append("overlap was ignored because spacing_m was given.")
     notes.append(
-        "Exclusions are subtracted as whole polygons: an exclusion counts in full when any "
-        "corner lies inside the boundary."
+        "The area subtracts an exclusion as a whole polygon when any corner of it lies inside "
+        "the zone."
     )
     notes.append(
-        "length_m and estimated_time_s cover the passes only; the short moves between passes "
-        "are in travel_length_m."
+        "length_m and estimated_time_s cover mowing only, without the turns; the moves between "
+        "passes are in travel_length_m, and laps beside the fence are driven slower."
     )
     if truncated:
         notes.append(f"path holds the first {MAX_PREVIEW_POINTS} of {total} points.")
     return {
-        "zone_ids": used_ids,
+        "zone_ids": [z.zone_id for z in chosen],
         "pattern": "serpentine",
         "parameters": params,
         "path": [[lat, lng] for lat, lng in path[:MAX_PREVIEW_POINTS]],
         "truncated": truncated,
         "path_points_total": total,
-        "rows": rows,
-        "length_m": round(length_m, 2),
+        "rows": plan.rows,
+        "length_m": round(plan.length_m, 2),
         "travel_length_m": round(travel, 2),
         "area_m2": round(area_m2, 2),
-        "estimated_time_s": round(length_m / params["ground_speed_ms"], 1),
+        "mowable_m2": round(plan.mowable_m2, 2),
+        "cut_m2": round(plan.cut_m2, 2),
+        "share_percent": round(100.0 * plan.share, 1),
+        "left_out": plan.lost,
+        "summary": plan.summary(),
+        "estimated_time_s": round(plan.length_m / params["ground_speed_ms"], 1),
         "ground_speed_ms": params["ground_speed_ms"],
         "matches_mission_path": matches,
         "notes": list(dict.fromkeys(notes)),
@@ -319,7 +278,7 @@ async def post_preview(request: Request) -> JSONResponse:
             ]
         )
     try:
-        plan = _plan(body)
+        plan = await _PLANS.run(_plan, body)
     except PreviewError as exc:
         return _fail(exc.errors)
     return JSONResponse(

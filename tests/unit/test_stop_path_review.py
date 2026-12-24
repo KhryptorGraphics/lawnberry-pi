@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src import main as main_module
 from backend.src.core.persistence import PersistenceLayer
@@ -43,7 +44,7 @@ from backend.src.services.tractor_service import TractorControlService
 
 @pytest.fixture
 def tractor(monkeypatch):
-    svc = TractorControlService(config={"enabled": True})
+    svc = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", svc)
     return svc
 

@@ -6,20 +6,30 @@ persistent data like job schedules, configuration, and telemetry history.
 """
 # ruff: noqa: E501
 
+import asyncio
 import json
 import logging
 import os
 import sqlite3
 from collections.abc import Generator
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .off_loop import Lane
 from .simulation import is_simulation_mode
 
 logger = logging.getLogger(__name__)
+
+_AUDIT = Lane("audit")
+
+
+def _log_lost_audit_row(written: Future[None]) -> None:
+    if (error := written.exception()) is not None:
+        logger.error("An audit row could not be written", exc_info=error)
 
 
 @dataclass
@@ -379,14 +389,33 @@ class PersistenceLayer:
         resource: str | None = None,
         details: dict[str, Any] | None = None,
     ) -> None:
+        """One audit row, with the time of this call.
+
+        Called on an event loop it returns at once and the audit lane writes the row (a failure is
+        logged): the caller may be a stop, and a commit waits for the disk, up to 30 s when another
+        connection holds the database. Elsewhere the row is written when it returns.
+        """
+        at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")  # as CURRENT_TIMESTAMP writes it
+        row = (at, client_id, action, resource, json.dumps(details or {}))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._insert_audit_row(row)
+        else:
+            _AUDIT.submit(self._insert_audit_row, row).add_done_callback(_log_lost_audit_row)
+
+    def _insert_audit_row(self, row: tuple[str | None, ...]) -> None:
         with self.get_connection() as conn:
             conn.execute(
-                "INSERT INTO audit_logs (client_id, action, resource, details_json) VALUES (?, ?, ?, ?)",
-                (client_id, action, resource, json.dumps(details or {})),
+                "INSERT INTO audit_logs (timestamp, client_id, action, resource, details_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                row,
             )
             conn.commit()
 
     def load_audit_logs(self, limit: int = 100) -> list[dict[str, Any]]:
+        """The newest rows, those still on their way to the disk included."""
+        _AUDIT.submit(lambda: None).result()
         with self.get_connection() as conn:
             cursor = conn.execute(
                 "SELECT id, timestamp, client_id, action, resource, details_json FROM audit_logs ORDER BY id DESC LIMIT ?",

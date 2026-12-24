@@ -12,6 +12,7 @@ from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
 
 from ..core.simulation import is_simulation_mode
+from ..core.tasks import end_task
 from ..core.ws_policy import SEND_TIMEOUT_S
 from ..models.hardware_config import GPSType
 from ..models.sensor_data import GpsMode
@@ -405,13 +406,8 @@ class WebSocketHub(TopicsMixin, TelemetryMixin):
             await NavigationService.get_instance().stop_sensor_feed()
         except Exception as exc:
             logger.debug("Navigation sensor feed stop failed: %s", exc)
-        if self._telemetry_task:
-            self._telemetry_task.cancel()
-            try:
-                await self._telemetry_task
-            except asyncio.CancelledError:
-                pass
-            self._telemetry_task = None
+        task, self._telemetry_task = self._telemetry_task, None
+        await end_task(task, "Telemetry loop")
 
     async def current_telemetry(self, max_age_s: float = 0.5) -> dict:
         """The latest telemetry sample, at most ``max_age_s`` old; one sensor read for all readers.

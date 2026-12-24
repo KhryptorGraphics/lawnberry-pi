@@ -97,9 +97,32 @@ def _run_openssl(args: list[str], timeout: float = 2.0) -> str | None:
         return None
 
 
+#: What openssl said about a certificate file, by (path, its mtime and size, question). Pages poll
+#: the health routes, and starting a program holds the whole backend for some milliseconds.
+_answers: dict[tuple[str, int, int, str], str] = {}
+
+
+def _ask_certificate(pem_path: Path, question: str) -> str | None:
+    """``openssl x509`` about ``pem_path``; asked again only when the file has changed."""
+    try:
+        stat = pem_path.stat()
+    except OSError:
+        return None
+    key = (str(pem_path), stat.st_mtime_ns, stat.st_size, question)
+    if key not in _answers:
+        answer = _run_openssl(["x509", "-noout", question, "-in", str(pem_path)])
+        if not answer:
+            return None
+        if len(_answers) >= 8:  # certificates that were replaced
+            _answers.clear()
+        _answers[key] = answer
+        return answer
+    return _answers[key]
+
+
 def _parse_not_after(pem_path: Path) -> tuple[datetime | None, float | None]:
     # `openssl x509 -noout -enddate -in <pem>` → "notAfter=Jul 13 12:00:00 2026 GMT"
-    txt = _run_openssl(["x509", "-noout", "-enddate", "-in", str(pem_path)])
+    txt = _ask_certificate(pem_path, "-enddate")
     if not txt or "notAfter=" not in txt:
         return None, None
     value = txt.split("=", 1)[1].strip()
@@ -112,7 +135,7 @@ def _parse_not_after(pem_path: Path) -> tuple[datetime | None, float | None]:
 
 
 def _subject_cn(pem_path: Path) -> str | None:
-    subj = _run_openssl(["x509", "-noout", "-subject", "-in", str(pem_path)])
+    subj = _ask_certificate(pem_path, "-subject")
     if not subj:
         return None
     # subject=CN = example.com or subject= /CN=example.com

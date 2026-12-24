@@ -69,6 +69,13 @@ async def test_no_power_reading_has_the_same_keys_with_nulls(monkeypatch):
         assert battery["stale"] is None and battery["age_s"] is None
 
 
+async def test_a_reading_without_a_voltage_has_no_percentage_and_no_voltage(monkeypatch):
+    """The battery lead is off: the monitor is read, and there is nothing to show."""
+    message = await _power_topic(monkeypatch, _manager(PowerReading(battery_current=3.0)))
+    assert message["battery"]["percentage"] is None and message["battery"]["voltage"] is None
+    assert message["power"]["battery_voltage"] is None
+
+
 async def test_dashboard_snapshot_carries_the_same_battery_keys(monkeypatch):
     import httpx
 

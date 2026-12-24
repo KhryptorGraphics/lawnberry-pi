@@ -15,7 +15,6 @@ not configured") and ``RTK_BASE_PORT`` (default 5017).
 
 from __future__ import annotations
 
-import asyncio
 import os
 import socket
 import time
@@ -23,7 +22,11 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from ...core.off_loop import Lane
+
 router = APIRouter()
+
+_PROBES = Lane("rtk-base")
 
 RTCM3_PREAMBLE = 0xD3
 # A frame is 3 header bytes, at most 1023 payload bytes and a 3 byte CRC24Q.
@@ -140,7 +143,7 @@ async def _read_status(address: str, port: int) -> dict[str, Any]:
         cached_at, cached_address, cached_port, payload = _cache
         if cached_address == address and cached_port == port and now - cached_at < CACHE_TTL_S:
             return payload
-    reachable, message_types = await asyncio.to_thread(_probe, address, port)
+    reachable, message_types = await _PROBES.run(_probe, address, port)
     payload = {
         "configured": True,
         "address": address,

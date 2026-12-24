@@ -10,11 +10,15 @@ Faults are injected at the PCA9685 write.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.models.tractor_control import EngineState, TractorCommand
 from backend.src.safety.estop_handler import estop_active
+from backend.src.services import tractor_service
+from backend.src.services.tractor_attestation import attestation_sentence
 from backend.src.services.tractor_service import TractorControlService
 
 LEFT, THROTTLE, RIGHT = 0, 1, 2  # default PCA9685 channels
@@ -56,7 +60,7 @@ def svc_factory():
         config = {"enabled": True}
         if deadman:
             config["command_deadman"] = deadman
-        svc = TractorControlService(config=config)
+        svc = alta_heard(TractorControlService(config=config))
         rec = RecordingPCA9685()
         svc._pca9685 = rec
         svc.authorize()
@@ -186,13 +190,15 @@ async def test_a_neutral_command_cancels_the_pending_expiry(svc_factory):
     assert rec.count() == writes_after_neutral, "nothing left to expire: no extra writes"
 
 
-async def test_the_deadman_does_not_touch_the_blade(svc_factory):
-    """Blade handling stays with the interlocks; the deadman is levers + throttle."""
-    svc, rec = svc_factory(default_hold_ms=50, max_hold_ms=200)
-    assert (await svc.engage_blade(True))["status"] == "ok"
-    await svc.set_levers(0.5, 0.5)
+async def test_the_deadman_does_not_touch_a_missions_blade(svc_factory):
+    """It follows the run that engaged it, also while a person's page says "still here"."""
+    svc, rec = svc_factory(default_hold_ms=50, max_hold_ms=100)
+    by_hand = await svc.engage_blade(True)
+    assert (await svc.engage_blade(True, source="navigation"))["status"] == "ok"
+    assert svc.hold_blade(by_hand["engagement"])["status"] == "rejected"
+    await svc.set_levers(0.5, 0.5, source="navigation")
 
-    await asyncio.sleep(0.25)
+    await asyncio.sleep(0.3)
 
     assert svc.state.left_lever == 0.0
     assert svc.state.blade_engaged is True and svc.blade_pto.state is True
@@ -211,6 +217,121 @@ async def test_estop_disarms_the_deadman_and_commands_stay_refused(svc_factory):
     assert rec.count() == writes_after_estop, "no deadman write after the E-stop owns the outputs"
     assert (await svc.set_levers(0.5, 0.5))["status"] == "rejected"
     assert rec.last_us(LEFT) == 1500
+
+
+# ------------------------- the blade a person engaged -------------------------
+
+
+async def test_a_lost_operator_drops_the_blade_together_with_levers_and_throttle(svc_factory):
+    svc, rec = svc_factory(default_hold_ms=100, max_hold_ms=300)
+    dropped: list[float] = []
+    set_relay = svc.blade_pto.set
+    svc.blade_pto.set = lambda on: (on or dropped.append(time.monotonic()), set_relay(on))
+    assert (await svc.engage_blade(True))["status"] == "ok"
+    for _ in range(5):  # driving: every command keeps the blade on past its own hold
+        await svc.set_levers(0.5, 0.5, duration_ms=300)
+        await svc.set_throttle(0.8, duration_ms=300)
+        await asyncio.sleep(0.1)
+    assert svc.blade_pto.state is True
+    await svc.set_levers(0.5, 0.5, duration_ms=300)
+    last = time.monotonic()  # the connection is gone from here on
+
+    await asyncio.sleep(0.5)
+
+    st = svc.state
+    assert (st.left_lever, st.right_lever, st.throttle) == (0.0, 0.0, 0.0)
+    assert svc.blade_pto.state is False and st.blade_engaged is False
+    assert 0.25 <= dropped[0] - last <= 0.4
+    assert st.blade_dropped_reason == "no command from the operator for 0.3 s"
+    assert st.authorized is True, "a lapse is not a revoke"
+
+
+async def test_a_blade_left_running_at_neutral_goes_off_too(svc_factory):
+    """Levers released, page closed: no lever hold is left that could run out."""
+    svc, _rec = svc_factory(default_hold_ms=50, max_hold_ms=150)
+    await svc.engage_blade(True)
+    await svc.set_levers(0.5, 0.5)
+    await svc.set_levers(0.0, 0.0)
+    assert svc.blade_pto.state is True
+    await asyncio.sleep(0.3)
+    assert svc.blade_pto.state is False
+
+
+async def test_still_here_keeps_the_blade_on_and_never_brings_it_back(svc_factory):
+    svc, _rec = svc_factory(default_hold_ms=50, max_hold_ms=150)
+    engagement = (await svc.engage_blade(True))["engagement"]
+    for _ in range(6):
+        await asyncio.sleep(0.05)
+        assert svc.hold_blade(engagement)["status"] == "ok"
+    assert svc.blade_pto.state is True
+
+    await asyncio.sleep(0.3)  # one hold missed
+    assert svc.blade_pto.state is False
+    assert svc.hold_blade(engagement)["status"] == "rejected"
+    assert svc.blade_pto.state is False
+
+    again = (await svc.engage_blade(True))["engagement"]  # by hand
+    assert svc.state.blade_dropped_reason is None
+    assert svc.hold_blade(engagement)["status"] == "rejected", "the old session is over"
+    assert svc.hold_blade(again)["status"] == "ok"
+
+
+@pytest.mark.parametrize("ending", ["blade_off", "stop", "revoke", "estop"])
+async def test_still_here_does_not_survive_a_stop(svc_factory, ending):
+    svc, _rec = svc_factory()
+    engagement = (await svc.engage_blade(True))["engagement"]
+    await {
+        "blade_off": lambda: svc.engage_blade(False),
+        "stop": svc.safe_stop,
+        "revoke": svc.revoke_and_stop,
+        "estop": svc.emergency_stop,
+    }[ending]()
+    assert svc.hold_blade(engagement)["status"] == "rejected"
+    assert svc.blade_pto.state is False and svc.state.blade_engaged is False
+
+
+async def test_still_here_does_not_survive_a_mode_change(svc_factory, monkeypatch):
+    svc, _rec = svc_factory(default_hold_ms=50, max_hold_ms=150)
+    mode = ["idle"]
+    monkeypatch.setattr(tractor_service, "_navigation_mode", lambda: mode[0])
+    engagement = (await svc.engage_blade(True))["engagement"]
+    assert svc.hold_blade(engagement)["status"] == "ok"
+    mode[0] = "auto"
+    assert svc.hold_blade(engagement)["status"] == "rejected"
+    await asyncio.sleep(0.3)
+    assert svc.blade_pto.state is False
+
+
+async def test_a_client_that_comes_back_repeating_its_command_does_not_engage_again(svc_factory):
+    """``scripts/teleop.py`` sends its whole wish 20 times a second, the blade included."""
+    svc, _rec = svc_factory(default_hold_ms=60, max_hold_ms=200)
+    svc.arm_attestation(5.0)
+    attest = lambda: svc.attest(attestation_sentence(5.0), 5.0, client="t", user=None)  # noqa: E731
+    wish = TractorCommand(left_lever=0.5, right_lever=0.5, throttle=0.5, blade_engaged=True)
+    attest()
+    assert (await svc.apply(wish, source="teleop"))["results"]["blade"]["status"] == "ok"
+    attest()  # given early for a next time: a lost operator vouches for nothing
+
+    await asyncio.sleep(0.3)
+    assert svc.blade_pto.state is False
+
+    back = await svc.apply(wish, source="teleop")
+    assert back["results"]["levers"]["status"] == "ok"
+    assert "attestation" in back["results"]["blade"]["reason"]
+    assert svc.blade_pto.state is False
+
+
+async def test_a_blade_that_will_not_drop_when_the_operator_is_gone_latches_the_estop(svc_factory):
+    svc, _rec = svc_factory(default_hold_ms=50, max_hold_ms=100)
+    await svc.engage_blade(True)
+
+    def dead(on):
+        raise OSError("gpio dead")
+
+    svc.blade_pto.set = dead
+    await asyncio.sleep(0.3)
+    assert estop_active() and "blade_pto" in svc._unconfirmed
+    svc._retry_task.cancel()
 
 
 # ------------------------------ fault injection ------------------------------
@@ -289,3 +410,26 @@ async def test_the_route_passes_duration_ms_through(monkeypatch, svc_factory):
     assert lever.json()["hold_ms"] == 1500
     assert throttle.json()["hold_ms"] == 500
     assert bad.status_code == 422
+
+
+async def test_the_blade_route_keeps_a_blade_on_but_never_switches_it_on(monkeypatch, svc_factory):
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.src.api.routers import tractor as tractor_router
+
+    monkeypatch.setenv("OPERATOR_AUTH_REQUIRED", "0")
+    svc, _rec = svc_factory()
+    monkeypatch.setattr(tractor_service, "_tractor_service", svc)
+    app = FastAPI()
+    app.include_router(tractor_router.router, prefix="/api/v2")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+
+        async def blade(**body):
+            return (await c.post("/api/v2/tractor/blade", json=body)).json()
+
+        engagement = (await blade(engaged=True))["engagement"]
+        assert (await blade(engaged=True, still_here=engagement))["status"] == "ok"
+        assert (await blade(engaged=False, still_here=engagement))["blade_engaged"] is False
+        assert (await blade(engaged=True, still_here=engagement))["status"] == "rejected"
+    assert svc.blade_pto.state is False

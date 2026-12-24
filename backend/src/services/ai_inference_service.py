@@ -26,6 +26,7 @@ import asyncio
 import json
 import math
 import os
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from ..core.observability import observability
+from ..core.off_loop import bulk
 from ..core.simulation import is_simulation_mode
 from ..drivers.base import HardwareDriver
 from ..models.action_prediction import (
@@ -170,14 +172,16 @@ class VLAModelConfig:
 
 # Singleton instance holder
 _service_instance: AIInferenceService | None = None
+_service_lock = threading.Lock()
 
 
 def get_ai_inference_service() -> AIInferenceService:
     """Get or create the singleton AIInferenceService instance."""
     global _service_instance
-    if _service_instance is None:
-        _service_instance = AIInferenceService()
-    return _service_instance
+    with _service_lock:  # the AI page asks from a thread, navigation from the event loop
+        if _service_instance is None:
+            _service_instance = AIInferenceService()
+        return _service_instance
 
 
 class AIInferenceService(HardwareDriver):
@@ -378,7 +382,7 @@ class AIInferenceService(HardwareDriver):
         ``not_ready_reason`` says why not."""
         self._model_path = path
         try:
-            names = load_vla_spec(path)
+            names = await bulk.run(load_vla_spec, path)
         except (OSError, ValueError) as exc:
             self._model_loaded = False
             self.not_ready_reason = f"the model's sidecar is unusable: {exc}"

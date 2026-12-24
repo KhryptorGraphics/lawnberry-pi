@@ -14,6 +14,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from _tractor_fakes import alta_heard
 
 import backend.src.main as main
 from backend.src.models.thor_link import Downlink, Waypoint, decode_uplink, encode
@@ -87,7 +88,7 @@ def _config_dir(tmp_path: Path, body: str | None) -> Path:
 
 
 def _tractor() -> TractorControlService:
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     tractor.state.engine = EngineState.RUNNING
     return tractor
 

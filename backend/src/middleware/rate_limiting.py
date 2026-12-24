@@ -14,7 +14,9 @@ Each path override has its OWN bucket per client, unless it names a group: every
 override in a group draws on one bucket per client. The tractor command POSTs
 (levers, throttle, command, blade, authorize) are one such group, so
 driving can neither be starved by, nor starve, the rest of the dashboard's
-requests; GET ``/tractor/state`` polling stays in the default bucket.
+requests. GET ``/tractor/state`` has its own 30/s bucket (burst 90), so the
+20 Hz safety monitor is neither starved by, nor starves, the dashboard or the
+command group.
 
 Notes:
 - The client key is NEVER a header the client writes (``X-Client-Id``...): rotating such a
@@ -88,6 +90,13 @@ TRACTOR_COMMAND_PATHS = (
 )
 TRACTOR_COMMAND_RATE = 30.0
 TRACTOR_COMMAND_BURST = 90
+
+# The safety monitor polls the read-only state at 20 Hz (50 ms). It gets its own
+# bucket so the command group and the dashboard can neither starve it nor be
+# starved by it. 30/s leaves headroom over 20 Hz and still refuses a flood.
+TRACTOR_STATE_PATH = "/api/v2/tractor/state"
+TRACTOR_STATE_RATE = 30.0
+TRACTOR_STATE_BURST = 90
 
 # (prefix, rate, burst) has its own bucket; (prefix, rate, burst, group) shares one bucket with
 # every override of the same group.
@@ -247,6 +256,18 @@ def register_global_rate_limiter(app: FastAPI) -> None:
                 )
             )
 
+    # The safety monitor polls the read-only state at 20 Hz (50 ms). Give it its
+    # own bucket, so it neither starves nor is starved by the command group or
+    # the dashboard. 30/s leaves headroom over 20 Hz and still refuses a flood.
+    if not any(existing[0] == TRACTOR_STATE_PATH for existing in overrides):
+        overrides.append(
+            (
+                TRACTOR_STATE_PATH,
+                max(TRACTOR_STATE_RATE, rate),
+                max(TRACTOR_STATE_BURST, burst),
+            )
+        )
+
     camera_overrides: list[Override] = [
         ("/api/v2/camera/status", 12.0, 36),
         ("/api/v2/camera/frame", 12.0, 36),
@@ -263,6 +284,9 @@ def register_global_rate_limiter(app: FastAPI) -> None:
         ("/api/v2/camera/stop", 4.0, 12),
         ("/api/v2/camera/configuration", 4.0, 12),
         ("/api/v2/camera/statistics", 4.0, 12),
+        # The Thor's stereo results arrive at the stream's rate (5 Hz) from the Alta's relay.
+        # Same allowance as the other sensor-ingest paths, so a healthy layer is never 429'd.
+        ("/api/v2/ai/thor/stereo", 12.0, 36),
     ]
     for override in camera_overrides:
         if not any(existing[0] == override[0] for existing in overrides):
@@ -273,7 +297,6 @@ def register_global_rate_limiter(app: FastAPI) -> None:
         # 60-token bucket regardless of GLOBAL_RATE_LIMIT_BURST, which is how the suite's
         # deliberately unlimited budget would start refusing sensor reads it used to allow.
         ("/api/v2/sensors", max(20.0, rate), max(60, burst)),
-        ("/api/v2/tractor/state", max(20.0, rate), max(60, burst)),
     ]
     for override in live_read_overrides:
         if not any(existing[0] == override[0] for existing in overrides):

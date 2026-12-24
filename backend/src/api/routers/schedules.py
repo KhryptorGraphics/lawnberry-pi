@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
+from ...core.off_loop import store
 from ...models.schedule import (
     DAYS,
     DUE_WINDOW_DEFAULT,
@@ -142,7 +143,7 @@ async def context_errors(fields: ScheduleFields) -> list[dict[str, str]]:
     """Checks that need other stores: the planning job and the weather capabilities."""
     errors = []
     job_id = fields.job.planning_job_id
-    if job_id and job_id not in load_planning_jobs():
+    if job_id and job_id not in await store.run(load_planning_jobs):
         errors.append(
             {"field": "job.planning_job_id", "message": f"No planning job has the id {job_id!r}."}
         )
@@ -196,7 +197,8 @@ def stored(schedules: dict[str, dict[str, Any]], schedule_id: str) -> Schedule |
 
 
 @router.get("/schedules")
-async def list_schedules() -> dict[str, Any]:
+@store.route
+def list_schedules() -> dict[str, Any]:
     now = datetime.now(UTC)
     return {
         "schedules": [view(s, now) for s in valid_schedules(load_schedules())],
@@ -211,6 +213,10 @@ async def create_schedule(request: Request) -> Response:
     fields = await validated_fields(request)
     if isinstance(fields, JSONResponse):
         return fields
+    return await store.run(_create, fields)
+
+
+def _create(fields: ScheduleFields) -> Response:
     now = datetime.now(UTC)
     schedule = Schedule(
         **fields.model_dump(exclude={"timezone"}),
@@ -227,7 +233,10 @@ async def create_schedule(request: Request) -> Response:
 
 @router.get("/schedules/options")
 async def schedule_options() -> dict[str, Any]:
-    snapshot = await weather_snapshot()
+    return await store.run(_options, await weather_snapshot())
+
+
+def _options(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {
         "days": list(DAYS),
         "skip_if": skip_capabilities(snapshot),
@@ -246,6 +255,10 @@ async def put_schedule_settings(request: Request) -> Response:
     settings = await parse_body(request, ScheduleSettings)
     if isinstance(settings, JSONResponse):
         return settings
+    return await store.run(_save_settings, settings)
+
+
+def _save_settings(settings: ScheduleSettings) -> Response:
     state = load_state()
     state["due_window_minutes"] = settings.due_window_minutes
     save_state(state)
@@ -256,7 +269,8 @@ async def put_schedule_settings(request: Request) -> Response:
 
 
 @router.get("/schedules/due")
-async def list_due() -> dict[str, Any]:
+@store.route
+def list_due() -> dict[str, Any]:
     items = load_due()
     expire_open(items, datetime.now(UTC))  # shown as expired now; the tick persists it
     newest_first = sorted(items, key=lambda i: i.get("due_at_utc", ""), reverse=True)
@@ -297,12 +311,14 @@ def transition(
 
 
 @router.post("/schedules/due/{item_id}/acknowledge", dependencies=_auth)
-async def acknowledge_due(item_id: str) -> Response:
+@store.route
+def acknowledge_due(item_id: str) -> Response:
     return transition(item_id, "acknowledged", frozenset({"due"}), None)
 
 
 @router.post("/schedules/due/{item_id}/skip", dependencies=_auth)
-async def skip_due(item_id: str) -> Response:
+@store.route
+def skip_due(item_id: str) -> Response:
     return transition(item_id, "skipped", OPEN_STATUSES, "Skipped by the operator.")
 
 
@@ -312,6 +328,10 @@ async def started_due(item_id: str, request: Request) -> Response:
     body = await parse_body(request, StartedBody)
     if isinstance(body, JSONResponse):
         return body
+    return await store.run(_started, item_id, body)
+
+
+def _started(item_id: str, body: StartedBody) -> Response:
     job = load_planning_jobs().get(body.planning_job_id)
 
     def check(item: dict[str, Any]) -> str | None:
@@ -343,7 +363,8 @@ async def started_due(item_id: str, request: Request) -> Response:
 
 
 @router.get("/schedules/{schedule_id}")
-async def get_schedule(schedule_id: str) -> Response:
+@store.route
+def get_schedule(schedule_id: str) -> Response:
     schedule = stored(load_schedules(), schedule_id)
     if schedule is None:
         return not_found("Schedule")
@@ -352,11 +373,15 @@ async def get_schedule(schedule_id: str) -> Response:
 
 @router.put("/schedules/{schedule_id}", dependencies=_auth)
 async def replace_schedule(schedule_id: str, request: Request) -> Response:
-    if schedule_id not in load_schedules():
+    if schedule_id not in await store.run(load_schedules):
         return not_found("Schedule")
     fields = await validated_fields(request)
     if isinstance(fields, JSONResponse):
         return fields
+    return await store.run(_replace, schedule_id, fields)
+
+
+def _replace(schedule_id: str, fields: ScheduleFields) -> Response:
     now = datetime.now(UTC)
     schedules = load_schedules()  # reloaded after the awaits above
     current = stored(schedules, schedule_id)
@@ -379,6 +404,10 @@ async def set_schedule_enabled(schedule_id: str, request: Request) -> Response:
     body = await parse_body(request, EnabledBody)
     if isinstance(body, JSONResponse):
         return body
+    return await store.run(_enable, schedule_id, body)
+
+
+def _enable(schedule_id: str, body: EnabledBody) -> Response:
     now = datetime.now(UTC)
     schedules = load_schedules()
     current = stored(schedules, schedule_id)
@@ -391,7 +420,8 @@ async def set_schedule_enabled(schedule_id: str, request: Request) -> Response:
 
 
 @router.delete("/schedules/{schedule_id}", dependencies=_auth)
-async def delete_schedule(schedule_id: str) -> Response:
+@store.route
+def delete_schedule(schedule_id: str) -> Response:
     schedules = load_schedules()
     if schedule_id not in schedules:
         return not_found("Schedule")

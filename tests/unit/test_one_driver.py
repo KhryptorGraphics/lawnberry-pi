@@ -83,7 +83,7 @@ async def test_missions_and_the_ai_loop_exclude_each_other(drive_rig):
 
 async def test_autonomy_refuses_a_second_start_and_stop_stops_what_drives(drive_rig, monkeypatch):
     monkeypatch.setattr(
-        "backend.src.services.autonomy_service.waypoints_from_map_config", lambda zones=None: [FAR]
+        "backend.src.services.autonomy_service.mission_plan", lambda zones=None: ([FAR], None)
     )
     autonomy = AutonomyService()
     started = await autonomy.start()

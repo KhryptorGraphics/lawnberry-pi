@@ -13,6 +13,7 @@ import json
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.core.persistence import PersistenceLayer
 from backend.src.main import app
@@ -41,7 +42,7 @@ from backend.src.services.tractor_service import TractorControlService
 
 @pytest.fixture
 def tractor(monkeypatch):
-    svc = TractorControlService(config={"enabled": True})
+    svc = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", svc)
     return svc
 
@@ -278,8 +279,8 @@ async def test_watchdog_fires_again_after_a_clear():
 
 
 async def test_revoke_and_stop_engine_are_accepted_on_a_disabled_tractor(monkeypatch, client):
-    svc = TractorControlService(config={"enabled": False})
-    svc.authorize()
+    svc = alta_heard(TractorControlService(config={"enabled": False}))
+    assert svc.authorize()["status"] == "ok"
     monkeypatch.setattr(tractor_module, "_tractor_service", svc)
 
     assert (await client.post("/api/v2/tractor/revoke")).json() == {"status": "revoked"}
@@ -294,8 +295,8 @@ async def test_autonomy_start_and_resume_report_the_refusal(monkeypatch):
     from backend.src.services.autonomy_service import AutonomyService
 
     monkeypatch.setattr(
-        "backend.src.services.autonomy_service.waypoints_from_map_config",
-        lambda zones: [MissionWaypoint(lat=40.0, lon=-75.0)],
+        "backend.src.services.autonomy_service.mission_plan",
+        lambda zones: ([MissionWaypoint(lat=40.0, lon=-75.0)], None),
     )
     latch_estop("test")
     svc = AutonomyService()

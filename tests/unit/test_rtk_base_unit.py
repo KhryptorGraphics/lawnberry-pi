@@ -72,6 +72,23 @@ def test_a_failing_verification_stops_the_start_before_str2str():
     assert values("Restart") == ["on-failure"]
 
 
+def test_a_receiver_that_is_deaf_after_a_power_cut_is_asked_again_for_an_hour():
+    """On 2026-12-22 the receiver ignored the checks of the first 86 s; five attempts within 96 s
+    were all the unit made, and the base stayed down until somebody started it."""
+
+    def seconds(value: str) -> int:
+        number, unit = re.fullmatch(r"(\d+)(s|min|h)?", value).groups()
+        return int(number) * {None: 1, "s": 1, "min": 60, "h": 3600}[unit]
+
+    (interval,) = values("StartLimitIntervalSec")
+    (burst,) = values("StartLimitBurst")
+    (pause,) = values("RestartSec")
+    # One attempt: both checks unanswered, 2 s each (measured), then the pause.
+    trying_s = int(burst) * (seconds(pause) + 4)
+    assert 45 * 60 <= trying_s <= 90 * 60, "it tries for about an hour, not forever"
+    assert seconds(interval) > trying_s, "or the count never reaches the limit"
+
+
 def sh_script(directive: str) -> str:
     """The script of an `sh -c '...'` directive, with systemd's $$ turned into $."""
     return re.search(r"sh -c '(.*)'$", directive).group(1).replace("$$", "$")

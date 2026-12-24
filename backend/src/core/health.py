@@ -50,6 +50,20 @@ def _coerce_level(value: Any) -> HealthLevel:
     return HealthLevel.UNKNOWN
 
 
+def _declared_fitted(declaration: Any) -> bool:
+    """True unless the declaration says ``fitted: false``.
+
+    A block that is present but not fitted is *configured*: the parameters stay (so fitting the
+    part is one line) while nothing is opened and health says ``not_fitted`` rather than
+    ``critical`` for hardware that is not on the mower yet.
+    """
+    if not declaration:
+        return False
+    if isinstance(declaration, dict):
+        return declaration.get("fitted", True) is not False
+    return True
+
+
 class HealthService:
     """Aggregate health checker across subsystems, hardware, and dependencies."""
 
@@ -338,7 +352,9 @@ class HealthService:
         fitted = {
             "gps": declared.get("gps_type") is not None,
             "imu": declared.get("imu_type") is not None,
-            "tof": bool(declared.get("tof_sensors")),
+            # `tof_config` is the block the sensor manager opens, so its `fitted` decides;
+            # `tof_sensors` is the older declaration (a list) that only says "these exist".
+            "tof": _declared_fitted(declared.get("tof_config") or declared.get("tof_sensors")),
             "environmental": bool(declared.get("env_sensor")),
             "power": bool(declared.get("power_monitor")),
             "stereo_camera": isinstance(stereo, dict) and stereo.get("enabled") is not False,
@@ -362,10 +378,13 @@ class HealthService:
                 continue
             component_name = key.removesuffix("_status")
             if component_name in unfitted:
+                # The manager's own reason when it has one (a block that says fitted: false),
+                # so the operator reads why instead of guessing at the configuration.
                 components[component_name] = {
                     "status": "not_fitted",
                     "health": "not_fitted",
-                    "detail": "not declared fitted in the hardware configuration",
+                    "detail": status.get(f"{component_name}_reason")
+                    or "not declared fitted in the hardware configuration",
                 }
                 continue
             component_status = str(value).lower()
@@ -562,8 +581,21 @@ class HealthService:
         sensors_config = config.get("sensors") or {}
         if not isinstance(sensors_config, dict):
             sensors_config = {}
-        tof_config = sensors_config.get("tof") or config.get("tof_sensors")
-        if tof_config:
+        tof_config = (
+            sensors_config.get("tof_config")
+            or sensors_config.get("tof")
+            or config.get("tof_sensors")
+        )
+        if tof_config and not _declared_fitted(tof_config):
+            checks.append(
+                {
+                    "component": "tof_sensors",
+                    "status": "not_fitted",
+                    "detail": "Declared in config/hardware.yaml with fitted: false; "
+                    "nothing is opened on the I2C bus",
+                }
+            )
+        elif tof_config:
             checks.append(
                 {
                     "component": "tof_sensors",

@@ -15,6 +15,8 @@ import pytest
 
 os.environ.setdefault("SIM_MODE", "1")
 
+from _tractor_fakes import alta_heard
+
 from backend.src.models.tractor_control import EngineState, TiltStatus  # noqa: E402
 from backend.src.safety.estop_handler import EstopHandler  # noqa: E402
 from backend.src.safety.motor_authorization import MotorAuthorization  # noqa: E402
@@ -33,7 +35,7 @@ class FakeClock:
 
 
 def _svc(**cfg) -> tuple[TractorControlService, FakeClock]:
-    svc = TractorControlService(config={"enabled": True, **cfg})
+    svc = alta_heard(TractorControlService(config={"enabled": True, **cfg}))
     clock = FakeClock()
     svc._clock = clock
     return svc, clock
@@ -66,6 +68,8 @@ def test_interlock_list_names_what_the_service_enforces():
         "tilt_verified",
         "stop_confirmed",
         "relay_pins",
+        "calibrated",
+        "peer_link",
         "servo_bus",
         "actuation_verified",
         "blade_permit",

@@ -17,10 +17,11 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, status
 from pydantic import BaseModel
 
 from ...core.globals import _manual_control_sessions, _security_settings
+from ...core.off_loop import store
 from ...core.simulation import is_simulation_mode
 from ...models.auth_security_config import SecurityLevel
 from ...models.user_session import UserSession
-from ...services.auth_service import AuthenticationError, primary_auth_service
+from ...services.auth_service import PASSWORDS, AuthenticationError, primary_auth_service
 from .settings import get_security_level
 
 logger = logging.getLogger(__name__)
@@ -507,7 +508,7 @@ async def manual_unlock(request: Request, body: ManualUnlockRequest):
         )
 
     method = (body.method or "").strip().lower()
-    security_level = get_security_level()
+    security_level = await store.run(get_security_level)
     if not method:
         if security_level == SecurityLevel.TUNNEL_AUTH:
             method = "cloudflare"
@@ -537,7 +538,7 @@ async def manual_unlock(request: Request, body: ManualUnlockRequest):
         )
 
     if method in {"password", "password_only"}:
-        password = _validate_manual_password(body.password)
+        password = await PASSWORDS.run(_validate_manual_password, body.password)
         principal = _manual_unlock_principal(request, "password")
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)
@@ -555,7 +556,7 @@ async def manual_unlock(request: Request, body: ManualUnlockRequest):
 
     if method in {"totp", "password_totp"}:
         totp_ok, backup_used = _verify_totp_code(body.totp_code)
-        password = _validate_manual_password(body.password)
+        password = await PASSWORDS.run(_validate_manual_password, body.password)
         principal = _manual_unlock_principal(request, "totp")
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)

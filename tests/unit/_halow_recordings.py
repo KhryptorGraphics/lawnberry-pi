@@ -66,8 +66,16 @@ AP_SSID = "orangepi4pro-halow0"
 AP_BSSID = "a8:dd:9f:4d:c6:b1"
 
 
+#: The house router, as the Pi 5's HaLow lease names it.
+ROUTER = "192.168.1.1"
+
+
 class RecordedHost:
     """Answers the service's commands with recorded output and keeps what it ran.
+
+    ``default_route`` is what `ip -4 route show table main default dev halow0` prints (empty:
+    the lease brought no gateway), ``beyond`` what a ping to any address but the access point
+    and :data:`UNANSWERED` says.
 
     ``iw``, ``route``, ``ping`` and ``addr`` choose the recording each command
     answers with; ``associated=False`` is the recorded ``Not connected.``. The
@@ -88,6 +96,8 @@ class RecordedHost:
         interfaces: list[str] | None = None,
         halow_interface: str = "halow0",
         ping_output: str | None = None,
+        default_route: str = "",
+        beyond: Recording = PING_PI5,
     ) -> None:
         self.iw = iw if associated else IW_NOT_CONNECTED
         self.route = route
@@ -97,6 +107,8 @@ class RecordedHost:
         self.halow_interface = halow_interface
         self.interfaces = interfaces if interfaces is not None else ["eth0", "halow0", "wlan0"]
         self.ping_output = ping_output
+        self.default_route = default_route
+        self.beyond = beyond
         self.commands: list[list[str]] = []
 
     @property
@@ -114,6 +126,8 @@ class RecordedHost:
             return self.iw.rc, self.iw.output
         if joined.startswith("ip route get"):
             return self.route.rc, self.route.output
+        if joined.startswith("ip -4 route show table main default dev"):
+            return 0, self.default_route
         if joined.startswith("ip -4 -o addr show"):
             return self.addr.rc, self.addr.output
         if joined.startswith("ip addr add"):
@@ -121,7 +135,8 @@ class RecordedHost:
         if joined.startswith("ping"):
             if self.ping_output is not None:
                 return (0 if " 0 received" not in self.ping_output else 1), self.ping_output
-            return self.ping.rc, self.ping.output
+            answer = self.ping if cmd[-1] in (AP, UNANSWERED) else self.beyond
+            return answer.rc, answer.output
         if joined.startswith("systemctl restart"):
             return 0, ""
         return 1, f"unhandled command: {joined}"

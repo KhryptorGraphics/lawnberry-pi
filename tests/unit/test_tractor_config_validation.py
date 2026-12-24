@@ -14,8 +14,6 @@ and the ``/control/drive`` cases (D4, the route is deleted).
 
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 
 import httpx
@@ -23,6 +21,7 @@ import pytest
 import yaml
 from _tractor_fakes import mowing_tractor
 from fastapi import FastAPI
+from gpio_chip import GpioChip
 
 from backend.src.api.routers import tractor as tractor_router
 from backend.src.drivers.actuators import ServoActuator, ServoCalibration
@@ -139,24 +138,9 @@ def test_valid_configs_still_load(cfg):
 
 
 @pytest.fixture
-def gpio_claims(monkeypatch) -> list[int]:
-    """A fake ``gpiozero`` that records every pin a relay claims."""
-    claims: list[int] = []
-
-    class OutputDevice:
-        def __init__(self, pin, active_high=True, initial_value=False):
-            claims.append(pin)
-
-        def on(self):
-            pass
-
-        def off(self):
-            pass
-
-    module = types.ModuleType("gpiozero")
-    module.OutputDevice = OutputDevice
-    monkeypatch.setitem(sys.modules, "gpiozero", module)
-    return claims
+def gpio_claims(monkeypatch) -> dict[int, int]:
+    """The pins a relay claims, on a fake ``lgpio``."""
+    return GpioChip().install(monkeypatch).levels
 
 
 @pytest.mark.parametrize(
@@ -188,7 +172,7 @@ async def test_a_broken_config_file_disables_the_platform_but_not_the_estop(
     assert blade.status_code == 503 and "config/tractor.yaml was refused" in blade.text
     gate = {i["id"]: i for i in state.json()["interlocks"]}["platform_enabled"]
     assert gate["state"] == "unmet" and "was refused" in gate["detail"]
-    assert gpio_claims == [], "a pin from a file that cannot be trusted is not driven"
+    assert gpio_claims == {}, "a pin from a file that cannot be trusted is not driven"
     svc = tractor_service.get_tractor_service()
     assert svc.enabled is False and svc.misconfigured
 

@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
 from ...core.log_redaction import keep_secrets, mask_secrets
+from ...core.off_loop import store
 from ...core.simulation import is_simulation_mode
 from ...models.auth_security_config import SecurityLevel
 from ...nav.gps_degradation import (
@@ -182,6 +183,15 @@ async def _put_group(
     payload = await _json_object(request)
     if isinstance(payload, JSONResponse):
         return payload
+    return await store.run(_update_group, payload, filename, default, fields)
+
+
+def _update_group(
+    payload: dict[str, Any],
+    filename: str,
+    default: dict[str, Any],
+    fields: list[dict[str, Any]],
+) -> Response:
     current = _load_store(filename, default)
     # First: an omitted, empty or masked secret is the stored one, before it is validated.
     payload = keep_secrets(current, payload)
@@ -257,7 +267,8 @@ def _parse_semver(value: Any) -> tuple[int, int, int] | None:
 
 
 @router.get("/settings")
-async def get_settings() -> dict[str, Any]:
+@store.route
+def get_settings() -> dict[str, Any]:
     profile = _load_store(_PROFILE_FILE, _default_profile())
     # Keep the branding checksum aligned with the current asset.
     profile["branding_checksum"] = _branding_checksum()
@@ -274,7 +285,8 @@ async def get_settings() -> dict[str, Any]:
 
 
 @router.put("/settings", dependencies=[Depends(require_operator_auth)])
-async def put_settings(payload: dict) -> Response:
+@store.route
+def put_settings(payload: dict) -> Response:
     current = _load_store(_PROFILE_FILE, _default_profile())
     payload = keep_secrets(current, payload)
     current_version = current.get("profile_version", "1.0.0")
@@ -351,7 +363,8 @@ def _profile_last_modified() -> datetime:
 
 
 @router.get("/settings/system")
-async def get_settings_system(request: Request) -> Response:
+@store.route
+def get_settings_system(request: Request) -> Response:
     profile = _load_store(_PROFILE_FILE, _default_profile())
     last_modified = _profile_last_modified()
 
@@ -450,6 +463,10 @@ async def put_settings_system(request: Request) -> Response:
     payload = await _json_object(request)
     if isinstance(payload, JSONResponse):
         return payload
+    return await store.run(_update_system, payload)
+
+
+def _update_system(payload: dict[str, Any]) -> Response:
     profile = _load_store(_PROFILE_FILE, _default_profile())
     payload = keep_secrets(profile, payload)
     if errors := _validate(_SYSTEM_FIELDS, payload):
@@ -499,7 +516,8 @@ def get_security_level() -> SecurityLevel:
 
 
 @router.get("/settings/security")
-async def get_settings_security() -> dict[str, Any]:
+@store.route
+def get_settings_security() -> dict[str, Any]:
     return mask_secrets(_load_store(_SECURITY_FILE, _default_security()))
 
 
@@ -540,7 +558,8 @@ def _default_maps() -> dict[str, Any]:
 
 
 @router.get("/settings/maps")
-async def get_settings_maps() -> dict[str, Any]:
+@store.route
+def get_settings_maps() -> dict[str, Any]:
     return mask_secrets(_load_store(_MAPS_FILE, _default_maps()))
 
 
@@ -603,7 +622,8 @@ def _default_remote_access() -> dict[str, Any]:
 
 
 @router.get("/settings/remote-access")
-async def get_settings_remote_access() -> dict[str, Any]:
+@store.route
+def get_settings_remote_access() -> dict[str, Any]:
     return mask_secrets(_load_store(_REMOTE_FILE, _default_remote_access()))
 
 
@@ -693,7 +713,8 @@ def _gps_policy_view(policy: GPSPolicy) -> dict[str, Any]:
 
 
 @router.get("/settings/gps-policy")
-async def get_settings_gps_policy() -> dict[str, Any]:
+@store.route
+def get_settings_gps_policy() -> dict[str, Any]:
     return _gps_policy_view(load_gps_policy())
 
 
@@ -703,7 +724,7 @@ async def put_settings_gps_policy(request: Request) -> Response:
     if isinstance(payload, JSONResponse):
         return payload
     try:
-        policy = save_gps_policy(payload)
+        policy = await store.run(save_gps_policy, payload)
     except GPSPolicyError as exc:
         return _rejected(exc.errors)
     except OSError as exc:
@@ -733,7 +754,8 @@ def _with_defaults(fields: list[dict[str, Any]], defaults: dict[str, Any]) -> li
 
 
 @router.get("/settings/schema")
-async def get_settings_schema() -> dict[str, Any]:
+@store.route
+def get_settings_schema() -> dict[str, Any]:
     """Every key the backend validates or that something reads, and when a change applies."""
     groups = {
         "system": (_SYSTEM_FIELDS, _default_profile(), "/api/v2/settings/system"),

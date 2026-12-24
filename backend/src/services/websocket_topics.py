@@ -8,6 +8,7 @@ import logging
 import time
 from typing import Any
 
+from ..core.off_loop import Lane, Latest, store
 from ..core.system_metrics import performance_payload, wireless_signal
 from ..services.remote_access_service import (
     STATUS_PATH as REMOTE_ACCESS_STATUS_PATH,
@@ -28,6 +29,68 @@ CONTROLLERS_TOPIC_PERIOD_S = 0.2
 # Period of the telemetry.detections topic (the Alta NPU's advisory detections): 5 Hz, the rate
 # the Alta infers at, so the dashboard draws every set it receives.
 DETECTIONS_TOPIC_PERIOD_S = 0.2
+
+
+def _read_remote_access() -> RemoteAccessStatus:
+    """The remote-access daemon's settings and status, from its two files."""
+    from ..services.remote_access_service import CONFIG_PATH
+
+    try:
+        settings = RemoteAccessService.load_config_from_disk(CONFIG_PATH)
+    except Exception:
+        from ..models.remote_access_config import RemoteAccessConfig
+
+        settings = RemoteAccessConfig()
+    try:
+        return RemoteAccessService.load_status_from_disk(
+            REMOTE_ACCESS_STATUS_PATH,
+            configured_provider=settings.provider,
+            enabled=settings.enabled,
+        )
+    except Exception:  # pragma: no cover - defensive
+        return RemoteAccessStatus(
+            provider=settings.provider,
+            configured_provider=settings.provider,
+            enabled=settings.enabled,
+            active=False,
+            message="unavailable",
+        )
+
+
+_remote_access = Latest(
+    store,
+    _read_remote_access,
+    RemoteAccessStatus(
+        provider="unknown",
+        configured_provider="unknown",
+        enabled=False,
+        active=False,
+        message="not read yet",
+    ),
+)
+
+
+def _read_host() -> tuple[dict[str, object], tuple[str | None, int | None]]:
+    return performance_payload(), wireless_signal()
+
+
+# A lane of its own: the kernel answers a read of /proc/net/wireless only when the Wi-Fi driver is
+# free, and one that scans is busy for seconds (12 s seen on the development machine).
+_host = Latest(
+    Lane("host"),
+    _read_host,
+    (
+        {
+            "cpu_usage_percent": None,
+            "memory_usage_percent": None,
+            "disk_usage_percent": None,
+            "temperature_c": None,
+            "source": "host",
+            "simulated": False,
+        },
+        (None, None),
+    ),
+)
 
 
 class TopicsMixin:
@@ -295,7 +358,7 @@ class TopicsMixin:
             tractor_data = {"tractor": None, "source": "unavailable"}
         await self.broadcast_to_topic("telemetry.tractor", tractor_data)
 
-        # Controller status (peer heartbeat, failover state; observe-only). Sent
+        # Controller status (peer heartbeat, failover state). Sent
         # about once a second whatever the telemetry cadence is; the payload is
         # the body of GET /api/v2/controllers.
         now = time.monotonic()
@@ -325,43 +388,27 @@ class TopicsMixin:
 
             try:
                 detections = get_peer_detector_service().status()
+                # The Thor's stereo layer rides the same 5 Hz topic: one message carries every
+                # detector, so a dashboard cannot show one of them fresh and the other frozen.
+                from ..services.thor_stereo_service import get_thor_stereo_service
+
+                detections["thor_stereo"] = get_thor_stereo_service().status()
+                # The Alta's cut-line grid rides it too (advisory; GET /api/v2/ai/cutline).
+                from ..services.cutline_service import get_cutline_service
+
+                detections["alta_cutline"] = get_cutline_service().status()
                 await self.broadcast_to_topic("telemetry.detections", detections)
             except Exception:
                 # Telemetry must never break on the detection report.
                 logger.debug("telemetry.detections skipped", exc_info=True)
 
         # System performance: real host readings, null where one cannot be read.
-        await self.broadcast_to_topic("system.performance", performance_payload())
+        # The telemetry loop reads the sensors between two broadcasts: it waits neither for these
+        # nor for a disk.
+        performance, (wifi_iface, wifi_dbm) = await _host.get()
+        await self.broadcast_to_topic("system.performance", performance)
 
-        # Connectivity status. Load the remote-access settings from disk on
-        # demand so the hub stays decoupled from request-scoped globals.
-        from ..services.remote_access_service import CONFIG_PATH as REMOTE_ACCESS_CONFIG_PATH
-
-        try:
-            _remote_access_settings = RemoteAccessService.load_config_from_disk(
-                REMOTE_ACCESS_CONFIG_PATH
-            )
-        except Exception:
-            # Fallback
-            from ..models.remote_access_config import RemoteAccessConfig
-
-            _remote_access_settings = RemoteAccessConfig()
-
-        try:
-            ra_status = RemoteAccessService.load_status_from_disk(
-                REMOTE_ACCESS_STATUS_PATH,
-                configured_provider=_remote_access_settings.provider,
-                enabled=_remote_access_settings.enabled,
-            )
-        except Exception:  # pragma: no cover - defensive
-            ra_status = RemoteAccessStatus(
-                provider=_remote_access_settings.provider,
-                configured_provider=_remote_access_settings.provider,
-                enabled=_remote_access_settings.enabled,
-                active=False,
-                message="unavailable",
-            )
-        wifi_iface, wifi_dbm = wireless_signal()
+        ra_status = await _remote_access.get()
         conn_data = {
             # dBm of the first wireless interface the kernel reports, else null.
             "wifi_interface": wifi_iface,

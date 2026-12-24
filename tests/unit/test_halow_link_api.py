@@ -190,21 +190,59 @@ def test_main_config_reads_the_peer_the_expected_ssid_and_the_interface(monkeypa
     monkeypatch.setenv("HALOW_PEER_ADDR", AP)
     monkeypatch.setenv("HALOW_EXPECTED_SSID", AP_SSID)
     monkeypatch.setenv("HALOW_IFACE", "halow0")
+    monkeypatch.delenv("HALOW_BEYOND_ADDR", raising=False)
+    assert _halow_link_config().beyond_addr is None, "the default route's gateway is asked"
+    monkeypatch.setenv("HALOW_BEYOND_ADDR", "192.168.1.64")
     config = _halow_link_config()
+    assert config.beyond_addr == "192.168.1.64"
     assert config.peer_addr == AP
     assert config.expected_ssid == AP_SSID
     assert config.interface == "halow0"
 
 
-def test_main_config_has_no_peer_and_no_expected_ssid_without_the_environment(monkeypatch):
+def test_main_config_has_no_peer_without_the_environment(monkeypatch):
     """The retired Pi Zero's 10.41.254.1 is no longer a default anyone probes."""
     from backend.src.main import _halow_link_config
 
     monkeypatch.delenv("HALOW_PEER_ADDR", raising=False)
-    monkeypatch.delenv("HALOW_EXPECTED_SSID", raising=False)
     config = _halow_link_config()
     assert config.peer_addr is None
-    assert config.expected_ssid is None
+
+
+def test_main_config_warns_once_when_no_peer_is_configured(monkeypatch, caplog):
+    """An unset peer is a configuration gap the operator must be told about at startup."""
+    from backend.src.main import _halow_link_config
+
+    monkeypatch.delenv("HALOW_PEER_ADDR", raising=False)
+    with caplog.at_level("WARNING"):
+        _halow_link_config()
+    assert "HALOW_PEER_ADDR is not set" in caplog.text
+    assert "/etc/default/halow-routing" in caplog.text
+
+
+def test_main_config_derives_the_expected_ssid_from_the_supplicant(monkeypatch):
+    """The access point is already in the station's supplicant file; do not require a copy."""
+    import backend.src.main as main
+
+    monkeypatch.delenv("HALOW_EXPECTED_SSID", raising=False)
+    monkeypatch.setattr(main, "ssid_from_supplicant", lambda: "orangepi4pro-halow0")
+    assert main._halow_link_config().expected_ssid == "orangepi4pro-halow0"
+
+
+def test_main_config_prefers_the_environment_ssid_over_the_supplicant(monkeypatch):
+    import backend.src.main as main
+
+    monkeypatch.setenv("HALOW_EXPECTED_SSID", "from-env")
+    monkeypatch.setattr(main, "ssid_from_supplicant", lambda: "from-supplicant")
+    assert main._halow_link_config().expected_ssid == "from-env"
+
+
+def test_main_config_reports_no_expected_ssid_when_the_supplicant_is_absent(monkeypatch):
+    import backend.src.main as main
+
+    monkeypatch.delenv("HALOW_EXPECTED_SSID", raising=False)
+    monkeypatch.setattr(main, "ssid_from_supplicant", lambda: None)
+    assert main._halow_link_config().expected_ssid is None
 
 
 def test_main_config_leaves_recovery_off_by_default(monkeypatch):

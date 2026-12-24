@@ -10,6 +10,7 @@ that actually bit in the field, not the wiring:
   to the HaLow interface and the route is reported as information only
   (docs/halow-topology.md),
 * a station associated to another access point than the expected one,
+* an access point that answers while nothing behind it does: not the station's fault,
 * a probe that cannot run on the host (no CAP_NET_RAW, no peer configured) is
   not a radio fault,
 * the HaLow-subnet address being lost on every radio restart,
@@ -30,6 +31,7 @@ from backend.src.services.halow_link_service import (
     HaLowLinkConfig,
     HaLowLinkService,
     _same_subnet,
+    ssid_from_supplicant,
 )
 from tests.unit._halow_recordings import (
     ADDR_ALTA,
@@ -48,8 +50,10 @@ from tests.unit._halow_recordings import (
     ROUTE_ALTA,
     ROUTE_PI5,
     ROUTE_PI5_UNANSWERED,
+    ROUTER,
     UNANSWERED,
     RecordedHost,
+    Recording,
 )
 
 # Probe outputs in the two forms iputils prints, kept from the earlier
@@ -205,6 +209,16 @@ async def test_the_alta_is_judged_the_same_way():
     assert (status.ssid, status.bssid, status.on_expected_ap) == (AP_SSID, AP_BSSID, True)
     assert status.route_dev == "wlx3c330000831e"
     assert status.rtt_ms == pytest.approx(23.107)
+
+
+@pytest.mark.asyncio
+async def test_the_station_reports_the_address_it_holds_now():
+    """Its lease changes; the Alta's panel reads it here instead of keeping a copy."""
+    host = RecordedHost(addr=ADDR_ALTA)
+    service = make_service(host)
+    assert (await service.check_once()).addresses == ["192.168.1.93"]
+    host.addr = Recording("alta-ip-addr-halow0.txt", 1)  # the interface is gone
+    assert (await service.check_once()).addresses == []
 
 
 @pytest.mark.asyncio
@@ -774,6 +788,135 @@ def test_same_subnet_rejects_garbage():
 
 
 # --------------------------------------------------------------------------
+# Beyond the access point
+# --------------------------------------------------------------------------
+
+DEFAULT_ROUTE = f"default via {ROUTER} proto dhcp src 192.168.1.245 metric 700 \n"
+
+
+async def _checks(service: HaLowLinkService, n: int, **kwargs):
+    for _ in range(n):
+        status = await service.check_once(**kwargs)
+    return status
+
+
+@pytest.mark.asyncio
+async def test_an_access_point_that_answers_with_nothing_behind_it_is_degraded():
+    """2026-12-23: both boards were cut off behind their access points and the link read up."""
+    host = RecordedHost(default_route=DEFAULT_ROUTE, beyond=PING_NO_REPLY)
+    service = make_service(host, failure_threshold=3, expected_ssid=AP_SSID)
+    status = await _checks(service, 2)
+    assert (status.state, status.beyond_failures) == (LinkState.UP, 2), "one lost round is ordinary"
+    status = await _checks(service, 1)
+    assert status.state is LinkState.DEGRADED and status.is_usable is False
+    assert (status.peer_reachable, status.beyond_addr, status.beyond_reachable) == (
+        True,
+        ROUTER,
+        False,
+    )
+    assert "the access point answers, nothing behind it does" in status.last_error
+    assert ROUTER in status.last_error
+    host.beyond = PING_PI5
+    status = await _checks(service, 1)
+    assert (status.state, status.last_error, status.beyond_failures) == (LinkState.UP, None, 0)
+    assert status.beyond_reachable is True and status.is_usable is True
+
+
+@pytest.mark.asyncio
+async def test_what_lies_behind_the_access_point_never_starts_the_ladder():
+    """Restarting this station does not help, and it is no failure of its own."""
+    host = RecordedHost(default_route=DEFAULT_ROUTE, beyond=PING_NO_REPLY)
+    service = make_service(host, failure_threshold=1, recovery_threshold=1, enable_recovery=True)
+    status = await _checks(service, 10)
+    assert status.state is LinkState.DEGRADED
+    assert (status.consecutive_failures, status.reconnect_attempts) == (0, 0)
+    assert status.recovery_permitted is None
+    assert not host.ran("systemctl") and not host.ran("ip addr add")
+    # A real fault of the radio still starts it, at its own count.
+    host.ping = PING_NO_REPLY
+    status = await _checks(service, 1)
+    assert status.consecutive_failures == 1 and host.ran("systemctl restart")
+
+
+@pytest.mark.asyncio
+async def test_observe_mode_does_not_speak_of_a_repair_for_it():
+    host = RecordedHost(default_route=DEFAULT_ROUTE, beyond=PING_NO_REPLY)
+    status = await _checks(make_service(host, enable_recovery=False), 5)
+    assert "recovery is not enabled" not in status.last_error
+    assert status.recovery_permitted is None
+
+
+@pytest.mark.asyncio
+async def test_a_router_that_ignores_a_ping_now_and_then_changes_nothing():
+    host = RecordedHost(default_route=DEFAULT_ROUTE)
+    service = make_service(host, failure_threshold=3)
+    for missed in (True, False, True, True, False, True, True, False):
+        host.beyond = PING_NO_REPLY if missed else PING_PI5
+        status = await service.check_once()
+        assert status.state is LinkState.UP and status.is_usable is True
+        assert status.last_error is None and status.beyond_reachable is not missed
+
+
+@pytest.mark.asyncio
+async def test_without_a_default_route_nothing_behind_it_is_checked():
+    host = RecordedHost(default_route="", beyond=PING_NO_REPLY)
+    status = await _checks(make_service(host, failure_threshold=1), 5)
+    assert status.state is LinkState.UP and status.is_usable is True
+    assert (status.beyond_addr, status.beyond_reachable, status.beyond_failures) == (None, None, 0)
+    assert [cmd[-1] for cmd in host.pings()] == [AP] * 5
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_that_is_the_access_point_itself_is_nothing_behind_it():
+    host = RecordedHost(default_route=f"default via {AP} proto dhcp metric 700 \n")
+    status = await make_service(host).check_once()
+    assert (status.beyond_addr, status.beyond_reachable) == (None, None)
+    assert len(host.pings()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_silent_access_point_costs_no_second_probe():
+    """The check gets no longer, and what lies behind is not judged by a radio that is mute."""
+    host = RecordedHost(default_route=DEFAULT_ROUTE, ping=PING_NO_REPLY, beyond=PING_NO_REPLY)
+    service = make_service(host, failure_threshold=3)
+    status = await _checks(service, 2, recover=False)
+    assert [cmd[-1] for cmd in host.pings()] == [AP, AP]
+    assert (status.beyond_reachable, status.beyond_failures) == (None, 0)
+    assert status.last_error.startswith(f"probe to {AP} over halow0 failed")
+    host.associated = False
+    await _checks(service, 1, recover=False)
+    assert len(host.pings()) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_second_probe_is_bound_to_the_radio_too_and_its_address_can_be_given():
+    """Without the binding the Wi-Fi would answer for the radio."""
+    host = RecordedHost(default_route=DEFAULT_ROUTE)
+    await make_service(host).check_once()
+    assert host.pings()[1] == ["ping", "-I", "halow0", "-c", "3", "-W", "3", ROUTER]
+    host = RecordedHost(default_route=DEFAULT_ROUTE)
+    status = await make_service(host, beyond_addr="192.168.1.64").check_once()
+    assert host.pings()[1][-1] == status.beyond_addr == "192.168.1.64"
+    assert not host.ran("ip -4 route show")
+
+
+@pytest.mark.asyncio
+async def test_a_second_probe_that_cannot_run_is_no_silence_behind_the_access_point():
+    host = RecordedHost(default_route=DEFAULT_ROUTE, beyond=PING_NO_CAP)
+    status = await _checks(make_service(host, failure_threshold=1), 3)
+    assert status.state is LinkState.UP
+    assert (status.beyond_reachable, status.beyond_failures) == (None, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_wrong_access_point_stays_the_reason_when_nothing_is_behind_it_either():
+    host = RecordedHost(iw=IW_PI5_PI_ZERO, default_route=DEFAULT_ROUTE, beyond=PING_NO_REPLY)
+    service = make_service(host, expected_ssid=AP_SSID, failure_threshold=3)
+    status = await _checks(service, 4, recover=False)
+    assert status.state is LinkState.DEGRADED and "not the expected" in status.last_error
+
+
+# --------------------------------------------------------------------------
 # Lifecycle
 # --------------------------------------------------------------------------
 
@@ -793,3 +936,63 @@ async def test_stop_is_safe_when_never_started():
     host = RecordedHost()
     service = make_service(host)
     await service.stop()
+
+
+# --------------------------------------------------------------------------
+# The expected SSID, derived from the station's own supplicant file
+# --------------------------------------------------------------------------
+def _supplicant(tmp_path, body: str) -> str:
+    file = tmp_path / "wpa_supplicant-halow0.conf"
+    file.write_text(body, encoding="utf-8")
+    return str(file)
+
+
+def test_ssid_is_read_from_the_first_network_block(tmp_path):
+    """The block the radio joins names the expected access point; a second block does not."""
+    path = _supplicant(
+        tmp_path,
+        "ctrl_interface=/var/run/wpa_supplicant\n"
+        "\n"
+        "network={\n"
+        '\tssid="orangepi4pro-halow0"\n'
+        "\tkey_mgmt=SAE\n"
+        '\tpsk="secret"\n'
+        "}\n"
+        "\n"
+        "network={\n"
+        '\tssid="giggahalow"\n'
+        "}\n",
+    )
+    assert ssid_from_supplicant(path) == "orangepi4pro-halow0"
+
+
+def test_ssid_decodes_the_hex_form(tmp_path):
+    """wpa_supplicant writes a name it cannot quote as bare hex."""
+    path = _supplicant(tmp_path, "network={\n\tssid=6f72616e676570693470726f2d68616c6f7730\n}\n")
+    assert ssid_from_supplicant(path) == "orangepi4pro-halow0"
+
+
+def test_ssid_decodes_the_escaped_form(tmp_path):
+    """`\\xNN` is a byte, `\\\\` and `\\"` are literal (the rule iw and the panel use)."""
+    path = _supplicant(tmp_path, 'network={\n\tssid="a\\x20b\\\\c\\"d"\n}\n')
+    assert ssid_from_supplicant(path) == 'a b\\c"d'
+
+
+def test_ssid_is_none_when_the_file_is_absent(tmp_path):
+    """A host with no supplicant has no expected SSID - it must not raise."""
+    assert ssid_from_supplicant(str(tmp_path / "nope.conf")) is None
+
+
+def test_ssid_is_none_without_a_network_block(tmp_path):
+    path = _supplicant(tmp_path, "ctrl_interface=/var/run/wpa_supplicant\n")
+    assert ssid_from_supplicant(path) is None
+
+
+def test_ssid_is_none_when_the_block_has_no_ssid(tmp_path):
+    path = _supplicant(tmp_path, "network={\n\tkey_mgmt=SAE\n}\n")
+    assert ssid_from_supplicant(path) is None
+
+
+def test_ssid_is_none_when_the_value_is_neither_quoted_nor_hex(tmp_path):
+    path = _supplicant(tmp_path, "network={\n\tssid=not hex, not quoted\n}\n")
+    assert ssid_from_supplicant(path) is None

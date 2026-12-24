@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, Response
 
+from ...core.off_loop import store
 from ..deps import require_operator_auth
 
 router = APIRouter()
@@ -64,12 +65,14 @@ def _save_jobs(jobs: dict[str, dict[str, Any]]) -> None:
 
 
 @router.get("/planning/jobs")
-async def list_planning_jobs() -> list[dict[str, Any]]:
+@store.route
+def list_planning_jobs() -> list[dict[str, Any]]:
     return list(_load_jobs().values())
 
 
 @router.post("/planning/jobs", dependencies=[Depends(require_operator_auth)])
-async def create_planning_job(payload: dict) -> JSONResponse:
+@store.route
+def create_planning_job(payload: dict) -> JSONResponse:
     job_id = str(uuid.uuid4())
     job = {
         "id": job_id,
@@ -87,7 +90,8 @@ async def create_planning_job(payload: dict) -> JSONResponse:
 
 
 @router.delete("/planning/jobs/{job_id}", dependencies=[Depends(require_operator_auth)])
-async def delete_planning_job(job_id: str) -> Response:
+@store.route
+def delete_planning_job(job_id: str) -> Response:
     jobs = _load_jobs()
     if job_id not in jobs:
         raise HTTPException(status_code=404, detail="Planning job not found")
@@ -110,7 +114,7 @@ _JOB_ACTIONS = {
 async def planning_job_action(job_id: str, action: str) -> JSONResponse:
     if action not in _JOB_ACTIONS:
         raise HTTPException(status_code=422, detail=f"Unknown action: {action}")
-    jobs = _load_jobs()
+    jobs = await store.run(_load_jobs)
     if job_id not in jobs:
         raise HTTPException(status_code=404, detail="Planning job not found")
 
@@ -152,5 +156,5 @@ async def planning_job_action(job_id: str, action: str) -> JSONResponse:
     }
 
     jobs[job_id] = job
-    _save_jobs(jobs)
+    await store.run(_save_jobs, jobs)
     return JSONResponse(status_code=200, content={"job": job, "autonomy": result})

@@ -20,7 +20,10 @@ import pytest
 from backend.src.core.persistence import PersistenceLayer
 from backend.src.models.controller_link import FailoverState, HeartbeatState, PeerStatus
 from backend.src.services import controller_link_service as link_module
-from backend.src.services.controller_link_service import KEY_ENV, ControllerLinkService
+from backend.src.services import tractor_service as tractor_module
+from backend.src.services.controller_link_config import KEY_ENV
+from backend.src.services.controller_link_service import ControllerLinkService
+from backend.src.services.tractor_service import TractorControlService
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
@@ -233,6 +236,66 @@ async def test_pi_service_and_backup_agent_full_fault_and_rearm_cycle(tmp_path):
             agent,
         )
         assert "latch_restored" in agent.log()
+    finally:
+        agent.kill()
+        await pi.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_of_either_program_stops_the_mower_until_a_person_rearms(
+    tmp_path, monkeypatch
+):
+    """The servo board and the relays are simulated; the heartbeat and both programs are real."""
+    port = _free_port()
+
+    def backend() -> tuple[TractorControlService, ControllerLinkService]:
+        """A new backend process, as far as these two services see it."""
+        tractor = TractorControlService(config={"enabled": True})
+        monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
+        return tractor, ControllerLinkService(
+            config={
+                "local": {"role": "primary", "address": "127.0.0.1"},
+                "peer": {"address": "127.0.0.2"},
+                "heartbeat": {"transport": "ethernet", "port": port},
+            },
+            sim=False,
+            key=KEY.encode(),
+            identity=IDENTITY,
+        )
+
+    tractor, pi = backend()
+    agent = AgentProcess(tmp_path, port)
+    await pi.start()
+    agent.start()
+    try:
+        assert tractor.authorize()["status"] == "rejected"  # the Alta has not been heard yet
+        await _until(lambda: tractor.authorize()["status"] == "ok", "authorised", agent)
+        tractor.state.engine = tractor_module.EngineState.RUNNING
+        assert (await tractor.engage_blade(True))["status"] == "ok"
+        assert (await tractor.set_levers(0.5, 0.5, duration_ms=2000))["status"] == "ok"
+
+        agent.kill()
+        await _until(lambda: not tractor.state.authorized, "revoked", agent)
+        await _until(lambda: pi.status().failover.action_taken == "stopped", "stopped", agent)
+        assert tractor.blade_pto.state is False and tractor.state.left_lever == 0.0
+
+        agent.start()
+        await _until(lambda: pi.status().peer.status is PeerStatus.OK, "agent back", agent)
+        assert tractor.authorize()["status"] == "rejected"  # back is not enough
+        await _until(lambda: pi.rearm(operator_confirmed=True), "re-armed", agent)
+        assert tractor.authorize()["status"] == "ok"
+
+        # The backend restarts: the agent notices and says so, and only a person clears it.
+        await pi.stop()
+        tractor, pi = backend()
+        await pi.start()
+        assert tractor.authorize()["status"] == "rejected"
+        await _until(
+            lambda: pi.status().failover.reason == "peer_reported_fault", "Pi: latched", agent
+        )
+        assert "re-arm" in tractor.authorize()["reason"]
+        await _until(lambda: pi.rearm(operator_confirmed=True), "re-armed", agent)
+        assert tractor.authorize()["status"] == "ok"
     finally:
         agent.kill()
         await pi.stop()

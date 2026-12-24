@@ -9,6 +9,7 @@
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 from yielding_bus import YieldingBus
 
 from backend.src.api import navigation as navigation_api
@@ -24,7 +25,7 @@ REFUSAL = "motors not authorized"
 @pytest.fixture
 def svc():
     unlatch_estop()
-    yield TractorControlService(config={"enabled": True})
+    yield alta_heard(TractorControlService(config={"enabled": True}))
     unlatch_estop()
 
 

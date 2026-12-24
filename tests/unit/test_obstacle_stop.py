@@ -465,6 +465,9 @@ class _Tractor:
         self.calls.append(("hold_in_force",))
         return None
 
+    def engine_evidence_age_s(self):
+        return None  # never judged: the real one is in test_mission_guards.py
+
 
 async def _fed_nav(monkeypatch, tractor, guard) -> NavigationService:
     monkeypatch.setattr("backend.src.services.tractor_service.get_tractor_service", lambda: tractor)

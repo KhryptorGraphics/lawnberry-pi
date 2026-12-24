@@ -12,6 +12,7 @@ import json
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.main import app
 from backend.src.models import NavigationMode, Position, SensorData
@@ -67,7 +68,7 @@ async def _feed(nav, lat: float, lon: float, heading: float = 0.0) -> None:
 async def rig(monkeypatch, tmp_path):
     """Real mission + navigation + (SIM) tractor services, engine marked running."""
     _save_map(tmp_path, monkeypatch, _boundary())
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     tractor.authorize()
     tractor.state.engine = "running"
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)

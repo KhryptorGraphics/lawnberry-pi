@@ -340,12 +340,12 @@ async def test_save_boundary_round_trips_through_the_maps_api(client, svc):
     assert config["updated_by"] == "teach"
 
     # The mission gate and the coverage planner read it as the boundary.
-    from backend.src.nav.zone_coverage import load_zone_rings, waypoints_from_map_config
+    from backend.src.nav.zone_coverage import load_zone_rings, mission_plan
 
     boundaries, exclusions = load_zone_rings()
     assert len(boundaries) == 1 and exclusions == []
     assert boundaries[0][2] == pytest.approx(FRAME.to_latlon(20, 10))
-    assert len(waypoints_from_map_config([f"teach-{rid}"])) > 10
+    assert mission_plan([f"teach-{rid}"])[0]
 
     status = (await client.get(f"{T}/status")).json()
     assert status["state"] == "idle" and status["recording_id"] is None

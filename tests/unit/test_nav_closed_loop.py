@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from _tractor_fakes import alta_heard
 from ai_frames import model_ready_frame
 from yielding_bus import YieldingBus, finish, settled
 
@@ -117,7 +118,7 @@ async def world(monkeypatch, tmp_path):
     monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path / "no-config"))  # defaults only
 
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     bus = YieldingBus(tractor)
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()
@@ -267,7 +268,7 @@ async def test_without_an_imu_a_mission_that_has_to_turn_pauses_and_does_not_gue
     assert status.status == "paused" and status.pause_reason == "heading_unavailable"
     await world.bus.assert_safe()  # levers neutral, blade off
     assert "turn on the spot" in status.reason_detail
-    assert "IMU heading is needed" in status.reason_detail
+    assert "so an IMU heading is learned" in status.reason_detail
 
 
 async def test_no_heading_at_all_means_the_mission_is_refused_with_what_to_do(world):

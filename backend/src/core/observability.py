@@ -5,14 +5,17 @@ features for the robotic lawn mower system, including structured JSON logging,
 performance metrics, system health monitoring, and log rotation.
 """
 
+import copy
 import json
 import logging
 import logging.handlers
 import os
+import queue
 import sys
 import threading
 import time
 import traceback
+import weakref
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -101,7 +104,7 @@ class StructuredFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         log_entry = {
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -151,6 +154,98 @@ class StructuredFormatter(logging.Formatter):
                 log_entry[f"extra_{key}"] = value
 
         return json.dumps(log_entry)
+
+
+#: Lines that may wait for a slow disk or journald. More are dropped and counted.
+QUEUE_LINES = 5000
+#: How long the end of the process may wait for the lines still queued.
+FLUSH_S = 2.0
+
+
+class _Writer(logging.handlers.QueueHandler):
+    """Has a thread write what is logged: a stop logs too, and must not wait for the disk.
+
+    Before ``start`` and after ``stop`` whoever logs writes itself. A process that is killed loses
+    the lines still queued, normally those of its last millisecond.
+    """
+
+    def __init__(self, outputs: list[logging.Handler], keep_arguments: bool = False) -> None:
+        # Not queue.Queue: an object that logs when it is collected (a lost asyncio task does) may
+        # interrupt a put on its own thread, and would wait for its lock for ever.
+        super().__init__(queue.SimpleQueue())
+        self.dropped = 0
+        self._outputs = outputs
+        self._keep_arguments = keep_arguments
+        self._thread: threading.Thread | None = None
+
+    def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
+        """The message is made up now; the exception is left for the formatter."""
+        if not self._keep_arguments:
+            record = copy.copy(record)
+            record.msg, record.args = record.getMessage(), None
+        return record
+
+    def enqueue(self, record: logging.LogRecord) -> None:
+        if self._thread is None:
+            self._write(record)
+            return
+        if self.queue.qsize() >= QUEUE_LINES:
+            self.dropped += 1
+        else:
+            self.queue.put(record)
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="log-writer", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        """Write what is queued. With a disk that does not answer, give up and go on dropping."""
+        thread = self._thread
+        if thread is not None:
+            self.queue.put(None)
+            thread.join(FLUSH_S)
+
+    def _run(self) -> None:
+        told = 0
+        while (record := self.queue.get()) is not None:
+            self._write(record)
+            if self.dropped > told:
+                lost, told = self.dropped - told, self.dropped
+                logging.getLogger(__name__).warning(
+                    "%d log lines were lost: the log could not be written fast enough", lost
+                )
+        self._thread = None
+        while not self.queue.empty():  # logged after the stop, before it was over
+            if (record := self.queue.get()) is not None:
+                self._write(record)
+
+    def _write(self, record: logging.LogRecord) -> None:
+        for output in self._outputs:
+            if record.levelno >= output.level:
+                output.handle(record)
+
+
+def _stop_writers(
+    writers: list[_Writer], uvicorn_handlers: dict[logging.Logger, list[logging.Handler]]
+) -> None:
+    for writer in writers:
+        writer.stop()
+    for logger, handlers in uvicorn_handlers.items():
+        logger.handlers[:] = handlers
+
+
+def _trace_without_source(exc: BaseException) -> list[str]:
+    """The traceback of ``exc`` without the source lines, which would be read from the disk."""
+    frames = [
+        (frame.f_code.co_filename, line, frame.f_code.co_name, "")
+        for frame, line in traceback.walk_tb(exc.__traceback__)
+    ]
+    return [
+        "Traceback (most recent call last):\n",
+        *traceback.StackSummary.from_list(frames).format(),
+        *traceback.format_exception_only(type(exc), exc),
+    ]
 
 
 class CorrelationIdFilter(logging.Filter):
@@ -313,6 +408,8 @@ class ObservabilityManager:
         )
         self._event_lock = threading.Lock()
         self._metrics_thread: threading.Thread | None = None
+        self._writers: list[_Writer] = []
+        self._stop_log_writer: weakref.finalize | None = None
         self._correlation_filter = CorrelationIdFilter()
         self._logger = logging.getLogger(__name__)
         self._event_logger = logging.getLogger("observability.events")
@@ -349,12 +446,14 @@ class ObservabilityManager:
 
         for handler in list(root_logger.handlers):
             root_logger.removeHandler(handler)
+        if self._stop_log_writer is not None:
+            self._stop_log_writer()
 
+        outputs: list[logging.Handler] = []
         if self.config.log_to_console:
             console_handler = logging.StreamHandler(sys.stdout)
             console_handler.setFormatter(self._get_formatter())
-            console_handler.addFilter(self._correlation_filter)
-            root_logger.addHandler(console_handler)
+            outputs.append(console_handler)
 
         if self.config.log_to_file:
             log_path = Path(self.config.log_file_path)
@@ -365,9 +464,29 @@ class ObservabilityManager:
                 backupCount=self.config.backup_count,
             )
             file_handler.setFormatter(self._get_formatter())
-            file_handler.addFilter(self._correlation_filter)
-            root_logger.addHandler(file_handler)
+            outputs.append(file_handler)
             self._enforce_log_retention(log_path)
+
+        # Whatever depends on who logs (correlation id, redaction) is done before the queue.
+        writer = _Writer(outputs)
+        writer.addFilter(self._correlation_filter)
+        root_logger.addHandler(writer)
+        self._writers = [writer]
+        # uvicorn's lines do not pass the root logger, and it writes them on the event loop: one per
+        # request, and tracebacks, for which it reads every source file they name. On a slow disk
+        # that takes longer than the outputs guard waits (outputs_guard_timeout_ms).
+        uvicorn_handlers: dict[logging.Logger, list[logging.Handler]] = {}
+        for name in ("uvicorn", "uvicorn.access"):
+            logger = logging.getLogger(name)
+            if logger.handlers:
+                uvicorn_handlers[logger] = own = logger.handlers[:]
+                logger.handlers[:] = [_Writer(own, keep_arguments=True)]
+                self._writers += logger.handlers
+        self.start_writing()
+        # Runs once: on a new set-up, or at exit.
+        self._stop_log_writer = weakref.finalize(
+            self, _stop_writers, self._writers, uvicorn_handlers
+        )
 
         root_logger.addFilter(self._correlation_filter)
         apply_privacy_filter(
@@ -377,6 +496,17 @@ class ObservabilityManager:
             include_default_keys=self.config.extend_default_redactions,
             include_default_patterns=self.config.extend_default_redactions,
         )
+
+    def start_writing(self) -> None:
+        """From now on a thread writes the log."""
+        for writer in self._writers:
+            writer.start()
+
+    def finish_writing(self) -> None:
+        """Write what is queued; whoever logs after this writes itself. At the end of the shutdown:
+        uvicorn ends the process with the signal that stopped it, and then nothing runs at exit."""
+        for writer in self._writers:
+            writer.stop()
 
     def _enforce_log_retention(self, log_path: Path) -> None:
         try:
@@ -602,10 +732,7 @@ class ObservabilityManager:
         if exception is not None:
             meta.setdefault("exception_type", type(exception).__name__)
             meta.setdefault("exception_message", str(exception))
-            meta.setdefault(
-                "stacktrace",
-                traceback.format_exception(type(exception), exception, exception.__traceback__),
-            )
+            meta.setdefault("stacktrace", _trace_without_source(exception))
 
         return self.record_event(
             event_type="error",
