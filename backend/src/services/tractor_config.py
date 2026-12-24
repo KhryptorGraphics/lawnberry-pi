@@ -19,11 +19,21 @@ The numeric bounds below are **software sanity limits** that catch typos (``max_
 ``gpio: 99``); they are not validated hardware limits and they never replace the bench
 calibration (``us_min``/``us_center``/``us_max`` are checked only for being plausible servo
 pulses in a sensible order, never changed).
+
+:func:`load_tractor_config` reads the file and lays the bench calibration over it:
+``config/tractor.local.yaml``, written at the mower by ``cli/lever_calibration.py``. Every stop
+commands "neutral", so a calibration that exists but is broken, incomplete or names anything but
+calibration keys is an error like an invalid ``tractor.yaml``: the platform is off, and the
+example pulses of ``tractor.yaml`` never take its place.
+
+This module imports the standard library only (``yaml`` inside :func:`load_tractor_config`): the
+helper that makes the outputs safe after a crash loads this one file by its path.
 """
 
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -47,6 +57,20 @@ I2C_ADDRESS_RANGE = (0x08, 0x77)
 I2C_BUS_RANGE = (0, 31)
 #: PCA9685 datasheet PWM frequency range.
 PWM_FREQUENCY_RANGE = (24.0, 1526.0)
+
+CONFIG_FILE = "tractor.yaml"
+#: The pulses measured at the mower. Not in git, so a deploy leaves it alone.
+CALIBRATION_FILE = "tractor.local.yaml"
+#: What to run when an actuator has no calibration.
+CALIBRATE_COMMAND = ".venv/bin/python -m backend.src.cli.lever_calibration"
+
+SERVO_NAMES = ("left_lever", "right_lever", "throttle")
+_MEASURED_KEYS = frozenset({"measured_at", "measured_by"})
+#: An actuator in ``CALIBRATION_FILE`` holds exactly these keys, all of them.
+LEVER_CALIBRATION_KEYS = (
+    frozenset({"us_min", "us_center", "us_max", "reversed", "dead_band_us"}) | _MEASURED_KEYS
+)
+THROTTLE_CALIBRATION_KEYS = frozenset({"us_min", "us_max", "reversed"}) | _MEASURED_KEYS
 
 TOP_KEYS = frozenset(
     {
@@ -76,10 +100,18 @@ class TractorConfigError(ValueError):
 @dataclass(frozen=True)
 class ServoSettings:
     channel: int
+    #: Pulse at full reverse (throttle: at idle). Above ``us_max`` on a ``reversed`` actuator.
     us_min: int
     us_center: int
+    #: Pulse at full forward (throttle: at full).
     us_max: int
     bidirectional: bool
+    #: The pulses around neutral within which the lever does not move; None when not measured.
+    #: Recorded for the bench; no command is corrected for it.
+    dead_band_us: tuple[int, int] | None = None
+    #: The pulses were measured at the mower. False: they are the examples of ``tractor.yaml``,
+    #: and "neutral" may be a command to drive.
+    calibrated: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +135,8 @@ class TractorSettings:
     engine_kill: RelaySettings
     require_engine_running_for_blade: bool
     disengage_blade_in_reverse: bool
+    #: Losing the other controller's heartbeat stops the mower (owner ruling R36).
+    stop_on_peer_loss: bool
     safing_write_timeout_s: float
     stop_retry_interval_s: float
     stop_retry_max_s: float
@@ -111,6 +145,19 @@ class TractorSettings:
     max_hold_s: float
     #: Actuation self-check period (``actuation_supervision.interval_ms``).
     supervise_interval_s: float
+
+    @property
+    def uncalibrated(self) -> tuple[str, ...]:
+        """The actuators whose pulses nobody has measured."""
+        return tuple(name for name in SERVO_NAMES if not getattr(self, name).calibrated)
+
+
+def uncalibrated_message(settings: TractorSettings) -> str | None:
+    """The one sentence shown wherever a missing calibration matters; None when there is none."""
+    if not settings.uncalibrated:
+        return None
+    names = ", ".join(name.replace("_", " ") for name in settings.uncalibrated)
+    return f"not calibrated: {names}. Run {CALIBRATE_COMMAND} at the mower"
 
 
 def _describe(value: Any) -> str:
@@ -183,12 +230,35 @@ def _number(
     return float(value)
 
 
+def _dead_band(
+    sec: Mapping[str, Any], path: str, lo: int, center: int, hi: int, problems: list[str]
+) -> tuple[int, int] | None:
+    value = sec.get("dead_band_us")
+    if value is None:
+        return None
+    ints = isinstance(value, list) and all(type(v) is int for v in value)
+    if ints and len(value) == 2 and lo <= value[0] <= center <= value[1] <= hi:
+        return value[0], value[1]
+    problems.append(
+        f"{path}.dead_band_us must be two pulses around us_center ({center}) within {lo}..{hi}, "
+        f"got {_describe(value)}"
+    )
+    return None
+
+
 def _servo(
-    actuators: Mapping[str, Any], name: str, channel: int, bidirectional: bool, problems: list
+    actuators: Mapping[str, Any],
+    name: str,
+    channel: int,
+    bidirectional: bool,
+    problems: list,
+    where: str = "",
 ) -> ServoSettings:
-    path = f"actuators.{name}"
+    path = f"{where}actuators.{name}"
     sec = _section(actuators, name, path, problems)
-    _unknown(sec, path, {"channel", "us_min", "us_center", "us_max", "bidirectional"}, problems)
+    _unknown(
+        sec, path, {"channel", "bidirectional", "us_center"} | LEVER_CALIBRATION_KEYS, problems
+    )
     lo, hi = SERVO_US_RANGE
     ch = _int(sec, path, "channel", channel, 0, PCA9685_CHANNELS - 1, problems)
     us_min = _int(sec, path, "us_min", 1000, lo, hi, problems)
@@ -202,7 +272,18 @@ def _servo(
             f"{path}: us_center ({us_center}) must lie between us_min ({us_min}) "
             f"and us_max ({us_max})"
         )
-    return ServoSettings(ch, us_min, us_center, us_max, bidir)
+    dead_band = _dead_band(sec, path, us_min, us_center, us_max, problems)
+    if dead_band is not None and not bidir:
+        problems.append(f"{path}.dead_band_us is for a lever, not for a throttle")
+    for key in sorted(_MEASURED_KEYS & set(sec)):
+        if not (isinstance(sec[key], str) and sec[key].strip()):
+            problems.append(f"{path}.{key} must be text, got {_describe(sec[key])}")
+    if _bool(sec, path, "reversed", False, problems):
+        # The mounts of the two lever servos are mirror images, so on one of them forward is
+        # the shorter pulse. From here on us_min is full reverse and us_max full forward.
+        us_min, us_max = us_max, us_min
+    calibrated = set(sec) >= _MEASURED_KEYS
+    return ServoSettings(ch, us_min, us_center, us_max, bidir, dead_band, calibrated)
 
 
 def _relay(relays: Mapping[str, Any], name: str, extra: set[str], problems: list) -> RelaySettings:
@@ -271,10 +352,12 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
     il_keys = {
         "require_engine_running_for_blade",
         "disengage_blade_in_reverse",
+        "stop_on_peer_loss",
     }
     _unknown(il, "interlocks", il_keys, problems)
     engine_for_blade = _bool(il, "interlocks", "require_engine_running_for_blade", True, problems)
     reverse_drop = _bool(il, "interlocks", "disengage_blade_in_reverse", True, problems)
+    peer_loss = _bool(il, "interlocks", "stop_on_peer_loss", True, problems)
 
     # --- stop writes ------------------------------------------------------------------------
     safing_s = _number(cfg, "tractor", "safing_write_timeout_s", 0.5, 0.01, 10.0, problems)
@@ -302,7 +385,7 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
     sup = _section(cfg, "actuation_supervision", "actuation_supervision", problems)
     _unknown(sup, "actuation_supervision", {"interval_ms"}, problems)
     interval_ms = _number(
-        sup, "actuation_supervision", "interval_ms", 250.0, 20.0, 5000.0, problems
+        sup, "actuation_supervision", "interval_ms", 200.0, 20.0, 5000.0, problems
     )
 
     if problems:
@@ -317,6 +400,7 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
         engine_kill=kill,
         require_engine_running_for_blade=engine_for_blade,
         disengage_blade_in_reverse=reverse_drop,
+        stop_on_peer_loss=peer_loss,
         safing_write_timeout_s=safing_s,
         stop_retry_interval_s=retry_every_s,
         stop_retry_max_s=retry_max_s,
@@ -327,13 +411,92 @@ def validate_tractor_config(cfg: Mapping[str, Any] | None) -> TractorSettings:
     )
 
 
+def _read_yaml(path: str) -> Any:
+    """The parsed file, or None when there is no such file."""
+    import yaml
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        raise TractorConfigError([f"{path} cannot be read: {exc}"]) from exc
+
+
+def apply_calibration(cfg: Any, calibration: Any) -> dict[str, Any]:
+    """``cfg`` (a parsed ``tractor.yaml``) with the measured pulses laid over its actuators.
+
+    A calibration can only narrow the travel ``tractor.yaml`` allows. It is refused, with every
+    problem listed, when it names anything else (``enabled``, a pin, a channel), lacks a key of
+    an actuator it holds, or leaves ``us_min``..``us_max`` of ``tractor.yaml``.
+    """
+    base = validate_tractor_config(cfg)
+    where = f"{CALIBRATION_FILE}: "
+    if not isinstance(calibration, Mapping):
+        raise TractorConfigError([f"{where}must be a mapping, got {_describe(calibration)}"])
+    problems: list[str] = []
+    _unknown(calibration, f"{where}(top level)", {"actuators"}, problems)
+    entries = calibration.get("actuators")
+    if not isinstance(entries, Mapping):
+        raise TractorConfigError(
+            [*problems, f"{where}actuators must be a mapping, got {_describe(entries)}"]
+        )
+    _unknown(entries, f"{where}actuators", set(SERVO_NAMES), problems)
+    actuators = dict(cfg.get("actuators") or {}) if cfg else {}
+    for name in SERVO_NAMES:
+        if name not in entries:
+            continue
+        entry, path = entries[name], f"{where}actuators.{name}"
+        if not isinstance(entry, Mapping):
+            problems.append(f"{path} must be a mapping, got {_describe(entry)}")
+            continue
+        limits: ServoSettings = getattr(base, name)
+        keys = LEVER_CALIBRATION_KEYS if limits.bidirectional else THROTTLE_CALIBRATION_KEYS
+        _unknown(entry, path, set(keys), problems)
+        problems += [f"{path}.{key} is missing" for key in sorted(keys) if entry.get(key) is None]
+        lo, hi = sorted((limits.us_min, limits.us_max))
+        for key in ("us_min", "us_max"):
+            us = entry.get(key)
+            if type(us) is int and not lo <= us <= hi:
+                problems.append(f"{path}.{key} is {us}: {CONFIG_FILE} allows {lo}..{hi}")
+        actuators[name] = {**(actuators.get(name) or {}), **entry}
+        _servo(actuators, name, limits.channel, limits.bidirectional, problems, where)
+    if problems:
+        raise TractorConfigError(problems)
+    return {**(cfg or {}), "actuators": actuators}
+
+
+def load_tractor_config(config_dir: str | None = None, *, calibrated: bool = True) -> Any:
+    """``tractor.yaml`` with the calibration over it, parsed; {} when there is no ``tractor.yaml``
+    (the defaults: disabled).
+
+    ``config_dir`` defaults to ``LAWNBERRY_CONFIG_DIR``, then ``config``. ``calibrated=False``
+    leaves the calibration out: the travel ``tractor.yaml`` allows. A file that is there but
+    cannot be used raises :class:`TractorConfigError`; it is never skipped.
+    """
+    config_dir = config_dir or os.getenv("LAWNBERRY_CONFIG_DIR") or "config"
+    cfg = _read_yaml(os.path.join(config_dir, CONFIG_FILE))
+    calibration = _read_yaml(os.path.join(config_dir, CALIBRATION_FILE)) if calibrated else None
+    if calibration is None:
+        return {} if cfg is None else cfg
+    return apply_calibration(cfg, calibration)
+
+
 __all__ = [
+    "CALIBRATE_COMMAND",
+    "CALIBRATION_FILE",
+    "CONFIG_FILE",
     "DEFAULT_COMMAND_HOLD_MS",
     "DEFAULT_MAX_COMMAND_HOLD_MS",
     "MAX_CONFIGURABLE_HOLD_MS",
     "RelaySettings",
+    "SERVO_NAMES",
     "ServoSettings",
     "TractorConfigError",
     "TractorSettings",
+    "apply_calibration",
+    "load_tractor_config",
+    "uncalibrated_message",
     "validate_tractor_config",
 ]

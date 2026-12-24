@@ -1,0 +1,22 @@
+# The cut-line estimate on the Pi (backend/src/services/cutline_service.py, docs/alta-cutline.md).
+# ADVISORY: it is shown to the operator; nothing that moves the mower reads it.
+
+# How the boundary between cut and uncut grass is fitted to the Alta's cell grid.
+estimator:
+  min_level: 1        # cells below this confidence level (0-3) are not used
+  min_rows: 6         # grid rows that must carry the boundary for a line at all
+  inlier_cells: 1.5   # a row's boundary within this many cells of the line supports it
+  max_gap: 1          # other cells allowed between a cut run and an uncut run
+
+# The Pi Camera v2 frame the Alta segments (GET /api/v2/camera/npu-frame stretches it to
+# 320 x 320). null = NOT MEASURED. scripts/camera_calibrate.py measures and writes the first two
+# with a chessboard (docs/runbooks/cutline-data.md). While either is null the estimate stays in
+# image fractions, no ground offset is reported and no picture of this mower is labelled: a guessed
+# height or pitch would move the line on the ground with no warning.
+camera:
+  frame: [1920, 1080] # as the camera service streams it; another size or crop is another lens
+  intrinsics: null    # {fx: , fy: , cx: , cy: , distortion: [k1, k2, p1, p2, k3]}, pixels of frame
+  mount: null         # {height_m: , pitch_down_deg: , yaw_deg: , roll_deg: , forward_m: , left_m: }
+  hidden: null        # outlines [[x, y], ...] of the mower itself in the picture, in fractions of
+                      # the frame from its top left; [] = none of it is in view (for the labels)
+  look_ahead_m: 1.0   # where the lateral offset is read, ahead of the mower's turning point

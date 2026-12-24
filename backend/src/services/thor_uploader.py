@@ -28,7 +28,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from ..core.off_loop import Lane
+from ..core.tasks import end_task
+
 logger = logging.getLogger(__name__)
+
+_DISK = Lane("upload")
 
 # Try to import optional dependencies
 try:
@@ -278,13 +283,8 @@ class ThorUploaderService:
         """Stop processing the upload queue."""
         self._processing = False
 
-        if self._upload_task:
-            self._upload_task.cancel()
-            try:
-                await self._upload_task
-            except asyncio.CancelledError:
-                pass
-            self._upload_task = None
+        task, self._upload_task = self._upload_task, None
+        await end_task(task, "Thor upload queue")
 
         logger.info("Stopped upload queue processing")
 
@@ -420,10 +420,10 @@ class ThorUploaderService:
 
                     # Cleanup
                     if self.config.delete_after_upload:
-                        source_path.unlink(missing_ok=True)
+                        await _DISK.run(source_path.unlink, missing_ok=True)
 
                     if not self.config.keep_compressed_cache and upload_path != source_path:
-                        upload_path.unlink(missing_ok=True)
+                        await _DISK.run(upload_path.unlink, missing_ok=True)
 
                     logger.info(f"Upload completed: {task.session_id}")
                 else:
@@ -474,7 +474,7 @@ class ThorUploaderService:
         if self.config.thor_api_key:
             headers["Authorization"] = f"Bearer {self.config.thor_api_key}"
 
-        with open(file_path, "rb") as f:
+        with await _DISK.run(open, file_path, "rb") as f:
             # Skip already uploaded chunks (resume support)
             f.seek(task.chunks_uploaded * self.config.chunk_size)
 
@@ -482,7 +482,7 @@ class ThorUploaderService:
                 if not self._processing:
                     return False
 
-                chunk_data = f.read(self.config.chunk_size)
+                chunk_data = await _DISK.run(f.read, self.config.chunk_size)
                 if not chunk_data:
                     break
 
@@ -536,7 +536,7 @@ class ThorUploaderService:
         cache_dir = Path("data/upload_cache")
         compressed_path = cache_dir / f"{source_path.stem}.lz4"
 
-        # Run compression in thread pool to avoid blocking
+        # In the uploads' own thread
         def compress():
             with open(source_path, "rb") as src:
                 with lz4.frame.open(
@@ -545,7 +545,7 @@ class ThorUploaderService:
                     while chunk := src.read(self.config.chunk_size):
                         dst.write(chunk)
 
-        await asyncio.to_thread(compress)
+        await _DISK.run(compress)
 
         original_size = source_path.stat().st_size
         compressed_size = compressed_path.stat().st_size
@@ -567,14 +567,14 @@ class ThorUploaderService:
                     h.update(chunk)
             return h.hexdigest()
 
-        return await asyncio.to_thread(hash_file)
+        return await _DISK.run(hash_file)
 
     async def _load_queue(self) -> None:
         """Load queue from persistent storage."""
         try:
-            if self.config.queue_persistence_path.exists():
-                with open(self.config.queue_persistence_path) as f:
-                    data = json.load(f)
+            path = self.config.queue_persistence_path
+            if path.exists():
+                data = json.loads(await _DISK.run(path.read_text))
 
                 for task_data in data.get("tasks", []):
                     task = UploadTask.from_dict(task_data)
@@ -591,18 +591,23 @@ class ThorUploaderService:
     async def _save_queue(self) -> None:
         """Save queue to persistent storage."""
         try:
-            self.config.queue_persistence_path.parent.mkdir(parents=True, exist_ok=True)
-
             data = {
                 "tasks": [t.to_dict() for t in self._queue.values()],
                 "saved_at": datetime.now(UTC).isoformat(),
             }
 
-            with open(self.config.queue_persistence_path, "w") as f:
-                json.dump(data, f, indent=2)
+            await _DISK.run(self._write_queue, json.dumps(data, indent=2))
 
         except Exception as e:
             logger.warning(f"Failed to save upload queue: {e}")
+
+    def _write_queue(self, text: str) -> None:
+        """Whole or not at all: a kill in the middle must not lose the queue."""
+        path = self.config.queue_persistence_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_text(text)
+        part.replace(path)
 
     def _notify_progress(self, task: UploadTask) -> None:
         """Notify progress callbacks."""

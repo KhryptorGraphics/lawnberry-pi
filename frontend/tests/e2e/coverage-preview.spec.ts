@@ -113,7 +113,7 @@ for (const size of SIZES) {
       )
       await expect(page.getByTestId('coverage-rows')).toHaveText(/^\d+$/)
       const rows = Number(await page.getByTestId('coverage-rows').textContent())
-      expect(rows).toBeGreaterThan(50) // 30 m at 0.54 m
+      expect(rows).toBeGreaterThan(20) // 30 m at 1.37 m
       await expect(page.getByTestId('coverage-length')).toHaveText(/ m$/)
       await expect(page.getByTestId('coverage-area')).toContainText('m²')
       await expect(page.getByTestId('coverage-time')).toContainText('at 0.8 m/s')
@@ -157,15 +157,15 @@ for (const size of SIZES) {
       const len0 = await page.getByTestId('coverage-length').textContent()
       const before = backend.getRequests().length
 
-      await page.getByTestId('coverage-param-spacing_m').fill('1')
+      await page.getByTestId('coverage-param-spacing_m').fill('2')
       await expect
         .poll(async () => Number(await page.getByTestId('coverage-rows').textContent()))
         .toBeLessThan(rows0)
       await expect(page.getByTestId('coverage-length')).not.toHaveText(len0!)
       const rows1 = Number(await page.getByTestId('coverage-rows').textContent())
-      expect(rows1).toBeGreaterThan(25)
-      expect(rows1).toBeLessThan(35) // 30 m at 1 m
-      expect(coverage.previews.at(-1).spacing_m).toBe(1)
+      expect(rows1).toBeGreaterThan(12)
+      expect(rows1).toBeLessThan(18) // 30 m at 2 m
+      expect(coverage.previews.at(-1).spacing_m).toBe(2)
       await expect(page.getByTestId('coverage-match')).toContainText('No')
       expectOnlyPreviewWrites(backend, before)
       await expectShellIntact(page)
@@ -198,7 +198,7 @@ for (const size of SIZES) {
       await launchApp(page, backend, '/maps')
       await openPreview(page)
       const error = page.getByTestId('coverage-error')
-      await expect(error).toContainText('The saved map has no boundary zone to plan.')
+      await expect(error).toContainText('No boundary is saved on the map, so there is nothing to plan.')
       await expect(error).toContainText('Draw and save a boundary first.')
       await expect(planPath(page)).toHaveCount(0)
       await error.scrollIntoViewIfNeeded()
@@ -218,7 +218,7 @@ for (const size of SIZES) {
         "The 'shapely' package is not installed"
       )
       await expect(page.getByTestId('patterns-unsupported')).toContainText(
-        'headland_passes - The planner has no headland pass.'
+        'headland_passes - The planner lays as many laps along the edge as the turns of the rows need.'
       )
       await expect(page.getByTestId('patterns-recorded')).toHaveText(
         'A pattern recorded from a manual drive is not available yet: the backend cannot replay a recorded drive.'

@@ -39,6 +39,7 @@ def ring(points):
 
 def review(kind, points, **kwargs):
     kwargs.setdefault("simplify_tolerance_m", 0.0)
+    kwargs.setdefault("start_margin_m", 0.9)  # a mower that is a point, at 0.4 m/s
     return review_track(recording_id="r", kind=kind, state="stopped", track=points, **kwargs)
 
 

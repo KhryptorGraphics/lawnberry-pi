@@ -39,6 +39,7 @@ def datagram(
     magic: bytes = b"LBDT",
     version: int = 1,
     infer_ms: int = 42,
+    model_id: int = 0,  # 0 with flags bits 1-3 clear: a detector that says neither
 ) -> bytes:
     """A datagram as the contract lays it out: 28-byte header, 10 bytes each, HMAC-SHA256."""
     if frame_mono_ms is None:
@@ -53,7 +54,7 @@ def datagram(
         seq,
         frame_mono_ms,
         infer_ms,
-        0,
+        model_id,
     )
     for detection in detections:
         body += struct.pack("!BB4H", *detection)

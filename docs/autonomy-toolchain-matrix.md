@@ -7,13 +7,20 @@ recorded, accepted blocker.
 
 Last run: 2026-10-06.
 
+**Gone from the Thor since 2026-12-23:** the owner deleted `~/thordrive/nvidia-sim` and `~/thordrive/isaacsim`
+to free that disk. GR00T N1.7, Cosmos and 3DGRUT no longer run there: what this file says about them on the
+Thor is a record. Of Cosmos, 43 GB are left in `/home/kp/cosmos-work`: the framework's Python environment
+without its code, and the Cosmos3-Nano weights without 5 of their 67 files. Everything that was deleted is in
+the owner's backup of 2026-12-03 and nowhere else on the Thor. Nothing the mower or its trainings use was in
+it: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+
 ## Hosts
 
 | Host | Access | Identity | Status |
 |---|---|---|---|
 | Mower Pi `pi5` | From the Thor: `ssh kp@192.168.50.20` (needs the Thor's `192.168.50.0/24 via 192.168.1.140` route). From other LAN hosts: `ssh -J orangepi@192.168.1.140 kp@192.168.50.20` | Pi 5 8 GB, Ubuntu 24.04.4, kernel 6.8.0-raspi, Python 3.12.3. **Hailo-8L** (part `HM21LB1C2LAE`) on PCIe Gen3, firmware + HailoRT **4.24.0** (built from source: `scripts/pi_build_hailort.sh`, installed: `scripts/pi_install_hailort.sh`; apt 4.20 pkgs held). Backend on port **8081**. GNSS: **Quectel LC29H-DA** on `/dev/ttyAMA0` (RTK-fixed reached per `~/PI-SETUP-README.md`), not ZED-F9P. Cameras `/dev/video0-2`. | **verified** |
-| x86 workshop `utrainn` | `ssh kp@192.168.1.53` | Ubuntu, 96 cores **without AVX2**, 377 GB RAM, driver 580.178.04, Docker 29.8.2 + `nvidia` runtime, xrdp running. V100 32 GB (reports `Tesla PG500-216`, sm_70, PCI 21:00), P100 16 GB (sm_60, PCI 04:00), 3080 Ti 12 GB (sm_86, PCI 07:00). | **verified**. 3080 Ti: CUDA works (correct 4096² FP16 matmul), but the power sensor reads ~416 W at idle, so `SW Power Cap` pins it at 1200 MHz in P2 (5.2 FP16 TFLOPS). Link is PCIe Gen3 **x4**. The GPUs are shared with other user jobs (`longcat-video` ~26 GB on the V100, `phosphene-nvidia` ~6 GB on the 3080 Ti). |
-| Thor `agx-thor` | local shell on the Thor itself | aarch64, Ubuntu 24.04.5, 131.86 GB RAM, 1213 GB free, driver 595.78, Vulkan 1.4 with RT extensions. Isaac Sim **6.1.0-rc.26 (arm64, native)** at `~/isaacsim` plus the `nvcr.io/nvidia/isaac-sim:6.0.0` **arm64** container. torch 2.14.0+cu130 works; no ultralytics. | **launches, does not render** (2026-10-23) |
+| x86 workshop `utrainn` | `ssh kp@192.168.1.53` | Ubuntu, 96 cores **without AVX2**, 377 GB RAM, driver 580.178.04, Docker 29.8.2 + `nvidia` runtime, xrdp running. V100 32 GB (reports `Tesla PG500-216`, sm_70, PCI 21:00), P100 16 GB (sm_60, PCI 04:00), 3080 Ti 12 GB (sm_86, PCI 07:00). | **verified**. 3080 Ti: CUDA works (correct 4096² FP16 matmul), but the power sensor reads ~416 W at idle, so `SW Power Cap` pins it at 1200 MHz in P2 (5.2 FP16 TFLOPS). Link is PCIe Gen3 **x4**. The GPUs are shared with other user jobs (`longcat-video` ~26 GB on the V100, `phosphene-nvidia` ~6 GB on the 3080 Ti). **Since December 2026:** the P100 is gone; the 3080 Ti (now PCI 04:00, index 0) runs the owner's 620.70.06 driver and needs `LD_LIBRARY_PATH=/home/kp/nv620/lib620` (checked with `nvidia-smi` only); the V100 belongs to the owner's language models (VFIO guest). Do not reload either driver (`docs/CODEMAPS/architecture.md`). |
+| Thor `agx-thor` | local shell on the Thor itself | aarch64, Ubuntu 24.04.5, 131.86 GB RAM, 1213 GB free, driver 595.78, Vulkan 1.4 with RT extensions. Isaac Sim **6.1.0-rc.26 (arm64, native)** at `~/isaacsim` plus the `nvcr.io/nvidia/isaac-sim:6.0.0` **arm64** container. torch 2.14.0+cu130 works; no ultralytics. | **renders nucleus assets** (2026-12-10, driver 595.113): `ISAACSIM_GPU=1 ~/isaacsim/python.sh -m workshop.isaac_sdg --frames 1` wrote a 1280x720 JPEG, a YOLO label and a manifest in 162 s, assets fetched from the Omniverse S3 root — **~107 s/frame** beauty, so a probe, not a production render (the 3080 Ti stays the fast host). The generated asset config also names Objaverse USDs under `/data/assets/objaverse/…` that exist only on the workshop, so a render here needs a nucleus-only asset file, or the procedural classes alone. |
 | HaLow link | Pi `halow0` 192.168.50.20 → gateway 192.168.50.1 → LAN | Morse Micro MM6108 (Seeed WM6108) | **measured at one location** (below) |
 
 ## Hardware deviations from the goal's fixed-hardware list
@@ -75,15 +82,16 @@ has the details.
 |---|---|---|---|
 | Teleop capture logging (W1) | Pi | **built; unit-tested; Pi session blocked** | `backend/src/services/capture_service.py`, `backend/src/api/routers/capture.py`, `scripts/teleop.py`, `tests/unit/test_capture_service.py` (7 tests: clean session passes the gate, mid-stream hole rejected + renamed `.rejected`, tail loss ≤ flush buffer is undetectable by design, teleop rows carry `source`). Pi bench session (2026-10-06): the Pi dropped off HaLow because `systemctl stop lawnberry-backend` also stops `lawnberry-camera` (PartOf=), and ~10 s later the Morse SPI driver failed (`morse_spi cmd53_read ret:-71`). It stayed dark until power-cycled. **Do not stop or restart the backend without physical access.** Even when reachable, an indoor session **cannot pass**. The LC29H GGA shows 0 satellites (`...,0,00,99.99`) despite NTRIP flowing. There is also no IMU: `config.txt` sets `dtparam=i2c_arm=off`, so I2C bus 1 does not exist, and `BNO085Driver` is a stub that returns constant 0/0/0 on hardware. Do **not** repoint the probe at buses 13/14: they ACK every address with no device behind them, which would report a fake level IMU as ONLINE. `imu.jsonl` rows are null. |
 | Capture integrity check (W1) | workshop / any | **verified (software)** | `backend/src/services/capture_integrity.py`, `tests/unit/test_capture_integrity.py` |
-| Isaac Sim rendering on Thor | Thor | **not usable; root cause found** | NVIDIA lists aarch64 Isaac Sim as DGX-Spark-only. On the Thor, the `nvcr.io/nvidia/isaac-sim:6.0.0` arm64 container runs physics (`ISAAC_SMOKE z=0.250`), and Vulkan raster plus readback work (a viewport capture shows the grid). **Every RTX frame is black with zero boxes.** Vulkan validation (`--/renderer/debug/validation/enabled=true`) shows 25 RTX compute pipelines declaring `SPIR-V Capability RayQueryKHR`, while the JetPack 7.2.1 driver (595.78) does not expose `VK_KHR_ray_query`. It exposes `VK_KHR_ray_tracing_pipeline`/`acceleration_structure` but no ray query, opacity micromap or cluster AS. Results of fixes tried: the desktop arm64 595.80 user-space ICD reports the identical extension set. `--/rtx/supportRtInline=false` gives no change. A Vulkan layer faking `VK_KHR_ray_query` makes RTX take another path, but the driver rejects it (`vkCreateRayTracingPipelinesKHR` → `ERROR_INITIALIZATION_FAILED`, then a hang). The 5.1.0 builds (source and pip) segfault in `librtx.scenedb`. **Not fixable from user space; needs an NVIDIA Thor driver with ray-query support.** |
+| Isaac Sim rendering on Thor | Thor | **6.0 not usable; 6.2 renders (correction at end of file)** | NVIDIA lists aarch64 Isaac Sim as DGX-Spark-only. On the Thor, the `nvcr.io/nvidia/isaac-sim:6.0.0` arm64 container runs physics (`ISAAC_SMOKE z=0.250`), and Vulkan raster plus readback work (a viewport capture shows the grid). **Every RTX frame is black with zero boxes.** Vulkan validation (`--/renderer/debug/validation/enabled=true`) shows 25 RTX compute pipelines declaring `SPIR-V Capability RayQueryKHR`, while the JetPack 7.2.1 driver (595.78) does not expose `VK_KHR_ray_query`. It exposes `VK_KHR_ray_tracing_pipeline`/`acceleration_structure` but no ray query, opacity micromap or cluster AS. Results of fixes tried: the desktop arm64 595.80 user-space ICD reports the identical extension set. `--/rtx/supportRtInline=false` gives no change. A Vulkan layer faking `VK_KHR_ray_query` makes RTX take another path, but the driver rejects it (`vkCreateRayTracingPipelinesKHR` → `ERROR_INITIALIZATION_FAILED`, then a hang). The 5.1.0 builds (source and pip) segfault in `librtx.scenedb`. **Not fixable from user space; needs an NVIDIA Thor driver with ray-query support.** |
 | Isaac Sim + synthetic data (W3/W4) | **workshop: RTX 3080 Ti (`ISAACSIM_GPU=1`)**; V100 fallback | **Verified on both; native labels preferred on 3080 Ti** | 3080 Ti: full RTX path; native Replicator `bounding_box_2d_tight` + `instance_id_segmentation` labels verified. Warm RT 2.0 is 0.25 s/frame after shader cache. Path-traced v2 at 256 spp completed 2,000 frames (14.5 s/frame benchmark). **Do not use the 3080 Ti ID pass for production labels:** visual comparison found cross-object box mismatches. V100 (`ISAACSIM_GPU=2`) needs `--/renderer/gpuEnumeration/rtxRequired=false`; no DLSS, average 16 frames, use the emissive ID pass. V100 smoke: 12/12 labelled at ~26 s/frame. PathTracing crashes on V100. |
 | Isaac Sim desktop in RDP | workshop: RTX 3080 Ti | **verified** | `scripts/isaacsim-rdp.sh` (run on the workshop inside an RDP session) finds the caller's xrdp display (xorgxrdp or Xvnc backend; `:10` here), exports its X cookie for the container's uid 1234, and opens Isaac Sim Full 6.0.0 there with `--init` (no zombie containers). On the 3080 Ti: RTX Real-Time 2.0, asset browser connected; first start 379 s (cold shader cache, window blank until `app ready`). The viewport is ~3 FPS through the software Xvnc display and the x4 link. |
 | SfM: COLMAP (W3) | workshop (CPU) | **installed** | `apt install colmap`: COLMAP 3.9.1, **built without CUDA** (`colmap -h`: "without CUDA"; no CUDA libs in `ldd`). Feature matching runs on CPU (96 cores). GPU SfM: pyCuSFM (below). |
 | Gaussian-splat reconstruction (W3) | workshop: RTX 3080 Ti | **installed; tracer builds and loads; not yet trained on data** | 3DGRUT (`envs/3dgrut`, sm_86): the 3DGUT CUDA tracer JIT-builds and loads on the 3080 Ti. Poses must come from COLMAP (`apps/colmap_3dgut`): pyCuSFM's binaries need AVX2, which this CPU lacks. NuRec `nre-ga` needs ≥24 GB. Details in "Models and tools" below. Still needs capture data. |
 | Gaussian-splat reconstruction + labelled splat render (W3) | Thor (sm_110) | **verified on a public scene (Mip-NeRF 360 garden); Isaac Sim ParticleField check pending on the workshop** | 3DGRUT `e6f4552` (pyproject 2.0.0; no v2.0.0 tag), **3DGUT** (Thor has no OptiX/RT cores). Conda env `~/thordrive/nvidia-sim/envs/3dgrut`: Python 3.11, `openusd 26.08` from conda-forge (PyPI `usd-core` has no aarch64 wheel), `torch 2.13.0+cu130` (arch list includes sm_110). `fused-ssim`, `ppisp` and the JIT `lib3dgut_cc` were built with `TORCH_CUDA_ARCH_LIST=11.0` and contain sm_110 SASS only. Builds use **`CUDA_HOME=/usr/local/cuda-13.2`**: on this host `cuda-13.0/.../include/cuda` symlinks into 13.2's CCCL, so 13.0 thrust fails a `static_assert`. Garden, `images_4`, 15k iterations (densify/LR schedule halved): 3,059 s at 4.90 it/s, 2,420,270 Gaussians, test **PSNR 26.78 / SSIM 0.836 / LPIPS 0.188**, peak CUDA 5.0 GB reserved. Export: `export_last_lightfield.usdz` 545 MB (`UsdVol.ParticleField3DGaussianSplat`, SH3, root normalizing xform, upAxis Y, OpenUSD validation passes) and `export_last.ply` 572 MB (raw COLMAP frame). Newton 1.6.1 `SensorTiledCamera` with the splat (`add_shape_gaussian`) and a mesh box: 1297×840 FAST 1.30–1.43 s/frame, QUALITY 3.6–5.7 s/frame. Box shape id matches the splat-vs-box depth order on 100% of box-footprint pixels in 2 views (vase correctly occludes the box). Gotchas: `Gaussian.create_from_ply` + open3d 0.20 silently drops scale/rotation/SH (use the numpy loader in `tools/thor/newton_render_splat.py`); never share one `Gaussian` between models (CUDA error 700). Runbook: `~/thordrive/nvidia-sim/src/3dgrut/THOR_RUNBOOK.md`. Assets copied to the workshop `$LB/data/assets/w3-garden/` (sha256 match). Dataset has no stated licence (Google Research benchmark, CVPR 2022): evaluation only. |
 | Detector training (W5) | workshop: V100 (P100 also works) | **verified** | `workshop/train_detector.py`: YOLO26s, 3-epoch smoke on 1448 SDG train / 162 SDG val frames (`--smoke-sdg-val`; recall gates need real val, W2) on the P100 at ~2 it/s, batch 16. Needs `polars[rtcompat]` (no AVX2). |
+| Thor stereo depth layer | Thor + Alta + Pi | **code complete; unexecuted** | Calibration absent (`config/stereo_calibration.yaml` is not written), mount unmeasured (`config/stereo.yaml` `mount:` still holds guesses), and the semantic pass runs the COCO SSDLite model, so no yard class is recognised. Code: `thor/stereo_sense/` (SGBM depth, obstacle geometry, detector, relay client), `stereo_relay/` (the Alta's relay), `backend/src/services/thor_stereo_service.py` + `vision_obstacle_guard.py` (the Pi's verifier and advisory guard), `scripts/stereo_calibrate.py` + `scripts/stereo_geometry.py` (the two measurements that unblock it). Runbook: `docs/stereo-thor-perception.md`. |
 | ONNX export (W5) | workshop | **verified** | opset 17, onnxslim; `onnx.checker` clean: `$LB/data/models/yolo26s_smoke/weights/best.onnx` |
-| Hailo DFC compile to HEF (W5) | workshop (DFC is x86-only) | **wheel downloaded; not installed** | Wheel in `~/Downloads` on the workshop (2026-10-13). `scripts/hailo_compile.sh --tag smoke --dry-run` exits 0 with no WARN. Open risk: the workshop CPU (Xeon E5-4657L v2) has AVX but no AVX2/FMA, and the DFC pins tensorflow 2.18 and jaxlib 0.5.3 prebuilt wheels; an import test in `env-dfc` decides whether this host can compile. Target **`hailo8l`**; DFC 3.34 pairs with HailoRT 4.24 (installed on the Pi). |
+| Hailo DFC compile to HEF (W5) | workshop (DFC is x86-only) | **verified** (2026-12-22) | On the processor: the 61-class yolo26m in 4 h 35 min, see "First HEF of the 61-class detector" below. The CPU (Xeon E5-4657L v2) has AVX but no AVX2/FMA; the DFC's prebuilt tensorflow 2.18 runs on it. Target **`hailo8l`**; DFC 3.34 pairs with HailoRT 4.24 (installed on the Pi). |
 | HailoRT inference (W5) | Pi | **verified** | HailoRT 4.24.0; `hailortcli benchmark` on zoo v2.19.0 hailo8l HEFs: yolo26s **41.7 FPS**, yolo26m **20.6 FPS** (hw_only, batch 1, `-t 10`) |
 | Detector training fallback, mower parked only | Thor | verified (capability) | torch 2.14.0+cu130, 22.9 FP16 TFLOPS |
 | Thor inference (ONNX → TensorRT) | Thor | **verified** | `trtexec` TensorRT 10.16.2 FP16 engine `PASSED` |
@@ -204,7 +212,7 @@ the JSON configuration, not the contents of each referenced file.
 - **Simulation, synthetic data and the Isaac desktop: workshop RTX 3080 Ti** (`ISAACSIM_GPU=1`,
   launcher default) despite its power-capped 1200 MHz clock: 0.25 s/frame with DLSS and native
   annotators. V100 (`ISAACSIM_GPU=2`, `rtxRequired=false`, frame averaging, ID-pass labels) is the
-  fallback. Thor cannot render RTX (no `VK_KHR_ray_query` in JetPack 7.2.1). Repairing the 3080 Ti's
+  fallback. Isaac Sim 6.0 on the Thor could not render RTX (no `VK_KHR_ray_query` in JetPack 7.2.1); **6.2 does render** - see the 2026-12-10 correction at the end of this file. Repairing the 3080 Ti's
   power sensing would lift the clock cap.
 - **Detector: YOLO26s** (Hailo Model Zoo v2.19 hailo8l: 41.7 FPS measured on the Pi;
   the zoo's Hailo-8 spec 97.8 FPS does not apply to this module),
@@ -425,4 +433,212 @@ Env: `/home/kp/repossata1/env-dfc-dali` (ext4 copy of `$LB/env-dfc`; `$LB/env-df
 | `PATH=~/bin/cxx:$PATH` (symlinks to `x86_64-linux-gnu-g++-13`/`gcc-13`), then `pip install --no-build-isolation --extra-index-url https://pypi.nvidia.com nvidia-dali-tf-plugin-cuda120==2.3.0` | the plugin builds against the env's TF 2.18; `/usr/bin/g++` is missing on this box |
 
 Check: `$D/bin/python -c "from hailo_model_optimization.algorithms.dali_utils import dali_train_dataset as d; print(d.__module__)"`
-must print `...dali_dataset`, not `...mock_dali_dataset`. Run: `DFC_ENV=$D scripts/hailo_compile.sh --tag T --gpu 2`.
+must print `...dali_dataset`, not `...mock_dali_dataset`. Run (on the CPU, as on 2026-12-22; the GPU these
+measurements were made on is no longer available, see the workshop's row above):
+`HAILO_WORK=/dev/shm/hailo_work DFC_ENV=$D scripts/hailo_compile.sh --tag T`, with a memory limit (the files count).
+
+**Working folder on the workshop: `/dev/shm` (2026-12-23).** From level 1 up the optimizer caches layer outputs in
+the working folder, and its log says how much: "will use up to 73.82 GB of storage space" for yolo26m and 1,024
+photos. The workshop has about 220 GB of memory free. Set a memory limit; the files count towards it. The disks:
+
+- **The default, under `/home/kp/nvme2`: no.** It is an ordinary folder on `/dev/sdb`, the disk the server's
+  other services run on, not an NVMe disk. A compile kept it 99 % busy at 90 ms a write (0 % two minutes after the compile was paused)
+  and made no visible progress for 25 minutes. Idle I/O priority did not help.
+- **`/home/kp/reporaid`: no.** It stalls under long writes: the first conversion made no progress there.
+- **`/home/kp/repossata1`: if memory is short.** An SSD of its own with 253 GB free. The nightly restic backup takes
+  it in, unless the folder holds a `CACHEDIR.TAG`.
+
+### First HEF of the 61-class detector (2026-12-22)
+
+A trial of the whole path with `yolo26m` at epoch 6 of 150; not a model to deploy. Compiled on the CPU
+(`--gpu "" --opt-level 1`) in 4 h 35 min: `HAILO8L`, 44.6 MB, 7 contexts. On the Pi: 17.5 FPS
+(`hailortcli benchmark`, hw_only) and 57 ms a frame through `HailoDriver`, against 23 ms for the live
+`yolo26s`.
+
+1,164 held-out photos with 3,228 boxes. `HEF +1.07` is the same file with `"logit_offset": 1.07` in its sidecar.
+
+| | float ONNX | HEF | HEF +1.07 |
+|---|---|---|---|
+| mean AP50, the 19 classes with at least 20 boxes | 0.422 | 0.391 | 0.391 |
+| recall / precision at 0.25 (the detector) | 0.515 / 0.716 | 0.358 / 0.819 | 0.530 / 0.634 |
+| recall / precision at 0.4 (Thor uplink) | 0.417 / 0.815 | 0.251 / 0.910 | 0.425 / 0.768 |
+| recall / precision at 0.5 (planner) | 0.349 / 0.863 | 0.189 / 0.940 | 0.352 / 0.825 |
+| child, recall at 0.25 / 0.5 | 0.656 / 0.336 | 0.340 / 0.061 | 0.730 / 0.330 |
+| person, recall at 0.25 / 0.5 | 0.666 / 0.480 | 0.503 / 0.278 | 0.685 / 0.496 |
+| classes that lose more than 0.10 recall (`--baseline`) | | 8 of 19 | house (8 to 4 of 21 found), bicycle (10 to 6 of 34) |
+
+**A HEF is less confident than the model it came from.** It ranks the boxes nearly as well (93 % of the
+AP50) but scores them lower, and three fixed thresholds then drop real objects: the sidecar's 0.25,
+`detections.min_conf` 0.4 and the strategist's `min_obstacle_conf` 0.5 (since 2026-12-23 used only with an
+older Pi). One constant added to the class
+logits (`logit_offset`, `backend/src/drivers/ai/yolo26.py`) puts that right. Fitted without labels on 400
+other photos it came to 0.77 to 0.88; a scale, or one constant per head level, left the AP50 as it was and moved recall by at most 0.02. For
+every HEF:
+
+1. Workshop: `scripts/eval_detector.py --backend onnx ... --out float.json`.
+2. Pi, chip released: the same photos with `--backend hef --baseline float.json`. It prints the
+   `logit_offset` to set, and `"schema": "lawnberry-detector/2"` to go with it.
+3. Set both in the sidecar and repeat step 2. That run decides.
+
+Deploy the code with the model, then restart `lawnberry-camera`: the scoring run is a process of its own and
+says nothing about the decoder the running service holds. A `yolo26.py` from before 2026-12-22, like the one
+now on the Pi, does not know the key and would drop it without a word. It reads schema `/1` only, so it
+refuses the sidecar instead: `reload` exits 1, and `scripts/install_pi_hef.sh` rolls back and says why. The
+new decoder refuses an offset under `/1`. `--gate` also needs the model's own class list: the model has 61 names (`limbs` is
+id 60), `workshop/classes.py` 60 here and 24 on the Pi, and the gate refuses until they match
+(`~/lawnberry-data/workshop/classes.py`; `yard_perception/classes.py` is a copy). These photos cannot pass
+the gate either way: they show 4 wires and it needs 150. The int8 TFLite exports for the Alta and the Thor
+may be shifted too; that has not been measured.
+
+What stays lost is precision. The zoo's own recipe (level 4 with adaround, which needs a GPU) costs this
+network 52.3 to 50.6 mAP on COCO, 97 % kept. Hailo supports Pascal, Turing and Ampere cards for it, not
+Blackwell (`docs/GETTING_STARTED.rst` of the model zoo, read 2026-12-22). Scripts and reports:
+`~/lawnberry-data/research/hef_trial/`.
+
+### The final model converts by itself (2026-12-23)
+
+`thor-final-hef.service` (user unit on the Thor, enabled, waiting now) starts when `real_v2` has finished training and
+runs `~/lawnberry-data/experiments/run_final_hef.sh`:
+
+| Step | Where | Time |
+|---|---|---|
+| freeze a copy of `best.pt` and `best.onnx`; 61 classes and six head outputs checked | Thor | seconds |
+| convert at level 1 on the processor, at the lowest priority | workshop: 24 of 96 threads, all files in memory | about 4 h 35 min (as on 2026-12-22) |
+| | laptop, while the workshop is silent: 10 of 20 threads, files on disk | not measured yet |
+| every detection of the original and of the converted model on the 1,164 test photos | the same machine | workshop about 1 h |
+| accuracy kept, `logit_offset`, recalls at equal false alarms: `final_hef/<tag>/score.txt` | Thor | a minute |
+| the same photos on the real chip, without and with the offset: `chip.txt`; the live detector is off meanwhile | Pi 5 | about 5 min |
+
+**Which machine.** The workshop whenever it answers (R33). After three polls without an answer the chain also asks the
+Lenovo laptop, and it goes on asking both until one can take the job. Once a conversion has begun,
+`final_hef/<tag>/place` names its machine and the chain stays with it, also after a restart and also when the workshop
+comes back. Delete that file to have it choose again. The log says `SERVER SILENT` once, not at every poll.
+
+On the workshop `server_guard.sh` ends the conversion, and nothing else, when less than 40 GB of memory is left or
+one of the server's own services is not running (it asks for the daemon's unit, not for a wrapper that always says active).
+The conversion is bound to the guard (`BindsTo=`) and does not run without it. However the conversion ends, its
+working files leave the memory with it (`ExecStopPost=`); they count toward its limit of 130 GB. Tried on the workshop:
+guard killed, conversion and 8 GB of files gone 1.7 s later.
+
+On the laptop the owner's own programs come first:
+
+- It takes the job after ten minutes with 16 GB of memory and 34 GB of swap free, on mains power, and only if a small
+  job that takes more than its limit dies of it there (the chain tries that before every start).
+- The job has idle priority for the processor, at most 12 GB of memory and 24 GB of swap, no graphics card, and is the
+  first to go when memory runs out (`OOMScoreAdjust=1000`). WSL ignores disk priorities: its disk has no scheduler.
+- `laptop_guard.sh` looks every 5 seconds. With less than 4 GB left, or on the battery, it stops the job where it stands
+  (`SIGSTOP`) and pushes as much of it to swap as is missing. The job goes on after two minutes with enough room. The log
+  says `PAUSED` and `GOES ON`, and `GUARD` for every six hours in one pause. It ends the job when less than 10 GB of swap
+  are left. Not `systemctl freeze`: systemd 259 refuses to stop a frozen unit, and the job would outlive its guard.
+- The swap file is on `C:`, the laptop's system SSD. The guard's log counts what the job writes to it.
+- An end by this guard or a restart of the laptop is not one of the three tries.
+- Everything is under `~/lawnberry-hailo/final_{work,keep}` there and goes when the result is here.
+- `hailo_compile.sh` recognises the environment there by the file `env-dfc/.lawnberry-dfc-<sha256 of the wheel>`. After
+  a new `build_env_laptop.sh` that file has to be made again (`touch`), or the script stops and asks for the wheel.
+
+After a reboot of any machine the chain goes on where it was; after three failed conversions it
+stops, and `thor-chain-tripwire` reports it. Tests with a make-believe server and laptop:
+`experiments/tests/test_final_hef.sh`.
+**Rehearsal on the laptop:** `lb-hef-rehearsal.service` (user unit on the Thor) sends the epoch 6 trial model through the
+same chain, without the server and without the Pi. `experiments/final_hef/rehearse.sh status` says how far it is; the
+result is `experiments/final_hef/rehearsal/against_workshop.txt`.
+**The run on the Pi's chip** is approved for this one model (R35). `experiments/final_hef/score_on_chip.sh FOLDER --go`
+brings the live detector back also when the connection to the Pi is lost. It waits while the Pi is away or a mission
+runs; any other fault ends the chain with an alarm, and once the detector was touched the run is not repeated. Without
+`--go` it only checks that everything fits. Tests
+on the real Pi with a stand-in detector: `experiments/tests/test_score_on_chip.sh`. No yard detector goes live before
+the approach tests (R34, on hold).
+
+The emulation needs no graphics card: on the workshop's processor it takes about 190 s to prepare and 2 s a photo, and
+gave the same boxes as on the 3080 Ti for 23 of 24 photos (largest difference in confidence 0.03).
+
+### Converting on a graphics card: no proven gain (2026-12-23)
+
+**Convert on the processor at level 1 and correct the confidence, as above.** Level 2 adds four rounds of
+training that teach the rounded weights to agree with the original ones, and needs a graphics card. The epoch 6
+trial model, 1,164 photos, both conversions in the compiler's emulation:
+
+| | float | level 1, processor | level 2, 3080 Ti |
+|---|---|---|---|
+| signal to noise of the six outputs | | 12 to 19 dB | 23 to 30 dB |
+| `logit_offset` that fits | | 1.1 | 0.5 |
+| mean AP50, the 19 classes with at least 20 boxes | 0.422 | 0.393 | 0.402 |
+| recall at the float model's false alarms at 0.25: | | | |
+| the four hard-stop classes, one threshold (514 false) | 0.617 | 0.571 | 0.557 |
+| child, a threshold of its own (81 false) | 0.656 | 0.561 | 0.646 |
+| pet, a threshold of its own (61 false) | 0.713 | 0.670 | 0.716 |
+| person, a threshold of its own (317 false) | 0.666 | 0.630 | 0.634 |
+| wildlife, a threshold of its own (55 false) | 0.380 | 0.335 | 0.346 |
+
+- **Overall no proven gain:** level 2 minus level 1 is +0.009 mean AP50, 95 % interval -0.003 to +0.021.
+- **Children and pets, each class with a threshold of its own: level 2 finds more**, +0.086 children (+0.010 to
+  +0.130) and +0.046 pets (+0.010 to +0.081). At the float model's false alarms at 0.4 and 0.5 the pets' lead
+  stays (0.04 and 0.05); the children's is 0.02 and may be chance. Level 1 on the real chip found 0.600 of the
+  children, not 0.561, so the emulation itself is uncertain by about half of that lead.
+- **With one threshold for all classes, as on the mower, level 1 finds as many or more** of the hard-stop classes
+  together (at 0.4: 0.468 against 0.443, difference -0.051 to -0.009). What level 2 still loses in confidence
+  differs from class to class, and one `logit_offset` cannot put that right. Level 2 could only pay off with an
+  offset per class: the first thing to try if the final model misses too many children.
+
+**Compare recalls only at equal false alarms.** At 0.25 with its offset, level 1 finds 385 children with 169 false
+ones, level 2 finds 279 with 63: two trade-offs, which say nothing about which conversion is better.
+`~/lawnberry-data/research/hef_trial/equal_alarms.py` makes the comparison.
+
+**The emulation predicts the chip.** Level 1 scored 0.393 emulated and 0.391 on the Pi's chip (difference
+-0.003, -0.010 to +0.005). `scripts/eval_detector.py --backend har` can judge a conversion before anything
+touches the Pi. It gives the compiler all photos in one call: every call prepares the network for minutes.
+
+**The workshop's 3080 Ti, should a card be needed after all.** On 2026-12-22, at the owner's 1650 MHz with a
+200 MHz core offset, it dropped off the PCIe bus at 23:02:27, seconds into the first training step
+(`NMI: IOCK error`, Xid 79, then Xid 154, "OS Reboot"). `gpu-rail-guard` reacted within 80 ms and found no card
+any more. Mail kept running. At 23:12:13 another session unloaded the driver to reset the card, and the server
+stopped five seconds later; it was up again at 23:21:43. The cause is not known. On 2026-12-23, at 700 MHz,
+memory at 5001 MHz and no offsets, the same conversion took 55 minutes without an error, and so did the four
+emulation runs (lowest 12 V input 10.99 V, 51 C). That was the only setting tried that passed a load test in steps
+with every input above 10.6 V; 1000 and 1150 MHz did not. Records and scripts are on the Thor, in
+`~/lawnberry-data/research/hef_trial/gpu_test_20261222/` and `.../server_card/`. The scripts run on the workshop,
+from `/home/kp/repossata1/lawnberry_card2/`:
+
+| Script | What it does |
+|---|---|
+| `set_card.sh gentle` / `owner` (root) | the clock that passed, with an automatic way back / the owner's setting |
+| `ramp.py` | the load test in steps |
+| `start_on_card.sh COMMAND` | runs a compiler command detached, with memory and time limits, all files in `/dev/shm` |
+| `watch_card.py` | ends the job on a card or disk error, a low input or a higher clock |
+
+**The Lenovo laptop's RTX 5080 (WSL) computes correctly after one repair.** The compiler pins TensorFlow
+2.18.0, whose prebuilt kernels for `mul`, `add`, `cast`, comparisons and others (1,149 of 1,543 packages) are
+marked `.target sm_90a`. The driver never compiles that mark for a newer card, and TensorFlow reports it as
+`CUDA_ERROR_INVALID_HANDLE`. Without the letter `a` all of them load. Everything is in
+`~/lawnberry-data/research/hailo_trial/` and, on the laptop, in `~/lawnberry-hailo/`:
+
+| Step | Script |
+|---|---|
+| Environment: Hailo's own files checked against their installer's checksums, CUDA 12.8 libraries, the rest from PyPI | `build_env_laptop.sh` |
+| Repair of a private copy of the library, every kernel loaded once | `patch_tf_kernels.py --write` |
+| Proof: 22 operations and a small training loop against the processor, then 406 repeats, none off by more than 1e-7 | `probe.py`, `gate.py` (on the laptop) |
+| The conversion, detached and with a memory limit | `lbrun.sh`, `convert_laptop.sh` |
+
+`/usr/bin/ptxas` there is CUDA 12.4 and too old: `card.env` puts the environment's own first.
+
+The level 2 conversion there took 36 minutes, 26 of them training (33 on the 3080 Ti at its gentle clock). The
+signal-to-noise ratios of the six outputs are those of the 3080 Ti within 0.6 dB. A job there goes on when the laptop
+leaves the network, as on 2026-12-22: look for its result before calling it lost.
+
+## Correction 2026-12-10: Isaac Sim 6.2 renders RTX on the Thor
+
+The rows above record Isaac Sim 6.0 producing black frames on the Thor and attribute it to the
+JetPack driver not exposing `VK_KHR_ray_query`. That finding was real for 6.0, but it does **not**
+generalise to 6.2, and the inference drawn from the extension list was wrong:
+
+- **Isaac Sim 6.2.0.0 (pip, aarch64) renders correctly on this Thor.** One frame at 1280x720,
+  `--labels idpass`, produced `objects=4 labelled=4` with 4 boxes (trash 3, stump 1) and a beauty
+  image of mean 209.8, std 33.1, 10,852 distinct colours - not a black frame.
+- The driver still reports **no** `VK_KHR_ray_query` (`vulkaninfo` on 595.113, R39.2.2, lists
+  `ray_tracing_pipeline` and `ray_tracing_maintenance1` only). So **6.2 no longer needs that
+  extension here**; whatever path it takes, the extension list is not a valid predictor of whether
+  RTX works on this platform.
+- Requirements found by measurement: `LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1` (6.2 refuses
+  to start without it) and `OMNI_KIT_ACCEPT_EULA=YES`.
+- **Speed is the real limit**: that single frame took **137 s** (beauty pass 132 s), so the Thor is
+  usable for validation renders, not for bulk SDG. The 3080 Ti remains the throughput renderer.

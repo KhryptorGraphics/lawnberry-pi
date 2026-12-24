@@ -91,10 +91,10 @@ const REGISTRY = {
     },
   ],
   unsupported_parameters: [
-    { name: 'headland_passes', reason: 'The planner has no headland pass.' },
+    { name: 'headland_passes', reason: 'The planner lays as many laps along the edge as the turns of the rows need.' },
     {
       name: 'turn_radius',
-      reason: 'Passes are straight lines joined by straight moves; turns are not modelled.',
+      reason: 'The mower turns on the spot between rows; the laps bend as tightly as it fits.',
     },
   ],
   note: 'Missions use only the serpentine planner, with spacing = swath x (1 - overlap) at angle 0. Other patterns are listed for completeness and are not used by missions.',
@@ -127,11 +127,16 @@ const plan = (over: Record<string, unknown> = {}) => ({
     length_m: 380,
     travel_length_m: 389.7,
     area_m2: 200,
+    mowable_m2: 171,
+    cut_m2: 163.3,
+    share_percent: 95.5,
+    left_out: [],
+    summary: 'This mows 95 % of the mowable area (163 of 171 m2).',
     estimated_time_s: 475,
     ground_speed_ms: 0.8,
     matches_mission_path: true,
     notes: [
-      'Exclusions are subtracted as whole polygons: an exclusion counts in full when any corner lies inside the boundary.',
+      'The area subtracts an exclusion as a whole polygon when any corner of it lies inside the zone.',
     ],
     ...over,
   },
@@ -175,7 +180,18 @@ async function mountPanel(props: { unsaved?: boolean } = {}) {
       ],
     },
     exclusion_zones: [],
-    mowing_zones: [],
+    mowing_zones: [
+      {
+        id: 'mow_1',
+        name: 'West half',
+        zone_type: 'mow',
+        polygon: [
+          { latitude: 52, longitude: 5 },
+          { latitude: 52, longitude: 5.0001 },
+          { latitude: 52.0001, longitude: 5.0001 },
+        ],
+      },
+    ],
     markers: [],
     center_point: null,
     zoom_level: 18,
@@ -249,7 +265,7 @@ describe('CoveragePreviewPanel', () => {
     expect(w().find('[data-testid="coverage-param-headland_passes"]').exists()).toBe(false)
     expect(w().find('[data-testid="coverage-param-swath_width_m"]').exists()).toBe(false)
     expect(byId('coverage-unsupported').text()).toContain(
-      'Not supported by the planner: headland_passes - The planner has no headland pass.'
+      'Not supported by the planner: headland_passes - The planner lays as many laps along the edge as the turns of the rows need.'
     )
     const options = byId('coverage-pattern').findAll('option')
     expect(options.map((o) => o.text())).toEqual([
@@ -263,7 +279,7 @@ describe('CoveragePreviewPanel', () => {
     const zones = byId('coverage-zone')
       .findAll('option')
       .map((o) => o.text())
-    expect(zones).toEqual(['Whole boundary', 'Mowing Boundary'])
+    expect(zones).toEqual(['Whole yard', 'Mowing Boundary', 'West half'])
   })
 
   it('an available pattern the preview cannot compute is offered disabled, without a made-up reason', async () => {
@@ -316,11 +332,13 @@ describe('CoveragePreviewPanel', () => {
     expect(byId('coverage-length').text()).toBe('380 m')
     expect(byId('coverage-travel').text()).toBe('390 m')
     expect(byId('coverage-area').text()).toContain('200 m²')
+    expect(byId('coverage-share').text()).toContain('95.5 % of the mowable area')
+    expect(byId('coverage-summary').text()).toBe('This mows 95 % of the mowable area (163 of 171 m2).')
     expect(byId('coverage-time').text()).toBe('8 min at 0.8 m/s')
     expect(byId('coverage-match').text()).toContain(
       'Yes: a mission on the saved map would drive this path.'
     )
-    expect(byId('coverage-notes').text()).toContain('subtracted as whole polygons')
+    expect(byId('coverage-notes').text()).toContain('subtracts an exclusion as a whole polygon')
     expect(w().find('[data-testid="coverage-truncated"]').exists()).toBe(false)
     expect(paths().at(-1)).toHaveLength(4)
   })
@@ -457,16 +475,16 @@ describe('CoveragePreviewPanel', () => {
     [
       'no_path',
       null,
-      "The planner found no pass inside zone 'lawn'.",
+      "Zone 'lawn' is too narrow to mow.",
       'coverage-error',
-      'exclusion zones leave nothing to mow',
+      "Zone 'lawn' is too narrow to mow.",
     ],
     [
       'zone_not_found',
       'zone_id',
-      "No boundary zone has the id 'gone'.",
+      "No boundary or mowing zone has the id 'gone'.",
       'coverage-error-zone_id',
-      'Save the map, or choose Whole boundary.',
+      'Save the map, or choose Whole yard.',
     ],
     [
       'unknown_pattern',
@@ -545,7 +563,7 @@ describe('PatternsCard', () => {
     expect(byId('pattern-boustrophedon_shapely-preview').text()).toContain('Not available')
     expect(byId('pattern-boustrophedon_shapely-preview').text()).toContain("The 'shapely' package")
     expect(byId('patterns-unsupported').text()).toContain(
-      'Not supported by the planner: headland_passes - The planner has no headland pass.'
+      'Not supported by the planner: headland_passes - The planner lays as many laps along the edge as the turns of the rows need.'
     )
     expect(byId('patterns-recorded').text()).toBe(RECORDED_PATH_UNAVAILABLE)
     expect(byId('patterns-maps-link').attributes('href')).toBe('/maps')

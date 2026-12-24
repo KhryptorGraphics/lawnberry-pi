@@ -109,3 +109,8 @@ class ToFConfig(BaseModel):
     left_shutdown_gpio: int | None = Field(default=None)
     right_shutdown_gpio: int | None = Field(default=None)
     timing_budget_us: int | None = Field(default=None)
+    #: False until the pair is wired to the mower. A block that says ``fitted: false`` keeps
+    #: every parameter here (so commissioning is one line) while nothing is opened on the bus,
+    #: /health reports ``not_fitted`` instead of ``critical``, and the ToF obstacle stop reads
+    #: "unknown" - which fails closed, so autonomy stays held.
+    fitted: bool = Field(default=True)

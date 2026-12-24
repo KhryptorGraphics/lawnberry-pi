@@ -100,7 +100,7 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(captured["state_dir"], "/etc/pi5panel")
         self.assertEqual(captured["alta_address"], "10.73.56.2")
         self.assertEqual((captured["nmea_host"], captured["nmea_port"]), ("127.0.0.1", 5015))
-        self.assertEqual((captured["base_address"], captured["base_port"]), ("192.168.1.61", 5017))
+        self.assertEqual((captured["base_address"], captured["base_port"]), ("192.168.1.16", 5017))
         self.assertEqual(captured["backend_url"], "http://127.0.0.1:8081")
 
     def test_a_command_is_required(self):

@@ -34,9 +34,12 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ...core.off_loop import Lane, store
 from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
+
+_TILES = Lane("map-tiles")  # cutting a block takes a processor for a while
 router = APIRouter()
 
 SOURCE = {
@@ -224,6 +227,12 @@ def _save_index(index: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _add_region(region: dict[str, Any]) -> None:
+    index = _load_index()
+    index["regions"].append(region)
+    _save_index(index)
+
+
 def _cache_bytes(index: dict[str, Any]) -> int:
     return sum(int(r.get("bytes") or 0) for r in index["regions"])
 
@@ -276,9 +285,11 @@ async def run_download(bbox: list[float], blocks: list[tuple[int, int]]) -> None
     async def one(bx: int, by: int) -> None:
         nonlocal total_bytes
         async with gate:
-            if not _block_done(bx, by):  # a repeat download resumes where it stopped
+            if not await _TILES.run(
+                _block_done, bx, by
+            ):  # a repeat download resumes where it stopped
                 picture = await _fetcher(tile_bounds_3857(bx, by, BLOCK_TILES), side)
-                written, size = await asyncio.to_thread(slice_block, picture, bx, by)
+                written, size = await _TILES.run(slice_block, picture, bx, by)
                 _job.tiles_written += written
                 total_bytes += size
             _job.blocks_done += 1
@@ -293,20 +304,17 @@ async def run_download(bbox: list[float], blocks: list[tuple[int, int]]) -> None
         ys = [b[1] for b in blocks]
         west, north = _tile_lonlat(min(xs), min(ys))
         east, south = _tile_lonlat(max(xs) + BLOCK_TILES, max(ys) + BLOCK_TILES)
-        index = _load_index()
-        index["regions"].append(
-            {
-                "id": str(uuid.uuid4()),
-                "bbox": [west, south, east, north],
-                "requested_bbox": bbox,
-                "zoom": ZOOM,
-                "tiles": len(blocks) * BLOCK_TILES * BLOCK_TILES,
-                "bytes": total_bytes,
-                "downloaded_at": datetime.now(UTC).isoformat(),
-                "source": SOURCE["id"],
-            }
-        )
-        _save_index(index)
+        region = {
+            "id": str(uuid.uuid4()),
+            "bbox": [west, south, east, north],
+            "requested_bbox": bbox,
+            "zoom": ZOOM,
+            "tiles": len(blocks) * BLOCK_TILES * BLOCK_TILES,
+            "bytes": total_bytes,
+            "downloaded_at": datetime.now(UTC).isoformat(),
+            "source": SOURCE["id"],
+        }
+        await store.run(_add_region, region)
         _job.state = "done"
     except* ImageryError as group_exc:
         _job.state, _job.error = "failed", str(group_exc.exceptions[0])
@@ -332,7 +340,8 @@ def _refuse(status: int, detail: str, field: str | None = None) -> JSONResponse:
 
 
 @router.get("/map/imagery")
-async def get_map_imagery() -> dict[str, Any]:
+@store.route
+def get_map_imagery() -> dict[str, Any]:
     index = _load_index()
     return {
         "source": SOURCE,
@@ -370,9 +379,10 @@ async def download_map_imagery(body: DownloadRequest) -> JSONResponse:
             "(about a 1.5 km square). Download a smaller area.",
             "bbox",
         )
-    if _job.state == "running":
+    index = await store.run(_load_index)
+    if _job.state == "running":  # nothing is awaited from here until it is set below
         return _refuse(409, "An imagery download is already running.")
-    if _cache_bytes(_load_index()) >= MAX_CACHE_BYTES:
+    if _cache_bytes(index) >= MAX_CACHE_BYTES:
         return _refuse(409, "The imagery cache is full (500 MB).")
     _job.state = "running"  # before the task starts, so a second request is refused
     _job.task = asyncio.create_task(run_download([west, south, east, north], blocks))

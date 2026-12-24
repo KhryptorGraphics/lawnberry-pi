@@ -25,14 +25,21 @@ class Config:
     # "teflon": Mesa's TensorFlow Lite delegate on the etnaviv NPU; "cpu": the fallback.
     delegate: str = "teflon"
     teflon_library: str = "/usr/lib/teflon/libteflon.so"
-    model: str = "/opt/lawnberry-npu/models/ssdlite_mobiledet_coco_qat_postprocess.tflite"
-    labels: str = "/opt/lawnberry-npu/models/coco_labels.txt"
+    # The object detector; empty: none.
+    model: str = "/opt/lawnberry-npu/models/yard_yolo26s.tflite"
+    # One name per line, for a model that carries no names of its own (an Ultralytics export
+    # does, and then this file is not read).
+    labels: str = "/opt/lawnberry-npu/models/yard_classes.txt"
+    # The cut-line segmenter (its sidecar is the same path with .json); empty: none.
+    cutline_model: str = "/opt/lawnberry-npu/models/cutline.tflite"
     # The Pi 5's camera, resized there to the model's input, over the direct link.
     feed_url: str = "http://10.73.56.1:8081/api/v2/camera/npu-frame?size=320"
     feed_timeout_s: float = 1.0
     local: str = "10.73.56.2"
     peer: str = "10.73.56.1"
     port: int = 47802
+    # The cut-line stream (LBCL v1), to the same peer.
+    cutline_port: int = 47803
     fps: float = 5.0
     # Detections under this score are not sent (plan WP4.3: 40 %).
     min_score: float = 0.4
@@ -53,10 +60,16 @@ def parse(data: Any) -> Config:
 
     if values["delegate"] not in DELEGATES:
         problems.append(f"delegate must be one of {', '.join(DELEGATES)}")
-    for name in ("teflon_library", "model", "labels", "status_path"):
+    for name in ("teflon_library", "labels", "status_path"):
         value = values[name]
         if not isinstance(value, str) or not value.startswith("/"):
             problems.append(f"{name} must be an absolute path")
+    for name in ("model", "cutline_model"):
+        value = values[name]
+        if not isinstance(value, str) or (value and not value.startswith("/")):
+            problems.append(f"{name} must be an absolute path, or empty for none")
+    if values["model"] == "" and values["cutline_model"] == "":
+        problems.append("model and cutline_model are both empty: there is nothing to run")
     url = values["feed_url"]
     if not isinstance(url, str) or not url.startswith("http://"):
         problems.append("feed_url must be an http:// URL")
@@ -65,9 +78,12 @@ def parse(data: Any) -> Config:
             ipaddress.ip_address(values[name])
         except ValueError:
             problems.append(f"{name} must be an IP address")
-    port = values["port"]
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        problems.append("port must be a whole number from 1 to 65535")
+    for name in ("port", "cutline_port"):
+        port = values[name]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            problems.append(f"{name} must be a whole number from 1 to 65535")
+    if values["port"] == values["cutline_port"]:
+        problems.append("cutline_port must differ from port")
     limits = {
         "fps": (0.0, 10.0, "from above 0 to 10"),
         "feed_timeout_s": (0.0, 5.0, "from above 0 to 5"),

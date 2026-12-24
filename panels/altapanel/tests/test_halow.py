@@ -8,15 +8,15 @@ from altapanel.errors import ValidationError
 from altapanel.halow import MIN_ROUTE_METRIC, Halow, parse_state, public_settings, validate_settings
 from altapanel.services import Services
 
-CURRENT = {"ssid": "orangepi4pro-halow0", "passphrase": "placeholder_passphrase", "country": "US", "dhcp": True,
+CURRENT = {"ssid": "pizero-halow0", "passphrase": "placeholder_passphrase", "country": "US", "dhcp": True,
            "route_metric": 700, "extra": "kept"}
-VALID = {"ssid": "orangepi4pro-halow0", "passphrase": None, "country": "US", "dhcp": True, "route_metric": 700}
+VALID = {"ssid": "pizero-halow0", "passphrase": None, "country": "US", "dhcp": True, "route_metric": 700}
 
 
 class ParseStateTest(unittest.TestCase):
     def test_full_state(self):
         text = json.dumps({"interface": "halow0", "driver_loaded": True, "associated": True,
-                           "ssid": "orangepi4pro-halow0", "bssid": "0c:bf:74:00:00:aa", "signal_dbm": -61,
+                           "ssid": "pizero-halow0", "bssid": "0c:bf:74:00:00:aa", "signal_dbm": -61,
                            "freq_mhz": 916.0, "ipv4": "192.168.1.184/24", "gateway_reachable": True,
                            "since": 1000, "reconnects": 3, "driver_reloads": 1,
                            "last_event": "2026-12-07T02:30:00Z reassociate: not associated 60s", "updated": 1995})
@@ -89,11 +89,18 @@ class ValidateSettingsTest(unittest.TestCase):
         self.assertEqual(validate_settings({**VALID, "country": "CA"}, {**CURRENT, "country": "CA"})["country"], "CA")
         self.assertIs(validate_settings({**VALID, "dhcp": False}, CURRENT)["dhcp"], False)
 
-    def test_public_settings_hide_the_passphrase(self):
-        public = public_settings(CURRENT)
-        self.assertEqual(public, {"ssid": "orangepi4pro-halow0", "passphrase_set": True, "country": "US",
-                                  "dhcp": True, "route_metric": 700})
+    def test_public_settings_hide_the_passphrases(self):
+        spare = {"ssid": "orangepi4pro-halow0", "passphrase": "placeholder_spare"}
+        public = public_settings({**CURRENT, "fallback": spare})
+        self.assertEqual(public, {"ssid": "pizero-halow0", "fallback_ssid": "orangepi4pro-halow0",
+                                  "passphrase_set": True, "country": "US", "dhcp": True, "route_metric": 700})
         self.assertFalse(public_settings({})["passphrase_set"])
+        for unusable in (None, "orangepi4pro-halow0", {}, {"ssid": 5}):
+            self.assertEqual(public_settings({**CURRENT, "fallback": unusable})["fallback_ssid"], "")
+
+    def test_saving_the_form_keeps_the_fallback(self):
+        spare = {"ssid": "orangepi4pro-halow0", "passphrase": "placeholder_spare"}
+        self.assertEqual(validate_settings(VALID, {**CURRENT, "fallback": spare})["fallback"], spare)
 
 
 class HalowStateTest(unittest.TestCase):

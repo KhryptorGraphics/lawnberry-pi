@@ -4,7 +4,11 @@ Before=gpsd.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://127.0.0.1:5016 -b 2
+ExecStart=/usr/bin/str2str -in serial://ttyAMA0:115200:8:n:1 -out tcpsvr://:5015 -out tcpsvr://:5016 -b 2
+# str2str listens on every address, whatever its -out says, and what arrives on 5016 goes to the
+# receiver. Only this machine may connect: its backend, its panel and rtk-corrections.
+IPAddressDeny=any
+IPAddressAllow=localhost
 Restart=always
 RestartSec=5
 

@@ -15,11 +15,8 @@ from backend.src.models.controller_link import (
 )
 from backend.src.services import controller_link_service as link_module
 from backend.src.services import controller_peer as cp
-from backend.src.services.controller_link_service import (
-    KEY_ENV,
-    ControllerLinkService,
-    load_controllers_config,
-)
+from backend.src.services.controller_link_config import KEY_ENV, load_controllers_config
+from backend.src.services.controller_link_service import ControllerLinkService
 from backend.src.services.controller_peer import Heartbeat, PeerSupervisor, pack, unpack
 from hardware.control import dual_controller_sim as model
 
@@ -415,14 +412,14 @@ def test_environment_variables_configure_the_link_over_the_shipped_file(monkeypa
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("LAWNBERRY_CONTROLLER_LINK_KEY", KEY.decode())
     svc = ControllerLinkService(sim=False, identity=IDENTITY)
-    assert svc.missing == [] and svc.configured is True
-    assert (svc.role.value, svc.transport, svc.port, svc.period_ms) == (
+    assert svc.link.missing == () and svc.configured is True
+    assert (svc.role.value, svc.link.transport, svc.link.port, svc.link.period_ms) == (
         "primary",
         "wifi-bench",
         47800,
         250,
     )
-    assert (svc.local_address, svc.peer_address) == ("127.0.0.1", "127.0.0.2")
+    assert (svc.link.local_address, svc.link.peer_address) == ("127.0.0.1", "127.0.0.2")
 
 
 def test_a_bad_environment_value_keeps_the_link_not_configured(monkeypatch):
@@ -434,4 +431,4 @@ def test_a_bad_environment_value_keeps_the_link_not_configured(monkeypatch):
     assert out["local"]["role"] == REAL["local"]["role"]  # blank: not set
     assert REAL["heartbeat"]["port"] != "lots"  # the input is not changed
     svc = ControllerLinkService(config=out, sim=False, key=KEY, identity=IDENTITY)
-    assert svc.configured is False and "controllers.heartbeat.port" in svc.missing
+    assert svc.configured is False and "controllers.heartbeat.port" in svc.link.missing

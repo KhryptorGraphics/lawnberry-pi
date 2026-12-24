@@ -1,15 +1,19 @@
 """Map configuration endpoints (v2).
 
 ``GET/PUT /api/v2/map/configuration`` manage the operator's map setup: boundary
-and exclusion zones, marker placement (home), and the active
-map provider with OSM fallback metadata. Overlapping boundary/exclusion polygons
-are rejected using shapely geometry checks.
+and exclusion zones, mowing zones, marker placement (home), and the active
+map provider with OSM fallback metadata. A map whose zones contradict each other is
+refused with the reason in words the operator can act on; exclusion and mowing zones
+inside the boundary are what a map is for.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import combinations
 from pathlib import Path
@@ -18,6 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
+from ...core.off_loop import store
 from ..deps import require_operator_auth
 
 router = APIRouter()
@@ -44,32 +49,55 @@ def _default_config() -> dict[str, Any]:
     }
 
 
+def _stored_config() -> dict[str, Any] | None:
+    """The saved map; None when there is none or the file is not readable as one."""
+    try:
+        data = json.loads((_data_dir() / _CONFIG_FILE).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _load_config() -> dict[str, Any]:
-    path = _data_dir() / _CONFIG_FILE
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if isinstance(data, dict):
-                return {**_default_config(), **data}
-        except Exception:
-            pass
-    return _default_config()
+    return {**_default_config(), **(_stored_config() or {})}
+
+
+_save_lock = threading.Lock()
 
 
 def save_config(config: dict[str, Any]) -> None:
-    """Write the map configuration. Raises ``OSError`` when the file cannot be written."""
-    (_data_dir() / _CONFIG_FILE).write_text(json.dumps(config, indent=2, default=str))
+    """Replace the map configuration. Raises ``OSError`` when it cannot; the old map stays."""
+    path = _data_dir() / _CONFIG_FILE
+    tmp = path.with_suffix(".tmp")
+    with _save_lock:
+        try:
+            with tmp.open("w") as fh:
+                fh.write(json.dumps(config, indent=2, default=str))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
 
 
-def _save_config(config: dict[str, Any]) -> None:
-    """The PUT route's own save: as before, a failed write is not reported to the client."""
-    try:
-        save_config(config)
-    except Exception:
-        pass
+# --- Do the zones fit together? ------------------------------------------------------------
+
+# About 5 cm: a corner drawn onto the boundary line counts as inside it.
+_TOLERANCE_DEG = 5e-7
+_KIND_NAMES = {
+    "boundary": "Boundary",
+    "exclusion": "Exclusion zone",
+    "mow": "Mowing zone",
+}
 
 
-# --- Geometry overlap detection ---------------------------------------------
+@dataclass(frozen=True)
+class _Zone:
+    zone_id: str
+    label: str  # what the operator sees, e.g. "Exclusion zone 'Pond'"
+    kind: str
+    ring: list[tuple[float, float]] | None  # None: not a polygon
 
 
 def _ring_from_coords(coords: Any) -> list[tuple[float, float]] | None:
@@ -79,78 +107,110 @@ def _ring_from_coords(coords: Any) -> list[tuple[float, float]] | None:
     first = coords[0]
     # GeoJSON Polygon: [[[x, y], ...]] -> take the outer ring.
     if isinstance(first, (list, tuple)) and first and isinstance(first[0], (list, tuple)):
-        ring = coords[0]
-    else:
-        ring = coords
+        coords = first
     points: list[tuple[float, float]] = []
-    for pt in ring:
-        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-            try:
-                points.append((float(pt[0]), float(pt[1])))
-            except (TypeError, ValueError):
-                return None
-    return points if len(points) >= 3 else None
-
-
-def _labeled_polygons(payload: dict[str, Any]) -> list[tuple[str, list[tuple[float, float]]]]:
-    labeled: list[tuple[str, list[tuple[float, float]]]] = []
-    for zone in payload.get("zones") or []:
-        if not isinstance(zone, dict):
-            continue
-        if zone.get("zone_type") in {"boundary", "exclusion"}:
-            ring = _ring_from_coords((zone.get("geometry") or {}).get("coordinates"))
-            if ring:
-                labeled.append((str(zone.get("zone_id", "zone")), ring))
-    for item in payload.get("boundaries") or []:
-        if isinstance(item, dict):
-            ring = _ring_from_coords(item.get("coordinates"))
-            if ring:
-                labeled.append((str(item.get("zone_type") or item.get("name") or "boundary"), ring))
-    for item in payload.get("exclusion_zones") or []:
-        if isinstance(item, dict):
-            ring = _ring_from_coords(item.get("coordinates"))
-            if ring:
-                labeled.append((str(item.get("name") or "exclusion"), ring))
-    return labeled
-
-
-def _find_overlaps(payload: dict[str, Any]) -> list[str]:
-    """Return the labels of polygons that overlap another polygon."""
-    labeled = _labeled_polygons(payload)
-    if len(labeled) < 2:
-        return []
-    try:
-        from shapely.geometry import Polygon
-    except Exception:
-        return []
-
-    polygons: list[tuple[str, Any]] = []
-    for label, ring in labeled:
+    for pt in coords:
         try:
-            poly = Polygon(ring)
-            if not poly.is_valid:
-                poly = poly.buffer(0)
-            polygons.append((label, poly))
-        except Exception:
-            continue
+            x, y = float(pt[0]), float(pt[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        points.append((x, y))
+    return points if len(set(points)) >= 3 else None
 
-    conflicts: list[str] = []
-    for (label_a, poly_a), (label_b, poly_b) in combinations(polygons, 2):
-        try:
-            if poly_a.intersects(poly_b) and poly_a.intersection(poly_b).area > 0:
-                for label in (label_a, label_b):
-                    if label not in conflicts:
-                        conflicts.append(label)
-        except Exception:
-            continue
-    return conflicts
+
+def _zone_groups(payload: dict[str, Any]) -> list[list[_Zone]]:
+    """The polygons of ``zones``, and those of the two legacy sections. The two groups are not
+    compared with each other: the coordinate order of the legacy sections is not defined."""
+
+    def group(items: list[tuple[str, dict[str, Any], Any]]) -> list[_Zone]:
+        found = []
+        for kind, item, coords in items:
+            zone_id = str(item.get("zone_id") or item.get("name") or item.get("zone_type") or kind)
+            label = f"{_KIND_NAMES[kind]} '{item.get('name') or zone_id}'"
+            found.append(_Zone(zone_id, label, kind, _ring_from_coords(coords)))
+        return found
+
+    return [
+        group(
+            [
+                (z["zone_type"], z, (z.get("geometry") or {}).get("coordinates"))
+                for z in payload.get("zones") or []
+                if isinstance(z, dict) and z.get("zone_type") in _KIND_NAMES
+            ]
+        ),
+        group(
+            [
+                (kind, item, item.get("coordinates"))
+                for section, kind in (("boundaries", "boundary"), ("exclusion_zones", "exclusion"))
+                for item in payload.get(section) or []
+                if isinstance(item, dict)
+            ]
+        ),
+    ]
+
+
+def _map_problem(zones: list[_Zone]) -> dict[str, Any] | None:
+    """Why these zones cannot be saved (the body of a 400 answer); None when they can.
+
+    Valid: any number of boundaries that do not overlap (separate lawns), and exclusion and
+    mowing zones that lie inside the boundary. While there is no boundary there is nothing to
+    compare them with, and no mission starts without one.
+    """
+    from shapely.geometry import Polygon  # type: ignore
+    from shapely.ops import unary_union  # type: ignore
+
+    def refusal(code: str, wrong: list[_Zone], detail: str) -> dict[str, Any]:
+        return {"error_code": code, "conflicts": [z.zone_id for z in wrong], "detail": detail}
+
+    shapes: list[tuple[_Zone, Any]] = []
+    for zone in zones:
+        if zone.ring is None:
+            return refusal(
+                "BAD_POLYGON", [zone], f"{zone.label} needs at least three corners. Draw it again."
+            )
+        drawn = Polygon(zone.ring)
+        shape = drawn if drawn.is_valid else drawn.buffer(0)
+        # A ring that crosses itself loses or gains area here; one that only touches does not.
+        if shape.area <= 0 or abs(shape.area - drawn.area) > 1e-3 * shape.area:
+            return refusal(
+                "BAD_POLYGON",
+                [zone],
+                f"The outline of {zone.label[0].lower()}{zone.label[1:]} crosses itself or "
+                "encloses nothing. Move its corners so that no two sides cross.",
+            )
+        shapes.append((zone, shape))
+
+    boundaries = [(z, p) for z, p in shapes if z.kind == "boundary"]
+    for (zone_a, a), (zone_b, b) in combinations(boundaries, 2):
+        if a.intersection(b.buffer(-_TOLERANCE_DEG)).area > 0:
+            return refusal(
+                "GEOMETRY_OVERLAP",
+                [zone_a, zone_b],
+                f"{zone_a.label} and {zone_b.label[0].lower()}{zone_b.label[1:]} overlap. Change "
+                "or delete one of them.",
+            )
+    if not boundaries:
+        return None
+    yard = unary_union([p for _, p in boundaries]).buffer(_TOLERANCE_DEG, join_style=2)
+    outside = [z for z, p in shapes if z.kind != "boundary" and not yard.covers(p)]
+    if outside:
+        return refusal(
+            "ZONE_OUTSIDE_BOUNDARY",
+            outside,
+            " ".join(f"{z.label} is not completely inside the mowing boundary." for z in outside)
+            + " Move the corners inside it, or delete the zone.",
+        )
+    return None
 
 
 # --- Endpoints ---------------------------------------------------------------
 
 
 @router.get("/map/configuration")
-async def get_map_configuration(
+@store.route
+def get_map_configuration(
     simulate_fallback: str | None = Query(default=None),
 ) -> dict[str, Any]:
     config = _load_config()
@@ -169,15 +229,23 @@ async def get_map_configuration(
 
 
 @router.put("/map/configuration", dependencies=[Depends(require_operator_auth)])
-async def put_map_configuration(payload: dict, request: Request) -> JSONResponse:
-    conflicts = _find_overlaps(payload)
-    if conflicts:
+@store.route
+def put_map_configuration(payload: dict, request: Request) -> JSONResponse:
+    """Save the whole map. ``based_on`` (optional) is the ``updated_at`` of the map the caller
+    edited: when another map was saved since, for example a taught zone, the answer is 409 and
+    nothing is written, so the older copy does not delete the newer zone."""
+    for zones in _zone_groups(payload):
+        problem = _map_problem(zones)
+        if problem is not None:
+            return JSONResponse(status_code=400, content=problem)
+    based_on, stored = payload.get("based_on"), _stored_config()
+    if based_on is not None and stored is not None and based_on != stored.get("updated_at"):
         return JSONResponse(
-            status_code=400,
+            status_code=409,
             content={
-                "error_code": "GEOMETRY_OVERLAP",
-                "conflicts": conflicts,
-                "detail": f"Geometry overlap detected between zones: {', '.join(conflicts)}",
+                "error_code": "MAP_CHANGED",
+                "detail": "The map on the mower was changed after this page loaded it. Load it "
+                "again, then make your change on the current map.",
             },
         )
 
@@ -193,5 +261,15 @@ async def put_map_configuration(payload: dict, request: Request) -> JSONResponse
         "reason": None,
         "provider": config.get("provider", "google-maps"),
     }
-    _save_config(config)
+    try:
+        save_config(config)
+    except OSError as exc:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error_code": "SAVE_FAILED",
+                "detail": f"The map could not be written on the mower ({exc.strerror or exc}). "
+                "The map saved before is unchanged.",
+            },
+        )
     return JSONResponse(status_code=200, content={"status": "accepted", "updated_at": updated_at})

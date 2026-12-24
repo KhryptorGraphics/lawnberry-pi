@@ -49,7 +49,7 @@ I2CDETECT_MPU = """\
 """
 
 IW_LINK = """\
-Connected to ca:c5:99:0c:20:d1 (on wlx3c330000831e)
+Connected to 02:00:00:00:00:11 (on wlx3c330000831e)
 \tSSID: Binky <b>
 \tfreq: 2422
 \tRX: 6979327 bytes (28874 packets)
@@ -102,7 +102,7 @@ class FakeRunner:
     def __init__(self, apply_command: str = "/fake/halow-client-apply"):
         self.calls: list[list[str]] = []
         self.apply_command = apply_command
-        self.apply_result = ok("halow-client: applied (ssid orangepi4pro-halow0, metric 700)\n")
+        self.apply_result = ok("halow-client: applied (ssid pizero-halow0, metric 700)\n")
         self.wpa_result = ok("OK\n")
         self.halow_addresses: list[str] | None = None   # None: no halow0 interface
         self.units = {

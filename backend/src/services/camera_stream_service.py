@@ -48,6 +48,7 @@ from ..models.camera_stream import (
     StreamQuality,
     StreamStatistics,
 )
+from .camera_ipc_client import capture_age_s
 from .stereo_depth import DEFAULT_SETTINGS as DEPTH_SETTINGS
 from .stereo_depth import DepthResult, DepthUnavailable, StereoDepth
 
@@ -357,6 +358,7 @@ class CameraStreamService:
         self._stereo_state: str = "unconfigured"
         self._stereo_error: str | None = None
         self._stereo_frame: Any = None  # the newest StereoFrame
+        self._stereo_captured_ms: int | None = None  # monotonic ms when it arrived
         self._stereo_sequence = 0
         # One worker: opening, reading and releasing the camera never overlap.
         self._stereo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stereo")
@@ -1134,7 +1136,10 @@ class CameraStreamService:
         elif command == "get_frame":
             frame = await self.get_current_frame()
             if frame:
-                return {"status": "success", "data": frame.model_dump(mode="json")}
+                data = frame.model_dump(mode="json")
+                age = capture_age_s(frame.metadata.captured_mono_ms)
+                data["age_s"] = None if age is None else round(age, 3)
+                return {"status": "success", "data": data}
             else:
                 return {"status": "error", "error": "No frame available"}
 
@@ -1178,7 +1183,9 @@ class CameraStreamService:
             frame = self._last_ai_frame
             if frame is None:
                 return {"status": "error", "error": "No analysed frame yet"}
-            return {"status": "success", "data": self._detections_data(frame)}
+            data = self._detections_data(frame)
+            data["detector"] = self._detector_brief()
+            return {"status": "success", "data": data}
 
         elif command == "stereo_status":
             return {"status": "success", "data": self._stereo_status()}
@@ -1269,6 +1276,8 @@ class CameraStreamService:
         while self.capture_active:
             try:
                 loop_start = time.perf_counter()
+                # Taken before the read, so a picture's age is never understated.
+                captured_mono_ms = _monotonic_ms()
 
                 if self.sim_mode:
                     # In simulation mode, generate frames; in real mode, never simulate
@@ -1278,7 +1287,7 @@ class CameraStreamService:
 
                 if frame_payload:
                     frame_data, dimensions = frame_payload
-                    frame = self._create_frame_object(frame_data, dimensions)
+                    frame = self._create_frame_object(frame_data, dimensions, captured_mono_ms)
                     self._schedule_frame_enqueue(frame)
 
                 # Control frame rate
@@ -1572,9 +1581,13 @@ class CameraStreamService:
             return minimal, (1, 1)
 
     def _create_frame_object(
-        self, frame_data: bytes, dimensions: tuple[int, int] | None = None
+        self,
+        frame_data: bytes,
+        dimensions: tuple[int, int] | None = None,
+        captured_mono_ms: int | None = None,
     ) -> CameraFrame:
-        """Create CameraFrame object from raw frame data."""
+        """Create CameraFrame object from raw frame data captured at ``captured_mono_ms``
+        (this host's monotonic clock; None: just now)."""
         frame_id = f"frame_{self.stream.statistics.frames_captured:06d}"
 
         if dimensions:
@@ -1591,6 +1604,7 @@ class CameraStreamService:
             height=height,
             format=FrameFormat.JPEG,
             size_bytes=len(frame_data),
+            captured_mono_ms=_monotonic_ms() if captured_mono_ms is None else captured_mono_ms,
         )
 
         frame = CameraFrame(metadata=metadata)
@@ -1867,14 +1881,16 @@ class CameraStreamService:
 
     @staticmethod
     def _detections_data(frame: CameraFrame) -> dict[str, Any]:
-        """What ``get_detections`` reports of an analysed frame: its identity, size, age (s,
-        from capture to this reply) and annotations, without the image."""
+        """What ``get_detections`` reports of an analysed frame: its identity, size, capture
+        time, age (s, from capture to this reply) and annotations, without the image."""
         meta = frame.metadata
+        age = capture_age_s(meta.captured_mono_ms)
         return {
             "frame_id": meta.frame_id,
             "sequence": meta.sequence_number,
             "timestamp": meta.timestamp.isoformat(),
-            "age_s": round((datetime.now(UTC) - meta.timestamp).total_seconds(), 3),
+            "captured_mono_ms": meta.captured_mono_ms,
+            "age_s": None if age is None else round(age, 3),
             "width": meta.width,
             "height": meta.height,
             "annotations": frame.ai_annotations,
@@ -1885,10 +1901,11 @@ class CameraStreamService:
     STEREO_MAX_MISSES = 15
     # How long a released or unopenable stereo camera waits before the next attempt.
     STEREO_REOPEN_S = 5.0
-    # A synthetic stereo pair costs ~50 ms of CPU and holds nothing to detect.
-    STEREO_SIM_PERIOD_S = 1.0
+    # A synthetic stereo pair costs ~50 ms of CPU and holds nothing to detect. This period keeps
+    # the simulated pair as live as a real one (camera_ipc_client.LIVE_FRAME_MAX_AGE_S).
+    STEREO_SIM_PERIOD_S = 0.25
     # A stereo frame older than this is not served by ``get_stereo_frame`` (30 fps hardware
-    # delivers one every 33 ms; the simulation, one a second).
+    # delivers one every 33 ms). What feeds motion refuses a much younger one already.
     STEREO_MAX_FRAME_AGE_S = 2.0
     # The depth view is matched at most this often, however many viewers ask: a request inside
     # the period is answered with the frame already computed (the Pi's CPU budget; the router
@@ -1969,8 +1986,10 @@ class CameraStreamService:
                     self._apply_picture_controls(devices=frozenset({"stereo"}))
                 started = time.monotonic()
                 if pending is None:
-                    pending = loop.run_in_executor(self._stereo_executor, self._stereo_driver.read)
-                pair = await pending
+                    pending = loop.run_in_executor(
+                        self._stereo_executor, _read_stereo, self._stereo_driver
+                    )
+                pair, captured_mono_ms = await pending
                 pending = None
                 if pair is None:
                     misses += 1
@@ -1984,9 +2003,12 @@ class CameraStreamService:
                 misses = 0
                 self._stereo_state = "active"
                 self._stereo_error = None
-                self._stereo_frame = pair
-                pending = loop.run_in_executor(self._stereo_executor, self._stereo_driver.read)
-                frame = self._stereo_left_frame(pair)
+                self._stereo_frame, self._stereo_captured_ms = pair, captured_mono_ms
+                if not simulated:  # a simulated read returns at once: it waits out the period
+                    pending = loop.run_in_executor(
+                        self._stereo_executor, _read_stereo, self._stereo_driver
+                    )
+                frame = self._stereo_left_frame(pair, captured_mono_ms)
                 if self.stream.ai_processing_enabled and await self._process_frame_for_ai(
                     frame, pair.left
                 ):
@@ -2011,7 +2033,7 @@ class CameraStreamService:
         except Exception as exc:
             logger.warning("Error releasing the stereo camera: %s", exc)
 
-    def _stereo_left_frame(self, pair: Any) -> CameraFrame:
+    def _stereo_left_frame(self, pair: Any, captured_mono_ms: int) -> CameraFrame:
         """The left eye of ``pair`` as an (image-less) frame for the detector's bookkeeping."""
         self._stereo_sequence += 1
         height, width = pair.left.shape[:2]
@@ -2022,12 +2044,14 @@ class CameraStreamService:
             width=width,
             height=height,
             format=FrameFormat.JPEG,
+            captured_mono_ms=captured_mono_ms,
         )
         return CameraFrame(metadata=metadata)
 
     def _stereo_status(self) -> dict[str, Any]:
         """The stereo camera as this service sees it; sizes are of the newest pair."""
         pair = self._stereo_frame
+        age = capture_age_s(self._stereo_captured_ms)
         driver = self._stereo_driver
         return {
             "state": self._stereo_state,
@@ -2037,9 +2061,7 @@ class CameraStreamService:
             "width": int(pair.combined.shape[1]) if pair is not None else None,
             "height": int(pair.combined.shape[0]) if pair is not None else None,
             "eye_width": int(pair.left.shape[1]) if pair is not None else None,
-            "last_frame_age_s": (
-                round(time.time() - pair.timestamp, 3) if pair is not None else None
-            ),
+            "last_frame_age_s": None if age is None else round(age, 3),
             # What the picture controls were set to when the camera was opened: ``applied``
             # (value the camera holds) and ``failed`` (why not); None when none are configured.
             "controls": getattr(driver, "control_report", None),
@@ -2081,23 +2103,22 @@ class CameraStreamService:
         Matched only on request, at most ``STEREO_DEPTH_MAX_FPS`` times a second whoever asks
         (a request inside the period, or for a pair already matched, gets the frame already
         made), on a worker of its own. It refuses what ``get_stereo_frame`` refuses: no pair
-        yet, a camera that is not delivering, a pair older than ``STEREO_MAX_FRAME_AGE_S``.
+        yet, a camera that is not delivering, a pair older than ``STEREO_MAX_FRAME_AGE_S`` or of
+        unknown age. The age is the source pair's, from its capture on the monotonic clock.
         """
         if quality is None:
             quality = 70
         if isinstance(quality, bool) or not isinstance(quality, int) or not 10 <= quality <= 95:
             return {"status": "error", "error": "quality must be an integer from 10 to 95"}
-        pair = self._stereo_frame
+        pair, captured_mono_ms = self._stereo_frame, self._stereo_captured_ms
         if pair is None:
             reason = self._stereo_error or f"stereo camera {self._stereo_state}"
             return {"status": "error", "error": f"No stereo frame yet ({reason})"}
-        age_s = time.time() - pair.timestamp
-        if self._stereo_state != "active" or age_s > self.STEREO_MAX_FRAME_AGE_S:
+        age_s = capture_age_s(captured_mono_ms)
+        if self._stereo_state != "active" or age_s is None or age_s > self.STEREO_MAX_FRAME_AGE_S:
             reason = self._stereo_error or f"stereo camera {self._stereo_state}"
-            return {
-                "status": "error",
-                "error": f"The newest stereo frame is {age_s:.1f} s old ({reason})",
-            }
+            how_old = "of unknown age" if age_s is None else f"{age_s:.1f} s old"
+            return {"status": "error", "error": f"The newest stereo frame is {how_old} ({reason})"}
         if not OPENCV_AVAILABLE:
             return {"status": "error", "error": "OpenCV is unavailable to compute depth"}
         loop = asyncio.get_running_loop()
@@ -2120,6 +2141,7 @@ class CameraStreamService:
                         sequence=self._depth_sequence,
                         source_key=key,
                         source_timestamp=pair.timestamp,
+                        source_captured_mono_ms=captured_mono_ms,
                         source_frame_id=pair.frame_id,
                         computed_at=time.monotonic(),
                         computed_wall=time.time(),
@@ -2146,7 +2168,8 @@ class CameraStreamService:
                 "frame_id": f"depth_{cache.sequence:06d}",
                 "source_frame_id": cache.source_frame_id,
                 "timestamp": datetime.fromtimestamp(cache.source_timestamp, UTC).isoformat(),
-                "age_s": round(time.time() - cache.source_timestamp, 3),
+                "captured_mono_ms": cache.source_captured_mono_ms,
+                "age_s": round(capture_age_s(cache.source_captured_mono_ms), 3),
                 "depth": base64.b64encode(cache.jpeg).decode("ascii"),
                 "width": result.width,
                 "height": result.height,
@@ -2167,19 +2190,17 @@ class CameraStreamService:
             quality = 85
         if isinstance(quality, bool) or not isinstance(quality, int) or not 10 <= quality <= 95:
             return {"status": "error", "error": "quality must be an integer from 10 to 95"}
-        pair = self._stereo_frame
+        pair, captured_mono_ms = self._stereo_frame, self._stereo_captured_ms
         if pair is None:
             reason = self._stereo_error or f"stereo camera {self._stereo_state}"
             return {"status": "error", "error": f"No stereo frame yet ({reason})"}
-        age_s = time.time() - pair.timestamp
-        if self._stereo_state != "active" or age_s > self.STEREO_MAX_FRAME_AGE_S:
+        age_s = capture_age_s(captured_mono_ms)
+        if self._stereo_state != "active" or age_s is None or age_s > self.STEREO_MAX_FRAME_AGE_S:
             # The detector keeps the last analysed frame (with its age); a frame consumer
             # must never take a frozen image for the live view.
             reason = self._stereo_error or f"stereo camera {self._stereo_state}"
-            return {
-                "status": "error",
-                "error": f"The newest stereo frame is {age_s:.1f} s old ({reason})",
-            }
+            how_old = "of unknown age" if age_s is None else f"{age_s:.1f} s old"
+            return {"status": "error", "error": f"The newest stereo frame is {how_old} ({reason})"}
         if not OPENCV_AVAILABLE:
             return {"status": "error", "error": "OpenCV is unavailable to encode the frame"}
         try:
@@ -2193,26 +2214,36 @@ class CameraStreamService:
             "data": {
                 "frame_id": pair.frame_id,
                 "timestamp": datetime.fromtimestamp(pair.timestamp, UTC).isoformat(),
-                "age_s": round(time.time() - pair.timestamp, 3),
+                "captured_mono_ms": captured_mono_ms,
+                "age_s": round(capture_age_s(captured_mono_ms), 3),
                 **images,
             },
+        }
+
+    def _detector_brief(self) -> dict[str, Any]:
+        """What says whether the detector is meant to be looking: part of ``detector_status`` and
+        of every ``get_detections`` answer."""
+        return {
+            "state": self._ai_detector_state,
+            "source_state": self._stereo_state,
+            "enabled": self.stream.ai_processing_enabled,
         }
 
     async def _detector_status(self) -> dict[str, Any]:
         driver = self._ai_detector
         spec = self._ai_spec
         return {
-            "state": self._ai_detector_state,
+            **self._detector_brief(),
             "hef_path": self.detector_hef_path(),
             "tag": spec.tag if spec else None,
             "classes": len(spec.class_names) if spec else None,
             "conf_threshold": spec.conf_threshold if spec else None,
+            "class_conf_thresholds": dict(spec.class_conf_thresholds) if spec else None,
             "hardware_available": bool(driver is not None and driver.hardware_available),
             "error": self._ai_detector_error,
             "health": await driver.health_check() if driver is not None else None,
             # What the detector looks through: no stereo frames, no new detections.
             "source": "stereo_left",
-            "source_state": self._stereo_state,
             "source_error": self._stereo_error,
         }
 
@@ -2278,7 +2309,8 @@ class CameraStreamService:
         """Preprocess, infer and decode one frame on the AI executor thread."""
         prepared = self._frame_to_tensor(frame, image_bgr)
         if prepared is None:
-            return []
+            # Not "nothing detected": the model never saw this frame.
+            raise RuntimeError("the frame could not be turned into the model's input")
         tensor, lb = prepared
         return self._decode_detections(detector.infer_blocking(tensor), lb)
 
@@ -2358,6 +2390,9 @@ class CameraStreamService:
                     )
                     disconnected_clients.add(client)
                     self.stream.statistics.transmission_errors += 1
+                except ConnectionError as e:  # the backend hangs up after each picture it takes
+                    logger.debug("Camera client hung up: %s", e)
+                    disconnected_clients.add(client)
                 except Exception as e:
                     logger.warning(f"Failed to send frame to client: {e}")
                     disconnected_clients.add(client)
@@ -2562,6 +2597,18 @@ class CameraStreamService:
         logger.info("Camera service shutdown complete")
 
 
+def _monotonic_ms() -> int:
+    """This host's monotonic clock in whole ms: the clock pictures are stamped with."""
+    return time.monotonic_ns() // 1_000_000
+
+
+def _read_stereo(driver: Any) -> tuple[Any, int]:
+    """One pair (or None) and the time just before it was read, taken on the reading thread, so
+    a picture's age is never understated."""
+    captured_mono_ms = _monotonic_ms()
+    return driver.read(), captured_mono_ms
+
+
 def _open_stereo(driver: Any) -> None:
     """Open and start the stereo camera (on the stereo worker; the probe read blocks)."""
     asyncio.run(driver.initialize())
@@ -2580,6 +2627,7 @@ class _DepthFrame:
     source_key: tuple[Any, float]  # (frame_id, timestamp) of the pair: names it, even after a
     # camera reopen restarts the frame counter
     source_timestamp: float  # wall clock, when the pair was captured
+    source_captured_mono_ms: int  # the same moment on the monotonic clock, for its age
     source_frame_id: Any
     computed_at: float  # monotonic, for the rate cap
     computed_wall: float  # wall clock, for the status

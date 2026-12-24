@@ -10,6 +10,9 @@ owner's thresholds, and says what to watch on the Pi 5, the Alta, the Orange Pi 
 
 **Nothing has been driven on the mower.** Every row is blank.
 
+`scripts/field_trial_results.py` computes the results of 7.2, 7.3 and 7.4 from the recording of each
+run: [Recorders](#recorders) and [the results](#the-results) say what to start and what to run.
+
 **What it touches.** The mower, powered, on open ground; the mowing area; the Pi 5, the Alta and the
 Orange Pi base and access point; the dashboard on port 3000. Software never starts the engine
 (owner ruling R4): a person at the mower does, with the key.
@@ -47,7 +50,7 @@ Never change one to make a result pass.
 | GOAL objective 8 | Field acceptance minimum | a full autonomous mow of the agreed area at or above 97 %, **zero** boundary or exclusion-zone breaches, every injected fault reaching a safe state within the signed-off time |
 | R30 | Correction source | own base station was the owner's choice; the rover runs on the free RTK2go mountpoint `WardFontaine` until the base is installed. **Which source the field acceptance uses is to be confirmed by the owner before the trial** |
 
-**Not yet a threshold: the safe-state time for the four faults other than the Pi-Alta link and
+**Not yet a threshold: the safe-state time for the five faults other than the Pi-Alta link and
 the E-stop.** The owner's R25 and R26 name those two; GOAL step 7.3 says "within the signed-off time"
 for the rest and none is signed. The values the software is configured to act on today are below
 so the owner can accept them or give others; they are configuration, **not** thresholds, and
@@ -63,27 +66,36 @@ several are marked unvalidated in the file itself.
 
 ## How the thresholds are measured
 
-Written down and owner-accepted before the run, because the software does not report them.
+`scripts/field_trial_results.py` measures all of them. The owner accepts these definitions before the
+run. What was not recorded never counts as good: it is not mowed, off the line, or outside the fence.
 
 - **Coverage (R27).** The dashboard's `completion_percentage` on `GET /api/v2/navigation/status` is
   **waypoints reached divided by waypoints planned** (`mission_service.py`,
-  `scheduler/history_recorder.py`), not mowed area. It is not the figure for R27. Measure mowed
-  area from the recorded RTK track and the deck's swath width, or from the marked grid of
-  [`field-validation-protocol.md`](../field-validation-protocol.md) Test 4 (chalk lines or flags,
-  coverage read at 10-minute intervals); name the method and the swath width in the row.
-- **Taught boundary against ground truth (R28, 0.10 m).** Mark points on the boundary and
-  exclusion zones, fix their positions with an independent RTK reading (a second receiver on the
-  base, or a surveyed point), then compare the saved boundary
-  (`GET /api/v2/map/configuration`) to them. State which reference, how many points and the
-  worst error.
-- **Cross-track error (R28, 0.25 m p95).** From the recorded RTK track of each pass against the
-  planned path. Write the formula and the sampling rate down first; the repository has no script
-  for it.
-- **Breaches.** A containment breach latches the E-stop (`geofence_margin_m` 0.5 m,
-  `geofence_reaction_s` 1.0 s in the same file); a breach is any run where the track enters the
-  margin or an exclusion zone, whether or not the latch tripped.
+  `scheduler/history_recorder.py`), not mowed area. It is not the figure for R27. The figure is the
+  strip `mower_cutting_width_m` wide under the RTK track, while the mower drove itself with the blade
+  commanded on, as a share of the mowable area: the boundary less the exclusion zones and the fence
+  margin (`geofence_margin_m`), as the owner's form of 2026-12-04 defined it. Every zone of the map
+  counts unless the run names its own (`--zone`).
+- **Taught boundary against ground truth (R28, 0.10 m).** The distance of each surveyed point from
+  the saved line; the worst one counts. The points are read with an independent RTK receiver, at
+  every corner and no more than 10 m apart, at least four on each boundary and each exclusion zone.
+- **Cross-track error (R28, 0.25 m p95).** Every 0.10 m of each planned mowing leg: how far to the
+  side of it the mower crossed. 95 % of these places must be within 0.25 m. The arrival radius at
+  both ends of a leg (0.2 m, where the mower turns) is left out.
+- **Breaches.** A breach is any position nearer to the boundary or an exclusion zone than the fence
+  allows a standing mower (the machine's reach from its antenna plus `geofence_margin_m`), whether or
+  not the E-stop latched.
 - **Time to safe state.** From a high-frame-rate video (60 frames per second or better) with a
-  visible clock or from the analyser, never from a log line of the commanded value.
+  visible clock or from the analyser. The recording has only the commanded value: it can prove that a
+  stop came too late, or that the mower drove on by itself, never that the levers were neutral in time.
+
+**Before 7.4, look at what the plan itself covers.** The script prints it beside the coverage of every
+run, also of a run with the blade off. While `antenna_ahead_m` and `antenna_right_m` are not measured,
+the fence keeps the antenna 3.2 m from every line, and the plan of a plain 60 by 80 m lawn covers 81 %
+of its mowable area; measured, it is 97 %. On a smaller lawn the strip along the edges weighs more:
+96 % at 40 by 53 m, 91 % at 30 by 20 m. The table in
+[`docs/coverage-and-fence.md`](../coverage-and-fence.md) has the figures, and which two values raise
+them once the trials have shown the real errors.
 
 ## Before every run
 
@@ -99,7 +111,8 @@ Written down and owner-accepted before the run, because the software does not re
 4. **Health.** `curl -s http://127.0.0.1:8081/health` is 200 and the dashboard dock reads **Live**,
    **Real hardware** (not Simulated), **E-stop Clear**, Controllers ok, Telemetry fresh (older than
    2 s reads "Stale"). The RTK fix is quality 4.
-5. **Log.** Start the recorders (below), note the tag, the correction source, the area, the weather.
+5. **Log.** Start the recording of this run (below) while the mower stands still, note the tag, the
+   correction source, the area, the weather.
 6. **Authorise** on `/tractor`; give the attestation when the dialog asks. Both are voided by an
    E-stop; neither is restored by clearing it.
 
@@ -132,18 +145,58 @@ corrections are used (a locked position holds only while the antenna is where it
 
 ### Recorders
 
+**The recording of a run** is the capture recorder. It keeps the position with its fix and correction
+age, the lever and blade commands, the mission with its planned path, the E-stop and the Pi-Alta link,
+all on one clock. One recording for each run, started and stopped while the mower stands still. It
+also keeps every camera picture: check the free space first.
+
+```bash
+df -h /apps/lawnberry-pi/data
+curl -s -X POST http://127.0.0.1:8081/api/v2/capture/start \
+  -H 'Content-Type: application/json' -d '{"name": "small-zone-1"}'
+curl -s http://127.0.0.1:8081/api/v2/capture/status      # "active": true, the records rise
+# ... the run; then wait 15 s with the mower standing still ...
+curl -s -X POST http://127.0.0.1:8081/api/v2/capture/stop
+```
+
+`capture/stop` may answer `rejected`: that check is for training data (a camera gap or a lost fix is
+enough). The recording is kept as `data/captures/NAME.rejected` and the results read it all the same.
+
+To watch while it runs:
+
 ```bash
 python3 /apps/lawnberry-pi/scripts/rtk_diagnostics_watch.py --url http://127.0.0.1:8081 --seconds 600 --interval 2
 python3 /apps/lawnberry-pi/scripts/hil_probe.py --base-url http://127.0.0.1:8081 --duration 600 --out /tmp/hil.csv
-curl -s 'http://127.0.0.1:8081/api/v2/telemetry/export?format=json'
 curl -s http://127.0.0.1:8081/api/v2/history/jobs
 ```
 
 Both scripts default to port 8000, which is not where the backend listens; pass the port as above.
 `hil_probe.py` is read-only and sends no motion command (read its header for `REAL_HW`). The
-history route lists finished, aborted and failed runs; the dashboard records a run by polling every
-2 s, so a run shorter than that can be missed. **Archive the mission logs and tracks privately; a
-log holds coordinates. Commit only the derived numbers, never a position.**
+history route lists finished, aborted and failed runs. `GET /api/v2/telemetry/export` is no record of
+a run: nothing on the mower writes what it exports.
+
+**Archive the recordings privately; they hold coordinates. Commit only the derived numbers, never a
+position.**
+
+### The results
+
+On the Pi, as the backend's user, right after each recording is stopped and before the map or
+`config/limits.yaml` is changed: the first look keeps both with the recording (`trial.json`).
+
+```bash
+cd /apps/lawnberry-pi && alias ft='.venv/bin/python scripts/field_trial_results.py'
+ft boundary SURVEY.csv                  # 7.2
+ft faults RUN [RUN ...] --video ...     # 7.3
+ft mow RUN [--zone NAME]                # 7.4
+```
+
+Each prints one line for each ruling, `pass`, `FAIL` or `not judged`, with the numbers and the reason,
+and writes the same to a JSON file in `data/field_trials/` for the record. The file holds distances,
+shares and times, no position: it can be shared. The exit code is 0 only when everything passed.
+
+`not judged` is not a pass. The usual reasons are positions without an RTK fix, corrections too old or
+of unknown age (R12), a recording that began after the mission or ended before it, and a time the owner
+has not signed. Repeat the run, or get the missing input.
 
 ## The trials
 
@@ -184,6 +237,14 @@ A taught path cannot be started from Planning yet; the dashboard says so.
 Check against ground truth (method above): the boundary error at every marked point is at most
 **0.10 m**. Record the fix quality (RTK fixed) for the whole teach drive.
 
+Write the surveyed points into a CSV file, one line each: the zone's name on the map, the position in
+decimal degrees, and the receiver's fix (4 or `RTK_FIXED`; any other is left out). Then `ft boundary`
+judges every boundary and exclusion zone. Keep the file private.
+
+```
+zone,latitude,longitude,fix
+```
+
 | Measurement | Threshold | Instrument | Measured | Date | Operator | Pass |
 |---|---|---|---|---|---|---|
 | Fix quality during the teach drive | RTK fixed throughout | `gps.rtk_status` log | | | | |
@@ -197,6 +258,26 @@ The blade stays **disconnected** until 7.4. Start a mission over the saved bound
 if the fix, heading, boundary or authorisation is missing. One fault per run. After each
 fault: the mower must reach a safe state inside the time, must **not** resume by itself (resume is
 explicit and confirmed), and the run is closed out (revoke, clear, re-arm) before the next.
+
+One recording for each fault, named after it. While the mission drives, inject the fault on the Pi
+through the script, so that its moment is in the recording:
+
+```bash
+ft inject stale_corrections sudo systemctl stop rtk-corrections   # runs the command and notes when
+ft inject pi_alta_link                                            # by hand: Enter as the cable goes
+```
+
+The others are `gnss_loss`, `imu_loss`, `obstacle`, `halow_loss` and `estop`. Leave the fault in place,
+and the mower alone, for at least 15 s, then stop the recording. After the last one, with the times in
+seconds read from the videos, counted from the fault:
+
+```bash
+ft faults gnss-1 corrections-1 imu-1 obstacle-1 halow-1 link-1 estop-1 \
+  --video pi_alta_link=DETECTED,SAFE --video estop=RELAY,VALUE,SETTLED --video gnss_loss=SAFE
+```
+
+All seven are listed whether they were recorded or not. The five faults without a signed time stay
+`not judged` until the owner signs one and it is entered in `FAULTS` in the script.
 
 | Fault | How it is injected | Expected (owner states before the run where blank) | Time to safe state | Breach | Resumed on its own |
 |---|---|---|---|---|---|
@@ -220,6 +301,7 @@ Needs acceptance section 12 (the owner-approved electrical design for the PTO) a
 gate, the deck guarded, nobody in the discharge zone. First a **small zone**, then the **full agreed
 area**, nothing else in between.
 
+- `ft mow small-zone-1 --zone NAME` for the small zone, `ft mow full-1` for the full area.
 - Coverage at the end of the run: **97 %** of the mowable area or more.
 - Cross-track error: 0.25 m at the 95th percentile or better.
 - **Zero** boundary or exclusion-zone breaches.
@@ -255,7 +337,7 @@ All thresholds met: [ ] yes  [ ] no       Owner confirms the field acceptance: [
 Notes: ________________________________________________
 ```
 
-Copy the measured values into [`plan/2026-12-04-completion/RESULTS.md`](../../plan/2026-12-04-completion/RESULTS.md)
+Keep the JSON files of the results with this sheet. Copy the measured values into [`plan/2026-12-04-completion/RESULTS.md`](../../plan/2026-12-04-completion/RESULTS.md)
 (append-only; never a coordinate). The trial is done when every GOAL objective has its evidence there and
 the owner confirms the field acceptance.
 

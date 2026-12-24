@@ -1,26 +1,56 @@
 """A frame missing one of the model's inputs is never inferred (WP9; the IMU-loss rule R29).
 
-With the IMU not reading, the recorder writes no IMU values (None) and the AI loop must not run
-the model on a made-up level, north-facing IMU: the tick applies nothing (levers neutral, as on
-any tick without a prediction), the reason is reported and counted, and nothing raises.
+Where the IMU gives no value, the recorder's frame has none, and the AI loop must not run the
+model on a made-up level, north-facing IMU: the tick applies nothing (levers neutral, as on any
+tick without a prediction), the reason is reported and counted, and nothing raises. The frames
+come from the real recorder, on sensors that answer as the hardware does.
 """
 
 import asyncio
+from types import SimpleNamespace
 
-from ai_frames import model_ready_frame
+import numpy as np
+import pytest
 
-from backend.src.models import NavigationMode, Position, SensorData
+from backend.src.models import NavigationMode, SensorData
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.location_features import CoverageMap
+from backend.src.services.ai_inference_service import missing_model_input
 from backend.src.services.navigation_service import NavigationService
-from backend.src.services.perimeter_recorder import _imu_block
+from backend.src.services.perimeter_recorder import PerimeterRecordingService, RecordingConfig
+
+GPS = GpsReading(
+    latitude=40.0,
+    longitude=-83.0,
+    accuracy=0.02,
+    rtk_status="RTK_FIXED",
+    correction_age_s=1.0,
+)
+FULL = ImuReading(
+    roll=0.0, pitch=0.0, yaw=0.0, accel_x=0.0, accel_y=0.0, accel_z=9.8,
+    gyro_x=0.0, gyro_y=0.0, gyro_z=0.0,
+)  # fmt: skip
+# What the BNO085 path hands out: no heading and no gyro.
+PARTIAL = ImuReading(roll=1.5, pitch=-2.0, accel_x=0.1, accel_y=0.0, accel_z=9.8)
 
 
-class _NoImuRecorder:
-    async def capture_frame(self):
-        frame = model_ready_frame()
-        frame.imu = _imu_block(None)  # what the recorder writes when the IMU gives nothing
-        return frame
+class _Sensors:
+    """A GNSS fix, this IMU reading and a stereo pair, as the recorder asks for them."""
+
+    def __init__(self, imu: ImuReading | None) -> None:
+        self.imu = imu
+        self.stereo_camera = SimpleNamespace(capture_frames=self._pair)
+
+    async def read_all_sensors(self) -> SensorData:
+        return SensorData(gps=GPS, imu=self.imu)
+
+    async def _pair(self):
+        eye = np.zeros((540, 960, 3), dtype=np.uint8)
+        return {"left": eye, "right": eye}
+
+
+def _recorder(tmp_path, imu: ImuReading | None) -> PerimeterRecordingService:
+    return PerimeterRecordingService(_Sensors(imu), config=RecordingConfig(storage_dir=tmp_path))
 
 
 class _Model:
@@ -35,25 +65,22 @@ class _Model:
         pass
 
 
-async def test_no_imu_reading_is_not_inferred_counted_and_commands_only_neutral(monkeypatch):
+async def test_the_recorders_frame_with_a_complete_imu_is_a_full_model_input(tmp_path):
+    pytest.importorskip("cv2")  # the recorder decodes the frame with OpenCV; CI installs none
+    assert missing_model_input(await _recorder(tmp_path, FULL).capture_frame()) is None
+
+
+@pytest.mark.parametrize("imu", [None, PARTIAL], ids=["no reading", "no heading, no gyro"])
+async def test_a_missing_imu_value_is_not_inferred_counted_and_commands_only_neutral(
+    monkeypatch, tmp_path, imu
+):
+    recorder = _recorder(tmp_path, imu)
     nav = NavigationService()
     nav._clock = lambda: 100.0  # frozen: the fix stays fresh and AI mode does not time out
-    await nav.update_navigation_state(
-        SensorData(
-            gps=GpsReading(
-                latitude=40.0,
-                longitude=-83.0,
-                accuracy=0.02,
-                rtk_status="RTK_FIXED",
-                correction_age_s=1.0,
-            ),
-            imu=ImuReading(yaw=0.0),
-        )
-    )
+    await nav.update_navigation_state(SensorData(gps=GPS, imu=ImuReading(yaw=0.0)))
     nav.navigation_state.navigation_mode = NavigationMode.AI
     nav.navigation_state.target_velocity = 0.6
-    nav.set_home_position(Position(latitude=40.0, longitude=-83.0))
-    nav._ai_datum = nav._select_ai_datum()
+    nav._ai_datum = (40.0, -83.0)
     nav._coverage = CoverageMap(nav._ai_datum)
     nav._ai_loop_hz = 100.0
 
@@ -62,7 +89,7 @@ async def test_no_imu_reading_is_not_inferred_counted_and_commands_only_neutral(
         "backend.src.services.ai_inference_service.get_ai_inference_service", lambda: model
     )
     monkeypatch.setattr(
-        "backend.src.services.perimeter_recorder.get_perimeter_recorder", lambda: _NoImuRecorder()
+        "backend.src.services.perimeter_recorder.get_perimeter_recorder", lambda: recorder
     )
     speeds: list[tuple[float, float]] = []
 

@@ -1,0 +1,76 @@
+# The Thor's stereo depth layer: what it reads, where the camera sits, and what the Pi does with
+# the result. `scripts/stereo_calibrate.py` writes the intrinsics/extrinsics this points at;
+# `scripts/stereo_geometry.py` writes the `mount` block below from measurements on the mower.
+#
+# Every mount value here is UNVALIDATED until measured (the defaults are guesses): the Thor
+# places obstacles on the ground from them, so a wrong height or pitch moves every obstacle in
+# the wrong direction. The known-distance check in the plan's verification is what proves them.
+#
+# `front_edge_m` is the mower's foremost point ahead of the left lens, along the mower's forward
+# axis (tape, on level ground). The camera stands behind and above the mower: the distance that
+# slows or holds it is measured past this edge, and the Thor takes what lies behind the edge out
+# of its picture (seat, levers, deck, foot plate). While it is null the guard gives no verdict
+# and says why. The Pi and the Thor must hold the same mount block, or there is no verdict.
+calibration_file: config/stereo_calibration.yaml
+
+# What the Thor pulls: the Alta's relay, which reads the Pi's `both` stream at 5 Hz and quality
+# 45 over the cable (10.73.56.1) and serves it on over Wi-Fi. 1280x480 is ~30 kB a part at this
+# quality, so 5 Hz stays inside the relay's 1.5 Mbit/s budget; it falls back to quality 35 if not.
+stream:
+  url: http://192.168.1.63:8090/stereo.mjpeg
+  fps: 5
+  quality: 45
+  max_bitrate_mbps: 1.5
+
+mount:
+  height_m: 0.55
+  pitch_down_deg: 12.0
+  yaw_deg: 0.0
+  forward_offset_m: 0.0
+  right_offset_m: 0.0
+  front_edge_m: null
+
+depth:
+  num_disparities: 128
+  block_size: 5
+  min_depth_m: 0.3
+  max_depth_m: 10.0
+  grid_w: 32
+  grid_h: 24
+
+obstacles:
+  corridor_half_width_m: 0.75
+  min_height_m: 0.10
+  max_range_m: 8.0
+  min_cells: 2
+
+semantic:
+  enabled: true
+  # A yard model's ONNX export and its sidecar (<model>.json): names, per-class limits and
+  # logit_offset are the sidecar's. The Thor's installer (--model or --tag) checks both, copies
+  # them into /home/kp/mower/stereo_sense/models/ and rewrites this path.
+  model_path: models/detector.onnx
+  # CPU threads and pictures a second at most. The depth keeps the stream's 5 Hz; the detector
+  # skips pictures. Boxes of a picture older than max_age_s are not reported ("stale").
+  threads: 4
+  rate_hz: 5.0
+  max_age_s: 1.5
+  # For a .tflite model_path only: its score floor and labels file.
+  min_score: 0.4
+  labels_path: models/yard_classes.txt
+
+# The navigation-level vision guard: a speed cap / hold for autonomous motion only. It is NOT
+# the safety chain -- the ToF obstacle guard and the E-stop stay independent and authoritative.
+# `enabled: false` removes the vision verdict without touching the ToF guard.
+guard:
+  enabled: true
+  max_age_s: 0.5
+  # geometric obstacles are already admitted by obstacles.min_cells; score is a fill ratio,
+  # not confidence
+  min_score: 0.0
+  apply_to_manual: false
+
+result:
+  peer: 10.73.56.2
+  max_body_bytes: 65536
+  max_age_ms: 2000

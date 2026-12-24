@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from backend.src.core.config_loader import ConfigLoader
 from backend.src.models.hardware_config import Bme280Config, Ina3221Config, ToFConfig
+from backend.src.services.sensor_manager import SensorCoordinator, ToFSensorInterface
 from backend.src.services.websocket_hub import WebSocketHub
 
 
@@ -22,7 +23,14 @@ async def test_the_shipped_bus_reaches_each_sensor_driver(monkeypatch):
     hub = WebSocketHub()
     hub.bind_app_state(SimpleNamespace(hardware_config=hardware))
     manager = await hub._ensure_sensor_manager()
-    assert manager.tof._left._i2c_bus == 3 and manager.tof._right._i2c_bus == 3
+    # The pair ships with `fitted: false`, so nothing is opened; the bus the drivers will get is
+    # still the shipped one, and the wiring is proven on a fitted copy of the same block.
+    assert manager.tof.fitted is False
+    assert manager.tof.i2c_bus == 3
+    fitted = ToFSensorInterface(
+        SensorCoordinator(), {"bus": 3, "fitted": True, "left_address": 0x29, "right_address": 0x30}
+    )
+    assert fitted._left._i2c_bus == 3 and fitted._right._i2c_bus == 3
     assert manager.environmental._driver._bus_num == 3
     assert manager.power._ina_driver._cfg.bus == 3
 

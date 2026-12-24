@@ -67,7 +67,8 @@ measurement unchanged; being blocked never waives it.
 2. The bench is healthy: [`docs/runbooks/bench-bring-up.md`](bench-bring-up.md), the direct link
    ([`direct-link.md`](direct-link.md)) and the IMU stream ([`imu-stream.md`](imu-stream.md)).
    `curl -s http://127.0.0.1:8081/health` answers 200.
-3. Save the config in force: `cp config/tractor.yaml config/limits.yaml /tmp/` on the Pi and record
+3. Save the config in force: `cp config/tractor.yaml config/tractor.local.yaml config/limits.yaml /tmp/`
+   (the second is the lever calibration) on the Pi and record
    `git -C /apps/lawnberry-pi diff -- config/` (what differs from the tag is part of the result).
 4. The relay pins and the software I2C bus are assigned and the servo board answers on its bus
    ([`docs/tractor-platform.md`](../tractor-platform.md), open decisions 5, 17 and 18). While
@@ -155,8 +156,9 @@ controller link (`GET /api/v2/controllers`), `lawnberry-controller-agent` on the
 relay (R14), the PCA9685 and the servo multiplexer's select line.
 
 **Design checks (desk, before any powered run).** Tick only what the tag under test really does.
-Today the controller link is observe-only: `authority` reads `observe` in
-`GET /api/v2/controllers` and nothing is acted on at peer loss.
+Losing the Alta stops the mower (owner ruling R36): with the platform enabled, `authority` reads
+`stop` in `GET /api/v2/controllers`. While `config/tractor.yaml` has `enabled: false` it reads
+`observe`, because nothing is driven. The Alta commands no output.
 
 - [ ] The survivor's action on peer loss is implemented on **both** hosts: revoke authorisation;
       blade off on its own output; levers neutral and throttle idle on the outputs it controls;
@@ -185,7 +187,10 @@ fresh run, inject, record the three times, then recover and re-arm. Put the stag
 | Fault | How it is injected |
 |---|---|
 | Pi 5 power removed | pull the Pi's supply |
-| Pi 5 hung but powered | `sudo systemctl kill -s SIGSTOP lawnberry-backend` on the Pi (resume with `SIGCONT` afterwards) |
+| Pi 5 hung but powered | `sudo systemctl kill --kill-whom=main -s SIGSTOP lawnberry-backend` on the Pi. The outputs guard ends the backend and systemd starts it again; record the `outputs guard:` line of `journalctl -u lawnberry-outputs-guard`. No `SIGCONT` is needed |
+| Backend killed | `sudo systemctl kill --kill-whom=main -s SIGKILL lawnberry-backend` on the Pi; the same line |
+| Backend and outputs guard hung together | `sudo systemctl kill --kill-whom=main -s SIGSTOP lawnberry-outputs-guard lawnberry-backend`; record the `safe outputs:` line of `journalctl -u lawnberry-backend` |
+| Outputs guard lost | `sudo systemctl kill --kill-whom=main -s SIGSTOP lawnberry-outputs-guard`: the backend stops the mower itself and keeps running |
 | Alta power removed | pull the Alta's supply |
 | Alta hung but powered | `sudo systemctl kill -s SIGSTOP lawnberry-controller-agent` on the Alta |
 | Link partition, both alive | unplug the `eth0` cable, then also `sudo ip link set eth0 down` on one end; both controllers latch a fault and neither becomes a competing master |
@@ -214,13 +219,16 @@ fresh run, inject, record the three times, then recover and re-arm. Put the stag
 **Pass.** Every fault: detection at most 0.7 s and time to safe state at most 1.2 s, each
 actuator inside its section 4 tier, the fault still latched after reconnect and after a reboot.
 
-**Leave it safe.** `POST /api/v2/tractor/revoke`; `SIGCONT` any stopped process; cables back;
+**Leave it safe.** `POST /api/v2/tractor/revoke`; `SIGCONT` the Alta's agent if it was stopped; cables back;
 `POST /api/v2/controllers/rearm` only once the machine is at stage 1 again.
 
 | Fault, stage | Detection (0.7 s) | Safe state (1.2 s) | Blade relay | Lever L | Lever R | Throttle | Latched after reconnect | Instrument | Date / operator |
 |---|---|---|---|---|---|---|---|---|---|
 | Pi 5 power removed | | | | | | | | | |
 | Pi 5 hung (SIGSTOP) | | | | | | | | | |
+| Backend killed (SIGKILL) | | | | | | | | | |
+| Backend and outputs guard hung | | | | | | | | | |
+| Outputs guard lost | | | | | | | | | |
 | Alta power removed | | | | | | | | | |
 | Alta hung | | | | | | | | | |
 | Link partition | | | | | | | | | |
@@ -324,8 +332,7 @@ and re-authorises (R11).
 | `throttle`, signal to physically at idle | < 500 ms | | | | | |
 | Servo supply voltage during the run | recorded | multimeter | | | | n/a |
 
-The starter relay row of the criteria file is withdrawn: the owner ruled the starter manual-key
-only (R4) and the relay is being removed. See section 11.
+There is no starter relay: the owner ruled the starter manual-key only (R4). See section 11.
 
 ## Section 5: the navigation controller drives only through the interlocked path (desk)
 
@@ -393,9 +400,10 @@ the tilt monitor, the blade relay.
 2. Blade relay on the analyser. Tilt the IMU-carrying platform past the threshold with a measured
    angle (a tilt table; never tilt the machine with the engine running). Measure threshold breach
    to relay de-energised.
-3. Watchdog: stall the actuation loop (`sudo systemctl kill -s SIGSTOP lawnberry-backend`, or
-   hold the backend at a debugger) and measure the stop as in section 2. `watchdog_timeout_ms` is
-   1000 in the same file. Resume afterwards.
+3. Watchdog: stall the actuation loop (`sudo systemctl kill -s SIGSTOP lawnberry-backend`) and
+   measure the stop as in section 2. systemd notices after 1.25 s while the mower is authorised,
+   kills the backend, writes the safe outputs and restarts it (`WatchdogSec` in the unit); record the
+   `safe outputs:` line of the journal.
 
 **Pass.** Breach to blade stop under 200 ms; the watchdog stop lands and is measured.
 
@@ -456,12 +464,9 @@ is a pivot turn made while otherwise mowing forward.
 
 ## Section 11: engine start, the software cannot crank (desk, stage 2)
 
-**The criteria file's section 11 predates owner ruling R4.** The starter is manual-key only: a
-person starts the engine with the key, levers in PARK, then centres the levers and hands over.
-Software cannot crank the engine and must not offer to (constitution 8.0.0, Principle VI). The
-press-and-hold items of the criteria file (maximum crank time, release latency, retry lockout) are
-withdrawn with the starter, and D-06 is moot. Read section 11 of the criteria file with that in
-mind; if the file still lists them, the file is behind the ruling.
+The starter is manual-key only (R4): a person starts the engine with the key, levers in PARK, then
+centres the levers and hands over. Software cannot crank the engine and must not offer to
+(constitution 8.0.0, Principle VI).
 
 1. Desk: the running tag has no crank. `curl -s http://127.0.0.1:8081/openapi.json | grep -ci starter`
    prints `0`, the dashboard `/tractor` page has no starter control, and `config/tractor.yaml`

@@ -3,7 +3,8 @@
 The follower runs against a real ``TractorControlService`` (SIM_MODE) and real
 ``NavigationState``; only the navigation loop is replaced by a recorder, so each test can
 look at exactly which leg was requested, with what policy, behind which gate. The real loop
-is exercised end to end in ``tests/integration/test_thor_link_e2e.py``.
+is exercised by the ``rig5`` test here and end to end in
+``tests/integration/test_thor_link_e2e.py``.
 """
 
 from __future__ import annotations
@@ -14,9 +15,12 @@ import math
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import nav_rig5
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.models import Geofence, LatLng
+from backend.src.models.mission import MissionReason
 from backend.src.models.navigation_state import NavigationState, Position
 from backend.src.models.sensor_data import GpsReading
 from backend.src.models.thor_link import (
@@ -28,8 +32,8 @@ from backend.src.models.thor_link import (
 )
 from backend.src.models.tractor_control import EngineState
 from backend.src.nav.geofence_validator import build_shape
-from backend.src.nav.path_planner import PathPlanner
 from backend.src.safety.estop_handler import latch_estop
+from backend.src.services.navigation_guards import RunBlocker
 from backend.src.services.thor_plan_follower import (
     FollowerConfig,
     FollowerState,
@@ -71,11 +75,11 @@ class FakeNav:
 
     def __init__(self) -> None:
         self.navigation_state = NavigationState()
-        self.path_planner = PathPlanner()
-        self.waypoint_tolerance = 0.5
         self.calls: list[tuple] = []
         self.on_leg = None  # optional async hook(leg, gate)
         self.refuse: str | None = None  # what drive_caller_leg answers instead of driving
+        self.blocker: RunBlocker | None = None  # what run_blocker answers
+        self._leg_arrived = False  # of the last leg that was driven, as navigation keeps it
         self.sources: list[str] = []
         self.fresh()
 
@@ -85,6 +89,9 @@ class FakeNav:
         s.current_position = Position(latitude=lat, longitude=lon)
         s.heading = 0.0
         s.timestamp = datetime.now(UTC)
+
+    def run_blocker(self):
+        return self.blocker
 
     async def drive_caller_leg(
         self,
@@ -100,6 +107,7 @@ class FakeNav:
         self.sources.append(source)
         if self.refuse is not None:
             return self.refuse
+        self._leg_arrived = False
         if self.on_leg is not None:
             await self.on_leg(waypoint, should_continue)
         return None
@@ -108,7 +116,7 @@ class FakeNav:
 class Rig:
     def __init__(self, *, fenced: bool = True, **cfg) -> None:
         cfg.setdefault("max_position_age_s", 30.0)
-        self.tractor = TractorControlService(config={"enabled": True})
+        self.tractor = alta_heard(TractorControlService(config={"enabled": True}))
         self.tractor.authorize()
         self.tractor.state.engine = EngineState.RUNNING
         self.nav = FakeNav()
@@ -270,7 +278,8 @@ async def test_arrival_advances_the_index_and_the_next_step_takes_the_next_windo
     r = Rig()
 
     async def arrive(leg, gate):
-        r.nav.navigation_state.current_position = Position(latitude=leg.lat, longitude=leg.lon)
+        # Navigation says so: the last fix can be a second old and still short of the waypoint.
+        r.nav._leg_arrived = True
 
     r.nav.on_leg = arrive
     await r.step()
@@ -285,6 +294,57 @@ async def test_a_leg_that_ends_without_arriving_does_not_count_as_progress():
     r = Rig()
     await r.step()  # the recorder returns at once: the mower is still 30 m short
     assert (r.follower.index, r.follower.reached) == (0, 0)
+
+
+async def test_a_refused_leg_does_not_count_because_the_one_before_it_arrived():
+    r = Rig()
+
+    async def arrive(leg, gate):
+        r.nav._leg_arrived = True
+
+    r.nav.on_leg = arrive
+    await r.step()
+    r.nav.refuse = "the operator's attestation has lapsed"
+    await r.step()
+    assert r.follower.reason == "nav_refused"
+    assert (r.follower.index, r.follower.reached) == (1, 1)
+
+
+async def test_a_waypoint_is_driven_to_once_although_the_last_fix_is_short_of_it(
+    rig5, tmp_path, monkeypatch
+):
+    """Real navigation on the simulated mower, the antenna measured: it carries the position on
+    between two fixes and arrives by that, while the last fix is up to a second old."""
+    (tmp_path / "no-config").mkdir()
+    (tmp_path / "no-config" / "limits.yaml").write_text(
+        "antenna_ahead_m: -1.0\nantenna_right_m: 0.0\n"
+    )
+    yard = nav_rig5.rect(-50, -50, 50, 50)
+    sim = rig5([yard], tau=0.5, antenna_fwd=-1.0, gps_period=1.0)
+    await sim.plant.idle(3.0)
+    points = [(0.0, 15.0), (12.0, 15.0)]
+    ends = [nav_rig5.ll(e, n) for e, n in points]
+    plan = down([Waypoint(lat=lat, lon=lon) for lat, lon in ends])
+    follower = ThorPlanFollower(
+        sim.nav,
+        sim.tractor,
+        lambda: GnssSnapshot(*nav_rig5.ll(sim.plant.e, sim.plant.n), "rtk_fixed", 0.05),
+        FollowerConfig(max_position_age_s=30.0),
+    )
+    follower.bind(FakeLink(plan))
+    legs: list[float] = []
+    drive_leg = sim.nav.drive_caller_leg
+
+    async def counted(leg, gate, **kw):
+        legs.append(leg.lon)
+        return await drive_leg(leg, gate, **kw)
+
+    monkeypatch.setattr(sim.nav, "drive_caller_leg", counted)
+    for reached, (east, north) in enumerate(points, start=1):
+        await follower.step()
+        assert (follower.index, follower.reached) == (reached, reached), follower.refusal
+        assert math.hypot(sim.plant.e - east, sim.plant.n - north) < 0.6
+    assert legs == [lon for _, lon in ends]
 
 
 async def test_a_window_that_has_moved_on_without_the_pi_never_drives():
@@ -347,7 +407,13 @@ BLOCKS = {
     # Any tractor gate that refuses lever motion blocks the leg, named after the gate.
     "interlock_servo_bus": lambda r: setattr(r.tractor, "i2c_fault", "bus gone"),
     "not_authorized": lambda r: r.tractor.revoke(),
-    "engine_not_running": lambda r: setattr(r.tractor.state, "engine", EngineState.OFF),
+    # The guard every mover shares (navigation_guards.py), whatever it has against driving.
+    "engine_not_running": lambda r: setattr(
+        r.nav, "blocker", RunBlocker(MissionReason.ENGINE_NOT_RUNNING, "the engine is off", "")
+    ),
+    "low_battery": lambda r: setattr(
+        r.nav, "blocker", RunBlocker(MissionReason.LOW_BATTERY, "the battery is low", "")
+    ),
     "nav_mode_auto": lambda r: setattr(r.nav.navigation_state, "navigation_mode", "auto"),
     "nav_mode_ai": lambda r: setattr(r.nav.navigation_state, "navigation_mode", "ai"),
     "nav_mode_paused": lambda r: setattr(r.nav.navigation_state, "navigation_mode", "paused"),
@@ -502,7 +568,7 @@ async def test_after_driving_a_blocked_follower_drops_the_blade_and_neutralises_
     r.events.clear()
 
     async def leg(leg, gate):
-        r.tractor.i2c_fault = "bus gone"
+        r.tractor._supervision_fault = "read-back failed"
         assert gate() is False
 
     r.nav.on_leg = leg
@@ -541,7 +607,7 @@ async def test_an_unconfirmed_stand_down_is_retried_and_not_forgotten(caplog):
     r.tractor.engage_blade = failing_engage
 
     async def leg(leg, gate):
-        r.tractor.i2c_fault = "bus gone"
+        r.tractor._supervision_fault = "read-back failed"
         assert gate() is False
 
     r.nav.on_leg = leg

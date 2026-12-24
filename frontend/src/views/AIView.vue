@@ -74,13 +74,28 @@
             </div>
           </div>
           <div class="load-model">
-            <label for="model-path">Load model (.hef path on the Pi)</label>
+            <!-- The Pi's own inventory first, so an operator picks a HEF that exists rather
+                 than typing a path from memory; the free-text field stays for anything the
+                 inventory cannot see (a model copied in but not linked yet). -->
+            <label for="model-choice">Deploy a HEF on the Pi</label>
+            <select
+              id="model-choice"
+              v-model="modelChoice"
+              class="form-control"
+              data-testid="ai-model-choice"
+            >
+              <option v-for="option in modelOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+              <option value="__other__">Other path…</option>
+            </select>
             <input
+              v-if="modelChoice === '__other__' || modelOptions.length === 0"
               id="model-path"
               v-model="modelPath"
               type="text"
               class="form-control"
-              placeholder="/apps/lawnberry-pi/models/lawn_vla.hef"
+              placeholder="/apps/lawnberry-pi/data/hailo/models/yolo26s_yard1.hef"
             >
             <button class="btn btn-primary" :disabled="busy || !modelPath" @click="loadModel">Deploy</button>
           </div>
@@ -145,6 +160,9 @@
       <!-- Both object detectors (GET /api/v2/ai/detectors, topic telemetry.detections); advisory. -->
       <DetectorsCard />
 
+      <!-- The Alta's cut-line grid and the fitted line (GET /api/v2/ai/cutline); advisory. -->
+      <CutlineCard />
+
       <!-- The Thor link and its training uploads (GET /api/v2/thor/{link,uploads}); read only. -->
       <ThorLinkCard />
     </div>
@@ -152,13 +170,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useApiService } from '@/services/api'
 import { useToastStore } from '@/stores/toast'
 import { formatAge } from '@/utils/freshness'
 import MetricWidget from '@/components/MetricWidget.vue'
 import ThorLinkCard from '@/components/ai/ThorLinkCard.vue'
+import { getOpsInventory } from '@/services/api'
+import type { OpsModel } from '@/types/ops'
 import DetectorsCard from '@/components/ai/DetectorsCard.vue'
+import CutlineCard from '@/components/ai/CutlineCard.vue'
 
 interface AIStatus {
   enabled: boolean
@@ -195,6 +216,9 @@ const status = ref<AIStatus | null>(null)
 const metrics = ref<AIMetrics | null>(null)
 const health = ref<AIHealth | null>(null)
 const modelPath = ref('')
+/** The Pi entries of GET /api/v2/ops/inventory, as deploy options; empty when it cannot read. */
+const deployedModels = ref<OpsModel[]>([])
+const modelChoice = ref<string>('__other__')
 const busy = ref(false)
 const toast = useToastStore()
 let timer: ReturnType<typeof setInterval> | null = null
@@ -326,6 +350,35 @@ async function disableAI() {
     busy.value = false
   }
 }
+const modelOptions = computed(() =>
+  deployedModels.value
+    .filter((model) => model.path)
+    .map((model) => ({
+      value: model.path as string,
+      label: `${model.model ?? model.path} — ${model.state}${
+        model.classes ? ` (${model.classes} classes)` : ''
+      }`,
+    }))
+)
+
+/** Keep the select and the deployable path in step; "Other path…" clears it for the text field. */
+watch(modelChoice, (choice) => {
+  modelPath.value = choice === '__other__' ? '' : choice
+})
+
+async function loadInventory() {
+  try {
+    const inventory = await getOpsInventory()
+    deployedModels.value = inventory.models.filter((model) => model.host === 'pi5' && model.path)
+    const deployed = deployedModels.value.find((model) => model.state === 'deployed')
+    if (deployed?.path) modelChoice.value = deployed.path
+  } catch {
+    // The inventory is a convenience: the free-text path still deploys.
+    deployedModels.value = []
+    modelChoice.value = '__other__'
+  }
+}
+
 async function loadModel() {
   busy.value = true
   try {
@@ -355,7 +408,7 @@ async function resetMetrics() {
 }
 
 onMounted(async () => {
-  await refreshAll()
+  await Promise.all([refreshAll(), loadInventory()])
   timer = setInterval(refreshAll, 3000)
 })
 onUnmounted(() => {

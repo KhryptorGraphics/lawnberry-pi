@@ -235,6 +235,9 @@ class PeerSupervisor:
         if message.boot_id != peer.boot_id:
             if peer.boot_id is not None:
                 peer.retired_boot_ids.add(peer.boot_id)
+                if self.state is not State.BOOT_DISARMED:
+                    # A restart can be over before the timeout; the peer that was trusted is gone.
+                    self.latch("peer_session_changed", now_ms)
             peer.boot_id = message.boot_id
             peer.last_sequence = -1
             peer.hears_us = False

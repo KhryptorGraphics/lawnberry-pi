@@ -4,7 +4,9 @@ settings, and the actions the panel may take.
 Contract (shared with the HaLow client install):
 * /run/halow-client/state.json, rewritten atomically every few seconds by
   halow-watchdog.service.
-* /etc/halow-client/settings.json {ssid, passphrase, country, dhcp, route_metric},
+* /etc/halow-client/settings.json {ssid, passphrase, country, dhcp, route_metric} and
+  optionally fallback {ssid, passphrase}, the access point used while the main one is off
+  the air (shown here, not edited),
   root 0600. Applying = write it, then run /usr/local/sbin/halow-client-apply
   (no arguments; exit 0 on success, one line on stderr on failure).
 * wpa_cli_s1g -p /run/wpa_supplicant_s1g -i halow0 reassociate.
@@ -164,8 +166,11 @@ def parse_state(text: str, now: float) -> dict:
 def public_settings(settings: dict) -> dict:
     """Settings as the browser may see them: never the passphrase itself."""
     metric = settings.get("route_metric")
+    fallback = settings.get("fallback")
+    spare = fallback.get("ssid") if isinstance(fallback, dict) else None
     return {
         "ssid": settings.get("ssid") if isinstance(settings.get("ssid"), str) else "",
+        "fallback_ssid": spare if isinstance(spare, str) else "",
         "passphrase_set": isinstance(settings.get("passphrase"), str) and bool(settings.get("passphrase")),
         "country": settings.get("country") if isinstance(settings.get("country"), str) else "",
         "dhcp": settings.get("dhcp") if isinstance(settings.get("dhcp"), bool) else True,

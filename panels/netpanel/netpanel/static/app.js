@@ -511,7 +511,7 @@ let servicesFastUntil = 0;         // poll every refresh for a while after a res
 
 function loadTab(full) {
   if (currentTab === "overview") loadOverview();
-  else if (currentTab === "ap") loadHalow();
+  else if (currentTab === "ap") { loadHalow(); loadRelay(); }
   else if (currentTab === "services" && (full || Date.now() < servicesFastUntil)) loadServices();
 }
 
@@ -673,8 +673,9 @@ function renderGlance() {
 }
 
 function pathRow(label, path) {
-  const kind = path.self ? "ok" : path.pending ? "" : path.ok ? (path.loss_pct ? "warn" : "ok") : "error";
-  const word = path.self ? "local" : path.pending ? "…" : path.ok ? "up" : "down";
+  const unknown = path.pending || path.ok === null;
+  const kind = path.self ? "ok" : unknown ? "" : path.ok ? (path.loss_pct ? "warn" : "ok") : "error";
+  const word = path.self ? "local" : path.pending ? "…" : unknown ? "not known" : path.ok ? "up" : "down";
   return [h("dt", { text: label }), h("dd", null, badge(word, kind), " ", path.self ? "this machine" : probeText(path))];
 }
 
@@ -688,8 +689,7 @@ function renderMachines(d) {
   setIfChanged(list, d.machines, () => d.machines.map((m) => {
     const paths = h("dl", { class: "facts" });
     for (const lan of m.lan) paths.append(...pathRow(`LAN ${lan.address}`, lan));
-    if (m.halow) paths.append(...pathRow(`HaLow ${m.halow.address}`, m.halow));
-    else paths.append(h("dt", { text: "HaLow" }), h("dd", { text: m.halow_note }));
+    paths.append(...pathRow(`HaLow ${m.halow.address}`, m.halow));
     const panel = m.panel_status;
     paths.append(h("dt", { text: "Panel" }), h("dd", null,
       m.self ? null : badge(panel.pending ? "…" : panel.ok ? "up" : "down", panel.pending ? "" : panel.ok ? "ok" : "error"),
@@ -1109,6 +1109,30 @@ async function submitRadio(card) {
   }
 }
 
+async function restartRadio(card) {
+  const s = card._s;
+  const radio = card.dataset.key;
+  s.fieldset.disabled = true;
+  setMsg(s.msg, "Restarting…", "progress");
+  try {
+    await api("POST", "/api/ap/restart", { radio });
+    watchedRadios.add(radio);
+    loadAp();
+  } catch (err) {
+    s.fieldset.disabled = !s.radio.available;
+    if (err.status !== 401) setMsg(s.msg, err.message, "error");
+  }
+}
+
+async function kickStation(radio, mac) {
+  try {
+    await api("POST", "/api/ap/station", { radio, mac });
+    loadAp();
+  } catch (err) {
+    if (err.status !== 401) setMsg($("ap-error"), err.message, "error");
+  }
+}
+
 function createRadioCard() {
   const card = h("div", { class: "card" });
   const s = card._s = { radio: null, schema: null, fields: [], inputs: {}, dirty: false, watching: null };
@@ -1120,7 +1144,8 @@ function createRadioCard() {
   s.fieldset = h("fieldset", null, s.fieldsBox,
     h("div", { class: "actions" },
       h("button", { type: "submit", class: "primary", text: "Save" }),
-      h("button", { type: "button", text: "Reset", onclick: () => { fillRadio(card); setMsg(s.msg, ""); } })));
+      h("button", { type: "button", text: "Reset", onclick: () => { fillRadio(card); setMsg(s.msg, ""); } }),
+      h("button", { type: "button", text: "Restart access point", onclick: () => restartRadio(card) })));
   s.form = h("form", null, s.fieldset);
   s.form.addEventListener("input", () => { s.dirty = true; });
   s.form.addEventListener("submit", (event) => {
@@ -1153,11 +1178,22 @@ function updateRadioCard(card, radio) {
     if (!clients.length) return [h("p", { class: "muted", text: "No clients connected." })];
     // HaLow radios report no signal here (their metrics are in the HaLow cards above).
     const signal = clients.some((client) => client.signal);
+    const headings = ["MAC", "IP", signal ? "Signal" : null, "Action"].filter(Boolean);
+    const rows = clients.map((client) => {
+      const cells = [
+        h("td", { text: client.mac || "" }),
+        h("td", { text: client.ip || "" }),
+      ];
+      if (signal) cells.push(h("td", { text: client.signal ? String(client.signal) : "" }));
+      cells.push(h("td", null, h("button", {
+        type: "button", text: "Disconnect",
+        onclick: () => kickStation(radio.id, client.mac),
+      })));
+      return h("tr", null, ...cells);
+    });
     return [h("table", null,
-      h("thead", null, h("tr", null, ...["MAC", "IP", signal ? "Signal" : null].filter(Boolean).map((t) => h("th", { text: t })))),
-      h("tbody", null, ...clients.map((client) => h("tr", null,
-        h("td", { text: client.mac || "" }), h("td", { text: client.ip || "" }),
-        signal ? h("td", { text: client.signal ? String(client.signal) : "" }) : null))))];
+      h("thead", null, h("tr", null, ...headings.map((t) => h("th", { text: t })))),
+      h("tbody", null, ...rows))];
   });
 
   const schema = JSON.stringify(fields);
@@ -1197,6 +1233,7 @@ function renderAp() {
     h("strong", { text: "LAN relay " }),
     relay.active ? badge("active", "ok") : badge("inactive"),
     relay.uplink ? ` uplink ${relay.uplink}` : "",
+    relay.mode ? ` · ${relay.mode}${relay.server ? " " + relay.server : ""}` : "",
     relay.detail ? ` — ${relay.detail}` : "",
   ] : []));
   syncCards($("radios"), ap.radios || [], (radio) => String(radio.id), createRadioCard, updateRadioCard);
@@ -1222,6 +1259,22 @@ async function loadHalow() {
     if (err.status !== 0 && err.status !== 401) setMsg($("halow-error"), err.message, "error");
   } finally {
     halowLoading = false;
+  }
+}
+
+let relayLoading = false;
+
+async function loadRelay() {
+  if (relayLoading) return;
+  relayLoading = true;
+  try {
+    const data = await api("GET", "/api/relay", null, 10000);
+    const input = $("relay-server");
+    if (document.activeElement !== input) input.value = (data.settings || {}).server || "";
+  } catch (err) {
+    if (err.status !== 401) setMsg($("relay-msg"), err.message, "error");
+  } finally {
+    relayLoading = false;
   }
 }
 
@@ -1966,6 +2019,18 @@ $("logout").addEventListener("click", async () => {
 });
 
 $("banner-revert").addEventListener("click", revertChange);
+$("relay-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const server = $("relay-server").value.trim();
+  setMsg($("relay-msg"), "Saving…", "progress");
+  try {
+    await api("POST", "/api/relay", { server });
+    setMsg($("relay-msg"), "Saved. Relay restarted.", "ok");
+    loadRelay();
+  } catch (err) {
+    if (err.status !== 401) setMsg($("relay-msg"), err.message, "error");
+  }
+});
 $("tabs").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-tab]");
   if (button) selectTab(button.dataset.tab);

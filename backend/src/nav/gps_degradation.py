@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.off_loop import Latest, store
 from ..core.robot_state_manager import get_robot_state_manager
 from ..models.robot_state import NavigationMode
 from .fix_limits import MAX_ACCURACY_CAP_M
@@ -153,7 +154,8 @@ class GPSDegradationMonitor:
 
     Without an explicit ``config`` the thresholds and the on/off switch are re-read from
     the saved policy (``load_gps_policy``) on every tick, so a change applies at the next
-    tick with no restart. An explicit ``config`` is used as given and never re-read.
+    tick with no restart. A disk that answers late does not delay the check: it uses the policy
+    read last. An explicit ``config`` is used as given and never re-read.
     """
 
     def __init__(self, config: GPSDegradationConfig | None = None):
@@ -161,6 +163,7 @@ class GPSDegradationMonitor:
         self.cfg = config or GPSDegradationConfig()
         self._task: asyncio.Task | None = None
         self._stopping = asyncio.Event()
+        self._saved_policy = Latest(store, load_gps_policy, GPSPolicy())
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -180,7 +183,7 @@ class GPSDegradationMonitor:
     async def _run(self) -> None:
         while not self._stopping.is_set():
             try:
-                self._tick()
+                self._tick(None if self._explicit else await self._saved_policy.get())
             except Exception:
                 # Do not crash on monitoring exceptions
                 pass
@@ -189,15 +192,16 @@ class GPSDegradationMonitor:
             except TimeoutError:
                 continue
 
-    def _effective(self) -> tuple[bool, float, float]:
+    def _effective(self, policy: GPSPolicy | None) -> tuple[bool, float, float]:
         """(enabled, max_accuracy_m, max_fix_age_s) for this tick."""
         if self._explicit:
             return True, self.cfg.max_accuracy_m, self.cfg.max_fix_age_s
-        policy = load_gps_policy()
+        policy = policy or load_gps_policy()
         return policy.enabled, policy.max_accuracy_m, policy.max_fix_age_s
 
-    def _tick(self) -> None:
-        enabled, max_accuracy_m, max_fix_age_s = self._effective()
+    def _tick(self, policy: GPSPolicy | None = None) -> None:
+        """One check, with ``policy`` or the saved one (which reads the file here)."""
+        enabled, max_accuracy_m, max_fix_age_s = self._effective(policy)
         if not enabled:
             return
         mgr = get_robot_state_manager()

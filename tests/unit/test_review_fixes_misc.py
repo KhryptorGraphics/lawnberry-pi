@@ -9,10 +9,12 @@
 
 import asyncio
 import json
+import math
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.api.routers import controllers as controllers_router
 from backend.src.api.routers import sensors as sensors_router
@@ -21,7 +23,7 @@ from backend.src.models import LatLng, Position
 from backend.src.models.controller_link import FailoverState
 from backend.src.models.mission import MissionWaypoint
 from backend.src.models.sensor_data import SensorStatus
-from backend.src.nav.geofence_validator import transit_blocker
+from backend.src.nav.geofence_validator import first_blocked_leg, transit_blocker
 from backend.src.safety.estop_handler import estop_active
 from backend.src.services import controller_link_service as link_module
 from backend.src.services import mission_service as mission_module
@@ -70,7 +72,7 @@ def yard(tmp_path, monkeypatch):
 @pytest.fixture
 async def paused(monkeypatch):
     """A three-waypoint mission parked at waypoint 1, as an E-stop leaves it."""
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()
     tractor.state.engine = "running"
@@ -113,6 +115,27 @@ def test_transit_validator_boundary_and_exclusion():
     outside = LatLng(latitude=40.01, longitude=-75.0)
     assert "boundary" in transit_blocker(yard, pond, outside, here)
     assert "boundary" in transit_blocker([], pond, here, here)
+
+
+def test_a_path_is_refused_at_its_first_leg_that_may_not_be_driven():
+    yard = [[LatLng(latitude=a, longitude=b) for a, b in YARD]]
+    pond = [[LatLng(latitude=a, longitude=b) for a, b in POND]]
+    here = LatLng(latitude=40.0, longitude=-75.0)
+    near = LatLng(latitude=40.0005, longitude=-75.0005)
+    outside = LatLng(latitude=40.002, longitude=-75.0)
+    over_the_pond = LatLng(latitude=40.0009, longitude=-74.999)
+    unknown = LatLng.model_construct(latitude=math.nan, longitude=-75.0)
+
+    def first(*points, margin=0.0):
+        return first_blocked_leg(yard, pond, points, [margin] * (len(points) - 1))
+
+    assert first(here, near, near, here, margin=0.5) is None
+    assert first(here, near, here, over_the_pond, outside)[0] == 2
+    assert "exclusion" in first(here, near, here, over_the_pond, outside)[1]
+    assert first(here, outside, here, over_the_pond)[0] == 0
+    leg, why = first(here, near, unknown, here)
+    assert leg == 1 and "boundary" in why
+    assert first(here, near, margin=math.nan)[0] == 0
 
 
 async def test_halt_saves_the_waypoint_and_resume_continues_from_it(paused, yard):

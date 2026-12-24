@@ -39,11 +39,11 @@ There are no schedule, GPS-policy or coverage-plan routes.
 | navigation_service | 1061 | nav/*; waypoint following, mission execution, the pre-drive zone check |
 | mission_service | 311 | mission lifecycle; start and resume refusals; `halt_for_estop` |
 | tractor_service | 791 | drivers/actuators/{pca9685_driver,tractor_actuators}; interlock list, press-and-hold starter, safing (+ on_change hook → capture) |
-| controller_link_service (+ controller_peer, controller_link_config, controller_link_report) | 419 / 273 / 39 / 194 | UDP heartbeat with the peer controller; observe-only; reads config/controllers.yaml |
+| controller_link_service (+ controller_peer, controller_link_config, controller_link_report) | 617 / 293 / 199 / 299 | UDP heartbeat with the peer controller; stops the mower on its loss (`interlocks.stop_on_peer_loss`, owner ruling R36); reads config/controllers.yaml |
 | camera_stream_service | 2654 | camera + drivers/ai/{hailo_driver,yolo26} (detector IPC: status/release/reload); owns the stereo camera and its on-demand depth view (`get_stereo_depth`) |
 | stereo_depth | 243 | the colourised disparity map of a stereo pair (OpenCV StereoSGBM, imported lazily); used only by camera_stream_service |
 | ai_inference_service | 608 | drivers/ai/hailo_driver (HailoRT 4.24, hailo8l HEFs) |
-| capture_service + capture_integrity | 470 / 78 | gps/imu/commands/camera JSONL sessions, integrity gate |
+| capture_service + capture_integrity | 470 / 78 | gps/imu/commands/camera/state JSONL sessions, integrity gate |
 | thor_link_service | 172 | Pi↔Thor UDP protocol (models/thor_link.py); not yet wired into main.py |
 | acme_service, ai_service, auth_service, autonomy_service, calibration_service, camera_ipc_client, hw_selftest, ntrip_client, perimeter_recorder, remote_access_service, thor_uploader, timezone_service, weather_service | – | domain logic |
 
@@ -56,7 +56,7 @@ There are no schedule, GPS-policy or coverage-plan routes.
 actuators/{pca9685_driver,tractor_actuators}, sensors/{gps,bno085,vl53l0x,ina3221,bme280,stereo_camera}_driver, ai/{hailo_driver,yolo26}, base.
 
 ## Navigation algorithms (`nav/`, unit-testable)
-coverage_patterns, coverage_planner, zone_coverage, path_planner, geofence_validator, obstacle_avoidance, odometry, gps_degradation, geoutils, location_features, thor_strategist.
+coverage_patterns, coverage_planner, zone_coverage, path_planner, geofence_validator, odometry, gps_degradation, geoutils, location_features, thor_strategist.
 
 ## Core (`core/`)
 config_loader, config, persistence (SQLite), ipc, message_bus, message_persistence, observability, health, logging, secrets_manager, env_validation, tls_status, robot_state_manager, simulation, system_metrics, driver_registry, weather_client.

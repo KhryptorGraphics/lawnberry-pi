@@ -15,13 +15,15 @@ Wire format v1, network byte order (docs/alta-npu-detections.md)::
     header, 28 bytes
       4s  magic          b"LBDT"
       B   version        1
-      B   flags          bit0 set: inferred on the NPU; clear: on the CPU. Other bits not read.
+      B   flags          bit0 set: inferred on the NPU; clear: on the CPU. Bits 1-3: the name
+                         list the class ids index (NAME_LISTS; 0 from a detector that does not
+                         say). Other bits not read.
       H   count          detections that follow, 0-16
       I   boot_id        random per detector process start, never 0
       I   seq            send count mod 2^32, the first datagram 1
       Q   frame_mono_ms  the X-Frame-Mono-Ms of the frame the detections were computed from
       H   infer_ms       inference time
-      H   reserved       sent as 0, not read
+      H   model_id       the first two bytes of the model file's SHA-256 (not read with list 0)
     count x 10 bytes
       B   class_id
       B   score          percent, 0-100
@@ -39,6 +41,10 @@ counted as rejected, with its reason; nothing raises out of the receive loop.
 Freshness is measured on this host's own clock: a set's age is ``now - frame_mono_ms``, which
 covers the frame's fetch, the Alta's inference, the datagram's flight and the time since it
 arrived. A set older than ``STALE_AFTER_MS`` is reported offline, with no detections.
+
+A box is named only from the list its datagram says. Without one (an older detector, or a list
+this host does not know) it keeps its bare class id: a name from another model's list would be
+a lie, a COCO "car" shown as the yard's "wildlife".
 
 The receiver is a no-op, with a status that says why, under SIM_MODE and while the key, the
 listen address, the port or the peer address is not configured.
@@ -58,6 +64,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from yard_perception.classes import COCO_NAMES, NAMES
+
 from ..core.simulation import is_simulation_mode
 from .controller_link_config import load_controllers_config, text
 from .controller_peer import sequence_newer
@@ -67,8 +75,12 @@ logger = logging.getLogger(__name__)
 MAGIC = b"LBDT"
 VERSION = 1
 FLAG_NPU = 0x01
+# Flags bits 1-3 name the list (alta_npu/stream.py, LIST_*): 0 is "not said".
+LIST_SHIFT = 1
+LIST_MASK = 0x07
+NAME_LISTS: dict[int, tuple[str, tuple[str, ...]]] = {1: ("yard", NAMES), 2: ("coco", COCO_NAMES)}
 MAX_DETECTIONS = 16
-# magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, reserved
+# magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, model_id
 HEADER = struct.Struct("!4sBBHIIQHH")
 # class_id, score, ymin, xmin, ymax, xmax
 DETECTION = struct.Struct("!BB4H")
@@ -112,6 +124,14 @@ def parse_ip(value: str | None) -> IpAddress | None:
     return address
 
 
+def class_name(name_list: int, class_id: int) -> str | None:
+    """What ``class_id`` is called in the list ``name_list`` names; None when it has no name."""
+    _, names = NAME_LISTS.get(name_list, (None, ()))
+    if class_id >= len(names) or names[class_id] == "n/a":
+        return None
+    return names[class_id]
+
+
 class DatagramRejected(ValueError):
     """Not an authentic, well-formed v1 detection set; the message says why."""
 
@@ -139,13 +159,15 @@ class DetectionSet:
     frame_mono_ms: int
     infer_ms: int
     detections: tuple[Detection, ...]
+    name_list: int = 0  # NAME_LISTS key; 0: the detector does not say
+    model_id: int = 0  # meaningful only with a name_list
 
 
 def decode(data: bytes, key: bytes) -> DetectionSet:
     """Parse and authenticate one v1 datagram. Raises ``DatagramRejected`` saying why not."""
     if len(data) < datagram_length(0):
         raise DatagramRejected(f"{len(data)} bytes, shorter than an empty set")
-    magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, _reserved = (
+    magic, version, flags, count, boot_id, seq, frame_mono_ms, infer_ms, model_id = (
         HEADER.unpack_from(data)
     )
     if magic != MAGIC:
@@ -177,6 +199,8 @@ def decode(data: bytes, key: bytes) -> DetectionSet:
         frame_mono_ms=frame_mono_ms,
         infer_ms=infer_ms,
         detections=tuple(detections),
+        name_list=flags >> LIST_SHIFT & LIST_MASK,
+        model_id=model_id,
     )
 
 
@@ -348,12 +372,19 @@ class PeerDetectorService:
         latest = self._latest
         age = None if latest is None else monotonic_ms() - latest.frame_mono_ms
         online = age is not None and age <= STALE_AFTER_MS
+        name_list = 0 if latest is None else latest.name_list
+        detections = latest.detections if online and latest else ()
         return {
             "id": "alta_npu",
             "online": online,
             "delegate": None if latest is None else ("npu" if latest.npu else "cpu"),
             "age_ms": age,
-            "detections": [d.as_dict() for d in latest.detections] if online and latest else [],
+            # Which model made the boxes and which list names them; None: it does not say.
+            "model_id": f"{latest.model_id:04x}" if latest and name_list else None,
+            "class_list": NAME_LISTS.get(name_list, (None,))[0],
+            "detections": [
+                {**d.as_dict(), "class": class_name(name_list, d.class_id)} for d in detections
+            ],
             "accepted": self.accepted,
             "rejected": self.rejected,
             "boot_id": None if latest is None else latest.boot_id,
@@ -408,6 +439,7 @@ __all__ = [
     "MAC_LEN",
     "MAGIC",
     "MAX_DETECTIONS",
+    "NAME_LISTS",
     "PEER_ENV",
     "PORT_ENV",
     "STALE_AFTER_MS",
@@ -416,6 +448,7 @@ __all__ = [
     "Detection",
     "DetectionSet",
     "PeerDetectorService",
+    "class_name",
     "datagram_length",
     "decode",
     "get_peer_detector_service",

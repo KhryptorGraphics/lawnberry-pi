@@ -37,9 +37,9 @@ class TransitRouter:
     the shrunk region; only the first and last leg (from and to a pass end, which lies on
     the region's edge) use the region itself.
 
-    ponytail: a plain visibility graph, O(n^2) segment tests, built once on the first
-    transit that needs it. Fine for a yard of a few hundred corners; use a navigation
-    mesh if maps grow past that.
+    ponytail: a plain visibility graph, n segment tests for each corner the search looks
+    from, kept for the next transit. Fine for a yard of a few hundred corners; use a
+    navigation mesh if maps grow past that.
     """
 
     def __init__(self, region: Any, corner_clearance_m: float) -> None:
@@ -47,9 +47,10 @@ class TransitRouter:
 
         self._region = prep(region.buffer(_TOL_M))
         core = region.buffer(-max(0.0, corner_clearance_m), join_style=2)
+        self._turns = core
         self._core = prep(core.buffer(_TOL_M))
         self._nodes = _vertices(core)
-        self._edges: list[list[tuple[int, float]]] | None = None
+        self._edges: dict[int, list[tuple[int, float]]] = {}
 
     @staticmethod
     def _covers(area: Any, a: XY, b: XY) -> bool:
@@ -61,16 +62,16 @@ class TransitRouter:
         """True when the straight leg ``a`` -> ``b`` stays inside the region."""
         return self._covers(self._region, a, b)
 
-    def _visibility(self) -> list[list[tuple[int, float]]]:
-        nodes = self._nodes
-        edges: list[list[tuple[int, float]]] = [[] for _ in nodes]
-        for i, a in enumerate(nodes):
-            for j in range(i + 1, len(nodes)):
-                if self._covers(self._core, a, nodes[j]):
-                    length = math.dist(a, nodes[j])
-                    edges[i].append((j, length))
-                    edges[j].append((i, length))
-        return edges
+    def _seen_from(self, i: int) -> list[tuple[int, float]]:
+        """(corner, distance) of every corner in a straight line inside the region from ``i``."""
+        if i not in self._edges:
+            here = self._nodes[i]
+            self._edges[i] = [
+                (j, math.dist(here, node))
+                for j, node in enumerate(self._nodes)
+                if j != i and self._covers(self._core, here, node)
+            ]
+        return self._edges[i]
 
     def route(self, a: XY, b: XY) -> list[XY] | None:
         """Turn points of the shortest path ``a`` -> ``b`` inside the region.
@@ -79,31 +80,31 @@ class TransitRouter:
         """
         if self.inside(a, b):
             return []
-        if self._edges is None:
-            self._edges = self._visibility()
         nodes = self._nodes
         dist = {i: math.dist(a, n) for i, n in enumerate(nodes) if self.inside(a, n)}
         to_goal = {i: math.dist(n, b) for i, n in enumerate(nodes) if self.inside(n, b)}
         if not dist or not to_goal:
             return None
-        heap = [(d, i) for i, d in dist.items()]
+        # A*: nearest first, by the way so far plus the straight line to ``b``.
+        ahead = [math.dist(n, b) for n in nodes]
+        heap = [(d + ahead[i], d, i) for i, d in dist.items()]
         heapq.heapify(heap)
         prev: dict[int, int] = {}
         done: set[int] = set()
         best, last = math.inf, None
         while heap:
-            d, i = heapq.heappop(heap)
-            if d >= best:
+            least, d, i = heapq.heappop(heap)
+            if least >= best:
                 break
             if i in done:
                 continue
             done.add(i)
             if i in to_goal and d + to_goal[i] < best:
                 best, last = d + to_goal[i], i
-            for j, length in self._edges[i]:
+            for j, length in self._seen_from(i):
                 if d + length < dist.get(j, math.inf):
                     dist[j], prev[j] = d + length, i
-                    heapq.heappush(heap, (d + length, j))
+                    heapq.heappush(heap, (d + length + ahead[j], d + length, j))
         if last is None:
             return None
         path = [nodes[last]]
@@ -111,6 +112,46 @@ class TransitRouter:
             last = prev[last]
             path.append(nodes[last])
         return path[::-1]
+
+    def _entries(self, p: XY) -> list[XY]:
+        """Where a path from ``p`` joins the region: ``p`` itself when it lies inside, else
+        the nearest point of each part of the region shrunk by the corner clearance."""
+        from shapely.geometry import Point  # type: ignore
+        from shapely.ops import nearest_points  # type: ignore
+
+        point = Point(p)
+        if self._region.covers(point):
+            return [p]
+        parts = [g for g in getattr(self._turns, "geoms", [self._turns]) if not g.is_empty]
+        nearest = (nearest_points(part, point)[0] for part in parts)
+        return [(float(q.x), float(q.y)) for q in nearest]
+
+    def route_from_edge(self, a: XY, b: XY, reach: Any) -> list[XY] | None:
+        """``route`` for ends that may lie outside the region but inside ``reach``.
+
+        ``reach`` is the wider area a leg may touch at all. An end outside the region joins
+        it by the shortest leg first, so the path never runs along the edge of ``reach``.
+        """
+        from shapely.prepared import prep  # type: ignore
+
+        allowed = prep(reach.buffer(_TOL_M))
+        best: list[XY] | None = None
+        shortest = math.inf
+        for start in self._entries(a):
+            if not self._covers(allowed, a, start):
+                continue
+            for end in self._entries(b):
+                if not self._covers(allowed, end, b):
+                    continue
+                between = self.route(start, end)
+                if between is None:
+                    continue
+                points = [a, start, *between, end, b]
+                length = sum(math.dist(p, q) for p, q in zip(points, points[1:], strict=False))
+                if length < shortest:
+                    via = [p for p in points[1:-1] if p not in (a, b)]
+                    best, shortest = list(dict.fromkeys(via)), length
+        return best
 
 
 __all__ = ["TransitRouter"]

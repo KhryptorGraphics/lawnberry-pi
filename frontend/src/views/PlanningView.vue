@@ -256,9 +256,8 @@ const jobs = computed<MowJob[]>(() =>
   })
 )
 
-// Real mowing zones come from the saved map configuration (the polygon editor
-// lives in the Maps view). Boundary is shown as the implicit full-yard zone
-// when no explicit mowing zones are defined.
+// The mowing zones and the whole yard come from the saved map configuration (the polygon editor
+// lives in the Maps view).
 function polygonAreaM2(poly: Array<{ latitude: number; longitude: number }> | undefined): number {
   if (!poly || poly.length < 3) return 0
   const R = 6378137
@@ -296,9 +295,13 @@ const zones = computed<ZoneCard[]>(() => {
   const cfg = mapStore.configuration
   if (!cfg) return []
   const mow = (cfg.mowing_zones || []).filter((z) => z.polygon?.length)
-  if (mow.length) return mow.map((z) => mapZoneToCard(z, 'medium'))
-  if (cfg.boundary_zone?.polygon?.length) return [mapZoneToCard(cfg.boundary_zone, 'high')]
-  return []
+  const cards = mow.map((z) => mapZoneToCard(z, 'medium'))
+  if (cfg.boundary_zone?.polygon?.length) {
+    const yard = mapZoneToCard(cfg.boundary_zone, 'high')
+    // Beside drawn zones a boundary has to say what it is.
+    cards.push(mow.length ? { ...yard, name: `${yard.name} (whole lawn)` } : yard)
+  }
+  return cards
 })
 
 
@@ -390,7 +393,7 @@ async function startQuickMow() {
       return
     }
     const run = await confirmRunning()
-    if (run.ok) toast.show('Autonomous mowing is running', 'success')
+    if (run.ok) toast.show(started('Autonomous mowing is running', result.detail), 'success', 9000)
     else toast.show(`Not running: ${run.reason}`, 'error', 7000)
     await refreshJobs()
   } catch (error) {
@@ -398,6 +401,11 @@ async function startQuickMow() {
   } finally {
     busy.value = false
   }
+}
+
+/** The start message with what the plan mows and what it leaves, when the backend says so. */
+function started(what: string, detail?: string | null): string {
+  return detail ? `${what}. ${detail}` : what
 }
 
 async function refreshNav() {
@@ -605,7 +613,9 @@ async function createAndStart(name: string, zoneIds: string[], label: string): P
     } else {
       accepted = { jobId: created.data.id, missionId: response.data?.autonomy?.mission_id ?? null }
       const run = await confirmRunning()
-      if (run.ok) toast.show(`Mowing ${label}`, 'success')
+      if (run.ok) {
+        toast.show(started(`Mowing ${label}`, response.data?.autonomy?.detail), 'success', 9000)
+      }
       else toast.show(`${label} is not running: ${run.reason}`, 'error', 7000)
     }
     await refreshJobs()

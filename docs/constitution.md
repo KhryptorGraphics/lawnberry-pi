@@ -32,8 +32,8 @@ carries no rule of its own.
 - One recognized platform: the Toro TimeCutter 77603 (60 in) zero-turn mower conversion. The
   differential-drive push-mower platform is removed.
 - Open gaps (8.1.0): nothing is proven on the mower, the safety monitors do not run while
-  `config/tractor.yaml` has `enabled: false`, the heartbeat is observe-only, and several owner
-  numbers are not given. The list is in Principle VI.
+  `config/tractor.yaml` has `enabled: false`, losing the Alta stops the mower on the Pi's outputs
+  only (R36, the Alta has none), and several owner numbers are not given. The list is in Principle VI.
 - Bench acceptance criteria: `docs/tractor-acceptance-criteria.md`.
 
 Refer to `/.specify/memory/constitution.md` for governing rules.

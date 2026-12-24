@@ -364,6 +364,25 @@ describe('PlanningView', () => {
       await clickTab('Zones')
       expect(wrapper!.findComponent(ZonesCard).text()).toContain('Front Lawn')
     })
+
+    it('still offers the whole lawn once a mowing zone is drawn', async () => {
+      const polygon = [
+        { latitude: 0, longitude: 0 },
+        { latitude: 0, longitude: 0.001 },
+        { latitude: 0.001, longitude: 0.001 },
+      ]
+      mapConfig.current = {
+        boundary_zone: { id: 'yard', name: 'Mowing Boundary', zone_type: 'boundary', polygon },
+        mowing_zones: [{ id: 'z1', name: 'Front Lawn', zone_type: 'mow', polygon }],
+      }
+      await mountView([])
+      await clickTab('Zones')
+      const zones = wrapper!.findComponent(ZonesCard)
+      expect(zones.props('zones').map((z) => [z.id, z.name])).toEqual([
+        ['z1', 'Front Lawn'],
+        ['yard', 'Mowing Boundary (whole lawn)'],
+      ])
+    })
   })
 
   describe('starting', () => {

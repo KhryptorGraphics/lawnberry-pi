@@ -10,12 +10,13 @@ the stream stays inside the Wi-Fi HaLow budget, measured at one site so far
 (see ``docs/tractor-platform.md`` "Pi <-> Thor link" and
 ``docs/autonomy-toolchain-matrix.md``).
 
-Uplink (Pi -> Thor): position, distilled detections, health. Sent at
+Uplink (Pi -> Thor): position, distilled detections, the detector's state, health. Sent at
 ``UPLINK_HZ``; it doubles as the Pi's heartbeat and carries ``sid`` (a random
 id the Pi picks per service run) and ``seq`` (its own counter). Because it is
 the heartbeat, an uplink is never refused for its size: coordinates are
 quantised on the wire and ``fit_uplink`` thins the detections (clip class
 names, then drop the least confident ones and say how many) until it fits.
+An empty detection list means "nothing seen" only when the detector is ``live``.
 Downlink (Thor -> Pi): waypoints and corrections. Each answers exactly one
 uplink by echoing its ``sid`` and ``seq`` as ``ack``; the Pi accepts a
 downlink only if it answers a recent uplink of this run that no earlier
@@ -81,6 +82,8 @@ MAX_PLAN_INDEX = 99_999
 # bits, so no peer can make the Pi compare or log arbitrarily large integers.
 MAX_COUNTER = 2**53 - 1
 MAX_SESSION_ID = 2**48 - 1
+# The largest age a ``DetectorStatus`` states (about 27 h); anything older is that old.
+MAX_DETECTOR_AGE_S = 99_999.0
 
 TAG_BYTES = sha256().digest_size  # 32
 KEY_MIN_BYTES = 32
@@ -125,11 +128,39 @@ class Detection(BaseModel):
         return round(v, 2)
 
 
+#: ``live``: the model processed a camera frame just now. ``stale``: it should be looking, but
+#: the newest frame it processed is old (hung, or far behind). ``down``: it cannot be asked, has
+#: failed or has processed nothing. ``off``: not looking on purpose (switched off, no camera, or
+#: no camera geometry to place its boxes with).
+DetectorState = Literal["live", "stale", "down", "off"]
+
+
+class DetectorStatus(BaseModel):
+    """The Pi's object detector as of one uplink (``s`` and ``a`` on the wire)."""
+
+    model_config = ConfigDict(validate_by_name=True, validate_by_alias=True)
+
+    state: DetectorState = Field(alias="s")
+    #: Age of the newest frame the model processed, from its capture; None: there is none, or
+    #: its age is not known.
+    age_s: float | None = Field(default=None, ge=0.0, le=MAX_DETECTOR_AGE_S, alias="a")
+
+    @field_serializer("age_s")
+    def _deci_age(self, v: float | None) -> float | None:
+        return None if v is None else round(v, 1)
+
+
 class Uplink(BaseModel):
     """The Pi's state for the Thor. On the wire ``lat``/``lon`` are quantised to 1e-7 deg
     (~1.1 cm, as ``Waypoint``) and ``heading_deg`` to 0.1 deg: full-precision doubles are ~18
     characters each, enough to push 16 detections past one datagram.
+
+    With ``detector`` present, every detection has already passed the confidence limit of its
+    class on the Pi. Without it (an older Pi) nothing is known about the detector. It is ``det``
+    on the wire: short, so that the widest uplink of the shipped classes still fits unthinned.
     """
+
+    model_config = ConfigDict(validate_by_name=True, validate_by_alias=True)
 
     v: Literal[2] = PROTOCOL_VERSION
     # Stamped by ThorLinkService (0 = not yet stamped): the session id and
@@ -146,6 +177,7 @@ class Uplink(BaseModel):
     # (``fit_uplink``). Absent when the list is complete, so the Thor can tell "no obstacle
     # reported" from "obstacles reported that did not fit".
     detections_dropped: int | None = Field(default=None, ge=1, le=MAX_COUNTER)
+    detector: DetectorStatus | None = Field(default=None, alias="det")
     estop: bool = False
     safe_hold: bool = False
     # True while the Pi is held and could not confirm both levers neutral and

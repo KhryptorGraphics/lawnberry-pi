@@ -110,6 +110,9 @@ class TractorState(BaseModel):
     emergency_stop_active: bool = False
     authorized: bool = False
     interlock_reason: str | None = None
+    # Why the software switched off a blade that a person had engaged, when it did so because
+    # that person's commands stopped. Null again once the blade is engaged.
+    blade_dropped_reason: str | None = None
 
     # There is no starter output and no crank (owner rulings R4/R19): software cannot
     # crank the engine, and a person starts it with the key.

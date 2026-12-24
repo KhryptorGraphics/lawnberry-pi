@@ -3,7 +3,8 @@
 # (br-ap), nobody else. On the Orange Pi, netpanel rewrites this file from
 # /etc/rtk-base/stream.json together with str2str.env.
 
-destroy table inet lawnberry_rtk
+add table inet lawnberry_rtk
+flush table inet lawnberry_rtk
 table inet lawnberry_rtk {
     chain input {
         type filter hook input priority -5; policy accept;

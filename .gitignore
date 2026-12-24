@@ -215,3 +215,8 @@ agentdb.rvf.lock
 
 # Runtime state (SQLite DB, saved configs, upload queues, PIDs)
 data/
+
+# Weights and run folders the training leaves in the working directory; settings of one host
+*.pt
+runs/
+*.local.json

@@ -130,3 +130,56 @@ def test_native_boxes_merge_sub_instances_and_drop_tiny():
     ids = {"0": "BACKGROUND", "2": "/W/obj_00", "3": "/W/obj_00/asset/wheel", "4": "/W/obj_01"}
     got = native_boxes(tight, paths, seg, ids, {"/W/obj_00": 7, "/W/obj_01": 0})
     assert got == [(7, 10, 5, 34, 24, int((seg == 2).sum() + (seg == 3).sum()))]
+
+
+def test_large_island_clear_of_every_object_is_dropped_not_fatal():
+    """Measured 2026-12-10: a 44k-pixel id-13 island renders with no prim bound to that id.
+
+    The stage dump showed no binding and the decoder saw an exact palette colour, so the island
+    is a render artefact. It cannot be an object whose binding failed, because every spawned prim
+    is bound and its silhouette touches its own box - so an island clear of every box is dropped.
+    """
+    img = np.zeros((80, 80, 3), np.uint8)
+    img[10:30, 10:30] = id_to_rgb(1)  # an assigned object
+    from workshop import idpass
+
+    img[50:75, 50:75] = id_to_rgb(13)  # 625-px island, disjoint from it
+    got = boxes(decode(img), {1: 4})
+    assert [(g[0], g[1], g[2]) for g in got] == [(4, 10, 10)]
+    assert idpass.DROPPED_STRAYS[13] >= 1
+
+
+def test_large_island_overlapping_an_object_still_fails():
+    """An island touching a real object is ambiguous: the frame must not be labelled."""
+    img = np.zeros((80, 80, 3), np.uint8)
+    img[10:30, 10:30] = id_to_rgb(1)
+    img[20:40, 20:40] = id_to_rgb(13)  # overlaps the object's box
+    with pytest.raises(IdPassError):
+        boxes(decode(img), {1: 4})
+
+
+def test_island_inside_an_object_bbox_but_not_touching_it_is_dropped():
+    """The discriminating case: the island's bbox is *inside* the object's, so a bounding-box
+    rule rejects it, but its pixels sit in the object's hole with a clear gap. Only the
+    adjacency rule drops it."""
+    img = np.zeros((60, 60, 3), np.uint8)
+    img[10:41, 10:41] = id_to_rgb(1)  # ring: bbox 10..40 in both axes
+    img[12:39, 12:39] = 0  # hollow it out, leaving a 2 px border
+    img[20:35, 20:35] = id_to_rgb(13)  # 225 px island inside the hole, 8 px clear of the ring
+    got = boxes(decode(img), {1: 4})
+    assert [g[0] for g in got] == [4]
+
+
+def test_island_pixel_adjacent_to_an_object_still_fails():
+    """Directly below the object: the two masks share an edge, so the pass is contaminated."""
+    img = np.zeros((60, 60, 3), np.uint8)
+    img[10:20, 10:20] = id_to_rgb(1)
+    img[20:40, 10:40] = id_to_rgb(13)  # 600 px, above max_stray_pixels
+    with pytest.raises(IdPassError):
+        boxes(decode(img), {1: 4})
+
+
+def test_empty_readback_names_the_renderer_not_an_index_error():
+    """Measured on WSL: no Vulkan device -> empty readback. The error must say so."""
+    with pytest.raises(IdPassError, match="empty image"):
+        decode(np.zeros((0, 0, 3), np.uint8))

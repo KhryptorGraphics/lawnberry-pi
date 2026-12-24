@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 import subprocess
@@ -10,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ...core.globals import _debug_overrides
+from ...core.off_loop import bulk
 from ...core.simulation import is_simulation_mode
 from ...services.websocket_hub import websocket_hub
 
@@ -69,6 +69,10 @@ class ToFProbe(BaseModel):
 
 class ToFStatusResponse(BaseModel):
     sim_mode: bool
+    #: The pair's own state ("online" | "offline" | ...), and why it is not online when that is
+    #: a decision rather than a fault ("not fitted (...)" with ``fitted: false``).
+    status: str | None = None
+    reason: str | None = None
     left: ToFProbe | None
     right: ToFProbe | None
     timestamp: str
@@ -103,7 +107,7 @@ async def external_corrections_state() -> dict[str, str]:
     unit = os.getenv("RTK_CORRECTIONS_UNIT", "rtk-corrections.service")
     if is_simulation_mode():
         return {"unit": unit, "state": "unknown"}
-    return {"unit": unit, "state": await asyncio.to_thread(_unit_state, unit)}
+    return {"unit": unit, "state": await bulk.run(_unit_state, unit)}
 
 
 class RtkDiagnosticsResponse(BaseModel):
@@ -293,8 +297,11 @@ async def get_tof_status() -> ToFStatusResponse:
     except Exception:
         pass
 
+    status = getattr(tof, "status", None)
     return ToFStatusResponse(
         sim_mode=sim_mode,
+        status=str(status) if status is not None else None,
+        reason=getattr(tof, "unavailable_reason", None),
         left=left_probe,
         right=right_probe,
         timestamp=datetime.now(UTC).isoformat(),

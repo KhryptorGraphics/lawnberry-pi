@@ -1,4 +1,4 @@
-"""High-level path planner that composes coverage, avoidance, and utilities.
+"""High-level path planner that composes coverage and utilities.
 
 Provides a stable API used by NavigationService.
 """
@@ -6,11 +6,10 @@ Provides a stable API used by NavigationService.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 
 from ..models import Position, Waypoint
 from .coverage_patterns import CoverageConfig, generate_lawnmower
-from .obstacle_avoidance import AStarConfig, plan_path_astar
 
 
 class PathPlanner:
@@ -59,41 +58,6 @@ class PathPlanner:
         for p in boundary + boundary[:1]:  # close loop implicitly
             wps.append(Waypoint(position=p, target_speed=waypoint_speed_ms, action="edge"))
         return wps
-
-    # Point-to-point with avoidance
-    @staticmethod
-    def find_path(
-        start: Position,
-        goal: Position,
-        boundary: Sequence[Position],
-        *,
-        obstacles: Iterable[Sequence[Position]] | None = None,
-        grid_resolution_m: float = 0.25,
-    ) -> list[Waypoint]:
-        cfg = AStarConfig(grid_resolution_m=grid_resolution_m)
-        return plan_path_astar(start, goal, boundary, obstacles=obstacles, config=cfg)
-
-    # Return-to-base helper
-    @staticmethod
-    def return_to_base(
-        current: Position,
-        home: Position,
-        boundary: Sequence[Position] | None,
-        obstacles: Iterable[Sequence[Position]] | None = None,
-    ) -> list[Waypoint]:
-        if boundary is None or len(boundary) < 3:
-            # Direct path fallback
-            return [Waypoint(position=home, target_speed=0.5, action="dock")]
-        path = PathPlanner.find_path(
-            current, home, boundary, obstacles=obstacles, grid_resolution_m=0.3
-        )
-        if not path:
-            return [Waypoint(position=home, target_speed=0.5, action="dock")]
-        # Ensure final docking action
-        path[-1].action = "dock"
-        if path[-1].target_speed is None:
-            path[-1].target_speed = 0.5
-        return path
 
 
 __all__ = ["PathPlanner"]

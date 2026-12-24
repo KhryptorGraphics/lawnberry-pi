@@ -24,6 +24,7 @@ must not look like a fresh one.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import math
@@ -115,6 +116,24 @@ def parse(payload: bytes, key: bytes) -> dict:
     }
 
 
+#: The direct link (10.73.56.0/30) can be configured after this unit starts; a
+#: bind to 10.73.56.2 fails with EADDRNOTAVAIL until eth0 carries the address.
+LINK_WAIT_S = 60.0
+
+
+def _bind_local(sock: socket.socket, local: str) -> None:
+    """Bind the sender's source address, waiting for the direct link to come up."""
+    deadline = time.monotonic() + LINK_WAIT_S
+    while True:
+        try:
+            sock.bind((local, 0))
+            return
+        except OSError as exc:
+            if exc.errno != errno.EADDRNOTAVAIL or time.monotonic() >= deadline:
+                raise
+            time.sleep(1.0)
+
+
 class Sender:
     """Sends the sampler's newest reading at 50 Hz until stopped."""
 
@@ -144,7 +163,7 @@ class Sender:
         self._thread: threading.Thread | None = None
         if sock is None:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.bind((local, 0))
+            _bind_local(sock, local)
         self._sock = sock
 
     # ---- lifecycle

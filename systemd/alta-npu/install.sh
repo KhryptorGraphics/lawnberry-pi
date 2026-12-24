@@ -29,6 +29,9 @@ install -d -m 0755 /opt/lawnberry
 rm -rf /opt/lawnberry/alta_npu.new /opt/lawnberry/alta_npu.old
 install -d -m 0755 /opt/lawnberry/alta_npu.new
 install -m 0644 "$SRC"/alta_npu/*.py /opt/lawnberry/alta_npu.new/
+# The YOLO26 head decoder the detector uses for the yard model (PYTHONPATH=/opt/lawnberry).
+install -d -m 0755 /opt/lawnberry/yard_perception
+install -m 0644 "$SRC"/yard_perception/*.py /opt/lawnberry/yard_perception/
 if [ -d /opt/lawnberry/alta_npu ]; then mv /opt/lawnberry/alta_npu /opt/lawnberry/alta_npu.old; fi
 mv /opt/lawnberry/alta_npu.new /opt/lawnberry/alta_npu
 rm -rf /opt/lawnberry/alta_npu.old

@@ -274,10 +274,26 @@ class ToFSensorInterface:
         self.left_reading: TofReading | None = None
         self.right_reading: TofReading | None = None
         self.status = SensorStatus.OFFLINE
+        cfg = tof_config or {}
+        #: The block's own addressing, whether or not the pair is fitted: the pin checker and
+        #: the commissioning CLI read these, and they are what the drivers get when it is.
+        self.i2c_bus = cfg.get("bus")
+        self.left_address = cfg.get("left_address")
+        self.right_address = cfg.get("right_address")
+        #: False until the pair is wired: no bus traffic, no XSHUT drive, and no error log.
+        self.fitted = cfg.get("fitted", True) is not False
+        #: Why the pair is not online, when that is a decision rather than a fault.
+        self.unavailable_reason: str | None = None
+        if not self.fitted:
+            self._left = None
+            self._right = None
+            self.unavailable_reason = (
+                "not fitted (config/hardware.yaml sensors.tof_config.fitted is false)"
+            )
+            return
         try:
             from ..drivers.sensors.vl53l0x_driver import VL53L0XDriver  # type: ignore
 
-            cfg = tof_config or {}
             left_cfg = {
                 "bus": cfg.get("bus"),
                 "address": cfg.get("left_address"),
@@ -298,6 +314,10 @@ class ToFSensorInterface:
 
     async def initialize(self) -> bool:
         """Initialize VL53L0X sensors"""
+        if not self.fitted:
+            logger.info("ToF pair not fitted: nothing is opened (%s)", self.unavailable_reason)
+            self.status = SensorStatus.OFFLINE
+            return False
         try:
             if self._left is not None and self._right is not None:
                 await self._left.initialize()
@@ -490,16 +510,10 @@ class PowerSensorInterface:
             if reading is not None and read_ts is not None:
                 reading.timestamp = datetime.fromtimestamp(read_ts, UTC)  # when it was measured
 
+            # A value this sample does not have stays None. Filled in from the reading before,
+            # an old voltage would carry a new timestamp and say that the engine still runs.
             if reading is None:
                 reading = self.last_reading
-            elif isinstance(self.last_reading, PowerReading):
-                # Carry forward stable values when current sample omits them.
-                if reading.battery_voltage is None:
-                    reading.battery_voltage = self.last_reading.battery_voltage
-                if reading.battery_current is None:
-                    reading.battery_current = self.last_reading.battery_current
-                if reading.battery_power is None:
-                    reading.battery_power = self.last_reading.battery_power
 
             self.last_reading = reading
             return reading
@@ -557,7 +571,9 @@ class PowerSensorInterface:
         battery_voltage = cls._pick(ina.get("battery_voltage"), min_abs=0.05)
         battery_current = cls._pick(ina.get("battery_current"), ina.get("battery_current_amps"))
         battery_power = cls._pick(ina.get("battery_power_w"))
-        if battery_power is None and battery_voltage is not None and battery_current is not None:
+        if battery_voltage is None:
+            battery_power = None  # the driver works it out from the voltage
+        elif battery_power is None and battery_current is not None:
             battery_power = round(battery_voltage * battery_current, 3)
 
         return PowerReading(
@@ -660,10 +676,16 @@ class SensorManager:
         self.stereo_camera = StereoCameraSensorInterface(self.coordinator, config=stereo_config)
 
         self.initialized = False
+        self._set_up = asyncio.Lock()
         self.validation_enabled = True
 
     async def initialize(self) -> bool:
-        """Initialize all sensors"""
+        """Initialize all sensors, once. The telemetry loop does so at the start; who asks for it
+        meanwhile (``/health``, the dashboard) waits for that instead of opening each one again."""
+        async with self._set_up:
+            return self.initialized or await self._initialize()
+
+    async def _initialize(self) -> bool:
         logger.info("Initializing sensor manager")
 
         results = await asyncio.gather(
@@ -676,10 +698,20 @@ class SensorManager:
             return_exceptions=True,
         )
 
-        success_count = sum(1 for result in results if result is True)
-        total_sensors = len(results)
+        # A sensor the configuration declares not fitted (`fitted: false`) is not a failure and
+        # is not counted: "4/6" must not read as two broken sensors when one is on the bench.
+        names = ("gps", "imu", "tof", "environmental", "power", "stereo_camera")
+        unfitted = [name for name in names if getattr(getattr(self, name), "fitted", True) is False]
+        counted = [
+            result for name, result in zip(names, results, strict=True) if name not in unfitted
+        ]
+        success_count = sum(1 for result in counted if result is True)
+        total_sensors = len(counted)
+        not_fitted = f" ({', '.join(unfitted)} not fitted)" if unfitted else ""
 
-        logger.info(f"Sensor initialization: {success_count}/{total_sensors} successful")
+        logger.info(
+            f"Sensor initialization: {success_count}/{total_sensors} successful{not_fitted}"
+        )
 
         # "initialized" means the manager ran its init sequence — every interface
         # now holds a definite status. Physical presence is reported per-sensor
@@ -773,6 +805,7 @@ class SensorManager:
             "gps_mode": self.gps.gps_mode,
             "imu_status": self.imu.status,
             "tof_status": self.tof.status,
+            "tof_reason": self.tof.unavailable_reason,
             "environmental_status": self.environmental.status,
             "power_status": self.power.status,
             "stereo_camera_status": self.stereo_camera.status,
@@ -861,8 +894,8 @@ class SensorManager:
                 )
             )
 
-        # Power stream
-        if sensor_data.power:
+        # Power stream: none without a voltage, which is not a flat battery
+        if sensor_data.power and sensor_data.power.battery_voltage is not None:
             power_reading = sensor_data.power
             power_data = PowerData(
                 battery_voltage=power_reading.battery_voltage,

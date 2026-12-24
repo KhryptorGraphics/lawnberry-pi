@@ -35,6 +35,8 @@ BASELINE_SCHEMAS = ("detector-eval/1", REPORT_SCHEMA)
 GATE_MIN_GT = 150
 # Fewer images than this is a smoke test, not a validation set.
 MIN_IMAGES = 100
+# Fewer boxes than this in either run do not show how far apart their confidences are.
+SHIFT_MIN_BOXES = 200
 # A label-directory file that is not an annotation (LabelImg / Label Studio write it).
 NON_LABEL_FILES = frozenset({"classes"})
 SHOW = 5  # names quoted per problem
@@ -255,14 +257,15 @@ def validate_baseline(
     iou: float,
     conf: float,
     min_gt: int,
+    class_conf: Mapping[str, float] | None = None,
 ) -> dict[str, dict]:
     """The baseline's ``per_class`` table, once it is shown to describe this evaluation.
 
     The baseline must be a detector-eval report with the same class names, the same ground truth
-    (image count and boxes per class) and the same IoU and confidence threshold, otherwise a
-    difference in recall says nothing about the model. Needs only the ground-truth counts, so it
-    runs before any inference. Raises ``BaselineError`` also when no class has ``min_gt`` boxes:
-    the comparison would be empty.
+    (image count and boxes per class) and the same IoU and confidence thresholds (``conf`` and the
+    per-class ``class_conf``), otherwise a difference in recall says nothing about the model. Needs
+    only the ground-truth counts, so it runs before any inference. Raises ``BaselineError`` also
+    when no class has ``min_gt`` boxes: the comparison would be empty.
     """
     if not isinstance(baseline, dict):
         raise BaselineError("baseline is not a JSON object")
@@ -296,6 +299,12 @@ def validate_baseline(
         theirs = baseline.get(key)
         if not finite_number(theirs) or not math.isclose(theirs, mine, rel_tol=1e-9, abs_tol=1e-12):
             raise BaselineError(f"baseline was measured at {key} {theirs!r}, this run at {mine}")
+    theirs_by_class = baseline.get("class_conf_thresholds") or {}
+    if theirs_by_class != dict(class_conf or {}):
+        raise BaselineError(
+            f"baseline was measured with other limits per class ({theirs_by_class!r}) than this "
+            f"run ({dict(class_conf or {})!r})"
+        )
     if baseline.get("images") != images:
         raise BaselineError(f"baseline covers {baseline.get('images')!r} images, this run {images}")
     other = [f"{n} {table[n]['gt']} vs {gt[n]}" for n in class_names if table[n]["gt"] != gt[n]]
@@ -305,6 +314,11 @@ def validate_baseline(
         raise BaselineError(
             f"no class has {min_gt} ground-truth boxes: nothing to compare with the baseline"
         )
+    confidences = baseline.get("confidences", [])  # absent in older reports
+    if not isinstance(confidences, list) or not all(
+        finite_number(c) and 0 < c <= 1 for c in confidences
+    ):
+        raise BaselineError("baseline 'confidences' is not a list of numbers in (0, 1]")
     return table
 
 
@@ -337,6 +351,28 @@ def baseline_status(
     return {"failures": failures, "compared": compared, "skipped": skipped}
 
 
+def _logit(p: float) -> float:
+    p = min(max(p, 1e-4), 1 - 1e-4)
+    return math.log(p / (1 - p))
+
+
+def logit_shift(confidences: Iterable[float], baseline: Iterable[float]) -> float | None:
+    """How far these confidences sit below the baseline's, on the scale before the sigmoid.
+
+    The k-th most confident box of one run is paired with the k-th of the other, so no label and no
+    matching of boxes is involved: it compares how sure the two models say they are, not how right
+    they are. Both runs must have used the same photos and confidence threshold. Positive: this
+    run is the less confident one, and the sidecar's ``logit_offset`` has to grow by that much.
+    None with fewer than ``SHIFT_MIN_BOXES`` pairs.
+    """
+    pairs = list(
+        zip(sorted(confidences, reverse=True), sorted(baseline, reverse=True), strict=False)
+    )
+    if len(pairs) < SHIFT_MIN_BOXES:
+        return None
+    return sum(_logit(theirs) - _logit(ours) for ours, theirs in pairs) / len(pairs)
+
+
 def iou(a: Box, b: Box) -> float:
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
     iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
@@ -349,11 +385,17 @@ def _bucket(counts: Counts, cls: int) -> dict[str, int]:
     return counts.setdefault(cls, {"gt": 0, "tp": 0, "fp": 0, "fn": 0})
 
 
-def match(preds: Iterable[Mapping], gts: Iterable[tuple[int, Box]], iou_thr: float = 0.5) -> Counts:
+def match(
+    preds: Iterable[Mapping],
+    gts: Iterable[tuple[int, Box]],
+    iou_thr: float = 0.5,
+    hits: dict[int, list[tuple[float, bool]]] | None = None,
+) -> Counts:
     """Greedy per-class matching by descending confidence.
 
     Each GT box matches at most one prediction (IoU >= ``iou_thr``); unmatched or
-    duplicate predictions are FP, unmatched GT are FN.
+    duplicate predictions are FP, unmatched GT are FN. ``hits``, if given, gets every
+    prediction's ``(confidence, matched)`` by class id (``class_limits`` reads it).
     """
     counts: Counts = {}
     gt_by_cls: dict[int, list[Box]] = {}
@@ -377,6 +419,8 @@ def match(preds: Iterable[Mapping], gts: Iterable[tuple[int, Box]], iou_thr: flo
             _bucket(counts, cls)["tp"] += 1
         else:
             _bucket(counts, cls)["fp"] += 1
+        if hits is not None:
+            hits.setdefault(cls, []).append((float(p["confidence"]), best_i >= 0))
     for cls, boxes in gt_by_cls.items():
         _bucket(counts, cls)["fn"] += len(boxes) - len(used.get(cls, ()))
     return counts
@@ -388,6 +432,52 @@ def merge(total: Counts, counts: Counts) -> Counts:
         for k in ("gt", "tp", "fp", "fn"):
             b[k] += c[k]
     return total
+
+
+def class_limits(
+    hits: Mapping[int, Sequence[tuple[float, bool]]],
+    gt: Mapping[str, int],
+    names: Sequence[str],
+    scored_at: Mapping[str, float],
+    *,
+    min_gt: int,
+    tier1_min_gt: int = GATE_MIN_GT,
+) -> dict[str, dict]:
+    """A confidence limit for every class of ``names``, from one scoring run.
+
+    The limit of a class is the highest at which its recall still meets the gate of its tier
+    (``RECALL_GATE``): no more false alarms than the gate needs. The greedy matching takes the
+    boxes by descending confidence, so those above a limit match as they did in the whole run.
+    ``hits`` is what ``match`` collected, ``scored_at`` the limit each class was scored at: no
+    lower one can be judged. A class without a tier, with fewer than ``min_gt`` ground-truth
+    boxes (``tier1_min_gt`` for tier 1) or whose gate is not reached gets ``limit`` None and a
+    ``reason``.
+    """
+    tiers = {c.name: c.tier for c in CLASSES}
+    rows: dict[str, dict] = {}
+    for i, name in enumerate(names):
+        n, tier = gt.get(name, 0), tiers.get(name)
+        row: dict = {"gt": n, "tier": tier, "scored_at": scored_at[name], "limit": None}
+        rows[name] = row
+        need_gt = tier1_min_gt if tier == 1 else min_gt
+        if tier is None:
+            row["reason"] = "not a class of workshop/classes.py"
+            continue
+        row["gate"] = RECALL_GATE[tier]
+        if n < need_gt:
+            row["reason"] = f"{n} ground-truth boxes, {need_gt} are needed"
+            continue
+        boxes = hits.get(i, ())
+        found = sorted((conf for conf, hit in boxes if hit), reverse=True)
+        wanted = max(1, math.ceil(RECALL_GATE[tier] * n - 1e-9))
+        if wanted > len(found):
+            row["reason"] = f"recall {len(found) / n:.3f} at {scored_at[name]:g}: gate not reached"
+            continue
+        # Rounded down, so the box that makes the gate is still above it.
+        limit = min(0.9999, math.floor(found[wanted - 1] * 1e4) / 1e4)
+        above = [hit for conf, hit in boxes if conf >= limit]
+        row.update(limit=limit, recall=sum(above) / n, fp=len(above) - sum(above))
+    return rows
 
 
 def summarize(counts: Counts, names: Sequence[str]) -> dict[str, dict]:

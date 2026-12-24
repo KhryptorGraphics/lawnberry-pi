@@ -1,100 +1,13 @@
-// Class names of the Alta NPU's detector model (SSDLite MobileDet, COCO): a class_id is a
-// line number of the model's coco_labels.txt; unused ids read "n/a". The Pi receives the id
-// only (docs/alta-npu-detections.md), so the panel carries the table for display.
-export const NPU_LABELS = [
-  "person",
-  "bicycle",
-  "car",
-  "motorcycle",
-  "airplane",
-  "bus",
-  "train",
-  "truck",
-  "boat",
-  "traffic light",
-  "fire hydrant",
-  "n/a",
-  "stop sign",
-  "parking meter",
-  "bench",
-  "bird",
-  "cat",
-  "dog",
-  "horse",
-  "sheep",
-  "cow",
-  "elephant",
-  "bear",
-  "zebra",
-  "giraffe",
-  "n/a",
-  "backpack",
-  "umbrella",
-  "n/a",
-  "n/a",
-  "handbag",
-  "tie",
-  "suitcase",
-  "frisbee",
-  "skis",
-  "snowboard",
-  "sports ball",
-  "kite",
-  "baseball bat",
-  "baseball glove",
-  "skateboard",
-  "surfboard",
-  "tennis racket",
-  "bottle",
-  "n/a",
-  "wine glass",
-  "cup",
-  "fork",
-  "knife",
-  "spoon",
-  "bowl",
-  "banana",
-  "apple",
-  "sandwich",
-  "orange",
-  "broccoli",
-  "carrot",
-  "hot dog",
-  "pizza",
-  "donut",
-  "cake",
-  "chair",
-  "couch",
-  "potted plant",
-  "bed",
-  "n/a",
-  "dining table",
-  "n/a",
-  "n/a",
-  "toilet",
-  "n/a",
-  "tv",
-  "laptop",
-  "mouse",
-  "remote",
-  "keyboard",
-  "cell phone",
-  "microwave",
-  "oven",
-  "toaster",
-  "sink",
-  "refrigerator",
-  "n/a",
-  "book",
-  "clock",
-  "vase",
-  "scissors",
-  "teddy bear",
-  "hair drier",
-  "toothbrush",
-];
+// What the panel calls the Alta NPU's boxes. The Pi names each box from the list of the model
+// that made it (GET /api/v2/ai/detectors). The panel keeps no list of its own: a box the Pi has
+// no name for shows its class id, never another model's name for that id.
+export function npuLabel(detection) {
+  return detection.class || `class ${detection.class_id}`;
+}
 
-export function npuLabel(classId) {
-  const name = NPU_LABELS[classId];
-  return name && name !== "n/a" ? name : `class ${classId}`;
+// Which model made the boxes: its id and the list that names them, or "unknown model" from a
+// detector that does not say.
+export function npuModel(entry) {
+  if (!entry.model_id) return "unknown model";
+  return entry.class_list ? `${entry.model_id} (${entry.class_list} names)` : `${entry.model_id} (no names)`;
 }

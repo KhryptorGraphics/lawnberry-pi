@@ -87,7 +87,22 @@
       <p id="halow-stations-empty" class="muted" hidden>No station is associated.</p>
       <div id="halow-stations" class="grid wide"></div>
       <h2>Access point settings</h2>
-      <p id="relay" class="relay" hidden></p>
+      <div class="card">
+        <p id="relay" class="relay" hidden></p>
+        <form id="relay-form">
+          <div class="field">
+            <label for="relay-server">DHCP server (unicast)</label>
+            <input id="relay-server" type="text" inputmode="decimal" placeholder="192.168.1.1" autocomplete="off">
+            <p class="help">Leave empty to relay DHCP as a broadcast on the uplink. Set the LAN
+              router's address to unicast relayed requests straight to it; this fixes networks
+              whose Wi-Fi filters broadcasts.</p>
+          </div>
+          <div class="actions">
+            <button type="submit" class="primary">Save and restart relay</button>
+          </div>
+          <p id="relay-msg" class="msg" hidden></p>
+        </form>
+      </div>
       <p id="ap-error" class="msg error" hidden></p>
       <div id="radios" class="grid wide"></div>
     </section>

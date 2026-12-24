@@ -19,7 +19,9 @@ enabled: false
 
 # thor_host: 192.168.1.50      # REQUIRED when enabled: the Thor's IPv4 address (uplinks go here)
 # thor_port: 47101
-# bind_host: 192.168.1.184     # the Pi's HaLow lease (read it with `ip -4 addr show halow0`); the default 127.0.0.1 hears nobody
+# bind_host:                   # the Pi's own address the Thor sends to; the default 127.0.0.1
+#                              # hears nobody. On HaLow it is a DHCP lease that changes: read it on
+#                              # the Pi (`ip -4 addr show halow0`), and again after a reboot.
 # bind_port: 47101
 # allowed_sources: any         # default: only thor_host. A list of IPs/CIDRs, or "any".
 #                              # Parsed strictly: 192.168.1.64/24 (host bits set) and 0.0.0.0/0
@@ -47,7 +49,10 @@ enabled: false
 # and the straight leg between them must lie inside it and clear of the no-go zones.
 # [lat, lon] vertices, first vertex not repeated. It must include where the mower starts.
 # geofence:
-#   margin_m: 0.5              # UNVALIDATED; pulled in from the boundary for every check
+#   margin_m: null             # pulled in from the boundary for every check. null: the mower's
+#                              # reach from its antenna plus geofence_margin_m, from
+#                              # config/limits.yaml (docs/coverage-and-fence.md); a number here
+#                              # only widens that, a smaller one is raised to it.
 #   boundary:
 #     - [45.00000, -93.00000]
 #     - [45.00000, -92.99900]

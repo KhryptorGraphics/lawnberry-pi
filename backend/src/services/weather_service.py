@@ -5,8 +5,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.off_loop import Lane
 from ..core.simulation import is_simulation_mode
 from ..core.weather_client import OpenWeatherClient
+
+_REQUESTS = Lane("weather")
 
 PROVIDES_NOTE = "No rain, wind or forecast source is configured."
 # ASSUMED limits for starting a mission; nothing has measured what the deck tolerates. The
@@ -75,7 +78,7 @@ class WeatherService:
         ext = None
         if latitude is not None and longitude is not None:
             try:
-                ext = await asyncio.to_thread(self.ow_client.fetch_current, latitude, longitude)
+                ext = await _REQUESTS.run(self.ow_client.fetch_current, latitude, longitude)
             except Exception:
                 ext = None
 

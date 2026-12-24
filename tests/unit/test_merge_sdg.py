@@ -148,7 +148,8 @@ def test_cli_reports_missing_classes(tmp_path, capsys):
     assert main(["--out", str(tmp_path / "merged"), "--copy", str(a)]) == 0
 
     captured = capsys.readouterr()
-    assert "1 images" in captured.out and "1/24 classes present" in captured.out
+    assert "1 images" in captured.out
+    assert f"1/{len(NAMES)} classes present" in captured.out
     assert "zero instances of" in captured.err and "pet" in captured.err
 
 

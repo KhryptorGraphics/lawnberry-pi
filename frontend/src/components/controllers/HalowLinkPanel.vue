@@ -8,9 +8,9 @@
       />
     </template>
     <p class="t-text">
-      Each controller has its own HaLow link to the access point (the Orange Pi 4 Pro), reported per
-      controller. The check is a ping bound to the HaLow interface, so it measures the radio even while
-      the routing table sends the house network's traffic over Wi-Fi.
+      Each controller has its own HaLow link to an access point, reported per controller. The check
+      pings the access point and then one address behind it, both bound to the HaLow interface, so it
+      measures the radio even while the routing table sends the house network's traffic over Wi-Fi.
     </p>
     <NotAvailable
       v-if="halow.state === 'unavailable'"
@@ -20,7 +20,16 @@
       action="Check the backend log for &quot;HaLow link service failed to start&quot;."
       data-testid="halow-unavailable"
     />
-    <p v-else class="t-text t-muted" data-testid="halow-detail">{{ halow.detail }}</p>
+    <p v-else-if="!notConfigured" class="t-text t-muted" data-testid="halow-detail">{{ halow.detail }}</p>
+
+    <NotAvailable
+      v-if="notConfigured"
+      kind="not-configured"
+      what="HaLow link check"
+      reason="The backend was not given the access point to probe."
+      action="Run scripts/install_halow_routing.sh on the Pi 5 (it sets HALOW_PEER_ADDR) and restart lawnberry-backend."
+      data-testid="halow-not-configured"
+    />
 
     <div class="links">
       <section
@@ -61,6 +70,16 @@
           "{{ link.link.state }}" is not a state the controller API documents, so it is shown as reported and
           not treated as healthy.
         </p>
+        <p
+          v-if="cutOffBehindAp(link.link)"
+          class="t-small t-text"
+          data-tone="warn"
+          data-testid="halow-cut-off"
+        >
+          The access point answers, nothing behind it does. This controller's radio works, and
+          restarting the controller does not help: look at the access point and its way into the
+          house network.
+        </p>
         <p v-if="!link.showFields" class="t-muted t-text">No link report for this controller.</p>
         <dl v-else class="t-kv">
           <dt>Interface</dt>
@@ -81,6 +100,8 @@
           <dd data-testid="halow-probe">{{ link.link.peer_addr ?? 'not configured' }}</dd>
           <dt>Routing table's way to it</dt>
           <dd data-testid="halow-route">{{ route(link.link.route_dev) }}</dd>
+          <dt>Answer from behind the access point</dt>
+          <dd data-testid="halow-beyond">{{ beyond(link.link) }}</dd>
           <dt>Round trip</dt>
           <dd>{{ formatNumber(link.link.rtt_ms, 1, 'ms') }}</dd>
           <dt>Failed probes in a row</dt>
@@ -116,6 +137,7 @@ import {
   yesNoUnknown,
   type Badge,
   type ControllerSlot,
+  type HalowView,
 } from '@/utils/controllerView'
 import PanelCard from './PanelCard.vue'
 import StatusBadge from './StatusBadge.vue'
@@ -136,18 +158,44 @@ interface LinkRow {
 
 function hasAnyValue(l: HalowLink): boolean {
   return [l.interface, l.associated, l.ssid ?? null, l.bssid ?? null, l.expected_ssid ?? null,
-    l.on_expected_ap ?? null, l.peer_reachable, l.peer_addr, l.route_dev ?? null, l.rtt_ms,
+    l.on_expected_ap ?? null, l.peer_reachable, l.peer_addr, l.route_dev ?? null, l.beyond_addr ?? null, l.rtt_ms,
     l.consecutive_failures, l.reconnect_attempts, l.last_error, l.last_change, l.last_checked,
     l.recovery_mode ?? null, l.recovery_permitted ?? null].some((v) => v !== null)
+}
+
+/** The service's own words for "nothing was probed because nobody said what to probe". */
+const PEER_NOT_CONFIGURED = 'peer not configured'
+
+/** The one badge that is not a verdict: the check has no access point to measure against. */
+const NOT_CONFIGURED_VIEW: HalowView = {
+  tone: 'unknown',
+  text: 'Not configured',
+  short: 'Not configured',
+  documented: true,
+}
+
+/**
+ * True when the local link is unknown only because the backend was given no access point.
+ *
+ * That is a configuration gap on this host, not a radio fault, and the panel must say so: a
+ * "Down"/"Unknown" badge sends an operator to the antenna for a missing environment variable.
+ */
+function peerNotConfigured(side: string, link: HalowLink): boolean {
+  if (side !== 'local' || link.state !== 'unknown') return false
+  return (props.status.halow.detail ?? '').includes(PEER_NOT_CONFIGURED)
 }
 
 const links = computed<LinkRow[]>(() =>
   controllerSlots(props.status).map((slot) => {
     const link = props.status.halow.links[slot.side]
-    const view = halowBadge(link)
+    const view = peerNotConfigured(slot.side, link) ? NOT_CONFIGURED_VIEW : halowBadge(link)
     // 'unavailable' with nothing in it is one honest line, not ten "not reported" rows.
     return { slot, link, view, showFields: link.state !== 'unavailable' || hasAnyValue(link) }
   })
+)
+
+const notConfigured = computed<boolean>(() =>
+  links.value.some((l) => peerNotConfigured(l.slot.side, l.link)),
 )
 
 const overall = computed<Badge>(() => {
@@ -155,6 +203,10 @@ const overall = computed<Badge>(() => {
   // "Unavailable", nor can it count as up.
   const reported = links.value.filter((l) => l.link.state !== 'unavailable').map((l) => l.view)
   if (reported.length === 0) return { tone: 'unknown', text: 'Unavailable', short: 'Unavailable' }
+  // A measured fault outranks the configuration gap: it is the newer, harder fact.
+  if (notConfigured.value && !reported.some((v) => v.tone === 'fault')) {
+    return { tone: 'unknown', text: 'Not configured', short: 'Not configured' }
+  }
   const worst = reported.find((v) => v.tone === 'fault') ?? reported.find((v) => v.tone === 'warn') ?? reported.find((v) => v.tone === 'unknown')
   if (worst) return worst
   return reported.length === links.value.length
@@ -203,6 +255,20 @@ function expectedAp(ssid: string | null | undefined): string {
 function route(dev: string | null | undefined): string {
   if (dev === undefined || dev === null) return 'not reported'
   return `${dev} (information only: another uplink to the same network is normal)`
+}
+
+/** Degraded for that reason alone: another access point than the expected one is the nearer fault. */
+function cutOffBehindAp(l: HalowLink): boolean {
+  return l.state === 'degraded' && l.peer_reachable === true && l.beyond_reachable === false &&
+    l.on_expected_ap !== false
+}
+
+function beyond(l: HalowLink): string {
+  if (l.beyond_reachable === undefined) return 'not reported'
+  if (l.beyond_reachable === null) return 'not checked'
+  if (l.beyond_reachable) return `yes, from ${l.beyond_addr}`
+  const checks = l.beyond_failures === 1 ? '1 check' : `${l.beyond_failures ?? 'several'} checks`
+  return `no, ${l.beyond_addr} has been silent for ${checks} in a row`
 }
 
 function recoveryMode(mode: string | null | undefined): string {

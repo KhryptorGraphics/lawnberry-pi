@@ -1,7 +1,9 @@
 // The AI page's read-only status routes for the Playwright mock: GET /api/v2/thor/link and
-// GET /api/v2/thor/uploads (backend/src/api/routers/thor.py). By default they answer what the
-// shipped backend answers: the link off in config/thor_link.yaml, training uploads off. A spec
-// sets `thorLink` / `thorUploads` to another body the backend can send.
+// GET /api/v2/thor/uploads (backend/src/api/routers/thor.py), GET /api/v2/ai/detectors and
+// GET /api/v2/ai/cutline (backend/src/api/routers/ai_control.py). By default they answer what the
+// shipped backend answers: the link off in config/thor_link.yaml, training uploads off, both
+// detectors and the cut line not reporting. A spec sets a field below to another body the
+// backend can send.
 import type { HttpMethod } from './mock-backend'
 import type { MockAnswer, MockFeature } from './mock-feature'
 
@@ -71,6 +73,7 @@ export const HAILO_UNLOADED = {
   model: null,
   hardware_available: false,
   error: null,
+  detector: { state: 'down', age_s: null as number | null },
   frame: null,
   detections: [] as unknown[],
   detections_error: 'No analysed frame yet',
@@ -80,6 +83,8 @@ export const ALTA_NEVER = {
   online: false,
   delegate: null,
   age_ms: null,
+  model_id: null,
+  class_list: null,
   detections: [] as unknown[],
   accepted: 0,
   rejected: 0,
@@ -89,14 +94,40 @@ export const ALTA_NEVER = {
   detail: 'Listening on 10.73.56.1:47802; no detection set from 10.73.56.2 yet.',
 }
 
+/** cutline_service.py on the Pi: listening on the link, no cut-line frame from the Alta yet. */
+export const CUTLINE_NEVER = {
+  id: 'alta_cutline',
+  online: false,
+  advisory: true,
+  delegate: null,
+  age_ms: null,
+  trained: null,
+  model_id: null,
+  boot_id: null,
+  infer_ms: null,
+  grid: null,
+  cells: '',
+  shares: null,
+  boundary: null,
+  boundary_detail: 'No fresh frame.',
+  ground: null,
+  ground_detail: 'No fresh frame.',
+  accepted: 0,
+  rejected: 0,
+  last_rejection: null,
+  detail: 'Listening on 10.73.56.1:47803; no cut-line frame from 10.73.56.2 yet.',
+}
+
 export class MockAi implements MockFeature {
   public thorLink: Record<string, unknown> = { ...THOR_LINK_OFF }
   public thorUploads: Record<string, unknown> = { ...THOR_UPLOADS_OFF }
   public detectors: unknown[] = [{ ...HAILO_UNLOADED }, { ...ALTA_NEVER }]
+  public cutline: Record<string, unknown> = { ...CUTLINE_NEVER }
 
   handle(method: HttpMethod, pathname: string): MockAnswer | null {
     if (method !== 'GET') return null
     if (pathname === '/api/v2/ai/detectors') return { status: 200, payload: { detectors: this.detectors } }
+    if (pathname === '/api/v2/ai/cutline') return { status: 200, payload: this.cutline }
     if (pathname === '/api/v2/thor/link') return { status: 200, payload: this.thorLink }
     if (pathname === '/api/v2/thor/uploads') return { status: 200, payload: this.thorUploads }
     return null

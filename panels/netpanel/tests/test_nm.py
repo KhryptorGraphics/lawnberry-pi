@@ -32,8 +32,8 @@ def checkpoint_call(method: str, number: int = 1) -> list[str]:
 
 class TerseParsingTest(unittest.TestCase):
     def test_split_unescapes_colons_and_backslashes(self):
-        self.assertEqual(nm.split_terse(r"*:CA\:C5\:99\:0C\:20\:D1:Binky:8"),
-                         ["*", "CA:C5:99:0C:20:D1", "Binky", "8"])
+        self.assertEqual(nm.split_terse(r"*:02\:00\:00\:00\:00\:11:Binky:8"),
+                         ["*", "02:00:00:00:00:11", "Binky", "8"])
         self.assertEqual(nm.split_terse(r"a\\b:c\:d\\:"), ["a\\b", "c:d\\", ""])
         self.assertEqual(nm.split_terse(""), [""])
         self.assertEqual(nm.split_terse("trailing\\"), ["trailing\\"])

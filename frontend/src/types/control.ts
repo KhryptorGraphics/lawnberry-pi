@@ -12,6 +12,8 @@ export interface AutonomyStartResult {
   mode: 'autonomous'
   mission_id: string
   waypoint_count: number
+  /** What the coverage plan mows and leaves; null for a taught path. */
+  detail?: string | null
 }
 export interface AutonomyRejected {
   status: 'rejected'
@@ -19,13 +21,32 @@ export interface AutonomyRejected {
   mission_id: string | null
   detail: string
 }
-/** pause / resume / stop / start, as autonomy_service answers them. */
+/** pause / resume / stop / start / return, as autonomy_service answers them. */
 export interface AutonomyResult {
   status: string
   mode?: string
   mission_id?: string | null
   detail?: string | null
   waypoint_count?: number
+}
+
+/** The running or last return to Home: `return_home` in GET /navigation/status. */
+export interface ReturnHomeRun {
+  state: 'none' | 'returning' | 'arrived' | 'stopped'
+  detail: string | null
+  leg: number
+  legs: number
+  ended_at: string | null
+}
+
+/** GET /navigation/status. `mode` is `return_home` while the mower drives to Home. */
+export interface NavigationStatus {
+  mode: string
+  active: boolean
+  mission_id: string | null
+  mission_status: string | null
+  completion_percentage: number
+  return_home?: ReturnHomeRun
 }
 
 // Zero-turn mower: twin-lever hydrostatic drive (two servos push the mower's
@@ -89,6 +110,8 @@ export interface TractorState {
   emergency_stop_active: boolean
   authorized: boolean
   interlock_reason: string | null
+  /** Why the mower switched off a hand-engaged blade by itself (the operator's commands stopped). */
+  blade_dropped_reason?: string | null
   cranking: boolean
   crank_id: number
   crank_elapsed_s: number

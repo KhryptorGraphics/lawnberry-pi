@@ -1,12 +1,16 @@
 [Unit]
 Description=LawnBerry Pi Backend API Service
 Documentation=https://github.com/acredsfan/lawnberry_pi
-After=network-online.target
-Wants=network-online.target
+After=network-online.target lawnberry-outputs-guard.service
+Wants=network-online.target lawnberry-outputs-guard.service
 Requires=lawnberry-database.service
 
 [Service]
-Type=exec
+# The backend reports READY=1 when its start-up is done (backend/src/core/service_manager.py), so
+# the unit and the code are installed together: a backend that never says READY is stopped at
+# TimeoutStartSec. Units ordered After= this one now wait for a started backend.
+Type=notify
+NotifyAccess=main
 User=@LB_USER@
 Group=@LB_GROUP@
 WorkingDirectory=@LB_ROOT@
@@ -41,6 +45,10 @@ Environment=THOR_UPLOAD_ENABLED=0
 Environment=THOR_BASE_URL=http://192.168.1.64:15454
 # Load runtime secrets and configuration (e.g., NTRIP_*) from .env if present
 EnvironmentFile=-@LB_ROOT@/.env
+# The HaLow link monitor's facts (HALOW_PEER_ADDR, HALOW_IF, ...). One file, shared with the
+# privileged halow-* scripts, so the AP the monitor probes is the AP the routing ladder uses.
+# Installed by scripts/install_halow_routing.sh; absent on a host with no HaLow radio.
+EnvironmentFile=-/etc/default/halow-routing
 
 # Main service command
 # Connection limits (docs/deployment-guide.md, "Connection limits and the E-stop"): --http reaps
@@ -49,13 +57,47 @@ EnvironmentFile=-@LB_ROOT@/.env
 # --limit-concurrency stays UNSET on purpose (it would answer the E-stop POST with 503).
 ExecStart=@LB_ROOT@/.venv/bin/uvicorn backend.src.main:app --host 0.0.0.0 --port 8081 --workers 1 \
     --no-proxy-headers --http backend.src.core.uvicorn_protocol:LawnBerryHttpProtocol \
-    --ws-max-size 65536 --timeout-keep-alive 5 --backlog 128
+    --ws-max-size 65536 --timeout-keep-alive 5 --backlog 128 --timeout-graceful-shutdown 1
+
+# The end of the backend, for whatever reason, leaves levers neutral, throttle idle and relays off.
+# The servo board repeats its last pulse and the Pi 5 keeps a GPIO output at its last level after
+# the process is gone, so this writes the safe state without the backend: after a crash, a kill, a
+# hang (WatchdogSec), a clean stop and a failed start. It writes what the backend recorded in
+# RuntimeDirectory before it drove anything, and nothing at all with the tractor platform disabled
+# or SIM_MODE=1. It gives up after 3 s and says which output is not confirmed; the 5 s are the
+# limit for a run that cannot even start.
+ExecStopPost=/usr/bin/timeout --signal=KILL 5 @LB_ROOT@/.venv/bin/python -m backend.src.cli.safe_outputs
+RuntimeDirectory=lawnberry-backend
+
+# A hung event loop, second line. The first is lawnberry-outputs-guard.service, which ends the
+# backend after outputs_guard_timeout_ms (config/limits.yaml, 500) and writes the safe outputs at
+# once. R25 (safe pulses at most 0.7 s after the fault) needs that: this watchdog may fire 0.25 s
+# late, and ExecStopPost= has to start a program first. It matters when the guard is hung as well.
+# Longer than the guard's limit, so that it never ends a backend the guard would have left alone.
+# Measured on the Pi 5 in simulation (scripts/stop_time_bench_on_the_pi.sh, the numbers are in
+# docs/tractor-acceptance-criteria.md, section 1): a healthy event loop was held for at most 329 ms.
+# Not measured on the mower, and with both processes hung only on the development machine.
+# Both hold while an output is or may be off its safe state (authorised, levers off neutral,
+# blade on). Otherwise the backend asks for 60 s: loading libraries from a cold disk after the
+# start (1.6 s seen) blocks the loop and must not restart it.
+WatchdogSec=600ms
+# No core dump, neither for the watchdog (its default signal is SIGABRT) nor for a crash in a native
+# library: the outputs stay where they are until the dump is written. 1 and not 0, because the
+# kernel still feeds a crash handler (apport, systemd-coredump) at 0, which took 1.1 s on the
+# development machine (core(5) and fs/coredump.c: a limit of 1 aborts the dump).
+WatchdogSignal=SIGKILL
+LimitCORE=1
+# Start-up (imports, sensors, camera) takes less than 15 s on the Pi (docs/runbooks/deploy.md,
+# section 6) and no output is driven off its safe state in it. 120 s is only for a start that hangs.
+TimeoutStartSec=120
 
 # Shutdown and monitoring
 # There is deliberately NO ExecReload: uvicorn --workers 1 exits with status 129 on SIGHUP WITHOUT
 # running the lifespan shutdown, so a `systemctl reload` skipped the shutdown that stops autonomy
 # and parks the tractor. `systemctl restart` (SIGTERM, then the lifespan shutdown) is the only way
 # to apply a change; `reload` is refused.
+# --timeout-graceful-shutdown above: an open camera stream never ends by itself, and without a
+# limit the shutdown (and its park) waited for it until TimeoutStopSec, with a mission still driving.
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=30

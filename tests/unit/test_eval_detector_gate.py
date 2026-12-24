@@ -16,15 +16,18 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from backend.src.drivers.ai.yolo26 import load_spec_file
 from scripts import eval_detector as ev
-from workshop.classes import NAMES
+from workshop.classes import HARD_STOP, NAMES
 from workshop.detector_eval import GATE_MIN_GT, MIN_IMAGES
+from workshop.export_detector import add_class_limits
 
 W, H = 100, 100
 SPEC = ev.DetectorSpec(
@@ -36,16 +39,18 @@ SPEC = ev.DetectorSpec(
     tag="t",
 )
 PERSON, PET, WILDLIFE = NAMES.index("person"), NAMES.index("pet"), NAMES.index("wildlife")
+# Derived from HARD_STOP, so a class promoted to tier 1 joins the fixture automatically.
+TIER1 = [NAMES.index(name) for name in HARD_STOP]
 ROCK, SHED, HOSE = NAMES.index("rock"), NAMES.index("shed"), NAMES.index("hose")
-TIER1 = [PERSON, PET, WILDLIFE]
 GOOD = (30.0, 30.0, 70.0, 70.0)  # the box every label draws (40x40, centred in 100x100)
 
 
-class ScriptedBackend:
+class ScriptedBackend(ev.Backend):
     """Detects an image's box iff ``found(image_index, class_id)``, at ``bbox``."""
 
-    def __init__(self, found, classes_of, bbox=GOOD):
+    def __init__(self, found, classes_of, bbox=GOOD, confidence=0.9):
         self.found, self.classes_of, self.bbox, self.i = found, classes_of, list(bbox), -1
+        self.confidence = confidence
 
     async def __aenter__(self):
         return self
@@ -56,7 +61,7 @@ class ScriptedBackend:
     async def predict(self, rgb):
         self.i += 1
         dets = [
-            {"class": NAMES[c], "class_id": c, "confidence": 0.9, "bbox": self.bbox}
+            {"class": NAMES[c], "class_id": c, "confidence": self.confidence, "bbox": self.bbox}
             for c in self.classes_of[self.i]
             if self.found(self.i, c)
         ]
@@ -89,12 +94,13 @@ def run_cli(
     bbox=GOOD,
     write_labels=True,
     backend="onnx",
+    confidence=0.9,
 ):
     """``eval_detector.main`` on a crafted dataset -> ``(exit code, report or None)``."""
     root = tmp_path / name
     images, labels = _dataset(root, classes_per_image, write_labels=write_labels)
     (root / "m.onnx").write_bytes(b"onnx")
-    scripted = ScriptedBackend(found, classes_per_image, bbox)
+    scripted = ScriptedBackend(found, classes_per_image, bbox, confidence)
     monkeypatch.setattr(ev, "_backend", lambda a, s: scripted)
     monkeypatch.setattr(ev, "_load_spec", lambda a: spec)
     monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((H, W, 3), dtype=np.uint8))
@@ -130,7 +136,8 @@ def test_perfect_detector_passes_the_gate(tmp_path, monkeypatch):
     assert report["verdict"] == "passed" and report["status"] == "ok"
     gate = report["gate"]
     assert gate["applied"] is True and gate["status"] == "passed" and gate["failures"] == []
-    assert gate["min_gt"] == 10 and gate["tier1_gt"] == {"person": 12, "pet": 12, "wildlife": 12}
+    assert gate["min_gt"] == 10
+    assert gate["tier1_gt"] == {name: 12 for name in HARD_STOP}
     assert report["model_sha256"] and report["images_dir"].endswith("images")
     assert report["labels_dir"].endswith("labels") and report["label_files"] == 12
 
@@ -214,6 +221,48 @@ def test_baseline_drop_over_ten_points_fails_only_for_classes_with_enough_gt(tmp
     assert block["min_gt"] == 20 and block["max_recall_drop"] == 0.10
 
 
+def test_a_less_confident_hef_is_told_the_offset_its_sidecar_needs(tmp_path, monkeypatch, capsys):
+    # 0.9 in the float model, 0.75 on the chip: logit 2.197 against 1.099. The recall is the same,
+    # so nothing else in the report would show that every fixed threshold has moved.
+    per_image = [[PERSON]] * 200
+    base, float_report = _baseline_from(tmp_path, monkeypatch, per_image, lambda i, c: True)
+    assert float_report["confidences"] == [0.9] * 200 and float_report["logit_offset"] == 0.0
+    spec = dataclasses.replace(SPEC, logit_offset=0.2)
+    flags = ("--baseline", str(base))
+    capsys.readouterr()
+
+    rc, report = run_cli(
+        tmp_path, monkeypatch, per_image, lambda i, c: True, *flags,
+        backend="hef", spec=spec, confidence=0.75,
+    )  # fmt: skip
+
+    assert rc == 0 and report["baseline"]["status"] == "passed"
+    assert report["logit_offset"] == 0.2
+    assert report["baseline"]["logit_shift"] == pytest.approx(1.099, abs=1e-3)
+    hint = capsys.readouterr().out
+    assert 'set "schema": "lawnberry-detector/2" and "logit_offset": 1.30 in the sidecar' in hint
+
+    _, same = run_cli(
+        tmp_path, monkeypatch, per_image, lambda i, c: True, *flags, name="same", backend="hef"
+    )
+    assert same["baseline"]["logit_shift"] == 0
+    assert "logit_offset" not in capsys.readouterr().out
+
+
+def test_the_shift_is_left_out_when_it_cannot_be_measured(tmp_path, monkeypatch, capsys):
+    per_image = [[PERSON]] * 200
+    old, _ = _baseline_from(tmp_path, monkeypatch, per_image, lambda i, c: True, confidences=[])
+    capsys.readouterr()
+
+    rc, report = run_cli(
+        tmp_path, monkeypatch, per_image, lambda i, c: True, "--baseline", str(old),
+        backend="hef", confidence=0.3,
+    )  # fmt: skip
+
+    assert rc == 0 and report["baseline"]["logit_shift"] is None
+    assert "logit_offset" not in capsys.readouterr().out
+
+
 def test_baseline_within_tolerance_passes(tmp_path, monkeypatch):
     per_image = [[PERSON]] * 40
     # baseline finds 38 of 40 (0.95); this run 37 of 40 (0.925): drop 0.025
@@ -239,7 +288,9 @@ def test_gate_and_baseline_together_both_have_to_pass(tmp_path, monkeypatch):
     )  # fmt: skip
 
     assert rc == 0 and report["verdict"] == "passed"
-    assert report["baseline"]["compared"] == ["person", "pet", "wildlife", "rock"]
+    # The comparison covers the classes both reports carry, so it grows with the class set;
+    # what this test needs to know is that the three original tier-1 classes were compared.
+    assert {"person", "pet", "wildlife"} <= set(report["baseline"]["compared"])
 
 
 # ---- TOOL-01: the bypasses the review reproduced (each one used to exit 0) --------------------
@@ -979,6 +1030,54 @@ def test_conf_reaches_the_backend_the_spec_it_builds_carries_the_overridden_thre
     assert ev.main(argv) == 0
 
     assert handed == [0.6]
+
+
+def test_the_limits_of_a_scoring_run_go_into_the_sidecar_the_pi_loads(tmp_path, monkeypatch):
+    """The whole way the values are found: score at a low confidence, put the file's limits
+    into the sidecar of the same HEF, and the Pi's loader takes them."""
+    images, labels = _dataset(tmp_path / "set", covering(25))
+    (tmp_path / "m.onnx").write_bytes(b"onnx")
+    sidecar = {
+        "schema": "lawnberry-detector/1",
+        "arch": "yolo26",
+        "input_size": 640,
+        "class_names": list(NAMES),
+        "conf_threshold": 0.25,
+        "hef_sha256": hashlib.sha256(b"onnx").hexdigest(),
+    }
+    (tmp_path / "spec.json").write_text(json.dumps(sidecar))
+
+    class Fading(ScriptedBackend):  # image i's boxes are found at 0.90 - i/100
+        async def predict(self, rgb):
+            dets, ms = await super().predict(rgb)
+            return [{**d, "confidence": round(0.90 - self.i / 100, 2)} for d in dets], ms
+
+    scripted = Fading(lambda i, c: True, covering(25))
+    monkeypatch.setattr(ev, "_backend", lambda a, s: scripted)
+    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((H, W, 3), dtype=np.uint8))
+    argv = [*("--backend", "onnx"), *("--model", str(tmp_path / "m.onnx"))]
+    argv += [*("--spec", str(tmp_path / "spec.json")), *("--images", str(images))]
+    argv += [*("--labels", str(labels)), *("--out", str(tmp_path / "report.json"))]
+    argv += [*("--conf", "0.05"), *("--class-limits", str(tmp_path / "limits.json"))]
+
+    assert ev.main([*argv, "--gate-min-gt", "10"]) == 0
+    limits = json.loads((tmp_path / "limits.json").read_text())
+    merged = add_class_limits(sidecar, limits)
+    (tmp_path / "new.json").write_text(json.dumps(merged))
+    spec = load_spec_file(tmp_path / "new.json")
+
+    # rock is tier 2: 22 of its 25 boxes are needed; a person is tier 1: all 25.
+    assert spec.class_conf_thresholds["rock"] == pytest.approx(0.69, abs=1e-4)
+    assert spec.class_conf_thresholds["person"] == pytest.approx(0.66, abs=1e-4)
+    assert set(spec.class_conf_thresholds) == {NAMES[c] for c in [*TIER1, ROCK]}
+    for spoilt in (
+        {"model_sha256": "another HEF"},
+        {"logit_offset": 1.07},
+        {"class_conf_thresholds": {"dragon": 0.4}},
+        {"class_conf_thresholds": {}},
+    ):
+        with pytest.raises(SystemExit):
+            add_class_limits(sidecar, {**limits, **spoilt})
 
 
 def test_the_report_of_a_real_spec_file_records_the_sidecars_own_confidence(tmp_path, monkeypatch):

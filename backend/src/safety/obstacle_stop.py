@@ -59,6 +59,7 @@ from typing import Any
 
 from ..core.freshness import ReceiptAges
 from ..models.safety_limits import ObstacleStopLimits, SafetyLimits
+from .loop_delay import LoopDelayWatch
 from .safety_triggers import SafetyTriggerManager, get_safety_trigger_manager
 from .stopping_distance import StoppingDistanceModel
 
@@ -546,13 +547,17 @@ class ObstacleStopMonitor:
         self.cycles = 0
         self.errors = 0
         self.last_assessment: ObstacleAssessment | None = None
+        # Beside this loop because it is the safety loop that always runs, mower enabled or not.
+        self.loop_delay = LoopDelayWatch()
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop_evt.clear()
             self._task = asyncio.create_task(self._run())
+        await self.loop_delay.start()
 
     async def stop(self) -> None:
+        await self.loop_delay.stop()
         self._stop_evt.set()
         if self._task:
             await self._task

@@ -60,7 +60,7 @@ class _FakeTractor:
     code only needs apply() (per-tick drive) and set_levers() (soft stop).
     """
 
-    def __init__(self, enabled: bool, engine_running: bool = False):
+    def __init__(self, enabled: bool, engine_running: bool = True):
         self.enabled = enabled
         self.state = _FakeTractorState(engine_running)
         self.applied: list = []
@@ -71,6 +71,9 @@ class _FakeTractor:
     async def apply(self, cmd, source: str = "operator"):
         self.applied.append(cmd)
         return {"status": "applied"}
+
+    def engine_evidence_age_s(self):
+        return None  # never judged: the real one is in test_mission_guards.py
 
     async def set_levers(self, left: float, right: float, source: str = "operator"):
         self.levers_calls.append((left, right))

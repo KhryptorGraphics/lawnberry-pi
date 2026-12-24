@@ -93,9 +93,9 @@ before the capture was committed.
 
 | Step | Result |
 |---|---|
-| Before | mountpoint `deepsouth` on rtk2go.com; GGA quality 2, 30 satellites, HDOP 0.6, age field empty. The GGA uplink position in the file was about 170 km from where the rover is. |
-| Distance to `deepsouth` | 194 km (rover GGA position against the caster table) |
-| Nearest free base | `WardFontaine`, 8.5 km by the caster table; next nearest 147 km. Source: the public RTK2go table (726 mountpoints with a position). |
+| Before | mountpoint `deepsouth` on rtk2go.com; GGA quality 2, 30 satellites, HDOP 0.6, age field empty. The GGA uplink position in the file was far from where the rover is. |
+| Distance to `deepsouth` | far beyond the reach of RTK (rover GGA position against the caster table) |
+| Nearest free base | `WardFontaine`, under 10 km by the caster table; the next nearest is out of reach. Source: the public RTK2go table (726 mountpoints with a position). |
 | Change | `NTRIP_MOUNT=WardFontaine`, GGA uplink position set to the rover's own (3 decimals), comment block rewritten; `systemctl restart rtk-corrections` once. Caster, port and credentials unchanged. |
 | Base stream, decoded on the Pi for 12 s | RTCM 1006, 1033, 1074, 1084, 1094, 1124, 1230, each at 1 Hz, 0 CRC failures. Receiver "SEPT MOSAIC-X5", firmware 4.14.10.1. Baseline from message 1006: **8.11 km**. Signals: GPS 1C+2W, GLONASS 1C+2C, Galileo 1C+5Q+7Q, BeiDou 2I+6I. |
 | After, first 7 minutes | GGA quality **5 (RTK float)** on 420 of 420 epochs; no fixed epoch. Correction age mean 1.1 s, maximum 3.0 s. 31-32 satellites, HDOP 0.5-0.6. |
@@ -573,7 +573,6 @@ open gate row (Pi Camera v2 frame still black, mean 1.8/255), so `lawnberry-npu`
   `/api/v2/camera/npu-frame?size=320` returned HTTP 200, 2,304 bytes in 33 ms. The status file
   still carries an earlier feed-timeout `last_error`; the successful probe does not prove there
   are no intermittent errors.
-
 ## Pi Zero 2 W HaLow: the 10 MHz boot and the end of the software levers, 2026-12-08 10:23 UTC
 
 Boot `bd08a325`, owner power cycle, jumper A, RTK hat on the header, USB Wi-Fi dongle removed,
@@ -646,7 +645,7 @@ Measured on the Zero (boot `c04fb61e`):
   (the GOAL file's mandatory bandwidth), primary BW 2 MHz.
 - `page_stats`: Beacon Tx 3134, Data Tx climbing, **Page write fail: 0**, No page: 0 - the SPI
   link to the card is solid, unlike the Seeed card's `cmd53_write ret:-71`.
-- Stations: `Num assoc STAs: 2`. The **Pi 5** (`26:bd:ed:01:2b:d6`) reports "Connected to
+- Stations: `Num assoc STAs: 2`. The **Pi 5** (`02:00:00:00:00:61`) reports "Connected to
   c2:5a:30:53:a6:e3 ... SSID orangepi4pro-halow0" (the Zero's AP MAC); the **Alta**
   (`a8:dd:9f:4d:c6:17`) is fully associated (AUTH/ASSOC/AUTHORIZED, WPA2-SAE) with rx 133 / tx 84.
   Both mower boards reconnected to the Zero as stations - the Zero has replaced the Orange Pi as
@@ -660,3 +659,66 @@ is for the wrong module. Follow-up: obtain `bcf_mf08551.bin` (or the closest US 
 
 This retires the "Pi Zero is retired" line in the topology docs: the Zero is now the HaLow
 access point and, with the LC29H on jumper A / the USB bridge, the intended RTK base host.
+
+## WP7.2-4: RTK base locked, cold-cycled and streaming (Pi Zero), 2026-12-09
+
+- Position locked and verified from the co-located LC29H(DA) rover's RTK-fixed (GGA quality 4)
+  solution against WardFontaine, ellipsoidal height from the base's own SVIN survey; the GGA
+  field-9 altitude was excluded as a datum outlier (EGM84 geoid cross-check). Coordinates are not
+  recorded here. `rtk-base-configure --verify-fixed --port /dev/ttyUSB0` exits 0.
+- Host is the Pi Zero 2 W (not the Orange Pi). `/etc/rtk-base/receiver.env` binds
+  `RTK_BASE_RECEIVER=/dev/ttyUSB0` — the promoted record's serial path; the by-id symlink resolves
+  to the same CP2102N. Backup `receiver.env.bak-20261209`.
+- nft 1.0.6 rejects `destroy table inet …` (syntax error). `systemd/rtk-base/lan.nft` now uses
+  `add table inet lawnberry_rtk` + `flush table inet lawnberry_rtk` (idempotent on 1.0.6);
+  `nft -c -f` exits 0 and `table inet lawnberry_rtk` is applied.
+- `rtk-base.service` enabled and active; `ss -ltn` shows `0.0.0.0:5017`; str2str reads
+  `/dev/ttyUSB0` at ~9.5–10 kbps.
+- RTCM decode (12 s capture, pyrtcm 1.2.1): 131/131 frames valid, 0 CRC errors — 1005 (station
+  ARP) + MSM7 1077/1087/1097/1117/1127 (GPS/GLONASS/Galileo/QZSS/BeiDou) + ephemeris
+  1019/1020/1042/1046. No 1006; 1005 alone carries the ARP the rover needs.
+- Not done here: rover cutover (WP7.6-7) — the Pi 5 rover still pulls WardFontaine.
+
+- Rover state measured 2026-12-09 (Pi 5 192.168.1.60): `/etc/default/rtk-ntrip` has
+  `RTK_SOURCE=ntrip`, `RTK_BASE_ADDR=` and `RTK_BASE_PORT=` empty; `rtk-corrections` active;
+  GGA quality 4 (RTK fixed), 34 sats, HDOP 0.55, diff age 1.0 s. The rover is on the external
+  NTRIP (WardFontaine), not the Pi Zero base — the cutover has not been applied.
+
+- Live netpanel on the Zero (:1337, `/opt/netpanel`) was patched to the same add+flush pattern
+  and restarted (backup `rtkbase.py.bak-20261209`); `render_nft` now returns add+flush and no
+  `destroy`, so a stream edit through the panel cannot reintroduce the nft 1.0.6 failure.
+
+## v3.1.0-rc1 on the Pi 5 and the Alta, 2026-12-24 02:10 to 02:20 UTC
+
+- Tag `v3.1.0-rc1` = `ad7ce1f3`, the head of #82 (not merged yet), on which all 17 checks passed.
+- Pi 5: from `v3.0.1` with ten files edited by hand (all of it in the tag, or replaced there by a later
+  form). Installed as `docs/runbooks/deploy.md` says, the three units together. `git status` is clean.
+  Backend, outputs guard, camera, web server and panel active, no restart, no warning in the first minutes.
+  After that the new loop watch reported a hold of 169 to 226 ms every four to six minutes: Python's garbage
+  collector, fixed after this tag.
+  Tilt over the cable at 0.01 s, both eyes of the stereo pair, the Hailo detector `live`, the radio `up`
+  and answered from behind the access point. `/health` went from `critical` to `degraded`; what is left is
+  the power monitor, which the owner switched off.
+- Alta: from the same tag as `docs/runbooks/deploy-alta.md` says. Agent, tilt sender, NPU detector and panel
+  active, no restart; the detector runs at 5 frames/s in 44 ms. The cut line is installed and switched off
+  (`"cutline_model": ""`): its model has not learned this lawn.
+- Seven pages opened in a browser without an error.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The mower platform
+  stays `enabled: false`, so nothing is driven and the guard only waits.
+- Not measured: anything on the mower.
+
+## v3.1.0-rc2 on the Pi 5, 2026-12-24 04:02 to 04:25 UTC
+
+- Tag `v3.1.0-rc2` = `9a2e92b3`, the head of #82 (not merged yet), on which all 17 checks passed. New against
+  rc1: the garbage collector leaves the loaded libraries out, and the general limit is 5 requests a second and
+  60 at once. None of the changed files runs on the Alta, which stays on rc1.
+- Installed like rc1. All five services active, no restart, the same addresses answer.
+- Holds of the event loop over 100 ms: with rc1 21 in 110 minutes, 169 to 226 ms, six of them over 200 ms.
+  With rc2 none in the 21 minutes after the start-up. During the start-up both versions hold it for 3.3 s and
+  1.7 s while the sensor drivers load; with the platform enabled they load before the watchdog starts.
+- The camera service logged about 1,000 warnings an hour, "Connection lost": the backend opens one connection
+  for each picture and hangs up. No fault. It is a debug line after this tag.
+- Processor: 70 to 73 C with nothing to do, 79 C during the bench. `vcgencmd get_throttled` says 0x80000: the
+  soft temperature limit was reached since the start on 22 December. The Pi's device tree has the fan
+  `disabled`, so none is connected; `hardware/mounts/carrier_77603/README.md` plans an Active Cooler.
+- Not measured: anything on the mower.

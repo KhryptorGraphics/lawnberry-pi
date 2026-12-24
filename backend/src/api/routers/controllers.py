@@ -1,8 +1,8 @@
 """Controller status (v2): the two controllers, their heartbeat, and INA3221 channel detail.
 
 ``GET /controllers`` returns the same payload the ``telemetry.controllers``
-WebSocket topic carries. ``POST /controllers/rearm`` clears the reported
-failover latch and nothing else. Nothing here commands an output; see
+WebSocket topic carries. ``POST /controllers/rearm`` clears the failover
+latch and nothing else. Nothing here commands an output; see
 ``services/controller_link_service.py``.
 """
 
@@ -48,11 +48,11 @@ class RearmBody(BaseModel):
     dependencies=[Depends(require_operator_auth)],
 )
 async def controllers_rearm(body: RearmBody) -> ControllersStatus:
-    """Clear the reported failover latch after a deliberate operator confirmation.
+    """Clear the failover latch after a deliberate operator confirmation.
 
-    The service is observe-only, so this changes what is displayed and nothing
-    on the machine. 409 while the peer is still lost (or the heartbeat is not
-    configured); 200 with the current status when there is nothing latched.
+    It moves nothing on the machine and lifts the refusal to authorise. 409 while the peer
+    is still lost (or the heartbeat is not configured); 200 with the current status
+    when there is nothing latched.
     """
     if not body.operator_confirmed:
         raise HTTPException(status_code=400, detail="operator_confirmed must be true")
@@ -94,6 +94,9 @@ def power_channels(manager: Any | None, simulated: bool) -> PowerChannels:
             f"The last INA3221 read failed; the last good reading is "
             f"{time.time() - read_ts:.0f} s old."
         )
+    elif reading.battery_voltage is None:
+        state = "unavailable"
+        detail = "The INA3221 answers but measures no battery voltage: check the lead on channel 3."
     else:
         state, detail = ("simulated" if simulated else "real"), None
     live = state != "unavailable"

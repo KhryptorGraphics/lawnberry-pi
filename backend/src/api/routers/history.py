@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ...core.off_loop import store
 from ...scheduler.history_recorder import get_history_recorder, load_history
 from .schedules import StoreErrorRoute, field_errors, invalid, not_found
 
@@ -28,7 +29,7 @@ async def list_job_history(request: Request) -> Response:
         query = HistoryQuery.model_validate(dict(request.query_params))
     except ValidationError as exc:
         return invalid(field_errors(exc))
-    items = load_history()[::-1]
+    items = (await store.run(load_history))[::-1]
     if query.outcome:
         items = [i for i in items if i.get("outcome") == query.outcome]
     recorder = get_history_recorder()
@@ -47,6 +48,7 @@ async def list_job_history(request: Request) -> Response:
 
 
 @router.get("/history/jobs/{record_id}")
-async def get_job_history(record_id: str) -> Response:
+@store.route
+def get_job_history(record_id: str) -> Response:
     record = next((r for r in load_history() if r.get("id") == record_id), None)
     return JSONResponse(content=record) if record else not_found("History record")

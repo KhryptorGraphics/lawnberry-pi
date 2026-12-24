@@ -32,6 +32,21 @@ def test_rate_limiter_allows_burst_then_limits(monkeypatch):
     assert r.json()["detail"] == "Too many requests"
 
 
+def test_a_page_can_be_reloaded_every_second_and_a_flood_is_refused(monkeypatch):
+    """The shipped limit. Opening a page of the web UI asks for about 15 things at once."""
+    from backend.src.middleware import rate_limiting
+
+    clock = [1000.0]
+    for name in ("RATE", "BURST", "EXEMPT", "OVERRIDES"):
+        monkeypatch.delenv(f"GLOBAL_RATE_LIMIT_{name}", raising=False)
+    monkeypatch.setattr(rate_limiting.time, "monotonic", lambda: clock[0])
+    client = TestClient(create_app())
+    for _ in range(4):
+        assert {client.get("/ping").status_code for _ in range(15)} == {200}
+        clock[0] += 1.0
+    assert 429 in {client.get("/ping").status_code for _ in range(100)}
+
+
 # --- Review finding 2: the E-stop must never be rate limited; driving has its own budget ---
 
 SAFE_PATHS = [
@@ -51,7 +66,7 @@ BLADE = "/api/v2/tractor/blade"
 
 
 def _tractor_app(monkeypatch, clock, exempt=None):
-    """The real middleware, production defaults, in front of stand-in routes."""
+    """The real middleware with a small general budget, in front of stand-in routes."""
     from backend.src.middleware import rate_limiting
 
     monkeypatch.setenv("GLOBAL_RATE_LIMIT_RATE", "2")
@@ -388,11 +403,13 @@ def test_live_read_allowance_is_sized(monkeypatch):
     """(3a') The live-read bucket is 20/s with a burst of 60, and that number is a contract.
 
     It is an allowance for the pipes that poll the mower at a few hertz, not an exemption: the
-    61st read at one instant is refused, and the refusal stays inside this bucket.
+    61st read at one instant is refused, and the refusal stays inside this bucket. The sensor
+    reads draw on it; ``/tractor/state`` has its own larger one (the 20 Hz safety monitor).
     """
     clock = [1000.0]
     client = _command_app(monkeypatch, clock)
-    codes = [client.get(TRACTOR_STATE).status_code for _ in range(62)]
+    client.app.get("/api/v2/sensors")(lambda: {"ok": True})
+    codes = [client.get("/api/v2/sensors").status_code for _ in range(62)]
     assert codes[:60] == [200] * 60, codes[:61]
     assert codes[60] == 429
     assert client.get("/ping").status_code == 200  # the default bucket is untouched
@@ -449,3 +466,29 @@ def test_an_env_override_still_replaces_a_command_route(monkeypatch):
     codes = [client.post("/api/v2/tractor/blade").status_code for _ in range(3)]
     assert codes == [200, 200, 429]
     assert client.post(DRIVE_PATHS[0]).status_code == 200  # the group is untouched
+
+
+def test_tractor_state_polling_has_its_own_20hz_bucket(monkeypatch):
+    """The safety monitor polls GET /tractor/state at 20 Hz. It must not be
+    limited by the general bucket nor share the command group's budget."""
+    from backend.src.middleware import rate_limiting
+
+    clock = [1000.0]
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_RATE", "2")
+    monkeypatch.setenv("GLOBAL_RATE_LIMIT_BURST", "20")
+    monkeypatch.delenv("GLOBAL_RATE_LIMIT_EXEMPT", raising=False)
+    monkeypatch.delenv("GLOBAL_RATE_LIMIT_OVERRIDES", raising=False)
+    monkeypatch.setattr(rate_limiting.time, "monotonic", lambda: clock[0])
+    app = create_app()
+    app.get("/api/v2/tractor/state")(lambda: {"ok": True})
+    for path in DRIVE_PATHS:
+        app.post(path)(lambda: {"ok": True})
+    client = TestClient(app)
+
+    _exhaust(client)  # the default bucket is spent
+    while client.post(DRIVE_PATHS[0]).status_code == 200:
+        pass  # the command group is spent too
+    # The state has its own 30/s burst 90 allowance: 60 polls (3 s at 20 Hz) pass.
+    for _ in range(60):
+        assert client.get("/api/v2/tractor/state").status_code == 200
+    assert client.post(DRIVE_PATHS[0]).status_code == 429  # still its own bucket

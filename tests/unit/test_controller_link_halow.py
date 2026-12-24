@@ -106,6 +106,31 @@ def test_a_station_on_another_access_point_keeps_the_facts_that_show_it(bind):
     assert "not the expected" in (local.last_error or "")
 
 
+def test_a_silence_behind_the_access_point_reaches_the_report(bind):
+    bind(
+        HaLowLinkStatus(
+            state=LinkState.DEGRADED,
+            interface="halow0",
+            associated=True,
+            peer_reachable=True,
+            beyond_addr="192.168.1.1",
+            beyond_reachable=False,
+            beyond_failures=4,
+            last_error="the access point answers, nothing behind it does",
+            last_checked=CHECKED,
+        )
+    )
+    halow = report.halow_status(now=NOW)
+    local = halow.links.local
+    assert (local.state, local.peer_reachable) == ("degraded", True)
+    assert (local.beyond_addr, local.beyond_reachable, local.beyond_failures) == (
+        "192.168.1.1",
+        False,
+        4,
+    )
+    assert "nothing behind it does" in halow.detail
+
+
 def test_degraded_link_keeps_the_association_and_the_error(bind):
     bind(
         HaLowLinkStatus(

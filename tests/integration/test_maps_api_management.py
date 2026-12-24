@@ -101,12 +101,11 @@ async def test_map_configuration_exclusion_zones():
 
 @pytest.mark.asyncio
 async def test_map_configuration_overlap_rejection():
-    """Test that overlapping zone polygons are rejected."""
+    """An exclusion zone that reaches out of the boundary is rejected (legacy sections)."""
     from backend.src.main import app
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # Create overlapping zones
         config = {
             "boundaries": [
                 {
@@ -123,7 +122,7 @@ async def test_map_configuration_overlap_rejection():
             "exclusion_zones": [
                 {
                     "type": "exclusion",
-                    # Overlaps with boundary
+                    # Partly outside the boundary
                     "coordinates": [
                         [40.7129, -74.0059],
                         [40.7131, -74.0057],
@@ -137,16 +136,8 @@ async def test_map_configuration_overlap_rejection():
 
         put_response = await client.put("/api/v2/map/configuration", json=config)
 
-        # Should reject with 400 Bad Request due to overlap
-        # May not be implemented yet (TDD)
-        assert put_response.status_code in [400, 422, 404, 501]
-
-        if put_response.status_code in [400, 422]:
-            error_data = put_response.json()
-            assert (
-                "overlap" in error_data.get("detail", "").lower()
-                or "conflict" in error_data.get("detail", "").lower()
-            )
+        assert put_response.status_code == 400
+        assert "not completely inside the mowing boundary" in put_response.json()["detail"]
 
 
 @pytest.mark.asyncio

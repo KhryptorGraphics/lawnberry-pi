@@ -3,6 +3,7 @@ service startup and shutdown in the lifespan handler.
 """
 
 import asyncio
+import gc
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -31,6 +32,7 @@ from .api.routers import history as history_router
 from .api.routers import maintenance as maintenance_router
 from .api.routers import map_imagery as map_imagery_router
 from .api.routers import maps as maps_router
+from .api.routers import ops as ops_router
 from .api.routers import planning as planning_router
 from .api.routers import recording as recording_router
 from .api.routers import rtk_base as rtk_base_router
@@ -44,9 +46,14 @@ from .api.routers import tractor as tractor_router
 from .api.routers import weather as weather_router
 from .api.safety import router as safety_router
 from .api.status import router as status_router
+from .cli.outputs_guard import SOCKET_ENV, GuardLink
+from .cli.safe_outputs import outputs_of, record_outputs
 from .core.config_loader import ConfigLoader
 from .core.env_validation import validate_environment
 from .core.network_posture import log_network_posture
+from .core.observability import observability
+from .core.off_loop import bulk
+from .core.service_manager import beat, notify
 from .core.simulation import is_simulation_mode
 from .middleware.api_key_auth import register_api_key_auth_middleware
 from .middleware.body_limit import register_body_limit_middleware
@@ -73,13 +80,30 @@ from .scheduler.schedule_runner import get_schedule_runner
 from .services import controller_link_report
 from .services.camera_stream_service import camera_service
 from .services.controller_link_service import get_controller_link_service
-from .services.halow_link_service import HaLowLinkConfig, HaLowLinkService
+from .services.cutline_service import get_cutline_service
+from .services.halow_link_service import (
+    HaLowLinkConfig,
+    HaLowLinkService,
+    ssid_from_supplicant,
+)
 from .services.navigation_service import NavigationService
 from .services.peer_detector_service import get_peer_detector_service
+from .services.perimeter_recorder import get_perimeter_recorder
 from .services.teach_quality import sensor_manager_provider
 from .services.teach_service import get_teach_service
 from .services.thor_link_wiring import start_thor_link_for_app, stop_thor_link_for_app
+from .services.thor_stereo_service import get_thor_stereo_service
+from .services.thor_stereo_wiring import (
+    load_stereo_config,
+    start_thor_stereo_for_app,
+    stop_thor_stereo_for_app,
+)
 from .services.tractor_service import get_tractor_service
+from .services.vision_obstacle_guard import (
+    CompositeObstacleGuard,
+    VisionObstacleGuard,
+    set_vision_obstacle_guard,
+)
 from .services.websocket_hub import websocket_hub
 
 # Load .env early so secrets like NTRIP_* are available under systemd
@@ -103,8 +127,9 @@ async def _park_tractor_for_shutdown() -> None:
 
     The PCA9685 holds its last pulse and systemd restarts the backend only
     after 10 s or more, so a shutdown that wrote nothing would leave the levers
-    where they were. Written directly, not through the E-stop latch, so a
-    deploy does not need an operator clear. Bounded: shutdown must not hang.
+    where they were until the unit's ``cli/safe_outputs.py`` runs at the end of
+    it. Written directly, not through the E-stop latch, so a deploy does not
+    need an operator clear. Bounded: shutdown must not hang.
     """
     try:
         from .safety.estop_handler import halt_autonomy
@@ -124,6 +149,27 @@ async def _park_tractor_for_shutdown() -> None:
         _log.exception("Shutdown: parking the tractor outputs failed")
 
 
+def _outputs_in_use() -> bool:
+    """An output is off its safe state, or one accepted command away from it."""
+    tractor = get_tractor_service()
+    if not tractor.enabled:
+        return False
+    state = tractor.state
+    return bool(
+        state.authorized
+        or state.left_lever
+        or state.right_lever
+        or state.throttle
+        or tractor.blade_pto.state
+        or tractor.engine_kill.state
+    )
+
+
+async def _stop_without_guard() -> None:
+    """The outputs guard is lost while the mower may move: nothing would end a hang in time."""
+    await get_tractor_service().emergency_stop("outputs_guard_lost")
+
+
 def _halow_link_config() -> HaLowLinkConfig:
     """Build the HaLow link monitor's configuration from the environment.
 
@@ -131,25 +177,37 @@ def _halow_link_config() -> HaLowLinkConfig:
     without any configuration. Three values have **no default**, because each is a fact about
     one deployment that a guess would get wrong:
 
-    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio (192.168.1.61, the
-      Orange Pi 4 Pro, on the mower today). Unset, nothing is probed and the link reads
+    - ``HALOW_PEER_ADDR``: the access point the check probes over the radio
+      (docs/halow-topology.md names it). Unset, nothing is probed and the link reads
       ``unknown`` with "peer not configured": probing an address nobody gave would report a
-      healthy radio as broken, which the retired Pi Zero's 10.41.254.1 default did.
-    - ``HALOW_EXPECTED_SSID``: the access point this station should be on
-      (``orangepi4pro-halow0``). Unset, the SSID is reported but not judged.
+      healthy radio as broken.
+    - ``HALOW_EXPECTED_SSID``: the access point this station should be on. Unset, it is read
+      from the station's own supplicant file
+      (``ssid_from_supplicant``), so the access point does not have to be written twice; when
+      that file is absent too, the SSID is reported but not judged.
     - ``HALOW_LOCAL_ADDR``: the address this host holds on the HaLow subnet, specific to the
       board - a hard-coded one would be wrong on any other board, and adding a duplicate
       address to a shared /16 creates an ARP conflict while appearing to succeed. When it is
       unset, address re-application is disabled and the service only reports and recovers the
       association.
 
+    ``HALOW_BEYOND_ADDR`` replaces the address the second probe asks behind the access point;
+    unset, that is the gateway of the HaLow interface's own default route.
+
     docs/halow-topology.md lists every key.
     """
     iface = os.getenv("HALOW_IFACE") or None
     peer = os.getenv("HALOW_PEER_ADDR") or None
-    expected_ssid = os.getenv("HALOW_EXPECTED_SSID") or None
+    # The station's supplicant file already names the access point the radio joins, so the
+    # expected SSID is derived from it rather than requiring a second key to agree.
+    expected_ssid = os.getenv("HALOW_EXPECTED_SSID") or ssid_from_supplicant()
     local = os.getenv("HALOW_LOCAL_ADDR") or None
     interval = os.getenv("HALOW_CHECK_INTERVAL_S")
+    if peer is None:
+        _log.warning(
+            "HaLow link: HALOW_PEER_ADDR is not set; the link will report unknown "
+            "(set it in /etc/default/halow-routing)"
+        )
     # Recovery actuates privileged operations (`ip addr add` needs
     # CAP_NET_ADMIN; restarting the supplicant needs a polkit grant). The
     # backend's unit grants neither, and the address and the supplicant are
@@ -159,6 +217,7 @@ def _halow_link_config() -> HaLowLinkConfig:
     return HaLowLinkConfig(
         interface=iface,
         peer_addr=peer,
+        beyond_addr=os.getenv("HALOW_BEYOND_ADDR") or None,
         expected_ssid=expected_ssid,
         local_addr=local,
         enable_recovery=enable_recovery,
@@ -169,6 +228,7 @@ def _halow_link_config() -> HaLowLinkConfig:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    observability.start_writing()
     # Say who is believed to name the client address (trusted forwarders, uvicorn's own proxy
     # handling): a typo in LAWN_BERRY_TRUSTED_PROXIES must be visible, not silently widening.
     log_network_posture()
@@ -183,6 +243,12 @@ async def lifespan(app: FastAPI):
     # A restart must not silently drop an E-stop: come up latched if we went down latched.
     if restore_latch():
         _log.warning("E-stop latch restored from the previous run; an operator clear is required")
+    # Built now, before anything is driven: the first request for /docs would hold the event loop
+    # for 0.3 s and more.
+    try:
+        await bulk.run(app.openapi)
+    except Exception:
+        _log.exception("The API description could not be built; /docs will not work")
 
     # Small boot hook: ensure dual VL53L0X are addressed uniquely via XSHUT (left 0x29, right default 0x30)  # noqa: E501
     try:
@@ -270,7 +336,20 @@ async def lifespan(app: FastAPI):
     set_safety_event_handler(_handler)
     # Initialize hardware services (best-effort; keep SIM-safe)
     app.state.tractor_safety = TractorSafety()
+    # Thor stereo (the third perception layer): the result endpoint's service first, then the
+    # navigation-level vision guard that reads it. The composite keeps the ToF guard
+    # authoritative -- a vision "clear" can only ever lower a cap, never raise one -- and the
+    # vision guard fails open, so a Thor that is off leaves the ToF chain alone.
+    start_thor_stereo_for_app(app)
+    stereo_cfg = load_stereo_config()
+    tof_guard = configure_obstacle_guard(safety_limits)
+    vision_guard = VisionObstacleGuard(
+        get_thor_stereo_service(), safety_limits.obstacle_stop, stereo_cfg.guard
+    )
+    obstacle_limiter = CompositeObstacleGuard(tof_guard, vision_guard)
+    set_vision_obstacle_guard(vision_guard)
     tractor = None
+    guard_link: GuardLink | None = None
     try:
         tractor = get_tractor_service()
         tractor.tilt_limit_deg = safety_limits.tilt_threshold_degrees
@@ -288,8 +367,28 @@ async def lifespan(app: FastAPI):
         # commands are capped by the obstacle guard (a hold: neutral and blade off). The
         # guard is configured here once; the obstacle monitor below reuses the same object.
         tractor.attach_blade_permit("navigation", navigation.blade_permit)
-        tractor.attach_motion_limiter(configure_obstacle_guard(safety_limits))
+        tractor.attach_motion_limiter(obstacle_limiter)
         if tractor.enabled:
+            # What is safe for each output, for the run after this process has died. Before the
+            # first write: without the record the outputs are not driven (the except below).
+            if record_outputs(tractor.settings) is None and not is_simulation_mode():
+                _log.warning(
+                    "Not started by lawnberry-backend.service: nothing returns the levers to "
+                    "neutral or drops the relays if this process dies"
+                )
+            # The outputs guard ends this process when its event loop hangs. Authorise is refused
+            # until it answers. A simulation has no outputs, unless one is told where a guard is.
+            if not is_simulation_mode() or os.getenv(SOCKET_ENV):
+                limit_s = safety_limits.outputs_guard_timeout_ms / 1000.0
+                guard_link = GuardLink(outputs_of(tractor.settings), limit_s)
+                guard_link.beat(False)
+                tractor.attach_outputs_guard(guard_link.refusal)
+            # Loading the sensor drivers holds the event loop, on a slow disk for longer than the
+            # window of the watchdog below. Before it runs, or it latches the E-stop for that.
+            try:
+                await websocket_hub._ensure_sensor_manager()
+            except Exception:
+                _log.exception("Sensor set-up failed; the telemetry loop tries again")
             await tractor.initialize()
             # Two-source watchdog (F08): the actuation self-check (the PCA9685 read back on
             # its writer thread) and the tilt monitor's completed cycle. A trip latches the
@@ -323,8 +422,10 @@ async def lifespan(app: FastAPI):
         from .safety.obstacle_stop import ObstacleStopMonitor
 
         nav = NavigationService.get_instance()
-        guard = get_obstacle_guard()  # the one the tractor's limiter holds
-        nav.attach_obstacle_guard(guard)
+        guard = get_obstacle_guard()  # the ToF guard the monitor samples and publishes on
+        # The nav's per-tick gate reads the composite, so a ToF OR vision hold stands down an
+        # autonomous run; the monitor below stays on the ToF guard alone.
+        nav.attach_obstacle_guard(obstacle_limiter)
         # Battery and temperature are raised here too: this loop already has the sensor
         # manager's readings, and the trigger manager had no live caller (R13).
         from .safety.live_triggers import LiveSafetyTriggers
@@ -365,8 +466,9 @@ async def lifespan(app: FastAPI):
                 _log.error("Thor uploader did not initialize; recorded sessions stay on disk")
         except Exception:
             _log.exception("Thor uploader start failed")
-    # Peer heartbeat between the two controllers. Observe-only, and a no-op
-    # until config/controllers.yaml and the shared key are set (never in SIM).
+    # Peer heartbeat between the two controllers. No socket until
+    # config/controllers.yaml and the shared key are set (never in SIM). A lost
+    # peer stops the mower (owner ruling R36).
     try:
         await get_controller_link_service().start()
     except Exception:
@@ -377,6 +479,12 @@ async def lifespan(app: FastAPI):
         await get_peer_detector_service().start()
     except Exception:
         _log.exception("Alta NPU detection receiver start failed")
+    # The Alta's cut-line segmentation, same cable, port 47803 (docs/alta-cutline.md). Advisory:
+    # shown to the operator only; a no-op without the link key and addresses, never in SIM.
+    try:
+        await get_cutline_service().start()
+    except Exception:
+        _log.exception("Alta cut-line receiver start failed")
     # camera-stream.service is the sole camera owner in production (the
     # constitution reserves the camera to it; the backend consumes frames
     # over its IPC socket, see api/routers/camera.py). Only embed a camera
@@ -409,9 +517,34 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.exception("Teach service start failed")
     await websocket_hub.start_telemetry_loop()
+    # Python's garbage collector stops every thread while it looks at all objects: up to 226 ms on
+    # the Pi 5, every five minutes. Nearly all are the libraries loaded by now; it leaves them out.
+    gc.freeze()
+    # From here on systemd ends a process whose event loop hangs. The beat goes on through the
+    # shutdown below, which also runs when uvicorn stops by itself.
+    notify("READY=1")
+    heartbeat = asyncio.create_task(
+        beat(_outputs_in_use, guard_link, _stop_without_guard), name="heartbeat"
+    )
     yield
     # Shutdown. The Thor link first: nothing that can command motion may outlive the park.
     await stop_thor_link_for_app(app)
+    # Then the park, while the watchdog is still being fed: stopping the monitor first would
+    # let the watchdog time out and latch across the restart.
+    await _park_tractor_for_shutdown()
+    if guard_link is not None:
+        guard_link.goodbye()  # a stop or a restart on purpose is no fault
+    # The stereo result service holds no socket or task; dropping it means a late result is
+    # refused (the process-wide default has no key) instead of landing in a half-stopped app.
+    # The vision guard that reads it goes with it: a guard left installed would report on a
+    # service that no longer exists (and leaked into the next app in the same process).
+    stop_thor_stereo_for_app(app)
+    set_vision_obstacle_guard(None)
+    # Before the uploader and the sensors go: the file still has to be finished and queued.
+    try:
+        await get_perimeter_recorder().shutdown()
+    except Exception:
+        _log.exception("The running recording could not be saved")
     if os.getenv("THOR_UPLOAD_ENABLED", "0") == "1":
         try:
             from .services.thor_uploader import get_thor_uploader
@@ -419,9 +552,6 @@ async def lifespan(app: FastAPI):
             await get_thor_uploader().shutdown()  # saves the queue for the next boot
         except Exception:
             _log.exception("Thor uploader shutdown failed")
-    # Park first, while the watchdog is still being fed: stopping the
-    # monitor first would let the watchdog time out and latch across the restart.
-    await _park_tractor_for_shutdown()
     if getattr(app.state, "obstacle_monitor", None):
         await app.state.obstacle_monitor.stop()
         NavigationService.get_instance().attach_obstacle_guard(None)
@@ -459,11 +589,18 @@ async def lifespan(app: FastAPI):
         await get_peer_detector_service().stop()
     except Exception:
         _log.exception("Alta NPU detection receiver stop failed")
+    try:
+        await get_cutline_service().stop()
+    except Exception:
+        _log.exception("Alta cut-line receiver stop failed")
     if is_simulation_mode():
         try:
             await camera_service.shutdown()
         except Exception:
             pass
+    heartbeat.cancel()
+    gc.unfreeze()
+    observability.finish_writing()
 
 
 app = FastAPI(
@@ -519,6 +656,7 @@ app.include_router(schedules_router.router, prefix="/api/v2", tags=["schedules"]
 app.include_router(history_router.router, prefix="/api/v2", tags=["history"])
 app.include_router(coverage_router.router, prefix="/api/v2", tags=["coverage"])
 app.include_router(diagnostics_router.router, prefix="/api/v2", tags=["diagnostics"])
+app.include_router(ops_router.router, prefix="/api/v2/ops", tags=["ops"])
 app.include_router(rest_legacy_router)
 app.include_router(metrics_router)
 app.include_router(status_router)

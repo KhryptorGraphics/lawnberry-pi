@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from _tractor_fakes import alta_heard
 from ai_frames import model_ready_frame
 from yielding_bus import YieldingBus, finish, settled
 
@@ -25,6 +26,7 @@ from backend.src.models.action_prediction import ActionPrediction
 from backend.src.models.mission import MissionWaypoint
 from backend.src.models.sensor_data import GpsReading, ImuReading
 from backend.src.nav.heading_estimator import angle_diff
+from backend.src.nav.mower_outline import MowerOutline
 from backend.src.safety.estop_handler import estop_active, latch_reason, trigger_emergency_stop
 from backend.src.services import autonomy_service as autonomy_module
 from backend.src.services import mission_service as mission_module
@@ -175,8 +177,10 @@ async def sim(monkeypatch, tmp_path):
     fence()
     monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path / "no-config"))  # defaults only
+    # A mower that is a point: the machine's size has its own test, test_mower_outline_fence.py.
+    monkeypatch.setattr(MowerOutline, "reach_m", 0.0)
 
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     bus = YieldingBus(tractor)
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()

@@ -26,6 +26,7 @@ import json  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
+from _tractor_fakes import alta_heard  # noqa: E402
 from yielding_bus import YieldingBus, finish  # noqa: E402
 
 
@@ -44,7 +45,7 @@ async def drive_rig(monkeypatch, tmp_path):
     (tmp_path / "map_configuration_v2.json").write_text(json.dumps({"zones": [zone]}))
     monkeypatch.setenv("LAWNBERRY_DATA_DIR", str(tmp_path))
 
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     bus = YieldingBus(tractor)
     monkeypatch.setattr(tractor_module, "_tractor_service", tractor)
     tractor.authorize()

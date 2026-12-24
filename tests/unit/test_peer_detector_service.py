@@ -18,6 +18,7 @@ import time
 
 import pytest
 
+from alta_npu import stream
 from backend.src.services import peer_detector_service as module
 from backend.src.services.peer_detector_service import (
     KEY_ENV,
@@ -30,6 +31,7 @@ from backend.src.services.peer_detector_service import (
     decode,
     monotonic_ms,
 )
+from backend.src.services.thor_stereo_service import get_thor_stereo_service
 from backend.src.services.websocket_hub import WebSocketHub
 from backend.src.services.websocket_topics import DETECTIONS_TOPIC_PERIOD_S
 from tests.unit._alta_npu_wire import (
@@ -122,13 +124,61 @@ async def test_a_set_from_the_peer_is_reported(receiver):
     assert status["online"] is True and status["delegate"] == "npu"
     assert 0 <= status["age_ms"] < 1000
     assert status["detections"] == [
-        {"class_id": 0, "score": 75, "box": [0.0, 0.25, 0.50001, 1.0]},
-        {"class_id": 17, "score": 40, "box": [0.00153, 0.00305, 0.00458, 0.0061]},
+        {"class_id": 0, "class": None, "score": 75, "box": [0.0, 0.25, 0.50001, 1.0]},
+        {"class_id": 17, "class": None, "score": 40, "box": [0.00153, 0.00305, 0.00458, 0.0061]},
     ]
     assert (status["accepted"], status["rejected"], status["last_rejection"]) == (1, 0, None)
     assert (status["boot_id"], status["infer_ms"]) == (0x0A0B0C0D, 42)
     assert status["detail"].startswith("2 detections on the NPU, frame ")
     json.dumps(status, allow_nan=False)  # the API and the topic serialise it as it is
+
+
+CAR = (2, 80, 0, 0, 30000, 30000)  # COCO id 2; the yard's id 2 is "wildlife"
+
+
+@pytest.mark.parametrize(
+    "flags, model_id, shown, listed, name",
+    [
+        (0x01, 0, None, None, None),  # today's detector says neither: the id, no name
+        (0x01 | 2 << 1, 0x32C4, "32c4", "coco", "car"),  # the COCO model
+        (0x01 | 1 << 1, 0x3BD2, "3bd2", "yard", "wildlife"),  # the yard model
+        (0x01 | 7 << 1, 0x1A2B, "1a2b", None, None),  # a list this host does not know
+        (0x01 | 3 << 1, 0x1A2B, "1a2b", None, None),  # a code of a later detector
+    ],
+)
+async def test_a_box_is_named_only_from_the_list_its_datagram_says(
+    receiver, flags, model_id, shown, listed, name
+):
+    service, _ = receiver
+    await send(receiver, datagram(flags=flags, model_id=model_id, detections=(CAR,)))
+
+    status = service.status()
+    assert (status["model_id"], status["class_list"]) == (shown, listed)
+    assert [(d["class_id"], d["class"]) for d in status["detections"]] == [(2, name)]
+    assert status["delegate"] == "npu"
+
+
+async def test_the_alta_sender_and_this_receiver_agree(receiver):
+    """``alta_npu.stream`` packs what the receiver reads, unused COCO ids without a name."""
+    service, _ = receiver
+    boxes = [stream.WireDetection(i, 50, (0, 0, 10, 10)) for i in (2, 11, 89, 90)]
+    await send(
+        receiver,
+        stream.pack(
+            KEY,
+            boot_id=9,
+            seq=1,
+            frame_mono_ms=monotonic_ms(),
+            infer_ms=30,
+            npu=True,
+            detections=boxes,
+            name_list=stream.LIST_COCO,
+            model_id=0x32C4,
+        ),
+    )
+
+    names = [d["class"] for d in service.status()["detections"]]
+    assert names == ["car", None, "toothbrush", None]
 
 
 async def test_flag_bit0_clear_is_the_cpu(receiver):
@@ -299,6 +349,8 @@ async def test_the_defaults_are_the_cable_addresses():
         "online": False,
         "delegate": None,
         "age_ms": None,
+        "model_id": None,
+        "class_list": None,
         "detections": [],
         "accepted": 0,
         "rejected": 0,
@@ -333,7 +385,12 @@ async def test_the_detections_topic_carries_the_alta_npu_entry_at_5_hz(receiver,
     after = time.monotonic()
     assert len(sent()) == 1 and sent()[0]["topic"] == "telemetry.detections"
     data = sent()[0]["data"]
-    assert data.keys() == service.status().keys() and data["id"] == "alta_npu"
+    # The Alta NPU's entry, plus the Thor's stereo layer and the Alta's cut line under their
+    # own keys (5 Hz too).
+    assert data.keys() == service.status().keys() | {"thor_stereo", "alta_cutline"}
+    assert data["alta_cutline"]["id"] == "alta_cutline"
+    assert data["id"] == "alta_npu"
+    assert data["thor_stereo"] == get_thor_stereo_service().status()
     assert data["online"] is True and data["detections"][0]["class_id"] == 0
     # The next one is due one period (5 Hz) after this one, whatever the callers' cadence.
     assert DETECTIONS_TOPIC_PERIOD_S == 0.2

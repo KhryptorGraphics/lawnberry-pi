@@ -21,6 +21,15 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   `THOR_UPLOAD_ENABLED=1`; point `THOR_BASE_URL` at Thor's receiver
   (`http://<thor-host>:15454`). See `.env.example` and
   `backend/src/services/thor_uploader.py`.
+- **What a recording holds.** The start button of the Ops page records up to 10 frames a second, as fast as
+  the disk takes them, one file in `data/recordings`. Each frame has position, IMU, front ranges and
+  battery as the backend last read them (not older than 1 s), both cameras, and under `command` what
+  the tractor service last commanded: `left`, `right`, `throttle`, `blade`, `source` (the names of a
+  capture's `commands.jsonl`), `authorized` and `age_s`. A value that was not there is null, never 0,
+  and the session's `missing` says what and in how many frames. `action` (`steering`, `throttle`) is
+  null: nothing turns the two levers into it yet, so `train_vla.py` skips such frames and says how
+  many. Pictures need `msgpack` and `msgpack-numpy`; without them the file is JSON, has no pictures and
+  is not uploaded.
 - **Location features (runtime).** `backend/src/nav/location_features.py` turns
   RTK GPS into an 8-d local-ENU feature vector (position east/north relative to
   the yard datum, heading sin/cos, speed, RTK fix/HDOP/satellite confidence) and
@@ -66,9 +75,9 @@ with the Hailo DFC on the Pi, then deploy.
 
 ## Yard-datum contract (required for location features to work)
 
-Training and runtime must share one local coordinate frame. Set the Pi's
-home/dock (geofence origin) and copy that latitude/longitude into the Thor
-training config `config/training.yaml: data.yard_datum`. If they differ, the
+Training and runtime must share one local coordinate frame. Set Home on the
+Maps page and copy its latitude/longitude into the Thor training config
+`config/training.yaml: data.yard_datum`. If they differ, the
 model sees positions from a different distribution than it trained on.
 
 ## Prerequisites before autonomy

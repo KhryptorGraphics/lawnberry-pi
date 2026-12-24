@@ -5,7 +5,9 @@
 
 ``release`` frees /dev/hailo0 (e.g. for ``eval_detector.py --backend hef``);
 ``reload`` re-reads the ``detector.hef`` symlink and its sidecar spec without a
-service restart. Exits 0 on success, 1 on error or timeout.
+service restart, with the decoder the service started with: after a code update restart
+``lawnberry-camera`` instead. Exits 0 on success, 1 on error or timeout and when a ``reload``
+leaves no detector running (``error`` in the output says why).
 """
 
 from __future__ import annotations
@@ -73,7 +75,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(render(a.cmd, resp), indent=2))
-    return 0 if resp.get("status") == "success" else 1
+    if resp.get("status") != "success":
+        return 1
+    # The service answers "success" once it has tried, also when the new model was refused.
+    return 0 if a.cmd != "reload" or (resp.get("data") or {}).get("state") == "active" else 1
 
 
 if __name__ == "__main__":

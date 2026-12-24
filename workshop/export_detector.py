@@ -4,15 +4,23 @@ Run from the repo root with the workshop env ($LB/env/bin/python):
 
     python -m workshop.export_detector onnx --tag smoke [--device cpu]
     python -m workshop.export_detector check --onnx best.onnx
+    python -m workshop.export_detector net --onnx best.onnx          # yolo26s, yolo26m, ...
     python -m workshop.export_detector spec --names-from best.onnx --hef x.hef --tag T \
         [--calib DIR] --out x.json
+    python -m workshop.export_detector spec --names-from best.onnx --tag T --out best.json
+    python -m workshop.export_detector class-limits --sidecar x.json --limits LIMITS.json
     python -m workshop.export_detector reference --weights yolo26s.pt --image bus.jpg \
         [--conf 0.5] --out ref.json
+    python -m workshop.export_detector tflite --tag yard1 [--imgsz 640]
 
 The Hailo model zoo v2.19.1 ``yolo26`` config parses the ONNX up to the six
 ``one2one`` head convolutions, which exist only in an ``end2end=True`` export.
 The sidecar spec (schema ``lawnberry-detector/1``) is what
-``backend/src/drivers/ai/yolo26.py`` loads next to the HEF on the Pi.
+``backend/src/drivers/ai/yolo26.py`` loads next to the HEF on the Pi. Without ``--hef`` it is
+the sidecar of the ONNX itself (``onnx_sha256``), which the Thor's detector runs.
+``class-limits`` gives single classes their own confidence limit in it, from the file that
+``scripts/eval_detector.py --class-limits`` wrote while scoring that HEF (schema
+``lawnberry-detector/3``).
 """
 
 from __future__ import annotations
@@ -22,6 +30,8 @@ import ast
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +72,22 @@ def check_end_nodes(onnx_path: Path) -> None:
         raise SystemExit(f"missing yolo26 end nodes: {', '.join(missing)}")
 
 
+def zoo_network(onnx_path: Path) -> str:
+    """The model zoo network of an export (``yolo26s``, ``yolo26m``, ...), from its metadata.
+
+    The size decides which layers the zoo's model script puts in 16 bits, and nothing else says
+    it: the trainer names every run directory ``yolo26s_<tag>``, whatever size it trained.
+    """
+    import onnx
+
+    props = onnx.load(str(onnx_path), load_external_data=False).metadata_props
+    description = next((p.value for p in props if p.key == "description"), "")
+    found = re.search(r"\bYOLO(26[nsmlx])\b", description, re.IGNORECASE)
+    if not found:
+        raise SystemExit(f"{onnx_path}: its metadata names no YOLO26 size: {description!r}")
+    return f"yolo{found[1].lower()}"
+
+
 def export_hailo_onnx(best_pt: Path, device: str) -> Path:
     """Export ``best_pt`` as an end2end ONNX the zoo yolo26 parser accepts."""
     import onnx
@@ -100,9 +126,16 @@ def class_names_from(path: Path) -> list[str]:
 
 
 def build_spec(
-    names_from: Path, hef: Path, tag: str, calib: Path | None, model_script: str | None = None
+    names_from: Path,
+    hef: Path | None,
+    tag: str,
+    calib: Path | None,
+    model_script: str | None = None,
 ) -> dict:
-    return {
+    """The sidecar of ``hef``, or without one of the ONNX ``names_from`` itself."""
+    if hef is None and names_from.suffix != ".onnx":
+        raise SystemExit("without --hef the sidecar is the ONNX's: --names-from must be an .onnx")
+    spec = {
         "schema": SPEC_SCHEMA,
         "arch": "yolo26",
         "input_size": 640,
@@ -110,15 +143,44 @@ def build_spec(
         "conf_threshold": 0.25,
         "max_det": 100,
         "tag": tag,
-        "hef_sha256": sha256_of(hef),
-        "names_source": str(names_from),
-        "names_source_sha256": sha256_of(names_from),
-        "dfc_version": DFC_VERSION,
-        "model_zoo_version": MODEL_ZOO_VERSION,
-        "calibration_dir": str(calib) if calib else None,
-        "model_script": model_script,
-        "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
+    if hef is None:
+        spec["onnx_sha256"] = sha256_of(names_from)
+    else:
+        spec |= {
+            "hef_sha256": sha256_of(hef),
+            "names_source": str(names_from),
+            "names_source_sha256": sha256_of(names_from),
+            "dfc_version": DFC_VERSION,
+            "model_zoo_version": MODEL_ZOO_VERSION,
+            "calibration_dir": str(calib) if calib else None,
+            "model_script": model_script,
+        }
+    spec["created_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
+    return spec
+
+
+def add_class_limits(sidecar: dict, limits: dict) -> dict:
+    """``sidecar`` with the per-class confidence limits of ``limits`` (a ``--class-limits`` file
+    of ``eval_detector.py``), refused unless they were measured on the sidecar's HEF, with the
+    confidence correction the sidecar gives it."""
+    from backend.src.drivers.ai.yolo26 import SPEC_SCHEMA_CLASS_CONF, check_class_conf
+
+    table = limits.get("class_conf_thresholds")
+    if not table:
+        raise SystemExit("the limits file holds no class limit")
+    if not sidecar.get("hef_sha256") or limits.get("model_sha256") != sidecar["hef_sha256"]:
+        raise SystemExit("the limits were not measured on this sidecar's HEF")
+    if limits.get("logit_offset") != sidecar.get("logit_offset", 0.0):
+        raise SystemExit(
+            f"the limits were measured with logit_offset {limits.get('logit_offset')}, the "
+            f"sidecar has {sidecar.get('logit_offset', 0.0)}: score again with the sidecar"
+        )
+    try:
+        table = check_class_conf(table, sidecar.get("class_names", []))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    return {**sidecar, "schema": SPEC_SCHEMA_CLASS_CONF, "class_conf_thresholds": table}
 
 
 def reference_detections(weights: Path, image: Path, conf: float) -> list[dict]:
@@ -142,16 +204,128 @@ def reference_detections(weights: Path, image: Path, conf: float) -> list[dict]:
     return dets
 
 
+#: The six head tensors, named by the two convolutions a YOLO26 export ends at.
+TFLITE_HEAD_MARKERS = ("one2one_cv2", "one2one_cv3")
+
+
+def missing_tflite_heads(details: list[dict], input_size: int = 640) -> list[str]:
+    """Which of the six head tensors a TFLite export is missing (empty when complete).
+
+    The check is geometric, not by name: ``group_outputs`` proves that the interpreter exposes
+    three ``(H, W, 4)`` box tensors and three ``(H, W, nc)`` class tensors at strides 8, 16 and
+    32, which is what the shared decoder needs. Exporter names vary (``one2one_cv2_0``,
+    ``StatefulPartitionedCall:1``), so a name is required only to carry ``one2one`` - the
+    marker that says this is the head and not some other six-output model.
+    """
+    from yard_perception.yolo26 import ModelError, group_outputs
+
+    try:
+        group_outputs(details, input_size=input_size)
+    except ModelError as exc:
+        return [str(exc)]
+    named = [str(detail.get("name") or "") for detail in details]
+    if not any(marker in name for name in named for marker in TFLITE_HEAD_MARKERS):
+        return [f"no output name carries one of {', '.join(TFLITE_HEAD_MARKERS)}: {named}"]
+    return []
+
+
+def tflite_details(path: Path) -> list[dict]:
+    """``[{"name", "shape"}]`` of a ``.tflite`` model's outputs (TensorFlow, lazily imported)."""
+    import tensorflow as tf
+
+    interpreter = tf.lite.Interpreter(model_path=str(path))
+    return [
+        {"name": detail["name"], "shape": list(detail["shape"])}
+        for detail in interpreter.get_output_details()
+    ]
+
+
+def export_tflite(best_pt: Path, run_dir: Path, imgsz: int) -> Path:
+    """Export a run to TFLite and prove it carries the six head tensors.
+
+    Ultralytics' own ``format="tflite"`` is tried first; ``onnx2tf`` is the fallback, because
+    whether either preserves the ``one2one`` head is a property of the exporter version, not
+    something to assume. Nothing is written when both fail.
+    """
+    produced: list[Path] = []
+    failures: list[str] = []
+    try:
+        # Imported here, not above: a host without Ultralytics must still reach the onnx2tf
+        # fallback, which needs only the ONNX file. The import is the first thing that can
+        # fail, so it belongs inside the arm the fallback exists for.
+        from ultralytics import YOLO
+
+        exported = Path(YOLO(str(best_pt)).export(format="tflite", imgsz=imgsz, int8=False))
+        produced.append(exported)
+        missing = missing_tflite_heads(tflite_details(exported), imgsz)
+        if not missing:
+            return exported
+        failures.append(f"ultralytics tflite: {missing[0]}")
+    except Exception as exc:  # noqa: BLE001 - the fallback exists for exactly this
+        failures.append(f"ultralytics tflite: {type(exc).__name__}: {exc}")
+
+    onnx_path = run_dir / "best.onnx"
+    if not onnx_path.exists():
+        onnx_path = export_hailo_onnx(best_pt, "cpu")
+    target = run_dir / "tflite"
+    try:
+        subprocess.run(
+            ["onnx2tf", "-i", str(onnx_path), "-o", str(target)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        candidates = sorted(target.rglob("*float32.tflite")) or sorted(target.rglob("*.tflite"))
+        if not candidates:
+            failures.append(f"onnx2tf: no .tflite under {target}")
+        else:
+            produced.append(candidates[0])
+            missing = missing_tflite_heads(tflite_details(candidates[0]), imgsz)
+            if not missing:
+                return candidates[0]
+            failures.append(f"onnx2tf: {missing[0]}")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        failures.append(f"onnx2tf: {exc}")
+
+    raise SystemExit(
+        "no export carried the six YOLO26 head tensors:\n  "
+        + "\n  ".join(failures)
+        + f"\nmodels written (not usable by yard_perception): {[str(p) for p in produced]}"
+    )
+
+
+def cmd_tflite(a) -> int:
+    run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
+    best = run_dir / "weights" / "best.pt"
+    _require_weights(best)
+
+
 def _write_json(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
 
 
+def _require_weights(best: Path) -> None:
+    """Fail with a usable message when the weights are not where ``$LB`` points.
+
+    An unmounted data root makes ``exists()`` itself raise ``OSError: [Errno 19] No device``,
+    which is otherwise a traceback from inside pathlib.
+    """
+    try:
+        present = best.exists()
+    except OSError as exc:
+        raise SystemExit(
+            f"cannot read {best.parent} ({exc}). $LB defaults to ~/nvme2/lawnberrypiserver, "
+            "which is not mounted on every host: set LB to the checkout that holds data/models."
+        ) from exc
+    if not present:
+        raise SystemExit(f"no weights: {best}")
+
+
 def cmd_onnx(a) -> int:
     run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
     best = run_dir / "weights" / "best.pt"
-    if not best.exists():
-        raise SystemExit(f"no weights: {best}")
+    _require_weights(best)
     onnx_path = export_hailo_onnx(best, a.device)
     manifest_path = run_dir / "run_manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
@@ -170,11 +344,28 @@ def cmd_check(a) -> int:
     return 0
 
 
+def cmd_net(a) -> int:
+    print(zoo_network(Path(a.onnx)))
+    return 0
+
+
 def cmd_spec(a) -> int:
     calib = Path(a.calib) if a.calib else None
-    spec = build_spec(Path(a.names_from), Path(a.hef), a.tag, calib, a.model_script)
+    hef = Path(a.hef) if a.hef else None
+    spec = build_spec(Path(a.names_from), hef, a.tag, calib, a.model_script)
     _write_json(Path(a.out), spec)
     print(f"spec ({len(spec['class_names'])} classes, tag {a.tag}): {a.out}")
+    return 0
+
+
+def cmd_class_limits(a) -> int:
+    path = Path(a.sidecar)
+    spec = add_class_limits(
+        json.loads(path.read_text(encoding="utf-8")),
+        json.loads(Path(a.limits).read_text(encoding="utf-8")),
+    )
+    _write_json(path, spec)
+    print(f"{len(spec['class_conf_thresholds'])} class limits in {path}")
     return 0
 
 
@@ -198,14 +389,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--onnx", required=True)
     p.set_defaults(fn=cmd_check)
 
-    p = sub.add_parser("spec", help="write the HEF sidecar spec")
+    p = sub.add_parser("net", help="print the model zoo network of an export (yolo26s, yolo26m)")
+    p.add_argument("--onnx", required=True)
+    p.set_defaults(fn=cmd_net)
+
+    p = sub.add_parser("spec", help="write the sidecar spec of a HEF, or of an ONNX")
     p.add_argument("--names-from", required=True)
-    p.add_argument("--hef", required=True)
+    p.add_argument("--hef", help="without it: the sidecar of the --names-from ONNX")
     p.add_argument("--tag", required=True)
     p.add_argument("--calib")
     p.add_argument("--model-script", help="alls used for the compile (zoo default or derived)")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_spec)
+
+    p = sub.add_parser("class-limits", help="put measured per-class limits into a sidecar")
+    p.add_argument("--sidecar", required=True)
+    p.add_argument("--limits", required=True, help="eval_detector.py --class-limits output")
+    p.set_defaults(fn=cmd_class_limits)
 
     p = sub.add_parser("reference", help="CPU reference detections for one image")
     p.add_argument("--weights", required=True)
@@ -213,6 +413,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--conf", type=float, default=0.5)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_reference)
+
+    p = sub.add_parser("tflite", help="export the six head tensors for the Alta and the Thor")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--imgsz", type=int, default=640)
+    p.set_defaults(fn=cmd_tflite)
 
     a = ap.parse_args(argv)
     return a.fn(a)

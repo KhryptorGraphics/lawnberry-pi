@@ -24,8 +24,9 @@ logger = logging.getLogger(__name__)
 _event_handler: callable | None = None
 
 # Interlocks that mean "stop the machine": firing one latches the shared E-stop.
-# LOW_BATTERY and HIGH_TEMPERATURE are advisory (no production caller raises them
-# and neither is a reason to drop the levers mid-pass); they are recorded only.
+# LOW_BATTERY and HIGH_TEMPERATURE (raised by live_triggers.py) do not: while one is active
+# nothing may start to drive by itself, and whatever does is ended by the guard all drive loops
+# share (services/navigation_guards.py). A person can still drive the mower away by hand.
 STOP_CLASS_INTERLOCKS = frozenset(
     {
         InterlockType.TILT_DETECTED,

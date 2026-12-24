@@ -23,11 +23,11 @@ async def test_dashboard_metrics_endpoint_shape():
         for key in ("battery", "coverage", "safety", "uptime"):
             assert key in data
 
-        # Battery
+        # Battery: null for what was not read
         bat = data["battery"]
-        assert isinstance(bat.get("percentage", 0.0), (int, float))
-        assert isinstance(bat.get("voltage", 0.0), (int, float))
-        assert isinstance(bat.get("current", 0.0), (int, float))
+        assert isinstance(bat["percentage"], (int, float, type(None)))
+        assert isinstance(bat["voltage"], (int, float, type(None)))
+        assert isinstance(bat["current"], (int, float, type(None)))
         assert bat.get("health") in {"healthy", "warning", "critical", "unknown"}
 
         # Coverage

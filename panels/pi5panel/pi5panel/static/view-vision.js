@@ -6,7 +6,7 @@
 
 import { actionButton, api } from "./api.js";
 import { empty, h, int, liveAge, meter, notice, num, panel, readout, readouts, setIfChanged, status, svg, table } from "./dom.js";
-import { npuLabel } from "./labels.js";
+import { npuLabel, npuModel } from "./labels.js";
 import { ageTag, sectionNotice, viewShell } from "./view.js";
 
 const FRAME_EVERY_MS = 2000;
@@ -42,7 +42,7 @@ function hailoBoxes(entry) {
 function npuBoxes(entry, width, height) {
   return (entry.detections || [])
     .filter((d) => Array.isArray(d.box) && d.box.length === 4)
-    .map((d) => ({ x: d.box[1] * width, y: d.box[0] * height, w: (d.box[3] - d.box[1]) * width, h: (d.box[2] - d.box[0]) * height, label: npuLabel(d.class_id), confidence: `${d.score} %` }));
+    .map((d) => ({ x: d.box[1] * width, y: d.box[0] * height, w: (d.box[3] - d.box[1]) * width, h: (d.box[2] - d.box[0]) * height, label: npuLabel(d), confidence: `${d.score} %` }));
 }
 
 function detectorCard(entry, title, where) {
@@ -57,9 +57,10 @@ function detectorCard(entry, title, where) {
       : readout("Newest set", entry.age_ms === null || entry.age_ms === undefined ? "none yet" : `${int(entry.age_ms)}`, entry.age_ms === null || entry.age_ms === undefined ? null : "ms old"),
     readout("Objects", String((entry.detections || []).length)),
   ];
+  if (entry.id === "alta_npu") items.push(readout("Model", npuModel(entry)));
   if (entry.id === "alta_npu") items.push(readout("Datagrams", `${int(entry.accepted)} accepted`, null, entry.rejected ? `${int(entry.rejected)} rejected${entry.last_rejection ? `: ${entry.last_rejection}` : ""}` : null));
   const message = entry.error || entry.detections_error || entry.detail;
-  const rows = entry.id === "hailo" ? entry.detections || [] : (entry.detections || []).map((d) => ({ class: npuLabel(d.class_id), confidence: d.score / 100, bbox: null }));
+  const rows = entry.id === "hailo" ? entry.detections || [] : (entry.detections || []).map((d) => ({ class: npuLabel(d), confidence: d.score / 100, bbox: null }));
   return panel(
     title,
     where,

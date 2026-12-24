@@ -30,9 +30,17 @@ def _sim_pair(frame_id: int = 1, age_s: float = 0.0) -> StereoFrame:
     return pair
 
 
+def _hold(service: CameraStreamService, pair: StereoFrame | None) -> None:
+    """``pair`` as the feed holds it: with its capture time on the monotonic clock."""
+    service._stereo_frame = pair
+    if pair is not None:
+        age_ms = int(max(0.0, time.time() - pair.timestamp) * 1000)
+        service._stereo_captured_ms = time.monotonic_ns() // 1_000_000 - age_ms
+
+
 def _service(pair: StereoFrame | None = None, state: str = "active") -> CameraStreamService:
     service = CameraStreamService(sim_mode=True)
-    service._stereo_frame = pair
+    _hold(service, pair)
     service._stereo_state = state
     return service
 
@@ -93,7 +101,7 @@ async def test_a_new_pair_inside_the_period_gets_the_map_already_made(monkeypatc
     pytest.importorskip("cv2")
     service = _service(_sim_pair(frame_id=1))
     first = await service._get_stereo_depth(None)
-    service._stereo_frame = _sim_pair(frame_id=2)  # the camera moved on at once
+    _hold(service, _sim_pair(frame_id=2))  # the camera moved on at once
     second = await service._get_stereo_depth(None)
     assert second["data"]["frame_id"] == first["data"]["frame_id"]
     assert service._depth_sequence == 1
@@ -116,7 +124,7 @@ async def test_a_camera_that_restarts_its_frame_counter_is_not_mistaken_for_the_
     service = _service(_sim_pair(frame_id=1))
     await service._get_stereo_depth(None)
     await asyncio.sleep(0.01)
-    service._stereo_frame = _sim_pair(frame_id=1)  # same id, a later capture
+    _hold(service, _sim_pair(frame_id=1))  # same id, a later capture
     again = await service._get_stereo_depth(None)
     assert again["data"]["frame_id"] == "depth_000002"
 
@@ -173,6 +181,17 @@ async def test_a_dead_camera_does_not_serve_depth_from_its_last_pair():
     service._stereo_error = "no frame from the stereo camera in 15 reads"
     answer = await service._get_stereo_depth(None)
     assert answer["status"] == "error" and "no frame from the stereo camera" in answer["error"]
+    assert service._depth_sequence == 0
+
+
+@pytest.mark.asyncio
+async def test_depth_is_aged_by_the_capture_clock_not_the_wall_clock():
+    """A stepped wall clock (NTP after boot) must not make a frozen pair look live."""
+    pytest.importorskip("cv2")
+    service = _service(_sim_pair())  # the wall clock says it was captured just now
+    service._stereo_captured_ms -= 30_000  # the monotonic clock: 30 s ago
+    answer = await service._get_stereo_depth(None)
+    assert answer["status"] == "error" and "30.0 s old" in answer["error"]
     assert service._depth_sequence == 0
 
 

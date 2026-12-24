@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _tractor_fakes import alta_heard
 from pydantic import ValidationError
 
 from backend.src.core.secrets_manager import SecretsManager
@@ -138,7 +139,9 @@ async def test_the_critical_log_line_and_the_recorded_error_never_hold_the_key(
     (tmp_path / CONFIG_FILE).write_text(f"enabled: true\nthor_host: 127.0.0.1\nkey: {secret}\n")
     monkeypatch.setenv("LAWNBERRY_CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(
-        tractor_module, "_tractor_service", TractorControlService(config={"enabled": True})
+        tractor_module,
+        "_tractor_service",
+        alta_heard(TractorControlService(config={"enabled": True})),
     )
     app = SimpleNamespace(state=SimpleNamespace(tractor_safety=None))
     with caplog.at_level(logging.NOTSET):
@@ -231,7 +234,7 @@ async def test_a_refused_key_is_never_repeated_by_any_step_of_the_start(
     monkeypatch.setenv("SIM_MODE", "0")
     monkeypatch.setenv("LAWN_SECRETS_PATH", str(tmp_path / "secrets.json"))
     monkeypatch.setenv("THOR_LINK_KEY", text)
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     steps = [
         lambda: parse_key(text),
         lambda: resolve_link_key(SecretsManager(str(tmp_path / "s.json"))),

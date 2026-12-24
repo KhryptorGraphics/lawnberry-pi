@@ -3,14 +3,18 @@
 import json
 
 from workshop.autolabel import prompt_lookup, to_yolo
-from workshop.classes import CLASSES, HARD_STOP, NAMES
+from workshop.classes import HARD_STOP, NAMES
 from workshop.review import release_check
 
 
 def test_hard_stop_classes_first_and_unique():
-    assert NAMES[:3] == ["person", "pet", "wildlife"] == HARD_STOP
+    assert NAMES[:3] == ["person", "pet", "wildlife"]
+    assert HARD_STOP[:3] == ["person", "pet", "wildlife"]
     assert len(set(NAMES)) == len(NAMES)
-    assert CLASSES[-1].name == "unknown_obstacle"
+    # `unknown_obstacle` is the catch-all and its id is frozen at 23: the class list is
+    # append-only, so a class added later sits AFTER it and must never be inserted before.
+    assert NAMES[23] == "unknown_obstacle"
+    assert NAMES[24:26] == ["trash", "stump"]
 
 
 def test_every_prompt_phrase_maps_to_its_class():

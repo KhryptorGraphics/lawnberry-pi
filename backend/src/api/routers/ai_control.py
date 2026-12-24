@@ -20,15 +20,20 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ...core.off_loop import bulk
 from ...services.ai_inference_service import (
     AIInferenceService,
     get_ai_inference_service,
 )
+from ...services.cutline_service import get_cutline_service
 from ...services.hailo_detections import hailo_detector_entry
 from ...services.peer_detector_service import get_peer_detector_service
+from ...services.thor_stereo_service import get_thor_stereo_service
+from ...services.vision_obstacle_guard import get_vision_obstacle_guard
 from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
@@ -127,7 +132,7 @@ class HealthResponse(BaseModel):
 
 async def get_service() -> AIInferenceService:
     """Get the AI inference service instance."""
-    service = get_ai_inference_service()
+    service = await bulk.run(get_ai_inference_service)  # the first call reads the configuration
     if not service.initialized:
         await service.initialize()
         await service.start()
@@ -342,14 +347,71 @@ async def reset_metrics(
 
 @router.get("/detectors")
 async def get_detectors() -> dict[str, Any]:
-    """Every object detector and what it reports now. Advisory: nothing here gates motion.
+    """Every object detector and what it reports now. Advisory, with one exception.
 
     ``hailo`` is the camera service's detector on the Pi's Hailo and the boxes it found in the
     newest frame it analysed (services/hailo_detections.py); ``alta_npu`` the Alta's NPU detector,
-    from its datagrams over the controller link (services/peer_detector_service.py). Each entry
-    says when it is offline and why.
+    from its datagrams over the controller link (services/peer_detector_service.py); and
+    ``thor_stereo`` the Thor's stereo depth layer, whose results arrive signed over the Alta's
+    relay (services/thor_stereo_service.py). Each entry says when it is offline and why.
+
+    ``thor_stereo`` carries one more block: ``guard``, the navigation-level vision guard's last
+    verdict. That is the only detector here that can act on the mower -- it may slow or hold an
+    autonomous run -- and it still cannot stop it: the ToF obstacle guard and the E-stop do.
     """
-    return {"detectors": [await hailo_detector_entry(), get_peer_detector_service().status()]}
+    thor = get_thor_stereo_service().status()
+    vision_guard = get_vision_obstacle_guard()
+    thor["guard"] = None if vision_guard is None else vision_guard.status()
+    return {
+        "detectors": [
+            await hailo_detector_entry(),
+            get_peer_detector_service().status(),
+            thor,
+        ]
+    }
+
+
+@router.get("/cutline")
+async def get_cutline() -> dict[str, Any]:
+    """The Alta's cut-line segmentation and the boundary fitted to it. ADVISORY ONLY.
+
+    ``services/cutline_service.py``: the newest grid of cut / uncut / not-grass cells from the
+    Alta's NPU (``cells``, one hex digit per cell: ``level << 2 | code``), the line between cut
+    and uncut grass in fractions of the camera frame (``boundary``) and, once the camera is
+    calibrated and its mount measured (``config/cutline.yaml``), on the ground (``ground``).
+    Nothing that moves the mower reads it.
+    """
+    return get_cutline_service().status()
+
+
+async def _read_capped(request: Request, limit: int) -> bytes:
+    """At most ``limit`` bytes of the body: one byte over proves the sender's body is too big."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        chunks.append(chunk)
+        total += len(chunk)
+        if total >= limit:
+            break
+    return b"".join(chunks)[:limit]
+
+
+@router.post("/thor/stereo")
+async def thor_stereo_result(request: Request) -> JSONResponse:
+    """The Thor's stereo result for one frame (protocol v1), posted by the Alta's relay.
+
+    The relay signs the exact body with the controller link key; this route hands the bytes to
+    ``ThorStereoService.ingest``, which checks the source address, the signature, the schema,
+    the frame's age and the session's sequence, and answers 202 when it took the result. 503
+    when no key is configured (the Pi cannot verify anything), 401 for a wrong source or tag,
+    413 over the body limit, 422 for a body that is not a result, 409 for a stale, future or
+    replayed one.
+    """
+    service = get_thor_stereo_service()
+    body = await _read_capped(request, service.max_body_bytes + 1)
+    source = request.client.host if request.client else ""
+    status, payload = service.ingest(body, request.headers.get("X-Link-Signature", ""), source)
+    return JSONResponse(payload, status_code=status)
 
 
 @router.get("/health", response_model=HealthResponse)

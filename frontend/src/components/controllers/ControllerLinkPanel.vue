@@ -96,7 +96,7 @@
     </section>
 
     <section class="t-sub" aria-labelledby="failover-title">
-      <h3 id="failover-title" class="t-sub__title">Failover state (observe only)</h3>
+      <h3 id="failover-title" class="t-sub__title">Failover state ({{ acts ? 'stops the mower' : 'stops nothing now' }})</h3>
       <ol class="steps" aria-label="Failover states">
         <li
           v-for="step in STEPS"
@@ -147,8 +147,14 @@
           {{ rearming ? 'Clearing…' : 'Re-arm: clear fault…' }}
         </button>
         <p id="rearm-note" class="t-muted t-small t-text">
-          Re-arm clears the fault shown here and nothing on the mower: the software does not yet act on a lost
-          peer, so no output changes. Each controller holds its own latch; this clears the one on this backend,
+          <template v-if="acts">
+            Re-arm lets the mower be authorised again. It moves nothing by itself: authorise on the Manual Control
+            page afterwards.
+          </template>
+          <template v-else>
+            Re-arm clears the fault shown here. Nothing on the mower changes. {{ whyNot }}
+          </template>
+          Each controller holds its own latch; this clears the one on this backend,
           so clear the other one on its own. The backend refuses while the peer is lost or cannot hear this
           controller<template v-if="status.peer.status !== 'ok'"> (the peer is {{ peer.text.toLowerCase() }} now)</template>.
         </p>
@@ -176,14 +182,24 @@
     <section class="t-sub" aria-labelledby="authority-title">
       <h3 id="authority-title" class="t-sub__title">What this page does and does not do</h3>
       <div class="t-alert" data-tone="signal" data-testid="authority-note">
-        <p class="t-alert__lead">This page reports the link. The software does not yet act on a lost peer.</p>
-        <p class="t-text">
-          Authority is "{{ status.authority }}": on peer loss nothing is stopped, switched or driven, and the
-          backend's action taken is "{{ status.failover.action_taken }}".
-        </p>
+        <template v-if="acts">
+          <p class="t-alert__lead">A lost peer stops the mower.</p>
+          <p class="t-text">
+            Authority is "{{ status.authority }}": on peer loss this controller revokes the authorisation, switches
+            the blade off, brings the levers to neutral and the throttle to idle, and refuses to authorise until the
+            peer is back and somebody re-arms. It cannot reach the other controller's outputs. Action taken now:
+            {{ actionWords }}.
+          </p>
+        </template>
+        <template v-else>
+          <p class="t-alert__lead">A lost peer stops nothing right now.</p>
+          <p class="t-text">
+            {{ whyNot }} Authority is "{{ status.authority }}", action taken "{{ status.failover.action_taken }}".
+          </p>
+        </template>
       </div>
       <p class="t-text">
-        <strong>Designed, not wired:</strong> when one controller is lost, the survivor revokes run, start, blade
+        <strong>The whole design, not all of it wired:</strong> when one controller is lost, the survivor revokes run, start, blade
         and movement permission and requests blade off and engine off on its own outputs. The backup never
         takes over driving.
       </p>
@@ -194,7 +210,7 @@
         </ul>
       </details>
       <details class="t-details">
-        <summary>What is needed before it can act ({{ status.failover.needed_to_act.length }} items)</summary>
+        <summary>What is needed before all of it works ({{ status.failover.needed_to_act.length }} items)</summary>
         <ul class="t-list">
           <li v-for="line in status.failover.needed_to_act" :key="line">{{ line }}</li>
         </ul>
@@ -246,6 +262,17 @@ const peer = computed(() => peerBadge(props.status.peer.status))
 const hb = computed(() => heartbeatBadge(props.status.heartbeat.state))
 const failover = computed(() => failoverBadge(props.status.failover.state))
 const latched = computed(() => props.status.failover.state === 'fault_latched')
+const acts = computed(() => props.status.authority === 'stop')
+// While it does not act, the backend names the reason first.
+const whyNot = computed(() => props.status.failover.needed_to_act[0] ?? '')
+const actionWords = computed(
+  () =>
+    ({
+      none: 'none',
+      stopped: 'the mower was stopped, every output confirmed',
+      stop_not_confirmed: 'stop commanded, NOT confirmed on every output',
+    })[props.status.failover.action_taken] ?? props.status.failover.action_taken
+)
 const panelTone = computed(() =>
   props.summary.tone === 'fault' ? 'fault' : props.summary.tone === 'warn' ? 'warn' : null
 )

@@ -176,8 +176,8 @@ position sets that side's speed/direction directly. Enabled via `config/tractor.
 serial RC-PWM transport is gone. `tractor_service.py`'s actuator logic is still being reworked from
 the superseded 7-actuator set to the 5-actuator
 (`left_lever`/`throttle`/`right_lever`/`starter`/`blade_pto`) set described here. The software-only
-peer heartbeat (Pi 5 and Libre Alta) is observe-only in the backend and absent on the Alta. Do not
-treat lever actuation as field-ready: every item in `docs/tractor-acceptance-criteria.md` is
+peer heartbeat runs on the Pi 5 and the Libre Alta. Losing the Alta stops the mower (owner ruling
+R36); the Alta commands no output and only reports. Do not treat lever actuation as field-ready: every item in `docs/tractor-acceptance-criteria.md` is
 unchecked and nothing has been tested on the mower.
 
 ---
@@ -191,7 +191,7 @@ unchecked and nothing has been tested on the mower.
 | **WiFi** | 802.11n/ac | ✅ Implemented | Primary connectivity |
 | **Ethernet** | Gigabit | ✅ Available | Backup/setup |
 | **Bluetooth** | 5.0 | ⚠️ Available | Maintenance only |
-| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; link API on a separate branch | The Pi 5 and the Alta are both stations of the Orange Pi 4 Pro access point (`orangepi4pro-halow0`); the Pi Zero access point is retired |
+| **Wi-Fi HaLow** | 802.11ah | ⚠️ Per controller; `GET /api/v2/halow/link` reports the Pi 5's | The Pi 5 is a station of the Orange Pi 4 Pro's access point, the Alta of the Pi Zero 2 W's with the Orange Pi as its fallback (`halow-topology.md`) |
 
 ### Internal Communication
 

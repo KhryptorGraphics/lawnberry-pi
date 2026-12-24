@@ -31,6 +31,7 @@ SMALL = [(39.9998, -83.0002), (39.9998, -82.9998), (40.0002, -82.9998), (40.0002
 
 class _State:
     engine_running = True
+    engine_voltage_v = None
     authorized = True
     moving = False
     blade_engaged = False
@@ -65,6 +66,9 @@ class _Tractor:
     async def emergency_stop(self, *_a, **_kw):
         self.emergency_stops += 1
         return {"status": "emergency_stop"}
+
+    def engine_evidence_age_s(self):
+        return None  # never judged: the real one is in test_mission_guards.py
 
     # The operator's attestation (R17) is the tractor's gate: test_tractor_attestation.py.
     def attestation_blocker(self, continue_use=None):
@@ -246,5 +250,6 @@ async def test_a_caller_leg_that_breaches_the_per_tick_fence_latches_the_estop(m
 
     tractor.on_apply = drift_out
     _wire(monkeypatch, tractor)
-    assert await nav.drive_caller_leg(_leg(), lambda: True) is None
+    ended = await nav.drive_caller_leg(_leg(), lambda: True)
+    assert ended is not None and "left its boundary" in ended
     assert estop_active() and tractor.emergency_stops >= 1 and len(tractor.applied) == 1

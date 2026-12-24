@@ -34,6 +34,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # unit file in this directory is in none of these lists, so a new unit is a conscious choice.
 INSTALL_UNITS=(
   lawnberry-database.service
+  lawnberry-outputs-guard.service
   lawnberry-backend.service
   lawnberry-health.service
   lawnberry-frontend.service
@@ -69,11 +70,17 @@ INSTALL_UNITS=(
 #    (hardware/halow/): other boards, other installers (panels/netpanel, hardware/halow/alta-pi).
 #  - lawnberry-imu.service: runs on the Libre Alta, which owns the Sense HAT; the Pi reads the
 #    stream it sends over the direct Ethernet link (docs/imu-on-the-alta.md).
+#  - thor-stereo-sense.service: runs on the Thor, which computes the stereo depth; its installer is
+#    scripts/install_thor_stereo.sh (docs/stereo-thor-perception.md). The Alta's stereo relay
+#    (systemd/alta-npu/stereo-relay.service) is in a subdirectory and installed by
+#    scripts/install_stereo_relay_alta.sh for the same reason.
 NOT_INSTALLED_UNITS=(
   halow-link-watch.service
   halow-link-watch.timer
   lawnberry-controller-agent.service
   lawnberry-imu.service
+  thor-stereo-sense.service
+  thor-dataset-receiver.service
 )
 # Scripts that root-run units execute, "<source in this repository>:<name under /usr/local/sbin>".
 # Each is copied there as root:root 0755 on every run (a re-run replaces the copy) and the unit
@@ -92,6 +99,7 @@ ROOT_SCRIPTS=(
 # Enabled at boot. Nothing is started here (see the note printed at the end).
 ENABLE_UNITS=(
   lawnberry-database.service
+  lawnberry-outputs-guard.service
   lawnberry-backend.service
   lawnberry-health.service
   lawnberry-frontend.service

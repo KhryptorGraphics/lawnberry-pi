@@ -14,6 +14,7 @@ import yaml
 
 from backend.src.nav.fence_limits import FenceLimits
 from backend.src.nav.heading_estimator import HeadingConfig
+from backend.src.nav.mower_outline import MowerOutline
 from backend.src.services.navigation_service import NavigationService
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -49,5 +50,6 @@ def test_the_shipped_limits_keep_the_blade_fence_and_ai_fixes(shipped):
     assert nav.blade_reengage_delay_s == 1.0
     assert nav.ai_no_prediction_stop_s == 2.0
     assert nav.fence == FenceLimits.load() == FenceLimits()
-    assert nav.fence.margin_at(0.4) == pytest.approx(0.9)
+    assert nav.fence.margin_at(0.4) == pytest.approx(nav.fence.reach_m + 0.9)
+    assert MowerOutline.load() == MowerOutline()
     assert nav.waypoint_tolerance == 0.2  # pivot turns stop on the spot

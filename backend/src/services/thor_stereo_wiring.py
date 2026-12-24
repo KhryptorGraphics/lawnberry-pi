@@ -1,0 +1,221 @@
+"""Start and stop the Thor stereo layer from the lifespan (``config/stereo.yaml``).
+
+Three things are read here and nowhere else: the file's ``result`` block (who may post, how big a
+body, how old a frame may be), ``guard`` (whether the navigation-level vision guard speaks at
+all) and ``mount`` (the camera on the mower, which the guard compares with the Thor's numbers and
+measures the distance from). The rest of ``config/stereo.yaml`` belongs to the Thor
+(``thor/stereo_sense``), which reads its own copy.
+
+No key, no results: ``LAWNBERRY_CONTROLLER_LINK_KEY`` is the same shared secret the controller
+link and the Alta NPU use, because the relay signs with it. A missing or malformed key installs
+a service that refuses every result (503) rather than one that accepts unauthenticated bytes;
+the vision guard then fails open and the ToF chain stays authoritative.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from ..core.secrets_manager import SecretsManager
+from .thor_stereo_service import (
+    DEFAULT_MAX_AGE_MS,
+    ThorStereoService,
+    set_thor_stereo_service,
+)
+
+logger = logging.getLogger(__name__)
+
+CONFIG_FILE = "stereo.yaml"
+KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
+CONFIG_DIR_ENV = "LAWNBERRY_CONFIG_DIR"
+
+
+class StereoMountConfig(BaseModel):
+    """The camera on the mower (``mount`` in ``config/stereo.yaml``), as the Pi holds it.
+
+    None is a number this Pi does not hold; the guard then gives no verdict. The Thor echoes the
+    numbers it used with every result, and they must be these.
+    """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    height_m: float | None = Field(None, ge=0.01, le=5.0)
+    pitch_down_deg: float | None = Field(None, ge=-89.0, le=89.0)
+    yaw_deg: float | None = Field(None, ge=-180.0, le=180.0)
+    forward_offset_m: float | None = Field(None, ge=-5.0, le=5.0)
+    right_offset_m: float | None = Field(None, ge=-5.0, le=5.0)
+    front_edge_m: float | None = Field(
+        None,
+        ge=0.1,
+        le=5.0,
+        description="The mower's foremost point ahead of the left lens; null until measured",
+    )
+
+
+class StereoGuardConfig(BaseModel):
+    """The navigation-level vision guard's policy (``guard`` in ``config/stereo.yaml``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(True, description="False: no vision verdict at all")
+    max_age_s: float = Field(0.5, gt=0, le=10.0, description="A newer result is required to act")
+    #: A cluster's cell fill, not a confidence: the Thor has already admitted it through
+    #: ``obstacles.min_cells``. The default admits every admitted cluster; raise it only to
+    #: ignore sparse clusters on purpose.
+    min_score: float = Field(
+        0.0, ge=0.0, le=1.0, description="Clusters below this fill are ignored"
+    )
+    apply_to_manual: bool = Field(
+        False, description="Also limit operator/teleop commands (default: autonomy only)"
+    )
+    #: Filled from the file's ``mount`` block, never written in ``guard``.
+    mount: StereoMountConfig = Field(default_factory=StereoMountConfig)
+
+
+class StereoResultConfig(BaseModel):
+    """Who may post a result, and how large or old one may be (``result`` in the file)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    peer: str = Field("10.73.56.2", min_length=1, description="The Alta's address on the cable")
+    max_body_bytes: int = Field(65536, ge=1024, le=1_048_576)
+    max_age_ms: int = Field(DEFAULT_MAX_AGE_MS, ge=100, le=60_000)
+
+
+class StereoConfig(BaseModel):
+    """What the Pi reads of ``config/stereo.yaml``; the ``mount`` block is ``guard.mount``."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    guard: StereoGuardConfig = Field(default_factory=StereoGuardConfig)
+    result: StereoResultConfig = Field(default_factory=StereoResultConfig)
+
+
+def stereo_config_path() -> Path:
+    """``$LAWNBERRY_CONFIG_DIR/stereo.yaml``, else ``./config/stereo.yaml``."""
+    directory = os.getenv(CONFIG_DIR_ENV) or os.path.join(os.getcwd(), "config")
+    return Path(directory) / CONFIG_FILE
+
+
+def load_stereo_config(path: str | Path | None = None) -> StereoConfig:
+    """The Pi's blocks of the file; the defaults when it is absent or unreadable.
+
+    A missing file is normal on a Pi that has not been updated yet, and the defaults are the
+    safe ones (guard on, the Alta's address, 2 s, no mount and so no verdict). A file that
+    exists but cannot be parsed is a loud error and still falls back, so a typo cannot keep the
+    mower from booting.
+    """
+    file = Path(path) if path is not None else stereo_config_path()
+    try:
+        raw = file.read_text(encoding="utf-8")
+    except OSError:
+        logger.info("Thor stereo: %s is absent; using the defaults", file)
+        return StereoConfig()
+    try:
+        data = yaml.safe_load(raw) or {}
+    except yaml.YAMLError as exc:
+        logger.error("Thor stereo: %s is not YAML (%s); using the defaults", file, exc)
+        return StereoConfig()
+    if not isinstance(data, dict):
+        logger.error("Thor stereo: %s must hold a mapping; using the defaults", file)
+        return StereoConfig()
+    try:
+        config = StereoConfig.model_validate(
+            {"guard": data.get("guard") or {}, "result": data.get("result") or {}}
+        )
+    except ValidationError as exc:
+        logger.error("Thor stereo: %s is not valid (%s); using the defaults", file, exc)
+        config = StereoConfig()
+    try:
+        config.guard.mount = StereoMountConfig.model_validate(data.get("mount") or {})
+    except ValidationError as exc:
+        logger.error("Thor stereo: the mount block of %s is not valid (%s)", file, exc)
+        config.guard.mount = StereoMountConfig()
+    return config
+
+
+def resolve_link_key(secrets_manager: SecretsManager | None = None) -> bytes | None:
+    """The 32-byte shared key, or None (logged) when it is absent or malformed."""
+    raw = os.getenv(KEY_ENV) or None
+    if not raw:
+        try:
+            manager = secrets_manager or SecretsManager()
+            raw = manager.get(KEY_ENV, default=None, purpose="thor_stereo")
+        except Exception:  # a secrets file that cannot be read is "no key", not a crash
+            logger.exception("Thor stereo: reading %s from the secrets store failed", KEY_ENV)
+            raw = None
+    if not raw:
+        return None
+    try:
+        key = bytes.fromhex(str(raw).strip())
+    except ValueError:
+        logger.error("Thor stereo: %s is not hex; results will be refused", KEY_ENV)
+        return None
+    if len(key) != 32:
+        logger.error(
+            "Thor stereo: %s decodes to %d bytes, not 32; results will be refused",
+            KEY_ENV,
+            len(key),
+        )
+        return None
+    return key
+
+
+def start_thor_stereo_for_app(app: Any) -> ThorStereoService:
+    """Install the process-wide service; never raises, so the lifespan carries on."""
+    config = load_stereo_config()
+    key = resolve_link_key()
+    service = ThorStereoService(
+        key,
+        config.result.peer,
+        max_age_ms=config.result.max_age_ms,
+        max_body_bytes=config.result.max_body_bytes,
+        # One knob for both readers: the guard ages a result by `guard.max_age_s` before it
+        # caps a speed, and `fresh()` ages the same grid by this. Two defaults would let a
+        # grid be fresh enough to range a box but too old to act on.
+        fresh_age_ms=int(config.guard.max_age_s * 1000),
+    )
+    set_thor_stereo_service(service)
+    app.state.thor_stereo = service
+    app.state.stereo_config = config
+    if key is None:
+        logger.warning(
+            "Thor stereo: no usable %s, so every result is refused; the vision guard fails open "
+            "and the ToF obstacle guard remains authoritative",
+            KEY_ENV,
+        )
+    else:
+        logger.info(
+            "Thor stereo: results accepted from %s (max age %d ms); vision guard %s",
+            config.result.peer,
+            config.result.max_age_ms,
+            "on" if config.guard.enabled else "off",
+        )
+    return service
+
+
+def stop_thor_stereo_for_app(app: Any) -> None:
+    """Drop the service (nothing to close: it holds no socket and no task)."""
+    set_thor_stereo_service(None)
+    app.state.thor_stereo = None
+
+
+__all__ = [
+    "CONFIG_FILE",
+    "KEY_ENV",
+    "StereoConfig",
+    "StereoGuardConfig",
+    "StereoMountConfig",
+    "StereoResultConfig",
+    "load_stereo_config",
+    "resolve_link_key",
+    "start_thor_stereo_for_app",
+    "stereo_config_path",
+    "stop_thor_stereo_for_app",
+]

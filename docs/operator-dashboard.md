@@ -110,7 +110,9 @@ Components: `components/tractor/{LeverSlider,StarterHold,InterlockList}.vue`,
   at once. "Spring to neutral on release" is on by default; Escape sends the focused lever to
   neutral. A refusal is shown beside the control that was refused.
 - **Blade confirm**. Engaging asks for confirmation that people, pets and obstacles are clear.
-  Disengaging never asks.
+  Disengaging never asks. A blade engaged here stays on only while this page is open, visible and
+  connected: about 2 s after its last sign of life the mower drops the blade, and the page says why.
+  It stays off until someone engages it again.
 - **Attest area clear** (owner ruling R17, under the blade button). The backend's operator
   attestation gate: blade-on and every autonomous start (a mission start or resume, the AI loop, a
   Thor plan run) are refused until the operator attests. The button fetches the sentence from
@@ -212,10 +214,13 @@ Reads `GET /api/v2/controllers` and the `telemetry.controllers` topic (5 Hz, R1)
 `GET /api/v2/power/channels`. Components: `components/controllers/*`, `stores/controllers.ts`,
 `stores/power.ts`, `utils/controllerView.ts`.
 
-- One card per controller, the heartbeat age, and the failover state, labelled "observe only".
+- One card per controller, the heartbeat age, and the failover state. The label says what a lost peer
+  does: "stops the mower" (owner ruling R36), or "stops nothing now" with the reason, for example
+  while the platform is not enabled.
 - Banners when the status cannot be read, has stopped updating, or is simulated.
 - **Re-arm** asks for confirmation and shows the backend's 409 reason when refused. It clears the
-  fault shown by this backend and changes nothing on the mower.
+  fault shown by this backend and moves nothing. When a lost peer stops the mower, the mower can be
+  authorised again only after it.
 - Panels for the steering source (servo multiplexer), the relays per controller, HaLow per
   controller and the INA3221 channels with the reading's age.
 
@@ -236,6 +241,11 @@ Missions live in the backend's memory; a backend restart clears them.
   continues at the saved waypoint with the blade off until the mower is back on it, and first
   checks the straight line from the mower's position to that waypoint against the saved zones.
 - A paused or failed mission shows the backend's reason when it sends one.
+- **Return to Home** (`components/mission/ReturnHomeCard.vue`, `POST /navigation/return`) asks
+  first, then drives to the Home saved on the Maps page with the blade off. The card shows the
+  leg, that Home is reached, or why it stopped, and has its own Stop. A refusal is shown in the
+  backend's words. Nothing else starts a return: a finished mission, a low battery or rain leave
+  the mower where it is.
 - A mission does not crank the engine.
 
 ## Teach (`/teach`)
@@ -284,12 +294,22 @@ drive.
   (`POST /api/v2/map/imagery/download`); it is then served from the mower at `/map-tiles`, with or
   without internet. Limits: one download at a time, about a 1.5 km square, 500 MB in total.
   The picture is a planning aid; the boundary of record is the one from the mower's RTK position.
+- **Boundary, exclusion and mowing zones.** Exclusion and mowing zones must lie inside the
+  boundary. When the mower refuses a save the editor shows why, takes the change back and keeps the
+  drawing to be corrected. When the map was changed on the mower meanwhile (a taught zone, another
+  browser) the editor loads the current map and asks to save again, so no zone is lost. The map
+  shown is the mower's; this browser's own copy is shown, and named as such, only while the mower
+  does not answer. A second lawn, for example a taught one, is drawn, kept on every save and can be
+  deleted, but only the first is edited here. The rules and answers are in
+  [`coverage-and-fence.md`](coverage-and-fence.md).
 - **Coverage plan preview.** On `/maps` and on `/mission-planner` (the same component,
   `components/map/CoveragePreviewPanel.vue`). Read only. Pattern and parameters come from
   `GET /api/v2/coverage/patterns`; `POST /api/v2/coverage/preview` plans the map saved on the
   backend (not unsaved edits) and the path is drawn dashed on the editor. It shows passes, length
-  and time for the passes only (moves between passes are shown separately), the area, and whether
-  the plan is what a mission would drive. It creates no mission and starts nothing.
+  and time for the passes only (moves between passes are shown separately), the area, how much of the
+  mowable area is mowed and what is left and why, and whether the plan is what a mission would
+  drive. It plans the whole yard, one lawn or one mowing zone, and refuses what a mission would be
+  refused for. It creates no mission and starts nothing.
 
 ## Planning (`/planning`)
 
@@ -313,7 +333,7 @@ missing backend or hardware capability, not a display fault.
 |---|---|---|
 | "HaLow link status is not available." | `/controllers`, HaLow panel | The HaLow link service did not start in this backend (see the backend log). The peer controller's link is never observable from this side, so its block always reads `unavailable`. |
 | "Controller link not configured", with the missing settings listed | `/controllers`; status bar Controllers item | `config/controllers.yaml` ships with role, addresses, transport and port unset, and the shared key comes from `LAWNBERRY_CONTROLLER_LINK_KEY`. No socket is opened until all are set. |
-| "The software does not yet act on a lost peer." | `/controllers`, failover section | The controller link is observe-only: on peer loss nothing is stopped, switched or driven. |
+| "A lost peer stops nothing right now." | `/controllers`, failover section | The mower platform is not enabled (`config/tractor.yaml` `enabled: false`, or something it needs is missing), so nothing is driven. The page gives the reason. With the platform enabled it reads "A lost peer stops the mower." |
 | Engine "running" is assumed | `/tractor`, machine card | There is no engine-run sensor. The mark is set by a starter hold of at least 0.5 s. |
 | Engine-kill output "Not wired": "Nothing can stop the engine from software" | `/tractor`, machine and starter cards; Dashboard engine card | There is no engine-kill output. |
 | "Tilt protection is not active" | `/tractor`, `/controllers`, `/telemetry` | Off simulation the BNO085 driver does not read the sensor and returns no reading, so the tilt cutoff cannot trip. The interlock row reads inactive. |

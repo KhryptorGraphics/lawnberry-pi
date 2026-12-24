@@ -68,6 +68,9 @@ class _Tractor:
         self.state.left_lever = self.state.right_lever = 0.0
         return {"status": "emergency_stop"}
 
+    def engine_evidence_age_s(self):
+        return None  # never judged: the real one is in test_mission_guards.py
+
     async def safe_stop(self, source: str = "navigation"):
         self.calls.append(("safe_stop", source))
         self.state.blade_engaged = False

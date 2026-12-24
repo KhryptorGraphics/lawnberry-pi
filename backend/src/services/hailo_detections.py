@@ -2,13 +2,17 @@
 
 The camera service owns the Hailo and runs the detector on the frames it analyses
 (``camera_stream_service``); ``get_detections`` returns the newest analysed frame's boxes, in
-that frame's pixels, with the frame's age.
+that frame's pixels, with the frame's capture time and what says whether the detector is meant
+to be looking.
 
 * ``hailo_detector_entry`` is the ``hailo`` block of ``GET /api/v2/ai/detectors``.
 * ``DetectionFeed`` polls the boxes for the Thor uplink and turns each into a bearing and a range
-  on the ground (``CameraGeometry``). One camera tells how far away a thing is only from where its
+  over the ground (``CameraGeometry``). One camera tells how far away a thing is from where its
   foot meets the ground in the image, which takes the camera's field of view, height and tilt
-  (``detections`` in ``config/thor_link.yaml``): without them no detection goes up.
+  (``detections`` in ``config/thor_link.yaml``): without them no detection goes up. The Thor's
+  stereo depth, where it has one, replaces the flat-ground assumption.
+* ``detector_state`` is the judgement both share: an empty list of detections means "nothing
+  seen" only while the detector is ``live``.
 
 Advisory: nothing here stops the mower. The Thor plans around what it is told; the local stop
 chain (``safety/obstacle_stop.py``) does not read it.
@@ -17,15 +21,34 @@ chain (``safety/obstacle_stop.py``) does not read it.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
-from ..models.thor_link import MAX_DETECTIONS, Detection
+from ..models.thor_link import MAX_DETECTIONS, MAX_DETECTOR_AGE_S, Detection, DetectorStatus
 from . import camera_ipc_client
 
+logger = logging.getLogger(__name__)
+
+
+class DepthSource(Protocol):
+    """The Thor's stereo depth, as the uplink needs it (``services/thor_stereo_service.py``).
+
+    ``point_at`` gives the point under a detection's foot in the camera's frame (metres: right,
+    down, along the lens axis), or None when there is none to use: no recent depth, no
+    calibration to find the foot in it, or no depth there. Keeping it a protocol means this
+    module needs no import of the stereo service, and the unit tests can pass a fake.
+    """
+
+    def point_at(self, bbox: Any, width: Any, height: Any) -> tuple[float, float, float] | None: ...
+
+
+#: A detector whose newest processed frame is older than this is not looking now; the default of
+#: ``detections.max_age_s``.
+DETECTOR_MAX_AGE_S = camera_ipc_client.LIVE_FRAME_MAX_AGE_S
 #: A class name on the uplink is at most this long (``Detection.cls``).
 _MAX_CLASS_CHARS = 24
 #: The newest boxes for the uplink: what they were and how many were left out.
@@ -57,9 +80,10 @@ class CameraGeometry:
     max_range_m: float = 20.0
 
     def project(self, bbox: Any, width: Any, height: Any) -> tuple[float, float] | None:
-        """(bearing in degrees clockwise from the mower's heading, range in m) of the box's
-        foot, the middle of its bottom edge, on flat ground; None when the foot is at or above
-        the horizon, farther than ``max_range_m``, or the box or frame size is not usable.
+        """(bearing in degrees clockwise from the mower's heading, range over the ground in m)
+        of the box's foot, the middle of its bottom edge, on flat ground; None when the foot is
+        at or above the horizon, farther than ``max_range_m``, or the box or frame size is not
+        usable.
         """
         if not (_finite(width) and _finite(height) and width > 0 and height > 0):
             return None
@@ -78,7 +102,20 @@ class CameraGeometry:
         if down <= 1e-9:
             return None  # the foot is at or above the horizon: no ground to meet
         t = self.height_m / down
-        f, r = t * forward, t * a
+        return self._place(t * forward, t * a)
+
+    def from_point(self, point: tuple[float, float, float]) -> tuple[float, float] | None:
+        """The same (bearing, range over the ground) of a point measured in the camera's frame
+        (m: right, down, along the lens axis); None when it is farther than ``max_range_m``.
+        """
+        x, y, z = point
+        pitch = math.radians(self.pitch_down_deg)
+        return self._place(z * math.cos(pitch) - y * math.sin(pitch), x)
+
+    def _place(self, f: float, r: float) -> tuple[float, float] | None:
+        """``f`` m ahead of the lens along its yaw and ``r`` m to its right, on the ground, as
+        (bearing, range) from where the uplink's position is (the offsets); None beyond
+        ``max_range_m``."""
         yaw = math.radians(self.yaw_deg)
         ahead = f * math.cos(yaw) - r * math.sin(yaw) + self.forward_offset_m
         right = f * math.sin(yaw) + r * math.cos(yaw) + self.right_offset_m
@@ -109,13 +146,43 @@ def _source(annotations: Any) -> str | None:
     return None
 
 
+def detector_state(
+    report: Mapping[str, Any] | None, age_s: float | None, max_age_s: float
+) -> DetectorStatus:
+    """The detector's state, judged by the age of the newest frame the model really processed.
+
+    ``report`` is the camera service's word on whether the detector is meant to be looking
+    (``detector_status``, or the ``detector`` block of ``get_detections``), None when the
+    service cannot be asked; ``age_s`` is None when no frame was processed or its age is not
+    known.
+    """
+    age = None if age_s is None else min(age_s, MAX_DETECTOR_AGE_S)
+    if report is None:  # a recent frame of a service that is gone is no live detector
+        return DetectorStatus(state="down", age_s=age)
+    if (
+        report.get("state") == "released"
+        or report.get("source_state") == "disabled"
+        or report.get("enabled") is False
+    ):
+        return DetectorStatus(state="off", age_s=age)
+    if age is None or "failed" in (report.get("state"), report.get("source_state")):
+        return DetectorStatus(state="down", age_s=age)
+    return DetectorStatus(state="live" if age <= max_age_s else "stale", age_s=age)
+
+
+#: ``max_age_s`` of the running feed, so that the dashboard judges the detector as the uplink does.
+_feed_max_age_s: float | None = None
+
+
 async def hailo_detector_entry() -> dict[str, Any]:
     """The ``hailo`` block of ``GET /api/v2/ai/detectors``: the detector's state on the camera
     service and the newest analysed frame's boxes (pixels of that frame), with its age.
 
-    ``online`` is true only while the detector is active; the boxes are reported as they are,
-    however old (``frame.age_s`` says how old).
+    ``detector`` is what the Thor uplink says of it (``detector_state``) and ``online`` is true
+    only while that is ``live``. The boxes are reported as they are, however old
+    (``frame.age_s`` says how old; None: not known).
     """
+    max_age_s = DETECTOR_MAX_AGE_S if _feed_max_age_s is None else _feed_max_age_s
     entry: dict[str, Any] = {
         "id": "hailo",
         "online": False,
@@ -123,6 +190,7 @@ async def hailo_detector_entry() -> dict[str, Any]:
         "model": None,
         "hardware_available": False,
         "error": None,
+        "detector": detector_state(None, None, max_age_s).model_dump(),
         "frame": None,
         "detections": [],
     }
@@ -132,11 +200,11 @@ async def hailo_detector_entry() -> dict[str, Any]:
         entry["error"] = str(exc)
         return entry
     entry.update(
-        online=status.get("state") == "active",
         state=status.get("state"),
         model=status.get("tag"),
         hardware_available=bool(status.get("hardware_available")),
         error=status.get("error"),
+        detector=detector_state(status, None, max_age_s).model_dump(),
     )
     try:
         data = await camera_ipc_client.get_detections()
@@ -144,14 +212,19 @@ async def hailo_detector_entry() -> dict[str, Any]:
         entry["detections_error"] = str(exc)  # e.g. no frame analysed yet
         return entry
     annotations = data.get("annotations")
+    age = camera_ipc_client.capture_age_s(data.get("captured_mono_ms"))
+    judged = detector_state(data.get("detector", status), age, max_age_s)
+    entry.update(online=judged.state == "live", detector=judged.model_dump())
     entry["frame"] = {
         "frame_id": data.get("frame_id"),
         "timestamp": data.get("timestamp"),
-        "age_s": data.get("age_s"),
+        "age_s": None if age is None else round(age, 3),
         "width": data.get("width"),
         "height": data.get("height"),
         "source": _source(annotations),
     }
+    if age is None:
+        entry["detections_error"] = "The age of the newest analysed frame is not known."
     entry["detections"] = [
         {"class": o.get("class"), "confidence": o.get("confidence"), "bbox": o.get("bbox")}
         for o in detected_objects(annotations)
@@ -163,8 +236,13 @@ class DetectionFeed:
     """Polls the camera service's newest detections and hands them to the Thor uplink.
 
     ``uplink_detections`` (called on every uplink) turns the newest boxes into ``Detection``s:
-    boxes under ``min_conf``, from a frame older than ``max_age_s`` or that ``geometry`` cannot
-    place on the ground are left out, and so is everything when there is no geometry.
+    boxes under the confidence limit of their class, from a frame that is older than
+    ``max_age_s`` or of unknown age, or that ``geometry`` cannot place on the ground are left
+    out, and so is everything when there is no geometry. ``detector`` says on the same uplink
+    whether the detector was looking at all.
+
+    A box with its class's limit from the detector's sidecar (``conf_limit``) has passed it
+    in the decoder; ``min_conf`` is the limit of every other box.
     """
 
     def __init__(
@@ -174,17 +252,25 @@ class DetectionFeed:
         min_conf: float,
         max_age_s: float,
         period_s: float,
+        depth_source: DepthSource | None = None,
         fetch: Callable[[], Awaitable[dict[str, Any]]] = camera_ipc_client.get_detections,
+        status_fetch: Callable[[], Awaitable[dict[str, Any]]] = camera_ipc_client.detector_status,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.geometry = geometry
         self.min_conf = min_conf
         self.max_age_s = max_age_s
         self.period_s = period_s
+        # The Thor's stereo depth, when it is running: a box's range then comes from measured
+        # depth instead of from the flat-ground assumption below (None: geometry only).
+        self._depth_source = depth_source
         self._fetch = fetch
+        self._status_fetch = status_fetch
         self._clock = clock
         self._data: dict[str, Any] | None = None
-        self._received: float | None = None  # clock() when ``_data`` arrived
+        # The camera service's word on the detector as of the last poll; None: it could not be
+        # asked (or has not been yet).
+        self._report: Mapping[str, Any] | None = None
         self.error: str | None = None  # why the last poll got nothing
         self.polls = 0
         self.failures = 0
@@ -192,22 +278,33 @@ class DetectionFeed:
         self._task: asyncio.Task | None = None
 
     async def poll_once(self) -> None:
-        """Read the newest analysed frame's boxes once; a failure keeps the reason."""
+        """Read the newest analysed frame's boxes once; a failure keeps the reason, and asks
+        for the detector's state instead."""
         self.polls += 1
         try:
             data = await self._fetch()
         except camera_ipc_client.CameraServiceError as exc:
             self.failures += 1
             self.error = str(exc)
+            try:
+                self._report = await self._status_fetch()
+            except camera_ipc_client.CameraServiceError:
+                self._report = None
             return
-        self._data, self._received, self.error = data, self._clock(), None
+        self._data, self.error = data, None
+        self._report = data.get("detector", {})
 
     def frame_age_s(self) -> float | None:
-        """Age of the newest boxes' frame now: its age when read, plus the time since."""
-        data = self._data
-        if data is None or self._received is None or not _finite(data.get("age_s")):
+        """Age of the newest boxes' frame now, from its capture; None when not known."""
+        if self._data is None:
             return None
-        return float(data["age_s"]) + (self._clock() - self._received)
+        return camera_ipc_client.capture_age_s(
+            self._data.get("captured_mono_ms"), now_ms=self._clock() * 1000.0
+        )
+
+    def detector(self) -> DetectorStatus:
+        """The detector's state as of this uplink (``detector_state``)."""
+        return detector_state(self._report, self.frame_age_s(), self.max_age_s)
 
     def uplink_detections(self) -> UplinkDetections:
         """(the detections for this uplink, nearest-first among the most confident; how many
@@ -221,11 +318,19 @@ class DetectionFeed:
             cls, conf = obj.get("class"), obj.get("confidence")
             if not (isinstance(cls, str) and cls and _finite(conf) and 0.0 <= conf <= 1.0):
                 continue
-            if conf < self.min_conf:
+            if "conf_limit" not in obj and conf < self.min_conf:
                 continue
-            place = self.geometry.project(obj.get("bbox"), data.get("width"), data.get("height"))
+            bbox, width, height = obj.get("bbox"), data.get("width"), data.get("height")
+            place = self.geometry.project(bbox, width, height)
             if place is None:
                 continue
+            # The Thor's depth under this box's foot beats an assumed flat ground: an obstacle
+            # in tall grass, or on a slope, is exactly where the assumption is wrong. Bearing
+            # and range come from the one point either way.
+            if self._depth_source is not None:
+                point = self._depth_source.point_at(bbox, width, height)
+                if point is not None:
+                    place = self.geometry.from_point(point) or place
             bearing, distance = place
             found.append(
                 Detection(
@@ -244,6 +349,7 @@ class DetectionFeed:
         return {
             "geometry": self.geometry is not None,
             "frame_age_s": self.frame_age_s(),
+            "detector": self.detector().state,
             "error": self.error,
             "polls": self.polls,
             "failures": self.failures,
@@ -251,10 +357,14 @@ class DetectionFeed:
         }
 
     async def start(self) -> None:
+        global _feed_max_age_s
         if self._task is None or self._task.done():
+            _feed_max_age_s = self.max_age_s
             self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        global _feed_max_age_s
+        _feed_max_age_s = None
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -265,14 +375,20 @@ class DetectionFeed:
 
     async def _run(self) -> None:
         while True:
-            await self.poll_once()
+            try:
+                await self.poll_once()
+            except Exception:
+                # The feed goes on: a dead task would leave the detector "stale" for good.
+                logger.exception("Thor uplink: reading the detections failed")
             await asyncio.sleep(self.period_s)
 
 
 __all__ = [
+    "DETECTOR_MAX_AGE_S",
     "CameraGeometry",
     "DetectionFeed",
     "UplinkDetections",
     "detected_objects",
+    "detector_state",
     "hailo_detector_entry",
 ]

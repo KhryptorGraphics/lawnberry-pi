@@ -25,11 +25,12 @@ Messages arrive in the standard envelope (section 5).
 
 ## 2. Rules the dashboard must follow
 
-1. **`authority` is always `"observe"`.** The backend watches the peer and reports. On peer loss it
-   does not stop the mower, switch the multiplexer or drive a relay, and `failover.action_taken`
-   is always `"none"`. Do not present a latched fault as "the mower was stopped".
-   `failover.documented_response` is what the design documents say should happen;
-   `failover.needed_to_act` is what blocks it.
+1. **`authority` says what a lost peer does** (owner ruling R36). `"stop"`: this controller revokes the
+   authorisation and stops the mower on its own outputs, and refuses to authorise until a person
+   re-arms. `"observe"`: nothing is stopped, for example while the mower platform is not enabled;
+   the first item of `failover.needed_to_act` says why. Say "the mower was stopped" only when
+   `failover.action_taken` is `"stopped"`. The multiplexer and the peer's outputs are never commanded.
+   `failover.documented_response` is what the design documents say should happen.
 2. **`simulated: true` means the peer is not real.** It appears only under `SIM_MODE=1`. Then the
    peer, the heartbeat counters, the failover state and `mux.source` come from an in-process
    simulated peer. Show a "simulated" marker.
@@ -65,12 +66,12 @@ produced by the simulated peer when `simulated` is true.
 | `timestamp` | string (ISO 8601, UTC) |  | When this status was built (UTC). | real |
 | `source` | string | `hardware`, `simulated` | simulated under SIM_MODE, else hardware. Same information as simulated. | derived |
 | `simulated` | boolean |  | true only under SIM_MODE: peer, heartbeat, failover and mux are simulated. | real |
-| `authority` | string | `observe` | This service only observes. It never commands the multiplexer or a relay. | constant |
+| `authority` | string | `observe`, `stop` | observe: a lost peer is reported and nothing is stopped (config/tractor.yaml: the platform is not enabled, or interlocks.stop_on_peer_loss is false). stop: a lost peer makes this controller revoke the authorisation and stop on its own outputs. The multiplexer and the peer's outputs are never commanded. | derived |
 | `estop_latched` | boolean |  | The shared E-stop latch (read-only, measured). | real |
 | `local` | object |  | This controller. | - |
 | `peer` | object |  | The other controller, as seen from this one. | - |
 | `heartbeat` | object |  | The heartbeat link and its settings. | - |
-| `failover` | object |  | Failover state machine (observe-only). | - |
+| `failover` | object |  | Failover state machine. | - |
 | `mux` | object |  | Steering-source multiplexer (Pololu #2806). | - |
 | `relays` | object |  | Blade (PTO) and engine-stop outputs per controller. | - |
 | `halow` | object |  | HaLow link per controller (local from the link service). | - |
@@ -134,12 +135,12 @@ produced by the simulated peer when `simulated` is true.
 | `state` | string | `not_configured`, `boot_disarmed`, `peer_validated`, `run_authorized`, `fault_latched` | State of the documented failover state machine on this controller. | derived (simulated in SIM) |
 | `since` | string (ISO 8601, UTC) or null |  | When this state was entered. null if not running. | derived |
 | `since_age_s` | number or null |  | Seconds in this state. | derived |
-| `reason` | string or null |  | Cause of a latched fault: peer_timeout or peer_reported_fault (also after a restart: the latch is persisted), 'persisted latch unreadable' when the stored latch could not be read at start, 'unknown' when it carried no reason. else null. | derived (persisted) |
+| `reason` | string or null |  | Cause of a latched fault: peer_timeout, peer_session_changed (it restarted) or peer_reported_fault (also after a restart: the latch is persisted), 'persisted latch unreadable' when the stored latch could not be read at start, 'unknown' when it carried no reason. else null. | derived (persisted) |
 | `rearm_required` | boolean |  | true while fault_latched: the latch does not clear when the peer returns or the backend restarts. | derived |
-| `action_taken` | string | `none` | This phase is observe-only: the state is reported, no output is commanded. | constant |
+| `action_taken` | string | `none`, `stopped`, `stop_not_confirmed` | What this controller did about the fault that is latched now. none: nothing (no fault, a latch restored after a restart, or authority is observe). stopped: authorisation revoked and every output confirmed safe. stop_not_confirmed: the stop runs, or an output did not confirm it. | derived |
 | `detail` | string |  | The state in plain words. | derived |
-| `documented_response` | array of string |  | What the design documents say a surviving controller must do (not done here). | constant (quoted from the documents) |
-| `needed_to_act` | array of string |  | Undecided or unbuilt items that block wiring the documented response. | constant |
+| `documented_response` | array of string |  | What the design documents say a surviving controller must do. authority and action_taken say what this one does. | constant (quoted from the documents) |
+| `needed_to_act` | array of string |  | Undecided or unbuilt items between this controller and the documented response. While authority is observe the first item says why. | derived |
 
 #### `mux`
 
@@ -184,6 +185,9 @@ carry it, so `links.peer` is always `unavailable` with every other field null.
 | `peer_reachable` | boolean or null |  | The probed address answered the probe bound to the HaLow interface (`ping -I <interface>`), i.e. over the radio. null = not probed. | real |
 | `peer_addr` | string or null |  | Address the link check probes (the access point, `HALOW_PEER_ADDR`). null = not configured: nothing is probed. | config |
 | `route_dev` | string or null |  | Information only: the interface the routing table picks for `peer_addr`. A second uplink to the same LAN (the Pi 5's `wlan0`) is normal and never degrades the link. null = not probed or no peer configured. Optional: an older backend omits it. | real |
+| `beyond_addr` | string or null |  | The address behind the access point that a second probe asks, bound to the HaLow interface too: the gateway of that interface's default route, or `HALOW_BEYOND_ADDR`. null = not checked. Optional: an older backend omits it. | real |
+| `beyond_reachable` | boolean or null |  | It answered over the radio. null = not checked: no default route on the interface, the gateway is the access point itself, or the access point did not answer. Optional: an older backend omits it. | real |
+| `beyond_failures` | integer or null |  | Checks in a row in which the access point answered and `beyond_addr` did not. Not part of `consecutive_failures`: it is no fault of this station and never starts recovery. Optional: an older backend omits it. | real |
 | `rtt_ms` | number or null |  | Round-trip time of the last probe. | real |
 | `consecutive_failures` | integer or null |  | Failed probes in a row. null = not probed. | real |
 | `reconnect_attempts` | integer or null |  | Recovery attempts by this process since the link was last up. null = not probed. | real |
@@ -197,8 +201,8 @@ carry it, so `links.peer` is always `unavailable` with every other field null.
 
 | Value | Meaning |
 |---|---|
-| `up` | Associated (to `expected_ssid` when one is set) and the access point answered the probe bound to the HaLow interface. |
-| `degraded` | Associated, but the bound probe went unanswered, or the access point is not `expected_ssid`; also held for the first failed checks before `down` (hysteresis). |
+| `up` | Associated (to `expected_ssid` when one is set), the access point answered the probe bound to the HaLow interface, and `beyond_addr` was not silent for `failure_threshold` checks (3 by default). |
+| `degraded` | Associated, but the bound probe went unanswered, or the access point is not `expected_ssid`, or the access point answers and nothing behind it does (`last_error` says so); also held for the first failed checks before `down` (hysteresis). |
 | `down` | Not associated (nothing is probed), for `failure_threshold` checks in a row. |
 | `unknown` | Nothing about the radio could be measured: not checked yet, no HaLow interface on this host, no `peer_addr` configured (`last_error` starts "peer not configured"), or the probe could not run on this host (no `ping`, or no CAP_NET_RAW). Not the same as `down`, never counted as a failed check, and it never starts recovery. |
 | `unavailable` | The HaLow link service is not running in this backend. |
@@ -208,7 +212,7 @@ with a lower route metric, so `route_dev` names the Wi-Fi on a healthy radio; th
 the HaLow interface instead (`docs/halow-topology.md` has the decision and the measurements).
 
 Before the first check, and when no HaLow interface exists, nothing was probed: `associated`,
-`ssid`, `bssid`, `on_expected_ap`, `peer_reachable`, `route_dev`, `rtt_ms`,
+`ssid`, `bssid`, `on_expected_ap`, `peer_reachable`, `route_dev`, the `beyond_*` fields, `rtt_ms`,
 `consecutive_failures` and `reconnect_attempts` are null. When `last_checked` is older than three
 check cycles (3 x (10 s + 3 s) by default) the link monitor has stopped refreshing it; the state
 is the last observation and `detail` says it is stale.
@@ -242,7 +246,7 @@ is the last observation and `detail` says it is stale.
 | `boot_disarmed` | Started; no two-way heartbeat yet. A peer that was never heard keeps the controller here; it does not latch. |
 | `peer_validated` | The peer's heartbeats arrive and the peer has echoed this session, so traffic flows both ways. |
 | `run_authorized` | In the documents' state list. **Never produced in this phase**: nothing here grants run authority. |
-| `fault_latched` | The peer went silent for `lost_after_ms` after having been heard (`reason: "peer_timeout"`), or the peer reported its own latched fault (`reason: "peer_reported_fault"`). Stays until re-armed. |
+| `fault_latched` | The peer went silent for `lost_after_ms` after having been heard (`reason: "peer_timeout"`), it restarted (`reason: "peer_session_changed"`), or the peer reported its own latched fault (`reason: "peer_reported_fault"`). Stays until re-armed. |
 
 `mux.source`: `pi`, `alta`, `unknown`, `not_wired`. On real hardware it is always `not_wired` in
 this phase: the select line has no read-back. `pi` appears only as a simulated value.
@@ -328,7 +332,7 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
       "Stay latched after the peer returns, until a deliberate human re-arm (docs/2026-10-30-software-only-dual-controller-failover-design.md lines 110, 125)."
     ],
     "needed_to_act": [
-      "An owner decision to couple peer loss to the stop path. This phase only reports it.",
+      "The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36).",
       "The engine-stop contact form and its wiring (docs/tractor-platform.md Open decisions 2).",
       "The relay coil supply and the relay GPIO pins (docs/tractor-platform.md Open decisions 3 and 5).",
       "A designed and verified PTO contact for each controller (docs/tractor-platform.md Open decisions 8).",
@@ -381,6 +385,9 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
         "peer_reachable": null,
         "peer_addr": null,
         "route_dev": null,
+        "beyond_addr": null,
+        "beyond_reachable": null,
+        "beyond_failures": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -401,6 +408,9 @@ development machine running `SIM_MODE=1`): `unknown`, not `down`, and nothing ma
         "peer_reachable": null,
         "peer_addr": null,
         "route_dev": null,
+        "beyond_addr": null,
+        "beyond_reachable": null,
+        "beyond_failures": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -495,7 +505,7 @@ is still up because the probe bound to `halow0` was answered.
       "Stay latched after the peer returns, until a deliberate human re-arm (docs/2026-10-30-software-only-dual-controller-failover-design.md lines 110, 125)."
     ],
     "needed_to_act": [
-      "An owner decision to couple peer loss to the stop path. This phase only reports it.",
+      "The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36).",
       "The engine-stop contact form and its wiring (docs/tractor-platform.md Open decisions 2).",
       "The relay coil supply and the relay GPIO pins (docs/tractor-platform.md Open decisions 3 and 5).",
       "A designed and verified PTO contact for each controller (docs/tractor-platform.md Open decisions 8).",
@@ -548,6 +558,9 @@ is still up because the probe bound to `halow0` was answered.
         "peer_reachable": true,
         "peer_addr": "192.168.1.61",
         "route_dev": "wlan0",
+        "beyond_addr": "192.168.1.1",
+        "beyond_reachable": true,
+        "beyond_failures": 0,
         "rtt_ms": 6.9,
         "consecutive_failures": 0,
         "reconnect_attempts": 0,
@@ -568,6 +581,9 @@ is still up because the probe bound to `halow0` was answered.
         "peer_reachable": null,
         "peer_addr": null,
         "route_dev": null,
+        "beyond_addr": null,
+        "beyond_reachable": null,
+        "beyond_failures": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -647,7 +663,7 @@ associated but the access point stopped answering two checks ago (sample values)
     "reason": "peer_timeout",
     "rearm_required": true,
     "action_taken": "none",
-    "detail": "Peer fault latched. Observe-only: no output was commanded. The latch stays until a deliberate re-arm, also after the peer returns.",
+    "detail": "Peer fault latched. The latch stays until a deliberate re-arm, also after the peer returns. No output was commanded. The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36).",
     "documented_response": [
       "Latch the fault and revoke run, starter, PTO and movement permission (docs/2026-10-30-software-only-dual-controller-failover-design.md line 121).",
       "Request PTO OFF and ENGINE OFF on the surviving controller's own outputs, without waiting for the peer (docs/2026-10-30-software-only-dual-controller-failover-design.md line 122; constitution Principle VI).",
@@ -656,7 +672,7 @@ associated but the access point stopped answering two checks ago (sample values)
       "Stay latched after the peer returns, until a deliberate human re-arm (docs/2026-10-30-software-only-dual-controller-failover-design.md lines 110, 125)."
     ],
     "needed_to_act": [
-      "An owner decision to couple peer loss to the stop path. This phase only reports it.",
+      "The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36).",
       "The engine-stop contact form and its wiring (docs/tractor-platform.md Open decisions 2).",
       "The relay coil supply and the relay GPIO pins (docs/tractor-platform.md Open decisions 3 and 5).",
       "A designed and verified PTO contact for each controller (docs/tractor-platform.md Open decisions 8).",
@@ -709,6 +725,9 @@ associated but the access point stopped answering two checks ago (sample values)
         "peer_reachable": false,
         "peer_addr": "192.168.1.61",
         "route_dev": "wlan0",
+        "beyond_addr": null,
+        "beyond_reachable": null,
+        "beyond_failures": 0,
         "rtt_ms": null,
         "consecutive_failures": 2,
         "reconnect_attempts": 0,
@@ -729,6 +748,9 @@ associated but the access point stopped answering two checks ago (sample values)
         "peer_reachable": null,
         "peer_addr": null,
         "route_dev": null,
+        "beyond_addr": null,
+        "beyond_reachable": null,
+        "beyond_failures": null,
         "rtt_ms": null,
         "consecutive_failures": null,
         "reconnect_attempts": null,
@@ -817,7 +839,7 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
         "Stay latched after the peer returns, until a deliberate human re-arm (docs/2026-10-30-software-only-dual-controller-failover-design.md lines 110, 125)."
       ],
       "needed_to_act": [
-        "An owner decision to couple peer loss to the stop path. This phase only reports it.",
+        "The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36).",
         "The engine-stop contact form and its wiring (docs/tractor-platform.md Open decisions 2).",
         "The relay coil supply and the relay GPIO pins (docs/tractor-platform.md Open decisions 3 and 5).",
         "A designed and verified PTO contact for each controller (docs/tractor-platform.md Open decisions 8).",
@@ -870,6 +892,9 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
           "peer_reachable": null,
           "peer_addr": null,
           "route_dev": null,
+          "beyond_addr": null,
+          "beyond_reachable": null,
+          "beyond_failures": null,
           "rtt_ms": null,
           "consecutive_failures": null,
           "reconnect_attempts": null,
@@ -890,6 +915,9 @@ Captured from the hub with one subscribed client (SIM). `data` has the same shap
           "peer_reachable": null,
           "peer_addr": null,
           "route_dev": null,
+          "beyond_addr": null,
+          "beyond_reachable": null,
+          "beyond_failures": null,
           "rtt_ms": null,
           "consecutive_failures": null,
           "reconnect_attempts": null,
@@ -1083,8 +1111,8 @@ and address (6).
 ## 8. Known limits of this phase
 
 - `POST /api/v2/controllers/rearm` clears a latched fault. Body: `{"operator_confirmed": true}`.
-  The service is observe-only, so the route changes the reported state and nothing on the
-  machine: label the control as clearing the displayed fault, not as re-arming an output.
+  The route moves nothing. It lifts the refusal to authorise; a person then authorises on the
+  tractor page.
 
   | Response | When |
   |---|---|

@@ -1,18 +1,20 @@
 """Controller-status layer for the two controllers (Pi 5 primary, Libre Alta backup).
 
-OBSERVE-ONLY. This service exchanges the peer heartbeat, classifies the peer,
-runs the documented failover state machine and reports all of it. It never
-commands the servo multiplexer, a relay or the E-stop: the outputs a surviving
-controller would need are undecided (docs/tractor-platform.md "Open
-decisions"), so a latched fault here changes the reported state and nothing
-else. The only safety coupling is a read of the shared E-stop latch.
+This service exchanges the peer heartbeat, classifies the peer, runs the
+documented failover state machine and reports all of it. A latched fault makes
+the tractor revoke the authorisation and stop (owner ruling R36,
+``interlocks.stop_on_peer_loss`` in config/tractor.yaml,
+``TractorControlService.stop_for_peer_loss``), and authorise stays refused
+until the peer is heard again and a person re-arms. The peer's own outputs and
+the servo multiplexer are never commanded from here.
 
-Nothing runs by default. The heartbeat needs ``config/controllers.yaml`` to
+The heartbeat needs ``config/controllers.yaml`` to
 name the local role, the transport, both addresses and the port, plus a shared
 key in the ``LAWNBERRY_CONTROLLER_LINK_KEY`` environment variable; until then
-the payload says ``not_configured`` and lists what is missing, and no socket is
-opened. Under SIM_MODE a deterministic in-process peer stands in and the
-payload carries ``simulated: true``; SIM never opens a socket either.
+the payload says ``not_configured`` and lists what is missing, no socket is
+opened and the mower platform does not enable. Under SIM_MODE a deterministic
+in-process peer stands in and the payload carries ``simulated: true``; SIM never
+opens a socket either.
 
 The fault latch of the real heartbeat survives a backend restart: it is kept
 in ``system_config`` row 3 by the persistence calls the E-stop latch uses
@@ -26,14 +28,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import random
 import secrets
 import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..core.simulation import is_simulation_mode
 from ..core.system_metrics import uptime_seconds
@@ -52,15 +53,10 @@ from ..safety.estop_handler import estop_active
 from . import controller_link_report as report
 from .controller_link_config import (
     DESIGNED_TRANSPORTS,
-    TRANSPORTS,
+    link_settings,
     load_controllers_config,
-    text,
-    valid_int,
 )
 from .controller_peer import (
-    HEARTBEAT_PERIOD_MS,
-    LATE_AFTER_MISSED,
-    LOST_AFTER_MISSED,
     PROTOCOL_VERSION,
     PeerSupervisor,
     other_role,
@@ -68,9 +64,11 @@ from .controller_peer import (
     unpack,
 )
 
+if TYPE_CHECKING:
+    from .tractor_service import TractorControlService
+
 logger = logging.getLogger(__name__)
 
-KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
 _SIM_MAX_CATCHUP = 50  # heartbeat periods replayed after a gap in polling
 
 LATCH_ROW_ID = 3  # system_config row of this latch; row 2 is the E-stop latch
@@ -93,7 +91,7 @@ def _monotonic_ms() -> int:
 
 
 class ControllerLinkService:
-    """Heartbeat exchange, peer classification and failover state (observe-only)."""
+    """Heartbeat exchange, peer classification, failover state and the peer failsafe's trigger."""
 
     def __init__(
         self,
@@ -107,58 +105,16 @@ class ControllerLinkService:
         key: bytes | None = None,
         seed: int = 0,
     ) -> None:
-        cfg = config if config is not None else load_controllers_config()
-        local, peer, hb = (
-            cfg[k] if isinstance(cfg.get(k), dict) else {} for k in ("local", "peer", "heartbeat")
-        )
         self.simulated = is_simulation_mode() if sim is None else sim
         self._clock_ms = clock_ms
         self._wall_clock = wall_clock
         self._identity = identity if identity is not None else report.measure_identity()
         self._uptime = uptime
 
-        self.local_name = text(local.get("name"))
-        self.peer_name = text(peer.get("name"))
-        self.local_address = text(local.get("address"))
-        self.peer_address = text(peer.get("address"))
-        self.port = valid_int(hb.get("port"), 1, 65535)
-        self.transport: str | None = hb.get("transport")
-        self._key = key if key is not None else os.environ.get(KEY_ENV, "").encode()
-
-        self.missing: list[str] = []
-        # A bad timing value never reaches the heartbeat: the documented value is
-        # shown and the link stays not_configured until the config is corrected.
-        timing: dict[str, int] = {}
-        for name, default, high in (
-            ("period_ms", HEARTBEAT_PERIOD_MS, 60_000),
-            ("lost_after_missed", LOST_AFTER_MISSED, 1000),
-            ("late_after_missed", LATE_AFTER_MISSED, 1000),
-        ):
-            value = valid_int(hb.get(name, default), 1, high)
-            if value is None:
-                self.missing.append(f"controllers.heartbeat.{name} (a whole number from 1)")
-            timing[name] = value or default
-        self.period_ms = timing["period_ms"]
-        self._lost_missed = timing["lost_after_missed"]
-        self._late_missed = timing["late_after_missed"]
-
-        role = local.get("role")
-        self.role: ControllerRole | None = None
-        if role in ("primary", "backup"):
-            self.role = ControllerRole(role)
-        else:
-            self.missing.append("controllers.local.role (primary | backup)")
-        if self.transport not in TRANSPORTS:
-            self.transport = None
-            self.missing.append("controllers.heartbeat.transport (halow | ethernet | wifi-bench)")
-        for value, name in (
-            (self.local_address, "controllers.local.address"),
-            (self.peer_address, "controllers.peer.address"),
-            (self.port, "controllers.heartbeat.port"),
-            (self._key, f"environment variable {KEY_ENV}"),
-        ):
-            if not value:
-                self.missing.append(name)
+        link = self.link = link_settings(
+            config if config is not None else load_controllers_config(), key
+        )
+        self.role = ControllerRole(link.role) if link.role else None
 
         now = self._clock_ms()
         self._send: Callable[[bytes], None] | None = None
@@ -171,6 +127,12 @@ class ControllerLinkService:
         self._sim_peer: PeerSupervisor | None = None
         self.sim_peer_silent = False  # tests: stop the simulated peer's heartbeats
         self._sim_next_ms = now
+        # The tractor the peer failsafe stops (``attach_tractor``), whether the fault latched now
+        # was already handed to it, and the running stop.
+        self._tractor: TractorControlService | None = None
+        self._acted = False
+        self._stop_task: asyncio.Task | None = None
+        self._action = "none"  # Failover.action_taken for the fault latched now
         # The persisted latch: (latched, reason) as last handed to the store, None = unknown.
         self._latch_view: tuple[bool, str | None] | None = None
         self._persist_lock = threading.Lock()
@@ -182,13 +144,18 @@ class ControllerLinkService:
             self.role = self.role or ControllerRole.PRIMARY
             self._sup = self._supervisor(self.role, rng.getrandbits(32) or 1, now)
             self._sim_peer = self._supervisor(other_role(self.role), rng.getrandbits(32) or 2, now)
-        elif not self.missing and self.role is not None:
+        elif not link.missing and self.role is not None:
             self._sup = self._supervisor(self.role, secrets.randbits(32) or 1, now)
             self._restore_latch(now)
 
     def _supervisor(self, role: ControllerRole, boot_id: int, now_ms: int) -> PeerSupervisor:
         return PeerSupervisor(
-            role, boot_id, now_ms, self.period_ms, self._lost_missed, self._late_missed
+            role,
+            boot_id,
+            now_ms,
+            self.link.period_ms,
+            self.link.lost_after_missed,
+            self.link.late_after_missed,
         )
 
     # -- persisted fault latch (real heartbeat only) ------------------------------------
@@ -214,23 +181,33 @@ class ControllerLinkService:
         except Exception:
             logger.exception("Controller link: persisted fault latch unreadable; starting LATCHED")
             sup.latch(UNREADABLE_LATCH_REASON, now_ms)
+            self._acted = True  # nothing is authorised at start: there is nothing to stop
             self._note_latch()
             return
         if active:
+            self._acted = True
             sup.latch(reason if isinstance(reason, str) and reason else "unknown", now_ms)
             logger.warning("Controller fault latch restored after restart (%s)", sup.fault_reason)
         # Same state as before the restart: the stored row is left as it is.
         self._latch_view = (active, sup.fault_reason)
 
     def _note_latch(self) -> None:
-        """Persist the latch if it was set or cleared since the last write. Never raises.
+        """Stop the tractor on a new latch, then persist the latch if it changed. Never raises.
 
         Called after anything that can move the state machine. The in-memory
         latch is already set; on a running event loop the SQLite write goes to a
         worker thread (it can take seconds), else it is written before returning.
         """
         sup = self._sup
-        if sup is None or self.simulated:
+        if sup is None:
+            return
+        latched = sup.state is FailoverState.FAULT_LATCHED
+        if latched and not self._acted:
+            self._stop_tractor(sup)
+        if not latched:
+            self._action = "none"
+        self._acted = latched
+        if self.simulated:
             return
         view = (sup.state is FailoverState.FAULT_LATCHED, sup.fault_reason)
         if view == self._latch_view:
@@ -258,6 +235,66 @@ class ControllerLinkService:
             except Exception:
                 logger.exception("Controller link: could not persist the fault latch (%s)", view)
 
+    # -- peer failsafe ---------------------------------------------------------------
+    def attach_tractor(self, tractor: TractorControlService) -> None:
+        """Stop ``tractor`` on a lost peer, and give its ``peer_link`` gate this link's verdict."""
+        self._tractor = tractor
+        tractor.attach_peer_link(self.motion_refusal)
+
+    @property
+    def not_acting(self) -> str | None:
+        """Why a lost peer stops nothing now; None while it stops the mower."""
+        tractor = self._tractor
+        if tractor is None:
+            return report.NOT_JOINED
+        if not tractor.stop_on_peer_loss:
+            return report.SWITCHED_OFF
+        return None if tractor.enabled else report.PLATFORM_OFF
+
+    def _stop_tractor(self, sup: PeerSupervisor) -> None:
+        if self.not_acting:
+            return
+        logger.critical(
+            "Peer controller fault (%s), last heartbeat %s ms ago: stopping the mower",
+            sup.fault_reason,
+            sup.age_ms(self._clock_ms()),
+        )
+        self._action = "stop_not_confirmed"
+        self._stop_task = asyncio.get_running_loop().create_task(self._run_stop(self._tractor))
+
+    async def _run_stop(self, tractor: TractorControlService) -> None:
+        try:
+            failed = await tractor.stop_for_peer_loss()
+            if failed:
+                logger.critical("Peer failsafe stop NOT confirmed for: %s", ", ".join(failed))
+            elif self._acted:  # not re-armed meanwhile
+                self._action = "stopped"
+        except Exception:
+            logger.exception("Peer failsafe stop failed; latching the E-stop")
+            await tractor.emergency_stop("peer_failsafe")
+
+    def motion_refusal(self) -> str | None:
+        """Why this link allows no motion now; None when the peer is heard and nothing latched."""
+        sup = self._sup
+        if sup is None or (self.link.fault and not self.simulated):
+            return self.link.fault
+        task = self._task
+        if not self.simulated and (self._send is None or task is None or task.done()):
+            return f"the heartbeat is not running ({self._error or 'not started'})"
+        self._advance(self._clock_ms())
+        if sup.state is FailoverState.FAULT_LATCHED:
+            return (
+                f"a fault is latched ({sup.fault_reason}); once it is heard again, re-arm on the "
+                "Controllers page"
+            )
+        if sup.state is FailoverState.BOOT_DISARMED:
+            if sup.peer.last_rx_ms is None:
+                return (
+                    "not heard since this backend started; check its power, the cable and its agent"
+                )
+            return "it is heard, but it does not hear this controller yet"
+        return None
+
     # -- real transport --------------------------------------------------------------
     @property
     def configured(self) -> bool:
@@ -269,12 +306,18 @@ class ControllerLinkService:
         self._send = send
 
     async def start(self) -> None:
-        """Open the UDP socket and start sending. Does nothing unless fully configured.
+        """Open the UDP socket and start sending. Opens nothing unless fully configured.
+
+        Joins the link and the tractor first, configured or not: a link that does not run must
+        refuse motion.
 
         A bind that fails (typically the interface is not up yet at boot) is
         retried in the background with backoff instead of giving up for the
         life of the process.
         """
+        from .tractor_service import get_tractor_service  # lazy: avoids an import cycle
+
+        self.attach_tractor(get_tractor_service())
         if not self.configured or self._task is not None:
             return
         self._task = asyncio.create_task(self._run(await self._bind()))
@@ -298,16 +341,18 @@ class ControllerLinkService:
         try:
             loop = asyncio.get_running_loop()
             self._udp, _ = await loop.create_datagram_endpoint(
-                _Receiver, local_addr=(self.local_address, self.port)
+                _Receiver, local_addr=(self.link.local_address, self.link.port)
             )
         except OSError as exc:
-            self._error = f"cannot bind {self.local_address}:{self.port}: {exc}"
+            self._error = f"cannot bind {self.link.local_address}:{self.link.port}: {exc}"
             logger.error("Controller link: %s (will retry)", self._error)
             return False
-        udp, peer = self._udp, (self.peer_address, self.port)
+        udp, peer = self._udp, (self.link.peer_address, self.link.port)
         self.attach_transport(lambda data: udp.sendto(data, peer))
         self._error = None
-        logger.info("Controller link heartbeat started (%s, peer %s:%s)", self.transport, *peer)
+        logger.info(
+            "Controller link heartbeat started (%s, peer %s:%s)", self.link.transport, *peer
+        )
         return True
 
     async def stop(self) -> None:
@@ -325,9 +370,26 @@ class ControllerLinkService:
             await asyncio.gather(fut, return_exceptions=True)
 
     async def _send_loop(self) -> None:
+        """Send every period, and look at the peer the moment it would be lost.
+
+        Looking only when sending adds up to a whole period to the detection, which then
+        exceeds R25 for a peer that died soon after its last heartbeat.
+        """
+        next_send = self._clock_ms()
         while True:
-            self.send_heartbeat()
-            await asyncio.sleep(self.period_ms / 1000)
+            now = self._clock_ms()
+            if now >= next_send:
+                self.send_heartbeat()
+                next_send += self.link.period_ms
+                if next_send <= now:  # behind (a stall): never a burst
+                    next_send = now + self.link.period_ms
+            else:
+                self._advance(now)
+            wait = next_send - now
+            age = self._sup.age_ms(now) if self._sup is not None else None
+            if age is not None and age < self._sup.lost_after_ms:
+                wait = min(wait, self._sup.lost_after_ms - age)
+            await asyncio.sleep(wait / 1000)
 
     def send_heartbeat(self) -> None:
         """One cycle: supervise the peer, then send this controller's heartbeat."""
@@ -337,7 +399,7 @@ class ControllerLinkService:
         self._sup.tick(now)
         self._note_latch()
         try:
-            self._send(pack(self._sup.next_heartbeat(now), self._key))
+            self._send(pack(self._sup.next_heartbeat(now), self.link.key))
             self._error = None
         except OSError as exc:
             self._error = f"send failed: {exc}"
@@ -346,7 +408,7 @@ class ControllerLinkService:
         """Feed one received datagram to the supervisor. False if it was rejected."""
         if not self.configured or self._sup is None:
             return False
-        message = unpack(data, self._key) if source_ip == self.peer_address else None
+        message = unpack(data, self.link.key) if source_ip == self.link.peer_address else None
         if message is None:
             self._sup.reject()
             return False
@@ -366,9 +428,9 @@ class ControllerLinkService:
             self._note_latch()
             return
         # Nobody polled for a while: skip the gap instead of replaying it.
-        behind = (now - self._sim_next_ms) // self.period_ms
+        behind = (now - self._sim_next_ms) // self.link.period_ms
         if behind > _SIM_MAX_CATCHUP:
-            self._sim_next_ms += (behind - _SIM_MAX_CATCHUP) * self.period_ms
+            self._sim_next_ms += (behind - _SIM_MAX_CATCHUP) * self.link.period_ms
         while self._sim_next_ms <= now:
             t = self._sim_next_ms
             if not self.sim_peer_silent:
@@ -376,7 +438,8 @@ class ControllerLinkService:
             peer.receive(sup.next_heartbeat(t), t)
             sup.tick(t)
             peer.tick(t)
-            self._sim_next_ms += self.period_ms
+            self._sim_next_ms += self.link.period_ms
+        self._note_latch()
 
     def rearm(self, *, operator_confirmed: bool) -> bool:
         """Deliberate human re-arm of a latched fault (clears the reported latch only).
@@ -394,6 +457,17 @@ class ControllerLinkService:
         return rearmed
 
     # -- status ----------------------------------------------------------------------
+    def peer_view(self) -> tuple[str, int | None]:
+        """The peer's status and the age of its last heartbeat (ms), without supervising it.
+
+        For a recorder: unlike ``status`` it cannot latch a fault, so it does not change when a
+        lost peer is detected.
+        """
+        if self._sup is None:
+            return PeerStatus.NOT_CONFIGURED.value, None
+        now = self._clock_ms()
+        return self._sup.peer_status(now).value, self._sup.age_ms(now)
+
     def status(self) -> ControllersStatus:
         """The full controller-status payload."""
         now = self._clock_ms()
@@ -403,11 +477,11 @@ class ControllerLinkService:
             timestamp=self._wall_clock(),
             source="simulated" if self.simulated else "hardware",
             simulated=self.simulated,
-            authority="observe",
+            authority="observe" if self.not_acting else "stop",
             estop_latched=estop_active(),
             local=LocalController(
                 role=self.role,
-                name=self.local_name,
+                name=self.link.local_name,
                 detail=None if self.role else "Set controllers.local.role in config.",
                 boot_id=f"{sup.boot_id:08x}" if sup else None,
                 uptime_s=self._uptime(),
@@ -426,7 +500,7 @@ class ControllerLinkService:
         if sup is None:
             return PeerController(
                 role=role,
-                name=self.peer_name,
+                name=self.link.peer_name,
                 status=PeerStatus.NOT_CONFIGURED,
                 detail="The heartbeat is not configured; see heartbeat.missing.",
                 last_seen_age_ms=None,
@@ -451,7 +525,7 @@ class ControllerLinkService:
             )
         return PeerController(
             role=role,
-            name=self.peer_name,
+            name=self.link.peer_name,
             status=status,
             detail=detail,
             last_seen_age_ms=age,
@@ -470,28 +544,31 @@ class ControllerLinkService:
             state, detail = HeartbeatState.SIMULATED, "SIM_MODE: in-process simulated peer."
         elif sup is None:
             state = HeartbeatState.NOT_CONFIGURED
-            detail = "Not configured; no socket is opened. Missing: " + "; ".join(self.missing)
+            detail = "Not configured; no socket is opened. Missing: " + "; ".join(self.link.missing)
         elif self._error or self._send is None:
             state = HeartbeatState.ERROR
             detail = self._error or "Configured, but the heartbeat transport is not started."
         else:
-            state, detail = HeartbeatState.RUNNING, f"UDP heartbeat over {self.transport}."
-        designed = None if self.transport is None else self.transport in DESIGNED_TRANSPORTS
+            state, detail = HeartbeatState.RUNNING, f"UDP heartbeat over {self.link.transport}."
+        designed = (
+            None if self.link.transport is None else self.link.transport in DESIGNED_TRANSPORTS
+        )
         if designed is False:
             detail += " WiFi bench test: this is not the designed controller link."
         return HeartbeatLink(
             state=state,
             detail=detail,
-            missing=[] if self.simulated else list(self.missing),
-            transport=self.transport,
+            missing=[] if self.simulated else list(self.link.missing),
+            transport=self.link.transport,
             designed_transport=designed,
-            local_address=self.local_address,
-            peer_address=self.peer_address,
-            port=self.port,
+            local_address=self.link.local_address,
+            peer_address=self.link.peer_address,
+            port=self.link.port,
             protocol_version=PROTOCOL_VERSION,
-            period_ms=self.period_ms,
-            late_after_ms=min(self._late_missed, self._lost_missed) * self.period_ms,
-            lost_after_ms=self._lost_missed * self.period_ms,
+            period_ms=self.link.period_ms,
+            late_after_ms=min(self.link.late_after_missed, self.link.lost_after_missed)
+            * self.link.period_ms,
+            lost_after_ms=self.link.lost_after_ms,
             sent=sup.sequence if sup else 0,
             last_sent_age_ms=(
                 None if sup is None or sup.last_tx_ms is None else max(0, now - sup.last_tx_ms)
@@ -507,17 +584,17 @@ class ControllerLinkService:
             state, reason = sup.state, sup.fault_reason
             age_ms = max(0, now - sup.state_since_ms)
             since, age_s = self._wall_clock() - timedelta(milliseconds=age_ms), age_ms / 1000
-            detail = report.FAILOVER_DETAIL[state]
+            detail = report.failover_detail(state, self.not_acting)
         return Failover(
             state=state,
             since=since,
             since_age_s=age_s,
             reason=reason,
             rearm_required=state is FailoverState.FAULT_LATCHED,
-            action_taken="none",
+            action_taken=self._action,
             detail=detail,
             documented_response=list(report.DOCUMENTED_RESPONSE),
-            needed_to_act=list(report.NEEDED_TO_ACT),
+            needed_to_act=report.needed_to_act(self.not_acting),
         )
 
 
@@ -533,7 +610,6 @@ def get_controller_link_service() -> ControllerLinkService:
 
 
 __all__ = [
-    "KEY_ENV",
     "LATCH_ROW_ID",
     "UNREADABLE_LATCH_REASON",
     "ControllerLinkService",

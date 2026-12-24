@@ -43,6 +43,8 @@ export const MISSION_REASONS = [
   'resume_refused',
   'invalid_state',
   'attestation_required',
+  'not_moving',
+  'interlock',
   'error',
 ] as const
 export type MissionReason = (typeof MISSION_REASONS)[number]
@@ -56,6 +58,8 @@ export const MISSION_REASON_WORDS: Record<MissionReason, string> = {
   resume_refused: 'The last resume was refused, so the mission stays paused',
   invalid_state: 'Not allowed in this state',
   attestation_required: 'The operator has not attested that the area is clear',
+  not_moving: 'The mower did not move when it was told to',
+  interlock: 'A safety interlock is active',
   error: 'An error stopped it',
 }
 

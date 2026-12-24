@@ -68,6 +68,7 @@ describe('Map Store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    localStorage.clear()
   })
 
   describe('initialization', () => {
@@ -185,6 +186,102 @@ describe('Map Store', () => {
       const store = useMapStore()
 
       await expect(store.saveConfiguration()).rejects.toThrow('No configuration to save')
+    })
+  })
+
+  describe('what the mower holds', () => {
+    const ring = [[-75.0, 40.0], [-74.9, 40.0], [-74.9, 39.9], [-75.0, 40.0]]
+    const taught = {
+      provider: 'osm',
+      updated_at: '2026-12-23T10:00:00Z',
+      updated_by: 'teach',
+      markers: [],
+      zones: [
+        {
+          zone_id: 'teach-1',
+          zone_type: 'boundary',
+          name: 'Front lawn',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+          last_modified: '2026-12-23T09:00:00Z',
+          source: 'teach',
+        },
+        {
+          zone_id: 'teach-2',
+          zone_type: 'exclusion',
+          name: 'Pond',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+          source: 'teach',
+        },
+        {
+          zone_id: 'teach-3',
+          zone_type: 'boundary',
+          name: 'Back lawn',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+          source: 'teach',
+        },
+      ],
+    }
+    const refusal = (status: number, detail: string) => ({ response: { status, data: { detail } } })
+
+    it('sends a taught map back unchanged, a second lawn included', async () => {
+      const store = useMapStore()
+      mockedApi.get.mockResolvedValue({ data: taught })
+      mockedApi.put.mockResolvedValue({ data: { status: 'accepted', updated_at: 'later' } })
+      await store.loadConfiguration()
+      expect(store.otherBoundaries.map((z) => z.name)).toEqual(['Back lawn'])
+
+      await store.saveConfiguration()
+
+      const sent = mockedApi.put.mock.calls[0][1]
+      const byId = (zones: any[]) => [...zones].sort((a, b) => a.zone_id.localeCompare(b.zone_id))
+      expect(byId(sent.zones)).toEqual(byId(taught.zones))
+      expect(sent.based_on).toBe(taught.updated_at)
+    })
+
+    it('counts, not the copy in this browser', async () => {
+      const store = useMapStore()
+      const kept = { ...createConfig('default'), last_modified: '2099-01-01T00:00:00Z' }
+      localStorage.setItem('lawnberry_map_configuration_v2', JSON.stringify(kept))
+      mockedApi.get.mockResolvedValue({ data: taught })
+      await store.loadConfiguration()
+      expect(store.configuration?.boundary_zone?.id).toBe('teach-1')
+    })
+
+    it('is replaced by the copy in this browser, and said so, only while it does not answer', async () => {
+      const store = useMapStore()
+      localStorage.setItem('lawnberry_map_configuration_v2', JSON.stringify(createConfig('default')))
+      mockedApi.get.mockRejectedValue(new Error('timeout'))
+      await store.loadConfiguration()
+      expect(store.configuration?.boundary_zone?.id).toBe('boundary')
+      expect(store.error).toContain('copy this browser kept')
+    })
+
+    it('stays on screen when a change is refused, with the reason', async () => {
+      const store = useMapStore()
+      mockedApi.get.mockResolvedValue({ data: taught })
+      await store.loadConfiguration()
+      const reason = "Exclusion zone 'Shed' is not completely inside the mowing boundary."
+      mockedApi.put.mockRejectedValue(refusal(400, reason))
+      const shed = { id: 'shed', name: 'Shed', zone_type: 'exclusion', polygon: [] }
+
+      await expect(store.commitChange(() => store.addExclusionZone(shed))).rejects.toBeTruthy()
+
+      expect(store.error).toContain(reason)
+      expect(store.configuration?.exclusion_zones.map((z) => z.id)).toEqual(['teach-2'])
+      expect(store.isDirty).toBe(false)
+    })
+
+    it('is loaded again when it was changed since this page read it', async () => {
+      const store = useMapStore()
+      mockedApi.get.mockResolvedValue({ data: { ...taught, zones: taught.zones.slice(0, 1) } })
+      await store.loadConfiguration()
+      mockedApi.get.mockResolvedValue({ data: taught })
+      mockedApi.put.mockRejectedValue(refusal(409, 'changed'))
+
+      await expect(store.commitChange(() => store.updateZoneName('teach-1', 'X'))).rejects.toBeTruthy()
+
+      expect(store.configuration?.exclusion_zones.map((z) => z.name)).toEqual(['Pond'])
+      expect(store.error).toContain('The current map is loaded now')
     })
   })
 

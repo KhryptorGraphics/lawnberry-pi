@@ -332,14 +332,14 @@ class HalowMonitor:
     """Samples the AP at most every SAMPLE_INTERVAL_S and keeps a short
     history so that counters can be shown as deltas over about WINDOW_S."""
 
-    def __init__(self, runner=run_command, *, config_path: str = "", names: dict[str, str] | None = None,
+    def __init__(self, runner=run_command, *, config_path: str = "", names=dict,
                  read=None, clock=time.monotonic, wall=time.time):
         self._run = runner
         self._read = read or _read_text
         self._clock = clock
         self._wall = wall
         self.config_path = config_path
-        self.names = names or {}           # IPv4 address -> device name
+        self.names = names                 # returns IPv4 address -> device name; leases change
         self._lock = threading.Lock()
         self._history: list[tuple[float, dict]] = []
         self._cached: tuple[float, dict] | None = None
@@ -418,9 +418,10 @@ class HalowMonitor:
         for entry in _json_list(self._out(["ip", "-j", "-4", "neigh", "show", "dev", BRIDGE])):
             if entry.get("lladdr") and "FAILED" not in (entry.get("state") or []):
                 neighbours[entry["lladdr"].lower()] = entry.get("dst", "")
+        names = self.names()
         for station in stations:
             station["ip"] = neighbours.get(station["mac"], "")
-            station["name"] = self.names.get(station["ip"], "")
+            station["name"] = names.get(station["ip"], "")
             station.update(counters.get(station["mac"], {"tx_retries": None, "tx_failed": None}))
             station["tx_mcs_total"] = mmrc.get(station["mac"], [])
 

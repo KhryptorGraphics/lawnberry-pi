@@ -41,6 +41,37 @@ async def test_slow_camera_client_is_dropped():
 
 
 @pytest.mark.parametrize(
+    ("error", "warned"),
+    [
+        (ConnectionResetError("Connection lost"), False),
+        (BrokenPipeError(32, "Broken pipe"), False),
+        (RuntimeError("a fault of our own"), True),
+    ],
+)
+async def test_a_client_that_took_its_picture_and_hung_up_is_no_warning(caplog, error, warned):
+    """The backend opens one connection per picture, several times a second."""
+
+    class Writer:
+        def __init__(self, error=None):
+            self.sent, self.error = b"", error
+
+        def write(self, data):
+            self.sent += data
+
+        async def drain(self):
+            if self.error is not None:
+                raise self.error
+
+    service = CameraStreamService(sim_mode=True)
+    gone, there = Writer(error), Writer()
+    service.clients |= {gone, there}
+    caplog.set_level("DEBUG", logger=camera_module.logger.name)
+    await service._broadcast_frame_to_clients(service._create_frame_object(b"data", (10, 10)))
+    assert there.sent and service.clients == {there} and service.stream.client_count == 1
+    assert [r.levelname for r in caplog.records] == ["WARNING" if warned else "DEBUG"]
+
+
+@pytest.mark.parametrize(
     "color_space,pixel_value",
     [
         ("RGB", [10, 40, 180]),

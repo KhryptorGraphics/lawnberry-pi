@@ -6,12 +6,12 @@ import glob
 import os
 import re
 
-UPLINK = {"device": "wlan0", "ssid": "Binky", "address": "192.168.1.61"}
+UPLINK = {"device": "wlan0", "ssid": "Binky", "address": "192.168.1.16"}
 
 TEMP_WARN_C, TEMP_ERROR_C = 70, 80
-LOAD_WARN, LOAD_ERROR = 1.5, 3.0          # 1-minute load per CPU
-MEM_WARN, MEM_ERROR = 15, 5               # available memory, percent
-DISK_WARN, DISK_ERROR = 85, 95            # used, percent
+LOAD_WARN, LOAD_ERROR = 1.5, 3.0  # 1-minute load per CPU
+MEM_WARN, MEM_ERROR = 15, 5  # available memory, percent
+DISK_WARN, DISK_ERROR = 85, 95  # used, percent
 _RANK = {"ok": 0, "": 0, "warn": 1, "error": 2}
 
 
@@ -44,30 +44,47 @@ def health(read=_read_text, statvfs=os.statvfs, zones=None, cpu_count=None) -> d
     if cpu:
         hottest = max(cpu)
         zones = [{"name": kind.removesuffix("_thermal_zone"), "c": round(t, 1)} for kind, t in temps]
-        items["temperature"] = {"value": round(hottest, 1), "level": _level(hottest, TEMP_WARN_C, TEMP_ERROR_C),
-                                "zones": zones}
+        items["temperature"] = {
+            "value": round(hottest, 1),
+            "level": _level(hottest, TEMP_WARN_C, TEMP_ERROR_C),
+            "zones": zones,
+        }
     try:
         one, five, fifteen = (float(x) for x in read("/proc/loadavg").split()[:3])
         cpus = cpu_count or os.cpu_count() or 1
-        items["load"] = {"value": [one, five, fifteen], "cpus": cpus,
-                         "level": _level(one / cpus, LOAD_WARN, LOAD_ERROR)}
+        items["load"] = {
+            "value": [one, five, fifteen],
+            "cpus": cpus,
+            "level": _level(one / cpus, LOAD_WARN, LOAD_ERROR),
+        }
     except (OSError, ValueError):
         pass
     try:
-        meminfo = {key: int(value.split()[0]) for key, _, value in
-                   (line.partition(":") for line in read("/proc/meminfo").splitlines()) if value.strip()}
+        meminfo = {
+            key: int(value.split()[0])
+            for key, _, value in (line.partition(":") for line in read("/proc/meminfo").splitlines())
+            if value.strip()
+        }
         total, available = meminfo["MemTotal"], meminfo["MemAvailable"]
         percent = 100 * available / total
-        items["memory"] = {"total_mb": total // 1024, "available_mb": available // 1024,
-                           "available_pct": round(percent), "level": _level(percent, MEM_WARN, MEM_ERROR, False)}
+        items["memory"] = {
+            "total_mb": total // 1024,
+            "available_mb": available // 1024,
+            "available_pct": round(percent),
+            "level": _level(percent, MEM_WARN, MEM_ERROR, False),
+        }
     except (OSError, ValueError, KeyError, ZeroDivisionError):
         pass
     try:
         fs = statvfs("/")
         total, free = fs.f_blocks * fs.f_frsize, fs.f_bavail * fs.f_frsize
         used = 100 * (total - free) / total
-        items["disk"] = {"total_gb": round(total / 1e9, 1), "free_gb": round(free / 1e9, 1), "used_pct": round(used),
-                         "level": _level(used, DISK_WARN, DISK_ERROR)}
+        items["disk"] = {
+            "total_gb": round(total / 1e9, 1),
+            "free_gb": round(free / 1e9, 1),
+            "used_pct": round(used),
+            "level": _level(used, DISK_WARN, DISK_ERROR),
+        }
     except (OSError, ZeroDivisionError):
         pass
     try:
@@ -81,16 +98,24 @@ def health(read=_read_text, statvfs=os.statvfs, zones=None, cpu_count=None) -> d
         if key not in items:
             problems.append(("warn", f"{name} could not be read"))
         elif items[key]["level"] != "ok":
-            problems.append((items[key]["level"], {
-                "temperature": lambda i: f"CPU at {i['value']} °C",
-                "load": lambda i: f"load {i['value'][0]:.2f} on {i['cpus']} CPUs",
-                "memory": lambda i: f"only {i['available_pct']} % memory available",
-                "disk": lambda i: f"disk {i['used_pct']} % full",
-            }[key](items[key])))
+            problems.append(
+                (
+                    items[key]["level"],
+                    {
+                        "temperature": lambda i: f"CPU at {i['value']} °C",
+                        "load": lambda i: f"load {i['value'][0]:.2f} on {i['cpus']} CPUs",
+                        "memory": lambda i: f"only {i['available_pct']} % memory available",
+                        "disk": lambda i: f"disk {i['used_pct']} % full",
+                    }[key](items[key]),
+                )
+            )
     kind = worst([{"kind": level} for level, _ in problems])
     reason = "; ".join(text for _, text in problems) or "Temperature, load, memory and disk are normal."
-    items["badge"] = {"kind": kind, "label": {"ok": "healthy", "warn": "check", "error": "critical"}[kind],
-                      "reason": reason}
+    items["badge"] = {
+        "kind": kind,
+        "label": {"ok": "healthy", "warn": "check", "error": "critical"}[kind],
+        "reason": reason,
+    }
     return items
 
 
@@ -112,7 +137,7 @@ def parse_iw_link(text: str) -> dict:
 
 
 def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: dict, gateway: dict | None) -> dict:
-    """The uplink against UPLINK: connected to the expected network, static
+    """The uplink against UPLINK: connected to the expected network, its
     address, preferred default route, gateway answering."""
     name = UPLINK["device"]
     if device is None:
@@ -130,9 +155,14 @@ def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: 
             problems.append(("warn", f"joined “{ssid}”, expected “{UPLINK['ssid']}”"))
         if UPLINK["address"] not in addresses:
             problems.append(("warn", f"address {', '.join(addresses) or 'none'}, expected {UPLINK['address']}"))
-        if profile is not None and method != "manual":
+        if profile is not None and method not in ("manual", "auto"):
             used = method or "an unknown method"
-            problems.append(("warn", f"profile “{profile.get('name', '')}” uses {used}, not a static address"))
+            problems.append(
+                (
+                    "warn",
+                    f"profile “{profile.get('name', '')}” uses {used}, not a supported address method",
+                )
+            )
         if not preferred:
             other = routes[0]["device"] if routes else ""
             problems.append(("warn", f"default route prefers {other}" if other else "no default route"))
@@ -140,11 +170,20 @@ def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: 
             problems.append(("error", f"gateway {device['ipv4']['gateway']} does not answer"))
     kind = worst([{"kind": level} for level, _ in problems])
     label = {"ok": "up", "warn": "check", "error": "down" if not connected else "degraded"}[kind]
-    reason = "; ".join(text for _, text in problems) or \
-        f"Connected to {UPLINK['ssid']} with static {UPLINK['address']}; default route and gateway OK."
+    reason = (
+        "; ".join(text for _, text in problems)
+        or f"Connected to {UPLINK['ssid']} at {UPLINK['address']}; default route and gateway OK."
+    )
     return {
-        "device": name, "state": device["state"], "ssid": ssid, "addresses": device["ipv4"]["addresses"],
-        "gateway": device["ipv4"]["gateway"], "gateway_probe": gateway, "method": method,
-        "preferred": preferred, "link": link, "expected": UPLINK,
+        "device": name,
+        "state": device["state"],
+        "ssid": ssid,
+        "addresses": device["ipv4"]["addresses"],
+        "gateway": device["ipv4"]["gateway"],
+        "gateway_probe": gateway,
+        "method": method,
+        "preferred": preferred,
+        "link": link,
+        "expected": UPLINK,
         "badge": {"kind": kind, "label": label, "reason": reason},
     }

@@ -103,6 +103,21 @@ one, this section governs. None of it is built yet.
 | R29 | Field: injected faults | **All seven**: GNSS loss, stale corrections, IMU loss, obstacle, HaLow loss, Pi-Alta link loss, E-stop | |
 | R30 | RTK correction source | **Own base station** (form). The same day the owner also instructed: set the rover up now on a free public base near the yard. | The rover runs on the nearest free RTK2go base until the own base is installed. Which source the field acceptance uses is to be confirmed. |
 
+## Owner rulings 2026-12-22
+
+Given in the session that found the Alta frozen. The owner does not know what changed at the Alta around
+noon on 2026-12-11, when its freezes began.
+
+| # | Question | Ruling | Consequence |
+|---|---|---|---|
+| R31 | The Alta's built-in hardware watchdog | **On**, for this board only | An exception to HLW-04: a board that stops for 60 s resets itself (`hardware/halow/alta-pi/10-watchdog.conf`, armed since 2026-12-22 22:18 CST). The Pi 5 stays without one (D3, and the rule of 2026-11-08 in `systemd/install_services.sh`). A freeze on purpose, with the owner beside the board, is still to come. |
+| R32 | The Alta's HaLow while the Pi Zero is away | **Fall back to the Orange Pi's access point** | `"fallback"` in `/etc/halow-client/settings.json`. Tested by taking the Pi Zero's network off the air: over in 7 s, back within 5 minutes of its return. |
+| R33 | Where the final model is converted for the Hailo | **On the workshop's processor** (2026-12-23). Before that: a short test on its 3080 Ti; when that failed, the 5080 laptop; with the laptop off the network, the 3080 Ti again | The first test took the card off the bus, and the server went down ten minutes later. The second ran without an error at 700 MHz and showed no proven gain over the processor (`docs/autonomy-toolchain-matrix.md`). `thor-final-hef.service` on the Thor starts the conversion when the training ends. The card is tried again only if the final model misses too many children. While the workshop is away (since 2026-12-23; the owner's word: go on without it) his laptop takes its place: the same method, on its processor, only while he does not need the machine. |
+| R34 | Detector tests with the mower's camera | **Approved** once the camera is mounted; on a hand-pushed cart instead: **not yet** (2026-12-23) | `docs/runbooks/detector-approach-tests.md`. No yard detector goes live without them. The cart was proposed because a driver would block the camera and be taken for the person. On hold until the owner says so. |
+| R35 | The Pi's live detector off while the final model is scored on the real chip | **Yes**, for about five minutes (2026-12-23) | The last step of `thor-final-hef.service` does it, once and without asking again. It installs nothing. Any other model needs a new word. |
+| R36 | Whether the mower stops when the Pi loses contact with the Alta | **Yes** (2026-12-23) | `interlocks.stop_on_peer_loss: true` in `config/tractor.yaml`, also the default when the key is missing. A pulled link cable, a hung Alta or a restart of its agent ends the mission in the safe stop, and a person re-arms. The Alta still commands no output. |
+| R37 | Commit, pull request and installation of the work of 2026-12-23 | **Yes** (2026-12-23) | On the Pi 5 and the Alta, once the pull request's checks pass, from a tag (`docs/runbooks/deploy.md`). The mower platform stays `enabled: false`. |
+
 ### Not resolved by the 2026-12-04 answers
 
 | Item | State |

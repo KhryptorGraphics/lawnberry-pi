@@ -81,6 +81,33 @@ class StallablePCA9685:
         self._gates.clear()
 
 
+def alta_heard(svc: TractorControlService) -> TractorControlService:
+    """``svc`` with a second controller that is always heard.
+
+    Losing the Alta stops the mower (owner ruling R36), so a tractor without a controller link
+    refuses to authorise. A test that is not about that link says with this that it is up.
+    """
+    svc.attach_peer_link(lambda: None)
+    return svc
+
+
+def alta_configured(monkeypatch) -> None:
+    """The controller link's settings, as the deployed Pi has them in its ``.env``.
+
+    Outside SIM_MODE the platform does not enable without them. Nothing is sent to these
+    addresses unless a test starts the link.
+    """
+    for name, value in {
+        "ROLE": "primary",
+        "ADDRESS": "127.0.0.1",
+        "PEER_ADDRESS": "127.0.0.2",
+        "LINK_TRANSPORT": "ethernet",
+        "LINK_PORT": "47800",
+        "LINK_KEY": "test-key",
+    }.items():
+        monkeypatch.setenv(f"LAWNBERRY_CONTROLLER_{name}", value)
+
+
 def mowing_tractor(
     *, pca: StallablePCA9685 | None = None, config: dict | None = None
 ) -> tuple[TractorControlService, StallablePCA9685]:
@@ -90,7 +117,7 @@ def mowing_tractor(
     about the stops, not about a command lapsing under them.
     """
     long_hold = {"command_deadman": {"default_hold_ms": 10_000, "max_hold_ms": 10_000}}
-    svc = TractorControlService(config={"enabled": True, **long_hold, **(config or {})})
+    svc = alta_heard(TractorControlService(config={"enabled": True, **long_hold, **(config or {})}))
     chip = pca or StallablePCA9685()
     svc._pca9685 = chip
     svc.authorize()

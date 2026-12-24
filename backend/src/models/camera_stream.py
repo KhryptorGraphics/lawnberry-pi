@@ -61,6 +61,9 @@ class FrameMetadata(BaseModel):
     frame_id: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     sequence_number: int = 0
+    #: The camera host's monotonic clock (ms) when the picture was captured, for its age there.
+    #: None: not known, so it must not be taken for a current picture.
+    captured_mono_ms: int | None = None
 
     # Frame properties
     width: int

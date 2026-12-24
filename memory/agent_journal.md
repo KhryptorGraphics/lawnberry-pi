@@ -968,7 +968,7 @@ pin 32 (item 16), I2C1 switched off on the Pi (item 17).
 - `spec/hardware.yaml`: Sense HAT pins and addresses; it shares GPIO3/8/25 with the HaLow card and
   GPIO23 with the ToF XSHUT (known conflicts, `docs/tractor-platform.md` row 18). The ToF interrupt
   rows go (ruling R24); row 16 resolved.
-- RTK: 37 minutes of float, no fix, on `WardFontaine` (8.1 km). Corrections stalled for 15 minutes:
+- RTK: 37 minutes of float, no fix, on `WardFontaine` (under 10 km). Corrections stalled for 15 minutes:
   str2str counts its own GGA writes as activity, so a 10 s GGA hid a silent caster from the 30 s
   timeout (reproduced against a stand-in). GGA now every 60 s on the Pi; the rover units are kept
   as deployed in `systemd/rtk-rover/`.
@@ -1449,7 +1449,6 @@ the L76K at 9600 baud read at 115200).
 - After boot enablement, the Alta detector remained running on Teflon at 5 Hz; a direct Alta-to-Pi
   npu-frame fetch returned 200 in 33 ms. Its status still carries a previous timeout string, so
   this single successful probe does not certify uninterrupted feed health.
-
 ## 2026-12-08 - WP4.5 continuity measured; the Zero's 10 MHz boot ends the software levers
 
 - Wilcoxon Alta `lawnberry-npu`: ActiveEnterTimestamp 2026-12-07 16:33:46 UTC, NRestarts=0, 23.8 h later -
@@ -1459,7 +1458,6 @@ the L76K at 9600 baud read at 115200).
   `cmd53_write ... ret:-71` as every other clock. All software levers are spent; the card or carrier is
   the suspect. RTK on jumper A is solved separately.
 - Do not append a new WP4.5 section to RESULTS: one already exists (2026-12-07 16:35-17:38).
-
 
 ## 2026-12-08 17:55 UTC - v3.0.1 deployed to the Pi 5
 
@@ -1473,11 +1471,25 @@ the L76K at 9600 baud read at 115200).
 
 - Heltec HT-HC01P V2 on the Seeed WM1302 carrier probes and `halow0` comes up as an AP (the Seeed
   card never did at any clock). 8 MHz BW, channel 28/916 MHz, Page write fail 0.
-- Both mower boards reconnected as stations: Pi 5 (26:bd:ed:01:2b:d6) connected to the Zero AP;
+- Both mower boards reconnected as stations: Pi 5 (02:00:00:00:00:61) connected to the Zero AP;
   Alta (a8:dd:9f:4d:c6:17) associated. The Zero replaced the Orange Pi as mesh AP.
 - Caveat: still on the Quectel BCF (bcf_fgh100mhaamd.bin); Heltec wants bcf_mf08551.bin (absent).
   TX capped 26 dBm. Follow up: correct BCF. Topology docs ("Pi Zero retired") now stale.
 
+## 2026-12-09 - RTK base on the Pi Zero: nft 1.0.6, ttyUSB0, and a verified stream
+
+- The base now runs on the Pi Zero 2 W (the Orange Pi replacement). `rtk-base.service` is
+  enabled and active; `ss -ltn` shows `0.0.0.0:5017`; str2str reads `/dev/ttyUSB0` at
+  ~10 kbps. A 12 s capture decoded 131/131 RTCM3 frames with 0 CRC errors (pyrtcm 1.2.1):
+  1005 + MSM7 1077/1087/1097/1117/1127 + ephemeris 1019/1020/1042/1046.
+- The promoted fixed-position record binds the literal string `/dev/ttyUSB0`, so
+  `/etc/rtk-base/receiver.env` now sets `RTK_BASE_RECEIVER=/dev/ttyUSB0` (the by-id symlink
+  resolves to the same CP2102N); backup `receiver.env.bak-20261209`.
+- nft 1.0.6 rejects `destroy table inet …` (syntax error). `systemd/rtk-base/lan.nft` and
+  netpanel's `render_nft` now emit `add table inet lawnberry_rtk` + `flush table inet
+  lawnberry_rtk` (idempotent on 1.0.6), so a stream edit through the panel no longer breaks
+  the base. The netpanel test pins the new string.
+- The rover cutover (WP7.6-7) is still pending: the Pi 5 rover pulls WardFontaine.
 
 ## 2026-12-12 19:00 UTC - Detector trainer: resume, receipts and recipe checks
 
@@ -1697,6 +1709,145 @@ these edits: the script's symbols have callers only in the script and its test (
 for names the index could not resolve); same-named functions elsewhere are unrelated.
 Tests: 14 passed (5 new).
 
+## 2026-12-21 - the cut line on the Alta's NPU: model, export, runner, wire and estimate
+
+- New advisory layer: the Alta's NPU segments the Pi camera frame it already fetches into cut
+  grass, uncut grass and not grass; the Pi fits the line between the first two
+  (`docs/alta-cutline.md`). Nothing that moves the mower reads it.
+- Model and export (`workshop/cutline_model.py`, `workshop/export_cutline.py`): only ops Mesa
+  25.0.7 Teflon accepts (read from `tfl_device.c`: conv/depthwise with bias and ReLU, per-tensor
+  quantization only, ADD; stride-2 convolutions padded TensorFlow-SAME so no PAD op). The
+  exporter rebuilds the network in TensorFlow from the weights, converts it to int8 with
+  per-channel quantization disabled and refuses to write a graph the NPU would not run. An
+  untrained export (both sizes) passed every check; the rebuild differs from PyTorch by < 3e-7.
+- Pretraining (`workshop/train_cutline.py`) on GOOSE, YCOR, ground_v1 lawn masks and the
+  forefield crops, with whole sequences/recordings held out; it runs on the Thor's CPU at nice 19
+  while the GPU belongs to the teacher sweep. No image from this mower is in it yet.
+- Alta (`alta_npu/`): one decode per frame for both models (`frames.py`), the segmenter
+  (`cutline.py`), LBCL v1 on UDP 47803 (`cutline_stream.py`). Either model may be missing; with
+  neither the process exits 1. `npu.json` gains `cutline_model` and `cutline_port`.
+- Pi: `services/cutline_service.py` (LBDT's acceptance rules, a Theil-Sen line fit, a ground
+  projection that stays off until `config/cutline.yaml` has measured intrinsics and mount),
+  `GET /api/v2/ai/cutline`, `telemetry.detections["alta_cutline"]`, the AI page's Cut line card.
+- Not run on the Alta yet (unreachable on 2026-12-21); two Teflon delegates in one process are
+  unverified.
+- Fixed after the first runs: the trainer's dense loss took cross-entropy over a batch with no
+  cut/uncut/not-grass cell, which is 0/0 (a NaN that poisons every weight). 838 of the 3,838
+  ground training frames are lawn only, so a batch of six hits it about once per 30 x 300-step
+  run. The term is now left out and a non-finite loss stops the run
+  (`tests/unit/test_train_cutline.py`). Neither run drew such a batch (the draws follow from the
+  seed, not the network, and `bandnet`'s loss is finite throughout), so `bandnet`'s results stand;
+  `wide` was restarted on the fix anyway and repeats its first run's epochs exactly.
+- The Playwright mock had no route for `GET /api/v2/ai/cutline` or `GET /api/v2/ops/inventory`,
+  both read by the AI page, so every `ai.spec.ts` and `/ai` shell check failed on
+  `unknownRequests`. `mock-ai.ts` answers the cut line and `mock-ops.ts` the inventory, in the
+  shipped state; `ai.spec.ts` checks the cut-line card off and with its full 40 x 40 grid. The
+  shell check (`estop-shell.spec.ts`) now walks `/ops` too, with `mock-recording.ts` answering the
+  session list it reads. Whole Playwright suite: 202 passed, 36 skipped (the two screenshot specs
+  without their capture directory).
+- `tests/unit/test_train_detector_resume.py` imported torch at module level, so the repo env's
+  `pytest -q` stopped at collection. Only its checkpoint tests need torch now; they skip without it.
+- `wide` finished 2026-12-22 00:36 (best epoch 30, still improving). Held out, float / int8: GOOSE
+  short vs tall 0.679 / 0.677, YCOR 0.702 / 0.689, ground_v1 grass vs not 0.945 / 0.945,
+  forefield left and centre crops 0.860 (float); `bandnet` was 0.613, 0.590, 0.889 and 0.865.
+  Its int8 graph (175,400 bytes, 371 M multiply-adds per frame, `bandnet` 78 M) exported with no
+  NPU problem; its time on the Alta's NPU is not measured.
+- `workshop/train_cutline.py train --init CHECKPOINT` continues a finished run: the checkpoint's
+  weights (same `--arch`, refused before any data is read otherwise) with a fresh optimiser and
+  one-cycle schedule; the starting weights are scored and recorded as epoch 0, so the new
+  `best.pt` is never worse than where it began. `wide`'s second cycle ran 2026-12-22 02:11 to 03:44
+  (`runs/pre_wide_cycle2`, 30 x 300 steps, peak lr 1e-3, seed 1, 8 CPU threads at nice 19, the
+  GPU busy with the detector chain); its epoch 0 scored 0.7469, the first cycle's best.
+- That cycle helped. Last epoch against last epoch (neither chosen by score), first / second cycle:
+  GOOSE 0.679 / 0.727, YCOR 0.702 / 0.721, ground_v1 0.945 / 0.948, forefield 0.860 / 0.865. Its
+  best epoch, 23, exported with no NPU problem: float / int8 GOOSE 0.725 / 0.723, YCOR 0.719 /
+  0.710, ground_v1 0.945 / 0.945. `runs/pre_wide_cycle2/export/` is the cut-line model to deploy;
+  it has not run on the Alta.
+
+## 2026-12-22 - the cut line on the Alta's NPU, and the compile script takes the model size
+
+- First run on the Alta (by hand, beside the installed detector, nothing sent or installed): the
+  exported int8 graph ran wholly on the NPU, fast and with no error, and gave one class for every
+  cell (26 % agreement with the CPU). Operator by operator, every int8 convolution and addition is
+  wrong in Mesa 25.0.7's delegate. The same weights as uint8 agree on 97.3 % of the cells and score
+  the same as the CPU, 7.2 ms a frame. `workshop/export_cutline.py` now writes uint8 (`to_uint8`),
+  `npu_problems` and `alta_npu/cutline.py` refuse int8, `--once` prints `cpu_agreement`, and the
+  model file is `cutline.tflite` (was `cutline_int8.tflite`). The three trained runs are exported
+  again; the old files are deleted.
+- Two Teflon delegates in one process work (detector 32 ms, segmenter 7 ms).
+- `scripts/hailo_compile.sh` compiled `yolo26s` whatever it was given. It now reads the size from the
+  ONNX (`python -m workshop.export_detector net`), asks for the compiler's wheel only when it has
+  to install it, and uses the compiler's own Python where the workshop env is missing.
+- The Alta's hardware watchdog stays off: HLW-04 forbids resetting the board through it. Put to the
+  owner with the evidence (`~/lawnberry-data/research/alta_freeze/README.md`).
+- `scripts/hailo_compile.sh` takes `HAILO_WORK=DIR` for its working folder and warns when that is the
+  system disk: the trial compile of the 61-class yolo26m wrote 61 GB of optimizer cache there and kept the
+  disk 99 % busy (`docs/autonomy-toolchain-matrix.md`, "Working folder").
+
+## 2026-12-22 - working without the Pi Zero
+
+- The Pi Zero (base station and the Alta's access point) is away. The rover takes its corrections from
+  RTK2go `WardFontaine` since 22:07 UTC (`/etc/default/rtk-ntrip`; back: `docs/runbooks/rtk-base.md`,
+  "When the base is away"). Corrections arrive; the receiver had no fix with them on or off, its
+  strongest signals being 25 dB-Hz.
+- `halow-client-apply` takes an optional `"fallback"` network and `halow-watchdog` scans for the main one
+  every 5 minutes while on it (`tests/unit/test_alta_halow_client.py`). The Alta gets the Orange Pi's
+  network that way. Not installed yet: the board is frozen and waits for a power cycle.
+- The watchdog's default probes are both access points, `.16` and `.36`; it was the Orange Pi's old `.61`.
+- To merge: `~/repos/lb-netpanel` has its own uncommitted edits of `halow-watchdog`, its unit and
+  `docs/halow-topology.md` from 2026-12-11.
+
+## 2026-12-22 - the first HEF of the 61-class detector
+
+- The trial compile (`yolo26m`, epoch 6, CPU, `--opt-level 1`) finished in 4 h 35 min and was scored on the
+  Pi's Hailo-8L against its float ONNX: 93 % of the AP50 kept, but recall at the fixed 0.25 fell from 0.515
+  to 0.358 and for `child` from 0.656 to 0.340, because a HEF scores the same boxes lower.
+  `docs/autonomy-toolchain-matrix.md`, "First HEF of the 61-class detector", has the table and the procedure.
+- `logit_offset` in the detector sidecar is added to the class logits by `decode_yolo26` (0 when absent, +-3
+  at most). `scripts/eval_detector.py` stores the confidences in its report; with `--baseline` it reports
+  `logit_shift` and prints the offset to set. `scripts/install_pi_hef.sh` warns when the sidecar has none.
+  A sidecar with an offset carries schema `lawnberry-detector/2`: older decoders, on disk or still loaded in
+  a running camera service, would drop the key but refuse the schema. `pi_detector_ctl.py reload` now exits 1
+  when no detector runs after it, and the installer's rollback names the reason.
+  Offset 1.07 measured on the chip: 8 failing classes became 2 (house, bicycle).
+- Constitution: no motor, blade, E-stop or geofence code is touched. The planner's detections change only
+  for a sidecar that carries the key; none does today, and the Pi still runs the older decoder.
+- The live detector was released for the measurements: six times, 9 min 19 s in total, navigation idle. The
+  owner had approved the conversion on the workshop, not this, and was told only afterwards; ask first next
+  time. The Pi's log for that hour has no motion command and no error, and the zoo `yolo26s` runs again. The trial
+  files are deleted from the Pi.
+- Workshop GPUs: `docs/CODEMAPS/architecture.md` called the 3080 Ti's 620.70.06 driver an orphan. It is the
+  owner's own setup (`gpu-3080ti-boot.timer`); corrected, with a warning not to reload it.
+- The Alta's freeze recorder and boot comparison now try the Pi 5's cable as well as the Wi-Fi, so a radio
+  link that takes over the replies is not mistaken for a freeze. `radio_fallback.sh` runs its change as a
+  unit on the Alta, so a lost login cannot leave it half done, and puts the old files back and starts the
+  watchdog if applying fails or hangs (all rehearsed, `~/lawnberry-data/research/alta_freeze/`).
+
+## 2026-12-22/23 - the Alta is back, a card test took the workshop down, the 5080 can convert
+
+- The owner's answers of the day are R31 to R34 in `plan/2026-11-22-alignment/00-decisions.md`.
+- The Alta came back at 22:07 CST. Its radio fallback (the Orange Pi's access point) and its hardware watchdog
+  (60 s) are installed and checked: with the Pi Zero's network off the air for 2 min 21 s it was on the Orange
+  Pi's after 7 s and back 3 min after the return. A freeze on purpose is still to be tested.
+- The Pi Zero is back too. Its base gave up 96 s after the start because the receiver did not answer;
+  `rtk-base.service` now tries for an hour (`StartLimitBurst=100`, `RestartSec=30s`). Installed on the Pi Zero
+  and tested there: with the port held for 4 minutes it failed 8 times and came up by itself when the port was
+  free. Not proven with a real power cut yet, and why the receiver stayed silent is not known. It sees no
+  satellites (antenna), so the rover stays on RTK2go.
+- **A level 2 Hailo conversion on the workshop's 3080 Ti made the card drop off the bus, and the server went down ten
+  minutes later.** Next time: say at once when a card or a disk of that server drops out.
+  `docs/autonomy-toolchain-matrix.md`, "Converting on a graphics card". Large working files no longer go to its RAID
+  either: the disks stall under long writes.
+- The laptop's RTX 5080 computes correctly with the compiler's TensorFlow 2.18.0 after one repair (same section).
+  The first conversion there took 36 minutes.
+- New: `scripts/approach_passes.py` and `docs/runbooks/detector-approach-tests.md`, the approach tests the owner
+  approved. As first written they were wrong: a driver in the seat, right in front of the camera, would have
+  counted as the person on the spot. Now only a box in the direction of the spot counts, and the page asks for a
+  hand-pushed cart (the owner to confirm). Checked with the epoch 6 model on real photos: a person right ahead
+  of the camera is "elsewhere", one on the spot is seen. The tool refuses to record through a covered lens; the
+  stereo camera's left one, the Hailo detector's eye, is covered now (brightness 3 of 255, the right eye 127).
+- Constitution: no motor, blade, E-stop or geofence code is touched.
+
 ## 2026-12-22 - Base station: one-piece round-pole box, 4 in power box, longer mast
 
 Why. The owner reworked the porch base-station box between 2026-12-13 and 2026-12-21: room for the
@@ -1728,3 +1879,142 @@ in that folder).
 Not verified: no print, fit or load test of this revision is recorded, and every strength figure is
 a calculation. The box-to-clamp joint and both clamps are not checked for the mast's 48 N m twist in
 a 35 m/s gust, so the mast comes down ahead of high winds.
+
+## 2026-12-23 - the workshop's 3080 Ti again, at a clock that passes a load test
+
+- The laptop is still off the network, so the owner told this session to use the 3080 Ti after all (R33).
+- `~/lawnberry-data/research/hef_trial/server_card/ramp.py` trains blocks of growing size on the card, switches each
+  on and off three times and reads the four 12 V inputs about ten times a second. The limit is 10.6 V, stricter than
+  the owner's own 9.4 V. Clocks are core/memory in MHz, without the owner's offsets:
+
+  | clocks | result |
+  |---|---|
+  | 1150 / 9251 | ended at 10.597 V, block 3 of 6 |
+  | 1000 / 9251 | ended at 10.585 V, block 3 |
+  | 1150 / 5001 | ended at 10.585 V, block 5 |
+  | 1000 / 5001 | ended at 10.455 V, block 6 |
+  | **700 / 5001** | **passed**, lowest 10.717 V in 2,080 readings |
+
+- At that setting the level 2 conversion ran in 55 minutes without an error (lowest input 10.99 V), with all its files
+  in memory, a limit of 130 GB and a watcher that ends the job on a card or disk error.
+- **No proven gain.** Both conversions scored in the compiler's emulation, on the same 1,164 photos: mean AP50
+  0.402 at level 2, 0.393 at level 1, float 0.422; the difference is +0.009 with a 95 % interval of -0.003 to +0.021.
+  At equal false alarms level 2 finds more children (0.646 against 0.561, +0.010 to +0.130) and pets, but only with a
+  threshold per class; with one for all, as on the mower, level 1 does as well or better. The owner agreed: the final
+  model on the processor (R33), the card again only if it misses too many children.
+- The report to the owner at 02:42 said the reverse about children (75 % at level 1 against 55 %). That compared
+  different numbers of false alarms (169 against 63); corrected in the next message. Compare recalls only at equal
+  false alarms: `~/lawnberry-data/research/hef_trial/equal_alarms.py`.
+- The emulation predicts the chip: 0.393 emulated, 0.391 on the Pi.
+- `scripts/eval_detector.py --backend har` could not score a folder: it made one compiler call a photo, and every call
+  prepares the network for 100 to 230 s. It now makes one call for all photos; ten photos in one call gave what one
+  call gave (largest difference 0.013 in the raw outputs).
+- `scripts/hailo_compile.sh` now defaults to the processor and level 1. Before, a plain run took the workshop's 3080 Ti
+  at the owner's clock, with a recipe that trains for days.
+- Constitution: no motor, blade, E-stop or geofence code is touched.
+
+## 2026-12-23 - the final conversion prepared
+
+- The owner's answers: the final model on the workshop's processor, yes (R33); the approach tests on a hand-pushed cart,
+  not yet (R34, on hold until he says so).
+- The final conversion now starts by itself when `real_v2` has finished training: `thor-final-hef.service`,
+  `~/lawnberry-data/experiments/run_final_hef.sh` (`docs/autonomy-toolchain-matrix.md`, "The final model converts by
+  itself"). All working files stay in the workshop's memory: the compiler announces up to 73.8 GB, about 220 GB are free.
+  A guard ends it when memory runs short or a service of that server stops. Its tests found that a guard outlives its job
+  by up to 30 seconds and that the next one then would not start; fixed. A review then found three gaps, closed the same
+  morning: a conversion that was stopped or failed would have left its files, up to 74 GB, in the server's memory; one
+  whose guard did not start would have run unguarded; and the guard asked systemd for a unit that is only a wrapper and
+  always says active. Now systemd ends the conversion with its guard and removes the files (tried there with the real
+  compiler: gone 1.7 s after the guard was killed). The whole chain also ran on the real workshop with the
+  trial model's finished HEF and 24 photos: sent, scored on the processor, fetched and cleaned up in 8 minutes; its last
+  step then stopped because 24 photos are too few to fit an offset (fixed), and the chain went on from there. Not
+  covered: the real compiler for hours in memory. A dry run with the same settings passed.
+- Scoring in the compiler's emulation works on the processor: 190 s to prepare, 2 s a photo, the same boxes as on the
+  3080 Ti for 23 of 24 photos.
+- The owner approved the run on the Pi's real chip for the final model (R35), so it is now the last step of the chain:
+  `experiments/final_hef/score_on_chip.sh --go`, once. The run is a unit of its own on the Pi, so the live detector comes
+  back also when the connection is lost. Its tests ran on the real Pi with a stand-in detector; the live one worked on
+  all the time (`experiments/tests/test_score_on_chip.sh`). Not covered: the final model itself on the chip.
+- `thor-chain-tripwire` watches the new service too.
+- The workshop is away since noon; the chain then takes the owner's laptop (next section).
+- The Pi Zero's base has no satellites because its antenna is unplugged (owner): it moves for good into a printed box at a
+  new place. It would start there by itself and send the position locked at the old one, which no check notices. New
+  section "When the base moves" in `docs/runbooks/rtk-base.md`: a new position first, taken with the rover's antenna beside
+  the base's as on 2026-12-08 (the base's own survey is good to metres only); the rover stays on RTK2go until then. The
+  runbook still had the Orange Pi's address and port for the base; corrected to the Pi Zero's.
+  After the restart of the Pi Zero at 11:17 the base came up by itself at the first try.
+- Constitution: no motor, blade, E-stop or geofence code is touched.
+
+## 2026-12-23 - two reviews of the mower's code, and their faults closed
+
+- The owner's answers of the afternoon are R36 (losing the Alta stops the mower) and R37 (commit, pull request and
+  installation of this work).
+- Two read-only reviews, one of the software and one of the perception, named twelve faults each. All 24 are closed in
+  code. **Nothing here has driven a mower:** simulation, loopback, drawn pictures and fake servo boards, except where a
+  line says "on the boards".
+- **One guard for every mover** (`services/navigation_guards.py`). Missions, taught paths, return to base, the AI loop and
+  the Thor's plan pass it before the start and on every tick: engine stopped or unknown, battery low, any active safety
+  interlock, tractor refuses, mower does not move, position or heading lost. Before, the AI loop had none of the first
+  four, and a high temperature was only recorded.
+- **The fence and the plan hold the machine, not the antenna** (`nav/mower_outline.py`, `nav/outline_fence.py`,
+  `docs/coverage-and-fence.md`). The front corners used to swing 0.6 m past the line at the row ends. While the antenna's
+  place is not measured the fence is 3.2 m standing and 3.6 m at 0.4 m/s; so the plan mows 37 % of a 20 x 16 m lawn as
+  shipped and 86 % once `antenna_ahead_m`, `antenna_right_m` and `mower_front_m` are measured. The 97 % of R27 is reached
+  from about 55 x 73 m. Closed loop on 12 yards: no part nearer than 0.76 m to a line.
+- **The map editor** saves exclusions and mowing zones inside the boundary, and a failed write no longer answers
+  "accepted".
+- **Return to base (R7)** drives to the Home saved on the map, round exclusions, blade off, on one attestation. Its button
+  is on Mission Planner. `ChargeMonitor` and `ReturnToHome` are deleted (constitution 6.0.0).
+- **Losing the Alta (R36).** 200 pulled cables over loopback: noticed after at most 602 ms, mower safe after at most
+  604 ms (limit 700 ms, R25). A restart of either program shorter than that counts as a loss too. A person re-arms on the
+  Controllers page. The Alta's agent now looks at the moment the peer counts as lost; before, it could take 813 ms.
+- **The levers have a calibration** (`cli/lever_calibration.py`, `docs/runbooks/bench-bring-up.md` step 5), kept in
+  `config/tractor.local.yaml`. Without it the platform stays off on real hardware.
+  Once a second it looks whether the backend was started; a Ctrl-C or SIGTERM during that look was lost, and the lever
+  stayed out of neutral until the next key or 120 s. Found by the pull request's checks, fixed.
+- **Nothing stands on the event loop for long any more:** 38 ms at most over 92 GET routes, against up to 1.4 s before
+  (lists of recordings, saving a recording, the operations page, `/openapi.json`). Measured on the Thor.
+- **The recorder** starts from the operations page, writes each frame straight to disk, keeps missing values missing and
+  carries the last lever commands.
+- **Detections.** One list of 61 classes with a test for every copy; a box is named only from its own model's list; limits
+  per class travel in the model's sidecar; a hung detector no longer looks like a clear path; a picture older than 0.5 s
+  is refused; ranges are over ground. The Thor's third detector runs the yard model's ONNX.
+- **The Thor's planner** answers within 5 ms, goes on along clear legs while it plans round a thing, and forgets a person
+  who has left. Before, one person close by ended the plan for good.
+- **The stereo guard** measures from the mower's front edge, gives no verdict while that is not measured, and refuses a
+  Thor whose mount numbers differ. The stereo stream takes the cable (R20), not the radio.
+- **Calibrating a camera:** `scripts/stereo_calibrate.py` refined the corners over a window larger than the squares beyond
+  0.5 m; a board that hardly moved passed with a baseline of 80 mm instead of 60.5. Fixed. New:
+  `scripts/camera_calibrate.py` for the Pi Camera's lens and mount.
+- **The cut line can learn this lawn:** `workshop/cutline_autolabel.py` labels pictures from the RTK track
+  (`docs/runbooks/cutline-data.md`). It waits for the measurements and two recorded growths.
+- **Field-trial results** (R27 to R29) come from a recording: `scripts/field_trial_results.py`.
+- **On the boards, the radio:** neither station could reach the Thor through its access point while the link read `up`,
+  because the access points' Wi-Fi chips drop ARP requests for other addresses. `netpanel-relay` on both now announces its
+  stations (118 of 118 and 100 of 100 connections). The monitor asks behind the access point too and then says
+  `degraded`. The addresses have one source, `docs/halow-topology.md`, and a test.
+- **On the boards, the GNSS bridge:** its two ports, one of which writes to the receiver, were open to the whole network.
+  They now take the Pi itself only.
+- **Found on the Alta only, now in the repository:** `alta_imu/stream.py` waits for the cable's address after a boot, and
+  the camera relay put there by hand on 2026-12-11 is a route of `stereo_relay`, which wanted the same port.
+- **The final conversion** falls back to the owner's laptop when the workshop is silent; a rehearsal with the trial model
+  runs there since 14:00 and went on by itself after a restart of the laptop. `thor-ground-v1-after.service` exports and
+  scores the ground model when its training ends.
+- **A backend that hangs or dies leaves no output on** (`cli/outputs_guard.py`, `cli/safe_outputs.py`,
+  `lawnberry-outputs-guard.service`). On the Pi 5, in simulation with files for the servo board and the relays: safe
+  outputs at most 554 ms after a hang and 69 ms after a kill (limit 700 ms, R25); a healthy event loop was held for
+  186 ms at most (the guard waits 500). Holds found on the real Pi and fixed: the Wi-Fi signal read during a scan, the
+  boundary check at a mission start, log lines that waited for the disk, sensor drivers loading after the watchdog had
+  started. Open: backend and guard hung together took 758 ms; the levers' travel is not measured.
+- **`v3.1.0-rc2` runs on the Pi 5, `v3.1.0-rc1` on the Alta**, whose files are the same in both
+  (`plan/2026-12-04-completion/RESULTS.md`). Seen with rc1, fixed in rc2: reloading a page
+  quickly was answered "too many requests"; the general limit is now 5 requests a second and 60 at once (was 2 and 20).
+  And the new watch on the event loop reported it standing still for 169 to 226 ms every four to six minutes. That was
+  Python's garbage collector looking at all 178,000 objects of the loaded libraries (measured on the Pi: 150 to 171 ms
+  for one look). `gc.freeze()` at the end of the start-up leaves them out: 0.9 ms at most. The tilt stop has 200 ms.
+  With rc1 the loop stood still 21 times in 110 minutes, with rc2 not once in 21. No fan is connected to the Pi 5.
+  `SensorManager.initialize()` let `/health` start a second set-up while the first was running; one waits for the other now.
+  In the test process one look takes 100 to 500 ms and once failed a test on GitHub; `tests/unit/loop_gap.py` leaves
+  it out too.
+- `scripts/rtk_base_from_rover.py` gives the moved RTK base its position from the rover. Its dry run on the live rover
+  refused rightly: the rover's antenna is unplugged.

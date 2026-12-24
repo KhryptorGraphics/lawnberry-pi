@@ -6,12 +6,19 @@ Unix socket IPC protocol rather than opening the camera itself. This module
 is that consumer for the HTTP-facing camera routes. The camera service also
 owns the Hailo: the backend's VLA runs there (``load_vla``, ``infer_vla``) and
 the detector's results are read with ``get_detections``.
+
+Every picture and analysed frame the service hands out carries ``captured_mono_ms``, this
+host's monotonic clock when it was captured; whoever uses one judges its age
+(``capture_age_s``, ``live_age_s``). Another host is sent an age, never that number as a
+time of its own.
 """
 
 import asyncio
 import json
 import logging
+import math
 import os
+import time
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -45,6 +52,9 @@ VLA_LOAD_TIMEOUT = 30.0
 # A base64-encoded JPEG frame line comfortably exceeds asyncio's 64KB
 # default readline() limit; frame lines share this connection (see below).
 _LIMIT = 8 * 1024 * 1024
+#: A picture older than this is not what the camera sees now: what feeds a detector, the depth
+#: layer or a drive loop refuses it.
+LIVE_FRAME_MAX_AGE_S = 0.5
 
 
 class CameraServiceError(RuntimeError):
@@ -53,6 +63,28 @@ class CameraServiceError(RuntimeError):
 
 class CameraServiceUnavailable(CameraServiceError):
     """The camera service's socket is absent: it is not running, or not on this machine."""
+
+
+def capture_age_s(captured_mono_ms: Any, *, now_ms: float | None = None) -> float | None:
+    """Seconds since a picture was captured, on this host's monotonic clock; None when its
+    age is not known: no capture time, or one later than now (not a reading of this clock)."""
+    if isinstance(captured_mono_ms, bool) or not isinstance(captured_mono_ms, int | float):
+        return None
+    if now_ms is None:
+        now_ms = time.monotonic_ns() // 1_000_000
+    age_ms = now_ms - captured_mono_ms
+    return age_ms / 1000.0 if math.isfinite(age_ms) and age_ms >= 0 else None
+
+
+def live_age_s(captured_mono_ms: Any) -> float:
+    """The age of a picture that is used as what the camera sees now; ``CameraServiceError``,
+    saying how old it is, when that age is not known or over ``LIVE_FRAME_MAX_AGE_S``."""
+    age = capture_age_s(captured_mono_ms)
+    if age is None:
+        raise CameraServiceError("the age of the newest camera frame is not known")
+    if age > LIVE_FRAME_MAX_AGE_S:
+        raise CameraServiceError(f"the newest camera frame is {age:.1f} s old")
+    return age
 
 
 async def send_command(command: str, *, timeout: float = _TIMEOUT, **extra: Any) -> dict[str, Any]:
@@ -230,13 +262,18 @@ async def get_stereo_depth(quality: int = 70) -> dict[str, Any]:
 async def get_stereo_frame(
     eyes: tuple[str, ...] = ("left", "right"), quality: int = 85
 ) -> dict[str, Any]:
-    """The newest stereo pair: ``frame_id``, ``timestamp``, ``age_s`` and each requested eye
-    decoded to a BGR array (``left``, ``right``)."""
+    """The newest live stereo pair: ``frame_id``, ``timestamp``, ``age_s`` and each requested eye
+    decoded to a BGR array (``left``, ``right``).
+
+    For what decides about motion: a pair whose age is not known or over
+    ``LIVE_FRAME_MAX_AGE_S`` is a ``CameraServiceError``.
+    """
     import base64
 
     import cv2
 
     data = _data(await send_command("get_stereo_frame", eyes=list(eyes), quality=quality))
+    data["age_s"] = round(live_age_s(data.get("captured_mono_ms")), 3)
 
     def decode(encoded: Any, eye: str) -> Any:
         if not isinstance(encoded, str):

@@ -5,6 +5,7 @@ import type { AuthResponse, RefreshResponse, LoginCredentials, User } from '@/ty
 import type { MowerStatus, StatusV2 } from '@/types/system'
 import type {
   AutonomyResult,
+  NavigationStatus,
   TractorState,
   TractorActuatorResponse,
   TractorAuthResult,
@@ -13,6 +14,15 @@ import type {
   AttestationInfo,
   AttestationAccepted,
 } from '@/types/control'
+import type { CameraPictureControls, CameraPictureReply } from '@/types/camera'
+import type {
+  LoadModelResult,
+  OpsBackupRun,
+  OpsCalibrationCheck,
+  OpsInventory,
+  RecordingSession,
+  RecordingSessions,
+} from '@/types/ops'
 
 const CLIENT_ID_STORAGE_KEY = 'lawnberry-client-id'
 const CLIENT_ID_GLOBAL_KEY = '__LAWN_CLIENT_ID__'
@@ -246,14 +256,18 @@ export async function startAutonomous(zones?: string[]): Promise<AutonomyResult>
     .data
 }
 
-export async function getNavigationStatus(): Promise<{
-  mode: string
-  active: boolean
-  mission_id: string | null
-  mission_status: string | null
-  completion_percentage: number
-}> {
-  return (await apiService.get('/api/v2/navigation/status')).data
+export async function getNavigationStatus(): Promise<NavigationStatus> {
+  return (await apiService.get<NavigationStatus>('/api/v2/navigation/status')).data
+}
+
+/** Drive to the Home saved on the map. Refused: `status: 'rejected'` with `detail`, or HTTP 409. */
+export async function returnToHome(): Promise<AutonomyResult> {
+  return (await apiService.post<AutonomyResult>('/api/v2/navigation/return', {})).data
+}
+
+/** Stop whatever drives by itself: a mission, the AI loop or a return to Home. */
+export async function stopAutonomous(): Promise<AutonomyResult> {
+  return (await apiService.post<AutonomyResult>('/api/v2/navigation/stop', {})).data
 }
 
 // --- Emergency stop: the ONE place the endpoints are named -----------------
@@ -326,8 +340,20 @@ export async function tractorThrottle(
     )
   ).data
 }
-export async function tractorBlade(engaged: boolean): Promise<TractorActuatorResponse> {
-  return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/blade', { engaged })).data
+/**
+ * `stillHere` is the `engagement` number a blade-on answered: it keeps that blade on for
+ * another hold (2 s) and can never switch one on. Its timeout leaves room for a second try.
+ */
+export async function tractorBlade(engaged: boolean, stillHere?: number): Promise<TractorActuatorResponse> {
+  if (stillHere === undefined)
+    return (await apiService.post<TractorActuatorResponse>('/api/v2/tractor/blade', { engaged })).data
+  return (
+    await apiService.post<TractorActuatorResponse>(
+      '/api/v2/tractor/blade',
+      { engaged, still_here: stillHere },
+      { timeout: 1000 }
+    )
+  ).data
 }
 /** Marks the engine off in software. No engine-kill output exists yet. Always accepted. */
 export async function tractorStopEngine(): Promise<TractorActuatorResponse> {
@@ -404,3 +430,89 @@ export function useApiService() {
 }
 
 export default apiService
+
+// --- ops: what is deployed, and the one privileged action -----------------------------------
+export const OPS_INVENTORY_ENDPOINT = '/api/v2/ops/inventory'
+export const OPS_BACKUP_ENDPOINT = '/api/v2/ops/backup'
+export const OPS_CALIBRATION_CHECK_ENDPOINT = '/api/v2/ops/calibration/check'
+export const CAPTURE_START_ENDPOINT = '/api/v2/capture/start'
+export const CAPTURE_STOP_ENDPOINT = '/api/v2/capture/stop'
+export const RECORDING_START_ENDPOINT = '/api/v2/recording/start'
+export const RECORDING_STOP_ENDPOINT = '/api/v2/recording/stop'
+export const RECORDING_SESSIONS_ENDPOINT = '/api/v2/recording/sessions'
+
+/**
+ * The inventory: models, calibration, datasets and the last backup. Read-only.
+ *
+ * The backup's `next_run` comes from `systemctl show`, so this read is allowed a little longer
+ * than a plain status poll.
+ */
+export async function getOpsInventory(): Promise<OpsInventory> {
+  return (await apiService.get<OpsInventory>(OPS_INVENTORY_ENDPOINT, { timeout: 10000 })).data
+}
+
+/**
+ * Run the backup script. Refused with 403 unless the deployment set OPS_ALLOW_PRIVILEGED=1;
+ * the page shows that detail verbatim, because "no" and "not configured" are different facts.
+ */
+export async function runOpsBackup(): Promise<OpsBackupRun> {
+  return (await apiService.post<OpsBackupRun>(OPS_BACKUP_ENDPOINT, {}, { timeout: 600000 })).data
+}
+
+/** Whether the stereo layer can place an obstacle, and what is missing when it cannot. */
+export async function checkOpsCalibration(): Promise<OpsCalibrationCheck> {
+  return (await apiService.post<OpsCalibrationCheck>(OPS_CALIBRATION_CHECK_ENDPOINT, {})).data
+}
+
+/** Start a capture session (a labelled recording for the training set). */
+export async function startCapture(name: string): Promise<unknown> {
+  return (await apiService.post<unknown>(CAPTURE_START_ENDPOINT, { name })).data
+}
+
+export async function stopCapture(): Promise<unknown> {
+  return (await apiService.post<unknown>(CAPTURE_STOP_ENDPOINT, {})).data
+}
+
+/** Start a recording session (the msgpack log the Thor's receiver ingests). */
+export async function startRecording(name: string): Promise<RecordingSession> {
+  return (await apiService.post<RecordingSession>(RECORDING_START_ENDPOINT, { name })).data
+}
+
+export async function stopRecording(): Promise<RecordingSession> {
+  return (await apiService.post<RecordingSession>(RECORDING_STOP_ENDPOINT, {})).data
+}
+
+export async function getRecordingSessions(): Promise<RecordingSessions> {
+  return (await apiService.get<RecordingSessions>(RECORDING_SESSIONS_ENDPOINT)).data
+}
+
+export const AI_MODEL_ENDPOINT = '/api/v2/ai/model'
+
+/** Load (deploy) a HEF on the Pi's Hailo. The AI page and the ops page both call this. */
+export async function loadAiModel(modelPath: string): Promise<LoadModelResult> {
+  return (await apiService.post<LoadModelResult>(AI_MODEL_ENDPOINT, { model_path: modelPath })).data
+}
+
+// --- camera picture controls ---------------------------------------------------------------
+export const CAMERA_PICTURE_ENDPOINT = '/api/v2/camera/config'
+
+/** The exposure/tone controls and what the camera accepted, as the service reports them. */
+export async function getCameraPicture(): Promise<CameraPictureReply> {
+  return (await apiService.get<CameraPictureReply>(CAMERA_PICTURE_ENDPOINT)).data
+}
+
+/**
+ * Apply the controls in place: the camera is not restarted, so the stream keeps running.
+ * The backend's camera IPC deadline is 15 s; this request waits 20 s so a stalled camera
+ * surfaces as the router's 503 instead of the client aborting first and leaving the write
+ * unobserved.
+ */
+export async function setCameraPicture(
+  controls: Partial<CameraPictureControls>,
+): Promise<CameraPictureReply> {
+  return (
+    await apiService.post<CameraPictureReply>(CAMERA_PICTURE_ENDPOINT, controls, {
+      timeout: 20000,
+    })
+  ).data
+}

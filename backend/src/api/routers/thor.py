@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Request
 
+from ...core.off_loop import bulk
 from ...services.thor_link_wiring import (
     ThorLinkConfigError,
     compare_fence_with_saved_map,
@@ -31,7 +32,7 @@ async def thor_link_status(request: Request) -> dict[str, Any]:
     error = getattr(request.app.state, "thor_link_error", None)
     if runtime is None:
         try:
-            settings = load_thor_link_settings()
+            settings = await bulk.run(load_thor_link_settings)
         except ThorLinkConfigError as exc:
             return {"running": False, "enabled": None, "error": error or str(exc)}
         return {
@@ -40,7 +41,7 @@ async def thor_link_status(request: Request) -> dict[str, Any]:
             "error": error,
             "fresh": False,
             "plan_age_s": None,
-            "geofence": compare_fence_with_saved_map(settings.geofence),
+            "geofence": await bulk.run(compare_fence_with_saved_map, settings.geofence),
             "detections": {"reason": detections_off_reason(settings.detections)},
         }
     link = runtime.link
@@ -50,7 +51,7 @@ async def thor_link_status(request: Request) -> dict[str, Any]:
         "error": None,
         "fresh": link.link_fresh(),
         "plan_age_s": link.plan_age_s(),
-        "geofence": compare_fence_with_saved_map(runtime.settings.geofence),
+        "geofence": await bulk.run(compare_fence_with_saved_map, runtime.settings.geofence),
         **runtime.status(),
     }
 

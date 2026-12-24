@@ -61,7 +61,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from ..models.geofence import LatLng
 from ..models.mission import MissionWaypoint
-from ..models.navigation_state import Position
 from ..models.thor_link import Downlink, Uplink, Waypoint
 from ..models.tractor_control import LEVER_NEUTRAL_EPS, GateState
 from ..nav.geofence_validator import GeofenceShape, contains, segment_within
@@ -220,7 +219,7 @@ class ThorPlanFollower:
         self.reached = 0
         self.state = FollowerState.IDLE
         self.reason: str | None = "no_link_bound"
-        self.refusal: str | None = None  # why navigation last refused a leg (``nav_refused``)
+        self.refusal: str | None = None  # what navigation last had against a leg, in words
         self.stand_downs: Counter[str] = Counter()
         self.errors = 0
         self._driving = False  # this follower has commanded motion that is not yet confirmed off
@@ -334,8 +333,10 @@ class ThorPlanFollower:
             return "estop"
         if not t.authorized:
             return "not_authorized"
-        if not t.engine_running:
-            return "engine_not_running"
+        blocker = self._nav.run_blocker()  # the engine, the battery, the interlocks
+        if blocker is not None:
+            self.refusal = blocker.why
+            return str(blocker.reason)
         for gate in t.interlocks:
             # The tractor's own gates, evaluated by the code that refuses the commands: any
             # that refuses lever motion now (an unconfirmed stop, the servo bus, the actuation
@@ -452,8 +453,8 @@ class ThorPlanFollower:
         finally:
             self.state = FollowerState.IDLE
         if refused is not None:
-            # Navigation refused the leg before anything moved (no boundary, the leg leaves it,
-            # a run owns the mower...): the Pi decides, whatever the plan says.
+            # Navigation refused the leg (no boundary, the leg leaves it, a run owns the
+            # mower...) or ended it on the way: the Pi decides, whatever the plan says.
             self.refusal = refused
             self._note("nav_refused")
             self._log_limited(
@@ -464,20 +465,16 @@ class ThorPlanFollower:
                 index,
                 refused,
             )
-        if self._arrived(waypoint) and self.plan_id == plan_id and self.index == index:
+        # Navigation knows whether the mower arrived; the last fix can still be short of the
+        # waypoint. A refused leg leaves ``_leg_arrived`` as the leg before it set it.
+        arrived = refused is None and self._nav._leg_arrived
+        if arrived and self.plan_id == plan_id and self.index == index:
             self.index = index + 1
             self.reached += 1
             logger.info("Thor plan %r: reached waypoint %d", plan_id, index)
         if self.reason is not None:
             # The leg ended on a gate failure, not on arrival: stop the blade as well.
             await self._stand_down()
-
-    def _arrived(self, waypoint: Waypoint) -> bool:
-        here = self._nav.navigation_state.current_position
-        if here is None:
-            return False
-        goal = Position(latitude=waypoint.lat, longitude=waypoint.lon)
-        return self._nav.path_planner.calculate_distance(here, goal) <= self._nav.waypoint_tolerance
 
     # ------------------------------- stand down -------------------------------
 
@@ -487,9 +484,10 @@ class ThorPlanFollower:
         await self._stand_down()
 
     async def _stand_down(self) -> None:
-        """Blade off, then levers neutral, if this follower is the one that moved the mower.
+        """Blade off, levers neutral, throttle idle, if this follower is the one that moved the
+        mower.
 
-        Both are attempted and neither raises. Confirmation is read back from the tractor
+        All are attempted and none raises. Confirmation is read back from the tractor
         state (which only follows a successful write); an unconfirmed stand-down is retried
         on the next step. Nothing is commanded if the follower never drove: another operator
         path (teleop) may legitimately hold the mower.
@@ -500,6 +498,7 @@ class ThorPlanFollower:
         steps = (
             ("blade_off", lambda: t.engage_blade(False, source=_SOURCE)),
             ("levers_neutral", lambda: t.set_levers(0.0, 0.0, source=_SOURCE)),
+            ("throttle_idle", lambda: t.set_throttle(0.0, source=_SOURCE)),
         )
         for name, command in steps:
             try:

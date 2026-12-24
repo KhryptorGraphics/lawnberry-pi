@@ -1,6 +1,7 @@
 """Unit tests for the zero-turn mower actuation + safety interlocks."""
 
 import pytest
+from _tractor_fakes import alta_heard
 
 from backend.src.drivers.actuators import ServoActuator, ServoCalibration
 from backend.src.models.tractor_control import EngineState, TractorCommand
@@ -33,7 +34,7 @@ def test_servo_unidirectional_mapping():
 
 
 def _svc() -> TractorControlService:
-    return TractorControlService(config={})  # defaults; safe initial state
+    return alta_heard(TractorControlService(config={}))  # defaults; safe initial state
 
 
 def _run_engine(s: TractorControlService) -> dict:

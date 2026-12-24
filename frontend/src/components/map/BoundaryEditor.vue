@@ -191,6 +191,18 @@
           @click="onBoundaryClick"
         />
 
+        <!-- Other lawns on the saved map: drawn, not edited here -->
+        <LPolygon
+          v-for="lawn in otherBoundaryPolygons"
+          :key="lawn.id"
+          :lat-lngs="lawn.points"
+          :color="'#00FF92'"
+          :weight="2"
+          :fill="false"
+          :dash-array="'2 6'"
+          :interactive="false"
+        />
+
         <!-- Existing exclusion zones -->
         <LPolygon
           v-for="zone in exclusionPolygons"
@@ -316,7 +328,7 @@ import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useWebSocket } from '@/services/websocket';
-import { useMapStore } from '../../stores/map';
+import { envelopeRing, useMapStore } from '../../stores/map';
 import type { Point } from '../../stores/map';
 import { useToastStore } from '@/stores/toast';
 import { useConfirmStore } from '@/stores/confirm';
@@ -421,6 +433,13 @@ const boundaryPolygon = computed(() => {
   return bz?.polygon?.map((p): [number, number] => [p.latitude, p.longitude]) || [];
 });
 
+const otherBoundaryPolygons = computed(() =>
+  mapStore.otherBoundaries.map((z, i) => ({
+    id: z.zone_id || `other-${i}`,
+    points: envelopeRing(z).map((p): [number, number] => [p.latitude, p.longitude])
+  }))
+);
+
 const exclusionPolygons = computed(() => {
   return (mapStore.configuration?.exclusion_zones || []).map(z => ({
     id: z.id,
@@ -503,15 +522,14 @@ async function deleteEditingZone() {
   try {
     if (mode.value === 'mowing') {
       if (!(await confirmStore.ask('Delete this mowing zone?'))) return;
-      mapStore.removeMowingZone(zoneId);
+      await mapStore.commitChange(() => mapStore.removeMowingZone(zoneId));
     } else if (mode.value === 'exclusion') {
       if (!(await confirmStore.ask('Delete this exclusion zone?'))) return;
-      mapStore.removeExclusionZone(zoneId);
+      await mapStore.commitChange(() => mapStore.removeExclusionZone(zoneId));
     } else {
       return;
     }
 
-    await mapStore.saveConfiguration();
     toast.show('Zone deleted', 'success', 2000);
     currentPolygon.value = [];
     currentPolygonClosed.value = false;
@@ -519,7 +537,7 @@ async function deleteEditingZone() {
     hasUnsavedChanges.value = false;
     mapStore.setEditMode('view');
   } catch (err: any) {
-    const msg = err?.message || 'Failed to delete zone';
+    const msg = mapStore.error || err?.message || 'Failed to delete zone';
     toast.show(msg, 'error', 3000);
   }
 }
@@ -527,7 +545,8 @@ async function deleteEditingZone() {
 async function saveChanges() {
   error.value = null;
   successMessage.value = null;
-  
+  mapStore.clearError();
+
   try {
     // If we're in marker mode, just persist the current configuration (markers are already in the store)
     if (mode.value === 'marker') {
@@ -539,61 +558,18 @@ async function saveChanges() {
       return;
     }
 
-    const ready = currentPolygon.value.length >= 3 || currentPolygonClosed.value;
-    if (!ready) throw new Error('Polygon needs at least 3 points');
+    if (currentPolygon.value.length < 3) throw new Error('Polygon needs at least 3 points');
 
-    let clippedNotice = false;
-
-    if (editingZoneId.value) {
-      const result = clipPolygonForMode(mode.value, currentPolygon.value);
-      if (result.collapsed) {
-        throw new Error('Clipped zone collapsed; adjust points to stay within boundary');
-      }
-      mapStore.updateZonePolygon(editingZoneId.value, result.polygon);
-      clippedNotice = result.clipped;
-    } else if (mode.value === 'boundary') {
-      const polygonCopy = clonePolygon(currentPolygon.value);
-      mapStore.setBoundaryZone({
-        id: mapStore.configuration?.boundary_zone?.id || `boundary_${Date.now()}`,
-        name: 'Mowing Boundary',
-        zone_type: 'boundary',
-        polygon: polygonCopy,
-        priority: 10,
-        enabled: true
-      });
-    } else if (mode.value === 'exclusion') {
-      const polygonCopy = clonePolygon(currentPolygon.value);
-      mapStore.addExclusionZone({
-        id: `exclusion_${Date.now()}`,
-        name: 'Exclusion Zone',
-        zone_type: 'exclusion_zone',
-        polygon: polygonCopy,
-        priority: 5,
-        enabled: true,
-        exclusion_zone: true
-      });
-    } else if (mode.value === 'mowing') {
-      const result = clipPolygonForMode('mowing', currentPolygon.value);
-      if (result.collapsed) {
-        throw new Error('Mowing zone collapsed after clipping; adjust points and try again');
-      }
-      mapStore.addMowingZone({
-        id: `mow_${Date.now()}`,
-        name: 'Mowing Zone',
-        zone_type: 'mow_zone',
-        polygon: result.polygon,
-        priority: 3,
-        enabled: true,
-        exclusion_zone: false
-      });
-      clippedNotice = result.clipped;
+    const result = clipPolygonForMode(mode.value, currentPolygon.value);
+    if (result.collapsed) {
+      throw new Error('The mowing zone lies outside the boundary. Move its corners inside it.');
     }
-
-    await mapStore.saveConfiguration();
-    if (clippedNotice) {
+    // A refused zone is taken back from the map; the drawing stays, to be corrected.
+    await mapStore.commitChange(() => putOnMap(result.polygon));
+    if (result.clipped) {
       toast.show('Mowing zone clipped to boundary', 'warning', 2800);
     }
-    
+
     successMessage.value = 'Changes saved successfully';
     toast.show('Map saved successfully', 'success', 2500)
     hasUnsavedChanges.value = false;
@@ -607,7 +583,36 @@ async function saveChanges() {
   } catch (e: any) {
     const message = mapStore.error || e?.message || 'Failed to save changes';
     error.value = message;
-    toast.show(message, 'error', 4000)
+    toast.show(message, 'error', 6000)
+  }
+}
+
+/** Put the drawn polygon into the map: the zone being edited, or a new one of this mode. */
+function putOnMap(polygon: Point[]) {
+  if (editingZoneId.value) {
+    mapStore.updateZonePolygon(editingZoneId.value, polygon);
+  } else if (mode.value === 'boundary') {
+    mapStore.setBoundaryZone({
+      ...mapStore.configuration?.boundary_zone,
+      id: mapStore.configuration?.boundary_zone?.id || `boundary_${Date.now()}`,
+      name: mapStore.configuration?.boundary_zone?.name || 'Mowing Boundary',
+      zone_type: 'boundary',
+      polygon,
+    });
+  } else if (mode.value === 'exclusion') {
+    mapStore.addExclusionZone({
+      id: `exclusion_${Date.now()}`,
+      name: 'Exclusion Zone',
+      zone_type: 'exclusion',
+      polygon,
+    });
+  } else if (mode.value === 'mowing') {
+    mapStore.addMowingZone({
+      id: `mow_${Date.now()}`,
+      name: 'Mowing Zone',
+      zone_type: 'mow',
+      polygon,
+    });
   }
 }
 
@@ -820,6 +825,8 @@ type ClipResult = {
 };
 
 const COORD_EPS = 1e-9;
+// isLeft gives an area in square degrees: this is under a millimetre beside a 10 m edge.
+const SIDE_EPS = 1e-13;
 
 function clonePoint(p: Point): Point {
   return { latitude: p.latitude, longitude: p.longitude, altitude: p.altitude };
@@ -880,8 +887,16 @@ function pointsEqual(a: Point, b: Point, epsilon = COORD_EPS): boolean {
 
 function isInsideEdge(a: Point, b: Point, p: Point, clipCCW: boolean): boolean {
   const val = isLeft(a, b, p);
-  if (Math.abs(val) <= COORD_EPS) return true;
+  if (Math.abs(val) <= SIDE_EPS) return true;
   return clipCCW ? val >= 0 : val <= 0;
+}
+
+function isConvex(points: Point[]): boolean {
+  const ring = normalizeRing(points);
+  const ccw = signedArea(ring) >= 0;
+  return ring.every((p, i) =>
+    isInsideEdge(p, ring[(i + 1) % ring.length], ring[(i + 2) % ring.length], ccw)
+  );
 }
 
 function clipPolygonForMode(currentMode: string, poly: Point[]): ClipResult {
@@ -890,7 +905,9 @@ function clipPolygonForMode(currentMode: string, poly: Point[]): ClipResult {
     return { polygon: original, clipped: false, collapsed: false };
   }
   const boundary = mapStore.configuration?.boundary_zone?.polygon;
-  if (!boundary || boundary.length < 3) {
+  // The clip below is right only for a boundary without inward corners and a single lawn. For
+  // any other map the zone is sent as drawn; the mower refuses one that leaves the boundary.
+  if (!boundary || boundary.length < 3 || !isConvex(boundary) || mapStore.otherBoundaries.length) {
     return { polygon: original, clipped: false, collapsed: false };
   }
   const clipped = polygonClip(boundary, original);

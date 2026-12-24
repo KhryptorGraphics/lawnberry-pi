@@ -186,10 +186,17 @@ class SafetyLimits(BaseModel):
     engine_running_sustain_s: float | None = Field(default=None, ge=0, le=600.0)
     motor_current_max_amps: float = Field(default=5.0, gt=0, le=100.0)
     watchdog_timeout_ms: int = Field(
-        default=1000,
+        default=600,
         ge=1,
         le=10_000,
         description="Silence of a required heartbeat before the stop (longer is no watchdog)",
+    )
+    outputs_guard_timeout_ms: int = Field(
+        default=500,
+        ge=200,
+        le=600,
+        description="Silence of the event loop before the outputs guard ends the backend. "
+        "R25 leaves 700 ms from a fault to the safe pulses, 100 ms of it for writing them",
     )
     geofence_buffer_meters: float = Field(default=0.5, ge=0, le=50.0)
     high_temperature_celsius: float = Field(default=80.0, gt=-40.0, le=150.0)
@@ -217,6 +224,21 @@ class SafetyLimits(BaseModel):
     rtk_max_correction_age_s: float | None = _opt(gt=0, le=120.0)
     geofence_margin_m: float | None = _opt(ge=0, le=10.0)
     geofence_reaction_s: float | None = _opt(ge=0, le=10.0)
+    # nav/mower_outline.MowerOutline. The lower bounds are the deck: an outline smaller than
+    # the 60 inch cut would let the machine stand outside the fence.
+    mower_cutting_width_m: float | None = _opt(ge=0.5, le=2.0)
+    mower_width_m: float | None = _opt(ge=1.52, le=3.0)
+    mower_length_m: float | None = _opt(ge=1.5, le=4.0)
+    mower_front_m: float | None = _opt(ge=1.0, le=4.0)
+    mower_track_m: float | None = _opt(ge=0.5, le=2.0)
+    # Only both together are a measurement (null, null: not measured).
+    antenna_ahead_m: float | None = _opt(ge=-2.0, le=3.0)
+    antenna_right_m: float | None = _opt(ge=-1.5, le=1.5)
+    # The fence holds for errors this large. At 0 the machine's true outline is all it keeps.
+    geofence_heading_error_deg: float | None = _opt(ge=1.0, le=30.0)
+    geofence_position_error_m: float | None = _opt(ge=0.02, le=1.0)
+    coverage_tracking_error_m: float | None = _opt(ge=0.0, le=2.0)
+    coverage_cross_track_m: float | None = _opt(ge=0, le=0.5)
     coverage_turn: Literal["pivot", "arc"] | None = None
     coverage_turn_overshoot_m: float | None = _opt(ge=0, le=5.0)
     coverage_turn_overshoot_arc_m: float | None = _opt(ge=0, le=5.0)

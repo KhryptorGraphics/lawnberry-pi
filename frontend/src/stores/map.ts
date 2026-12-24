@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import type { AxiosResponse } from 'axios';
 import apiService from '../services/api';
+import { failureMessage } from '../utils/apiError';
 
 const MAP_CONFIG_STORAGE_KEY = 'lawnberry_map_configuration_v2';
 
@@ -35,6 +36,8 @@ export interface Zone {
   priority?: number;
   enabled?: boolean;
   exclusion_zone?: boolean;
+  /** The zone as the mower sent it: fields this editor does not know go back unchanged. */
+  saved?: ZoneEnvelope;
 }
 
 // description/schedule are the only keys this app ever reads back off a
@@ -66,6 +69,8 @@ export interface MapConfiguration {
   boundary_zone: Zone | null;
   exclusion_zones: Zone[];
   mowing_zones: Zone[];
+  /** Zones this editor cannot edit, such as a second lawn. They go back unchanged. */
+  other_zones?: ZoneEnvelope[];
   markers: MapMarker[];
   center_point: Point | null;
   zoom_level: number;
@@ -73,14 +78,17 @@ export interface MapConfiguration {
   validation_errors: string[];
   last_modified: string;
   created_at: string;
+  /** `updated_at` of the map on the mower that this copy was loaded from. */
+  server_version?: string;
 }
 
 // Wire contract for GET/PUT /api/v2/map/configuration (backend/src/api/routers/maps.py).
-// The backend persists this as an opaque JSON blob (only a fixed allowlist of
-// top-level keys is passed through verbatim, see _save_config) — it is a
+// The backend checks how the zones fit together and keeps the rest as it came (only a
+// fixed allowlist of top-level keys is passed through verbatim) — it is a
 // contract the frontend itself defines by what it writes, not a backend-owned
 // fixed schema, so fields are optional and read back defensively below.
 export interface ZoneEnvelope {
+  [key: string]: unknown;
   zone_id?: string;
   zone_type?: string;
   name?: string;
@@ -105,12 +113,23 @@ export interface MarkerEnvelope {
   is_home?: boolean;
 }
 
+/** The outer ring of a zone as the mower sends it, less the repeated first corner at its end. */
+export function envelopeRing(z: ZoneEnvelope): Point[] {
+  const coords = z.geometry?.coordinates;
+  const ring = Array.isArray(coords) && Array.isArray(coords[0]) ? (coords[0] as [number, number][]) : [];
+  const [first, last] = [ring[0], ring[ring.length - 1]];
+  const closed = ring.length > 1 && first[0] === last[0] && first[1] === last[1];
+  return (closed ? ring.slice(0, -1) : ring).map(([lng, lat]) => ({ latitude: lat, longitude: lng }));
+}
+
 export interface MapConfigEnvelope {
   zones?: ZoneEnvelope[];
   provider?: string;
   markers?: MarkerEnvelope[];
   updated_at?: string;
   updated_by?: string;
+  /** PUT only: the `updated_at` this copy was loaded from; the mower answers 409 when it moved on. */
+  based_on?: string;
 }
 
 function clonePoint(pt: Point): Point {
@@ -135,11 +154,25 @@ function isConfigEnvelope(data: MapConfigEnvelope | MapConfiguration): data is M
 interface ApiErrorLike {
   message?: string;
   response?: {
+    status?: number;
     data?: {
       error?: string;
       remediation?: { message?: string; docs_link?: string };
     };
   };
+}
+
+/** The mower holds a newer map than the one that was edited here. */
+const mapMovedOn = (e: unknown) => (e as ApiErrorLike)?.response?.status === 409;
+
+function cachedConfiguration(): MapConfiguration | null {
+  try {
+    const stored = JSON.parse(localStorage.getItem(MAP_CONFIG_STORAGE_KEY) ?? 'null');
+    return stored?.config_id ? (stored as MapConfiguration) : null;
+  } catch (e) {
+    console.error('Failed to load map configuration from localStorage:', e);
+    return null;
+  }
 }
 
 function coerceTimeString(value: string | null | undefined): string {
@@ -270,6 +303,10 @@ export const useMapStore = defineStore('map', () => {
   const exclusionZoneCount = computed(() => {
     return configuration.value?.exclusion_zones?.length || 0;
   });
+  /** Boundaries beside the one in `boundary_zone`: other lawns, for example taught ones. */
+  const otherBoundaries = computed(() =>
+    (configuration.value?.other_zones || []).filter(z => z.zone_type === 'boundary')
+  );
   const currentProvider = computed(() => configuration.value?.provider || 'google_maps');
   const homeMarker = computed(() => 
     configuration.value?.markers.find(m => m.marker_type === 'home' || m.is_home) || null
@@ -289,37 +326,6 @@ export const useMapStore = defineStore('map', () => {
     loading.value = true;
     isLoading.value = true;
     error.value = '';
-
-    // Try loading from localStorage first
-    try {
-      const storedConfig = localStorage.getItem(MAP_CONFIG_STORAGE_KEY);
-      if (storedConfig) {
-        const parsedConfig = JSON.parse(storedConfig);
-        // Basic validation
-        if (parsedConfig && parsedConfig.config_id) {
-          configuration.value = parsedConfig as MapConfiguration;
-          isDirty.value = false;
-          loading.value = false;
-          isLoading.value = false;
-          // Still fetch from server in the background to get updates
-          apiService.get<MapConfigEnvelope | MapConfiguration>(`/api/v2/map/configuration?config_id=${configId}`).then(response => {
-            const data = response?.data;
-            if (data) {
-              const serverConfig = isConfigEnvelope(data) ? envelopeToConfig(configId, data) : data;
-              // A simple timestamp check to see if the server has a newer version
-              if (new Date(serverConfig.last_modified) > new Date(configuration.value?.last_modified || 0)) {
-                configuration.value = serverConfig;
-              }
-            }
-          }).catch(e => {
-            console.warn('Background map configuration sync failed:', e);
-          });
-          return;
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load map configuration from localStorage:', e);
-    }
 
     try {
       const response: AxiosResponse<MapConfigEnvelope | MapConfiguration> = await apiService.get(
@@ -345,7 +351,12 @@ export const useMapStore = defineStore('map', () => {
     } catch (e) {
       const err = e as ApiErrorLike;
       error.value = err?.response?.data?.error || err?.message || 'Failed to load map configuration';
-      throw e;
+      // The map on the mower is the one that counts. This browser's copy only stands in for it.
+      const cached = cachedConfiguration();
+      if (!cached) throw e;
+      configuration.value = cached;
+      isDirty.value = false;
+      error.value = `${failureMessage(e, 'The map was not read')} Shown is the copy this browser kept.`;
     } finally {
       loading.value = false;
       isLoading.value = false;
@@ -361,23 +372,29 @@ export const useMapStore = defineStore('map', () => {
     isLoading.value = true;
     error.value = '';
     try {
-      const env = configToEnvelope(configuration.value);
-      await apiService.put(
+      const answer = await apiService.put<{ updated_at?: string }>(
         `/api/v2/map/configuration?config_id=${configuration.value.config_id}`,
-        env
+        configToEnvelope(configuration.value)
       );
-      // Re-load to reflect backend's persisted state
-      await loadConfiguration(configuration.value.config_id);
+      if (answer?.data?.updated_at) configuration.value.server_version = answer.data.updated_at;
       isDirty.value = false;
+      // Show what the mower now holds. The map is saved whether or not this read succeeds.
+      await loadConfiguration(configuration.value.config_id).catch(() => undefined);
+      error.value = '';
       return configuration.value;
     } catch (e) {
-      const err = e as ApiErrorLike;
-      error.value = err?.response?.data?.error || err?.message || 'Failed to save map configuration';
-      // Check for remediation metadata
-      const remediation = err?.response?.data?.remediation;
-      if (remediation) {
-        error.value = `${error.value}\n${remediation.message || ''}\nSee: ${remediation.docs_link || ''}`;
+      const data = (e as ApiErrorLike)?.response?.data;
+      let reason = data?.error || failureMessage(e, 'The map was not saved');
+      if (mapMovedOn(e)) {
+        await loadConfiguration(configuration.value.config_id).catch(() => undefined);
+        reason =
+          'The map was not saved: it was changed on the mower after this page loaded it. ' +
+          'The current map is loaded now. Check it and save your change again.';
       }
+      if (data?.remediation) {
+        reason += `\n${data.remediation.message || ''}\nSee: ${data.remediation.docs_link || ''}`;
+      }
+      error.value = reason;
       throw e;
     } finally {
       loading.value = false;
@@ -385,6 +402,25 @@ export const useMapStore = defineStore('map', () => {
     }
   }
 
+  /**
+   * Make `change` and save it. When the mower refuses it the change is taken back, so the map
+   * on screen is the saved one and a refused zone does not spoil the next save. `error` then
+   * holds the reason.
+   */
+  async function commitChange(change: () => void) {
+    const before = JSON.stringify(configuration.value);
+    const wasDirty = isDirty.value;
+    change();
+    try {
+      return await saveConfiguration();
+    } catch (e) {
+      if (!mapMovedOn(e)) {
+        configuration.value = JSON.parse(before);
+        isDirty.value = wasDirty;
+      }
+      throw e;
+    }
+  }
 
   function addMarker(
     markerType: 'home' | 'custom',
@@ -555,6 +591,16 @@ export const useMapStore = defineStore('map', () => {
     configuration.value.last_modified = new Date().toISOString();
   }
 
+  /** Remove a zone the editor cannot edit (see `other_zones`). */
+  function removeOtherZone(zoneId: string) {
+    if (!configuration.value) return;
+    configuration.value.other_zones = (configuration.value.other_zones || []).filter(
+      z => z.zone_id !== zoneId
+    );
+    configuration.value.last_modified = new Date().toISOString();
+    isDirty.value = true;
+  }
+
   function updateZoneName(zoneId: string, newName: string) {
     if (!configuration.value) return;
     const all = [
@@ -610,8 +656,16 @@ export const useMapStore = defineStore('map', () => {
   }
 
   // Helpers: convert between MapConfiguration and envelope
-  function configToEnvelope(cfg: MapConfiguration) {
+  function configToEnvelope(cfg: MapConfiguration): MapConfigEnvelope {
     const zones: ZoneEnvelope[] = [];
+    const push = (z: Zone, zone_type: string) =>
+      zones.push({
+        ...z.saved,
+        zone_id: z.id,
+        zone_type,
+        name: z.name || z.id,
+        geometry: { type: 'Polygon', coordinates: toCoords(z.polygon) }
+      });
     const toCoords = (poly: Point[]) => {
       const ring = poly.map(p => [p.longitude, p.latitude]);
       if (ring.length && (ring[0][0] !== ring[ring.length-1][0] || ring[0][1] !== ring[ring.length-1][1])) {
@@ -619,30 +673,10 @@ export const useMapStore = defineStore('map', () => {
       }
       return [ring];
     };
-    if (cfg.boundary_zone && cfg.boundary_zone.polygon?.length) {
-      zones.push({
-        zone_id: cfg.boundary_zone.id,
-        zone_type: 'boundary',
-        name: cfg.boundary_zone.name || cfg.boundary_zone.id,
-        geometry: { type: 'Polygon', coordinates: toCoords(cfg.boundary_zone.polygon) }
-      });
-    }
-    for (const z of cfg.exclusion_zones || []) {
-      zones.push({
-        zone_id: z.id,
-        zone_type: 'exclusion',
-        name: z.name || z.id,
-        geometry: { type: 'Polygon', coordinates: toCoords(z.polygon) }
-      });
-    }
-    for (const z of cfg.mowing_zones || []) {
-      zones.push({
-        zone_id: z.id,
-        zone_type: 'mow',
-        name: z.name || z.id,
-        geometry: { type: 'Polygon', coordinates: toCoords(z.polygon) }
-      });
-    }
+    if (cfg.boundary_zone?.polygon?.length) push(cfg.boundary_zone, 'boundary');
+    for (const z of cfg.exclusion_zones || []) push(z, 'exclusion');
+    for (const z of cfg.mowing_zones || []) push(z, 'mow');
+    zones.push(...(cfg.other_zones || []));
     // Encode HOME marker as a Point zone for backend compatibility
     const home = (cfg.markers || []).find(m => m.marker_type === 'home');
     if (home) {
@@ -681,7 +715,7 @@ export const useMapStore = defineStore('map', () => {
         is_home: Boolean(m.is_home || m.marker_type === 'home'),
       };
     });
-    return { zones, provider, markers };
+    return { zones, provider, markers, based_on: cfg.server_version };
   }
 
   function envelopeToConfig(configId: string, env: MapConfigEnvelope): MapConfiguration {
@@ -693,6 +727,7 @@ export const useMapStore = defineStore('map', () => {
       boundary_zone: null,
       exclusion_zones: [],
       mowing_zones: [],
+      other_zones: [],
       markers: [],
       center_point: null,
       zoom_level: 18,
@@ -700,6 +735,7 @@ export const useMapStore = defineStore('map', () => {
       validation_errors: [],
       last_modified: env.updated_at || new Date().toISOString(),
       created_at: env.updated_at || new Date().toISOString(),
+      server_version: env.updated_at,
     };
     const markers: MapMarker[] = [];
     const pushMarker = (marker: MapMarker) => {
@@ -747,14 +783,14 @@ export const useMapStore = defineStore('map', () => {
       const ztype = z.zone_type;
       const geom = z.geometry || {};
       if (geom.type === 'Polygon' && Array.isArray(geom.coordinates) && geom.coordinates[0]) {
-        const ring = geom.coordinates[0] as [number, number][];
-        const poly: Point[] = ring.map(([lng, lat]) => ({ latitude: lat, longitude: lng }));
+        const poly = envelopeRing(z);
         const zoneId = z.zone_id || ztype || '';
         const zoneName = typeof z.name === 'string' && z.name.trim() ? z.name : zoneId;
-        const zone: Zone = { id: zoneId, name: zoneName, zone_type: ztype || '', polygon: poly };
-        if (ztype === 'boundary') cfg.boundary_zone = zone;
+        const zone: Zone = { id: zoneId, name: zoneName, zone_type: ztype || '', polygon: poly, saved: z };
+        if (ztype === 'boundary' && !cfg.boundary_zone) cfg.boundary_zone = zone;
         else if (ztype === 'exclusion') cfg.exclusion_zones.push(zone);
         else if (ztype === 'mow') cfg.mowing_zones.push(zone);
+        else cfg.other_zones?.push(z);
       } else if (ztype === 'home' && geom.type === 'Point' && Array.isArray(geom.coordinates)) {
         const [lng, lat] = geom.coordinates as [number, number];
         pushMarker({
@@ -764,6 +800,8 @@ export const useMapStore = defineStore('map', () => {
           label: 'Home',
           icon: '🏠',
         });
+      } else {
+        cfg.other_zones?.push(z);
       }
     }
     // Optional markers array from server
@@ -829,12 +867,14 @@ export const useMapStore = defineStore('map', () => {
     hasConfiguration,
     hasUnsavedChanges,
     exclusionZoneCount,
+    otherBoundaries,
     currentProvider,
     homeMarker,
     
     // Actions
     loadConfiguration,
     saveConfiguration,
+    commitChange,
     addMarker,
     removeMarker,
     updateMarker,
@@ -843,6 +883,7 @@ export const useMapStore = defineStore('map', () => {
   addMowingZone,
     removeExclusionZone,
   removeMowingZone,
+    removeOtherZone,
     updateZoneName,
     updateZonePolygon,
     setEditMode,

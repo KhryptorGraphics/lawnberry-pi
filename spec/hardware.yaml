@@ -12,20 +12,28 @@ controllers:
     halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
   backup:
     name: "Libre Alta"
-    halow_link: "station of the Orange Pi 4 Pro HaLow access point (halow0, house-LAN lease over the radio)"
+    halow_link: "station of the Pi Zero 2 W HaLow access point, with the Orange Pi 4 Pro's as its fallback (R32; halow0, house-LAN lease over the radio)"
     # The Alta's PCA9685 (throttle, channel 1; multiplexer select) has no I2C bus or address yet.
     # Open decision: docs/tractor-platform.md, "Open decisions". Register the address in
     # pins.i2c_addresses below once decided so the conflict check covers it.
-  # Measured on the boards 2026-12-07 (hardware/halow/, docs/halow-topology.md). The Pi Zero 2 W
-  # access point (giggahalow, 10.41.254.1) is retired.
+  # docs/halow-topology.md is the one place for these addresses and names;
+  # tests/unit/test_halow_addresses.py compares them. The Pi Zero's first network (giggahalow,
+  # 10.41.254.1) is retired.
   halow_access_points:
     - name: "Orange Pi 4 Pro"
-      address: "192.168.1.61"
+      address: "192.168.1.36"
       ssid: "orangepi4pro-halow0"
-      radio: "Seeed WM1302 HAT, Wio-WM6108 (Morse Micro MM6108), S1G operating class 71, channel 28"
+      radio: "Seeed WM1302 HAT, Wio-WM6108 (Morse Micro MM6108)"
       role: "access point, bridged into the house LAN (hostapd_s1g, WPA3-SAE)"
-      stations: ["Raspberry Pi 5", "Libre Alta"]
+      stations: ["Raspberry Pi 5"]
+      fallback_for: ["Libre Alta"]
       source: "hardware/halow/orange-pi/ap/"
+    - name: "Pi Zero 2 W"
+      address: "192.168.1.16"
+      ssid: "pizero-halow"
+      role: "access point, bridged into the house LAN (hostapd_s1g, WPA3-SAE); RTK base station"
+      stations: ["Libre Alta"]
+      source: "panels/netpanel/, docs/runbooks/rtk-base.md"
 
 navigation:
   gps:
@@ -109,8 +117,9 @@ comms:
   bluetooth: { version: "5.0", optional: true }
   # R20: the Pi 5 and the Libre Alta are joined by a direct Ethernet cable (no switch), one
   # /30: Pi 10.73.56.1, Alta 10.73.56.2. It carries the IMU stream (UDP 47801), the controller
-  # heartbeat (47800) and the Alta NPU's detections (47802); nothing else uses it and it is not
-  # a mower-runtime field network. systemd/controller-link/ holds both netplan files.
+  # heartbeat (47800), the Alta NPU's detections (47802) and its cut-line grid (47803); nothing
+  # else uses it and it is not a mower-runtime field network. systemd/controller-link/ holds
+  # both netplan files.
   ethernet:
     transport: ethernet
     bench_only: false

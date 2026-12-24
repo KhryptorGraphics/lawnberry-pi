@@ -11,6 +11,7 @@ import unittest
 
 from fakes import I2CDETECT_MPU, FakeClock, FakeI2c, FakeRunner, FakeSenseHatBus
 from altapanel.auth import PasswordStore
+from altapanel.devices import Devices
 from altapanel.halow import Halow
 from altapanel.imu import Imu
 from altapanel.network import Network
@@ -20,7 +21,7 @@ from altapanel.services import Services
 
 PASSWORD = "correct horse battery"
 JSON = {"Content-Type": "application/json"}
-GOOD_SETTINGS = {"ssid": "orangepi4pro-halow0", "passphrase": None, "country": "US", "dhcp": True, "route_metric": 700}
+GOOD_SETTINGS = {"ssid": "pizero-halow0", "passphrase": None, "country": "US", "dhcp": True, "route_metric": 700}
 
 
 class ServerCase(unittest.TestCase):
@@ -55,8 +56,10 @@ class ServerCase(unittest.TestCase):
                            wpa_cli=self.paths["wpa_cli"], morse_cli=self.runner.MORSE_CLI, sys_root=self.sys_root)
         self.sensehat = self.new_sensehat()
         self.i2c = FakeI2c({(1, 0x68): {0x75: 0x68, 0x6B: 0x00, 0x3C: 0x00, 0x3D: 0x40}})
+        network = Network(self.runner, self.sys_root)
         self.server = create_server(self.host, 0, state_dir=self.state_dir, runner=self.runner, quiet=True,
-                                    network=Network(self.runner, self.sys_root), services=services,
+                                    network=network, services=services,
+                                    devices=Devices(self.runner, network, ask=lambda host: ["192.168.1.245"]),
                                     halow=self.halow, imu=Imu(self.runner, i2c=self.i2c, sys_root=self.sys_root,
                                                               dev_root=self.tmp), sensehat=self.sensehat)
         self.port = self.server.server_address[1]
@@ -89,13 +92,13 @@ class ServerCase(unittest.TestCase):
                 handle.write("#!/bin/sh\n")
             os.chmod(self.paths[name], 0o755)
         with open(self.paths["settings.json"], "w") as handle:
-            json.dump(settings or {"ssid": "orangepi4pro-halow0", "passphrase": "placeholder_passphrase", "country": "US",
+            json.dump(settings or {"ssid": "pizero-halow0", "passphrase": "placeholder_passphrase", "country": "US",
                                    "dhcp": True, "route_metric": 700}, handle)
         os.chmod(self.paths["settings.json"], 0o600)
         with open(self.paths["state.json"], "w") as handle:
             json.dump(state or {"interface": "halow0", "driver_loaded": True, "associated": True,
-                                "ssid": "orangepi4pro-halow0", "bssid": "0c:bf:74:00:00:aa", "signal_dbm": -61,
-                                "freq_mhz": 916.0, "ipv4": "192.168.1.184/24", "gateway_reachable": True,
+                                "ssid": "pizero-halow0", "bssid": "0c:bf:74:00:00:aa", "signal_dbm": -61,
+                                "freq_mhz": 916.0, "ipv4": "192.168.1.197/24", "gateway_reachable": True,
                                 "since": 100, "reconnects": 2, "driver_reloads": 0,
                                 "last_event": "associated", "updated": 4102444800}, handle)
 
@@ -310,7 +313,7 @@ class ReadApiTest(ServerCase):
         verdicts = {v["name"]: v for v in body["subsystems"]}
         self.assertEqual(verdicts["HaLow link"]["level"], "error")            # not set up in this test
         self.assertEqual(verdicts["Network"]["level"], "ok")
-        self.assertEqual([m["name"] for m in body["devices"]["machines"]], ["orangepi4pro", "pi5", "ubuntu-22"])
+        self.assertEqual([m["name"] for m in body["devices"]["machines"]], ["pizero", "pi5", "ubuntu-22"])
         self.assertEqual(body["imu"]["state"], "running")
         self.assertTrue(body["hostname"])
         self.assertEqual([r["device"] for r in body["routes"]], ["eth0", "wlx3c330000831e"])

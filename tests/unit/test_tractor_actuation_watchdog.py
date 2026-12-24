@@ -21,6 +21,7 @@ import types
 from types import SimpleNamespace
 
 import pytest
+from _tractor_fakes import alta_heard
 
 import backend.src.safety.tractor_safety_monitor as tsm
 from backend.src.drivers.actuators.pca9685_driver import (
@@ -97,8 +98,10 @@ class FakeChip:
 
 
 async def _tractor(*, interval_ms: int = 20, mowing: bool = False):
-    svc = TractorControlService(
-        config={"enabled": True, "actuation_supervision": {"interval_ms": interval_ms}}
+    svc = alta_heard(
+        TractorControlService(
+            config={"enabled": True, "actuation_supervision": {"interval_ms": interval_ms}}
+        )
     )
     chip = FakeChip()
     svc._pca9685 = chip
@@ -405,7 +408,7 @@ async def test_the_read_back_never_races_a_write_on_the_real_driver(monkeypatch)
     module.SMBus = Bus
     monkeypatch.setitem(sys.modules, "smbus2", module)
 
-    svc = TractorControlService(config={"enabled": True})
+    svc = alta_heard(TractorControlService(config={"enabled": True}))
     await svc.initialize()
     svc.authorize()
 
@@ -533,7 +536,7 @@ async def test_stopping_supervision_always_terminates_whatever_it_is_awaiting(yi
     The loop is stopped after ``yields`` event-loop turns, which lands the cancel inside the
     read-back and the sleep in turn.
     """
-    tractor = TractorControlService(config={"enabled": True})
+    tractor = alta_heard(TractorControlService(config={"enabled": True}))
     await tractor.start_supervision()
     for _ in range(yields):
         await asyncio.sleep(0)
@@ -563,7 +566,7 @@ async def test_a_brown_out_is_set_up_again_and_the_estop_stays_latched_until_the
     )
     chip = Chip()
     install(monkeypatch, chip)
-    svc = TractorControlService(config={"enabled": True})
+    svc = alta_heard(TractorControlService(config={"enabled": True}))
     await svc.initialize()  # the real driver sets the chip up and parks every servo
     beats: list[int] = []
     svc.attach_heartbeat(lambda: beats.append(1))

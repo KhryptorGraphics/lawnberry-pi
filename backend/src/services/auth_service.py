@@ -22,6 +22,7 @@ import jwt
 import pyotp
 
 from ..core.context import get_correlation_id
+from ..core.off_loop import Lane
 from ..core.simulation import is_simulation_mode
 from ..models import (
     AuthenticationMethod,
@@ -36,6 +37,9 @@ from ..models.auth_security_config import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: One bcrypt check takes a processor for a quarter of a second or more, by design.
+PASSWORDS = Lane("password")
 
 
 @dataclass
@@ -321,7 +325,10 @@ class AuthService:
                 retry_after=retry_after,
             )
 
-        if not self._validate_credential(credential):
+        valid = await PASSWORDS.run(self._validate_credential, credential)
+        # Again: other attempts of this client may have failed while this one was checked.
+        self.rate_limiter.assert_not_locked(key)
+        if not valid:
             retry_after = self.rate_limiter.record_failure(key)
             logger.warning(
                 "auth.login.failure",

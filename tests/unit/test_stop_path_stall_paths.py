@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import pytest
+from _tractor_fakes import alta_heard
 from yielding_bus import LEFT, SAFE_TICKS, YieldingBus, retire, stalling_service
 
 from backend.src.models import Position
@@ -22,7 +23,7 @@ FAR = MissionWaypoint(lat=40.01, lon=-75.0, blade_on=True)
 
 @pytest.fixture
 def svc(monkeypatch):
-    service = tractor_module.TractorControlService(config={"enabled": True})
+    service = alta_heard(tractor_module.TractorControlService(config={"enabled": True}))
     service._state.engine = tractor_module.EngineState.RUNNING
     service.stop_retry_interval_s = 0.05
     monkeypatch.setattr(tractor_module, "_tractor_service", service)

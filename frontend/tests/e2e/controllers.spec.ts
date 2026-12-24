@@ -65,7 +65,7 @@ for (const viewport of VIEWPORTS) {
       await expect(tid(page, 'controllers-simulated')).toBeVisible()
       await expect(tid(page, 'peer-status')).toContainText('OK')
       await expect(tid(page, 'failover-state')).toContainText('Peer validated')
-      await expect(tid(page, 'authority-note')).toContainText('The software does not yet act on a lost peer')
+      await expect(tid(page, 'authority-note')).toContainText('A lost peer stops nothing right now')
       await expect(tid(page, 'not-detected')).toContainText('controller that hangs while it still sends heartbeats')
       await expect(tid(page, 'rearm-button')).toHaveCount(0)
       // Both controllers are drawn, Pi 5 first, the one this backend is marked.
@@ -121,7 +121,7 @@ for (const viewport of VIEWPORTS) {
       await expect(tid(page, 'latch-reason')).toContainText('went silent')
       await expect(tid(page, 'last-heard')).toContainText('2000 ms')
       await expect(tid(page, 'rearm-button')).toBeVisible()
-      await expect(tid(page, 'authority-note')).toContainText('nothing is stopped, switched or driven')
+      await expect(tid(page, 'authority-note')).toContainText('A lost peer stops nothing right now')
       await expect(page.getByText(/the mower was stopped/i)).toHaveCount(0)
       await expect(tid(page, 'status-controllers')).toContainText(/Latched|Fault latched/)
       await expectEStopReachable(page)

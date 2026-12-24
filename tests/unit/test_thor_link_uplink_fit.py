@@ -10,6 +10,7 @@ the number dropped is reported, and whatever the builder hands over, a heartbeat
 import json
 import logging
 import random
+from typing import get_args
 
 import pytest
 
@@ -18,11 +19,14 @@ from backend.src.models.thor_link import (
     MAX_COUNTER,
     MAX_DATAGRAM_BYTES,
     MAX_DETECTIONS,
+    MAX_DETECTOR_AGE_S,
     MAX_PLAN_INDEX,
     MAX_SESSION_ID,
     MIN_CLASS_CHARS,
     TAG_BYTES,
     Detection,
+    DetectorState,
+    DetectorStatus,
     LinkBudgetError,
     Uplink,
     decode_uplink,
@@ -30,6 +34,7 @@ from backend.src.models.thor_link import (
     fit_uplink,
 )
 from tests.unit._thor_link_rig import KEY, LOGGER, Rig
+from workshop.classes import NAMES
 
 # Class names of the shipped detector (workshop/classes.py): the longest is 16 characters.
 REAL_LONGEST_CLASS = "unknown_obstacle"
@@ -73,10 +78,49 @@ def test_the_review_repro_fits_for_every_class_name_length_up_to_the_schema_limi
     assert len(back.detections) == MAX_DETECTIONS and back.detections_dropped is None
 
 
+def _widest() -> Uplink:
+    """The shipped classes at their widest: every field at its longest form on the wire."""
+    box = Detection(cls=max(NAMES, key=len), bearing_deg=-179.94, range_m=199.94, conf=0.55)
+    message = Uplink(
+        v=2,
+        sid=MAX_SESSION_ID,
+        seq=MAX_COUNTER,
+        t_ms=MAX_COUNTER,
+        lat=-89.12345678901234,
+        lon=-179.12345678901235,
+        fix="rtk_float",
+        heading_deg=359.94,
+        waypoint_index=MAX_PLAN_INDEX,
+        detections=[box] * MAX_DETECTIONS,
+        detector=DetectorStatus(
+            state=max(get_args(DetectorState), key=len), age_s=MAX_DETECTOR_AGE_S
+        ),
+        estop=False,  # "false" is the longer word
+        safe_hold=False,
+        hold_fault=False,
+        blade=False,
+    )
+    # A new field must get its widest value here, so that the budget below is judged with it.
+    # (``detections_dropped`` is only there when boxes were left out: its own test.)
+    assert message.model_fields_set == set(Uplink.model_fields) - {"detections_dropped"}
+    return message
+
+
 def test_the_shipped_classes_at_their_worst_need_no_thinning_at_all():
-    message = _worst(REAL_LONGEST_CLASS)
+    message = _widest()
     assert _size(message) <= MAX_DATAGRAM_BYTES
     assert fit_uplink(message) is message, "an uplink that fits is passed through untouched"
+
+
+@pytest.mark.parametrize("budget", [MAX_DATAGRAM_BYTES, 600])
+def test_thinning_takes_from_the_boxes_never_from_the_detectors_state(budget):
+    message = _widest().model_copy(update={"detections_dropped": 99})  # 115 boxes were placed
+    fitted = fit_uplink(message, budget=budget)
+    assert _size(fitted) <= budget
+    kept = len(fitted.detections)
+    assert fitted.detections_dropped == 99 + MAX_DETECTIONS - kept
+    assert kept == MAX_DETECTIONS if budget == MAX_DATAGRAM_BYTES else kept < MAX_DETECTIONS
+    assert fitted.detector == decode_uplink(encode(fitted, KEY), KEY).detector == message.detector
 
 
 def test_the_unthinned_review_repro_really_overflows():

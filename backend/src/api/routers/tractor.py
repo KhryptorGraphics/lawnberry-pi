@@ -74,6 +74,9 @@ class ValueBody(BaseModel):
 
 class BladeBody(BaseModel):
     engaged: bool
+    # "Still here": the ``engagement`` number the blade-on answer gave. It keeps that blade on
+    # for another command_deadman.max_hold_ms; it never switches a blade on.
+    still_here: int | None = None
 
 
 def _not_confirmed(result: dict[str, Any], what: str) -> dict[str, Any]:
@@ -124,8 +127,13 @@ async def tractor_throttle(body: ValueBody) -> dict[str, Any]:
 
 @router.post("/tractor/blade", dependencies=_MAYBE_SAFE)
 async def tractor_blade(body: BladeBody) -> dict[str, Any]:
+    """A blade engaged here goes off ``command_deadman.max_hold_ms`` after the operator's last
+    command: the client that engaged it keeps it on with ``still_here`` (or by driving)."""
     _require_enabled_unless(not body.engaged)
-    return await get_tractor_service().engage_blade(body.engaged)
+    svc = get_tractor_service()
+    if body.engaged and body.still_here is not None:
+        return svc.hold_blade(body.still_here)
+    return _not_confirmed(await svc.engage_blade(body.engaged), "Blade off requested")
 
 
 @router.post("/tractor/stop-engine")

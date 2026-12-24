@@ -392,8 +392,10 @@ Methods to stop the mower:
 1. The dashboard E-STOP control
 2. API: `POST /api/v2/tractor/emergency-stop` or `POST /api/v2/control/emergency-stop`
 
-Loss of a link is not a stop on this branch: the Thor-link safe hold is not wired into `main.py`,
-and the Pi-Alta peer heartbeat is observe-only (it acts on nothing when the peer is lost).
+Loss of the Thor link is not a stop on this branch: its safe hold is not wired into `main.py`,
+but losing the Alta stops the mower (`interlocks.stop_on_peer_loss` in `config/tractor.yaml`, owner
+ruling R36). Without a configured heartbeat the platform does not enable. After every restart of the
+backend or of the Alta's agent a person re-arms: [`controller-link-setup.md`](controller-link-setup.md).
 
 There is no physical e-stop button (owner decision D3, constitution 6.0.0). On an E-stop the engine
 keeps idling (D5); it is shut off only on a controller fault. The bench checks are in

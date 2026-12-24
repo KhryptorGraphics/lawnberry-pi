@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..core.off_loop import store
+from ..core.tasks import end_task
 from ..models.teach import REJECTION_REASONS, PositionSample, TeachKind, TeachState
 from ..nav.geoutils import haversine_m
 from . import teach_quality as quality
@@ -77,23 +79,23 @@ class TeachService(TeachLibraryMixin):
         async with self._lock:
             if self._started:
                 return
-            for recording_id in reversed(self.store.ids()):  # newest first
-                header = self.store.read_header(recording_id)
+            for recording_id in reversed(await store.run(self.store.ids)):  # newest first
+                header = await store.run(self.store.read_header, recording_id)
                 if header is None or header.get("state") not in _ACTIVE:
                     continue
                 was_live = header["state"] in _LIVE
                 if self._rec is not None:
                     if was_live:  # a second live recording cannot exist: close it
                         header.update(state=TeachState.STOPPED.value, stopped_at=now_iso())
-                        self.store.write_header(header)
+                        await store.run(self.store.write_header, header)
                     continue
                 self._rec = header
-                self._points = self.store.read_points(recording_id, repair=True)
+                self._points = await store.run(self.store.read_points, recording_id, repair=True)
                 self._recount()
                 if was_live:
                     header["state"] = TeachState.PAUSED.value
                     header["resumed_after_restart"] = True
-                    self._persist()
+                    await self._persist()
                     logger.warning(
                         "Teach recording %s was active when the backend stopped; it is now "
                         "PAUSED with %d point(s). Resume it to continue.",
@@ -123,11 +125,7 @@ class TeachService(TeachLibraryMixin):
         running, task, self._task = self._sampling(), self._task, None
         if task is None or not running or task is asyncio.current_task():
             return
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await end_task(task, "Teach sampling")
 
     async def _read_provider(self) -> PositionSample | None:
         if self._provider is None:
@@ -207,7 +205,7 @@ class TeachService(TeachLibraryMixin):
                 "t": now_iso() if at is None else datetime.fromtimestamp(at, UTC).isoformat(),
             }
             try:
-                self.store.append_point(rec["id"], point)
+                await store.run(self.store.append_point, rec["id"], point)
             except OSError as exc:  # not on disk means not recorded
                 logger.error("Teach: could not store a point: %s", exc)
                 rec["last_rejection"] = {
@@ -236,10 +234,10 @@ class TeachService(TeachLibraryMixin):
             for a, b in zip(pts, pts[1:], strict=False)
         )
 
-    def _persist(self) -> None:
+    async def _persist(self) -> None:
         assert self._rec is not None
         self._rec["updated_at"] = now_iso()
-        self.store.write_header(self._rec)
+        await store.run(self.store.write_header, self._rec)
 
     def _require(self, *states: TeachState, action: str) -> dict[str, Any]:
         rec = self._rec
@@ -293,7 +291,7 @@ class TeachService(TeachLibraryMixin):
                 "resumed_after_restart": False,
                 "saved": None,
             }
-            self.store.write_header(rec)
+            await store.run(self.store.write_header, rec)
             self._rec, self._points = rec, []
             self._start_sampling()
         return await self.status()
@@ -305,14 +303,14 @@ class TeachService(TeachLibraryMixin):
         async with self._lock:
             rec = self._require(*allowed, action=action)
             if new is None:  # discard
-                self.store.delete(rec["id"])
+                await store.run(self.store.delete, rec["id"])
                 self._forget(rec["id"])
             else:
                 rec["state"] = new.value
                 rec["resumed_after_restart"] = False
                 if new == TeachState.STOPPED:
                     rec["stopped_at"] = now_iso()
-                self._persist()
+                await self._persist()
             if new == TeachState.RECORDING:
                 self._start_sampling()
         if new != TeachState.RECORDING:

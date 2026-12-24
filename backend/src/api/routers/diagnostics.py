@@ -25,6 +25,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ...core.log_redaction import redact_text
+from ...core.off_loop import bulk
 from ...core.simulation import is_simulation_mode
 from ...safety.estop_handler import estop_active, latch_reason
 
@@ -152,7 +153,8 @@ def _wanted(entry: dict[str, Any], level: str | None, query: str | None) -> bool
 
 
 @router.get("/diagnostics/logs")
-async def get_logs(request: Request) -> JSONResponse:
+@bulk.route
+def get_logs(request: Request) -> JSONResponse:
     params = _parse_logs_query(request)
     if isinstance(params, JSONResponse):
         return params
@@ -454,7 +456,7 @@ async def _services() -> list[dict[str, Any]]:
         ),
         ([("controller_link", "Controller link")], "controller_link_service", _controller_link),
         ([("ntrip", "NTRIP corrections")], "ntrip", _ntrip),
-        ([("database", "Database")], "persistence", _database),
+        ([("database", "Database")], "persistence", lambda: bulk.run(_database)),
         ([("telemetry", "Telemetry stream")], "websocket_hub", _telemetry),
     ]
     found: dict[str, dict[str, Any]] = {}
@@ -491,7 +493,7 @@ async def _safety_events() -> list[dict[str, Any]]:
     try:
         from ...core.persistence import persistence
 
-        for row in persistence.load_audit_logs(limit=500):
+        for row in await bulk.run(persistence.load_audit_logs, limit=500):
             action, details = row.get("action"), row.get("details") or {}
             if action in (_AUDIT_LATCH, _AUDIT_CLEAR):
                 latch = action == _AUDIT_LATCH
@@ -559,7 +561,7 @@ _SAFETY_NOTE = (
 @router.get("/diagnostics/summary")
 async def get_summary(request: Request) -> dict[str, Any]:
     return {
-        "backend": _backend_block(request),
+        "backend": await bulk.run(_backend_block, request),
         "services": await _services(),
         "estop": {"latched": estop_active(), "reason": latch_reason()},
         "safety_events": await _safety_events(),

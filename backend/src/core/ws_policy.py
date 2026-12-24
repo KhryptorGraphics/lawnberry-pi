@@ -54,9 +54,8 @@ _TOPIC_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*")
 # every other client shares.
 SEND_TIMEOUT_S = 2.0
 
-# Handshakes, whatever their outcome: a token bucket per client, sized like the HTTP limiter's
-# default (2 a second, burst 20) because the UI opens at most three sockets per (re)connect and
-# reconnects with a back-off.
+# Handshakes, whatever their outcome: a token bucket per client. The UI opens at most three sockets
+# per (re)connect and reconnects with a back-off.
 HANDSHAKE_RATE_HZ = 2.0
 HANDSHAKE_BURST = 20
 MAX_HANDSHAKE_KEYS = 4096

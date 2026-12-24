@@ -36,10 +36,23 @@ NOT_INSTALLED = {
     "halow-link-watch.timer",
     "lawnberry-controller-agent.service",
     "lawnberry-imu.service",
+    # Runs on the Thor, which computes the stereo depth; scripts/install_thor_stereo.sh
+    # installs it there (docs/stereo-thor-perception.md).
+    "thor-stereo-sense.service",
+    # Also the Thor: the receiving end of the Pi's recording upload, installed by
+    # scripts/install_thor_receiver.sh.
+    "thor-dataset-receiver.service",
 }
 NEVER_INSTALLED = LEGACY_UNITS | NOT_INSTALLED
 # Units that run on another host with their own account and layout: not templates.
-OTHER_HOST_UNITS = {"lawnberry-controller-agent.service", "lawnberry-imu.service"}
+# thor-stereo-sense.service runs as the Thor's own desktop account (the Jetson box that owns the
+# camera maths), not as the Pi's installer account.
+OTHER_HOST_UNITS = {
+    "lawnberry-controller-agent.service",
+    "lawnberry-imu.service",
+    "thor-stereo-sense.service",
+    "thor-dataset-receiver.service",
+}
 AUTH_ON = "OPERATOR_AUTH_REQUIRED=1\n"
 REPO_UNIT_FILES = sorted(p.name for p in SYSTEMD.iterdir() if p.suffix in {".service", ".timer"})
 

@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...core.context import get_correlation_id
+from ...core.off_loop import bulk
 from ...core.peer_address import request_peer_key
 from ...core.persistence import persistence
 from ...core.simulation import is_simulation_mode
@@ -369,7 +370,8 @@ def _live_stream_metadata() -> dict[str, Any]:
 
 
 @router.get("/telemetry/stream")
-async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str | None = None):
+@bulk.route
+def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str | None = None):
     """Contract-shaped telemetry stream: items + latency_summary_ms + next_since"""
     try:
         # Ensure table exists and seed in SIM mode if empty
@@ -414,7 +416,8 @@ async def get_telemetry_stream(limit: int = Query(5, ge=1, le=500), since: str |
 
 
 @router.get("/telemetry/export")
-async def export_telemetry_diagnostic(
+@bulk.route
+def export_telemetry_diagnostic(
     component: str | None = Query(None),
     start: str | None = Query(None),
     end: str | None = Query(None),

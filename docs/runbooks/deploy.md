@@ -8,8 +8,10 @@ admin panel under `/opt/pi5panel`.
 **What a deploy replaces.** Everything git tracks, and that includes `config/hardware.yaml`,
 `config/limits.yaml`, `config/tractor.yaml`, `config/controllers.yaml` and
 `config/thor_link.yaml`. A `git checkout -f` overwrites a local edit to any of them. Only the
-untracked files survive by themselves: `.env`, `config/secrets.json`, `data/`, `logs/`, the
-`.env.bak-*` copies and `.local-libcamera/`.
+untracked files survive by themselves: `.env`, `config/secrets.json`, `config/tractor.local.yaml`
+(the lever calibration, [`bench-bring-up.md`](bench-bring-up.md) step 5), `data/`, `logs/`, the
+`.env.bak-*` copies and `.local-libcamera/`. A tag that narrows a lever's travel in
+`config/tractor.yaml` below the calibration keeps the mower platform off until it is measured again.
 
 The steps below are the ones run for `v3.0.0-rc1` on 2026-12-07 (previous commit `029a906e`).
 
@@ -88,18 +90,28 @@ bash systemd/install_services.sh --dry-run --user kp --root /apps/lawnberry-pi |
 
 A full `sudo bash systemd/install_services.sh` also **enables** every unit in its list
 (`lawnberry-health`, `lawnberry-remote-access`, the backup and certificate timers, the HaLow
-units). On this Pi several of those are off on purpose, so rc1 installed only the pair that
-must change together, the backend and the user-interface server (the backend now trusts the
+units). On this Pi several of those are off on purpose, so install only the units that must change
+together: the backend, its outputs guard, and the user-interface server (the backend trusts the
 proxy address the interface server connects from):
 
 ```bash
 sudo mkdir -p /root/lawnberry-units.bak-$(date +%Y%m%d)
-for u in lawnberry-backend lawnberry-frontend; do
-  sudo cp -an /etc/systemd/system/$u.service /root/lawnberry-units.bak-$(date +%Y%m%d)/
-  sudo install -m 0644 /tmp/lb-units/etc/systemd/system/$u.service /etc/systemd/system/$u.service
+for u in lawnberry-backend lawnberry-outputs-guard lawnberry-frontend; do
+  t=/etc/systemd/system/$u.service
+  if [ -e $t ]; then sudo cp -an $t /root/lawnberry-units.bak-$(date +%Y%m%d)/; fi
+  sudo install -m 0644 /tmp/lb-units$t $t
 done
 sudo systemctl daemon-reload
 ```
+
+The backend's unit and its code go in together and are rolled back together: the unit waits for the
+backend to report that it is ready and stops one that never does after 120 s.
+
+`lawnberry-outputs-guard.service` ends a backend that hangs while the mower may move, and writes the
+safe outputs. It starts, stops and restarts with the backend, so it needs no `enable`. With the
+tractor platform off (`enabled: false`) it only waits: it opens neither the I2C bus nor a pin, and the
+backend works the same without it. With the platform on, authorise is refused while it does not
+answer.
 
 The drop-ins in `/etc/systemd/system/lawnberry-backend.service.d/` (the GPS socket, the
 operator credential file, the Thor upload switch) are not touched by either path.
@@ -123,7 +135,7 @@ sudo cmp /apps/lawnberry-pi/panels/pi5panel/deploy/pi5panel.service /etc/systemd
 ```bash
 sudo systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend pi5panel
 sleep 15
-systemctl is-active lawnberry-backend lawnberry-frontend lawnberry-camera pi5panel
+systemctl is-active lawnberry-backend lawnberry-outputs-guard lawnberry-frontend lawnberry-camera pi5panel
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/health                    # 200
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/                          # 200
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/v2/camera/stereo/status   # 200, through the UI server
@@ -137,12 +149,35 @@ sudo journalctl -u lawnberry-backend -u lawnberry-camera -u lawnberry-frontend -
 `eye` is `left` or `right`; any other value is a 400. The camera service owns both cameras, so
 it is restarted with the backend.
 
+## 7. Before the platform is enabled: is the hang limit right for this Pi?
+
+From a checkout on another computer, with the mower not authorised:
+
+```bash
+scripts/stop_time_bench_on_the_pi.sh                 # about 30 minutes, PI=kp@192.168.1.60
+```
+
+It runs a simulated backend from a folder under `/tmp`, on a port of its own, and touches no service,
+data or device. "longest gap" is how long the event loop of a healthy backend was held; it must stay
+below `outputs_guard_timeout_ms` (`config/limits.yaml`), or the guard ends healthy backends. "to safe
+outputs" must stay at or below 700 ms. On 2026-12-23 they were 166 ms and 554 ms; repeat the run when
+the backend or the system has changed, and write both into the table in
+[`docs/tractor-acceptance-criteria.md`](../tractor-acceptance-criteria.md), section 1. It warms the Pi
+by up to 8 C (79 C at most): stop it at 80 C.
+
+- A longest gap above 350 ms: do not enable the platform. Run it again with `--quota none`. If the
+  gap is short then, raise `CPUQuota` in `systemd/lawnberry-backend.service`; if not, find what holds
+  the loop.
+- Safe outputs later than 700 ms: lower `outputs_guard_timeout_ms` by the difference, if the longest
+  gap leaves room for it.
+
 ## Undo
 
 ```bash
 cd /apps/lawnberry-pi && git checkout -qf "$(cat /tmp/pi-prev-commit)"
 rm -rf frontend/dist && cp -a /tmp/dist-prev frontend/dist
-for u in lawnberry-backend lawnberry-frontend; do sudo cp -a /root/lawnberry-units.bak-*/$u.service /etc/systemd/system/; done
+sudo systemctl stop lawnberry-outputs-guard; sudo rm -f /etc/systemd/system/lawnberry-outputs-guard.service
+for t in /root/lawnberry-units.bak-*/*.service; do sudo cp -a $t /etc/systemd/system/; done   # brings the guard back if there was one
 sudo tar -C /opt -xzf /root/pi5panel.bak-*.tgz
 sudo systemctl daemon-reload
 sudo systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend pi5panel

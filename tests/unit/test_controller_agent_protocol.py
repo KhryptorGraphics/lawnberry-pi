@@ -227,6 +227,32 @@ def test_first_frame_of_a_session_is_accepted_at_any_sequence_on_both_sides():
         assert _snapshot(a, 300) == _snapshot(p, 300)
 
 
+def test_a_peer_that_restarted_is_a_fault_on_both_sides_however_quick_it_was():
+    """Nothing noticed a restart that was over before the timeout (owner ruling R36)."""
+    a = agent.PeerSupervisor(agent.Role.BACKUP, 0xB2, 0)
+    p = pi.PeerSupervisor(ControllerRole.BACKUP, 0xB2, 0)
+
+    def hear(boot_id: int, sequence: int, at: int, peer_boot_id: int = 0xB2) -> None:
+        ours, theirs = _both(
+            agent.Role.PRIMARY, agent.State.BOOT_DISARMED, boot_id, sequence, peer_boot_id
+        )
+        assert a.receive(ours, at) is True and p.receive(theirs, at) is True
+        assert _snapshot(a, at) == _snapshot(p, at)
+
+    hear(3, 1, 0, peer_boot_id=0)
+    hear(4, 1, 50, peer_boot_id=0)  # it had not been validated yet: nothing was trusted
+    assert a.state is agent.State.BOOT_DISARMED
+    hear(4, 2, 100)
+    assert a.state is agent.State.PEER_VALIDATED
+    hear(5, 1, 200, peer_boot_id=0)
+    assert (a.state, a.fault_reason) == (agent.State.FAULT_LATCHED, "peer_session_changed")
+    assert not a.rearm(operator_confirmed=True, now_ms=200), "it does not hear us yet"
+    hear(5, 2, 400)
+    assert a.rearm(operator_confirmed=True, now_ms=400) and p.rearm(
+        operator_confirmed=True, now_ms=400
+    )
+
+
 def test_both_sides_accept_the_same_transports():
     from backend.src.services import controller_link_config as pi_config
     from controller_agent import config as agent_config

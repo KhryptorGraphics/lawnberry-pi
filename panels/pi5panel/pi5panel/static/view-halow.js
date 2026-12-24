@@ -1,4 +1,4 @@
-// HaLow: the Pi 5's station link to the Orange Pi access point. The Pi 5 is a station only.
+// HaLow: the Pi 5's station link to the pizero access point. The Pi 5 is a station only.
 
 import { act, actionButton, confirmDialog } from "./api.js";
 import { duration, empty, h, int, liveAge, notice, num, panel, readout, readouts, setIfChanged, status, table } from "./dom.js";
@@ -30,7 +30,7 @@ function channelText(channel) {
 }
 
 export function halowView({ refresh }) {
-  const shell = viewShell({ title: "HaLow", lede: "The sub-GHz link to the Orange Pi 4 Pro access point. This Pi is a station only.", every: 3000 });
+  const shell = viewShell({ title: "HaLow", lede: "The sub-GHz link to the pizero access point. This Pi is a station only.", every: 3000 });
   let latest = null;
   let filled = false;
 

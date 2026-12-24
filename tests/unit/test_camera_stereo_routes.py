@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import time
 
 import httpx
 import pytest
@@ -48,6 +49,7 @@ class FakeCameraService:
         self.unavailable = False
         self.fresh_ids = True  # a new frame_id on every get_stereo_frame
         self.sequence = 0
+        self.age_ms = 31  # how old the newest pair is when it is asked for
         self.status = {
             "state": "active",
             "error": None,
@@ -97,7 +99,8 @@ class FakeCameraService:
         data = {
             "frame_id": f"stereo_{self.sequence:06d}",
             "timestamp": "2026-12-07T06:24:00+00:00",
-            "age_s": 0.031,
+            "captured_mono_ms": time.monotonic_ns() // 1_000_000 - self.age_ms,
+            "age_s": self.age_ms / 1000,
         }
         for eye in extra["eyes"]:
             data[eye] = _b64(_jpeg(RED if eye == "left" else BLUE))
@@ -164,7 +167,8 @@ async def test_frame_is_the_services_jpeg_with_its_age_and_id(service):
     response = await _get("/api/v2/camera/stereo/frame?eye=right&quality=50")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
-    assert response.headers["x-frame-age-s"] == "0.031"
+    assert 0.031 <= float(response.headers["x-frame-age-s"]) < 0.5
+    assert int(response.headers["x-frame-mono-ms"]) <= time.monotonic_ns() // 1_000_000 - 31
     assert response.headers["x-frame-id"] == "stereo_000001"
     assert response.headers["cache-control"] == "no-store"
     assert response.content == _jpeg(BLUE)  # relayed as it came, not re-encoded
@@ -317,6 +321,34 @@ async def test_only_a_few_streams_are_served_at_once(service, monkeypatch):
 # --- stream: the multipart body -----------------------------------------------------------
 
 
+def _head(part: bytes) -> dict[str, str]:
+    """One part's headers by name (the first line is the boundary, the body follows the blank)."""
+    end = part.index(b"\r\n\r\n")
+    fields: dict[str, str] = {}
+    for line in part[:end].decode().split("\r\n")[1:]:
+        name, _, value = line.partition(":")
+        fields[name.strip()] = value.strip()
+    return fields
+
+
+def _payload(part: bytes) -> bytes:
+    """The JPEG of one part, as Content-Length frames it."""
+    end = part.index(b"\r\n\r\n")
+    return part[end + 4 : end + 4 + int(_head(part)["Content-Length"])]
+
+
+def _raw_parts(body: bytes) -> list[bytes]:
+    """Every part of a multipart/x-mixed-replace body as bytes, headers included."""
+    parts, at = [], 0
+    marker = f"--{camera._BOUNDARY}\r\n".encode()
+    while (start := body.find(marker, at)) != -1:
+        head_end = body.index(b"\r\n\r\n", start)
+        length = int(body[start:head_end].decode().split("Content-Length: ")[1].split("\r\n")[0])
+        parts.append(body[start : head_end + 4 + length])
+        at = head_end + 4 + length
+    return parts
+
+
 def _parts(body: bytes) -> list[bytes]:
     """The JPEGs of a multipart/x-mixed-replace body (Content-Length framed)."""
     parts, at = [], 0
@@ -406,6 +438,26 @@ async def test_stream_yields_distinct_parts_then_stops_when_the_client_goes(serv
     assert {c["quality"] for c in service.frame_requests()} == {camera.STEREO_STREAM_QUALITY}
 
 
+@pytest.mark.parametrize("eye", ["left", "right", "both"])
+async def test_every_stream_part_carries_the_frames_identity(service, eye):
+    """A depth consumer needs the pair's id and the host clock it was handed over at."""
+    _status, _headers, chunks = await _serve_until(
+        _app(), "/api/v2/camera/stereo/stream.mjpeg", f"eye={eye}&fps=15", parts=3, asgi=None
+    )
+    parts = _raw_parts(b"".join(chunks))
+    assert len(parts) >= 3
+    heads = [_head(part) for part in parts]
+    for head in heads:
+        assert head["Content-Type"] == "image/jpeg"
+        assert head["X-Frame-Id"].startswith("stereo_")  # the camera service's own id
+        assert int(head["X-Frame-Mono-Ms"]) > 0  # this host's monotonic clock, in ms
+    ids = [int(head["X-Frame-Id"].split("_")[1]) for head in heads]
+    monos = [int(head["X-Frame-Mono-Ms"]) for head in heads]
+    assert ids == sorted(ids) and len(set(ids)) == len(ids)  # a newer pair in every part
+    assert monos == sorted(monos)  # the clock never goes back
+    assert all(_payload(part).startswith(b"\xff\xd8") for part in parts)  # still JPEGs
+
+
 async def test_both_is_one_jpeg_with_the_left_eye_beside_the_right(service):
     _status, _headers, chunks = await _serve_until(
         _app(), "/api/v2/camera/stereo/stream.mjpeg", "eye=both&fps=15", parts=1, asgi=None
@@ -425,7 +477,8 @@ async def test_a_frame_already_sent_is_not_sent_again(service):
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert _parts(await parts.__anext__()) == [first[1]]
+    part = await parts.__anext__()
+    assert _payload(part) == first[1] and _head(part)["X-Frame-Id"] == first[0]
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(parts.__anext__(), timeout=0.4)
     await parts.aclose()
@@ -447,7 +500,8 @@ async def test_a_stream_whose_camera_stops_backs_off_and_then_ends(service, quic
     lease = camera._stereo_streams.acquire()
     first = await camera._next_stereo_jpeg("left", 70)
     parts = camera._stereo_parts(first, "left", 70, 15.0, lease)
-    assert _parts(await parts.__anext__()) == [first[1]]
+    part = await parts.__anext__()
+    assert _payload(part) == first[1] and _head(part)["X-Frame-Id"] == first[0]
     service.refusal = STALE
     asked = len(service.calls)
     loop = asyncio.get_running_loop()
@@ -471,7 +525,8 @@ async def test_a_stream_resumes_when_the_camera_delivers_again(service, quick_ba
     await asyncio.sleep(0.2)
     assert not pending.done()  # held open while the camera is down
     service.refusal = None
-    assert _parts(await asyncio.wait_for(pending, timeout=2)) == [_jpeg(RED)]
+    resumed = await asyncio.wait_for(pending, timeout=2)
+    assert _payload(resumed) == _jpeg(RED) and _head(resumed)["X-Frame-Id"].startswith("stereo_")
     await parts.aclose()
     assert camera._stereo_streams.active == 0
 
@@ -493,13 +548,13 @@ async def test_the_stereo_status_and_frame_limits_match_the_other_camera_polls(
     register_global_rate_limiter(app)
     transport = httpx.ASGITransport(app=app, client=("192.168.1.50", 50000))
     async with httpx.AsyncClient(transport=transport, base_url="http://lawnberry") as http:
-        status = [(await http.get("/api/v2/camera/stereo/status")).status_code for _ in range(40)]
-        frame = [(await http.get("/api/v2/camera/stereo/frame")).status_code for _ in range(40)]
+        status = [(await http.get("/api/v2/camera/stereo/status")).status_code for _ in range(99)]
+        frame = [(await http.get("/api/v2/camera/stereo/frame")).status_code for _ in range(99)]
         stream = [
             (await http.get("/api/v2/camera/stereo/stream.mjpeg?eye=up")).status_code
             for _ in range(14)
         ]
-    # the 36-request burst of the camera polls (the general limit would stop at 20) ...
+    # the 36-request burst of the camera polls ...
     assert status[:36] == [200] * 36 and 429 in status[36:]
     assert frame[:36] == [200] * 36 and 429 in frame[36:]
     # ... and a stream is not exempt like the CSI one: 10 starts, then refused

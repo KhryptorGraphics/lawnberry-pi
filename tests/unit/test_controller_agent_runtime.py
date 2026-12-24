@@ -555,6 +555,89 @@ def test_run_loop_sleeps_between_cycles_and_stops_cleanly(tmp_path):
     assert json.loads(log.getvalue().splitlines()[-1])["event"] == "agent_stopped"
 
 
+class LinkSocket(FakeSocket):
+    """Holds what the primary sent until the agent reads it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting: list[bytes] = []
+
+    def recvfrom(self, _size: int) -> tuple[bytes, tuple[str, int]]:
+        if not self.waiting:
+            raise BlockingIOError
+        return self.waiting.pop(0), (PEER, 47010)
+
+
+def _run_against_primary(rig, monkeypatch, sends: list[int], *, until: int, stall=None) -> None:
+    """The agent's real loop in virtual time. The primary sends at ``sends`` (ms from now); the
+    loop stops at the latch or at ``until``. ``stall`` = (cycle, ms): that cycle takes so long."""
+    start, link, stop = rig.clock.now, LinkSocket(), threading.Event()
+    due = [start + t for t in sends]
+    monkeypatch.setattr(rig.agent, "open_socket", lambda: link)
+    cycles, original = [0], rig.agent.cycle
+
+    def arrive(now: int) -> None:
+        while due and due[0] <= now:
+            due.pop(0)
+            rig.seq += 1
+            heartbeat = Heartbeat(Role.PRIMARY, 0xA1, rig.seq, 0xB2, State.PEER_VALIDATED)
+            link.waiting.append(pack(heartbeat, KEY))
+
+    def cycle(now: int) -> None:
+        original(now)
+        cycles[0] += 1
+        if stall and cycles[0] == stall[0]:
+            rig.clock.now += stall[1]
+            arrive(rig.clock.now)
+
+    def select(_r, _w, _x, timeout_s: float):
+        until_ms = rig.clock.now + max(1, round(timeout_s * 1000))
+        rig.clock.now = min(until_ms, due[0]) if due and due[0] > rig.clock.now else until_ms
+        arrive(rig.clock.now)
+        if rig.agent.sup.state is State.FAULT_LATCHED or rig.clock.now - start >= until:
+            stop.set()
+        return ([link] if link.waiting else []), [], []
+
+    monkeypatch.setattr(rig.agent, "cycle", cycle)
+    monkeypatch.setattr(agent_mod.select, "select", select)
+    rig.agent.run(stop)
+
+
+@pytest.mark.parametrize("phase_ms", range(0, 200, 10))
+def test_a_dead_primary_is_noticed_within_r25_whenever_it_dies(rig, monkeypatch, phase_ms):
+    """The agent looked only once per 200 ms cycle: up to 800 ms after the last heartbeat."""
+    start, last = rig.clock.now, 1000 + phase_ms
+    sends = [t + phase_ms for t in range(0, 1001, 200)]
+    _run_against_primary(rig, monkeypatch, sends, until=3000)
+    assert rig.agent.sup.fault_reason == "peer_timeout"
+    assert 600 <= rig.agent.sup.state_since_ms - (start + last) < 700
+    assert rig.events("peer_status")[-1]["status"] == "lost"
+
+
+def test_a_heartbeat_that_waited_out_a_stall_is_not_a_lost_primary(rig, monkeypatch):
+    _run_against_primary(rig, monkeypatch, list(range(50, 3000, 200)), until=3000, stall=(5, 700))
+    assert rig.agent.sup.state is State.PEER_VALIDATED
+
+
+def test_a_dead_primary_does_not_make_the_loop_spin(rig, monkeypatch):
+    rig.agent.sup.latch("peer_reported_fault", rig.clock.now)
+    wakes, start = [0], rig.clock.now
+    link, stop = LinkSocket(), threading.Event()
+    monkeypatch.setattr(rig.agent, "open_socket", lambda: link)
+    rig.primary()
+
+    def select(_r, _w, _x, timeout_s: float):
+        wakes[0] += 1
+        rig.clock.now += max(1, round(timeout_s * 1000))
+        if rig.clock.now - start >= 10_000:
+            stop.set()
+        return [], [], []
+
+    monkeypatch.setattr(agent_mod.select, "select", select)
+    rig.agent.run(stop)
+    assert wakes[0] <= 10_000 / 200 + 2
+
+
 def test_peer_recovery_is_always_logged_even_right_after_other_peer_events(rig):
     rig.validate()
     rig.cycle(200)

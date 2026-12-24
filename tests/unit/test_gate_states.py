@@ -12,6 +12,7 @@ import math
 
 import httpx
 import pytest
+from _tractor_fakes import alta_heard
 from yielding_bus import LEFT, RIGHT, SAFE_US, YieldingBus
 
 from backend.src.main import app
@@ -30,7 +31,7 @@ from backend.src.services.tractor_service import TractorControlService
 
 @pytest.fixture
 def svc(monkeypatch):
-    service = TractorControlService(config={"enabled": True})
+    service = alta_heard(TractorControlService(config={"enabled": True}))
     service.state.engine = tractor_module.EngineState.RUNNING
     monkeypatch.setattr(tractor_module, "_tractor_service", service)
     return service

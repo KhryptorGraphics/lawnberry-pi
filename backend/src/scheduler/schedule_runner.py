@@ -39,6 +39,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from ..core.off_loop import store
+from ..core.tasks import end_task
 from ..models.schedule import (
     DUE_WINDOW_DEFAULT,
     DUE_WINDOW_MAX,
@@ -103,9 +105,7 @@ def load_json(name: str, default: dict | list) -> Any:
 def save_json(name: str, data: Any) -> None:
     """Replace the file atomically; StoreError (never swallowed) when it cannot be saved.
 
-    No fsync: this runs on the event loop that also feeds the tractor watchdog
-    (1 s timeout), and an SD-card fsync can stall for longer than that.
-    ponytail: a power cut can lose the last write; move saves to a thread if that matters.
+    No fsync: a power cut can lose the last write, never the file.
     """
     try:
         directory = data_dir()
@@ -282,10 +282,7 @@ class ScheduleRunner:
 
     async def stop(self) -> None:
         task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await end_task(task, "Schedule runner")
 
     async def _run(self) -> None:
         while True:
@@ -296,11 +293,12 @@ class ScheduleRunner:
             await asyncio.sleep(self.interval_s)
 
     async def tick(self, now_utc: datetime) -> list[DueItem]:
-        """One evaluation, then best-effort notifications. Awaits only outside the
-        load-modify-save in ``evaluate``, which is what serialises it with the routes."""
-        needs_weather = any(uses_skip_rules(s) for s in valid_schedules(load_schedules()))
+        """One evaluation, then best-effort notifications. Each load-modify-save is one piece of
+        work in the store lane, here and in the routes: that is what keeps them apart."""
+        schedules = await store.run(load_schedules)
+        needs_weather = any(uses_skip_rules(s) for s in valid_schedules(schedules))
         snapshot = await weather_snapshot() if needs_weather else {}
-        changed = self.evaluate(now_utc, snapshot)
+        changed = await store.run(self.evaluate, now_utc, snapshot)
         for item in changed:
             if item.status in {"due", "expired", "missed"}:
                 try:

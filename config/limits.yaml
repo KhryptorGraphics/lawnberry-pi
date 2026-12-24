@@ -18,7 +18,15 @@ battery_low_voltage: 12.0
 battery_critical_voltage: 11.5
 battery_sustain_s: 10.0
 motor_current_max_amps: 5.0
-watchdog_timeout_ms: 1000
+# How long a part of the backend that keeps the mower safe may be silent. R25: at most 700 ms from
+# a fault to the safe pulses; writing them takes up to 100 ms.
+#  - watchdog_timeout_ms: the actuation self-check (every 200 ms, config/tractor.yaml) and the tilt
+#    monitor (every 50 ms), while the event loop itself turns. Then the backend latches the E-stop.
+#  - outputs_guard_timeout_ms: the event loop as a whole, while the mower is authorised or an output
+#    is off its safe state. Then the outputs guard ends the backend and writes the safe outputs
+#    (backend/src/cli/outputs_guard.py). 200 to 600.
+watchdog_timeout_ms: 600
+outputs_guard_timeout_ms: 500
 geofence_buffer_meters: 0.5
 high_temperature_celsius: 80.0
 tof_obstacle_distance_meters: 0.2
@@ -68,19 +76,48 @@ autonomy_min_fix: rtk_fixed
 # unknown" (R12): an unknown age is not a fresh one, so a GGA that lost the field cannot pass as
 # RTK. Range 0-120 s.
 rtk_max_correction_age_s: 30.0
-# Per-tick containment (missions and the AI loop): the RTK position must stay this far
-# inside the saved boundary AND this far off every exclusion zone, or the E-stop latches.
-# The margin in force grows with the commanded ground speed: geofence_margin_m plus the
-# distance covered in geofence_reaction_s (0.9 m at coverage speed 0.4 m/s, 1.3 m at the
-# full 0.8 m/s; 0.5 m for a pivot on the spot). The start check refuses a mission whose
-# path comes inside the margin at each leg's speed. Both values are ASSUMED: measure the
-# stop (lever lag, hydrostat run-on) on the mower. nav/fence_limits.py.
+# Per-tick containment (missions and the AI loop): no part of the machine may come closer
+# than this to the saved boundary or to an exclusion zone, or the E-stop latches; and it must
+# still have the way it rolls in geofence_reaction_s before it gets there. The start check
+# refuses a mission whose path comes closer at each leg's speed. Both values are ASSUMED:
+# measure the stop (lever lag, hydrostat run-on) on the mower. nav/fence_limits.py.
 geofence_margin_m: 0.5
 geofence_reaction_s: 1.0
+# The machine's size (nav/mower_outline.py). Nominal, model 77603, operator's manual 3473-450C
+# page 3-4: 152 cm cut, 182 cm wide with the discharge deflector down, 203 cm long. Measure
+# length and width again once the electronics box and the tower are fitted.
+mower_cutting_width_m: 1.524
+mower_width_m: 1.82
+mower_length_m: 2.03
+# From the line through both drive wheels to the front end. null = not measured, taken as the
+# whole length.
+mower_front_m: null
+# Between the middles of the two drive wheels. ASSUMED. Only steering uses it.
+mower_track_m: 1.0
+# The GPS antenna, from the middle between the drive wheels (the point the mower turns about):
+# metres ahead of it (behind: negative) and to the right (left: negative). null = not measured:
+# the antenna is then taken to be anywhere on the machine, and it stays 3.2 m from every edge
+# standing or pivoting, 3.6 m at coverage speed 0.4 m/s, and coverage passes 4.3 m.
+# With BOTH measured the mower steers by its turning point, the fence is checked with its true
+# outline at its heading, and a mow begins with laps 1.6 m from the edges. How to measure, and
+# what each figure becomes: docs/coverage-and-fence.md.
+antenna_ahead_m: null
+antenna_right_m: null
+# With the antenna measured: how wrong the heading and the position may be for the fence still
+# to hold. A heading that says itself that it is less certain than this is a missing heading,
+# and so is a compass more than twice this off the direction of travel. Each degree takes 3 cm off
+# what is cut along every edge. ASSUMED until the field trials show the real errors.
+geofence_heading_error_deg: 5.0
+geofence_position_error_m: 0.05
+# Room the laps along the edges leave for steering on top of that: the worst of the simulation.
+coverage_tracking_error_m: 0.15
+# The rows are set so close together that a mower this far beside its line (95 % of the way,
+# ruling R28) leaves at most 0.5 % of the ground between them: 1.27 m apart at 0.25 m.
+coverage_cross_track_m: 0.25
 # How a mission makes a large heading change (a row end, the start of a transit): pivot
-# (counter-rotate on the spot; needs an IMU heading) or arc. The coverage planner keeps
-# its passes the margin at coverage speed plus the worst simulated turn overshoot inside
-# the boundary and off every exclusion zone: 0.9 + 0.2 = 1.1 m with pivots, 1.6 m with arcs.
+# (counter-rotate on the spot; needs an IMU heading) or arc. The coverage planner keeps the
+# worst simulated turn overshoot (below) on top of the fence margin where the mower turns. With
+# arc there are no edge laps, measured antenna or not.
 coverage_turn: pivot
 coverage_turn_overshoot_m: 0.2
 coverage_turn_overshoot_arc_m: 0.7

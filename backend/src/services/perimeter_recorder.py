@@ -2,93 +2,78 @@
 
 Records multi-modal sensor data during manual operation to create training
 datasets for autonomous mowing AI. Captures synchronized data from:
-- Stereo camera (left/right images, depth)
+- Stereo camera (left/right images)
 - Pi Camera RGB
 - GPS/RTK position
 - IMU orientation
 - The front ToF pair (obstacle ranges; also the three range slots of the dataset)
-- Motor/control state
 - Power system state
 
-Data is stored as MowerDataFrames serialized to MessagePack for efficient
-storage and later upload to Thor training server.
+What a recording reads is in ``recording_sources.py``, its file in ``recording_files.py``. The same
+object builds the frames of the AI drive loop (``capture_frame``), from the sensors given to its
+constructor and from nothing else: pressing "record" must not give that loop sensors to drive by.
 """
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import logging
-import math
+import os
+import shutil
 import time
 import uuid
-from collections.abc import Callable
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
+from ..core.off_loop import Lane, bulk, store
+from ..core.tasks import end_task
 from ..models.mower_data_frame import (
     HAS_MSGPACK,
     GPSData,
-    IMUData,
     MowerDataFrame,
     MowerState,
-    PowerState,
     RecordingSession,
-    RTKFixType,
     ToFData,
     UltrasonicData,
+)
+from ..nav.geoutils import haversine_m
+from . import recording_files
+from .recording_files import SessionFile
+from .recording_sources import (
+    RecordingSources,
+    imu_block,
+    power_block,
+    resized,
+    rtk_fix,
+    valid_tof_mm,
 )
 
 logger = logging.getLogger(__name__)
 
-# IMUData field -> ImuReading attribute.
-_IMU_FIELDS = {
-    "roll": "roll",
-    "pitch": "pitch",
-    "yaw": "yaw",
-    "linear_accel_x": "accel_x",
-    "linear_accel_y": "accel_y",
-    "linear_accel_z": "accel_z",
-    "angular_vel_x": "gyro_x",
-    "angular_vel_y": "gyro_y",
-    "angular_vel_z": "gyro_z",
-}
+#: The disk work of a recording in progress, so that it keeps no page waiting.
+_SAVES = Lane("recording-save")
+#: Without MessagePack a recording is JSON, and there the pictures have no place.
+PICTURES_KEPT = HAS_MSGPACK
+#: A recording leaves this much for the database, the E-stop latch and the logs.
+MIN_FREE_BYTES = 1 << 30
 
 
-def _valid_tof_mm(reading: Any) -> float | None:
-    """A ToF reading's distance in mm when the sensor called it valid, else None (no reading).
-
-    A reading the VL53L0X flags (``range_status`` not ``valid``: out of range, signal fail...)
-    is no distance, whatever number it carries.
-    """
-    if reading is None or getattr(reading, "range_status", None) != "valid":
-        return None
-    distance = getattr(reading, "distance", None)
-    if distance is None or not math.isfinite(distance):
-        return None
-    return float(distance)
+def _free_bytes(folder: Path) -> int:
+    return shutil.disk_usage(folder).free
 
 
-def _imu_block(imu: Any) -> IMUData:
-    """The IMU block of a frame, as read. A value the sensor did not give stays None.
-
-    Never 0.0: a zero roll/pitch/yaw reads as a level mower facing north, and a
-    recording cannot tell it from a real measurement. ``imu`` may be None (no reading).
-    """
-    return IMUData(
-        **{field: getattr(imu, source, None) for field, source in _IMU_FIELDS.items()},
-        calibration_status=getattr(imu, "calibration_status", None) or "unknown",
-    )
+def _storage_dir() -> Path:
+    return Path(os.getenv("LAWNBERRY_DATA_DIR") or "data") / "recordings"
 
 
 class RecordingState:
     """Recording session states."""
 
     IDLE = "idle"
+    STARTING = "starting"
     RECORDING = "recording"
     PAUSED = "paused"
     STOPPING = "stopping"
@@ -108,55 +93,87 @@ class RecordingConfig:
     pi_camera_resolution: tuple = (1280, 720)
 
     # Storage settings
-    storage_dir: Path = field(default_factory=lambda: Path("data/recordings"))
+    storage_dir: Path = field(default_factory=_storage_dir)
     max_session_frames: int = 36000  # 1 hour at 10fps
-    compress_images: bool = False  # Use msgpack default encoding
 
-    # Filtering
-    min_gps_satellites: int = 4
-    require_rtk_fix: bool = False
+
+class _DiskLow(RuntimeError):
+    """The disk has to be left to the rest of the backend."""
+
+
+class _Running:
+    """The recording in progress. All but ``session`` and ``sources`` belongs to the save lane."""
+
+    def __init__(self, session: RecordingSession, sources: RecordingSources) -> None:
+        self.session, self.sources = session, sources
+        folder = session.data_file.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        self._check_disk(folder)
+        self.file = SessionFile(folder, session)
+        self._gaps: Counter[str] = Counter()
+        self._reasons: dict[str, str] = {}
+        self._last_position: tuple[float, float] | None = None
+        self._distance_m = 0.0
+
+    @staticmethod
+    def _check_disk(folder: Path) -> None:
+        free = _free_bytes(folder)
+        if free < MIN_FREE_BYTES:
+            raise _DiskLow(
+                f"the disk has only {free / 1e9:.1f} GB free, and {MIN_FREE_BYTES / 1e9:.1f} GB "
+                "stay with the backend"
+            )
+
+    def add(self, frame: MowerDataFrame, missing: dict[str, str]) -> None:
+        self._check_disk(self.file.path.parent)
+        self.file.add(frame)
+        self._gaps.update(missing.keys())
+        self._reasons.update(missing)
+        if frame.gps.latitude is not None:
+            here = (frame.gps.latitude, frame.gps.longitude)
+            if self._last_position is not None:
+                self._distance_m += haversine_m(*self._last_position, *here)
+            self._last_position = here
+
+    def finish(self) -> None:
+        frames = self.file.frames
+        if not frames:
+            self.file.discard()
+            self.session.data_file = None
+            return
+        self.session.frame_count = frames
+        self.session.total_distance_m = round(self._distance_m, 2)
+        self.session.missing = [
+            f"{name}: missing in {'all' if gaps == frames else f'{gaps} of'} {frames} frames "
+            f"({self._reasons[name]})"
+            for name, gaps in self._gaps.items()
+        ]
+        try:
+            self.file.finish(self.session)
+        except BaseException:
+            self.file.discard()
+            raise
+        logger.info(
+            f"Saved session to {self.file.path} ({self.file.path.stat().st_size / 1e6:.1f} MB)"
+        )
 
 
 class PerimeterRecordingService:
-    """Service for recording training data during manual mowing operations.
-
-    Captures synchronized multi-modal sensor data for AI training.
-    Sessions are stored as MessagePack files for efficient upload to Thor.
-
-    Example usage:
-        recorder = PerimeterRecordingService(sensor_manager)
-        await recorder.initialize()
-
-        session = await recorder.start_recording("lawn_perimeter_001")
-        # ... manual driving ...
-        await recorder.stop_recording()
-
-        # Access recorded data
-        sessions = recorder.list_sessions()
-    """
+    """Service for recording training data during manual mowing operations."""
 
     def __init__(
         self,
         sensor_manager: Any = None,
-        camera_service: Any = None,
         config: RecordingConfig | None = None,
     ):
-        """Initialize the recording service.
-
-        Args:
-            sensor_manager: SensorManager instance for sensor data.
-            camera_service: Camera stream service for Pi Camera.
-            config: Recording configuration.
-        """
+        """``sensor_manager`` feeds ``capture_frame``; a recording finds the live one itself."""
         self._sensor_manager = sensor_manager
-        self._camera_service = camera_service
         self.config = config or RecordingConfig()
 
         # Session state
         self._state = RecordingState.IDLE
-        self._current_session: RecordingSession | None = None
-        self._session_frames: list[MowerDataFrame] = []
-        self._frame_counter = 0
+        self._running: _Running | None = None
+        self._ended_because: str | None = None
 
         # Recording task
         self._recording_task: asyncio.Task | None = None
@@ -165,42 +182,7 @@ class PerimeterRecordingService:
         # Statistics
         self._total_frames_recorded = 0
         self._total_sessions = 0
-        self._last_frame_time = 0.0
         self._avg_capture_time_ms = 0.0
-
-        # Callbacks for real-time streaming
-        self._frame_callbacks: list[Callable[[MowerDataFrame], None]] = []
-
-        # Initialize storage
-        self.config.storage_dir.mkdir(parents=True, exist_ok=True)
-
-        self.initialized = False
-
-    async def initialize(self) -> bool:
-        """Initialize the recording service."""
-        try:
-            # Verify MessagePack is available
-            if not HAS_MSGPACK:
-                logger.warning("msgpack not available - recordings will be limited to JSON")
-
-            # Verify storage directory is writable
-            test_file = self.config.storage_dir / ".write_test"
-            try:
-                test_file.touch()
-                test_file.unlink()
-            except Exception as e:
-                logger.error(f"Storage directory not writable: {e}")
-                return False
-
-            self.initialized = True
-            logger.info(
-                f"PerimeterRecordingService initialized, storage: {self.config.storage_dir}"
-            )
-            return True
-
-        except Exception as e:
-            logger.error(f"Failed to initialize recording service: {e}")
-            return False
 
     async def start_recording(
         self,
@@ -216,88 +198,114 @@ class PerimeterRecordingService:
             notes: Optional notes about the session.
 
         Returns:
-            RecordingSession metadata.
+            RecordingSession metadata; ``missing`` says which sources give nothing now.
 
         Raises:
-            RuntimeError: If already recording or not initialized.
+            RuntimeError: If already recording, or the disk is almost full.
         """
-        if not self.initialized:
-            raise RuntimeError("Recording service not initialized")
-
-        if self._state == RecordingState.RECORDING:
+        if self._state == RecordingState.STOPPING:
+            raise RuntimeError("The last recording is still being saved")
+        if self._state != RecordingState.IDLE:
             raise RuntimeError("Already recording - stop current session first")
 
-        # Create session
-        session_id = str(uuid.uuid4())
-        timestamp = datetime.now(UTC)
+        self._state = RecordingState.STARTING
+        try:
+            session_id = str(uuid.uuid4())
+            suffix = ".msgpack" if HAS_MSGPACK else ".json"
+            session = RecordingSession(
+                session_id=session_id,
+                name=name,
+                session_type=session_type,
+                notes=notes,
+                data_file=self.config.storage_dir / f"{session_id}{suffix}",
+            )
+            sources = await self._live_sources()
+            missing = await sources.fill(MowerDataFrame())
+            session.missing = [f"{what}: {why}" for what, why in missing.items()]
+            session.start_time = datetime.now(UTC)
+            self._running = await _SAVES.run(_Running, session, sources)
+        except BaseException:
+            self._state = RecordingState.IDLE
+            raise
 
-        self._current_session = RecordingSession(
-            session_id=session_id,
-            name=name,
-            start_time=timestamp,
-            session_type=session_type,
-            notes=notes,
-            data_file=self.config.storage_dir / f"{session_id}.msgpack",
-        )
-
-        # Reset frame buffer
-        self._session_frames = []
-        self._frame_counter = 0
-
-        # Start recording loop
+        self._ended_because = None
         self._state = RecordingState.RECORDING
-        self._recording_task = asyncio.create_task(self._recording_loop())
-
+        self._recording_task = asyncio.create_task(self._recording_loop(self._running))
         self._total_sessions += 1
         logger.info(f"Started recording session: {name} ({session_id})")
+        return session
 
-        return self._current_session
+    async def _live_sources(self) -> RecordingSources:
+        """The backend's one sensor manager and the camera service."""
+        from .websocket_hub import websocket_hub
+
+        manager, why = None, ""
+        try:
+            manager = await websocket_hub._ensure_sensor_manager()
+        except Exception as exc:
+            why = f"the sensor manager did not start ({exc})"
+        config = self.config
+        return RecordingSources(
+            manager,
+            no_manager=why,
+            pictures=PICTURES_KEPT,
+            stereo_size=config.stereo_resolution if config.capture_stereo else None,
+            pi_size=config.pi_camera_resolution if config.capture_pi_camera else None,
+        )
 
     async def stop_recording(self) -> RecordingSession:
-        """Stop the current recording session and save to disk.
+        """Stop the current recording session and give its file its name.
 
         Returns:
-            Final RecordingSession with frame count and file path.
+            Final RecordingSession with frame count, file path and what was missing.
 
         Raises:
             RuntimeError: If not currently recording.
+            OSError: If the disk refused the file; the recording is lost then.
         """
         if self._state not in (RecordingState.RECORDING, RecordingState.PAUSED):
-            raise RuntimeError("Not currently recording")
-
+            ended = f"; the last recording ended by itself: {self._ended_because}"
+            raise RuntimeError(f"Not currently recording{ended if self._ended_because else ''}")
+        running, self._running = self._running, None
+        task, self._recording_task = self._recording_task, None
         self._state = RecordingState.STOPPING
-
-        # Cancel recording task
-        if self._recording_task:
-            self._recording_task.cancel()
-            try:
-                await self._recording_task
-            except asyncio.CancelledError:
-                pass
-            self._recording_task = None
-
-        # Finalize session
-        if self._current_session:
-            self._current_session.end_time = datetime.now(UTC)
-            self._current_session.frame_count = len(self._session_frames)
-
-            # Calculate total distance from GPS points
-            self._current_session.total_distance_m = self._calculate_total_distance()
-
-            # Save to disk
-            await self._save_session()
-
-            logger.info(
-                f"Stopped recording: {self._current_session.name}, "
-                f"{self._current_session.frame_count} frames"
-            )
-
-        session = self._current_session
-        self._state = RecordingState.IDLE
-        self._current_session = None
-        self._session_frames = []
-
+        try:
+            await end_task(task, "Recording loop")  # the loop itself calls this when it must end
+            session = running.session
+            session.end_time = datetime.now(UTC)
+            session.ended_because = self._ended_because
+            await _SAVES.run(running.finish)
+        finally:
+            self._state = RecordingState.IDLE
+        logger.info(f"Stopped recording: {session.name}, {session.frame_count} frames")
+        await self._queue_upload(session)
         return session
+
+    async def _queue_upload(self, session: RecordingSession) -> None:
+        """Best effort: hand the file to the Thor uploader when THOR_UPLOAD_ENABLED is 1."""
+        if os.getenv("THOR_UPLOAD_ENABLED", "0") != "1" or session.data_file is None:
+            return
+        if session.data_file.suffix != ".msgpack":
+            logger.warning(
+                "Not uploaded: the Thor reads MessagePack only, not %s", session.data_file
+            )
+            return
+        try:
+            from .thor_uploader import get_thor_uploader
+
+            uploader = get_thor_uploader()
+            await uploader.initialize()
+            await uploader.start_processing()
+            await uploader.queue_upload(str(session.data_file), session.session_id)
+            logger.info("Queued session %s for Thor upload", session.session_id)
+        except Exception as exc:
+            logger.warning("Failed to queue Thor upload for %s: %s", session.session_id, exc)
+
+    async def shutdown(self) -> None:
+        """Save a recording that is still running when the backend ends."""
+        if self._state in (RecordingState.RECORDING, RecordingState.PAUSED):
+            self._ended_because = "the backend was stopped"
+            await self.stop_recording()
 
     async def pause_recording(self) -> None:
         """Pause the current recording session."""
@@ -305,9 +313,7 @@ class PerimeterRecordingService:
             raise RuntimeError("Not currently recording")
 
         self._state = RecordingState.PAUSED
-        logger.info(
-            f"Paused recording: {self._current_session.name if self._current_session else 'unknown'}"  # noqa: E501
-        )
+        logger.info("Paused recording: %s", self._running.session.name)
 
     async def resume_recording(self) -> None:
         """Resume a paused recording session."""
@@ -315,103 +321,61 @@ class PerimeterRecordingService:
             raise RuntimeError("Recording is not paused")
 
         self._state = RecordingState.RECORDING
-        logger.info(
-            f"Resumed recording: {self._current_session.name if self._current_session else 'unknown'}"  # noqa: E501
-        )
+        logger.info("Resumed recording: %s", self._running.session.name)
 
-    async def _recording_loop(self) -> None:
-        """Main recording loop - captures frames at target FPS."""
-        logger.info(f"Recording loop started at {self.config.target_fps} fps")
-
-        while self._state in (RecordingState.RECORDING, RecordingState.PAUSED):
+    async def _recording_loop(self, running: _Running) -> None:
+        """Capture frames at the target rate, or as fast as the disk takes them."""
+        while True:
             loop_start = time.perf_counter()
-
             if self._state == RecordingState.RECORDING:
-                try:
-                    frame = await self._capture_frame()
-                    if frame:
-                        self._session_frames.append(frame)
-                        self._frame_counter += 1
-                        self._total_frames_recorded += 1
-
-                        # Notify callbacks
-                        for callback in self._frame_callbacks:
-                            try:
-                                callback(frame)
-                            except Exception as e:
-                                logger.warning(f"Frame callback error: {e}")
-
-                        # Check frame limit
-                        if len(self._session_frames) >= self.config.max_session_frames:
-                            logger.warning("Max session frames reached, auto-stopping")
-                            await self.stop_recording()
-                            return
-
-                except Exception as e:
-                    logger.error(f"Frame capture error: {e}")
-
-            # Maintain target frame rate
+                because = await self._record_one(running)
+                if because:
+                    logger.warning("Recording ends by itself: %s", because)
+                    self._ended_because = because
+                    try:
+                        await self.stop_recording()
+                    except Exception as exc:
+                        self._ended_because = f"{because}; it could not be saved ({exc})"
+                        logger.error("The recording could not be saved: %s", exc)
+                    return
+                capture_ms = (time.perf_counter() - loop_start) * 1000
+                self._avg_capture_time_ms = self._avg_capture_time_ms * 0.9 + capture_ms * 0.1
             elapsed = time.perf_counter() - loop_start
-            sleep_time = max(0, self._capture_interval - elapsed)
+            await asyncio.sleep(max(0.0, self._capture_interval - elapsed))
 
-            if sleep_time > 0:
-                await asyncio.sleep(sleep_time)
-
-            # Update timing stats
-            capture_time = time.perf_counter() - loop_start
-            self._avg_capture_time_ms = self._avg_capture_time_ms * 0.9 + capture_time * 1000 * 0.1
-            self._last_frame_time = time.time()
-
-    async def _capture_frame(self) -> MowerDataFrame | None:
-        """Capture a single multi-modal data frame."""
-        frame_start = time.perf_counter()
-
-        # Initialize frame with identifiers
+    async def _record_one(self, running: _Running) -> str | None:
+        """Record one frame; returns why the recording has to end, if it has."""
         frame = MowerDataFrame(
-            session_id=self._current_session.session_id if self._current_session else "",
-            frame_id=self._frame_counter,
+            session_id=running.session.session_id,
             mower_state=MowerState.PERIMETER_RECORDING,
-            recording_name=self._current_session.name if self._current_session else "",
+            recording_name=running.session.name,
         )
-        frame.imu = _imu_block(None)  # nothing read yet: unknown, not zero
+        try:
+            missing = await running.sources.fill(frame)
+            await _SAVES.run(running.add, frame, missing)
+        except _DiskLow as exc:
+            return str(exc)
+        except Exception as exc:
+            return f"a frame could not be written ({exc})"
+        self._total_frames_recorded += 1
+        if running.file.frames >= self.config.max_session_frames:
+            return f"it reached its limit of {self.config.max_session_frames} frames"
+        return None
 
-        # Capture sensor data concurrently
-        tasks = []
-
-        if self._sensor_manager and hasattr(self._sensor_manager, "read_all_sensors"):
-            tasks.append(self._capture_sensor_data(frame))
-
-        if self.config.capture_stereo and self._sensor_manager:
-            tasks.append(self._capture_stereo_images(frame))
-
-        if self.config.capture_pi_camera and self._camera_service:
-            tasks.append(self._capture_pi_camera(frame))
-
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        # The dataset's three range slots carry the ToF pair (500 cm where there is no reading).
-        frame.ultrasonic = UltrasonicData.from_tof(frame.tof)
-
-        # Update capture timing
-        (time.perf_counter() - frame_start) * 1000
-
-        return frame
+    # ---- one frame for the AI drive loop -----------------------------------------------------
 
     async def capture_frame(self) -> MowerDataFrame | None:
         """Capture one multi-modal frame on demand, without an active recording.
 
-        Reuses the same sensor/camera assembly as recording so consumers like the
-        autonomous AI inference loop see exactly the modalities the model was
-        trained on. Safe to call when not recording.
+        For the autonomous AI inference loop. A value a sensor did not give
+        stays None: the AI loop does not infer on a made-up one (missing_model_input).
         """
-        frame = await self._capture_frame()
-        if frame is not None:
-            # The inference input vector is numeric and its model was trained on recordings
-            # that held 0.0 for a missing IMU value. Only this on-demand frame keeps that;
-            # recorded frames keep None (see _imu_block).
-            frame.imu = IMUData(
-                **{k: 0.0 if v is None else v for k, v in dataclasses.asdict(frame.imu).items()}
-            )
+        frame = MowerDataFrame(session_id="", mower_state=MowerState.PERIMETER_RECORDING)
+        frame.imu = imu_block(None)  # nothing read yet: unknown, not zero
+        if self._sensor_manager is not None:
+            await asyncio.gather(self._capture_sensor_data(frame), self._capture_stereo(frame))
+        # The dataset's three range slots carry the ToF pair (500 cm where there is no reading).
+        frame.ultrasonic = UltrasonicData.from_tof(frame.tof)
         return frame
 
     async def _capture_sensor_data(self, frame: MowerDataFrame) -> None:
@@ -426,229 +390,62 @@ class PerimeterRecordingService:
                     latitude=gps.latitude or 0.0,
                     longitude=gps.longitude or 0.0,
                     altitude=gps.altitude or 0.0,
-                    rtk_fix_type=self._map_rtk_fix(gps),
+                    rtk_fix_type=rtk_fix(gps),
                     hdop=gps.hdop or 99.0,
                     num_satellites=gps.satellites or 0,
                     speed_mps=getattr(gps, "speed", 0.0) or 0.0,
                     heading=getattr(gps, "heading", 0.0) or 0.0,
                 )
 
-            # IMU
             # No IMU reading is no IMU values (None), never a level, north-facing zero.
-            frame.imu = _imu_block(sensor_data.imu)
+            frame.imu = imu_block(sensor_data.imu)
 
             # ToF: a distance only where the sensor called it valid
             frame.tof = ToFData(
-                left_mm=_valid_tof_mm(sensor_data.tof_left),
-                right_mm=_valid_tof_mm(sensor_data.tof_right),
+                left_mm=valid_tof_mm(sensor_data.tof_left),
+                right_mm=valid_tof_mm(sensor_data.tof_right),
             )
 
-            # Power
             if sensor_data.power:
-                power = sensor_data.power
-                frame.power = PowerState(
-                    battery_voltage=power.battery_voltage or 0.0,
-                    battery_current=power.battery_current or 0.0,
-                    battery_soc=(
-                        self._estimate_soc(power.battery_voltage) if power.battery_voltage else 0.0
-                    ),
-                    # Charging when current flows into the battery.
-                    charging=bool((power.battery_current or 0.0) > 0.05),
-                )
+                frame.power = power_block(sensor_data.power)
 
         except Exception as e:
             logger.warning(f"Sensor data capture error: {e}")
 
-    async def _capture_stereo_images(self, frame: MowerDataFrame) -> None:
+    async def _capture_stereo(self, frame: MowerDataFrame) -> None:
         """Store the newest stereo pair, fetched from the camera service (its only owner)."""
         try:
             stereo = getattr(self._sensor_manager, "stereo_camera", None)
-            if stereo is None:
-                return
-            pair = await stereo.capture_frames()
-            if pair is None:
-                return
-            frame.stereo_left = self._resize_image(pair["left"], self.config.stereo_resolution)
-            frame.stereo_right = self._resize_image(pair["right"], self.config.stereo_resolution)
+            pair = await stereo.capture_frames() if stereo is not None else None
+            if pair is not None:
+                frame.stereo_left = resized(pair["left"], self.config.stereo_resolution)
+                frame.stereo_right = resized(pair["right"], self.config.stereo_resolution)
         except Exception as e:
             logger.warning(f"Stereo capture error: {e}")
 
-    async def _capture_pi_camera(self, frame: MowerDataFrame) -> None:
-        """Capture Pi Camera RGB image."""
-        try:
-            if hasattr(self._camera_service, "capture_frame"):
-                pi_frame = await self._camera_service.capture_frame()
-                if pi_frame and hasattr(pi_frame, "data") and pi_frame.data is not None:
-                    frame.pi_camera_rgb = self._resize_image(
-                        pi_frame.data, self.config.pi_camera_resolution
-                    )
-        except Exception as e:
-            logger.warning(f"Pi camera capture error: {e}")
-
-    def _resize_image(self, image: np.ndarray, target_size: tuple) -> np.ndarray:
-        """Resize image if needed."""
-        try:
-            import cv2
-
-            if image.shape[1] != target_size[0] or image.shape[0] != target_size[1]:
-                return cv2.resize(image, target_size, interpolation=cv2.INTER_AREA)
-        except ImportError:
-            pass
-        return image
-
-    def _map_rtk_fix(self, gps_reading: Any) -> RTKFixType:
-        """Map GPS reading to RTKFixType enum."""
-        if hasattr(gps_reading, "rtk_status") and gps_reading.rtk_status:
-            status = str(gps_reading.rtk_status).upper()
-            if "FIXED" in status:
-                return RTKFixType.FIXED
-            elif "FLOAT" in status:
-                return RTKFixType.FLOAT
-            elif "DGPS" in status:
-                return RTKFixType.DGPS
-
-        # Fallback based on satellites
-        if hasattr(gps_reading, "satellites") and gps_reading.satellites:
-            if gps_reading.satellites >= 6:
-                return RTKFixType.SINGLE
-
-        return RTKFixType.NONE
-
-    def _estimate_soc(self, voltage: float | None) -> float:
-        """Estimate battery state of charge from voltage."""
-        if voltage is None:
-            return 0.0
-
-        min_v, max_v = 11.5, 13.0
-        if voltage <= min_v:
-            return 0.0
-        if voltage >= max_v:
-            return 100.0
-
-        return round((voltage - min_v) / (max_v - min_v) * 100.0, 1)
-
-    def _calculate_total_distance(self) -> float:
-        """Calculate total distance traveled from GPS points."""
-        if len(self._session_frames) < 2:
-            return 0.0
-
-        try:
-            from math import atan2, cos, radians, sin, sqrt
-
-            total_distance = 0.0
-            prev_lat, prev_lon = None, None
-
-            for frame in self._session_frames:
-                if frame.gps and frame.gps.latitude != 0.0 and frame.gps.longitude != 0.0:
-                    if prev_lat is not None and prev_lon is not None:
-                        # Haversine formula
-                        R = 6371000  # Earth radius in meters
-                        lat1, lat2 = radians(prev_lat), radians(frame.gps.latitude)
-                        dlat = lat2 - lat1
-                        dlon = radians(frame.gps.longitude - prev_lon)
-
-                        a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
-                        c = 2 * atan2(sqrt(a), sqrt(1 - a))
-                        total_distance += R * c
-
-                    prev_lat = frame.gps.latitude
-                    prev_lon = frame.gps.longitude
-
-            return round(total_distance, 2)
-
-        except Exception as e:
-            logger.warning(f"Distance calculation error: {e}")
-            return 0.0
-
-    async def _save_session(self) -> None:
-        """Save session data to disk."""
-        if not self._current_session or not self._session_frames:
-            return
-
-        try:
-            if HAS_MSGPACK:
-                # Save as MessagePack
-                import msgpack
-
-                data = {
-                    "session": self._current_session.to_dict(),
-                    "frames": [f.to_dict(include_images=True) for f in self._session_frames],
-                }
-
-                file_path = self._current_session.data_file
-                with open(file_path, "wb") as f:
-                    msgpack.pack(data, f, use_bin_type=True)
-
-                logger.info(
-                    f"Saved session to {file_path} ({file_path.stat().st_size / 1e6:.1f} MB)"
-                )
-            else:
-                # Fallback to JSON (without images)
-                import json
-
-                data = {
-                    "session": self._current_session.to_dict(),
-                    "frames": [f.to_dict(include_images=False) for f in self._session_frames],
-                }
-
-                file_path = self.config.storage_dir / f"{self._current_session.session_id}.json"
-                with open(file_path, "w") as f:
-                    json.dump(data, f)
-
-                logger.info(f"Saved session to {file_path} (JSON fallback, no images)")
-
-        except Exception as e:
-            logger.error(f"Failed to save session: {e}")
+    # ---- finished recordings -------------------------------------------------------------------
 
     def list_sessions(self) -> list[dict[str, Any]]:
-        """List all recorded sessions."""
-        sessions = []
-
-        for file_path in self.config.storage_dir.glob("*.msgpack"):
-            try:
-                if HAS_MSGPACK:
-                    import msgpack
-
-                    with open(file_path, "rb") as f:
-                        data = msgpack.unpack(f, raw=False)
-                        sessions.append(data.get("session", {}))
-            except Exception as e:
-                logger.warning(f"Failed to read session {file_path}: {e}")
-
-        for file_path in self.config.storage_dir.glob("*.json"):
-            try:
-                import json
-
-                with open(file_path) as f:
-                    data = json.load(f)
-                    sessions.append(data.get("session", {}))
-            except Exception as e:
-                logger.warning(f"Failed to read session {file_path}: {e}")
-
-        return sorted(sessions, key=lambda s: s.get("start_time", ""), reverse=True)
+        """List all recorded sessions. Reads files: from the event loop, through ``bulk``."""
+        return recording_files.list_sessions(self.config.storage_dir)
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
-        """Get a specific session by ID."""
-        # Check MessagePack first
-        msgpack_path = self.config.storage_dir / f"{session_id}.msgpack"
-        if msgpack_path.exists() and HAS_MSGPACK:
-            import msgpack
+        """One session's block and its number of frames; None when there is none."""
+        return await self._read(session_id, recording_files.counted)
 
-            with open(msgpack_path, "rb") as f:
-                return msgpack.unpack(f, raw=False)
+    async def get_session_json(self, session_id: str) -> bytes | None:
+        """The whole recording as one JSON document; None when there is none."""
+        return await self._read(session_id, recording_files.as_json)
 
-        # Check JSON fallback
-        json_path = self.config.storage_dir / f"{session_id}.json"
-        if json_path.exists():
-            import json
-
-            with open(json_path) as f:
-                return json.load(f)
-
-        return None
+    async def _read(self, session_id: str, use: Any) -> Any:
+        folder = self.config.storage_dir
+        return await bulk.run(recording_files.read_session, folder, session_id, use)
 
     async def delete_session(self, session_id: str) -> bool:
         """Delete a session by ID."""
+        return await bulk.run(self._delete_files, session_id)
+
+    def _delete_files(self, session_id: str) -> bool:
         deleted = False
 
         for ext in [".msgpack", ".json"]:
@@ -660,15 +457,6 @@ class PerimeterRecordingService:
 
         return deleted
 
-    def add_frame_callback(self, callback: Callable[[MowerDataFrame], None]) -> None:
-        """Add callback for real-time frame notifications."""
-        self._frame_callbacks.append(callback)
-
-    def remove_frame_callback(self, callback: Callable[[MowerDataFrame], None]) -> None:
-        """Remove a frame callback."""
-        if callback in self._frame_callbacks:
-            self._frame_callbacks.remove(callback)
-
     @property
     def state(self) -> str:
         """Current recording state."""
@@ -677,22 +465,30 @@ class PerimeterRecordingService:
     @property
     def current_session(self) -> RecordingSession | None:
         """Current recording session if active."""
-        return self._current_session
+        return self._running.session if self._running else None
 
     @property
     def frame_count(self) -> int:
         """Number of frames in current session."""
-        return len(self._session_frames)
+        return self._running.file.frames if self._running else 0
+
+    def _can_save(self) -> bool:
+        folder = self.config.storage_dir
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        return os.access(folder, os.W_OK)
 
     async def health_check(self) -> dict[str, Any]:
         """Return health status for /health endpoint."""
+        session = self.current_session
         return {
             "service": "perimeter_recorder",
-            "initialized": self.initialized,
+            "initialized": await store.run(self._can_save),
             "state": self._state,
-            "current_session": self._current_session.session_id if self._current_session else None,
-            "current_session_name": self._current_session.name if self._current_session else None,
-            "frame_count": len(self._session_frames),
+            "current_session": session.session_id if session else None,
+            "current_session_name": session.name if session else None,
+            "ended_because": self._ended_because,
+            "frame_count": self.frame_count,
             "total_frames_recorded": self._total_frames_recorded,
             "total_sessions": self._total_sessions,
             "target_fps": self.config.target_fps,

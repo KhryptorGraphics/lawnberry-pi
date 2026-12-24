@@ -3,8 +3,9 @@ Description=LawnBerry Alta IMU sampler (Sense HAT), Ethernet stream and panel AP
 Documentation=file:///opt/lawnberry/README-alta-imu.md
 # The chip has exactly one owner: this service. The panel reads it over
 # /run/lawnberry-imu/api.sock instead of opening /dev/i2c-1 itself.
-After=network.target
-Wants=network.target
+After=network.target network-online.target
+Wants=network.target network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

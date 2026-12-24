@@ -186,7 +186,7 @@ async def test_a_mission_task_that_dies_is_stopped_failed_and_logged(drive_rig, 
 
 async def test_autonomy_stop(drive_rig, monkeypatch):
     monkeypatch.setattr(
-        "backend.src.services.autonomy_service.waypoints_from_map_config", lambda zones=None: [FAR]
+        "backend.src.services.autonomy_service.mission_plan", lambda zones=None: ([FAR], None)
     )
     autonomy = AutonomyService()
     assert (await autonomy.start())["status"] == "started"

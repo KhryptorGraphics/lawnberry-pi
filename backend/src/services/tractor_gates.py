@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from ..models.tractor_control import GateState, TractorInterlock
 from ..safety.estop_handler import clear_blockers, estop_active
 from ..safety.tractor_safety_monitor import TILT_NOT_READING
+from .tractor_config import uncalibrated_message
 
 if TYPE_CHECKING:
     from .tractor_service import TractorControlService
@@ -43,6 +44,11 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
     blade_refusal = svc.blade_permit_refusal()
     attestation = svc.attestation_view()
     not_wired = "; ".join(svc.not_wired.values())
+    calibration_fault = svc.calibration_fault
+    peer_fault = svc.peer_link_fault and f"second controller: {svc.peer_link_fault}"
+    not_ready = "; ".join(f for f in (not_wired, calibration_fault, peer_fault) if f)
+    relay_fault = svc.relay_fault
+    peer_refusal = svc.peer_link_refusal()
 
     def gate(
         gid: str,
@@ -83,8 +89,8 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "enabled in config/tractor.yaml",
             f"Tractor platform is disabled: config/tractor.yaml was refused: {svc.misconfigured}"
             if svc.misconfigured
-            else f"Tractor platform is not enabled: {not_wired}"
-            if svc.configured_enabled and not_wired
+            else f"Tractor platform is not enabled: {not_ready}"
+            if svc.configured_enabled and not_ready
             else PLATFORM_DISABLED,
         ),
         gate(
@@ -243,28 +249,60 @@ def build_gates(svc: TractorControlService) -> list[tuple[TractorInterlock, str]
             "interlock_state_unavailable",
             unmet_detail="the stop interlocks cannot be read: the clear is refused",
         ),
+        # The peer failsafe (owner ruling R36). The stop itself is
+        # TractorControlService.stop_for_peer_loss; this keeps motion refused until the link is
+        # back and a person re-armed it.
+        gate(
+            "peer_link",
+            "Second controller's heartbeat",
+            peer_refusal is None,
+            ["levers", "throttle", "blade_on", "authorize"],
+            "the second controller (the Alta) is heard; losing it stops the mower",
+            f"second controller: {peer_refusal}",
+            active=svc.stop_on_peer_loss,
+            inactive="switched off in config/tractor.yaml (interlocks.stop_on_peer_loss: false), "
+            "against the owner's ruling R36: losing the second controller (the Alta) does NOT stop "
+            "the mower",
+            unmet_detail=f"second controller (the Alta): {peer_refusal}; motion beyond neutral, "
+            "throttle above idle, blade-on and authorise are refused",
+        ),
         # Not wired / not reachable. Off, neutral and idle are still accepted.
         gate(
             "relay_pins",
-            "Relay pins assigned",
-            not svc.unassigned_relays,
-            [c for name, c in RELAY_COMMANDS.items() if name in svc.not_wired],
-            "the blade PTO and engine-kill relays have GPIO pins",
-            not_wired,
-            active=bool(svc.not_wired) or not svc.unassigned_relays,
+            "Relay pins assigned and working",
+            not svc.unassigned_relays and relay_fault is None,
+            ["levers", "throttle", "blade_on", "authorize"]
+            if relay_fault
+            else [c for name, c in RELAY_COMMANDS.items() if name in svc.not_wired],
+            "simulated: no GPIO is driven"
+            if svc.relays_simulated
+            else "the blade PTO and engine-kill relay pins read back as written",
+            "; ".join(f for f in (relay_fault, not_wired) if f),
+            active=bool(svc.not_wired or relay_fault) or not svc.unassigned_relays,
             inactive="; ".join(r.fault for r in svc.unassigned_relays.values())
             + " (simulation drives no GPIO, so the commands are accepted here; on the mower "
             "the platform will not enable)",
         ),
         gate(
+            "calibrated",
+            "Lever and throttle pulses measured",
+            not svc.settings.uncalibrated,
+            ["levers", "throttle", "authorize"],
+            "the neutral, end and idle pulses were measured at the mower",
+            calibration_fault or "",
+            active=calibration_fault is not None or not svc.settings.uncalibrated,
+            inactive=f"{uncalibrated_message(svc.settings)} (simulation moves no servo; on the "
+            "mower the platform will not enable)",
+        ),
+        gate(
             "servo_bus",
             "Servo board bus present",
             svc.i2c_fault is None,
-            ["levers", "throttle"],
+            ["levers", "throttle", "authorize"],
             f"I2C bus {svc.servo_bus} (config/tractor.yaml pca9685.bus)",
             f"{svc.i2c_fault}: the servo board on I2C bus {svc.servo_bus} "
-            "(config/tractor.yaml pca9685.bus) cannot be reached, so lever and throttle "
-            "commands are refused",
+            "(config/tractor.yaml pca9685.bus) cannot be reached, so authorise, lever and "
+            "throttle commands are refused and a stop cannot be confirmed",
         ),
         # The actuation self-check (tractor_supervision): a servo board that reset or lost
         # its mode, a stuck writer, a failed write, a dead deadman or an unconfirmed stop.

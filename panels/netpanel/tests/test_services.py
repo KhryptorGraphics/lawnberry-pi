@@ -140,7 +140,7 @@ class ServicesApiTest(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["halow"]["badge"]["kind"], "error")
         self.assertEqual(body["uplink"]["device"], "wlan0")
-        self.assertEqual([m["id"] for m in body["devices"]["machines"]], ["orangepi", "pi5", "alta"])
+        self.assertEqual([m["id"] for m in body["devices"]["machines"]], ["pi5", "alta"])
         self.assertEqual(body["rtk"]["badge"]["label"], "unavailable")
 
 

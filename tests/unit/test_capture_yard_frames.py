@@ -124,8 +124,8 @@ def test_a_response_without_a_fix_clears_the_position(monkeypatch):
         [
             {
                 "last_reading": {
-                    "latitude": 30.38,
-                    "longitude": -91.14,
+                    "latitude": 45.0,
+                    "longitude": -93.0,
                     "rtk_status": "RTK_FIXED",
                     "accuracy_source": "assumed_rtk",
                     "correction_age_s": 1.0,

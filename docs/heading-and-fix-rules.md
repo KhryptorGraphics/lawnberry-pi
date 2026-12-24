@@ -183,8 +183,10 @@ All in `config/limits.yaml`. Estimator keys are `heading_<name>`.
 | `autonomy_min_fix` | `rtk_fixed` | The fix type a mission and AI mode need. `rtk_float` is the only relaxation. Anything else (DGPS, single, none, unknown) is a missing position whatever accuracy it reports. |
 | `rtk_max_correction_age_s` | 30.0 | An RTK fix whose corrections are older than this is a missing position. An RTK fix (fixed, or float where allowed) that reports no correction age is missing too: "correction age unknown" (R12). |
 | `position_max_accuracy_m` | 2.0 | A fix reporting worse accuracy is missing. Overridden by a saved GPS policy. Capped at 2.0 m in code for both. |
-| `geofence_margin_m` | 0.5 | Containment margin of a mower that stands still: inside the saved boundary and outside every exclusion zone. |
-| `geofence_reaction_s` | 1.0 | ASSUMED time from the stop command to standstill. The margin in force is `geofence_margin_m` plus the distance covered in this time at the commanded ground speed. |
+| `geofence_margin_m` | 0.5 | What the outline of a mower that stands still keeps from the saved boundary and from every exclusion zone. The machine's size comes on top (`mower_*_m`, `antenna_ahead_m`, `antenna_right_m`, [`coverage-and-fence.md`](coverage-and-fence.md)). |
+| `geofence_heading_error_deg` | 5.0 | With the antenna measured the fence is checked with the machine's outline at its heading, and holds for a heading this wrong. A heading less certain than this is then missing, and so is a compass more than twice this off the direction of travel. |
+| `geofence_position_error_m` | 0.05 | Likewise for the position. |
+| `geofence_reaction_s` | 1.0 | ASSUMED time from the stop command to standstill. The margin in force is the machine's reach plus `geofence_margin_m` plus the distance covered in this time at the commanded ground speed. |
 | `hold_blade_off_s` | 6.0 | A neutral hold this long also disengages the blade. Longer than the shortest hold there is (`fix_holdoff_s`, 3 s, after any blip). |
 | `blade_reengage_delay_s` | 1.0 | A blade that is off comes back only after this much accepted lever motion. |
 | `ai_no_prediction_stop_s` | 2.0 | AI loop: ticks without a fresh prediction command neutral; a run of them this long ends AI mode. |
@@ -259,16 +261,26 @@ breach latches the shared E-stop through the normal path
 mission paused with reason `geofence`. It is not a soft pause; the operator clears the
 latch and moves the mower back inside before a resume is accepted.
 
-- **The margin in force** is `geofence_margin_m` (0.5 m) plus the distance covered in
-  `geofence_reaction_s` (1.0 s, ASSUMED) at the ground speed the levers command: 0.5 m
-  standing or pivoting, 0.9 m at the coverage speed of 0.4 m/s, 1.3 m at the full
-  0.8 m/s. With a fixed 0.5 m and 1–1.5 s of lever lag the stopped antenna ended up to
-  0.55 m past the line (review 5, `r2b_breach.py`). One helper
-  (`nav/fence_limits.FenceLimits`) gives every check the same figure.
+- **The margin in force**, while the antenna's place on the mower is not measured, is how far the
+  machine can reach past its antenna, plus `geofence_margin_m` (0.5 m), plus the distance covered
+  in `geofence_reaction_s` (1.0 s, ASSUMED) at the ground speed the levers command: 3.2 m
+  standing or pivoting, 3.6 m at the coverage speed of 0.4 m/s and 4.0 m at the full 0.8 m/s.
+  With a fixed 0.5 m and 1–1.5 s of lever lag the stopped antenna ended up to 0.55 m past the
+  line (review 5, `r2b_breach.py`). One helper (`nav/fence_limits.FenceLimits`) gives every check
+  the same figure.
+- **With the antenna measured** the position is that of the point the mower turns about, carried on
+  between two fixes with the learned speed (`nav/pose_tracker.py`), and the check is made with the
+  machine's outline at its heading until it would have stopped, or with the whole circle it sweeps
+  while it turns on the spot (`nav/outline_fence.py`). The outline keeps `geofence_margin_m`.
+  [`coverage-and-fence.md`](coverage-and-fence.md) has the figures and how to measure.
 - The start and resume checks use the margin at each leg's own speed, so an accepted
   mission is not one the loop will latch on. A leg, a waypoint or a parked mower within it
   is refused (409 `geofence`), the detail naming the boundary or the exclusion zone.
-- The position is the GPS antenna's. How far the deck reaches past it is not modelled.
+- Not measured, the margin holds for every heading (a circle round the antenna). Measured, it
+  holds for a heading up to `geofence_heading_error_deg` wrong. A compass that is off is seen on
+  every straight stretch, where the direction of travel corrects it; one that breaks beside the
+  fence stops the machine inside the line, with less than the 0.5 m left (simulated for 40 and 180
+  degrees, `tests/unit/test_edge_laps.py`).
 - The fence is read once per run. A map edited while the mower drives applies from the
   next start or resume.
 - No saved boundary: a mission is refused at start, and AI mode is refused too.
@@ -282,16 +294,21 @@ latch and moves the mower back inside before a resume is accepted.
 ## Coverage missions from the map
 
 `nav/coverage_planner.plan_zones` (used by `zone_coverage.waypoints_from_map_config` and
-the coverage preview) plans one path over the selected boundary zones. Review 5
+the coverage preview) plans one path over the selected boundaries and mowing zones. Review 5
 (`r3b_coverage_drive.py`) found plain rectangles latching the E-stop by themselves: the
 row-end turns were arcs that swung the antenna 0.5 m past the pass line onto the margin,
 and with lever lag the mower overran its waypoints.
 
-- **Inset.** Passes stay `FenceLimits.coverage_inset_m` inside the boundary and off every
-  exclusion zone: the margin at coverage speed plus the worst turn overshoot simulated
-  for the turn in use, 0.9 + 0.2 = 1.1 m with pivots (1.6 m with arcs). A strip that wide
-  along the boundary is not mowed; a zone narrower than twice the inset is refused,
-  naming it (`Zone 'x' is too narrow to mow ...`).
+- **Where it may turn.** Not measured, passes stay `FenceLimits.coverage_inset_m` inside the
+  boundary and off every exclusion zone: the margin at coverage speed, plus the worst turn
+  overshoot simulated for the turn in use (0.2 m with pivots, 0.7 m with arcs), plus room for the
+  antenna's own swing in a turn. With the antenna measured rows end 0.2 m inside the circle of a
+  turn, and laps along the edges cut the rest (`nav/lap_plan.py`).
+- **Rows** lie along every straight edge that runs with them and evenly between, at most
+  `MowerOutline.pass_spacing_m` apart. A plan longer than a mission holds is refused.
+- **Steering.** With the antenna measured the mower follows the line between its waypoints and
+  drives through every bend of less than `pivot_enter_deg` (`nav/path_follower.py`). Not measured,
+  it heads for the next waypoint.
 - **Turns.** `coverage_turn: pivot` (default): a heading change above `pivot_enter_deg`
   (25°) is made on the spot, the levers counter-rotating at most `pivot_lever` (0.3),
   until the error is under `pivot_exit_deg` (6°). No ground speed, so no room towards the
@@ -306,14 +323,14 @@ and with lever lag the mower overran its waypoints.
   corners keep the arrival radius clear), with the blade off. So is the way to the first
   pass and every join longer than two pass spacings. A flower bed, an L-shaped lawn and
   two lawns joined by grass are one mission.
-- **Refusals.** When a part cannot be reached without leaving that region (two lawns that
-  do not touch, a lawn split by a bed), the plan is refused with the operator's next step:
-  `Zone 'b' cannot be reached from zone 'a' without leaving the mowing boundary ... Mow it
-  as a separate job, or redraw the map so the parts connect.` The coverage start returns
-  `status: rejected` with that detail; nothing moves.
+- **What is left out.** A part the mower cannot get to without leaving that region (two lawns that
+  do not touch, a lawn split by a bed) is left out and named, in the preview and in the answer to
+  the start, with the share of the mowable area the plan does mow. A plan that mows nothing is
+  refused.
 - Closed-loop simulations on `tests/unit/nav_rig5.py` (lever lag 0–1.5 s) complete these
-  plans without a latch and keep the antenna more than the standing margin inside the
-  boundary and off a bed (`tests/unit/test_coverage_mission.py`). They are simulations.
+  plans without a latch, and every corner of the machine stays more than `geofence_margin_m`
+  inside the boundary and off a bed (`tests/unit/test_coverage_mission.py`,
+  `tests/unit/test_mower_outline_fence.py`, `tests/unit/test_edge_laps.py`). They are simulations.
 
 ## What a mission and AI mode do
 
@@ -323,6 +340,16 @@ and with lever lag the mower overran its waypoints.
   When the lost time reaches the grace the mission safe-stops and pauses with the same
   reason. It never resumes by itself: resume is the operator's act, and it is refused
   while the fix is still missing.
+- **What else ends a run.** A mission, a taught path, the return to base, the AI loop and the
+  Thor's plan ask the same guard before they start and on every tick
+  (`backend/src/services/navigation_guards.py`). The engine is not running, or no charging
+  voltage was read for 2 s; the battery is at or below 11.5 V for 10 s; another safety
+  interlock is active (the air at the BME280 at 80 °C for 10 s, over again at 75 °C); the
+  tractor refuses the drive command; the mower does not move or turn although it was told to
+  for 4 s, up to 12 s when it creeps (`backend/src/nav/motion_watch.py`). Then: blade
+  off, levers neutral, throttle idle, the engine left alone, and the reason for the operator,
+  who alone starts it again. An obstacle hold and a short loss of the fix are waits, not ends;
+  only the Thor's plan ends on any loss of the fix.
 - **A taught path** (a planning job that carries `waypoints`, saved by Teach) is started by
   the planning job's start route as an ordinary mission: `AutonomyService.start(waypoints=...)`
   -> `MissionService.start_mission`. Every rule on this page applies to it unchanged, at the
@@ -336,21 +363,31 @@ and with lever lag the mower overran its waypoints.
   `r1d_ai_noframe.py`: 15 s, 7.3 m, blade on). A run of such ticks lasting
   `ai_no_prediction_stop_s` (2 s) ends AI mode; `ai_stop_reason` in the navigation status
   says why.
-- **Return to base** drives home (ruling R7). Each planned leg runs in the leg loop a mission
-  leg runs in (`drive_caller_leg`), with the blade off, so every mission gate applies: the
-  start is refused (`status: rejected`, the reason and what to do) while the E-stop is
-  latched (`estop`), while a mission, the AI loop or another return drives (409, or
-  `another_mission_active`), without the RTK fix and heading a mission start needs
-  (`position_unavailable` / `heading_unavailable`), without authorisation
-  (`not_authorized`), without the engine marked running (`engine_not_running`), and when a
-  leg leaves the saved boundary or crosses an exclusion zone, or no boundary is saved
-  (`geofence`). On the way, every tick has the fix gate (neutral, then the stop after the
-  grace), the boundary fence (a breach latches the E-stop), the obstacle guard and the
-  tractor's chokepoint (E-stop, tilt, actuation, the obstacle limiter). A gate that ends it,
-  a revoke or an E-stop stops it at neutral with `return_home_stop_reason` in the navigation
-  status; it never resumes by itself. While it drives, a mission or AI start is refused and
-  the autonomy stop ends it. Before R7 it only planned a path and set `RETURN_HOME`, and
-  nothing drove it.
+- **Return to base** drives to Home (ruling R7). Home is the point saved on the map (Maps page),
+  read when the return is asked for; there is no other copy of it. The route
+  (`nav/home_route.py`) goes round the exclusion zones inside the saved boundary, at the speed
+  and with the inset of a coverage plan; only its first and last leg may come as close to the
+  edge as the margin in force at that speed. Each leg runs in the leg loop a mission leg runs
+  in (`drive_caller_leg`). The blade is switched off before the first leg and cannot be
+  switched on until the return has ended.
+  - The start is refused (`status: rejected`, the reason and what to do) while the E-stop is
+    latched (`estop`), while a mission, the AI loop or another return drives (409, or
+    `another_mission_active`), without authorisation (`not_authorized`), without the engine
+    marked running (`engine_not_running`), with the low-battery interlock in force
+    (`low_battery`), without the RTK fix and heading a mission start needs
+    (`position_unavailable` / `heading_unavailable`), without a Home on the map
+    (`invalid_state`), when Home or the mower is outside the fence or closer to its edge than
+    the margin, or when there is no way round (`geofence`), and without the operator's
+    attestation (`attestation_required`; one covers the whole return). The weather advice does
+    not refuse it: that is about mowing.
+  - On the way, every tick has the fix gate (neutral, then the stop after the grace), the
+    engine, the boundary fence (a breach latches the E-stop), the obstacle guard and the
+    tractor's chokepoint (E-stop, tilt, actuation, the obstacle limiter). A gate that ends it,
+    a revoke, an E-stop, Stop or Pause stops it at neutral. It never resumes by itself.
+  - `GET /api/v2/navigation/status` answers `mode: return_home` while it drives, and
+    `return_home` with the state (`returning`, `arrived`, `stopped`), the reason and the leg.
+  - Only a person starts it. The end of a mission leaves the mower at the last waypoint. The
+    low-battery interlock and the weather advice only refuse the next start.
 
 ## What the operator sees and does
 
@@ -377,6 +414,10 @@ refilled from the last good one.
 | mission paused, `the next leg needs a turn on the spot and the heading in use (gps_course) would not survive it` | The mission needs an IMU heading to pivot. Drive straight, turn, drive straight again by hand so the IMU offset is learned, then resume. |
 | coverage start rejected, `Zone ... is too narrow to mow` / `... cannot be reached from ...` | Mow the zones as separate jobs, or redraw the map so the parts connect with room to drive. |
 | AI mode ended, `ai_stop_reason: no usable prediction for 2 s ...` | Check the camera and the model; start AI mode again. |
+| `not_moving`: `the mower was told to drive but has not moved` | It is stuck, its wheels spin or its drive is released. Free it, then resume. |
+| `not_moving`: `the mower refuses to drive: ...` | A gate of the tractor's own. Clear what it names (the Tractor page lists the gates), then resume. |
+| `engine_not_running` on the way | Look at the mower. Start the engine with the key if it is off. If it runs, the power monitor or its battery lead does not read. |
+| `low_battery` / `interlock` | Find out why the battery is not charged, or let it cool down. The reason carries the measured value. |
 
 ## The sensor feed
 

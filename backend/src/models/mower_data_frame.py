@@ -72,17 +72,18 @@ class ActionSource(StrEnum):
 
 @dataclass
 class GPSData:
-    """GPS sensor data."""
+    """GPS sensor data. None in a recording: the receiver did not give the value."""
 
-    latitude: float = 0.0
-    longitude: float = 0.0
-    altitude: float = 0.0
+    latitude: float | None = 0.0
+    longitude: float | None = 0.0
+    altitude: float | None = 0.0
     rtk_fix_type: RTKFixType = RTKFixType.NONE
-    hdop: float = 99.0  # Horizontal dilution of precision
-    vdop: float = 99.0  # Vertical dilution of precision
-    num_satellites: int = 0
-    speed_mps: float = 0.0  # Ground speed in m/s
-    heading: float = 0.0  # GPS-derived heading in degrees
+    hdop: float | None = 99.0  # Horizontal dilution of precision
+    vdop: float | None = 99.0  # Vertical dilution of precision
+    num_satellites: int | None = 0
+    speed_mps: float | None = 0.0  # Ground speed in m/s
+    heading: float | None = 0.0  # GPS-derived heading in degrees
+    age_s: float | None = None  # How old the fix was at the frame's timestamp
 
 
 @dataclass
@@ -148,34 +149,51 @@ class ToFData:
 
 @dataclass
 class MotorState:
-    """Motor controller state."""
+    """Motor controller state. None in a recording: nobody measured it."""
 
-    wheel_speed_left: float = 0.0  # RPM
-    wheel_speed_right: float = 0.0  # RPM
-    blade_speed: float = 0.0  # RPM
-    blade_enabled: bool = False
-    wheel_current_left: float = 0.0  # Amps
-    wheel_current_right: float = 0.0
-    blade_current: float = 0.0
+    wheel_speed_left: float | None = 0.0  # RPM
+    wheel_speed_right: float | None = 0.0  # RPM
+    blade_speed: float | None = 0.0  # RPM
+    blade_enabled: bool | None = False
+    wheel_current_left: float | None = 0.0  # Amps
+    wheel_current_right: float | None = 0.0
+    blade_current: float | None = 0.0
 
 
 @dataclass
 class ControlAction:
-    """Control action being executed."""
+    """The drive model's own action. None in a recording: see ``TractorCommand``."""
 
-    steering: float = 0.0  # -1.0 (full left) to 1.0 (full right)
-    throttle: float = 0.0  # 0.0 to 1.0
-    blade_command: bool = False
+    steering: float | None = 0.0  # -1.0 (full left) to 1.0 (full right)
+    throttle: float | None = 0.0  # 0.0 to 1.0
+    blade_command: bool | None = False
     source: ActionSource = ActionSource.MANUAL
 
 
 @dataclass
-class PowerState:
-    """Power system state."""
+class TractorCommand:
+    """What the tractor service last commanded, by the names of a capture's ``commands.jsonl``.
 
-    battery_voltage: float = 0.0
-    battery_current: float = 0.0
-    battery_soc: float = 0.0  # State of charge 0-100%
+    Not what moved: the levers have no sensor. All None while the tractor platform is off or
+    nothing has been commanded yet, which is not the same as levers at neutral.
+    """
+
+    left: float | None = None  # lever, -1.0 (full reverse) to 1.0 (full forward)
+    right: float | None = None
+    throttle: float | None = None
+    blade: bool | None = None
+    source: str | None = None
+    authorized: bool | None = None
+    age_s: float | None = None  # since that command, at the frame's timestamp
+
+
+@dataclass
+class PowerState:
+    """Power system state. None: not measured, which is not 0 V."""
+
+    battery_voltage: float | None = None
+    battery_current: float | None = None
+    battery_soc: float | None = None  # State of charge 0-100%
     charging: bool = False
 
 
@@ -211,6 +229,7 @@ class MowerDataFrame:
     # Motor and control state
     motor: MotorState = field(default_factory=MotorState)
     action: ControlAction = field(default_factory=ControlAction)
+    command: TractorCommand = field(default_factory=TractorCommand)
     power: PowerState = field(default_factory=PowerState)
 
     # Operational state
@@ -245,6 +264,7 @@ class MowerDataFrame:
             "tof": asdict(self.tof),
             "motor": asdict(self.motor),
             "action": asdict(self.action),
+            "command": asdict(self.command),
             "power": asdict(self.power),
             "mower_state": self.mower_state.value,
             "ai_inference_time_ms": self.ai_inference_time_ms,
@@ -312,6 +332,8 @@ class MowerDataFrame:
             action_data["source"] = ActionSource(action_data["source"])
         action = ControlAction(**action_data) if action_data else ControlAction()
 
+        command = TractorCommand(**(data.get("command") or {}))
+
         power = PowerState(**data.get("power", {})) if data.get("power") else PowerState()
 
         mower_state = data.get("mower_state", "idle")
@@ -332,6 +354,7 @@ class MowerDataFrame:
             tof=tof,
             motor=motor,
             action=action,
+            command=command,
             power=power,
             mower_state=mower_state,
             ai_inference_time_ms=data.get("ai_inference_time_ms", 0.0),
@@ -383,33 +406,6 @@ class MowerDataFrame:
 
         return size
 
-    def get_telemetry_summary(self) -> dict[str, Any]:
-        """Get lightweight telemetry summary for real-time streaming."""
-        return {
-            "timestamp": self.timestamp.isoformat(),
-            "frame_id": self.frame_id,
-            "gps": {
-                "lat": round(self.gps.latitude, 7),
-                "lon": round(self.gps.longitude, 7),
-                "fix": self.gps.rtk_fix_type.value,
-                "sats": self.gps.num_satellites,
-            },
-            "imu": {
-                "roll": round(self.imu.roll, 1),
-                "pitch": round(self.imu.pitch, 1),
-                "yaw": round(self.imu.yaw, 1),
-            },
-            "ultrasonic_min_cm": round(self.ultrasonic.min_distance_cm, 1),
-            "blade_enabled": self.motor.blade_enabled,
-            "battery_soc": round(self.power.battery_soc, 1),
-            "state": self.mower_state.value,
-            "action": {
-                "steering": round(self.action.steering, 2),
-                "throttle": round(self.action.throttle, 2),
-                "source": self.action.source.value,
-            },
-        }
-
 
 @dataclass
 class RecordingSession:
@@ -429,6 +425,11 @@ class RecordingSession:
     data_file: Path | None = None
     video_file: Path | None = None
 
+    #: What was not there, one line each: at the start as found, at the end counted in frames.
+    missing: list[str] = field(default_factory=list)
+    #: Why it ended without anybody stopping it.
+    ended_because: str | None = None
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
@@ -443,6 +444,8 @@ class RecordingSession:
             "notes": self.notes,
             "data_file": str(self.data_file) if self.data_file else None,
             "video_file": str(self.video_file) if self.video_file else None,
+            "missing": self.missing,
+            "ended_because": self.ended_because,
         }
 
 
@@ -457,6 +460,7 @@ __all__ = [
     "ToFData",
     "MotorState",
     "ControlAction",
+    "TractorCommand",
     "PowerState",
     "MowerDataFrame",
     "RecordingSession",

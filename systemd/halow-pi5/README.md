@@ -1,9 +1,10 @@
 # Pi 5: the HaLow station, as it runs
 
 Source of truth for the Pi 5's HaLow station, captured from the board (`192.168.1.60`) on
-2026-12-07. The Pi 5's `halow0` is a station of the Orange Pi 4 Pro access point (SSID
-`orangepi4pro-halow0`; `hardware/halow/orange-pi/ap/`); the Pi Zero 2 W access point
-(`giggahalow`, 10.41.254.1) is retired. `docs/halow-topology.md` describes the network as a whole.
+2026-12-07. The Pi 5's `halow0` is a station of the Orange Pi 4 Pro's access point (SSID
+`orangepi4pro-halow0`; `hardware/halow/orange-pi/ap/`). The Pi Zero 2 W's access point serves the
+Alta, not the Pi 5; its earlier `giggahalow` network (`10.41.254.1`) is retired.
+`docs/halow-topology.md` has the addresses and describes the network as a whole.
 
 The repo-owned HaLow units (`halow-lan-routes`, `halow-failover`, `halow-txcap`) are in the parent
 directory and installed by `install_services.sh`. This directory holds what runs on the Pi 5 but is
@@ -15,7 +16,7 @@ not installed by that script (see the note above `NOT_INSTALLED_UNITS` in it).
 | `halow-noautoload.conf`, `morse.conf` | `/etc/modprobe.d/` | no autoload; driver options (US, `bcf_HC01P-V2.bin`, 8 MHz SPI, no powersave). The Pi 5 carries the Heltec HC01P card; the Orange Pi and the Alta carry Seeed WM1302 HATs with a different board file |
 | `wpa_supplicant-halow0.conf.example` | `/etc/wpa_supplicant/wpa_supplicant-halow0.conf` (root, 0600) | the one network block of the station; the SAE passphrase is `<redacted>` here |
 | `60-halow0.network`, `60-halow0.network.d/` | `/etc/systemd/network/` | DHCP on `halow0` (metric 700), MTU, a stable DHCP client id, and `95-orangepi-station.conf` |
-| `halow-routing.pi5` | `/etc/default/halow-routing` (new) | interface, routing table, the access point's address and the scan channel, read by the HaLow scripts in `scripts/` |
+| `halow-routing.pi5` | `/etc/default/halow-routing` (new) | interface, routing table, the access point's address and the scan channel, read by the HaLow scripts in `scripts/` and by `lawnberry-backend.service` (`EnvironmentFile`). Installed by `scripts/install_halow_routing.sh` (run once on the Pi 5; it keeps an existing file). Without it the backend has no `HALOW_PEER_ADDR` and the Controllers page reads "Not configured" |
 | `halow-preferred-scan.{service,timer}` | `/etc/systemd/system/` | see below |
 
 ## What was found and changed on 2026-12-07

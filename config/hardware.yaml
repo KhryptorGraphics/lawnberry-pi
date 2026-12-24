@@ -38,6 +38,10 @@ sensors:
   # spec/hardware.yaml pins.i2c_buses). This block, ina3221 and bme280 below must put each
   # device where spec/hardware.yaml pins.i2c_addresses has it: the pin checker compares them.
   tof_config:
+    # Not on the mower yet (2026-12-10): the pair is on the bench. Flip this to true, and
+    # uncomment the XSHUT pins below, once both sensors are wired. docs/tof-commissioning.md
+    # is the checklist; `python -m backend.src.cli.sensor_commands tof` is the proof.
+    fitted: false
     bus: 3            # I2C bus number (/dev/i2c-3)
     left_address: 0x29
     right_address: 0x30
@@ -48,7 +52,10 @@ sensors:
     # left_shutdown_gpio: 17
     # right_shutdown_gpio: 27
     timing_budget_us: 200000     # optional: improve accuracy, adjust if needed
-power_monitor: true
+# False until the INA3221 answers: bus 3 answers nothing at 0x40 (or 0x29/0x30/0x76) on
+# 2026-12-10, so the part is not fitted. With this false /health reports power not_fitted
+# instead of critical; set it true once the shunt board is wired.
+power_monitor: false
 ina3221:
   bus: 3            # the software I2C bus, as tof_config
   address: 0x40
@@ -69,7 +76,9 @@ camera:
     height: 1080
     framerate: 30
   # Stereo image pair. The dashboard's depth view is a relative disparity map of the unrectified
-  # eyes: there is no calibration here, so metric depth is not produced (docs/stereo-depth.md).
+  # eyes, never metres (docs/stereo-depth.md). Metric depth is produced by the Thor
+  # (docs/stereo-thor-perception.md); the Pi still needs the calibration for the uplink geometry
+  # (scripts/stereo_calibrate.py).
   stereo:
     enabled: true
     type: usb-stereo     # usb-stereo | simulated

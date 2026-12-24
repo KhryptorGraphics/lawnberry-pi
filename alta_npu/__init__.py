@@ -1,4 +1,4 @@
-"""The Libre Alta's advisory detector: an SSD model on the Alta's NPU, streamed to the Pi 5.
+"""The Libre Alta's advisory object detector on the Alta's NPU, streamed to the Pi 5.
 
 The Alta (Amlogic A311D) carries a VeriSilicon VIPNano-QI NPU, which the kernel's etnaviv
 driver reports as a Vivante GC8000, revision 7120, once its device-tree node is enabled

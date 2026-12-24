@@ -169,7 +169,7 @@ class MonitorTest(unittest.TestCase):
         self.ap = FakeAp()
         self.now = 1000.0
         names = {"192.168.1.184": "Raspberry Pi 5", "192.168.1.93": "Libre Computer Alta"}
-        self.monitor = halow.HalowMonitor(self.ap, config_path="/etc/netpanel/ap/halow0.json", names=names,
+        self.monitor = halow.HalowMonitor(self.ap, config_path="/etc/netpanel/ap/halow0.json", names=lambda: names,
                                           read=self.ap.read, clock=lambda: self.now, wall=lambda: 1796624000.0)
 
     def test_first_sample(self):

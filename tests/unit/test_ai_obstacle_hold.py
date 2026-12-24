@@ -63,6 +63,9 @@ class _Tractor:
         self.state.blade_engaged = bool(on)
         return {"status": "ok"}
 
+    def engine_evidence_age_s(self):
+        return None  # never judged: the real one is in test_mission_guards.py
+
     async def safe_stop(self, source: str = "navigation"):
         self.calls.append(("safe_stop", time.monotonic(), source))
         self.state.moving = self.state.blade_engaged = False

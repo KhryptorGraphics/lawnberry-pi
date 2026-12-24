@@ -56,14 +56,7 @@ async def _ensure_sensor_snapshot(
     return sensor_manager, snapshot
 
 
-def _estimate_soc_from_voltage(voltage: float | None) -> float:
-    if voltage is None:
-        return 0.0
-    try:
-        value = float(voltage)
-    except (TypeError, ValueError):
-        return 0.0
-
+def _estimate_soc_from_voltage(value: float) -> float:
     min_v = 11.5
     max_v = 13.0
     if value <= min_v:
@@ -76,9 +69,8 @@ def _estimate_soc_from_voltage(voltage: float | None) -> float:
 
 
 def _battery_block(sensor_data: SensorData | None, sm: SensorManager | None) -> dict[str, Any]:
-    pct = 0.0
-    volt = 0.0
-    curr = 0.0
+    """The battery as last read; what was not read is None, never 0 V and never "critical"."""
+    pct = volt = curr = None
     health = "unknown"
     power_reading = None
     if sensor_data and sensor_data.power:
@@ -87,16 +79,15 @@ def _battery_block(sensor_data: SensorData | None, sm: SensorManager | None) -> 
         power_reading = sm.power.last_reading
 
     if power_reading:
-        pr = power_reading
+        volt, curr = power_reading.battery_voltage, power_reading.battery_current
+    if volt is not None:
         if sm is not None:
             try:
-                pct = sm._estimate_battery_soc(pr.battery_voltage) or 0.0
+                pct = sm._estimate_battery_soc(volt) or 0.0
             except Exception:
-                pct = _estimate_soc_from_voltage(pr.battery_voltage)
+                pct = _estimate_soc_from_voltage(volt)
         else:
-            pct = _estimate_soc_from_voltage(pr.battery_voltage)
-        volt = pr.battery_voltage or 0.0
-        curr = pr.battery_current or 0.0
+            pct = _estimate_soc_from_voltage(volt)
         health = "healthy" if volt > 11.0 else ("warning" if volt > 10.0 else "critical")
     return {
         "percentage": pct,

@@ -45,7 +45,7 @@
               :aria-invalid="!!fieldError('zone_id')"
               :aria-describedby="fieldError('zone_id') ? 'coverage-err-zone_id' : undefined"
             >
-              <option value="">Whole boundary</option>
+              <option value="">Whole yard</option>
               <option v-for="z in zones" :key="z.id" :value="z.id">{{ z.name }}</option>
             </select>
             <span
@@ -207,6 +207,13 @@
         aria-live="polite"
       >
         <p class="t-text statement" data-testid="coverage-statement">{{ statement }}</p>
+        <p
+          class="t-alert"
+          :data-tone="plan.left_out.length ? 'warn' : 'signal'"
+          data-testid="coverage-summary"
+        >
+          {{ plan.summary }}
+        </p>
         <dl class="t-kv">
           <dt>Zones planned</dt>
           <dd>{{ zoneNames }}</dd>
@@ -220,6 +227,11 @@
           </template>
           <dt>Area</dt>
           <dd data-testid="coverage-area">{{ formatArea(plan.area_m2, units) }}, the boundary less its exclusions</dd>
+          <dt>Mowed</dt>
+          <dd data-testid="coverage-share">
+            {{ plan.share_percent }} % of the mowable area: {{ formatArea(plan.cut_m2, units) }} of
+            {{ formatArea(plan.mowable_m2, units) }}
+          </dd>
           <dt>Time for the passes</dt>
           <dd data-testid="coverage-time">{{ formatDuration(plan.estimated_time_s) }} at {{ plan.ground_speed_ms }} m/s</dd>
           <dt>Spacing used</dt>
@@ -230,7 +242,7 @@
           <dd data-testid="coverage-match">
             {{ plan.matches_mission_path
               ? 'Yes: a mission on the saved map would drive this path.'
-              : 'No: a mission would drive a different path. Missions always use the default spacing at angle 0, and stop at their waypoint limit.' }}
+              : 'No: a mission would drive a different path. Missions always use the default spacing at angle 0.' }}
           </dd>
         </dl>
         <p
@@ -296,10 +308,14 @@ const speed = ref<number | string>('')
 const armed = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 
-// The planner plans boundary zones only, and the editor saves one boundary.
+// What a mission can mow by itself: each boundary and each mowing zone.
 const zones = computed(() => {
-  const b = mapStore.configuration?.boundary_zone
-  return b?.polygon?.length ? [{ id: b.id, name: b.name || b.id }] : []
+  const c = mapStore.configuration
+  const drawn = [c?.boundary_zone, ...(c?.mowing_zones ?? [])]
+    .filter((z) => z?.polygon?.length)
+    .map((z) => ({ id: z!.id, name: z!.name || z!.id }))
+  const lawns = mapStore.otherBoundaries.map((z) => ({ id: z.zone_id ?? '', name: z.name || z.zone_id || '' }))
+  return [...drawn, ...lawns.filter((z) => z.id)]
 })
 const selected = computed(() => registry.value?.patterns.find((p) => p.id === patternId.value) ?? null)
 const unavailable = computed(() => registry.value?.patterns.filter((p) => !canPreview(p)) ?? [])

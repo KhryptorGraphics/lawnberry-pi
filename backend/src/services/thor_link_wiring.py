@@ -33,6 +33,7 @@ import ipaddress
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -49,10 +50,11 @@ from pydantic import (
 
 from ..core.simulation import is_simulation_mode
 from ..models.geofence import Geofence, LatLng
-from ..models.thor_link import MAX_UPLINK_HZ, UPLINK_HZ, LinkKeyError
+from ..models.thor_link import MAX_UPLINK_HZ, UPLINK_HZ, DetectorStatus, LinkKeyError, Uplink
+from ..nav.fence_limits import FenceLimits
 from ..nav.geofence_validator import GeofenceShape, build_shape
 from ..nav.zone_coverage import load_zone_rings
-from .hailo_detections import CameraGeometry, DetectionFeed
+from .hailo_detections import DETECTOR_MAX_AGE_S, CameraGeometry, DetectionFeed
 from .thor_link_service import (
     KEY_SECRET_NAME,
     ThorLinkService,
@@ -65,6 +67,7 @@ from .thor_plan_follower import (
     ThorPlanFollower,
     gnss_from_sensor_manager,
 )
+from .thor_stereo_service import get_thor_stereo_service
 
 if TYPE_CHECKING:
     from .navigation_service import NavigationService
@@ -176,9 +179,10 @@ class FenceSettings(BaseModel):
 
     boundary: list[tuple[float, float]] = Field(min_length=3)
     no_go: list[list[tuple[float, float]]] = Field(default_factory=list)
-    # Pulled in from the boundary for every check. UNVALIDATED: size it from the measured
-    # stopping distance and the GNSS error (audit M-43, M-51).
-    margin_m: float = Field(0.5, ge=0.0, allow_inf_nan=False)
+    # Pulled in from the boundary for every check. None: what the navigation itself keeps
+    # standing still, the machine's reach from its antenna plus the clearance
+    # (``nav/fence_limits.py``). A number only widens that: a smaller one is raised to it.
+    margin_m: float | None = Field(None, ge=0.0, allow_inf_nan=False)
 
     @model_validator(mode="before")
     @classmethod
@@ -200,8 +204,11 @@ class DetectionSettings(BaseModel):
     mower (``hailo_detections.CameraGeometry``): the fields of view of the frames the detector
     sees, the lens height, the tilt below the horizontal, the direction it looks and where it
     sits relative to the GNSS antenna. Every value without a default is null until measured,
-    and while one is null no detection goes up (the link status says so). Advisory: the Thor
-    plans around detections; nothing local stops on them.
+    and while one is null no detection goes up (the link status says so, and the uplink says
+    the detector is ``off``). ``min_conf`` is the confidence limit of a class the detector's
+    sidecar gives no limit of its own; ``max_age_s`` is how old a processed frame may be while
+    the detector still counts as ``live``. Advisory: the Thor plans around detections; nothing
+    local stops on them.
     """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -215,7 +222,7 @@ class DetectionSettings(BaseModel):
     right_offset_m: float = Field(0.0, ge=-5, le=5, allow_inf_nan=False)
     max_range_m: float = Field(20.0, gt=0, le=200, allow_inf_nan=False)
     min_conf: float = Field(0.4, ge=0, le=1, allow_inf_nan=False)
-    max_age_s: float = Field(0.5, gt=0, le=5, allow_inf_nan=False)
+    max_age_s: float = Field(DETECTOR_MAX_AGE_S, gt=0, le=5, allow_inf_nan=False)
     poll_hz: float = Field(5.0, gt=0, le=20, allow_inf_nan=False)
 
     def unmeasured(self) -> list[str]:
@@ -348,12 +355,21 @@ def load_thor_link_settings(config_dir: str | os.PathLike[str] | None = None) ->
 
 
 def build_fence(fence: FenceSettings) -> GeofenceShape:
-    """The enforced fence: boundary pulled in by ``margin_m``, no-go zones excluded."""
+    """The enforced fence: boundary pulled in by the margin, no-go zones excluded."""
+    own = FenceLimits.load().margin_m
+    margin = own if fence.margin_m is None else max(fence.margin_m, own)
+    if fence.margin_m is not None and fence.margin_m < own:
+        logger.warning(
+            "Thor link: geofence.margin_m %.2f is less than the mower's reach and clearance; "
+            "%.2f m is used",
+            fence.margin_m,
+            own,
+        )
     try:
         boundary = [LatLng(latitude=lat, longitude=lon) for lat, lon in fence.boundary]
         zones = [[LatLng(latitude=lat, longitude=lon) for lat, lon in z] for z in fence.no_go]
         fence_geofence = Geofence(geofence_id="thor_link", boundary=boundary)
-        return build_shape(fence_geofence, no_go=zones, inset_m=fence.margin_m)
+        return build_shape(fence_geofence, no_go=zones, inset_m=margin)
     except Exception as exc:
         raise ThorLinkStartError(f"geofence is not usable: {exc}") from exc
 
@@ -391,6 +407,21 @@ class ThorLinkRuntime:
                 else {"reason": detections_off_reason(self.settings.detections)}
             ),
         }
+
+
+def _with_detector_state(
+    build: Callable[[], Uplink], feed: DetectionFeed | None
+) -> Callable[[], Uplink]:
+    """``build``'s uplink plus the detector's state: without it "nothing detected" and "nothing
+    was looking" are the same message. No feed (no camera geometry) is a detector that is
+    ``off``."""
+
+    def compose() -> Uplink:
+        message = build()
+        detector = DetectorStatus(state="off") if feed is None else feed.detector()
+        return message.model_copy(update={"detector": detector})
+
+    return compose
 
 
 async def start_thor_link(
@@ -443,7 +474,13 @@ async def start_thor_link(
     feed = None
     if geometry is not None:
         feed = DetectionFeed(
-            geometry, min_conf=det.min_conf, max_age_s=det.max_age_s, period_s=1.0 / det.poll_hz
+            geometry,
+            min_conf=det.min_conf,
+            max_age_s=det.max_age_s,
+            period_s=1.0 / det.poll_hz,
+            # The Thor's own stereo depth, when it is running: a box's range then comes from
+            # measured depth rather than from the flat-ground assumption.
+            depth_source=get_thor_stereo_service(),
         )
     else:
         logger.info("Thor link: no detections on the uplink: %s", detections_off_reason(det))
@@ -468,7 +505,7 @@ async def start_thor_link(
             bind_addr=(cfg.bind_host, cfg.bind_port),
             timeout_s=cfg.timeout_s,
             uplink_hz=cfg.uplink_hz,
-            build_uplink=follower.build_uplink,
+            build_uplink=_with_detector_state(follower.build_uplink, feed),
             key=key,
             plan_max_age_s=cfg.plan_max_age_s,
             neutral_timeout_s=cfg.neutral_timeout_s,

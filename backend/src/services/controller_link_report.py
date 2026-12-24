@@ -49,8 +49,18 @@ DOCUMENTED_RESPONSE: tuple[str, ...] = (
     f"Stay latched after the peer returns, until a deliberate human re-arm ({_FD} lines 110, 125).",
 )
 
+# Why a lost peer stops nothing now (ControllerLinkService.not_acting). Reported first in
+# Failover.needed_to_act, where the Controllers page reads it.
+NOT_JOINED = "The backend has not joined the controller link to the mower yet."
+SWITCHED_OFF = (
+    "The stop on a lost peer is switched off (config/tractor.yaml interlocks.stop_on_peer_loss: "
+    "false), against the owner's ruling R36."
+)
+PLATFORM_OFF = (
+    "The mower platform is not enabled (config/tractor.yaml), so nothing is driven and there is "
+    "nothing to stop. Once it is enabled, a lost peer stops the mower (owner ruling R36)."
+)
 NEEDED_TO_ACT: tuple[str, ...] = (
-    "An owner decision to couple peer loss to the stop path. This phase only reports it.",
     f"The engine-stop contact form and its wiring ({_TP} Open decisions 2).",
     f"The relay coil supply and the relay GPIO pins ({_TP} Open decisions 3 and 5).",
     f"A designed and verified PTO contact for each controller ({_TP} Open decisions 8).",
@@ -64,10 +74,26 @@ FAILOVER_DETAIL: dict[FailoverState, str] = {
     FailoverState.PEER_VALIDATED: "Two-way heartbeat established with the peer.",
     FailoverState.RUN_AUTHORIZED: "Run authorized.",
     FailoverState.FAULT_LATCHED: (
-        "Peer fault latched. Observe-only: no output was commanded. The latch stays until a "
-        "deliberate re-arm, also after the peer returns."
+        "Peer fault latched. The latch stays until a deliberate re-arm, also after the peer "
+        "returns."
     ),
 }
+_LATCHED_ACTING = (
+    " This controller stops the mower on it: authorisation revoked, blade off, levers neutral, "
+    "throttle idle. Authorise is refused until the re-arm."
+)
+
+
+def failover_detail(state: FailoverState, not_acting: str | None) -> str:
+    """The state in plain words, with what a latched fault does, or why it does nothing."""
+    detail = FAILOVER_DETAIL[state]
+    if state is FailoverState.FAULT_LATCHED:
+        detail += f" No output was commanded. {not_acting}" if not_acting else _LATCHED_ACTING
+    return detail
+
+
+def needed_to_act(not_acting: str | None) -> list[str]:
+    return [not_acting, *NEEDED_TO_ACT] if not_acting else [*NEEDED_TO_ACT]
 
 
 @lru_cache(maxsize=1)
@@ -225,6 +251,9 @@ def halow_status(now: datetime | None = None) -> Halow:
         peer_reachable=st.peer_reachable if probed else None,
         peer_addr=st.peer_addr or service.cfg.peer_addr,
         route_dev=st.route_dev if probed else None,
+        beyond_addr=st.beyond_addr if probed else None,
+        beyond_reachable=st.beyond_reachable if probed else None,
+        beyond_failures=st.beyond_failures if probed else None,
         rtt_ms=st.rtt_ms if probed else None,
         consecutive_failures=st.consecutive_failures if probed else None,
         reconnect_attempts=st.reconnect_attempts if probed else None,
@@ -259,9 +288,12 @@ __all__ = [
     "DOCUMENTED_RESPONSE",
     "FAILOVER_DETAIL",
     "NEEDED_TO_ACT",
+    "SWITCHED_OFF",
     "bind_halow_link_service",
+    "failover_detail",
     "halow_status",
     "measure_identity",
     "mux_status",
+    "needed_to_act",
     "relay_chain",
 ]

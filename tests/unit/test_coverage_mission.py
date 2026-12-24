@@ -8,15 +8,16 @@ because the joins between passes crossed what they must not. Closed loop on ``na
 """
 
 import math
+import time
 
 import pytest
-from nav_rig5 import en, rect, until
+from nav_rig5 import en, ll, rect, until
 
 from backend.src.models import LatLng
-from backend.src.models.mission import Mission
+from backend.src.models.mission import Mission, MissionWaypoint
 from backend.src.nav.coverage_planner import CoverageError, plan_zones
 from backend.src.nav.coverage_route import TransitRouter
-from backend.src.nav.zone_coverage import waypoints_from_map_config
+from backend.src.nav.zone_coverage import mission_plan
 from backend.src.safety.estop_handler import estop_active, latch_reason
 from backend.src.services.autonomy_service import AutonomyService
 
@@ -58,7 +59,7 @@ async def test_a_coverage_mission_of_a_plain_lawn_finishes_without_latching_itse
     (tau 0) and at the first turns with lever lag (the arc swung the antenna onto the
     margin)."""
     sim = rig5([rect(-half_e, -half_n, half_e, half_n)], heading=90.0, tau=tau)
-    waypoints = waypoints_from_map_config()
+    waypoints = mission_plan()[0]
     _at_first_waypoint(sim, waypoints)
     status, log = await _drive(sim, waypoints, 2000.0)
     assert not estop_active(), latch_reason()
@@ -90,7 +91,7 @@ async def test_a_lawn_with_a_flower_bed_is_planned_round_it_and_mowed(rig5):
     """r2: the passes either side of the bed were joined straight across it, so the
     start check refused every coverage mission of a lawn with a bed in it."""
     sim = rig5([YARD], [BED], heading=90.0)
-    waypoints = waypoints_from_map_config()
+    waypoints = mission_plan()[0]
     _at_first_waypoint(sim, waypoints)
     await sim.plant.idle(1.0)
     mission = Mission(name="cover", waypoints=waypoints, created_at="now")
@@ -102,10 +103,25 @@ async def test_a_lawn_with_a_flower_bed_is_planned_round_it_and_mowed(rig5):
             assert math.dist(a, b) <= 2 * 0.6, (a, b)
 
 
+async def test_the_start_check_of_a_long_mission_does_not_hold_the_event_loop(rig5):
+    """The mower is authorised then: a loop held for half a second is taken for a hang and the
+    backend is ended. It took 450 ms for 400 waypoints on the Pi, a leg at a time."""
+    sim = rig5([rect(-40, -40, 40, 40)], [rect(-2, -20, 2, -16)], heading=90.0)
+    await sim.plant.idle(1.0)
+    points = [ll(-30 + n % 60, 20 + (n // 60) * 0.2) for n in range(3000)]
+    waypoints = [MissionWaypoint(lat=lat, lon=lon) for lat, lon in points]
+    mission = Mission(name="long", waypoints=waypoints, created_at="now")
+    started = time.thread_time()
+    assert sim.nav.mission_path_blocker(mission, 0) is None
+    assert time.thread_time() - started < 0.1
+    waypoints[2500].lat, waypoints[2500].lon = ll(0, -90)
+    assert "from waypoint 2500 to 2501 leaves" in sim.nav.mission_path_blocker(mission, 0)
+
+
 async def test_a_small_lawn_with_a_bed_is_mowed_round_the_bed_with_lever_lag(rig5):
     yard, bed = rect(-7, -5, 7, 5), rect(-1, -1, 1, 1)
     sim = rig5([yard], [bed], heading=90.0, tau=1.0)
-    waypoints = waypoints_from_map_config()
+    waypoints = mission_plan()[0]
     _at_first_waypoint(sim, waypoints)
     status, log = await _drive(sim, waypoints, 3000.0)
     assert not estop_active(), latch_reason()
@@ -115,23 +131,25 @@ async def test_a_small_lawn_with_a_bed_is_mowed_round_the_bed_with_lever_lag(rig
 
 async def test_an_l_shaped_lawn_is_one_mission_that_never_crosses_the_notch(rig5):
     sim = rig5([L_SHAPE], heading=90.0)
-    waypoints = waypoints_from_map_config()
+    waypoints = mission_plan()[0]
     _at_first_waypoint(sim, waypoints)
     await sim.plant.idle(1.0)
     mission = Mission(name="cover", waypoints=waypoints, created_at="now")
     assert sim.nav.mission_path_blocker(mission, 0) is None
 
 
-async def test_two_lawns_that_do_not_touch_are_refused_plainly(rig5):
-    sim = rig5([rect(0, 0, 10, 10), rect(20, 0, 30, 10)], e=5.0, n=5.0, heading=90.0)
+async def test_of_two_lawns_that_do_not_touch_one_is_mowed_and_the_other_is_named(rig5):
+    sim = rig5([rect(0, 0, 14, 10), rect(20, 0, 30, 10)], e=5.0, n=5.0, heading=90.0)
     await sim.plant.idle(1.0)
     result = await AutonomyService().start()
-    assert result["status"] == "rejected"
-    assert "'b1' cannot be reached from zone 'b0'" in result["detail"]
+    assert result["status"] == "started", result
+    assert "no way for the mower to b1" in result["detail"]
     assert "separate job" in result["detail"]
-    assert not sim.missions.missions and not sim.tractor.state.moving
+    (mission,) = sim.missions.missions.values()
+    assert max(en(w.lat, w.lon)[0] for w in mission.waypoints) < 14.0
+    await AutonomyService().stop()
     # Each on its own is one mission.
-    assert waypoints_from_map_config(["b0"]) and waypoints_from_map_config(["b1"])
+    assert mission_plan(["b0"])[0] and mission_plan(["b1"])[0]
 
 
 def test_a_lawn_too_narrow_for_the_inset_is_refused_plainly():
@@ -149,10 +167,15 @@ def test_containment_and_planner_agree_on_the_bed_margin():
     def ring(pts):
         return [LatLng(latitude=ll(e, n)[0], longitude=ll(e, n)[1]) for e, n in pts]
 
-    points, _, _ = plan_zones(
-        [("y", [ll(e, n) for e, n in YARD])], [[ll(e, n) for e, n in BED]], spacing_m=0.54
+    plan = plan_zones(
+        [("y", [ll(e, n) for e, n in YARD])],
+        [[ll(e, n) for e, n in BED]],
+        spacing_m=0.54,
+        edge_inset_m=MARGIN + 0.4 + 0.2,
     )
-    legs = list(zip(points, points[1:], strict=False))
-    for (lat0, lon0, _), (lat1, lon1, _) in legs:
-        start, end = LatLng(latitude=lat0, longitude=lon0), LatLng(latitude=lat1, longitude=lon1)
+    for a, b in zip(plan.points, plan.points[1:], strict=False):
+        start, end = (
+            LatLng(latitude=a.lat, longitude=a.lng),
+            LatLng(latitude=b.lat, longitude=b.lng),
+        )
         assert transit_blocker([ring(YARD)], [ring(BED)], start, end, MARGIN + 0.4) is None

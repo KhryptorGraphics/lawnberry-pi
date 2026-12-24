@@ -242,14 +242,80 @@ Models are stored in HEF format for Hailo, under `LAWNBERRY_DATA_DIR`
 (`/apps/lawnberry-pi/data` on the Pi, `./data` otherwise):
 - VLA model: `$LAWNBERRY_DATA_DIR/models/lawnmower_vla.hef`
 - Object detector: `$LAWNBERRY_DATA_DIR/hailo/detector.hef`, a symlink to a
-  YOLO26 HEF with its `lawnberry-detector/1` sidecar (`<target stem>.json`);
-  swap the link and run `scripts/pi_detector_ctl.py reload` (no restart)
+  YOLO26 HEF with its JSON sidecar (`<target stem>.json`). Swap the link and run
+  `scripts/pi_detector_ctl.py reload` (no restart; it exits 1 when the detector
+  did not come up). After a code update restart `lawnberry-camera` instead: a
+  reload keeps the decoder the service started with.
+  The sidecar's schema is `lawnberry-detector/1`, `/2` when it has a
+  `logit_offset`, which makes up for the lower confidences of a converted model
+  (measure it for every HEF: `docs/autonomy-toolchain-matrix.md`, "First HEF of
+  the 61-class detector"), or `/3` when it gives classes their own confidence
+  limit (`class_conf_thresholds`). A decoder that does not know a sidecar's
+  schema refuses it.
 - Depth placeholder: `$LAWNBERRY_DATA_DIR/hailo/scdepthv3.hef`
 
 Override either with an explicit `model_path` / `hef_path` in the service
 config. If no model is present, inference stays disabled and the service logs
 `ai.no_model_at_path` at WARNING — a missing model is not an error, but it is
 never silent.
+
+### Ground-type model (Thor, not on the mower)
+
+`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). When its
+training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to ONNX (scores
+per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on held-out
+pictures. The report is `experiments/ground_v1/result/REPORT.md`. Nothing steers or stops by the
+mask, and it is not compiled for the Hailo.
+
+### Confidence limits per class
+
+A box has to reach the limit of its class. Without `class_conf_thresholds` there
+are two single limits: `conf_threshold` of the sidecar in the decoder, then
+`detections.min_conf` of `config/thor_link.yaml` on the uplink. A class with its
+own limit has that one only; the decoder applies it and everything after trusts
+it. A class name the model does not have is refused when the model loads.
+
+The values come from a scoring run on the chip (release the detector first:
+`scripts/pi_detector_ctl.py release`):
+
+```bash
+# 1. Per class, the highest limit at which recall still meets the gate of its tier
+scripts/eval_detector.py --backend hef --model P.hef --images DIR --labels DIR \
+  --out REPORT.json --conf 0.05 --class-limits LIMITS.json
+# 2. Put them into the sidecar of the same HEF
+python -m workshop.export_detector class-limits --sidecar P.json --limits LIMITS.json
+# 3. Gate with them, on other photos than step 1 used
+scripts/eval_detector.py --backend hef --model P.hef --images DIR2 --labels DIR2 \
+  --out GATE.json --gate
+```
+
+A class with too few labelled boxes, or one that misses its gate at every limit,
+gets none and stays at the single limits.
+
+### Detections on the Thor uplink
+
+- **Detector state.** Every uplink says `live`, `stale`, `down` or `off`, judged
+  by the age of the newest frame the model really processed
+  (`detections.max_age_s`, 0.5 s). An empty list means "nothing seen" only while
+  it is `live`. The `hailo` entry of `GET /api/v2/ai/detectors` judges the
+  detector the same way. One difference: while the camera geometry is not
+  measured no box can be placed, and the uplink says `off`; the entry still shows
+  the running detector.
+- **Range and bearing** are over the ground, from the position the uplink
+  reports (the camera's offsets from the GNSS antenna are added). The foot of a
+  box is placed on flat ground, or by the Thor's stereo depth where it has one.
+- **Stereo depth** describes the rectified picture, so the Pi maps the foot from
+  the raw picture with `config/stereo_calibration.yaml`: the same file the Thor
+  was installed with. Without it no depth is used.
+
+### Picture age
+
+Every picture of the camera service carries `captured_mono_ms`, the Pi's
+monotonic clock at capture. `/api/v2/camera/npu-frame` and the stereo stream give
+no picture that is older than 0.5 s or of unknown age: they answer 503, saying
+how old it is, and a running stream sends nothing and ends after 30 s without a
+new one. Both send `X-Frame-Mono-Ms` (the Alta and the Thor send it back, so
+their results age from the capture) and `X-Frame-Age-S`.
 
 ## Safety Integration
 

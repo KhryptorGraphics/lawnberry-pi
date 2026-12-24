@@ -7,13 +7,17 @@
 HALOW_IF=halow0
 HALOW_TABLE=915
 
-# The access point as seen on the house LAN: the Orange Pi 4 Pro bridge, 192.168.1.61. The link watch
-# pings it bound to HALOW_IF so an answer can only have crossed the radio. Unset: the watch judges
-# the association alone.
-HALOW_PEER_ADDR=192.168.1.61
+# The access point as seen on the house LAN: the Orange Pi 4 Pro bridge (docs/halow-topology.md).
+# The link watch pings it bound to HALOW_IF so an answer can only have crossed the radio; the other
+# access point, the Pi Zero, does not answer there. Unset: the watch judges the association alone.
+HALOW_PEER_ADDR=192.168.1.36
+
+# What the backend's monitor asks behind the access point, also bound to HALOW_IF. Unset: the
+# gateway of HALOW_IF's own default route, which is right wherever the lease names the house router.
+#HALOW_BEYOND_ADDR=
 
 # The access point's channel as this station sees it (MHz; "freq:" of `iw dev halow0 link`), for
 # the scan_freq pin that halow_station_check.sh checks. Unset: no pin is expected and the two pin
-# checks are skipped. The Orange Pi's AP is S1G channel 28, which this station reports as 5640 MHz.
+# checks are skipped. Read on 2026-12-23: 5180 (5640 on 2026-12-07, on another channel).
 # The live wpa_supplicant-halow0.conf does not pin the scan today, so the value stays commented.
-#HALOW_SCAN_FREQ=5640
+#HALOW_SCAN_FREQ=5180

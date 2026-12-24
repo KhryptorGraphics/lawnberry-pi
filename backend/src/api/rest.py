@@ -19,6 +19,7 @@ import os
 import uuid
 from email.utils import format_datetime, parsedate_to_datetime
 
+from ..core.off_loop import bulk
 from ..core.persistence import persistence
 from ..safety.estop_handler import latch_estop, stop_failure_detail, trigger_emergency_stop
 from .routers import telemetry
@@ -339,7 +340,8 @@ def _iter_doc_files(root: Path) -> list[Path]:
 
 
 @router.get("/docs/list")
-async def docs_list() -> list[dict[str, Any]]:
+@bulk.route
+def docs_list() -> list[dict[str, Any]]:
     """List available markdown documents with size and modification metadata."""
     root = _docs_root()
     items: list[dict[str, Any]] = []
@@ -356,7 +358,8 @@ async def docs_list() -> list[dict[str, Any]]:
 
 
 @router.get("/docs/checksums")
-async def docs_checksums() -> dict[str, Any]:
+@bulk.route
+def docs_checksums() -> dict[str, Any]:
     """Return SHA-256 checksums for all documents for integrity verification."""
     root = _docs_root()
     checksums = {
@@ -367,7 +370,8 @@ async def docs_checksums() -> dict[str, Any]:
 
 
 @router.get("/docs/freshness")
-async def docs_freshness() -> dict[str, Any]:
+@bulk.route
+def docs_freshness() -> dict[str, Any]:
     """Report documentation age and flag entries older than 90 days as stale."""
     root = _docs_root()
     now = time.time()
@@ -385,7 +389,8 @@ async def docs_freshness() -> dict[str, Any]:
 
 
 @router.get("/docs/bundle")
-async def docs_bundle(simulate_checksum_mismatch: Optional[str] = Query(default=None)):
+@bulk.route
+def docs_bundle(simulate_checksum_mismatch: Optional[str] = Query(default=None)):
     """Return an offline documentation manifest with per-doc checksums.
 
     Surfaces offline readiness and (simulated) checksum-mismatch warnings via
@@ -419,7 +424,8 @@ async def docs_bundle(simulate_checksum_mismatch: Optional[str] = Query(default=
 
 
 @router.get("/docs/{doc_path:path}")
-async def docs_get(doc_path: str):
+@bulk.route
+def docs_get(doc_path: str):
     """Return a single markdown document, guarding against path traversal."""
     if "\x00" in doc_path or doc_path.startswith("/") or ".." in doc_path.split("/"):
         raise HTTPException(status_code=400, detail="Invalid document path")
@@ -470,7 +476,8 @@ def _known_requirements() -> set[str]:
 @router.post(
     "/verification-artifacts", status_code=201, dependencies=[Depends(require_operator_auth)]
 )
-async def post_verification_artifact(body: dict):
+@bulk.route
+def post_verification_artifact(body: dict):
     """Record a verification artifact, enforcing requirement traceability."""
     linked = body.get("linked_requirements") or []
     if not linked:

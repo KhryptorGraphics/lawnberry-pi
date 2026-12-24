@@ -235,7 +235,7 @@ describe('SettingsView uses the backend keys', () => {
     apiWith({})
     const wrapper = await mountSettings()
     const tabs = wrapper.findAll('[role="tab"]').map((t) => t.text())
-    expect(tabs).toEqual(['System', 'Security', 'Remote Access', 'Maps', 'GPS Policy'])
+    expect(tabs).toEqual(['System', 'Security', 'Remote Access', 'Maps', 'GPS Policy', 'Camera'])
     const link = wrapper.get('[data-testid="settings-diagnostics-link"]')
     expect(link.text()).toBe('Diagnostics')
     expect(link.element.closest('[role="tablist"]')).toBeNull()

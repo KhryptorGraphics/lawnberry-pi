@@ -118,11 +118,13 @@ async def test_a_dead_camera_does_not_serve_its_last_frame(monkeypatch):
         1,
     )
     service._stereo_frame = pair
+    service._stereo_captured_ms = time.monotonic_ns() // 1_000_000 - 30_000
     service._stereo_state = "active"
     answer = await service._get_stereo_frame(None, None)
     assert answer["status"] == "error" and "30" in answer["error"] and "old" in answer["error"]
 
-    pair.timestamp = time.time()  # a fresh frame, but the camera has since been declared failed
+    # a fresh frame, but the camera has since been declared failed
+    service._stereo_captured_ms = time.monotonic_ns() // 1_000_000
     service._stereo_state = "failed"
     service._stereo_error = "no frame from the stereo camera in 15 reads"
     answer = await service._get_stereo_frame(None, None)
