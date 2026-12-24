@@ -5,8 +5,9 @@ each host is running, whether the stereo calibration exists and how good it is, 
 accumulated, and when the last backup was taken.
 
 Everything here is read-only except ``POST /backup``, which is **off by default**: it runs a
-root-owned script and is refused unless ``OPS_ALLOW_PRIVILEGED=1``. The backend's unit grants
-no privileges for it, so enabling it means changing the deployment on purpose.
+root-owned script and is refused unless ``OPS_ALLOW_PRIVILEGED=1``; while operator auth is on it
+needs a login too. The backend's unit grants no privileges for it, so enabling it means changing
+the deployment on purpose.
 
 Nothing on this router can move the mower. The tilt cutoff and the deadman run on the same event
 loop, so every file read, hash and command here goes to a thread (``core/off_loop.py``).
@@ -213,7 +214,8 @@ def _datasets_block() -> dict[str, Any]:
 
 def _backup_block() -> dict[str, Any]:
     backups = _repo_root() / "backups"
-    entries = list(backups.glob("*")) if backups.is_dir() else []
+    # Not their checksum files, nor what a restore saved there before it replaced it
+    entries = list(backups.glob("lawnberry-backup-*.tar.gz"))
     return {
         "path": str(backups),
         "newest_at": _iso(_newest(entries)),
@@ -270,7 +272,7 @@ async def inventory() -> dict[str, Any]:
     return document
 
 
-@router.post("/backup")
+@router.post("/backup", dependencies=[Depends(require_operator_auth)])
 async def backup() -> dict[str, Any]:
     """Run the backup script. Refused unless the deployment opted in."""
     if os.getenv(PRIVILEGED_ENV) != "1":

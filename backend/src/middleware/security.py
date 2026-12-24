@@ -20,6 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from ..core.context import sanitize_correlation_id, set_correlation_id
+from ..core.peer_address import request_peer_key
 from ..core.simulation import is_simulation_mode
 
 
@@ -56,9 +57,12 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         set_correlation_id(correlation_id)
 
         is_protected = self._is_protected_path(request.url.path)
+        # Only a login guesses a credential. Refresh, logout and profile carry a token, and
+        # their 401s (an ended session) must not lock the operator out.
+        is_login = is_protected and request.url.path.endswith("/auth/login")
         client_token = self._client_identifier(request)
 
-        if is_protected:
+        if is_login:
             limited_response = await self._preprocess_rate_limit(client_token)
             if limited_response is not None:
                 limited_response.headers.setdefault("X-Correlation-ID", correlation_id)
@@ -79,7 +83,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             raise
 
         try:
-            if is_protected:
+            if is_login:
                 await self._postprocess_rate_limit(client_token, response.status_code)
 
             self._apply_security_headers(response)
@@ -97,15 +101,13 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         return uuid.uuid4().hex
 
     def _client_identifier(self, request: Request) -> str:
-        header_client = request.headers.get("X-Client-Id")
-        if header_client:
-            return header_client
+        """The client's address (core/peer_address.py), never a header the client chooses.
+
+        In SIM_MODE every request is its own client, so this limiter is off there.
+        """
         if is_simulation_mode():
             return f"sim:{uuid.uuid4().hex}"
-        client = request.client
-        if client:
-            return f"ip:{client.host}"
-        return f"anon:{uuid.uuid4().hex}"
+        return request_peer_key(request)
 
     def _is_protected_path(self, path: str) -> bool:
         return any(path.startswith(prefix) for prefix in self._protected_prefixes)
@@ -167,7 +169,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                 self._attempts.pop(client_token, None)
 
     def _validate_request_content(self, request: Request) -> Response | None:
-        content_type = request.headers.get("Content-Type", "").lower()
+        headers = request.headers
+        if headers.get("content-length", "0") == "0" and "transfer-encoding" not in headers:
+            return None  # no body, so no type to check (the dashboard's logout and refresh)
+        content_type = headers.get("Content-Type", "").lower()
         if "application/json" not in content_type:
             return JSONResponse(
                 status_code=415, content={"detail": "Content-Type must be application/json"}

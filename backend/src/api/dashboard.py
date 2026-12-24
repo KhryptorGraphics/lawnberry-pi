@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request
 from ..models import SensorData
 from ..models.operational_data import OperationalData
 from ..services.sensor_manager import SensorManager  # type: ignore
+from .status import robot_status
 
 router = APIRouter()
 
@@ -128,17 +129,17 @@ def _coverage_block(op: OperationalData | None) -> dict[str, Any]:
 
 
 def _safety_block(op: OperationalData | None) -> dict[str, Any]:
-    if not op:
-        return {"interlocks_active": 0, "emergency_stops": 0}
+    # The latch, blade and interlocks as /api/v2/status reports them (audit SAF-13)
+    safety = robot_status()["safety_status"]
+    safety["interlocks_active"] = len(safety["safety_interlocks"])
     # Count emergency events in last 24h
     emg_events = []
-    if op.events:
+    if op and op.events:
         first_type = op.events[0].event_type
         for e in op.get_events_by_type(event_type=first_type, hours_back=24):
             if getattr(e, "severity", "").lower() in {"emergency"}:
                 emg_events.append(e)
-    # Interlocks active would come from safety service; expose 0 as default
-    return {"interlocks_active": 0, "emergency_stops": len(emg_events)}
+    return {**safety, "emergency_stops": len(emg_events)}
 
 
 def _uptime_block(op: OperationalData | None) -> dict[str, Any]:

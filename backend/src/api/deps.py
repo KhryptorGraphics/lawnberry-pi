@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, Request
 
 from ..core.globals import _manual_control_sessions
-from ..services.auth_service import primary_auth_service
+from ..services.auth_service import operator_auth_required, primary_auth_service
 
 
 def _bearer_token(request: Request) -> str | None:
@@ -34,12 +33,12 @@ async def require_operator_auth(request: Request) -> None:
     """Require operator authentication on config-changing write endpoints.
 
     Accepts EITHER a valid bearer token (issued by ``/api/v2/auth/login``) OR a
-    valid manual-control ``session_id`` (``X-Session-Id`` header). Enforcement is
-    gated by ``OPERATOR_AUTH_REQUIRED`` (default ``"1"`` — secure by default);
+    valid manual-control ``session_id`` (``X-Session-Id`` header). Enforced unless
+    ``OPERATOR_AUTH_REQUIRED`` turns it off (``operator_auth_required``);
     the test suite disables it so existing contract tests keep passing, and the
     systemd unit sets it explicitly in production.
     """
-    if os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1":
+    if not operator_auth_required():
         return
 
     token = _bearer_token(request)

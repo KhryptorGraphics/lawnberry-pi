@@ -1,6 +1,6 @@
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from backend.src.core.context import MAX_CORRELATION_ID_LENGTH, sanitize_correlation_id
 from backend.src.middleware.security import SecurityMiddleware, _default_allowed_origins
@@ -173,3 +173,11 @@ async def test_the_real_app_grants_cors_to_its_own_origin_only():
     for refused in (external, evil):
         assert refused.status_code == 400  # starlette's "Disallowed CORS origin"
         assert "access-control-allow-origin" not in refused.headers
+
+
+def test_the_auth_limiter_counts_the_client_address_not_a_header(monkeypatch):
+    monkeypatch.setenv("SIM_MODE", "0")
+    monkeypatch.delenv("LAWN_BERRY_TRUSTED_PROXIES", raising=False)
+    middleware = SecurityMiddleware(FastAPI())
+    scope = {"type": "http", "headers": [(b"x-client-id", b"mine")], "client": ("203.0.113.9", 1)}
+    assert middleware._client_identifier(Request(scope)) == "ip:203.0.113.9"

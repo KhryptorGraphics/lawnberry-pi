@@ -97,6 +97,17 @@ describe('applies labels', () => {
     )
   })
 
+  it('says what the security level and the session lengths really do', async () => {
+    api(SCHEMA)
+    const w = await mountView()
+    await w.get('#security').trigger('click')
+    const note = w.get('[data-testid="security-unapplied"]').text()
+    expect(note).toContain('Signing in always takes the operator credential')
+    expect(note).not.toContain('each time someone signs in')
+    const removed = w.get('[data-testid="security-removed"]').text()
+    expect(removed).toContain('a sign-in lasts 8 hours')
+  })
+
   it('a schema that cannot be read says so, beside each field and once at the top', async () => {
     api(Object.assign(new Error('x'), { response: { status: 500, data: { detail: 'boom' } } }))
     const w = await mountView()

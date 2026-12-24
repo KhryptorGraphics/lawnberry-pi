@@ -2,8 +2,8 @@
 
 One definition of "default or weak", shared by the backend and the installer:
 
-* ``backend/src/services/auth_service.py`` never falls back to a built-in credential, and
-  refuses (login disabled, E-stop untouched) a published default outside ``SIM_MODE``;
+* ``backend/src/services/auth_service.py`` refuses (login disabled, E-stop untouched) an
+  empty, default or weak credential while operator auth is on, outside ``SIM_MODE``;
 * ``scripts/provision_env.py``, run by ``systemd/install_services.sh``, refuses to finish an
   install with an empty, default or weak operator credential or a short signing secret.
 
@@ -248,8 +248,9 @@ def parse_operator_auth_flag(value: str | None) -> tuple[bool, bool]:
     disable operator authentication. Unset, ``1``, ``true``, ``yes``, ``on`` and every other
     value (an empty ``OPERATOR_AUTH_REQUIRED=`` line, ``2``, ``disabled``, a typo) keep it
     required; ``recognised`` is ``False`` for those other values. The backend
-    (``core/auth_posture.py``) and ``scripts/provision_env.py`` both read the flag through this
-    function, so the installer's warning can never disagree with what the backend enforces.
+    (``services/auth_service.operator_auth_required``) and ``scripts/provision_env.py`` both read
+    the flag through this function, so the installer's warning can never disagree with what the
+    backend enforces.
     """
     if value is None:
         return True, True

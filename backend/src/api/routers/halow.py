@@ -14,10 +14,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from ...models.halow_link import HaLowLinkStatus
 from ...services.halow_link_service import HaLowLinkService
+from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -64,7 +65,7 @@ async def get_halow_link_status() -> dict[str, Any]:
     return status.model_dump(mode="json")
 
 
-@router.post("/halow/link/check")
+@router.post("/halow/link/check", dependencies=[Depends(require_operator_auth)])
 async def check_halow_link() -> dict[str, Any]:
     """Force an immediate link check and return the fresh status.
 

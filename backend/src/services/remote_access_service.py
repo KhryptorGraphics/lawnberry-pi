@@ -27,7 +27,8 @@ logger = logging.getLogger(__name__)
 
 CONFIG_PATH = Path(os.getenv("REMOTE_ACCESS_CONFIG_PATH", "./config/remote_access.json"))
 STATUS_PATH = Path(os.getenv("REMOTE_ACCESS_STATUS_PATH", "./data/remote_access_status.json"))
-NGROK_CONFIG_DIR = Path(os.getenv("NGROK_CONFIG_DIR", str(Path.home() / ".config" / "ngrok")))
+# Beside the status file: the unit may write its checkout, not the home directory.
+NGROK_CONFIG_DIR = Path(os.getenv("NGROK_CONFIG_DIR", str(STATUS_PATH.parent / "ngrok")))
 NGROK_CONFIG_FILE = NGROK_CONFIG_DIR / "lawnberry.yml"
 DEFAULT_NGROK_API_PORT = int(os.getenv("NGROK_API_PORT", "4040"))
 DEFAULT_CLOUDFLARE_METRICS_PORT = int(os.getenv("CLOUDFLARE_METRICS_PORT", "53123"))
@@ -476,7 +477,6 @@ class RemoteAccessService:
             "stdout",
             "--log-format",
             "json",
-            "lawnberry-api",
             "lawnberry-web",
         ]
         env = tunnel_environment()
@@ -510,21 +510,20 @@ class RemoteAccessService:
         if not cfg.authtoken:
             raise RemoteAccessError("ngrok authtoken missing")
         NGROK_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        # The UI server only: it passes /api and the WebSockets to the backend, which is never
+        # published by itself.
         config_data: dict[str, Any] = {
             "version": "2",
             "authtoken": cfg.authtoken,
             "web_addr": f"127.0.0.1:{self._ngrok_api_port}",
             "tunnels": {
-                "lawnberry-api": {"proto": "http", "addr": "127.0.0.1:8081", "inspect": False},
                 "lawnberry-web": {"proto": "http", "addr": "127.0.0.1:3000", "inspect": False},
             },
         }
         if cfg.region:
             config_data["region"] = cfg.region
         if cfg.edge:
-            labels = [f"edge={cfg.edge}"]
-            config_data["tunnels"]["lawnberry-api"]["labels"] = labels
-            config_data["tunnels"]["lawnberry-web"]["labels"] = labels
+            config_data["tunnels"]["lawnberry-web"]["labels"] = [f"edge={cfg.edge}"]
 
         existing = {}
         if NGROK_CONFIG_FILE.exists():
@@ -618,10 +617,13 @@ class RemoteAccessService:
         self._persist_status()
 
     async def _check_cloudflare_health(self) -> bool:
-        url = f"http://127.0.0.1:{self._metrics_port}/metrics"
+        # cloudflared's readiness answer, on its metrics port: 200 only while a connection to
+        # Cloudflare is registered (503 while it is only trying; /metrics cannot tell the two
+        # apart).
+        url = f"http://127.0.0.1:{self._metrics_port}/ready"
         async with httpx.AsyncClient(timeout=httpx.Timeout(HEALTH_TIMEOUT_SECONDS)) as client:
             response = await client.get(url)
-        return response.status_code == 200 and b"cloudflare_tunnel_connected" in response.content
+        return response.status_code == 200
 
     async def _check_ngrok_health(self) -> tuple[bool, str | None]:
         url = f"http://127.0.0.1:{self._ngrok_api_port}/api/tunnels"

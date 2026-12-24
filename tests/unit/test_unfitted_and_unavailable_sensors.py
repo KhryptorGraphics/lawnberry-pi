@@ -116,16 +116,16 @@ async def test_health_carries_the_gnss_reason(tmp_path, monkeypatch):
     assert gps["status"] == "offline" and gps["detail"] == manager.gps.unavailable_reason
 
 
-def test_the_v1_battery_figure_is_null_without_a_sensor_manager(monkeypatch):
+async def test_the_v1_battery_figure_is_null_without_a_sensor_manager(monkeypatch):
     monkeypatch.setattr(websocket_hub, "_sensor_manager", None)
-    assert rest_v1.get_status().battery_percentage is None
+    assert (await rest_v1.get_status()).battery_percentage is None
 
 
-def test_the_v1_battery_figure_is_the_sensor_managers_reading(monkeypatch):
+async def test_the_v1_battery_figure_is_the_sensor_managers_reading(monkeypatch):
     manager = _manager(monkeypatch)
     manager.power.last_reading = PowerReading(battery_voltage=12.25)  # halfway, 11.5 to 13.0 V
-    assert rest_v1.get_status().battery_percentage == 50.0
+    assert (await rest_v1.get_status()).battery_percentage == 50.0
     manager.power.last_reading = PowerReading(battery_voltage=12.25, stale=True)
-    assert rest_v1.get_status().battery_percentage is None  # a failed read is no figure
+    assert (await rest_v1.get_status()).battery_percentage is None  # a failed read is no figure
     manager.power.last_reading = None
-    assert rest_v1.get_status().battery_percentage is None
+    assert (await rest_v1.get_status()).battery_percentage is None

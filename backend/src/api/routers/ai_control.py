@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ...core.off_loop import bulk
+from ...models.mission import ObstacleHold
 from ...services.ai_inference_service import (
     AIInferenceService,
     get_ai_inference_service,
@@ -112,6 +113,8 @@ class StatusResponse(BaseModel):
     success_rate: float
     avg_latency_ms: float
     current_fps: float
+    #: Why the AI run stands because of the obstacle stop, and since when; null when it does not.
+    obstacle_hold: ObstacleHold | None = None
 
 
 class HealthResponse(BaseModel):
@@ -198,8 +201,12 @@ async def get_ai_status(
     """
     try:
         status = service.get_status()
+        from ...services.navigation_service import NavigationService
+
+        hold = NavigationService.get_instance().obstacle_hold_report()
 
         return StatusResponse(
+            obstacle_hold=hold if hold is not None and hold.run == "ai" else None,
             enabled=status.enabled,
             # AIControlStatus sets use_enum_values=True, so `mode` is already a
             # plain str once validated -- calling .value on it raises.
@@ -222,7 +229,9 @@ async def get_ai_status(
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.post("/model", response_model=LoadModelResponse)
+@router.post(
+    "/model", response_model=LoadModelResponse, dependencies=[Depends(require_operator_auth)]
+)
 async def load_model(
     request: LoadModelRequest,
     service: AIInferenceService = Depends(get_service),  # noqa: B008
@@ -321,7 +330,7 @@ async def get_metrics(
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.post("/metrics/reset")
+@router.post("/metrics/reset", dependencies=[Depends(require_operator_auth)])
 async def reset_metrics(
     service: AIInferenceService = Depends(get_service),  # noqa: B008
 ) -> dict[str, Any]:

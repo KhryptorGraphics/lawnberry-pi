@@ -2,12 +2,12 @@
 status.
 """
 
-import base64
 import hashlib
-import json
+import hmac
 import logging
 import os
-import uuid
+import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,12 +16,19 @@ import pyotp
 from fastapi import APIRouter, HTTPException, Request, WebSocket, status
 from pydantic import BaseModel
 
+from ...core.credential_policy import is_known_default_credential
 from ...core.globals import _manual_control_sessions, _security_settings
 from ...core.off_loop import store
+from ...core.peer_address import client_host, request_peer_key
 from ...core.simulation import is_simulation_mode
 from ...models.auth_security_config import SecurityLevel
 from ...models.user_session import UserSession
-from ...services.auth_service import PASSWORDS, AuthenticationError, primary_auth_service
+from ...services.auth_service import (
+    PASSWORDS,
+    AuthenticationError,
+    operator_auth_required,
+    primary_auth_service,
+)
 from .settings import get_security_level
 
 logger = logging.getLogger(__name__)
@@ -92,31 +99,8 @@ class RefreshResponse(BaseModel):
 
 
 # Helpers
-def _decode_jwt_payload(token: str) -> dict[str, Any]:
-    try:
-        parts = token.split(".")
-        if len(parts) < 2:
-            return {}
-        payload_segment = parts[1]
-        padding = "=" * ((4 - len(payload_segment) % 4) % 4)
-        decoded = base64.urlsafe_b64decode((payload_segment + padding).encode("utf-8"))
-        data = json.loads(decoded.decode("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _manual_session_expiry(
-    default_minutes: int | None = None, token_payload: dict[str, Any] | None = None
-) -> datetime:
+def _manual_session_expiry(default_minutes: int | None = None) -> datetime:
     now = datetime.now(UTC)
-    if token_payload and isinstance(token_payload.get("exp"), (int, float)):
-        try:
-            exp = datetime.fromtimestamp(float(token_payload["exp"]), tz=UTC)
-            if exp > now:
-                return exp
-        except Exception:
-            pass
     minutes = default_minutes or 60
     try:
         minutes = int(minutes)
@@ -125,9 +109,9 @@ def _manual_session_expiry(
     return now + timedelta(minutes=max(1, minutes))
 
 
-def _manual_session_key(seed: str) -> str:
-    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
-    return f"manual-{digest[:16]}"
+def _manual_session_key() -> str:
+    # Random: the id is a credential (X-Session-Id), never derived from the password.
+    return f"manual-{secrets.token_urlsafe(24)}"
 
 
 def _store_manual_session(seed: str, expires_at: datetime, principal: str | None) -> dict[str, Any]:
@@ -144,7 +128,7 @@ def _store_manual_session(seed: str, expires_at: datetime, principal: str | None
             entry["principal"] = principal
         return entry
 
-    session_id = _manual_session_key(seed)
+    session_id = _manual_session_key()
     entry = {
         "session_id": session_id,
         "expires_at": expires_at,
@@ -155,7 +139,7 @@ def _store_manual_session(seed: str, expires_at: datetime, principal: str | None
 
 
 def _resolve_manual_session(session_id: str | None) -> dict[str, Any]:
-    if os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1":
+    if not operator_auth_required():
         return {"principal": "operator", "session_id": "auth-disabled"}
 
     token = (session_id or "").strip()
@@ -186,46 +170,62 @@ def _resolve_manual_session(session_id: str | None) -> dict[str, Any]:
 
 
 def _manual_unlock_principal(request: Request, method: str) -> str:
-    host = None
-    try:
-        client = getattr(request, "client", None)
-        if client is not None:
-            host = getattr(client, "host", None)
-    except Exception:
-        host = None
-    host_str = str(host).strip() if host else ""
-    return f"{method}:{host_str}" if host_str else method
+    host = client_host(request)
+    return f"{method}:{host}" if host else method
 
 
 def _validate_manual_password(password: str | None) -> str:
+    """The unlock password: the security settings' hash, else ``MANUAL_CONTROL_PASSWORD``, else
+    the operator credential. Anything else is refused."""
     pwd = (password or "").strip()
-    required = bool(
-        _security_settings.password_required()
-        or _security_settings.password_hash
-        or os.getenv("MANUAL_CONTROL_PASSWORD")
-    )
-    if required and not pwd:
+    if not pwd:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="Password required for manual unlock"
         )
-    if not pwd:
-        return pwd
+    separate = os.getenv("MANUAL_CONTROL_PASSWORD")
+    if separate and is_known_default_credential(separate):
+        logger.warning("MANUAL_CONTROL_PASSWORD is a published default and is ignored")
+        separate = None
+    refusal = "Invalid password"
     if _security_settings.password_hash:
         try:
-            if not bcrypt.checkpw(
+            valid = bcrypt.checkpw(
                 pwd.encode("utf-8"), _security_settings.password_hash.encode("utf-8")
-            ):
-                raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
+            )
         except ValueError as exc:
             logger.error("Invalid password hash configuration: %s", exc)
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Password configuration invalid"
             ) from exc
+    elif separate:
+        valid = hmac.compare_digest(pwd.encode("utf-8"), separate.encode("utf-8"))
     else:
-        fallback = os.getenv("MANUAL_CONTROL_PASSWORD")
-        if fallback and pwd != fallback:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
+        valid = primary_auth_service.validate_credential(pwd)
+        refusal = primary_auth_service.credential_refusal() or refusal
+    if not valid:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=refusal)
     return pwd
+
+
+async def _limited_unlock(request: Request, check: Callable[[], Any]) -> Any:
+    """Run one unlock check (in the password lane) under the login's attempt limit and
+    lockout, counted against the client's address."""
+    key = request_peer_key(request)
+    limiter = primary_auth_service.rate_limiter
+    try:
+        primary_auth_service.check_attempt(key)
+        try:
+            result = await PASSWORDS.run(check)
+        except HTTPException as exc:
+            if exc.status_code in (status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED):
+                limiter.record_failure(key)
+            raise
+        # Again: other attempts of this client may have failed while this one was checked.
+        limiter.assert_not_locked(key)
+    except AuthenticationError as exc:
+        raise HTTPException(exc.status_code, detail=exc.detail, headers=exc.headers) from exc
+    limiter.reset(key)
+    return result
 
 
 def _verify_totp_code(code: str | None) -> tuple[bool, bool]:
@@ -257,51 +257,6 @@ def _verify_totp_code(code: str | None) -> tuple[bool, bool]:
     return True, False
 
 
-def _extract_cloudflare_identity(
-    request: Request,
-) -> tuple[str | None, dict[str, Any], str | None]:
-    token = request.headers.get("CF-Access-Jwt-Assertion") or request.headers.get(
-        "cf-access-jwt-assertion"
-    )
-    if not token:
-        token = request.cookies.get("CF_Authorization")
-    payload = _decode_jwt_payload(token) if token else {}
-    email = (
-        request.headers.get("CF-Access-Authenticated-User-Email")
-        or request.headers.get("cf-access-authenticated-user-email")
-        or payload.get("email")
-        or payload.get("sub")
-    )
-    if email:
-        try:
-            email = str(email)
-        except Exception:
-            email = None
-    return token, payload, email
-
-
-def _client_identifier(request: Request) -> str | None:
-    header = request.headers.get("X-Client-Id")
-    if header:
-        return header
-    request_id = request.headers.get("X-Request-ID")
-    if request_id:
-        return f"request:{request_id}"
-    correlation = request.headers.get("X-Correlation-ID")
-    if correlation:
-        return f"correlation:{correlation}"
-    if is_simulation_mode():
-        return f"sim:{uuid.uuid4().hex}"
-    return None
-
-
-def _client_ip(request: Request) -> str | None:
-    client = request.client
-    if client and getattr(client, "host", None):
-        return str(client.host)
-    return None
-
-
 def _extract_bearer_token(auth_header: str | None) -> str | None:
     if not auth_header:
         return None
@@ -324,11 +279,9 @@ async def _require_session(request: Request) -> UserSession:
 async def _authorize_websocket(websocket: WebSocket) -> UserSession:
     """Authorize websocket connections.
 
-    Priority:
-    1) Authorization: Bearer <token>
-    2) Query param: access_token/token/auth_token
-    3) Cloudflare Access assertion headers (when present)
-    4) Local development (localhost/127.0.0.1) and SIM_MODE
+    A bearer token (the ``Authorization`` header, or the query parameter a browser uses)
+    always decides. Without one nobody is admitted while operator auth is on. With it off, a
+    loopback peer (the UI server connects from one) or ``SIM_MODE`` is admitted.
     """
     # 1) Standard Bearer header
     token = _extract_bearer_token(websocket.headers.get("Authorization"))
@@ -350,27 +303,10 @@ async def _authorize_websocket(websocket: WebSocket) -> UserSession:
             raise HTTPException(status_code=401, detail="Unauthorized")
         return session
 
-    # 3) Cloudflare Access: trust Access assertion when Zero Trust policy already enforced at edge
-    try:
-        cf_assert = websocket.headers.get("CF-Access-Jwt-Assertion") or websocket.headers.get(
-            "cf-access-jwt-assertion"
-        )
-    except Exception:
-        cf_assert = None
-    if cf_assert:
-        # Create an operator session bound to the connecting IP as a best-effort identity
-        client = websocket.client
-        client_ip = (
-            (client[0] if isinstance(client, (list, tuple)) else getattr(client, "host", None))
-            if client is not None
-            else None
-        )
-        return UserSession.create_operator_session(
-            client_ip=str(client_ip) if client_ip else None,
-            user_agent=websocket.headers.get("User-Agent"),
-        )
+    if operator_auth_required():
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
-    # 4) Local dev and SIM_MODE safe path
+    # 3) Auth off: local development (loopback) and SIM_MODE
     client = websocket.client
     if client is not None:
         host = (
@@ -404,8 +340,8 @@ async def auth_login(payload: AuthLoginRequest, request: Request):
     try:
         result = await primary_auth_service.authenticate(
             credential or "",
-            client_identifier=_client_identifier(request),
-            client_ip=_client_ip(request),
+            client_identifier=request_peer_key(request),
+            client_ip=client_host(request),
             user_agent=request.headers.get("User-Agent"),
         )
     except AuthenticationError as exc:
@@ -463,8 +399,8 @@ async def auth_profile(request: Request):
 
 
 @router.get("/control/manual-unlock/status", response_model=ManualUnlockStatusResponse)
-async def manual_unlock_status(request: Request):
-    if os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1":
+async def manual_unlock_status():
+    if not operator_auth_required():
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)
         session_entry = _store_manual_session("auth-disabled", expires_at, "operator")
@@ -474,28 +410,13 @@ async def manual_unlock_status(request: Request):
             expires_at=session_entry["expires_at"].isoformat(),
             principal=session_entry.get("principal"),
         )
-
-    token, payload, principal = _extract_cloudflare_identity(request)
-    if not token:
-        return ManualUnlockStatusResponse(
-            authorized=False,
-            reason="missing_cloudflare_token",
-        )
-
-    timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
-    expires_at = _manual_session_expiry(timeout_minutes, payload)
-    session_entry = _store_manual_session(token, expires_at, principal)
-    return ManualUnlockStatusResponse(
-        authorized=True,
-        session_id=session_entry["session_id"],
-        expires_at=session_entry["expires_at"].isoformat(),
-        principal=session_entry.get("principal"),
-    )
+    # Only POST /control/manual-unlock, with the password, grants a session.
+    return ManualUnlockStatusResponse(authorized=False, reason="manual_unlock_required")
 
 
 @router.post("/control/manual-unlock", response_model=ManualUnlockResponse)
 async def manual_unlock(request: Request, body: ManualUnlockRequest):
-    if os.getenv("OPERATOR_AUTH_REQUIRED", "1") != "1":
+    if not operator_auth_required():
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)
         session_entry = _store_manual_session("auth-disabled", expires_at, "operator")
@@ -519,26 +440,14 @@ async def manual_unlock(request: Request, body: ManualUnlockRequest):
         else:
             method = "password"
     if method in {"cloudflare", "cloudflare_tunnel_auth", "tunnel"}:
-        token, payload, principal = _extract_cloudflare_identity(request)
-        if not token:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Cloudflare Access token missing",
-            )
-
-        timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
-        expires_at = _manual_session_expiry(timeout_minutes, payload)
-        session_entry = _store_manual_session(token, expires_at, principal)
-        return ManualUnlockResponse(
-            authorized=True,
-            session_id=session_entry["session_id"],
-            expires_at=session_entry["expires_at"].isoformat(),
-            principal=session_entry.get("principal"),
-            source="cloudflare_access",
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Cloudflare Access unlock is not implemented: the backend cannot verify the "
+            "Access token. Unlock with the password.",
         )
 
     if method in {"password", "password_only"}:
-        password = await PASSWORDS.run(_validate_manual_password, body.password)
+        password = await _limited_unlock(request, lambda: _validate_manual_password(body.password))
         principal = _manual_unlock_principal(request, "password")
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)
@@ -555,8 +464,10 @@ async def manual_unlock(request: Request, body: ManualUnlockRequest):
         )
 
     if method in {"totp", "password_totp"}:
-        totp_ok, backup_used = _verify_totp_code(body.totp_code)
-        password = await PASSWORDS.run(_validate_manual_password, body.password)
+        (totp_ok, backup_used), password = await _limited_unlock(
+            request,
+            lambda: (_verify_totp_code(body.totp_code), _validate_manual_password(body.password)),
+        )
         principal = _manual_unlock_principal(request, "totp")
         timeout_minutes = getattr(_security_settings, "session_timeout_minutes", 60)
         expires_at = _manual_session_expiry(timeout_minutes)

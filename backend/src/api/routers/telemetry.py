@@ -8,6 +8,7 @@ budget (``core/ws_policy.py``).
 
 import asyncio
 import base64
+import contextlib
 import datetime
 import hashlib
 import io
@@ -17,7 +18,7 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -36,11 +37,16 @@ from ...core.ws_policy import (
     ws_registry,
 )
 from ...drivers.sensors.ina3221_driver import BATTERY_CHANNEL
+from ...services.auth_service import operator_auth_required, primary_auth_service
 from ...services.websocket_hub import POSITION_TRUST_KEYS, websocket_hub
+from ..deps import require_operator_auth
 from .auth import _authorize_websocket, _extract_bearer_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+#: How often an open socket asks whether its login has ended.
+SESSION_CHECK_S = 1.0
 
 
 # Telemetry V2 Models
@@ -186,6 +192,15 @@ async def admit_bounded_websocket(
     return session, slot
 
 
+async def _close_when_login_ends(websocket: WebSocket, session: Any, client_id: str) -> None:
+    """Logout or expiry ends the socket (1008) within about ``SESSION_CHECK_S``."""
+    while primary_auth_service.is_live(session):
+        await asyncio.sleep(SESSION_CHECK_S)
+    websocket_hub.disconnect(client_id)
+    with contextlib.suppress(Exception):  # the client may be gone already
+        await websocket.close(code=1008)
+
+
 def _forget_empty_topics(topics: set[str]) -> None:
     """Drop the hub's entries for ``topics`` that no client holds any more (bounded memory)."""
     for topic in topics:
@@ -217,15 +232,18 @@ async def ws_telemetry(websocket: WebSocket):
     ``MAX_MESSAGE_BYTES`` (1009) or faster than ``MESSAGE_RATE_HZ`` (1008) ends the connection,
     and a socket holds at most ``MAX_TOPICS_PER_CLIENT`` topics with valid names
     (``core/ws_policy.valid_topic``); anything else is answered ``subscription.refused`` and
-    creates nothing.
+    creates nothing. While operator auth is on, the socket also ends with its login (1008).
     """
     session, slot = await admit_bounded_websocket(websocket)
     client_id = "ws-" + uuid.uuid4().hex
     session.add_websocket_connection(client_id, endpoint="/api/v2/ws/telemetry")
     budget = MessageBudget()
     topics: set[str] = set()
+    login_watch = None
     try:
         await websocket_hub.connect(websocket, client_id)
+        if operator_auth_required():
+            login_watch = asyncio.create_task(_close_when_login_ends(websocket, session, client_id))
         # Ensure telemetry loop is running
         await websocket_hub.start_telemetry_loop()
         while True:
@@ -287,6 +305,8 @@ async def ws_telemetry(websocket: WebSocket):
     except Exception:
         pass
     finally:
+        if login_watch is not None:
+            login_watch.cancel()
         websocket_hub.disconnect(client_id)
         _forget_empty_topics(topics)
         session.remove_websocket_connection(client_id)
@@ -483,7 +503,7 @@ def export_telemetry_diagnostic(
         )
 
 
-@router.post("/telemetry/ping")
+@router.post("/telemetry/ping", dependencies=[Depends(require_operator_auth)])
 async def telemetry_ping(request: TelemetryPingRequest):
     """Return latency percentiles and samples to meet contract tests"""
     samples = []

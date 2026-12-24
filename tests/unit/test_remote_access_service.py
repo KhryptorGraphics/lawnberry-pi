@@ -1,6 +1,8 @@
 from pathlib import Path
 
+import httpx
 import pytest
+import yaml
 
 from backend.src.models.remote_access_config import (
     CloudflareConfig,
@@ -361,3 +363,67 @@ async def test_a_launch_without_an_env_still_gets_the_allow_list(monkeypatch, tm
 
 def test_the_custom_config_model_still_carries_its_env_map():
     assert CustomTunnelConfig(command="x", env={"A": "b"}).env == {"A": "b"}
+
+
+# ---- health from what cloudflared publishes ----------------------------------------------------
+
+# cloudflared 2026.12.2 with a tunnel Cloudflare had refused to register, captured 2026-12-24
+# (connectorId left out). ha_connections counts connections being tried, so it reads 1 here too:
+# only /ready says whether one is up.
+CLOUDFLARED_REFUSED = {
+    "/ready": (503, b'{"status":503,"readyConnections":0}'),
+    "/metrics": (
+        200,
+        b"# TYPE cloudflared_tunnel_ha_connections gauge\ncloudflared_tunnel_ha_connections 1\n",
+    ),
+}
+# The same endpoints with connections registered (/ready's body as cloudflared's source has it).
+CLOUDFLARED_CONNECTED = {
+    "/ready": (200, b'{"status":200,"readyConnections":4}'),
+    "/metrics": (
+        200,
+        b"# TYPE cloudflared_tunnel_ha_connections gauge\ncloudflared_tunnel_ha_connections 4\n",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("answers", "healthy"), [(CLOUDFLARED_CONNECTED, True), (CLOUDFLARED_REFUSED, False)]
+)
+async def test_cloudflare_health_is_what_cloudflared_says(
+    monkeypatch, temp_paths, answers, healthy
+):
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status, body = answers.get(request.url.path, (404, b""))
+        return httpx.Response(status, content=body)
+
+    monkeypatch.setattr(
+        ras.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    config_path, status_path = temp_paths
+    service = RemoteAccessService(config_path=config_path, status_path=status_path)
+    assert await service._check_cloudflare_health() is healthy
+
+
+async def test_ngrok_publishes_the_ui_server_only_from_the_data_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # the unit runs in the checkout; its home directory is read-only
+    service = RemoteAccessService(config_path=tmp_path / "c.json", status_path=tmp_path / "s.json")
+    started: list[list[str]] = []
+
+    async def launch(provider, command, env):
+        started.append(command)
+
+    monkeypatch.setattr(service, "_ensure_binary", lambda binary: binary)
+    monkeypatch.setattr(service, "_launch_process", launch)
+    await service._start_ngrok(NgrokConfig(authtoken="unit-test-token"), fallback=False)
+
+    command = started[0]
+    path = Path(command[command.index("--config") + 1])
+    assert path.resolve().is_relative_to(tmp_path), "written outside what the unit may write"
+    tunnels = yaml.safe_load(path.read_text())["tunnels"]
+    assert [tunnel["addr"] for tunnel in tunnels.values()] == ["127.0.0.1:3000"]
+    assert command[command.index("json") + 1 :] == list(tunnels)

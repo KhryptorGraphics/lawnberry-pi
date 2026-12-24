@@ -33,9 +33,9 @@ validation middleware, so nothing that reads a body ever sees one this has not b
   largest body any route takes). Anyone else may send ``ANONYMOUS_MAX_BODY_BYTES`` (default
   16 KiB: the login takes a few hundred bytes), because FastAPI reads a body BEFORE it runs the
   route's authentication, so an unauthenticated request to any route gets its body buffered.
-  With ``OPERATOR_AUTH_REQUIRED`` anything but ``1`` (the shipped LAN mode: the unit sets 0)
-  nobody is asked for a credential and the larger limit applies to everyone. The
-  bound on what unauthenticated peers can make the process hold is therefore
+  With operator auth off (the shipped LAN mode: the unit sets 0) nobody is asked for a
+  credential and the larger limit applies to everyone. The bound on what unauthenticated peers
+  can make the process hold is therefore
   ``connections x 16 KiB`` (16 MiB at the shipped 1024-connection table), not 200 MiB.
 * **The E-stop POSTs are never refused** (``middleware/emergency_paths.py``): a stop with a
   huge or odd body still has to stop the machine, and the route does not need the body. They
@@ -69,7 +69,7 @@ from fastapi import FastAPI
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..services.auth_service import primary_auth_service
+from ..services.auth_service import operator_auth_required, primary_auth_service
 from .emergency_paths import is_emergency_stop_scope
 
 logger = logging.getLogger(__name__)
@@ -162,15 +162,6 @@ def _bearer(headers: Iterable[tuple[bytes, bytes]]) -> str | None:
             scheme, _, token = raw_value.decode("latin-1").strip().partition(" ")
             return (token.strip() or None) if scheme.lower() == "bearer" else None
     return None
-
-
-def operator_auth_required() -> bool:
-    """The same reading of ``OPERATOR_AUTH_REQUIRED`` as ``api/deps.require_operator_auth``.
-
-    Only ``"1"`` (the default) asks for a credential; anything else is the open LAN mode, in which
-    nobody can be told from anybody else and every caller gets the larger limit.
-    """
-    return os.getenv("OPERATOR_AUTH_REQUIRED", "1") == "1"
 
 
 def has_live_session(token: str) -> bool:
