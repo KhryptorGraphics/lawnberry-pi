@@ -5,6 +5,24 @@
     # quality tier (3080 Ti, ~14.5 s/frame): --renderer PathTracing --spp 256 --local-assets
     # V100 (no native annotators): --labels idpass --accum 16
 
+A targeted run, which is what the two classes that matter need (26 classes over 1-8 objects a
+frame rarely draws a given pair, and the camera's +-25 degree lens drops half of a +-50 degree
+spawn arc):
+
+    ISAACSIM_GPU=1 PYTHONPATH=. ~/isaacsim/python.sh -m workshop.isaac_sdg \
+        --assets workshop/sdg_assets.generated.json --out /data/sdg/trash_stump \
+        --frames 400 --classes trash,stump --min-distance 2.5 --max-distance 8.0 \
+        --max-bearing 20 --labels idpass
+
+Measured on the Thor (driver 595.113, Isaac 6.1.0-rc.26 arm64). Two findings decide the batch:
+the spawn window, and the label mode.
+- The window: 10 frames at 0.8-15 m / +-50 degrees labelled 5 instances, all in one frame;
+  the same classes at 2.5-8 m / +-20 degrees labelled every spawned object.
+- The mode: ``--labels idpass`` is the one that works over many frames. The native annotators
+  returned data for the first frame only and nothing after it (4 frames, 0 labels), while the
+  ID pass labelled 6/6, 7/8, 3/3, 1/1 in the same window. The ID pass costs ~2.5 s/frame more,
+  ~12 s/frame total.
+
 ``--assets`` is ``workshop/sdg_assets.json`` or the Objaverse-merged config from
 ``workshop.build_assets_json``; ``/data`` is the data root mounted by the launcher.
 Hose and sprinkler-head instances are also generated procedurally (``PROCEDURAL``).
@@ -38,6 +56,8 @@ import random
 import sys
 import time
 
+from workshop.sdg_target import distance_limits, select_classes
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--assets", required=True, help="JSON: class name -> list of USD paths/URLs")
 ap.add_argument("--out", required=True)
@@ -47,8 +67,43 @@ ap.add_argument("--width", type=int, default=1280)
 ap.add_argument("--height", type=int, default=720)
 ap.add_argument("--accum", type=int, default=16, help="beauty frames averaged per image")
 ap.add_argument("--max-objects", type=int, default=8)
+ap.add_argument(
+    "--classes",
+    default=None,
+    help="comma-separated classes to spawn (default: every known class). A targeted run "
+    "needs this: 26 classes over a handful of objects per frame rarely draws the two you "
+    "want, which looks like a spawner failure.",
+)
+ap.add_argument(
+    "--min-distance",
+    type=float,
+    default=0.8,
+    help="nearest spawn distance in metres",
+)
+ap.add_argument(
+    "--max-bearing",
+    type=float,
+    default=50.0,
+    help="half-width in degrees of the spawn arc around the camera heading. The lens "
+    "sees about +-25 degrees horizontally, so the default half-wastes every frame on "
+    "objects that cannot be in it; a targeted run wants 20.",
+)
+ap.add_argument(
+    "--max-distance",
+    type=float,
+    default=15.0,
+    help="furthest spawn distance in metres. The camera is 0.8 m up looking 5-20 degrees "
+    "down, so anything past ~6 m is a few pixels on the horizon and the annotator drops "
+    "it: a small class needs a shorter window to be labelled at all.",
+)
 ap.add_argument("--cam-height", type=float, default=0.8)
 ap.add_argument("--save-id", action="store_true", help="also write raw ID-pass images (debug)")
+ap.add_argument(
+    "--dump-stage",
+    action="store_true",
+    help="after the first frame, print every prim under /World with the material it renders "
+    "with, so a leaked ID binding can be named instead of guessed",
+)
 ap.add_argument(
     "--labels",
     choices=("native", "idpass", "both"),
@@ -59,6 +114,12 @@ ap.add_argument(
 ap.add_argument(
     "--renderer", choices=("RealTimePathTracing", "PathTracing"), default="RealTimePathTracing"
 )
+ap.add_argument(
+    "--cover-all",
+    action="store_true",
+    help="deterministic coverage run: one object per frame, cycling --classes in order, so a "
+    "34-class set is exercised in 34 frames instead of sampled with replacement",
+)
 ap.add_argument("--spp", type=int, default=64, help="PathTracing samples per pixel")
 ap.add_argument(
     "--local-assets",
@@ -66,6 +127,8 @@ ap.add_argument(
     help="use the local Isaac asset pack under /data; files it lacks still come from S3",
 )
 args = ap.parse_args()
+#: Advanced once per frame by a ``--cover-all`` run.
+_COVER_CURSOR = [0]
 
 LOCAL_ASSETS = "/data/isaac-assets/6.0"  # $LB/data/isaac-assets/6.0; must not contain /Isaac/
 # Isaac Sim 6.0.0's default (S3) asset root, the fallback for files the local pack lacks.
@@ -291,11 +354,15 @@ def _torus_mesh(path: str, major: float, minor: float, nu: int = 48, nv: int = 1
     return mesh
 
 
-def _cylinder(path: str, radius: float, height: float) -> UsdGeom.Cylinder:
+def _cylinder(
+    path: str, radius: float, height: float, centre: tuple[float, float, float] | None = None
+) -> UsdGeom.Cylinder:
     cyl = UsdGeom.Cylinder.Define(stage, path)
     cyl.CreateRadiusAttr(radius)
     cyl.CreateHeightAttr(height)
     cyl.CreateAxisAttr(UsdGeom.Tokens.z)
+    if centre is not None:
+        UsdGeom.Xformable(cyl).AddTranslateOp().Set(Gf.Vec3d(*centre))
     return cyl
 
 
@@ -431,6 +498,40 @@ def _spawn_flat(root_name: str, size: tuple[float, float], height: float, colour
     _bind_colour(root_name, colour)
 
 
+def _spawn_stump(root: str, r: random.Random) -> None:
+    """Tree stump: a cut trunk standing proud of the grass, with a flared root collar.
+
+    Geometry, not an asset: no Objaverse stump was curated, and a class with no instance is a
+    class the model never predicts. A cylinder with a wider collar at the ground is what a cut
+    trunk looks like from a mower's height.
+    """
+    UsdGeom.Xform.Define(stage, root)
+    radius = r.uniform(0.09, 0.26)
+    height = r.uniform(0.12, 0.45)
+    trunk = UsdGeom.Xformable(_cylinder(f"{root}/trunk", radius, height))
+    trunk.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, height / 2))
+    collar = UsdGeom.Xformable(_cylinder(f"{root}/collar", radius * 1.45, r.uniform(0.04, 0.10)))
+    collar.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 0.03))
+    _bind_colour(root, r.choice([(0.28, 0.20, 0.12), (0.34, 0.26, 0.17), (0.22, 0.16, 0.11)]))
+
+
+def _spawn_trash(root: str, r: random.Random) -> None:
+    """Trash bag: a filled, slumped bag on the ground with a tied neck.
+
+    Geometry, not an asset, for the same reason as the stump. A squat body plus a small neck is
+    the silhouette that distinguishes a bag from a rock or a planter at detection range.
+    """
+    UsdGeom.Xform.Define(stage, root)
+    width, depth, height = r.uniform(0.26, 0.55), r.uniform(0.26, 0.55), r.uniform(0.20, 0.50)
+    _box(f"{root}/bag", (width, depth, height), (0.0, 0.0, height / 2))
+    _box(
+        f"{root}/neck",
+        (width * 0.35, depth * 0.35, r.uniform(0.05, 0.12)),
+        (0.0, 0.0, height + 0.04),
+    )
+    _bind_colour(root, r.choice([(0.05, 0.05, 0.06), (0.10, 0.10, 0.12), (0.22, 0.24, 0.26)]))
+
+
 def _spawn_path(root: str, r: random.Random) -> None:
     """Paved path: narrow slab, typically running away from the camera."""
     _spawn_flat(
@@ -489,6 +590,338 @@ def _spawn_dropoff(root: str, r: random.Random) -> None:
     _bind_colour(root, r.choice([(0.30, 0.26, 0.22), (0.45, 0.43, 0.40)]))
 
 
+# --- the classes added when the set was widened -------------------------------------------------
+# Each is geometry, not an asset: the point of these classes is that they are common and cheap to
+# model, so a yard render never depends on a curated Objaverse download for them.
+
+
+def _spawn_ball(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    radius = r.uniform(0.06, 0.14)
+    _cylinder(f"{root}/ball", radius * 2, radius * 2, (0.0, 0.0, radius))
+    _bind_colour(root, r.choice([(0.9, 0.9, 0.88), (0.85, 0.15, 0.12), (0.15, 0.35, 0.8)]))
+
+
+def _spawn_bicycle(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    for side, x in (("front", 0.45), ("rear", -0.45)):
+        _cylinder(f"{root}/{side}", 0.34, 0.05, (x, 0.0, 0.34))
+    _box(f"{root}/frame", (0.9, 0.06, 0.5), (0.0, 0.0, 0.55))
+    _bind_colour(root, (0.1, 0.1, 0.12))
+
+
+def _spawn_bin(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d, h = r.uniform(0.45, 0.65), r.uniform(0.45, 0.65), r.uniform(0.9, 1.15)
+    _box(f"{root}/body", (w, d, h), (0.0, 0.0, h / 2))
+    _box(f"{root}/lid", (w * 1.05, d * 1.05, 0.06), (0.0, 0.0, h + 0.03))
+    _bind_colour(root, r.choice([(0.15, 0.35, 0.15), (0.2, 0.2, 0.22)]))
+
+
+def _spawn_clothesline(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    span = r.uniform(2.0, 3.5)
+    for i, x in enumerate((-span / 2, span / 2)):
+        _box(f"{root}/post_{i}", (0.08, 0.08, 1.8), (x, 0.0, 0.9))
+    _box(f"{root}/line", (span, 0.02, 0.02), (0.0, 0.0, 1.75))
+    _bind_colour(root, (0.75, 0.75, 0.72))
+
+
+def _spawn_compost(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d, h = r.uniform(0.7, 1.1), r.uniform(0.7, 1.1), r.uniform(0.3, 0.6)
+    _box(f"{root}/heap", (w, d, h), (0.0, 0.0, h / 2))
+    _bind_colour(root, r.choice([(0.25, 0.18, 0.1), (0.3, 0.22, 0.12)]))
+
+
+def _spawn_deck(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d = r.uniform(2.5, 4.0), r.uniform(2.0, 3.0)
+    _box(f"{root}/deck", (w, d, 0.12), (0.0, 0.0, 0.14))
+    _bind_colour(root, (0.45, 0.33, 0.2))
+
+
+def _spawn_droppings(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    for k in range(r.randint(1, 3)):
+        radius = r.uniform(0.04, 0.08)
+        _cylinder(
+            f"{root}/pile_{k}",
+            radius * 2,
+            radius * 2,
+            (r.uniform(-0.15, 0.15), r.uniform(-0.15, 0.15), radius),
+        )
+    _bind_colour(root, (0.28, 0.2, 0.12))
+
+
+def _spawn_garden_light(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.25, 0.6)
+    _cylinder(f"{root}/post", 0.04, h, (0.0, 0.0, h / 2))
+    _box(f"{root}/head", (0.14, 0.14, 0.08), (0.0, 0.0, h + 0.04))
+    _bind_colour(root, (0.6, 0.6, 0.58))
+
+
+def _spawn_greenhouse(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d, h = r.uniform(1.8, 3.0), r.uniform(1.5, 2.4), r.uniform(1.6, 2.2)
+    _box(f"{root}/frame", (w, d, h), (0.0, 0.0, h / 2))
+    _bind_colour(root, (0.55, 0.7, 0.75))
+
+
+def _spawn_mailbox(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.9, 1.2)
+    _box(f"{root}/post", (0.08, 0.08, h), (0.0, 0.0, h / 2))
+    _box(f"{root}/box", (0.3, 0.22, 0.22), (0.0, 0.0, h + 0.11))
+    _bind_colour(root, (0.2, 0.2, 0.22))
+
+
+def _spawn_mower(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d = r.uniform(0.45, 0.65), r.uniform(0.55, 0.8)
+    _box(f"{root}/body", (w, d, 0.28), (0.0, 0.0, 0.16))
+    _box(f"{root}/handle", (w * 0.8, 0.05, 0.05), (0.0, -d * 0.5, 0.55))
+    _bind_colour(root, r.choice([(0.15, 0.35, 0.2), (0.8, 0.75, 0.1)]))
+
+
+def _spawn_ornament(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.3, 0.55)
+    _cylinder(f"{root}/body", 0.16, 0.12, (0.0, 0.0, 0.12))
+    _cylinder(f"{root}/hat", 0.12, h, (0.0, 0.0, 0.18 + h / 2))
+    _bind_colour(root, r.choice([(0.75, 0.1, 0.1), (0.15, 0.3, 0.7)]))
+
+
+def _spawn_pole(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(2.0, 4.0)
+    _cylinder(f"{root}/pole", 0.07, h, (0.0, 0.0, h / 2))
+    _bind_colour(root, (0.45, 0.42, 0.38))
+
+
+def _spawn_pool(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    radius = r.uniform(0.8, 1.6)
+    _cylinder(f"{root}/rim", radius * 2, 0.25, (0.0, 0.0, 0.125))
+    _cylinder(f"{root}/water", radius * 1.9, 0.2, (0.0, 0.0, 0.11))
+    _bind_colour(root, (0.2, 0.55, 0.8))
+
+
+def _spawn_post(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.8, 1.3)
+    _box(f"{root}/post", (0.1, 0.1, h), (0.0, 0.0, h / 2))
+    _bind_colour(root, (0.42, 0.3, 0.18))
+
+
+def _spawn_rope(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    length = r.uniform(1.0, 3.0)
+    _box(f"{root}/rope", (length, 0.04, 0.04), (0.0, 0.0, 0.02))
+    _bind_colour(root, r.choice([(0.7, 0.6, 0.3), (0.1, 0.1, 0.1)]))
+
+
+def _spawn_sign(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.8, 1.4)
+    _box(f"{root}/post", (0.06, 0.06, h), (0.0, 0.0, h / 2))
+    _box(f"{root}/plate", (0.4, 0.03, 0.3), (0.0, 0.0, h + 0.15))
+    _bind_colour(root, (0.9, 0.9, 0.88))
+
+
+def _spawn_stepping_stone(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    _box(
+        f"{root}/stone",
+        (r.uniform(0.35, 0.6), r.uniform(0.35, 0.6), 0.05),
+        (0.0, 0.0, 0.025),
+    )
+    _bind_colour(root, (0.55, 0.55, 0.52))
+
+
+def _spawn_swing(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    span = r.uniform(1.6, 2.4)
+    for i, x in enumerate((-span / 2, span / 2)):
+        _box(f"{root}/leg_{i}", (0.08, 0.08, 2.0), (x, 0.0, 1.0))
+    _box(f"{root}/bar", (span, 0.08, 0.08), (0.0, 0.0, 2.0))
+    _box(f"{root}/seat", (0.45, 0.2, 0.05), (0.0, 0.0, 0.6))
+    _bind_colour(root, (0.6, 0.55, 0.2))
+
+
+def _spawn_thorn(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    for k in range(r.randint(3, 7)):
+        h = r.uniform(0.2, 0.5)
+        _cylinder(
+            f"{root}/spike_{k}",
+            0.03,
+            h,
+            (r.uniform(-0.25, 0.25), r.uniform(-0.25, 0.25), h / 2),
+        )
+    _bind_colour(root, (0.2, 0.25, 0.12))
+
+
+def _spawn_wheelbarrow(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, d = r.uniform(0.55, 0.75), r.uniform(0.7, 0.95)
+    _box(f"{root}/tray", (w, d, 0.25), (0.0, 0.0, 0.4))
+    _cylinder(f"{root}/wheel", 0.22, 0.1, (0.0, d * 0.45, 0.22))
+    _box(f"{root}/handle", (0.05, d * 0.7, 0.05), (0.0, -d * 0.6, 0.6))
+    _bind_colour(root, (0.35, 0.38, 0.4))
+
+
+def _spawn_wire(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    length = r.uniform(1.5, 4.0)
+    _box(f"{root}/cable", (length, 0.015, 0.015), (0.0, 0.0, 0.01))
+    _bind_colour(root, r.choice([(0.05, 0.05, 0.05), (0.7, 0.3, 0.05)]))
+
+
+def _spawn_bone(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    length = r.uniform(0.15, 0.3)
+    _box(f"{root}/shaft", (length, 0.03, 0.03), (0.0, 0.0, 0.02))
+    for i, x in enumerate((-length / 2, length / 2)):
+        _box(f"{root}/knob_{i}", (0.05, 0.05, 0.05), (x, 0.0, 0.025))
+    _bind_colour(root, (0.9, 0.88, 0.8))
+
+
+def _spawn_bucket(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    radius, height = r.uniform(0.12, 0.2), r.uniform(0.2, 0.35)
+    _cylinder(f"{root}/body", radius, height, (0.0, 0.0, height / 2))
+    _bind_colour(root, r.choice([(0.2, 0.4, 0.7), (0.75, 0.75, 0.72)]))
+
+
+def _spawn_child(root: str, r: random.Random) -> None:
+    """A child is a person: a rough humanoid stands in for the asset, never a labelled guess."""
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(0.8, 1.2)
+    _box(f"{root}/torso", (0.28, 0.18, h * 0.45), (0.0, 0.0, h * 0.55))
+    _cylinder(f"{root}/head", 0.11, 0.22, (0.0, 0.0, h * 0.86))
+    for i, x in enumerate((-0.1, 0.1)):
+        _box(f"{root}/leg_{i}", (0.1, 0.12, h * 0.32), (x, 0.0, h * 0.16))
+    _bind_colour(root, r.choice([(0.85, 0.2, 0.2), (0.2, 0.35, 0.75)]))
+
+
+def _spawn_ditch(root: str, r: random.Random) -> None:
+    """A trench reads as a dark strip between two banks.
+
+    Nothing may sit below z=0: ``randomise`` lifts each prim until its bounding-box minimum
+    reaches the ground, so a box at negative z would be rendered as a raised mound. The dark
+    floor plus two low banks is what the camera sees of a real ditch anyway.
+    """
+    UsdGeom.Xform.Define(stage, root)
+    length, width = r.uniform(2.0, 5.0), r.uniform(0.3, 0.6)
+    _box(f"{root}/floor", (length, width, 0.01), (0.0, 0.0, 0.005))
+    for side, y in (("near", width / 2 + 0.06), ("far", -width / 2 - 0.06)):
+        _box(f"{root}/bank_{side}", (length, 0.12, 0.09), (0.0, y, 0.045))
+    _bind_colour(root, (0.3, 0.25, 0.18))
+
+
+def _spawn_gate(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    w, h = r.uniform(0.9, 1.4), r.uniform(1.0, 1.4)
+    for i, x in enumerate((-w / 2, w / 2)):
+        _box(f"{root}/post_{i}", (0.09, 0.09, h), (x, 0.0, h / 2))
+    _box(f"{root}/rail_top", (w, 0.06, 0.08), (0.0, 0.0, h * 0.9))
+    _box(f"{root}/rail_mid", (w, 0.06, 0.08), (0.0, 0.0, h * 0.5))
+    _bind_colour(root, (0.45, 0.33, 0.2))
+
+
+def _spawn_gravel(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    for k in range(r.randint(6, 12)):
+        radius = r.uniform(0.02, 0.05)
+        _cylinder(
+            f"{root}/stone_{k}",
+            radius,
+            radius * 1.4,
+            (r.uniform(-0.4, 0.4), r.uniform(-0.4, 0.4), radius * 0.7),
+        )
+    _bind_colour(root, (0.5, 0.5, 0.47))
+
+
+def _spawn_hole(root: str, r: random.Random) -> None:
+    """A dark disc ringed by the spoil dug out of it.
+
+    Same constraint as the ditch: the pit itself cannot be modelled below ground, so the
+    darkness carries the depth and the spoil ring gives it a lit edge.
+    """
+    UsdGeom.Xform.Define(stage, root)
+    radius = r.uniform(0.15, 0.35)
+    _cylinder(f"{root}/mouth", radius, 0.01, (0.0, 0.0, 0.005))
+    for k in range(6):
+        angle = k * math.pi / 3
+        _cylinder(
+            f"{root}/spoil_{k}",
+            radius * 0.28,
+            0.07,
+            (
+                radius * 1.15 * math.cos(angle),
+                radius * 1.15 * math.sin(angle),
+                0.035,
+            ),
+        )
+    _bind_colour(root, (0.12, 0.1, 0.08))
+
+
+def _spawn_trampoline(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    radius = r.uniform(0.9, 1.6)
+    _cylinder(f"{root}/mat", radius, 0.08, (0.0, 0.0, 0.75))
+    for k in range(4):
+        angle = k * math.pi / 2
+        _box(
+            f"{root}/leg_{k}",
+            (0.06, 0.06, 0.75),
+            (radius * 0.8 * math.cos(angle), radius * 0.8 * math.sin(angle), 0.375),
+        )
+    _bind_colour(root, (0.15, 0.15, 0.18))
+
+
+def _spawn_umbrella(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    h = r.uniform(1.8, 2.4)
+    _cylinder(f"{root}/pole", 0.04, h, (0.0, 0.0, h / 2))
+    _cylinder(f"{root}/canopy", r.uniform(0.9, 1.4), 0.25, (0.0, 0.0, h))
+    _bind_colour(root, r.choice([(0.85, 0.8, 0.6), (0.2, 0.45, 0.3)]))
+
+
+def _spawn_glass(root: str, r: random.Random) -> None:
+    """Shards: flat, sharp, and exactly what a blade must not find."""
+    UsdGeom.Xform.Define(stage, root)
+    for k in range(r.randint(3, 8)):
+        _box(
+            f"{root}/shard_{k}",
+            (r.uniform(0.03, 0.1), r.uniform(0.03, 0.1), 0.012),
+            (r.uniform(-0.3, 0.3), r.uniform(-0.3, 0.3), 0.006),
+        )
+    _bind_colour(root, (0.75, 0.85, 0.8))
+
+
+def _spawn_hedge(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    length, width, height = r.uniform(1.5, 4.0), r.uniform(0.5, 1.0), r.uniform(0.8, 1.6)
+    _box(f"{root}/body", (length, width, height), (0.0, 0.0, height / 2))
+    _bind_colour(root, (0.12, 0.3, 0.12))
+
+
+def _spawn_stairs(root: str, r: random.Random) -> None:
+    UsdGeom.Xform.Define(stage, root)
+    steps = r.randint(3, 6)
+    rise, width, depth = 0.17, r.uniform(1.0, 1.6), 0.28
+    for k in range(steps):
+        _box(
+            f"{root}/step_{k}",
+            (width, depth, rise),
+            (0.0, k * depth, rise / 2 + k * rise),
+        )
+    _bind_colour(root, (0.5, 0.48, 0.45))
+
+
 PROCEDURAL = {
     "hose": _spawn_hose,
     "sprinkler_head": _spawn_sprinkler,
@@ -504,6 +937,44 @@ PROCEDURAL = {
     "mulch": _spawn_mulch,
     "water": _spawn_water,
     "dropoff": _spawn_dropoff,
+    # Appended with the trash/stump classes: no curated asset exists for either yet, and the
+    # dataset must contain every class or the gate reads a missing class as a low recall.
+    "trash": _spawn_trash,
+    "stump": _spawn_stump,
+    "glass": _spawn_glass,
+    "hedge": _spawn_hedge,
+    "stairs": _spawn_stairs,
+    "bone": _spawn_bone,
+    "bucket": _spawn_bucket,
+    "child": _spawn_child,
+    "ditch": _spawn_ditch,
+    "gate": _spawn_gate,
+    "gravel": _spawn_gravel,
+    "hole": _spawn_hole,
+    "trampoline": _spawn_trampoline,
+    "umbrella": _spawn_umbrella,
+    "ball": _spawn_ball,
+    "bicycle": _spawn_bicycle,
+    "bin": _spawn_bin,
+    "clothesline": _spawn_clothesline,
+    "compost": _spawn_compost,
+    "deck": _spawn_deck,
+    "droppings": _spawn_droppings,
+    "garden_light": _spawn_garden_light,
+    "greenhouse": _spawn_greenhouse,
+    "mailbox": _spawn_mailbox,
+    "mower": _spawn_mower,
+    "ornament": _spawn_ornament,
+    "pole": _spawn_pole,
+    "pool": _spawn_pool,
+    "post": _spawn_post,
+    "rope": _spawn_rope,
+    "sign": _spawn_sign,
+    "stepping_stone": _spawn_stepping_stone,
+    "swing": _spawn_swing,
+    "thorn": _spawn_thorn,
+    "wheelbarrow": _spawn_wheelbarrow,
+    "wire": _spawn_wire,
 }
 
 
@@ -539,11 +1010,16 @@ def randomise(frame_root: str) -> dict[str, int]:
 
     spawned: dict[str, int] = {}
     frame_assets.clear()
-    classes = sorted(set(asset_cfg) | set(PROCEDURAL))
-    for k in range(rng.randint(1, args.max_objects)):
-        name = rng.choice(classes)
-        dist = rng.uniform(0.8, 15.0)
-        bearing = math.radians(yaw + rng.uniform(-50, 50))
+    classes = select_classes(set(asset_cfg) | set(PROCEDURAL), args.classes)
+    dist_low, dist_high = distance_limits(args.min_distance, args.max_distance)
+    for k in range(1 if args.cover_all else rng.randint(1, args.max_objects)):
+        if args.cover_all:
+            name = classes[_COVER_CURSOR[0] % len(classes)]
+            _COVER_CURSOR[0] += 1
+        else:
+            name = rng.choice(classes)
+        dist = rng.uniform(dist_low, dist_high)
+        bearing = math.radians(yaw + rng.uniform(-args.max_bearing, args.max_bearing))
         path = f"{frame_root}/obj_{k:02d}"
         prim = UsdGeom.Xform.Define(stage, path).GetPrim()  # our transform, no asset ops
         # Classes with a generator use it for half their instances (all, without files).
@@ -614,6 +1090,27 @@ def bind_id(prim: Usd.Prim, iid: int) -> None:
         api.Bind(id_material(iid), UsdShade.Tokens.strongerThanDescendants, purpose)
 
 
+def dump_stage_materials() -> None:
+    """Print each prim that carries a material binding, with the binding's path.
+
+    The ID pass binds an emissive material per object; when a rejection names an id that was
+    never assigned, this is what says which prim still holds it.
+    """
+    print("--- stage materials ---", flush=True)
+    for prim in stage.Traverse():
+        api = UsdShade.MaterialBindingAPI(prim)
+        # both purposes: RTX prefers `full`, and bind_id() sets both, so a dump that reads only
+        # the default purpose can miss the binding that actually renders
+        for purpose, label in (
+            (UsdShade.Tokens.allPurpose, "all"),
+            (UsdShade.Tokens.full, "full"),
+        ):
+            bound, _rel = api.ComputeBoundMaterial(purpose)
+            if bound:
+                print(f"{str(prim.GetPath()):60s} -> {bound.GetPath()} [{label}]", flush=True)
+    print("--- end ---", flush=True)
+
+
 def id_pass(spawned: dict[str, int]) -> tuple[np.ndarray, dict[int, int]]:
     """Render the ID pass; return (raw RGB, assigned id -> class, -1 for ground).
 
@@ -622,13 +1119,22 @@ def id_pass(spawned: dict[str, int]) -> tuple[np.ndarray, dict[int, int]]:
     """
     assigned: dict[int, int] = {}
     for iid, (path, cls) in zip(idpass.OBJECT_IDS, spawned.items(), strict=False):
-        bind_id(stage.GetPrimAtPath(path), iid)
+        prim = stage.GetPrimAtPath(path)
+        if not prim.IsValid():
+            # bind_id on an invalid prim is a silent no-op: the object would then render with
+            # whatever material it inherited, and an unassigned id could be a real object. That
+            # is the one case the overlap rule must never be allowed to explain away.
+            raise SystemExit(f"spawned prim {path} is not valid; the ID pass cannot bind it")
+        bind_id(prim, iid)
         assigned[iid] = cls
     sky_i, sun_i = sky.GetIntensityAttr().Get(), sun.GetIntensityAttr().Get()
     sky.GetIntensityAttr().Set(0.0)
     sun.GetIntensityAttr().Set(0.0)
     bind_id(ground.GetPrim(), idpass.MAX_ID)
     assigned[idpass.MAX_ID] = -1  # ground: decoded, then dropped
+    if args.dump_stage:
+        print(f"spawned={sorted(spawned)} assigned={sorted(assigned)}", flush=True)
+        dump_stage_materials()
     apply(ID_SETTINGS)
     for _ in range(6):  # flush real-time RTX temporal history from the beauty pass
         rep.orchestrator.step(rt_subframes=1)
@@ -729,6 +1235,8 @@ json.dump(
         "asset_sources": asset_sources,
         "assets_sha256": hashlib.sha256(open(args.assets, "rb").read()).hexdigest(),
         "classes": NAMES,
+        "spawned_classes": select_classes(set(asset_cfg) | set(PROCEDURAL), args.classes),
+        "distance_m": list(distance_limits(args.min_distance, args.max_distance)),
         "instance_counts": counts,
         "rejected_frames": rejected,
         "rejected_exposure": rejected_exposure,

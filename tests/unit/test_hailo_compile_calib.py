@@ -1,4 +1,4 @@
-"""``scripts/hailo_compile.sh`` checks the calibration folder for what it relies on.
+"""``scripts/hailo_compile.sh``: the calibration folder it relies on, and the folder it works in.
 
 The zoo reads the first 1024 files of the folder in sorted order and nothing else; the script used
 to check only that there were at least 1024 files (audit review TOOL-04), so a folder whose first
@@ -173,6 +173,39 @@ def test_exactly_1024_files_need_no_warning(box, tmp_path):
 
     assert "calibration images: 1024" in done.stdout
     assert "WARN: the zoo calibrates" not in done.stderr and "FATAL: calibration" not in done.stderr
+
+
+def test_the_working_folder_can_be_moved_off_the_system_disk(box, tmp_path, monkeypatch):
+    """The optimizer cached 61 GB on the system disk and kept it 99 % busy (2026-12-22)."""
+    folder = tmp_path / "calib"
+    folder.mkdir()
+    for i in range(1024):
+        (folder / f"{i:06d}.jpg").write_bytes(b"x")
+    work = tmp_path / "raid" / TAG
+    work.mkdir(parents=True)
+    monkeypatch.setenv("HAILO_WORK", str(work.parent))
+
+    done = run_script(box, folder, "--dry-run")
+
+    assert done.returncode == 0, done.stderr
+    assert f"cd {work} && " in done.stdout and f"tee {work}/compile.log" in done.stdout
+    on_the_system_disk = work.stat().st_dev == Path("/").stat().st_dev
+    assert (f"{work} is on the system disk" in done.stderr) == on_the_system_disk
+
+
+def test_a_plain_run_stays_off_the_graphics_card(box, tmp_path):
+    """A plain run leaves the graphics card alone: the machine has other work (2026-12-22)."""
+    folder = tmp_path / "calib"
+    folder.mkdir()
+    for i in range(1024):
+        (folder / f"{i:06d}.jpg").write_bytes(b"x")
+
+    done = run_script(box, folder, "--dry-run")
+
+    assert done.returncode == 0, done.stderr
+    assert "CUDA_VISIBLE_DEVICES='' " in done.stdout
+    # and with the derived level 1 script: the zoo's own trains for days, on a card or not
+    assert "--model-script" in done.stdout
 
 
 def test_a_dry_run_reports_a_bad_folder_as_a_warning_and_still_exits_0(box, tmp_path):

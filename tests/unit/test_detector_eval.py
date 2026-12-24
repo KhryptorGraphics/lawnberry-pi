@@ -13,9 +13,11 @@ from workshop.detector_eval import (
     BASELINE_SCHEMAS,
     GATE_MIN_GT,
     MIN_IMAGES,
+    SHIFT_MIN_BOXES,
     BaselineError,
     DatasetError,
     baseline_status,
+    class_limits,
     count_ground_truth,
     evidence_problems,
     finite_number,
@@ -23,6 +25,7 @@ from workshop.detector_eval import (
     iou,
     load_baseline,
     load_yolo_labels,
+    logit_shift,
     match,
     merge,
     pair_labels,
@@ -118,7 +121,10 @@ def test_an_empty_label_file_is_an_image_without_objects(tmp_path):
         ("0 0.5 0.5 inf 0.1", "non-finite"),
         ("-1 0.5 0.5 0.1 0.1", "not a non-negative integer"),
         ("1.5 0.5 0.5 0.1 0.1", "not a non-negative integer"),
-        ("24 0.5 0.5 0.1 0.1", "class id 24 but the spec has 24 classes"),
+        (
+            f"{len(NAMES)} 0.5 0.5 0.1 0.1",
+            f"class id {len(NAMES)} but the spec has {len(NAMES)} classes",
+        ),
         ("0 0.5 0.5 0 0.1", "no area"),
         ("0 0.5 0.5 0.1 -0.1", "no area"),
     ],
@@ -463,6 +469,37 @@ def test_the_comparison_floats_tolerate_json_round_trips():
     assert _validate(_report(iou=0.5 + 1e-12, conf=0.25 - 1e-13))["person"]["gt"] == 40
 
 
+def _sigmoid(x: float) -> float:
+    return 1 / (1 + math.exp(-x))
+
+
+def test_logit_shift_finds_a_constant_shift_whatever_the_order_and_the_extra_boxes():
+    logits = [3 - i / 100 for i in range(400)]  # 3.00 down to -0.99
+    theirs = [_sigmoid(x) for x in logits]
+    ours = [_sigmoid(x - 0.8) for x in logits[:250]][::-1]  # the weakest fell under the threshold
+
+    assert logit_shift(ours, theirs) == pytest.approx(0.8)
+    assert logit_shift(theirs, ours) == pytest.approx(-0.8)
+    assert logit_shift(theirs, theirs) == 0
+
+
+def test_logit_shift_needs_enough_boxes_in_both_runs():
+    enough = [0.5] * SHIFT_MIN_BOXES
+    assert logit_shift(enough, enough) == 0
+    assert logit_shift(enough[1:], enough) is None
+    assert logit_shift(enough, []) is None
+
+
+def test_logit_shift_survives_a_confidence_that_was_rounded_to_one():
+    assert math.isfinite(logit_shift([0.5] * 200, [1.0] * 200))
+
+
+@pytest.mark.parametrize("bad", [None, {}, "0.5", [0.5, "0.4"], [0.5, float("nan")], [0.0], [1.5]])
+def test_a_baseline_with_unusable_confidences_is_refused(bad):
+    with pytest.raises(BaselineError, match="confidences"):
+        _validate(_report(confidences=bad))
+
+
 def test_baseline_status_applies_the_drop_and_lists_what_it_compared_and_skipped():
     per_class = summarize(
         merge(merge({}, match([], [(0, BOX)] * 40)), match([], [(1, BOX)] * 5)), NAMES
@@ -508,3 +545,25 @@ def test_a_prediction_at_exactly_the_iou_threshold_matches_and_one_hair_below_do
     assert match(pred, gt, 0.5)[0]["tp"] == 1, "the threshold itself is a match"
     assert match(pred, gt, 0.5000001)[0]["tp"] == 0
     assert match(pred, gt, 0.5000001)[0]["fp"] == 1 and match(pred, gt, 0.5000001)[0]["fn"] == 1
+
+
+def test_a_class_limit_is_the_highest_confidence_that_still_meets_the_gate_of_its_tier():
+    names = ("person", "toy", "shed", "dragon")
+    found = [round(0.90 - 0.01 * i, 2) for i in range(20)]  # 0.90 down to 0.71
+    hits = {
+        0: [(0.9, True)] * 100,
+        1: [(conf, True) for conf in found] + [(0.95, False), (0.50, False)],
+        2: [(0.9, True)] * 10,  # of 20 sheds
+        3: [(0.9, True)] * 20,
+    }
+    gt = {"person": 100, "toy": 20, "shed": 20, "dragon": 20}
+
+    rows = class_limits(hits, gt, names, dict.fromkeys(names, 0.05), min_gt=10)
+
+    toy = rows["toy"]  # tier 2: 17 of 20 are needed, so the 17th most confident box decides
+    assert toy["limit"] == pytest.approx(0.74, abs=1e-4) and toy["limit"] <= found[16]
+    assert (toy["recall"], toy["fp"]) == (0.85, 1)  # the false box at 0.95 is above it
+    assert rows["person"]["limit"] is None  # tier 1 is not decided on 100 boxes
+    assert str(GATE_MIN_GT) in rows["person"]["reason"]
+    assert rows["shed"]["limit"] is None and "not reached" in rows["shed"]["reason"]
+    assert rows["dragon"]["limit"] is None

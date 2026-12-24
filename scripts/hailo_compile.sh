@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# W5: compile a trained YOLO26s ONNX to a Hailo-8L HEF with DFC 3.34 + model zoo v2.19.1.
+# W5: compile a trained YOLO26 ONNX to a Hailo-8L HEF with DFC 3.34 + model zoo v2.19.1.
+# The size (yolo26s, yolo26m) is read from the ONNX and picks the zoo network and model script.
 # Runs on the workshop (x86_64); deploying to the Pi and on-device eval are separate
 # (scripts/eval_detector.py --backend hef, scripts/pi_detector_ctl.py).
 #
@@ -9,19 +10,29 @@
 #                  only the first 1024 files in sorted order); default SDG v1. Build a folder from
 #                  several datasets with `python -m workshop.make_calib`: its calib_manifest.json
 #                  is checked here (files on disk = manifest, every source in the first 1024)
-#     --gpu        CUDA_VISIBLE_DEVICES under PCI_BUS_ID order (0 P100, 1 3080 Ti, 2 V100);
-#                  "" compiles on CPU (much slower)
-#     --opt-level  override the zoo alls (optimization_level=4 + adaround, 116 adaround
-#                  blocks ~= days on one P100) with this level and no adaround; the
-#                  derived script is $WORK/yolo26s.alls and is recorded in the sidecar
+#     --gpu        CUDA_VISIBLE_DEVICES under PCI_BUS_ID order; default "" (CPU). Level 2 on a
+#                  graphics card brought no proven gain over level 1 (2026-12-23), and the
+#                  workshop's 3080 Ti dropped off the bus during such a run and the server went
+#                  down after it (docs/autonomy-toolchain-matrix.md, "Converting on a graphics
+#                  card")
+#     --opt-level  optimizer level without adaround, default 1 (yolo26m on the workshop's CPU:
+#                  4 h 35 min); "" keeps the zoo alls (optimization_level=4 + adaround, 116
+#                  adaround blocks ~= days on one P100). The derived script is
+#                  $WORK/<network>.alls and is recorded in the sidecar. Levels 2-4 train and need
+#                  a GPU to finish in reasonable time
 #     --hw-arch    DFC target architecture, default hailo8l: the Pi's module identifies as
 #                  HAILO8L (HM21LB1C2LAE); a hailo8 HEF does not load on it
 #
-# Inputs: $LB/data/models/yolo26s_<tag>/weights/best.onnx, exported end2end by
+# Inputs: $LB/data/models/yolo26s_<tag>/weights/best.onnx (the trainer's directory name, whatever
+# the size; ONNX=FILE overrides it), exported end2end by
 # `python -m workshop.export_detector onnx --tag <tag>` (the zoo yolo26 parser ends
 # at the six one2one head convs). Outputs:
-#   $LB/data/hailo/compiled/yolo26s_<tag>.hef  + .json sidecar (lawnberry-detector/1)
-#   $LB/data/hailo/work/<tag>/{compile.log,yolo26s.har,yolo26s.hef}
+#   $LB/data/hailo/compiled/<network>_<tag>.hef  + .json sidecar (lawnberry-detector/1)
+#   $LB/data/hailo/work/<tag>/{compile.log,<network>.har,<network>.hef}
+# DFC_ENV=DIR uses an installed compiler environment instead of $LB/env-dfc.
+# HAILO_WORK=DIR puts the working folder at DIR/<tag>. From level 1 up the optimizer caches layer
+# outputs in it (yolo26m: up to 74 GB) and keeps its disk busy for as long as it runs: use memory
+# (/dev/shm) where there is enough, or a disk that nothing else depends on.
 #
 # Zoo facts (v2.19.1): results land in the working dir (results_dir=./); --classes is
 # ignored for yolo26 (no on-chip NMS) and there is no performance alls for it.
@@ -29,8 +40,8 @@ set -euo pipefail
 
 TAG=""
 CALIB=""
-GPU="0"
-OPT_LEVEL=""
+GPU=""
+OPT_LEVEL="1"
 DRY=0
 HW_ARCH="hailo8l"
 while [[ $# -gt 0 ]]; do
@@ -54,14 +65,15 @@ WHEEL="$HOME/Downloads/hailo_dataflow_compiler-3.34.0-py3-none-linux_x86_64.whl"
 WHEEL_SHA256=f539ebb5997149ec68ca443a547196a03d28c624fbb072fdcd22a7d37fad9fb1
 ONNX="${ONNX:-$LB/data/models/yolo26s_$TAG/weights/best.onnx}"
 CALIB="${CALIB:-$LB/data/sdg/v1/images}"
-WORK="$LB/data/hailo/work/$TAG"
-OUT="$LB/data/hailo/compiled/yolo26s_$TAG.hef"
-SPEC="${OUT%.hef}.json"
+WORK="${HAILO_WORK:-$LB/data/hailo/work}/$TAG"
 ENV="${DFC_ENV:-$LB/env-dfc}"
 ZOO="$LB/hailo_model_zoo"
 CONDA="${CONDA:-$HOME/anaconda3/bin/conda}"
 ENV_MARK="$ENV/.lawnberry-dfc-$WHEEL_SHA256"
 MIN_CALIB=1024
+# The workshop tools need onnx: the workshop env, or the compiler's own where there is none.
+TOOLS_PY="$LB/env/bin/python"
+[[ -x $TOOLS_PY || ! -x $ENV/bin/python ]] || TOOLS_PY="$ENV/bin/python"
 
 warn() { echo "[compile] WARN: $*" >&2; }
 step() { echo "[compile] \$ $*"; }
@@ -81,10 +93,11 @@ need() {  # need <path> <what>
 }
 
 # --- 1. inputs -----------------------------------------------------------
-need "$WHEEL" "DFC 3.34.0 wheel from the Hailo developer zone"
+# The mark names the wheel an environment was installed from: only an install reads the wheel.
+[[ -f $ENV_MARK ]] || need "$WHEEL" "DFC 3.34.0 wheel from the Hailo developer zone"
 need "$ONNX" "end2end ONNX (python -m workshop.export_detector onnx --tag $TAG)"
 need "$CALIB" "calibration image directory"
-if [[ -f $WHEEL && $DRY -eq 0 ]]; then
+if [[ ! -f $ENV_MARK && -f $WHEEL && $DRY -eq 0 ]]; then
   echo "$WHEEL_SHA256  $WHEEL" | sha256sum -c --quiet - || fatal "DFC wheel sha256 mismatch"
 fi
 if [[ -d $CALIB ]]; then
@@ -112,10 +125,18 @@ if [[ -d $CALIB ]]; then
   fi
 fi
 
-# --- 2. ONNX end nodes ----------------------------------------------------
+# --- 2. ONNX end nodes and size -------------------------------------------
 if [[ -f $ONNX ]]; then
-  run bash -c "cd '$REPO' && '$LB/env/bin/python' -m workshop.export_detector check --onnx '$ONNX'"
+  run bash -c "cd '$REPO' && '$TOOLS_PY' -m workshop.export_detector check --onnx '$ONNX'"
 fi
+if ! NET="$(cd "$REPO" && "$TOOLS_PY" -m workshop.export_detector net --onnx "$ONNX" 2>&1)"; then
+  if [[ $DRY -eq 0 ]]; then fatal "cannot tell the network size: $NET"; fi
+  warn "cannot tell the network size, showing yolo26s: ${NET##*$'\n'}"
+  NET="yolo26s"
+fi
+echo "[compile] network: $NET"
+OUT="$LB/data/hailo/compiled/${NET}_$TAG.hef"
+SPEC="${OUT%.hef}.json"
 
 # --- 3. model zoo -----------------------------------------------------------
 if [[ ! -d $ZOO ]]; then
@@ -149,12 +170,15 @@ fi
 
 # --- 7. compile ---------------------------------------------------------------
 run mkdir -p "$WORK" "$(dirname "$OUT")"
+if [[ -d $WORK && $(stat -c %d "$WORK") == "$(stat -c %d /)" ]]; then
+  warn "$WORK is on the system disk: the optimizer caches tens of GB there and keeps it busy (HAILO_WORK=DIR moves it)"
+fi
 SCRIPT_ARGS=()
-ALLS_USED="zoo:cfg/alls/generic/yolo26s.alls"
+ALLS_USED="zoo:cfg/alls/generic/$NET.alls"
 if [[ -n $OPT_LEVEL ]]; then
-  ALLS="$WORK/yolo26s.alls"
-  ZOO_ALLS="$ZOO/hailo_model_zoo/cfg/alls/generic/yolo26s.alls"
-  need "$ZOO_ALLS" "zoo yolo26s model script"
+  ALLS="$WORK/$NET.alls"
+  ZOO_ALLS="$ZOO/hailo_model_zoo/cfg/alls/generic/$NET.alls"
+  need "$ZOO_ALLS" "zoo $NET model script"
   if [[ $DRY -eq 0 ]]; then
     grep -q 'optimization_level=4' "$ZOO_ALLS" || fatal "zoo alls has no optimization_level=4 to override"
     sed -e "s/optimization_level=4/optimization_level=$OPT_LEVEL/" \
@@ -164,16 +188,16 @@ if [[ -n $OPT_LEVEL ]]; then
   SCRIPT_ARGS=(--model-script "$ALLS")
   ALLS_USED="$ALLS"
 fi
-step "cd $WORK && $ENV/bin/hailomz compile yolo26s --ckpt $ONNX --hw-arch $HW_ARCH --calib-path $CALIB ${SCRIPT_ARGS[*]} | tee $WORK/compile.log"
+step "cd $WORK && $ENV/bin/hailomz compile $NET --ckpt $ONNX --hw-arch $HW_ARCH --calib-path $CALIB ${SCRIPT_ARGS[*]} | tee $WORK/compile.log"
 if [[ $DRY -eq 0 ]]; then
-  (cd "$WORK" && "$ENV/bin/hailomz" compile yolo26s \
+  (cd "$WORK" && "$ENV/bin/hailomz" compile "$NET" \
     --ckpt "$ONNX" --hw-arch "$HW_ARCH" --calib-path "$CALIB" "${SCRIPT_ARGS[@]}" 2>&1 | tee "$WORK/compile.log")
-  [[ -f $WORK/yolo26s.hef ]] || fatal "compile produced no $WORK/yolo26s.hef (see compile.log)"
+  [[ -f $WORK/$NET.hef ]] || fatal "compile produced no $WORK/$NET.hef (see compile.log)"
 fi
 
 # --- 8. HEF + sidecar spec ----------------------------------------------------
-run cp "$WORK/yolo26s.hef" "$OUT"
-run bash -c "cd '$REPO' && '$LB/env/bin/python' -m workshop.export_detector spec --names-from '$ONNX' --hef '$OUT' --tag '$TAG' --calib '$CALIB' --model-script '$ALLS_USED' --out '$SPEC'"
+run cp "$WORK/$NET.hef" "$OUT"
+run bash -c "cd '$REPO' && '$TOOLS_PY' -m workshop.export_detector spec --names-from '$ONNX' --hef '$OUT' --tag '$TAG' --calib '$CALIB' --model-script '$ALLS_USED' --out '$SPEC'"
 
 # --- 9. done ------------------------------------------------------------------
 if [[ $DRY -eq 0 ]]; then

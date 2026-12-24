@@ -16,6 +16,10 @@ from workshop.classes import NAMES
 
 WORKSHOP = Path(__file__).resolve().parents[2] / "workshop"
 
+# Classes learnt from real photos only. The owner rules out synthetic data (2026-12-13), and
+# ``limbs`` came with the real-data model, so no asset or generator supplies it.
+REAL_PHOTOS_ONLY = {"limbs"}
+
 
 def _procedural_keys() -> set[str]:
     tree = ast.parse((WORKSHOP / "isaac_sdg.py").read_text(encoding="utf-8"))
@@ -43,9 +47,13 @@ def _asset_keys() -> set[str]:
 
 def test_every_class_has_an_asset_or_a_generator():
     covered = _asset_keys() | _procedural_keys()
-    missing = sorted(set(NAMES) - covered)
+    missing = sorted(set(NAMES) - covered - REAL_PHOTOS_ONLY)
 
     assert not missing, f"classes with no SDG source (will never render): {missing}"
+
+
+def test_the_real_photo_classes_are_classes_without_a_synthetic_source():
+    assert REAL_PHOTOS_ONLY <= set(NAMES) - _asset_keys() - _procedural_keys()
 
 
 def test_generators_only_reference_real_classes():

@@ -50,6 +50,25 @@ it (``conf_overridden``); ``--gate`` refuses a ``--conf`` below the spec's, beca
 boxes the live detector would never report, unless ``--allow-conf-below-deployed`` says the lower
 operating point is deliberate, and then ``gate.conf_below_deployed`` is true and a warning is
 printed. A ``--conf`` above the spec's only makes the check stricter and is allowed.
+
+A converted model reports lower confidences than the float model it came from, so at the same
+fixed threshold it finds less even where it still sees as well. Run the float ONNX first and give
+its report as ``--baseline``: ``baseline.logit_shift`` is the difference, and the output says what
+to set in the sidecar. Set it, then run again: that run decides, for the decoder of this checkout.
+The camera service keeps the decoder it started with, so restart it after a code update.
+
+A sidecar may give classes their own confidence limit (``class_conf_thresholds``, schema
+``lawnberry-detector/3``); every class is then measured at its limit, and ``--conf`` replaces all
+of them. To find the limits, score on the chip at a low confidence with ``--class-limits``:
+
+    eval_detector.py --backend hef --model P --images DIR --labels DIR --out REPORT.json \
+        --conf 0.05 --class-limits LIMITS.json
+
+``LIMITS.json`` holds, per class, the highest limit at which recall still meets the gate of its
+tier, with the false positives there (and no limit where the class has fewer than ``--min-gt``
+ground-truth boxes, ``--gate-min-gt`` for tier 1, or does not reach the gate).
+``python -m workshop.export_detector class-limits --sidecar X.json --limits LIMITS.json`` puts
+them in the sidecar of the same HEF; then run the gate again, without ``--conf``.
 """
 
 from __future__ import annotations
@@ -63,11 +82,14 @@ import math
 import sys
 import time
 import traceback
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import numpy as np
 
 from backend.src.drivers.ai.yolo26 import (
+    SPEC_SCHEMA_CLASS_CONF,
+    SPEC_SCHEMA_OFFSET,
     DetectorSpec,
     Letterbox,
     decode_yolo26,
@@ -84,12 +106,14 @@ from workshop.detector_eval import (
     DatasetError,
     EvidenceError,
     baseline_status,
+    class_limits,
     count_ground_truth,
     evidence_problems,
     finite_number,
     gate_status,
     iou,
     load_baseline,
+    logit_shift,
     match,
     merge,
     pair_labels,
@@ -101,6 +125,8 @@ from workshop.detector_eval import (
 )
 
 IMG_EXTS = (".jpg", ".jpeg", ".png")
+# A smaller difference in confidence from the float model moves no threshold noticeably.
+SHIFT_NOTICE = 0.1
 EXIT_FAILED, EXIT_SETUP, EXIT_DATASET, EXIT_BASELINE = 1, 2, 3, 4
 
 
@@ -125,7 +151,26 @@ def _read_rgb(path: Path) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-class HefBackend:
+def _decode(outputs: dict[str, np.ndarray], spec: DetectorSpec, lb: Letterbox) -> list[dict]:
+    try:
+        return decode_yolo26(outputs, spec, lb)
+    except ValueError as exc:  # the head tensors do not fit the spec
+        raise SetupError(f"the model output does not fit the spec: {exc}") from exc
+
+
+class Backend:
+    async def predict(self, rgb: np.ndarray) -> tuple[list[dict], float]:
+        """The detections in one photo and the inference time in ms."""
+        raise NotImplementedError
+
+    async def predict_all(self, images: list[Path]) -> AsyncIterator[tuple]:
+        """(photo, height, width, detections, ms) for every photo, in order."""
+        for img in images:
+            rgb = _read_rgb(img)
+            yield img, *rgb.shape[:2], *await self.predict(rgb)
+
+
+class HefBackend(Backend):
     def __init__(self, model: Path, spec: DetectorSpec):
         self.model = model
         self.spec = spec
@@ -150,11 +195,15 @@ class HefBackend:
         t0 = time.perf_counter()
         result = await self.driver.infer(tensor)
         ms = (time.perf_counter() - t0) * 1000
-        return decode_yolo26(result.outputs, self.spec, lb), ms
+        return _decode(result.outputs, self.spec, lb), ms
 
 
-class HarBackend:
-    """DFC emulation of the quantized (or compiled) HAR; not the device."""
+class HarBackend(Backend):
+    """DFC emulation of the quantized (or compiled) HAR; not the device.
+
+    ``infer`` prepares the whole emulated network again on every call (yolo26m on a GPU: 100 to
+    230 s, against 0.1 s for a photo), so ``predict_all`` makes one call for all photos.
+    """
 
     CONTEXTS = {"quantized": "SDK_QUANTIZED", "bit-exact": "SDK_BIT_EXACT"}
 
@@ -182,15 +231,32 @@ class HarBackend:
 
     async def predict(self, rgb: np.ndarray) -> tuple[list[dict], float]:
         tensor, lb = letterbox(rgb, self.spec.input_size)
+        heads, ms = self._infer(tensor.astype(np.float32))
+        return _decode(heads, self.spec, lb), ms
+
+    async def predict_all(self, images: list[Path]) -> AsyncIterator[tuple]:
+        size = self.spec.input_size
+        batch = np.empty((len(images), size, size, 3), np.float32)
+        fits = []
+        for i, img in enumerate(images):
+            tensor, lb = letterbox(_read_rgb(img), size)
+            batch[i] = tensor[0]
+            fits.append(lb)
+        heads, ms = self._infer(batch)
+        for i, (img, lb) in enumerate(zip(images, fits, strict=True)):
+            one = {name: head[i : i + 1] for name, head in heads.items()}
+            yield img, lb.src_h, lb.src_w, _decode(one, self.spec, lb), ms
+
+    def _infer(self, batch: np.ndarray) -> tuple[dict[str, np.ndarray], float]:
+        """The output layers for a batch of letterboxed 0..255 photos, and the ms per photo."""
         t0 = time.perf_counter()
-        raw = self.runner.infer(self._ctx, tensor.astype(np.float32))
-        ms = (time.perf_counter() - t0) * 1000
+        raw = self.runner.infer(self._ctx, batch)
+        ms = (time.perf_counter() - t0) * 1000 / len(batch)
         items = raw.items() if isinstance(raw, dict) else enumerate(raw)
-        outputs = {f"out{k}": np.asarray(v) for k, v in items}
-        return decode_yolo26(outputs, self.spec, lb), ms
+        return {f"out{k}": np.asarray(v) for k, v in items}, ms
 
 
-class OnnxBackend:
+class OnnxBackend(Backend):
     def __init__(self, model: Path, spec: DetectorSpec):
         import onnxruntime as ort
 
@@ -216,8 +282,11 @@ class OnnxBackend:
 
     def _decode(self, rows: np.ndarray, lb: Letterbox) -> list[dict]:
         dets = []
+        names = self.spec.class_names
         for x1, y1, x2, y2, score, cls in rows.tolist():
-            if score < self.spec.conf_threshold:
+            c = int(cls)
+            limit = self.spec.class_conf_thresholds.get(names[c]) if 0 <= c < len(names) else None
+            if score < (self.spec.conf_threshold if limit is None else limit):
                 continue
             box = [
                 min(max((x1 - lb.pad_x) / lb.scale, 0.0), lb.src_w),
@@ -227,15 +296,14 @@ class OnnxBackend:
             ]
             if box[2] <= box[0] or box[3] <= box[1]:
                 continue
-            c = int(cls)
-            if not 0 <= c < len(self.spec.class_names):
+            if not 0 <= c < len(names):
                 raise SetupError(
                     f"the model predicts class id {c} but the spec has "
-                    f"{len(self.spec.class_names)} classes: wrong spec for this model"
+                    f"{len(names)} classes: wrong spec for this model"
                 )
             dets.append(
                 {
-                    "class": self.spec.class_names[c],
+                    "class": names[c],
                     "class_id": c,
                     "confidence": float(score),
                     "bbox": box,
@@ -256,25 +324,27 @@ def _load_spec(a) -> DetectorSpec:
 
 
 def _apply_conf(a, spec: DetectorSpec) -> DetectorSpec:
-    """Apply ``--conf`` to the spec, remembering the deployed threshold for the report.
+    """Apply ``--conf`` to the spec, remembering the deployed thresholds for the report.
 
-    The live detector runs at the spec's confidence. A gate measured at a LOWER one counts boxes
-    the live detector would never report (a person found at 0.30 passes at ``--conf 0.05`` and is
-    lost at the deployed 0.50), so ``--gate`` refuses it unless the operator says so explicitly.
-    A HIGHER ``--conf`` only makes the gate stricter and is allowed (and recorded).
+    The live detector runs at the spec's confidence, per class where the sidecar says so. A gate
+    measured at a LOWER one counts boxes the live detector would never report (a person found at
+    0.30 passes at ``--conf 0.05`` and is lost at the deployed 0.50), so ``--gate`` refuses it
+    unless the operator says so explicitly. A HIGHER ``--conf`` only makes the gate stricter and
+    is allowed (and recorded). ``--conf`` replaces every limit, the per-class ones too.
     """
-    deployed = spec.conf_threshold
-    a.deployed_conf = deployed
-    if a.conf is None or a.conf == deployed:
+    deployed, table = spec.conf_threshold, dict(spec.class_conf_thresholds)
+    a.deployed_conf, a.deployed_class_conf = deployed, table
+    if a.conf is None or (a.conf == deployed and not table):
         return spec
-    if a.conf < deployed and a.gate and not a.allow_conf_below_deployed:
+    highest = max([deployed, *table.values()])
+    if a.conf < highest and a.gate and not a.allow_conf_below_deployed:
         raise SetupError(
-            f"--conf {a.conf} is below the deployed confidence {deployed} of the spec: a gate "
+            f"--conf {a.conf} is below the deployed confidence {highest} of the spec: a gate "
             "measured there decides on boxes the live detector never reports. Gate at the "
             "deployed value, or add --allow-conf-below-deployed to record the lower operating "
             "point on purpose"
         )
-    return dataclasses.replace(spec, conf_threshold=a.conf)
+    return dataclasses.replace(spec, conf_threshold=a.conf, class_conf_thresholds={})
 
 
 def _backend(a, spec: DetectorSpec):
@@ -366,8 +436,10 @@ def _check_args(a) -> None:
             not (a.gate or a.baseline or a.labels or a.out),
             "--gate, --baseline, --labels and --out apply to --images; --predict only has --expect",
         )
+        need(not a.class_limits, "--class-limits applies to --images")
     else:
         need(not a.expect, "--expect applies to --predict; --images has --gate and --baseline")
+        need(a.class_limits != a.out, "--class-limits and --out are two files")
 
 
 def _list_images(directory: str) -> list[Path]:
@@ -384,7 +456,7 @@ def _gather_evidence(a, spec: DetectorSpec):
     """Everything the verdict rests on that does not need the model: images, labels, baseline.
 
     Raises ``DatasetError`` / ``BaselineError`` before any inference when it cannot support the
-    requested verdict. Returns ``(images, rows_by_image, gt_by_class, baseline_table)``.
+    requested verdict. Returns ``(images, rows_by_image, gt_by_class, baseline_report)``.
     """
     images = _list_images(a.images)
     pairs = pair_labels(images, a.labels)
@@ -402,18 +474,20 @@ def _gather_evidence(a, spec: DetectorSpec):
         )
         if problems:
             raise DatasetError(problems)
-    table = None
+    baseline = None
     if a.baseline:
-        table = validate_baseline(
-            load_baseline(a.baseline),
+        baseline = load_baseline(a.baseline)
+        validate_baseline(
+            baseline,
             class_names=spec.class_names,
             gt=gt,
             images=len(images),
             iou=a.iou,
             conf=spec.conf_threshold,
             min_gt=a.min_gt,
+            class_conf=spec.class_conf_thresholds,
         )
-    return images, rows, gt, table
+    return images, rows, gt, baseline
 
 
 def _kind(backend: str) -> str:
@@ -425,11 +499,22 @@ def _deployed_conf(a, spec: DetectorSpec) -> float:
     return getattr(a, "deployed_conf", spec.conf_threshold)
 
 
+def _below_deployed(a, spec: DetectorSpec) -> bool:
+    """Whether a class was measured below the limit the deployed detector has for it."""
+    deployed, table = _deployed_conf(a, spec), getattr(a, "deployed_class_conf", {})
+    if not table:
+        return spec.conf_threshold < deployed
+    return any(
+        spec.class_conf_thresholds.get(n, spec.conf_threshold) < table.get(n, deployed)
+        for n in spec.class_names
+    )
+
+
 def _context(a, spec: DetectorSpec) -> dict:
     """The report fields that say what was evaluated, shared by valid and invalid reports."""
     model = Path(a.model)
     deployed = _deployed_conf(a, spec)
-    return {
+    context = {
         "schema": REPORT_SCHEMA,
         "backend": a.backend,
         "kind": _kind(a.backend),
@@ -444,9 +529,17 @@ def _context(a, spec: DetectorSpec) -> dict:
         "conf": spec.conf_threshold,
         "spec_conf": deployed,
         "conf_overridden": spec.conf_threshold != deployed,
+        # what the decoder added to the class logits; the float ONNX is never corrected
+        "logit_offset": 0.0 if a.backend == "onnx" else spec.logit_offset,
         "iou": a.iou,
         "min_images": a.min_images,
     }
+    table = getattr(a, "deployed_class_conf", {})
+    if table:  # the per-class limits measured, and those the deployed detector runs at
+        context["class_conf_thresholds"] = dict(spec.class_conf_thresholds)
+        context["spec_class_conf_thresholds"] = table
+        context["conf_overridden"] |= context["class_conf_thresholds"] != table
+    return context
 
 
 def _invalid_report(a, spec: DetectorSpec, exc: EvidenceError) -> dict:
@@ -469,24 +562,19 @@ async def run_eval(a, spec: DetectorSpec) -> int:
     out = Path(a.out)
     report_deployed = _deployed_conf(a, spec)
     try:
-        images, rows, gt, table = _gather_evidence(a, spec)
+        images, rows, gt, baseline = _gather_evidence(a, spec)
     except EvidenceError as exc:
         _write_report(out, _invalid_report(a, spec, exc))
         raise
     total: dict = {}
     times = []
+    confidences: list[float] = []
+    hits: dict | None = {} if a.class_limits else None
     async with _backend(a, spec) as be:
-        for img in images:
-            rgb = _read_rgb(img)
-            h, w = rgb.shape[:2]
-            try:
-                dets, ms = await be.predict(rgb)
-            except ValueError as exc:  # decode_yolo26: the head tensors do not fit the spec
-                raise SetupError(
-                    f"{img.name}: the model output does not fit the spec: {exc}"
-                ) from exc
+        async for img, h, w, dets, ms in be.predict_all(images):
             times.append(ms)
-            merge(total, match(dets, to_pixels(rows[img], w, h), a.iou))
+            confidences.extend(d["confidence"] for d in dets)
+            merge(total, match(dets, to_pixels(rows[img], w, h), a.iou, hits))
     per_class = summarize(total, spec.class_names)
 
     gate = {"applied": False, "status": "not_applied", "failures": []}
@@ -501,11 +589,14 @@ async def run_eval(a, spec: DetectorSpec) -> int:
             "not_evaluated": verdict["not_evaluated"],
             # True only with --allow-conf-below-deployed: the gate rests on boxes the deployed
             # detector (confidence spec_conf) would not report
-            "conf_below_deployed": spec.conf_threshold < report_deployed,
+            "conf_below_deployed": _below_deployed(a, spec),
         }
     base = {"applied": False, "status": "not_applied", "failures": []}
     if a.baseline:
-        verdict = baseline_status(per_class, table, max_drop=a.max_recall_drop, min_gt=a.min_gt)
+        verdict = baseline_status(
+            per_class, baseline["per_class"], max_drop=a.max_recall_drop, min_gt=a.min_gt
+        )
+        shift = logit_shift(confidences, baseline.get("confidences", []))
         base = {
             "applied": True,
             "status": "failed" if verdict["failures"] else "passed",
@@ -515,6 +606,9 @@ async def run_eval(a, spec: DetectorSpec) -> int:
             "skipped": verdict["skipped"],
             "min_gt": a.min_gt,
             "max_recall_drop": a.max_recall_drop,
+            # how much less confident this run is than the baseline (None: too few boxes, or a
+            # baseline report from before the confidences were recorded)
+            "logit_shift": None if shift is None else round(shift, 3),
         }
     checks = [c["status"] for c in (gate, base) if c["applied"]]
     result = "not_applied" if not checks else "failed" if "failed" in checks else "passed"
@@ -528,6 +622,7 @@ async def run_eval(a, spec: DetectorSpec) -> int:
         "gate": gate,
         "baseline": base,
         "mean_infer_ms": round(sum(times) / len(times), 2),
+        "confidences": [round(c, 4) for c in sorted(confidences, reverse=True)],
     }
     _write_report(out, report)
 
@@ -566,7 +661,59 @@ async def run_eval(a, spec: DetectorSpec) -> int:
                 f"vs {f['baseline']:.3f} (drop {f['drop']:.3f})"
             )
         print(f"[eval] baseline {base['status'].upper()}")
+        shift = base["logit_shift"]
+        if a.backend != "onnx" and shift is not None and abs(shift) >= SHIFT_NOTICE:
+            table = getattr(a, "deployed_class_conf", {})
+            schema = SPEC_SCHEMA_CLASS_CONF if table else SPEC_SCHEMA_OFFSET
+            print(
+                f"[eval] this model is {'less' if shift > 0 else 'more'} confident than the "
+                f"baseline (logit shift {shift:+.2f}), which moves every fixed threshold: with a "
+                f'float baseline, {"keep" if table else "set"} "schema": "{schema}" and '
+                f'"logit_offset": {spec.logit_offset + shift:.2f} in the sidecar and run this again'
+            )
+    if a.class_limits:
+        _class_limits(a, spec, hits, gt, len(images))
     return EXIT_FAILED if result == "failed" else 0
+
+
+def _class_limits(a, spec: DetectorSpec, hits: dict, gt: dict, images: int) -> None:
+    """--class-limits: a confidence limit per class from this run (``detector_eval.class_limits``),
+    printed and written as the ``class_conf_thresholds`` a sidecar takes."""
+    scored_at = {
+        n: spec.class_conf_thresholds.get(n, spec.conf_threshold) for n in spec.class_names
+    }
+    rows = class_limits(
+        hits, gt, spec.class_names, scored_at, min_gt=a.min_gt, tier1_min_gt=a.gate_min_gt
+    )
+    limits = {n: r["limit"] for n, r in rows.items() if r["limit"] is not None}
+    context = _context(a, spec)
+    _write_report(
+        Path(a.class_limits),
+        {
+            "schema": "class-limits/1",
+            **{k: context[k] for k in ("backend", "kind", "model", "model_sha256")},
+            **{k: context[k] for k in ("logit_offset", "iou")},
+            "images": images,
+            "class_conf_thresholds": limits,
+            "classes": rows,
+        },
+    )
+    for name, row in rows.items():
+        if not row["gt"]:
+            continue
+        if row["limit"] is None:
+            print(f"[eval] limit {name:18} none: {row['reason']}")
+        else:
+            print(
+                f"[eval] limit {name:18} {row['limit']:.4f}: recall {row['recall']:.3f} "
+                f"(gate {row['gate']:.2f}), {row['fp']} false positives"
+            )
+    low = min(scored_at.values())
+    if low > 0.05:
+        print(f"[eval] no limit can be below {low:g}, the lowest scored: use --conf 0.05")
+    if a.backend == "onnx":
+        print("[eval] float confidences: the chip's are lower, take the limits from a hef run")
+    print(f"[eval] {len(limits)} class limits -> {a.class_limits}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -585,6 +732,11 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-conf-below-deployed",
         action="store_true",
         help="let --gate run at a --conf below the deployed one (recorded in the report)",
+    )
+    ap.add_argument(
+        "--class-limits",
+        metavar="LIMITS.json",
+        help="also find a confidence limit per class (see above) and write them here",
     )
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--predict", metavar="IMG")

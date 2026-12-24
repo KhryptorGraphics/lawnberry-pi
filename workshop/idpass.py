@@ -23,6 +23,8 @@ diagnostics.
 
 from __future__ import annotations
 
+import collections
+
 import numpy as np
 
 LEVEL = 85
@@ -128,6 +130,13 @@ def id_to_emissive(instance_id: int) -> tuple[float, float, float]:
 
 def decode(img: np.ndarray) -> np.ndarray:
     """HxWx3 uint8 ID-pass image -> HxW int32 instance ids (0 = background/unknown)."""
+    if img.size == 0:
+        # Measured on the WSL 5080 (2026-12-10): with no NVIDIA Vulkan device the readback is
+        # empty, and the arithmetic below then fails as a bare IndexError that names nothing.
+        raise IdPassError(
+            "the ID pass returned an empty image: the renderer produced no pixels. On a host "
+            "without a working Vulkan/RTX device the readback comes back empty"
+        )
     c = img[..., :3].astype(np.int32)
     q = np.clip((c + LEVEL // 2) // LEVEL, 0, LEVELS - 1)
     ok = (np.abs(c - q * LEVEL) <= TOLERANCE).all(axis=-1)
@@ -196,6 +205,23 @@ def exposure_problem(img: np.ndarray, black_below: float = 3.0, blown_above: flo
     return None
 
 
+def _touches(a: np.ndarray, b: np.ndarray) -> bool:
+    """True when the two masks share a 4-neighbour edge.
+
+    Two ids never occupy the same pixel, so "overlap" between them can only mean adjacency.
+    ``np.roll`` wraps at the frame edge, which errs toward reporting a touch - the safe
+    direction for a guard that decides whether a frame may be labelled.
+    """
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if np.any(np.roll(np.roll(a, dy, axis=0), dx, axis=1) & b):
+            return True
+    return False
+
+
+#: Large unassigned islands dropped as render artefacts, by id (diagnostic).
+DROPPED_STRAYS: collections.Counter[int] = collections.Counter()
+
+
 def boxes(
     ids: np.ndarray,
     assigned: dict[int, int],
@@ -212,23 +238,20 @@ def boxes(
     ~0.3% of pixels, largest stray component 65 px (median 43), e.g. id 21 =
     (85,85,85) between ids 1 = (0,0,85) and 63 = (255,255,255); identical with
     DLSS/AA off and after 12 flush steps. ``max_stray_pixels`` = 200 is ~3x the
-    observed max. Unassigned ids forming islands no larger than it are treated
-    as blend = background. A *large* unassigned island means the pass is
-    contaminated (a material leaked past the override) and the frame must not
-    be labelled: ``IdPassError``.
+    observed max, and islands no larger than it are blend = background.
+
+    A *large* unassigned island is judged by geometry, not by size alone. Every spawned prim is
+    bound to its id and its silhouette is contiguous with its own box, so an island that touches
+    no assigned box cannot be an object whose binding failed - it is the render artefact the
+    stage dump showed (no prim bound to that id, yet its exact palette colour rendered). Such an
+    island is dropped and recorded in :data:`DROPPED_STRAYS`. An island that *does* overlap an
+    assigned box is ambiguous: the frame is contaminated and raises ``IdPassError``.
     """
     ids = fold_doubled(ids, assigned)
     present = np.unique(ids)
-    big_stray = []
-    for iid in present:
-        iid = int(iid)
-        if iid == 0 or iid in assigned:
-            continue
-        if _largest_component(ids == iid) > max_stray_pixels:
-            big_stray.append(iid)
-    if big_stray:
-        raise IdPassError(f"decoded unassigned ids {big_stray[:8]}")
+
     out = []
+    spans = []  # (instance id, bbox) for the adjacency test; out carries the class index
     for iid in present:
         iid = int(iid)
         if iid == 0 or iid not in assigned:  # small strays = background
@@ -238,6 +261,37 @@ def boxes(
             continue
         x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
         out.append((assigned[iid], x0, y0, x1, y1, len(xs)))
+        spans.append((iid, x0, y0, x1, y1))
+
+    for iid in present:
+        iid = int(iid)
+        if iid == 0 or iid in assigned:
+            continue
+        ys, xs = np.nonzero(ids == iid)
+        if len(xs) <= max_stray_pixels:
+            continue
+        if not out:
+            # Nothing was assigned, so there is no geometry to judge against: an island here
+            # could be the frame's only object with a broken binding. Refuse to guess.
+            raise IdPassError(
+                f"unassigned island {iid} ({len(xs)} px) in a frame with no assigned objects"
+            )
+        sx0, sy0 = int(xs.min()), int(ys.min())
+        sx1, sy1 = int(xs.max()), int(ys.max())
+        island = ids == iid
+        for other, bx0, by0, bx1, by1 in spans:
+            # adjacent masks have *disjoint but touching* boxes, so a 1 px margin is kept
+            if sx1 + 1 < bx0 or sx0 - 1 > bx1 or sy1 + 1 < by0 or sy0 - 1 > by1:
+                continue  # more than one pixel apart: cannot touch
+            # Bounding boxes touching is not contamination: two ids never share a pixel, so the
+            # question is whether the island is *pixel-adjacent* to the object. A blend ghost
+            # that merely clips a box corner is not, and dropping it is safe.
+            if _touches(island, ids == other):
+                raise IdPassError(
+                    f"unassigned island {iid} ({len(xs)} px) is pixel-adjacent to an assigned "
+                    "object: the pass is contaminated and this frame must not be labelled"
+                )
+        DROPPED_STRAYS[iid] += 1
     return out
 
 

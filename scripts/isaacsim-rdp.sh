@@ -43,7 +43,22 @@ for d in kit cache nv docs; do
 done
 
 echo "[isaacsim-rdp] DISPLAY=$DISPLAY_RDP gpu=$GPU image=$IMAGE"
-exec docker run --rm --init --runtime=nvidia --gpus "\"device=$GPU\"" --network host \
+# GPU passthrough. `--runtime=nvidia` is the classic path; a host whose Docker runs in CDI
+# mode rejects it with "AMD CDI spec not found" even when the runtime is registered in
+# daemon.json (measured on the mail/workshop host, 2026-12-10), and there the CDI device
+# syntax is what actually reaches the GPU. ISAACSIM_GPU_ARGS overrides the whole choice.
+if [[ -n "${ISAACSIM_GPU_ARGS:-}" ]]; then
+  read -r -a GPU_ARGS <<< "$ISAACSIM_GPU_ARGS"
+elif [[ -e /var/run/cdi/nvidia.yaml || -e /etc/cdi/nvidia.yaml ]]; then
+  # CDI is checked first because it is the path measured to work: on the mail/workshop host
+  # (Docker 29.x, toolkit 1.20.2) `--runtime=nvidia --gpus device=N` fails with
+  # "AMD CDI spec not found" while `--device nvidia.com/gpu=N` reaches the GPU.
+  GPU_ARGS=(--device "nvidia.com/gpu=$GPU")
+else
+  GPU_ARGS=(--runtime=nvidia --gpus "\"device=$GPU\"")
+fi
+
+exec docker run --rm --init "${GPU_ARGS[@]}" --network host \
   -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y \
   -e DISPLAY="$DISPLAY_RDP" -e XAUTHORITY=/tmp/.Xauthority \
   -v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "$XAUTH_CONTAINER":/tmp/.Xauthority:ro \

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import enum
+import json
 import sys
 import types
 from contextlib import contextmanager
@@ -32,15 +33,17 @@ SPEC = ev.DetectorSpec(
 HOSE = NAMES.index("hose")
 
 
-def _heads(as_dict: bool):
-    """Six head tensors (NHWC): one 'hose' at stride-8 cell (gx=10, gy=20), l,t,r,b = 2,3,4,5."""
-    nc = len(NAMES)
+def _heads(as_dict: bool, cells=((20, 10),)):
+    """Six head tensors (NHWC): in photo i one 'hose' at stride-8 cell (gy, gx) = cells[i], with
+    l,t,r,b = 2,3,4,5."""
+    n, nc = len(cells), len(NAMES)
     out = {}
     for stride_cells in (80, 40, 20):
-        out[f"box{stride_cells}"] = np.zeros((1, stride_cells, stride_cells, 4), np.float32)
-        out[f"cls{stride_cells}"] = np.full((1, stride_cells, stride_cells, nc), -10.0, np.float32)
-    out["box80"][0, 20, 10] = (2.0, 3.0, 4.0, 5.0)
-    out["cls80"][0, 20, 10, HOSE] = 5.0
+        out[f"box{stride_cells}"] = np.zeros((n, stride_cells, stride_cells, 4), np.float32)
+        out[f"cls{stride_cells}"] = np.full((n, stride_cells, stride_cells, nc), -10.0, np.float32)
+    for i, (gy, gx) in enumerate(cells):
+        out["box80"][i, gy, gx] = (2.0, 3.0, 4.0, 5.0)
+        out["cls80"][i, gy, gx, HOSE] = 5.0
     return out if as_dict else list(out.values())
 
 
@@ -106,6 +109,33 @@ def test_har_backend_decodes_the_emulated_heads(monkeypatch, tmp_path, as_dict):
     assert dets[0]["bbox"] == pytest.approx([68.0, 140.0, 116.0, 204.0])
     assert dets[0]["confidence"] == pytest.approx(1 / (1 + np.exp(-5.0)), rel=1e-5)
     assert ms >= 0
+
+
+def test_all_photos_go_in_one_call_and_keep_their_own_boxes(monkeypatch, tmp_path):
+    # The real ``infer`` prepares the emulated network for minutes on every call: one call a photo
+    # would take days for the validation photos.
+    cells = {"a": (20, 10), "b": (50, 60), "c": (5, 33)}
+    calls = _fake_dfc(monkeypatch, _heads(False, cells.values()))
+    images, labels = tmp_path / "images", tmp_path / "labels"
+    images.mkdir()
+    labels.mkdir()
+    for name, (gy, gx) in cells.items():
+        (images / f"{name}.jpg").write_bytes(b"x")
+        cx, cy = (gx + 0.5 + 1) * 8 / 640, (gy + 0.5 + 1) * 8 / 640  # l,t,r,b = 2,3,4,5 cells
+        (labels / f"{name}.txt").write_text(f"{HOSE} {cx} {cy} {6 * 8 / 640} {8 * 8 / 640}\n")
+    (tmp_path / "m.har").write_bytes(b"har")
+    monkeypatch.setattr(ev, "_load_spec", lambda a: SPEC)
+    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((640, 640, 3), dtype=np.uint8))
+
+    rc = ev.main(
+        ["--backend", "har", "--model", str(tmp_path / "m.har"), "--spec", "s.json"]
+        + ["--images", str(images), "--labels", str(labels), "--out", str(tmp_path / "r.json")]
+    )
+
+    assert rc == 0
+    assert [c[3] for c in calls if c[0] == "infer"] == [(3, 640, 640, 3)]
+    hose = json.loads((tmp_path / "r.json").read_text())["per_class"]["hose"]
+    assert (hose["gt"], hose["tp"], hose["fp"], hose["fn"]) == (3, 3, 0, 0)
 
 
 def test_default_context_is_quantized(monkeypatch, tmp_path):
@@ -209,6 +239,32 @@ def test_onnx_backend_feeds_nchw_pixels_scaled_to_0_1(monkeypatch, tmp_path):
     np.testing.assert_allclose(x, image.transpose(2, 0, 1)[np.newaxis] / 255.0, rtol=1e-6)
 
 
+def test_onnx_boxes_are_kept_at_the_limit_of_their_own_class(monkeypatch, tmp_path):
+    class Session:
+        def __init__(self, path, providers):
+            pass
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="images")]
+
+        def run(self, outputs, feed):
+            rows = [[10, 10, 50, 50, 0.3, HOSE], [60, 60, 90, 90, 0.3, 0]]
+            return [np.array([rows], np.float32)]
+
+    fake = types.ModuleType("onnxruntime")
+    fake.InferenceSession = Session
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+    spec = dataclasses.replace(SPEC, conf_threshold=0.25, class_conf_thresholds={"hose": 0.5})
+
+    async def go():
+        async with ev.OnnxBackend(tmp_path / "m.onnx", spec) as be:
+            return await be.predict(_gradient_image())
+
+    dets, _ = asyncio.run(go())
+
+    assert [d["class"] for d in dets] == [NAMES[0]]  # the hose is under its own limit
+
+
 def test_onnx_output_with_a_class_id_the_spec_does_not_have_is_a_setup_error(monkeypatch, tmp_path):
     # A stale spec with fewer names than the model has classes: an IndexError traceback exits 1,
     # which a script reads as "the model failed the gate".
@@ -220,7 +276,9 @@ def test_onnx_output_with_a_class_id_the_spec_does_not_have_is_a_setup_error(mon
             return [types.SimpleNamespace(name="images")]
 
         def run(self, outputs, feed):
-            return [np.array([[[10, 10, 50, 50, 0.9, 30]]], np.float32)]  # class 30 of 24
+            return [
+                np.array([[[10, 10, 50, 50, 0.9, len(NAMES)]]], np.float32)
+            ]  # one past the last class
 
     fake = types.ModuleType("onnxruntime")
     fake.InferenceSession = Session
@@ -230,7 +288,9 @@ def test_onnx_output_with_a_class_id_the_spec_does_not_have_is_a_setup_error(mon
         async with ev.OnnxBackend(tmp_path / "m.onnx", SPEC) as be:
             await be.predict(_gradient_image())
 
-    with pytest.raises(ev.SetupError, match="class id 30 but the spec has 24 classes"):
+    with pytest.raises(
+        ev.SetupError, match=f"class id {len(NAMES)} but the spec has {len(NAMES)} classes"
+    ):
         asyncio.run(go())
 
 
