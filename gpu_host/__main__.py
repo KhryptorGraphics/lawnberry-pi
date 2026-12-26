@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 
@@ -44,15 +45,15 @@ def run(track: Track, name: str, wait_min: float, command: list[str]) -> int:
     def say(text: str) -> None:
         print(f"[gpu_host] {text}", file=sys.stderr, flush=True)
 
-    def start() -> int:
+    def start(**env: str) -> int:
         try:
-            return subprocess.call(command)
+            return subprocess.call(command, env=os.environ | env)
         except OSError as exc:
             say(f"cannot start {command[0]}: {exc.strerror}")
             return NOT_STARTED
 
     if how.needs_mib == 0:
-        return start()
+        return start(CUDA_VISIBLE_DEVICES="")  # nobody asked for the card, so it has none
     with lease(how.needs_mib, wait_s=wait_min * 60.0, say=say) as card:
         say(f"{name}: {card.free_mib} MiB free, {how.needs_mib} asked for")
         return start()

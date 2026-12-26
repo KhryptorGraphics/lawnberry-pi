@@ -32,7 +32,8 @@ python3 -m gpu_host run PART --wait 60 -- …  # a command, once the card has ro
 `install` runs as an ordinary user, takes the locked list of the machine (`gpu_host/requirements/`), and ends
 with a proof: every package is used once, a convolution on the card is compared with the processor's, and a
 small network must learn. It refuses while a program runs from that folder; after an interruption, run it again.
-`run` waits up to `--wait` minutes for the card, and says who has it.
+`run` waits up to `--wait` minutes for the card, and says who has it. A part that runs on the processors does not
+see the card.
 
 ## The parts
 
@@ -47,6 +48,7 @@ small network must learn. It refuses while a program runs from that folder; afte
 | `synthetic-pictures` | `gpu_host install isaac` | native Isaac Sim 6.2, 137 s a picture | container 6.2; not rendered yet |
 | `realistic-pictures` | `workshop/cosmos_augment.py` names what it needs | Cosmos-Transfer2.5, 70 GB | cannot run: 65 GB and bf16 |
 | `hailo-conversion` | `scripts/hailo_compile.sh` | cannot run: the compiler is x86-64 only | processors, 4 h 35 min |
+| `hailo-tuning` (level 2) | `scripts/hailo_compile.sh --gpu 0 --opt-level 2` | cannot run | card; no proven gain, not measured there |
 
 A finished model is a file: a detector trained on either machine is converted on the V100 server and goes to
 both mowers.

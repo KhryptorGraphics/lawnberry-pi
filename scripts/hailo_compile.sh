@@ -12,8 +12,9 @@
 #                  is checked here (files on disk = manifest, every source in the first 1024)
 #     --gpu        CUDA_VISIBLE_DEVICES under PCI_BUS_ID order; default "" (CPU). Level 2 on a
 #                  graphics card brought no proven gain over level 1 (2026-12-23;
-#                  docs/autonomy-toolchain-matrix.md, "Converting on a graphics card"). Start it
-#                  with `python3 -m gpu_host run`: the server's card is shared
+#                  docs/autonomy-toolchain-matrix.md, "Converting on a graphics card"). The
+#                  server's card is shared: start it as
+#                  python3 -m gpu_host run hailo-tuning -- scripts/hailo_compile.sh --gpu 0 ...
 #     --opt-level  optimizer level without adaround, default 1 (yolo26m on that server's CPU:
 #                  4 h 35 min); "" keeps the zoo alls (optimization_level=4 + adaround, 116
 #                  adaround blocks ~= days on one P100). The derived script is
@@ -57,6 +58,8 @@ done
 [[ -n $TAG ]] || { echo "usage: $0 --tag T [--calib DIR] [--gpu N] [--opt-level N] [--hw-arch A] [--dry-run]" >&2; exit 2; }
 [[ $HW_ARCH =~ ^hailo(8|8l|8r|10h|15h|15l)$ ]] || { echo "--hw-arch: unknown DFC architecture $HW_ARCH" >&2; exit 2; }
 [[ -z $OPT_LEVEL || $OPT_LEVEL =~ ^[0-4]$ ]] || { echo "--opt-level must be 0-4" >&2; exit 2; }
+# gpu_host hides the card from a part that has not asked for it.
+[[ -z $GPU || -n ${CUDA_VISIBLE_DEVICES-unset} ]] || { echo "--gpu $GPU: the card is not ours; start this as: python3 -m gpu_host run hailo-tuning -- $0 ..." >&2; exit 2; }
 
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 LB="${LB:-$HOME/nvme2/lawnberrypiserver}"

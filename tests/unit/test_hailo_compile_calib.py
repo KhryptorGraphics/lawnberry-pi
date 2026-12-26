@@ -208,6 +208,16 @@ def test_a_plain_run_stays_off_the_graphics_card(box, tmp_path):
     assert "--model-script" in done.stdout
 
 
+def test_the_card_is_refused_where_nobody_asked_for_it(box, tmp_path, monkeypatch):
+    """``gpu_host run hailo-conversion`` takes no lease on the card and hides it."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+
+    done = run_script(box, tmp_path, "--dry-run", "--gpu", "0")
+
+    assert done.returncode == 2
+    assert "gpu_host run hailo-tuning" in done.stderr
+
+
 def test_a_dry_run_reports_a_bad_folder_as_a_warning_and_still_exits_0(box, tmp_path):
     folder = _legacy_folder(tmp_path / "calib", 600)
 

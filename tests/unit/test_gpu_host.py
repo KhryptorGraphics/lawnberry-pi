@@ -191,6 +191,17 @@ def test_the_command_gets_its_own_options_and_its_status_comes_back(capfd):
     assert (status, capfd.readouterr().out) == (7, "--wait 9 -- x\n")
 
 
+def test_a_part_for_the_processors_does_not_see_the_card(capfd, monkeypatch):
+    """No lease was taken for it: on the V100 server it could push a language model out."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+
+    command.main(
+        ["--track", "v100", "run", "scoring", "--", "sh", "-c", "echo [$CUDA_VISIBLE_DEVICES]"]
+    )
+
+    assert capfd.readouterr().out == "[]\n"
+
+
 def test_an_environment_that_is_not_installed_is_named(capfd):
     status = command.main(["--track", "v100", "run", "scoring", "--", "/none/bin/python"])
 

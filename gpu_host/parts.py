@@ -113,7 +113,15 @@ PARTS = (
         environment="scripts/hailo_compile.sh",
         files=("scripts/hailo_compile.sh",),
         thor=How(None, "Hailo's compiler exists for x86-64 only: run it on the V100 server."),
-        v100=How(0, "on the processors (ruling R33); --gpu 0 uses the card, without a proven gain"),
+        v100=How(0, "ruling R33"),
+    ),
+    Part(
+        name="hailo-tuning",
+        what="the same with extra training on the card (--gpu 0 --opt-level 2)",
+        environment="scripts/hailo_compile.sh",
+        files=("scripts/hailo_compile.sh",),
+        thor=How(None, "Hailo's compiler exists for x86-64 only: run it on the V100 server."),
+        v100=How(11_000, "no proven gain over the conversion on the processors"),
     ),
 )
 
