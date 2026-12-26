@@ -12,7 +12,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import devices, system
+from . import devices, sitefile, system
 from .apjobs import ApService
 from .auth import MAX_PASSWORD_LENGTH, LoginThrottle, PasswordStore, SessionTable
 from .errors import PanelError
@@ -84,10 +84,12 @@ class App:
         self.static = _static_files()
         self._runner = runner
         self._rtk_backend = rtk_backend
-        self.prober = devices.Prober(runner)
+        site = sitefile.read_site()                   # this property's values; a change needs a restart
+        self.expected_uplink = system.expected_uplink(site)
+        self.prober = devices.Prober(runner, table=devices.machine_table(site))
         self.halow = HalowMonitor(runner, config_path=os.path.join(state_dir, "ap", f"{HALOW_IFACE}.json"),
                                   names=self.prober.names)
-        self.services = Services(runner, notes=self._service_notes)
+        self.services = Services(runner, notes=self._service_notes, wifi=site.get("LAN_SSID", ""))
         self._profile_cache: tuple[float, dict | None] | None = None
         nm = self.nm
         self.routes = {
@@ -173,7 +175,7 @@ class App:
         now = time.monotonic()
         if self._profile_cache is None or now - self._profile_cache[0] > 30:
             try:
-                profiles = self.nm.interface(system.UPLINK["device"])["profiles"]
+                profiles = self.nm.interface(system.UPLINK_DEVICE)["profiles"]
                 profile = next((p for p in profiles if p["active"]), None)
             except PanelError:
                 profile = None
@@ -183,10 +185,11 @@ class App:
     def _uplink(self, status: dict, gateway_probe: dict | None) -> dict:
         if "devices" not in status:
             raise RuntimeError(status.get("error", "no network status"))
-        name = system.UPLINK["device"]
+        name = system.UPLINK_DEVICE
         device = next((d for d in status["devices"] if d["name"] == name), None)
         link = system.parse_iw_link(self._runner(["iw", "dev", name, "link"], timeout=5).stdout) if device else {}
-        return system.uplink(device, status["routes"], self._uplink_profile() if device else None, link, gateway_probe)
+        return system.uplink(device, status["routes"], self._uplink_profile() if device else None, link, gateway_probe,
+                             self.expected_uplink)
 
     def _halow_summary(self) -> dict:
         data = self.halow.status()
@@ -202,7 +205,7 @@ class App:
             return {"error": reason, "badge": {"kind": "error", "label": "unavailable", "reason": reason}}
         workflow, live, service = data["workflow"], data["live"], data["service"]
         receiving = bool(live.get("connected")) and live.get("data_age_s") is not None and live["data_age_s"] < 5
-        names = {address: m["name"] for m in devices.MACHINES for address in m["lan"]} | self.prober.names()
+        names = {address: m["name"] for m in self.prober.table for address in m["lan"]} | self.prober.names()
         rovers = [{"remote": c["remote"], "output": c["output"], "name": names.get(c["remote"].rsplit(":", 1)[0], "")}
                   for c in data["clients"] if not c["local"]]
         stage = workflow["stage"]
@@ -248,10 +251,10 @@ class App:
 
     def _overview(self) -> dict:
         status = self._guard("the network status", self.nm.status)
-        uplink = next((d for d in status.get("devices", []) if d["name"] == system.UPLINK["device"]), None)
+        uplink = next((d for d in status.get("devices", []) if d["name"] == system.UPLINK_DEVICE), None)
         gateway = uplink["ipv4"]["gateway"] if uplink else ""
         stations = self.prober.stations()
-        targets = devices.targets(self.hostname, stations)
+        targets = devices.targets(self.hostname, stations, self.prober.table)
         if gateway:
             targets.append({"key": "gateway", "address": gateway, "via": None})
         probe = self.prober.results(targets)
@@ -261,7 +264,7 @@ class App:
                 status, probe["results"].get("gateway", {"pending": True}) if gateway else None)),
             "halow": self._guard("the HaLow access point", self._halow_summary),
             "rtk": self._guard("the base station", self._rtk_summary),
-            "devices": devices.cards(self.hostname, probe, stations),
+            "devices": devices.cards(self.hostname, probe, stations, self.prober.table),
         }
 
     def _service_notes(self) -> dict:

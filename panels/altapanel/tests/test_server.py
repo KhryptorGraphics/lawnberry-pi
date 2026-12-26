@@ -7,7 +7,9 @@ import shutil
 import stat
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 
 from fakes import I2CDETECT_MPU, FakeClock, FakeI2c, FakeRunner, FakeSenseHatBus
 from altapanel.auth import PasswordStore
@@ -15,6 +17,7 @@ from altapanel.devices import Devices
 from altapanel.halow import Halow
 from altapanel.imu import Imu
 from altapanel.network import Network
+from altapanel.runner import CommandResult
 from alta_imu.sampler import SenseHat
 from altapanel.server import create_server
 from altapanel.services import Services
@@ -29,6 +32,7 @@ class ServerCase(unittest.TestCase):
     command runner, a fake I2C bus and HaLow files in a temporary directory."""
 
     host = "127.0.0.1"
+    runner_class = FakeRunner
 
     @classmethod
     def setUpClass(cls):
@@ -47,7 +51,7 @@ class ServerCase(unittest.TestCase):
         os.makedirs(os.path.join(self.sys_root, "bus/i2c/devices/i2c-1"))
         with open(os.path.join(self.sys_root, "bus/i2c/devices/i2c-1/name"), "w") as handle:
             handle.write("ffd1c000.i2c\n")
-        self.runner = FakeRunner(apply_command=self.paths["apply"])
+        self.runner = self.runner_class(apply_command=self.paths["apply"])
         self.runner.WPA_CLI = self.paths["wpa_cli"]
         self.runner.i2c = {1: I2CDETECT_MPU}
         services = Services(self.runner)
@@ -300,6 +304,49 @@ class RequestCheckTest(ServerCase):
         self.assertEqual(self.get("/api/services/log?unit=../../etc/shadow")[0], 400)
         self.assertEqual(self.get("/api/services/log")[0], 400)
         self.assertEqual(self.runner.mutations(), [])
+
+
+class AnotherProperty(FakeRunner):
+    """The same kit at a second property: its house network and its USB Wi-Fi."""
+
+    def __call__(self, argv, input=None, timeout=30):
+        result = super().__call__(argv, input, timeout)
+        out = result.stdout.replace("192.168.1.", "192.168.0.").replace("wlx3c330000831e", "wlx00c0ca000001")
+        return CommandResult(result.returncode, out, result.stderr)
+
+
+class AnotherPropertyTest(ServerCase):
+    runner_class = AnotherProperty
+
+    def setUp(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as site:
+            site.write('PI_ADDRESS=192.168.0.60\nALTA_ADDRESS=192.168.0.63\n'
+                       'PI_ACCESS_POINT="Porch AP,192.168.0.36,porch-halow"\n'
+                       'ALTA_ACCESS_POINT="Shed AP,192.168.0.16,shed-halow"\n')
+        self.addCleanup(os.unlink, site.name)
+        patcher = mock.patch.dict(os.environ, {"LAWNBERRY_SITE_FILE": site.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+        self.runner.halow_addresses = ["192.168.0.94/24"]
+        self.login()
+
+    def test_no_answer_or_page_names_the_first_property(self):
+        deadline = time.monotonic() + 5
+        while self.get("/api/devices")[1]["measuring"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        devices = self.get("/api/devices")[1]
+        self.assertEqual(devices["lan_interface"], "wlx00c0ca000001")
+        self.assertEqual([m["label"] for m in devices["machines"]], ["Shed AP", "Raspberry Pi 5",
+                                                                     "Libre Computer Alta"])
+        self.assertEqual(devices["machines"][2]["halow"], "192.168.0.94")
+        for route in (*GET_ROUTES, "/", "/static/app.js"):
+            status, body, _ = self.get(route)
+            self.assertEqual(status, 200, route)
+            text = body if isinstance(body, str) else json.dumps(body)
+            for first in ("192.168.1.", "Pi Zero", "pizero", "Orange Pi", "orangepi", "wlx3c330000831e"):
+                with self.subTest(route=route, first=first):
+                    self.assertNotIn(first, text)
 
 
 class ReadApiTest(ServerCase):

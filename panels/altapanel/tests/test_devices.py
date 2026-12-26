@@ -1,4 +1,6 @@
+import contextlib
 import http.server
+import io
 import json
 import os
 import socket
@@ -6,19 +8,22 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from fakes import FakeClock, FakeRunner
 from altapanel.devices import (
-    MACHINES,
     Devices,
     halow_down_reason,
     lan_interface,
-    load_machines,
+    machine_table,
     parse_ping,
     reported_halow_addresses,
 )
 from altapanel.network import Network
 from altapanel.runner import CommandResult
+from altapanel.sitefile import read_site
+
+HOUSE = ["192.168.1.16", "192.168.1.60"]       # LAN addresses of property A's machines
 
 
 class FakeNetwork:
@@ -109,10 +114,36 @@ class DevicesTest(unittest.TestCase):
             self.assertIn("no LAN interface up", machine["lan_probe"]["error"])
         self.assertTrue(result["machines"][1]["halow_probe"]["ok"])
 
-    def test_lan_interface_choice(self):
-        self.assertEqual(lan_interface([iface("wlx3c330000831e"), iface("eth0")]), "wlx3c330000831e")
-        self.assertEqual(lan_interface([iface("eth0", ipv4=())]), "")             # up but no address
-        self.assertEqual(lan_interface([iface("halow0")]), "")
+    def test_the_real_alta_uses_its_dongle(self):
+        alta = [iface("eth0", ipv4=("10.73.56.2/30",)), iface("wlx3c330000831e", ipv4=("192.168.1.63/24",)),
+                iface("halow0", ipv4=("192.168.1.94/24",))]
+        self.assertEqual(lan_interface(alta, HOUSE), "wlx3c330000831e")
+
+    def test_the_lan_interface_is_never_halow0_the_cable_or_another_network(self):
+        for interfaces in ([iface("eth0", ipv4=("192.168.1.80/24",)), iface("halow0")],   # eth0 is the cable port
+                           [iface("enx0", ipv4=("10.73.56.2/30",))],                       # so is that subnet
+                           [iface("wlx0", ipv4=("10.0.0.7/24",))],                         # a phone's hotspot
+                           [iface("wlx0", state="down", ipv4=("192.168.1.63/24",))],
+                           [iface("wlx0", ipv4=())]):
+            with self.subTest(interfaces=interfaces):
+                self.assertEqual(lan_interface(interfaces, HOUSE), "")
+
+    def test_the_wifi_wins_over_a_wired_adapter_on_the_same_network(self):
+        wired = {**iface("enx0", ipv4=("192.168.1.70/24",)), "kind": "ethernet"}
+        wifi = {**iface("wlx0", ipv4=("192.168.1.63/24",)), "kind": "wifi"}
+        self.assertEqual(lan_interface([wired, wifi], HOUSE), "wlx0")
+        self.assertEqual(lan_interface([wired], HOUSE), "enx0")
+
+    def test_this_altas_halow_address_is_what_halow0_holds_now(self):
+        halow = iface("halow0", ipv4=("192.168.1.94/24",))
+        devices = Devices(FakeRunner(), FakeNetwork([iface("wlx3c330000831e", ipv4=("192.168.1.63/24",)), halow]),
+                          ask=pi_says())
+        def shown():
+            return next(m for m in devices.measure()["machines"] if m.get("self"))["halow"]
+
+        self.assertEqual(shown(), "192.168.1.94")
+        halow["ipv4"] = []                                        # the lease is gone: nothing old is shown
+        self.assertEqual(shown(), "")
 
     def test_halow_down_is_reported_without_pinging(self):
         for interfaces, reason in (([], "halow0 does not exist"),
@@ -155,44 +186,51 @@ class DevicesTest(unittest.TestCase):
         self.assertGreater(len(runner.pings), count)
 
 
-class MachinesFileTest(unittest.TestCase):
-    """The addresses live in one optional file: a DHCP lease is not a constant."""
+class SiteFileTest(unittest.TestCase):
+    """This property's addresses and names come from the site file."""
 
     def _file(self, body):
-        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        handle = tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8")
         with handle:
             handle.write(body)
         self.addCleanup(os.unlink, handle.name)
         return handle.name
 
-    def test_overrides_an_address_and_keeps_everything_else(self):
-        path = self._file(json.dumps({"pizero": {"halow": "192.168.1.17"}}))
-        machines = load_machines(path)
-        zero = next(m for m in machines if m["name"] == "pizero")
-        self.assertEqual(zero["halow"], "192.168.1.17")
-        self.assertEqual(zero["lan"], "192.168.1.16")
-        self.assertEqual(zero["label"], "Pi Zero 2 W")            # only the addresses are a file's business
-        self.assertEqual([m["name"] for m in machines], [m["name"] for m in MACHINES])
+    def test_without_a_file_the_cards_are_the_first_propertys(self):
+        cards = Devices(FakeRunner(), FakeNetwork([])).state()["machines"]
+        self.assertEqual([(m["name"], m["label"], m["lan"], m["panel"]) for m in cards], [
+            ("pizero", "Pi Zero 2 W", "192.168.1.16", "http://192.168.1.16:1337/"),
+            ("pi5", "Raspberry Pi 5", "192.168.1.60", "http://192.168.1.60:1337/"),
+            ("ubuntu-22", "Libre Computer Alta", "192.168.1.63", "http://192.168.1.63:1337/"),
+        ])
 
-    def test_unknown_names_and_values_are_ignored(self):
-        path = self._file(json.dumps({"pi9": {"lan": "10.0.0.1"}, "pi5": {"lan": 7, "label": "x"}}))
-        self.assertEqual(load_machines(path), MACHINES)
-
-    def test_a_missing_or_broken_file_falls_back_to_the_builtins(self):
-        for path in ("/nonexistent/devices.json", self._file("{not json"), self._file("[]")):
-            with self.subTest(path=path):
-                self.assertEqual(load_machines(path), MACHINES)
-
-    def test_measure_pings_the_address_from_the_file(self):
-        path = self._file(json.dumps({"pi5": {"lan": "192.168.1.61", "halow": "192.168.1.185"}}))
+    def test_another_propertys_file_gives_the_addresses_names_and_links(self):
+        path = self._file('# the second property\nPI_ADDRESS=192.168.0.60      # the mower\n'
+                          'ALTA_ADDRESS = "192.168.0.63"\nALTA_ACCESS_POINT="Shed AP,192.168.0.16,shed-halow" # RTK\n')
         runner = FakeRunner()
-        devices = Devices(runner, FakeNetwork([iface("wlx3c330000831e", ipv4=("192.168.1.63/24",)),
-                                               iface("halow0")]), devices_file=path, ask=pi_says("192.168.1.245"))
-        devices.measure()
-        pinged = [p[-1] for p in runner.pings]
-        self.assertIn("192.168.1.61", pinged)
-        self.assertIn("192.168.1.245", pinged)
-        self.assertNotIn("192.168.1.185", pinged)                 # the Pi's own word, not a lease in a file
+        network = FakeNetwork([iface("eth0", ipv4=("10.73.56.2/30",)),
+                               iface("wlx00c0ca000001", ipv4=("192.168.0.63/24",)),
+                               iface("halow0", ipv4=("192.168.0.94/24",))])
+        with mock.patch.dict(os.environ, {"LAWNBERRY_SITE_FILE": path}):
+            devices = Devices(runner, network, ask=pi_says("192.168.0.245"))
+        result = devices.measure()
+        lan = {p[-1]: p[p.index("-I") + 1] for p in runner.pings if "halow0" not in p}
+        self.assertEqual(lan, {"192.168.0.16": "wlx00c0ca000001", "192.168.0.60": "wlx00c0ca000001"})
+        ap, pi5, alta = result["machines"]
+        self.assertEqual((ap["label"], ap["panel"]), ("Shed AP", "http://192.168.0.16:1337/"))
+        self.assertEqual((pi5["panel"], alta["panel"], alta["halow"]),
+                         ("http://192.168.0.60:1337/", "http://192.168.0.63:1337/", "192.168.0.94"))
+        self.assertNotIn("192.168.1.", json.dumps(result))
+
+    def test_what_cannot_be_used_is_logged_and_the_rest_applies(self):
+        path = self._file('PI_ADDRESS=192.168.0.60\nALTA_ADDRESS="192.168.0.63\nnonsense\n'
+                          'ALTA_ACCESS_POINT=Shed AP,192.168.0.16\n')
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            table = machine_table(read_site(path))
+        self.assertEqual([m["lan"] for m in table], ["192.168.1.16", "192.168.0.60", "192.168.1.63"])
+        for said in ("line 2", "line 3", "ALTA_ACCESS_POINT"):
+            self.assertIn(said, log.getvalue())
 
 
 class ReportedAddressTest(unittest.TestCase):

@@ -475,7 +475,7 @@ def missing(camera: CameraConfig, outline: MowerOutline) -> list[str]:
         )
     if not outline.measured:
         out.append(
-            "the antenna's place: antenna_ahead_m and antenna_right_m in config/limits.yaml "
+            "the antenna's place: antenna_ahead_m and antenna_right_m in config/limits.local.yaml "
             "(docs/coverage-and-fence.md)"
         )
     return out

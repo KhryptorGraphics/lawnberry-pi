@@ -42,7 +42,7 @@
           </thead>
           <tbody>
             <tr v-for="model in inventory.models" :key="model.host" :data-testid="`ops-model-${model.host}`">
-              <td>{{ model.host }}</td>
+              <td>{{ model.host === 'thor' ? gpuName : model.host }}</td>
               <td>{{ model.model ?? 'not reported' }}</td>
               <td>{{ model.classes ?? 'not reported' }}</td>
               <td class="mono">{{ shortSha(model.sha256) }}</td>
@@ -176,7 +176,7 @@
           {{ calibration.detail }}
         </p>
         <p class="t-small t-muted">
-          The calibration is run on the Thor with <code>scripts/stereo_calibrate.py</code>; the mount
+          The calibration is run on the {{ gpuName }} with <code>scripts/stereo_calibrate.py</code>; the mount
           is measured on the mower with <code>scripts/stereo_geometry.py</code>.
         </p>
         <button type="button"
@@ -250,6 +250,7 @@ import {
 import type { OpsCalibrationCheck, OpsInventory, RecordingSession } from '@/types/ops'
 import { describeApiFailure, failureText } from '@/utils/apiError'
 import type { Tone } from '@/utils/controllerView'
+import { gpuHostName } from '@/utils/gpuHost'
 
 const inventory = ref<OpsInventory | null>(null)
 const error = ref<string | null>(null)
@@ -269,6 +270,7 @@ const backingUp = ref(false)
 const backupMessage = ref<string | null>(null)
 const backupOk = ref(false)
 
+const gpuName = computed(() => gpuHostName(inventory.value))
 const calibration = computed(() => inventory.value?.calibration ?? {
   path: '', present: false, rms: null, baseline_m: null, created_at: null, mount: null, detail: null,
 })

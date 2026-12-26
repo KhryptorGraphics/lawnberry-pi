@@ -174,6 +174,13 @@ describe('DashboardView unit preferences', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="dashboard-hold"]').exists()).toBe(false)
 
+    // A plan from the GPU machine is named as this property names that machine.
+    send({ ...progress, obstacle_hold: { ...hold, run: 'thor_plan', gpu_host_name: 'V100 server' } })
+    await nextTick()
+    expect(wrapper.get('[data-testid="dashboard-hold"]').text()).toContain("The V100 server's plan")
+    send({ ...progress, obstacle_hold: null })
+    await nextTick()
+
     // A return or an AI run is no job: jobs.progress says idle. A held one does not read IDLE.
     send({ current_job: '', status: 'idle', progress_percent: 0, obstacle_hold: hold })
     await nextTick()

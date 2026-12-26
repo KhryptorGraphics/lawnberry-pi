@@ -1287,7 +1287,7 @@ def test_the_base_dry_run_shows_the_receiver_setting_and_keeps_an_existing_one(t
     shown = installer("--role", "rtk-base", "--dry-run", "--destdir", str(tmp_path / "new"))
     assert shown.returncode == 0, shown.stderr
     assert f"{tmp_path / 'new'}/etc/rtk-base/receiver.env (0644 root:root)" in shown.stdout
-    assert "RTK_BASE_RECEIVER=/dev/serial/by-id/usb-Silicon_Labs_CP2102N" in shown.stdout
+    assert "\nRTK_BASE_RECEIVER=\n" in shown.stdout
 
     dest = tmp_path / "zero"
     env = dest / "etc/rtk-base/receiver.env"

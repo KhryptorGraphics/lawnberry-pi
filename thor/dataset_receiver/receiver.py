@@ -14,14 +14,18 @@ The wire contract is the Pi's, not a design of its own - the header names, the
   ``{"session_id": ..., "task_id": ...}``.
 * ``GET /health``.
 
+A named mower also sends ``X-Mower-Name``: its sessions land in ``<dest>/<name>/``, so that two
+mowers' data can be joined without two files of one name. Without the header (an older Pi, or a
+mower with no name) a session lands in ``<dest>`` itself.
+
 **The hash covers the file the Pi hashed, which is the uncompressed one.** The uploader
 computes ``sha256`` over the recording and then, when LZ4 is available, streams *compressed*
 chunks. So the parts are concatenated, decompressed, and only then hashed - verifying the
 compressed bytes against that digest would reject every compressed upload.
 
-Every id that reaches a path is validated against :data:`_SAFE_ID` first: the session and task
-come from a request header, so without that check ``X-Session-ID: ../../etc`` would write
-outside the destination directory.
+Every id that reaches a path is validated against :data:`_SAFE_ID` (the mower's name against the
+stricter :data:`_SAFE_MOWER`) first: they come from request headers, so without that check
+``X-Session-ID: ../../etc`` would write outside the destination directory.
 """
 
 from __future__ import annotations
@@ -43,6 +47,8 @@ logger = logging.getLogger("dataset_receiver")
 
 #: A session or task id: what the Pi generates, and nothing that can leave the destination.
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+#: A mower's name (``MOWER_NAME`` in its site.env): a folder name, never a path or a dot file.
+_SAFE_MOWER = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 #: One MiB is the Pi's chunk size; this is the ceiling for one part, not the session.
 MAX_CHUNK_BYTES = 8 * 1024 * 1024
@@ -69,6 +75,7 @@ class ChunkHeaders:
     total_chunks: int
     compressed: bool
     index: int | None = None
+    mower: str | None = None
 
     @classmethod
     def parse(cls, headers: Any, *, index: int | None = None) -> ChunkHeaders:
@@ -79,6 +86,12 @@ class ChunkHeaders:
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise RequestError(HTTPStatus.BAD_REQUEST, "X-SHA256 must be 64 hex characters")
         total = _positive_int(headers.get("X-Total-Chunks"), "X-Total-Chunks")
+        mower = headers.get("X-Mower-Name")
+        if mower is not None and not _SAFE_MOWER.fullmatch(mower):
+            raise RequestError(
+                HTTPStatus.BAD_REQUEST,
+                "X-Mower-Name must be 1-64 characters of [a-z0-9-] and start alphanumerically",
+            )
         return cls(
             session_id=session,
             task_id=task,
@@ -86,6 +99,7 @@ class ChunkHeaders:
             total_chunks=total,
             compressed=_truthy(headers.get("X-Compressed")),
             index=index,
+            mower=mower,
         )
 
 
@@ -196,13 +210,16 @@ class Receiver:
                     f"sha256 mismatch: the parts hash to {digest}, the uploader said "
                     f"{headers.sha256}",
                 )
-            target = self.config.destination / f"{headers.session_id}.msgpack"
+            folder = self.config.destination / (headers.mower or "")
+            folder.mkdir(exist_ok=True)
+            target = folder / f"{headers.session_id}.msgpack"
             os.replace(payload, target)
         shutil.rmtree(directory, ignore_errors=True)
         _prune_empty(directory.parent)
         logger.info(
-            "Session %s received (%d bytes, %d parts%s)",
+            "Session %s received%s (%d bytes, %d parts%s)",
             headers.session_id,
+            f" from {headers.mower}" if headers.mower else "",
             size,
             headers.total_chunks,
             ", lz4" if headers.compressed else "",
@@ -215,7 +232,12 @@ class Receiver:
         destination = self.config.destination
         sessions = 0
         if destination.is_dir():
-            sessions = sum(1 for entry in destination.iterdir() if entry.is_dir())
+            # A session still being received; a mower's folder holds finished ones.
+            sessions = sum(
+                1
+                for entry in destination.iterdir()
+                if entry.is_dir() and not any(entry.glob("*.msgpack"))
+            )
         return {"ok": True, "sessions": sessions, "free_bytes": _free_bytes(destination)}
 
 

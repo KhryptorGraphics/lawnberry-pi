@@ -4,10 +4,13 @@ Work down this list. Each step is read-only until the last.
 
 ## 1. Is the board on the network at all?
 
+The addresses are property A's; another property's are in its site file,
+`/etc/lawnberry/site.env`.
+
 | Board | Usual address | How to confirm |
 |---|---|---|
 | Pi 5 | `192.168.1.60` (Wi-Fi), its HaLow lease (changes) or `10.73.56.1` (link, from the Alta) | `ssh kp@192.168.1.60 hostname` |
-| Libre Alta | `192.168.1.63` (Wi-Fi), `192.168.1.93` (HaLow) or `10.73.56.2` (link, from the Pi) | `ssh ubuntu@192.168.1.63 hostname` |
+| Libre Alta | `192.168.1.63` (Wi-Fi), its HaLow lease (changes) or `10.73.56.2` (link, from the Pi) | `ssh ubuntu@192.168.1.63 hostname` |
 | Orange Pi 4 Pro (HaLow AP of the Pi 5) | `192.168.1.36` | `ssh kp@192.168.1.36 hostname` |
 | Pi Zero 2 W (HaLow AP of the Alta, RTK base) | `192.168.1.16` | `ssh kp@192.168.1.16 hostname`, `systemctl status rtk-base` |
 
@@ -21,13 +24,14 @@ systemctl --failed
 journalctl -u <unit> -n 80 --no-pager
 ```
 
-The three failures seen here, and what they mean:
+The failures seen here or printed by a unit, and what they mean:
 
 | Message | Cause |
 |---|---|
 | `Permission denied: /etc/lawnberry/imu.json` | `/etc/lawnberry` lost `o+x`. `sudo chmod 0755 /etc/lawnberry`. |
 | `cannot bind 10.73.56.1:47801` | another process holds the port, or the address is not on `eth0` (the netplan file is missing) |
 | `candidate promotion requires --attest-receiver-cold-cycle` or `cold boot has not occurred since the position was locked` (`rtk-base`) | the base has not completed its cold cycle: steps S3 and S4 of [`rtk-base.md`](rtk-base.md). Nothing else starts it. |
+| `no receiver found: no CP210x USB bridge …` or `2 CP210x USB bridges are plugged in …` (`rtk-base`) | the base looks for exactly one receiver chip: plug the receiver in, or name its device in `/etc/rtk-base/receiver.env` (`RTK_BASE_RECEIVER=`). |
 
 ## 3. The Pi's Wi-Fi dropped but the board is on the link
 

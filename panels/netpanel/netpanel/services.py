@@ -39,7 +39,7 @@ UNITS = (
      "warning": "Managed on the Base station tab: starting this unit opens the GNSS receiver's port to verify "
                 "the base position, which must not happen while a survey runs."},
     {"unit": "NetworkManager.service", "label": "NetworkManager", "restart": "danger",
-     "warning": "NetworkManager owns wlan0, the uplink to Binky that this panel and every LAN client of the relay "
+     "warning": "NetworkManager owns wlan0, the uplink to {wifi} that this panel and every LAN client of the relay "
                 "use. A restart can drop the uplink for several seconds or longer, cutting off this page, and the "
                 "HaLow relay re-detects its uplink afterwards. If wlan0 does not come back, the box is only "
                 "reachable on site."},
@@ -83,7 +83,8 @@ def assess(props: dict[str, str], note: dict | None = None) -> dict:
 
 
 class Services:
-    def __init__(self, runner=run_command, *, notes=None, schedule=None):
+    def __init__(self, runner=run_command, *, notes=None, schedule=None, wifi: str = ""):
+        self._wifi = wifi or "the house Wi-Fi"       # the site file's LAN_SSID
         self._run = runner
         self._notes = notes or (lambda: {})       # -> {unit: {kind, reason}} for expected states
         self._schedule = schedule or (lambda delay, work: threading.Timer(delay, work).start())
@@ -103,6 +104,7 @@ class Services:
                                  "--quiet", "--output", "short-iso"], timeout=10)
             result.append({
                 **entry,
+                "warning": entry["warning"].replace("{wifi}", self._wifi),
                 "description": props.get("Description", ""),
                 "state": props.get("ActiveState", "unknown"),
                 "sub_state": props.get("SubState", ""),

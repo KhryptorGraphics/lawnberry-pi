@@ -106,6 +106,19 @@ describe('Thor link card', () => {
     expect(text('thor-newest')).toBe('session-uploading: uploading, 40 %. retry 1: timeout')
   })
 
+  it("says the property's name for the GPU machine, never the first property's", async () => {
+    answer({
+      [LINK]: { ...RUNNING, safe_hold: true, hold_reason: 'paused', gpu_host_name: 'V100 server' },
+      [UPLOADS]: { enabled: true, running: true, server: 'http://192.0.2.7:15454', tasks: [] },
+    })
+    await mountCard()
+    const card = text('thor-card')
+    expect(card).toContain('V100 server link')
+    expect(card).toContain('The V100 server plans; the Pi decides.')
+    expect(text('thor-hold')).toBe('Holding: the V100 server asked for a pause.')
+    expect(card).not.toContain('Thor')
+  })
+
   it('a safe hold is said in words, with an unconfirmed neutral; a differing geofence is a fault', async () => {
     answer({
       [LINK]: {

@@ -156,6 +156,21 @@ cp /path/to/lawnmower_vla.hef /apps/lawnberry-pi/data/models/
 
 ## Configuration
 
+A deploy replaces the tracked files in `config/`. What differs per property or per mower goes into
+files it keeps:
+
+- `/etc/lawnberry/site.env`, the same on every machine of one property: its addresses, the
+  mower's and the GPU machine's names ([`config/site.env.example`](../config/site.env.example)).
+- `config/limits.local.yaml`: this mower's size and antenna, over `limits.yaml`
+  ([`coverage-and-fence.md`](coverage-and-fence.md)). It holds only those measurements; any other
+  key holds the mower platform off.
+- `config/stereo.local.yaml` (the `mount` block) and `config/thor_link.local.yaml`, over the
+  tracked files; `scripts/stereo_geometry.py` writes the camera mount into both.
+- `config/hardware.local.yaml` and `config/tractor.local.yaml`, below and in
+  [`runbooks/bench-bring-up.md`](runbooks/bench-bring-up.md).
+
+A second property: [`second-mower.md`](second-mower.md).
+
 ### Hardware Configuration
 
 A deploy replaces `config/hardware.yaml`; put this Pi's own changes in

@@ -20,6 +20,19 @@ Brightness is measured by the panel (`pi5panel/jpegstats.py`, standard library: 
 JPEG's luma DC coefficients, no image library), because a dark room gives black frames and that
 is a scene, not a camera fault.
 
+## The property's values
+
+When it starts the panel reads the site file, `/etc/lawnberry/site.env` (the same file on every
+machine of a property, `config/site.env.example`; `LAWNBERRY_SITE_FILE` names another one):
+
+| Key | Used for | Without it |
+|---|---|---|
+| `ALTA_ACCESS_POINT` (`name,address,SSID`) | the own RTK base: its address (`--base-address` wins) and its name on the GPS / RTK tab | property A's, `Pi Zero 2 W` at `192.168.1.16` |
+| `PI_ACCESS_POINT` | the access point's name on the HaLow tab | the SSID halow0 uses |
+
+The own-base profile is added on the first start only: change it on the GPS / RTK tab if the site
+file arrives later.
+
 ## Install
 
     sudo mkdir -p /opt/pi5panel && sudo rsync -a panels/pi5panel/pi5panel /opt/pi5panel/

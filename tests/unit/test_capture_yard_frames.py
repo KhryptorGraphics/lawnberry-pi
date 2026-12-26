@@ -29,6 +29,24 @@ def scene(shift: int = 0, noise: float = 0.0, seed: int = 0) -> np.ndarray:
     return np.clip(base + rng.normal(0, noise, base.shape), 0, 255).astype(np.uint8)
 
 
+def test_a_named_mowers_sessions_carry_its_name(tmp_path, monkeypatch):
+    (tmp_path / "site.env").write_text("MOWER_NAME=back-yard\n")
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
+    camera = tmp_path / "camera.sock"
+    camera.touch()
+    args = ["--out-root", str(tmp_path / "frames"), "--socket", str(camera)]
+    args += ["--give-up-s", "0", "--min-free-gb", "0", "--gps-url", "http://127.0.0.1:9/"]
+    umask = os.umask(0o077)  # the capture sets its own for the whole process
+    try:
+        assert CAPTURE.main(args) == 1  # gives up on the first round: no camera needed
+    finally:
+        os.umask(umask)
+
+    (session,) = (tmp_path / "frames").iterdir()
+    assert session.name.startswith("back-yard-")
+    assert json.loads((session / "session.json").read_text())["mower"] == "back-yard"
+
+
 def test_a_parked_mower_saves_one_frame_and_a_moving_one_keeps_saving():
     dedup = CAPTURE.Deduper(bits=4)
     first = CAPTURE.dhash(scene())

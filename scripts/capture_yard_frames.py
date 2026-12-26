@@ -4,9 +4,9 @@
 The camera service owns the cameras. This script asks it for frames over its IPC socket, the
 same newline-delimited JSON protocol ``backend/src/services/camera_ipc_client.py`` speaks:
 ``get_frame`` for the Pi camera and ``get_stereo_frame`` for the USB stereo pair. Each JPEG is
-written as received, with no re-encoding. It imports nothing from ``backend.src``: importing the
-services package loads some sixty modules and writes ``logs/`` into the working directory, and a
-capture tool running next to the live backend should do neither.
+written as received, with no re-encoding. From ``backend.src`` it imports only ``core.site``
+(standard library): importing the services package loads some sixty modules and writes ``logs/``
+into the working directory, and a capture tool running next to the live backend should do neither.
 
 A frame is skipped when it is the same source frame as the last one saved from that camera, or
 when its dHash is within ``--dedup-bits`` of that frame (a parked or slow mower adds nothing).
@@ -30,7 +30,9 @@ Run on the Pi as the service user, from the deployment root, with the backend's 
     .venv/bin/python scripts/capture_yard_frames.py --cameras picam,stereo_left,stereo_right
 
 Writes ``<out-root>/<session>/<camera>/<session>_<camera>_<n>.jpg``, ``frames.jsonl`` and
-``session.json`` (arguments, counts, errors by cause, silent cameras, stop reason). Stops after
+``session.json`` (arguments, counts, errors by cause, silent cameras, stop reason). A session is
+named by its UTC start, after the mower's name (``MOWER_NAME``, ``/etc/lawnberry/site.env``) when
+it has one, so that two mowers' pictures can be joined. Stops after
 ``--minutes``, on SIGINT or SIGTERM, when free disk space falls below ``--min-free-gb``, before a
 frame would take the session past ``--max-gb``, or when no selected camera has produced a new
 frame for ``--give-up-s`` seconds (a camera that keeps returning its cached last frame counts as
@@ -57,6 +59,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.src.core.site import site  # noqa: E402
 
 CAMERAS = ("picam", "stereo_left", "stereo_right")
 DEFAULT_DATA_DIR = "/apps/lawnberry-pi/data"
@@ -167,10 +173,13 @@ def stop_reason(
     return None
 
 
-def make_session_dir(out_root: Path, now: datetime) -> tuple[str, Path]:
-    """Create ``<out_root>/<UTC second>[-n]`` exclusively and owner-only; never reuse one."""
+def make_session_dir(out_root: Path, now: datetime, mower: str | None = None) -> tuple[str, Path]:
+    """Create ``<out_root>/[<mower>-]<UTC second>[-n]`` exclusively and owner-only; never reuse
+    one."""
     out_root.mkdir(parents=True, exist_ok=True)
     base = now.strftime("%Y%m%dT%H%M%SZ")
+    if mower:
+        base = f"{mower}-{base}"
     for n in range(1000):
         session = base if n == 0 else f"{base}-{n}"
         root = out_root / session
@@ -325,13 +334,15 @@ def count(table: dict[str, int], key: str, limit: int = MAX_ERROR_KINDS) -> None
 
 async def capture(a: argparse.Namespace) -> int:
     os.umask(0o077)  # every directory and file this run creates is owner-only
-    session, root = make_session_dir(a.out_root, datetime.now(UTC))
+    mower = site().mower_name
+    session, root = make_session_dir(a.out_root, datetime.now(UTC), mower)
     for camera in a.cameras:
         (root / camera).mkdir(mode=0o700)
     record = {
         "schema": "yard-frames/1",
         "session": session,
         "host": socket.gethostname(),
+        "mower": mower,
         "started_utc": datetime.now(UTC).isoformat(),
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()},
         "running": True,

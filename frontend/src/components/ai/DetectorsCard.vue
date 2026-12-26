@@ -5,9 +5,9 @@
     </header>
     <div class="t-panel__body">
       <p class="t-muted t-small t-text">
-        Detectors are advisory; the Thor stereo obstacle guard can slow/hold autonomous navigation
-        (not the safety stop). Each detector looks through a different camera with a different
-        model, so their counts are not comparable.
+        Detectors are advisory; the {{ gpuName }} stereo obstacle guard can slow/hold autonomous
+        navigation (not the safety stop). Each detector looks through a different camera with a
+        different model, so their counts are not comparable.
       </p>
 
       <div
@@ -78,6 +78,7 @@ import { useApiService } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { failureMessage } from '@/utils/apiError'
 import { formatAge } from '@/utils/freshness'
+import { DEFAULT_GPU_HOST_NAME, gpuHostName } from '@/utils/gpuHost'
 import StatusBadge from '@/components/controllers/StatusBadge.vue'
 import type { Tone } from '@/utils/controllerView'
 
@@ -173,6 +174,7 @@ interface Row {
 const api = useApiService()
 const ws = useWebSocket('telemetry')
 const detectors = ref<Entry[] | null>(null)
+const gpuName = ref(DEFAULT_GPU_HOST_NAME)
 const error = ref<string | null>(null)
 const readAt = ref<number | null>(null)
 const nowMs = ref(Date.now())
@@ -191,6 +193,7 @@ async function load() {
       return
     }
     detectors.value = list
+    gpuName.value = gpuHostName(body, gpuName.value)
     readAt.value = Date.now()
     error.value = null
   } catch (e) {
@@ -220,9 +223,10 @@ function count(n: number): string {
 const ZERO_NOTE =
   'No detections. The backend does not say whether the frame was dark (a black frame at night gives none), so this is neither a healthy nor a broken reading.'
 
-/** A reason of the vision guard as a sentence, without the guard's own prefixes. */
+/** A reason of the vision guard as a sentence, without the guard's own prefixes (it opens with
+ *  "thor stereo:", or with the GPU machine's name at a property that calls it otherwise). */
 function plainReason(reason: string): string {
-  const said = reason.replace(/^thor stereo: (no verdict: )?/, '')
+  const said = reason.replace(/^.*? stereo: (no verdict: )?/, '')
   return `${said.charAt(0).toUpperCase()}${said.slice(1)}${said.endsWith('.') ? '' : '.'}`
 }
 
@@ -326,12 +330,14 @@ function thorDetected(d: ThorEntry): string {
     const state = { stale: 'Stale', down: 'Down', off: 'Off' }[detector.state]
     return `${state}: ${detector.reason ?? 'no reason given'}`
   }
-  if (!d.detections.length) return detector ? '0 detections' : 'not reported'
+  // A live detector's reason: why it runs on the processors and not on the graphics card.
+  const where = detector?.reason ? ` (${detector.reason})` : ''
+  if (!d.detections.length) return detector ? `0 detections${where}` : 'not reported'
   const seen = d.detections
     .slice(0, 8)
     .map((o) => `${o.label} ${Math.round(o.score * 100)} %${o.distance_m === null ? '' : ` at ${o.distance_m.toFixed(1)} m`}`)
     .join(', ')
-  return `${count(d.detections.length)}: ${seen}`
+  return `${count(d.detections.length)}: ${seen}${where}`
 }
 
 function thorRow(d: ThorEntry): Row {
@@ -390,8 +396,8 @@ function thorRow(d: ThorEntry): Row {
   const notes = [d.error, d.last_rejection ? `Last rejection: ${d.last_rejection}` : null].filter(Boolean)
   return {
     id: 'thor_stereo',
-    title: 'Thor stereo (depth)',
-    what: "Computes metric depth from the USB stereo pair on the Thor and sends obstacles back over the Alta's relay.",
+    title: `${gpuName.value} stereo (depth)`,
+    what: `Computes metric depth from the USB stereo pair on the ${gpuName.value} and sends obstacles back over the Alta's relay.`,
     badge,
     facts,
     note: [

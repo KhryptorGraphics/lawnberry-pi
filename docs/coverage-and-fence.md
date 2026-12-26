@@ -59,10 +59,11 @@ off and the key out. The first two are needed together; one alone counts as not 
 
        python -c "from backend.src.nav.mower_outline import MowerOutline; print(MowerOutline.load().reach_m)"
 
-Write the values into `config/limits.yaml` and restart the backend. An unknown key or a size smaller
-than the deck stops the start with an error. A wrong sign puts the outline on the wrong side of the
-antenna: before the first mow, stand the mower with its right side 2 m from a taught edge and compare
-the distance on the map with a tape.
+Write the values into `config/limits.local.yaml` (laid over `limits.yaml`; not in git, a deploy keeps
+it) and restart the backend. It holds these measurements only: another key, or a size smaller than
+the deck, holds the mower platform off, and the backend says which file and why. A wrong sign puts
+the outline on the wrong side of the antenna: before the first mow, stand the mower with its right
+side 2 m from a taught edge and compare the distance on the map with a tape.
 
 Where the antenna sits hardly matters once it is measured: 1 m behind the turning point costs 1 %
 of a small lawn and half a percent of a large one.

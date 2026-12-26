@@ -1,4 +1,4 @@
-"""The HaLow tab: the Pi 5's station link (halow0) to the pizero access point.
+"""The HaLow tab: the Pi 5's station link (halow0) to its access point.
 
 The Pi 5 is a station only. halow0 is a Morse Micro MM6108 behind the `morse` driver:
 `halow-bringup.service` loads the driver, `wpa_supplicant@halow0.service` associates
@@ -292,6 +292,7 @@ class Halow:
         legacy_settings: str = LEGACY_SETTINGS,
         client_dir: str = CLIENT_DIR,
         expected_from_backend=lambda: None,
+        access_point: str | None = None,
         jobs: JobSlot | None = None,
         wall=time.time,
         monotonic=time.monotonic,
@@ -308,6 +309,7 @@ class Halow:
         self._legacy = legacy_settings
         self._client_dir = client_dir
         self._expected_from_backend = expected_from_backend
+        self._access_point = access_point  # the site file's name for the Pi's access point
         self.jobs = jobs or JobSlot(wall=wall)
         self._wall = wall
         self._monotonic = monotonic
@@ -548,6 +550,9 @@ class Halow:
         data["rssi_note"] = RSSI_NOTE
         data["tx"] = self._tx()
         data["settings"] = self._public_settings()
+        data["access_point"] = (
+            self._access_point or data["station"].get("ssid") or data["settings"]["ssid"] or None
+        )
         data["scan"] = dict(self._scan)
         data["units"] = self._units.get()
         data["log"] = self._log.get()

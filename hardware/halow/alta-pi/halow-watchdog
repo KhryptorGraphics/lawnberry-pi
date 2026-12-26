@@ -14,8 +14,8 @@ Detection and escalation (each step logged to the journal and to last_event):
   - halow-client not running -> start it; supplicant not answering for 30 s -> restart it
   - supplicant idle (DISCONNECTED/INACTIVE) for 15 s -> wpa_cli reconnect
   - associated without a lease for 40 s -> networkctl renew
-  - not associated for 60 s, or associated but the gateway / Orange Pi unreachable over halow0
-    for 90 s -> wpa_cli reassociate -> (30 s) restart halow-client -> (45 s) driver reload
+  - not associated for 60 s, or associated but the gateway and the access points unreachable over
+    halow0 for 90 s -> wpa_cli reassociate -> (30 s) restart halow-client -> (45 s) driver reload
     (modprobe -r morse; modprobe morse: the probe resets the chip through RESET_N), with
     reload back-off 60/120/300/600 s; healthy for 10 min resets the back-off.
   - on the fallback access point (settings.json, "fallback") -> a scan every 5 min: the supplicant
@@ -40,9 +40,7 @@ WPA_CLI = ["/usr/local/bin/wpa_cli_s1g", "-p", "/run/wpa_supplicant_s1g", "-i", 
 MORSE_CLI = "/usr/local/bin/morse_cli"
 CLIENT_UNIT = "halow-client.service"
 SPI_DEV = "/sys/bus/spi/devices/spi1.0"
-# Reachability targets besides the halow0 default gateway: both access points, the Pi Zero and the
-# Orange Pi. One answer is enough.
-EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", "192.168.1.16 192.168.1.36").split()
+SITE_FILE = "/etc/lawnberry/site.env"        # this property's values; LAWNBERRY_SITE_FILE overrides
 POLICY_TABLE = "915"
 POLICY_PRIO = "915"
 
@@ -67,6 +65,44 @@ KMSG_NOTE = re.compile(r"morse.*(Restarting HW|probe failed|device removed|faile
 
 def log(msg):
     print(msg, flush=True)
+
+
+def access_points(path):
+    """The addresses of both access points: the site file's ALTA_ACCESS_POINT and PI_ACCESS_POINT
+    (name,address,SSID), property A's without them."""
+    found = {"ALTA_ACCESS_POINT": "192.168.1.16", "PI_ACCESS_POINT": "192.168.1.36"}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError as e:
+        log(f"cannot read {path} ({e}): probing the built-in access points")
+        lines = []
+    for line in lines:
+        key, _, value = line.strip().partition("=")
+        key, value = key.strip(), value.strip()
+        if key not in found:
+            continue
+        if value.startswith('"'):
+            value, quote, rest = value[1:].partition('"')
+            if not quote or rest.strip()[:1] not in ("", "#"):
+                value = "unreadable"
+        else:
+            value = re.split(r"(?:^|\s)#", value, maxsplit=1)[0]     # "#" after space: a comment
+        if not value.strip():
+            continue                                                  # "KEY=" is not set
+        parts = [part.strip() for part in value.split(",")]
+        if len(parts) == 3 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", parts[1]):
+            found[key] = parts[1]
+        else:
+            log(f"{path}: {key} is not name,address,SSID: ignored")
+    return list(found.values())
+
+
+# Reachability targets besides the halow0 default gateway: both access points. One answer is enough.
+EXTRA_PROBES = os.environ.get("HALOW_PROBE_HOSTS", " ".join(
+    access_points(os.environ.get("LAWNBERRY_SITE_FILE") or SITE_FILE))).split()
 
 
 def run(cmd, timeout=10):

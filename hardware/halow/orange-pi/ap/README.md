@@ -14,7 +14,7 @@ described in `docs/halow-topology.md`.
 | Driver | DKMS `morse-sun60iw2`, loaded by `morse-halow.service` after the built-in radio has claimed `wlan0`, so interface names are stable; `morse.conf` caps TX at 26 dBm (`tx_max_power_mbm=2600`) |
 | Access point | `hostapd_s1g` (Morse Micro build of hostapd 2.12), SSID `orangepi4pro-halow0`; on 2026-12-07 S1G operating class 71, channel 28 (`8:28` in the panel; the stations saw it as 5640 MHz; since 2026-12-11 they see 5180 MHz; primary channel width and index are in `hostapd-halow0.conf.example`), WPA3-SAE (`sae_pwe=1`), management-frame protection required |
 | Bridge | `br-ap` (STP off), created by `netpanel-relay.service` and holding only `192.168.1.36/32`. `halow0` is its port. The house LAN is reached through `wlan0` (the uplink); `netpanel.ap relay` answers ARP for the stations (proxy ARP), relays their DHCP from the house router with `dhcp-helper`, and adds a /32 route per station on `br-ap` |
-| Stations | the Pi 5 (`halow0`, a lease that changes) and the Alta as a guest (`halow0`, lease 192.168.1.93) take ordinary house-LAN addresses over the radio |
+| Stations | the Pi 5 (`halow0`) and the Alta as a guest (`halow0`) take ordinary house-LAN addresses over the radio; both are leases that change |
 
 The access point does not exist as a static file. `netpanel-ap@halow0.service` runs `python3 -m
 netpanel.ap run halow0`, which reads the profile `/etc/netpanel/ap/halow0.json`

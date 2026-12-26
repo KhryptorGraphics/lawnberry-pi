@@ -70,7 +70,7 @@ I2CDETECT_MPU = """\
 
 IW_LINK = """\
 Connected to 02:00:00:00:00:11 (on wlx3c330000831e)
-\tSSID: Binky <b>
+\tSSID: Acorn <b>
 \tfreq: 2422
 \tRX: 6979327 bytes (28874 packets)
 \tsignal: -41 dBm

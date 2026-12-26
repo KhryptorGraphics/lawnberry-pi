@@ -185,8 +185,9 @@ position.**
 
 ### The results
 
-On the Pi, as the backend's user, right after each recording is stopped and before the map or
-`config/limits.yaml` is changed: the first look keeps both with the recording (`trial.json`).
+On the Pi, as the backend's user, right after each recording is stopped and before the map,
+`config/limits.yaml` or `limits.local.yaml` is changed: the first look keeps both with the recording
+(`trial.json`).
 
 ```bash
 cd /apps/lawnberry-pi && alias ft='.venv/bin/python scripts/field_trial_results.py'

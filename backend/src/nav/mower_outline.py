@@ -193,7 +193,7 @@ class MowerOutline:
 
     @classmethod
     def load(cls) -> MowerOutline:
-        """The outline in force, from ``config/limits.yaml``."""
+        """The outline in force: ``config/limits.yaml``, ``limits.local.yaml`` over it."""
         from .fence_limits import load_limits  # fence_limits is built on this module
 
         return cls.from_limits(load_limits())

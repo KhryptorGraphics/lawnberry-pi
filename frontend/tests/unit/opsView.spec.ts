@@ -84,6 +84,14 @@ describe('Ops view', () => {
     expect(text('ops-model-pi5')).toContain('aaaaaaaaaaaa…')
   })
 
+  it("says the property's name for the GPU machine, never the first property's", async () => {
+    await mountView({ ...INVENTORY, gpu_host_name: 'V100 server' })
+    expect(text('ops-model-thor')).toContain('V100 server')
+    const page = wrapper?.text()
+    expect(page).toContain('The calibration is run on the V100 server with')
+    expect(page).not.toContain('Thor')
+  })
+
   it('says what the calibration is missing instead of pretending it is ready', async () => {
     await mountView()
     expect(text('ops-calibration-path')).toContain('stereo_calibration.yaml')

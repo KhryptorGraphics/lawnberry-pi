@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from ..core.site import Site, site
 from ..models.safety_limits import ObstacleStopLimits
 from ..models.thor_stereo import ThorMount, ThorStereoResult
 from ..safety.obstacle_stop import MANUAL_SOURCES
@@ -68,15 +69,22 @@ class _StereoStatus(Protocol):
     def latest(self) -> ThorStereoResult | None: ...
 
 
+def _layer() -> str:
+    """How a reason names this layer: "thor stereo" as always, else by the GPU machine's name."""
+    name = site().gpu_host_name
+    return f"{'thor' if name == Site.gpu_host_name else name} stereo"
+
+
 def _no_verdict_because(reason: str) -> VisionAssessment:
-    return VisionAssessment(False, None, None, (f"thor stereo: no verdict: {reason}",))
+    return VisionAssessment(False, None, None, (f"{_layer()}: no verdict: {reason}",))
 
 
 def _mount_difference(mine: StereoMountConfig, theirs: ThorMount | None) -> str | None:
     """Why the Thor's distances cannot be read with this Pi's mount; None when they can."""
+    gpu = site().gpu_host_name
     if theirs is None:
         return (
-            "the Thor does not say which mount numbers it used "
+            f"the {gpu} does not say which mount numbers it used "
             "(reinstall its service: scripts/install_thor_stereo.sh)"
         )
     differences = []
@@ -84,11 +92,11 @@ def _mount_difference(mine: StereoMountConfig, theirs: ThorMount | None) -> str 
         thor, pi = getattr(theirs, name), getattr(mine, name)
         if thor is None or pi is None or not math.isclose(thor, pi, abs_tol=5e-4):
             shown = ["not set" if value is None else str(value) for value in (thor, pi)]
-            differences.append(f"{name}: Thor {shown[0]}, Pi {shown[1]}")
+            differences.append(f"{name}: {gpu} {shown[0]}, Pi {shown[1]}")
     if not differences:
         return None
     return (
-        f"the Thor and the Pi hold different mount numbers ({'; '.join(differences)}): "
+        f"the {gpu} and the Pi hold different mount numbers ({'; '.join(differences)}): "
         "run scripts/stereo_geometry.py on both and restart their services"
     )
 
@@ -131,14 +139,14 @@ class VisionObstacleGuard:
             return self._remember(
                 _no_verdict_because(
                     "the mower's front edge is not measured (mount.front_edge_m in this Pi's "
-                    "config/stereo.yaml)"
+                    "config/stereo.local.yaml)"
                 )
             )
         try:
             status = self.service.status()
             latest = self.service.latest()
         except Exception:
-            logger.exception("Thor stereo: status failed; no vision verdict")
+            logger.exception("%s stereo: status failed; no vision verdict", site().gpu_host_name)
             return self._remember(_NO_VERDICT)
         age_ms = status.get("age_ms")
         if not status.get("online") or not isinstance(age_ms, int | float) or latest is None:
@@ -161,7 +169,7 @@ class VisionObstacleGuard:
         nearest = min(float(obstacle["distance_m"]) for obstacle in obstacles)
         ahead = max(0.0, nearest - mount.forward_offset_m - mount.front_edge_m)
         cap = self.model.max_speed_for_range(ahead, extra_latency_s=float(age_ms) / 1000.0)
-        where = f"thor stereo: obstacle {ahead:.2f} m ahead of the front edge"
+        where = f"{_layer()}: obstacle {ahead:.2f} m ahead of the front edge"
         if cap <= 0.0:
             return self._remember(VisionAssessment(True, 0.0, 0.0, (where,), obstacle_m=ahead))
         return self._remember(
@@ -195,14 +203,15 @@ class VisionObstacleGuard:
 
     def _remember(self, assessment: VisionAssessment) -> VisionAssessment:
         if assessment != self.last:
+            gpu = site().gpu_host_name
             if assessment.hold:
-                logger.warning("Thor stereo guard: %s", "; ".join(assessment.reasons))
+                logger.warning("%s stereo guard: %s", gpu, "; ".join(assessment.reasons))
             elif assessment.reasons:
                 # A reason without a cap is something to fix, not a measurement.
                 level = logging.WARNING if assessment.lever_cap is None else logging.INFO
-                logger.log(level, "Thor stereo guard: %s", "; ".join(assessment.reasons))
+                logger.log(level, "%s stereo guard: %s", gpu, "; ".join(assessment.reasons))
             elif self.last.hold or self.last.reasons:
-                logger.info("Thor stereo guard: no verdict (the ToF guard alone decides)")
+                logger.info("%s stereo guard: no verdict (the ToF guard alone decides)", gpu)
         self.last = assessment
         return assessment
 

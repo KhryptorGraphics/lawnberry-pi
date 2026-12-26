@@ -55,7 +55,7 @@ def _spec(board: str, key: str):
 
 
 def _panel_lan(text: str) -> str:
-    return re.search(r'"name": "pizero".*?"halow": "([\d.]+)"', text, re.DOTALL).group(1)
+    return re.search(r'^ALTA_ACCESS_POINT = \("[^"]+", "([\d.]+)"\)', text, re.MULTILINE).group(1)
 
 
 #: (file, what it holds, how to read it, the access point it means, 0 = address or 1 = SSID)
@@ -121,12 +121,30 @@ def test_a_copy_says_what_the_topology_says_and_a_changed_one_is_noticed(path):
             )
 
 
-def test_the_altas_watchdog_probes_both_access_points():
+def _watchdog_probes(monkeypatch, site: Path) -> list[str]:
+    """What halow-watchdog probes besides the gateway, with `site` as the site file."""
+    monkeypatch.delenv("HALOW_PROBE_HOSTS", raising=False)
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(site))
+    module: dict = {}
+    path = REPO / "hardware" / "halow" / "alta-pi" / "halow-watchdog"
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module)
+    return module["EXTRA_PROBES"]
+
+
+def test_the_altas_watchdog_probes_both_access_points(monkeypatch, tmp_path):
     points = _access_points(_read(TOPOLOGY))
-    probes = re.search(
-        r'"HALOW_PROBE_HOSTS", "([^"]+)"', _read("hardware/halow/alta-pi/halow-watchdog")
-    ).group(1)
-    assert set(probes.split()) == {address for address, _ in points.values()}
+    probes = _watchdog_probes(monkeypatch, tmp_path / "no-site.env")
+    assert set(probes) == {address for address, _ in points.values()}
+
+
+def test_the_altas_watchdog_probes_the_site_files_access_points(monkeypatch, tmp_path, capsys):
+    site = tmp_path / "site.env"
+    site.write_text(
+        'PI_ACCESS_POINT="Porch AP,192.168.0.36,porch-halow"   # serves the Pi\n'
+        "ALTA_ACCESS_POINT=Shed AP,192.168.0.16\n"
+    )
+    assert _watchdog_probes(monkeypatch, site) == ["192.168.1.16", "192.168.0.36"]
+    assert "ALTA_ACCESS_POINT is not name,address,SSID: ignored" in capsys.readouterr().out
 
 
 #: What boards run and pages show. Records of measurements (Markdown) keep the addresses of their

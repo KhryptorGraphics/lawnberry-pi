@@ -7,13 +7,18 @@ admin panel under `/opt/pi5panel`.
 
 **What a deploy replaces.** Everything git tracks, and that includes `config/hardware.yaml`,
 `config/limits.yaml`, `config/tractor.yaml`, `config/controllers.yaml`, `config/thor_link.yaml`
-and `config/stereo.yaml` (the camera mount measurements that `scripts/stereo_geometry.py` writes
-into the last two). A `git checkout -f` overwrites a local edit to any of them. Only the
-untracked files survive by themselves: `.env`, `config/secrets.json`, `config/tractor.local.yaml`
-(the lever calibration, [`bench-bring-up.md`](bench-bring-up.md) step 5),
+and `config/stereo.yaml`. A `git checkout -f` overwrites a local edit to any of them. Only the
+untracked files survive by themselves: `.env`, `config/secrets.json`, the local files laid over
+the tracked ones (`config/hardware.local.yaml`; `config/tractor.local.yaml`, the lever
+calibration, [`bench-bring-up.md`](bench-bring-up.md) step 5; `config/stereo.local.yaml` and
+`config/thor_link.local.yaml`, the camera mount that `scripts/stereo_geometry.py` writes and this
+property's Thor link; `config/limits.local.yaml`, the mower's size and antenna),
 `config/stereo_calibration.yaml`, `data/`, `logs/`, the `.env.bak-*` copies and
 `.local-libcamera/`. A tag that narrows a lever's travel in `config/tractor.yaml` below the
-calibration keeps the mower platform off until it is measured again.
+calibration keeps the mower platform off until it is measured again; so does a
+`limits.local.yaml` that holds anything but measurements. Values that are the same for every
+machine of one property are in `/etc/lawnberry/site.env`, outside the checkout
+([`../second-mower.md`](../second-mower.md)).
 
 The commands below use the tag to install and a folder in the home directory that keeps what runs
 now, for "Undo". `/tmp` will not do: a reboot empties it. Set both again in every new shell:
@@ -47,6 +52,10 @@ curl -s http://127.0.0.1:8081/api/v2/tractor/state | python3 -c \
 
 Do not deploy while the mower is authorised, the blade is engaged or the engine is running:
 the restart drops the backend, and with it every command in force.
+
+A measurement listed by `git diff` in `stereo.yaml`, `thor_link.yaml` or `limits.yaml` (written
+there before the local files existed) moves into its `.local.yaml` file before the checkout, or the
+checkout loses it.
 
 Read what the new tag changes in the tracked configuration **before** it is on the Pi:
 

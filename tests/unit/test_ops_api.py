@@ -192,6 +192,32 @@ def test_a_commented_detections_block_is_not_active(client):
     assert body["detections_active"] is False
 
 
+def test_this_mowers_local_files_are_judged_over_the_tracked_ones(client):
+    """stereo_geometry.py writes the local files: the page shows and judges those."""
+    http, root, config, data = client
+    (config / "stereo_calibration.yaml").write_text(
+        yaml.safe_dump({"rms": 0.31, "baseline_m": 0.06}), encoding="utf-8"
+    )
+    _write_mount(config, front_edge_m=None)
+    (config / "stereo.local.yaml").write_text("mount:\n  front_edge_m: 2.1\n")
+    (config / "thor_link.local.yaml").write_text("detections:\n  hfov_deg: 60.0\n")
+
+    body = http.post("/api/v2/ops/calibration/check").json()
+    assert body["ready"] is True, body["problems"]
+    assert body["calibration"]["mount"] == {
+        "height_m": 1.5,
+        "pitch_down_deg": 25.0,
+        "front_edge_m": 2.1,
+    }
+
+    # A local file that is not used counts as a problem, and the tracked mount shows.
+    (config / "stereo.local.yaml").write_text("mount:\n  front_edge_m: 2.1\nguard: {}\n")
+    refused = http.post("/api/v2/ops/calibration/check").json()
+    assert refused["ready"] is False
+    assert any("stereo.local.yaml" in problem for problem in refused["problems"])
+    assert refused["calibration"]["mount"]["front_edge_m"] is None
+
+
 def test_the_dataset_counts_are_read_from_the_data_dir(client):
     http, root, config, data = client
     (data / "recordings").mkdir()

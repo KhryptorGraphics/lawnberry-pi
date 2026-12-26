@@ -954,7 +954,7 @@ function createInterfaceCard() {
     h("option", { value: "manual", text: "Static" }),
     s.otherMethod);
   s.method.addEventListener("change", () => { s.staticBox.hidden = s.method.value !== "manual"; });
-  s.address = h("input", { type: "text", id: ids.address, inputmode: "decimal", placeholder: "192.168.1.50", autocomplete: "off" });
+  s.address = h("input", { type: "text", id: ids.address, inputmode: "decimal", placeholder: "IPv4 address", autocomplete: "off" });
   s.prefix = h("input", { type: "number", class: "narrow", min: 1, max: 32, step: 1, "aria-label": "Prefix length" });
   s.gateway = h("input", { type: "text", id: ids.gateway, inputmode: "decimal", placeholder: "none", autocomplete: "off" });
   s.dns = h("input", { type: "text", id: ids.dns, placeholder: "none", autocomplete: "off" });

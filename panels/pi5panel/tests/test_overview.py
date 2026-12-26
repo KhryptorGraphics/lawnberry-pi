@@ -117,7 +117,7 @@ class WifiRowTests(unittest.TestCase):
         self.assertEqual(
             o.wifi_row({"present": True, "link": {"connected": False}})["level"], o.FAULT
         )
-        link = {"connected": True, "ssid": "Binky", "signal_dbm": -50}
+        link = {"connected": True, "ssid": "Acorn", "signal_dbm": -50}
         self.assertEqual(o.wifi_row({"present": True, "link": link, "ipv4": []})["level"], o.WARN)
         self.assertEqual(
             o.wifi_row({"present": True, "link": link, "ipv4": ["192.168.1.60/24"]})["level"], o.OK

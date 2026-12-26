@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from ..core.site import site
 from ..models.thor_link import MAX_DETECTIONS, MAX_DETECTOR_AGE_S, Detection, DetectorStatus
 from . import camera_ipc_client
 
@@ -379,7 +380,7 @@ class DetectionFeed:
                 await self.poll_once()
             except Exception:
                 # The feed goes on: a dead task would leave the detector "stale" for good.
-                logger.exception("Thor uplink: reading the detections failed")
+                logger.exception("%s uplink: reading the detections failed", site().gpu_host_name)
             await asyncio.sleep(self.period_s)
 
 
