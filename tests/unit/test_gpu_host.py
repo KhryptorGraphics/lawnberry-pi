@@ -184,6 +184,22 @@ def test_a_card_without_room_is_given_back_and_the_holder_named(switcher, there)
     assert server.given_back.wait(5)
 
 
+def test_an_idle_model_gets_the_time_to_leave_the_card(switcher, there):
+    """Every lease starts the five minutes again after which the switcher takes Ollama's off."""
+    switcher("ok", "ok")
+    now, waited, cards = [0.0], [], iter([a_card(free_mib=600), a_card()])
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        now[0] += seconds
+
+    clock = {"sleep": sleep, "clock": lambda: now[0]}
+    with lease(15_000, there, wait_s=600, card=lambda: next(cards), say=quiet, **clock):
+        pass
+
+    assert len(waited) == 1 and waited[0] > 300
+
+
 def test_a_machine_without_a_switcher_only_needs_the_room(monkeypatch):
     monkeypatch.delenv("LB_GPU_LEASE", raising=False)
     thor, v100 = TRACKS["thor"], TRACKS["v100"]

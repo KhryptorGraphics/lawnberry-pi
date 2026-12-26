@@ -173,6 +173,9 @@ sys.path.insert(0, os.getcwd())
 from workshop import idpass  # noqa: E402
 from workshop.classes import NAMES  # noqa: E402
 
+# Read before the work: a file that is missing must not cost a finished run its manifest.
+with open(os.path.join(os.environ["ISAAC_PATH"], "VERSION")) as fh:
+    ISAAC_VERSION = fh.read().strip()
 rng = random.Random(args.seed)
 settings = carb.settings.get_settings()
 stage = omni.usd.get_context().get_stage()
@@ -1225,7 +1228,7 @@ for i in range(args.frames):
 json.dump(
     {
         "stage": "isaac_sdg",
-        "isaac_sim": open(os.path.join(os.environ["ISAAC_PATH"], "VERSION")).read().strip(),
+        "isaac_sim": ISAAC_VERSION,
         "gpu": wp.get_cuda_device(0).name,
         "seed": args.seed,
         "frames": args.frames,

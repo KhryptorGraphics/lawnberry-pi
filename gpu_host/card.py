@@ -20,6 +20,8 @@ from pathlib import Path
 #: The switcher waits up to five minutes for a model in use before it says busy.
 LEASE_TIMEOUT_S = 330.0
 RETRY_S = 30.0
+#: It takes Ollama's idle model off the card after five minutes; every lease starts them again.
+IDLE_S = 330.0
 
 
 class CardError(RuntimeError):
@@ -139,12 +141,15 @@ def lease(
                 f"on it: {found.who()}"
             )
         except CardBusy as exc:
+            pause = RETRY_S
             if held is not None:
                 held.close()
-            if clock() + RETRY_S > deadline:
+                pause = IDLE_S
+            left = deadline - clock()
+            if left < RETRY_S:
                 raise
             say(f"waiting for the card: {exc}")
-            sleep(RETRY_S)
+            sleep(min(pause, left))
     try:
         yield found
     finally:

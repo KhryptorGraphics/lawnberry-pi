@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from workshop.autolabel import build_prompt, prompt_lookup, prompts, to_yolo
+from workshop.autolabel import build_prompt, one_per_object, prompt_lookup, prompts, to_yolo
 from workshop.classes import HARD_STOP, NAMES
 from workshop.review import release_check
 
@@ -59,6 +59,13 @@ def test_a_phrase_scores_the_mean_of_its_own_tokens():
 
     assert [prompt.classes[i] for i in which] == [3, 7]
     assert scores.tolist() == pytest.approx([0.5, 0.6], abs=1e-4)
+
+
+def test_an_object_that_two_prompts_name_gets_the_better_name():
+    bin_, trash = (0.6, 14, [100, 100, 200, 300]), (0.4, 24, [101, 100, 200, 299])
+    beside, inside = (0.5, 14, [190, 100, 290, 300]), (0.45, 0, [120, 100, 180, 200])
+
+    assert one_per_object([trash, inside, beside, bin_]) == [bin_, beside, inside]
 
 
 def test_yolo_conversion_clips_to_image():

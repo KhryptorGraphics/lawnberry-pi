@@ -2235,7 +2235,10 @@ keeps its own.
 - `workshop.autolabel` never looked for 18 of the 61 classes, holes, gates, hedges and fallen branches
   among them: it asked for all 153 phrases at once, 413 tokens, and the model reads 256 without a word about
   the rest. It also threw away every box whose text was not exactly one phrase. It asks in two prompts now
-  and scores each phrase by its own tokens. No dataset in use came from it.
+  and scores each phrase by its own tokens; an object that both prompts name keeps the better name. Its threshold is
+  0.25 now: at 0.35 it proposed 28 of the 54 people in 36 photos with human labels, at 0.25 45, with 10 wrong boxes
+  instead of 3. (The longer the prompt, the lower a person's score, in all six cases looked at; shorter prompts help
+  as much as the threshold and take up to three times as long.) No dataset in use came from it.
 - `workshop.export_detector tflite`, the Alta's model, checked its input and ended. Its two converters could not have
   worked either: Ultralytics' own refuses the Thor, and both keep the finished output where the Alta wants the six
   head tensors. It cuts the ONNX at the heads now, converts it with `onnx2tf`, and keeps the file only when its
@@ -2254,6 +2257,12 @@ keeps its own.
 - Work for the processors was refused while the V100 is lent to a virtual machine, and `gpu_host env` gave nothing.
 - The Pi did not read `config/stereo.local.yaml`, which its text promised: only the GPU machine's installer did.
 - Every rendered dataset said Isaac Sim 6.0.0; its manifest names the version that rendered it now.
+- `gpu_host run` asked again every 30 s for a card that stayed full with the lease in hand. A lease leaves Ollama's
+  own idle model where it is and starts the switcher's five idle minutes again, so a model with a long keep-alive
+  never went. It gives them the time now.
+- A test of the mission's start check failed now and then on GitHub's machines. The check takes 30 ms and may take
+  100; one look of the garbage collector at all that 7,400 tests have loaded takes 250. The test leaves that out
+  now, as the backend does after its start.
 - A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
 - The dataset receiver's installer made its environment with `python3 -m venv`, for which the V100 server lacks a
   package. It uses uv now, like the stereo installer; both also find it in `~/.local/bin`, which a shell over ssh

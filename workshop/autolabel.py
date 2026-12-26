@@ -26,10 +26,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .classes import CLASSES
+from .detector_eval import iou
 
 MODEL_ID = "openmmlab-community/mm_grounding_dino_large_all"
 #: What the model reads of a prompt. It drops the rest without a word.
 MAX_TOKENS = 256
+#: Boxes that overlap more than this are one object.
+SAME_OBJECT = 0.9
 
 
 def dedup(frames: list[Path], min_hamming: int) -> list[Path]:
@@ -108,12 +111,23 @@ def best_phrase(logits, prompt: Prompt):
     return torch.stack([probs[:, where].mean(-1) for where in prompt.tokens], -1).max(-1)
 
 
+def one_per_object(found: list[tuple]) -> list[tuple]:
+    """``(score, class, box)``, best first; an object two prompts name keeps the better name."""
+    kept: list[tuple] = []
+    for score, cls, box in sorted(found, reverse=True):
+        if all(iou(box, other) <= SAME_OBJECT for *_, other in kept):
+            kept.append((score, cls, box))
+    return kept
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--min-hamming", type=int, default=6)
-    ap.add_argument("--threshold", type=float, default=0.35)
+    # 36 photos with human labels, 54 people: 0.25 finds 45 of them (10 boxes too many), 0.35 only
+    # 28 (3). Whoever checks the boxes sees a wrong one at once, but has to look for a missing one.
+    ap.add_argument("--threshold", type=float, default=0.25)
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args()
 
@@ -148,7 +162,7 @@ def main() -> None:
             classes = [prompt.classes[i] for i in which[keep].tolist()]
             found += zip(scores[keep].tolist(), classes, boxes.tolist(), strict=True)
         rows = []
-        for s, cls, box in sorted(found, reverse=True):
+        for s, cls, box in one_per_object(found):
             cx, cy, bw, bh = to_yolo(box, *img.size)
             rows.append(f"{cls} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
             review.write(

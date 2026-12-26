@@ -17,7 +17,8 @@ from its list (`gpu_host/parts.py`).
 | Shares its card with | the trainings | the owner's language models |
 
 `LB=DIR` puts both folders under `DIR` (`DIR/envs`, `DIR/data`). A machine is recognised by its processor and
-its card's compute capability, never by a card's index or name; any other machine is refused.
+its card's compute capability, never by a card's index or name; any other pair is refused. Folders and work for
+the processors need the processor only.
 
 ## The command
 
@@ -72,8 +73,9 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
 - **Live detector.** It must answer all the time, so it never waits for the card: `docs/stereo-thor-perception.md`.
 - **Trainings** go on after an interruption (`train_detector --resume`; `train_ground` by giving the same command
   again). Datasets are copied between the machines by hand (`rsync`); the ground dataset may lie in any folder.
-- **Labelling** proposes boxes for all classes; a person checks every one (`workshop.review`). On the Thor the first
-  photo can take minutes while a training runs: the card uses the system's memory, which has to be cleared first.
+- **Labelling** proposes boxes for all classes; a person checks every one (`workshop.review`) and looks for what has
+  none: of 54 people in 36 photos with human labels it found 45. On the Thor the first photo can take minutes while a
+  training runs.
 - **Synthetic and realistic pictures.** The yard detector is trained on real photos only (owner, 2026-12-13). The
   tools stay for simulation and tests.
 - **Not here:** the training of a driving policy for the AI mode. That is a project of its own on the Thor, outside
