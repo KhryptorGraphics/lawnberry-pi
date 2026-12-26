@@ -90,7 +90,7 @@ vue, vue-router, pinia, axios, leaflet, @vue-leaflet/vue-leaflet, markdown-it, d
   (`SHA256:7LMj5p6j…`, the same key stored for `alta` and for its old lease) or by the
   `wlx3c330000831e` interface MAC `3c:33:00:00:83:1e`.
 - **Pi Zero OpenMANET AP (rebuilt 2026-11-25):** `giggahalow` on 914 MHz/4 MHz
-  WPA2 and `giggawifi` on the local 2.4 GHz radio with the Dev-2.4 passphrase.
+  WPA2 and `giggawifi` on the local 2.4 GHz radio with the house Wi-Fi's passphrase.
   Both radios and the Realtek USB Ethernet NIC are in `br-lan`; local DHCP/RA,
   NAT, relayd, Alfred and openmanetd are disabled, so the router supplies
   client leases. A forced Pi 5 renewal explicitly identified `192.168.1.1` as

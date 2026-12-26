@@ -80,12 +80,13 @@ def test_writing_twice_is_idempotent(stereo_copy: Path):
     assert stereo_copy.read_text(encoding="utf-8") == once
 
 
-def test_a_file_without_a_mount_block_is_refused(tmp_path: Path):
-    target = tmp_path / "stereo.yaml"
-    target.write_text("calibration_file: none.yaml\n", encoding="utf-8")
-    with pytest.raises(SystemExit, match="mount"):
-        stereo_geometry.update_stereo_config(target, MEASURED)
-    assert target.read_text(encoding="utf-8") == "calibration_file: none.yaml\n"
+def test_a_local_file_without_a_mount_block_gets_one_and_keeps_what_it_has(tmp_path: Path):
+    target = tmp_path / "stereo.local.yaml"
+    target.write_text("# this mower\nextra: 1\n", encoding="utf-8")
+    stereo_geometry.update_stereo_config(target, MEASURED)
+    text = target.read_text(encoding="utf-8")
+    assert text.startswith("# this mower\nextra: 1\n")
+    assert yaml.safe_load(text) == {"extra": 1, "mount": MEASURED}
 
 
 def test_the_blank_line_after_the_mount_block_survives(stereo_copy: Path):
@@ -141,19 +142,57 @@ def _measure(height: str, front: str | None = "2.10") -> list[str]:
     return numbers if front is None else [*numbers, "--front-edge-m", front]
 
 
+def _local(path: Path) -> Path:
+    return path.with_name(f"{path.stem}.local{path.suffix}")
+
+
 def _held(places: dict[str, Path]) -> dict[str, dict]:
+    mount = yaml.safe_load(_local(places["stereo"]).read_text(encoding="utf-8"))["mount"]
+    uplink = yaml.safe_load(_local(places["thor-link"]).read_text(encoding="utf-8"))
     return {
-        "pi guard": yaml.safe_load(places["stereo"].read_text(encoding="utf-8"))["mount"],
-        "pi uplink": yaml.safe_load(places["thor-link"].read_text(encoding="utf-8"))["detections"],
+        "pi guard": mount,
+        "pi uplink": uplink["detections"],
         "thor": yaml.safe_load(places["thor"].read_text(encoding="utf-8"))["mount"],
     }
 
 
+def test_the_tracked_files_are_left_as_they_are(places):
+    """A deploy replaces them: what is measured on this mower goes into the local files."""
+    tracked = {name: places[name].read_text(encoding="utf-8") for name in ("stereo", "thor-link")}
+    _run(places, *_measure("1.50"))
+    assert {name: places[name].read_text(encoding="utf-8") for name in tracked} == tracked
+    assert _held(places)["pi guard"]["height_m"] == 1.5
+    assert _held(places)["pi uplink"]["height_m"] == 1.5
+
+
+def test_what_the_local_uplink_file_holds_besides_the_camera_stays(places):
+    local = _local(places["thor-link"])
+    local.write_text(
+        "thor_host: 192.168.0.20  # this property's\n# geofence:\n#   margin_m: null\n",
+        encoding="utf-8",
+    )
+    _run(places, *_measure("1.50"))
+    text = local.read_text(encoding="utf-8")
+    assert "thor_host: 192.168.0.20  # this property's" in text and "#   margin_m: null" in text
+    assert yaml.safe_load(text)["detections"]["height_m"] == 1.5
+
+
+def test_a_local_stereo_file_the_pi_would_ignore_is_listed(places, capsys):
+    _run(places, *_measure("1.50"))
+    local = _local(places["stereo"])
+    local.write_text(local.read_text(encoding="utf-8") + "guard:\n  enabled: false\n")
+    capsys.readouterr()
+    assert _run(places, "--show") == 1
+    assert "holds guard: the Pi ignores the whole file" in capsys.readouterr().out
+
+
 def test_a_second_measurement_leaves_no_old_number_anywhere(places, capsys):
     assert _run(places, *_measure("0.55")) == 1
-    link = places["thor-link"].read_text(encoding="utf-8")
-    places["thor-link"].write_text(
-        link.replace("detections:\n", "detections:\n  max_range_m: 12.0  # the operator's\n"),
+    local = _local(places["thor-link"])
+    local.write_text(
+        local.read_text(encoding="utf-8").replace(
+            "detections:\n", "detections:\n  max_range_m: 12.0  # the operator's\n"
+        ),
         encoding="utf-8",
     )
     capsys.readouterr()
@@ -169,7 +208,7 @@ def test_a_second_measurement_leaves_no_old_number_anywhere(places, capsys):
     assert held["pi guard"] == held["thor"] and held["thor"]["front_edge_m"] == 2.1
     assert "front_edge_m" not in held["pi uplink"], "the uplink's settings do not know it"
     assert held["pi uplink"]["max_range_m"] == 12.0, "what the operator set stays"
-    assert "# the operator's" in places["thor-link"].read_text(encoding="utf-8")
+    assert "# the operator's" in local.read_text(encoding="utf-8")
     out = capsys.readouterr().out
     assert "Done" not in out
     assert "restart thor-stereo-sense" in out and "restart lawnberry-backend" in out
@@ -194,6 +233,7 @@ def test_a_file_that_cannot_take_the_numbers_leaves_every_file_alone(places):
     with pytest.raises(SystemExit, match="mount"):
         _run(places, *_measure("1.50"))
     assert {name: path.read_text(encoding="utf-8") for name, path in places.items()} == before
+    assert not _local(places["stereo"]).exists() and not _local(places["thor-link"]).exists()
 
 
 def test_the_approach_tests_old_distance_is_listed(places, tmp_path, capsys):

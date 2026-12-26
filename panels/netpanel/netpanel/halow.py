@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
 import re
 import threading
@@ -277,6 +278,28 @@ def _json_list(text: str) -> list:
     return value if isinstance(value, list) else []
 
 
+def relay_state(read=_read_text) -> dict:
+    """What the relay runs on, {"uplink", "address"}; {} while it has no uplink."""
+    try:
+        state = json.loads(read(f"{RUN_DIR}/relay.json"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def station_addresses(neighbours: list, relay_address: str) -> dict[str, str]:
+    """MAC -> IPv4 address of the stations in the bridge's neighbour table. Like the relay, only the
+    uplink's network counts: a controller answers over the radio for its end of the cable between the
+    two controllers as well (10.73.56.0/30), and that address is not reached through this board."""
+    try:
+        network = ipaddress.ip_network(relay_address, strict=False)
+    except ValueError:                  # no uplink yet
+        network = ipaddress.ip_network("0.0.0.0/0")
+    return {entry["lladdr"].lower(): entry["dst"] for entry in neighbours
+            if entry.get("lladdr") and entry.get("dst") and "FAILED" not in (entry.get("state") or [])
+            and ipaddress.ip_address(entry["dst"]) in network}
+
+
 def evaluate_relay(*, active: bool, state: dict, rules: list, offer_routes: list, helper: bool,
                    proxy_arp: str, forwarding: str, host_routes: list, proxies: list,
                    clients: list[dict]) -> dict:
@@ -379,16 +402,12 @@ class HalowMonitor:
         settled = [entry for entry in old if now - entry[0] >= WINDOW_S]
         return settled[-1] if settled else old[0]
 
-    def _relay(self, stations: list[dict]) -> dict:
-        try:
-            state = json.loads(self._file(f"{RUN_DIR}/relay.json") or "{}")
-        except ValueError:
-            state = {}
+    def _relay(self, stations: list[dict], state: dict) -> dict:
         pid = self._file(f"{RUN_DIR}/dhcp-helper.pid").strip()
         helper = pid.isdigit() and self._file(f"/proc/{pid}/comm").strip() == "dhcp-helper"
         return evaluate_relay(
             active=self._run(["systemctl", "is-active", "--quiet", RELAY_UNIT], timeout=5).returncode == 0,
-            state=state if isinstance(state, dict) else {},
+            state=state,
             rules=_json_list(self._out(["ip", "-j", "-4", "rule", "show"])),
             offer_routes=_json_list(self._out(["ip", "-j", "-4", "route", "show", "table", OFFER_TABLE])),
             helper=helper,
@@ -414,13 +433,12 @@ class HalowMonitor:
         if re.fullmatch(r"phy\d+", phy):
             mmrc = parse_mmrc_csv(self._file(f"{DEBUGFS}/{phy}/morse/mmrc_table_csv"))
         counters = parse_iw_counters(self._out(["iw", "dev", IFACE, "station", "dump"]))
-        neighbours = {}
-        for entry in _json_list(self._out(["ip", "-j", "-4", "neigh", "show", "dev", BRIDGE])):
-            if entry.get("lladdr") and "FAILED" not in (entry.get("state") or []):
-                neighbours[entry["lladdr"].lower()] = entry.get("dst", "")
+        state = relay_state(self._read)
+        addresses = station_addresses(_json_list(self._out(["ip", "-j", "-4", "neigh", "show", "dev", BRIDGE])),
+                                      state.get("address", ""))
         names = self.names()
         for station in stations:
-            station["ip"] = neighbours.get(station["mac"], "")
+            station["ip"] = addresses.get(station["mac"], "")
             station["name"] = names.get(station["ip"], "")
             station.update(counters.get(station["mac"], {"tx_retries": None, "tx_failed": None}))
             station["tx_mcs_total"] = mmrc.get(station["mac"], [])
@@ -452,7 +470,7 @@ class HalowMonitor:
         self._history = [entry for entry in self._history if now - entry[0] <= HISTORY_S]
 
         running = status.get("state") == "ENABLED"
-        relay = self._relay(stations)
+        relay = self._relay(stations, state)
         if not status:
             badge = {"kind": "error", "label": "down", "reason": f"hostapd on {IFACE} does not answer ({AP_UNIT})."}
         elif not running:

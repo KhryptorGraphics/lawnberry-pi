@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import filecmp
 import getpass
+import grp
 import os
 import re
 import shutil
@@ -36,6 +37,8 @@ NOT_INSTALLED = {
     "halow-link-watch.timer",
     "lawnberry-controller-agent.service",
     "lawnberry-imu.service",
+    # The Alta too: the bus its Sense HAT is on.
+    "alta-i2c-ao.service",
     # Runs on the Thor, which computes the stereo depth; scripts/install_thor_stereo.sh
     # installs it there (docs/stereo-thor-perception.md).
     "thor-stereo-sense.service",
@@ -50,6 +53,7 @@ NEVER_INSTALLED = LEGACY_UNITS | NOT_INSTALLED
 OTHER_HOST_UNITS = {
     "lawnberry-controller-agent.service",
     "lawnberry-imu.service",
+    "alta-i2c-ao.service",
     "thor-stereo-sense.service",
     "thor-dataset-receiver.service",
 }
@@ -340,6 +344,42 @@ def test_every_unit_file_in_the_repo_is_installed_or_deliberately_not(site):
     installed = {p.name for p in unit_dir(dest).iterdir()}
     assert installed.isdisjoint(NEVER_INSTALLED)
     assert installed | NEVER_INSTALLED == set(REPO_UNIT_FILES)
+
+
+def test_a_fresh_ubuntu_gets_every_group_and_folder_the_units_name(tmp_path):
+    """systemd starts no unit that names an unknown group (216/GROUP), or a writable folder that
+    is not there (226/NAMESPACE)."""
+    fresh = {"dialout", "video", "render"}
+    known = "|".join(sorted(fresh | {grp.getgrgid(os.getgid()).gr_name}))
+    getent = tmp_path / "bin" / "getent"
+    getent.parent.mkdir()
+    getent.write_text(
+        f'#!/bin/sh\ncase "$1:$2" in group:{known.replace("|", "|group:")}|passwd:*)'
+        ' exec /usr/bin/getent "$@" ;; esac\nexit 2\n'
+    )
+    getent.chmod(0o755)
+    root = make_checkout(tmp_path / "app")
+
+    result = installer(
+        *("--dry-run", "--root", str(root), "--user", ME),
+        extra_env={"PATH": f"{getent.parent}:{os.environ['PATH']}"},
+    )
+
+    named = " ".join(re.findall(r"^SupplementaryGroups=(.+)$", result.stdout, re.M)).split()
+    created = re.findall(r"would create the group (\S+)", result.stdout)
+    assert named and set(created) == set(named) - fresh
+    writable = " ".join(re.findall(r"^ReadWritePaths=(.+)$", result.stdout, re.M)).split()
+    needed = {path for path in writable if not path.startswith(("-", str(root)))}
+    assert needed <= {"/tmp"}
+
+
+@pytest.mark.parametrize("role", ["rtk-base", "rtk-rover"])
+def test_a_role_names_the_package_this_machine_lacks(role):
+    result = installer("--role", role, "--dry-run")
+
+    assert result.returncode == 0
+    lacks = re.findall(r"^NOT on this machine yet.* install -y (.+)$", result.stdout, re.M)
+    assert ("rtklib" in " ".join(lacks).split()) == (not Path("/usr/bin/str2str").exists())
 
 
 def test_a_unit_file_in_no_list_stops_the_installer(tmp_path):
@@ -1287,7 +1327,7 @@ def test_the_base_dry_run_shows_the_receiver_setting_and_keeps_an_existing_one(t
     shown = installer("--role", "rtk-base", "--dry-run", "--destdir", str(tmp_path / "new"))
     assert shown.returncode == 0, shown.stderr
     assert f"{tmp_path / 'new'}/etc/rtk-base/receiver.env (0644 root:root)" in shown.stdout
-    assert "RTK_BASE_RECEIVER=/dev/serial/by-id/usb-Silicon_Labs_CP2102N" in shown.stdout
+    assert "\nRTK_BASE_RECEIVER=\n" in shown.stdout
 
     dest = tmp_path / "zero"
     env = dest / "etc/rtk-base/receiver.env"

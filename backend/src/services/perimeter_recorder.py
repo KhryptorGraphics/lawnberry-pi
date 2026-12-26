@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.off_loop import Lane, bulk, store
+from ..core.site import site
 from ..core.tasks import end_task
 from ..models.mower_data_frame import (
     HAS_MSGPACK,
@@ -287,7 +288,9 @@ class PerimeterRecordingService:
             return
         if session.data_file.suffix != ".msgpack":
             logger.warning(
-                "Not uploaded: the Thor reads MessagePack only, not %s", session.data_file
+                "Not uploaded: the %s reads MessagePack only, not %s",
+                site().gpu_host_name,
+                session.data_file,
             )
             return
         try:
@@ -297,9 +300,11 @@ class PerimeterRecordingService:
             await uploader.initialize()
             await uploader.start_processing()
             await uploader.queue_upload(str(session.data_file), session.session_id)
-            logger.info("Queued session %s for Thor upload", session.session_id)
+            gpu = site().gpu_host_name
+            logger.info("Queued session %s for %s upload", session.session_id, gpu)
         except Exception as exc:
-            logger.warning("Failed to queue Thor upload for %s: %s", session.session_id, exc)
+            gpu = site().gpu_host_name
+            logger.warning("Failed to queue %s upload for %s: %s", gpu, session.session_id, exc)
 
     async def shutdown(self) -> None:
         """Save a recording that is still running when the backend ends."""

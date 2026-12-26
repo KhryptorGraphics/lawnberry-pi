@@ -5,7 +5,8 @@
 #
 # Copies stereo_relay/ to /opt/lawnberry-stereo-relay, writes /etc/lawnberry/stereo-relay.json,
 # installs the unit and starts it. Refuses to start the service when the link key is absent:
-# without it every result would be refused by the Pi.
+# without it every result would be refused by the Pi. The GPU machine's address (--thor) is
+# GPU_HOST_ADDRESS of /etc/lawnberry/site.env (config/site.env.example), else 192.168.1.64.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +21,9 @@ UNIT_DST=/etc/systemd/system/stereo-relay.service
 # address the Pi takes a result from (config/stereo.yaml result.peer). The Thor is on Wi-Fi.
 UPSTREAM="http://10.73.56.1:8081/api/v2/camera/stereo/stream.mjpeg?eye=both&fps=5&quality=45"
 SOURCE_ADDRESS="10.73.56.2"
-THOR_ADDRESS="192.168.1.64"
+# shellcheck source=/dev/null
+. "${REPO_ROOT}/scripts/site_file.sh"
+THOR_ADDRESS="$(site_address GPU_HOST_ADDRESS 192.168.1.64)"
 PI_RESULT="http://10.73.56.1:8081/api/v2/ai/thor/stereo"
 
 while [ $# -gt 0 ]; do
@@ -29,7 +32,7 @@ while [ $# -gt 0 ]; do
     --source) SOURCE_ADDRESS="$2"; shift 2 ;;
     --thor) THOR_ADDRESS="$2"; shift 2 ;;
     --result) PI_RESULT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -40,7 +43,8 @@ if ! grep -qF " ${SOURCE_ADDRESS}/" <<<"$(ip -4 -o addr show 2>/dev/null)"; then
 fi
 
 echo "==> Checking the link key in ${KEY_FILE}"
-if ! grep -q '^LAWNBERRY_CONTROLLER_LINK_KEY=' "${KEY_FILE}" 2>/dev/null; then
+# The file belongs to root and the services: without sudo it reads as if the key were missing.
+if ! sudo grep -qs '^LAWNBERRY_CONTROLLER_LINK_KEY=' "${KEY_FILE}"; then
   echo "REFUSING: ${KEY_FILE} has no LAWNBERRY_CONTROLLER_LINK_KEY line." >&2
   echo "The relay signs results with it; without it every result is refused by the Pi." >&2
   exit 1
@@ -88,6 +92,7 @@ echo
 echo "==> Health (through the relay's own loopback)"
 curl -sS http://127.0.0.1:8090/health || echo "(not answering yet; check journalctl -u stereo-relay)"
 echo
-echo "The Thor pulls http://<this board's Wi-Fi address>:8090/stereo.mjpeg and posts its results"
-echo "to /detections there (scripts/install_thor_stereo.sh --relay). The Pi is on the cable: no"
-echo "route to add. See docs/stereo-thor-perception.md."
+echo "The GPU machine (${THOR_ADDRESS}) pulls http://<this board's Wi-Fi address>:8090/stereo.mjpeg"
+echo "and posts its results to /detections there; scripts/install_thor_stereo.sh takes this board's"
+echo "address from ALTA_ADDRESS of the site file, or --relay. The Pi is on the cable: no route to"
+echo "add. See docs/stereo-thor-perception.md."

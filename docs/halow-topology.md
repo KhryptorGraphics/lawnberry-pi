@@ -10,20 +10,24 @@ This table is the one place for the access points' addresses and names. Every co
 is compared with it (`tests/unit/test_halow_addresses.py`): change it here first, and the test names
 the copies that are left behind.
 
+It describes property A. Another property gives its own addresses and names in its site file,
+`/etc/lawnberry/site.env` (`config/site.env.example`), which the panels and the Alta's
+`halow-watchdog` read; without the file or a key they use the values here.
+
 | Board | Role | HaLow interface and address |
 |---|---|---|
 | Orange Pi 4 Pro (`192.168.1.36`) | Access point, SSID `orangepi4pro-halow0`: serves the Pi 5, and the Alta while the Pi Zero is away | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.36/32` |
 | Pi Zero 2 W (`192.168.1.16`) | Access point, SSID `pizero-halow`: serves the Alta; also the RTK base | `halow0` bridged into `br-ap`; the bridge holds only `192.168.1.16/32` |
 | Raspberry Pi 5 (`192.168.1.60` on Wi-Fi) | Station of the Orange Pi | `halow0`, a house-LAN lease that changes (route metric 700); see "The Pi 5's HaLow address" |
-| Libre Alta (`192.168.1.63` on Wi-Fi) | Station of the Pi Zero, with the Orange Pi as its fallback | `halow0`, house-LAN lease `192.168.1.93/24` (route metric 700) |
+| Libre Alta (`192.168.1.63` on Wi-Fi) | Station of the Pi Zero, with the Orange Pi as its fallback | `halow0`, a house-LAN lease that changes (route metric 700); see "The Alta's HaLow address" |
 
 **One access point away.** `settings.json` on the Alta takes an optional
 `"fallback": {"ssid", "passphrase"}`. `halow-client-apply` then writes both networks and ranks the main
 one higher, so the Alta joins the Orange Pi whenever the Pi Zero is off the air. A connected supplicant
 does not look for a better network, so on the fallback `halow-watchdog` asks for a scan every 5
 minutes; the supplicant moves back once a scan hears the main network. The watchdog probes the
-gateway and both access points and is content with one answer. The Alta's panel names the fallback
-when it is in use.
+gateway and both access points (the site file's; `HALOW_PROBE_HOSTS` overrides them) and is content
+with one answer. The Alta's panel names the fallback when it is in use.
 
 Read on the Pi 5 on 2026-12-23, 13:23 CST: `halow0` on `orangepi4pro-halow0`; a ping bound to the
 radio got 3 of 3 answers from the Orange Pi and none from the Pi Zero. So the Pi 5 probes the Orange
@@ -71,6 +75,12 @@ file may name this address as fixed. Read it when it is needed:
 - from another board: `addresses` in `GET /api/v2/halow/link`
   (`curl -s http://192.168.1.60:8081/api/v2/halow/link`, or `http://10.73.56.1:8081/...` from the Alta
   over the cable).
+
+### The Alta's HaLow address
+
+A lease as well: `.93` until 2026-12-24, `.94` on 2026-12-26, when `.93` already belonged to another
+device. No file may name it as fixed. Read it on the Alta (`ip -4 addr show halow0`, or the Devices
+card of its panel).
 
 ## Decision: the probe is bound to the radio, the route is information
 
@@ -142,20 +152,13 @@ recovers anything, even with recovery enabled. The dashboard's HaLow panel calls
 
 ## The panels' device cards
 
-The Alta panel (`panels/altapanel`) pings each machine over HaLow and over the LAN. It asks the Pi 5
-for its HaLow address over the cable each time (`addresses`, above); while the Pi does not tell, the
-card says "not known", not "down". The access points' panel (`panels/netpanel`) looks for a machine
-among its own stations and says the same of one that is not there.
-
-The other addresses can be corrected in one optional file on the Alta, `/etc/altapanel/devices.json`,
-a JSON object keyed by machine name:
-
-```json
-{"pizero": {"lan": "192.168.1.16", "halow": "192.168.1.16"}}
-```
-
-Unknown names, non-string values and a HaLow address for the Pi 5 are ignored, and a missing or
-broken file falls back to the built-in table, so a typo cannot empty the card.
+The Alta panel (`panels/altapanel`) pings each machine over HaLow and over the LAN, from the
+interface that is on the house network (never `eth0`, the controller cable). The addresses, the
+access point's name and the panel links come from the site file (`PI_ADDRESS`, `ALTA_ADDRESS`,
+`ALTA_ACCESS_POINT`). The Alta's own HaLow address is what `halow0` holds at that moment; the Pi 5's
+it asks for over the cable each time (`addresses`, above), and while the Pi does not tell, the card
+says "not known", not "down". The access points' panel (`panels/netpanel`) looks for a machine among
+its own stations and says the same of one that is not there.
 
 ## The probe needs CAP_NET_RAW
 

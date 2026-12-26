@@ -2,5 +2,9 @@
 hardware.local.yaml
 # The lever and throttle calibration measured at the mower, and its backup
 tractor.local.yaml*
-# Where this mower's stereo camera sits, laid over stereo.yaml
+# What is measured on one mower and set for one property, laid over the tracked files
 stereo.local.yaml
+thor_link.local.yaml
+limits.local.yaml
+# A copy of the site file (config/site.env.example): the property's addresses and Wi-Fi name
+site.env

@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ..core.site import site
 from ..models.geofence import LatLng
 from ..models.mission import MissionWaypoint
 from ..models.thor_link import Downlink, Uplink, Waypoint
@@ -264,7 +265,13 @@ class ThorPlanFollower:
                 self.errors += 1
                 self.state = FollowerState.IDLE
                 self._note("follower_error")
-                self._log_limited("error", logging.ERROR, "Thor plan follower failed", exc=True)
+                self._log_limited(
+                    "error",
+                    logging.ERROR,
+                    "%s plan follower failed",
+                    site().gpu_host_name,
+                    exc=True,
+                )
                 await self._stand_down()
                 await asyncio.sleep(1.0)
                 continue
@@ -300,7 +307,8 @@ class ThorPlanFollower:
         if self.plan_id != plan.plan_id or self.index is None:
             # First plan of the run, or the Thor switched plans: take the Thor's start.
             logger.info(
-                "Thor plan %r adopted at index %d (%d waypoints in window)",
+                "%s plan %r adopted at index %d (%d waypoints in window)",
+                site().gpu_host_name,
                 plan.plan_id,
                 plan.start_index,
                 count,
@@ -313,7 +321,8 @@ class ThorPlanFollower:
             self._log_limited(
                 "sync",
                 logging.WARNING,
-                "Thor plan %r window %d..%d does not contain this Pi's index %d",
+                "%s plan %r window %d..%d does not contain this Pi's index %d",
+                site().gpu_host_name,
                 plan.plan_id,
                 plan.start_index,
                 plan.start_index + count - 1,
@@ -378,7 +387,13 @@ class ThorPlanFollower:
                 return "leg_blocked"
         except Exception:
             # Cannot prove the leg is inside: do not drive it.
-            self._log_limited("fence", logging.ERROR, "Thor plan fence check failed", exc=True)
+            self._log_limited(
+                "fence",
+                logging.ERROR,
+                "%s plan fence check failed",
+                site().gpu_host_name,
+                exc=True,
+            )
             return "fence_check_failed"
         return None
 
@@ -417,7 +432,9 @@ class ThorPlanFollower:
             except Exception:
                 # A failing gate must stop the mower, not let it carry on unchecked.
                 self.errors += 1
-                self._log_limited("gate", logging.ERROR, "Thor plan gate failed", exc=True)
+                self._log_limited(
+                    "gate", logging.ERROR, "%s plan gate failed", site().gpu_host_name, exc=True
+                )
                 self._note("gate_error")
                 return False
 
@@ -439,7 +456,8 @@ class ThorPlanFollower:
         self._log_limited(
             "leg",
             logging.INFO,
-            "Thor plan %r: driving to waypoint %d (%.7f, %.7f) blade=%s",
+            "%s plan %r: driving to waypoint %d (%.7f, %.7f) blade=%s",
+            site().gpu_host_name,
             plan_id,
             index,
             waypoint.lat,
@@ -465,7 +483,8 @@ class ThorPlanFollower:
             self._log_limited(
                 "nav_refused",
                 logging.WARNING,
-                "Thor plan %r: navigation refused the leg to waypoint %d: %s",
+                "%s plan %r: navigation refused the leg to waypoint %d: %s",
+                site().gpu_host_name,
                 plan_id,
                 index,
                 refused,
@@ -476,7 +495,7 @@ class ThorPlanFollower:
         if arrived and self.plan_id == plan_id and self.index == index:
             self.index = index + 1
             self.reached += 1
-            logger.info("Thor plan %r: reached waypoint %d", plan_id, index)
+            logger.info("%s plan %r: reached waypoint %d", site().gpu_host_name, plan_id, index)
         if self.reason is not None:
             # The leg ended on a gate failure, not on arrival: stop the blade as well.
             await self._stand_down()
@@ -513,7 +532,8 @@ class ThorPlanFollower:
                 self._log_limited(
                     f"neutral:{name}",
                     logging.ERROR,
-                    "Thor plan stand-down %s failed (%s)",
+                    "%s plan stand-down %s failed (%s)",
+                    site().gpu_host_name,
                     name,
                     "timed out" if expired else repr(exc),
                     exc=not expired,
@@ -529,7 +549,8 @@ class ThorPlanFollower:
             self._log_limited(
                 "neutral_fault",
                 logging.ERROR,
-                "Thor plan stand-down NOT confirmed neutral (blade=%s left=%.2f right=%.2f)",
+                "%s plan stand-down NOT confirmed neutral (blade=%s left=%.2f right=%.2f)",
+                site().gpu_host_name,
                 s.blade_engaged,
                 s.left_lever,
                 s.right_lever,
@@ -561,7 +582,13 @@ class ThorPlanFollower:
                 update["heading_deg"] = float(heading) % 360.0
         except Exception:
             # The heartbeat must go out even if a sensor read fails: the Thor pauses on "none".
-            self._log_limited("uplink", logging.ERROR, "Thor uplink state failed", exc=True)
+            self._log_limited(
+                "uplink",
+                logging.ERROR,
+                "%s uplink state failed",
+                site().gpu_host_name,
+                exc=True,
+            )
             return base
         if self._detections is not None:
             try:
@@ -569,7 +596,11 @@ class ThorPlanFollower:
             except Exception:
                 # Advisory: a failed read leaves the detections out; the heartbeat still goes.
                 self._log_limited(
-                    "detections", logging.ERROR, "Thor uplink detections failed", exc=True
+                    "detections",
+                    logging.ERROR,
+                    "%s uplink detections failed",
+                    site().gpu_host_name,
+                    exc=True,
                 )
             else:
                 update["detections"] = detections
@@ -601,7 +632,11 @@ class ThorPlanFollower:
             if reason is not None:
                 self.stand_downs[reason] += 1
                 self._log_limited(
-                    f"standdown:{reason}", logging.INFO, "Thor plan follower idle: %s", reason
+                    f"standdown:{reason}",
+                    logging.INFO,
+                    "%s plan follower idle: %s",
+                    site().gpu_host_name,
+                    reason,
                 )
 
     def _log_limited(

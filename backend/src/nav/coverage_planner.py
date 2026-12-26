@@ -186,7 +186,7 @@ class CoveragePlan:
         if not self.antenna_measured:
             said += (
                 " Much more is possible once the antenna's place on the mower is measured "
-                "(antenna_ahead_m and antenna_right_m in config/limits.yaml)."
+                "(antenna_ahead_m and antenna_right_m in config/limits.local.yaml)."
             )
         return said
 
@@ -196,7 +196,7 @@ def _too_narrow(name: str, inset_m: float, zone_inset_m: float, outline: MowerOu
         ""
         if outline.measured
         else " This distance is large because the antenna's place on the mower is not measured yet "
-        "(antenna_ahead_m and antenna_right_m in config/limits.yaml)."
+        "(antenna_ahead_m and antenna_right_m in config/limits.local.yaml)."
     )
     return (
         f"Zone {name!r} is too narrow to mow: to turn, the mower stays {inset_m:.2f} m inside the "

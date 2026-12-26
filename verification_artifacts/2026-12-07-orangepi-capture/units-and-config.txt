@@ -33,13 +33,13 @@ network:
       gateway4: 192.168.1.1
       dhcp6: true
       access-points:
-        "Binky":
+        "house-wifi":
           auth:
             key-management: "psk"
             password: <redacted>
           networkmanager:
             uuid: "6fca2cf7-b7fd-4e2d-90e9-c66b2f5999c6"
-            name: "Binky"
+            name: "house-wifi"
             passthrough:
               connection.autoconnect-retries: "0"
               connection.timestamp: "1796517092"
@@ -50,7 +50,7 @@ network:
               proxy._: ""
       networkmanager:
         uuid: "6fca2cf7-b7fd-4e2d-90e9-c66b2f5999c6"
-        name: "Binky"
+        name: "house-wifi"
 --- /etc/netplan/90-NM-f9ae9492-85d7-425a-bf47-fed6b809d9d2.yaml
 network:
   version: 2
@@ -62,14 +62,14 @@ network:
       dhcp4: true
       dhcp6: true
       access-points:
-        "Dev-2.4":
+        "house-wifi-24":
           band: "2.4GHz"
           auth:
             key-management: "psk"
             password: <redacted>
           networkmanager:
             uuid: "f9ae9492-85d7-425a-bf47-fed6b809d9d2"
-            name: "Dev-2.4"
+            name: "house-wifi-24"
             passthrough:
               connection.autoconnect-priority: "100"
               connection.timestamp: "1795882699"
@@ -78,7 +78,7 @@ network:
               proxy._: ""
       networkmanager:
         uuid: "f9ae9492-85d7-425a-bf47-fed6b809d9d2"
-        name: "Dev-2.4"
+        name: "house-wifi-24"
 === /etc/rtk-base ===
 total 28
 drwx------   2 root root  4096 Dec  7 00:32 .

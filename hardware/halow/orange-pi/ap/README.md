@@ -6,6 +6,11 @@ it was `192.168.1.61`; since 2026-12-11 it is `192.168.1.36`. The Pi 5 is its st
 point is away. The panel that drives all of this is `panels/netpanel/`; the network as a whole is
 described in `docs/halow-topology.md`.
 
+**Since 2026-12-11** the board runs on the public package `morse-halow-rpi` 0.2.4 in place of the driver,
+overlay, `morse.conf` and udev rule below (`docs/netpanel.md`, "On an empty board"), and its three units
+differ slightly from the ones here (they start again after a clean end too). The rest of this page is
+the state of 2026-12-07.
+
 ## Radio and network
 
 | Item | Value |
@@ -14,7 +19,7 @@ described in `docs/halow-topology.md`.
 | Driver | DKMS `morse-sun60iw2`, loaded by `morse-halow.service` after the built-in radio has claimed `wlan0`, so interface names are stable; `morse.conf` caps TX at 26 dBm (`tx_max_power_mbm=2600`) |
 | Access point | `hostapd_s1g` (Morse Micro build of hostapd 2.12), SSID `orangepi4pro-halow0`; on 2026-12-07 S1G operating class 71, channel 28 (`8:28` in the panel; the stations saw it as 5640 MHz; since 2026-12-11 they see 5180 MHz; primary channel width and index are in `hostapd-halow0.conf.example`), WPA3-SAE (`sae_pwe=1`), management-frame protection required |
 | Bridge | `br-ap` (STP off), created by `netpanel-relay.service` and holding only `192.168.1.36/32`. `halow0` is its port. The house LAN is reached through `wlan0` (the uplink); `netpanel.ap relay` answers ARP for the stations (proxy ARP), relays their DHCP from the house router with `dhcp-helper`, and adds a /32 route per station on `br-ap` |
-| Stations | the Pi 5 (`halow0`, a lease that changes) and the Alta as a guest (`halow0`, lease 192.168.1.93) take ordinary house-LAN addresses over the radio |
+| Stations | the Pi 5 (`halow0`) and the Alta as a guest (`halow0`) take ordinary house-LAN addresses over the radio; both are leases that change |
 
 The access point does not exist as a static file. `netpanel-ap@halow0.service` runs `python3 -m
 netpanel.ap run halow0`, which reads the profile `/etc/netpanel/ap/halow0.json`

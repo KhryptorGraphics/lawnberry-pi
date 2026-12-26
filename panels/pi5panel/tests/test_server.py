@@ -6,10 +6,12 @@ import os
 import tempfile
 import unittest
 
-from fakes import read
+from fakes import FakeBackend, FakeRunner, read, write
 from harness import Fakes, start_server
 
+from pi5panel import rtk
 from pi5panel.errors import ConflictError
+from pi5panel.runner import CommandResult
 from pi5panel.server import PUBLIC_ROUTES, SESSION_COOKIE, App, Binary, OwnLinkError, _json_safe
 
 PW = "-".join(("garden", "path", "42"))
@@ -234,6 +236,57 @@ class RouteTableTests(ServerCase):
                 _, _, body = self.client.request("GET", path + NEEDS_QUERY.get(path, ""))
                 for secret in ("test-psk-phrase-1", "test-sae-phrase-1"):
                     self.assertNotIn(secret.encode(), body, path)
+
+
+def moved(text: str) -> str:
+    """The same kit at a property on 192.168.0.0/24 with its own access point."""
+    return text.replace("192.168.1.", "192.168.0.").replace("orangepi4pro-halow0", "porch-halow")
+
+
+class SecondRunner(FakeRunner):
+    def __call__(self, argv, input=None, timeout=30.0):
+        result = super().__call__(argv, input, timeout)
+        return CommandResult(result.returncode, moved(result.stdout), result.stderr)
+
+
+class SecondBackend(FakeBackend):
+    def __call__(self, method, url, body, timeout):
+        status, answer = super().__call__(method, url, body, timeout)
+        return status, moved(answer.decode()).encode()
+
+
+class SecondPropertyTests(unittest.TestCase):
+    def test_no_answer_or_page_names_the_first_property(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        fakes = Fakes(directory.name)
+        self.addCleanup(fakes.close)
+        fakes.runner = SecondRunner(morse_cli=fakes.runner.morse_cli)
+        fakes.runner.supplicant["halow0"] = ("COMPLETED", "porch-halow")
+        fakes.backend = SecondBackend()
+        write(fakes.wpa, moved(read(fakes.wpa)), 0o600)
+        fakes.halow_args = {"access_point": "Porch AP"}
+        fakes.rtk_args = {
+            "own_base": ("192.168.0.16", 5017),
+            "own_base_name": rtk.own_base_name("Shed AP"),
+        }
+        server, url = start_server(fakes)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        server.app.passwords.set(PW)
+        client = Client(url)
+        self.assertEqual(client.json("POST", "/api/login", {"password": PW})[0], 200)
+        paths = [
+            path + NEEDS_QUERY.get(path, "")
+            for path, methods in server.app.routes.items()
+            if "GET" in methods and path != "/api/services/log"
+        ]
+        for path in [*paths, *server.app.static]:
+            status, _, body = client.request("GET", path)
+            self.assertEqual(status, 200, path)
+            for first in (b"192.168.1.", b"Pi Zero", b"pizero", b"Orange Pi", b"orangepi"):
+                with self.subTest(path=path, first=first):
+                    self.assertNotIn(first, body)
 
 
 class CsrfAndBodyTests(ServerCase):

@@ -5,12 +5,15 @@ The Thor places obstacles on the ground from the camera's height, pitch, yaw and
 takes out of its picture what lies behind the mower's front edge; the Pi measures the guard's
 distance past that edge and places the Hailo's boxes with the same numbers. They are held in:
 
-* ``config/stereo.yaml`` ``mount``: the Pi's guard, and what ``install_thor_stereo.sh`` copies;
-* ``config/thor_link.yaml`` ``detections``: the Pi's uplink (with the field of view);
+* ``config/stereo.local.yaml`` ``mount``: the Pi's guard, and what ``install_thor_stereo.sh``
+  copies, laid over ``config/stereo.yaml``;
+* ``config/thor_link.local.yaml`` ``detections``: the Pi's uplink (with the field of view), laid
+  over ``config/thor_link.yaml``;
 * ``/home/kp/mower/stereo_sense/config.yaml`` ``mount``: the installed Thor service.
 
-The Pi and the Thor are two computers, so run it on both: it keeps each file's other settings.
-It lists what is still to be done and exits 1 while anything is.
+The local files are not in git, so a deploy keeps them; the tracked ones are not written. The Pi
+and the Thor are two computers, so run it on both: it keeps each file's other settings. It lists
+what is still to be done and exits 1 while anything is.
 
 Measure with the mower on level ground and the camera mounted as it will run:
 
@@ -46,6 +49,10 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.src.core.site import site  # noqa: E402 - standard library only
+
 #: The frames the Hailo detector analyses (one eye of the composed ``both`` stream).
 FRAME_W, FRAME_H = 640, 480
 #: Where ``scripts/install_thor_stereo.sh`` puts the service's settings.
@@ -69,6 +76,16 @@ _UPLINK_COMMENTS = {
     "forward_offset_m": "measured: ahead of the GNSS antenna",
     "right_offset_m": "measured: right of the GNSS antenna",
 }
+#: What a local file starts with when this makes it.
+_LOCAL_HEADER = (
+    "# Measured on this mower (scripts/stereo_geometry.py); laid over the tracked file, "
+    "not in git.\n"
+)
+
+
+def _local(path: Path) -> Path:
+    """``stereo.yaml`` -> ``stereo.local.yaml`` beside it: what this mower's measurements go in."""
+    return path.with_name(f"{path.stem}.local{path.suffix}")
 
 
 def field_of_view(k_left: list[list[float]]) -> tuple[float, float]:
@@ -100,15 +117,18 @@ def _text_of(value: float | None) -> str:
     return "null" if value is None else repr(float(value))
 
 
-def _with_values(path: Path, block: str, values: dict[str, float | None]) -> str:
-    """The file's text with ``values`` in its top-level ``block:``, every other line as it is.
+def _with_values(
+    path: Path, block: str, values: dict[str, float | None], text: str | None = None
+) -> str:
+    """The file's text (or ``text``) with ``values`` in its top-level ``block:``, every other line
+    as it is.
 
     A ``yaml.safe_load``/``safe_dump`` round trip would be simpler and wrong: it deletes every
     comment in the file, including the one that says these numbers are unvalidated until they
     are measured. So the lines are edited, and the result is parsed back before anybody writes
     it: the block must hold the values, and nothing else in the file may have changed.
     """
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8") if text is None else text
     lines = text.splitlines(keepends=True)
     start = next(
         (i for i, line in enumerate(lines) if re.match(rf"{block}:\s*(#.*)?$", line)), None
@@ -144,51 +164,77 @@ def _with_values(path: Path, block: str, values: dict[str, float | None]) -> str
     return updated
 
 
-def update_stereo_config(path: Path, mount: dict[str, float | None]) -> None:
-    """Write the measured values into the ``mount`` block, keeping every comment."""
-    path.write_text(_with_values(path, "mount", mount), encoding="utf-8")
-
-
-def _uplink_text(path: Path, values: dict[str, float]) -> str:
-    """``thor_link.yaml`` with ``values`` in an active ``detections`` block.
+def _local_text(
+    path: Path, block: str, values: dict[str, float | None], comments: dict[str, str]
+) -> str:
+    """The local file ``path`` with ``values`` in an active ``block:``, every other line kept.
 
     A block that is already active (a second measurement) gets the new numbers and keeps the
-    rest; the shipped commented one is swapped for an active one.
+    rest, a commented one is swapped for an active one, and else it goes at the end. A file that
+    is not there is made.
     """
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    active = any(re.match(r"detections:\s*(#.*)?$", line) for line in lines)
-    start = next((i for i, line in enumerate(lines) if line.strip() == "# detections:"), None)
-    if active or start is None:
-        return _with_values(path, "detections", values)
-    end = start
-    while end < len(lines) and lines[end].lstrip().startswith("#"):
-        end += 1
-    block = ["detections:\n"]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = _LOCAL_HEADER
+    lines = text.splitlines(keepends=True)
+    if any(re.match(rf"{block}:\s*(#.*)?$", line) for line in lines):
+        return _with_values(path, block, values, text)
+    before = yaml.safe_load(text) or {}
+    if not isinstance(before, dict) or block in before:
+        raise SystemExit(f"{path}: write its '{block}' as a '{block}:' block, one key a line")
+    new = [f"{block}:\n"]
     for key, value in values.items():
-        comment = _UPLINK_COMMENTS.get(key)
-        block.append(f"  {key}: {_text_of(value)}" + (f"  # {comment}\n" if comment else "\n"))
-    block.append("  # Its other keys keep their defaults (services/thor_link_wiring.py).\n")
-    updated = "".join(lines[:start] + block + lines[end:])
-    if (yaml.safe_load(updated) or {}).get("detections") != values:
-        raise SystemExit(f"{path}: the detections block did not parse back to the measurements")
+        comment = comments.get(key)
+        new.append(f"  {key}: {_text_of(value)}" + (f"  # {comment}\n" if comment else "\n"))
+    start = next((i for i, line in enumerate(lines) if line.strip() == f"# {block}:"), None)
+    if start is None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        start = end = len(lines)
+    else:
+        end = start
+        while end < len(lines) and lines[end].lstrip().startswith("#"):
+            end += 1
+    updated = "".join(lines[:start] + new + lines[end:])
+    if yaml.safe_load(updated) != {**before, block: values}:
+        raise SystemExit(f"{path}: the {block} block did not parse back to the measurements")
     return updated
 
 
+def update_stereo_config(path: Path, mount: dict[str, float | None]) -> None:
+    """Write the measured values into the ``mount`` block of the local file, keeping the rest."""
+    path.write_text(_local_text(path, "mount", mount, {}), encoding="utf-8")
+
+
 def update_thor_link(path: Path, values: dict[str, float]) -> None:
-    """Write the measured camera geometry into the Pi's uplink config, keeping the rest."""
-    path.write_text(_uplink_text(path, values), encoding="utf-8")
+    """Write the measured camera geometry into the uplink's local file, keeping the rest."""
+    path.write_text(_local_text(path, "detections", values, _UPLINK_COMMENTS), encoding="utf-8")
+
+
+def _document(path: Path) -> dict:
+    """A YAML file's mapping; {} when it is not there or is not a mapping."""
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise SystemExit(f"{path} cannot be read: {exc}") from exc
+    return document if isinstance(document, dict) else {}
 
 
 def _block(path: Path, name: str) -> dict | None:
     """The top-level ``name:`` mapping of a YAML file, or None when the file has none."""
-    try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except FileNotFoundError:
-        return None
-    except (OSError, yaml.YAMLError) as exc:
-        raise SystemExit(f"{path} cannot be read: {exc}") from exc
-    block = document.get(name) if isinstance(document, dict) else None
+    block = _document(path).get(name)
     return block if isinstance(block, dict) else None
+
+
+def _merged(path: Path, name: str) -> dict | None:
+    """``name`` of the tracked file with the local file's over it, as the Pi reads them."""
+    tracked, local = _block(path, name), _block(_local(path), name)
+    if tracked is None and local is None:
+        return None
+    return {**(tracked or {}), **(local or {})}
 
 
 def _running(pi_url: str) -> tuple[dict | None, dict | None]:
@@ -223,12 +269,16 @@ def _show(label: str, values: dict | None, keys: tuple[str, ...]) -> None:
 
 def read_back(args: argparse.Namespace) -> list[str]:
     """Print what every side will use; returns what is wrong between them."""
-    reference = _block(Path(args.stereo), "mount")
+    local = _local(Path(args.stereo))
+    reference = _merged(Path(args.stereo), "mount")
     if reference is None:
-        raise SystemExit(f"{args.stereo} has no mount block")
+        raise SystemExit(f"neither {args.stereo} nor {local} has a mount block")
     wrong = []
+    if other := sorted(set(_document(local)) - {"mount"}):
+        wrong.append(f"{local} holds {', '.join(other)}: the Pi ignores the whole file")
+    gpu = site().gpu_host_name
     print("What each side will use:")
-    _show(f"Pi guard, Thor installer ({args.stereo})", reference, MOUNT_KEYS)
+    _show(f"Pi guard, {gpu} installer ({args.stereo} + {local.name})", reference, MOUNT_KEYS)
     if reference.get("front_edge_m") is None:
         wrong.append("the front edge is not measured: the Pi's guard gives no verdict")
 
@@ -238,7 +288,7 @@ def read_back(args: argparse.Namespace) -> list[str]:
         if differ:
             wrong.append(f"{label} differs from {args.stereo} in {', '.join(differ)}")
 
-    uplink = _block(Path(args.thor_link), "detections")
+    uplink = _merged(Path(args.thor_link), "detections")
     compare(f"Pi uplink ({args.thor_link})", uplink, UPLINK_KEYS)
     if uplink is None:
         wrong.append(f"{args.thor_link} has no active detections block: no box goes up")
@@ -251,18 +301,18 @@ def read_back(args: argparse.Namespace) -> list[str]:
                 )
     if Path(args.thor_config).is_file():
         compare(
-            f"Thor service ({args.thor_config})",
+            f"{gpu} service ({args.thor_config})",
             _block(Path(args.thor_config), "mount"),
             MOUNT_KEYS,
         )
     else:
-        print(f"  Thor service: {args.thor_config} is not on this computer")
+        print(f"  {gpu} service: {args.thor_config} is not on this computer")
     if args.pi_url:
         pi, thor = _running(args.pi_url)
         compare("running Pi guard", pi, MOUNT_KEYS)
-        compare("running Thor (its newest result)", thor, MOUNT_KEYS)
+        compare(f"running {gpu} (its newest result)", thor, MOUNT_KEYS)
         if thor is None:
-            wrong.append("the running Pi holds no result from the Thor that names its mount")
+            wrong.append(f"the running Pi holds no result from the {gpu} that names its mount")
     return wrong
 
 
@@ -274,11 +324,14 @@ def _still_to_do(args: argparse.Namespace, mount: dict[str, float | None]) -> li
             "measure the front edge and run this again with --front-edge-m: until then the "
             "Pi's guard gives no verdict"
         )
+    gpu = site().gpu_host_name
     if Path(args.thor_config).is_file():
-        todo.append("Thor: sudo systemctl restart thor-stereo-sense (it reads its mount at start)")
+        todo.append(
+            f"{gpu}: sudo systemctl restart thor-stereo-sense (it reads its mount at start)"
+        )
     else:
         todo.append(
-            f"Thor: {args.thor_config} is not on this computer. On the Thor run this same "
+            f"{gpu}: {args.thor_config} is not on this computer. On the {gpu} run this same "
             "command, then sudo systemctl restart thor-stereo-sense (not yet installed: "
             "scripts/install_thor_stereo.sh)"
         )
@@ -286,20 +339,20 @@ def _still_to_do(args: argparse.Namespace, mount: dict[str, float | None]) -> li
         "Pi: unless this is the Pi, run this same command in its checkout (copy "
         f"{args.calibration} there first); then sudo systemctl restart lawnberry-backend"
     )
-    site = Path(os.getenv("LAWNBERRY_DATA_DIR") or "/apps/lawnberry-pi/data")
-    site = site / "yard_frames" / "approach_site.json"
+    approach = Path(os.getenv("LAWNBERRY_DATA_DIR") or "/apps/lawnberry-pi/data")
+    approach = approach / "yard_frames" / "approach_site.json"
     try:
-        front = json.loads(site.read_text(encoding="utf-8"))["setup"]["camera_to_front_m"]
+        front = json.loads(approach.read_text(encoding="utf-8"))["setup"]["camera_to_front_m"]
     except (OSError, ValueError, KeyError, TypeError):
         front = None
     if front is not None and not _same(front, mount["front_edge_m"]):
         todo.append(
-            f"the approach tests still use {front} m from camera to front edge ({site}): "
+            f"the approach tests still use {front} m from camera to front edge ({approach}): "
             "scripts/approach_passes.py setup <front edge> <antenna ahead of the camera>"
         )
     todo.append(
         "then check both sides: python3 scripts/stereo_geometry.py --show "
-        "--pi-url http://192.168.1.60:8081"
+        f"--pi-url http://{site().pi_address}:8081"
     )
     return todo
 
@@ -321,11 +374,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--calibration", default="config/stereo_calibration.yaml", help="the calibration YAML"
     )
-    parser.add_argument("--stereo", default="config/stereo.yaml", help="the stereo config")
     parser.add_argument(
-        "--thor-link", default="config/thor_link.yaml", help="the Pi's uplink config"
+        "--stereo",
+        default="config/stereo.yaml",
+        help="the stereo config; the mount goes into its .local file",
     )
-    parser.add_argument("--thor-config", default=THOR_CONFIG, help="the installed Thor service")
+    parser.add_argument(
+        "--thor-link",
+        default="config/thor_link.yaml",
+        help="the Pi's uplink config; the camera geometry goes into its .local file",
+    )
+    parser.add_argument(
+        "--thor-config",
+        default=THOR_CONFIG,
+        help=f"the installed {site().gpu_host_name} service",
+    )
     return parser
 
 
@@ -363,9 +426,10 @@ def main(argv: list[str] | None = None) -> int:
     # leaves all of them as they were.
     uplink = {"hfov_deg": round(hfov, 2), "vfov_deg": round(vfov, 2)}
     uplink.update({key: mount[key] for key in UPLINK_KEYS})
+    stereo_local, link_local = _local(Path(args.stereo)), _local(Path(args.thor_link))
     writes = {
-        Path(args.stereo): _with_values(Path(args.stereo), "mount", mount),
-        Path(args.thor_link): _uplink_text(Path(args.thor_link), uplink),
+        stereo_local: _local_text(stereo_local, "mount", mount, {}),
+        link_local: _local_text(link_local, "detections", uplink, _UPLINK_COMMENTS),
     }
     if Path(args.thor_config).is_file():
         writes[Path(args.thor_config)] = _with_values(Path(args.thor_config), "mount", mount)

@@ -10,16 +10,19 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "systemd" / "rtk-base" / "rtk-base-configure"
 
 
-def load_tool():
+def load_tool(detect=False):
     loader = importlib.machinery.SourceFileLoader("rtk_base_configure", str(SCRIPT))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
-    # Hermetic: a developer machine's /etc/rtk-base/receiver.env or RTK_BASE_RECEIVER must not
-    # decide which port a test opens.
+    # Hermetic: neither a developer machine's /etc/rtk-base/receiver.env or RTK_BASE_RECEIVER nor
+    # its USB devices may decide which port a test opens. Tests of the search (`detect`) plug
+    # in their own; the others have the receiver found on /dev/ttyS7.
     module.RECEIVER_ENV_FILE = "/nonexistent/rtk-base/receiver.env"
     os.environ.pop("RTK_BASE_RECEIVER", None)
+    if not detect:
+        module.find_receiver = lambda: "/dev/ttyS7"
     return module
 
 
@@ -970,12 +973,14 @@ def test_pre_start_verify_never_calls_systemctl(monkeypatch, tmp_path):
     assert service_calls == [["fuser", "-s", "/dev/ttyS7"]]
 
 
-# ---- the receiver port is one setting: RTK_BASE_RECEIVER (environment, else receiver.env) ----
+# ---- the receiver port is one setting: RTK_BASE_RECEIVER (environment, else receiver.env);
+# without it, the one CP210x bridge plugged in ----
 
-CP2102N = (
+BY_ID = (  # an invented unit's
     "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
-    "de1fc8fe5934f111bbaed94dbe0872e1-if00-port0"
+    "0123456789abcdef0123456789abcdef-if00-port0"
 )
+CP210X = ("10c4", "ea60")
 
 
 def settings_file(tmp_path, text, mode=0o644):
@@ -985,11 +990,121 @@ def settings_file(tmp_path, text, mode=0o644):
     return str(path)
 
 
-def test_the_default_port_is_the_cp2102n_bridge_without_any_setting(monkeypatch):
+def plug(tmp_path, tool, *adapters):
+    """A /dev and /sys with USB serial adapters plugged in, (vendor, product, serial number)
+    each; returns their /dev/serial/by-id paths."""
+    dev, sys_tty = tmp_path / "dev", tmp_path / "sys" / "class" / "tty"
+    (dev / "serial" / "by-id").mkdir(parents=True, exist_ok=True)
+    sys_tty.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for number, (vendor, product, serial_number) in enumerate(adapters):
+        name = f"ttyUSB{number}"
+        usb = tmp_path / "sys" / "devices" / f"1-{number}"
+        port = usb / f"1-{number}:1.0" / name
+        port.mkdir(parents=True)
+        (usb / "idVendor").write_text(f"{vendor}\n")
+        (usb / "idProduct").write_text(f"{product}\n")
+        (sys_tty / name).mkdir()
+        (sys_tty / name / "device").symlink_to(port)
+        (dev / name).touch()
+        link = dev / "serial" / "by-id" / f"usb-{serial_number}-if00-port0"
+        link.symlink_to(dev / name)
+        paths.append(str(link))
+    tool.SYS_TTY, tool.DEV = str(sys_tty), str(dev)
+    return paths
+
+
+def test_without_a_setting_the_one_cp210x_bridge_is_the_receiver(monkeypatch, tmp_path):
+    tool = load_tool(detect=True)
+    _, receiver = plug(tmp_path, tool, ("0403", "6001", "other"), (*CP210X, "base"))
+    port = FakePort(receiver_responses())
+    patch_execution(monkeypatch, tool, port, tmp_path)
+    opened = []
+    monkeypatch.setattr(tool.serial, "Serial", lambda *a, **kw: opened.append(a[0]) or port)
+
+    assert tool.main(["--status"]) == 0
+
+    assert opened == [receiver]
+    state = json.loads((tmp_path / "state" / "receiver-state.json").read_text())
+    assert state["serial_path"] == receiver
+
+
+@pytest.mark.parametrize(
+    "adapters, said",
+    [
+        ((), ["no receiver found", "RTK_BASE_RECEIVER"]),
+        (((*CP210X, "one"), (*CP210X, "two")), ["2 CP210x", "usb-one", "usb-two", "set RTK"]),
+    ],
+    ids=["none", "two"],
+)
+def test_with_no_or_two_bridges_it_says_what_to_do_and_touches_nothing(
+    monkeypatch, tmp_path, capsys, adapters, said
+):
+    tool = load_tool(detect=True)
+    plug(tmp_path, tool, *adapters)
+    monkeypatch.setattr(tool.subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    monkeypatch.setattr(tool.serial, "Serial", lambda *a, **k: pytest.fail("opened tty"))
+
+    assert tool.main(["--status"]) == 1
+
+    error = capsys.readouterr().err
+    assert all(words in error for words in said), error
+
+
+def test_a_setting_that_names_a_receiver_still_wins_over_the_search(tmp_path):
+    tool = load_tool(detect=True)
+    named, _ = plug(tmp_path, tool, (*CP210X, "base"), (*CP210X, "spare"))
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, f"RTK_BASE_RECEIVER={named}\n")
+    assert tool.build_parser().parse_args(["--status"]).port == named
+
+
+def test_an_empty_setting_searches(tmp_path, capsys):
+    tool = load_tool(detect=True)
+    (receiver,) = plug(tmp_path, tool, (*CP210X, "base"))
+    tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=\n")
+    # --port "" is what a script passes after reading the empty setting from the file.
+    for argv in (["--find-receiver"], ["--find-receiver", "--port", ""]):
+        assert tool.main(argv) == 0
+        assert capsys.readouterr().out == f"{receiver}\n"
+
+
+def test_find_receiver_waits_for_the_chip_to_appear(monkeypatch, tmp_path, capsys):
+    tool = load_tool(detect=True)
+    plug(tmp_path, tool)
+    plugged = []
+
+    def plug_later(_seconds):
+        plugged.extend(plug(tmp_path, tool, (*CP210X, "base")))
+
+    monkeypatch.setattr(tool.time, "sleep", plug_later)
+
+    assert tool.main(["--find-receiver", "60"]) == 0
+
+    assert capsys.readouterr().out == f"{plugged[0]}\n"
+
+
+def test_find_receiver_gives_up_after_the_wait_and_says_why(monkeypatch, tmp_path, capsys):
+    tool = load_tool(detect=True)
+    plug(tmp_path, tool)
+    clock = [0.0]
+    monkeypatch.setattr(tool.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tool.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    assert tool.main(["--find-receiver", "60"]) == 1
+
+    assert clock[0] == 60
+    assert "no receiver found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "receiver, said",
+    [("/tmp/receiver", "must be a /dev/ path"), ("/dev/absent-receiver", "is not there")],
+)
+def test_find_receiver_refuses_a_setting_that_is_no_device(monkeypatch, capsys, receiver, said):
     tool = load_tool()
-    monkeypatch.delenv("RTK_BASE_RECEIVER", raising=False)
-    assert tool.default_port() == CP2102N
-    assert tool.build_parser().parse_args(["--status"]).port == CP2102N
+    monkeypatch.setenv("RTK_BASE_RECEIVER", receiver)
+    assert tool.main(["--find-receiver"]) == 1
+    assert said in capsys.readouterr().err
 
 
 def test_the_settings_file_names_the_default_port(monkeypatch, tmp_path):
@@ -1050,14 +1165,14 @@ def test_a_record_made_on_the_usb_bridge_is_refused_on_the_header_uart(
     tool.RECEIVER_ENV_FILE = settings_file(tmp_path, "RTK_BASE_RECEIVER=/dev/ttyS0\n")
     port = StatefulPort()
     service_calls = patch_execution(monkeypatch, tool, port, tmp_path)
-    write_fixed_record(tool, serial_path=CP2102N)
+    write_fixed_record(tool, serial_path=BY_ID)
 
     assert tool.main(["--verify-fixed", "--restore-rtcm"]) == 1
 
     assert port.sent == []
     assert ["fuser", "-s", "/dev/ttyS0"] not in service_calls
     assert "does not match selected serial path" in capsys.readouterr().err
-    assert json.loads(Path(tool.FIXED_RECORD).read_text())["serial_path"] == CP2102N
+    assert json.loads(Path(tool.FIXED_RECORD).read_text())["serial_path"] == BY_ID
 
 
 def test_a_receiver_that_does_not_answer_fails_the_start_check(monkeypatch, tmp_path, capsys):

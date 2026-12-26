@@ -111,6 +111,12 @@ class RelayAnnouncementTest(unittest.TestCase):
         self.assertEqual({said["is_at"] for said in self.wire.said}, {RELAY_MAC})
         self.assertEqual({said["from"] for said in self.wire.said}, {RELAY_MAC})
 
+    def test_the_page_lists_a_client_at_the_address_the_relay_serves(self):
+        self.on_bridge.append({"dst": "10.73.56.1", "lladdr": PI, "state": ["STALE"]})   # its cable to the Alta
+        with mock.patch.object(ap, "relay_state", lambda: {"uplink": "wlan0", "address": "192.168.1.36/24"}):
+            clients = ap._clients({"ap_iface": "halow0", "kind": "halow"})
+        self.assertEqual({c["mac"]: c["ip"] for c in clients}, {PI: "192.168.1.245", ALTA: "192.168.1.93"})
+
     def test_a_client_that_moved_to_another_access_point_is_not_claimed(self):
         # hostapd still lists it for minutes; the other access point announces it by now.
         self.alta_idle = 40_000

@@ -28,6 +28,8 @@ export interface OpsCalibration {
   created_at: string | null
   mount: Record<string, number> | null
   detail: string | null
+  /** Why config/stereo.local.yaml is not used; null or absent when it is. */
+  local_problem?: string | null
   guard_enabled?: boolean
   guard_min_score?: number
 }
@@ -51,6 +53,8 @@ export interface OpsBackup {
 }
 
 export interface OpsInventory {
+  /** What the dashboard calls the GPU machine (GPU_HOST_NAME). */
+  gpu_host_name?: string
   models: OpsModel[]
   calibration: OpsCalibration
   datasets: OpsDatasets

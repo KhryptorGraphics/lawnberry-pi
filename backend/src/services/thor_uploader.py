@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.off_loop import Lane
+from ..core.site import site
 from ..core.tasks import end_task
 
 logger = logging.getLogger(__name__)
@@ -196,7 +197,7 @@ class ThorUploaderService:
         try:
             # Verify dependencies
             if not HAS_AIOHTTP:
-                logger.error("aiohttp required for Thor uploader")
+                logger.error("aiohttp required for %s uploader", site().gpu_host_name)
                 return False
 
             # Create compression cache directory
@@ -214,7 +215,7 @@ class ThorUploaderService:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to initialize Thor uploader: {e}")
+            logger.error(f"Failed to initialize {site().gpu_host_name} uploader: {e}")
             return False
 
     async def shutdown(self) -> None:
@@ -284,7 +285,7 @@ class ThorUploaderService:
         self._processing = False
 
         task, self._upload_task = self._upload_task, None
-        await end_task(task, "Thor upload queue")
+        await end_task(task, f"{site().gpu_host_name} upload queue")
 
         logger.info("Stopped upload queue processing")
 
@@ -470,6 +471,10 @@ class ThorUploaderService:
             "X-Total-Size": str(task.compressed_size),
             "X-Compressed": str(self.config.use_compression and HAS_LZ4),
         }
+        # The receiver files the session under the mower; one without the header goes where
+        # it always did, and an older receiver ignores it.
+        if mower := site().mower_name:
+            headers["X-Mower-Name"] = mower
 
         if self.config.thor_api_key:
             headers["Authorization"] = f"Bearer {self.config.thor_api_key}"

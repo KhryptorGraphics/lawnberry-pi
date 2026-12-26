@@ -25,7 +25,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import rtcm
+from . import rtcm, sitefile
 from .runner import run_command
 
 CONFIGURE = "/usr/local/sbin/rtk-base-configure"
@@ -62,6 +62,14 @@ _SERVICE_TIMEOUT = 180                # ExecStartPre waits up to 60 s for the de
 
 class RtkError(Exception):
     """A failure whose message is meant for the person using the panel."""
+
+
+def default_stream(site: dict[str, str]) -> dict:
+    """DEFAULT_STREAM at this property: a named one publishes its base as <SITE_NAME>-BASE."""
+    mountpoint = f"{site.get('SITE_NAME', '')}-BASE"
+    if "SITE_NAME" in site and _TOKEN.fullmatch(mountpoint):
+        return {**DEFAULT_STREAM, "mountpoint": mountpoint}
+    return DEFAULT_STREAM
 
 
 # ---------------------------------------------------------------- stream configuration
@@ -432,7 +440,8 @@ class RtkBase:
 
     def __init__(self, *, runner=run_command, config_dir: str = CONFIG_DIR, state_dir: str = STATE_DIR,
                  configure: str = CONFIGURE, boot_id_path: str = BOOT_ID_PATH, tap_host: str = "127.0.0.1",
-                 clock=time.time, monitor: StreamMonitor | None = None):
+                 clock=time.time, monitor: StreamMonitor | None = None, site: dict[str, str] | None = None):
+        self.default_stream = default_stream(sitefile.read_site() if site is None else site)
         self._run = runner
         self.config_dir = config_dir
         self.state_dir = state_dir
@@ -453,11 +462,11 @@ class RtkBase:
             with open(self.stream_path, encoding="utf-8") as source:
                 stored = json.load(source)
         except FileNotFoundError:
-            return dict(DEFAULT_STREAM)
+            return dict(self.default_stream)
         except (OSError, ValueError) as exc:
             raise RtkError(f"{self.stream_path} is unreadable ({exc}).") from None
         try:
-            return validate_stream(stored if isinstance(stored, dict) else {}, DEFAULT_STREAM)
+            return validate_stream(stored if isinstance(stored, dict) else {}, self.default_stream)
         except RtkError as exc:
             raise RtkError(f"{self.stream_path} is invalid: {exc}") from None
 
@@ -587,7 +596,7 @@ class RtkBase:
             config = self.load_stream()
         except RtkError as exc:
             errors.append(str(exc))
-            config = dict(DEFAULT_STREAM)
+            config = dict(self.default_stream)
         service = self._service()
         files = self._state_files()
         workflow = derive_stage(files, now, self._boot_id(), service["state"])

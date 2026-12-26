@@ -128,6 +128,18 @@ async def _record(svc: CaptureService, rows: int = 3) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_manifest_names_the_mower(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "site.env").write_text("MOWER_NAME=back-yard\n")
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
+    svc, _, _, _ = _service(tmp_path)
+    await svc.start_session("s1")
+    await _record(svc)
+    await svc.stop_session()
+    manifest = json.loads((tmp_path / "captures" / "s1" / "manifest.json").read_text())
+    assert manifest["mower"] == "back-yard"
+
+
+@pytest.mark.asyncio
 async def test_clean_session_passes_gate(tmp_path: Path) -> None:
     svc, _, _, _ = _service(tmp_path)
     await svc.start_session("s1")

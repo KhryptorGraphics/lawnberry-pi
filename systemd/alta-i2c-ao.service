@@ -1,0 +1,18 @@
+[Unit]
+Description=Enable the Alta header I2C bus on pins 3/5 (I2C_AO) for the Sense HAT
+# Sense HAT v1: LSM9DS1 IMU 0x6a (accel/gyro) + 0x1c (magnetometer), LPS25H 0x5c,
+# HTS221 0x5f, ATtiny88 LED matrix/joystick 0x46. The bus is ff805000.i2c
+# (/sys/bus/platform/devices/ff805000.i2c/i2c-*; its i2c-N number depends on probe order).
+DefaultDependencies=no
+After=sys-kernel-config.mount
+Wants=sys-kernel-config.mount
+Before=sysinit.target
+ConditionPathExists=!/sys/kernel/config/device-tree/overlays/i2c-ao
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ldto enable i2c-ao
+
+[Install]
+WantedBy=sysinit.target

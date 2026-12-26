@@ -2282,3 +2282,80 @@ whole card. The labelling is proven on that server's processors, with the Thor's
 
 **Not proven**: a training's speed and the labelling on that card, which the language models filled the whole
 night, and Isaac Sim 6.2 rendering there. Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).
+
+## 2026-12-26 - A second mower: one property's values out of the code
+
+Branch `feat/second-mower`, on top of `feat/two-sites-gpu-tracks`. The first property's addresses, access
+point names, its receiver's serial number and the word "Thor" were written into the backend, the dashboard,
+the panels, the installers and the RTK base. A mower at another property (R39) would have pinged, trusted
+or published to the first one's machines.
+
+**`/etc/lawnberry/site.env`**, one file per property, the same on every machine there. The backend reads it
+with `core/site.py`, the installers with `scripts/site_file.sh`; each panel and the HaLow watchdog, which
+take nothing from the backend, with a few lines of their own. `tests/unit/test_site_file.py` feeds all of
+them the same files and wants the same answer. Without the file or a usable line the first property's value
+applies, so nothing changes here with an update.
+
+**What is measured on one mower** goes into files a deploy keeps. `limits.local.yaml` takes only the seven
+measurements of size and antenna. Any other key, or a value that is none, keeps the tractor platform off
+with the reason on the dashboard: a second file must not be a way to loosen a limit.
+`stereo_geometry.py` writes the camera mount into `stereo.local.yaml` and `thor_link.local.yaml`; it used
+to write into tracked files that the next deploy replaced.
+
+**Joined data.** Two Pis make session names from the clock alone. The mower's name now goes into capture
+manifests, frame sessions and the upload's header, and the receiver files a named mower's uploads in a
+folder of their own.
+
+**The RTK base** was bound to one USB chip by its serial number, in the unit, the udev rule and the tool. It
+finds the one CP210x bridge now and refuses to guess between two.
+
+**Found on the way**
+- The Alta's HaLow address is a lease and has moved (`.93`, now `.94`); documents and altapanel named it as
+  fixed. The panel reads what `halow0` holds.
+- `install_halow_routing.sh` would have given another property the first one's access point.
+- `scripts/setup_pi_ssl_auth.sh` served an address nobody has. Deleted.
+- The names of the two house Wi-Fis stood in 19 files, most of them tests and captures. They are out of the tree;
+  the git history still has them.
+
+**Three reviews, then a look at the first boards themselves**, read only. The guide could not have been
+followed on new boards. What had been missing:
+- The radio drivers and tools, the Pi 5's kernel, the Alta's `alta-i2c-ao.service` and a few settings were
+  made on the boards and are in no repository. The unit is here now (`systemd/`); for the rest the guide says
+  where it comes from. Copies of the radio software of the Alta, the Orange Pi and the Pi 5 are on the Thor in
+  `~/lawnberry-data/boards/` (`collect.sh` there made them). Everything on the Alta's copy builds, both kernel
+  modules included. The Pi Zero 2 W refused every login, so there is no copy of it.
+- What a copied card keeps of the first mower. The worst: a login file in `/etc/lawnberry` on the Pi that wins
+  over `.env`, so a second mower would have let the first one's operators in; the house Wi-Fi's password on the
+  Pi's boot partition; the base's surveyed position; a second copy of the machine's identity in `/var/lib/dbus`;
+  and `/etc/lawnberry` closed to the backend's account, which hides the site file from it.
+- The unit installer failed on a system without the groups `gpio`, `i2c` and `spi`, and two units named a
+  folder nobody creates.
+- The operations page said "ready" for a camera geometry the Thor link refuses.
+- Following the page once more, a reviewer stopped at five places: which measured limits have a local file and which
+  have none (`docs/runbooks/deploy.md`); the stereo relay's installer, which read the closed key file without `sudo` and
+  called the key missing; the Alta's HaLow settings on a copied card; two messages that sent the operator to files a
+  deploy replaces; and `rsync` into folders that do not exist yet.
+- The readers of the site file disagreed about an access point without a name and about a key given twice. A line
+  with a missing quote counted as no line at all: `install_halow_routing.sh` would have written the first
+  property's access point without a word. It stops now, as with any other typo.
+- The guide deleted the Alta's house Wi-Fi from a copied card and never set it up again. It also kept the first
+  board's own ssh key, and most of what the first mower had put beside the Pi's code. Its last step now compares the
+  identity and the keys of each board with its twin's.
+- The page for an empty access point board copied `netpanel-ap@halow0.service.d`, which ties the access point to the
+  radio of the old driver. The running Orange Pi has no such file, and without that driver's udev rule nothing starts
+  the access point again after the radio went away for a moment.
+
+**netpanel had been changed on the Orange Pi** on 2026-12-11 and never came back: `--network-only`, for an
+access point without an RTK base, stands in its running unit, and the repository's panel refused the option.
+The next update would have stopped the panel there. It is in now. The board had also covered up a fault that is
+fixed at its root here: a controller answers over the radio for its end of the cable to the other controller,
+and all three lists of stations took whichever address came last.
+
+The source is an uncommitted working copy of that day, `~/repos/lb-netpanel` on the Thor. Left out on purpose: it
+calls the base "streaming" as soon as a rover is connected, because the panel's own reader would compete with the
+rovers for the data. It does not: three readers at once got the same bytes, so the rule would only hide a silent
+receiver. Still only there: tests of the Pi panel's camera picture controls (`panels/pi5panel/tests/`).
+
+**Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
+local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
+`docs/second-mower.md` has not been followed once.

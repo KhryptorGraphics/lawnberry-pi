@@ -69,7 +69,8 @@ INSTALL_UNITS=(
 #  - the Orange Pi's netpanel-*.service and the Alta's halow-client/halow-watchdog/halow-overlay
 #    (hardware/halow/): other boards, other installers (panels/netpanel, hardware/halow/alta-pi).
 #  - lawnberry-imu.service: runs on the Libre Alta, which owns the Sense HAT; the Pi reads the
-#    stream it sends over the direct Ethernet link (docs/imu-on-the-alta.md).
+#    stream it sends over the direct Ethernet link (docs/imu-on-the-alta.md). alta-i2c-ao.service
+#    switches on the bus the HAT is on.
 #  - thor-stereo-sense.service: runs on the Thor, which computes the stereo depth; its installer is
 #    scripts/install_thor_stereo.sh (docs/stereo-thor-perception.md). The Alta's stereo relay
 #    (systemd/alta-npu/stereo-relay.service) is in a subdirectory and installed by
@@ -79,6 +80,7 @@ NOT_INSTALLED_UNITS=(
   halow-link-watch.timer
   lawnberry-controller-agent.service
   lawnberry-imu.service
+  alta-i2c-ao.service
   thor-stereo-sense.service
   thor-dataset-receiver.service
 )
@@ -113,6 +115,9 @@ ENABLE_UNITS=(
   halow-failover.service
   halow-txcap.service
 )
+# Groups the units name (SupplementaryGroups=) that a fresh Ubuntu does not have. systemd starts no
+# unit that names an unknown group, so a real run creates those that are missing.
+HARDWARE_GROUPS=(gpio i2c spi)
 # Superseded by lawnberry-cert-renewal.*: never installed, disabled when found.
 LEGACY_UNITS=(lawnberry-acme-renew.service lawnberry-acme-renew.timer)
 # Removed from the repository: disabled and deleted on hosts that still have them.
@@ -207,8 +212,9 @@ lawnberry-controller-agent.service (it runs on the backup controller, not on the
 --role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
 that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env,
 lan.nft and receiver.env when they do not exist yet (netpanel rewrites the first two from
-/etc/rtk-base/stream.json; receiver.env names the receiver's serial device, the CP2102N bridge
-until it is edited, e.g. to /dev/ttyS0 on the Pi Zero). With RTK_BASE_RECEIVER on a header UART
+/etc/rtk-base/stream.json; receiver.env may name the receiver's serial device, e.g. /dev/ttyS0
+on the Pi Zero, and is installed empty: the base then finds its one CP210x USB bridge, which
+rtk-base-configure --find-receiver prints). With RTK_BASE_RECEIVER on a header UART
 (/dev/ttyS0, /dev/serial0) and RTK_BASE_UART_HOLD_GPIO=<n> in receiver.env (empty by default), it
 also writes a '# >>> lawnberry rtk base' block with gpio=<n>=op,dh to /boot/firmware/config.txt
 (once; a .bak-<date> copy first; no other block is touched; effective at the next boot): the
@@ -326,7 +332,7 @@ uart_hold_block() { # sets UART_HOLD_BLOCK (empty when there is nothing to write
   case "$receiver" in
     /dev/ttyS0 | /dev/serial0) ;;
     *)
-      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver ($receiver) is not a header UART: config.txt is not changed"
+      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver (${receiver:-the USB bridge}) is not a header UART: config.txt is not changed"
       return 0
       ;;
   esac
@@ -390,6 +396,19 @@ apply_uart_hold() { # --dry-run shows the plan; a real run edits config.txt once
   echo "Wrote the '$UART_HOLD_BEGIN' block to $cfg (backup $cfg.bak-$stamp); it takes effect at the next boot."
 }
 
+missing_packages() { # the packages this role's units need and this machine does not have
+  local packages=()
+  [[ -x /usr/bin/str2str ]] || packages+=(rtklib)
+  if [[ "$ROLE" == rtk-base ]]; then
+    [[ -x /usr/sbin/nft ]] || packages+=(nftables)
+    /usr/bin/python3 -c 'import serial' 2>/dev/null || packages+=(python3-serial)
+  else
+    [[ -x /usr/sbin/gpsd ]] || packages+=(gpsd)
+  fi
+  ((${#packages[@]} == 0)) ||
+    echo "NOT on this machine yet, but needed: sudo apt-get install -y ${packages[*]}"
+}
+
 run_role() {
   local files=() dirs=() enable=() owner=() entry src dest mode keep dir
   case "$ROLE" in
@@ -445,6 +464,7 @@ run_role() {
       if [[ "$ROLE" == rtk-base ]]; then echo "################ would run: udevadm control --reload-rules"; fi
       echo "################ would run: systemctl daemon-reload"
       if ((${#enable[@]})); then echo "################ would run: systemctl enable ${enable[*]}"; fi
+      missing_packages
     fi
     echo
     echo "dry-run result: a real run would SUCCEED"
@@ -498,6 +518,7 @@ login and the rover's position, or RTK_BASE_ADDR for the own base), then:
 The backend reads the bridge's feed (gps-bridge.conf) from its next start.
 EOF
   fi
+  missing_packages
 }
 
 if [[ "$ROLE" != default ]]; then
@@ -792,6 +813,11 @@ if ((DRY_RUN)); then
   for entry in "${ROOT_SCRIPTS[@]}"; do
     echo "################ would install $SBIN_DIR/${entry#*:} (0755 root:root) from ${entry%%:*}"
   done
+  if [[ -z "$DESTDIR" ]]; then
+    for group in "${HARDWARE_GROUPS[@]}"; do
+      getent group "$group" >/dev/null || echo "################ would create the group $group"
+    done
+  fi
   for unit in "${NOT_INSTALLED_UNITS[@]}"; do
     echo "################ not installed: $unit (see NOT_INSTALLED_UNITS in install_services.sh)"
   done
@@ -847,6 +873,9 @@ fi
 
 if [[ -z "$DESTDIR" ]]; then
   own_state_dirs || exit "$EXIT_ERROR"
+  for group in "${HARDWARE_GROUPS[@]}"; do
+    getent group "$group" >/dev/null || groupadd --system "$group"
+  done
 else
   echo "DESTDIR set: not creating or changing ownership of ${STATE_DIRS[*]} under $LB_ROOT."
 fi

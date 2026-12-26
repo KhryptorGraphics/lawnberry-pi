@@ -3,6 +3,9 @@
 - GET /thor/link    - the link: running, fresh, plan age, and whether its geofence is the saved
                       mowing boundary (the two fences a Thor plan passes)
 - GET /thor/uploads - the training-upload queue (``THOR_UPLOAD_ENABLED=1``)
+
+Both answers carry ``gpu_host_name``, what the dashboard calls the GPU machine
+(``GPU_HOST_NAME`` in the site file).
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 
 from ...core.off_loop import bulk
+from ...core.site import site
 from ...services.thor_link_wiring import (
     ThorLinkConfigError,
     compare_fence_with_saved_map,
@@ -30,12 +34,14 @@ async def thor_link_status(request: Request) -> dict[str, Any]:
     is."""
     runtime = getattr(request.app.state, "thor_link", None)
     error = getattr(request.app.state, "thor_link_error", None)
+    name = {"gpu_host_name": site().gpu_host_name}
     if runtime is None:
         try:
             settings = await bulk.run(load_thor_link_settings)
         except ThorLinkConfigError as exc:
-            return {"running": False, "enabled": None, "error": error or str(exc)}
+            return {"running": False, "enabled": None, "error": error or str(exc), **name}
         return {
+            **name,
             "running": False,
             "enabled": settings.enabled,
             "error": error,
@@ -46,6 +52,7 @@ async def thor_link_status(request: Request) -> dict[str, Any]:
         }
     link = runtime.link
     return {
+        **name,
         "running": True,
         "enabled": True,
         "error": None,
@@ -63,6 +70,7 @@ async def thor_uploads(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
 
     uploader = get_thor_uploader()
     return {
+        "gpu_host_name": site().gpu_host_name,
         "enabled": os.getenv("THOR_UPLOAD_ENABLED", "0") == "1",
         "running": uploader.initialized,
         "server": uploader.config.thor_base_url,

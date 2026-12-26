@@ -22,6 +22,9 @@ class ServerCase(unittest.TestCase):
     """Runs the real HTTP server on an ephemeral loopback port with a fake
     command runner and a fake access-point backend."""
 
+    runner_class = FakeRunner
+    network_only = False
+
     @classmethod
     def setUpClass(cls):
         cls.state_dir = tempfile.mkdtemp(prefix="netpanel-test-")
@@ -38,12 +41,13 @@ class ServerCase(unittest.TestCase):
         return None
 
     def setUp(self):
-        self.runner = FakeRunner()
+        self.runner = self.runner_class()
         self.backend = self.new_backend()
         self.server = create_server("127.0.0.1", 0, state_dir=self.state_dir, runner=self.runner,
                                     ap_backend=self.backend, ap_unavailable="The backend could not be loaded.",
                                     rtk_backend=self.new_rtk_backend(),
-                                    rtk_unavailable="The base-station backend could not be loaded.", quiet=True)
+                                    rtk_unavailable="The base-station backend could not be loaded.",
+                                    network_only=self.network_only, quiet=True)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01})
         self.thread.start()

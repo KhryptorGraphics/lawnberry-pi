@@ -6,7 +6,8 @@ the map belongs to. Its position is then the base's position to centimetres, and
 valid. The height comes from the base's own survey at the new place. The steps around this command
 are in docs/runbooks/rtk-base.md, "When the base moves".
 
-Run it on a machine that reaches both by ssh. Without --lock it is a dry run: it reads the rover's
+Run it on a machine that reaches both by ssh (by default the Pi and the board of the Alta's access
+point, addresses from /etc/lawnberry/site.env). Without --lock it is a dry run: it reads the rover's
 NMEA and the base's state files, says what it found and changes nothing. With --lock it hands the
 position to rtk-base-configure --lock-arp on the base. A position goes from machine to machine
 through standard input and output only: it is never printed and is in no shell history or sudo log.
@@ -29,9 +30,14 @@ from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from statistics import fmean, median
 
 from rtk_cutover_check import DAY_S, GAP_S, checksum_ok, seconds_of_day
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.src.core.site import site  # noqa: E402 - standard library only
 
 STATE_DIR = "/var/lib/rtk-base"
 CONFIGURE = "/usr/local/sbin/rtk-base-configure"
@@ -580,8 +586,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="public station the map belongs to (default %(default)s)",
     )
     parser.add_argument("--min-satellites", type=int, default=12, help="default 12")
-    parser.add_argument("--rover", default="kp@192.168.1.60", help="ssh name (%(default)s)")
-    parser.add_argument("--base", default="kp@192.168.1.16", help="ssh name (%(default)s)")
+    here = site()
+    parser.add_argument("--rover", default=f"kp@{here.pi_address}", help="ssh name (%(default)s)")
+    parser.add_argument(
+        "--base", default=f"kp@{here.alta_access_point_address}", help="ssh name (%(default)s)"
+    )
     return parser
 
 

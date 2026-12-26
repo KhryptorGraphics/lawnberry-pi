@@ -57,6 +57,7 @@ from typing import Any
 
 from ..core.off_loop import Lane
 from ..core.simulation import is_simulation_mode
+from ..core.site import site
 from .capture_integrity import IntegrityReport, check_session
 
 logger = logging.getLogger(__name__)
@@ -499,6 +500,7 @@ class CaptureService:
             "running": running,
             "simulated": is_simulation_mode(),
             "host": platform.node(),
+            "mower": site().mower_name,  # tells two mowers' data apart when it is joined
             "clock": "monotonic_ns",
             "clock_epoch_offset_ns": time.time_ns() - self._clock(),
             "intervals_s": {
