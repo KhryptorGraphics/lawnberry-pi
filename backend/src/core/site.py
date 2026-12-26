@@ -24,7 +24,7 @@ SITE_FILE_ENV = "LAWNBERRY_SITE_FILE"
 
 #: A mower's name goes into file names and into the receiver's folder names.
 MOWER_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_ADDRESS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
+_ADDRESS_RE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}")
 _LINE_RE = re.compile(r"([A-Z][A-Z0-9_]*)\s*=\s*(.*)")
 
 

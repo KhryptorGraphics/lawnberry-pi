@@ -14,7 +14,7 @@ import sys
 SITE_FILE = "/etc/lawnberry/site.env"
 
 _LINE = re.compile(r"([A-Z][A-Z0-9_]*)\s*=\s*(.*)")
-_ADDRESS = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
+_ADDRESS = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}")
 
 
 def _warn(text: str) -> None:
