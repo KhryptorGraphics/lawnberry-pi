@@ -73,7 +73,7 @@ class ParseTests(unittest.TestCase):
         entries = network.parse_scan(fixture("iw-scan-wlan0.txt"))
         by_ssid = {e["ssid"]: e for e in entries}
         self.assertEqual(
-            [e["ssid"] for e in entries], ["Acorn", "Dev-5G", "Guest", "Office"]
+            [e["ssid"] for e in entries], ["Acorn", "Barn-5G", "Guest", "Office"]
         )  # hidden one skipped
         acorn = by_ssid["Acorn"]
         self.assertEqual(
@@ -81,7 +81,7 @@ class ParseTests(unittest.TestCase):
         )
         self.assertTrue(acorn["associated"])
         self.assertEqual(acorn["security"], "wpa2")
-        self.assertEqual(by_ssid["Dev-5G"]["security"], "wpa3")
+        self.assertEqual(by_ssid["Barn-5G"]["security"], "wpa3")
         self.assertEqual(by_ssid["Guest"]["security"], "open")
         self.assertEqual(by_ssid["Office"]["security"], "enterprise")
 

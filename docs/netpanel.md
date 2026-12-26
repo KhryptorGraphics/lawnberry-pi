@@ -93,7 +93,7 @@ tried it there.
 
    ```bash
    cd hardware/halow/orange-pi/ap
-   sudo cp -r netpanel.service netpanel-relay.service netpanel-ap@.service netpanel-ap@halow0.service.d /etc/systemd/system/
+   sudo cp netpanel.service netpanel-relay.service netpanel-ap@.service /etc/systemd/system/
    sudo cp 90-netpanel-ap.conf 91-prefer-wifi-uplink.conf /etc/NetworkManager/conf.d/
    sudo systemctl daemon-reload && sudo systemctl enable netpanel
    ```

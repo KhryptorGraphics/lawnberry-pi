@@ -30,17 +30,27 @@ sudo rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id     # it
 sudo ssh-keygen -A && sudo systemd-machine-id-setup && sudo reboot
 ```
 
+On the Pi 5 also everything the first mower has put beside the code: login, keys, certificates, map,
+plans, recordings, settings and local files. This keeps the built environment, the camera library and
+the Hailo models:
+
+```bash
+cd /apps/lawnberry-pi && sudo systemctl stop 'lawnberry-*'
+git clean -ndx -e .venv -e .local-libcamera -e data/hailo -e node_modules -e dist     # shows the list
+git clean -fdx -e .venv -e .local-libcamera -e data/hailo -e node_modules -e dist     # deletes it
+```
+
 Do this at the board, not over the first property's network: there the first board has the same
 address. A copy still holds what belongs to the first mower. This list was read from the first boards
 on 2026-12-26 (not from the Pi Zero 2 W, which refused the login):
 
 | On the copy of | Of the first mower |
 |---|---|
-| every board | the house Wi-Fi (in `/etc/netplan`, `/etc/wpa_supplicant`, NetworkManager's connections), passwords, `~/.ssh/authorized_keys`, and what earlier work left of all this: the `*.bak*` files beside the originals, the backup folders in `~` and `/root` |
+| every board | the house Wi-Fi (in `/etc/netplan`, `/etc/wpa_supplicant`, NetworkManager's connections), passwords, all of `~/.ssh` (the first board's own key is there too), and what earlier work left of all this: the `*.bak*` files beside the originals, every backup in `~` and `/root` |
 | the Pi 5, its boot partition | the house Wi-Fi's password in `/boot/firmware/network-config`, the login's hash in `/boot/firmware/user-data`, copies of both in `/var/lib/cloud` |
 | an access point | `/etc/netpanel` (HaLow network, panel password), `/etc/systemd/system/netpanel.service.d` (its address), `/etc/rtk-base`, and in `/var/lib/rtk-base` the base's surveyed **position** |
-| the Alta | `/etc/lawnberry/link.env` (the link key) and `video-relay.json`, `/etc/halow-client`, `/etc/systemd/network/30-halow0.network.d` (routes to the first property's machines), `/etc/altapanel`, `/var/lib/lawnberry-imu/imu.json` |
-| the Pi 5 | in `/apps/lawnberry-pi`: `.env*`, `config/*.local.yaml`, `config/stereo_calibration.yaml`, `config/secrets.json`, `config/ssl`, `backups/`, `logs/`, and of `data/` everything but `data/hailo` (map, plans, recordings, uploads); `/etc/default/rtk-ntrip*`, `/etc/default/halow-routing`, `/etc/systemd/network/60-halow0.network.d/50-thor.conf` (a route to the first GPU machine), `/etc/pi5panel`, `/etc/gps-admin` |
+| the Alta | the house Wi-Fi of its USB stick, whose name is the first stick's hardware address: `*wlx*` in `/etc/systemd/network`, `/etc/wpa_supplicant`, `/etc/systemd/system` and its `multi-user.target.wants`; `/etc/lawnberry/link.env` (the link key) and `video-relay.json`, `/etc/halow-client`, `/etc/systemd/network/30-halow0.network.d` (routes to the first property's machines), `/etc/altapanel`, `/var/lib/lawnberry-imu/imu.json` |
+| the Pi 5, outside `/apps/lawnberry-pi` | `/etc/default/rtk-ntrip*`, `/etc/default/halow-routing`, `/etc/systemd/network/60-halow0.network.d/50-thor.conf` (a route to the first GPU machine), `/etc/pi5panel`, `/etc/gps-admin` |
 | the Pi 5, the operator's login | `/etc/lawnberry/operator-auth.env` **and** `/etc/systemd/system/lawnberry-backend.service.d/operator-credential.conf`: this login wins over the one in `.env`, and with the second file alone the backend does not start |
 
 Delete these on the copy; the steps below write this property's. A base that keeps the first
@@ -127,14 +137,28 @@ set by hand:
 1. The files of the tag ([`runbooks/deploy-alta.md`](runbooks/deploy-alta.md), step 1): the Alta has no
    checkout, and every file named here is then in `/tmp/lb-alta`. The site file, and the cable to the
    Pi as on every mower ([`runbooks/direct-link.md`](runbooks/direct-link.md)).
-2. A **new link key** for this mower, generated once and written to the Alta's
+2. The house Wi-Fi, when the Alta has a USB stick for it. The interface is named after the stick's own
+   hardware address:
+
+   ```bash
+   W=$(cd /sys/class/net && echo wlx*)
+   printf '[Match]\nName=%s\n[Network]\nDHCP=ipv4\n[DHCPv4]\nRouteMetric=600\n[Link]\nRequiredForOnline=no\n' "$W" |
+     sudo tee "/etc/systemd/network/25-wifi-$W.network"
+   wpa_passphrase "NAME OF THE HOUSE WI-FI" | grep -v '#' |     # waits for you to type the passphrase
+     sudo install -m 0600 /dev/stdin "/etc/wpa_supplicant/wpa_supplicant-$W.conf"
+   sudo systemctl enable --now "wpa_supplicant@$W" && sudo networkctl reload
+   ```
+
+   Let the router give this interface the address in `ALTA_ADDRESS`: the GPU machine takes the stereo
+   picture from there.
+3. A **new link key** for this mower, generated once and written to the Alta's
    `/etc/lawnberry/link.env` and the Pi's `.env` ([`controller-link-setup.md`](controller-link-setup.md),
    "The shared key").
-3. The programs: the same page, on an empty system its "The first time" and on a copied card the
+4. The programs: the same page, on an empty system its "The first time" and on a copied card the
    whole page, as for each later tag. The HaLow watchdog on a copied card knows only the first
    property's access points: that page's step 3 replaces it.
-4. Calibrate this Sense HAT on altapanel's IMU tab (kept in `/var/lib/lawnberry-imu/imu.json`).
-5. HaLow: this property's access point names and passphrases (the Alta's access point, the Pi's as
+5. Calibrate this Sense HAT on altapanel's IMU tab (kept in `/var/lib/lawnberry-imu/imu.json`).
+6. HaLow: this property's access point names and passphrases (the Alta's access point, the Pi's as
    `"fallback"`) in `/etc/halow-client/settings.json`. On an empty system the installation of the radio has
    made this file. On a copied card the folder was deleted above; make it from the example:
 
@@ -147,9 +171,9 @@ set by hand:
 
    [`hardware/halow/alta-pi/README.md`](../hardware/halow/alta-pi/README.md) also says how to keep the GPU
    machine's traffic on HaLow while the Alta has house Wi-Fi.
-6. The stereo relay: `./scripts/install_stereo_relay_alta.sh` (the GPU machine's address comes from
+7. The stereo relay: `./scripts/install_stereo_relay_alta.sh` (the GPU machine's address comes from
    the site file).
-7. A **new panel password**: `cd /opt/altapanel && sudo python3 -m altapanel passwd --state-dir /etc/altapanel`.
+8. A **new panel password**: `cd /opt/altapanel && sudo python3 -m altapanel passwd --state-dir /etc/altapanel`.
 
 ## 5. Pi 5
 
@@ -244,5 +268,14 @@ sudo sh -c 'tr "\0" "\n" </proc/$(systemctl show -p MainPID --value lawnberry-ba
   grep -E '192\.168\.1\.'
 ```
 
-Then confirm `MOWER_NAME` differs from the first mower's, and that the dashboard's AI page names the
+Then run this on a board and on its twin at the first property. No line may be the same on both:
+
+```bash
+cat /etc/machine-id; ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+sudo grep -hsE '^(LAWNBERRY_CONTROLLER_LINK_KEY|LAWN_BERRY_AUTH_SECRET)=' \
+  /etc/lawnberry/link.env /apps/lawnberry-pi/.env |
+  while IFS= read -r l; do echo "${l%%=*} $(printf %s "$l" | sha256sum | cut -c1-12)"; done
+```
+
+At last confirm `MOWER_NAME` differs from the first mower's, and that the dashboard's AI page names the
 GPU machine as `GPU_HOST_NAME` does.

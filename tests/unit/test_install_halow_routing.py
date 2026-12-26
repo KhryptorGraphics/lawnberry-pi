@@ -57,8 +57,13 @@ def test_the_new_file_names_this_propertys_access_point(tmp_path, site, peer):
     assert target.read_text() == shipped
 
 
-def test_an_access_point_without_an_address_installs_nothing(tmp_path):
-    result, target = install(tmp_path, "PI_ACCESS_POINT=10.0.0.9\n")
+@pytest.mark.parametrize(
+    "site",
+    ["PI_ACCESS_POINT=10.0.0.9\n", 'PI_ACCESS_POINT="Porch,10.0.0.9,porch-halow\n'],
+    ids=["no name", "a quote is missing"],
+)
+def test_a_typo_in_the_access_point_installs_nothing(tmp_path, site):
+    result, target = install(tmp_path, site)
 
     assert result.returncode != 0 and "PI_ACCESS_POINT" in result.stderr
     assert not target.exists(), "the first property's address must not stand in for a typo"

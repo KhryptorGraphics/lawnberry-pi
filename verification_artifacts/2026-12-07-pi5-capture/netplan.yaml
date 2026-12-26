@@ -11,7 +11,7 @@ network:
       dhcp4: true
       regulatory-domain: US
       access-points:
-        Dev-2.4:
+        house-wifi-24:
           auth:
             key-management: psk
             password: <redacted>

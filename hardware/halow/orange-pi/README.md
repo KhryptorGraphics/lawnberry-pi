@@ -41,7 +41,7 @@ The optional power-gpios property is omitted for AP-only operation.
 The compiled overlay and source are installed in `/boot/overlay-user/` and
 `user_overlays=heltec-hc01p-spi3` selects them on the next boot. `/boot/boot.cmd`
 loads that token directly and restores the original DTB on apply failure. No
-live module load, hostapd start, or NetworkManager change was made. `Dev-2.4`
+live module load, hostapd start, or NetworkManager change was made. The house Wi-Fi
 on `wlan0` and its default route are intentionally untouched.
 
 **Radio activation and a second AP remain unverified.** Native SPI3 CS training

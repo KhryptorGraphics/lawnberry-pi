@@ -1607,9 +1607,9 @@ The `/etc/init.d/halow-txcap` script (START=99, `S99halow-txcap` symlink) remain
 **Not yet verified across a cold boot** — the next power cycle is the real test of both the hook and the staged module params.
 
 ### Fallback access path on the Alta (2.4 GHz) — verified
-The Alta's USB 2.4 GHz adapter (`wlx3c330000831e`, MT7601U) is configured by netplan `/etc/netplan/60-wifi-dev24.yaml` to join **Dev-2.4** with DHCP, `optional: true`, and is pulled into boot by `systemd-networkd.service.wants/netplan-wpa-wlx3c330000831e.service` (the unit is produced by the netplan systemd generator on every boot, so `enabled-runtime` is the normal state for it, not a defect).
+The Alta's USB 2.4 GHz adapter (`wlx3c330000831e`, MT7601U) is configured by netplan `/etc/netplan/60-wifi.yaml` to join **house-wifi-24** with DHCP, `optional: true`, and is pulled into boot by `systemd-networkd.service.wants/netplan-wpa-wlx3c330000831e.service` (the unit is produced by the netplan systemd generator on every boot, so `enabled-runtime` is the normal state for it, not a defect).
 
-**Verified: SSH to the Alta over 2.4 GHz succeeds independently of the HaLow link** — `ssh ubuntu@192.168.1.132` returned `FALLBACK_OK`, hostname `ubuntu-22`, with the adapter at `192.168.1.132/24` and associated to Dev-2.4 at -31 dBm.
+**Verified: SSH to the Alta over 2.4 GHz succeeds independently of the HaLow link** — `ssh ubuntu@192.168.1.132` returned `FALLBACK_OK`, hostname `ubuntu-22`, with the adapter at `192.168.1.132/24` and associated to house-wifi-24 at -31 dBm.
 
 So if the BCF swap leaves `wlan0` down, the Alta is still reachable at **192.168.1.132** over the house WiFi.
 
@@ -2249,7 +2249,7 @@ that boot, benchmark included. A supply dip that caused the reset itself would n
 | `alfred` disabled | `uci set alfred.alfred.disabled=1`, `/etc/init.d/alfred stop`, `disable` (its stop also removes the facters cron line) | B.A.T.M.A.N. master on `br-ahwlan`/`bat0`; neither exists in AP mode. It logged `can't get interface` about once a second: 583 of the ring's 1071 lines. |
 | `openmanetd` quieter | `/etc/openmanetd/config.yml`: `logLevel: info` → `error`, and (18:02Z) an appended `alfred:` / `enable: false` section (the original is `config.yml.bak-20261107`) | `alfred.enable` (default `true`) starts its mesh-management workers, which poll `batctl` and the `alfred` socket and fail every few seconds in AP mode; `error` also hides the mesh-delta tracker's warnings. It keeps running: 8080 serves the dashboard, 8081 and 8087 answer (400 / 401 on `/`), 6969/udp listens. |
 | Persistent syslog | `uci set system.@system[0].log_file=/root/messages` (rotates to `.old` at `log_size`, 128 KiB) | The next reset leaves its lead-up on flash; the last few seconds before a hard reset may not reach it. |
-| Backhaul restored | `wifi up radio2`, re-run after the adapter failed once more at 17:28:11Z and re-probed as `phy5` | `phy5-sta0` on Dev-2.4 at −33 dBm, `192.168.1.235` back; relayd restarted on `phy5-sta0`. |
+| Backhaul restored | `wifi up radio2`, re-run after the adapter failed once more at 17:28:11Z and re-probed as `phy5` | `phy5-sta0` on house-wifi-24 at −33 dBm, `192.168.1.235` back; relayd restarted on `phy5-sta0`. |
 
 Syslog volume fell from about 60 lines/min to about 10/min with `logLevel: error` (131 lines in 17:48–17:58Z, 104 of
 them `openmanetd` mesh errors), then to no `openmanetd` lines at all after `alfred.enable: false` (0 in

@@ -2314,7 +2314,8 @@ finds the one CP210x bridge now and refuses to guess between two.
   fixed. The panel reads what `halow0` holds.
 - `install_halow_routing.sh` would have given another property the first one's access point.
 - `scripts/setup_pi_ssl_auth.sh` served an address nobody has. Deleted.
-- The house Wi-Fi's name stood in three captures. It is out of the tree; the git history still has it.
+- The names of the two house Wi-Fis stood in 19 files, most of them tests and captures. They are out of the tree;
+  the git history still has them.
 
 **Three reviews, then a look at the first boards themselves**, read only. The guide could not have been
 followed on new boards. What had been missing:
@@ -2334,7 +2335,15 @@ followed on new boards. What had been missing:
   have none (`docs/runbooks/deploy.md`); the stereo relay's installer, which read the closed key file without `sudo` and
   called the key missing; the Alta's HaLow settings on a copied card; two messages that sent the operator to files a
   deploy replaces; and `rsync` into folders that do not exist yet.
-- The readers of the site file disagreed about an access point without a name and about a key given twice.
+- The readers of the site file disagreed about an access point without a name and about a key given twice. A line
+  with a missing quote counted as no line at all: `install_halow_routing.sh` would have written the first
+  property's access point without a word. It stops now, as with any other typo.
+- The guide deleted the Alta's house Wi-Fi from a copied card and never set it up again. It also kept the first
+  board's own ssh key, and most of what the first mower had put beside the Pi's code. Its last step now compares the
+  identity and the keys of each board with its twin's.
+- The page for an empty access point board copied `netpanel-ap@halow0.service.d`, which ties the access point to the
+  radio of the old driver. The running Orange Pi has no such file, and without that driver's udev rule nothing starts
+  the access point again after the radio went away for a moment.
 
 **netpanel had been changed on the Orange Pi** on 2026-12-11 and never came back: `--network-only`, for an
 access point without an RTK base, stands in its running unit, and the repository's panel refused the option.
