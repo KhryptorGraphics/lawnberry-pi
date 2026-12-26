@@ -11,6 +11,11 @@ Acceptance (FR-003, FR-004):
 unreadable or empty file raises :class:`ConfigFileError` instead of silently becoming the
 built-in defaults, which are not the shipped limits. In ``SIM_MODE`` the defaults are used,
 with a WARNING. A file that exists but cannot be read or parsed is an error in every mode.
+
+``limits.local.yaml`` beside it holds what is measured on this mower (``MEASURED_LIMITS``: its
+size and where its antenna sits), laid over the tracked file. It is not in git, so a deploy keeps
+it. A local file that cannot be used has no say: the tracked limits apply alone, and
+``get_tractor_service`` holds the tractor platform off, naming the file and why.
 """
 
 from __future__ import annotations
@@ -31,6 +36,17 @@ from .simulation import is_simulation_mode  # noqa: E402
 logger = logging.getLogger(__name__)
 
 CONFIG_DIR_ENV = "LAWNBERRY_CONFIG_DIR"
+LOCAL_LIMITS_FILE = "limits.local.yaml"
+#: The only keys ``limits.local.yaml`` may hold: the machine's own measurements.
+MEASURED_LIMITS = (
+    "mower_cutting_width_m",
+    "mower_width_m",
+    "mower_length_m",
+    "mower_front_m",
+    "mower_track_m",
+    "antenna_ahead_m",
+    "antenna_right_m",
+)
 
 
 class ConfigFileError(ValueError):
@@ -40,6 +56,80 @@ class ConfigFileError(ValueError):
 def _default_config_dir() -> str:
     """LAWNBERRY_CONFIG_DIR, else ./config as before."""
     return os.getenv("LAWNBERRY_CONFIG_DIR") or os.path.join(os.getcwd(), "config")
+
+
+def _read_mapping(path: str) -> dict[str, Any] | None:
+    """The mapping in ``path``; None when there is no such file. A file that exists but cannot be
+    read or parsed is an error naming the path."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ConfigFileError(f"cannot read {path}: {exc}") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigFileError(f"YAML at {path} must be a mapping/object")
+    return data
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """``override`` over ``base``, mapping by mapping, without changing either."""
+
+    if not base and not override:
+        return {}
+
+    merged: dict[str, Any] = deepcopy(base) if base else {}
+    for key, value in (override or {}).items():
+        existing = merged.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            merged[key] = deep_merge(existing, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def read_local_limits(limits_path: str | None = None) -> dict[str, Any]:
+    """The measurements in ``limits.local.yaml`` beside ``limits_path`` (default: the configured
+    ``limits.yaml``); {} when there is no such file. A line left null measures nothing, so the
+    tracked value stays. Raises ``ConfigFileError``, naming the file and why, for any other key
+    and for a value that is no usable measurement."""
+    limits_path = limits_path or os.path.join(_default_config_dir(), "limits.yaml")
+    path = os.path.join(os.path.dirname(limits_path), LOCAL_LIMITS_FILE)
+    data = _read_mapping(path) or {}
+    other = sorted(str(key) for key in data if key not in MEASURED_LIMITS)
+    if other:
+        raise ConfigFileError(
+            f"{path}: {', '.join(other)} cannot be set there; it holds only this mower's "
+            f"measurements ({', '.join(MEASURED_LIMITS)})"
+        )
+    measured = {key: value for key, value in data.items() if value is not None}
+    for key, value in measured.items():
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ConfigFileError(f"{path}: {key} must be a number, not {value!r}")
+    try:
+        SafetyLimits(**measured)  # every other key has a default: this checks the ranges
+    except ValidationError as exc:
+        problems = "; ".join(f"{error['loc'][0]}: {error['msg']}" for error in exc.errors())
+        raise ConfigFileError(f"{path}: {problems}") from exc
+    return measured
+
+
+_reported: set[str] = set()
+
+
+def local_limits(limits_path: str) -> dict[str, Any]:
+    """``read_local_limits``, or nothing when the file cannot be used: the tracked file then
+    applies alone. Logged once per problem (the GPS driver reads the limits every second)."""
+    try:
+        return read_local_limits(limits_path)
+    except ConfigFileError as exc:
+        if str(exc) not in _reported:
+            _reported.add(str(exc))
+            logger.critical("%s; the tracked limits apply without it", exc)
+        return {}
 
 
 class ConfigLoader:
@@ -75,23 +165,15 @@ class ConfigLoader:
     def _read_yaml(self, path: str, *, required: bool = False) -> dict[str, Any]:
         """The mapping in ``path``. A missing file is ``{}`` unless ``required``; a file that
         exists but cannot be read or parsed is always an error naming the path."""
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-        except FileNotFoundError:
-            if required:
-                raise ConfigFileError(
-                    f"{path} does not exist ({CONFIG_DIR_ENV}={os.environ.get(CONFIG_DIR_ENV)!r}, "
-                    f"cwd {os.getcwd()})"
-                ) from None
-            return {}
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise ConfigFileError(f"cannot read {path}: {exc}") from exc
-        if data is None:
-            data = {}
-        if not isinstance(data, dict):
-            raise ConfigFileError(f"YAML at {path} must be a mapping/object")
-        return data
+        data = _read_mapping(path)
+        if data is not None:
+            return data
+        if required:
+            raise ConfigFileError(
+                f"{path} does not exist ({CONFIG_DIR_ENV}={os.environ.get(CONFIG_DIR_ENV)!r}, "
+                f"cwd {os.getcwd()})"
+            )
+        return {}
 
     def _read_limits(self) -> dict[str, Any]:
         """``limits.yaml``: outside ``SIM_MODE`` it must exist and say something, because the
@@ -121,6 +203,7 @@ class ConfigLoader:
         if local_raw:
             hw_raw = self._deep_merge(hw_raw, local_raw)
         limits_raw = self._read_limits()
+        limits_raw = {**limits_raw, **local_limits(self.limits_path)}
 
         try:
             hardware = HardwareConfig(**self._normalize_hardware_yaml(hw_raw))
@@ -263,21 +346,15 @@ class ConfigLoader:
     def _normalize_limits_yaml(cfg: dict[str, Any]) -> dict[str, Any]:
         return cfg or {}
 
-    @staticmethod
-    def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-        """Merge override dict into base dict recursively without mutating inputs."""
-
-        if not base and not override:
-            return {}
-
-        merged: dict[str, Any] = deepcopy(base) if base else {}
-        for key, value in (override or {}).items():
-            existing = merged.get(key)
-            if isinstance(existing, dict) and isinstance(value, dict):
-                merged[key] = ConfigLoader._deep_merge(existing, value)
-            else:
-                merged[key] = value
-        return merged
+    _deep_merge = staticmethod(deep_merge)
 
 
-__all__ = ["ConfigLoader"]
+__all__ = [
+    "LOCAL_LIMITS_FILE",
+    "MEASURED_LIMITS",
+    "ConfigFileError",
+    "ConfigLoader",
+    "deep_merge",
+    "local_limits",
+    "read_local_limits",
+]

@@ -28,7 +28,7 @@
         :role="hold.cause === 'sensor' ? 'alert' : 'status'"
         data-testid="dashboard-hold"
       >
-        <strong>{{ HOLD_TITLE }}</strong> {{ HOLD_RUN_WORDS[hold.run] }}: {{ holdText(hold) }}
+        <strong>{{ HOLD_TITLE }}</strong> {{ holdRunWords(hold) }}: {{ holdText(hold) }}
       </p>
       <div class="status-row">
         <span class="status-label">PROGRESS:</span>
@@ -40,7 +40,7 @@
 
 <script setup lang="ts">
 import type { ObstacleHold } from '@/types/control'
-import { HOLD_RUN_WORDS, HOLD_TITLE, holdText } from '@/utils/missionText'
+import { HOLD_TITLE, holdRunWords, holdText } from '@/utils/missionText'
 
 defineProps<{
   systemStatusClass: string

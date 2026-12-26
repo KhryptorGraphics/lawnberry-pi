@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.src.services.thor_uploader import ThorUploaderConfig, ThorUploaderService
 from thor.dataset_receiver.config import ConfigError, ReceiverConfig
 from thor.dataset_receiver.server import build_server
 
@@ -118,6 +119,47 @@ def test_a_session_arrives_as_one_msgpack(server):
     assert stored.read_bytes() == payload
     # The parts are gone: one session is one file.
     assert not (dest / SESSION).exists()
+
+
+@pytest.mark.parametrize(
+    ("site_line", "folder"), [("MOWER_NAME=back-yard\n", "back-yard"), ("", "")]
+)
+async def test_the_pis_uploader_files_a_session_under_its_mower(
+    server, tmp_path, monkeypatch, site_line, folder
+):
+    base, dest = server
+    (tmp_path / "site.env").write_text(site_line)
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
+    monkeypatch.chdir(tmp_path)  # the uploader keeps its compressed copies under ./data
+    recording = tmp_path / "recording.msgpack"
+    recording.write_bytes(b"recorded-frames" * 500)
+    uploader = ThorUploaderService(
+        ThorUploaderConfig(
+            thor_base_url=base, queue_persistence_path=tmp_path / "queue.json", max_retries=1
+        )
+    )
+    await uploader.initialize()
+    task = uploader._queue[await uploader.queue_upload(str(recording), SESSION)]
+    uploader._processing = True  # what start_processing() sets; no queue loop here
+    try:
+        assert await uploader._upload_file(task), task.last_error
+    finally:
+        await uploader.shutdown()
+
+    assert (dest / folder / f"{SESSION}.msgpack").read_bytes() == b"recorded-frames" * 500
+    _put(base, 0, b"data", _headers("0" * 64, 2, session="session_next"))
+    health = _send(urllib.request.Request(f"{base}/health"))[1]
+    assert health["sessions"] == 1, "only the session still coming in, not the mower's folder"
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "a.b", "", "Back"])
+def test_a_mower_name_that_is_no_plain_folder_name_is_refused(server, bad):
+    base, dest = server
+    headers = {**_headers("0" * 64, 1), "X-Mower-Name": bad}
+    status, answer = _put(base, 0, b"data", headers)
+    assert status == HTTPStatus.BAD_REQUEST, bad
+    assert "X-Mower-Name" in answer["detail"]
+    assert not dest.exists() or not any(dest.iterdir())
 
 
 def test_a_retried_chunk_is_accepted_and_a_changed_one_conflicts(server):

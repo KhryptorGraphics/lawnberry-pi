@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..core.site import site
+
 
 class MissionReason(StrEnum):
     """Why a mission was refused, paused or failed."""
@@ -78,6 +80,8 @@ class ObstacleHold(BaseModel):
     distance_m: float | None = None  # cause "obstacle": the nearest one
     sensors: list[str] = Field(default_factory=list)  # cause "sensor": the sources without data
     since: datetime = Field(description="When this hold began (UTC).")
+    #: For run "thor_plan": whose plan it is, as the dashboard names that machine.
+    gpu_host_name: str = Field(default_factory=lambda: site().gpu_host_name)
 
 
 class MissionStatus(BaseModel):

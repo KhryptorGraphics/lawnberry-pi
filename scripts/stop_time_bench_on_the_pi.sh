@@ -9,9 +9,13 @@
 # backend it starts is simulated and listens on a free port of the loopback. It reads the installed
 # Python environment and changes nothing there: no service, no data, no camera, no bus, no pin.
 # It needs no root. It refuses while the mower is authorised, because it takes CPU time.
+# The Pi is PI_ADDRESS of /etc/lawnberry/site.env (config/site.env.example), else 192.168.1.60.
 set -euo pipefail
 
-PI="${PI:-kp@192.168.1.60}"
+site_file="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
+pi_address=$(sed -n 's/^[[:space:]]*PI_ADDRESS[[:space:]]*=[[:space:]]*"\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p' \
+    "$site_file" 2>/dev/null | tail -n 1) || pi_address=
+PI="${PI:-kp@${pi_address:-192.168.1.60}}"
 PYTHON="${PI_PYTHON:-/apps/lawnberry-pi/.venv/bin/python}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

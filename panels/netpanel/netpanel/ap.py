@@ -498,7 +498,7 @@ def set_relay_settings(values: dict) -> dict:
         try:
             ipaddress.IPv4Address(server)
         except ValueError:
-            raise ApError("The DHCP server must be an IPv4 address, for example 192.168.1.1.") from None
+            raise ApError("The DHCP server must be an IPv4 address, such as the router's.") from None
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = RELAY_SETTINGS.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import stat
 import sys
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from fakes import read, write
+from fakes import FakeRunner, read, write
 
 from pi5panel import __main__ as cli
 from pi5panel.auth import AUTH_FILE, PasswordStore, SetupCode
@@ -106,6 +107,48 @@ class ServeTests(unittest.TestCase):
     def test_a_command_is_required(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main([])
+
+
+class SiteFileTests(unittest.TestCase):
+    """At another property the panel names that property's base station and access point."""
+
+    def test_the_site_file_gives_the_own_base_and_the_access_point_name(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = directory.name
+        site = os.path.join(base, "site.env")
+        write(site, 'PI_ACCESS_POINT="Porch AP,192.168.0.36,porch-halow"  # serves the Pi\n'
+                    'ALTA_ACCESS_POINT="Shed AP,192.168.0.16,shed-halow"\n')  # fmt: skip
+        panel = {}
+
+        def server(host, port, **components):
+            panel.update(components)
+            return mock.Mock()  # serve_forever returns at once
+
+        with (
+            mock.patch.dict(os.environ, {"LAWNBERRY_SITE_FILE": site}),
+            mock.patch("pi5panel.server.create_server", server),
+            mock.patch("pi5panel.runner.run_command", FakeRunner()),
+            mock.patch.object(cli.signal, "signal"),
+        ):
+            code, _, _ = run(
+                [
+                    "serve",
+                    "--state-dir", os.path.join(base, "state"),
+                    "--client-dir", os.path.join(base, "run"),
+                    "--rtk-env", os.path.join(base, "rtk-ntrip"),
+                    "--nmea-port", "1",  # nothing listens there
+                ]
+            )  # fmt: skip
+        self.assertEqual(code, 0)
+        panel["rtk"].reader.stop()
+        sources = panel["rtk"].sources()
+        self.assertEqual(
+            [(p["name"], p["target"]) for p in sources["profiles"] if p["own_base"]],
+            [("Own base station (Shed AP, raw RTCM over TCP)", "192.168.0.16:5017")],
+        )
+        self.assertNotIn("192.168.1.", json.dumps(sources))
+        self.assertEqual(panel["halow"].state()["access_point"], "Porch AP")
 
 
 if __name__ == "__main__":

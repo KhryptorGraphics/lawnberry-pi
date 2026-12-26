@@ -23,7 +23,7 @@ logger = logging.getLogger("dataset_receiver")
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m dataset_receiver",
-        description="Receive the Pi's recorded sessions over the Thor's LAN address.",
+        description="Receive the Pi's recorded sessions over this machine's LAN address.",
     )
     parser.add_argument(
         "--config",

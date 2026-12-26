@@ -29,6 +29,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...core.off_loop import Lane
+from ...core.site import site
 from ..deps import require_operator_auth
 
 logger = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ def _thor_entry() -> dict[str, Any]:
 
 
 def _calibration_block() -> dict[str, Any]:
-    """The stereo calibration and the mount it was measured with."""
+    """The stereo calibration and the mount it was measured with (the local file over it)."""
     from ...services.thor_stereo_wiring import load_stereo_config
 
     calibration_path = _config_dir() / "stereo_calibration.yaml"
@@ -176,7 +177,8 @@ def _calibration_block() -> dict[str, Any]:
             )
     else:
         block["detail"] = (
-            f"{calibration_path} does not exist: run scripts/stereo_calibrate.py on the Thor"
+            f"{calibration_path} does not exist: run scripts/stereo_calibrate.py on the "
+            f"{site().gpu_host_name}"
         )
     config = load_stereo_config(_config_dir() / "stereo.yaml")
     block["mount"] = _mount_from_file(_config_dir() / "stereo.yaml")
@@ -184,16 +186,23 @@ def _calibration_block() -> dict[str, Any]:
     block["front_edge_measured"] = config.guard.mount.front_edge_m is not None
     block["guard_enabled"] = bool(config.guard.enabled)
     block["guard_min_score"] = float(config.guard.min_score)
+    block["local_problem"] = config.local_problem
+    block["detail"] = block["detail"] or config.local_problem
     return block
 
 
 def _mount_from_file(path: Path) -> dict[str, Any] | None:
+    """The mount block as written: the tracked file's, with the local file's over it."""
+    from ...services.thor_stereo_wiring import read_local_mount
+
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
-        return None
+        document = None
     mount = document.get("mount") if isinstance(document, dict) else None
-    return mount if isinstance(mount, dict) else None
+    tracked = mount if isinstance(mount, dict) else None
+    local, _ = read_local_mount(path)
+    return {**(tracked or {}), **local} if local else tracked
 
 
 def _datasets_block() -> dict[str, Any]:
@@ -256,6 +265,7 @@ def _read_inventory() -> dict[str, Any]:
 async def inventory() -> dict[str, Any]:
     """What is deployed, measured, captured and backed up. Read-only and unprivileged."""
     document = await _WORK.run(_read_inventory)
+    document["gpu_host_name"] = site().gpu_host_name
     # The Thor's entry is the service's state in memory, which the loop writes: read it here.
     document["models"] += [
         _thor_entry(),
@@ -320,9 +330,12 @@ async def calibration_check() -> dict[str, Any]:
 
     ``ready`` needs all four: a calibration file, an RMS within the usable range, the mower's
     measured front edge (without it the stereo guard gives no verdict), and an active
-    ``detections`` block in ``config/thor_link.yaml`` (the Pi's uplink geometry). It runs nothing.
+    ``detections`` block in ``config/thor_link.yaml`` or its local file (the Pi's uplink
+    geometry). A local file that is not used is a problem too. It runs nothing.
     """
-    calibration, detections = await _WORK.run(lambda: (_calibration_block(), _detections_active()))
+    calibration, (detections, link_problem) = await _WORK.run(
+        lambda: (_calibration_block(), _detections_block())
+    )
     problems: list[str] = []
     if not calibration["present"]:
         problems.append("no calibration file")
@@ -332,9 +345,13 @@ async def calibration_check() -> dict[str, Any]:
     if not calibration["front_edge_measured"]:
         problems.append(
             "the mower's front edge is not measured, so the stereo guard gives no verdict "
-            "(mount.front_edge_m in config/stereo.yaml)"
+            "(mount.front_edge_m in config/stereo.local.yaml)"
         )
-    if not detections:
+    if calibration["local_problem"]:
+        problems.append(calibration["local_problem"])
+    if link_problem:
+        problems.append(link_problem)
+    elif not detections:
         problems.append("config/thor_link.yaml has no active detections block")
     return {
         "calibration": calibration,
@@ -344,14 +361,15 @@ async def calibration_check() -> dict[str, Any]:
     }
 
 
-def _detections_active() -> bool:
-    """True when ``config/thor_link.yaml`` has an uncommented ``detections:`` block."""
-    path = _config_dir() / "thor_link.yaml"
+def _detections_block() -> tuple[bool, str | None]:
+    """(``thor_link.yaml`` or its local file holds a ``detections:`` block, why they cannot be
+    read)."""
+    from ...services.thor_link_wiring import ThorLinkConfigError, thor_link_document
+
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return any(line.strip() == "detections:" for line in text.splitlines())
+        return "detections" in thor_link_document(_config_dir()), None
+    except ThorLinkConfigError as exc:
+        return False, str(exc)
 
 
 __all__ = ["PRIVILEGED_ENV", "router"]

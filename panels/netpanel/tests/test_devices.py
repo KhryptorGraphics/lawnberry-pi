@@ -173,6 +173,14 @@ class ProberTest(unittest.TestCase):
         self.assertEqual((pi5["halow"]["address"], pi5["halow"]["ok"]), ("192.168.1.245", False))
         self.assertEqual(self.net.asked, ["192.168.1.245"])
 
+    def test_an_alta_with_another_radio_is_found_by_its_host_name(self):
+        self.net.neighbours = {"02:00:00:00:00:77": "192.168.0.93"}       # not the first Alta's MAC
+        self.net.hostnames = {"192.168.0.93": "ubuntu-22"}
+        probe = self.prober(start=synchronous, table=devices.machine_table({"ALTA_ADDRESS": "192.168.0.63"}))
+        probe.results([])                                                 # asks the new station its name
+        self.assertEqual(probe.stations(), {"alta": "192.168.0.93"})
+        self.assertEqual(probe.names(), {"192.168.0.93": "Libre Computer Alta"})
+
     def test_results_are_cached_and_never_waited_for(self):
         self.net.gate = threading.Event()
         probe = self.prober()

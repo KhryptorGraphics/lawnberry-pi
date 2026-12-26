@@ -5,11 +5,11 @@ The camera service composes ONE JPEG per part with the left eye at ``[0:640]`` a
 eye at ``[640:1280]`` (``_stereo_jpeg`` in ``backend/src/api/routers/camera.py``); one part is
 one synchronized pair, so this reads the stream and never needs a second request.
 
-Run on the Thor (OpenCV, Pillow, requests, PyYAML). The Thor reaches the Pi's camera service
-only through the relay on the Alta, so the stream URL is the relay's:
+Run on the GPU machine (OpenCV, Pillow, requests, PyYAML). It reaches the Pi's camera service
+only through the relay on the Alta, which is the default stream URL: ``ALTA_ADDRESS`` of
+/etc/lawnberry/site.env (config/site.env.example), port 8090.
 
     /home/kp/mower/stereo_sense/.venv/bin/python scripts/stereo_calibrate.py \
-        --stream-url 'http://192.168.1.63:8090/stereo.mjpeg' \
         --out config/stereo_calibration.yaml
 
 Show a 9x6 inner-corner chessboard with 25 mm squares, and move it through the whole overlap
@@ -32,12 +32,17 @@ import sys
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import cv2
 import numpy as np
 import requests
 import yaml
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.src.core.site import site  # noqa: E402 - standard library only
 
 #: One eye of the composed ``both`` frame, and the whole frame the camera service sends.
 EYE_SIZE = (640, 480)
@@ -292,12 +297,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    relay = f"http://{site().alta_address}:8090/stereo.mjpeg"
     parser.add_argument(
         "--stream-url",
-        default="http://192.168.1.63:8090/stereo.mjpeg",
-        help="the camera service's stereo MJPEG stream, both eyes. This script runs on the "
-        "Thor, which reaches the Pi's camera service only through the relay on the Alta, so "
-        "the default is the relay (192.168.1.63:8090). A run on the Pi itself points at "
+        default=relay,
+        help="the camera service's stereo MJPEG stream, both eyes. This script runs on the GPU "
+        "machine, which reaches the Pi's camera service only through the relay on the Alta, so "
+        f"the default is the relay ({relay}). A run on the Pi itself points at "
         "http://<pi>:8081/api/v2/camera/stereo/stream.mjpeg?eye=both&fps=2&quality=95; the "
         "relay serves 5 Hz quality 45, which is enough for a chessboard sweep.",
     )

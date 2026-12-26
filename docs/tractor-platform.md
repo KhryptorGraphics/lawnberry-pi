@@ -337,7 +337,8 @@ including a 32-byte authentication tag. Three pieces cooperate on the Pi:
 - `backend/src/services/thor_plan_follower.py` is the **only consumer of the plan**. It turns
   each accepted window into legs and drives them through the local navigation loop, behind a
   local gate ([How a plan becomes motion](#how-a-plan-becomes-motion)).
-- `backend/src/services/thor_link_wiring.py` reads `config/thor_link.yaml`, checks the
+- `backend/src/services/thor_link_wiring.py` reads `config/thor_link.yaml` (with
+  `thor_link.local.yaml` over it), checks the
   preconditions and starts both; `main.py` calls its two lifespan hooks
   (`start_thor_link_for_app` after the tractor safety and the obstacle monitor,
   `stop_thor_link_for_app` before the park). It is **off by default**
@@ -548,8 +549,9 @@ or authorises.
 
 ### Enabling the Thor link
 
-The link is **off** unless `config/thor_link.yaml` says `enabled: true`; with no file, or the
-shipped one, the lifespan hook builds nothing, looks up no key and binds nothing. Switching it on is an owner
+The link is **off** unless `config/thor_link.yaml`, or `config/thor_link.local.yaml` over it (this
+property's own, not in git), says `enabled: true`; with no file, or the shipped one alone, the
+lifespan hook builds nothing, looks up no key and binds nothing. Switching it on is an owner
 decision: it turns the mower's motion over to authenticated plans from the Thor. Do not
 enable it, or `tractor.enabled`, to try it out on the real mower; use `SIM_MODE=1`, or the
 bench with the blade disabled and the machine unable to drive away.
@@ -573,9 +575,10 @@ carries on with local control only. It never starts a weaker link.
    systemd `EnvironmentFile` (mode 0600) or `config/secrets.json` (git-ignored, 0600; see
    `config/secrets.example.json`); on the Thor in a key file (mode 0600) or the
    environment. There is no rotation protocol: replace it on both and restart both.
-2. Edit `config/thor_link.yaml`: `enabled: true`, `thor_host`, `bind_host` (the Pi's HaLow
-   address; the default `127.0.0.1` hears nobody), and the `geofence` (boundary and no-go
-   zones copied from the map). Leave `allow_blade: false` for the first runs.
+2. Write `config/thor_link.local.yaml`, which a deploy keeps (`scripts/stereo_geometry.py` also
+   writes it): `enabled: true`, `thor_host`, `bind_host` (the Pi's HaLow address; the default
+   `127.0.0.1` hears nobody), and the `geofence` (boundary and no-go zones copied from the map).
+   Leave `allow_blade: false` for the first runs.
 3. Start the Thor side: `python3 scripts/thor_link_client.py --key-file KEY --plan plan.json`
    (or `--boundary yard.json` for a coverage plan), listening where `thor_port` points.
 4. Restart the backend. Expect `Thor link on: blade forbidden, speed 50%, fix rtk_fixed, fence
@@ -593,11 +596,12 @@ carries on with local control only. It never starts a weaker link.
 **While it is on, the link owns the mower's motion.** With no usable plan (Thor silent,
 paused or stale) it holds, and it stops (and de-authorises) anything that moves the mower,
 manual driving included. A mission or AI run is not blocked, but the follower stands down
-while one is active (`nav_mode_*`). **Off:** `enabled: false` (or remove the file) and
+while one is active (`nav_mode_*`). **Off:** `enabled: false` in `config/thor_link.local.yaml` and
 restart the backend.
 
-The settings that matter for safety, and their shipped values (all in `config/thor_link.yaml`,
-unknown keys are an error, numbers marked unvalidated are placeholders to size on the bench):
+The settings that matter for safety, and their shipped values (all in `config/thor_link.yaml`, change
+them in `thor_link.local.yaml`; unknown keys are an error, numbers marked unvalidated are
+placeholders to size on the bench):
 
 | Key | Shipped | Meaning |
 |---|---|---|
@@ -741,7 +745,7 @@ Pi's replay rule protects the Pi only):
 - persisting and resuming coverage state (`ThorStrategist.save/load`) across Thor restarts
   is not wired into the client;
 - obstacle detections: the Pi's uplink carries the camera service's Hailo detections, placed on
-  the ground from the camera geometry (`detections` in `config/thor_link.yaml`); while that
+  the ground from the camera geometry (`detections` in `config/thor_link.local.yaml`); while that
   geometry is not measured it carries none and `GET /api/v2/thor/link` says so. The Pi's own
   stop is independent of them;
 - HaLow addressing and firewalling (UDP 47101 between the two hosts only) and the measured

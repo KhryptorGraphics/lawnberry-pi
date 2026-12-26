@@ -13,6 +13,9 @@ import time
 from pi5panel import geo, nmea, rtcm
 from pi5panel.runner import CommandResult
 
+# Never the site file of the machine the tests run on.
+os.environ["LAWNBERRY_SITE_FILE"] = os.devnull
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
 
@@ -179,7 +182,7 @@ class FakeRunner:
             "systemd-timesyncd.service": ("active", "running", "enabled"),
         }
         self.supplicant = {
-            "wlan0": ("COMPLETED", "Binky"),
+            "wlan0": ("COMPLETED", "Acorn"),
             "halow0": ("COMPLETED", "orangepi4pro-halow0"),
         }
         self.wlan_has_ipv4 = True
@@ -331,7 +334,7 @@ class FakeRunner:
             )
         if verb == "list_networks":
             return ok(
-                "network id / ssid / bssid / flags\n0\tBinky\tany\t[CURRENT]\n1\tDev-2.4\tany\t\n"
+                "network id / ssid / bssid / flags\n0\tAcorn\tany\t[CURRENT]\n1\tDev-2.4\tany\t\n"
             )
         if verb in ("reassociate", "reconfigure", "select_network", "enable_network", "disconnect"):
             return ok("OK\n")

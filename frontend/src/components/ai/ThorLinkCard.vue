@@ -1,19 +1,19 @@
 <template>
   <section class="t-panel thor" aria-labelledby="thor-title" data-testid="thor-card">
     <header class="t-panel__head">
-      <h3 id="thor-title" class="t-panel__title">Thor link</h3>
+      <h3 id="thor-title" class="t-panel__title">{{ gpuName }} link</h3>
       <StatusBadge
         :tone="badge.tone"
         :text="badge.text"
         :stale="!!linkError && !!link"
-        prefix="Thor link"
+        :prefix="`${gpuName} link`"
         data-testid="thor-badge"
       />
     </header>
     <div class="t-panel__body">
       <p class="t-muted t-small t-text">
-        The Thor plans; the Pi decides. Every leg of a Thor plan still passes the saved map, the fix gate and
-        the obstacle guard.
+        The {{ gpuName }} plans; the Pi decides. Every leg of a {{ gpuName }} plan still passes the saved map,
+        the fix gate and the obstacle guard.
       </p>
 
       <div
@@ -35,32 +35,32 @@
         </button>
       </div>
       <div v-else-if="!link" class="t-skeleton" role="status">
-        <span class="visually-hidden">Reading the Thor link…</span>
+        <span class="visually-hidden">Reading the {{ gpuName }} link…</span>
       </div>
 
       <template v-if="link">
         <NotAvailable
           v-if="link.enabled === null"
           kind="not-configured"
-          what="Thor link"
+          :what="`${gpuName} link`"
           :reason="link.error"
-          action="Fix config/thor_link.yaml (its keys are checked strictly), then restart the backend."
+          action="Fix config/thor_link.yaml or config/thor_link.local.yaml (their keys are checked strictly), then restart the backend."
           compact
           data-testid="thor-config-error"
         />
         <NotAvailable
           v-else-if="!link.enabled"
           kind="not-configured"
-          what="Thor link"
-          reason="Off: config/thor_link.yaml sets enabled: false, so the mower is on local control only."
-          action="The section Enabling the Thor link in docs/tractor-platform.md lists what the Pi and the Thor need first."
+          :what="`${gpuName} link`"
+          reason="Off: config/thor_link.yaml sets enabled: false and config/thor_link.local.yaml does not turn it on, so the mower is on local control only."
+          :action="`docs/tractor-platform.md, on enabling the link, lists what the Pi and the ${gpuName} need first.`"
           compact
           data-testid="thor-off"
         />
         <NotAvailable
           v-else-if="!link.running"
           kind="not-available"
-          what="Thor link"
+          :what="`${gpuName} link`"
           :reason="link.error ?? 'Enabled, but not running; the backend log says why.'"
           compact
           data-testid="thor-not-running"
@@ -135,6 +135,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useApiService } from '@/services/api'
 import { failureMessage } from '@/utils/apiError'
 import { formatAge } from '@/utils/freshness'
+import { DEFAULT_GPU_HOST_NAME, gpuHostName } from '@/utils/gpuHost'
 import StatusBadge from '@/components/controllers/StatusBadge.vue'
 import NotAvailable from '@/components/ui/NotAvailable.vue'
 import type { Tone } from '@/utils/controllerView'
@@ -173,16 +174,16 @@ const LINK_URL = '/api/v2/thor/link'
 const UPLOADS_URL = '/api/v2/thor/uploads'
 const POLL_MS = 3000
 
+const api = useApiService()
+const gpuName = ref(DEFAULT_GPU_HOST_NAME)
 // services/thor_link_service.py HoldReason, in words; an unknown one is spelled out, never raw.
-const HOLD_WORDS: Record<string, string> = {
-  no_link: 'nothing accepted from the Thor since the start',
+const holdWords = computed<Record<string, string>>(() => ({
+  no_link: `nothing accepted from the ${gpuName.value} since the start`,
   link_timeout: 'no downlink inside the timeout',
   plan_stale: 'the plan is older than its limit',
-  paused: 'the Thor asked for a pause',
+  paused: `the ${gpuName.value} asked for a pause`,
   neutral_unconfirmed: 'the plan is usable, but neutral is not confirmed',
-}
-
-const api = useApiService()
+}))
 const link = ref<ThorLink | null>(null)
 const linkError = ref<string | null>(null)
 const linkAt = ref<number | null>(null)
@@ -203,14 +204,15 @@ async function loadLink() {
   try {
     const body = (await api.get(LINK_URL)).data
     if (!isLink(body)) {
-      linkError.value = 'The mower answered, but not with a Thor link status.'
+      linkError.value = `The mower answered, but not with a ${gpuName.value} link status.`
       return
     }
+    gpuName.value = gpuHostName(body, gpuName.value)
     link.value = body
     linkAt.value = Date.now()
     linkError.value = null
   } catch (e) {
-    linkError.value = failureMessage(e, 'Could not read the Thor link')
+    linkError.value = failureMessage(e, `Could not read the ${gpuName.value} link`)
   }
 }
 async function loadUploads() {
@@ -220,6 +222,7 @@ async function loadUploads() {
       uploadsError.value = 'The mower answered, but not with an upload queue.'
       return
     }
+    gpuName.value = gpuHostName(body, gpuName.value)
     uploads.value = body
     uploadsError.value = null
   } catch (e) {
@@ -251,7 +254,7 @@ const holdText = computed(() => {
   const l = link.value
   if (!l?.safe_hold) return 'No'
   const reason = l.hold_reason
-  const why = reason ? HOLD_WORDS[reason] ?? reason.replace(/_/g, ' ') : 'reason not reported'
+  const why = reason ? holdWords.value[reason] ?? reason.replace(/_/g, ' ') : 'reason not reported'
   const fault = l.hold_fault ? ` Neutral not confirmed${l.hold_error ? `: ${l.hold_error}` : ''}.` : ''
   return `Holding: ${why}.${fault}`
 })

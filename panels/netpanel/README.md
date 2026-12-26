@@ -12,7 +12,7 @@ The copy here is the source of record; it was taken from `/home/kp/netpanel` on 
 
 | Tab | What it shows |
 |---|---|
-| Overview | CPU, memory, SoC temperature, disk and uptime; the uplink (Binky) and its route |
+| Overview | CPU, memory, SoC temperature, disk and uptime; the uplink (the house Wi-Fi) and its route |
 | Wi-Fi | NetworkManager profiles and scan; join and forget run inside a NetworkManager checkpoint that is rolled back unless it is confirmed |
 | Interfaces | NICs, addresses, routes, and reachability of the Pi 5 and the Alta (cached). Their HaLow addresses are leases: they are looked up among this access point's stations, and a machine that is not there is "not known", not down |
 | HaLow access point | `halow0` AP behind `netpanel-ap@halow0`: associated stations, per-station signal and traffic from `hostapd_cli_s1g all_sta`, Morse counters (the driver reports placeholder 5 GHz numbers through nl80211, so these come from the driver's own debugfs and `mmrc_table_csv`), relay health and association events |
@@ -22,6 +22,23 @@ The copy here is the source of record; it was taken from `/home/kp/netpanel` on 
 A NetworkManager change runs inside a checkpoint that is rolled back unless the operator confirms it
 (`POST /api/confirm`; `POST /api/revert` rolls back at once), an access-point apply runs as one
 background job at a time, and a restart of a dangerous unit needs its name typed on the page.
+
+## The property's values
+
+The panel reads the site file, `/etc/lawnberry/site.env` (the same file on every machine of a
+property, `config/site.env.example`; `LAWNBERRY_SITE_FILE` names another one), when it starts. Every
+key is optional; without one the panel uses property A's value
+(`docs/halow-topology.md`). A line it cannot use is logged and ignored.
+
+| Key | Used for |
+|---|---|
+| `PI_ADDRESS`, `ALTA_ADDRESS` | the Pi 5's and the Alta's house-LAN addresses: probes and panel links |
+| `LAN_SSID` | the house Wi-Fi `wlan0` is expected to join. Without it the joined name is shown but not judged |
+| `PI_ACCESS_POINT`, `ALTA_ACCESS_POINT` | `name,address,SSID`; the address this board holds is its expected uplink address |
+| `SITE_NAME` | the default NTRIP mountpoint, `<SITE_NAME>-BASE` (a mountpoint saved on the RTK base tab wins) |
+
+A machine on HaLow is looked for among this access point's stations by the host name its panel gives
+(`pi5`, `ubuntu-22`); the first Alta also by its radio's MAC.
 
 ## Install
 
@@ -63,7 +80,7 @@ opens the receiver's port).
 Run from the repository root (this is the CI step):
 
 ```bash
-python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 149 tests
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 162 tests
 ```
 
 On the board, from inside the panel directory, the same suite runs as

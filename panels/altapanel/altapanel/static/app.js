@@ -343,7 +343,7 @@ function devicesCard(devices) {
       h("div", null, h("div", { class: "label", text: "LAN" }), h("code", { text: m.lan + (m.lan_alt ? ` / ${m.lan_alt}` : "") }), " ", probeCell(m.lan_probe)),
       h("div", null, h("div", { class: "label", text: "HaLow" }), h("code", { text: m.halow || "" }), " ", probeCell(m.halow_probe))))),
     h("p", { class: "help", text: `${when} Latency is the average of 3 pings. Every ping is bound to its interface (ping -I): LAN pings ` +
-      "to eth0, else the Wi-Fi dongle; HaLow pings to halow0. A link that is down is reported down and not pinged, so one link " +
+      "to the interface on the house network, HaLow pings to halow0. A link that is down is reported down and not pinged, so one link " +
       "never stands in for another." }),
     devices.error ? h("p", { class: "msg error", text: devices.error }) : null);
 }

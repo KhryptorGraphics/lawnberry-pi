@@ -54,6 +54,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.config_loader import ConfigFileError, read_local_limits
 from ..core.simulation import is_simulation_mode
 from ..drivers.actuators import RelayActuator, ServoActuator, ServoCalibration
 from ..drivers.actuators.pca9685_driver import PCA9685Driver
@@ -1195,15 +1196,15 @@ class TractorControlService(TractorStopMixin, TractorSupervisionMixin, TractorAt
 _tractor_service: TractorControlService | None = None
 
 
-def misconfigured_service(error: TractorConfigError) -> TractorControlService:
-    """A disabled service that names why ``config/tractor.yaml`` was refused (SF-11).
+def misconfigured_service(reason: str) -> TractorControlService:
+    """A disabled service that says which config file was refused and why (SF-11).
 
     Built from the defaults (no relay pin, no enable), so nothing a file that cannot
     be trusted names is ever driven; the E-stop route keeps answering and every
     command is refused with the reason until the file is fixed and the backend restarts.
     """
     svc = TractorControlService(config={})
-    svc.misconfigured = "; ".join(error.problems)
+    svc.misconfigured = reason
     return svc
 
 
@@ -1211,8 +1212,15 @@ def get_tractor_service() -> TractorControlService:
     global _tractor_service
     if _tractor_service is None:
         try:
+            # This mower's size decides how near the fence it may come: a limits.local.yaml
+            # that cannot be used holds the platform off, as a broken tractor.local.yaml does.
+            read_local_limits()
             _tractor_service = TractorControlService()
         except TractorConfigError as exc:
             logger.critical("Tractor platform DISABLED: %s", exc)
-            _tractor_service = misconfigured_service(exc)
+            problems = "; ".join(exc.problems)
+            _tractor_service = misconfigured_service(f"config/tractor.yaml was refused: {problems}")
+        except ConfigFileError as exc:
+            logger.critical("Tractor platform DISABLED: %s", exc)
+            _tractor_service = misconfigured_service(str(exc))
     return _tractor_service

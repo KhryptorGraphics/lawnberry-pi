@@ -133,7 +133,7 @@ def test_without_a_front_edge_there_is_no_verdict_and_it_says_why():
     verdict = guard.assess()
     assert (verdict.hold, verdict.speed_cap_mps, verdict.lever_cap) == (False, None, None)
     assert "front edge is not measured" in verdict.reasons[0]
-    assert "config/stereo.yaml" in verdict.reasons[0]
+    assert "config/stereo.local.yaml" in verdict.reasons[0]
     assert guard.status()["reasons"] == list(verdict.reasons)
 
 
@@ -159,6 +159,17 @@ def test_a_thor_with_other_mount_numbers_gets_no_verdict(thor, needles):
     assert (verdict.hold, verdict.speed_cap_mps, verdict.lever_cap) == (False, None, None)
     for needle in needles:
         assert needle in verdict.reasons[0]
+
+
+def test_the_reasons_name_the_propertys_gpu_machine(tmp_path, monkeypatch):
+    (tmp_path / "site.env").write_text('GPU_HOST_NAME="V100 server"\n')
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
+    service = FakeStereo(obstacles=[_obstacle(0.3)], thor_mount={**MOUNT, "yaw_deg": 3.0})
+
+    reason = _guard(service).assess().reasons[0]
+
+    assert reason.startswith("V100 server stereo: no verdict: the V100 server and the Pi")
+    assert "yaw_deg: V100 server 3.0, Pi 0.0" in reason and "Thor" not in reason
 
 
 def test_a_number_the_pi_lacks_gets_no_verdict():

@@ -207,8 +207,9 @@ lawnberry-controller-agent.service (it runs on the backup controller, not on the
 --role rtk-base installs rtk-base.service, /usr/local/sbin/rtk-base-configure, the udev rule
 that restarts the base when its receiver is plugged in, and /etc/rtk-base/str2str.env,
 lan.nft and receiver.env when they do not exist yet (netpanel rewrites the first two from
-/etc/rtk-base/stream.json; receiver.env names the receiver's serial device, the CP2102N bridge
-until it is edited, e.g. to /dev/ttyS0 on the Pi Zero). With RTK_BASE_RECEIVER on a header UART
+/etc/rtk-base/stream.json; receiver.env may name the receiver's serial device, e.g. /dev/ttyS0
+on the Pi Zero, and is installed empty: the base then finds its one CP210x USB bridge, which
+rtk-base-configure --find-receiver prints). With RTK_BASE_RECEIVER on a header UART
 (/dev/ttyS0, /dev/serial0) and RTK_BASE_UART_HOLD_GPIO=<n> in receiver.env (empty by default), it
 also writes a '# >>> lawnberry rtk base' block with gpio=<n>=op,dh to /boot/firmware/config.txt
 (once; a .bak-<date> copy first; no other block is touched; effective at the next boot): the
@@ -326,7 +327,7 @@ uart_hold_block() { # sets UART_HOLD_BLOCK (empty when there is nothing to write
   case "$receiver" in
     /dev/ttyS0 | /dev/serial0) ;;
     *)
-      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver ($receiver) is not a header UART: config.txt is not changed"
+      UART_HOLD_NOTE="RTK_BASE_UART_HOLD_GPIO is set but the receiver (${receiver:-the USB bridge}) is not a header UART: config.txt is not changed"
       return 0
       ;;
   esac

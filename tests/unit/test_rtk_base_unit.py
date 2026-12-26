@@ -1,6 +1,6 @@
 """systemd/rtk-base/: the receiver's serial device is one setting (RTK_BASE_RECEIVER) that the
-unit, the udev rule and rtk-base-configure share, and a base whose receiver does not verify never
-starts str2str."""
+unit, the udev rule and rtk-base-configure share (empty: the one CP210x USB bridge), and a base
+whose receiver does not verify never starts str2str."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BASE = REPO / "systemd" / "rtk-base"
-CP2102N = (
+BY_ID = (  # an invented unit's
     "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
-    "de1fc8fe5934f111bbaed94dbe0872e1-if00-port0"
+    "0123456789abcdef0123456789abcdef-if00-port0"
 )
+CONFIGURE = "/usr/local/sbin/rtk-base-configure"
 
 
 def directives() -> list[tuple[str, str]]:
@@ -31,28 +32,25 @@ def values(name: str) -> list[str]:
     return [value for key, value in directives() if key == name]
 
 
-def test_the_unit_names_the_cp2102n_path_only_as_its_default():
-    assert [d for d in directives() if CP2102N in d[1]] == [
-        ("Environment", f"RTK_BASE_RECEIVER={CP2102N}")
-    ]
+def test_no_receiver_is_named_until_the_machine_names_one():
+    assert ("Environment", "RTK_BASE_RECEIVER=") in directives()
     assert values("EnvironmentFile") == [
         "-/etc/rtk-base/receiver.env",
         "/etc/rtk-base/str2str.env",
     ]
-    # The shipped settings file holds the same default, so the Orange Pi install is unchanged.
-    assert f"\nRTK_BASE_RECEIVER={CP2102N}\n" in (BASE / "receiver.env").read_text()
+    assert "\nRTK_BASE_RECEIVER=\n" in (BASE / "receiver.env").read_text()
 
 
 def test_every_use_of_the_receiver_goes_through_the_setting():
+    """rtk-base-configure resolves the setting (or finds the chip) for every step."""
     pre = values("ExecStartPre")
-    wait = next(v for v in pre if "until [ -e" in v)
     restore, verify = [v for v in pre if "--verify-fixed" in v]
-    assert "$$RTK_BASE_RECEIVER" in wait
-    assert restore.startswith("-/usr/local/sbin/rtk-base-configure --verify-fixed --restore-rtcm")
-    assert restore.endswith("--port ${RTK_BASE_RECEIVER}")
-    assert verify == "/usr/local/sbin/rtk-base-configure --verify-fixed --port ${RTK_BASE_RECEIVER}"
+    assert f"{CONFIGURE} --find-receiver 60" in pre
+    assert restore == f"-{CONFIGURE} --verify-fixed --restore-rtcm"
+    assert verify == f"{CONFIGURE} --verify-fixed"
     (start,) = values("ExecStart")
-    assert "serial://$${RTK_BASE_RECEIVER#/dev/}:115200:8:n:1" in start
+    assert f"r=$$({CONFIGURE} --find-receiver) || exit 1" in start
+    assert "serial://$${r#/dev/}:115200:8:n:1" in start
     assert "/dev/ttyS0" not in (BASE / "rtk-base.service").read_text()
 
 
@@ -94,41 +92,33 @@ def sh_script(directive: str) -> str:
     return re.search(r"sh -c '(.*)'$", directive).group(1).replace("$$", "$")
 
 
-def test_the_wait_step_needs_a_dev_path_and_waits_for_the_device(tmp_path):
-    script = sh_script(next(v for v in values("ExecStartPre") if "until [ -e" in v))
-
-    def run(receiver):
-        return subprocess.run(
-            ["/bin/sh", "-c", script],
-            env={"PATH": os.environ["PATH"], "RTK_BASE_RECEIVER": receiver},
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-
-    assert run("ttyS0").returncode == 1
-    assert run("").returncode == 1
-    # (an absent device waits up to the unit's `timeout 60`, so it is not run here)
-    assert run(str(tmp_path / "x")).returncode == 1  # not under /dev/
-
-
 def test_str2str_gets_the_device_relative_to_dev_and_the_outputs_as_arguments(tmp_path):
-    script = sh_script(values("ExecStart")[0]).replace("/usr/bin/str2str", "printf '%s\\n'")
-    for receiver, expected in (
-        ("/dev/ttyS0", "serial://ttyS0:115200:8:n:1"),
-        (CP2102N, "serial://" + CP2102N[len("/dev/") :] + ":115200:8:n:1"),
-    ):
-        done = subprocess.run(
+    configure = tmp_path / "rtk-base-configure"  # prints what rtk-base-configure would find
+    configure.write_text('#!/bin/sh\n[ "$1" = --find-receiver ] && [ -n "$FOUND" ] || exit 1\n'
+                         'printf "%s\\n" "$FOUND"\n')  # fmt: skip
+    configure.chmod(0o755)
+    script = sh_script(values("ExecStart")[0])
+    script = script.replace("/usr/bin/str2str", "printf '%s\\n'")
+    script = script.replace(CONFIGURE, str(configure))
+
+    def start(found):
+        return subprocess.run(
             ["/bin/sh", "-c", script],
             env={
                 "PATH": os.environ["PATH"],
-                "RTK_BASE_RECEIVER": receiver,
+                "FOUND": found,
                 "STR2STR_OUTPUTS": "-out tcpsvr://:5017 -out ntripc://u:p*w@:2101/m",
             },
             capture_output=True,
             text=True,
             timeout=10,
         )
+
+    for receiver, expected in (
+        ("/dev/ttyS0", "serial://ttyS0:115200:8:n:1"),
+        (BY_ID, "serial://" + BY_ID[len("/dev/") :] + ":115200:8:n:1"),
+    ):
+        done = start(receiver)
         assert done.returncode == 0, done.stderr
         assert done.stdout.splitlines() == [
             "-in",
@@ -138,15 +128,19 @@ def test_str2str_gets_the_device_relative_to_dev_and_the_outputs_as_arguments(tm
             "-out",
             "ntripc://u:p*w@:2101/m",
         ]
+    missing = start("")
+    assert missing.returncode == 1 and missing.stdout == ""  # no receiver: str2str does not run
 
 
 def test_the_udev_rule_acts_only_when_the_receiver_is_on_the_usb_bridge():
     rules = (BASE / "99-lawnberry-rtk-usb.rules").read_text()
     assert 'IMPORT{file}="/etc/rtk-base/receiver.env"' in rules
+    assert "ID_SERIAL" not in rules  # any unit of the chip: the model, not one serial number
     wanting = [line for line in rules.splitlines() if "SYSTEMD_WANTS" in line]
     assert wanting
     for line in wanting:
-        # unset (no settings file) or a by-id path: never a header UART such as /dev/ttyS0
+        assert 'ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60"' in line, line
+        # unset (no setting) or a by-id path: never a header UART such as /dev/ttyS0
         assert re.search(r'ENV\{RTK_BASE_RECEIVER\}==("" ?,|"/dev/serial/by-id/\*")', line), line
 
 

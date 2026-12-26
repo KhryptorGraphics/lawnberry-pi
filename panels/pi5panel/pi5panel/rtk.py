@@ -43,8 +43,17 @@ CORRECTIONS_UNIT = "rtk-corrections.service"
 UNITS = ("rtk-gps-bridge.service", CORRECTIONS_UNIT, "gpsd.service")
 SOURCES_FILE = "rtk-sources.json"
 LEGACY_SOURCES = "/etc/gps-admin/sources.json"  # gps-admin's profiles, adopted once
-OWN_BASE = ("192.168.1.16", 5017)
-OWN_BASE_NAME = "Own base station (Pi Zero 2 W, raw RTCM over TCP)"
+#: The board that serves the Alta and carries the RTK base, (name, address): property A's, elsewhere
+#: the site file's ALTA_ACCESS_POINT.
+ALTA_ACCESS_POINT = ("Pi Zero 2 W", "192.168.1.16")
+OWN_BASE = (ALTA_ACCESS_POINT[1], 5017)
+
+
+def own_base_name(board: str) -> str:
+    return f"Own base station ({board}, raw RTCM over TCP)"
+
+
+OWN_BASE_NAME = own_base_name(ALTA_ACCESS_POINT[0])
 CUTOVER_WINDOW_S = 20 * 60
 CUTOVER_EPOCHS = 300
 CUTOVER_MAX_AGE_S = 5.0
@@ -436,6 +445,7 @@ class Rtk:
         bridge: tuple[str, int] = BRIDGE,
         legacy_sources: str = LEGACY_SOURCES,
         own_base: tuple[str, int] = OWN_BASE,
+        own_base_name: str = OWN_BASE_NAME,
         wall=time.time,
         start_threads: bool = True,
     ):
@@ -445,6 +455,7 @@ class Rtk:
         self.env_file = env_file
         self._legacy = legacy_sources
         self._own_base = own_base
+        self._own_base_name = own_base_name
         self._wall = wall
         self._lock = threading.RLock()
         self._test_lock = threading.Lock()
@@ -524,7 +535,7 @@ class Rtk:
             profiles.append(
                 {
                     "id": secrets.token_hex(4),
-                    "name": OWN_BASE_NAME,
+                    "name": self._own_base_name,
                     "type": "tcp",
                     "host": host,
                     "port": port,
