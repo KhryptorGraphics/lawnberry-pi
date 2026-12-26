@@ -352,6 +352,7 @@ Many Bash and Python scripts automate setup, backups, diagnostics, and validatio
 | `scripts/capture_yard_frames.py` | Save camera frames while the mower is driven around the yard, as detector training data. | Ops | Class `Deduper`: `verdict(camera, frame_id, hash_)`, `saved(camera, frame_id, hash_)`; Class `Liveness`: `saw(camera, frame_id, now)`, `silent_s(now)`, `silent_cameras(now, give_up_s)`; Class `Gps`: `poll_once()`, `run(stop)`, `snapshot()`; `dhash(gray)`, `hamming(a, b)`, `jpeg_dhash(jpeg)`, `stop_reason(*, elapsed_s, minutes, free_bytes, min_free_gb, session_bytes, max_gb, silent_s, give_up_s, stopping)`, `make_session_dir(out_root, now)`, `write_atomic(path, payload)`, `ipc(sock_path, command, **extra)`, `fetch(sock_path, cameras, quality)`, `count(table, key, limit=MAX_ERROR_KINDS)`, `capture(a)`, `main(argv=None)` |
 | `workshop/autolabel.py` | W2 auto-labeling (offline, on either GPU machine). | Workshop | Class `Prompt`; `dedup(frames, min_hamming)`, `to_yolo(box, w, h)`, `prompt_lookup()`, `build_prompt(tokenizer, phrases)`, `prompts(tokenizer, max_tokens=MAX_TOKENS)`, `best_phrase(logits, prompt)`, `main()` |
 | `workshop/train_ground.py` | Ground-type training: YOLO26s-sem on photos with human masks, on either GPU machine. | Workshop | `write_dataset(dataset, run_dir)`, `is_finished(last)`, `main(argv=None)` |
+| `workshop/convert_assets.py` | Convert curated Objaverse GLBs to USD inside Isaac Sim (W4). | Workshop | `convert(src, dst)`, `main()` |
 
 ## Tools and misc.
 
