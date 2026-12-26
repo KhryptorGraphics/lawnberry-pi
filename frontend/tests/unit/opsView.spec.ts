@@ -153,7 +153,7 @@ describe('Ops view', () => {
       calibration: INVENTORY.calibration,
       detections_active: false,
       ready: false,
-      problems: ['no calibration file', 'config/thor_link.yaml has no active detections block'],
+      problems: ['no calibration file', 'camera geometry not measured (hfov_deg null in thor_link.yaml)'],
     })
     await wrapper!.get('[data-testid="ops-calibration-check"]').trigger('click')
     await flushPromises()

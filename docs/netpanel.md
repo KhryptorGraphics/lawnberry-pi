@@ -56,12 +56,58 @@ The admin password is read from the terminal by the `passwd` command and stored 
 `/etc/netpanel/auth.json` (mode 0600); `serve` refuses to start until that file exists. Sessions are
 in memory, so a panel restart means signing in again.
 
+A board without an RTK base runs `serve --network-only`: no Base station tab, card or service. The
+unit in the repository is the Orange Pi's and has the option; on the board that carries the base, take
+it out.
+
+### On an empty board
+
+The radio's driver, firmware, overlay and tools come from the public package
+[`morse-halow-rpi`](https://github.com/wdonega/morse-halow-rpi) (GPL-2.0). The first property's Orange Pi
+has run on its 0.2.4 since 2026-12-11. On the Pi Zero 2 W its page calls it untested; nobody here has
+tried it there.
+
+1. The system, a static address on the house Wi-Fi (`wlan0`: netpanel reads its uplink there) through
+   NetworkManager, and the packages the panel uses. It starts its own `dhcp-helper`, so the system's
+   service must not:
+
+   ```bash
+   sudo apt-get install -y network-manager iw nftables dhcp-helper
+   sudo systemctl disable --now dhcp-helper
+   ```
+
+2. The radio. Install the package as its page says (an Orange Pi needs its kernel headers first) and
+   answer its questions with the board and role `none`, because netpanel runs the access point. Then,
+   for the Seeed card (the Heltec card is `hc01p`):
+
+   ```bash
+   sudo halow-setup board wm6108 US && sudo halow-setup off
+   echo 'ACTION=="add", SUBSYSTEM=="net", DRIVERS=="morse_spi", NAME="halow0"' |
+     sudo tee /etc/udev/rules.d/70-halow0.rules
+   sudo ln -s /usr/sbin/hostapd_s1g /usr/sbin/hostapd_cli_s1g /usr/local/sbin/    # where netpanel looks
+   sudo ln -s /usr/sbin/morse_cli /usr/local/bin/
+   ```
+
+3. The panel (the commands above, without the restart), then from the repository its units and the two
+   NetworkManager files. The other files of that directory belong to the driver the board had before:
+
+   ```bash
+   cd hardware/halow/orange-pi/ap
+   sudo cp -r netpanel.service netpanel-relay.service netpanel-ap@.service netpanel-ap@halow0.service.d /etc/systemd/system/
+   sudo cp 90-netpanel-ap.conf 91-prefer-wifi-uplink.conf /etc/NetworkManager/conf.d/
+   sudo systemctl daemon-reload && sudo systemctl enable netpanel
+   ```
+
+4. `sudo reboot`. `ip link show halow0` must find the radio; `sudo halow-check` says what is wrong
+   when it does not. On the panel's Access points tab give the HaLow network its name and passphrase and
+   enable it: that starts `netpanel-ap@halow0` now and at every boot.
+
 ## Tests
 
 The suite is part of CI, run from the repository root:
 
 ```bash
-python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 158 tests
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 166 tests
 ```
 
 In `panels/netpanel/tests/`, `fakes.py` substitutes every external program and the backend,

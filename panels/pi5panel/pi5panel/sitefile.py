@@ -56,12 +56,13 @@ def read_site(path: str | None = None) -> dict[str, str]:
 
 
 def access_point(site: dict[str, str], key: str, built_in: tuple[str, str]) -> tuple[str, str]:
-    """(name, address) of the access point ``key`` describes as ``name,address,SSID``."""
+    """(name, address) of the access point ``key`` describes as ``name,address,SSID``; the built-in
+    name when it has none."""
     value = site.get(key)
     if value is None:
         return built_in
     parts = [part.strip() for part in value.split(",")]
-    if len(parts) == 3 and parts[0] and _ADDRESS.fullmatch(parts[1]):
-        return parts[0], parts[1]
+    if len(parts) == 3 and _ADDRESS.fullmatch(parts[1]):
+        return parts[0] or built_in[0], parts[1]
     _warn(f"{key} is not name,address,SSID: ignored")
     return built_in

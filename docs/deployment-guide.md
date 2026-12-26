@@ -110,10 +110,24 @@ pip install -e ".[hardware]"
 
 ### 3. Hailo Installation
 
-```bash
-# Install Hailo runtime from Raspberry Pi repository (it stops at 4.20)
-sudo apt-get install -y hailo-all
+The driver, firmware and runtime packages are in Raspberry Pi's archive, which stops at 4.20 for
+bookworm. On Raspberry Pi OS `sudo apt-get install -y hailo-all` is enough. Ubuntu, as on the deployed
+Pi, has to be given that archive, for these packages only (100 is below Ubuntu's own packages):
 
+```bash
+curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key |
+  sudo gpg --dearmor -o /etc/apt/keyrings/raspberrypi.gpg
+gpg --show-keys /etc/apt/keyrings/raspberrypi.gpg     # CF8A1AF502A2AA2D763BAE7E82B129927FA3303E
+echo 'deb [signed-by=/etc/apt/keyrings/raspberrypi.gpg] https://archive.raspberrypi.com/debian/ bookworm main' |
+  sudo tee /etc/apt/sources.list.d/raspberrypi.list
+printf 'Package: *\nPin: origin archive.raspberrypi.com\nPin-Priority: 100\n' |
+  sudo tee /etc/apt/preferences.d/raspberrypi
+sudo apt-get update
+sudo apt-get install -y hailort=4.20.0-1 hailofw=4.20.0-1 hailo-dkms=4.20.0-1
+sudo apt-mark hold hailort hailofw hailo-dkms
+```
+
+```bash
 # Verify installation
 hailortcli fw-control identify
 # Expected: Hailo-8L device detected
@@ -123,9 +137,11 @@ hailortcli --version
 # Should match kernel module version
 ```
 
-The deployed Pi runs HailoRT 4.24.0, built from Hailo's public sources with
-`scripts/pi_build_hailort.sh` and installed with `scripts/pi_install_hailort.sh`. Read the
-install script's header first: it stops the backend and needs physical access to the Pi.
+The deployed Pi runs HailoRT 4.24.0 over these packages: built from Hailo's public sources with
+`scripts/pi_build_hailort.sh`, installed with `scripts/pi_install_hailort.sh` (it replaces the 4.20
+package's kernel module and stops without one), and `scripts/pi_install_hailo_python.sh` puts the
+Python binding into `.venv`. Read the install script's header first: it stops the backend and needs
+physical access to the Pi.
 
 **Version Compatibility Note**: The kernel driver and userspace library must match. If you see version mismatch errors:
 

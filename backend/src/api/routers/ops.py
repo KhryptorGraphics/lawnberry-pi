@@ -329,12 +329,12 @@ async def calibration_check() -> dict[str, Any]:
     """Whether the stereo layer can place an obstacle, and what is missing when it cannot.
 
     ``ready`` needs all four: a calibration file, an RMS within the usable range, the mower's
-    measured front edge (without it the stereo guard gives no verdict), and an active
-    ``detections`` block in ``config/thor_link.yaml`` or its local file (the Pi's uplink
-    geometry). A local file that is not used is a problem too. It runs nothing.
+    measured front edge (without it the stereo guard gives no verdict), and the measured camera
+    geometry in the ``detections`` block of ``config/thor_link.yaml`` or its local file (without it
+    no detection goes up). A local file that is not used is a problem too. It runs nothing.
     """
-    calibration, (detections, link_problem) = await _WORK.run(
-        lambda: (_calibration_block(), _detections_block())
+    calibration, no_detections = await _WORK.run(
+        lambda: (_calibration_block(), _detections_problem())
     )
     problems: list[str] = []
     if not calibration["present"]:
@@ -349,27 +349,28 @@ async def calibration_check() -> dict[str, Any]:
         )
     if calibration["local_problem"]:
         problems.append(calibration["local_problem"])
-    if link_problem:
-        problems.append(link_problem)
-    elif not detections:
-        problems.append("config/thor_link.yaml has no active detections block")
+    if no_detections:
+        problems.append(no_detections)
     return {
         "calibration": calibration,
-        "detections_active": detections,
+        "detections_active": no_detections is None,
         "ready": not problems,
         "problems": problems,
     }
 
 
-def _detections_block() -> tuple[bool, str | None]:
-    """(``thor_link.yaml`` or its local file holds a ``detections:`` block, why they cannot be
-    read)."""
-    from ...services.thor_link_wiring import ThorLinkConfigError, thor_link_document
+def _detections_problem() -> str | None:
+    """Why no detection would go up with ``thor_link.yaml`` and its local file; None: they do."""
+    from ...services.thor_link_wiring import (
+        ThorLinkConfigError,
+        detections_off_reason,
+        load_thor_link_settings,
+    )
 
     try:
-        return "detections" in thor_link_document(_config_dir()), None
+        return detections_off_reason(load_thor_link_settings(_config_dir()).detections)
     except ThorLinkConfigError as exc:
-        return False, str(exc)
+        return str(exc)
 
 
 __all__ = ["PRIVILEGED_ENV", "router"]

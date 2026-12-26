@@ -27,7 +27,8 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 Install or refresh the files from a copy of the deployed tag (the installer needs only `systemd/`;
 the acceptance validator of S5 is the one script that comes along).
 Read the dry run first; `--role rtk-base` enables nothing, `--role rtk-rover` enables the two rover
-units and keeps an existing `/etc/default/rtk-ntrip`:
+units and keeps an existing `/etc/default/rtk-ntrip`. Both name the packages that are missing
+(`str2str` is in `rtklib`):
 
 ```bash
 git archive <tag> systemd scripts/validate_rtcm_capture.py \

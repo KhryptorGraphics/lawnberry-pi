@@ -6,6 +6,11 @@ it was `192.168.1.61`; since 2026-12-11 it is `192.168.1.36`. The Pi 5 is its st
 point is away. The panel that drives all of this is `panels/netpanel/`; the network as a whole is
 described in `docs/halow-topology.md`.
 
+**Since 2026-12-11** the board runs on the public package `morse-halow-rpi` 0.2.4 in place of the driver,
+overlay, `morse.conf` and udev rule below (`docs/netpanel.md`, "On an empty board"), and its three units
+differ slightly from the ones here (they start again after a clean end too). The rest of this page is
+the state of 2026-12-07.
+
 ## Radio and network
 
 | Item | Value |

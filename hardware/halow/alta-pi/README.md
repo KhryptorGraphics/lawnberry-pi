@@ -24,6 +24,69 @@ Alta (checked 2026-12-07: its only HaLow units are `halow-overlay`, `halow-clien
 WM1302 overlay and `morse.conf`. The unit files in this directory are never installed by
 `systemd/install_services.sh` (that installer is for the Pi 5).
 
+## On another Alta
+
+The driver (DKMS `morse-alta` 2.2.2), `wpa_supplicant_s1g`, `wpa_cli_s1g`, `morse_cli` and the firmware
+that run on the first Alta are not in this repository. Their sources, with a `build.sh` and an
+`install.sh`, are on that board in `/home/ubuntu/halow-2.2.2` (48 MB), and a copy of 2026-12-26 is on
+the first property's GPU machine (`~/lawnberry-data/boards/alta.tar.zst`). Everything in it was built
+from the copy on another computer that day, both kernel modules included; the installation below was
+read from the two scripts, and nobody has run it on a second board.
+
+It needs Ubuntu 22.04 with Libre Computer's kernel 6.12: the driver builds for no other.
+
+1. The packages. `gcc-14` comes from the PPA, the last three from Libre Computer's archive:
+
+   ```bash
+   sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+   sudo apt-get install -y zstd gcc-14 dkms device-tree-compiler make pkg-config libssl-dev \
+     libnl-3-dev libnl-genl-3-dev libnl-route-3-dev \
+     libretech-gpio libretech-dtoverlay linux-headers-lc-lts-arm64
+   ```
+
+2. The sources, to the same path (both scripts expect it), and the card's board file, which they lack
+   (it is also in Morse Micro's public `morse-firmware`, `bcf/quectel/`):
+
+   ```bash
+   sudo tar --zstd -xf alta.tar.zst -C / home/ubuntu/halow-2.2.2 lib/firmware/morse/bcf_fgh100mhaamd.bin
+   ```
+
+3. From this directory: the faster SPI driver, the Wi-Fi stack's options, the two files that are newer
+   here than among the sources, and this property's HaLow network. `install.sh` stops without
+   `settings.json`:
+
+   ```bash
+   cd /tmp/lb-alta/hardware/halow/alta-pi
+   make -C /lib/modules/$(uname -r)/build M=$PWD CC=gcc-14 modules
+   sudo install -D -m 0644 spi-meson-spicc-fast.ko /lib/modules/$(uname -r)/updates/spi/spi-meson-spicc-fast.ko
+   sudo depmod -a
+   sudo install -m 0644 mac80211-halow.conf /etc/modprobe.d/
+   cp halow-client-apply halow-watchdog /home/ubuntu/halow-2.2.2/files/
+   sudo install -d -m 0755 /etc/halow-client
+   sudo install -m 0600 halow-client/settings.example.json /etc/halow-client/settings.json
+   sudoedit /etc/halow-client/settings.json          # network name and passphrase; "fallback" is optional
+   ```
+
+4. Build, install, and take the power away once (never a warm restart, see "Do not do these"):
+
+   ```bash
+   cd /home/ubuntu/halow-2.2.2
+   bash build.sh && sudo B=/root/halow-backup bash install.sh && sudo poweroff
+   ```
+
+   Afterwards `cat /run/halow-client/state.json` shows the link. The driver builds itself again for a
+   newer 6.12 kernel; the SPI driver of step 3 does not, repeat it then.
+
+**A route by hand.** The first Alta and the first Pi 5 also have house Wi-Fi, which wins over HaLow. To
+keep the traffic for one machine on HaLow all the same, both have a small file for it, on the Alta in
+`/etc/systemd/network/30-halow0.network.d/` (on the Pi 5 in `60-halow0.network.d/`):
+
+```ini
+[Route]
+Destination=<the GPU machine's address>/32
+Metric=50
+```
+
 
 Status as of 2026-10-27. Target host: Libre Alta, kernel `6.12.73-g6b2d05eda916`
 (Libre `linux-6.12.y-lc`, branch head `6b2d05eda916`).
@@ -3108,6 +3171,9 @@ Recorded because each one was tried and each cost a power cycle or a crash:
   now keeps warnings off the console; use `vcgencmd get_throttled` instead.
 
 ## Install
+
+**Not on an Alta that has the DKMS driver `morse-alta` (since 2026-12-06):** this directory's
+`install.sh` builds the driver of October, 2.0.1. For a new board see "On another Alta".
 
 Run `install.sh` as root with `MORSE_SRC` pointing at the Morse Micro source
 tree. It builds and installs the patched SPI driver, the overlay, `morse.ko`

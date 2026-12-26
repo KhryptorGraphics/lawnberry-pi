@@ -66,7 +66,7 @@ motors and encoders) is removed; it is not part of this build.
 2. Update it and install what the build needs:
    ```bash
    sudo apt update && sudo apt upgrade -y
-   sudo apt install -y git curl build-essential python3-dev libcap-dev nodejs npm
+   sudo apt install -y git curl build-essential python3-dev libcap-dev i2c-tools nodejs npm
    curl -LsSf https://astral.sh/uv/install.sh | sh     # uv, the Python package manager
    ```
 3. The GPS on the header UART needs `enable_uart=1` in `/boot/firmware/config.txt` and no serial
@@ -101,7 +101,8 @@ cp .env.example .env && chmod 600 .env               # then edit it
 ```
 
 The Pi Camera (CSI) on Ubuntu needs an extra libcamera build:
-[`pi5-csi-camera-libcamera-status.md`](pi5-csi-camera-libcamera-status.md).
+[`pi5-csi-camera-libcamera-status.md`](pi5-csi-camera-libcamera-status.md). The Hailo accelerator needs
+its driver and runtime: [`deployment-guide.md`](deployment-guide.md), "Hailo Installation".
 
 ### 2. Install the services
 ```bash
