@@ -24,6 +24,7 @@ empty.) Then, on the copy and before anything else:
 
 ```bash
 N=pi5-b                                              # the old name and a suffix: netpanel finds the boards by it
+[ ! -d /etc/cloud ] || sudo touch /etc/cloud/cloud-init.disabled     # it would set up the first board again
 sudo hostnamectl set-hostname $N && sudo sed -i "s/^127\.0\.1\.1.*/127.0.1.1 $N/" /etc/hosts
 sudo rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id     # its own identity
 sudo ssh-keygen -A && sudo systemd-machine-id-setup && sudo reboot
@@ -36,6 +37,7 @@ on 2026-12-26 (not from the Pi Zero 2 W, which refused the login):
 | On the copy of | Of the first mower |
 |---|---|
 | every board | the house Wi-Fi (in `/etc/netplan`, `/etc/wpa_supplicant`, NetworkManager's connections), passwords, `~/.ssh/authorized_keys`, and what earlier work left of all this: the `*.bak*` files beside the originals, the backup folders in `~` and `/root` |
+| the Pi 5, its boot partition | the house Wi-Fi's password in `/boot/firmware/network-config`, the login's hash in `/boot/firmware/user-data`, copies of both in `/var/lib/cloud` |
 | an access point | `/etc/netpanel` (HaLow network, panel password), `/etc/systemd/system/netpanel.service.d` (its address), `/etc/rtk-base`, and in `/var/lib/rtk-base` the base's surveyed **position** |
 | the Alta | `/etc/lawnberry/link.env` (the link key) and `video-relay.json`, `/etc/halow-client`, `/etc/systemd/network/30-halow0.network.d` (routes to the first property's machines), `/etc/altapanel`, `/var/lib/lawnberry-imu/imu.json` |
 | the Pi 5 | in `/apps/lawnberry-pi`: `.env*`, `config/*.local.yaml`, `config/stereo_calibration.yaml`, `config/secrets.json`, `config/ssl`, `backups/`, `logs/`, and of `data/` everything but `data/hailo` (map, plans, recordings, uploads); `/etc/default/rtk-ntrip*`, `/etc/default/halow-routing`, `/etc/systemd/network/60-halow0.network.d/50-thor.conf` (a route to the first GPU machine), `/etc/pi5panel`, `/etc/gps-admin` |

@@ -2324,9 +2324,9 @@ followed on new boards. What had been missing:
   `~/lawnberry-data/boards/` (`collect.sh` there made them). Everything on the Alta's copy builds, both kernel
   modules included. The Pi Zero 2 W refused every login, so there is no copy of it.
 - What a copied card keeps of the first mower. The worst: a login file in `/etc/lawnberry` on the Pi that wins
-  over `.env`, so a second mower would have let the first one's operators in; the base's surveyed position; a
-  second copy of the machine's identity in `/var/lib/dbus`; and `/etc/lawnberry` closed to the backend's
-  account, which hides the site file from it.
+  over `.env`, so a second mower would have let the first one's operators in; the house Wi-Fi's password on the
+  Pi's boot partition; the base's surveyed position; a second copy of the machine's identity in `/var/lib/dbus`;
+  and `/etc/lawnberry` closed to the backend's account, which hides the site file from it.
 - The unit installer failed on a system without the groups `gpio`, `i2c` and `spi`, and two units named a
   folder nobody creates.
 - The operations page said "ready" for a camera geometry the Thor link refuses.
@@ -2337,6 +2337,11 @@ access point without an RTK base, stands in its running unit, and the repository
 The next update would have stopped the panel there. It is in now. The board had also covered up a fault that is
 fixed at its root here: a controller answers over the radio for its end of the cable to the other controller,
 and all three lists of stations took whichever address came last.
+
+The source is an uncommitted working copy of that day, `~/repos/lb-netpanel` on the Thor. Left out on purpose: it
+calls the base "streaming" as soon as a rover is connected, because the panel's own reader would compete with the
+rovers for the data. It does not: three readers at once got the same bytes, so the rule would only hide a silent
+receiver. Still only there: tests of the Pi panel's camera picture controls (`panels/pi5panel/tests/`).
 
 **Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
 local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
