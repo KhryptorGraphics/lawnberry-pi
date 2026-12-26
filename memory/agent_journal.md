@@ -2244,7 +2244,10 @@ keeps its own.
   calling user, so no `sudo chown` is needed.
 - A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
 
-**Not proven**: the detector, a training's speed and the labelling on the V100's card, which the language
-models filled the whole night, and Isaac Sim 6.2 rendering there. Proven on that server: the install with its
-small training on the card, and the detector and the labelling on the processors, with the Thor's boxes.
-Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).
+**Proven on the V100 server's card**: the install with its small training, and the detector beside a language
+model that kept the card fully busy: 97 ms a picture (190 ms on 12 processor threads), 500 MiB, the same boxes
+in all 60 photos. When the next model began to load, the detector was gone within a picture and the model got the
+whole card. The labelling is proven on that server's processors, with the Thor's boxes.
+
+**Not proven**: a training's speed and the labelling on that card, which the language models filled the whole
+night, and Isaac Sim 6.2 rendering there. Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).

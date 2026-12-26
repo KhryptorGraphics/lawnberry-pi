@@ -184,9 +184,12 @@ Measured on 2026-12-26, `yolo26m` at 640 px, one picture:
 | Thor's card (ONNX Runtime 1.32.0), beside a training | 26 ms | 620 MiB |
 | Thor's processors, 4 threads | 600 ms | |
 | V100 server's processors, 4 / 12 / 24 / 48 threads | 702 / 315 / 295 / 274 ms | |
-| V100 server's card | not measured yet | |
 
 With `yolo26s` at 640 px over 60 photos: 28 ms a picture on the Thor's card, 189 ms on 4
-processor threads of the loaded Thor. On the Thor's processors, while it was also training,
-`yolo26s` took 670, 360 and 290 ms on 1, 2 and 4 threads; with 4 threads the depth held 5 Hz
-beside `yolo26m`.
+processor threads of the loaded Thor. On the V100's card 97 ms (the slowest 119) and 500 MiB
+beside a language model that kept the card fully busy, 38 ms while a model was being loaded, and
+190 ms on 12 of that server's processor threads, with the same boxes on all 60 photos. When a
+model began to load, the detector left the card at the next picture and the model got all of it.
+
+On the Thor's processors, while it was also training, `yolo26s` took 670, 360 and 290 ms on 1, 2
+and 4 threads; with 4 threads the depth held 5 Hz beside `yolo26m`.

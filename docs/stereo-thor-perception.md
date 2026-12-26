@@ -89,7 +89,12 @@ Measured on 2026-12-26: `yolo26s` at 640 px over 60 photos, 28 ms a picture on t
 189 ms on 4 processor threads of the loaded Thor. `yolo26m` at 640 px: 26 ms and 620 MiB on the
 Thor's card (ONNX Runtime 1.32.0, beside a running training), 600 ms on its processors (4
 threads), and on the V100 server's processors 702 ms on 4 threads, 315 on 12, 295 on 24 and 274 on
-48. The V100's card is not measured yet.
+48.
+
+On the V100's card `yolo26s` took 97 ms a picture (the slowest 119) and 500 MiB beside a language
+model that kept the card fully busy, against 190 ms on 12 of that server's processor threads, with
+the same boxes on all 60 photos. While a model was being loaded it took 38 ms, and it left the card
+at the next picture that found less room: the model got all of it.
 
 ## Bandwidth
 
