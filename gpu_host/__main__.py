@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 import sys
 
 from .card import CardError, lease, read_card
@@ -46,8 +45,10 @@ def run(track: Track, name: str, wait_min: float, command: list[str]) -> int:
         print(f"[gpu_host] {text}", file=sys.stderr, flush=True)
 
     def start(**env: str) -> int:
+        """Become the command. So a signal reaches it, and the lease, an open connection that it
+        inherits, ends when it does and not before."""
         try:
-            return subprocess.call(command, env=os.environ | env)
+            os.execvpe(command[0], command, os.environ | env)
         except OSError as exc:
             say(f"cannot start {command[0]}: {exc.strerror}")
             return NOT_STARTED

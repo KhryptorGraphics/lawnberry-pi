@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Run an Isaac Sim Python script without a window, on either GPU machine, from the repository root:
 #
-#   scripts/isaacsim-headless.sh workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
+#   python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+#     workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
 #
+# The first part waits for the card, which is shared; this script does not ask for it.
 # The V100 server runs NVIDIA's container, the Thor the same version from its package index
 # (python3 -m gpu_host install isaac, on both). /data is the data folder
 # (python3 -m gpu_host data): mounted there in the container, LB_DATA for the script on the Thor.

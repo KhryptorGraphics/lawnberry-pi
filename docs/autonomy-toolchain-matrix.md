@@ -221,9 +221,10 @@ From the repository root, on either GPU machine (`python3 -m gpu_host install is
 "$(python3 -m gpu_host env training)/bin/python" -m workshop.build_assets_json \
     --manifest "$(python3 -m gpu_host data)/assets/objaverse/manifest.json" \
     --out workshop/sdg_assets.generated.json
-scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
     --assets workshop/sdg_assets.generated.json --out /data/sdg/v1 --frames 500 --seed 1 --local-assets
-scripts/isaacsim-rdp.sh  # the Isaac desktop in your RDP session on the V100 server
+# The Isaac desktop in your RDP session on the V100 server:
+python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-rdp.sh
 ```
 
 Output: `images/`, YOLO `labels/` (class index = `workshop/classes.py`), `rejected/`, and

@@ -60,7 +60,8 @@ python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_d
 python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
 python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
 python3 -m gpu_host run labelling -- "$PY" -m workshop.autolabel --frames DIR --out DIR
-scripts/isaacsim-headless.sh workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
+python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+    --assets workshop/sdg_assets.json --out /data/sdg/v1
 ```
 
 - **Live detector.** It must answer all the time, so it never waits for the card: `docs/stereo-thor-perception.md`.
@@ -74,9 +75,9 @@ scripts/isaacsim-headless.sh workshop/isaac_sdg.py --assets workshop/sdg_assets.
 ## The V100 server's card is shared
 
 The owner's language models have the first word on that card. A switcher there loads and unloads them and hands
-out leases on `/run/strata-model-router/gpu.sock`. `gpu_host run` takes a lease and holds it as long as its command
-runs: an idle model is unloaded, a model in use is waited for, and the card is given back however the command
-ends. While the lease is held, a language model's request waits up to five minutes and is then refused.
+out leases on `/run/strata-model-router/gpu.sock`. `gpu_host run` takes a lease and then becomes its command, which
+keeps it: an idle model is unloaded, a model in use is waited for, and the card is given back when the command ends,
+however it ends. While the lease is held, a language model's request waits up to five minutes and is then refused.
 
 **A training holds the card for hours or days: ask the owner before starting one there.** `LB_GPU_LEASE` names
 another socket; the Thor has none, there `run` only looks for the memory.

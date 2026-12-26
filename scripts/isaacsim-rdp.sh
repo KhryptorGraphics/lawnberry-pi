@@ -4,8 +4,9 @@
 # desktop of its own; there the app is `isaacsim` in the folder `python3 -m gpu_host env isaac`
 # names, with the two variables scripts/isaacsim-headless.sh sets for it.
 #
-#   scripts/isaacsim-rdp.sh [isaac-sim.sh args...]
+#   python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-rdp.sh [isaac-sim.sh args...]
 #
+# The first part waits for the card, which is shared; this script does not ask for it.
 # ISAACSIM_GPU / ISAACSIM_IMAGE / ISAACSIM_CACHE / LB_DATA: as in scripts/isaacsim-headless.sh.
 # rtxRequired=false is passed because the V100 has no ray tracing cores and is skipped without it.
 set -euo pipefail

@@ -1,6 +1,7 @@
 """Convert curated Objaverse GLBs to USD inside Isaac Sim (W4).
 
-    scripts/isaacsim-headless.sh workshop/convert_assets.py data/assets/objaverse
+    python3 -m gpu_host run synthetic-pictures -- \
+        scripts/isaacsim-headless.sh workshop/convert_assets.py data/assets/objaverse
 
 Reads ``manifest.json`` written by ``workshop.objaverse_select --curation``,
 converts each ``glb/<uid>.glb`` to ``usd/<uid>.usd`` with Omniverse's asset

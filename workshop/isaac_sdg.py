@@ -1,13 +1,15 @@
 """W4 synthetic data generator (Isaac Sim, on either GPU machine).
 
-    scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+    python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+        workshop/isaac_sdg.py \
         --assets workshop/sdg_assets.generated.json --out /data/sdg/<version> --frames 500 --seed 1
 
 A targeted run, which is what the two classes that matter need (26 classes over 1-8 objects a
 frame rarely draws a given pair, and the camera's +-25 degree lens drops half of a +-50 degree
 spawn arc):
 
-    scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+    python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+        workshop/isaac_sdg.py \
         --assets workshop/sdg_assets.generated.json --out /data/sdg/trash_stump \
         --frames 400 --classes trash,stump --min-distance 2.5 --max-distance 8.0 \
         --max-bearing 20

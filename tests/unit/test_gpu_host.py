@@ -3,8 +3,12 @@ part of the project has its place on both (owner ruling R38)."""
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import socket
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -173,40 +177,68 @@ def test_a_machine_without_a_switcher_only_needs_the_room(tmp_path, monkeypatch)
 
 
 # ------------------------------------------------------------------ the command
-def test_a_part_that_cannot_run_here_is_refused_and_says_where_it_can(capfd):
-    status = command.main(["--track", "thor", "run", "hailo-conversion", "--", "echo", "started"])
-
-    out, err = capfd.readouterr()
-    assert status == command.REFUSED
-    assert "V100 server" in err and "started" not in out
+RUN = [sys.executable, "-m", "gpu_host", "--track"]
 
 
-def test_the_command_gets_its_own_options_and_its_status_comes_back(capfd):
+def run(*args: str) -> subprocess.CompletedProcess[str]:
+    """In a process of its own, because it becomes the command it starts."""
+    return subprocess.run([*RUN, *args], cwd=REPO, capture_output=True, text=True, timeout=60)
+
+
+def test_a_part_that_cannot_run_here_is_refused_and_says_where_it_can():
+    done = run("thor", "run", "hailo-conversion", "--", "echo", "started")
+
+    assert (done.returncode, done.stdout) == (command.REFUSED, "")
+    assert "V100 server" in done.stderr
+
+
+def test_the_command_gets_its_own_options_and_its_status_comes_back():
     """``--wait`` is ours, everything behind the first ``--`` is the command's."""
-    script = 'echo "$@"; exit 7'
-    ours = ["--track", "v100", "run", "scoring", "--wait", "5"]
+    theirs = ["sh", "-c", 'echo "$@"; exit 7', "sh", "--wait", "9", "--", "x"]
 
-    status = command.main([*ours, "--", "sh", "-c", script, "sh", "--wait", "9", "--", "x"])
+    done = run("v100", "run", "scoring", "--wait", "5", "--", *theirs)
 
-    assert (status, capfd.readouterr().out) == (7, "--wait 9 -- x\n")
+    assert (done.returncode, done.stdout) == (7, "--wait 9 -- x\n")
 
 
-def test_a_part_for_the_processors_does_not_see_the_card(capfd, monkeypatch):
+def test_a_part_for_the_processors_does_not_see_the_card(monkeypatch):
     """No lease was taken for it: on the V100 server it could push a language model out."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
 
-    command.main(
-        ["--track", "v100", "run", "scoring", "--", "sh", "-c", "echo [$CUDA_VISIBLE_DEVICES]"]
-    )
+    done = run("v100", "run", "scoring", "--", "sh", "-c", "echo [$CUDA_VISIBLE_DEVICES]")
 
-    assert capfd.readouterr().out == "[]\n"
+    assert done.stdout == "[]\n"
 
 
-def test_an_environment_that_is_not_installed_is_named(capfd):
-    status = command.main(["--track", "v100", "run", "scoring", "--", "/none/bin/python"])
+def test_the_card_is_held_until_the_command_itself_ends(switcher, tmp_path):
+    """Also when somebody stops it by its number: a training that ran on without its lease would
+    share the card with a language model."""
+    smi = tmp_path / "nvidia-smi"
+    smi.write_text('#!/bin/sh\ncase "$1" in *gpu=*) echo "Tesla, 7.0, 580.1, 20000";; esac\n')
+    smi.chmod(0o755)
+    server = switcher("ok")
+    work = ["sh", "-c", "echo $$; exec sleep 20"]
 
-    assert status == command.NOT_STARTED
-    assert "/none/bin/python: No such file" in capfd.readouterr().err
+    with subprocess.Popen(
+        [*RUN, "v100", "run", "cutline-training", "--", *work],
+        cwd=REPO,
+        env=os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as training:
+        # One process: whoever stops what was started stops the work, and the lease with it.
+        assert training.stdout.readline() == f"{training.pid}\n"
+        assert server.held == 1 and not server.given_back.wait(0.3)
+        training.terminate()
+        assert training.wait(5) == -signal.SIGTERM
+    assert server.given_back.wait(5)
+
+
+def test_an_environment_that_is_not_installed_is_named():
+    done = run("v100", "run", "scoring", "--", "/none/bin/python")
+
+    assert done.returncode == command.NOT_STARTED
+    assert "/none/bin/python: No such file" in done.stderr
 
 
 def test_an_environment_in_use_is_not_replaced(tmp_path, monkeypatch):

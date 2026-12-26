@@ -106,6 +106,7 @@ def _ask_switcher(path: str) -> socket.socket:
     if answer != "ok":
         connection.close()
         raise CardBusy(f"the model switcher says: {answer or 'nothing'}")
+    connection.set_inheritable(True)  # for the command that ``gpu_host run`` becomes
     return connection
 
 
