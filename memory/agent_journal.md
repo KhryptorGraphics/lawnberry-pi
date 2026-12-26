@@ -2330,6 +2330,10 @@ followed on new boards. What had been missing:
 - The unit installer failed on a system without the groups `gpio`, `i2c` and `spi`, and two units named a
   folder nobody creates.
 - The operations page said "ready" for a camera geometry the Thor link refuses.
+- Following the page once more, a reviewer stopped at five places: which measured limits have a local file and which
+  have none (`docs/runbooks/deploy.md`); the stereo relay's installer, which read the closed key file without `sudo` and
+  called the key missing; the Alta's HaLow settings on a copied card; two messages that sent the operator to files a
+  deploy replaces; and `rsync` into folders that do not exist yet.
 - The readers of the site file disagreed about an access point without a name and about a key given twice.
 
 **netpanel had been changed on the Orange Pi** on 2026-12-11 and never came back: `--network-only`, for an

@@ -43,7 +43,8 @@ if ! grep -qF " ${SOURCE_ADDRESS}/" <<<"$(ip -4 -o addr show 2>/dev/null)"; then
 fi
 
 echo "==> Checking the link key in ${KEY_FILE}"
-if ! grep -q '^LAWNBERRY_CONTROLLER_LINK_KEY=' "${KEY_FILE}" 2>/dev/null; then
+# The file belongs to root and the services: without sudo it reads as if the key were missing.
+if ! sudo grep -qs '^LAWNBERRY_CONTROLLER_LINK_KEY=' "${KEY_FILE}"; then
   echo "REFUSING: ${KEY_FILE} has no LAWNBERRY_CONTROLLER_LINK_KEY line." >&2
   echo "The relay signs results with it; without it every result is refused by the Pi." >&2
   exit 1
