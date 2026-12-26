@@ -14,11 +14,10 @@ temporal history from the preceding beauty frame (observed residue of about
 (63 IDs per frame). Decoding accepts a pixel only within ``TOLERANCE`` of a
 palette colour; anything else is background.
 
-On the RTX 3080 Ti, doubling and 1-px edge blends are measured, but comparison
-against native Replicator boxes also found cross-object ID assignments that
-this decoder cannot detect. Use native labels for 3080 Ti training; use this
-ID pass on the V100, where native annotator kernels are unavailable, and for
-diagnostics.
+Newer cards (measured on an RTX 3080 Ti) double some colours and blend edges, and there
+comparison against native Replicator boxes also found cross-object ID assignments that this
+decoder cannot detect. The V100 has no native annotator kernels, and on the Thor the native
+annotators answer for the first frame only: both label with this pass.
 """
 
 from __future__ import annotations

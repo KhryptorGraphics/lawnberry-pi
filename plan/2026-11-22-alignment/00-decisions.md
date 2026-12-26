@@ -118,6 +118,13 @@ noon on 2026-12-11, when its freezes began.
 | R36 | Whether the mower stops when the Pi loses contact with the Alta | **Yes** (2026-12-23) | `interlocks.stop_on_peer_loss: true` in `config/tractor.yaml`, also the default when the key is missing. A pulled link cable, a hung Alta or a restart of its agent ends the mission in the safe stop, and a person re-arms. The Alta still commands no output. |
 | R37 | Commit, pull request and installation of the work of 2026-12-23 | **Yes** (2026-12-23) | On the Pi 5 and the Alta, once the pull request's checks pass, from a tag (`docs/runbooks/deploy.md`). The mower platform stays `enabled: false`. |
 
+## Owner rulings 2026-12-26
+
+| # | Question | Ruling | Consequence |
+|---|---|---|---|
+| R38 | Where the parts that need a graphics card run | **On both GPU machines**: the Thor, and the server with the 32 GB V100 | Every such part has an installation for each (`gpu_host/`, `docs/gpu-machines.md`; a test holds the list complete). On the V100 the owner's language models go first: our programs wait for the card or leave it. |
+| R39 | Where the project is used | **On two properties**: the owner's own with one mower, and the V100 server's with another | Each property has its own mower and its own GPU machine. What differs between them comes from files on the machines, not from the code. |
+
 ### Not resolved by the 2026-12-04 answers
 
 | Item | State |

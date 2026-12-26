@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Launch the Isaac Sim desktop app inside the caller's xrdp session on the workshop
-# (never the physical console). Headless jobs use scripts/isaacsim-headless.sh.
+# Launch the Isaac Sim desktop app inside the caller's xrdp session on the V100 server
+# (never the physical console). Headless jobs use scripts/isaacsim-headless.sh. The Thor has a
+# desktop of its own; there the app is `isaacsim` in the folder `python3 -m gpu_host env isaac`
+# names, with the two variables scripts/isaacsim-headless.sh sets for it.
 #
 #   scripts/isaacsim-rdp.sh [isaac-sim.sh args...]
 #
 # ISAACSIM_GPU / ISAACSIM_IMAGE / ISAACSIM_CACHE / LB_DATA: as in scripts/isaacsim-headless.sh.
-# Artifacts live under /data inside the container (host path ~/nvme2/lawnberrypiserver/data).
-# rtxRequired=false is passed so the V100 fallback (ISAACSIM_GPU=2) also works; on the
-# default RTX 3080 Ti it is a no-op and DLSS gives a clean viewport.
+# rtxRequired=false is passed because the V100 has no ray tracing cores and is skipped without it.
 set -euo pipefail
 
-IMAGE="${ISAACSIM_IMAGE:-nvcr.io/nvidia/isaac-sim:6.0.0}"
-GPU="${ISAACSIM_GPU:-1}"
-CACHE="${ISAACSIM_CACHE:-$HOME/nvme2/lawnberrypiserver/cache/isaacsim}"
-DATA="${LB_DATA:-$HOME/nvme2/lawnberrypiserver/data}"
+[[ $(python3 -m gpu_host track) == v100 ]] || { echo "[isaacsim-rdp] only on the V100 server" >&2; exit 1; }
+IMAGE="${ISAACSIM_IMAGE:-nvcr.io/nvidia/isaac-sim:6.2.0}"
+GPU="${ISAACSIM_GPU:-0}"
+DATA="${LB_DATA:-$(python3 -m gpu_host data)}"
+CACHE="${ISAACSIM_CACHE:-$(dirname "$DATA")/cache/isaacsim}"
 
 # This user's xrdp display: xorgxrdp (`Xorg :N ... -config xrdp/xorg.conf`) or the
 # Xvnc backend sesman starts (`Xvnc :N ... -rfbauth .../sesman_passwd-...`).
@@ -27,45 +28,36 @@ if [[ -z "$DISPLAY_RDP" ]]; then
   exit 1
 fi
 XAUTH="${XAUTHORITY:-$HOME/.Xauthority}"
-# The image runs as uid 1234, which cannot read the user's mode-600 Xauthority.
-# Export this display's cookie with a wildcard host family into a file it can read.
+# Export this display's cookie with a wildcard host family: the container has another host name.
 mkdir -p "$HOME/.cache"
 XAUTH_CONTAINER="$HOME/.cache/isaacsim-xauth-${DISPLAY_RDP#:}"
 rm -f "$XAUTH_CONTAINER"
 touch "$XAUTH_CONTAINER"
 xauth -f "$XAUTH" nlist "$DISPLAY_RDP" | sed -e 's/^..../ffff/' | xauth -f "$XAUTH_CONTAINER" nmerge -
-chmod 644 "$XAUTH_CONTAINER"
-for d in kit cache nv docs; do
-  if [[ ! -d "$CACHE/$d" ]]; then
-    mkdir -p "$CACHE/$d"
-    sudo chown 1234:1234 "$CACHE/$d"
-  fi
-done
+mkdir -p "$CACHE"/{kit,home}
 
 echo "[isaacsim-rdp] DISPLAY=$DISPLAY_RDP gpu=$GPU image=$IMAGE"
 # GPU passthrough. `--runtime=nvidia` is the classic path; a host whose Docker runs in CDI
 # mode rejects it with "AMD CDI spec not found" even when the runtime is registered in
-# daemon.json (measured on the mail/workshop host, 2026-12-10), and there the CDI device
+# daemon.json (measured on the V100 server, 2026-12-10), and there the CDI device
 # syntax is what actually reaches the GPU. ISAACSIM_GPU_ARGS overrides the whole choice.
 if [[ -n "${ISAACSIM_GPU_ARGS:-}" ]]; then
   read -r -a GPU_ARGS <<< "$ISAACSIM_GPU_ARGS"
 elif [[ -e /var/run/cdi/nvidia.yaml || -e /etc/cdi/nvidia.yaml ]]; then
-  # CDI is checked first because it is the path measured to work: on the mail/workshop host
-  # (Docker 29.x, toolkit 1.20.2) `--runtime=nvidia --gpus device=N` fails with
-  # "AMD CDI spec not found" while `--device nvidia.com/gpu=N` reaches the GPU.
   GPU_ARGS=(--device "nvidia.com/gpu=$GPU")
 else
   GPU_ARGS=(--runtime=nvidia --gpus "\"device=$GPU\"")
 fi
 
+# As you, so that it can write to your folders; group 1234 owns the program in the image, and
+# nobody else may start it.
 exec docker run --rm --init "${GPU_ARGS[@]}" --network host \
-  -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y \
+  --user "$(id -u):$(id -g)" --group-add 1234 \
+  -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y -e HOME=/home/isaac \
   -e DISPLAY="$DISPLAY_RDP" -e XAUTHORITY=/tmp/.Xauthority \
   -v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "$XAUTH_CONTAINER":/tmp/.Xauthority:ro \
+  -v "$CACHE/home":/home/isaac \
   -v "$CACHE/kit":/isaac-sim/kit/cache \
-  -v "$CACHE/cache":/isaac-sim/.cache \
-  -v "$CACHE/nv":/isaac-sim/.nv \
-  -v "$CACHE/docs":/isaac-sim/Documents \
   -v "$DATA":/data \
   -v "$PWD":/workspace \
   --entrypoint /isaac-sim/isaac-sim.sh \

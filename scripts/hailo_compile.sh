@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # W5: compile a trained YOLO26 ONNX to a Hailo-8L HEF with DFC 3.34 + model zoo v2.19.1.
 # The size (yolo26s, yolo26m) is read from the ONNX and picks the zoo network and model script.
-# Runs on the workshop (x86_64); deploying to the Pi and on-device eval are separate
+# Runs on the V100 server (the compiler is x86_64 only); deploying to the Pi and on-device eval are separate
 # (scripts/eval_detector.py --backend hef, scripts/pi_detector_ctl.py).
 #
 #   scripts/hailo_compile.sh --tag smoke [--calib DIR] [--gpu N] [--opt-level N] [--hw-arch A]
@@ -11,11 +11,10 @@
 #                  several datasets with `python -m workshop.make_calib`: its calib_manifest.json
 #                  is checked here (files on disk = manifest, every source in the first 1024)
 #     --gpu        CUDA_VISIBLE_DEVICES under PCI_BUS_ID order; default "" (CPU). Level 2 on a
-#                  graphics card brought no proven gain over level 1 (2026-12-23), and the
-#                  workshop's 3080 Ti dropped off the bus during such a run and the server went
-#                  down after it (docs/autonomy-toolchain-matrix.md, "Converting on a graphics
-#                  card")
-#     --opt-level  optimizer level without adaround, default 1 (yolo26m on the workshop's CPU:
+#                  graphics card brought no proven gain over level 1 (2026-12-23;
+#                  docs/autonomy-toolchain-matrix.md, "Converting on a graphics card"). Start it
+#                  with `python3 -m gpu_host run`: the server's card is shared
+#     --opt-level  optimizer level without adaround, default 1 (yolo26m on that server's CPU:
 #                  4 h 35 min); "" keeps the zoo alls (optimization_level=4 + adaround, 116
 #                  adaround blocks ~= days on one P100). The derived script is
 #                  $WORK/<network>.alls and is recorded in the sidecar. Levels 2-4 train and need
@@ -71,8 +70,8 @@ ZOO="$LB/hailo_model_zoo"
 CONDA="${CONDA:-$HOME/anaconda3/bin/conda}"
 ENV_MARK="$ENV/.lawnberry-dfc-$WHEEL_SHA256"
 MIN_CALIB=1024
-# The workshop tools need onnx: the workshop env, or the compiler's own where there is none.
-TOOLS_PY="$LB/env/bin/python"
+# Our own tools need onnx: the training environment, or the compiler's own where there is none.
+TOOLS_PY="$LB/envs/training/bin/python"
 [[ -x $TOOLS_PY || ! -x $ENV/bin/python ]] || TOOLS_PY="$ENV/bin/python"
 
 warn() { echo "[compile] WARN: $*" >&2; }
@@ -110,7 +109,7 @@ if [[ -d $CALIB ]]; then
   # files: whatever sorts after them is never seen. A make_calib folder names its files so that
   # prefix holds every source; check that it still does (and that nobody added or removed
   # files). A folder without a manifest cannot be vouched for.
-  CALIB_PY="$LB/env/bin/python"
+  CALIB_PY="$LB/envs/training/bin/python"
   [[ -x $CALIB_PY ]] || CALIB_PY="$(command -v python3 || true)"
   if [[ -f $CALIB/calib_manifest.json ]]; then
     if calib_report="$(cd "$REPO" && "$CALIB_PY" -m workshop.make_calib --verify "$CALIB" --calibset-size "$MIN_CALIB" 2>&1)"; then

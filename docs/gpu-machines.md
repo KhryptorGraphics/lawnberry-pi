@@ -1,0 +1,100 @@
+# The GPU machine of a property
+
+A property has one GPU machine: an NVIDIA Thor, or the V100 server. Everything in this project that needs a
+graphics card installs and runs on both (owner ruling R38, 2026-12-26). The package `gpu_host/` holds what
+differs between the two, and `tests/unit/test_gpu_host.py` fails when a program that uses a card is missing
+from its list (`gpu_host/parts.py`).
+
+| | Thor | V100 server |
+|---|---|---|
+| Processor | aarch64, 14 cores | x86-64, 96 threads, AVX but no AVX2 |
+| Card | compute capability 11.0 (`sm_110`); shares the system's 128 GB | Tesla V100, 7.0 (`sm_70`), 32 GB; no bf16, no ray tracing cores |
+| Driver | JetPack's | branch 580, the last one for this card (fixes until June 2028) |
+| PyTorch | 2.14.1 for CUDA 13.0 | 2.14.1 for CUDA 12.6: the last release with code for this card |
+| ONNX Runtime | 1.32.0 (CUDA 13) | 1.26.0, the last one on PyPI for CUDA 12 |
+| Environments | `~/thor-nvidia/envs` | `~/nvme2/lawnberrypiserver/envs` |
+| Data | `~/lawnberry-data` | `~/nvme2/lawnberrypiserver/data` |
+| Shares its card with | the trainings | the owner's language models |
+
+`LB=DIR` puts both folders under `DIR` (`DIR/envs`, `DIR/data`). A machine is recognised by its processor and
+its card's compute capability, never by a card's index or name; any other machine is refused.
+
+## The command
+
+From the repository root; it needs nothing but Python:
+
+```bash
+python3 -m gpu_host                          # what this machine is, who uses the card, what runs here
+python3 -m gpu_host install training         # a set of programs in a folder of its own, then its proof
+python3 -m gpu_host run PART --wait 60 -- …  # a command, once the card has room for that part
+```
+
+`install` runs as an ordinary user, takes the locked list of the machine (`gpu_host/requirements/`), and ends
+with a proof: every package is used once, a convolution on the card is compared with the processor's, and a
+small network must learn. It refuses while a program runs from that folder; after an interruption, run it again.
+`run` waits up to `--wait` minutes for the card, and says who has it.
+
+## The parts
+
+| Part | Installed by | Thor | V100 server |
+|---|---|---|---|
+| `live-detector` (runs while mowing) | `scripts/install_thor_stereo.sh` | card, 28 ms a picture | card when it has room, else the processors |
+| `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | installed and proven; speed not measured |
+| `ground-training` | `gpu_host install training` | yes | yes |
+| `cutline-training` | `gpu_host install training` | processor or `--device cuda` | the same |
+| `labelling` | `gpu_host install training` | card, 11 s a photo | installed; speed not measured |
+| `scoring` | `gpu_host install training` | processors | processors |
+| `synthetic-pictures` | `gpu_host install isaac` | native Isaac Sim 6.2, 137 s a picture | container 6.2; not rendered yet |
+| `realistic-pictures` | `workshop/cosmos_augment.py` names what it needs | Cosmos-Transfer2.5, 70 GB | cannot run: 65 GB and bf16 |
+| `hailo-conversion` | `scripts/hailo_compile.sh` | cannot run: the compiler is x86-64 only | processors, 4 h 35 min |
+
+A finished model is a file: a detector trained on either machine is converted on the V100 server and goes to
+both mowers.
+
+```bash
+PY="$(python3 -m gpu_host env training)/bin/python"
+python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
+    --real DATASET --model yolo26m.pt --tag yard1
+python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
+python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
+python3 -m gpu_host run labelling -- "$PY" -m workshop.autolabel --frames DIR --out DIR
+scripts/isaacsim-headless.sh workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
+```
+
+- **Live detector.** It must answer all the time, so it never waits for the card: `docs/stereo-thor-perception.md`.
+- **Trainings** go on after an interruption (`train_detector --resume`; `train_ground` by giving the same command
+  again). Datasets are copied between the machines by hand (`rsync`); the ground dataset may lie in any folder.
+- **Labelling** proposes boxes for all classes; a person checks every one (`workshop.review`). On the Thor the first
+  photo can take minutes while a training runs: the card uses the system's memory, which has to be cleared first.
+- **Synthetic and realistic pictures.** The yard detector is trained on real photos only (owner, 2026-12-13). The
+  tools stay for simulation and tests.
+
+## The V100 server's card is shared
+
+The owner's language models have the first word on that card. A switcher there loads and unloads them and hands
+out leases on `/run/strata-model-router/gpu.sock`. `gpu_host run` takes a lease and holds it as long as its command
+runs: an idle model is unloaded, a model in use is waited for, and the card is given back however the command
+ends. While the lease is held, a language model's request waits up to five minutes and is then refused.
+
+**A training holds the card for hours or days: ask the owner before starting one there.** `LB_GPU_LEASE` names
+another socket; the Thor has none, there `run` only looks for the memory.
+
+## What this V100 no longer gets
+
+Newer versions of these install without an error and fail at the first use on the card:
+
+| Software | Last version for it |
+|---|---|
+| PyTorch | 2.14.x for CUDA 12.6 |
+| cuDNN | 9.11 |
+| ONNX Runtime (PyPI) | 1.26.0 |
+| TensorRT | 10.4 |
+| CUDA toolkit | 12.9 |
+
+`polars` needs its `rtcompat` build there, because the processor has no AVX2; the lists use it on both machines.
+
+## Changing a package list
+
+`gpu_host/requirements/training.in` and `stereo.in` name what is wanted, and in their first lines the commands that
+lock them again for both machines. Change both locks together: a test compares them, because a model must not
+depend on where it was trained. Then run `install` on both machines.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from workshop import export_detector
 from workshop.export_detector import TFLITE_HEAD_MARKERS, missing_tflite_heads
 from yard_perception.classes import NAMES
 
@@ -70,8 +71,28 @@ def test_a_wrong_input_size_is_refused():
 
 
 def test_the_command_refuses_a_run_without_weights(tmp_path, monkeypatch):
-    from workshop import export_detector
-
-    monkeypatch.setattr(export_detector, "LB", tmp_path)
+    monkeypatch.setenv("LB", str(tmp_path))
     with pytest.raises(SystemExit, match="no weights"):
         export_detector.main(["tflite", "--tag", "yard1"])
+
+
+def test_the_command_exports_the_run_and_writes_its_classes(tmp_path, monkeypatch, capsys):
+    """It used to stop after looking for the weights: no model, and no word about it."""
+    weights = tmp_path / "data" / "models" / "yolo26s_yard1" / "weights" / "best.pt"
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"weights")
+    model = weights.with_name("best_float32.tflite")
+
+    def exported(best, run_dir, imgsz):
+        assert (best, run_dir, imgsz) == (weights, weights.parents[1], 640)
+        model.write_bytes(b"model")
+        return model
+
+    monkeypatch.setenv("LB", str(tmp_path))
+    monkeypatch.setattr(export_detector, "export_tflite", exported)
+    monkeypatch.setattr(export_detector, "class_names_from", lambda path: ["person", "hose"])
+
+    assert export_detector.main(["tflite", "--tag", "yard1"]) == 0
+
+    assert model.with_name("yard_classes.txt").read_text() == "person\nhose\n"
+    assert str(model) in capsys.readouterr().out

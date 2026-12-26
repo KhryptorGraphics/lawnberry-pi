@@ -7,7 +7,7 @@
    `.venv/bin/python scripts/camera_calibrate.py mount --board a.jpg AHEAD LEFT --board b.jpg AHEAD LEFT` (metres; pictures from a recording).
 4. **Antenna and front:** `antenna_ahead_m`, `antenna_right_m` and `mower_front_m` in `config/limits.yaml` ([how](../coverage-and-fence.md)).
 5. **Drive**, once the [field trials](field-trials.md) allow the blade: empty lawn, tall grass, straight rows. Record every mow from before the blade goes on until 15 s after it is off. A mow without a recording spoils that growth. Record a second growth another week; it is the check. Pictures fill the disk: look at `df -h` after the first minute.
-6. **Label** on the Thor, with the recordings in `DATA/captures/` and `map_configuration_v2.json` in `DATA`, the Pi's `limits.yaml` and `cutline.yaml` in `config/`:
-   `nice -n 19 /home/kp/thor-yardenv/bin/python -m workshop.cutline_autolabel GROWTH1 GROWTH2 --data DATA --out CACHE/mower` (two recordings of one growth: `A+B`).
+6. **Label** on the [GPU machine](../gpu-machines.md), with the recordings in `DATA/captures/` and `map_configuration_v2.json` in `DATA`, the Pi's `limits.yaml` and `cutline.yaml` in `config/`:
+   `nice -n 19 "$(python3 -m gpu_host env training)/bin/python" -m workshop.cutline_autolabel GROWTH1 GROWTH2 --data DATA --out CACHE/mower` (two recordings of one growth: `A+B`).
    The first time it stops, names what is missing and writes `look.jpg`: read the outline of the mower off it into `camera.hidden` in `config/cutline.yaml`.
 7. **Look** at `sheet.jpg` (blue cut, orange uncut) and `report.json`. Take out a picture with a person, a toy or a wrong colour: `--skip RUN:000123`, into a new folder. The pictures show the yard: keep them private.

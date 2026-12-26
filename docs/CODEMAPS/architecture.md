@@ -22,9 +22,10 @@ LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn).
             │ off until config/controllers.yaml is set)  ▼
             ▼                                   NVIDIA Thor: coverage strategist (nav/thor_strategist.py);
    Libre Alta (backup controller)               decides WHERE, never WHETHER safe
-   Workshop x86 (offline, $LB): Isaac Sim SDG, auto-labelling, YOLO training, Hailo compile
-     (workshop/*.py, scripts/isaacsim-*.sh, scripts/hailo_compile.sh) → artifacts only
-   GPU worker (WSL2 on a laptop, RTX 5080): YOLO training only - CUDA works, Vulkan does not,
+   GPU machine of the property (gpu_host/): a Thor or the V100 server. Offline work on either: auto-labelling,
+     YOLO training, Isaac Sim (workshop/*.py, scripts/isaacsim-*.sh) → artifacts only.
+     Hailo compile on the V100 server only (x86-64: scripts/hailo_compile.sh)
+   Laptop (WSL2, RTX 5080): helps out with YOLO training - CUDA works, Vulkan does not,
      so it renders nothing (scripts/setup_gpu_worker.sh) → artifacts only
 ```
 
@@ -34,12 +35,14 @@ LawnBerry Pi v3 is an autonomous mower (Toro TimeCutter 77603, 60 in zero-turn).
 
 ## Build and training hosts (off the runtime safety path)
 
-Nothing here is on the mower's safety chain; each host produces artifacts or advisory output.
+Nothing here is on the mower's safety chain; each host produces artifacts or advisory output. Every part that
+needs a card runs on the Thor and on the V100 server (R38): `docs/gpu-machines.md` has the parts, the commands
+and the limits.
 
 | host | hardware | toolchain (measured 2026-12-10) | role |
 |---|---|---|---|
-| workshop x86 `$LB` | RTX 3080 Ti 12 GB on the owner's 620 driver; V100 32 GB reserved for the owner's language models; no AVX2 | Isaac Sim 6.0.0, TensorRT 10.16.2, CUDA 12.8, DFC 3.34 (`/home/kp/repossata1/env-dfc-dali`) | **SDG throughput renderer** (0.25 s/frame RT 2.0), YOLO training, Hailo compile |
-| Thor `192.168.1.64` | AGX Thor, JetPack 7.2.1, driver 595.113 (R39.2.2) | Isaac Sim **6.1.0-rc.26** at `/home/kp/thor-nvidia/isaacsim` (symlinked as `~/isaacsim`); Isaac Sim **6.2.0.0** verified rendering in `/home/kp/thor-nvidia/isaac-6.2-env` (torch 2.14.1+cu130, CUDA 13.2); GR00T and Cosmos no longer run: the owner deleted `~/thordrive/nvidia-sim` on 2026-12-23 (43 GB of Cosmos are left in `~/cosmos-work`) | tier 3 stereo depth, Cosmos augmentation, GR00T policy, **validation** renders (~137 s/frame) |
+| V100 server (the "workshop", x86-64) | Tesla V100 32 GB, shared with the owner's language models; no AVX2; the RTX 3080 Ti and the P100 are gone (2026-12-26) | `gpu_host` track `v100`: PyTorch 2.14.1 for CUDA 12.6; the Isaac Sim 6.2 container; DFC 3.34 (`/home/kp/repossata1/env-dfc-dali`) | YOLO training, Hailo compile, the stereo detector of the second property |
+| Thor `192.168.1.64` | AGX Thor, JetPack 7.2.1, driver 595.113 (R39.2.2) | `gpu_host` track `thor`: PyTorch 2.14.1 for CUDA 13.0; Isaac Sim **6.1.0-rc.26** at `/home/kp/thor-nvidia/isaacsim` (symlinked as `~/isaacsim`); Isaac Sim **6.2.0.0** verified rendering in `/home/kp/thor-nvidia/isaac-6.2-env` (torch 2.14.1+cu130, CUDA 13.2); GR00T and Cosmos no longer run: the owner deleted `~/thordrive/nvidia-sim` on 2026-12-23 (43 GB of Cosmos are left in `~/cosmos-work`) | tier 3 stereo depth, Cosmos augmentation, GR00T policy, **validation** renders (~137 s/frame) |
 | GPU worker (WSL2 laptop) | RTX 5080 Laptop 60 SMs 17.1 GB, Ubuntu 26.04, driver 597.32 | venv `~/yard-env`: Python 3.12, torch 2.11.0+cu128 (CUDA available), ultralytics 8.4.232, onnx 1.23.2, transformers 4.57.1; Isaac Sim **6.2.0.0 installed** in `~/isaac-env`; it boots headless but **does not render** (one-frame SDG produced an empty readback - no NVIDIA Vulkan device) | **YOLO training only** |
 
 **Thor versioning, as measured.** Isaac Sim 6.2 renders RTX on the Thor even though the driver
@@ -294,9 +297,9 @@ counts the **evaluation** set. A spec is required for ONNX (`schema`, `arch: yol
 `class_names`); `backend/src/drivers/ai/yolo26.py:load_spec_file` is the validator.
 
 **Decided.**
-- **Renderer roles**: the workshop 3080 Ti is the SDG throughput renderer; the Thor is a **validation**
-  renderer (~137 s/frame); the WSL box renders nothing and is not expected to until the Windows driver
-  exposes a Vulkan ICD.
+- **Renderer roles**: with the 3080 Ti gone there is no fast renderer; the Thor (~137 s/frame) and the V100 render
+  for tests, and the yard detector is trained on real photos only. The WSL box renders nothing and is not expected
+  to until the Windows driver exposes a Vulkan ICD.
 - **Worker roles**: the WSL box runs `workshop/train_detector.py` jobs only - no TensorRT, TensorFlow,
   DALI, Cosmos or Isaac dependencies are installed into `~/yard-env`, because the documented workflow
   does not need them.

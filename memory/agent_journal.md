@@ -2208,3 +2208,43 @@ fragmented, and its data workers spent 90 % of the processor looking for large p
 and the Alta's stream carries neither (`docs/ai-training-pipeline.md`). Nothing copies the Pi's nightly
 backups off its card. The constitution's list of open gaps still says the tilt monitor does not run
 while the platform is disabled; it does.
+
+## 2026-12-26 - Everything that needs a graphics card, on a Thor and on a V100 server
+
+Branch `feat/two-sites-gpu-tracks`. The owner's word: the project runs on two properties, each with a
+mower of its own. Here the GPU machine is the Thor, there a server with a 32 GB Tesla V100, and whatever
+needs a graphics card must install on both (R38, R39).
+
+**`gpu_host/`** (`docs/gpu-machines.md`) knows the two machines by processor and compute capability, never by
+a card's index or name. `python3 -m gpu_host` says what runs here, `install` sets up a locked environment and
+proves it on the card, and `run PART -- COMMAND` waits for room. On the V100 it holds the lease of the
+owner's model switcher while the command runs. `tests/unit/test_gpu_host.py` fails when a program that
+touches a card is missing from the list, or when the two machines' package versions differ.
+
+The V100 decides the versions: PyTorch 2.14 for CUDA 12.6 and ONNX Runtime 1.26 are the last with code for
+it. Both locks hold the same releases otherwise; the same small training gives the same loss on both cards.
+
+**The stereo detector runs on the card**: 24 to 28 ms a picture on the Thor instead of 189 ms on its
+processors, the same boxes in 59 of 60 photos. The session lives in a process of its own, so that leaving
+the card frees everything it held. On the V100 server the owner's language models size themselves by the
+memory they find free. The detector therefore moves to the card only after two looks a minute apart, and
+leaves it as soon as somebody takes more than 200 MiB. The TFLite path on that machine is gone; the Alta
+keeps its own.
+
+**Faults found on the way**
+- `workshop.autolabel` never looked for 18 of the 61 classes, holes, gates, hedges and fallen branches
+  among them: it asked for all 153 phrases at once, 413 tokens, and the model reads 256 without a word about
+  the rest. It also threw away every box whose text was not exactly one phrase. It asks in two prompts now
+  and scores each phrase by its own tokens. No dataset in use came from it.
+- `workshop.export_detector tflite` checked its input and ended; it exports now.
+- Ultralytics, told to resume a run that is finished, trains a new model on a demo dataset. The new
+  `workshop.train_ground` looks first; `train_detector --resume` did already.
+- The cut line's labels need `pydantic`, which no training environment named.
+- The Isaac launchers named one machine's card and paths. They start on both now, in the container as the
+  calling user, so no `sudo chown` is needed.
+- A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
+
+**Not proven**: the detector, a training's speed and the labelling on the V100's card, which the language
+models filled the whole night, and Isaac Sim 6.2 rendering there. Proven on that server: the install with its
+small training on the card, and the detector and the labelling on the processors, with the Thor's boxes.
+Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).

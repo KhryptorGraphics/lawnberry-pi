@@ -11,7 +11,7 @@ Answers the questions that decide whether a training run is worth starting:
 - whether a label file is malformed or names a class outside `--names`
 
 Reads only; writes nothing unless `--json` is given. No GPU, no extra dependencies
-(PIL is already in workshop/requirements.txt for the auto-labeler).
+(PIL is in the training environment for the auto-labeler).
 """
 
 from __future__ import annotations

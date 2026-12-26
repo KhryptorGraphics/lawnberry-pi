@@ -1,6 +1,7 @@
 """W5 detector export for Hailo: end2end ONNX, HEF sidecar spec, CPU reference boxes.
 
-Run from the repo root with the workshop env ($LB/env/bin/python):
+Run from the repo root with the Python of the training environment
+(``"$(python3 -m gpu_host env training)/bin/python"``); no graphics card is needed:
 
     python -m workshop.export_detector onnx --tag smoke [--device cpu]
     python -m workshop.export_detector check --onnx best.onnx
@@ -29,14 +30,14 @@ import argparse
 import ast
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-LB = Path(os.environ.get("LB", str(Path.home() / "nvme2" / "lawnberrypiserver")))
+from gpu_host.tracks import data_dir
+
 SPEC_SCHEMA = "lawnberry-detector/1"
 DFC_VERSION = "3.34.0"
 MODEL_ZOO_VERSION = "2.19.1"
@@ -294,10 +295,21 @@ def export_tflite(best_pt: Path, run_dir: Path, imgsz: int) -> Path:
     )
 
 
+def _run_dir(tag: str) -> Path:
+    """The trainer's folder of ``tag`` (named ``yolo26s_`` whatever the size), with its weights."""
+    run_dir = data_dir() / "models" / f"yolo26s_{tag}"
+    _require_weights(run_dir / "weights" / "best.pt")
+    return run_dir
+
+
 def cmd_tflite(a) -> int:
-    run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
+    run_dir = _run_dir(a.tag)
     best = run_dir / "weights" / "best.pt"
-    _require_weights(best)
+    model = export_tflite(best, run_dir, a.imgsz)
+    names = model.with_name("yard_classes.txt")
+    names.write_text("\n".join(class_names_from(best)) + "\n", encoding="utf-8")
+    print(f"TFLite with the six YOLO26 head tensors: {model}\nits classes: {names}")
+    return 0
 
 
 def _write_json(path: Path, obj) -> None:
@@ -306,7 +318,7 @@ def _write_json(path: Path, obj) -> None:
 
 
 def _require_weights(best: Path) -> None:
-    """Fail with a usable message when the weights are not where ``$LB`` points.
+    """Fail with a usable message when the weights are not in the data folder.
 
     An unmounted data root makes ``exists()`` itself raise ``OSError: [Errno 19] No device``,
     which is otherwise a traceback from inside pathlib.
@@ -315,18 +327,15 @@ def _require_weights(best: Path) -> None:
         present = best.exists()
     except OSError as exc:
         raise SystemExit(
-            f"cannot read {best.parent} ({exc}). $LB defaults to ~/nvme2/lawnberrypiserver, "
-            "which is not mounted on every host: set LB to the checkout that holds data/models."
+            f"cannot read {best.parent} ({exc}): set LB to the folder that holds data/models"
         ) from exc
     if not present:
         raise SystemExit(f"no weights: {best}")
 
 
 def cmd_onnx(a) -> int:
-    run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
-    best = run_dir / "weights" / "best.pt"
-    _require_weights(best)
-    onnx_path = export_hailo_onnx(best, a.device)
+    run_dir = _run_dir(a.tag)
+    onnx_path = export_hailo_onnx(run_dir / "weights" / "best.pt", a.device)
     manifest_path = run_dir / "run_manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     manifest.update({"onnx": str(onnx_path), "onnx_opset": 17, "onnx_end2end": True})

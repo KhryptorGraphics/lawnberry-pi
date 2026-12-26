@@ -1,0 +1,286 @@
+"""``gpu_host``: the two GPU machines, the card they share with others, and the rule that every GPU
+part of the project has its place on both (owner ruling R38)."""
+
+from __future__ import annotations
+
+import re
+import socket
+import threading
+from pathlib import Path
+
+import pytest
+
+from gpu_host import __main__ as command
+from gpu_host import card as cards
+from gpu_host import install
+from gpu_host.card import Card, CardBusy, CardError, lease
+from gpu_host.parts import PARTS
+from gpu_host.tracks import TRACKS, NoTrack, detect
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def a_card(free_mib=20_000, capability="7.0", users=()) -> Card:
+    return Card("Tesla", capability, "580.1", free_mib, list(users))
+
+
+# ------------------------------------------------------------------ which machine this is
+@pytest.mark.parametrize(
+    ("machine", "capability", "track"), [("aarch64", "11.0", "thor"), ("x86_64", "7.0", "v100")]
+)
+def test_a_machine_is_known_by_its_processor_and_card(machine, capability, track):
+    assert detect(machine, lambda: a_card(capability=capability)).name == track
+
+
+@pytest.mark.parametrize(("machine", "capability"), [("x86_64", "8.6"), ("aarch64", "7.0")])
+def test_any_other_machine_is_refused_by_name(machine, capability):
+    with pytest.raises(NoTrack, match=rf"Tesla .*{capability}.* on {machine}"):
+        detect(machine, lambda: a_card(capability=capability))
+
+
+def test_a_machine_without_a_working_card_is_refused_with_the_reason():
+    def gone():
+        raise CardError("no graphics card for this system: No devices were found")
+
+    with pytest.raises(NoTrack, match="No devices were found"):
+        detect("x86_64", gone)
+
+
+def test_the_thors_card_has_the_free_memory_of_the_system(monkeypatch):
+    """Its card shares the memory with the processor, and nvidia-smi has no number for it."""
+    answers = {
+        "--query-gpu=name,compute_cap,driver_version,memory.free": [
+            ["NVIDIA Thor", "11.0", "595.113", "[N/A]"]
+        ],
+        "--query-compute-apps=pid,process_name,used_memory": [["12", "/usr/bin/python", "[N/A]"]],
+    }
+    monkeypatch.setattr(cards, "_smi", lambda query: answers[query])
+    monkeypatch.setattr(cards, "_available_mib", lambda: 58_000)
+
+    found = cards.read_card()
+
+    assert (found.free_mib, found.who()) == (58_000, "python (0 MiB)")
+
+
+# ------------------------------------------------------------------ the shared card
+class Switcher:
+    """The V100 server's model switcher: one answer per connection, a lease while it is open."""
+
+    def __init__(self, path: Path, answers: list[str]):
+        self.held = 0
+        self.given_back = threading.Event()
+        self._server = socket.socket(socket.AF_UNIX)
+        self._server.bind(str(path))
+        self._server.listen()
+        self._thread = threading.Thread(target=self._serve, args=(answers,), daemon=True)
+        self._thread.start()
+
+    def _serve(self, answers: list[str]) -> None:
+        for answer in answers:
+            connection, _ = self._server.accept()
+            with connection:
+                self.held += answer == "ok"
+                connection.sendall(f"{answer}\n".encode())
+                connection.recv(1)  # returns when the other side closes
+                self.held -= answer == "ok"
+            if answer == "ok":
+                self.given_back.set()
+        self._server.close()
+
+    def close(self) -> None:
+        self._thread.join(timeout=5)
+
+
+@pytest.fixture
+def switcher(tmp_path, monkeypatch):
+    path = tmp_path / "s"
+    monkeypatch.setenv("LB_GPU_LEASE", str(path))
+    started = []
+
+    def start(*answers: str) -> Switcher:
+        started.append(Switcher(path, list(answers)))
+        return started[-1]
+
+    yield start
+    for one in started:
+        one.close()
+
+
+def quiet(_text: str) -> None:
+    pass
+
+
+def test_the_card_is_held_for_the_work_and_given_back_after_it(switcher):
+    server = switcher("ok")
+
+    with lease(15_000, card=a_card, say=quiet):
+        assert server.held == 1 and not server.given_back.is_set()
+
+    assert server.given_back.wait(5)
+
+
+def test_a_failure_of_the_work_gives_the_card_back_too(switcher):
+    server = switcher("ok")
+
+    with pytest.raises(ZeroDivisionError), lease(15_000, card=a_card, say=quiet):
+        _ = 1 / 0
+
+    assert server.given_back.wait(5)
+
+
+def test_a_language_model_in_use_keeps_the_card(switcher):
+    switcher("busy qwen is answering")
+
+    with (
+        pytest.raises(CardBusy, match="qwen is answering"),
+        lease(15_000, card=a_card, say=quiet),
+    ):
+        pytest.fail("the card was taken from somebody")
+
+
+def test_it_waits_for_its_turn_as_long_as_it_was_told_to(switcher):
+    switcher("busy qwen is answering", "busy qwen is answering", "ok")
+    now, waited, said = [0.0], [], []
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        now[0] += seconds
+
+    with lease(15_000, wait_s=600, card=a_card, say=said.append, sleep=sleep, clock=lambda: now[0]):
+        pass
+
+    assert len(waited) == 2 and "qwen is answering" in said[0]
+
+
+def test_a_card_without_room_is_given_back_and_the_holder_named(switcher):
+    """The lease covers the language models only; other programs can sit on the card as well."""
+    server = switcher("ok")
+    full = a_card(free_mib=600, users=[(7, "/opt/renderer", 31_000)])
+
+    with (
+        pytest.raises(CardBusy, match=r"600 MiB .* 15000 .*renderer \(31000 MiB\)"),
+        lease(15_000, card=lambda: full, say=quiet),
+    ):
+        pytest.fail("it started without room")
+
+    assert server.given_back.wait(5)
+
+
+def test_a_machine_without_a_switcher_only_needs_the_room(tmp_path, monkeypatch):
+    monkeypatch.setenv("LB_GPU_LEASE", str(tmp_path / "none"))
+    with lease(15_000, card=a_card, say=quiet) as found:
+        assert found.free_mib == 20_000
+
+
+# ------------------------------------------------------------------ the command
+def test_a_part_that_cannot_run_here_is_refused_and_says_where_it_can(capfd):
+    status = command.main(["--track", "thor", "run", "hailo-conversion", "--", "echo", "started"])
+
+    out, err = capfd.readouterr()
+    assert status == command.REFUSED
+    assert "V100 server" in err and "started" not in out
+
+
+def test_the_command_gets_its_own_options_and_its_status_comes_back(capfd):
+    """``--wait`` is ours, everything behind the first ``--`` is the command's."""
+    script = 'echo "$@"; exit 7'
+    ours = ["--track", "v100", "run", "scoring", "--wait", "5"]
+
+    status = command.main([*ours, "--", "sh", "-c", script, "sh", "--wait", "9", "--", "x"])
+
+    assert (status, capfd.readouterr().out) == (7, "--wait 9 -- x\n")
+
+
+def test_an_environment_that_is_not_installed_is_named(capfd):
+    status = command.main(["--track", "v100", "run", "scoring", "--", "/none/bin/python"])
+
+    assert status == command.NOT_STARTED
+    assert "/none/bin/python: No such file" in capfd.readouterr().err
+
+
+def test_an_environment_in_use_is_not_replaced(tmp_path, monkeypatch):
+    """New files under a running training would end it, days in."""
+    env = tmp_path / "envs" / "training"
+    env.mkdir(parents=True)
+    process = tmp_path / "proc" / "4711"
+    process.mkdir(parents=True)
+    (process / "maps").write_text(f"7f00-7f01 r-xp 0 08:01 1 {env}/lib/torch/libtorch.so\n")
+    monkeypatch.setenv("LB", str(tmp_path))
+    find = install.users_of
+    monkeypatch.setattr(install, "users_of", lambda env: find(env, tmp_path / "proc"))
+    monkeypatch.setitem(install.SETS, "training", lambda *_: pytest.fail("it was replaced"))
+
+    with pytest.raises(install.InstallError, match="4711"):
+        install.install(TRACKS["thor"], "training")
+
+
+# ------------------------------------------------------------------ the rule: both machines
+#: What a program says that uses a card, or starts one that does.
+USES_A_CARD = re.compile(
+    r"import torch|from torch|import onnxruntime|import tensorflow|from ultralytics|import warp"
+    r"|import isaacsim|from isaacsim|isaac-sim:|CUDA_VISIBLE_DEVICES"
+)
+#: Sets up the owner's laptop, which helps out with trainings and belongs to no property.
+NOT_A_PROPERTYS = {"scripts/setup_gpu_worker.sh"}
+
+
+def test_every_program_that_uses_a_card_has_its_place_on_both_machines():
+    users = {
+        path.relative_to(REPO).as_posix()
+        for folder in ("workshop", "thor", "scripts")
+        for path in (REPO / folder).rglob("*")
+        if path.suffix in (".py", ".sh") and USES_A_CARD.search(path.read_text(encoding="utf-8"))
+    }
+    listed = {name for part in PARTS for name in part.files}
+
+    assert users - NOT_A_PROPERTYS - listed == set(), "add it to gpu_host/parts.py, for both"
+    assert [name for name in sorted(listed) if not (REPO / name).is_file()] == []
+
+
+def test_a_part_that_is_missing_on_one_machine_says_what_to_do():
+    for part in PARTS:
+        for track in TRACKS:
+            how = part.on(track)
+            assert how.needs_mib is not None or "run it on the" in how.note, (part.name, track)
+
+
+def test_every_part_is_explained():
+    page = (REPO / "docs" / "gpu-machines.md").read_text(encoding="utf-8")
+    assert [part.name for part in PARTS if f"`{part.name}`" not in page] == []
+
+
+def locked(track: str) -> dict[str, str]:
+    lines = (install.REQUIREMENTS / f"training-{track}.txt").read_text(encoding="utf-8")
+    return dict(re.findall(r"^([a-z0-9][a-z0-9._-]*)==(\S+)", lines, re.MULTILINE))
+
+
+def test_both_machines_train_with_the_same_versions():
+    """Only the CUDA under PyTorch differs, or a model would depend on where it was trained."""
+    ours = [
+        {
+            name.replace("tensorflow-cpu", "tensorflow"): version.partition("+")[0]
+            for name, version in locked(track).items()
+            if not re.match(r"nvidia-|cuda-|triton", name)
+        }
+        for track in ("thor", "v100")
+    ]
+    differing = {
+        name for name in ours[0].keys() | ours[1].keys() if ours[0].get(name) != ours[1].get(name)
+    }
+    assert differing == set()
+
+
+@pytest.mark.parametrize("track", TRACKS.values(), ids=lambda track: track.name)
+def test_pytorch_is_the_build_for_the_machines_card(track):
+    assert locked(track.name)["torch"].partition("+")[2] == track.torch_backend
+
+
+def test_the_v100s_convolutions_have_a_library_that_still_knows_the_card():
+    """cuDNN 9.12 dropped Volta: it installs, and the first convolution fails."""
+    version = locked("v100")["nvidia-cudnn-cu12"]
+    assert tuple(map(int, version.split(".")[:2])) < (9, 12)
+
+
+def test_the_launchers_start_the_isaac_that_is_installed():
+    for name in ("isaacsim-headless.sh", "isaacsim-rdp.sh"):
+        assert f"ISAACSIM_IMAGE:-{install.ISAAC_IMAGE}" in (REPO / "scripts" / name).read_text()
