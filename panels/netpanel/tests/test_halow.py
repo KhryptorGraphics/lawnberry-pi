@@ -187,6 +187,22 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(status["relay"]["badge"]["kind"], "ok")
         self.assertEqual(status["events"][0]["mac"], ALTA)
 
+    def test_a_station_is_shown_at_the_address_the_relay_serves(self):
+        # As on the Orange Pi on 2026-12-26: a controller answers over the radio for its end of the
+        # cable to the other controller too, and that entry can come last.
+        table = ("neigh", "show", "dev", "br-ap")
+        self.ap.ip[table] = [{"dst": "10.73.56.2", "lladdr": ALTA, "state": ["STALE"]}, *IP[table],
+                             {"dst": "10.73.56.1", "lladdr": PI5, "state": ["STALE"]},
+                             {"dst": "192.168.1.94", "state": ["FAILED"]}]
+        status = self.monitor.status()
+        self.assertEqual({s["mac"]: (s["ip"], s["name"]) for s in status["stations"]},
+                         {PI5: ("192.168.1.184", "Raspberry Pi 5"), ALTA: ("192.168.1.93", "Libre Computer Alta")})
+        self.assertEqual(status["relay"]["badge"]["kind"], "ok")
+
+        self.now += halow.SAMPLE_INTERVAL_S                   # with only that address it has no lease yet
+        self.ap.ip[table] = [{"dst": "10.73.56.1", "lladdr": PI5, "state": ["REACHABLE"]}, IP[table][1]]
+        self.assertIn(f"{PI5} has no IPv4 address on br-ap yet", self.monitor.status()["relay"]["badge"]["reason"])
+
     def test_snapshots_are_reused_briefly(self):
         self.monitor.status()
         self.ap.failing = lambda argv: argv[0] == halow.MORSE_CLI   # a new sample would report an error

@@ -5,7 +5,8 @@ Wants=NetworkManager.service
 
 [Service]
 WorkingDirectory=/opt/netpanel
-ExecStart=/usr/bin/python3 -m netpanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/netpanel
+# --network-only: this board has no RTK base. On the board that carries it, leave the option out.
+ExecStart=/usr/bin/python3 -m netpanel serve --host 0.0.0.0 --port 1337 --state-dir /etc/netpanel --network-only
 Restart=on-failure
 RestartSec=3
 
