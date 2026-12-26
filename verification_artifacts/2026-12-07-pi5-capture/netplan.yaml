@@ -19,7 +19,7 @@ network:
   wifis:
     wlan0:
       access-points:
-        Binky:
+        house-wifi:
           auth:
             key-management: psk
             password: <redacted>
