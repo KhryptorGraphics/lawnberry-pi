@@ -11,8 +11,8 @@ the box ([Names](#names)).
 **The yard detector is not on the Alta yet**: it is in training (2026-12-24). The program can run it:
 `alta_npu/detector.py` recognises it by its six `one2one` head tensors and decodes them with
 `yard_perception/yolo26.py`, the same decoder the Thor uses. Once it is exported
-(`python -m workshop.export_detector tflite --tag <run tag>`), copy the model and its
-`yard_classes.txt` (the classes of `workshop/classes.py` in order) to `/opt/lawnberry-npu/models/` and
+(`python -m workshop.export_detector tflite --tag <run tag>` in the training environment of a GPU
+machine), copy the model and the `yard_classes.txt` written beside it to `/opt/lawnberry-npu/models/` and
 name both as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then that file, the shipped
 `systemd/alta-npu/npu.json` and the code's defaults name the COCO model, which `build-rootfs.sh`
 installs. A configured file that is not there is reported as `detector_problem` in the status file,

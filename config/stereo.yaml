@@ -1,8 +1,10 @@
-# The Thor's stereo depth layer: what it reads, where the camera sits, and what the Pi does with
-# the result. `scripts/stereo_calibrate.py` writes the intrinsics/extrinsics this points at;
-# `scripts/stereo_geometry.py` writes the `mount` block below from measurements on the mower.
+# The stereo depth layer on the GPU machine (a Thor or the V100 server): what it reads, where the
+# camera sits, and what the Pi does with the result. `scripts/stereo_calibrate.py` writes the
+# intrinsics/extrinsics this points at; `scripts/stereo_geometry.py` writes the `mount` block below
+# from measurements on the mower. A mount measured on this property's mower goes into
+# `config/stereo.local.yaml` (only `mount:`), which the Pi and the installer lay over this file.
 #
-# Every mount value here is UNVALIDATED until measured (the defaults are guesses): the Thor
+# Every mount value here is UNVALIDATED until measured (the defaults are guesses): the GPU machine
 # places obstacles on the ground from them, so a wrong height or pitch moves every obstacle in
 # the wrong direction. The known-distance check in the plan's verification is what proves them.
 #
@@ -47,17 +49,24 @@ obstacles:
 semantic:
   enabled: true
   # A yard model's ONNX export and its sidecar (<model>.json): names, per-class limits and
-  # logit_offset are the sidecar's. The Thor's installer (--model or --tag) checks both, copies
-  # them into /home/kp/mower/stereo_sense/models/ and rewrites this path.
+  # logit_offset are the sidecar's. The installer (--model or --tag) checks both, copies them
+  # into /home/kp/mower/stereo_sense/models/ and rewrites this path.
   model_path: models/detector.onnx
-  # CPU threads and pictures a second at most. The depth keeps the stream's 5 Hz; the detector
-  # skips pictures. Boxes of a picture older than max_age_s are not reported ("stale").
+  # auto: on the graphics card when it has gpu_mib free, else on the processors (looked at again
+  # once a minute); gpu: only on the card; cpu: never on it. An error of the card (out of memory
+  # above all) sends the picture to the processors. gpu_mib is also our limit on the card. The
+  # V100's card (memory of its own) is taken only when two looks a minute apart found the same
+  # room, and left as soon as somebody else takes memory there.
+  device: auto
+  gpu_mib: 1500
+  # Without a picture for this long the card's memory is given back: nobody watches it then.
+  idle_release_s: 10
+  # Processor threads (the installer writes 4 on the Thor, 12 on the V100 server) and pictures a
+  # second at most. The depth keeps the stream's 5 Hz; the detector skips pictures. Boxes of a
+  # picture older than max_age_s are not reported ("stale").
   threads: 4
   rate_hz: 5.0
   max_age_s: 1.5
-  # For a .tflite model_path only: its score floor and labels file.
-  min_score: 0.4
-  labels_path: models/yard_classes.txt
 
 # The navigation-level vision guard: a speed cap / hold for autonomous motion only. It is NOT
 # the safety chain -- the ToF obstacle guard and the E-stop stay independent and authoritative.

@@ -1,54 +1,44 @@
-"""The Thor's semantic detector: a TFLite model's tensors and names, and an ONNX export with its
-sidecar."""
+"""The GPU machine's semantic detector: an ONNX export with its sidecar, and where it runs - on the
+card or on the processors. The card, ONNX Runtime and its process are stand-ins."""
 
 from __future__ import annotations
 
+import functools
 import json
+import logging
+import os
+import signal
 import sys
 from types import SimpleNamespace
 
 import pytest
 
-from tests.unit._onnx_fake import onnxruntime, write_model
-from tests.unit._yard_tflite_fake import heads, interpreter
+from gpu_host.card import CardError
+from tests.unit._onnx_fake import (
+    FakeCard,
+    FreeMemory,
+    card_runtime,
+    card_sessions,
+    onnxruntime,
+    write_model,
+)
 from thor.stereo_sense import detector as thor_detector
+from thor.stereo_sense.config import SemanticSettings
 from yard_perception.classes import NAMES
 
 np = pytest.importorskip("numpy")
-pytest.importorskip("PIL")
 
 FRAME = np.zeros((480, 640, 3), dtype=np.uint8)
 GRID = np.full((24, 32), 2000, dtype=np.uint16)
+#: One person, in the letterboxed input's pixels.
+ROWS = [[64, 128, 128, 176, 0.9, 0]]
 
 
-def _detector(monkeypatch, tmp_path, *, classes: int = 61, names: list[str] | None = None):
-    monkeypatch.setattr(
-        thor_detector,
-        "load_interpreter_class",
-        lambda: interpreter(heads(classes, class_id=7)),
-    )
-    labels = tmp_path / "labels.txt"
-    labels.write_text("\n".join(names or [f"name{i}" for i in range(classes)]) + "\n")
-    model = tmp_path / "model.tflite"
-    model.write_bytes(b"TFL3 without embedded names")
-    return thor_detector.Detector(model, labels, min_score=0.4)
-
-
-def test_the_head_tensors_are_read_by_their_tensor_index(monkeypatch, tmp_path):
-    (found,) = _detector(monkeypatch, tmp_path).detect(FRAME, GRID)
-
-    assert found["label"] == "name7"
-    assert found["bbox"] == [0.5, 0.5, 0.5125, 0.5125]  # x1, y1, x2, y2
-    assert found["distance_m"] == 2.0
-
-
-def test_a_labels_file_that_is_not_the_models_names_nothing(monkeypatch, tmp_path):
-    detector = _detector(monkeypatch, tmp_path, names=[f"name{i}" for i in range(60)])
-
-    (found,) = detector.detect(FRAME, GRID)
-
-    assert found["label"] == "class 7"
-    assert detector.names_problem == "60 names for a model of 61 classes"
+@pytest.fixture(autouse=True)
+def no_real_card(monkeypatch):
+    """A test that does not name a card must not reach for this machine's."""
+    monkeypatch.setattr(thor_detector, "read_card", FreeMemory(0))
+    monkeypatch.setattr(thor_detector, "own_memory_free", FreeMemory(0).own)
 
 
 # -- the ONNX export with its sidecar ----------------------------------------------------------
@@ -59,7 +49,7 @@ def _onnx(monkeypatch, tmp_path, rows, *, names=None, seen=None, **sidecar):
     names = list(names or NAMES)
     fake = onnxruntime(rows, names=names, seen=seen)
     monkeypatch.setattr(thor_detector, "load_onnxruntime", lambda: fake)
-    return thor_detector.OnnxDetector(write_model(tmp_path, names, **sidecar))
+    return thor_detector.OnnxDetector(write_model(tmp_path, names, **sidecar), device="cpu")
 
 
 def test_onnx_boxes_come_back_through_the_letterbox_to_the_raw_picture(monkeypatch, tmp_path):
@@ -153,14 +143,8 @@ def test_a_model_and_a_sidecar_that_disagree_on_a_name_are_refused(monkeypatch, 
 def test_a_missing_model_and_an_unknown_kind_are_named(tmp_path):
     with pytest.raises(thor_detector.ModelError, match="nope.onnx does not exist"):
         thor_detector.OnnxDetector(tmp_path / "nope.onnx")
-    with pytest.raises(thor_detector.ModelError, match="best.pt is neither"):
-        thor_detector.open_detector(
-            tmp_path / "best.pt",
-            labels_path=tmp_path / "labels",
-            sidecar_path=None,
-            min_score=0.4,
-            threads=1,
-        )
+    with pytest.raises(thor_detector.ModelError, match="best.pt is not an .onnx model"):
+        thor_detector.OnnxDetector(tmp_path / "best.pt")
 
 
 @pytest.mark.parametrize(
@@ -199,6 +183,360 @@ def test_the_installers_check_takes_the_repositorys_export(monkeypatch, tmp_path
     assert thor_detector.check_model(model, tmp_path / "yard.json").startswith(
         "60 yard classes, opset 17"
     )
+
+
+# -- where it runs: the card or the processors -------------------------------------------------
+
+
+def _placed(
+    monkeypatch,
+    tmp_path,
+    *,
+    free_mib=30_000,
+    device="auto",
+    now=(0.0,),
+    own_memory=False,
+    **card,
+):
+    """A detector whose card has ``free_mib`` free, its own memory or the system's (the Thor);
+    ``now[0]`` is its clock."""
+    pytest.importorskip("cv2")
+    fake = FakeCard(**card)
+    ort = onnxruntime(ROWS, names=list(NAMES), card=fake)
+    monkeypatch.setattr(thor_detector, "load_onnxruntime", lambda: ort)
+    memory = FreeMemory(free_mib, own_memory=own_memory)
+    detector = thor_detector.OnnxDetector(
+        write_model(tmp_path, list(NAMES)),
+        device=device,
+        card=memory,
+        card_session=card_sessions(ort),
+        own_free=memory.own,
+        clock=lambda: now[0],
+    )
+    return SimpleNamespace(detector=detector, card=fake, memory=memory, ort=ort)
+
+
+def _processor_runs(placed):
+    return sum(session.runs for session in placed.ort.sessions if not session.on_card)
+
+
+def test_it_runs_on_the_card_when_there_is_room(monkeypatch, tmp_path):
+    placed = _placed(monkeypatch, tmp_path)
+
+    assert placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card and placed.detector.note is None
+    (session,) = placed.card.sessions
+    assert session.runs == 2  # the warm-up, then the picture
+    limits = {
+        "device_id": 0,
+        "gpu_mem_limit": 1500 * 1024 * 1024,
+        "arena_extend_strategy": "kSameAsRequested",
+        "cudnn_conv_use_max_workspace": "0",
+    }
+    assert session.providers == [("CUDAExecutionProvider", limits)]
+    assert _processor_runs(placed) == 0
+
+
+def test_without_room_it_runs_on_the_processors_and_says_why(monkeypatch, tmp_path):
+    placed = _placed(monkeypatch, tmp_path, free_mib=552)
+
+    assert placed.detector.boxes(FRAME)
+
+    assert placed.detector.note == "on the processor: 552 MiB of the card are free, 1500 needed"
+    assert placed.card.sessions == []
+
+
+def test_a_full_card_leaves_the_same_picture_to_the_processors(monkeypatch, tmp_path, caplog):
+    placed = _placed(monkeypatch, tmp_path)
+    placed.detector.boxes(FRAME)
+    placed.card.error = (
+        "[ONNXRuntimeError] : 1 : FAIL : /onnxruntime_src/core/framework/bfc_arena.cc:376 "
+        "Failed to allocate memory for requested buffer of size 1638400"
+    )
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger=thor_detector.__name__):
+        assert placed.detector.boxes(FRAME)
+
+    assert placed.detector.note == "on the processor: the card is out of memory"
+    assert placed.card.sessions[0].closed and not placed.detector.on_card
+    (line,) = caplog.messages
+    assert "bfc_arena" in line and "ms a picture" in line
+    placed.detector.boxes(FRAME)
+    assert len(placed.card.sessions) == 1 and placed.memory.asked == 1  # no new try yet
+
+
+def test_it_goes_back_to_the_card_a_minute_later_once_there_is_room(monkeypatch, tmp_path):
+    now = [0.0]
+    placed = _placed(monkeypatch, tmp_path, free_mib=552, now=now)
+    placed.detector.boxes(FRAME)
+    now[0] = 60.0
+    placed.detector.boxes(FRAME)  # still full
+    placed.memory.free_mib = 30_000
+    now[0] = 119.0
+    placed.detector.boxes(FRAME)
+    assert placed.memory.asked == 2 and placed.card.sessions == []
+
+    now[0] = 120.0
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card and placed.detector.note is None
+
+
+def test_a_released_card_is_taken_again_by_the_next_picture(monkeypatch, tmp_path):
+    placed = _placed(monkeypatch, tmp_path)
+    placed.detector.boxes(FRAME)
+
+    placed.detector.release()
+    assert not placed.detector.on_card and placed.card.sessions[0].closed
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card
+    assert [session.closed for session in placed.card.sessions] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("card", "why"),
+    [
+        ({"falls_back": True}, "ONNX Runtime did not take the card"),
+        # A cuDNN without code for this card fails at the warm-up, not when the session opens.
+        ({"error": "CUDNN_STATUS_NOT_SUPPORTED"}, "CUDNN_STATUS_NOT_SUPPORTED"),
+    ],
+)
+def test_a_card_that_cannot_run_the_model_is_not_used(monkeypatch, tmp_path, card, why):
+    placed = _placed(monkeypatch, tmp_path, **card)
+
+    assert placed.detector.boxes(FRAME)
+
+    assert not placed.detector.on_card
+    assert why in placed.detector.note and placed.detector.note.startswith("on the processor:")
+
+
+@pytest.mark.parametrize(
+    ("free_mib", "error", "why"),
+    [
+        (552, "", "no card: 552 MiB of the card are free, 1500 needed"),
+        (30_000, "CUDA error: out of memory", "no card: the card is out of memory"),
+    ],
+)
+def test_gpu_only_without_the_card_is_down_and_never_on_the_processors(
+    monkeypatch, tmp_path, free_mib, error, why
+):
+    # One healthy run: the warm-up of the second case.
+    placed = _placed(
+        monkeypatch, tmp_path, free_mib=free_mib, device="gpu", error=error, healthy_runs=1
+    )
+
+    with pytest.raises(CardError, match=why):
+        placed.detector.boxes(FRAME)
+
+    assert _processor_runs(placed) == 0 and not placed.detector.on_card
+
+
+def test_cpu_never_asks_for_the_card(monkeypatch, tmp_path):
+    placed = _placed(monkeypatch, tmp_path, device="cpu")
+
+    assert placed.detector.boxes(FRAME)
+
+    assert placed.memory.asked == 0 and placed.card.sessions == []
+    assert placed.memory.own_asked == 0 and placed.detector.note is None
+
+
+def test_a_card_that_shares_the_systems_memory_is_not_watched(monkeypatch, tmp_path):
+    placed = _placed(monkeypatch, tmp_path)
+    for _ in range(3):
+        placed.detector.boxes(FRAME)
+    placed.detector.release()
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card and placed.memory.own_asked == 1
+
+
+# -- a card with memory of its own (the V100), shared with programs that size themselves by it ---
+
+
+def _on_the_v100(monkeypatch, tmp_path, now, **kwargs):
+    """A detector that has taken a V100's card: on the processors until two looks a minute apart
+    found the same room."""
+    placed = _placed(monkeypatch, tmp_path, own_memory=True, now=now, **kwargs)
+    placed.detector.boxes(FRAME)
+    assert not placed.detector.on_card and "nobody is loading" in placed.detector.note
+    now[0] = 60.0
+    placed.detector.boxes(FRAME)
+    assert placed.detector.on_card and placed.detector.note is None
+    return placed
+
+
+def test_looks_far_apart_do_not_show_that_nobody_is_loading(monkeypatch, tmp_path):
+    now = [0.0]
+    placed = _placed(monkeypatch, tmp_path, own_memory=True, now=now)
+    placed.detector.boxes(FRAME)
+    now[0] = 3600.0  # no pictures for an hour
+    placed.detector.boxes(FRAME)
+    assert not placed.detector.on_card
+
+    now[0] = 3660.0
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"free_mib": 22_000}, "somebody else needs the card"),  # a model loads
+        # The question itself fails: leave too, and do not take the card for the Thor's.
+        ({"broken": "nvidia-smi does not answer"}, "nvidia-smi does not answer"),
+        ({"own_memory": False}, "nvidia-smi does not say how much of the card is free"),
+    ],
+)
+def test_somebody_taking_memory_sends_the_detector_off_the_card(
+    monkeypatch, tmp_path, caplog, change, why
+):
+    placed = _on_the_v100(monkeypatch, tmp_path, [0.0])
+    vars(placed.memory).update(change)
+    processor_runs = _processor_runs(placed)
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger=thor_detector.__name__):
+        assert placed.detector.boxes(FRAME)  # the picture on the card still counts
+        assert not placed.detector.on_card and placed.card.sessions[-1].closed
+        assert _processor_runs(placed) == processor_runs
+        assert placed.detector.boxes(FRAME)
+
+    assert _processor_runs(placed) == processor_runs + 1
+    assert placed.detector.note == f"on the processor: {why}"
+    # A move, not an error.
+    assert [record.levelno for record in caplog.records] == [logging.INFO]
+
+
+def test_it_comes_back_only_once_the_cards_memory_stays(monkeypatch, tmp_path):
+    now = [0.0]
+    placed = _on_the_v100(monkeypatch, tmp_path, now)
+    placed.memory.free_mib = 20_000
+    placed.detector.boxes(FRAME)  # leaves at 60 s
+    # Loading goes on: no room, then room again but still moving.
+    for now[0], placed.memory.free_mib in [(120.0, 1_000), (180.0, 5_000), (240.0, 9_000)]:
+        placed.detector.boxes(FRAME)
+        assert not placed.detector.on_card
+
+    now[0], placed.memory.free_mib = 300.0, 9_150  # a card's memory wobbles a little
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card and placed.detector.note is None
+
+
+def test_after_an_error_of_the_card_two_looks_are_needed_again(monkeypatch, tmp_path):
+    now = [0.0]
+    placed = _on_the_v100(monkeypatch, tmp_path, now)
+    placed.card.error = "CUDA error: out of memory"
+    placed.detector.boxes(FRAME)
+    placed.card.error = ""
+
+    now[0] = 120.0
+    placed.detector.boxes(FRAME)
+    assert not placed.detector.on_card
+    now[0] = 180.0
+    placed.detector.boxes(FRAME)
+
+    assert placed.detector.on_card
+
+
+def test_memory_freed_on_the_card_keeps_the_detector_there(monkeypatch, tmp_path):
+    placed = _on_the_v100(monkeypatch, tmp_path, [0.0])
+    placed.memory.free_mib = 40_000
+    placed.detector.boxes(FRAME)
+    placed.memory.free_mib = 39_850
+    placed.detector.boxes(FRAME)
+    assert placed.detector.on_card
+
+    placed.memory.free_mib = 39_700  # 300 less than the most it saw: somebody took some
+    placed.detector.boxes(FRAME)
+
+    assert not placed.detector.on_card
+
+
+# -- the installer's trial ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("free_mib", "own_memory", "convolution", "expected"),
+    [
+        (30_000, False, 9.0, "on the card; a convolution on the card came out right"),
+        # The V100: at once, although the service would wait a minute.
+        (30_000, True, 9.0, "on the card; a convolution on the card came out right"),
+        (30_000, False, 4.0, "on the card; the card is not proven: the card computes a conv"),
+        (552, False, 9.0, "needed; the card had no room to prove it"),
+    ],
+)
+def test_the_installers_trial_proves_the_card_and_says_where_it_runs(
+    monkeypatch, tmp_path, free_mib, own_memory, convolution, expected
+):
+    pytest.importorskip("cv2")
+    fake = FakeCard(convolution=convolution)
+    ort = onnxruntime(ROWS, names=list(NAMES), card=fake)
+    monkeypatch.setattr(thor_detector, "load_onnxruntime", lambda: ort)
+    monkeypatch.setattr(thor_detector, "_convolution", lambda: b"one convolution")
+    memory = FreeMemory(free_mib, own_memory=own_memory)
+
+    report = thor_detector.trial_run(
+        SemanticSettings(model_path=str(write_model(tmp_path, list(NAMES)))),
+        card=memory,
+        card_session=card_sessions(ort),
+        own_free=memory.own,
+    )
+
+    assert "ms a picture" in report and expected in report
+    # Nothing of the trial stays on the card; the proof ran with no way back to the processor.
+    assert all(session.closed for session in fake.sessions)
+    proofs = [s.options.entries.get("session.disable_cpu_ep_fallback") for s in fake.sessions]
+    assert proofs == ([] if free_mib < 1500 else ["1", None])
+
+
+# -- the card's session in a process of its own -------------------------------------------------
+
+IMAGES = {"images": np.zeros((1, 3, 640, 640), dtype=np.float32)}
+
+
+def _card_process(tmp_path, **card):
+    pid_file = tmp_path / "pid"
+    runtime = functools.partial(card_runtime, ROWS, pid_file=str(pid_file), **card)
+    session = thor_detector.CardSession("model.onnx", gpu_mib=1500, threads=1, runtime=runtime)
+    return session, int(pid_file.read_text())
+
+
+def test_the_cards_session_runs_in_another_process_that_ends_on_close(tmp_path):
+    session, pid = _card_process(tmp_path)
+
+    (rows,) = session.run(IMAGES)
+    session.close()
+
+    assert pid != os.getpid() and rows.shape == (1, 1, 6)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_the_cards_process_passes_on_why_a_picture_failed(tmp_path):
+    session, _ = _card_process(tmp_path, error="Failed to allocate memory", healthy_runs=1)
+
+    with pytest.raises(CardError, match="Failed to allocate memory"):
+        session.run(IMAGES)
+    session.close()
+
+
+def test_a_cards_process_that_dies_is_a_card_error(tmp_path):
+    session, pid = _card_process(tmp_path)
+    os.kill(pid, signal.SIGKILL)
+
+    with pytest.raises(CardError, match="card's process"):
+        session.run(IMAGES)
+    session.close()
+
+
+def test_a_card_process_that_cannot_take_the_card_is_refused(tmp_path):
+    with pytest.raises(CardError, match="did not take the card"):
+        _card_process(tmp_path, falls_back=True)
 
 
 # -- ranging a raw box in the rectified grid ---------------------------------------------------

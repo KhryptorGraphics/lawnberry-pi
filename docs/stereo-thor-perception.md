@@ -3,7 +3,9 @@
 The mower has three perception tiers (`docs/three-tier-perception-hardware-plan.md`): the Pi 5's
 Hailo on the stereo camera's left eye, the Alta's NPU on the Pi Camera v2, and the Thor. The
 first two produce boxes with no metric depth. This page documents the third: stereo depth on the
-Thor, its path to the mower, and the one thing it is allowed to do.
+Thor, its path to the mower, and the one thing it is allowed to do. At the second property the
+same service runs on the V100 server: "the Thor" below, and the `thor` in the names, means the
+property's GPU machine. Its addresses there are those of the site file (`/etc/lawnberry/site.env`).
 
 **Not running (2026-12-24).** Neither the relay nor the Thor service is installed, there is no
 calibration and the front edge is not measured, so the guard gives no verdict.
@@ -55,6 +57,39 @@ Wi-Fi.
   Thor's address only, and speaks to the Pi from `10.73.56.2` only.
 - With the cable down the relay answers 502 and the Thor retries; nothing falls back to the
   radio.
+
+## The detector on the GPU machine
+
+The depth and the obstacles are computed on the processors. The semantic detector, a yard model's
+ONNX export, runs on the machine's card when `semantic.device` (`auto` by default) lets it and
+`gpu_mib` (1500 MiB) of it are free, else on the processors, with 4 threads on the Thor and 12 on
+the V100 server. `cpu` never touches the card; `gpu` uses only it and is `down` without it.
+
+Both cards are shared; on the V100 server with language models that come and go and can fill it.
+The detector never pushes anybody out:
+
+- it starts on the card only with room, takes at most `gpu_mib` of it, and looks again at most
+  once a minute when it had none;
+- any error of the card (out of memory above all) sends the same picture to the processors;
+- without a picture for `idle_release_s` (10 s) it gives the card back;
+- the card's session runs in a process of its own, so that loading it does not stop the depth and
+  giving it back frees everything it held.
+
+On the V100, whose card has memory of its own and whose models size themselves by what is free,
+it also asks after every picture how much is free, and leaves for the processors as soon as
+somebody else takes more than 200 MiB. It takes the card only when two looks a minute apart found
+at least `gpu_mib` free and the same amount within 200 MiB, so never while a model is loading:
+after a start, or after a pause in the pictures, it moves to the card after a minute. The Thor's
+card shares the system's memory; there the first picture takes it.
+
+While it is on the processors although it should be on the card, the result's `detector.reason`
+says why. `thor/stereo_sense/README.md` has the settings.
+
+Measured on 2026-12-26: `yolo26s` at 640 px over 60 photos, 28 ms a picture on the Thor's card and
+189 ms on 4 processor threads of the loaded Thor. `yolo26m` at 640 px: 26 ms and 620 MiB on the
+Thor's card (ONNX Runtime 1.32.0, beside a running training), 600 ms on its processors (4
+threads), and on the V100 server's processors 702 ms on 4 threads, 315 on 12, 295 on 24 and 274 on
+48. The V100's card is not measured yet.
 
 ## Bandwidth
 
@@ -144,8 +179,9 @@ Against the stopping distances in `config/limits.yaml` (all UNVALIDATED), past t
 ## Install and verify
 
 ```bash
-# Thor (calibration first; --tag or --model: a yard model's ONNX export, thor/stereo_sense/README.md.
-# The yard model is still in training; without one the depth layer runs and the boxes stay off)
+# GPU machine, Thor or V100 server (calibration first; --tag or --model: a yard model's ONNX
+# export, thor/stereo_sense/README.md. The yard model is still in training; without one the depth
+# layer runs and the boxes stay off). It finds its track and runs the detector once.
 ./scripts/install_thor_stereo.sh --calibration config/stereo_calibration.yaml --tag <run tag>
 
 # Alta (with the cable up; it has no checkout: copy stereo_relay/, scripts/ and systemd/ over)
@@ -175,7 +211,8 @@ guard keeps working.
 | `guard.reasons` says the front edge is not measured | `scripts/stereo_geometry.py --front-edge-m` on the Pi, restart the backend |
 | `guard.reasons` says the mount numbers differ or are not named | run `scripts/stereo_geometry.py` on the host named and restart its service; an old Thor service: reinstall it |
 | `depth_valid: false` | the pair is out of calibration, the scene has no texture, or the baseline is wrong |
-| `detector.state` not `live` | `detector.reason`: `off`, the model is disabled, missing or refused (`--check-model` on the Thor); `down`, it fails or has seen nothing yet; `stale`, it is slower than `semantic.max_age_s`. Its boxes are only shown; the obstacles and the guard do not depend on it |
+| `detector.state` not `live` | `detector.reason`: `off`, the model is disabled, missing or refused (`--check-model` on the Thor); `down`, it fails, has seen nothing yet, or (`semantic.device: gpu`) has no card; `stale`, it is slower than `semantic.max_age_s`. Its boxes are only shown; the obstacles and the guard do not depend on it |
+| `detector.reason` says `on the processor` | the card is full (`nvidia-smi` names who holds it), or the card failed: `journalctl -u thor-stereo-sense` has the error; it looks again every minute |
 | `guard.hold` never true | `guard.enabled`, `guard.reasons`, `depth_valid`, or the obstacle's score below `guard.min_score` |
 | relay `/health` `error` "Cannot assign requested address" | the Alta does not hold `10.73.56.2`: the cable or its netplan file |
 | relay `/health` `error` "upstream: ..." or 502 on the stream | the cable is down, or the Pi's camera service is (`lawnberry-camera`) |

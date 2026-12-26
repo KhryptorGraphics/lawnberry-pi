@@ -1,9 +1,9 @@
-"""Shared perception code for the hosts that run the yard detector as TFLite.
+"""Shared perception code for the hosts beside the Pi that run the yard detector.
 
-The Alta's NPU and the Thor both decode the same six-tensor YOLO26 head, so the decoder and the
-class names live here and are copied to both hosts by their installers - one definition of what
-a box means, not two that drift. The Pi imports the class lists to name the Alta's boxes; its
-own Hailo HEF is decoded by ``backend/src/drivers/ai/yolo26.py``.
+The Alta runs it as TFLite, the GPU machine as ONNX. The class names, and the decoder of the
+six-tensor YOLO26 head, live here and are copied to both hosts by their installers - one
+definition of what a box means, not two that drift. The Pi imports the class lists to name the
+Alta's boxes; its own Hailo HEF is decoded by ``backend/src/drivers/ai/yolo26.py``.
 """
 
 from __future__ import annotations
