@@ -2259,7 +2259,10 @@ keeps its own.
 - Every rendered dataset said Isaac Sim 6.0.0; its manifest names the version that rendered it now.
 - `gpu_host run` asked again every 30 s for a card that stayed full with the lease in hand. A lease leaves Ollama's
   own idle model where it is and starts the switcher's five idle minutes again, so a model with a long keep-alive
-  never went. It gives them the time now.
+  never went. It takes the next lease only once one of those on the card has left it or holds less, however many
+  jobs wait.
+- The page said that a language model's request waits while a job holds the card. Ollama's does not: a lease is one
+  of its requests to the switcher. Shown with the switcher's own code; the page says it now.
 - A test of the mission's start check failed now and then on GitHub's machines. The check takes 30 ms and may take
   100; one look of the garbage collector at all that 7,400 tests have loaded takes 250. The test leaves that out
   now, as the backend does after its start.

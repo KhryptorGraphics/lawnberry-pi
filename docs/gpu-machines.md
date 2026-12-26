@@ -37,8 +37,9 @@ python3 -m gpu_host run PART --wait 60 -- …  # a command, once the card has ro
 (`gpu_host/requirements/`) and ends with a proof: every package is used once, a convolution on the card is
 compared with the processor's, and a small network must learn. `install isaac` fetches Isaac Sim 6.2.0 from NVIDIA,
 without a lock and without a proof: render one picture. Both refuse while a program runs from that folder; after an
-interruption, run it again. `run` waits up to `--wait` minutes for the card, and says who has it. A part that runs on
-the processors does not see the card, and also starts while the card is away.
+interruption, run it again. `run` waits up to `--wait` minutes for the card, and says who has it. Start big jobs one
+after the other: one that has just begun does not hold its memory yet, and the next would count it as free. A part that
+runs on the processors does not see the card, and also starts while the card is away.
 
 ## The parts
 
@@ -87,8 +88,13 @@ The owner's language models have the first word on that card. A switcher there l
 out leases on `/run/strata-model-router/gpu.sock`. `gpu_host run` takes a lease and then becomes its command, which
 keeps it: an idle model is unloaded, a model in use is waited for, and the card is given back when the command ends,
 however it ends. While the lease is held, a language model's request waits up to five minutes and is then refused.
-One exception: Isaac Sim's container belongs to Docker. If its `docker run` is killed with `kill -9`, the container goes
-on without the lease until `docker stop`.
+Two exceptions:
+
+- **Ollama is not held back.** To the switcher a lease is a request of Ollama's. Its models stay on the card until they
+  have been idle for five minutes, and a request to Ollama in the meantime loads its model into the memory that is
+  left. If a training runs out of memory because of that, continue it.
+- Isaac Sim's container belongs to Docker. If its `docker run` is killed with `kill -9`, the container goes on without
+  the lease until `docker stop`.
 
 When the switcher does not answer, nothing starts. A V100 server without one says so with `LB_GPU_LEASE=""`, and
 `LB_GPU_LEASE=PATH` names another socket; the Thor has none, there `run` only looks for the memory.

@@ -71,7 +71,7 @@ class Switcher:
     """The V100 server's model switcher: one answer per connection, a lease while it is open."""
 
     def __init__(self, path: Path, answers: list[str]):
-        self.held = 0
+        self.asked = self.held = 0
         self.given_back = threading.Event()
         self._server = socket.socket(socket.AF_UNIX)
         self._server.bind(str(path))
@@ -82,6 +82,7 @@ class Switcher:
     def _serve(self, answers: list[str]) -> None:
         for answer in answers:
             connection, _ = self._server.accept()
+            self.asked += 1
             with connection:
                 self.held += answer == "ok"
                 connection.sendall(f"{answer}\n".encode())
@@ -184,20 +185,58 @@ def test_a_card_without_room_is_given_back_and_the_holder_named(switcher, there)
     assert server.given_back.wait(5)
 
 
-def test_an_idle_model_gets_the_time_to_leave_the_card(switcher, there):
-    """Every lease starts the five minutes again after which the switcher takes Ollama's off."""
-    switcher("ok", "ok")
-    now, waited, cards = [0.0], [], iter([a_card(free_mib=600), a_card()])
+FULL = a_card(free_mib=600, users=[(7, "ollama", 31_000)])
+
+
+@pytest.mark.parametrize(
+    "looks",
+    [
+        [FULL, FULL, FULL, a_card()],
+        [FULL, FULL, a_card(free_mib=600, users=[(7, "ollama", 900), (9, "another", 30_000)])],
+        [FULL, FULL, CardError("lent to a virtual machine")],
+        [a_card(free_mib=600), a_card(free_mib=600)],
+    ],
+    ids=["it left", "it holds less", "the card is lent", "nobody is named"],
+)
+def test_while_all_stay_that_a_lease_did_not_move_no_other_is_taken(switcher, there, looks):
+    """Every lease starts the five idle minutes again after which the switcher takes Ollama's model
+    off the card. Two jobs that kept asking would hold it there as long as they wait."""
+    server = switcher("ok", "ok")
+    seen, asked, now = iter([*looks, a_card()]), [], [0.0]
+
+    def look() -> Card:
+        asked.append(server.asked)
+        card = next(seen)
+        if isinstance(card, CardError):
+            raise card
+        return card
 
     def sleep(seconds: float) -> None:
-        waited.append(seconds)
+        now[0] += seconds
+
+    with lease(
+        15_000, there, wait_s=600, card=look, say=quiet, sleep=sleep, clock=lambda: now[0]
+    ) as found:
+        assert found.free_mib == 20_000
+
+    assert asked == [1] * len(looks) + [2]
+
+
+def test_a_card_that_stays_full_is_given_up_in_time(switcher, there):
+    switcher("ok", "ok")
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
         now[0] += seconds
 
     clock = {"sleep": sleep, "clock": lambda: now[0]}
-    with lease(15_000, there, wait_s=600, card=lambda: next(cards), say=quiet, **clock):
-        pass
+    with (
+        pytest.raises(CardBusy, match=r"ollama \(31000 MiB\)"),
+        lease(15_000, there, wait_s=600, card=lambda: FULL, say=quiet, **clock),
+    ):
+        pytest.fail("it started without room")
 
-    assert len(waited) == 1 and waited[0] > 300
+    assert 570 < now[0] <= 600
 
 
 def test_a_machine_without_a_switcher_only_needs_the_room(monkeypatch):

@@ -3,8 +3,9 @@
 On the V100 server the card is shared: a switcher there loads and unloads the owner's language
 models and hands out leases on a socket. A lease is an open connection: it answers ``ok`` once
 no model is in use (an idle one is unloaded first) or ``busy <why>``, and ends when the connection
-closes, however the program ends. A machine without a switcher (the Thor) only has to have the
-memory; one whose switcher does not answer is busy.
+closes, however the program ends. It counts as a request of Ollama's, so it does not keep Ollama
+off: its models stay on the card, and it can load one beside the work. A machine without a switcher
+(the Thor) only has to have the memory; one whose switcher does not answer is busy.
 """
 
 from __future__ import annotations
@@ -20,8 +21,6 @@ from pathlib import Path
 #: The switcher waits up to five minutes for a model in use before it says busy.
 LEASE_TIMEOUT_S = 330.0
 RETRY_S = 30.0
-#: It takes Ollama's idle model off the card after five minutes; every lease starts them again.
-IDLE_S = 330.0
 
 
 class CardError(RuntimeError):
@@ -112,6 +111,15 @@ def _ask_switcher(path: str) -> socket.socket:
     return connection
 
 
+def _all_still_there(then: Card, card: Callable[[], Card]) -> bool:
+    """Whether every program that was on the card ``then`` still holds what it held."""
+    try:
+        now = {pid: mib for pid, _, mib in card().users}
+    except CardError:
+        return False  # lent to a virtual machine: they had to leave it
+    return bool(then.users) and all(now.get(pid, -1) >= mib for pid, _, mib in then.users)
+
+
 @contextlib.contextmanager
 def lease(
     needs_mib: int,
@@ -141,15 +149,16 @@ def lease(
                 f"on it: {found.who()}"
             )
         except CardBusy as exc:
-            pause = RETRY_S
             if held is not None:
                 held.close()
-                pause = IDLE_S
-            left = deadline - clock()
-            if left < RETRY_S:
+            if clock() + RETRY_S > deadline:
                 raise
             say(f"waiting for the card: {exc}")
-            sleep(min(pause, left))
+            sleep(RETRY_S)
+            # Who is on the card beside a lease does not leave it for the next one, and every lease
+            # starts the five idle minutes again after which the switcher takes Ollama's model off.
+            while held and clock() + RETRY_S <= deadline and _all_still_there(found, card):
+                sleep(RETRY_S)
     try:
         yield found
     finally:
