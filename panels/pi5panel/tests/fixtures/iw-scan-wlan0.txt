@@ -27,7 +27,7 @@ BSS 02:00:00:00:00:22(on wlan0)
 	beacon interval: 100 TUs
 	capability: ESS Privacy SpectrumMgmt (0x0111)
 	signal: -58.00 dBm
-	SSID: Dev-5G
+	SSID: Barn-5G
 	RSN:	 * Version: 1
 		 * Group cipher: CCMP
 		 * Pairwise ciphers: CCMP

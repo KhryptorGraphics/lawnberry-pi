@@ -334,7 +334,7 @@ class FakeRunner:
             )
         if verb == "list_networks":
             return ok(
-                "network id / ssid / bssid / flags\n0\tAcorn\tany\t[CURRENT]\n1\tDev-2.4\tany\t\n"
+                "network id / ssid / bssid / flags\n0\tAcorn\tany\t[CURRENT]\n1\tBarn-2.4\tany\t\n"
             )
         if verb in ("reassociate", "reconfigure", "select_network", "enable_network", "disconnect"):
             return ok("OK\n")

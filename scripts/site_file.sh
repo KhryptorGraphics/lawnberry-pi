@@ -8,9 +8,10 @@ SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
 # one in the middle. Not set: BUILT_IN. Set but not usable: a warning and BUILT_IN, or status 1
 # when none is given.
 site_address() {
-  local key="$1" line text value="" address=""
+  local key="$1" line text value="" address="" typo=""
   if [ -e "${SITE_FILE}" ] && { [ -d "${SITE_FILE}" ] || [ ! -r "${SITE_FILE}" ]; }; then
     echo "WARNING: cannot read ${SITE_FILE}: ${key} is the built-in value" >&2
+    typo=1
   fi
   while IFS= read -r line || [ -n "${line}" ]; do
     [[ "${line%$'\r'}" =~ ^[[:space:]]*"${key}"[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
@@ -19,6 +20,7 @@ site_address() {
       text="${BASH_REMATCH[1]}"
     elif [[ "${text}" == \"* ]]; then
       echo "WARNING: ${SITE_FILE}: a line of ${key} cannot be read: ignored" >&2
+      typo=1
       continue
     else
       [[ "${text}" != \#* ]] || text=""
@@ -35,10 +37,10 @@ site_address() {
   fi
   if [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
     echo "${address}"
-  elif [ -z "${value}" ]; then
+  elif [ -z "${value}${typo}" ]; then
     echo "${2:-}"
   else
-    echo "WARNING: ${SITE_FILE}: ${key} is not usable: ignored" >&2
+    [ -z "${value}" ] || echo "WARNING: ${SITE_FILE}: ${key} is not usable: ignored" >&2
     [ $# -gt 1 ] && echo "$2"
   fi
 }
