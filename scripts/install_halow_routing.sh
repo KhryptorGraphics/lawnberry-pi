@@ -19,7 +19,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="${REPO_ROOT}/systemd/halow-pi5/halow-routing.pi5"
 # HALOW_ROUTING_FILE: another target (tests), as for the halow-* scripts.
 TARGET="${HALOW_ROUTING_FILE:-/etc/default/halow-routing}"
-SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
+# shellcheck source=/dev/null
+. "${REPO_ROOT}/scripts/site_file.sh"
 
 if [ ! -f "${SOURCE}" ]; then
   echo "REFUSING: ${SOURCE} does not exist (run from a checkout of the repo)." >&2
@@ -37,18 +38,11 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-# PI_ACCESS_POINT="name,address,SSID": the address in the middle.
-access_point=$(sed -n 's/^[[:space:]]*PI_ACCESS_POINT[[:space:]]*=[[:space:]]*"\{0,1\}\([^"#]*\).*/\1/p' \
-  "${SITE_FILE}" 2>/dev/null | tail -n 1) || access_point=
-peer=
-if [ -n "${access_point//[[:space:]]/}" ]; then
-  peer=$(printf '%s\n' "${access_point}" |
-    awk -F, 'NF == 3 { gsub(/[[:space:]]/, "", $2); print $2 }')
-  if ! [[ "${peer}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
-    echo "REFUSING: PI_ACCESS_POINT in ${SITE_FILE} is not \"name,address,SSID\"." >&2
-    exit 1
-  fi
-fi
+# The first property's address must not stand in for a typo.
+peer="$(site_address PI_ACCESS_POINT)" || {
+  echo "REFUSING: PI_ACCESS_POINT in ${SITE_FILE} is not \"name,address,SSID\"." >&2
+  exit 1
+}
 
 install -m 0644 "${SOURCE}" "${TARGET}"
 [ -z "${peer}" ] || sed -i "s/^HALOW_PEER_ADDR=.*/HALOW_PEER_ADDR=${peer}/" "${TARGET}"

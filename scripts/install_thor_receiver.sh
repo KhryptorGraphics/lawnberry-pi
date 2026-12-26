@@ -20,20 +20,8 @@ VENV="${TARGET}/.venv"
 DEST=/home/kp/mower/incoming
 PORT=15454
 API_KEY=""
-SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
-
-# The address KEY in the site file, else $2.
-site_address() {
-  local line value="" pattern='^[^=]*=[[:space:]]*"?([A-Za-z0-9.:-]*)"?[[:space:]]*(#.*)?$'
-  line="$({ grep "^[[:space:]]*$1=" "${SITE_FILE}" 2>/dev/null || true; } | tail -n 1)"
-  line="${line%$'\r'}"
-  if [[ "${line}" =~ ${pattern} ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [ -n "${line}" ]; then
-    echo "WARNING: ${SITE_FILE}: the line of $1 is not an address: ignored" >&2
-  fi
-  echo "${value:-$2}"
-}
+# shellcheck source=/dev/null
+. "${REPO_ROOT}/scripts/site_file.sh"
 
 while [ $# -gt 0 ]; do
   case "$1" in

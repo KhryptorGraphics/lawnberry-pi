@@ -28,6 +28,9 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   stereo depth from the Thor behind a vision guard; a cut-line view from the Alta's NPU (advisory).
 - Radio and RTK: the link check also asks behind the access point and then reports `degraded`; a moved
   RTK base can take its position from the rover.
+- A second mower on another property (`docs/second-mower.md`): one file on each machine,
+  `/etc/lawnberry/site.env`, holds that property's addresses and names, and the dashboard calls the GPU
+  machine by its name there. Recordings, uploads and captured frames carry the mower's name.
 - Two kinds of GPU machine: every part that needs a graphics card installs on an NVIDIA Thor and on a
   server with a Tesla V100 (`python3 -m gpu_host`, `docs/gpu-machines.md`). The stereo detector there runs
   on the card, about seven times as fast as on the Thor's processors, and leaves it when somebody else needs it.
@@ -53,6 +56,13 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
 - The stereo guard gives no verdict until the mower's front edge is measured. A detector picture older
   than 0.5 s is refused.
 - The Pi's GNSS bridge answers the Pi only; its ports are no longer open to the network.
+- What is measured on a mower goes into files a deploy keeps: `config/limits.local.yaml` (size and
+  antenna), `config/stereo.local.yaml` and `config/thor_link.local.yaml` (camera mount; written by
+  `scripts/stereo_geometry.py`). A `limits.local.yaml` that holds anything else keeps the mower platform
+  off and says why. Values measured into the tracked files before must be moved there before the
+  deploy (`docs/runbooks/deploy.md`).
+- The RTK base finds its receiver by the USB chip's type; with two such chips plugged in it does not
+  start and says so. Its port is open to private addresses on the house network and the radio.
 - The hardware self-test opens no serial port and can run at any time.
 - Both camera calibrations (`scripts/stereo_calibrate.py`, `scripts/camera_calibrate.py`) refuse a
   sweep with too little tilt. They accepted focal lengths that were many times too long.

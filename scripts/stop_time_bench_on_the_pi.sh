@@ -12,12 +12,11 @@
 # The Pi is PI_ADDRESS of /etc/lawnberry/site.env (config/site.env.example), else 192.168.1.60.
 set -euo pipefail
 
-site_file="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
-pi_address=$(sed -n 's/^[[:space:]]*PI_ADDRESS[[:space:]]*=[[:space:]]*"\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p' \
-    "$site_file" 2>/dev/null | tail -n 1) || pi_address=
-PI="${PI:-kp@${pi_address:-192.168.1.60}}"
-PYTHON="${PI_PYTHON:-/apps/lawnberry-pi/.venv/bin/python}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=/dev/null
+. scripts/site_file.sh
+PI="${PI:-kp@$(site_address PI_ADDRESS 192.168.1.60)}"
+PYTHON="${PI_PYTHON:-/apps/lawnberry-pi/.venv/bin/python}"
 
 # shellcheck disable=SC2029  # the values are meant to be filled in here
 tar -cz --exclude=__pycache__ --exclude=secrets.json --exclude='*.local.yaml' \

@@ -119,6 +119,7 @@ def _checkout(tmp_path: Path) -> Path:
     for folder in ("scripts", "config"):
         (checkout / folder).mkdir(parents=True)
     shutil.copy(SCRIPT, checkout / "scripts")
+    shutil.copy(REPO / "scripts" / "site_file.sh", checkout / "scripts")
     shutil.copy(REPO / "config" / "stereo.yaml", checkout / "config")
     for package in ("thor", "gpu_host", "yard_perception"):
         (checkout / package).symlink_to(REPO / package)

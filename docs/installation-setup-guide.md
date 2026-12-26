@@ -124,7 +124,9 @@ self-signed one.
 ## Basic Configuration
 
 - `config/hardware.yaml`, `config/limits.yaml` and `config/tractor.yaml` are tracked in git: a
-  deploy overwrites local edits. `.env`, `config/secrets.json` and `config/tractor.local.yaml` stay.
+  deploy overwrites local edits. `.env`, `config/secrets.json` and the `config/*.local.yaml` files stay.
+- At another property than the first, start with [`second-mower.md`](second-mower.md): it gives the
+  order, and the one file (`/etc/lawnberry/site.env`) that holds this property's addresses and names.
 - The dashboard is on `http://<pi-ip>:3000`, the API on port 8081 with its reference at
   `http://<pi-ip>:8081/docs`. Login is off ([`authentication-config.md`](authentication-config.md)).
 - Check the backend: `curl http://localhost:8081/health`.

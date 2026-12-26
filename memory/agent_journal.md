@@ -2282,3 +2282,40 @@ whole card. The labelling is proven on that server's processors, with the Thor's
 
 **Not proven**: a training's speed and the labelling on that card, which the language models filled the whole
 night, and Isaac Sim 6.2 rendering there. Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).
+
+## 2026-12-26 - A second mower: one property's values out of the code
+
+Branch `feat/second-mower`, on top of `feat/two-sites-gpu-tracks`. The first property's addresses, access
+point names, its receiver's serial number and the word "Thor" were written into the backend, the dashboard,
+the panels, the installers and the RTK base. A mower at another property (R39) would have pinged, trusted
+or published to the first one's machines.
+
+**`/etc/lawnberry/site.env`**, one file per property, the same on every machine there. The backend reads it
+with `core/site.py`, the installers with `scripts/site_file.sh`; each panel and the HaLow watchdog, which
+take nothing from the backend, with a few lines of their own. `tests/unit/test_site_file.py` feeds all of
+them the same files and wants the same answer. Without the file or a usable line the first property's value
+applies, so nothing changes here with an update.
+
+**What is measured on one mower** goes into files a deploy keeps. `limits.local.yaml` takes only the seven
+measurements of size and antenna. Any other key, or a value that is none, keeps the tractor platform off
+with the reason on the dashboard: a second file must not be a way to loosen a limit.
+`stereo_geometry.py` writes the camera mount into `stereo.local.yaml` and `thor_link.local.yaml`; it used
+to write into tracked files that the next deploy replaced.
+
+**Joined data.** Two Pis make session names from the clock alone. The mower's name now goes into capture
+manifests, frame sessions and the upload's header, and the receiver files a named mower's uploads in a
+folder of their own.
+
+**The RTK base** was bound to one USB chip by its serial number, in the unit, the udev rule and the tool. It
+finds the one CP210x bridge now and refuses to guess between two.
+
+**Found on the way**
+- The Alta's HaLow address is a lease and has moved (`.93`, now `.94`); documents and altapanel named it as
+  fixed. The panel reads what `halow0` holds.
+- `install_halow_routing.sh` would have given another property the first one's access point.
+- `scripts/setup_pi_ssl_auth.sh` served an address nobody has. Deleted.
+- The house Wi-Fi's name stood in three captures. It is out of the tree; the git history still has it.
+
+**Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
+local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
+`docs/second-mower.md` has not been followed once.
