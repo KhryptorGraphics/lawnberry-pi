@@ -75,16 +75,22 @@ def test_the_check_refuses_a_sidecar_of_another_model_by_name(tmp_path):
 
 
 def _install(
-    tmp_path: Path, script: Path, *args: str, python_without_uv: str = ""
+    tmp_path: Path,
+    script: Path,
+    *args: str,
+    python_without_uv: str = "",
+    uv_status: int = 1,
+    real: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess, str]:
     """A whole install on a machine without a card, where every command that would change it is a
-    stand-in that only notes that it ran. ``python_without_uv``: there is no uv, and python3 says
-    it is this version."""
+    stand-in that only notes that it ran and fails (uv with ``uv_status``), but for the ``real``
+    ones. ``python_without_uv``: there is no uv, and python3 says it is this version."""
     bin_dir, touched = tmp_path / "bin", tmp_path / "touched"
     bin_dir.mkdir()
     changing = ["mkdir", "cp", "rm", "sudo"] + ([] if python_without_uv else ["uv"])
-    for name in changing:
-        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{touched}"\nexit 1\n')
+    for name in set(changing) - set(real):
+        status = uv_status if name == "uv" else 1
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{touched}"\nexit {status}\n')
     (bin_dir / "nvidia-smi").write_text("#!/bin/sh\necho 'No devices were found'\nexit 6\n")
     path = f"{bin_dir}:{os.environ['PATH']}"
     if python_without_uv:
@@ -104,6 +110,57 @@ def _install(
         env={"PATH": path, "LAWNBERRY_SITE_FILE": str(tmp_path / "site.env")},
     )
     return result, touched.read_text() if touched.exists() else ""
+
+
+def _checkout(tmp_path: Path) -> Path:
+    checkout = tmp_path / "checkout"
+    for folder in ("scripts", "config"):
+        (checkout / folder).mkdir(parents=True)
+    shutil.copy(SCRIPT, checkout / "scripts")
+    shutil.copy(REPO / "config" / "stereo.yaml", checkout / "config")
+    for package in ("thor", "gpu_host", "yard_perception"):
+        (checkout / package).symlink_to(REPO / package)
+    return checkout
+
+
+def _installer_into(tmp_path: Path, target: Path) -> Path:
+    """The installer of a checkout, with ``target`` for the folder it installs into."""
+    script = _checkout(tmp_path) / "scripts" / SCRIPT.name
+    text = script.read_text()
+    assert text.count("TARGET=/home/kp/mower/stereo_sense\n") == 1
+    script.write_text(text.replace("TARGET=/home/kp/mower/stereo_sense\n", f"TARGET={target}\n"))
+    return script
+
+
+def test_a_failed_download_leaves_the_installed_service_as_it_was(tmp_path):
+    target = tmp_path / "stereo_sense"
+    script = _installer_into(tmp_path, target)
+    (target / "stereo_sense").mkdir(parents=True)
+    (target / "config.yaml").write_text("semantic: {}\n")
+
+    result, touched = _install(tmp_path, script, "--track", "v100", real=("mkdir",))
+
+    assert result.returncode == 1
+    assert [line.split()[0] for line in touched.splitlines()] == ["uv"]  # no rm, no cp, no sudo
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_without_a_calibration_a_new_machine_gets_what_makes_one(tmp_path, installed):
+    """scripts/stereo_calibrate.py runs in the same environment, and there is no other."""
+    target = tmp_path / "stereo_sense"
+    script = _installer_into(tmp_path, target)
+    if installed:
+        target.mkdir()
+        (target / "config.yaml").write_text("semantic: {}\n")
+    args = ("--track", "v100", "--calibration", str(tmp_path / "none.yaml"))
+
+    result, touched = _install(tmp_path, script, *args, uv_status=0, real=("mkdir",))
+
+    assert result.returncode == 1
+    assert "none.yaml does not exist" in result.stderr
+    assert f"{target}/.venv/bin/python scripts/stereo_calibrate.py" in result.stderr
+    did = [" ".join(line.split()[:3]) for line in touched.splitlines()]
+    assert did == ([] if installed else ["uv venv --quiet", "uv pip sync"])
 
 
 @pytest.mark.parametrize(("version", "refused"), [("(3, 11, 9)", True), ("(3, 12, 3)", False)])
@@ -139,14 +196,8 @@ def test_an_unknown_track_and_another_machine_are_refused_before_anything(tmp_pa
     ],
 )
 def test_a_local_file_the_pi_would_not_take_is_refused_before_anything(tmp_path, local, why):
-    checkout = tmp_path / "checkout"
-    for folder in ("scripts", "config"):
-        (checkout / folder).mkdir(parents=True)
-    shutil.copy(SCRIPT, checkout / "scripts")
-    shutil.copy(REPO / "config" / "stereo.yaml", checkout / "config")
+    checkout = _checkout(tmp_path)
     (checkout / "config" / "stereo.local.yaml").write_text(local)
-    for package in ("thor", "gpu_host", "yard_perception"):
-        (checkout / package).symlink_to(REPO / package)
 
     result, touched = _install(tmp_path, checkout / "scripts" / SCRIPT.name, "--track", "thor")
 

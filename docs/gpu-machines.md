@@ -21,7 +21,9 @@ its card's compute capability, never by a card's index or name; any other machin
 
 ## The command
 
-From the repository root; it needs nothing but Python:
+From the repository root. A new machine needs its card's driver first (JetPack's, or `nvidia-driver-580`), and `uv`
+([how to install it](https://docs.astral.sh/uv/getting-started/installation/)) for every environment here; Isaac
+Sim on the V100 server also needs Docker with NVIDIA's container toolkit.
 
 ```bash
 python3 -m gpu_host                          # what this machine is, who uses the card, what runs here
@@ -78,6 +80,8 @@ The owner's language models have the first word on that card. A switcher there l
 out leases on `/run/strata-model-router/gpu.sock`. `gpu_host run` takes a lease and then becomes its command, which
 keeps it: an idle model is unloaded, a model in use is waited for, and the card is given back when the command ends,
 however it ends. While the lease is held, a language model's request waits up to five minutes and is then refused.
+One exception: Isaac Sim's container belongs to Docker. If its `docker run` is killed with `kill -9`, the container goes
+on without the lease until `docker stop`.
 
 When the switcher does not answer, nothing starts. A V100 server without one says so with `LB_GPU_LEASE=""`, and
 `LB_GPU_LEASE=PATH` names another socket; the Thor has none, there `run` only looks for the memory.

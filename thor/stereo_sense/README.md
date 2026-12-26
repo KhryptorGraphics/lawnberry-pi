@@ -26,13 +26,17 @@ The Alta reads the Pi's stream and posts the results over the direct cable
 ```
 
 It asks `python3 -m gpu_host track` which machine this is (`--track thor|v100` names it instead),
-creates `/home/kp/mower/stereo_sense`, copies this package, `yard_perception/`, `gpu_host/` and the
-calibration, builds the venv with the track's locked list
+creates `/home/kp/mower/stereo_sense`, builds the venv with the track's locked list
 (`gpu_host/requirements/stereo-<track>.txt`, with `uv pip sync`, or pip and a Python 3.12
-`python3` without uv), installs the detector, writes `config.yaml`, runs the detector once where
-it will run (saying where and how long) and (re)starts `thor-stereo-sense`. The lists differ in
-ONNX Runtime: 1.32.0 on the Thor, and on the V100 server 1.26.0, the last built for CUDA 12, with
-cuDNN 9.10 (later ones hold no code for its Volta card).
+`python3` without uv), copies this package, `yard_perception/`, `gpu_host/` and the calibration,
+installs the detector, writes `config.yaml`, runs the detector once where it will run (saying where
+and how long) and (re)starts `thor-stereo-sense`. A download that fails stops it before an
+installed service's files change. The lists differ in ONNX Runtime: 1.32.0 on the Thor, and on the
+V100 server 1.26.0, the last built for CUDA 12, with cuDNN 9.10 (later ones hold no code for its
+Volta card).
+
+Without a calibration nothing is installed. A new machine gets the venv, which
+`scripts/stereo_calibrate.py` needs too, and the command that makes a calibration.
 
 `--tag T` is `models/yolo26s_T/weights/best.onnx` in the machine's data folder
 (`python3 -m gpu_host data`). The sidecar is `--sidecar FILE`, else

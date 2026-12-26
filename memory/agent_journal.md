@@ -2243,6 +2243,12 @@ keeps its own.
 - The Isaac launchers named one machine's card and paths. They start on both now, in the container as the
   calling user, so no `sudo chown` is needed.
 - A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
+- The dataset receiver's installer made its environment with `python3 -m venv`, for which the V100 server lacks a
+  package. It uses uv now, like the stereo installer; both also find it in `~/.local/bin`, which a shell over ssh
+  does not search.
+- The stereo installer replaced the service's files before it had the packages, and the calibration needs an
+  environment that only a finished install made. It gets the packages first now, and without a calibration a new
+  machine gets just that environment.
 
 **Proven on the V100 server's card**: the install with its small training, and the detector beside a language
 model that kept the card fully busy: 97 ms a picture (190 ms on 12 processor threads), 500 MiB, the same boxes

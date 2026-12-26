@@ -5,12 +5,13 @@
 #   ./scripts/install_thor_stereo.sh [--calibration FILE] [--relay HOST] [--track thor|v100]
 #       [--no-semantic] [--model FILE.onnx | --tag TAG] [--sidecar FILE.json] [--check-model]
 #
-# Creates /home/kp/mower/stereo_sense, copies the package and the calibration, builds the venv with
-# the track's locked packages (gpu_host/requirements/stereo-TRACK.txt; uv when it is there, else
-# pip with python3, which must be 3.12), installs the detector, writes config.yaml, installs the
-# unit, runs the detector once where it will run (the card when it has room, else the processors)
-# and (re)starts the unit. The track is this machine's (python3 -m gpu_host track); --track names
-# it instead.
+# Creates /home/kp/mower/stereo_sense, builds the venv with the track's locked packages
+# (gpu_host/requirements/stereo-TRACK.txt; uv when it is there, else pip with python3, which must be
+# 3.12), copies the package and the calibration, installs the detector, writes config.yaml, installs
+# the unit, runs the detector once where it will run (the card when it has room, else the
+# processors) and (re)starts the unit. A download that fails or a model that is refused stops it
+# before an installed service's files change. The track is this machine's (python3 -m gpu_host
+# track); --track names it instead.
 #
 # config.yaml is config/stereo.yaml with this mower's measured mount from config/stereo.local.yaml
 # over it when that file exists (it may hold only mount:), the paths here, the relay's address and
@@ -26,7 +27,8 @@
 # needs no graphics card and installs nothing.
 #
 # The calibration must exist: without it the service refuses to start, because depth from an
-# uncalibrated pair is not depth. Run scripts/stereo_calibrate.py first.
+# uncalibrated pair is not depth. On a new machine run this once without one: it builds the venv,
+# which scripts/stereo_calibrate.py needs too, and stops with the command that makes one.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -115,6 +117,9 @@ fi
 
 SCRATCH=""
 trap '[ -z "${SCRATCH}" ] || rm -rf "${SCRATCH}"' EXIT
+scratch() {
+  [ -n "${SCRATCH}" ] || SCRATCH="$(mktemp -d)"
+}
 
 # Check MODEL with its sidecar (python $1, the package on PYTHONPATH $2); a sidecar is written
 # into ${SCRATCH} by the repository's exporter when the model has none. Sets SIDECAR.
@@ -122,7 +127,7 @@ check_model() {
   if [ -z "${SIDECAR}" ]; then
     SIDECAR="${MODEL%.onnx}.json"
     if [ ! -f "${SIDECAR}" ]; then
-      SCRATCH="$(mktemp -d)"
+      scratch
       SIDECAR="${SCRATCH}/${TAG}.json"
       echo "==> No sidecar beside ${MODEL}: writing one with workshop/export_detector.py"
       (cd "${REPO_ROOT}" && "$1" -m workshop.export_detector spec \
@@ -157,7 +162,9 @@ case "${TRACK}" in
   thor) THREADS=4 ;;
   v100) THREADS=12 ;;
 esac
-if ! command -v uv >/dev/null &&
+# Also where uv's own installer puts it: a shell over ssh often lacks that folder.
+UV="$(command -v uv || command -v "${HOME:-}/.local/bin/uv" || true)"
+if [ -z "${UV}" ] &&
   ! python3 -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 12))'; then
   refuse "without uv, python3 must be Python 3.12, which the package lists are locked for"
 fi
@@ -176,37 +183,36 @@ except ConfigError as exc:
 PY
 fi
 
+REQUIREMENTS="${REPO_ROOT}/gpu_host/requirements/stereo-${TRACK}.txt"
+install_packages() {
+  echo "==> Installing the ${TRACK} track's packages into ${VENV}"
+  mkdir -p "${TARGET}"
+  if [ -n "${UV}" ]; then
+    [ -x "${VENV}/bin/python" ] || "${UV}" venv --quiet --python 3.12 "${VENV}"
+    "${UV}" pip sync --quiet --python "${VENV}/bin/python" "${REQUIREMENTS}"
+    return
+  fi
+  python3 -m venv "${VENV}"
+  "${VENV}/bin/python" -m pip install --quiet --upgrade pip
+  scratch
+  "${VENV}/bin/python" -m pip download --quiet --dest "${SCRATCH}/wheels" -r "${REQUIREMENTS}"
+  # The processor-only ONNX Runtime installs the same module as the card's: it goes first.
+  "${VENV}/bin/python" -m pip uninstall --quiet -y onnxruntime ai-edge-litert
+  "${VENV}/bin/python" -m pip install --quiet --no-index --find-links "${SCRATCH}/wheels" \
+    -r "${REQUIREMENTS}"
+}
+
 if [ ! -f "${CALIBRATION}" ]; then
-  echo "REFUSING: ${CALIBRATION} does not exist." >&2
-  echo "Run scripts/stereo_calibrate.py with the chessboard first; depth needs a calibration." >&2
+  # A new machine has no other environment to make one in.
+  [ -f "${TARGET}/config.yaml" ] || install_packages
+  echo "REFUSING: ${CALIBRATION} does not exist; depth needs a calibration." >&2
+  echo "Make one with the chessboard before the camera, then run this again:" >&2
+  echo "  ${VENV}/bin/python scripts/stereo_calibrate.py \\" >&2
+  echo "    --stream-url http://${RELAY_HOST}:8090/stereo.mjpeg --out config/stereo_calibration.yaml" >&2
   exit 1
 fi
 
-echo "==> Preparing ${TARGET}"
-mkdir -p "${TARGET}/models"
-# Names and sidecar, shared with the Alta; the card and its tracks, shared with the whole project
-# (the unit puts this folder on PYTHONPATH).
-for package in stereo_sense yard_perception gpu_host; do
-  source="${REPO_ROOT}/${package}"
-  [ "${package}" != stereo_sense ] || source="${REPO_ROOT}/thor/stereo_sense"
-  rm -rf "${TARGET:?}/${package}"
-  cp -R "${source}" "${TARGET}/${package}"
-  find "${TARGET}/${package}" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
-done
-cp "${CALIBRATION}" "${TARGET}/stereo_calibration.yaml"
-
-REQUIREMENTS="${REPO_ROOT}/gpu_host/requirements/stereo-${TRACK}.txt"
-echo "==> Installing the ${TRACK} track's packages into ${VENV}"
-if command -v uv >/dev/null; then
-  [ -x "${VENV}/bin/python" ] || uv venv --quiet --python 3.12 "${VENV}"
-  uv pip sync --quiet --python "${VENV}/bin/python" "${REQUIREMENTS}"
-else
-  python3 -m venv "${VENV}"
-  "${VENV}/bin/python" -m pip install --quiet --upgrade pip
-  # The processor-only ONNX Runtime installs the same module as the card's: it goes first.
-  "${VENV}/bin/python" -m pip uninstall --quiet -y onnxruntime ai-edge-litert
-  "${VENV}/bin/python" -m pip install --quiet -r "${REQUIREMENTS}"
-fi
+install_packages
 
 if [ "${SEMANTIC}" = true ] && [ -z "${MODEL}" ]; then
   previous="$("${VENV}/bin/python" - "${TARGET}/config.yaml" <<'PY'
@@ -228,15 +234,30 @@ PY
   fi
 fi
 
-MODEL_PATH=""
 if [ "${SEMANTIC}" = true ] && [ -n "${MODEL}" ]; then
-  check_model "${VENV}/bin/python" "${TARGET}"
-  MODEL_PATH="${TARGET}/models/${TAG}.onnx"
-  [ "${MODEL}" -ef "${MODEL_PATH}" ] || cp "${MODEL}" "${MODEL_PATH}"
-  [ "${SIDECAR}" -ef "${TARGET}/models/${TAG}.json" ] || cp "${SIDECAR}" "${TARGET}/models/${TAG}.json"
+  check_model "${VENV}/bin/python" "${REPO_ROOT}/thor:${REPO_ROOT}"
 elif [ "${SEMANTIC}" = true ]; then
   echo "WARNING: no --model or --tag and no detector installed: semantic detections will be off" >&2
   SEMANTIC=false
+fi
+
+echo "==> Preparing ${TARGET}"
+mkdir -p "${TARGET}/models"
+# Names and sidecar, shared with the Alta; the card and its tracks, shared with the whole project
+# (the unit puts this folder on PYTHONPATH).
+for package in stereo_sense yard_perception gpu_host; do
+  source="${REPO_ROOT}/${package}"
+  [ "${package}" != stereo_sense ] || source="${REPO_ROOT}/thor/stereo_sense"
+  rm -rf "${TARGET:?}/${package}"
+  cp -R "${source}" "${TARGET}/${package}"
+  find "${TARGET}/${package}" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
+done
+cp "${CALIBRATION}" "${TARGET}/stereo_calibration.yaml"
+MODEL_PATH=""
+if [ "${SEMANTIC}" = true ]; then
+  MODEL_PATH="${TARGET}/models/${TAG}.onnx"
+  [ "${MODEL}" -ef "${MODEL_PATH}" ] || cp "${MODEL}" "${MODEL_PATH}"
+  [ "${SIDECAR}" -ef "${TARGET}/models/${TAG}.json" ] || cp "${SIDECAR}" "${TARGET}/models/${TAG}.json"
 fi
 
 echo "==> Writing ${TARGET}/config.yaml (from ${REPO_ROOT}/config/stereo.yaml)"

@@ -69,9 +69,17 @@ EOF
 fi
 
 echo "==> Creating the venv at ${VENV}"
-python3 -m venv "${VENV}"
-"${VENV}/bin/python" -m pip install --quiet --upgrade pip
-"${VENV}/bin/python" -m pip install --quiet pyyaml lz4
+# uv where it is there: Ubuntu's python3 makes no venv without the python3-venv package. Also where
+# uv's own installer puts it: a shell over ssh often lacks that folder.
+UV="$(command -v uv || command -v "${HOME:-}/.local/bin/uv" || true)"
+if [ -n "${UV}" ]; then
+  [ -x "${VENV}/bin/python" ] || "${UV}" venv --quiet --python 3.12 "${VENV}"
+  "${UV}" pip install --quiet --python "${VENV}/bin/python" pyyaml lz4
+else
+  python3 -m venv "${VENV}"
+  "${VENV}/bin/python" -m pip install --quiet --upgrade pip
+  "${VENV}/bin/python" -m pip install --quiet pyyaml lz4
+fi
 
 echo "==> Installing /etc/systemd/system/thor-dataset-receiver.service"
 sudo install -m 0644 "${REPO_ROOT}/systemd/thor-dataset-receiver.service" \
