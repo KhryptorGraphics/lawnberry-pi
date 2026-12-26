@@ -107,7 +107,7 @@ tried it there.
 The suite is part of CI, run from the repository root:
 
 ```bash
-python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 166 tests
+python3 -m unittest discover -s panels/netpanel/tests -t panels/netpanel     # 167 tests
 ```
 
 In `panels/netpanel/tests/`, `fakes.py` substitutes every external program and the backend,
