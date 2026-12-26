@@ -144,7 +144,7 @@ set by hand:
    W=$(cd /sys/class/net && echo wlx*)
    printf '[Match]\nName=%s\n[Network]\nDHCP=ipv4\n[DHCPv4]\nRouteMetric=600\n[Link]\nRequiredForOnline=no\n' "$W" |
      sudo tee "/etc/systemd/network/25-wifi-$W.network"
-   wpa_passphrase "NAME OF THE HOUSE WI-FI" | grep -v '#' |     # waits for you to type the passphrase
+   wpa_passphrase "NAME OF THE HOUSE WI-FI" | grep -v '^\s*#' |     # waits for you to type the passphrase
      sudo install -m 0600 /dev/stdin "/etc/wpa_supplicant/wpa_supplicant-$W.conf"
    sudo systemctl enable --now "wpa_supplicant@$W" && sudo networkctl reload
    ```
