@@ -1,8 +1,8 @@
 """Pretrain the cut-line segmenter on public proxies, scored on held-out recordings.
 
-Run from the repo root in an env with torch (on the Thor: thor-yardenv)::
+Run from the repo root in the ``training`` environment (``docs/gpu-machines.md``)::
 
-    python -m workshop.train_cutline prepare --data /home/kp/lawnberry-data --cache CACHE
+    python -m workshop.train_cutline prepare --cache CACHE    # from ``python3 -m gpu_host data``
     python -m workshop.train_cutline train --cache CACHE --arch wide --out RUN [--device cpu]
     python -m workshop.export_cutline --checkpoint RUN/best.pt --calib-npy RUN/calib.npy \
         --out RUN/export
@@ -46,6 +46,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
+
+from gpu_host.tracks import data_dir
 
 from .cutline_data import CUT, GRASS, IGNORE, NOT_GRASS, UNCUT, cell_targets, npu_pixels, read_jsonl
 
@@ -525,9 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare", help="cache every source as the Alta's input (once)")
-    p.add_argument(
-        "--data", default=os.environ.get("LAWNBERRY_DATA", str(Path.home() / "lawnberry-data"))
-    )
+    p.add_argument("--data", default=os.environ.get("LAWNBERRY_DATA", str(data_dir())))
     p.add_argument("--cache", required=True)
     p.add_argument("--workers", type=int, default=4)
     t = sub.add_parser("train", help="train one network and score it every epoch")

@@ -3,8 +3,8 @@
 A fifth of the ground source's training frames are lawn only, so a ground batch can hold no
 cut/uncut/not-grass cell; cross-entropy over no cell is 0/0, and one NaN step poisons every weight
 for the rest of a run. ``--init`` continues a finished run; a checkpoint of another network must
-stop it before it reads or writes anything. Needs torch (on the Thor: thor-yardenv); skipped
-where it is missing.
+stop it before it reads or writes anything. Needs torch (``docs/gpu-machines.md``); skipped where
+it is missing.
 """
 
 from __future__ import annotations

@@ -59,8 +59,8 @@ Every op is one the Alta's NPU runs, read from the Alta's Mesa (`mesa-teflon-del
 
 ## Training
 
-`workshop/train_cutline.py` (on the Thor, `thor-yardenv`, on the CPU at nice 19 while the GPU is
-busy with other training):
+`workshop/train_cutline.py`, in the `training` environment of either GPU machine
+([`gpu-machines.md`](gpu-machines.md)); on the CPU at nice 19 while the card is busy with other training:
 
 ```bash
 python -m workshop.train_cutline prepare --cache ~/lawnberry-data/research/cutline/cache

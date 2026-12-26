@@ -1,26 +1,27 @@
 """Merge curated Objaverse USD assets into the SDG asset config (W4).
 
     python -m workshop.build_assets_json \
-        --manifest ~/nvme2/lawnberrypiserver/data/assets/objaverse/manifest.json
+        --manifest "$(python3 -m gpu_host data)/assets/objaverse/manifest.json"
 
 Reads ``workshop/sdg_assets.json`` and the Objaverse ``manifest.json`` written by
 ``workshop.objaverse_select``, appends every converted entry's ``usd/<uid>.usd`` under
 its class (sorted by uid, so the output is deterministic), and writes
 ``workshop/sdg_assets.generated.json`` for ``isaac_sdg.py --assets``.
 
-Paths are written as the Isaac container sees them: the launchers mount the host data
-root (``--data-root``, default ``~/nvme2/lawnberrypiserver/data``) at ``/data``, so a
-host path under it is rewritten to ``/data/...``. A manifest read from ``/data/...``
-inside the container is already in that form. The output is machine-path dependent
-and is not committed.
+Paths are written as programs in Isaac Sim name them: the data folder (``--data-root``, by
+default the launchers' own: ``LB_DATA``, else ``python3 -m gpu_host data``) is ``/data`` there,
+so a path under it becomes ``/data/...``. A manifest read from ``/data/...`` inside the
+container is already in that form. The output lists what this machine has and is not committed.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
+from gpu_host.tracks import data_dir
 from workshop.classes import NAMES
 
 CONTAINER_DATA = Path("/data")
@@ -60,9 +61,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", type=Path, default=HERE / "sdg_assets.json")
     ap.add_argument("--manifest", type=Path, required=True)
-    ap.add_argument(
-        "--data-root", type=Path, default=Path("~/nvme2/lawnberrypiserver/data").expanduser()
-    )
+    ap.add_argument("--data-root", type=Path, default=Path(os.getenv("LB_DATA") or data_dir()))
     ap.add_argument("--out", type=Path, default=HERE / "sdg_assets.generated.json")
     a = ap.parse_args()
     manifest_path = a.manifest.expanduser().resolve()

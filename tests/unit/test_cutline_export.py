@@ -1,6 +1,6 @@
 """The cut-line exporter keeps the graph on the Alta's NPU, and its check is not vacuous.
 
-Needs torch and TensorFlow (on the Thor: thor-yardenv); skipped where either is missing.
+Needs torch and TensorFlow (``docs/gpu-machines.md``); skipped where either is missing.
 """
 
 from __future__ import annotations

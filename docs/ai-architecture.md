@@ -226,13 +226,14 @@ config. If no model is present, inference stays disabled and the service logs
 `ai.no_model_at_path` at WARNING — a missing model is not an error, but it is
 never silent.
 
-### Ground-type model (Thor, not on the mower)
+### Ground-type model (GPU machine, not on the mower)
 
 `ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). It is
 not trained yet: `thor-ground-v1.service` on the Thor waits for the yard detector to free the GPU.
 When its training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to
 ONNX (scores per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on
 held-out pictures; the report will be `~/lawnberry-data/experiments/ground_v1/result/REPORT.md`.
+`workshop/train_ground.py` is the same training for either GPU machine (`docs/gpu-machines.md`).
 Nothing steers or stops by the mask, and it is not compiled for the Hailo.
 
 ### Confidence limits per class

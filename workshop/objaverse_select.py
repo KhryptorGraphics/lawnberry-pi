@@ -2,13 +2,13 @@
 
 Two steps, so human review is recorded and the asset set is reproducible:
 
-    # Workshop host, data root LB=~/nvme2/lawnberrypiserver (containers see $LB/data as /data).
+    D=$(python3 -m gpu_host data)    # the data folder on either GPU machine; Isaac sees it as /data
     # 1. review: rank candidates, write candidates.json + contact_<class>.jpg sheets
-    python -m workshop.objaverse_select --cache $LB/cache/objaverse \
-        --out $LB/data/assets/objaverse --per-class 24
+    python -m workshop.objaverse_select --cache "$D/../cache/objaverse" \
+        --out "$D/assets/objaverse" --per-class 24
     # 2. after reviewing the sheets, list accepted uids in workshop/objaverse_curation.json
-    python -m workshop.objaverse_select --cache $LB/cache/objaverse \
-        --out $LB/data/assets/objaverse --curation workshop/objaverse_curation.json
+    python -m workshop.objaverse_select --cache "$D/../cache/objaverse" \
+        --out "$D/assets/objaverse" --curation workshop/objaverse_curation.json
 
 Source: Hugging Face ``allenai/objaverse`` (ODC-By collection; per-object licences
 in ``metadata/*.json.gz``). Only CC0 and CC-BY objects are taken: no NC, ND or

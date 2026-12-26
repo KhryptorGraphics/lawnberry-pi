@@ -1,4 +1,4 @@
-<!-- Updated: 2026-12-24 | Generated: 2026-10-06 | Files scanned: pyproject.toml, frontend/package.json, systemd/, workshop/requirements.txt | Token estimate: ~600 -->
+<!-- Updated: 2026-12-24 | Generated: 2026-10-06 | Files scanned: pyproject.toml, frontend/package.json, systemd/, gpu_host/requirements/ | Token estimate: ~600 -->
 # Dependencies
 
 ## Backend Python (pyproject.toml, Python >=3.11,<3.13; the Pi runs 3.12)
@@ -126,9 +126,10 @@ driver as a last step. What follows was measured with the Heltec HT-HC01P card i
 - **The radio's MAC is random per boot,** so its HaLow address changes every time. Always read it at runtime (`ip -4 -o addr show wlan0`); never hard-code it.
 
 
-## Offline toolchain (workshop x86 and Thor; docs/autonomy-toolchain-matrix.md is the source of truth)
-- **Isaac Sim:** nvcr.io/nvidia/isaac-sim:6.0.0 on the RTX 3080 Ti (scripts/isaacsim-headless.sh, isaacsim-rdp.sh).
-- **Python env** (`$LB/env`): torch 2.7.1+cu126, transformers 4.57.1 (pinned), and ultralytics for YOLO26 training.
+## GPU machines (Thor and V100 server; docs/gpu-machines.md)
+- **Training set** (`gpu_host/requirements/training-{thor,v100}.txt`): PyTorch 2.14.1 (CUDA 13.0 / 12.6), Ultralytics 8.4.232, transformers 4.57.1 (pinned), TensorFlow for the TFLite exports.
+- **Live detector** (`stereo-{thor,v100}.txt`): `onnxruntime-gpu` 1.32.0 / 1.26.0 with its CUDA and cuDNN libraries.
+- **Isaac Sim 6.2.0:** NVIDIA's container on the V100 server, its Python packages on the Thor (scripts/isaacsim-headless.sh).
 - **Auto-labelling:** MM Grounding DINO (workshop/autolabel.py).
 - **Hailo:** Dataflow Compiler 3.34.0 (needs a Hailo login) and model zoo v2.19.1.
 - **3D assets:** Objaverse CC-BY assets (workshop/objaverse_*.py).

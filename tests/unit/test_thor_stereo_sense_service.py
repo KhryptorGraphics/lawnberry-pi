@@ -6,8 +6,9 @@ Behaviours the Pi depends on are pinned here:
   merely one valid cell;
 * ``model`` names the file the detector actually loaded, so the Pi's detector card cannot
   claim a model this host is not running;
-* the detector never holds up the depth, and unless it is ``live`` it says why instead of
-  reporting that it saw nothing;
+* the detector never holds up the depth, not while its card session loads either, and unless it
+  is ``live`` it says why instead of reporting that it saw nothing;
+* a live detector that had to leave the card says why, and an idle one gives the card back;
 * a frame that arrives too late to be worth a result is dropped before the depth work, so the
   HaLow budget is not spent posting a result the Pi will refuse.
 
@@ -17,6 +18,7 @@ calibration file, which most of these tests are not about.
 
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 import sys
@@ -31,9 +33,12 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("cv2")
 
 from backend.src.models.thor_stereo import ThorStereoResult  # noqa: E402
+from gpu_host.card import CardError  # noqa: E402
+from tests.unit._onnx_fake import FreeMemory, card_runtime, onnxruntime, write_model  # noqa: E402
+from thor.stereo_sense import detector as detector_module  # noqa: E402
 from thor.stereo_sense import service as sense_module  # noqa: E402
 from thor.stereo_sense.config import Mount, SemanticSettings, ServiceConfig  # noqa: E402
-from thor.stereo_sense.detector import Detection  # noqa: E402
+from thor.stereo_sense.detector import Detection, OnnxDetector  # noqa: E402
 from thor.stereo_sense.service import (  # noqa: E402
     MAX_FRAME_LATENESS_MS,
     MAX_LATE_STREAK,
@@ -80,7 +85,7 @@ def make_sense(grid, *, feed=_QUIET):
             result_url="http://relay/detections",
             result_timeout_s=1.0,
         ),
-        semantic=SimpleNamespace(model_path="/home/kp/mower/stereo_sense/models/yard.tflite"),
+        semantic=SimpleNamespace(model_path="/home/kp/mower/stereo_sense/models/yard.onnx"),
         mount=Mount(height_m=1.5, pitch_down_deg=25.0, front_edge_m=2.1),
         obstacles=object(),
     )
@@ -126,7 +131,7 @@ def test_two_valid_cells_are_usable_depth_in_a_tiny_grid():
 
 def test_the_model_is_the_file_that_was_loaded():
     grid = np.zeros((24, 32), dtype=np.float32)
-    assert make_sense(grid).process("f1", 1000, b"")["model"] == "yard.tflite"
+    assert make_sense(grid).process("f1", 1000, b"")["model"] == "yard.onnx"
 
 
 def test_without_a_detector_the_result_says_off_and_why():
@@ -149,6 +154,9 @@ def test_a_reason_longer_than_the_pi_takes_is_cut_and_the_result_accepted():
 class StoppableDetector:
     """One box per picture, only once the test lets it go; remembers what it was given."""
 
+    note = None
+    on_card = False
+
     def __init__(self):
         self.go = threading.Event()
         self.seen = []
@@ -158,7 +166,7 @@ class StoppableDetector:
         self.go.wait(5.0)
         self.seen.append(image)
         if self.fail:
-            raise RuntimeError(self.fail)
+            raise self.fail
         return [Detection(0, 0.9, (0.4, 0.4, 0.6, 0.9))]
 
     def label(self, class_id):
@@ -226,9 +234,17 @@ def test_old_detections_are_stale_not_reported(stoppable):
     assert "old (limit 0.05 s)" in result["detector"]["reason"]
 
 
-def test_a_detector_that_fails_is_down_and_says_why(stoppable):
+@pytest.mark.parametrize(
+    ("fail", "reason"),
+    [
+        (RuntimeError("bad tensor"), "the detector failed: bad tensor"),
+        # semantic.device "gpu" without its card: the card's reason, as it is.
+        (CardError("no card: the card is out of memory"), "no card: the card is out of memory"),
+    ],
+)
+def test_a_detector_that_fails_is_down_and_says_why(stoppable, fail, reason):
     detector, feed = stoppable
-    detector.fail = "bad tensor"
+    detector.fail = fail
     detector.go.set()
     sense = make_sense(np.zeros((24, 32), dtype=np.float32), feed=feed)
     sense.process("f1", 1000, b"")
@@ -237,7 +253,88 @@ def test_a_detector_that_fails_is_down_and_says_why(stoppable):
     result = sense.process("f2", 1200, b"")
 
     assert result["detections"] == []
-    assert result["detector"] == {"state": "down", "reason": "the detector failed: bad tensor"}
+    assert result["detector"] == {"state": "down", "reason": reason}
+
+
+def test_a_live_detector_off_the_card_says_why(stoppable):
+    detector, feed = stoppable
+    detector.note = "on the processor: 552 MiB of the card are free, 1500 needed"
+    detector.go.set()
+    sense = make_sense(np.full((24, 32), 2000.0, dtype=np.float32), feed=feed)
+    sense.process("f1", 1000, b"")
+    _until(lambda: feed._done is not None)
+
+    result = sense.process("f2", 1200, b"")
+
+    assert result["detector"] == {"state": "live", "reason": detector.note}
+    assert result["detections"]
+    assert ThorStereoResult.model_validate_json(json.dumps(result)).detector.state == "live"
+
+
+class CardHolder:
+    """A detector that takes the card with its first picture and gives it back on release."""
+
+    note = None
+
+    def __init__(self):
+        self.on_card = False
+        self.taken = 0
+        self.released = threading.Event()
+
+    def boxes(self, image):
+        if not self.on_card:
+            self.taken += 1
+            self.on_card = True
+        return []
+
+    def release(self):
+        self.on_card = False
+        self.released.set()
+
+
+def test_without_pictures_the_card_is_given_back_and_taken_again():
+    detector = CardHolder()
+    feed = DetectorFeed(detector, rate_hz=30.0, max_age_s=5.0, idle_release_s=0.01)
+    try:
+        feed.offer("p1")
+        assert detector.released.wait(5.0)
+        feed.offer("p2")
+        _until(lambda: detector.taken == 2)
+    finally:
+        feed.close()
+
+
+def test_the_depth_is_not_delayed_while_the_card_loads(tmp_path, monkeypatch):
+    """A card session takes seconds to load: it loads in a process of its own."""
+    names = ["person", "pet"]
+    ort = onnxruntime([], names=names)
+    monkeypatch.setattr(detector_module, "load_onnxruntime", lambda: ort)
+    gate, pid_file = tmp_path / "loaded", tmp_path / "pid"
+    runtime = functools.partial(card_runtime, [], gate=str(gate), pid_file=str(pid_file))
+    memory = FreeMemory(30_000)
+    detector = OnnxDetector(
+        write_model(tmp_path, names),
+        card=memory,
+        card_session=functools.partial(detector_module.CardSession, runtime=runtime),
+        own_free=memory.own,
+    )
+    feed = DetectorFeed(detector, rate_hz=30.0, max_age_s=5.0)
+    sense = make_sense(np.full((24, 32), 2000.0, dtype=np.float32), feed=feed)
+    try:
+        sense.process("f1", 1000, b"")
+        _until(pid_file.exists, timeout=60.0)  # the card's process is loading
+
+        result = sense.process("f2", 1200, b"")
+
+        assert result["depth_valid"] is True
+        assert result["detector"] == {"state": "down", "reason": "no picture detected yet"}
+        gate.touch()
+        _until(lambda: feed._done is not None, timeout=60.0)
+        assert sense.process("f3", 1400, b"")["detector"] == {"state": "live", "reason": None}
+    finally:
+        gate.touch()
+        feed.close()
+        detector.release()
 
 
 def test_a_slow_detector_skips_to_the_newest_picture():
@@ -263,6 +360,9 @@ import time
 from thor.stereo_sense.service import DetectorFeed
 
 class Slow:
+    note = None
+    on_card = False
+
     def boxes(self, image):
         time.sleep(0.5)
         open({str(marker)!r}, "w").close()

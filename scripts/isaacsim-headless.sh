@@ -1,66 +1,58 @@
 #!/usr/bin/env bash
-# Run an Isaac Sim Python script headless in the NGC container (W3/W4 jobs).
-# Host: the x86 workshop. Run from the repo mirror ($LB/repo); it is mounted at /workspace.
-# $LB = ~/nvme2/lawnberrypiserver is the single data root; $LB/data is mounted at /data, so
-# every artifact (assets, SDG output, models) is read and written under /data in the container.
+# Run an Isaac Sim Python script without a window, on either GPU machine, from the repository root:
 #
-#   scripts/isaacsim-headless.sh workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
+#   python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+#     workshop/isaac_sdg.py --assets workshop/sdg_assets.json --out /data/sdg/v1
 #
-# ISAACSIM_GPU    nvidia-smi index (default 1 = RTX 3080 Ti on utrainn; V100 is 2, P100 0)
-# ISAACSIM_IMAGE  default nvcr.io/nvidia/isaac-sim:6.0.0 (needs `docker login nvcr.io` once)
-# ISAACSIM_CACHE  shader/asset caches, owned by the container user
-#                 (default ~/nvme2/lawnberrypiserver/cache/isaacsim)
-# LB_DATA         host data dir mounted at /data (default ~/nvme2/lawnberrypiserver/data)
-# ISAACSIM_USER   docker --user UID:GID (default: the image's isaac-sim, uid 1234). On the
-#                 workshop $LB lives on an ntfs-3g mount (uid=1000,umask=002 since the
-#                 2026-10-24 reboot), where uid 1234 is "other" and cannot write /data or the
-#                 caches, and the image's /tmp is ubuntu(1000):775: the job dies with
-#                 "PermissionError: /data/..." and "No usable temporary directory". Use
-#                 ISAACSIM_USER="$(id -u):$(id -g)" (kp = 1000 = the image's `ubuntu`).
+# The first part waits for the card, which is shared; this script does not ask for it.
+# The V100 server runs NVIDIA's container, the Thor the same version from its package index
+# (python3 -m gpu_host install isaac, on both). /data is the data folder
+# (python3 -m gpu_host data): mounted there in the container, LB_DATA for the script on the Thor.
 #
-# The 3080 Ti gives DLSS and native annotators (~0.25 s/frame warm). For the V100 fallback
-# (no RT cores) scripts must pass --/renderer/gpuEnumeration/rtxRequired=false
-# (workshop/isaac_sdg.py always does; it is harmless on RTX cards).
-# See docs/autonomy-toolchain-matrix.md.
+# LB_DATA         another data folder
+# For the container:
+# ISAACSIM_IMAGE  default nvcr.io/nvidia/isaac-sim:6.2.0
+# ISAACSIM_GPU    nvidia-smi index of the card, default 0
+# ISAACSIM_CACHE  its shader and asset caches, default cache/isaacsim beside the data folder
+# See docs/gpu-machines.md.
 set -euo pipefail
 
-IMAGE="${ISAACSIM_IMAGE:-nvcr.io/nvidia/isaac-sim:6.0.0}"
-GPU="${ISAACSIM_GPU:-1}"
-CACHE="${ISAACSIM_CACHE:-$HOME/nvme2/lawnberrypiserver/cache/isaacsim}"
-DATA="${LB_DATA:-$HOME/nvme2/lawnberrypiserver/data}"
-USER_ARGS=()
-[[ -z ${ISAACSIM_USER:-} ]] || USER_ARGS=(--user "$ISAACSIM_USER")
 SCRIPT="${1:?usage: $0 script.py [args...]}"; shift
+TRACK="$(python3 -m gpu_host track)"
+DATA="${LB_DATA:-$(python3 -m gpu_host data)}"
 
-for d in kit cache nv docs; do
-  if [[ ! -d "$CACHE/$d" ]]; then
-    mkdir -p "$CACHE/$d"
-    sudo chown "${ISAACSIM_USER:-1234:1234}" "$CACHE/$d"
-  fi
-done
+if [[ $TRACK == thor ]]; then
+  PYTHON="$(python3 -m gpu_host env isaac)/bin/python"
+  [[ -x $PYTHON ]] || { echo "Isaac Sim is not installed: python3 -m gpu_host install isaac" >&2; exit 1; }
+  # The arm64 build does not start unless this library is loaded before it.
+  exec env LB_DATA="$DATA" PYTHONPATH="$PWD" OMNI_KIT_ACCEPT_EULA=YES \
+    LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1 "$PYTHON" "$SCRIPT" "$@"
+fi
+
+IMAGE="${ISAACSIM_IMAGE:-nvcr.io/nvidia/isaac-sim:6.2.0}"
+GPU="${ISAACSIM_GPU:-0}"
+CACHE="${ISAACSIM_CACHE:-$(dirname "$DATA")/cache/isaacsim}"
+mkdir -p "$CACHE"/{kit,home}
 
 # GPU passthrough. `--runtime=nvidia` is the classic path; a host whose Docker runs in CDI
 # mode rejects it with "AMD CDI spec not found" even when the runtime is registered in
-# daemon.json (measured on the mail/workshop host, 2026-12-10), and there the CDI device
+# daemon.json (measured on the V100 server, 2026-12-10), and there the CDI device
 # syntax is what actually reaches the GPU. ISAACSIM_GPU_ARGS overrides the whole choice.
 if [[ -n "${ISAACSIM_GPU_ARGS:-}" ]]; then
   read -r -a GPU_ARGS <<< "$ISAACSIM_GPU_ARGS"
 elif [[ -e /var/run/cdi/nvidia.yaml || -e /etc/cdi/nvidia.yaml ]]; then
-  # CDI is checked first because it is the path measured to work: on the mail/workshop host
-  # (Docker 29.x, toolkit 1.20.2) `--runtime=nvidia --gpus device=N` fails with
-  # "AMD CDI spec not found" while `--device nvidia.com/gpu=N` reaches the GPU.
   GPU_ARGS=(--device "nvidia.com/gpu=$GPU")
 else
   GPU_ARGS=(--runtime=nvidia --gpus "\"device=$GPU\"")
 fi
 
+# As you, so that it can write to your folders; group 1234 owns the program in the image, and
+# nobody else may start it.
 exec docker run --rm --init "${GPU_ARGS[@]}" \
-  "${USER_ARGS[@]}" \
-  -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y \
+  --user "$(id -u):$(id -g)" --group-add 1234 \
+  -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y -e PYTHONPATH=/workspace -e HOME=/home/isaac \
+  -v "$CACHE/home":/home/isaac \
   -v "$CACHE/kit":/isaac-sim/kit/cache \
-  -v "$CACHE/cache":/isaac-sim/.cache \
-  -v "$CACHE/nv":/isaac-sim/.nv \
-  -v "$CACHE/docs":/isaac-sim/Documents \
   -v "$DATA":/data \
   -v "$PWD":/workspace -w /workspace \
   --entrypoint /isaac-sim/python.sh \
