@@ -30,7 +30,7 @@ site_address() {
   elif [[ "${value}" =~ ^[^,]*,[[:space:]]*([^,]*[^,[:space:]])[[:space:]]*,[^,]*$ ]]; then
     address="${BASH_REMATCH[1]}"
   fi
-  if [[ "${address}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]]; then
+  if [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
     echo "${address}"
   elif [ -z "${value}" ]; then
     echo "${2:-}"

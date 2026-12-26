@@ -95,7 +95,9 @@ def _shell(path: str, key: str, built_in: str) -> str:
             "10.0.0.5",
             "10.0.0.6",
         ),
-        ("ALTA_ADDRESS=10.0.0.4\nALTA_ADDRESS=alta.shed\nALTA_ADDRESS=\n", "alta.shed", None),
+        ("ALTA_ADDRESS=10.0.0.4\nALTA_ADDRESS=10.0.0.5\nALTA_ADDRESS=\n", "10.0.0.5", None),
+        # The panels compare addresses with what their interfaces hold: a name is of no use.
+        ("ALTA_ADDRESS=alta.shed\nALTA_ACCESS_POINT=Shed AP,ap.shed,shed\n", None, None),
         ("#ALTA_ADDRESS=10.0.0.5\nALTA_ADDRESS=# later\nALTA_ACCESS_POINT=\n", None, None),
         ('ALTA_ADDRESS="10.0.0.5\nALTA_ACCESS_POINT="a,10.0.0.6,b" c\n', None, None),
         ("ALTA_ADDRESS=10.0.0.5;reboot\nALTA_ACCESS_POINT=10.0.0.6\n", None, None),
