@@ -2316,6 +2316,28 @@ finds the one CP210x bridge now and refuses to guess between two.
 - `scripts/setup_pi_ssl_auth.sh` served an address nobody has. Deleted.
 - The house Wi-Fi's name stood in three captures. It is out of the tree; the git history still has it.
 
+**Three reviews, then a look at the first boards themselves**, read only. The guide could not have been
+followed on new boards. What had been missing:
+- The radio drivers and tools, the Pi 5's kernel, the Alta's `alta-i2c-ao.service` and a few settings were
+  made on the boards and are in no repository. The unit is here now (`systemd/`); for the rest the guide says
+  where it comes from. Copies of the radio software of the Alta, the Orange Pi and the Pi 5 are on the Thor in
+  `~/lawnberry-data/boards/` (`collect.sh` there made them). Everything on the Alta's copy builds, both kernel
+  modules included. The Pi Zero 2 W refused every login, so there is no copy of it.
+- What a copied card keeps of the first mower. The worst: a login file in `/etc/lawnberry` on the Pi that wins
+  over `.env`, so a second mower would have let the first one's operators in; the base's surveyed position; a
+  second copy of the machine's identity in `/var/lib/dbus`; and `/etc/lawnberry` closed to the backend's
+  account, which hides the site file from it.
+- The unit installer failed on a system without the groups `gpio`, `i2c` and `spi`, and two units named a
+  folder nobody creates.
+- The operations page said "ready" for a camera geometry the Thor link refuses.
+- The readers of the site file disagreed about an access point without a name and about a key given twice.
+
+**netpanel had been changed on the Orange Pi** on 2026-12-11 and never came back: `--network-only`, for an
+access point without an RTK base, stands in its running unit, and the repository's panel refused the option.
+The next update would have stopped the panel there. It is in now. The board had also covered up a fault that is
+fixed at its root here: a controller answers over the radio for its end of the cable to the other controller,
+and all three lists of stations took whichever address came last.
+
 **Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
 local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
 `docs/second-mower.md` has not been followed once.

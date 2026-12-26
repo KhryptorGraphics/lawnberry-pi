@@ -352,31 +352,24 @@ def _read_document(path: Path) -> dict[Any, Any] | None:
     raise ThorLinkConfigError(f"cannot read {path}: {why}")
 
 
-def thor_link_document(config_dir: str | os.PathLike[str] | None = None) -> dict[Any, Any]:
-    """``thor_link.yaml`` with ``thor_link.local.yaml`` over it; {} when neither is there."""
-    base = Path(config_dir or os.getenv("LAWNBERRY_CONFIG_DIR", "config"))
-    tracked = _read_document(base / CONFIG_FILE) or {}
-    local = _read_document(base / LOCAL_FILE)
-    return tracked if local is None else deep_merge(tracked, local)
-
-
 def load_thor_link_settings(config_dir: str | os.PathLike[str] | None = None) -> ThorLinkSettings:
-    """The link's settings (``thor_link_document``); no file means the defaults (disabled).
+    """The link's settings: ``thor_link.yaml`` with ``thor_link.local.yaml`` over it; no file means
+    the defaults (disabled).
 
     Every error says where the files are wrong and why, and quotes nothing they contain: see
     the module docstring. The errors are raised outside the ``except`` blocks, so no exception
     that holds the offending text (a pydantic ``ValidationError``, a PyYAML scanner error) is
     chained to them, for a traceback or an error reporter to print.
     """
-    document = thor_link_document(config_dir)
+    base = Path(config_dir or os.getenv("LAWNBERRY_CONFIG_DIR", "config"))
+    document, files = _read_document(base / CONFIG_FILE) or {}, str(base / CONFIG_FILE)
+    local = _read_document(base / LOCAL_FILE)
+    if local is not None:
+        document, files = deep_merge(document, local), f"{files} with {base / LOCAL_FILE}"
     try:
         return ThorLinkSettings.model_validate(document)
     except ValidationError as exc:
         problems = describe_validation_error(exc)
-    base = Path(config_dir or os.getenv("LAWNBERRY_CONFIG_DIR", "config"))
-    files = str(base / CONFIG_FILE)
-    if (base / LOCAL_FILE).exists():
-        files = f"{files} with {base / LOCAL_FILE}"
     raise ThorLinkConfigError(f"invalid {files}: {problems}")
 
 
@@ -712,7 +705,6 @@ __all__ = [
     "ThorLinkStartError",
     "build_fence",
     "load_thor_link_settings",
-    "thor_link_document",
     "start_thor_link",
     "start_thor_link_for_app",
     "stop_thor_link",

@@ -96,6 +96,10 @@ def _shell(path: str, key: str, built_in: str) -> str:
             "10.0.0.6",
         ),
         ("ALTA_ADDRESS=10.0.0.4\nALTA_ADDRESS=10.0.0.5\nALTA_ADDRESS=\n", "10.0.0.5", None),
+        # The last value counts, also when it is of no use; a line that cannot be read does not.
+        ("ALTA_ACCESS_POINT=a,10.0.0.6,b\nALTA_ACCESS_POINT=junk\n", None, None),
+        ('ALTA_ACCESS_POINT=a,10.0.0.6,b\nALTA_ACCESS_POINT="a,10.0.0.7,b\n', None, "10.0.0.6"),
+        ("ALTA_ACCESS_POINT=,10.0.0.6,b\n", None, "10.0.0.6"),
         # The panels compare addresses with what their interfaces hold: a name is of no use.
         ("ALTA_ADDRESS=alta.shed\nALTA_ACCESS_POINT=Shed AP,ap.shed,shed\n", None, None),
         ("#ALTA_ADDRESS=10.0.0.5\nALTA_ADDRESS=# later\nALTA_ACCESS_POINT=\n", None, None),
@@ -134,6 +138,32 @@ def test_every_reader_of_the_file_takes_the_same_from_it(tmp_path, text, alta, a
     } == dict.fromkeys(
         ("backend", "netpanel", "altapanel", "pi5panel", "watchdog", "installers"), access_point
     )
+
+
+def test_an_access_point_without_a_name_keeps_the_built_in_one(tmp_path):
+    path = tmp_path / "site.env"
+    path.write_text("ALTA_ACCESS_POINT=,10.0.0.6,b\n")
+
+    for name in ("altapanel", "pi5panel"):
+        panel = _panel(name)
+        found = panel.access_point(panel.read_site(str(path)), "ALTA_ACCESS_POINT", ("first", "x"))
+        assert found == ("first", "10.0.0.6")
+
+
+def test_an_installer_says_that_it_cannot_read_the_file(tmp_path):
+    folder = tmp_path / "site.env"
+    folder.mkdir()
+
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", ". scripts/site_file.sh; site_address PI_ADDRESS x"],
+        cwd=REPO,
+        env={"LAWNBERRY_SITE_FILE": str(folder), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert (result.returncode, result.stdout) == (0, "x\n")
+    assert result.stderr == f"WARNING: cannot read {folder}: PI_ADDRESS is the built-in value\n"
 
 
 @pytest.mark.asyncio

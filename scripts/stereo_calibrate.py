@@ -5,9 +5,10 @@ The camera service composes ONE JPEG per part with the left eye at ``[0:640]`` a
 eye at ``[640:1280]`` (``_stereo_jpeg`` in ``backend/src/api/routers/camera.py``); one part is
 one synchronized pair, so this reads the stream and never needs a second request.
 
-Run on the GPU machine (OpenCV, Pillow, requests, PyYAML). It reaches the Pi's camera service
-only through the relay on the Alta, which is the default stream URL: ``ALTA_ADDRESS`` of
-/etc/lawnberry/site.env (config/site.env.example), port 8090.
+Run on the GPU machine, in the environment ``scripts/install_thor_stereo.sh`` builds there (on a new
+machine run that first; without a calibration it only builds the environment). It reaches the Pi's
+camera service only through the relay on the Alta, which is the default stream URL: ``ALTA_ADDRESS``
+of /etc/lawnberry/site.env (config/site.env.example), port 8090.
 
     /home/kp/mower/stereo_sense/.venv/bin/python scripts/stereo_calibrate.py \
         --out config/stereo_calibration.yaml

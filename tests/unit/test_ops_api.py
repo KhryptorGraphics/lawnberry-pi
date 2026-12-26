@@ -30,6 +30,9 @@ from backend.src.api.routers import ops as ops_module
 from backend.src.safety.tractor_safety_monitor import TractorSafetyMonitor
 from tests.unit.loop_gap import longest_gap
 
+#: What ``scripts/stereo_geometry.py`` writes: the camera's measured geometry.
+DETECTIONS = "detections: {hfov_deg: 66.0, vfov_deg: 52.0, height_m: 1.5, pitch_down_deg: 25.0}\n"
+
 
 def _app() -> FastAPI:
     app = FastAPI()
@@ -135,12 +138,12 @@ def test_calibration_check_needs_all_four_conditions(client):
     assert first["ready"] is False
     assert "no calibration file" in first["problems"]
     assert "front edge is not measured" in " ".join(first["problems"])
-    assert "no active detections block" in " ".join(first["problems"])
+    assert "camera geometry not measured" in " ".join(first["problems"])
 
     (config / "stereo_calibration.yaml").write_text(
         yaml.safe_dump({"rms": 0.31, "baseline_m": 0.06}), encoding="utf-8"
     )
-    (config / "thor_link.yaml").write_text("detections:\n  hfov_deg: 60.0\n", encoding="utf-8")
+    (config / "thor_link.yaml").write_text(DETECTIONS, encoding="utf-8")
     _write_mount(config, front_edge_m=2.1)
     ready = http.post("/api/v2/ops/calibration/check").json()
     assert ready["ready"] is True and ready["problems"] == []
@@ -172,7 +175,7 @@ def test_the_layer_is_not_ready_while_the_guard_has_no_front_edge(client, mount)
     (config / "stereo_calibration.yaml").write_text(
         yaml.safe_dump({"rms": 0.31, "baseline_m": 0.06}), encoding="utf-8"
     )
-    (config / "thor_link.yaml").write_text("detections:\n  hfov_deg: 60.0\n", encoding="utf-8")
+    (config / "thor_link.yaml").write_text(DETECTIONS, encoding="utf-8")
     _write_mount(config, **mount)
     body = http.post("/api/v2/ops/calibration/check").json()
     assert body["ready"] is False
@@ -192,6 +195,30 @@ def test_a_commented_detections_block_is_not_active(client):
     assert body["detections_active"] is False
 
 
+@pytest.mark.parametrize(
+    ("local", "why"),
+    [
+        ("thor_hots: 10.0.0.5\n", "thor_link.local.yaml: thor_hots: Extra inputs"),
+        ("detections: {vfov_deg: null}\n", "camera geometry not measured (vfov_deg null"),
+    ],
+    ids=["refused by the link", "half measured"],
+)
+def test_the_layer_is_not_ready_when_no_detection_would_go_up(client, local, why):
+    http, root, config, data = client
+    (config / "stereo_calibration.yaml").write_text(
+        yaml.safe_dump({"rms": 0.31, "baseline_m": 0.06}), encoding="utf-8"
+    )
+    _write_mount(config, front_edge_m=2.1)
+    (config / "thor_link.yaml").write_text(DETECTIONS, encoding="utf-8")
+    (config / "thor_link.local.yaml").write_text(local, encoding="utf-8")
+
+    body = http.post("/api/v2/ops/calibration/check").json()
+
+    assert (body["ready"], body["detections_active"]) == (False, False)
+    (problem,) = body["problems"]
+    assert why in problem
+
+
 def test_this_mowers_local_files_are_judged_over_the_tracked_ones(client):
     """stereo_geometry.py writes the local files: the page shows and judges those."""
     http, root, config, data = client
@@ -200,7 +227,7 @@ def test_this_mowers_local_files_are_judged_over_the_tracked_ones(client):
     )
     _write_mount(config, front_edge_m=None)
     (config / "stereo.local.yaml").write_text("mount:\n  front_edge_m: 2.1\n")
-    (config / "thor_link.local.yaml").write_text("detections:\n  hfov_deg: 60.0\n")
+    (config / "thor_link.local.yaml").write_text(DETECTIONS)
 
     body = http.post("/api/v2/ops/calibration/check").json()
     assert body["ready"] is True, body["problems"]

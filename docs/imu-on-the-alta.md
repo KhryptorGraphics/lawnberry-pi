@@ -117,7 +117,9 @@ id lawnberry-imu >/dev/null 2>&1 || sudo useradd --system --home /var/lib/lawnbe
 sudo usermod -aG lawnberry,dialout lawnberry-imu
 sudo install -d -m 0755 /etc/lawnberry /opt/lawnberry   # 0755: the unit's user reads imu.json
 sudo cp -a alta_imu /opt/lawnberry/
-sudo install -m 0644 systemd/lawnberry-imu.service /etc/systemd/system/
+sudo apt-get install -y libretech-dtoverlay             # ldto, from Libre Computer's archive
+sudo install -m 0644 systemd/alta-i2c-ao.service systemd/lawnberry-imu.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now alta-i2c-ao    # the HAT's I2C bus
 # write /etc/lawnberry/imu.json (the block under "Configuration") and link.env (the key), then:
 sudo chown root:lawnberry /etc/lawnberry/imu.json /etc/lawnberry/link.env
 sudo chmod 0640 /etc/lawnberry/imu.json /etc/lawnberry/link.env

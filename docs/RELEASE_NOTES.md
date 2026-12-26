@@ -35,6 +35,8 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   server with a Tesla V100 (`python3 -m gpu_host`, `docs/gpu-machines.md`). The stereo detector there runs
   on the card, about seven times as fast as on the Thor's processors, and leaves it when somebody else needs it.
 - A netpanel dashboard for the base station; a one-piece base-station box; `scripts/capture_yard_frames.py`.
+- netpanel on an access point without an RTK base (`--network-only`), as the Orange Pi has run it since
+  2026-12-11, and the way to set up such a board from an empty system (`docs/netpanel.md`).
 
 ### What behaves differently
 
@@ -63,6 +65,13 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   deploy (`docs/runbooks/deploy.md`).
 - The RTK base finds its receiver by the USB chip's type; with two such chips plugged in it does not
   start and says so. Its port is open to private addresses on the house network and the radio.
+- netpanel shows the name of the house Wi-Fi and judges it only when the site file has `LAN_SSID`. It
+  shows a station at the address its relay serves; a controller's end of the cable to the other
+  controller could take that place and made the relay look incomplete. altapanel no longer reads
+  `/etc/altapanel/devices.json`.
+- The calibration check on the operations page says "ready" only when detections would go up to the GPU
+  machine; it also said so for a camera geometry that is refused or only half measured.
+- The unit installer creates the groups `gpio`, `i2c` and `spi` where the system has none.
 - The hardware self-test opens no serial port and can run at any time.
 - Both camera calibrations (`scripts/stereo_calibrate.py`, `scripts/camera_calibrate.py`) refuse a
   sweep with too little tilt. They accepted focal lengths that were many times too long.
@@ -90,6 +99,8 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   until `cutline_model` names its model.
 - The HaLow monitor's access point comes from `/etc/default/halow-routing`
   (`scripts/install_halow_routing.sh`) or from `.env`.
+- netpanel on the Orange Pi: its running unit already has `--network-only`, which older copies of the
+  panel in this repository refuse; from this release on it is understood.
 - The Thor's stereo depth service, its relay on the Alta and the recording receiver are optional and
   have their own installers (`scripts/install_thor_stereo.sh`, `install_stereo_relay_alta.sh`,
   `install_thor_receiver.sh`).

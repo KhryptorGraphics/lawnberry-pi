@@ -9,6 +9,9 @@ SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
 # when none is given.
 site_address() {
   local key="$1" line text value="" address=""
+  if [ -e "${SITE_FILE}" ] && { [ -d "${SITE_FILE}" ] || [ ! -r "${SITE_FILE}" ]; }; then
+    echo "WARNING: cannot read ${SITE_FILE}: ${key} is the built-in value" >&2
+  fi
   while IFS= read -r line || [ -n "${line}" ]; do
     [[ "${line%$'\r'}" =~ ^[[:space:]]*"${key}"[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
     text="${BASH_REMATCH[1]}"

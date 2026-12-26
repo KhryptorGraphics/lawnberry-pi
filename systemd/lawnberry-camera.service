@@ -32,7 +32,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=false
 ProtectSystem=strict
-ReadWritePaths=@LB_ROOT@ /var/lib/lawnberry /tmp
+ReadWritePaths=@LB_ROOT@ /tmp
 
 # Logging
 StandardOutput=journal

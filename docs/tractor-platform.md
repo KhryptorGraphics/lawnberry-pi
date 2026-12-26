@@ -579,7 +579,9 @@ carries on with local control only. It never starts a weaker link.
    writes it): `enabled: true`, `thor_host`, `bind_host` (the Pi's HaLow address; the default
    `127.0.0.1` hears nobody), and the `geofence` (boundary and no-go zones copied from the map).
    Leave `allow_blade: false` for the first runs.
-3. Start the Thor side: `python3 scripts/thor_link_client.py --key-file KEY --plan plan.json`
+3. Start the Thor side from a checkout, in the training environment (`docs/gpu-machines.md`; the
+   system's Python lacks libraries it needs):
+   `"$(python3 -m gpu_host env training)/bin/python" scripts/thor_link_client.py --key-file KEY --plan plan.json`
    (or `--boundary yard.json` for a coverage plan), listening where `thor_port` points.
 4. Restart the backend. Expect `Thor link on: blade forbidden, speed 50%, fix rtk_fixed, fence
    on`, then `Thor link: fresh plan received, leaving safe hold` once the Thor answers. The
@@ -707,8 +709,9 @@ the time from timeout to physical lever neutral is unknown.
 ### Thor side
 
 `scripts/thor_link_client.py` is the smallest Thor that satisfies the Pi: run from the repo
-root, `THOR_LINK_KEY=<hex> python3 scripts/thor_link_client.py --plan plan.json`, or
-`--key-file FILE` (mode 0600 enforced), or `--sim` with `SIM_MODE=1` for the public key.
+root with the training environment's Python (step 3 above), `--plan plan.json` and the key from
+`THOR_LINK_KEY=<hex>` or `--key-file FILE` (mode 0600 enforced), or `--sim` with `SIM_MODE=1` for the
+public key.
 `--plan` serves a waypoint list in windows; `--boundary` hands a boundary and no-go zones to
 the coverage strategist (`backend/src/nav/thor_strategist.py`), which answers each uplink at
 once and plans beside the answers. Detections become keep-outs: people and animals fade a few
