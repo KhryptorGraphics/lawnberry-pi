@@ -2248,7 +2248,8 @@ keeps its own.
   does not search.
 - The stereo installer replaced the service's files before it had the packages, and the calibration needs an
   environment that only a finished install made. It gets the packages first now, and without a calibration a new
-  machine gets just that environment.
+  machine gets just that environment. It also read the mower's own camera file with the system's Python, which
+  may lack PyYAML; it uses the service's now.
 
 **Proven on the V100 server's card**: the install with its small training, and the detector beside a language
 model that kept the card fully busy: 97 ms a picture (190 ms on 12 processor threads), 500 MiB, the same boxes

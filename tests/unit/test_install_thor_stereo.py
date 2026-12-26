@@ -81,13 +81,15 @@ def _install(
     python_without_uv: str = "",
     uv_status: int = 1,
     real: tuple[str, ...] = (),
+    broken: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess, str]:
     """A whole install on a machine without a card, where every command that would change it is a
     stand-in that only notes that it ran and fails (uv with ``uv_status``), but for the ``real``
-    ones. ``python_without_uv``: there is no uv, and python3 says it is this version."""
+    ones; so are the ``broken`` ones. ``python_without_uv``: there is no uv, and python3 says it is
+    this version."""
     bin_dir, touched = tmp_path / "bin", tmp_path / "touched"
     bin_dir.mkdir()
-    changing = ["mkdir", "cp", "rm", "sudo"] + ([] if python_without_uv else ["uv"])
+    changing = ["mkdir", "cp", "rm", "sudo", *broken] + ([] if python_without_uv else ["uv"])
     for name in set(changing) - set(real):
         status = uv_status if name == "uv" else 1
         (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{touched}"\nexit {status}\n')
@@ -195,15 +197,24 @@ def test_an_unknown_track_and_another_machine_are_refused_before_anything(tmp_pa
         ("mount: {front_edge_m: two}\n", "front_edge_m must be a number"),
     ],
 )
-def test_a_local_file_the_pi_would_not_take_is_refused_before_anything(tmp_path, local, why):
-    checkout = _checkout(tmp_path)
-    (checkout / "config" / "stereo.local.yaml").write_text(local)
+def test_a_local_file_the_pi_would_not_take_leaves_the_service_as_it_was(tmp_path, local, why):
+    """The service's own Python reads it: the system's may have no PyYAML."""
+    target = tmp_path / "stereo_sense"
+    script = _installer_into(tmp_path, target)
+    (script.parents[1] / "config" / "stereo.local.yaml").write_text(local)
+    python = target / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
 
-    result, touched = _install(tmp_path, checkout / "scripts" / SCRIPT.name, "--track", "thor")
+    args = ("--track", "thor")
+    result, touched = _install(
+        tmp_path, script, *args, uv_status=0, real=("mkdir",), broken=("python3",)
+    )
 
     assert result.returncode == 1
     assert why in result.stderr
-    assert touched == ""
+    assert [line.split()[0] for line in touched.splitlines()] == ["uv"]  # no rm, no cp, no sudo
 
 
 def test_the_installed_settings_take_the_measured_mount_and_the_tracks_threads(tmp_path):

@@ -9,9 +9,9 @@
 # (gpu_host/requirements/stereo-TRACK.txt; uv when it is there, else pip with python3, which must be
 # 3.12), copies the package and the calibration, installs the detector, writes config.yaml, installs
 # the unit, runs the detector once where it will run (the card when it has room, else the
-# processors) and (re)starts the unit. A download that fails or a model that is refused stops it
-# before an installed service's files change. The track is this machine's (python3 -m gpu_host
-# track); --track names it instead.
+# processors) and (re)starts the unit. A download that fails, and a local file or a model that is
+# refused, stop it before an installed service's files change. The track is this machine's
+# (python3 -m gpu_host track); --track names it instead.
 #
 # config.yaml is config/stereo.yaml with this mower's measured mount from config/stereo.local.yaml
 # over it when that file exists (it may hold only mount:), the paths here, the relay's address and
@@ -169,20 +169,6 @@ if [ -z "${UV}" ] &&
   refuse "without uv, python3 must be Python 3.12, which the package lists are locked for"
 fi
 
-if [ -f "${LOCAL_CONFIG}" ]; then
-  PYTHONPATH="${REPO_ROOT}/thor" python3 - "${LOCAL_CONFIG}" <<'PY'
-import sys
-
-from stereo_sense.config import ConfigError, local_mount
-
-try:
-    local_mount(sys.argv[1])
-except ConfigError as exc:
-    print(f"REFUSING: {exc}", file=sys.stderr)
-    raise SystemExit(1)
-PY
-fi
-
 REQUIREMENTS="${REPO_ROOT}/gpu_host/requirements/stereo-${TRACK}.txt"
 install_packages() {
   echo "==> Installing the ${TRACK} track's packages into ${VENV}"
@@ -213,6 +199,20 @@ if [ ! -f "${CALIBRATION}" ]; then
 fi
 
 install_packages
+
+if [ -f "${LOCAL_CONFIG}" ]; then # with this Python: the system's may have no PyYAML
+  PYTHONPATH="${REPO_ROOT}/thor" "${VENV}/bin/python" - "${LOCAL_CONFIG}" <<'PY'
+import sys
+
+from stereo_sense.config import ConfigError, local_mount
+
+try:
+    local_mount(sys.argv[1])
+except ConfigError as exc:
+    print(f"REFUSING: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+fi
 
 if [ "${SEMANTIC}" = true ] && [ -z "${MODEL}" ]; then
   previous="$("${VENV}/bin/python" - "${TARGET}/config.yaml" <<'PY'
