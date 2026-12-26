@@ -62,7 +62,7 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   antenna), `config/stereo.local.yaml` and `config/thor_link.local.yaml` (camera mount; written by
   `scripts/stereo_geometry.py`). A `limits.local.yaml` that holds anything else keeps the mower platform
   off and says why. Values measured into the tracked files before must be moved there before the
-  deploy (`docs/runbooks/deploy.md`).
+  deploy; the other measured limits are entered again after it (`docs/runbooks/deploy.md`).
 - The RTK base finds its receiver by the USB chip's type; with two such chips plugged in it does not
   start and says so. Its port is open to private addresses on the house network and the radio.
 - netpanel shows the name of the house Wi-Fi and judges it only when the site file has `LAN_SSID`. It

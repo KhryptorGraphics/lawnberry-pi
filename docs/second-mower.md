@@ -134,10 +134,19 @@ set by hand:
    whole page, as for each later tag. The HaLow watchdog on a copied card knows only the first
    property's access points: that page's step 3 replaces it.
 4. Calibrate this Sense HAT on altapanel's IMU tab (kept in `/var/lib/lawnberry-imu/imu.json`).
-5. HaLow: this property's access point names and passphrases in
-   `/etc/halow-client/settings.json` (the Alta's access point, the Pi's as `"fallback"`), then
-   `halow-client-apply` ([`hardware/halow/alta-pi/README.md`](../hardware/halow/alta-pi/README.md), which also
-   says how to keep the GPU machine's traffic on HaLow while the Alta has house Wi-Fi).
+5. HaLow: this property's access point names and passphrases (the Alta's access point, the Pi's as
+   `"fallback"`) in `/etc/halow-client/settings.json`. On an empty system the installation of the radio has
+   made this file. On a copied card the folder was deleted above; make it from the example:
+
+   ```bash
+   sudo install -d -m 0755 /etc/halow-client
+   sudo install -m 0600 /tmp/lb-alta/hardware/halow/alta-pi/halow-client/settings.example.json \
+     /etc/halow-client/settings.json
+   sudoedit /etc/halow-client/settings.json && sudo halow-client-apply
+   ```
+
+   [`hardware/halow/alta-pi/README.md`](../hardware/halow/alta-pi/README.md) also says how to keep the GPU
+   machine's traffic on HaLow while the Alta has house Wi-Fi.
 6. The stereo relay: `./scripts/install_stereo_relay_alta.sh` (the GPU machine's address comes from
    the site file).
 7. A **new panel password**: `cd /opt/altapanel && sudo python3 -m altapanel passwd --state-dir /etc/altapanel`.
@@ -210,6 +219,7 @@ is set in `config/limits.yaml`, so keep a note of them.
   session's `manifest.json` holds `"mower"`. Join them on the training machine, a folder per mower:
 
   ```bash
+  mkdir -p incoming captures yard_frames
   rsync -a kp@<gpu machine>:/home/kp/mower/incoming/<mower>/ incoming/<mower>/
   rsync -a kp@<pi>:/apps/lawnberry-pi/data/yard_frames/ yard_frames/
   rsync -a kp@<pi>:/apps/lawnberry-pi/data/captures/ captures/<mower>/

@@ -53,9 +53,13 @@ curl -s http://127.0.0.1:8081/api/v2/tractor/state | python3 -c \
 Do not deploy while the mower is authorised, the blade is engaged or the engine is running:
 the restart drops the backend, and with it every command in force.
 
-A measurement listed by `git diff` in `stereo.yaml`, `thor_link.yaml` or `limits.yaml` (written
-there before the local files existed) moves into its `.local.yaml` file before the checkout, or the
-checkout loses it.
+A measurement listed by `git diff` (written into the tracked file before the local files existed)
+is lost by the checkout unless it moves first: all of `mount` in `stereo.yaml` and `detections` in
+`thor_link.yaml` into `stereo.local.yaml` and `thor_link.local.yaml`, and from `limits.yaml` the mower's
+size and antenna into `limits.local.yaml`. That file takes only the seven keys of
+[`second-mower.md`](../second-mower.md), section 6; any other one keeps the platform off. Note every
+other measured limit, for example `engine_running_voltage`, and enter it in `limits.yaml` again after
+the checkout.
 
 Read what the new tag changes in the tracked configuration **before** it is on the Pi:
 

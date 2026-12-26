@@ -258,7 +258,8 @@ def detections_off_reason(settings: DetectionSettings) -> str | None:
     unmeasured = settings.unmeasured()
     if not unmeasured:
         return None
-    return f"camera geometry not measured ({', '.join(unmeasured)} null in {CONFIG_FILE})"
+    names = ", ".join(unmeasured)
+    return f"camera geometry not measured ({names} null); measured values go into {LOCAL_FILE}"
 
 
 class ThorLinkSettings(BaseModel):
