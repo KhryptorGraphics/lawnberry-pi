@@ -9,7 +9,7 @@ import sys
 from .card import CardError, lease, read_card
 from .install import SETS, InstallError, install
 from .parts import PARTS, part
-from .tracks import TRACKS, NoTrack, Track, data_dir, detect
+from .tracks import TRACKS, NoTrack, Track, by_processor, data_dir, detect
 
 #: Exit status when this machine or its card cannot do what was asked.
 REFUSED = 3
@@ -57,7 +57,19 @@ def run(track: Track, name: str, wait_min: float, command: list[str]) -> int:
         return start(CUDA_VISIBLE_DEVICES="")  # nobody asked for the card, so it has none
     with lease(how.needs_mib, track.switcher(), wait_s=wait_min * 60.0, say=say) as card:
         say(f"{name}: {card.free_mib} MiB free, {how.needs_mib} asked for")
-        return start()
+        return start(LB_GPU_PART=name)  # so the command can tell that the card was asked for
+
+
+def _track(args: argparse.Namespace) -> Track:
+    """This machine's. Its card is only looked at for what needs it."""
+    if args.track:
+        return TRACKS[args.track]
+    here = by_processor()
+    if here and args.what == "env":
+        return here
+    if here and args.what == "run" and not part(args.part).on(here.name).needs_mib:
+        return here
+    return detect()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         print(TRACKS[args.track].data_dir() if args.track else data_dir())
         return 0
     try:
-        track = TRACKS[args.track] if args.track else detect()
+        track = _track(args)
         if args.what == "track":
             print(track.name)
         elif args.what == "env":

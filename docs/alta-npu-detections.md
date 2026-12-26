@@ -10,13 +10,20 @@ the box ([Names](#names)).
 
 **The yard detector is not on the Alta yet**: it is in training (2026-12-24). The program can run it:
 `alta_npu/detector.py` recognises it by its six `one2one` head tensors and decodes them with
-`yard_perception/yolo26.py`, the same decoder the Thor uses. Once it is exported
-(`python -m workshop.export_detector tflite --tag <run tag>` in the training environment of a GPU
-machine), copy the model and the `yard_classes.txt` written beside it to `/opt/lawnberry-npu/models/` and
-name both as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then that file, the shipped
+`yard_perception/yolo26.py`. In the training environment of a GPU machine (`docs/gpu-machines.md`),
+`python -m workshop.export_detector tflite --tag <run tag>` writes `best_640.tflite` and
+`yard_classes.txt` beside the run's weights: copy both to `/opt/lawnberry-npu/models/` and
+name them as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then that file, the shipped
 `systemd/alta-npu/npu.json` and the code's defaults name the COCO model, which `build-rootfs.sh`
 installs. A configured file that is not there is reported as `detector_problem` in the status file,
 and no detections reach the Pi (`docs/npu-detector.md`).
+
+**It will be slow there.** The NPU computes quantised convolutions, and this model has none, so the Alta's
+processor does the work. From the COCO model's times on the Alta and on the Thor, yolo26m, the size in
+training, needs about 5 s a picture and yolo26s 1.7 s (1.2 s and 0.4 s with `--imgsz 320`, which sees small things
+worse); the Pi takes a set older than 2 s for offline. On the Thor, with the Alta's package versions, the
+exported yolo26s gave the boxes of its ONNX in 60 of 60 photos. Nobody has run it on the Alta yet. For the
+NPU itself the yard's classes would need a small network of their own, as the cut line has.
 
 The same Alta process also segments each frame into cut grass, uncut grass and not grass and
 sends that grid on its own port, 47803 (LBCL v1): `docs/alta-cutline.md`.

@@ -22,8 +22,9 @@ its card's compute capability, never by a card's index or name; any other machin
 ## The command
 
 From the repository root. A new machine needs its card's driver first (JetPack's, or `nvidia-driver-580`), and `uv`
-([how to install it](https://docs.astral.sh/uv/getting-started/installation/)) for every environment here; Isaac
-Sim on the V100 server also needs Docker with NVIDIA's container toolkit.
+([how to install it](https://docs.astral.sh/uv/getting-started/installation/)) for every environment here. The V100
+server also needs Docker with NVIDIA's container toolkit for Isaac Sim, and for the Hailo conversion conda
+(`~/anaconda3`, or `CONDA=PROGRAM`) and Hailo's compiler 3.34.0 from their developer zone in `~/Downloads`.
 
 ```bash
 python3 -m gpu_host                          # what this machine is, who uses the card, what runs here
@@ -31,11 +32,12 @@ python3 -m gpu_host install training         # a set of programs in a folder of 
 python3 -m gpu_host run PART --wait 60 -- …  # a command, once the card has room for that part
 ```
 
-`install` runs as an ordinary user, takes the locked list of the machine (`gpu_host/requirements/`), and ends
-with a proof: every package is used once, a convolution on the card is compared with the processor's, and a
-small network must learn. It refuses while a program runs from that folder; after an interruption, run it again.
-`run` waits up to `--wait` minutes for the card, and says who has it. A part that runs on the processors does not
-see the card.
+`install` runs as an ordinary user. `install training` takes the locked list of the machine
+(`gpu_host/requirements/`) and ends with a proof: every package is used once, a convolution on the card is
+compared with the processor's, and a small network must learn. `install isaac` fetches Isaac Sim 6.2.0 from NVIDIA,
+without a lock and without a proof: render one picture. Both refuse while a program runs from that folder; after an
+interruption, run it again. `run` waits up to `--wait` minutes for the card, and says who has it. A part that runs on
+the processors does not see the card, and also starts while the card is away.
 
 ## The parts
 
@@ -50,10 +52,11 @@ see the card.
 | `synthetic-pictures` | `gpu_host install isaac` | native Isaac Sim 6.2, 137 s a picture | container 6.2; not rendered yet |
 | `realistic-pictures` | `workshop/cosmos_augment.py` names what it needs | Cosmos-Transfer2.5, 70 GB | cannot run: 65 GB and bf16 |
 | `hailo-conversion` | `scripts/hailo_compile.sh` | cannot run: the compiler is x86-64 only | processors, 4 h 35 min |
-| `hailo-tuning` (level 2) | `scripts/hailo_compile.sh --gpu 0 --opt-level 2` | cannot run | card; no proven gain, not measured there |
+| `hailo-tuning` (level 2) | the same; `gpu_host run hailo-tuning -- scripts/hailo_compile.sh --gpu 0 --opt-level 2 …` | cannot run | card; no proven gain, not measured there |
 
 A finished model is a file: a detector trained on either machine is converted on the V100 server and goes to
-both mowers.
+both mowers. `workshop.export_detector` makes what each board runs from it, on the processors of either machine:
+`onnx` for the GPU machine and for the Hailo conversion, `tflite` for the Alta.
 
 ```bash
 PY="$(python3 -m gpu_host env training)/bin/python"

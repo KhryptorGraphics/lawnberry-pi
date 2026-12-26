@@ -1225,7 +1225,7 @@ for i in range(args.frames):
 json.dump(
     {
         "stage": "isaac_sdg",
-        "isaac_sim": "6.0.0",
+        "isaac_sim": open(os.path.join(os.environ["ISAAC_PATH"], "VERSION")).read().strip(),
         "gpu": wp.get_cuda_device(0).name,
         "seed": args.seed,
         "frames": args.frames,

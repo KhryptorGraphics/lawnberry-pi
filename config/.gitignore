@@ -2,3 +2,5 @@
 hardware.local.yaml
 # The lever and throttle calibration measured at the mower, and its backup
 tractor.local.yaml*
+# Where this mower's stereo camera sits, laid over stereo.yaml
+stereo.local.yaml

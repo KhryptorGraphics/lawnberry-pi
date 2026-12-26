@@ -58,8 +58,8 @@ done
 [[ -n $TAG ]] || { echo "usage: $0 --tag T [--calib DIR] [--gpu N] [--opt-level N] [--hw-arch A] [--dry-run]" >&2; exit 2; }
 [[ $HW_ARCH =~ ^hailo(8|8l|8r|10h|15h|15l)$ ]] || { echo "--hw-arch: unknown DFC architecture $HW_ARCH" >&2; exit 2; }
 [[ -z $OPT_LEVEL || $OPT_LEVEL =~ ^[0-4]$ ]] || { echo "--opt-level must be 0-4" >&2; exit 2; }
-# gpu_host hides the card from a part that has not asked for it.
-[[ -z $GPU || -n ${CUDA_VISIBLE_DEVICES-unset} ]] || { echo "--gpu $GPU: the card is not ours; start this as: python3 -m gpu_host run hailo-tuning -- $0 ..." >&2; exit 2; }
+# The server's card is shared: only a run that gpu_host gave it to may use it.
+[[ -z $GPU || ${LB_GPU_PART:-} == hailo-tuning ]] || { echo "--gpu $GPU: the card is not ours; start this as: python3 -m gpu_host run hailo-tuning -- $0 ..." >&2; exit 2; }
 
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 LB="${LB:-$HOME/nvme2/lawnberrypiserver}"

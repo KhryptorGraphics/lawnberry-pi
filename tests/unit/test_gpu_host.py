@@ -236,7 +236,7 @@ def test_the_card_is_held_until_the_command_itself_ends(switcher, there, tmp_pat
     smi.write_text('#!/bin/sh\ncase "$1" in *gpu=*) echo "Tesla, 7.0, 580.1, 20000";; esac\n')
     smi.chmod(0o755)
     server = switcher("ok")
-    work = ["sh", "-c", "echo $$; exec sleep 20"]
+    work = ["sh", "-c", "echo $$ $LB_GPU_PART; exec sleep 20"]
 
     with subprocess.Popen(
         [*RUN, "v100", "run", "cutline-training", "--", *work],
@@ -246,11 +246,28 @@ def test_the_card_is_held_until_the_command_itself_ends(switcher, there, tmp_pat
         text=True,
     ) as training:
         # One process: whoever stops what was started stops the work, and the lease with it.
-        assert training.stdout.readline() == f"{training.pid}\n"
+        assert training.stdout.readline() == f"{training.pid} cutline-training\n"
         assert server.held == 1 and not server.given_back.wait(0.3)
         training.terminate()
         assert training.wait(5) == -signal.SIGTERM
     assert server.given_back.wait(5)
+
+
+def test_work_on_the_processors_goes_on_while_the_card_is_away(tmp_path):
+    """The V100 is lent to a virtual machine at times; nvidia-smi fails then."""
+    smi = tmp_path / "nvidia-smi"
+    smi.write_text("#!/bin/sh\nexit 9\n")
+    smi.chmod(0o755)
+    env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "LB": str(tmp_path)}
+
+    def here(*args: str) -> subprocess.CompletedProcess[str]:
+        words = [sys.executable, "-m", "gpu_host", *args]
+        return subprocess.run(words, cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+
+    assert here("env", "training").stdout == f"{tmp_path}/envs/training\n"
+    assert here("run", "scoring", "--", "echo", "scored").stdout == "scored\n"
+    refused = here("run", "ground-training", "--", "echo", "trained")
+    assert (refused.returncode, refused.stdout) == (command.REFUSED, "")
 
 
 def test_an_environment_that_is_not_installed_is_named():

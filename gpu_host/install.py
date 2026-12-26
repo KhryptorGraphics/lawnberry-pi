@@ -50,11 +50,17 @@ def _do(command: Sequence[str | Path]) -> None:
         raise InstallError(f"{Path(words[0]).name} ended with {status}; run the same again")
 
 
-def _new_env(env: Path) -> tuple[str, Path]:
-    """``env`` as a Python environment, new or as it is: the uv that made it, and its Python."""
+def find_uv() -> str:
+    """uv, also where its own installer puts it: a shell over ssh often lacks that folder."""
     uv = shutil.which("uv") or shutil.which("uv", path=str(Path.home() / ".local" / "bin"))
     if uv is None:
         raise InstallError("uv is missing: https://docs.astral.sh/uv/getting-started/installation")
+    return uv
+
+
+def _new_env(env: Path) -> tuple[str, Path]:
+    """``env`` as a Python environment, new or as it is: the uv that made it, and its Python."""
+    uv = find_uv()
     env.parent.mkdir(parents=True, exist_ok=True)
     _do([uv, "venv", "--python", PYTHON, "--allow-existing", env])
     return uv, env / "bin" / "python"

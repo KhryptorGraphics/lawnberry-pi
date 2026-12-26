@@ -98,15 +98,16 @@ def detect(machine: str | None = None, card: Callable = read_card) -> Track:
     )
 
 
-def data_dir() -> Path:
-    """The folder with ``datasets/``, ``sdg/`` and ``models/`` on whatever machine this is.
+def by_processor() -> Track | None:
+    """The track with this processor, for whatever must not depend on whether the card answers: the
+    V100 server's is sometimes lent to a virtual machine. None: neither machine's processor."""
+    return next((t for t in TRACKS.values() if t.machine == platform.machine()), None)
 
-    Told by the processor alone: a data path must not depend on whether the card answers.
-    """
-    for track in TRACKS.values():
-        if track.machine == platform.machine():
-            return track.data_dir()
-    return _root("data", "lawnberry-data")
+
+def data_dir() -> Path:
+    """The folder with ``datasets/``, ``sdg/`` and ``models/`` on whatever machine this is."""
+    track = by_processor()
+    return track.data_dir() if track else _root("data", "lawnberry-data")
 
 
 def in_data(path: str) -> str:

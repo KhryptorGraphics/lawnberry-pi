@@ -209,13 +209,17 @@ def test_a_plain_run_stays_off_the_graphics_card(box, tmp_path):
 
 
 def test_the_card_is_refused_where_nobody_asked_for_it(box, tmp_path, monkeypatch):
-    """``gpu_host run hailo-conversion`` takes no lease on the card and hides it."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    """Started by hand it has no lease, and could push a language model off the server's card."""
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("LB_GPU_PART", raising=False)
 
     done = run_script(box, tmp_path, "--dry-run", "--gpu", "0")
 
     assert done.returncode == 2
     assert "gpu_host run hailo-tuning" in done.stderr
+
+    monkeypatch.setenv("LB_GPU_PART", "hailo-tuning")  # what gpu_host says once it has the card
+    assert "CUDA_VISIBLE_DEVICES='0'" in run_script(box, tmp_path, "--dry-run", "--gpu", "0").stdout
 
 
 def test_a_dry_run_reports_a_bad_folder_as_a_warning_and_still_exits_0(box, tmp_path):

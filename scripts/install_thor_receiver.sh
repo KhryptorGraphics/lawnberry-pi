@@ -85,7 +85,8 @@ echo "==> Installing /etc/systemd/system/thor-dataset-receiver.service"
 sudo install -m 0644 "${REPO_ROOT}/systemd/thor-dataset-receiver.service" \
   /etc/systemd/system/thor-dataset-receiver.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now thor-dataset-receiver
+sudo systemctl enable thor-dataset-receiver
+sudo systemctl restart thor-dataset-receiver    # also when an older one is running
 sleep 1
 sudo systemctl --no-pager --lines=8 status thor-dataset-receiver || true
 

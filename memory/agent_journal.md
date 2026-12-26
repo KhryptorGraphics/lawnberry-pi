@@ -2236,7 +2236,11 @@ keeps its own.
   among them: it asked for all 153 phrases at once, 413 tokens, and the model reads 256 without a word about
   the rest. It also threw away every box whose text was not exactly one phrase. It asks in two prompts now
   and scores each phrase by its own tokens. No dataset in use came from it.
-- `workshop.export_detector tflite` checked its input and ended; it exports now.
+- `workshop.export_detector tflite`, the Alta's model, checked its input and ended. Its two converters could not have
+  worked either: Ultralytics' own refuses the Thor, and both keep the finished output where the Alta wants the six
+  head tensors. It cuts the ONNX at the heads now, converts it with `onnx2tf`, and keeps the file only when its
+  numbers are the ONNX's. With the Alta's own program and package versions: the same 155 boxes in 60 photos. Both
+  GPU machines write the same file, byte for byte. On the Alta it will be slow (`docs/alta-npu-detections.md`).
 - Ultralytics, told to resume a run that is finished, trains a new model on a demo dataset. The new
   `workshop.train_ground` looks first; `train_detector --resume` did already.
 - The cut line's labels need `pydantic`, which no training environment named.
@@ -2245,10 +2249,15 @@ keeps its own.
   which looked inside the repository, and for `build_assets_json`, which knew only the server's folder. Run from
   end to end on the Thor: one model converted, listed, and rendered with a label that fits it.
 - Two documents still said that GR00T, Cosmos and 3DGRUT are gone from the Thor. They are back since 24 December.
+- `scripts/hailo_compile.sh --gpu 0`, started by hand, took the V100 without asking for it. `gpu_host` tells its
+  command which part it holds the card for (`LB_GPU_PART`), and the script wants to see that.
+- Work for the processors was refused while the V100 is lent to a virtual machine, and `gpu_host env` gave nothing.
+- The Pi did not read `config/stereo.local.yaml`, which its text promised: only the GPU machine's installer did.
+- Every rendered dataset said Isaac Sim 6.0.0; its manifest names the version that rendered it now.
 - A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
 - The dataset receiver's installer made its environment with `python3 -m venv`, for which the V100 server lacks a
   package. It uses uv now, like the stereo installer; both also find it in `~/.local/bin`, which a shell over ssh
-  does not search.
+  does not search. Run again as an update, it left the old receiver running; it restarts it now.
 - The stereo installer replaced the service's files before it had the packages, and the calibration needs an
   environment that only a finished install made. It gets the packages first now, and without a calibration a new
   machine gets just that environment. It also read the mower's own camera file with the system's Python, which
