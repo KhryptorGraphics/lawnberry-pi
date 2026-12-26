@@ -344,18 +344,22 @@ def _still_to_do(args: argparse.Namespace, mount: dict[str, float | None]) -> li
     try:
         setup = json.loads(approach.read_text(encoding="utf-8"))["setup"]
         cart = {
-            "from camera to front edge": (setup["camera_to_front_m"], mount["front_edge_m"]),
-            "from the ground to the lens": (setup["camera_height_m"], mount["height_m"]),
+            "metres from camera to front edge": (setup["camera_to_front_m"], mount["front_edge_m"]),
+            "metres from the ground to the lens": (setup["camera_height_m"], mount["height_m"]),
             "degrees of tilt": (setup["camera_tilt_deg"], mount["pitch_down_deg"]),
         }
     except (OSError, ValueError, KeyError, TypeError):
         cart = {}
-    other = [f"{was} {what}" for what, (was, now) in cart.items() if not _same(was, now)]
+    other = [
+        f"{was} instead of {now} {what}"
+        for what, (was, now) in cart.items()
+        if now is not None and not _same(was, now)
+    ]
     if other:
         todo.append(
-            f"the approach tests still use {', '.join(other)} ({approach}): "
-            "scripts/approach_passes.py setup <front edge> <antenna ahead of the camera> "
-            "<lens height> <tilt>"
+            f"the approach tests were set up with {', '.join(other)} ({approach}): put the camera "
+            "on the cart as it is on the mower, then scripts/approach_passes.py setup "
+            "<front edge> <antenna ahead of the camera> <lens height> <tilt>"
         )
     todo.append(
         "then check both sides: python3 scripts/stereo_geometry.py --show "

@@ -362,7 +362,7 @@ async def capture(a: argparse.Namespace) -> int:
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # HUP: the login was lost
         loop.add_signal_handler(sig, stop.set)
     gps = Gps(a.gps_url)
     gps_task = asyncio.create_task(gps.run(stop))

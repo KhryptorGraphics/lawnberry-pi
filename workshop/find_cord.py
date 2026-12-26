@@ -6,11 +6,15 @@ carries the position it was taken at, so its line can be computed. What stays op
 (the cart nods, the heading comes from two positions), and those are found in the picture itself:
 along the right line the colour stands out from the grass on both sides in the same way for hundreds
 of pixels, which no other line through grass does. A cord that cannot be made out is not guessed.
+Nor is one that may be a shadow, or that has another line beside it.
 
 Measured on 100 real lawn photos with drawn cords (four in ten hidden by blades of grass, on the
-average): 195 of 196 finds were right, their boxes overlapped the true ones by 0.93, and none of the
-100 lawns without a cord was given one. Bright cords were found in 95 of 100 pictures, black, brown,
-green and white ones in 30.
+average): all 190 finds were right, their boxes overlapped the true ones by 0.92, and none of the
+100 lawns without a cord was given one, nor 200 with a shadow where the cord should have been.
+Orange, yellow, red and blue cords were found in 138 of 146 pictures, green, brown and white ones in
+52 of 124, and a black one never. What still goes wrong is another line within half a metre of a
+cord that cannot be made out itself: 12 of 100 finds were on that one. Two such lines are refused by
+``approach_passes.py``, and the runbook asks for one at a time.
 """
 
 from __future__ import annotations
@@ -31,6 +35,12 @@ NEAR_M, FAR_M = 0.6, 8.0
 SLACK_PX = 14
 #: How clearly the line has to stand out, in standard deviations of lines through the same grass.
 SURE = 9.0
+#: Another line beside it, more than so many pixels away nearly everywhere, may stand out at most
+#: this much as clearly: else nobody can say which of the two is the cord.
+BESIDE_PX, SECOND = 8, 0.35
+#: A line that takes nearly the same share of blue, green and red from the grass is a shadow. So is
+#: a black cord on brown grass, as far as a picture can tell.
+SHADOW = 0.65
 #: A piece of the line counts when it stands out by this much; shorter finds are no cord.
 PIECE_PX, PIECE_SURE, SHORTEST_PX = 48, 2.5, 120
 #: A box is at least this share of the picture's width high and wide: a detector cannot learn less.
@@ -134,6 +144,33 @@ def _response(lab: np.ndarray, line: np.ndarray, wide: np.ndarray, reach: int):
     return left @ white, right @ white, inside
 
 
+def _beside(
+    strengths: np.ndarray, shifts: np.ndarray, slopes: np.ndarray, best: tuple[int, int]
+) -> float:
+    """How strong the strongest line is that runs beside the best one, not along or across it."""
+    along = np.linspace(-1, 1, 21)
+    apart = (slopes[:, None] - slopes[best[0]]) * along
+    apart = np.abs(shifts[None, :, None] - shifts[best[1]] + apart[:, None])
+    beside = (apart > BESIDE_PX).mean(2) >= 0.9
+    return float(strengths[beside].max()) if beside.any() else -math.inf
+
+
+def _evenly_darker(
+    bgr: np.ndarray, path: np.ndarray, across: np.ndarray, wide: np.ndarray
+) -> float:
+    """1 when the line takes the same share of blue, green and red from the grass beside it, as a
+    shadow does; 0 when it adds to one of them."""
+
+    def mean(aside: np.ndarray) -> np.ndarray:
+        at = (path + aside[:, None] * across).astype(np.float32)
+        return cv2.remap(bgr, at[:, 0], at[:, 1], cv2.INTER_LINEAR).reshape(-1, 3).mean(0)
+
+    beside = [side * (wide / 2 + 5 + k) for side in (-1, 1) for k in range(4)]
+    grass = np.mean([mean(aside) for aside in beside], 0)
+    taken = 1 - mean(np.zeros(len(path))) / np.maximum(grass, 1)
+    return float(max(0.0, taken.min()) / max(taken.max(), 1e-6))
+
+
 def _strength(left: np.ndarray, right: np.ndarray, inside: np.ndarray, paths: np.ndarray) -> tuple:
     """Per path (offsets per point) how clearly it stands out, and in which colour.
 
@@ -159,25 +196,27 @@ def find_cord(bgr: np.ndarray, view: View, ends: np.ndarray, kind: str = "wire")
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     lean = min(off, n / 2 * math.tan(math.radians(OFF_DEG)) * 1.5)
     reach = int(off + lean + SLACK_PX)
-    left, right, inside = _response(lab, line, THICK_M[kind] * view.focal / far, reach)
+    wide = THICK_M[kind] * view.focal / far
+    left, right, inside = _response(lab, line, wide, reach)
 
     # Straight lines first: every offset and every slope the errors allow.
     along = np.linspace(-1, 1, n)
     shifts, slopes = np.arange(-off, off + 1, 1.0), np.linspace(-lean, lean, max(3, int(lean) | 1))
     best: tuple = (-math.inf,)
-    strengths = []
-    for slope in slopes:
+    strengths = np.zeros((len(slopes), len(shifts)))
+    for number, slope in enumerate(slopes):
         paths = np.round(shifts[:, None] + slope * along[None]).astype(int) + reach
-        strength, colours = _strength(left, right, inside, paths)
-        strengths.append(strength)
-        i = int(strength.argmax())
-        if strength[i] > best[0]:
-            best = (float(strength[i]), paths[i], colours[i])
-    others = np.concatenate(strengths)
-    middle = float(np.median(others))
-    usual = float(np.median(np.abs(others - middle))) * 1.4826 + 1e-6
+        strengths[number], colours = _strength(left, right, inside, paths)
+        i = int(strengths[number].argmax())
+        if strengths[number, i] > best[0]:
+            best = (float(strengths[number, i]), paths[i], colours[i], (number, i))
+    middle = float(np.median(strengths))
+    usual = float(np.median(np.abs(strengths - middle))) * 1.4826 + 1e-6
     sure = (best[0] - middle) / usual
     if sure < SURE:
+        return None
+    second = (_beside(strengths, shifts, slopes, best[3]) - middle) / usual
+    if second > SECOND * sure:
         return None
 
     # Then the way the cord really takes near that line: the best chain of neighbouring offsets.
@@ -222,7 +261,13 @@ def find_cord(bgr: np.ndarray, view: View, ends: np.ndarray, kind: str = "wire")
         return None
     step = np.gradient(line, axis=0)
     step /= np.maximum(np.hypot(*step.T), 1e-6)[:, None]
-    path = (line + offset[:, None] * np.stack([-step[:, 1], step[:, 0]], 1))[part]
+    across = np.stack([-step[:, 1], step[:, 0]], 1)
+    path = line + offset[:, None] * across
+    stands_out = np.repeat(clear, PIECE_PX)[:n]
+    stands_out = np.flatnonzero(np.pad(stands_out, (0, n - len(stands_out))))
+    if _evenly_darker(bgr, path[stands_out], across[stands_out], wide[stands_out]) > SHADOW:
+        return None
+    path = path[part]
     x0, y0 = path.min(0)
     x1, y1 = path.max(0)
     grow = np.maximum(3, (SMALLEST * view.width - np.array([x1 - x0, y1 - y0])) / 2)

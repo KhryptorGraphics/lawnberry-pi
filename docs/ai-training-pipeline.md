@@ -128,13 +128,14 @@ collected with `scripts/capture_yard_frames.py` while the mower is driven around
 - **Private by default:** each session directory is created exclusively (a second run in
   the same second gets `<UTC start>-1`) and owner-only, with every file `0600`; files are
   written through exclusive temporary files that never follow a symlink.
-- **Stops** after `--minutes`, on Ctrl-C or SIGTERM, when free space falls below
+- **Stops** after `--minutes`, on Ctrl-C or SIGTERM, when the login is lost, when free space falls below
   `--min-free-gb` (default 5), before a frame would take the session past `--max-gb`
   (default 20), or when no camera has produced a new frame for `--give-up-s` (default 60).
   A camera that keeps returning its cached last frame counts as silent; one that falls
   silent while another still works is named in the status line and in `session.json`.
 - **To the GPU machine:** `scripts/pull_yard_frames.sh` copies finished sessions over SSH
-  and checks every frame's SHA-256 against `frames.jsonl`. The frames show the yard, anyone
+  and checks every frame's SHA-256 against `frames.jsonl`. Only whole, checked sessions
+  arrive in its folder. The frames show the yard, anyone
   in it and GNSS positions: they stay on the Pi and the property's GPU machine and are never
   committed (`data/` is git-ignored).
 
@@ -150,10 +151,20 @@ is not enough:
 | training round with a cord, hose or rope (`B1-B2=wire`) | its two ends, to centimetres | its line is computed for every picture and found again in it (`workshop/find_cord.py`), also where it is less than a pixel wide |
 | training round with a thing on a spot (`A=toy`) | its class and the point it stands on | both models draw the class there and agree: right in 90 to 100 of 100 cases for most classes, 80 at least |
 | training round on the empty lawn | nothing is there | none |
-| free drive (`capture_yard_frames.py`) | nothing | one model is measured to be right in 95 of 100 cases, or both in 90; for people and pets 80, and a picture with an unsure one is left out |
+| free drive (`capture_yard_frames.py`) | nothing | one model is measured to be right in 95 of 100 cases, or both in 90; for what the mower must stop for 80 |
 
-Of a round's picture only the lawn in front is kept (up to 9 m, and all of the subject): nobody wrote
-down what stands behind it, and an unlabelled shed would teach that sheds are nothing. The two models
+**What has no box must not be in the picture**, or the detector learns that it is nothing:
+
+- Of a round's picture only the lawn in front is kept (up to 9 m, and all of the subject), because nobody
+  wrote down what stands behind it.
+- A picture is left out when something that is written down may be in it and got no box: half at the side,
+  farther off than the lawn that is kept, or behind a cart that is pulled back, because then the camera looks the
+  other way than the cart goes.
+- A picture is left out when both models see something in it that got no box, whatever it is. On 985 photos with
+  human boxes that this rule threw away, at least 692 held a thing that would have gone unlabelled.
+
+One recording in five is for validation. Its name decides, so none ever moves to the other side in a later
+data set and a model is never examined on what an earlier one has learned. The two models
 learned from real photos only: `google/owlv2-large-patch14-ensemble` and `iSEE-Laboratory/llmdet_large`
 (`workshop/labellers.py`, with their measured scores in `labellers.json`).
 

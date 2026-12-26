@@ -85,6 +85,22 @@ def test_a_cord_is_followed_where_it_lies_not_where_it_was_computed(tmp_path, me
     assert NAMES[box.cls] == "wire" and box.how == "cord" and iou(box.xyxy, truth) > 0.6
 
 
+def test_the_models_may_see_a_piece_of_the_cord_or_call_it_a_rope(tmp_path):
+    """Close by they do see it. These are the best pictures there are, not doubtful ones."""
+    rec = a_round(tmp_path, CORD, ENDS)
+    frame = frame_before(rec, 3.0)
+    picture, mask = cord_picture(rec, frame, colour=(20, 110, 235))
+    y, x = np.nonzero(mask[:, 500:700])
+    piece = [500, y.min() - 8, 700, y.max() + 8]
+    for name in ("wire", "rope"):
+        labels = lr.label_round(rec, frame, picture, rows((name, piece, 0.5)), SURE)
+        assert labels.why_not is None and [box.how for box in labels.boxes] == ["cord"]
+    # Another one somewhere else is not the cord, and a toy that lies on it is not either.
+    for name, box in (("rope", [200, 700, 500, 800]), ("toy", piece)):
+        labels = lr.label_round(rec, frame, picture, rows((name, box, 0.5)), SURE)
+        assert labels.why_not == f"perhaps a {name}, no model is sure"
+
+
 def test_a_cord_that_is_not_there_is_never_guessed(tmp_path):
     """Forgotten, grown over, or not to be told from the grass: the picture teaches nothing."""
     rec = a_round(tmp_path, CORD, ENDS)
@@ -94,6 +110,31 @@ def test_a_cord_that_is_not_there_is_never_guessed(tmp_path):
         assert lr.label_round(rec, frame, picture, rows(), SURE).why_not == (
             "the wire cannot be made out"
         )
+
+
+@pytest.mark.parametrize("wide", [0.025, 0.07])
+def test_the_shadow_of_a_pole_is_not_the_cord(tmp_path, wide):
+    """Walking along a cord with the sun behind, the shadow of the camera's own mast lies on it."""
+    rec = a_round(tmp_path, CORD, ENDS)
+    for metres in (2.2, 3.0, 4.0, 5.0):
+        frame = frame_before(rec, metres)
+        picture, _ = cord_picture(rec, frame, colour=None, thick_m=wide)
+        assert lr.label_round(rec, frame, picture, rows(), SURE).why_not == (
+            "the wire cannot be made out"
+        )
+
+
+def test_of_two_lines_side_by_side_none_is_the_cord(tmp_path):
+    """A yellow hose that somebody left 20 cm beside the orange cord: which is which?"""
+    rec = a_round(tmp_path, CORD, ENDS)
+    frame = frame_before(rec, 3.5)
+    picture, _ = cord_picture(rec, frame, colour=(20, 110, 235))
+    assert lr.label_round(rec, frame, picture, rows(), SURE).why_not is None
+    ground = ground_seen(SETUP["camera_height_m"], SETUP["camera_tilt_deg"] + 1.2, -1.5)
+    beside = [frame.seen_from_here((x, y + 0.2)) for x, y in rec.places["B1-B2"]]
+    picture, _ = with_cord(picture.astype(np.float32), ground, beside, (40, 200, 235), 0.02)
+    both = np.clip(picture, 0, 255).astype(np.uint8)
+    assert lr.label_round(rec, frame, both, rows(), SURE).why_not == "the wire cannot be made out"
 
 
 def test_the_edge_of_a_path_is_not_the_cord(tmp_path):
@@ -135,9 +176,92 @@ def test_somebody_who_is_not_written_down_spoils_the_picture(tmp_path):
     assert [box.how for box in alone.boxes] == ["placed"]
     two = lr.label_round(rec, frame, EMPTY, rows(subject, ("person", neighbour, 0.35)), SURE)
     assert two.why_not == "a person that is not written down"
-    # Nobody else is there, so a weak box is a mistake of the model and not somebody to leave open.
-    weak = lr.label_round(rec, frame, EMPTY, rows(subject, ("person", neighbour, 0.2)), SURE)
-    assert [box.how for box in weak.boxes] == ["placed"]
+    # Both models see somebody, neither is sure. Only one of them does: that is a mistake.
+    weak = rows(subject, ("person", neighbour, 0.2))
+    assert lr.label_round(rec, frame, EMPTY, weak, SURE).why_not == (
+        "perhaps a person, no model is sure"
+    )
+    weak["llmdet"].pop()
+    alone = lr.label_round(rec, frame, EMPTY, weak, SURE)
+    assert [box.how for box in alone.boxes] == ["placed"]
+
+
+def test_a_cart_that_is_pulled_back_sees_the_thing_it_goes_away_from(tmp_path):
+    """The way it goes tells where the camera looks, but not then. In these pictures the toy is 2.5
+    to 8 m in front; taken for lawn with nothing on it they would teach that a toy is nothing."""
+    legs = [(0, 0), (0, 17.5), (0, 12)]
+    for placed, spots in (({"A": "toy"}, {"A": (0, 20)}), (CORD, ENDS)):
+        rec = a_round(tmp_path, placed, spots, legs=legs, name=f"back{len(spots)}")
+        back = [frame for frame in rec.frames if frame.way[1] < -0.9]
+        assert len(back) > 40
+        for frame in back[::5]:
+            assert lr.label_round(rec, frame, EMPTY, rows(), SURE).why_not
+
+
+@pytest.mark.parametrize(
+    ("spot", "metres", "why"),
+    [
+        ((2.4, 20), 2.25, "half in the picture"),  # 47 degrees to the side: in the lower corner
+        ((2.9, 20), 2.35, "half in the picture"),  # 51 degrees: just outside, when the cart nods
+        ((3.4, 20), 2.35, "half in the picture"),  # 55 degrees: a bicycle's wheel still shows
+        ((6.0, 20), 6.55, "do not agree"),  # 42 degrees, 8.9 m away: above the lawn's end, but nods
+    ],
+)
+def test_a_thing_at_the_side_of_the_picture_is_not_forgotten(tmp_path, spot, metres, why):
+    rec = a_round(tmp_path, {"A": "toy"}, {"A": spot}, name="side")
+    frame = min(rec.frames, key=lambda f: abs(20 - f.camera[1] - metres))
+    assert why in lr.label_round(rec, frame, EMPTY, rows(), SURE).why_not
+    # Two metres more to the side it is out of the picture for good: the lawn is empty.
+    rec = a_round(tmp_path, {"A": "toy"}, {"A": (spot[0] + 6, 20)}, name="out")
+    frame = min(rec.frames, key=lambda f: abs(20 - f.camera[1] - metres))
+    empty = lr.label_round(rec, frame, EMPTY, rows(), SURE)
+    assert empty.why_not is None and empty.boxes == []
+
+
+def test_a_thing_behind_the_lawn_counts_when_somebody_tall_lifts_the_cut(tmp_path):
+    placed = {"A": "person", "C": "toy"}
+    rec = a_round(tmp_path, placed, {"A": (0, 20), "C": (1.5, 28)}, name="far")
+    frame = frame_before(rec, 4.5)
+    person = ("person", standing(4.5, 100, 400), 0.9)
+    assert (
+        "do not agree on the toy" in lr.label_round(rec, frame, EMPTY, rows(person), SURE).why_not
+    )
+    toy = ("toy", standing(12.5, 40, 25, aside_m=1.5), 0.4)
+    both = lr.label_round(rec, frame, EMPTY, rows(person, toy), SURE)
+    assert [NAMES[box.cls] for box in both.boxes] == ["person", "toy"]
+    # What nobody wrote down is seen there as well: the neighbour's fence.
+    fence = ("fence", [700, 150, 1200, 260], 0.4)
+    assert lr.label_round(rec, frame, EMPTY, rows(person, toy, fence), SURE).why_not == (
+        "perhaps a fence, no model is sure"
+    )
+    # Without the person the lawn ends in front of both, and the picture is a picture of the lawn.
+    rec = a_round(tmp_path, {"C": "toy"}, {"C": (1.5, 32.5)}, name="cut")
+    lawn_only = lr.label_round(rec, frame_before(rec, 4.5), EMPTY, rows(fence), SURE)
+    assert lawn_only.why_not is None and lawn_only.boxes == []
+
+
+def test_a_part_of_the_thing_is_not_another_thing(tmp_path):
+    rec = a_round(tmp_path, {"A": "bicycle"}, {"A": (0, 20)})
+    frame = frame_before(rec, 4.0)
+    whole = standing(4.0, 260, 180)
+    wheel = [whole[0], whole[3] - 100, whole[0] + 100, whole[3]]
+    found = rows(("bicycle", whole, 0.5), ("bicycle", wheel, 0.4))
+    assert len(lr.label_round(rec, frame, EMPTY, found, SURE).boxes) == 1
+    beside = [whole[2] + 20, whole[1], whole[2] + 280, whole[3]]
+    found = rows(("bicycle", whole, 0.5), ("bicycle", beside, 0.4))
+    assert lr.label_round(rec, frame, EMPTY, found, SURE).why_not == (
+        "perhaps a bicycle, no model is sure"
+    )
+
+
+def test_two_things_never_share_a_box(tmp_path):
+    """Two balls one behind the other, and the models draw only one of them."""
+    rec = a_round(tmp_path, {"A": "ball", "C": "ball"}, {"A": (0, 20), "C": (0.2, 20.1)})
+    frame = frame_before(rec, 5.5)
+    one = ("ball", standing(5.5, 60, 60, aside_m=0.1), 0.5)
+    assert lr.label_round(rec, frame, EMPTY, rows(one), SURE).why_not == (
+        "the ball and the ball cannot be told apart"
+    )
 
 
 def test_what_stands_behind_the_lawn_is_cut_off_but_never_the_subject(tmp_path):
@@ -161,8 +285,12 @@ def test_what_stands_behind_the_lawn_is_cut_off_but_never_the_subject(tmp_path):
 
 def test_an_empty_lawn_is_kept_as_empty(tmp_path):
     rec = a_round(tmp_path, {}, {})
-    labels = lr.label_round(rec, rec.frames[5], EMPTY, rows(("person", [0, 0, 90, 90], 0.2)), SURE)
+    far, near = [0, 0, 90, 90], [600, 500, 700, 800]
+    labels = lr.label_round(rec, rec.frames[5], EMPTY, rows(("person", far, 0.2)), SURE)
     assert labels.why_not is None and labels.boxes == [] and labels.top > 0
+    # Both models see somebody on it, neither is sure.
+    labels = lr.label_round(rec, rec.frames[5], EMPTY, rows(("person", near, 0.2)), SURE)
+    assert labels.why_not == "perhaps a person, no model is sure"
 
 
 def test_a_box_twice_the_usual_size_is_not_the_thing(tmp_path):
@@ -194,6 +322,11 @@ def test_a_free_drive_is_labelled_only_where_the_scores_allow_it():
     assert lr.label_drive(rows(("ball", here, 0.65), models=("owlv2",)), SURE).boxes
     assert not lr.label_drive(rows(("ball", here, 0.45), models=("owlv2",)), SURE).boxes
     assert len(lr.label_drive(rows(("ball", here, 0.45)), SURE).boxes) == 1
+    # Classes nobody has measured, a cord above all: what both see must not pass for grass.
+    for name in ("wire", "child", "hose"):
+        both = rows((name, here, 0.95))
+        assert lr.label_drive(both, SURE).why_not == f"perhaps a {name}, no model is sure"
+        assert lr.label_drive({**both, "owlv2": []}, SURE).boxes == []
     # One thing under two names keeps the one that is right more often.
     both = lr.label_drive(rows(("ball", here, 0.65), ("person", here, 0.35)), SURE)
     assert [NAMES[b.cls] for b in both.boxes] == ["ball"]
@@ -217,6 +350,7 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
     pytest.importorskip("PIL")
     yard, out = tmp_path / "yard", tmp_path / "set"
     names = ["r1", "r2", "r3", "r4", "r5"]
+    whole = {"train": ["r2", "r3", "r4", "r5"], "val": ["r1"]}  # by their names, for good
     for name in [*names, "test"]:
         placed, spots = {"A": "toy"}, {"A": (0, 20)}
         training = name != "test"
@@ -240,7 +374,7 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
     manifest = json.loads((out / "manifest.json").read_text())
     assert sorted(manifest["recordings"]) == names
     assert manifest["left_out"]["the models do not agree on the toy"] == 5
-    for split, whose in (("train", names[:4]), ("val", names[4:])):
+    for split, whose in whole.items():
         pictures = sorted((out / "images" / split).glob("*.jpg"))
         assert {p.name.split("_")[0] for p in pictures} == set(whose)
         assert len(pictures) == manifest["pictures"][split] >= 5
@@ -253,9 +387,27 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
     assert "test: a round of the approach tests, passed over" in capsys.readouterr().out
 
     assert lr.main(argv) == 2  # a finished data set is not written over
+    # Cut off while it wrote, and one recording fewer now: nothing of the old run stays behind.
     (out / "manifest.json").unlink()
+    (yard / "r2" / "frames.jsonl").rename(yard / "r2" / "gone")
     before = Model.looked
     assert lr.main(argv) == 0 and Model.looked == before  # nothing is looked at twice
+    kept = {p.name.split("_")[0] for p in out.glob("images/*/*.jpg")}
+    assert kept == {"r1", "r3", "r4", "r5"}
+    rows_ = [json.loads(line)["image"] for line in (out / "samples.jsonl").open()]
+    assert sorted(rows_) == sorted(str(p.relative_to(out)) for p in out.glob("images/*/*.jpg"))
+
+    # A folder of something else is not touched, and half a recording is not labelled.
+    other = tmp_path / "photos"
+    (other / "images" / "train").mkdir(parents=True)
+    (other / "images" / "train" / "a.jpg").write_bytes(b"x")
+    argv[3] = str(other)
+    assert lr.main(argv) == 2 and (other / "images" / "train" / "a.jpg").exists()
+    for picture in (yard / "r3" / ap.CAMERA).glob("*.jpg"):
+        picture.unlink()
+    argv[3] = str(tmp_path / "another")
+    capsys.readouterr()
+    assert lr.main(argv) == 2 and "pictures are missing" in capsys.readouterr().err
 
 
 def test_the_scores_hold_only_for_the_phrases_they_were_measured_with(monkeypatch):

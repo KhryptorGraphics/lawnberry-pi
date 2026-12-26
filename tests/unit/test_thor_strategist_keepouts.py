@@ -80,15 +80,19 @@ class Mower:
         right = (row.x - self.pos[0]) * math.cos(h) - (row.y - self.pos[1]) * math.sin(h)
         return self.place(ahead, math.copysign(aside, right))
 
-    def _box(self, cls: str, xy: tuple[float, float], conf: float = 0.9) -> Detection | None:
+    def _box(
+        self, cls: str, xy: tuple[float, float], conf: float = 0.9, cut: list | None = None
+    ) -> Detection | None:
         dx, dy = xy[0] - self.pos[0], xy[1] - self.pos[1]
         bearing = (math.degrees(math.atan2(dx, dy)) - self.heading + 180) % 360 - 180
-        if abs(bearing) > 33 or math.hypot(dx, dy) > 12:
+        away = math.hypot(dx, dy)
+        if abs(bearing) > 33 or away > 12:
             return None
-        return Detection(cls=cls, bearing_deg=bearing, range_m=math.hypot(dx, dy), conf=conf)
+        return Detection(cls=cls, bearing_deg=bearing, range_m=away, conf=conf, cut_m=cut)
 
     def tick(self, *things: tuple, state: str | None = "live", **kw) -> Downlink:
-        """Report once. ``things`` are (class, point[, confidence]); ``state`` None: an older Pi."""
+        """Report once. ``things`` are (class, point[, confidence[, where the side of the picture
+        cuts it off]]); ``state`` None: an older Pi."""
         self.t_ms += 100
         self.seq += 1
         lat, lon = self.planner.frame.ll(*self.pos)
@@ -211,6 +215,101 @@ def test_a_hazard_and_anything_unknown_is_an_obstacle(cls):
     assert mower.tick(thing).pause
     mower.resumes(thing)
     assert mower.clearance(thing[1]) >= 1.0 + ROOM - 0.05
+
+
+# ------------------------------ what the map knows -------------------------------
+
+
+def _beside_the_fence(s: ThorStrategist) -> tuple[Mower, float]:
+    """The mower at the start of the outermost row, and which side the boundary is on (1: right)."""
+    first = next(i for i, leg in enumerate(s.legs) if leg.blade)
+    a, b = s.legs[first - 1], s.legs[first]
+    mower = Mower(s, 0, 0, math.degrees(math.atan2(b.x - a.x, b.y - a.y)), first)
+    mower.pos = (a.x, a.y)
+    fence_is_right = s.boundary.contains(Point(mower.place(0, -ROOM - 1)))
+    return mower, 1.0 if fence_is_right else -1.0
+
+
+@pytest.mark.parametrize("cls", ["fence", "hedge", "house", "bed"])
+def test_the_fence_along_the_row_takes_none_of_it_away(cls):
+    """In a picture 90 degrees wide it is one box from the side of the picture to its middle. The
+    lower edge of that box lies on the lawn, as far ahead as the fence is to the side."""
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    box = mower.place(ROOM, side * ROOM / 2)
+    for _ in range(20):
+        down = mower.tick((cls, box, 0.9, [side * ROOM / 2]))
+        assert not down.pause and down.waypoints
+    assert s.state.keep_outs == []
+    # An older Pi does not say that it is cut off: something seems to stand there.
+    mower.tick((cls, box))
+    assert [k.cls for k in s.state.keep_outs] == [cls]
+
+
+def test_a_house_inside_a_no_go_zone_takes_nothing_from_the_rows_beside_it():
+    zone = [ll(15, 12), ll(25, 12), ll(25, 18), ll(15, 18)]
+    s = ThorStrategist(YARD, no_go=[zone])
+    south_wall = s.frame.xy(ll(20, 12))
+    mower = Mower(s, 20, 5, 0.0, 1)
+    before = list(s.legs)
+    # The camera nods: the wall is seen a metre nearer, then a metre farther than it is.
+    for off in (-1.0, 0.0, 1.0):
+        mower.tick(("house", (south_wall[0], south_wall[1] + off)))
+    assert s.state.keep_outs == [] and s.legs == before
+
+
+def test_a_hedge_the_map_does_not_have_is_planned_round():
+    s = ThorStrategist(YARD)
+    mower = Mower.mid_row(s)
+    hedge = ("hedge", mower.place(7.0))
+    mower.tick(hedge)
+    mower.resumes(hedge)
+    assert mower.clearance(hedge[1]) >= 1.0 + ROOM - 0.05
+
+
+def test_the_crown_of_a_tree_does_not_reach_for_the_fence():
+    """A tree nobody mapped, 3 m inside the fence: its leaves hang over the fence, where the side
+    of the picture cuts them off; its trunk stands beside the outermost row."""
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    trunk = mower.place(5.0, side * (ROOM - 3.0))
+    mower.tick(("tree", trunk, 0.9, [side * 3.5]))
+    assert [k.cls for k in s.state.keep_outs] == ["tree"]
+
+
+def test_a_post_near_the_fence_is_a_post_in_time():
+    """From 10 m away it may be the fence's own: the camera nods. From 5 m it is not."""
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    post = ("post", mower.place(10.0, side * (ROOM - 2.5)))
+    mower.tick(post)
+    assert s.state.keep_outs == []
+    mower.pos = mower.place(5.0)
+    mower.tick(post)
+    assert [k.cls for k in s.state.keep_outs] == ["post"]
+
+
+def test_a_new_shed_by_the_fence_is_not_taken_for_the_fence():
+    """It ends 0.7 m from the fence and is in the picture as a whole until the mower is close. When
+    the side of the picture then cuts it off there, it has its keep-out and keeps it."""
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    shed = mower.place(7.0, side * 1.2)
+    mower.tick(("shed", shed))
+    assert [k.cls for k in s.state.keep_outs] == ["shed"]
+    a_little_off = mower.place(7.3, side * 1.2)
+    mower.pos = mower.place(3.5)  # from here an empty spot would be believed
+    for _ in range(100):  # ten seconds
+        mower.tick(("shed", a_little_off, 0.9, [side * (ROOM - 1.2 - 0.7)]))
+    assert [k.cls for k in s.state.keep_outs] == ["shed"]
+
+
+@pytest.mark.parametrize("cls", ["wire", "toy", "person", "unknown_obstacle"])
+def test_what_can_lie_anywhere_counts_beside_the_fence_too(cls):
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    mower.tick((cls, mower.place(8.0, side * (ROOM - 0.3)), 0.9, [side * 1.5]))
+    assert [k.cls for k in s.state.keep_outs] == [cls]
 
 
 def test_a_box_the_pi_let_through_counts_whatever_its_confidence():

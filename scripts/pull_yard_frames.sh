@@ -7,43 +7,41 @@
 #   PI=kp@10.73.56.1 scripts/pull_yard_frames.sh   # another way to the Pi
 #
 # Nothing on the Pi is changed or deleted. A recording is copied when it has ended; one that a power
-# cut ended looks unfinished for ever: ALL=1 copies those too. What is here and checked is not copied
-# again. It refuses while the mower is authorised, because it fills the radio link the operator's
-# commands take. The Pi is PI_ADDRESS of /etc/lawnberry/site.env (config/site.env.example), else
-# 192.168.1.60.
+# cut ended looks unfinished for ever: ALL=1 copies those too. In FOLDER is only what is whole and
+# checked, and that is not copied again; the rest waits in FOLDER.incoming for the next run. It
+# refuses while the mower is authorised, because it fills the radio link the operator's commands
+# take. The Pi is PI_ADDRESS of /etc/lawnberry/site.env (config/site.env.example), else 192.168.1.60.
 set -euo pipefail
 
+TO="${1:+$(realpath -m "$1")}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=/dev/null
 . scripts/site_file.sh
 PI="${PI:-kp@$(site_address PI_ADDRESS 192.168.1.60)}"
 FROM="${PI_FOLDER:-/apps/lawnberry-pi/data/yard_frames}"
-TO="${1:-$(python3 -m gpu_host data)/yard_frames}"
+TO="${TO:-$(python3 -m gpu_host data)/yard_frames}"
 
-# shellcheck disable=SC2029  # the values are meant to be filled in here
-listed="$(ssh -o BatchMode=yes "$PI" "
-    set -eu
-    if curl -s -m 5 http://127.0.0.1:8081/api/v2/tractor/state | grep -q '\"authorized\": *true'; then
-        echo 'REFUSING: the mower is authorised.' >&2; exit 1
-    fi
-    [ -d '$FROM' ] || { echo 'there is no $FROM on the Pi' >&2; exit 1; }
-    cd '$FROM'
-    for session in */session.json; do
-        [ -e \"\$session\" ] || continue
-        if [ '${ALL:-0}' = 1 ] || grep -q '\"stop_reason\"' \"\$session\"; then
-            dirname \"\$session\"
-        fi
-    done")"
-[ -n "$listed" ] || { echo "no finished recording on the Pi in $FROM"; exit 0; }
+on_pi() {
+    # shellcheck disable=SC2029  # the values are meant to be filled in here
+    ssh -n -o BatchMode=yes "$PI" "$1"
+}
 
-mkdir -p -m 0700 "$TO"
-damaged=0
-while IFS= read -r session; do
-    if [ -e "$TO/$session/.verified" ]; then
-        continue
+may_copy() {
+    local state code=0
+    state="$(on_pi 'curl -s -m 5 http://127.0.0.1:8081/api/v2/tractor/state')" || code=$?
+    if [ "$code" = 7 ]; then # no backend runs there, so nobody can drive the mower
+        return 0
+    elif [ "$code" != 0 ]; then
+        echo "REFUSING: cannot ask the Pi whether the mower is authorised (exit $code)." >&2
+        return 1
+    elif grep -q '"authorized": *true' <<<"$state"; then
+        echo 'REFUSING: the mower is authorised.' >&2
+        return 1
     fi
-    rsync -a --partial --exclude '*.part' -e 'ssh -o BatchMode=yes' "$PI:$FROM/$session/" "$TO/$session/" </dev/null
-    if python3 - "$TO/$session" <<'PY'; then
+}
+
+check() {
+    python3 - "$1" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 
@@ -63,9 +61,41 @@ for number, line in enumerate(lines, 1):
 print(f"{root.name}: {len(lines)} pictures" + (f", {len(bad)} damaged: {bad[:3]}" if bad else ""))
 sys.exit(1 if bad else 0)
 PY
-        touch "$TO/$session/.verified"
-    else
-        damaged=1
-    fi
+}
+
+may_copy
+listed="$(on_pi "
+    cd '$FROM' 2>/dev/null || { echo 'there is no $FROM on the Pi' >&2; exit 1; }
+    for session in */; do
+        session=\"\${session%/}\"
+        [ -s \"\$session/frames.jsonl\" ] && [ -e \"\$session/session.json\" ] || continue
+        if grep -q '\"stop_reason\"' \"\$session/session.json\"; then
+            echo \"\$session\"
+        elif [ '${ALL:-0}' = 1 ] && [ -z \"\$(find \"\$session\" -mmin -2 | head -n 1)\" ]; then
+            echo \"\$session\"
+        fi
+    done")"
+[ -n "$listed" ] || { echo "no finished recording on the Pi in $FROM"; exit 0; }
+
+(umask 077 && mkdir -p "$TO" "$TO.incoming")
+left=0
+while IFS= read -r session; do
+    [ ! -e "$TO/$session" ] || continue
+    may_copy
+    for how in --times --checksum; do # the second time every picture is compared, not its date
+        if ! rsync -a "$how" --partial --exclude '*.part' -e 'ssh -o BatchMode=yes' \
+            "$PI:$FROM/$session/" "$TO.incoming/$session/" </dev/null; then
+            echo "$session: the copy broke off; run this again" >&2
+            left=1
+            continue 2
+        fi
+        if check "$TO.incoming/$session"; then
+            mv "$TO.incoming/$session" "$TO/$session"
+            continue 2
+        fi
+    done
+    echo "$session: damaged on the Pi as well; it stays in $TO.incoming" >&2
+    left=1
 done <<<"$listed"
-exit "$damaged"
+rmdir "$TO.incoming" 2>/dev/null || true
+exit "$left"

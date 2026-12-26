@@ -39,7 +39,7 @@ from shapely.ops import nearest_points, unary_union
 
 from workshop.classes import CLASSES
 
-from ..models.thor_link import MAX_WAYPOINTS, Downlink, Uplink, Waypoint
+from ..models.thor_link import MAX_WAYPOINTS, Detection, Downlink, Uplink, Waypoint
 from .coverage_planner import MAX_ROWS, CoverageError, zone_passes
 from .coverage_route import TransitRouter
 from .fence_limits import COVERAGE_SPEED_MPS, FenceLimits
@@ -54,6 +54,11 @@ _M_PER_DEG = 111_000.0  # as the Pi's fence measures (nav/geofence_validator.py)
 # Ground a mower drives over (tier 4 of ``workshop/classes.py``): never a keep-out. Every other
 # class of every tier, and any name that list does not have, is one.
 SURFACES = frozenset({"path", "driveway", "mulch", "gravel", "stepping_stone"})
+# What is drawn into the map: houses, fences, hedges, beds, trees. A box of one makes a keep-out
+# only when the map has nothing there (``_on_map``).
+STRUCTURES = frozenset(c.name for c in CLASSES if c.tier == 3)
+# Wider above than where they stand: only the middle of their box says where that is.
+CROWNS = frozenset({"tree", "umbrella", "clothesline"})
 # Who walks away again: the hard-stop tier but for the cable, and the animals the stock COCO
 # model names (the Pi runs it until the yard model is installed).
 LIVING = frozenset(c.name for c in CLASSES if c.tier == 1 and c.name != "wire") | frozenset(
@@ -106,6 +111,13 @@ class StrategyConfig:
     view_min_m: float = 2.5
     view_max_m: float = 8.0
     hidden_angle_deg: float = 10.0  # a nearer box within this bearing hides the spot
+    # A structure this near the boundary or a no-go zone is the one on the map: so many metres,
+    # and what 3 degrees of nod do to a place seen from 1.5 m up, which grows with the square of
+    # its distance. One the map does not have is told from it in time: the rows keep the machine
+    # 1.1 m from the map's edge, and what stands just farther in than that is known for what it is
+    # from 4 m away, what stands 2 m farther in from 8 m.
+    on_map_m: float = 0.5
+    on_map_nod: float = 0.035
     # Standing inside a keep-out.
     way_out_wait_s: float = 5.0  # a false box has gone by then, or a person stepped aside
     way_out_spare_m: float = 2.0  # farther than the keep-out's size and this is a drive
@@ -348,6 +360,7 @@ class ThorStrategist:
         self.boundary = Polygon([self.frame.xy(p) for p in boundary]).buffer(0)
         self.no_go = [Polygon([self.frame.xy(p) for p in z]).buffer(0) for z in (no_go or [])]
         self.room = _Room.load()
+        self._mapped = unary_union([self.boundary.boundary, *self.no_go])
         self._ground = self._shrunk(self.room.plan)  # where plans are made
         self._near_ground = self._shrunk(self.room.drive)  # where the Pi takes a leg
         log.info(
@@ -543,8 +556,27 @@ class ThorStrategist:
             for d in boxes
         )
 
+    def _on_map(self, d: Detection, place: XY, heading: float) -> bool:
+        """Is this a structure that the map keeps the mower off already?
+
+        A fence beside the row is one box from next to the mower to far ahead, and the middle of
+        its lower edge lies on the free lawn in front. But the fence goes on beside the mower: it
+        is where the side of the picture cuts the box off. What stands in the way is not cut off
+        until the mower is close, and has its keep-out by then.
+        """
+        if d.cls not in STRUCTURES:
+            return False
+        error = self.cfg.on_map_m + self.cfg.on_map_nod * d.range_m**2
+        ahead = math.radians(heading)
+        for aside in [0.0] if d.cls in CROWNS else [0.0, *(d.cut_m or ())]:
+            spot = Point(place[0] + aside * math.cos(ahead), place[1] - aside * math.sin(ahead))
+            if self._mapped.distance(spot) < error or not self.boundary.covers(spot):
+                return True
+        return False
+
     def _match(self, here: XY, heading: float, boxes: list, *, new_frame: bool) -> set[int]:
-        """Give every box its keep-out, a new one where there is none; returns their ids."""
+        """Give every box its keep-out; returns their ids. Where there is none it gets a new one,
+        but for a structure that is on the map: the rows are planned beside it."""
         seen: set[int] = set()
         keep_outs = self.state.keep_outs
         for d in sorted(boxes, key=lambda d: d.range_m):  # the nearest is placed best
@@ -568,6 +600,8 @@ class ThorStrategist:
                     k.sightings += 1
                 k.unseen_s = 0.0
                 keep_outs.remove(k)  # the latest seen last: the cap drops from the front
+            elif self._on_map(d, (x, y), heading):
+                continue
             else:
                 k = KeepOut(d.cls, x, y, living, id=next(self._ids))
                 log.info("keep-out: %s, %.1f m from the mower", d.cls, d.range_m)

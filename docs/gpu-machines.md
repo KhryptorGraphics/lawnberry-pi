@@ -62,14 +62,14 @@ both mowers. `workshop.export_detector` makes what each board runs from it, on t
 `onnx` for the GPU machine and for the Hailo conversion, `tflite` for the Alta.
 
 ```bash
-PY="$(python3 -m gpu_host env training)/bin/python"
+PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
 python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
-    --real DATASET --model yolo26m.pt --tag yard1
+    --real PHOTOS --real "$DATA/datasets/recordings_1" --model yolo26m.pt --tag yard1
 python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
 python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
 scripts/pull_yard_frames.sh                  # the mower's recordings, from this property's Pi
 python3 -m gpu_host run recording-labels --wait 60 -- "$PY" -m workshop.label_recordings \
-    --recordings "$(python3 -m gpu_host data)/yard_frames" --out DATASET
+    --recordings "$DATA/yard_frames" --out "$DATA/datasets/recordings_1"
 python3 -m gpu_host run labelling -- "$PY" -m workshop.autolabel --frames DIR --out DIR
 python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
     --assets workshop/sdg_assets.json --out /data/sdg/v1
@@ -80,6 +80,7 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
   again). Datasets are copied between the machines by hand (`rsync`); the ground dataset may lie in any folder.
 - **Labels for the mower's own recordings** (`recording-labels`) need nobody (owner, 2026-12-13): a box is only taken
   where the thing is known to be, or from a model measured to be right about its class; every other picture is left out.
+  The detector is trained on the photos and these together: one mower's recordings are too few to train on alone.
   What to record: `docs/runbooks/detector-approach-tests.md`, "Pictures to learn from".
 - **Labelling** proposes boxes for any other photos. Nothing there is known about the place, so they are a proposal: of
   54 people in 36 photos with human labels it found 45, and `workshop.review` exports a data set only after somebody

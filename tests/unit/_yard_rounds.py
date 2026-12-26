@@ -98,7 +98,8 @@ def ground_seen(height_m, tilt_deg, yaw_deg=0.0, width=1280, height=960):
 
 
 def with_cord(picture, ground, ends, colour=(20, 110, 235), thick_m=0.009):
-    """The picture with a cord between ``ends``, and the mask of the pixels it is in."""
+    """The picture with a cord between ``ends``, and the mask of the pixels it is in. ``colour``
+    None: a shadow. It leaves the light of the sky, so blue loses a little less."""
     (x0, y0), (x1, y1) = ends
     length = math.dist(*ends)
     right, ahead = ground
@@ -108,4 +109,5 @@ def with_cord(picture, ground, ends, colour=(20, 110, 235), thick_m=0.009):
     inside = np.minimum(off + wide / 2, thick_m / 2) - np.maximum(off - wide / 2, -thick_m / 2)
     share = np.clip(inside / np.maximum(wide, 1e-9), 0, 1) * (along >= 0) * (along <= length)
     share = share[..., None]
-    return picture * (1 - share) + np.float32(colour) * share, share[..., 0] > 0.05
+    there = picture * np.float32((0.55, 0.45, 0.43)) if colour is None else np.float32(colour)
+    return picture * (1 - share) + there * share, share[..., 0] > 0.05

@@ -86,7 +86,7 @@ change.
 |---|---|
 | `MOWER_NAME` | the backend (capture manifests, uploads), `scripts/capture_yard_frames.py` (session names) |
 | `GPU_HOST_NAME` | the backend (the dashboard and its messages), `stereo_geometry.py` |
-| `PI_ADDRESS` | altapanel, netpanel, `rtk_base_from_rover.py`, `stereo_geometry.py`, `stop_time_bench_on_the_pi.sh`, `install_thor_stereo.sh` |
+| `PI_ADDRESS` | altapanel, netpanel, `rtk_base_from_rover.py`, `stereo_geometry.py`, `stop_time_bench_on_the_pi.sh`, `install_thor_stereo.sh`, `pull_yard_frames.sh` |
 | `ALTA_ADDRESS` | altapanel, netpanel, `stereo_calibrate.py`, `install_thor_stereo.sh` |
 | `GPU_HOST_ADDRESS` | `scripts/install_stereo_relay_alta.sh`, `install_thor_receiver.sh` |
 | `PI_ACCESS_POINT` | netpanel, pi5panel, halow-watchdog, `install_halow_routing.sh` |
@@ -240,14 +240,19 @@ is set in `config/limits.yaml`, so keep a note of them.
   ([`alta-npu-detections.md`](alta-npu-detections.md)).
 - **Datasets:** each property's receiver files a named mower's uploads in
   `<dest>/<MOWER_NAME>/`; yard-frame sessions are named `<MOWER_NAME>-<UTC start>`; a capture
-  session's `manifest.json` holds `"mower"`. Join them on the training machine, a folder per mower:
+  session's `manifest.json` holds `"mower"`. On this property's GPU machine `scripts/pull_yard_frames.sh` fetches
+  the yard frames from its Pi and checks them (`python3 -m gpu_host data` says where to). Join everything on the
+  training machine, a folder per mower:
 
   ```bash
   mkdir -p incoming captures yard_frames
   rsync -a kp@<gpu machine>:/home/kp/mower/incoming/<mower>/ incoming/<mower>/
-  rsync -a kp@<pi>:/apps/lawnberry-pi/data/yard_frames/ yard_frames/
+  rsync -a kp@<gpu machine>:<its data folder>/yard_frames/ yard_frames/
   rsync -a kp@<pi>:/apps/lawnberry-pi/data/captures/ captures/<mower>/
   ```
+- **Detector approach tests:** the marked spots and the set-up lie beside the recordings on each Pi, so each mower has
+  its own ([`runbooks/detector-approach-tests.md`](runbooks/detector-approach-tests.md)). What they show holds for the
+  lawn they were made on.
 
 ## 8. Check: nothing of the first property left behind
 

@@ -24,18 +24,18 @@ Where the recordings are (on the Pi for the chip, elsewhere with --folder for a 
     approach_passes.py score --backend hef|onnx --model FILE [--spec JSON] --out REPORT.json
 
 A pass is one approach of the front edge from more than 5 m to 2 m or less. It is seen in time when
-the model reports the subject's class, at its deployed confidence and in the direction of the spot,
-in a picture taken from 3 m down to 1 m or to the closest point. The direction matters: somebody
-else in the picture, such as a driver in front of the camera, must not count as the subject, nor a
-power line above the horizon as the cord. Only pictures between two RTK fixed positions count.
+the model reports the subject's class, at its deployed confidence and where the subject is, in a
+picture taken from 3 m down to 1 m or to the closest point. Where matters: somebody else in the
+picture, such as a driver in front of the camera, must not count as the subject, nor a power line as
+the cord. Only pictures between two RTK fixed positions count.
 
 Rounds recorded with ``--training`` are labelled by ``workshop/label_recordings.py``. They never
 count here: a model must not be examined on the pictures it has learned from.
 
 A verdict needs 150 passes of person, pet and wire, and 30 of any other class that was recorded,
-over 3 spots and from two directions; one day counts for at most a fifth, so it takes five days. The
-clean lawn needs 30 minutes on five days, with at most one false stop (any hard-stop class) per 10
-minutes. With less, a result is ``pending``, never passed. Exit codes: 0 everything passed,
+over 3 spots and from two directions. The clean lawn needs 30 minutes, with at most one false stop
+(any hard-stop class) per 10 minutes. Of both, one day counts for at most a fifth, so it takes five
+days. With less, a result is ``pending``, never passed. Exit codes: 0 everything passed,
 1 something failed, 2 usage or input error, 3 nothing failed but something is still pending.
 """
 
@@ -43,9 +43,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import difflib
+import itertools
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,6 +56,7 @@ import time
 import urllib.request
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,6 +71,7 @@ CAMERA = "stereo_left"  # the eye the Hailo detector looks through
 FAR_M, NEAR_M, REACH_M, CLOSE_M = 5.0, 3.0, 2.0, 1.0
 HFOV_DEG = 90.0  # across the picture, from the camera's listing; not measured
 ASIDE_DEG = 12.0  # how far the middle of a box may be from the direction of the spot
+OFF_DEG = 4.0  # how far a computed line may be off in the picture: the nod of the cart, the heading
 LEARN_FROM_M = 8.0  # a training picture shows its subject when it is no farther from the camera
 MIN_PICTURES = 3  # fewer pictures of one approach say nothing about the detector
 MAX_FIX_GAP_S = 2.5  # a position is read between two fixes no farther apart than this
@@ -74,12 +79,23 @@ PAUSE_S = 10.0  # without a usable picture for this long, the approach (or the f
 MAX_SPEED_MPS = 3.0  # a distance that changes faster is a change of direction, not an approach
 HEADING_STEP_M = 0.3  # travel that tells the direction from centimetre positions
 MARK_FIXES, MARK_SPREAD_M = 8, 0.05
+SAME_SPOT_M = 1.0  # two pegs closer together are one spot
+LINE_M = 5.0  # between the two pegs of a cord
+LINES_M = 1.0  # between two cords: closer together, a picture does not tell which is which
 COVERED = 20  # of 255: a covered lens gives noise, its brightest hundredth measured at 7
 
 DAYS, SPOTS, DIRECTIONS_DEG = 5, 3, 120.0
 PASSES_HARD_STOP, PASSES_OTHER = 150, 30
 CLEAN_MINUTES, MINUTES_PER_FALSE_STOP = 30.0, 10.0
 NOT_STAGED = {"child", "wildlife"}  # measured on labelled photos
+
+# What ``setup`` takes, in its order. A mixed-up order must not move every distance.
+MEASURED = {
+    "camera_to_front_m": ("camera to front edge", -0.5, 5.0),
+    "antenna_ahead_m": ("antenna ahead of the camera", -3.0, 3.0),
+    "camera_height_m": ("lens above the ground", 0.2, 3.0),
+    "camera_tilt_deg": ("degrees the lens looks down", 0.0, 80.0),
+}
 
 # What a training round can teach without anybody drawing a box (workshop/label_recordings.py).
 LINES = {"wire", "rope", "hose"}  # laid straight between two spots, they are followed
@@ -128,8 +144,13 @@ def detector_classes() -> dict[str, int]:
 
 
 def read_position(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=3) as resp:
-        return json.load(resp).get("last_reading") or {}
+    try:
+        with urllib.request.urlopen(url, timeout=3) as resp:
+            return json.load(resp).get("last_reading") or {}
+    except (OSError, ValueError) as exc:
+        raise InputError(
+            f"the backend does not answer at {url} ({exc}): is lawnberry-backend running?"
+        ) from exc
 
 
 def average_spot(readings: list[dict]) -> dict:
@@ -166,34 +187,88 @@ def read_site(folder: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"spots": {}}
 
 
+def between(a: dict, b: dict) -> float:
+    """Metres between two marked spots."""
+    return math.hypot(*metres(b["latitude"], b["longitude"], (a["latitude"], a["longitude"])))
+
+
+def points(place: Place) -> Iterator[XY]:
+    """Points at most 10 cm apart from one end of ``place`` to the other."""
+    steps = max(1, math.ceil(math.dist(*place) / 0.1))
+    (x0, y0), (x1, y1) = place
+    return ((x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps) for i in range(steps + 1))
+
+
+def gap(one: list[dict], two: list[dict]) -> float:
+    """Metres between two straight lines, each given by the marked spots at its ends."""
+    origin = one[0]["latitude"], one[0]["longitude"]
+    (a, b), (c, d) = (
+        [metres(spot["latitude"], spot["longitude"], origin) for spot in line]
+        for line in (one, two)
+    )
+    return min(math.dist(point, nearest((c, d), point)) for point in points((a, b)))
+
+
+def mark_spot(site: dict, name: str, here: dict) -> str:
+    """Write down where a spot is; what to tell the operator. One place has one name."""
+    for other, there in site["spots"].items():
+        if other != name and (apart := between(here, there)) < SAME_SPOT_M:
+            raise InputError(f"{name} is {apart:.1f} m from {other}: that is the same spot")
+    was = site["spots"].get(name)
+    site["spots"][name] = here
+    moved = 0.0 if was is None else between(was, here)
+    if moved < SAME_SPOT_M:
+        return f"spot {name} is marked"
+    return f"spot {name} has moved by {moved:.1f} m; rounds already recorded keep the old place"
+
+
 def round_note(
     items: list[str], clean: bool, site: dict, tiers: dict[str, int], training: bool = False
 ) -> dict:
     """What one recording needs to know later: the site and what stands on its spots."""
-    if clean == bool(items):
+    if clean and items:
+        raise InputError("either name what stands where or use --clean, not both")
+    if not clean and not items:
         raise InputError("name what stands on each spot (A=person), or --clean for an empty lawn")
     if set(site.get("setup", ())) != {f.name for f in fields(Setup)}:
         raise InputError("first measure the camera and the antenna: setup METRES METRES METRES DEG")
     placed, spots = {}, {}
     for item in items:
-        place, _, name = item.partition("=")
-        ends = place.split("-")
+        where, _, name = item.partition("=")
+        if not (where and name):
+            raise InputError(f"{item!r}: write it in one piece, without spaces: A=person")
+        ends = sorted(where.split("-"))  # B2-B1 is the same cord as B1-B2
+        place = "-".join(ends)
         if len(ends) > 2 or len(set(ends)) < len(ends):
             raise InputError(
                 f"{item!r}: one spot (A=person) or the two ends of a cord (B1-B2=wire)"
             )
+        if place in placed:
+            raise InputError(f"{place} is named twice")
         for spot in ends:
             if spot not in site["spots"]:
-                raise InputError(f"spot {spot} is not marked: mark {spot}")
+                marked = ", ".join(sorted(site["spots"])) or "none"
+                raise InputError(
+                    f"spot {spot} is not marked: mark {spot} (marked: {marked}; capitals count)"
+                )
             spots[spot] = site["spots"][spot]
         if name in NOT_STAGED:
             raise InputError(
                 f"{name} is not staged in front of the camera: it is measured on photos"
             )
         if name not in tiers:
-            raise InputError(f"{item!r}: {name or 'nothing'} is no class (workshop/classes.py)")
+            meant = difflib.get_close_matches(name.lower(), tiers, 1)
+            hint = f": did you mean {meant[0]}?" if meant else " (workshop/classes.py)"
+            raise InputError(f"{item!r}: {name} is no class{hint}")
         if len(ends) == 2 and name not in LINES:
             raise InputError(f"{item!r}: only {', '.join(sorted(LINES))} lie between two spots")
+        if len(ends) == 2 and (apart := between(*(spots[s] for s in ends))) < LINE_M - 0.5:
+            raise InputError(
+                f"{ends[0]} and {ends[1]} are {apart:.1f} m apart: the pegs of a {name} have to "
+                f"be {LINE_M:.0f} m apart or more"
+            )
+        if len(ends) == 1 and name == "wire":
+            raise InputError(f"{item!r}: a cord lies between two spots: B1-B2=wire")
         if training and len(ends) == 1 and name not in TEACHABLE:
             how = f"lay it straight between two spots (B1-B2={name})" if name in LINES else ""
             raise InputError(
@@ -201,6 +276,13 @@ def round_note(
                 f"spot. {how or 'These work: ' + ', '.join(sorted(TEACHABLE))}"
             )
         placed[place] = name
+    lines = [place for place in placed if "-" in place]
+    for one, two in itertools.combinations(lines, 2):
+        if (apart := gap(*([spots[s] for s in line.split("-")] for line in (one, two)))) < LINES_M:
+            raise InputError(
+                f"{one} and {two} come within {apart:.1f} m of each other: keep them "
+                f"{LINES_M:.0f} m apart, or a picture does not tell which is which"
+            )
     note = {"setup": site["setup"], "placed": placed, "spots": spots}
     return note | {"training": True} if training else note
 
@@ -225,17 +307,22 @@ def record(folder: Path, note: dict, minutes: float) -> Path:
         raise InputError(f"{tool} is missing: copy it from the main branch")
     command = [sys.executable, "-u", str(tool), "--out-root", str(folder), "--cameras", CAMERA]
     command += ["--interval", "0.2", "--dedup-bits=-1", "--minutes", str(minutes)]
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C ends the recorder; then we count
+    # Ctrl-C and a lost login reach the recorder too: it ends the round, then we count. Not
+    # SIG_IGN: the recorder would inherit it and be deaf until it has set its own handler.
+    for ending in (signal.SIGINT, signal.SIGHUP):
+        signal.signal(ending, lambda *_: None)
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as recorder:
         first = recorder.stdout.readline()
         root = Path(first.rstrip("\n").rpartition(" into ")[2])
         if not (first and (root / "session.json").is_file()):
             recorder.terminate()
             raise InputError(f"the recorder did not start: {first.strip() or 'see above'}")
+        save(root / NOTE, note)  # first of all: without it the recording passes for a free drive
         if covered(root):
             recorder.terminate()
+            recorder.communicate()  # it still writes down that it ended
+            shutil.rmtree(root)
             raise InputError("the left lens of the stereo camera sees nothing: is it covered?")
-        save(root / NOTE, note)
         print(f"{first.rstrip()}\nCtrl-C ends the round", flush=True)
         for line in recorder.stdout:
             print(line, end="", flush=True)
@@ -253,6 +340,13 @@ class Setup:
     antenna_ahead_m: float  # of the camera, on whatever carries both
     camera_height_m: float
     camera_tilt_deg: float  # below the horizon
+
+    def view(self, width: int, height: int):
+        """From metres on the ground to the pixels of a picture (``workshop.find_cord.View``)."""
+        sys.path.insert(0, str(REPO))
+        from workshop.find_cord import View
+
+        return View(width, height, HFOV_DEG, self.camera_height_m, self.camera_tilt_deg)
 
     def horizon(self, width: int, height: int) -> float:
         """The row of the horizon in a picture; what ends above it does not lie on the ground."""
@@ -280,12 +374,7 @@ class Frame:
 
     def span(self, place: Place) -> XY | None:
         """The directions, left to right, of the part of ``place`` in the picture; None: no part."""
-        steps = max(1, math.ceil(math.dist(*place) / 0.1))
-        (x0, y0), (x1, y1) = place
-        points = (
-            (x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps) for i in range(steps + 1)
-        )
-        seen = [a for p in points if abs(a := self.aside(p)) <= HFOV_DEG / 2]
+        seen = [a for p in points(place) if abs(a := self.aside(p)) <= HFOV_DEG / 2]
         return (min(seen), max(seen)) if seen else None
 
 
@@ -309,9 +398,10 @@ class Pass:
     bearing_deg: float
     closest_m: float
     setup: Setup
-    window: list[tuple[Path, XY]]  # the pictures that decide, and the directions of the subject
-    seen: dict | None = None  # the first box of the subject's class on the spot
-    elsewhere: bool = False  # the class was reported, but never on the spot
+    place: Place
+    window: list[Frame]  # the pictures that decide
+    seen: dict | None = None  # the first box of the subject's class on the subject
+    elsewhere: bool = False  # the class was reported, but never where the subject is
 
 
 @dataclass
@@ -432,17 +522,16 @@ def find_passes(rec: Recording, left_out: Counter) -> list[Pass]:
             for d, frame in run[: closest + 1]:
                 if d < CLOSE_M:
                     break
-                if d <= NEAR_M and (span := frame.span(place)):
-                    window.append((frame, span))
+                if d <= NEAR_M and frame.span(place):
+                    window.append(frame)
             if len(window) < MIN_PICTURES:
                 left_out[f"approaches with fewer than {MIN_PICTURES} pictures: go slower"] += 1
                 continue
-            front = window[0][0].front
+            front = window[0].front
             east, north = (b - a for a, b in zip(front, nearest(place, front), strict=True))
             bearing = math.degrees(math.atan2(east, north)) % 360
-            where = [(f.file, span) for f, span in window]
-            row = (rec.name, rec.day, name, subject, bearing, run[closest][0], rec.setup, where)
-            found.append(Pass(*row))
+            row = (rec.name, rec.day, name, subject, bearing, run[closest][0], rec.setup)
+            found.append(Pass(*row, place, window))
     return found
 
 
@@ -463,15 +552,19 @@ def collect(roots: list[Path], left_out: Counter) -> tuple[list[Pass], list[Clea
         rec = read_recording(root, left_out)
         if rec.training:
             seen = [name for frame in rec.frames for name in in_view(rec, frame)]
+            lessons.update(dict.fromkeys(rec.placed.values(), 0))
             lessons.update(rec.placed[name] for name in seen)
-            lessons["the empty lawn"] += 0 if rec.placed else len(rec.frames)
+            if not rec.placed:
+                lessons["the empty lawn"] += len(rec.frames)
+        elif not rec.frames:
+            left_out["rounds without one usable picture"] += 1
         elif rec.placed:
             passes += find_passes(rec, left_out)
         else:
             gaps = (b.at - a.at for a, b in zip(rec.frames, rec.frames[1:], strict=False))
             moving = sum(gap for gap in gaps if gap <= MAX_FIX_GAP_S)
             cleans.append(Clean(rec.name, rec.day, moving / 60, rec.setup, rec.frames))
-    return passes, cleans, dict(+lessons)
+    return passes, cleans, dict(lessons)
 
 
 # --- the verdict -------------------------------------------------------------------------------
@@ -519,7 +612,7 @@ def judge_class(passes: list[Pass], tier: int, gate: float | None) -> dict:
             row["interval"] = interval(
                 [(sum(p.seen is not None for p in day), len(day)) for day in days.values()]
             )
-            row["missed"] = [str(p.window[0][0]) for p in kept if p.seen is None]
+            row["missed"] = [str(p.window[0].file) for p in kept if p.seen is None]
         if not missing:
             row["verdict"] = "passed" if row["rate"] >= gate else "failed"
     return row
@@ -529,16 +622,17 @@ def judge_clean(cleans: list[Clean], scored: bool) -> dict:
     minutes: dict[str, float] = defaultdict(float)
     for c in cleans:
         minutes[c.day] += c.minutes
-    total, missing = sum(minutes.values()), []
-    if total < CLEAN_MINUTES:
-        missing.append(f"{CLEAN_MINUTES - total:.0f} more minutes")
-    if len(minutes) < DAYS:
-        missing.append(f"{DAYS - len(minutes)} more days")
-    row = {"minutes": round(total, 1), "needed": CLEAN_MINUTES, "missing": missing}
+    a_day = CLEAN_MINUTES / DAYS
+    counted = sum(min(a_day, m) for m in minutes.values())
+    missing = []
+    if counted < CLEAN_MINUTES:
+        more = math.ceil(CLEAN_MINUTES - counted)
+        missing.append(f"{more} more minutes, at most {a_day:.0f} a day")
+    row = {"minutes": round(counted, 1), "needed": CLEAN_MINUTES, "missing": missing}
     row["days"] = {day: round(m, 1) for day, m in sorted(minutes.items())}
     if scored:
         row["false_stops"] = [stop for c in cleans for stop in c.stops or []]
-        few = len(row["false_stops"]) <= total / MINUTES_PER_FALSE_STOP
+        few = len(row["false_stops"]) <= sum(minutes.values()) / MINUTES_PER_FALSE_STOP
         row["verdict"] = "pending" if missing else "passed" if few else "failed"
     return row
 
@@ -571,7 +665,7 @@ def show(rows: dict[str, dict], clean: dict) -> None:
             line += f", {row['rate']:.1%} seen in time ({low:.1%} to {high:.1%})"
             line += f", {row['gate']:.0%} needed"
         print(line + ending(row))
-    line = f"clean lawn: {clean['minutes']:.0f} of {clean['needed']:.0f} minutes"
+    line = f"clean lawn: {math.floor(clean['minutes'])} of {clean['needed']:.0f} minutes"
     if "false_stops" in clean:
         line += f", {len(clean['false_stops'])} false stops"
     print(line + ending(clean))
@@ -588,15 +682,24 @@ def column_aside(x: float, width: int) -> float:
     return math.degrees(math.atan(share * math.tan(math.radians(HFOV_DEG / 2))))
 
 
-def on_subject(box: dict, span: XY) -> bool:
-    """Whether a box shows what lies in the directions ``span``.
+def on_subject(box: dict, frame: Frame, place: Place, view) -> bool:
+    """Whether a box shows what lies at ``place``.
 
-    Its middle is near them, or it reaches over them: a cord across the whole picture has its middle
-    straight ahead, wherever the mower passes it.
+    The middle of the box is in the direction of the spot. Of a cord the middle says nothing: across
+    the picture it is straight ahead, wherever the cart passes. Its box has to hold a piece of the
+    computed line, no farther away than a cord can be made out.
     """
-    left, middle, right = (box[key] for key in ("left_deg", "aside_deg", "right_deg"))
-    near = span[0] - ASIDE_DEG <= middle <= span[1] + ASIDE_DEG
-    return box["on_ground"] and (near or (left <= span[1] and right >= span[0]))
+    import numpy as np
+
+    if not box["on_ground"]:
+        return False
+    if place[0] == place[1]:
+        return abs(box["aside_deg"] - frame.aside(place[0])) <= ASIDE_DEG
+    line, far = view.pixels(np.array([frame.seen_from_here(point) for point in points(place)]))
+    off = view.focal * math.tan(math.radians(OFF_DEG))
+    x0, y0, x1, y1 = box["bbox"]
+    held = (line >= (x0 - off, y0 - off)) & (line <= (x1 + off, y1 + off))
+    return bool((held.all(1) & (far <= LEARN_FROM_M)).any())
 
 
 async def look(
@@ -613,7 +716,7 @@ async def look(
             raise InputError(f"this model has no class {', '.join(unknown)}")
         async with ed._backend(a, spec) as backend:
 
-            async def boxes(file: Path, wanted: set[str], setup: Setup) -> list[dict]:
+            async def boxes(file: Path, wanted: set[str], setup: Setup) -> tuple[list[dict], XY]:
                 rgb = ed._read_rgb(file)
                 high, wide = rgb.shape[:2]
                 found, _ = await backend.predict(rgb)
@@ -621,25 +724,27 @@ async def look(
                 for b in found:
                     if b["class"] in wanted:
                         x0, _, x1, bottom = b["bbox"]
-                        columns = {"left_deg": x0, "aside_deg": (x0 + x1) / 2, "right_deg": x1}
-                        row = {key: round(column_aside(x, wide), 1) for key, x in columns.items()}
+                        row = {"file": str(file), **b}
+                        row["aside_deg"] = round(column_aside((x0 + x1) / 2, wide), 1)
                         row["on_ground"] = bottom > setup.horizon(wide, high)
-                        rows.append({"file": str(file), **row, **b})
-                return rows
+                        rows.append(row)
+                return rows, (wide, high)
 
             for p in passes:
-                for file, span in p.window:
-                    found = await boxes(file, {p.subject}, p.setup)
-                    on_spot = [b for b in found if on_subject(b, span)]
-                    if on_spot:
-                        p.seen, p.elsewhere = on_spot[0], False
+                for frame in p.window:
+                    found, size = await boxes(frame.file, {p.subject}, p.setup)
+                    view = p.setup.view(*size)
+                    there = [b for b in found if on_subject(b, frame, p.place, view)]
+                    if there:
+                        p.seen, p.elsewhere = there[0], False
                         break
                     p.elsewhere = p.elsewhere or bool(found)
             hard_stops = {name for name, tier in tiers.items() if tier == 1}
             for c in cleans:
                 c.stops, last = [], -math.inf
                 for frame in c.frames:
-                    if found := await boxes(frame.file, hard_stops, c.setup):
+                    found, _ = await boxes(frame.file, hard_stops, c.setup)
+                    if found:
                         if frame.at - last > PAUSE_S:
                             c.stops.append(found[0])
                         last = frame.at
@@ -663,7 +768,7 @@ def score(a: argparse.Namespace, roots: list[Path], tiers: dict[str, int]) -> in
     body |= {"classes": rows, "clean_lawn": clean}
     body["passes"] = [
         {"recording": p.recording, "spot": p.spot, "subject": p.subject, "seen": p.seen}
-        | {"closest_m": round(p.closest_m, 2), "first_picture": str(p.window[0][0])}
+        | {"closest_m": round(p.closest_m, 2), "first_picture": str(p.window[0].file)}
         | {"elsewhere": p.elsewhere}
         for p in passes
     ]
@@ -679,13 +784,29 @@ def count(roots: list[Path], tiers: dict[str, int]) -> None:
         show(*judge(passes, cleans, tiers, None))
     for subject, number in sorted(lessons.items()):
         print(f"to learn from: {number} pictures of {subject}")
+    if lessons and not all(lessons.values()):
+        print(
+            "the cart has to move, and what you name has to come within "
+            f"{LEARN_FROM_M:.0f} m in front of the camera"
+        )
     show_left_out(left_out)
+
+
+def other_setups(roots: list[Path], setup: dict) -> int:
+    """How many rounds were recorded with another camera position than today's."""
+    notes = (json.loads((root / NOTE).read_text(encoding="utf-8")) for root in roots)
+    seen = {f.name for f in fields(Setup)} - {"antenna_ahead_m"}
+    return sum(any(note["setup"].get(k) != setup.get(k) for k in seen) for note in notes)
 
 
 def run(a: argparse.Namespace) -> int:
     site = read_site(a.folder)
     if a.command == "setup":
         setup = Setup(a.camera_to_front, a.antenna_ahead, a.camera_height, a.camera_tilt)
+        for name, (what, low, high) in MEASURED.items():
+            if not low <= (value := getattr(setup, name)) <= high:
+                order = ", ".join(what for what, _, _ in MEASURED.values())
+                raise InputError(f"{what}: {value} is not {low} to {high}. The order is: {order}")
         save(a.folder / SITE, site | {"setup": vars(setup)})
         ahead = a.camera_to_front - a.antenna_ahead
         print(f"the front edge counts as {ahead:.2f} m ahead of the antenna")
@@ -699,21 +820,24 @@ def run(a: argparse.Namespace) -> int:
         while time.monotonic() < end:
             readings.append(read_position(a.gps_url))
             time.sleep(0.5)
-        site["spots"][a.spot] = average_spot(readings)
+        said = mark_spot(site, a.spot, average_spot(readings))
         save(a.folder / SITE, site)
-        print(f"spot {a.spot} is marked")
+        print(said)
         return 0
     tiers = detector_classes()
     if a.command == "record":
         note = round_note(a.items, a.clean, site, tiers, a.training)
         state = read_position(a.gps_url).get("rtk_status")
         if state != "RTK_FIXED":
-            raise InputError(f"the position is {state}: without RTK_FIXED nothing would count")
+            says = f"the position is {state}" if state else "the receiver gives no position"
+            raise InputError(f"{says}: without RTK_FIXED nothing would count")
         root = record(a.folder, note, a.minutes)
         print("\nThis round:")
         count([root], tiers)
         print("\nEverything so far:")
     roots = sorted(note.parent for note in a.folder.glob(f"*/{NOTE}"))
+    if others := other_setups(roots, site.get("setup", {})):
+        print(f"{others} rounds were recorded with another set-up than today's; they count too")
     if a.command == "score":
         return score(a, roots, tiers)
     count(roots, tiers)
@@ -745,7 +869,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--folder", type=Path, default=FOLDER, help="where the recordings are")
     for p in (mark, rec):
         p.add_argument("--gps-url", default=GPS_URL)
-    a = ap.parse_args(argv)
+    a, extra = ap.parse_known_args(argv)
+    if extra:
+        ap.error(f"{' '.join(extra)}: options such as --training go before the spots")
     try:
         return run(a)
     except (InputError, OSError) as exc:

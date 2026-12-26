@@ -243,9 +243,10 @@ def test_the_approach_tests_old_measurements_are_listed(places, tmp_path, capsys
     site.write_text(json.dumps({"setup": setup}), encoding="utf-8")
     _run(places, *_measure("1.50"))
     out = capsys.readouterr().out
-    assert "1.9 from camera to front edge" in out and "12.0 degrees of tilt" in out
+    assert "1.9 instead of 2.1 metres from camera to front edge" in out
+    assert "12.0 instead of" in out and "degrees of tilt" in out
     assert "from the ground to the lens" not in out  # that one is still right
-    assert "approach_passes.py setup" in out
+    assert "put the camera on the cart as it is on the mower, then" in out
 
 
 def _pi(mount: dict, thor_mount: dict | None) -> ThreadingHTTPServer:
