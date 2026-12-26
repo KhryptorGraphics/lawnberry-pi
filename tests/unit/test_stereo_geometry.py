@@ -236,13 +236,16 @@ def test_a_file_that_cannot_take_the_numbers_leaves_every_file_alone(places):
     assert not _local(places["stereo"]).exists() and not _local(places["thor-link"]).exists()
 
 
-def test_the_approach_tests_old_distance_is_listed(places, tmp_path, capsys):
+def test_the_approach_tests_old_measurements_are_listed(places, tmp_path, capsys):
     site = tmp_path / "data" / "yard_frames" / "approach_site.json"
     site.parent.mkdir(parents=True)
-    site.write_text(json.dumps({"setup": {"camera_to_front_m": 1.9}}), encoding="utf-8")
+    setup = {"camera_to_front_m": 1.9, "camera_height_m": 1.5, "camera_tilt_deg": 12.0}
+    site.write_text(json.dumps({"setup": setup}), encoding="utf-8")
     _run(places, *_measure("1.50"))
     out = capsys.readouterr().out
-    assert "1.9 m" in out and "approach_passes.py setup" in out
+    assert "1.9 from camera to front edge" in out and "12.0 degrees of tilt" in out
+    assert "from the ground to the lens" not in out  # that one is still right
+    assert "approach_passes.py setup" in out
 
 
 def _pi(mount: dict, thor_mount: dict | None) -> ThreadingHTTPServer:

@@ -133,8 +133,28 @@ collected with `scripts/capture_yard_frames.py` while the mower is driven around
   (default 20), or when no camera has produced a new frame for `--give-up-s` (default 60).
   A camera that keeps returning its cached last frame counts as silent; one that falls
   silent while another still works is named in the status line and in `session.json`.
-- **To the Thor:** a pull script in the Thor's training-data tree (not in this
-  repository) copies finished sessions over SSH and checks every frame's SHA-256 against
-  `frames.jsonl`; the boxes are drawn there automatically (no hand-drawn boxes). The
-  frames show the yard, anyone in it and GNSS positions: they stay on the Pi and the Thor
-  and are never committed (`data/` is git-ignored).
+- **To the GPU machine:** `scripts/pull_yard_frames.sh` copies finished sessions over SSH
+  and checks every frame's SHA-256 against `frames.jsonl`. The frames show the yard, anyone
+  in it and GNSS positions: they stay on the Pi and the property's GPU machine and are never
+  committed (`data/` is git-ignored).
+
+### How they get their labels
+
+`workshop/label_recordings.py` draws the boxes; nobody looks at them (owner, 2026-12-13). A model that
+is asked "what is in this picture?" is wrong too often for that: of the boxes on which two large models
+agreed, about half were right. So the program uses what else is known, and leaves a picture out when that
+is not enough:
+
+| Recording | What is known | Where a box comes from |
+|---|---|---|
+| training round with a cord, hose or rope (`B1-B2=wire`) | its two ends, to centimetres | its line is computed for every picture and found again in it (`workshop/find_cord.py`), also where it is less than a pixel wide |
+| training round with a thing on a spot (`A=toy`) | its class and the point it stands on | both models draw the class there and agree: right in 90 to 100 of 100 cases for most classes, 80 at least |
+| training round on the empty lawn | nothing is there | none |
+| free drive (`capture_yard_frames.py`) | nothing | one model is measured to be right in 95 of 100 cases, or both in 90; for people and pets 80, and a picture with an unsure one is left out |
+
+Of a round's picture only the lawn in front is kept (up to 9 m, and all of the subject): nobody wrote
+down what stands behind it, and an unlabelled shed would teach that sheds are nothing. The two models
+learned from real photos only: `google/owlv2-large-patch14-ensemble` and `iSEE-Laboratory/llmdet_large`
+(`workshop/labellers.py`, with their measured scores in `labellers.json`).
+
+How to record: `docs/runbooks/detector-approach-tests.md`, "Pictures to learn from".

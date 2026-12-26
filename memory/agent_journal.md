@@ -2359,3 +2359,44 @@ receiver. Still only there: tests of the Pi panel's camera picture controls (`pa
 **Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
 local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
 `docs/second-mower.md` has not been followed once.
+
+## 2026-12-26 - The mower's own recordings get their labels, and nobody draws a box
+
+Branch `feat/label-recordings`, on top of `feat/second-mower`. The detector must see a person, a pet and an extension
+cord in time (98 of 100 approaches). Looked at for the first time what it learned about cords: 80 boxes in 77 photos,
+nearly all of them device cables in living rooms and offices, none on grass. The best state of the running training
+(epoch 113) found none in 400 photos in which people had marked a cord. More photos from the web do not close that gap:
+what Objects365 calls an extension cord is a power strip under a desk, and on random photos with a cord in them a box
+on which two large models agreed was on the cord in 13 of 22 cases.
+
+So the missing pictures come from the lawn itself, with the cart and the pegs of the approach tests, and are labelled
+from what is known about them:
+
+- `scripts/approach_passes.py record --training`: rounds to learn from. They never count for the tests, and the tool
+  refuses beforehand what could not be labelled.
+- `workshop/find_cord.py` follows a cord between its two pegs: the line is computed from the position and found again
+  in the picture, also where it is less than a pixel wide. On 100 real lawn photos with drawn cords 195 of 196 finds
+  were right, and none of 100 lawns without a cord was given one.
+- `workshop/label_recordings.py` takes the box of anything else only where the thing stands and where two models agree;
+  without that, or with somebody in the picture who is not written down, the picture is left out.
+  `workshop/labellers.py` holds the two models with their measured scores.
+- `scripts/pull_yard_frames.sh` brings the recordings from the Pi to the property's GPU machine. It was a script beside
+  the training data, with the first property's address in it.
+
+**Faults of the approach test itself, found on the way** (no recording exists yet, so nothing is lost):
+
+- It took a box for the subject when the box's middle was in the direction of the peg. The box of a cord across the
+  whole picture has its middle straight ahead: passed one or two metres to the side, a cord that was seen counted as
+  missed.
+- The distance to a cord was that of its middle, so the cart could stand on the cord "3 m before it". A cord is now
+  laid between two pegs, and its nearest point counts.
+- A power line in the sky could have counted as the cord. What ends above the horizon does not count any more; the
+  tool asks for the camera's height and tilt for that.
+- The cart's direction came from the last fix alone: one centimetre of error in a fix is two degrees. It comes from the
+  fixes on both sides now.
+
+`transformers` 4 (the `training` environment) fills OWLv2's square picture with grey, version 5, with which its scores were
+measured, with black. The step is written out in `labellers.py`; the boxes are those of December (597 of 602 from score
+0.15, LLMDet's all that were compared).
+
+**Not done.** No recording exists, so nothing of this has seen the real lawn. The speed on the V100 is not measured.

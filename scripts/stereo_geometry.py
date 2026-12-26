@@ -342,13 +342,20 @@ def _still_to_do(args: argparse.Namespace, mount: dict[str, float | None]) -> li
     approach = Path(os.getenv("LAWNBERRY_DATA_DIR") or "/apps/lawnberry-pi/data")
     approach = approach / "yard_frames" / "approach_site.json"
     try:
-        front = json.loads(approach.read_text(encoding="utf-8"))["setup"]["camera_to_front_m"]
+        setup = json.loads(approach.read_text(encoding="utf-8"))["setup"]
+        cart = {
+            "from camera to front edge": (setup["camera_to_front_m"], mount["front_edge_m"]),
+            "from the ground to the lens": (setup["camera_height_m"], mount["height_m"]),
+            "degrees of tilt": (setup["camera_tilt_deg"], mount["pitch_down_deg"]),
+        }
     except (OSError, ValueError, KeyError, TypeError):
-        front = None
-    if front is not None and not _same(front, mount["front_edge_m"]):
+        cart = {}
+    other = [f"{was} {what}" for what, (was, now) in cart.items() if not _same(was, now)]
+    if other:
         todo.append(
-            f"the approach tests still use {front} m from camera to front edge ({approach}): "
-            "scripts/approach_passes.py setup <front edge> <antenna ahead of the camera>"
+            f"the approach tests still use {', '.join(other)} ({approach}): "
+            "scripts/approach_passes.py setup <front edge> <antenna ahead of the camera> "
+            "<lens height> <tilt>"
         )
     todo.append(
         "then check both sides: python3 scripts/stereo_geometry.py --show "

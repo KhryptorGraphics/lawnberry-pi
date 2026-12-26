@@ -11,75 +11,24 @@ import sys
 import threading
 import time
 from collections import Counter
-from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from _yard_rounds import FRONT_M, ORIGIN, SETUP, drive, position, write_recording
 
 from scripts import approach_passes as ap
 from scripts import eval_detector
 
 cv2 = pytest.importorskip("cv2")
 
-ORIGIN = (38.0, -91.0)
-SETUP = {"camera_to_front_m": 2.10, "antenna_ahead_m": 0.25}
-FRONT_M = 1.85  # so far the front edge is ahead of the antenna
 TIERS = {"person": 1, "child": 1, "pet": 1, "wildlife": 1, "wire": 1, "rock": 2}
 GATES = {1: 0.98, 2: 0.85}
-
-
-def position(x: float, y: float) -> dict:
-    """The latitude and longitude ``x`` m east and ``y`` m north of the origin."""
-    north = math.degrees(1 / 6_371_000)
-    return {
-        "latitude": ORIGIN[0] + y * north,
-        "longitude": ORIGIN[1] + x * north / math.cos(math.radians(ORIGIN[0])),
-    }
-
-
-def drive(legs, speed=0.5, state="RTK_FIXED"):
-    """Per picture (seconds, antenna) along ``legs`` [(x, y), ...] and the fixes once a second."""
-    at, pictures = 0.0, []
-    for (x0, y0), (x1, y1) in zip(legs, legs[1:], strict=False):
-        length = math.dist((x0, y0), (x1, y1))
-        steps = max(1, round(length / speed / 0.2))
-        for i in range(steps):
-            pictures.append((at, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps))
-            at += 0.2
-    fixes = [(t, x, y, state) for t, x, y in pictures[::5]]
-    return pictures, fixes
-
-
-def write_recording(folder, name, legs, placed, spots, day=1, **how):
-    """One round as the yard recorder and ``record`` leave it."""
-    root = folder / name
-    (root / ap.CAMERA).mkdir(parents=True)
-    start = datetime(2027, 4, day, 17, tzinfo=UTC)
-    pictures, fixes = drive(legs, **how)
-    lines = []
-    for n, (at, _, _) in enumerate(pictures):
-        gps = None
-        if past := [f for f in fixes if f[0] <= at]:
-            seen_at, x, y, state = past[-1]
-            stamp = (start + timedelta(seconds=seen_at)).isoformat().replace("+00:00", "Z")
-            gps = {**position(x, y), "rtk_status": state, "timestamp": stamp}
-        file = f"{ap.CAMERA}/{n:06d}.jpg"
-        taken = (start + timedelta(seconds=at)).isoformat()
-        lines.append(json.dumps({"file": file, "utc": taken, "source_utc": taken, "gps": gps}))
-    (root / "frames.jsonl").write_text("\n".join(lines) + "\n")
-    note = {
-        "setup": SETUP,
-        "placed": placed,
-        "spots": {s: position(*spots[s]) for s in placed},
-    }
-    (root / ap.NOTE).write_text(json.dumps(note))
-    return root
 
 
 def find(folder, legs, **how):
     left_out = Counter()
     root = write_recording(folder, "round", legs, {"A": "person"}, {"A": (0, 20)}, **how)
-    passes, _ = ap.collect([root], left_out)
+    passes, _, _ = ap.collect([root], left_out)
     return passes, left_out
 
 
@@ -110,6 +59,17 @@ def test_what_is_an_approach(tmp_path, legs, how, passes):
     assert len(find(tmp_path, legs, **how)[0]) == passes
 
 
+def test_the_direction_comes_from_both_sides_of_the_picture():
+    """One centimetre of error in a fix is two degrees over half a metre, one over a whole."""
+    fixes = {0.0: (0.0, 0.0), 1.0: (0.01, 0.5), 2.0: (0.0, 1.0), 3.0: (0.0, 1.5)}
+    frame = ap.Track(fixes).frame("x.jpg", 1.0, ap.Setup(**SETUP))
+    assert frame.aside((0.01, 10)) == pytest.approx(0, abs=0.1)
+    # Turning back: the next fix lies where the cart came from, and says nothing about the way.
+    fixes = {0.0: (0.0, 0.0), 1.0: (0.0, 0.5), 2.0: (0.02, 0.0)}
+    frame = ap.Track(fixes).frame("x.jpg", 1.0, ap.Setup(**SETUP))
+    assert frame.way == pytest.approx((0, 1))
+
+
 def test_what_is_not_counted_is_said(tmp_path):
     assert "ended more than 2 m away" in str(find(tmp_path / "a", [(0, 0), (0, 15.9)])[1])
     assert "RTK fixed" in str(find(tmp_path / "b", [(0, 0), (0, 17)], state="RTK_FLOAT")[1])
@@ -128,7 +88,14 @@ def test_a_recording_cut_by_a_power_loss_still_counts_but_a_damaged_one_is_refus
 def some_passes(per_day, missed=0, days=5, spots="ABC", bearings=(0, 180)):
     made = [
         ap.Pass(
-            "r", f"2027-04-{d + 1:02d}", spots[n % len(spots)], "person", b, 0.5, [("x.jpg", 0)]
+            recording="r",
+            day=f"2027-04-{d + 1:02d}",
+            spot=spots[n % len(spots)],
+            subject="person",
+            bearing_deg=b,
+            closest_m=0.5,
+            setup=ap.Setup(**SETUP),
+            window=[("x.jpg", (0, 0))],
         )
         for d in range(days)
         for n, b in zip(range(per_day), bearings * per_day, strict=False)
@@ -174,7 +141,8 @@ def test_days_that_disagree_widen_the_interval():
 
 
 class Backend:
-    """A detector that reports ``boxes(picture)``: a class, or a class and where its box is."""
+    """A detector that reports ``boxes(picture)``: a class, or a class and where its box is (degrees
+    right of straight ahead, or the box itself)."""
 
     def __init__(self, boxes):
         self.boxes = boxes
@@ -192,6 +160,8 @@ class Backend:
 
 def box_at(deg):
     """A box ``deg`` right of straight ahead in a picture 1280 pixels and 90 degrees wide."""
+    if isinstance(deg, list):
+        return deg
     x = 640 + 640 * math.tan(math.radians(deg))
     return [x - 40, 300, x + 40, 700]
 
@@ -247,7 +217,7 @@ def test_only_a_box_in_the_direction_of_the_spot_is_the_subject(score, tmp_path,
     # 20 m down the way and ``side`` m to the right of it
     spot = (x0 + 20 * way[0] + side * way[1], y0 + 20 * way[1] - side * way[0])
     root = write_recording(tmp_path, "r", legs, {"A": "person"}, {"A": spot})
-    where = {file: aside for file, aside in ap.collect([root], Counter())[0][0].window}
+    where = {file: span[0] for file, span in ap.collect([root], Counter())[0][0].window}
     first, last = list(where.values())[0], list(where.values())[-1]
     # 2.5 m ahead of the front edge, 4.6 m ahead of the camera; at the end 2.1 m ahead of the camera
     assert first == pytest.approx(math.copysign(19.7, side), abs=1.5)
@@ -259,6 +229,63 @@ def test_only_a_box_in_the_direction_of_the_spot_is_the_subject(score, tmp_path,
         _, report = score(lambda f, e=elsewhere: [e(f)] if f in where else [])
         assert report["passes"][0]["seen"] is None and report["passes"][0]["elsewhere"]
         assert report["classes"]["person"]["rate"] == 0
+
+
+CORD = {"B1-B2": "wire"}
+ENDS = {"B1": (-3, 20), "B2": (9, 20)}  # across the way north, its middle 3 m to the right
+
+
+def test_a_cord_is_as_near_as_its_nearest_point(tmp_path):
+    """Its middle is 3 m to the side: measured there, the front edge would never come near it."""
+    root = write_recording(tmp_path, "r", [(0, 0), (0, 21)], CORD, ENDS)
+    (one,), _, _ = ap.collect([root], Counter())
+    antenna = {f"{n:06d}.jpg": y for n, (_, _, y) in enumerate(drive([(0, 0), (0, 21)])[0])}
+    ahead = [20 - FRONT_M - antenna[file.name] for file, _ in one.window]
+    assert ahead[0] == pytest.approx(3.0, abs=0.11) and ahead[-1] == pytest.approx(1.0, abs=0.11)
+    assert (one.spot, one.subject, one.bearing_deg) == ("B1-B2", "wire", pytest.approx(0, abs=1))
+    for _, (left, right) in one.window:  # from its near end to the edge of the picture
+        assert -45 <= left < 0 and 43 < right <= 45
+
+
+def test_a_box_across_the_picture_is_the_cord_whatever_side_the_cart_passes(score, tmp_path):
+    """The middle of such a box is straight ahead, however far to the side the peg is."""
+    write_recording(tmp_path, "one", [(0, 0), (0, 30)], {"A": "wire"}, {"A": (1.9, 20)})
+    window = {file for file, _ in ap.collect([tmp_path / "one"], Counter())[0][0].window}
+    across, left_of_it = [0, 500, 1280, 560], [0, 500, 400, 560]
+
+    def saw(box):
+        _, report = score(lambda f: [("wire", box)] if f in window else [])
+        return report["passes"][0]["seen"] is not None
+
+    assert saw(across) and not saw(left_of_it)
+
+
+def test_a_power_line_is_not_the_cord(score, tmp_path):
+    """The lens looks 25 degrees down: the horizon is 298 rows above the middle of the picture."""
+    write_recording(tmp_path, "r", [(0, 0), (0, 21)], CORD, ENDS)
+    _, report = score(lambda f: [("wire", [0, 100, 1280, 175])])
+    assert report["passes"][0]["seen"] is None and report["passes"][0]["elsewhere"]
+    _, report = score(lambda f: [("wire", [0, 100, 1280, 190])])
+    assert report["passes"][0]["seen"]
+
+
+def test_a_training_round_is_never_part_of_the_examination(score, tmp_path, capsys):
+    """A model scored on the pictures it learned from would pass whatever it does elsewhere."""
+    legs = [(0, 0), (0, 21)]
+    write_recording(tmp_path, "lesson", legs, CORD, ENDS, training=True)
+    write_recording(tmp_path, "empty", legs, {}, {}, training=True)
+    code, report = score(lambda f: ["wire"])
+    assert code == 3 and report["passes"] == [] and report["clean_lawn"]["minutes"] == 0
+    assert report["classes"]["wire"]["counted"] == 0
+
+    capsys.readouterr()
+    assert ap.main(["count", "--folder", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "approaches" not in out  # there is nothing to examine a model on yet
+    # five pictures a second at 0.5 m/s: from 8 m before the camera until the cord is out of sight
+    number = int(out.split("to learn from: ")[2].split()[0])
+    assert "pictures of wire" in out and 60 <= number <= 85
+    assert "pictures of the empty lawn" in out
 
 
 def test_a_false_stop_is_counted_once_and_only_for_hard_stop_classes(score, tmp_path):
@@ -305,24 +332,61 @@ def test_marking_needs_a_still_antenna_with_an_rtk_fix():
         (["A=wildlife"], False, "not staged"),
         (["A=dragon"], False, "no class"),
         (["Z=person"], False, "not marked"),
+        (["A-Z=wire"], False, "spot Z is not marked"),
+        (["A-A=wire"], False, "two ends"),
+        (["A-B-A=wire"], False, "two ends"),
+        (["A-B=rock"], False, "only hose, rope, wire lie between two spots"),
         ([], False, "name what stands"),
         (["A=person"], True, "name what stands"),
     ],
 )
 def test_a_round_that_would_be_useless_or_unsafe_is_refused(items, clean, says):
-    site = {"setup": SETUP, "spots": {"A": position(0, 0)}}
+    site = {"setup": SETUP, "spots": {"A": position(0, 0), "B": position(9, 0)}}
     with pytest.raises(ap.InputError, match=says):
         ap.round_note(items, clean, site, TIERS)
 
 
-def test_the_camera_and_the_antenna_must_be_measured_first():
-    with pytest.raises(ap.InputError, match="setup METRES"):
-        ap.round_note(["A=person"], False, {"spots": {"A": position(0, 0)}}, TIERS)
+def test_the_note_of_a_round_holds_both_ends_of_a_cord():
+    site = {"setup": SETUP, "spots": {"A": position(0, 0), "B": position(9, 0), "C": {}}}
+    note = ap.round_note(["A-B=wire", "B=rock"], False, site, TIERS)
+    assert note["placed"] == {"A-B": "wire", "B": "rock"} and set(note["spots"]) == {"A", "B"}
+    assert "training" not in note
+    assert ap.round_note([], True, site, TIERS, training=True)["training"] is True
+
+
+@pytest.mark.parametrize(
+    ("item", "says"), [("A=wire", "B1-B2=wire"), ("A=rock", "These work: ball, .*, wheelbarrow")]
+)
+def test_what_no_model_marks_reliably_is_refused_before_anybody_walks(item, says):
+    """An hour of such pictures would be thrown away. As a subject of the test it is fine."""
+    tiers = TIERS | {"ball": 2}
+    site = {"setup": SETUP, "spots": {"A": position(0, 0), "B": position(9, 0)}}
+    with pytest.raises(ap.InputError, match=says):
+        ap.round_note([item], False, site, tiers, training=True)
+    ap.round_note([item], False, site, tiers)
+    ap.round_note(["A=ball", "A-B=wire"], False, site, tiers, training=True)
+
+
+def test_every_class_that_can_be_taught_exists():
+    assert set(ap.detector_classes()) >= ap.TEACHABLE | ap.LINES
+
+
+@pytest.mark.parametrize("setup", [{}, {"camera_to_front_m": 2.10, "antenna_ahead_m": 0.25}])
+def test_the_camera_and_the_antenna_must_be_measured_first(setup):
+    site = {"setup": setup, "spots": {"A": position(0, 0)}}
+    for incomplete in (site, {"spots": site["spots"]}):
+        with pytest.raises(ap.InputError, match="setup METRES"):
+            ap.round_note(["A=person"], False, incomplete, TIERS)
+
+
+def test_the_name_of_a_spot_cannot_be_taken_for_two_ends(tmp_path, capsys):
+    assert ap.main(["mark", "B-2", "--folder", str(tmp_path)]) == 2
+    assert "letters and digits" in capsys.readouterr().err
 
 
 def test_nothing_is_recorded_without_an_rtk_fix(monkeypatch, tmp_path, capsys):
     ap.save(tmp_path / ap.SITE, {"spots": {"A": position(0, 0)}})
-    assert ap.main(["setup", "2.10", "0.25", "--folder", str(tmp_path)]) == 0
+    assert ap.main(["setup", "2.10", "0.25", "1.5", "25", "--folder", str(tmp_path)]) == 0
     assert ap.read_site(tmp_path) == {"spots": {"A": position(0, 0)}, "setup": SETUP}
     monkeypatch.setattr(ap, "detector_classes", lambda: TIERS)
     monkeypatch.setattr(ap, "read_position", lambda url: {"rtk_status": "RTK_FLOAT"})
