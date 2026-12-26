@@ -11,12 +11,11 @@ Last run: 2026-10-06.
 own locked environments. The V100 server is the "workshop" of this file; its RTX 3080 Ti and P100 are gone, and the
 conda environment `$LB/env` with them. What this file says about those is a record of what was measured.
 
-**Gone from the Thor since 2026-12-23:** the owner deleted `~/thordrive/nvidia-sim` and `~/thordrive/isaacsim`
-to free that disk. GR00T N1.7, Cosmos and 3DGRUT no longer run there: what this file says about them on the
-Thor is a record. Of Cosmos, 43 GB are left in `/home/kp/cosmos-work`: the framework's Python environment
-without its code, and the Cosmos3-Nano weights without 5 of their 67 files. Everything that was deleted is in
-the owner's backup of 2026-12-03 and nowhere else on the Thor. Nothing the mower or its trainings use was in
-it: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+**Moved on the Thor:** GR00T N1.7, Cosmos and 3DGRUT are in `/home/kp/thor-nvidia/nvidia-sim`; the folder this file
+names, `~/thordrive/nvidia-sim`, is a link to it. The owner deleted it on 2026-12-23 to free that disk, and it came
+back from his backup of 2026-12-03 the day after: every file was compared with the backup, and the programs and
+models load on the processors. They have not run on the card since, which is training. Another 43 GB of Cosmos are in
+`/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone; Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
 
 ## Hosts
 
@@ -106,8 +105,9 @@ has the details.
 
 ## Storage
 
-`LB=/home/kp/nvme2/lawnberrypiserver` on the workshop (`nvme2`, 1.8 TB) is the single data root for
-the autonomy pipeline. Nothing lives under `~/lawnberry-workshop` or `~/isaacsim-cache` any more.
+`LB=/home/kp/nvme2/lawnberrypiserver` on the workshop (`nvme2`, 1.8 TB) was the single data root for
+the autonomy pipeline, laid out as below. Since December 2026 the datasets and the trained models are on
+the Thor; where each machine keeps them is in `docs/gpu-machines.md`.
 
 ```
 $LB/
@@ -138,8 +138,8 @@ root pool. Migration restarted Docker; all four containers returned. `snitch`, N
 `ai-memory` were healthy, and `edgelauncher` was Up. Coordinate future Docker restarts because
 they interrupt these other users' containers. Post-migration bulk-pull performance is unknown.
 
-The Isaac launchers mount `$LB/data` at `/data` in the container (and the repo at `/workspace`), so
-container paths are `/data/...`. `$LB/data` is world-writable because the image runs as uid 1234.
+Programs in Isaac Sim name the data folder `/data` on both machines. On the server that is a mount in the
+container, which has the repository at `/workspace` and runs as the calling user.
 The workshop user's general HF cache (`HF_HOME=~/nvme2/hf-cache` in `~/.bashrc`, plus the legacy
 `~/.cache/huggingface`) holds unrelated models and is not part of this layout; set
 `HF_HOME=$LB/cache/huggingface` when running `workshop/autolabel.py`.

@@ -4,10 +4,11 @@ The trainer takes each source separately and applies its own split rules; this b
 directory a run, an evaluation and a calibration set can all name, and records exactly what
 went into it:
 
+    D=$(python3 -m gpu_host data)    # the data folder on either GPU machine
     python -m workshop.build_yard_dataset \
-      --sdg $LB/data/sdg/v1 --sdg $LB/data/sdg/v2 \
-      --real $LB/data/captures/yard1 \
-      --out $LB/data/datasets/yard_v1
+      --sdg "$D/sdg/v1" --sdg "$D/sdg/v2" \
+      --real "$D/captures/yard1" \
+      --out "$D/datasets/yard_v1"
 
 Writes ``images/{train,val}``, ``labels/{train,val}``, ``data.yaml`` and ``manifest.json``. The
 split is the trainer's own rule (``md5(filename) % 10 < 9`` -> train for flat real dirs, a

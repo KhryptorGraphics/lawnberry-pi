@@ -35,7 +35,7 @@ API and contract types:
 ## File datasets
 - **W1 capture sessions:** `<session>/` holds {gps,imu,commands,camera}.jsonl plus JPEG frames on one monotonic clock. A session that fails the integrity gate is renamed `.rejected`.
 - **Recording sessions:** routers/recording.py.
-- **Workshop (offline, `$LB=/home/kp/nvme2/lawnberrypiserver` on the x86 server):** data/{captures,datasets,sdg,assets,models,hailo}. Each SDG dataset is `sdg/<version>/{images,labels,rejected,idpass}` plus `manifest.json` (seed, assets_sha256, per-class counts, rejected_frames, rejected_exposure).
+- **GPU machine (offline; `python3 -m gpu_host data` names the folder, `docs/gpu-machines.md`):** {captures,datasets,sdg,assets,models,hailo}. Each SDG dataset is `sdg/<version>/{images,labels,rejected,idpass}` plus `manifest.json` (seed, assets_sha256, per-class counts, rejected_frames, rejected_exposure).
 
 ## Detector class set
 `workshop/classes.py`: 61 classes; ids are append-only (the first 24 run hard-stop, damage, structure, terrain, unknown; later ids are appended).

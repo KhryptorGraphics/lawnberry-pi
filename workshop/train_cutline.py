@@ -2,7 +2,7 @@
 
 Run from the repo root in the ``training`` environment (``docs/gpu-machines.md``)::
 
-    python -m workshop.train_cutline prepare --data /home/kp/lawnberry-data --cache CACHE
+    python -m workshop.train_cutline prepare --cache CACHE    # from ``python3 -m gpu_host data``
     python -m workshop.train_cutline train --cache CACHE --arch wide --out RUN [--device cpu]
     python -m workshop.export_cutline --checkpoint RUN/best.pt --calib-npy RUN/calib.npy \
         --out RUN/export

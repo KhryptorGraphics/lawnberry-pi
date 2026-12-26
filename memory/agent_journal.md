@@ -2241,7 +2241,10 @@ keeps its own.
   `workshop.train_ground` looks first; `train_detector --resume` did already.
 - The cut line's labels need `pydantic`, which no training environment named.
 - The Isaac launchers named one machine's card and paths. They start on both now, in the container as the
-  calling user, so no `sudo chown` is needed.
+  calling user, so no `sudo chown` is needed. `/data` is the data folder on both, also for the model converter,
+  which looked inside the repository, and for `build_assets_json`, which knew only the server's folder. Run from
+  end to end on the Thor: one model converted, listed, and rendered with a label that fits it.
+- Two documents still said that GR00T, Cosmos and 3DGRUT are gone from the Thor. They are back since 24 December.
 - A processor-only ONNX Runtime beside the card's hides it; the stereo installer removes it first.
 - The dataset receiver's installer made its environment with `python3 -m venv`, for which the V100 server lacks a
   package. It uses uv now, like the stereo installer; both also find it in `~/.local/bin`, which a shell over ssh

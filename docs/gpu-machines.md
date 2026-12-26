@@ -73,6 +73,8 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
   photo can take minutes while a training runs: the card uses the system's memory, which has to be cleared first.
 - **Synthetic and realistic pictures.** The yard detector is trained on real photos only (owner, 2026-12-13). The
   tools stay for simulation and tests.
+- **Not here:** the training of a driving policy for the AI mode. That is a project of its own on the Thor, outside
+  this repository, and has trained nothing yet (`docs/ai-training-pipeline.md`).
 
 ## The V100 server's card is shared
 

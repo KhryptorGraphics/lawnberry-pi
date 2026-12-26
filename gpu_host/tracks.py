@@ -107,3 +107,10 @@ def data_dir() -> Path:
         if track.machine == platform.machine():
             return track.data_dir()
     return _root("data", "lawnberry-data")
+
+
+def in_data(path: str) -> str:
+    """``/data/...``, the data folder's name for programs in Isaac Sim, as this machine has it: a
+    mount in the V100 server's container, ``LB_DATA`` on the Thor (``isaacsim-headless.sh``)."""
+    root = os.environ.get("LB_DATA", "/data")
+    return root + path.removeprefix("/data") if path.startswith("/data/") else path

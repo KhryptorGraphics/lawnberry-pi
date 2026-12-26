@@ -57,6 +57,7 @@ import random
 import sys
 import time
 
+from gpu_host.tracks import in_data
 from workshop.sdg_target import distance_limits, select_classes
 
 ap = argparse.ArgumentParser()
@@ -131,13 +132,6 @@ ap.add_argument(
 args = ap.parse_args()
 #: Advanced once per frame by a ``--cover-all`` run.
 _COVER_CURSOR = [0]
-
-
-def in_data(path: str) -> str:
-    """``/data/...`` as this machine has it: a mount in the container, ``LB_DATA`` without one."""
-    root = os.environ.get("LB_DATA", "/data")
-    return root + path.removeprefix("/data") if path.startswith("/data/") else path
-
 
 args.out = in_data(args.out)
 LOCAL_ASSETS = in_data("/data/isaac-assets/6.0")  # must not contain /Isaac/
