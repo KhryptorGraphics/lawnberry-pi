@@ -12,6 +12,7 @@ import importlib
 import sys
 
 from .card import CardError, lease
+from .tracks import NoTrack, detect
 
 PACKAGES = (
     "torchvision",
@@ -77,10 +78,14 @@ def main() -> int:
     print("packages on this processor:")
     packages()
     print("on the card:")
+
+    def say(text: str) -> None:
+        print(f"  {text}", flush=True)
+
     try:
-        with lease(NEEDS_MIB, wait_s=600.0, say=lambda text: print(f"  {text}", flush=True)):
+        with lease(NEEDS_MIB, detect().switcher(), wait_s=600.0, say=say):
             on_the_card()
-    except CardError as exc:
+    except (CardError, NoTrack) as exc:
         print(f"NOT PROVEN on the card: {exc}", file=sys.stderr)
         return 4
     print("ok")

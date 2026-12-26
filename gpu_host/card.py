@@ -3,14 +3,13 @@
 On the V100 server the card is shared: a switcher there loads and unloads the owner's language
 models and hands out leases on a socket. A lease is an open connection: it answers ``ok`` once
 no model is in use (an idle one is unloaded first) or ``busy <why>``, and ends when the connection
-closes, however the program ends. The Thor has no switcher; there a lease is only the check that
-the memory is there.
+closes, however the program ends. A machine without a switcher (the Thor) only has to have the
+memory; one whose switcher does not answer is busy.
 """
 
 from __future__ import annotations
 
 import contextlib
-import os
 import socket
 import subprocess
 import time
@@ -18,8 +17,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: The switcher's socket on the V100 server; ``LB_GPU_LEASE`` names another one, "" none.
-LEASE_SOCKET = "/run/strata-model-router/gpu.sock"
 #: The switcher waits up to five minutes for a model in use before it says busy.
 LEASE_TIMEOUT_S = 330.0
 RETRY_S = 30.0
@@ -102,7 +99,10 @@ def _ask_switcher(path: str) -> socket.socket:
             answer = reader.readline().decode(errors="replace").strip()
     except OSError as exc:
         connection.close()
-        raise CardBusy(f"the model switcher does not answer on {path}: {exc}") from exc
+        raise CardBusy(
+            f'the model switcher does not answer on {path}: {exc} (LB_GPU_LEASE="" says that this '
+            "machine has none)"
+        ) from exc
     if answer != "ok":
         connection.close()
         raise CardBusy(f"the model switcher says: {answer or 'nothing'}")
@@ -113,6 +113,7 @@ def _ask_switcher(path: str) -> socket.socket:
 @contextlib.contextmanager
 def lease(
     needs_mib: int,
+    switcher: str,
     *,
     wait_s: float = 0.0,
     say: Callable[[str], None] = print,
@@ -122,15 +123,14 @@ def lease(
 ) -> Iterator[Card]:
     """Hold the card with ``needs_mib`` free on it, or ``CardBusy`` after ``wait_s``.
 
-    Nobody's program is stopped: what does not fit waits.
+    ``switcher`` is ``Track.switcher()``. Nobody's program is stopped: what does not fit waits.
     """
-    path = os.environ.get("LB_GPU_LEASE", LEASE_SOCKET)
     deadline = clock() + wait_s
     while True:
         held = None
         try:
-            if path and Path(path).exists():
-                held = _ask_switcher(path)
+            if switcher:
+                held = _ask_switcher(switcher)
             found = card()
             if found.free_mib >= needs_mib:
                 break

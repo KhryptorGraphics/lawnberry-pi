@@ -55,7 +55,7 @@ def run(track: Track, name: str, wait_min: float, command: list[str]) -> int:
 
     if how.needs_mib == 0:
         return start(CUDA_VISIBLE_DEVICES="")  # nobody asked for the card, so it has none
-    with lease(how.needs_mib, wait_s=wait_min * 60.0, say=say) as card:
+    with lease(how.needs_mib, track.switcher(), wait_s=wait_min * 60.0, say=say) as card:
         say(f"{name}: {card.free_mib} MiB free, {how.needs_mib} asked for")
         return start()
 

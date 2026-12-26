@@ -33,6 +33,12 @@ class Track:
     #: Where environments and data go when ``LB`` is not set, under the home folder.
     envs: str
     data: str
+    #: The socket on which a model switcher hands out the card; "" where nobody does.
+    lease_socket: str
+
+    def switcher(self) -> str:
+        """``LB_GPU_LEASE`` names another socket than this track's, "" none."""
+        return os.environ.get("LB_GPU_LEASE", self.lease_socket)
 
     def envs_dir(self) -> Path:
         return _root("envs", self.envs)
@@ -52,6 +58,7 @@ TRACKS = {
             torch_backend="cu130",
             envs="thor-nvidia/envs",
             data="lawnberry-data",
+            lease_socket="",
         ),
         Track(
             name="v100",
@@ -62,6 +69,7 @@ TRACKS = {
             torch_backend="cu126",
             envs="nvme2/lawnberrypiserver/envs",
             data="nvme2/lawnberrypiserver/data",
+            lease_socket="/run/strata-model-router/gpu.sock",
         ),
     )
 }

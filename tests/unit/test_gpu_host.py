@@ -96,13 +96,17 @@ class Switcher:
 
 
 @pytest.fixture
-def switcher(tmp_path, monkeypatch):
-    path = tmp_path / "s"
-    monkeypatch.setenv("LB_GPU_LEASE", str(path))
+def there(tmp_path) -> str:
+    """Where the switcher listens."""
+    return str(tmp_path / "s")
+
+
+@pytest.fixture
+def switcher(there):
     started = []
 
     def start(*answers: str) -> Switcher:
-        started.append(Switcher(path, list(answers)))
+        started.append(Switcher(Path(there), list(answers)))
         return started[-1]
 
     yield start
@@ -114,35 +118,44 @@ def quiet(_text: str) -> None:
     pass
 
 
-def test_the_card_is_held_for_the_work_and_given_back_after_it(switcher):
+def test_the_card_is_held_for_the_work_and_given_back_after_it(switcher, there):
     server = switcher("ok")
 
-    with lease(15_000, card=a_card, say=quiet):
+    with lease(15_000, there, card=a_card, say=quiet):
         assert server.held == 1 and not server.given_back.is_set()
 
     assert server.given_back.wait(5)
 
 
-def test_a_failure_of_the_work_gives_the_card_back_too(switcher):
+def test_a_failure_of_the_work_gives_the_card_back_too(switcher, there):
     server = switcher("ok")
 
-    with pytest.raises(ZeroDivisionError), lease(15_000, card=a_card, say=quiet):
+    with pytest.raises(ZeroDivisionError), lease(15_000, there, card=a_card, say=quiet):
         _ = 1 / 0
 
     assert server.given_back.wait(5)
 
 
-def test_a_language_model_in_use_keeps_the_card(switcher):
+def test_a_language_model_in_use_keeps_the_card(switcher, there):
     switcher("busy qwen is answering")
 
     with (
         pytest.raises(CardBusy, match="qwen is answering"),
-        lease(15_000, card=a_card, say=quiet),
+        lease(15_000, there, card=a_card, say=quiet),
     ):
         pytest.fail("the card was taken from somebody")
 
 
-def test_it_waits_for_its_turn_as_long_as_it_was_told_to(switcher):
+def test_a_silent_switcher_keeps_the_card_too(there):
+    """It may be starting: free memory says nothing about the model it loads next."""
+    with (
+        pytest.raises(CardBusy, match="does not answer"),
+        lease(15_000, there, card=a_card, say=quiet),
+    ):
+        pytest.fail("it started without asking")
+
+
+def test_it_waits_for_its_turn_as_long_as_it_was_told_to(switcher, there):
     switcher("busy qwen is answering", "busy qwen is answering", "ok")
     now, waited, said = [0.0], [], []
 
@@ -150,30 +163,36 @@ def test_it_waits_for_its_turn_as_long_as_it_was_told_to(switcher):
         waited.append(seconds)
         now[0] += seconds
 
-    with lease(15_000, wait_s=600, card=a_card, say=said.append, sleep=sleep, clock=lambda: now[0]):
+    clock = {"sleep": sleep, "clock": lambda: now[0]}
+    with lease(15_000, there, wait_s=600, card=a_card, say=said.append, **clock):
         pass
 
     assert len(waited) == 2 and "qwen is answering" in said[0]
 
 
-def test_a_card_without_room_is_given_back_and_the_holder_named(switcher):
+def test_a_card_without_room_is_given_back_and_the_holder_named(switcher, there):
     """The lease covers the language models only; other programs can sit on the card as well."""
     server = switcher("ok")
     full = a_card(free_mib=600, users=[(7, "/opt/renderer", 31_000)])
 
     with (
         pytest.raises(CardBusy, match=r"600 MiB .* 15000 .*renderer \(31000 MiB\)"),
-        lease(15_000, card=lambda: full, say=quiet),
+        lease(15_000, there, card=lambda: full, say=quiet),
     ):
         pytest.fail("it started without room")
 
     assert server.given_back.wait(5)
 
 
-def test_a_machine_without_a_switcher_only_needs_the_room(tmp_path, monkeypatch):
-    monkeypatch.setenv("LB_GPU_LEASE", str(tmp_path / "none"))
-    with lease(15_000, card=a_card, say=quiet) as found:
+def test_a_machine_without_a_switcher_only_needs_the_room(monkeypatch):
+    monkeypatch.delenv("LB_GPU_LEASE", raising=False)
+    thor, v100 = TRACKS["thor"], TRACKS["v100"]
+    assert v100.switcher()
+    with lease(15_000, thor.switcher(), card=a_card, say=quiet) as found:
         assert found.free_mib == 20_000
+
+    monkeypatch.setenv("LB_GPU_LEASE", "")  # a V100 server without one
+    assert v100.switcher() == ""
 
 
 # ------------------------------------------------------------------ the command
@@ -210,7 +229,7 @@ def test_a_part_for_the_processors_does_not_see_the_card(monkeypatch):
     assert done.stdout == "[]\n"
 
 
-def test_the_card_is_held_until_the_command_itself_ends(switcher, tmp_path):
+def test_the_card_is_held_until_the_command_itself_ends(switcher, there, tmp_path):
     """Also when somebody stops it by its number: a training that ran on without its lease would
     share the card with a language model."""
     smi = tmp_path / "nvidia-smi"
@@ -222,7 +241,7 @@ def test_the_card_is_held_until_the_command_itself_ends(switcher, tmp_path):
     with subprocess.Popen(
         [*RUN, "v100", "run", "cutline-training", "--", *work],
         cwd=REPO,
-        env=os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        env=os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "LB_GPU_LEASE": there},
         stdout=subprocess.PIPE,
         text=True,
     ) as training:
