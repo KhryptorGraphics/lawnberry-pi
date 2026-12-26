@@ -66,7 +66,7 @@ class App:
     """Everything the request handlers share."""
 
     def __init__(self, *, state_dir: str, runner, ap_backend, ap_unavailable: str = "",
-                 rtk_backend=None, rtk_unavailable: str = ""):
+                 rtk_backend=None, rtk_unavailable: str = "", network_only: bool = False):
         gate = threading.RLock()  # one lock, so "is anything else changing?" checks are atomic
         self.passwords = PasswordStore(state_dir)
         self.sessions = SessionTable()
@@ -75,7 +75,7 @@ class App:
         self.nm = NetworkManager(runner, lock=gate)
         self.ap_backend = ap_backend
         self.aps = ApService(ap_backend, lock=gate, unavailable=ap_unavailable)
-        self.rtk = RtkService(rtk_backend, unavailable=rtk_unavailable)
+        self.rtk = None if network_only else RtkService(rtk_backend, unavailable=rtk_unavailable)
         # A checkpoint rollback would undo whatever an access-point apply did
         # to NetworkManager in the meantime, so the two never overlap.
         self.nm.checkpoints.blocker = self.aps.blocking_reason
@@ -89,7 +89,8 @@ class App:
         self.prober = devices.Prober(runner, table=devices.machine_table(site))
         self.halow = HalowMonitor(runner, config_path=os.path.join(state_dir, "ap", f"{HALOW_IFACE}.json"),
                                   names=self.prober.names)
-        self.services = Services(runner, notes=self._service_notes, wifi=site.get("LAN_SSID", ""))
+        self.services = Services(runner, notes=self._service_notes, wifi=site.get("LAN_SSID", ""),
+                                 base=not network_only)
         self._profile_cache: tuple[float, dict | None] | None = None
         nm = self.nm
         self.routes = {
@@ -115,14 +116,18 @@ class App:
                 "POST": lambda b: (202, self._relay_set(b))},
             "/api/ap/restart": {"POST": lambda b: (202, self._ap_restart(b))},
             "/api/ap/station": {"POST": lambda b: self._ap_station(b)},
-            "/api/rtk": {"GET": lambda q: self.rtk.state()},
-            "/api/rtk/action": {"POST": lambda b: (202, {"ok": True, "job": self.rtk.start(b.get("action"), b)})},
-            "/api/rtk/stream": {"POST": lambda b: (202, {"ok": True, "job": self.rtk.start("stream", b)})},
             "/api/overview": {"GET": lambda q: self._overview()},
             "/api/halow": {"GET": lambda q: self.halow.status()},
             "/api/services": {"GET": lambda q: self.services.status()},
             "/api/services/restart": {"POST": lambda b: (202, self.services.restart(b.get("unit"), b.get("confirm")))},
         }
+        if self.rtk is not None:
+            rtk = self.rtk
+            self.routes |= {
+                "/api/rtk": {"GET": lambda q: rtk.state()},
+                "/api/rtk/action": {"POST": lambda b: (202, {"ok": True, "job": rtk.start(b.get("action"), b)})},
+                "/api/rtk/stream": {"POST": lambda b: (202, {"ok": True, "job": rtk.start("stream", b)})},
+            }
 
     @staticmethod
     def _changed(pending: dict) -> dict:
@@ -263,7 +268,7 @@ class App:
             "uplink": self._guard("the uplink", lambda: self._uplink(
                 status, probe["results"].get("gateway", {"pending": True}) if gateway else None)),
             "halow": self._guard("the HaLow access point", self._halow_summary),
-            "rtk": self._guard("the base station", self._rtk_summary),
+            **({} if self.rtk is None else {"rtk": self._guard("the base station", self._rtk_summary)}),
             "devices": devices.cards(self.hostname, probe, stations, self.prober.table),
         }
 
@@ -464,6 +469,8 @@ class Handler(BaseHTTPRequestHandler):
     def _send_static(self, file: str, content_type: str) -> None:
         with open(file, "rb") as handle:
             body = handle.read()
+        if self.server.app.rtk is None and content_type.startswith("text/html"):
+            body = body.replace(b"<body>", b"<body data-network-only>", 1)      # app.js leaves the base's tab out
         self._send(200, content_type, body, {"Cache-Control": "no-cache"})
 
     def _send(self, status: int, content_type: str, body: bytes, headers: dict[str, str]) -> None:
@@ -491,11 +498,12 @@ class PanelServer(ThreadingHTTPServer):
 
 def create_server(host: str, port: int, *, state_dir: str, runner=run_command, ap_backend=None,
                   ap_unavailable: str = "", rtk_backend=None, rtk_unavailable: str = "",
-                  quiet: bool = False) -> PanelServer:
+                  network_only: bool = False, quiet: bool = False) -> PanelServer:
     """Build the server (bound, not yet serving). `runner` runs every external
     command; `ap_backend` implements the netpanel.ap contract (None: the
     access-point section reports `ap_unavailable`); `rtk_backend` is a
-    netpanel.rtkbase.RtkBase (None: the base-station tab reports `rtk_unavailable`)."""
+    netpanel.rtkbase.RtkBase (None: the base-station tab reports `rtk_unavailable`); `network_only`
+    is a board without a base: no base-station tab, card or service."""
     app = App(state_dir=state_dir, runner=runner, ap_backend=ap_backend, ap_unavailable=ap_unavailable,
-              rtk_backend=rtk_backend, rtk_unavailable=rtk_unavailable)
+              rtk_backend=rtk_backend, rtk_unavailable=rtk_unavailable, network_only=network_only)
     return PanelServer((host, port), app, quiet)

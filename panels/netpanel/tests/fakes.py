@@ -339,3 +339,6 @@ class FakeApBackend:
         if self.broken:
             raise RuntimeError("relay exploded")
         return {"active": True, "uplink": "wlan0", "detail": "Forwarding LAN clients through wlan0"}
+
+    def relay_settings(self) -> dict:
+        return {"server": ""}

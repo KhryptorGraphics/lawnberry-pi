@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Development launcher: the real server on loopback, safe to run unprivileged.
 
-  /usr/bin/python3 tests/devserver.py [--port N] [--password PW] [--rtk-stage STAGE]
+  /usr/bin/python3 tests/devserver.py [--port N] [--password PW] [--rtk-stage STAGE | --network-only]
 
 * Read-only queries (`nmcli ... show/list`, `ip -j ... show/get`, `systemctl
   show/is-active`, `journalctl`, `ping`, `iw dev wlan0 link`) run for real,
@@ -17,6 +17,7 @@
 * --rtk-stage runs the real base-station backend on temporary state files in
   that workflow stage; "verified" also replays the captured RTCM stream as
   the service's TCP output. Without it the Base station tab is unavailable.
+* --network-only shows the panel of an access point without a base.
 * The state directory is temporary and removed on exit.
 """
 
@@ -193,7 +194,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=0, help="default: any free port")
     parser.add_argument("--password", default="devpassword", help="admin password (default: devpassword)")
-    parser.add_argument("--rtk-stage", choices=RTK_STAGES, help="run the base-station tab in this workflow stage")
+    base = parser.add_mutually_exclusive_group()
+    base.add_argument("--rtk-stage", choices=RTK_STAGES, help="run the base-station tab in this workflow stage")
+    base.add_argument("--network-only", action="store_true", help="the panel of a board without a base")
     args = parser.parse_args()
 
     def stop(signum, frame):
@@ -206,7 +209,8 @@ def main() -> int:
         rtk = rtk_backend(args.rtk_stage, os.path.join(state_dir, "rtk")) if args.rtk_stage else None
         server = create_server("127.0.0.1", args.port, state_dir=state_dir, runner=dev_runner,
                                ap_backend=FakeApBackend(), rtk_backend=rtk,
-                               rtk_unavailable="Start the dev server with --rtk-stage to show the base station.")
+                               rtk_unavailable="Start the dev server with --rtk-stage to show the base station.",
+                               network_only=args.network_only)
         print(f"netpanel dev server: http://127.0.0.1:{server.server_address[1]}/ "
               f"(password: {args.password})", flush=True)
         try:

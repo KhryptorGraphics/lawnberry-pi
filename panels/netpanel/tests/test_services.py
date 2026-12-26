@@ -144,5 +144,24 @@ class ServicesApiTest(ServerCase):
         self.assertEqual(body["rtk"]["badge"]["label"], "unavailable")
 
 
+class NetworkOnlyTest(ServerCase):
+    """An access point without an RTK base (`serve --network-only`): nothing on its page asks for one."""
+
+    network_only = True
+
+    def test_the_base_is_left_out_everywhere(self):
+        page = self.get("/")[1]
+        self.assertIn("<body data-network-only>", page)
+        self.login()
+        with mock.patch("netpanel.devices._connect", lambda host, port, timeout: False):
+            overview = self.get("/api/overview")[1]
+        self.assertNotIn("rtk", overview)
+        self.assertEqual(overview["uplink"]["device"], "wlan0")
+        units = [s["unit"] for s in self.get("/api/services")[1]["services"]]
+        self.assertEqual(units, [entry["unit"] for entry in services.UNITS if entry["unit"] != "rtk-base.service"])
+        self.assertEqual(self.get("/api/rtk")[0], 404)
+        self.assertEqual(self.post("/api/rtk/action", {"action": "survey_status"})[0], 404)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 
+from .halow import relay_state, station_addresses
+
 STATE_DIR = Path(os.environ.get("NETPANEL_STATE_DIR", "/etc/netpanel")) / "ap"
 RUN_DIR = Path("/run/netpanel")
 CTRL_DIR = RUN_DIR / "hostapd"
@@ -419,19 +421,15 @@ def _hostapd_status(radio: dict) -> dict:
 
 
 def _clients(radio: dict) -> list[dict]:
-    neighbours = {}
-    try:
-        for entry in json.loads(_run(["ip", "-j", "-4", "neigh", "show", "dev", BRIDGE]).stdout or "[]"):
-            if entry.get("lladdr"):
-                neighbours[entry["lladdr"].lower()] = entry.get("dst", "")
-    except ValueError:
-        pass
+    addresses = station_addresses(
+        _json(["ip", "-j", "-4", "neigh", "show", "dev", BRIDGE]), relay_state().get("address", "")
+    )
     clients: list[dict] = []
     for line in _run(["iw", "dev", radio["ap_iface"], "station", "dump"]).stdout.splitlines():
         text = line.strip()
         if text.startswith("Station "):
             mac = text.split()[1].lower()
-            clients.append({"mac": mac, "ip": neighbours.get(mac, ""), "signal": ""})
+            clients.append({"mac": mac, "ip": addresses.get(mac, ""), "signal": ""})
         elif text.startswith("signal:") and clients and radio["kind"] == "wifi":
             # The Morse driver reports a placeholder signal through nl80211;
             # HaLow radio metrics come from netpanel.halow instead.

@@ -23,6 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import sitefile
+from .halow import relay_state, station_addresses
 from .runner import run_command
 
 HALOW_BRIDGE = "br-ap"
@@ -92,9 +93,10 @@ class Prober:
     "panel" targets check that TCP port PANEL_PORT accepts connections."""
 
     def __init__(self, runner=run_command, *, clock=time.monotonic, connect=None, ttl: float = TTL_S,
-                 start=None, ask=None, table: tuple[dict, ...] = MACHINES):
+                 start=None, ask=None, relay=relay_state, table: tuple[dict, ...] = MACHINES):
         self.table = table
         self._run = runner
+        self._relay = relay                       # -> {"uplink", "address"} of the LAN relay
         self._clock = clock
         self._connect = connect or _connect
         self._ask = ask or panel_hostname
@@ -113,15 +115,16 @@ class Prober:
                                  or "[]")
         except ValueError:
             return {}
-        return {entry["lladdr"].lower(): entry["dst"] for entry in entries
-                if entry.get("lladdr") and entry.get("dst") and "FAILED" not in (entry.get("state") or [])}
+        return station_addresses(entries, self._relay().get("address", ""))
 
     def stations(self) -> dict[str, str]:
         """Machine id -> its HaLow address, for the machines that are stations of this access point."""
         found = {}
         for mac, station in self._neighbours().items():
             for machine in self.table:
-                if mac == machine.get("halow_mac") or self._hostnames.get(mac) == machine["hostname"]:
+                # A second mower's boards may be called pi5-b and ubuntu-22-b.
+                if (mac == machine.get("halow_mac")
+                        or f"{self._hostnames.get(mac, '')}-".startswith(f"{machine['hostname']}-")):
                     found[machine["id"]] = station
         return found
 

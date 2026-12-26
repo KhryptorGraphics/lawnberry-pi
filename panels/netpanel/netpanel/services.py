@@ -83,19 +83,21 @@ def assess(props: dict[str, str], note: dict | None = None) -> dict:
 
 
 class Services:
-    def __init__(self, runner=run_command, *, notes=None, schedule=None, wifi: str = ""):
+    def __init__(self, runner=run_command, *, notes=None, schedule=None, wifi: str = "", base: bool = True):
+        # A board without an RTK base (`serve --network-only`) does not list its service.
+        self._units = [entry for entry in UNITS if base or entry["unit"] != "rtk-base.service"]
         self._wifi = wifi or "the house Wi-Fi"       # the site file's LAN_SSID
         self._run = runner
         self._notes = notes or (lambda: {})       # -> {unit: {kind, reason}} for expected states
         self._schedule = schedule or (lambda delay, work: threading.Timer(delay, work).start())
 
     def status(self) -> dict:
-        names = [entry["unit"] for entry in UNITS]
+        names = [entry["unit"] for entry in self._units]
         shown = self._run(["systemctl", "show", *names, "--timestamp=unix", f"--property={_PROPERTIES}"], timeout=10)
         units = parse_show(shown.stdout)
         notes = self._notes()
         result = []
-        for entry in UNITS:
+        for entry in self._units:
             props = units.get(entry["unit"], {"LoadState": "not-found"})
             since = props.get("StateChangeTimestamp", "")
             restarts = props.get("NRestarts", "")

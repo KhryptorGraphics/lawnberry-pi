@@ -38,7 +38,7 @@ key is optional; without one the panel uses property A's value
 | `SITE_NAME` | the default NTRIP mountpoint, `<SITE_NAME>-BASE` (a mountpoint saved on the RTK base tab wins) |
 
 A machine on HaLow is looked for among this access point's stations by the host name its panel gives
-(`pi5`, `ubuntu-22`); the first Alta also by its radio's MAC.
+(`pi5` and `ubuntu-22`, also with a suffix such as `pi5-b`); the first Alta also by its radio's MAC.
 
 ## Install
 
@@ -58,15 +58,17 @@ cd /opt/netpanel && sudo python3 -m netpanel serve --host 0.0.0.0 --port 1337 --
 ```
 
 It runs as root because it drives NetworkManager, `systemctl`, `hostapd_cli_s1g` and the bridge.
-`serve` refuses to start until a password exists, and says which command to run.
+`serve` refuses to start until a password exists, and says which command to run. On a board without an
+RTK base add `--network-only`: the page then has no Base station tab, card or service.
 
 ## Units
 
-Three units, installed from the board's service files (they are not shipped in this directory yet):
+Three units, from [`hardware/halow/orange-pi/ap/`](../../hardware/halow/orange-pi/ap/README.md). What an
+empty board needs besides them: [`docs/netpanel.md`](../../docs/netpanel.md), "On an empty board".
 
 | Unit | Purpose |
 |---|---|
-| `netpanel.service` | The panel itself, running `python3 -m netpanel serve` |
+| `netpanel.service` | The panel itself, running `python3 -m netpanel serve` (with `--network-only` in that file: take the option out on the board that carries the RTK base) |
 | `netpanel-ap@.service` | One instance per HaLow radio (`netpanel-ap@halow0`), running `python3 -m netpanel.ap run <radio>`: hostapd, the `br-ap` bridge, client bookkeeping |
 | `netpanel-relay.service` | `python3 -m netpanel.ap relay`: DHCP relay, proxy ARP on the uplink and towards the clients, and an announcement of every client on the uplink every 2 s |
 
