@@ -21,11 +21,9 @@ UNIT_DST=/etc/systemd/system/stereo-relay.service
 # address the Pi takes a result from (config/stereo.yaml result.peer). The Thor is on Wi-Fi.
 UPSTREAM="http://10.73.56.1:8081/api/v2/camera/stereo/stream.mjpeg?eye=both&fps=5&quality=45"
 SOURCE_ADDRESS="10.73.56.2"
-SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
-THOR_ADDRESS=$(sed -n \
-  's/^[[:space:]]*GPU_HOST_ADDRESS[[:space:]]*=[[:space:]]*"\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p' \
-  "${SITE_FILE}" 2>/dev/null | tail -n 1) || THOR_ADDRESS=
-THOR_ADDRESS="${THOR_ADDRESS:-192.168.1.64}"
+# shellcheck source=/dev/null
+. "${REPO_ROOT}/scripts/site_file.sh"
+THOR_ADDRESS="$(site_address GPU_HOST_ADDRESS 192.168.1.64)"
 PI_RESULT="http://10.73.56.1:8081/api/v2/ai/thor/stereo"
 
 while [ $# -gt 0 ]; do

@@ -36,25 +36,13 @@ TARGET=/home/kp/mower/stereo_sense
 VENV="${TARGET}/.venv"
 UNIT_SRC="${REPO_ROOT}/systemd/thor-stereo-sense.service"
 UNIT_DST=/etc/systemd/system/thor-stereo-sense.service
-SITE_FILE="${LAWNBERRY_SITE_FILE:-/etc/lawnberry/site.env}"
 LOCAL_CONFIG="${REPO_ROOT}/config/stereo.local.yaml"
+# shellcheck source=/dev/null
+. "${REPO_ROOT}/scripts/site_file.sh"
 
 refuse() {
   echo "REFUSING: $*" >&2
   exit 1
-}
-
-# The address KEY in the site file, else $2.
-site_address() {
-  local line value="" pattern='^[^=]*=[[:space:]]*"?([A-Za-z0-9.:-]*)"?[[:space:]]*(#.*)?$'
-  line="$({ grep "^[[:space:]]*$1=" "${SITE_FILE}" 2>/dev/null || true; } | tail -n 1)"
-  line="${line%$'\r'}"
-  if [[ "${line}" =~ ${pattern} ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [ -n "${line}" ]; then
-    echo "WARNING: ${SITE_FILE}: the line of $1 is not an address: ignored" >&2
-  fi
-  echo "${value:-$2}"
 }
 
 CALIBRATION="${REPO_ROOT}/config/stereo_calibration.yaml"

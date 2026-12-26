@@ -17,6 +17,8 @@ JSON files under `LAWNBERRY_DATA_DIR`: the map (`map_configuration_v2.json`), pl
 ## Config files (`config/`, loaded at lifespan into app.state)
 hardware.yaml, limits.yaml, tractor.yaml (dormant platform; read by `services/tractor_service.py`; the measured pulses go to the untracked tractor.local.yaml), stereo.yaml, thor_link.yaml, cutline.yaml, controllers.yaml (the Pi 5 / Libre Alta heartbeat; ships with role, addresses, transport and port unset, so the link reports `not_configured`; the shared key is the environment variable `LAWNBERRY_CONTROLLER_LINK_KEY`, never this file), logging.yaml, default.json, remote_access.json, maps_settings.example.json, secrets.example.json, nginx.conf, secrets.json (gitignored), plus `.env` (NTRIP_* and similar). On the device, `LAWNBERRY_CONFIG_DIR`, `_LOG_DIR` and `_DATA_DIR` override the locations.
 
+Untracked files laid over the tracked ones, kept by a deploy: hardware.local.yaml, tractor.local.yaml, limits.local.yaml (this mower's size and antenna, nothing else), stereo.local.yaml (the camera mount) and thor_link.local.yaml. What every machine of one property shares, addresses and names, is in `/etc/lawnberry/site.env` (example: site.env.example; `backend/src/core/site.py`, `docs/second-mower.md`).
+
 ## Pydantic models (`backend/src/models/`, about 45 files)
 API and contract types:
 - webui_contracts
