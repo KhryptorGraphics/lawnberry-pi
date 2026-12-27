@@ -326,7 +326,9 @@ alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard dete
   stereo camera sees nothing, until the first picture with something in it; the
   service's log says so once. `scripts/approach_passes.py` refuses to record through
   such a lens. The rule and its measurements are in `yard_perception/blind.py`. A lens
-  that is only partly covered or dirty still counts as seeing.
+  that is only partly covered or dirty still counts as seeing. Only a drive the Thor
+  plans is held by this: a mission the Pi drives by itself stops for the distance
+  sensors and does not ask this detector.
 - **Range and bearing** are over the ground, from the position the uplink
   reports (the camera's offsets from the GNSS antenna are added). The foot of a
   box is placed on flat ground, or by the Thor's stereo depth where it has one.

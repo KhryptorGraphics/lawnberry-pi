@@ -239,7 +239,7 @@ The workflows in `.github/workflows/` (which fail on what: the table in `AGENTS.
 | `pr-hygiene.yml` (PR) | guard | deleted workflows; journal and docs with code |
 | `todo-policy-check.yml` | check-todos | only `TODO(v3): ... - Issue #N` |
 | `hardware-guard.yml` (PR) | manifest-check | pin and address conflicts, `spec/hardware.yaml` entries |
-| `config-lint.yml` (PR) | lint | shellcheck, unit files |
+| `config-lint.yml` (PR) | lint | shellcheck, unit files, YAML, `.env` files |
 | `secret-scan.yml` | scan | credential-shaped literals in added lines |
 
 `dep-audit.yml` and `codeql.yml` are advisory. There is no latency, export or mypy gate.

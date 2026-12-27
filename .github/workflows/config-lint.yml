@@ -9,8 +9,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ibiqlik/action-yamllint@v3
-      - uses: dotenv-linter/action-dotenv-linter@v2
-        with: { args: '.' }
+      # Its own action downloads two programs without a second try and goes on when that fails ("not
+      # found", three times within an hour on 2026-12-27), and what it finds never fails the job.
+      # Left out: the order of the keys (they stand by topic) and quotes (systemd needs none).
+      - name: dotenv-linter
+        env:
+          VERSION: v4.0.0
+          SHA256: 9e2f1f6eb88a71ac15ef209f78f5a68644db82f132d2677112b4f80ec2bd2127
+        run: |
+          curl -sSfL --retry 8 --retry-all-errors --retry-delay 10 --max-time 60 -o /tmp/dotenv-linter.tgz \
+            "https://github.com/dotenv-linter/dotenv-linter/releases/download/$VERSION/dotenv-linter-linux-x86_64.tar.gz"
+          echo "$SHA256  /tmp/dotenv-linter.tgz" | sha256sum -c -
+          tar -xzf /tmp/dotenv-linter.tgz -C /tmp dotenv-linter
+          git ls-files -z '*.env' '*.env.example' |
+            xargs -0 /tmp/dotenv-linter check --plain --skip-updates -i UnorderedKey -i ValueWithoutQuotes
       - uses: ludeeus/action-shellcheck@master
         with: { scandir: 'scripts' }
       - name: Shellcheck the installer

@@ -759,3 +759,21 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
   restarted it after a minute, and it was back after two and a half.
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
 - Not measured: anything on the mower.
+
+## v3.1.0-rc4 on the Pi 5, the clock setting on the Alta, 2026-12-27 19:07 to 20:19 UTC
+
+- Tag `v3.1.0-rc4` = `c32eb044`, `main` after #91. New against rc3: #88 to #91.
+- Pi 5: installed as `docs/runbooks/deploy.md` says, 20:17 to 20:19 UTC, without an undo. It changes the camera service and the
+  dashboard; no setting, unit, database layout or package. All five services active, no restart, no warning since; `/health`
+  answers; the tilt sensor, both eyes, the Hailo's and the Alta's detector work as before.
+- All 15 pages of the dashboard opened in a browser without an error. The AI page says `Runs on the Hailo: No` for the driving
+  model and `Present` for the detector's chip.
+- Alta, 19:07:15 UTC: `lawnberry-cpufreq.conf` is in, as `docs/runbooks/deploy-alta.md` says (R40). It worked at once, without a
+  restart: not a moment at 500 MHz since. At the next start it comes after 10.6 s; the kernel's clock driver, built in, is
+  ready after 2.7 s. The programs there are those of rc3; rc4 has no change for them.
+- What will show whether the step was the cause: at one freeze in 30 h, six days without one (until 2027-01-02 19:07 UTC) would
+  be luck 1 time in 120. `lawnberry-video-relay`, which ran in all five runs that froze, was replaced 2.5 h earlier, so a quiet
+  week may also be due to that.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
+- Not measured: anything on the mower. The rule for a covered or dark lens has not met one on the Pi yet; it holds only drives
+  that the Thor plans.
