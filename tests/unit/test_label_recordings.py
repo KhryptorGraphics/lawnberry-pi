@@ -417,7 +417,10 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
             told = round(20 * math.dist(frame.camera, rec.places["A"][0]))  # as a colour
             if frame.file.name == "000004.jpg":
                 told = 0  # one picture in which the models find nothing
-            cv2.imwrite(str(frame.file), np.full((H, W, 3), (0, told, 0), np.uint8))
+            picture = np.full((H, W, 3), (0, told, 0), np.uint8)
+            if frame.file.name != "000006.jpg":  # one through a lens that sees nothing
+                picture[:, W // 2 :, 2] = 255
+            cv2.imwrite(str(frame.file), picture)
         for file in (yard / name / ap.CAMERA).glob("*.jpg"):
             file.rename(file.with_name(f"{name}_{file.name}"))
         index = root / "frames.jsonl"
@@ -429,6 +432,7 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
     manifest = json.loads((out / "manifest.json").read_text())
     assert sorted(manifest["recordings"]) == names
     assert manifest["left_out"]["the models do not agree on the toy"] == 5
+    assert manifest["left_out"]["nothing to see in the picture"] == 5
     looked_at = 0
     for split, whose in whole.items():
         pictures = sorted((out / "images" / split).glob("*.jpg"))

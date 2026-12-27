@@ -35,6 +35,8 @@ from typing import Any
 
 import numpy as np
 
+from yard_perception.blind import LEFT_LENS_BLIND, sees_nothing
+
 from ..core.observability import observability
 from ..core.off_loop import bulk
 from ..core.simulation import is_simulation_mode
@@ -90,6 +92,7 @@ def missing_model_input(frame: MowerDataFrame) -> str | None:
     The model reads the IMU (all nine values), GNSS position and the USB stereo camera's
     left-eye image. A frame without one of them is not inferred, and nothing is filled in:
     a zero IMU reads as a level mower facing north, a zero position as the far side of earth.
+    A picture through a covered lens, or of the night, is no image: it would read as a free row.
     """
     imu = frame.imu
     if imu is None or not all(_finite(getattr(imu, name, None)) for name in _IMU_INPUTS):
@@ -103,6 +106,8 @@ def missing_model_input(frame: MowerDataFrame) -> str | None:
         return "no GNSS position"
     if frame.stereo_left is None:
         return "no camera image"
+    if sees_nothing(frame.stereo_left):
+        return LEFT_LENS_BLIND
     return None
 
 

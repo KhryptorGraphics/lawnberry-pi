@@ -1,8 +1,9 @@
 """Whether a picture holds anything to see.
 
 A covered lens, the night, or a picture that is white or grey all over gives the detector nothing
-to find, and "nothing found" must not then be read as "nothing there". The camera service and
-``scripts/approach_passes.py`` both look through the stereo camera's left eye and share this rule.
+to find, and "nothing found" must not then be read as "nothing there". Everything that looks
+through the stereo camera's left eye shares this rule: the detector on the Hailo, the AI drive
+loop, and the recordings, from the driver's seat to the labels made of them.
 """
 
 from __future__ import annotations

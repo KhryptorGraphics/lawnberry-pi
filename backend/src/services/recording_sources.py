@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from yard_perception.blind import LEFT_LENS_BLIND, sees_nothing
+
 from ..core.off_loop import Lane
 from ..models.mower_data_frame import (
     ControlAction,
@@ -244,6 +246,8 @@ class RecordingSources:
         pair = await stereo.capture_frames()
         if pair is None:
             raise camera_ipc_client.CameraServiceError(stereo.error or "no live picture")
+        if sees_nothing(pair["left"]):  # said at the start of the drive, not found after it
+            raise camera_ipc_client.CameraServiceError(LEFT_LENS_BLIND)
         return {"stereo_left": pair["left"], "stereo_right": pair["right"]}
 
 
