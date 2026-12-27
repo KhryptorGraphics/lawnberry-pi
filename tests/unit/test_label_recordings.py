@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from _yard_rounds import SETUP, ground_seen, lawn, position, with_cord, write_recording
 
+from backend.src.drivers.ai.yolo26 import DetectorSpec, looks
 from scripts import approach_passes as ap
 from workshop import label_recordings as lr
 from workshop import labellers
@@ -310,6 +311,60 @@ def test_a_box_twice_the_usual_size_is_not_the_thing(tmp_path):
     assert [n for n, label in enumerate(labels) if label.why_not] == [3]
 
 
+def test_the_middle_is_the_part_the_detector_looks_at_twice():
+    spec = DetectorSpec("yolo26", lr.LOOK_PX, ("person",), 0.25, 100, "t", middle_look=True)
+    for size in ((W, H), (1280, 720), (1920, 1080), (800, 600)):
+        _, (_, middle) = looks(np.zeros((*size[::-1], 3), np.uint8), spec)
+        (x0, y0, x1, y1), boxes = lr.second_look(lr.Labels(), *size)
+        assert boxes == []
+        assert (x0, y0) == (middle.left, middle.top)
+        assert (x1 - x0, y1 - y0) == (middle.src_w, middle.src_h)
+    assert lr.second_look(lr.Labels(), 640, 480) is None  # nothing there that is not in the whole
+
+
+def test_the_box_of_a_cord_in_the_middle_is_round_the_part_of_it_there(tmp_path):
+    """Across the lawn at a slant: the box of all of it, cut to the middle, would be too high."""
+    rec = a_round(tmp_path, CORD, {"B1": (-5, 17), "B2": (6, 23)})
+    frame = frame_before(rec, 4.0)
+    picture, mask = cord_picture(rec, frame, colour=(20, 110, 235))
+    labels = lr.label_round(rec, frame, picture, rows(), SURE)
+    (x0, y0, x1, y1), (box,) = lr.second_look(labels, W, H)
+    assert y0 == max(0, 160 - labels.top) and (x0, x1, y1) == (320, 960, 800 - labels.top)
+    seen_y, seen_x = np.nonzero(mask[y0 + labels.top : y1 + labels.top, x0:x1])
+    true = [seen_x.min(), seen_y.min(), seen_x.max(), seen_y.max()]
+    assert box.how == "cord" and iou(box.xyxy, true) > 0.85
+    whole = labels.boxes[0].xyxy
+    assert whole[3] - whole[1] > 1.5 * (box.xyxy[3] - box.xyxy[1])
+
+
+@pytest.mark.parametrize(
+    ("box", "kept"),
+    [
+        ([500, 300, 600, 400], [180, 140, 280, 240]),  # all of it
+        ([290, 300, 390, 400], [0, 140, 70, 240]),  # most of it
+        ([235, 300, 335, 400], None),  # an arm: too little for a box, too much for none
+        ([100, 300, 200, 400], []),  # beside it
+    ],
+)
+def test_a_bit_of_a_thing_at_the_edge_of_the_middle_spoils_it(box, kept):
+    look = lr.second_look(lr.Labels([lr.Box(0, tuple(box), "0.9")]), W, H)
+    if kept is None:
+        assert look is None
+    else:
+        assert [list(b.xyxy) for b in look[1]] == ([kept] if kept else [])
+
+
+def test_a_bit_of_a_cord_at_the_edge_of_the_middle_spoils_it():
+    def across(first, last):
+        path = np.stack([np.arange(first, last), np.full(last - first, 500.0)], 1)
+        return lr.second_look(lr.Labels([lr.Box(27, (first, 490, last, 510), "cord", path)]), W, H)
+
+    assert across(0, 360) is None  # 40 pixels of it
+    assert across(0, 320)[1] == []
+    (box,) = across(0, 500)[1]
+    assert box.xyxy == pytest.approx((0, 333.6, 182, 346.4), abs=1.5)
+
+
 def test_a_free_drive_is_labelled_only_where_the_scores_allow_it():
     here, there = [100, 100, 200, 400], [700, 100, 800, 400]
     sure = lr.label_drive(rows(("person", here, 0.35)), SURE)
@@ -374,16 +429,23 @@ def test_the_whole_way_from_recordings_to_a_data_set(tmp_path, monkeypatch, caps
     manifest = json.loads((out / "manifest.json").read_text())
     assert sorted(manifest["recordings"]) == names
     assert manifest["left_out"]["the models do not agree on the toy"] == 5
+    looked_at = 0
     for split, whose in whole.items():
         pictures = sorted((out / "images" / split).glob("*.jpg"))
+        middles = [p for p in pictures if p.stem.endswith("_middle")]
         assert {p.name.split("_")[0] for p in pictures} == set(whose)
-        assert len(pictures) == manifest["pictures"][split] >= 5
+        assert len(pictures) == 2 * len(middles) == 2 * manifest["pictures"][split] >= 10
+        looked_at += len(pictures)
         for picture in pictures:
             (line,) = (out / "labels" / split / f"{picture.stem}.txt").read_text().splitlines()
             cls, x, y, wide, high = map(float, line.split())
-            height = cv2.imread(str(picture)).shape[0]
-            assert NAMES[int(cls)] == "toy" and high * height == pytest.approx(200, abs=1.5)
-            assert (x, wide * W) == (pytest.approx(0.5, abs=0.03), pytest.approx(120, abs=1.5))
+            height, width = cv2.imread(str(picture)).shape[:2]
+            assert NAMES[int(cls)] == "toy" and x == pytest.approx(0.5, abs=0.06)
+            # As large in the middle, which is half as wide: twice the size for the detector.
+            assert width == (640 if picture in middles else W)
+            assert wide * width == pytest.approx(120, abs=1.5)
+            assert high * height == pytest.approx(200, abs=12 if picture in middles else 1.5)
+    assert manifest["looks"] == looked_at
     assert "test: a round of the approach tests, passed over" in capsys.readouterr().out
 
     assert lr.main(argv) == 2  # a finished data set is not written over

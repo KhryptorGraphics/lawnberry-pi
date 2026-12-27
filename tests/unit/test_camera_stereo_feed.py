@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from backend.src.drivers.ai.yolo26 import DetectorSpec
 from backend.src.drivers.sensors import stereo_camera_driver
 from backend.src.drivers.sensors.stereo_camera_driver import StereoFrame
 from backend.src.models import SensorStatus
@@ -255,16 +257,43 @@ def test_the_detector_uses_the_eye_pixels_without_a_jpeg():
     """The stereo eye arrives as pixels; the frame carries no JPEG to decode."""
     pytest.importorskip("cv2")
     service = CameraStreamService(sim_mode=True)
-
-    class _Spec:
-        input_size = 32
-
-    service._ai_spec = _Spec()
+    service._ai_spec = DetectorSpec("yolo26", 32, ("person",), 0.25, 100, "t")
     frame = CameraFrame(metadata=FrameMetadata(frame_id="eye", width=64, height=48))
     assert service._frame_to_tensor(frame) is None
-    tensor, lb = service._frame_to_tensor(frame, np.zeros((48, 64, 3), np.uint8))
+    tensor, [lb] = service._frame_to_tensor(frame, np.zeros((48, 64, 3), np.uint8))
     assert tensor.shape == (1, 32, 32, 3)
     assert (lb.src_w, lb.src_h) == (64, 48)
+
+
+@pytest.mark.asyncio
+async def test_the_detector_looks_at_the_middle_a_second_time():
+    """On the mower: both looks go to the chip in one call, and the boxes are the picture's."""
+    pytest.importorskip("cv2")
+    service = CameraStreamService(sim_mode=True)
+    service._ai_spec = DetectorSpec("yolo26", 64, ("person",), 0.25, 100, "t", middle_look=True)
+    given = []
+
+    class Chip:
+        def infer_blocking(self, tensor):
+            given.append(tensor)
+            heads = {}
+            for cells in (8, 4, 2):
+                heads[f"box{cells}"] = np.ones((2, cells, cells, 4), np.float32)
+                heads[f"cls{cells}"] = np.full((2, cells, cells, 1), -9.0, np.float32)
+            heads["cls8"][1, 3, 5] = 2.0  # in the middle only: centre (44, 28), 8 px to each side
+            return SimpleNamespace(outputs=heads, model_name="yard", inference_time_ms=97.0)
+
+    eye = np.zeros((96, 128, 3), np.uint8)
+    eye[16:80, 32:96] = 200  # the middle
+    frame = CameraFrame(metadata=FrameMetadata(frame_id="eye", width=128, height=96))
+    [annotation] = service._detect_blocking(frame, Chip(), eye)
+
+    assert given[0].shape == (2, 64, 64, 3) and (given[0][1] == 200).all()
+    [person] = annotation["objects"]
+    assert person["class"] == "person"
+    assert person["bbox"] == pytest.approx([68, 36, 84, 52])
+    status = await service._detector_status()
+    assert status["middle_look"] is True
 
 
 @pytest.mark.asyncio

@@ -163,6 +163,10 @@ is not enough:
 - A picture is left out when both models see something in it that got no box, whatever it is. On 985 photos with
   human boxes that this rule threw away, at least 692 held a thing that would have gone unlabelled.
 
+Every labelled picture goes into the data set twice, as the detector gets it on the mower: whole, and its middle without
+being shrunk (`docs/ai-architecture.md`, "A second look at the middle"). A middle that shows only a bit of something is
+left out.
+
 One recording in five is for validation. Its name decides, so none ever moves to the other side in a later
 data set and a model is never examined on what an earlier one has learned. The two models
 learned from real photos only: `google/owlv2-large-patch14-ensemble` and `iSEE-Laboratory/llmdet_large`

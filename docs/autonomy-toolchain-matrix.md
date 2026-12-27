@@ -457,6 +457,8 @@ every HEF:
 2. Pi, chip released: the same photos with `--backend hef --baseline float.json`. It prints the
    `logit_offset` to set, and `"schema": "lawnberry-detector/2"` to go with it.
 3. Set both in the sidecar and repeat step 2. That run decides.
+4. For the yard detector, ask for the second look (`docs/ai-architecture.md`, "A second look at the middle"), then find
+   the class limits and do the approach tests (`docs/runbooks/detector-approach-tests.md`) with it.
 
 Deploy the code with the model, then restart `lawnberry-camera`: the scoring run is a process of its own and
 says nothing about the decoder the running service holds. A `yolo26.py` from before 2026-12-22, like the one

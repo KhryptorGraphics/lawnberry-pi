@@ -24,8 +24,10 @@ and when somebody may be there.
 The rounds of the approach tests are passed over: a model is examined on them, so it must never
 learn from them.
 
-``DATASET`` is what ``workshop.train_detector --real`` takes, next to the photos. One recording in
-five is for validation, whole: neighbouring pictures of one recording would flatter the numbers.
+``DATASET`` is what ``workshop.train_detector --real`` takes, next to the photos. Every labelled
+picture is in it as the detector gets it on the mower: whole, and as the ``_middle`` it looks at a
+second time without shrinking it (``middle_look``, backend/src/drivers/ai/yolo26.py). One recording
+in five is for validation, whole: neighbouring pictures of one recording would flatter the numbers.
 Which ones depends on their names alone, so none ever changes sides in a later data set.
 ``samples.jsonl`` says of every box where it comes from, ``manifest.json`` why pictures were left
 out. A run that was cut off goes on where it stopped (``predictions/``).
@@ -47,6 +49,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+import numpy as np
 
 from scripts import approach_passes as ap
 
@@ -79,7 +83,13 @@ MOVES = {"person", "pet"}  # sits, lies, turns
 TOO_NEAR_M = 1.2
 #: So far a thing on a spot may reach to each side.
 HALF_M = 1.0
+#: The detector's second look takes this many pixels of the middle: the size of its input.
+LOOK_PX = 640
+#: It is left out when it shows less of a cord than this, or of a box a share between these two:
+#: too little for a box, too much to be there without one.
+CORD_PX, A_BIT = 60, (0.05, LEFT_OF_BOX)
 
+XY = tuple[float, float]
 XYXY = tuple[float, float, float, float]
 
 
@@ -88,6 +98,7 @@ class Box:
     cls: int
     xyxy: XYXY
     how: str  # "placed", "cord" or "0.9": right in 90 of 100 cases
+    path: np.ndarray | None = None  # of a cord: (n, 2) pixels, one after the other along it
 
 
 @dataclass(slots=True)
@@ -226,8 +237,6 @@ def lowest_row(view, ends, half_m: float) -> float:
     cart nods and turns a little, and it may have been pulled back: then the camera looked the other
     way than it went.
     """
-    import numpy as np
-
     share = np.linspace(0, 1, 200)[:, None]
     ground = ends[0] * (1 - share) + ends[1] * share
     off = view.focal * math.tan(math.radians(POINT_DEG))
@@ -249,8 +258,6 @@ def label_round(
     rec: ap.Recording, frame: ap.Frame, picture, rows: dict[str, list[Row]], sure: dict
 ) -> Labels:
     """A picture of a training round; ``picture`` is the BGR array."""
-    import numpy as np
-
     from .find_cord import find_cord
 
     height, width = picture.shape[:2]
@@ -261,14 +268,15 @@ def label_round(
         subject = rec.placed[name]
         ends = np.array([frame.seen_from_here(end) for end in place])
         away = math.hypot(*frame.seen_from_here(ap.nearest(place, frame.camera)))
-        box, why = None, f"the {subject} may be half in the picture, or behind a cart pulled back"
+        box = path = None
+        why = f"the {subject} may be half in the picture, or behind a cart pulled back"
         if frame.span(place) is None:
             pass
         elif place[0] != place[1]:
             why = f"the {subject} cannot be made out"
             if cord := find_cord(picture, view, ends, subject):
-                box, how = cord.box, "cord"
-                cords.append(cord.path)
+                box, how, path = cord.box, "cord", cord.path
+                cords.append(path)
         elif away < TOO_NEAR_M:
             why = f"the {subject} is only partly in the picture"
         else:
@@ -281,7 +289,7 @@ def label_round(
             half_m = HALF_M if place[0] == place[1] else 0.0
             missing.append((lowest_row(view, ends, half_m), why))
             continue
-        placed.append(Box(NAMES.index(subject), box, how))
+        placed.append(Box(NAMES.index(subject), box, how, path))
         if away <= (PEOPLE_M if subject in MOVES else LAWN_M):
             tops.append(box[1] - 8)
     for one, two in itertools.combinations(placed, 2):
@@ -321,8 +329,47 @@ def cut(boxes: list[Box], top: int) -> list[Box]:
         x0, y0, x1, y1 = box.xyxy
         left = y1 - max(y0, top)
         if left >= LEFT_OF_BOX * (y1 - y0):
-            kept.append(Box(box.cls, (x0, max(y0, top) - top, x1, y1 - top), box.how))
+            path = None if box.path is None else box.path - (0, top)
+            kept.append(Box(box.cls, (x0, max(y0, top) - top, x1, y1 - top), box.how, path))
     return kept
+
+
+def second_look(
+    labels: Labels, width: int, height: int
+) -> tuple[tuple[int, int, int, int], list[Box]] | None:
+    """What the detector's second look shows of a labelled picture, and the boxes in there.
+
+    The part of the picture without its first ``labels.top`` rows, and the boxes in its own pixels.
+    ``width`` and ``height`` are those of the camera's picture. None: there is no second look, or it
+    shows only a bit of something.
+    """
+    from .find_cord import box_around
+
+    if max(width, height) <= LOOK_PX:
+        return None
+    left, upper = max(0, (width - LOOK_PX) // 2), max(0, (height - LOOK_PX) // 2)
+    right, lower = min(width, left + LOOK_PX), min(height, upper + LOOK_PX) - labels.top
+    upper = max(0, upper - labels.top)
+    part = left, upper, right, lower
+    boxes = []
+    for box in labels.boxes:
+        xyxy = box.xyxy
+        if box.path is not None:
+            seen = box.path[((box.path >= part[:2]) & (box.path < part[2:])).all(1)]
+            if not len(seen):
+                continue
+            if len(seen) < CORD_PX:
+                return None
+            xyxy = box_around(seen, right - left)
+        elif (share := inside(xyxy, part)) < A_BIT[1]:
+            if share > A_BIT[0]:
+                return None
+            continue
+        x0, y0, x1, y1 = xyxy
+        x0, y0 = max(x0, left) - left, max(y0, upper) - upper
+        x1, y1 = min(x1, right) - left, min(y1, lower) - upper
+        boxes.append(Box(box.cls, (x0, y0, x1, y1), box.how))
+    return part, boxes
 
 
 def drop_odd_sizes(rec: ap.Recording, labels: list[Labels]) -> None:
@@ -445,20 +492,22 @@ def predict(recordings: list[Recording], out: Path, device: str) -> dict[str, di
     return seen
 
 
-def write(out: Path, split: str, picture: Path, pixels, labels: Labels, record) -> None:
-    """The picture as it is trained on, its label file, and where every box is from."""
+def write(out: Path, split: str, name: str, pixels, boxes: list[Box], cut_at: XY, record) -> None:
+    """A picture as it is trained on, its label file, and where every box is from.
+
+    ``cut_at`` is where ``pixels`` begin in the camera's picture: column and row.
+    """
     import cv2
 
-    pixels = pixels[labels.top :]
     height, width = pixels.shape[:2]
     for kind in ("images", "labels"):
         (out / kind / split).mkdir(parents=True, exist_ok=True)
     ok, jpeg = cv2.imencode(".jpg", pixels, [cv2.IMWRITE_JPEG_QUALITY, 95])
     if not ok:
-        raise SystemExit(f"{picture} cannot be written as a JPEG")
-    (out / "images" / split / picture.name).write_bytes(jpeg.tobytes())
+        raise SystemExit(f"{name} cannot be written as a JPEG")
+    (out / "images" / split / f"{name}.jpg").write_bytes(jpeg.tobytes())
     lines, sources = [], []
-    for box in labels.boxes:
+    for box in boxes:
         x0, y0, x1, y1 = box.xyxy
         x0, x1 = max(0.0, x0), min(float(width), x1)
         y0, y1 = max(0.0, y0), min(float(height), y1)
@@ -466,9 +515,25 @@ def write(out: Path, split: str, picture: Path, pixels, labels: Labels, record) 
         size = (x1 - x0) / width, (y1 - y0) / height
         lines.append(" ".join([str(box.cls), *(f"{v:.6f}" for v in (*middle, *size))]))
         sources.append({"class": NAMES[box.cls], "how": box.how})
-    (out / "labels" / split / f"{picture.stem}.txt").write_text("".join(f"{x}\n" for x in lines))
-    row = {"image": f"images/{split}/{picture.name}", "cut_at_row": labels.top, "boxes": sources}
+    (out / "labels" / split / f"{name}.txt").write_text("".join(f"{x}\n" for x in lines))
+    row = {"image": f"images/{split}/{name}.jpg", "cut_at": cut_at, "boxes": sources}
     record.write(json.dumps(row) + "\n")
+
+
+def write_looks(out: Path, split: str, picture: Path, labels: Labels, record) -> int:
+    """A labelled picture as the detector gets it: whole, and its middle. How many that are."""
+    import cv2
+
+    camera = cv2.imread(str(picture))
+    height, width = camera.shape[:2]
+    below = camera[labels.top :]
+    write(out, split, picture.stem, below, labels.boxes, (0, labels.top), record)
+    if (look := second_look(labels, width, height)) is None:
+        return 1
+    (x0, y0, x1, y1), boxes = look
+    name, at = f"{picture.stem}_middle", (x0, y0 + labels.top)
+    write(out, split, name, below[y0:y1, x0:x1], boxes, at, record)
+    return 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -503,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
 
     boxes: Counter = Counter()
     pictures: Counter = Counter()
+    looks = 0
     with (a.out / "samples.jsonl").open("w", encoding="utf-8") as record:
         for rec in recordings:
             split = split_of(rec.root.name)
@@ -520,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
                 if label.why_not:
                     left_out[label.why_not] += 1
                     continue
-                write(a.out, split, picture, cv2.imread(str(picture)), label, record)
+                looks += write_looks(a.out, split, picture, label, record)
                 pictures[split] += 1
                 boxes.update(NAMES[box.cls] for box in label.boxes)
     manifest = {
@@ -531,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
             for r in recordings
         },
         "pictures": dict(pictures),
+        "looks": looks,  # what is trained on: the pictures, and the middle of nearly all
         "boxes": dict(boxes.most_common()),
         "left_out": dict(left_out.most_common()),
         "models": {name: {"id": id_, "revision": rev} for name, (id_, rev) in MODELS.items()},
@@ -539,6 +606,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     (a.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"{sum(pictures.values())} pictures labelled ({dict(pictures)}): {a.out}")
+    print(f"  with the middle of each as the detector looks at it: {looks}")
     for name, number in boxes.most_common():
         print(f"  {name}: {number} boxes")
     for why, number in left_out.most_common():

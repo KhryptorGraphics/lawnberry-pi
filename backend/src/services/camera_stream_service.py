@@ -33,10 +33,10 @@ from ..drivers.ai.tensor_wire import TensorWireError, decode_tensors, encode_ten
 from ..drivers.ai.yolo26 import (
     DetectorSpec,
     Letterbox,
-    decode_yolo26,
-    letterbox,
+    decode_looks,
     letterbox_params,
     load_detector_spec,
+    looks,
 )
 from ..models.camera_stream import (
     CameraFrame,
@@ -2239,6 +2239,7 @@ class CameraStreamService:
             "classes": len(spec.class_names) if spec else None,
             "conf_threshold": spec.conf_threshold if spec else None,
             "class_conf_thresholds": dict(spec.class_conf_thresholds) if spec else None,
+            "middle_look": spec.middle_look if spec else None,
             "hardware_available": bool(driver is not None and driver.hardware_available),
             "error": self._ai_detector_error,
             "health": await driver.health_check() if driver is not None else None,
@@ -2248,7 +2249,8 @@ class CameraStreamService:
         }
 
     def _frame_to_tensor(self, frame: CameraFrame, image_bgr: Any = None):
-        """Turn a frame into ``(input tensor, Letterbox)``; None if undecodable.
+        """Turn a frame into ``(input tensor, [Letterbox])``, one for each look the model takes at
+        it; None if undecodable.
 
         ``image_bgr`` is the frame's pixels when the caller already has them (the stereo
         eye); otherwise the frame's JPEG is decoded.
@@ -2257,7 +2259,7 @@ class CameraStreamService:
 
         if self._ai_spec is None:
             # Simulation: the simulated driver ignores its input.
-            return np.zeros((1, 640, 640, 3), np.uint8), letterbox_params(640, 640, 640)
+            return np.zeros((1, 640, 640, 3), np.uint8), [letterbox_params(640, 640, 640)]
         if not OPENCV_AVAILABLE:
             return None
         bgr = image_bgr
@@ -2269,9 +2271,9 @@ class CameraStreamService:
             if bgr is None:
                 return None
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        return letterbox(rgb, self._ai_spec.input_size)
+        return looks(rgb, self._ai_spec)
 
-    def _decode_detections(self, result, lb: Letterbox) -> list[dict[str, Any]]:
+    def _decode_detections(self, result, lbs: list[Letterbox]) -> list[dict[str, Any]]:
         """Turn a Hailo inference result into annotation dicts."""
         model = (getattr(result, "model_name", "") or "").lower()
         annotation: dict[str, Any] = {
@@ -2293,7 +2295,7 @@ class CameraStreamService:
                 raise RuntimeError("no detector spec loaded")
             annotation["model"] = spec.tag
             # Decode errors propagate to _note_inference_failure (rate-limited).
-            annotation["objects"] = decode_yolo26(result.outputs, spec, lb)
+            annotation["objects"] = decode_looks(result.outputs, spec, lbs)
         return [annotation]
 
     def _note_inference_failure(self, exc: Exception) -> None:
@@ -2311,8 +2313,8 @@ class CameraStreamService:
         if prepared is None:
             # Not "nothing detected": the model never saw this frame.
             raise RuntimeError("the frame could not be turned into the model's input")
-        tensor, lb = prepared
-        return self._decode_detections(detector.infer_blocking(tensor), lb)
+        tensor, lbs = prepared
+        return self._decode_detections(detector.infer_blocking(tensor), lbs)
 
     async def _process_frame_for_ai(self, frame: CameraFrame, image_bgr: Any = None) -> bool:
         """Run AI analysis on a frame and attach annotations; True when it was analysed.
@@ -2336,12 +2338,12 @@ class CameraStreamService:
                 try:
                     if self._ai_spec is None:
                         # Simulation: the simulated driver is cheap and async.
-                        tensor, lb = self._frame_to_tensor(frame)
+                        tensor, lbs = self._frame_to_tensor(frame)
                         inference = await detector.infer(tensor)
-                        frame.ai_annotations = self._decode_detections(inference, lb)
+                        frame.ai_annotations = self._decode_detections(inference, lbs)
                         return True
                     # Hardware: JPEG decode + letterbox + inference + decode take
-                    # ~35-50 ms; keep them off the event loop. The lock keeps
+                    # ~35-50 ms (yolo26s, one look); keep them off the event loop. The lock keeps
                     # release/reload from stopping the driver mid-inference.
                     async with self._ai_detector_lock:
                         if self._ai_detector is detector:

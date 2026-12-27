@@ -258,14 +258,16 @@ def validate_baseline(
     conf: float,
     min_gt: int,
     class_conf: Mapping[str, float] | None = None,
+    middle_look: bool = False,
 ) -> dict[str, dict]:
     """The baseline's ``per_class`` table, once it is shown to describe this evaluation.
 
     The baseline must be a detector-eval report with the same class names, the same ground truth
-    (image count and boxes per class) and the same IoU and confidence thresholds (``conf`` and the
-    per-class ``class_conf``), otherwise a difference in recall says nothing about the model. Needs
-    only the ground-truth counts, so it runs before any inference. Raises ``BaselineError`` also
-    when no class has ``min_gt`` boxes: the comparison would be empty.
+    (image count and boxes per class), the same IoU and confidence thresholds (``conf`` and the
+    per-class ``class_conf``) and the same looks at a picture (``middle_look``), otherwise a
+    difference in recall says nothing about the model. Needs only the ground-truth counts, so it
+    runs before any inference. Raises ``BaselineError`` also when no class has ``min_gt`` boxes: the
+    comparison would be empty.
     """
     if not isinstance(baseline, dict):
         raise BaselineError("baseline is not a JSON object")
@@ -304,6 +306,10 @@ def validate_baseline(
         raise BaselineError(
             f"baseline was measured with other limits per class ({theirs_by_class!r}) than this "
             f"run ({dict(class_conf or {})!r})"
+        )
+    if (theirs := baseline.get("middle_look", False)) != middle_look:  # absent in older reports
+        raise BaselineError(
+            f"baseline was measured with middle_look {theirs}, this run with {middle_look}"
         )
     if baseline.get("images") != images:
         raise BaselineError(f"baseline covers {baseline.get('images')!r} images, this run {images}")

@@ -2421,3 +2421,37 @@ measured, with black. The step is written out in `labellers.py`; the boxes are t
 **Not done.** No recording exists, so nothing of this has seen the real lawn. The speed on the V100 is not measured. In
 a small garden with a house, a tree, a cord and a rock the planner still leaves most of the lawn, because the keep-outs
 with today's distances leave passages under 40 cm.
+
+## 2026-12-26 - The detector looks twice, and a round says at once whether its cord can be seen
+
+Branch `feat/second-look`, on top of `feat/label-recordings`. The stereo eye gives 1280 x 960 pixels and the detector gets
+half of them each way: an animal 25 cm high, 3 m in front of the mower, is 15 pixels high for it. Half the sharpness was
+thrown away in front of the model, so what a second look at the middle of the picture finds, not shrunk, was measured
+before anything was built (epoch 113 of the training that is running; on the processor, beside it):
+
+- **1,169 photos it had never seen**, with an animal or a person 22 to 110 pixels high and the blur and noise of a cheap
+  camera: 75 of 100 found in a single picture instead of 57. Animals of 22 to 46 pixels 61 instead of 41.
+- **714 lawn photos it had never seen:** something else taken for a person or an animal in seven instead of four.
+
+**What was built.** `"middle_look": true` in a model's sidecar, with its own schema (`lawnberry-detector/4`), so that no older
+decoder runs such a model with one look and nobody notices. Without it nothing changes, and no sidecar has it yet.
+
+- `yolo26.py`: `looks` gives the model both pictures, `join_looks` reports what both saw once. The limits for "the same
+  thing" are measured: 97 of 100 pairs of boxes of one thing overlap by half or more, none of 47,185 pairs of different
+  things does.
+- The camera service hands both to the chip in one call. `eval_detector.py` does the same with every backend, and the
+  approach tests go through it: what is tested is what will run. A baseline or class limits measured with other looks
+  are refused.
+- `label_recordings.py` writes every labelled picture twice, as the detector gets it: whole, and its middle. A middle that
+  shows only a bit of something is left out.
+- `approach_passes.py` says after every round with a cord in how many of the pictures from 3 m to 1 m before it the cord
+  can be made out at all. One round of 3 minutes in the longest grass answers the question on which 20 more depend.
+
+**Wrong about cords.** The second look was begun for them: a cord is less than a pixel wide in the shrunk picture. But the
+finder, which knows where a cord lies, makes out 54 % of 400 drawn cords in the sharp picture and 55 % in the shrunk one.
+A line of hundreds of pixels does not need the sharpness, so nothing here says that a detector will see cords better.
+They need the recordings.
+
+**Not done.** The speed on the chip is not measured: YOLO26m took 57 ms for one look, so 8 to 9 pictures a second are
+expected instead of 17. Nothing of it has seen the real lawn. The detector in training gets its `logit_offset` with one look
+first; then the second look is switched on, and with it the class limits and the approach tests are done.

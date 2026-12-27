@@ -81,6 +81,15 @@ class Found:
     share: float  # of the pieces between its ends that stand out
 
 
+def box_around(path: np.ndarray, width: float) -> tuple[float, float, float, float]:
+    """The box of the pixels along a cord, in a picture ``width`` pixels wide; a little larger, so
+    that a detector can learn it. It may reach over the edge."""
+    low, high = path.min(0), path.max(0)
+    grow = np.maximum(3, (SMALLEST * width - (high - low)) / 2)
+    (x0, y0), (x1, y1) = low - grow, high + grow
+    return float(x0), float(y0), float(x1), float(y1)
+
+
 def _line(view: View, ends: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """The computed line in the picture, one point a pixel, with the distance of each point."""
     share = np.linspace(0, 1, 2000)[:, None]
@@ -268,13 +277,6 @@ def find_cord(bgr: np.ndarray, view: View, ends: np.ndarray, kind: str = "wire")
     if _evenly_darker(bgr, path[stands_out], across[stands_out], wide[stands_out]) > SHADOW:
         return None
     path = path[part]
-    x0, y0 = path.min(0)
-    x1, y1 = path.max(0)
-    grow = np.maximum(3, (SMALLEST * view.width - np.array([x1 - x0, y1 - y0])) / 2)
-    box = (
-        max(0.0, float(x0 - grow[0])),
-        max(0.0, float(y0 - grow[1])),
-        min(float(view.width), float(x1 + grow[0])),
-        min(float(view.height), float(y1 + grow[1])),
-    )
+    x0, y0, x1, y1 = box_around(path, view.width)
+    box = max(0.0, x0), max(0.0, y0), min(float(view.width), x1), min(float(view.height), y1)
     return Found(box, path, sure, share)

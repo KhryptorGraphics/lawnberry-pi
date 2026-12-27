@@ -69,6 +69,12 @@ tier, with the false positives there (and no limit where the class has fewer tha
 ground-truth boxes, ``--gate-min-gt`` for tier 1, or does not reach the gate).
 ``python -m workshop.export_detector class-limits --sidecar X.json --limits LIMITS.json`` puts
 them in the sidecar of the same HEF; then run the gate again, without ``--conf``.
+
+A sidecar with ``"middle_look": true`` (schema ``lawnberry-detector/4``) has the model look at every
+picture a second time, at the middle without shrinking it. Every backend then does as the mower
+does, and the report says so (``middle_look``). A baseline and the limits hold for the looks they
+were measured with: compare and set the ``logit_offset`` with one look, ask for the second, and
+only then find the limits.
 """
 
 from __future__ import annotations
@@ -89,13 +95,15 @@ import numpy as np
 
 from backend.src.drivers.ai.yolo26 import (
     SPEC_SCHEMA_CLASS_CONF,
+    SPEC_SCHEMA_MIDDLE_LOOK,
     SPEC_SCHEMA_OFFSET,
     DetectorSpec,
     Letterbox,
-    decode_yolo26,
-    letterbox,
+    decode_looks,
+    join_looks,
     load_detector_spec,
     load_spec_file,
+    looks,
 )
 from workshop.classes import HARD_STOP
 from workshop.detector_eval import (
@@ -151,9 +159,9 @@ def _read_rgb(path: Path) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-def _decode(outputs: dict[str, np.ndarray], spec: DetectorSpec, lb: Letterbox) -> list[dict]:
+def _decode(outputs: dict[str, np.ndarray], spec: DetectorSpec, lbs: list[Letterbox]) -> list[dict]:
     try:
-        return decode_yolo26(outputs, spec, lb)
+        return decode_looks(outputs, spec, lbs)
     except ValueError as exc:  # the head tensors do not fit the spec
         raise SetupError(f"the model output does not fit the spec: {exc}") from exc
 
@@ -191,11 +199,11 @@ class HefBackend(Backend):
             await self.driver.stop()
 
     async def predict(self, rgb: np.ndarray) -> tuple[list[dict], float]:
-        tensor, lb = letterbox(rgb, self.spec.input_size)
+        tensor, lbs = looks(rgb, self.spec)
         t0 = time.perf_counter()
         result = await self.driver.infer(tensor)
         ms = (time.perf_counter() - t0) * 1000
-        return _decode(result.outputs, self.spec, lb), ms
+        return _decode(result.outputs, self.spec, lbs), ms
 
 
 class HarBackend(Backend):
@@ -230,28 +238,26 @@ class HarBackend(Backend):
             self._cm.__exit__(*exc)
 
     async def predict(self, rgb: np.ndarray) -> tuple[list[dict], float]:
-        tensor, lb = letterbox(rgb, self.spec.input_size)
+        tensor, lbs = looks(rgb, self.spec)
         heads, ms = self._infer(tensor.astype(np.float32))
-        return _decode(heads, self.spec, lb), ms
+        return _decode(heads, self.spec, lbs), ms
 
     async def predict_all(self, images: list[Path]) -> AsyncIterator[tuple]:
-        size = self.spec.input_size
-        batch = np.empty((len(images), size, size, 3), np.float32)
-        fits = []
-        for i, img in enumerate(images):
-            tensor, lb = letterbox(_read_rgb(img), size)
-            batch[i] = tensor[0]
-            fits.append(lb)
-        heads, ms = self._infer(batch)
-        for i, (img, lb) in enumerate(zip(images, fits, strict=True)):
-            one = {name: head[i : i + 1] for name, head in heads.items()}
-            yield img, lb.src_h, lb.src_w, _decode(one, self.spec, lb), ms
+        tensors, fits = zip(*(looks(_read_rgb(img), self.spec) for img in images), strict=True)
+        heads, ms = self._infer(np.concatenate(tensors, dtype=np.float32))
+        at = 0
+        for img, lbs in zip(images, fits, strict=True):
+            one = {name: head[at : at + len(lbs)] for name, head in heads.items()}
+            at += len(lbs)
+            whole = lbs[0]
+            found = _decode(one, self.spec, lbs)
+            yield img, whole.src_h, whole.src_w, found, ms / len(images)
 
     def _infer(self, batch: np.ndarray) -> tuple[dict[str, np.ndarray], float]:
-        """The output layers for a batch of letterboxed 0..255 photos, and the ms per photo."""
+        """The output layers for a batch of letterboxed 0..255 pictures, and the ms it took."""
         t0 = time.perf_counter()
         raw = self.runner.infer(self._ctx, batch)
-        ms = (time.perf_counter() - t0) * 1000 / len(batch)
+        ms = (time.perf_counter() - t0) * 1000
         items = raw.items() if isinstance(raw, dict) else enumerate(raw)
         return {f"out{k}": np.asarray(v) for k, v in items}, ms
 
@@ -271,14 +277,17 @@ class OnnxBackend(Backend):
         return None
 
     async def predict(self, rgb: np.ndarray) -> tuple[list[dict], float]:
-        tensor, lb = letterbox(rgb, self.spec.input_size)
+        tensor, lbs = looks(rgb, self.spec)
         x = np.ascontiguousarray(tensor.transpose(0, 3, 1, 2), dtype=np.float32) / 255.0
-        t0 = time.perf_counter()
-        out = self.session.run(None, {self.input_name: x})[0]
-        ms = (time.perf_counter() - t0) * 1000
-        if out.ndim != 3 or out.shape[0] != 1 or out.shape[2] != 6:
-            raise SetupError(f"ONNX output shape {out.shape} is not end2end (1, N, 6)")
-        return self._decode(out[0], lb), ms
+        found, ms = [], 0.0
+        for i, lb in enumerate(lbs):  # the export takes one picture at a time
+            t0 = time.perf_counter()
+            out = self.session.run(None, {self.input_name: x[i : i + 1]})[0]
+            ms += (time.perf_counter() - t0) * 1000
+            if out.ndim != 3 or out.shape[0] != 1 or out.shape[2] != 6:
+                raise SetupError(f"ONNX output shape {out.shape} is not end2end (1, N, 6)")
+            found.append(self._decode(out[0], lb))
+        return join_looks(found, lbs, self.spec.max_det), ms
 
     def _decode(self, rows: np.ndarray, lb: Letterbox) -> list[dict]:
         dets = []
@@ -289,10 +298,10 @@ class OnnxBackend(Backend):
             if score < (self.spec.conf_threshold if limit is None else limit):
                 continue
             box = [
-                min(max((x1 - lb.pad_x) / lb.scale, 0.0), lb.src_w),
-                min(max((y1 - lb.pad_y) / lb.scale, 0.0), lb.src_h),
-                min(max((x2 - lb.pad_x) / lb.scale, 0.0), lb.src_w),
-                min(max((y2 - lb.pad_y) / lb.scale, 0.0), lb.src_h),
+                min(max((x1 - lb.pad_x) / lb.scale, 0.0), lb.src_w) + lb.left,
+                min(max((y1 - lb.pad_y) / lb.scale, 0.0), lb.src_h) + lb.top,
+                min(max((x2 - lb.pad_x) / lb.scale, 0.0), lb.src_w) + lb.left,
+                min(max((y2 - lb.pad_y) / lb.scale, 0.0), lb.src_h) + lb.top,
             ]
             if box[2] <= box[0] or box[3] <= box[1]:
                 continue
@@ -486,6 +495,7 @@ def _gather_evidence(a, spec: DetectorSpec):
             conf=spec.conf_threshold,
             min_gt=a.min_gt,
             class_conf=spec.class_conf_thresholds,
+            middle_look=spec.middle_look,
         )
     return images, rows, gt, baseline
 
@@ -531,6 +541,7 @@ def _context(a, spec: DetectorSpec) -> dict:
         "conf_overridden": spec.conf_threshold != deployed,
         # what the decoder added to the class logits; the float ONNX is never corrected
         "logit_offset": 0.0 if a.backend == "onnx" else spec.logit_offset,
+        "middle_look": spec.middle_look,
         "iou": a.iou,
         "min_images": a.min_images,
     }
@@ -663,13 +674,17 @@ async def run_eval(a, spec: DetectorSpec) -> int:
         print(f"[eval] baseline {base['status'].upper()}")
         shift = base["logit_shift"]
         if a.backend != "onnx" and shift is not None and abs(shift) >= SHIFT_NOTICE:
-            table = getattr(a, "deployed_class_conf", {})
-            schema = SPEC_SCHEMA_CLASS_CONF if table else SPEC_SCHEMA_OFFSET
+            schema = SPEC_SCHEMA_OFFSET
+            if getattr(a, "deployed_class_conf", {}):
+                schema = SPEC_SCHEMA_CLASS_CONF
+            if spec.middle_look:
+                schema = SPEC_SCHEMA_MIDDLE_LOOK
             print(
                 f"[eval] this model is {'less' if shift > 0 else 'more'} confident than the "
                 f"baseline (logit shift {shift:+.2f}), which moves every fixed threshold: with a "
-                f'float baseline, {"keep" if table else "set"} "schema": "{schema}" and '
-                f'"logit_offset": {spec.logit_offset + shift:.2f} in the sidecar and run this again'
+                f'float baseline, {"set" if schema == SPEC_SCHEMA_OFFSET else "keep"} "schema": '
+                f'"{schema}" and "logit_offset": {spec.logit_offset + shift:.2f} in the sidecar '
+                "and run this again"
             )
     if a.class_limits:
         _class_limits(a, spec, hits, gt, len(images))
@@ -692,7 +707,7 @@ def _class_limits(a, spec: DetectorSpec, hits: dict, gt: dict, images: int) -> N
         {
             "schema": "class-limits/1",
             **{k: context[k] for k in ("backend", "kind", "model", "model_sha256")},
-            **{k: context[k] for k in ("logit_offset", "iou")},
+            **{k: context[k] for k in ("logit_offset", "middle_look", "iou")},
             "images": images,
             "class_conf_thresholds": limits,
             "classes": rows,

@@ -110,6 +110,19 @@ ap record --training A=toy C=person
 ap record --training --clean             # the empty lawn: what is no obstacle
 ```
 
+**Before anything else, one round of 3 minutes:** an orange, yellow, red or blue cord, straight between two pegs, in the
+**longest grass you mow**. Walk toward it from all sides. A few seconds after Ctrl-C the tool says in how many of the
+pictures that count the cord can be made out:
+
+```
+wire B1-B2: can be made out in 18 of 20 pictures taken 1 to 3 m before it
+```
+
+It knows where such a cord lies, so a detector will hardly see it more often. **When it is less than half, stop there:**
+check the height and the tilt you gave, the pegs and that the cord is straight, and do the round again. If it stays that
+low, the grass or the camera's place hides the cord, and more recordings will not help. The tool says this after every
+round with a cord, also in the tests.
+
 - **Cords first:** every coloured cord you use (also a hose or a rope: `B1-B2=hose`), pulled straight, in several
   places, in sun and shade. 3 minutes a round, walking over it and along it from all sides. About 20 rounds.
   - **Orange, yellow, red or blue:** found in 138 of 146 test pictures. Green, brown and white ones in 52 of 124. A
@@ -138,7 +151,8 @@ python3 -m gpu_host run recording-labels --wait 60 -- \
 ```
 
 The result goes into the next training **next to the photos**: `workshop.train_detector --real PHOTOS --real
-"$DATA/datasets/recordings_1"`. `manifest.json` in it says how many pictures were left out and why. If most say
+"$DATA/datasets/recordings_1"`. Every picture is in it twice: whole, and its middle as the detector sees it in its second
+look (below). `manifest.json` in it says how many pictures were left out and why. If most say
 "cannot be made out", the camera's height or tilt is wrong, the cord was not straight, another line or a shadow lay
 beside it, or its colour is too close to that of the grass.
 
@@ -154,6 +168,10 @@ ap score --backend hef --model /path/to/model.hef --out ~/approach-report.json
 
 Exit 0: everything passed. 1: something failed; the report names the missed approaches with their
 first picture. 3: nothing failed, but more approaches are needed. **Only exit 0 lets a model go live.**
+
+The model is scored as its sidecar says it will run, with its limits and with or without the second look at the middle
+of the picture (`"middle_look": true`, `docs/ai-architecture.md`). Score it with the second look: small things are seen
+much better. A sidecar that is changed afterwards has not been tested.
 
 If many approaches are "reported only away from the spot", the camera does not look straight ahead,
 or its picture is not the 90 degrees wide its listing says (`HFOV_DEG` in the script).

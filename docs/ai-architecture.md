@@ -217,9 +217,10 @@ Models are stored in HEF format for Hailo, under `LAWNBERRY_DATA_DIR`
   The sidecar's schema is `lawnberry-detector/1`, `/2` when it has a
   `logit_offset`, which makes up for the lower confidences of a converted model
   (measure it for every HEF: `docs/autonomy-toolchain-matrix.md`, "First HEF of
-  the 61-class detector"), or `/3` when it gives classes their own confidence
-  limit (`class_conf_thresholds`). A decoder that does not know a sidecar's
-  schema refuses it.
+  the 61-class detector"), `/3` when it gives classes their own confidence
+  limit (`class_conf_thresholds`), or `/4` when it asks for a second look
+  (`middle_look`, below); `/3` and `/4` may have the keys of those before. A
+  decoder that does not know a sidecar's schema refuses it.
 
 Override either with an explicit `model_path` / `hef_path` in the service
 config. If no model is present, inference stays disabled and the service logs
@@ -261,6 +262,44 @@ PYTHONPATH=. .venv/bin/python scripts/eval_detector.py --backend hef --model P.h
 
 A class with too few labelled boxes, or one that misses its gate at every limit,
 gets none and stays at the single limits.
+
+### A second look at the middle
+
+The stereo eye's picture is 1280 x 960, the model's input half as wide. An animal 25 cm
+high, 3 m in front of the mower, is 15 pixels high in it. With a second look the
+model gets every picture twice: all of it, shrunk, and the 640 x 640 pixels of its middle
+as they are. That is the lane ahead, about 1.7 m to each side 1 m in front of the
+mower and 2.6 m at 3 m (camera 1.5 m high and 2.1 m behind the front edge, 25 degrees down).
+What both looks saw is reported once (`backend/src/drivers/ai/yolo26.py`, `join_looks`).
+
+It is off unless the model's sidecar asks for it:
+
+```json
+"schema": "lawnberry-detector/4", "middle_look": true
+```
+
+Measured on 2026-12-26 with epoch 113 of the yard detector's training, on 1,169 photos it had
+never seen, with an animal or a person as small as in the mower's picture; blur, noise and
+JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25:
+
+| Height in the camera's picture | One look | Two looks |
+|---|---|---|
+| animals, 22 to 46 px | 41 % | 61 % |
+| animals, 46 to 110 px | 64 % | 79 % |
+| people (far away, or lying), 22 to 46 px | 13 % | 44 % |
+| people, 46 to 110 px | 54 % | 78 % |
+
+- **False alarms:** on 714 lawn photos it had never seen, it took something else for a person or an animal in seven
+  photos instead of four (dry leaves, droppings, a tree trunk), and found 244 instead of 224 of 409 droppings in the
+  middle. These are phone photos from close up: the empty-lawn rounds of the approach tests decide.
+- **It costs a second run of the model.** The yard detector (YOLO26m) took 57 ms a picture on the Pi, so expect
+  8 to 9 pictures a second instead of 17; not measured yet. YOLO26s takes 23 ms.
+- **For cords it is not proven.** `find_cord`, which knows where a cord lies, made out as many of 400 drawn cords in
+  the shrunk picture (55 %) as in the full one (54 %): a line of hundreds of pixels does not need the sharpness.
+- **Order:** measure the `logit_offset` with one look, as the float model is measured. Then ask for the second
+  look, and only then find the class limits and do the approach tests: both hold for the looks they were
+  made with, and `eval_detector.py` refuses to compare a run with two looks with a baseline of one.
+- A picture no larger than the input is looked at once. That is so for the eyes the Thor gets (640 x 480).
 
 ### Detections on the Thor uplink
 

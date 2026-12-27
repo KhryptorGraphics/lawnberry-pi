@@ -18,6 +18,8 @@ NAMES = ["person", "pet", "wildlife"]
         {"conf_threshold": 0.4, "max_det": 50, "tag": "t"},
         {"schema": "lawnberry-detector/2", "logit_offset": 1.07},
         {"schema": "lawnberry-detector/3", "class_conf_thresholds": {"pet": 0.5}},
+        {"schema": "lawnberry-detector/4", "middle_look": True, "logit_offset": 1.07}
+        | {"class_conf_thresholds": {"pet": 0.5}},
     ],
 )
 def test_both_readers_take_the_same_values(tmp_path, keys):
@@ -52,6 +54,8 @@ def test_both_readers_take_the_same_values(tmp_path, keys):
         {"class_conf_thresholds": {}},
         {"schema": "lawnberry-detector/3", "class_conf_thresholds": {"car": 0.5}},
         {"schema": "lawnberry-detector/3", "class_conf_thresholds": {"pet": 0}},
+        {"schema": "lawnberry-detector/3", "middle_look": True},
+        {"schema": "lawnberry-detector/4", "middle_look": 1},
     ],
 )
 def test_both_readers_refuse_the_same_faults(tmp_path, keys):

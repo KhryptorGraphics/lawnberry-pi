@@ -15,7 +15,17 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from _yard_rounds import FRONT_M, ORIGIN, SETUP, drive, position, write_recording
+from _yard_rounds import (
+    FRONT_M,
+    ORIGIN,
+    SETUP,
+    drive,
+    ground_seen,
+    lawn,
+    position,
+    with_cord,
+    write_recording,
+)
 
 from scripts import approach_passes as ap
 from scripts import eval_detector
@@ -387,6 +397,63 @@ def test_rounds_with_another_camera_position_are_pointed_out(tmp_path, capsys):
         assert ap.main(["setup", "2.10", "0.5", "1.5", tilt, "--folder", str(tmp_path)]) == 0
         assert ap.main(["count", "--folder", str(tmp_path)]) == 0
         assert ("1 rounds were recorded with another set-up" in capsys.readouterr().out) == said
+
+
+def a_round_with_a_cord(folder, colour, legs=((0, 0), (0, 21))):
+    """A round toward a cord on a drawn lawn; ``colour`` None: nobody laid it out."""
+    root = write_recording(
+        folder, "lesson", list(legs), {"B1-B2": "wire"}, {"B1": (-6, 20), "B2": (7, 21)}
+    )
+    rec = ap.read_recording(root, Counter())
+    rng = np.random.default_rng(0)
+    ground = ground_seen(SETUP["camera_height_m"], SETUP["camera_tilt_deg"])
+    for frame in rec.frames[::2]:
+        picture = lawn(rng)
+        if colour:
+            ends = [frame.seen_from_here(end) for end in rec.places["B1-B2"]]
+            picture, _ = with_cord(picture, ground, ends, colour=colour)
+        cv2.imwrite(str(frame.file), np.clip(picture, 0, 255).astype(np.uint8))
+    rec.frames = rec.frames[::2]
+    return rec
+
+
+def test_the_operator_learns_at_once_whether_a_cord_can_be_seen_at_all(
+    tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setattr(ap, "SEARCHED", 5)
+    ap.show_made_out(a_round_with_a_cord(tmp_path / "orange", (20, 110, 235)))
+    assert capsys.readouterr().out == (
+        "wire B1-B2: can be made out in 5 of 5 pictures taken 1 to 3 m before it\n"
+    )
+    ap.show_made_out(a_round_with_a_cord(tmp_path / "none", None))
+    said = capsys.readouterr().out
+    assert "in 0 of 5 pictures" in said and "too few to learn from" in said
+
+
+def test_only_pictures_taken_toward_the_cord_say_whether_it_can_be_seen(tmp_path, capsys):
+    # Away from it, and never nearer than 3 m: no such picture was written, reading one would fail.
+    for name, legs in {"away": [(0, 22), (0, 30)], "far": [(0, 0), (0, 14)]}.items():
+        root = write_recording(
+            tmp_path / name, name, legs, {"B1-B2": "wire"}, {"B1": (-6, 20), "B2": (7, 20)}
+        )
+        ap.show_made_out(ap.read_recording(root, Counter()))
+        assert "no picture was taken 1 to 3 m before it" in capsys.readouterr().out
+    # What stands on a spot is no line to search for.
+    root = write_recording(tmp_path, "spot", [(0, 0), (0, 19)], {"A": "person"}, {"A": (0, 20)})
+    assert ap.made_out(ap.read_recording(root, Counter())) == {}
+
+
+def test_a_round_ends_with_what_can_be_seen_of_its_cord(monkeypatch, tmp_path, capsys):
+    ends = {"B1": (-6, 20), "B2": (7, 20)}
+    root = write_recording(tmp_path, "far", [(0, 0), (0, 14)], {"B1-B2": "wire"}, ends)
+    spots = {name: position(*spot) for name, spot in ends.items()}
+    ap.save(tmp_path / ap.SITE, {"spots": spots, "setup": SETUP})
+    monkeypatch.setattr(ap, "read_position", lambda url: {"rtk_status": "RTK_FIXED"})
+    monkeypatch.setattr(ap, "record", lambda *a: root)
+    argv = ["record", "--training", "B1-B2=wire", "--folder", str(tmp_path)]
+    assert ap.main(argv) == 0
+    this_round, _, _ = capsys.readouterr().out.partition("Everything so far:")
+    assert "wire B1-B2: no picture was taken 1 to 3 m before it" in this_round
 
 
 def test_marking_needs_a_still_antenna_with_an_rtk_fix():

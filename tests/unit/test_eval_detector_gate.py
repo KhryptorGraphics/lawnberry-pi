@@ -582,6 +582,7 @@ def test_a_nan_recall_in_the_baseline_is_refused_not_compared(tmp_path, monkeypa
         ({"iou": 0.3}, "measured at iou 0.3"),
         ({"conf": 0.01}, "measured at conf 0.01"),
         ({"images": 39}, "covers 39 images"),
+        ({"middle_look": True}, "measured with middle_look True"),
         ({"status": "invalid"}, "not a valid evaluation"),
         ({"schema": "detector-eval/9"}, "not a detector-eval report"),
     ],
@@ -596,6 +597,21 @@ def test_a_baseline_of_another_evaluation_is_refused(tmp_path, monkeypatch, caps
     )  # fmt: skip
 
     assert rc == 4 and message in capsys.readouterr().err
+
+
+def test_a_model_that_looks_twice_is_not_compared_with_one_that_looks_once(
+    tmp_path, monkeypatch, capsys
+):
+    per_image = [[PERSON]] * 40
+    base, _ = _baseline_from(tmp_path, monkeypatch, per_image, lambda i, c: True)
+
+    rc, _ = run_cli(
+        tmp_path, monkeypatch, per_image, lambda i, c: True, "--baseline", str(base),
+        "--min-images", "10", name="second", spec=dataclasses.replace(SPEC, middle_look=True),
+    )  # fmt: skip
+
+    said = capsys.readouterr().err
+    assert rc == 4 and "measured with middle_look False, this run with True" in said
 
 
 def test_a_baseline_measured_on_other_ground_truth_is_refused(tmp_path, monkeypatch, capsys):
@@ -1070,8 +1086,13 @@ def test_the_limits_of_a_scoring_run_go_into_the_sidecar_the_pi_loads(tmp_path, 
     assert spec.class_conf_thresholds["rock"] == pytest.approx(0.69, abs=1e-4)
     assert spec.class_conf_thresholds["person"] == pytest.approx(0.66, abs=1e-4)
     assert set(spec.class_conf_thresholds) == {NAMES[c] for c in [*TIER1, ROCK]}
+    # Limits measured with the second look stay with it, and so does the schema that asks for it.
+    assert limits["middle_look"] is False
+    twice = {**sidecar, "schema": "lawnberry-detector/4", "middle_look": True}
+    assert add_class_limits(twice, {**limits, "middle_look": True})["schema"] == twice["schema"]
     for spoilt in (
         {"model_sha256": "another HEF"},
+        {"middle_look": True},
         {"logit_offset": 1.07},
         {"class_conf_thresholds": {"dragon": 0.4}},
         {"class_conf_thresholds": {}},

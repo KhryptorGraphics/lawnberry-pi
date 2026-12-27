@@ -64,6 +64,7 @@ STATUS_KEYS = {
     "classes",
     "conf_threshold",
     "class_conf_thresholds",
+    "middle_look",
     "enabled",
     "hardware_available",
     "error",
