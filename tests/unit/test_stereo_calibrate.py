@@ -3,8 +3,12 @@ baseline and the angle between the eyes, from a drawn sweep of the 25 mm board t
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterable
+
 import numpy as np
 import pytest
+import requests
 import yaml
 from drawn_board import Eye, cv2, jpeg, lens
 
@@ -37,6 +41,10 @@ def sweep(count: int, near: float, far: float, tilt: float = 0.5, seed: int = 1)
     return parts
 
 
+def empty_eye() -> np.ndarray:
+    return np.full((480, 640), 128, np.uint8)
+
+
 def test_the_default_stream_is_the_relay_on_this_propertys_alta(tmp_path, monkeypatch):
     (tmp_path / "site.env").write_text("ALTA_ADDRESS=10.0.0.63\n")
     monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
@@ -46,8 +54,8 @@ def test_the_default_stream_is_the_relay_on_this_propertys_alta(tmp_path, monkey
     assert args.stream_url == "http://10.0.0.63:8090/stereo.mjpeg"
 
 
-def run(monkeypatch, tmp_path, parts: list[bytes], *words: str) -> tuple[int, dict | None]:
-    monkeypatch.setattr(tool, "iter_parts", lambda url, timeout: iter(parts))
+def run(monkeypatch, tmp_path, parts: Iterable[bytes], *words: str) -> tuple[int, dict | None]:
+    monkeypatch.setattr(tool, "newest_parts", lambda url, timeout: iter(parts))
     out = tmp_path / "stereo_calibration.yaml"
     code = tool.main(["--out", str(out), *words])
     return code, yaml.safe_load(out.read_text()) if out.exists() else None
@@ -75,6 +83,66 @@ def test_a_board_that_hardly_moves_is_not_fifteen_pairs(monkeypatch, tmp_path, c
     said = capsys.readouterr()
     assert code == 1 and found is None
     assert "the board is where it already was" in said.out
+
+
+def test_whoever_holds_the_board_hears_what_counts_and_what_does_not(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(tool, "SAY_EVERY_S", 0.0)
+    empty = jpeg(np.hstack([empty_eye(), empty_eye()]), 45)
+    one = part(0.0, 0.0, 0.7, (0.3, 0.2, 0.0))
+    left_only = np.hstack([cv2.imdecode(np.frombuffer(one, np.uint8), 0)[:, :640], empty_eye()])
+
+    run(monkeypatch, tmp_path, [empty, jpeg(left_only, 45), one, one], "--min-pairs", "3")
+
+    assert capsys.readouterr().out.splitlines()[2:6] == [
+        "  0/3  left eye: no whole chessboard",
+        "  0/3  right eye: no whole chessboard",
+        "  1/3 accepted",
+        "  1/3  the board is where it already was: move or tilt it",
+    ]
+
+
+def test_ctrl_c_ends_the_sweep_with_what_was_wrong(monkeypatch, tmp_path, capsys):
+    def parts():
+        yield jpeg(np.hstack([empty_eye(), empty_eye()]), 45)
+        raise KeyboardInterrupt
+
+    code, found = run(monkeypatch, tmp_path, parts())
+
+    said = capsys.readouterr()
+    assert code == 1 and found is None
+    assert "1  left eye: no whole chessboard" in said.out and "Nothing written" in said.err
+
+
+def test_a_slow_search_gets_the_newest_picture(monkeypatch):
+    """Two searches take longer than two pictures are apart: read in order, the pictures would show
+    what the hands did long ago."""
+    first_taken, all_sent = threading.Event(), threading.Event()
+
+    def stream(url, *, timeout):
+        yield b"1"
+        first_taken.wait(5)
+        yield from (b"2", b"3", b"4")
+        all_sent.set()
+
+    monkeypatch.setattr(tool, "iter_parts", stream)
+    seen = []
+    for picture in tool.newest_parts("", timeout=1):
+        seen.append(picture)
+        first_taken.set()
+        assert all_sent.wait(5)
+
+    assert seen == [b"1", b"4"]
+
+
+def test_a_stream_that_does_not_come_is_said_plainly(monkeypatch, tmp_path, capsys):
+    def nobody(url, *, timeout):
+        raise requests.ConnectionError("connection refused")
+        yield
+
+    monkeypatch.setattr(tool, "iter_parts", nobody)
+
+    assert tool.main(["--out", str(tmp_path / "out.yaml")]) == 1
+    assert "FAILED: the stream does not come: connection refused" in capsys.readouterr().err
 
 
 def test_boards_that_hardly_tilt_do_not_give_a_focal_length(monkeypatch, tmp_path, capsys):
