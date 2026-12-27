@@ -319,6 +319,14 @@ alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard dete
   detector the same way. One difference: while the camera geometry is not
   measured no box can be placed, and the uplink says `off`; the entry still shows
   the running detector.
+- **A lens that sees nothing.** A picture with nothing to see (a covered lens, the
+  night, one white or grey all over) is not analysed, so "no boxes" never comes from
+  it: after the limit the state is `stale` (`down` if no picture has been analysed
+  yet) and the planner holds. The entry's `error` says that the left lens of the
+  stereo camera sees nothing, until the first picture with something in it; the
+  service's log says so once. `scripts/approach_passes.py` refuses to record through
+  such a lens. The rule and its measurements are in `yard_perception/blind.py`. A lens
+  that is only partly covered or dirty still counts as seeing.
 - **Range and bearing** are over the ground, from the position the uplink
   reports (the camera's offsets from the GNSS antenna are added). The foot of a
   box is placed on flat ground, or by the Thor's stereo depth where it has one.

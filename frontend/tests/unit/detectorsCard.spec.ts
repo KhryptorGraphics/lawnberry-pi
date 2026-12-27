@@ -1,7 +1,7 @@
 // The detectors card on /ai (GET /api/v2/ai/detectors, topic telemetry.detections): both
 // detectors said in the backend's own terms, which camera and model each reads, and honest
-// states for offline, never reported, stale and zero detections (the backend does not say
-// whether a frame was dark, so zero is neither healthy nor broken).
+// states for offline, never reported, stale and zero detections (neither healthy nor broken; a
+// dark picture is told from an empty one only for the Hailo).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import DetectorsCard from '@/components/ai/DetectorsCard.vue'
@@ -160,7 +160,7 @@ describe('Detectors card', () => {
     expect(has('detector-hailo-note')).toBe(false)
   })
 
-  it('zero detections while online: neither healthy nor broken, and no claim about darkness', async () => {
+  it('zero detections while online: neither healthy nor broken, and darkness only where it is known', async () => {
     await mountCard([{ ...HAILO_ON, detections: [] }, { ...ALTA_ON, detections: [] }])
     expect(text('detector-hailo-count')).toBe('0 detections')
     for (const id of ['hailo', 'alta_npu']) {
@@ -168,7 +168,19 @@ describe('Detectors card', () => {
       expect(note).toContain('No detections.')
       expect(note).toContain('neither a healthy nor a broken reading')
     }
+    expect(text('detector-alta_npu-note')).toContain('does not say whether the frame was dark')
+    expect(text('detector-hailo-note')).not.toContain('dark')
     expect(text('detector-hailo-badge')).toContain('Live')
+  })
+
+  it('a covered lens: the Hailo is stale and says why, and nothing is called "no detections"', async () => {
+    const error =
+      'the left lens of the stereo camera sees nothing: is it covered, or is it too dark or too bright?'
+    const blind = { ...HAILO_ON, online: false, error, detections: [], detector: { state: 'stale', age_s: 4 } }
+    await mountCard([{ ...blind, frame: { ...HAILO_ON.frame, age_s: 4 } }, ALTA_NEVER])
+    expect(text('detector-hailo-badge')).toContain('Stale')
+    expect(text('detector-hailo-note')).toBe(error)
+    expect(text('detector-hailo-count')).toBe('not known: the detector is not live')
   })
 
   it('a hung detector is Stale with its age, never active, and claims no boxes or zero', async () => {

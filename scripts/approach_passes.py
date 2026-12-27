@@ -84,7 +84,6 @@ MARK_FIXES, MARK_SPREAD_M = 8, 0.05
 SAME_SPOT_M = 1.0  # two pegs closer together are one spot
 LINE_M = 5.0  # between the two pegs of a cord
 LINES_M = 1.0  # between two cords: closer together, a picture does not tell which is which
-COVERED = 20  # of 255: a covered lens gives noise, its brightest hundredth measured at 7
 
 DAYS, SPOTS, DIRECTIONS_DEG = 5, 3, 120.0
 PASSES_HARD_STOP, PASSES_OTHER = 150, 30
@@ -289,17 +288,19 @@ def round_note(
     return note | {"training": True} if training else note
 
 
-def covered(root: Path) -> bool:
-    """Whether the first picture of a recording shows nothing but the noise of a covered lens."""
+def blind(root: Path) -> str | None:
+    """Why the first picture of a recording holds nothing to see (a covered lens), or None."""
     import cv2
-    import numpy as np
+
+    sys.path.insert(0, str(REPO))
+    from yard_perception.blind import LEFT_LENS_BLIND, sees_nothing
 
     end = time.monotonic() + 5
     while not (pictures := sorted((root / CAMERA).glob("*.jpg"))) and time.monotonic() < end:
         time.sleep(0.1)
     if not pictures:  # the recorder says why in its next lines
-        return False
-    return bool(np.percentile(cv2.imread(str(pictures[0]), cv2.IMREAD_GRAYSCALE), 99) < COVERED)
+        return None
+    return LEFT_LENS_BLIND if sees_nothing(cv2.imread(str(pictures[0]))) else None
 
 
 def record(folder: Path, note: dict, minutes: float) -> Path:
@@ -320,11 +321,11 @@ def record(folder: Path, note: dict, minutes: float) -> Path:
             recorder.terminate()
             raise InputError(f"the recorder did not start: {first.strip() or 'see above'}")
         save(root / NOTE, note)  # first of all: without it the recording passes for a free drive
-        if covered(root):
+        if why := blind(root):
             recorder.terminate()
             recorder.communicate()  # it still writes down that it ended
             shutil.rmtree(root)
-            raise InputError("the left lens of the stereo camera sees nothing: is it covered?")
+            raise InputError(why)
         print(f"{first.rstrip()}\nCtrl-C ends the round", flush=True)
         for line in recorder.stdout:
             print(line, end="", flush=True)

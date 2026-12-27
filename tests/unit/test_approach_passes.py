@@ -623,11 +623,14 @@ asyncio.run(main())
 """
 
 
-def install_recorder(folder, brightness):
-    """The stub recorder and the picture it saves: noise around ``brightness``."""
+def install_recorder(folder, brightness, contrast=0):
+    """The stub recorder and the picture it saves: noise around ``brightness``, its right half
+    ``contrast`` brighter."""
     (folder / "capture_yard_frames.py").write_text(RECORDER)
-    noise = np.random.default_rng(0).integers(0, 5, (96, 128), dtype=np.uint8)
-    cv2.imwrite(str(folder / "eye.jpg"), noise + np.uint8(brightness))
+    noise = np.random.default_rng(0).integers(0, 8, (96, 128), dtype=np.uint8)
+    picture = noise + np.uint8(brightness)
+    picture[:, 64:] += np.uint8(contrast)
+    cv2.imwrite(str(folder / "eye.jpg"), picture)
 
 
 @pytest.fixture(autouse=True)
@@ -639,8 +642,9 @@ def signals():
         signal.signal(ending, handler)
 
 
-def test_a_covered_lens_is_noticed_before_the_round(monkeypatch, tmp_path):
-    install_recorder(tmp_path, brightness=0)
+@pytest.mark.parametrize("brightness", [0, 128, 247], ids=["covered", "grey", "white"])
+def test_a_covered_lens_is_noticed_before_the_round(monkeypatch, tmp_path, brightness):
+    install_recorder(tmp_path, brightness)
     monkeypatch.setattr(ap, "__file__", str(tmp_path / "approach_passes.py"))
     with pytest.raises(ap.InputError, match="covered"):
         ap.record(tmp_path / "rec", {"placed": {"A": "person"}}, 0.0)
@@ -649,7 +653,7 @@ def test_a_covered_lens_is_noticed_before_the_round(monkeypatch, tmp_path):
 
 def test_ctrl_c_ends_the_recorder_and_the_round_is_kept(monkeypatch, tmp_path, capfd):
     """Ctrl-C reaches the whole foreground group: the recorder must stop, this tool must go on."""
-    install_recorder(tmp_path, brightness=90)
+    install_recorder(tmp_path, brightness=90, contrast=60)
     monkeypatch.setattr(ap, "__file__", str(tmp_path / "approach_passes.py"))
     started = []
     popen = subprocess.Popen

@@ -26,6 +26,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from yard_perception.blind import LEFT_LENS_BLIND, sees_nothing
+
 from ..core.observability import observability
 from ..core.simulation import is_simulation_mode
 from ..drivers.ai.hailo_driver import HailoDevice, HailoDriver
@@ -288,6 +290,10 @@ DETECTOR_SLOT = "detector"
 VLA_SLOT = "vla"
 
 
+class _NothingToSee(Exception):
+    """The picture holds nothing to see (``yard_perception.blind``): it is not analysed."""
+
+
 class CameraStreamService:
     """
     Camera stream service with IPC support for multi-process architecture.
@@ -342,6 +348,7 @@ class CameraStreamService:
         # Single worker: the Hailo pipeline is not re-entrant.
         self._ai_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hailo")
         self._ai_infer_failures = 0
+        self._ai_blind_at = float("-inf")  # when the last picture with nothing to see came
         # The newest frame whose AI analysis finished: what ``get_detections`` reports.
         self._last_ai_frame: CameraFrame | None = None
         # The backend's VLA model, loaded on request (``load_vla``): unloaded | active | failed
@@ -1897,6 +1904,8 @@ class CameraStreamService:
         }
 
     # --- the stereo camera: the Hailo detector's eye ------------------------------------
+    # A lens that sees nothing is logged again only after it has seen for this long.
+    BLIND_LOG_AGAIN_S = 10.0
     # Reads in a row without a frame before the camera is released (half a second at 30 fps).
     STEREO_MAX_MISSES = 15
     # How long a released or unopenable stereo camera waits before the next attempt.
@@ -2250,7 +2259,7 @@ class CameraStreamService:
 
     def _frame_to_tensor(self, frame: CameraFrame, image_bgr: Any = None):
         """Turn a frame into ``(input tensor, [Letterbox])``, one for each look the model takes at
-        it; None if undecodable.
+        it; None if undecodable. Raises ``_NothingToSee`` for a picture with nothing to see.
 
         ``image_bgr`` is the frame's pixels when the caller already has them (the stereo
         eye); otherwise the frame's JPEG is decoded.
@@ -2270,6 +2279,8 @@ class CameraStreamService:
             bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
             if bgr is None:
                 return None
+        if sees_nothing(bgr):
+            raise _NothingToSee
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         return looks(rgb, self._ai_spec)
 
@@ -2298,6 +2309,16 @@ class CameraStreamService:
             annotation["objects"] = decode_looks(result.outputs, spec, lbs)
         return [annotation]
 
+    def _note_blind_picture(self) -> None:
+        """Say in detector_status why no picture is analysed; log it when it starts."""
+        now = time.monotonic()
+        # At dusk a picture can swing round the limit: one that saw again for a moment is no
+        # new start.
+        if now - self._ai_blind_at > self.BLIND_LOG_AGAIN_S:
+            logger.warning("AI detector: %s", LEFT_LENS_BLIND)
+        self._ai_blind_at = now
+        self._ai_detector_error = LEFT_LENS_BLIND
+
     def _note_inference_failure(self, exc: Exception) -> None:
         """Expose a hardware inference failure in detector_status; log 1st and every 100th."""
         self._ai_infer_failures += 1
@@ -2321,7 +2342,8 @@ class CameraStreamService:
         Order of preference: a registered consumer analyzer, then the on-board
         Hailo object detector. If neither is available, the frame is marked
         processed with no (fabricated) annotations and False is returned: "nothing
-        detected" only ever comes from an analysis that ran.
+        detected" only ever comes from an analysis that ran, on a picture that holds
+        something to see.
         """
         try:
             frame.processed_for_ai = True
@@ -2358,6 +2380,8 @@ class CameraStreamService:
                             self._ai_infer_failures = 0
                             self._ai_detector_error = None
                             return True
+                except _NothingToSee:
+                    self._note_blind_picture()
                 except Exception as exc:
                     self._note_inference_failure(exc)
 

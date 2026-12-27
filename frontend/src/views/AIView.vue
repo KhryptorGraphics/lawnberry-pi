@@ -35,7 +35,7 @@
             <div class="row"><span>Mode</span><strong>{{ status?.mode ?? 'not reported' }}</strong></div>
             <div class="row"><span>Model loaded</span><strong data-testid="ai-model-loaded">{{ yn(status?.model_loaded) }}</strong></div>
             <div class="row">
-              <span>Hailo accelerator</span>
+              <span>Runs on the Hailo</span>
               <strong data-testid="ai-hailo">{{ hailoText }}</strong>
             </div>
             <div v-if="status?.hailo_temperature != null" class="row">
@@ -259,11 +259,11 @@ const statusBadge = computed<{ text: string; cls: string }>(() => {
   if (statusError.value) return { text: status.value.enabled ? 'ENABLED (STALE)' : 'DISABLED (STALE)', cls: 'badge-unknown' }
   return status.value.enabled ? { text: 'ENABLED', cls: 'badge-on' } : { text: 'DISABLED', cls: 'badge-off' }
 })
+// Whether this model runs there. Whether the chip itself answers is on the detectors card.
 const hailoText = computed(() => {
   const s = status.value
   if (!s) return 'not reported'
-  if (!s.hailo_available) return 'Not present'
-  return s.using_hardware ? 'Present, in use' : 'Present, not in use'
+  return s.using_hardware ? 'Yes' : 'No'
 })
 const inferenceText = computed(() => {
   const s = status.value

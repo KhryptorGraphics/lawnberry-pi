@@ -2507,3 +2507,37 @@ They need the recordings.
 **Not done.** The speed on the chip is not measured: YOLO26m took 57 ms for one look, so 8 to 9 pictures a second are
 expected instead of 17. Nothing of it has seen the real lawn. The detector in training gets its `logit_offset` with one look
 first; then the second look is switched on, and with it the class limits and the approach tests are done.
+
+## 2026-12-27 - A covered or dark camera holds the mower
+
+**The fault.** The detector looked at every picture of the left eye, also at one with the cover on the lens. It found
+nothing, that counted as a look, and the planner drove on as if the row were free. Only the recorder of the approach
+tests checked for a covered lens, and only for a black one: a picture that is white or grey all over passed there too.
+
+**Now.** A picture with nothing to see never reaches the chip. After the usual limit the detector is `stale` (`down` if it
+never analysed one), the planner holds, and the dashboard says that the left lens sees nothing and asks whether it is
+covered, or whether it is too dark or too bright. One dark picture among good ones changes nothing. The recorder uses the
+same rule (`yard_perception/blind.py`).
+
+**The rule**, on every 8th pixel, grey levels of 0 to 255: the brightest hundredth is under 20 (dark), or the brightest and
+the darkest thousandth are less than 20 apart (flat).
+
+| Pictures | Refused |
+|---|---|
+| 4,797 photos of the detector's validation set | none; nearest 51 and 51 |
+| 4,732 photos of lawn and pasture, a mower's own camera among them | none; nearest 181 and 155 |
+| the mower's left eye on the bench, 27 December | no; 251 and 241 |
+| lens covered: measured 7, noise modelled after it | yes; also with twice the noise |
+| the validation photos darkened to a tenth, a fourteenth, a twentieth | 2 %, 27 %, all but one in a thousand |
+
+At a twentieth of the light a yard detector still found half of 306 people, in full light 89 of 100. The rule errs towards
+holding the mower. Brightness alone would let a white or grey picture pass, flatness alone a night with one lamp, and
+hundredths instead of thousandths would refuse a bird in an empty sky.
+
+The AI page's remark on "0 detections" said that nobody knows whether the picture was dark. That is true for the Alta only now. At its
+top the page called the Hailo "Not present" while the detector ran on it: the value says whether a driving model runs there,
+and the line says that now.
+
+**Not proven.** No picture of this camera at dusk, at night or behind a cover exists as a file; the model of the noise rests on
+one measured number. A lens that is only partly covered or dirty still counts as seeing, and so does a leaf or fog that
+leaves 20 grey levels. Nothing of it has run on the Pi.
