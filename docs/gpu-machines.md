@@ -46,11 +46,11 @@ runs on the processors does not see the card, and also starts while the card is 
 | Part | Installed by | Thor | V100 server |
 |---|---|---|---|
 | `live-detector` (runs while mowing) | `scripts/install_thor_stereo.sh` | card, 28 ms a picture | card when it has room, 97 ms a picture beside a busy language model; else the processors, 190 ms |
-| `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | installed and proven; speed not measured |
+| `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | card; the computing alone does 86 pictures/s and takes 17 GiB, so at least 30 min for the same epoch. No whole training was timed there |
 | `ground-training` | `gpu_host install training` | yes | yes |
 | `cutline-training` | `gpu_host install training` | processor or `--device cuda` | the same |
 | `recording-labels` | `gpu_host install training` | card, about 3 s a picture | installed; speed not measured |
-| `labelling` | `gpu_host install training` | card, 11 s a photo | installed; speed not measured |
+| `labelling` | `gpu_host install training` | card, 11 s a photo | card, 7 photos in 34 s with loading the model |
 | `scoring` | `gpu_host install training` | processors | processors |
 | `synthetic-pictures` | `gpu_host install isaac` | native Isaac Sim 6.2, 137 s a picture | container 6.2; not rendered yet |
 | `realistic-pictures` | `workshop/cosmos_augment.py` names what it needs | Cosmos-Transfer2.5, 70 GB | cannot run: 65 GB and bf16 |
