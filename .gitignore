@@ -210,6 +210,7 @@ agentdb.rvf.lock
 .cline/
 .kiro/skills/
 .memdb/
+.memtrace/
 .reports/
 .swarm/
 

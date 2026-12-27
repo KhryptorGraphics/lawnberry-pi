@@ -2597,3 +2597,22 @@ four times a second.
 setting, which it had never named, so a second Alta gets both. The line was tried in a test folder on the Alta.
 **Not done:** it is not installed, and that the step is the cause is not proven: the firmware was the same in 99 hours without a
 freeze, and the maker still ships the step in its newest firmware and kernels. So an update would not remove it either.
+
+## 2026-12-27 - v3.1.0-rc4 on the Pi 5, the clock setting on the Alta, and a check that failed for its downloads
+
+**Installed** on the owner's yes: `v3.1.0-rc4` (#88 to #91) on the Pi 5, and the Alta's clock setting (R40). Everything that worked
+before works, all 15 dashboard pages open without an error, and tonight's scoring on the Hailo chip was rehearsed against rc4
+up to the point where the live detector would stop. Details: `plan/2026-12-04-completion/RESULTS.md`, last section.
+
+**What a quiet Alta will mean.** Six days without a freeze would be luck 1 time in 120. But two things changed that day: the clock
+step, and `lawnberry-video-relay`, which ran in all five runs that froze and was replaced 2.5 hours earlier. A quiet week clears
+neither of the two alone.
+
+**The `lint` check failed three times within an hour for a download.** `dotenv-linter/action-dotenv-linter@v2` fetches two programs
+without a second try and goes on when that fails ("not found", exit 127). It could not fail for a finding either: its
+`fail_on_error` is off by default. `config-lint.yml` now fetches the program itself, one pinned version with its checksum and
+nine tries, and a duplicate or malformed key in an `.env` file fails the job. Two rules are off: the order of the keys (they stand by
+topic) and quotes around values (systemd needs none).
+
+**Small things.** The examples in `scripts/teleop.py` and `scripts/pi_install_hailort.sh` named an address of the retired access
+point. `.memtrace/` is one more local tool folder and is ignored now; its counter file was in the repository.

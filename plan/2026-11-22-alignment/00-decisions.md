@@ -124,6 +124,7 @@ noon on 2026-12-11, when its freezes began.
 |---|---|---|---|
 | R38 | Where the parts that need a graphics card run | **On both GPU machines**: the Thor, and the server with the 32 GB V100 | Every such part has an installation for each (`gpu_host/`, `docs/gpu-machines.md`; a test holds the list complete). On the V100 the owner's language models go first: our programs wait for the card or leave it. |
 | R39 | Where the project is used | **On two properties**: the owner's own with one mower, and the V100 server's with another | Each property has its own mower and its own GPU machine. What differs between them comes from files on the machines, not from the code. |
+| R40 | The Libre Alta's lowest clock step | **Forbidden for the four large cores** (2026-12-27) | They stay at 1 GHz or more (`hardware/halow/alta-pi/lawnberry-cpufreq.conf`, in since 2026-12-27 13:07 CST). The step at 500 MHz is the likely, not proven, cause of the board's freezes. Installed without provoking a freeze first: a quiet test would have proved nothing. |
 
 ### Not resolved by the 2026-12-04 answers
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install a from-source HailoRT stack on the mower Pi (built by scripts/pi_build_hailort.sh).
 #
-#   ssh -J orangepi@192.168.1.140 kp@192.168.50.20
+#   ssh kp@192.168.1.60
 #   bash ~/pi_install_hailort.sh 4.24.0 [BUILD_DIR]     # BUILD_DIR default ~/hailo-build/<ver>
 #
 # WARNING: run this only with physical access to the Pi. It stops lawnberry-backend,
