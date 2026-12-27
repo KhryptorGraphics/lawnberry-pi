@@ -64,7 +64,7 @@ both mowers. `workshop.export_detector` makes what each board runs from it, on t
 ```bash
 PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
 python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
-    --real PHOTOS --real "$DATA/datasets/recordings_1" --model LAST/weights/best.pt --tag yard2
+    --real PHOTOS --real "$DATA/datasets/recordings_1" --link --model LAST/weights/best.pt --tag yard2
 python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
 python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
 scripts/pull_yard_frames.sh                  # the mower's recordings, from this property's Pi
