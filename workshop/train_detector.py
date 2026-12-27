@@ -1,10 +1,8 @@
-"""W5 detector training: YOLO26s on real + synthetic YOLO-format datasets.
+"""W5 detector training: YOLO26 on YOLO-format datasets, on either GPU machine.
 
-Runs in the workshop env ($LB/env/bin/python) on the V100 (default) or 3080 Ti.
-
-    CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 \
-      $LB/env/bin/python -m workshop.train_detector \
-        --real data/datasets/v1 --sdg data/sdg/v1 --tag yard1
+    python3 -m gpu_host run detector-training --wait 60 -- \
+      "$(python3 -m gpu_host env training)/bin/python" -m workshop.train_detector \
+        --real DATASET --model yolo26m.pt --tag yard1
 
 Dataset inputs are directories with ``images/`` and ``labels/`` (flat, or with
 ``images/{train,val}`` splits). The split rule for a flat ``--real`` dir is
@@ -12,7 +10,8 @@ deterministic: md5(filename) % 10 < 9 -> train. SDG frames NEVER appear in val
 (domain gap would flatter metrics); the validation set is entirely real
 imagery.
 
-Writes ``$LB/data/models/yolo26s_<tag>/``: ``dataset/data.yaml``, weights,
+Writes ``models/yolo26s_<tag>/`` in the data folder (``python3 -m gpu_host data``), named so
+whatever the size: ``dataset/data.yaml``, weights,
 ``best.onnx`` (opset 17, simplified, end2end for the Hailo zoo yolo26 parser),
 and ``run_manifest.json`` (split assignment counts + per-class recall vs gates).
 
@@ -33,16 +32,15 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import shutil
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from gpu_host.tracks import data_dir
 from workshop.classes import CLASSES, NAMES, RECALL_GATE
 from workshop.export_detector import export_hailo_onnx
 
-LB = Path(os.environ.get("LB", str(Path.home() / "nvme2" / "lawnberrypiserver")))
 IMG_EXTS = (".jpg", ".jpeg", ".png")
 
 
@@ -367,7 +365,7 @@ def main() -> None:
     ap.add_argument(
         "--model", default=None, help="yolo26s.pt path (default: ultralytics auto-download)"
     )
-    ap.add_argument("--out-root", type=Path, default=LB / "data" / "models")
+    ap.add_argument("--out-root", type=Path, default=data_dir() / "models")
     ap.add_argument(
         "--fraction",
         type=float,
@@ -423,9 +421,8 @@ def main() -> None:
         a.out_root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise SystemExit(
-            f"--out-root {a.out_root} is not writable ({exc}). The default is $LB/data/models and "
-            "LB defaults to ~/nvme2/lawnberrypiserver, which is not mounted on every host: pass "
-            "--out-root or set LB."
+            f"--out-root {a.out_root} is not writable ({exc}): pass another, or set LB, whose "
+            "data/models is the default"
         ) from exc
 
     run_dir = a.out_root / f"yolo26s_{a.tag}"

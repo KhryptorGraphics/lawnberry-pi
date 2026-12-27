@@ -1,0 +1,29 @@
+# The environment for everything under workshop/ that trains, labels, scores or exports a model.
+# Locked per machine: PyTorch 2.14.1 for CUDA 13.0 on the Thor, for CUDA 12.6 on the V100 server (the
+# last CUDA whose builds hold code for Volta). After a change here lock both again, with uv 0.13 or later:
+#   for t in "thor aarch64-manylinux_2_34 cu130" "v100 x86_64-manylinux_2_28 cu126"; do set -- $t
+#     uv pip compile gpu_host/requirements/training.in --python-version 3.12 --python-platform $2 \
+#       --torch-backend $3 --no-header --no-annotate -o gpu_host/requirements/training-$1.txt; done
+torch==2.14.1
+torchvision==0.29.1
+ultralytics==8.4.232
+# 5.x returns corrupted boxes for MM Grounding DINO (workshop/autolabel.py).
+transformers==4.57.1
+accelerate
+ImageHash
+numpy
+pillow
+pyyaml
+shapely
+opencv-python-headless
+onnx
+onnxslim
+onnxruntime
+# Ultralytics reads its results with polars; "rtcompat" is the build for processors without AVX2.
+polars[rtcompat]
+# The cut line's TFLite export; it runs on the processor on both machines.
+tensorflow-cpu; platform_machine == "x86_64"
+tensorflow; platform_machine == "aarch64"
+flatbuffers
+# The cut line's labels use the backend's camera and fence code (workshop/cutline_autolabel.py).
+pydantic

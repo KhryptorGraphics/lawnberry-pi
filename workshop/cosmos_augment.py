@@ -6,7 +6,9 @@ every contour where it was, so the label file can be copied byte for byte. "Shou
 "does": ``check_picture`` compares each result with its source, and only a picture whose
 contours stayed lands in ``images/``; the others go to ``rejected/`` with the reason.
 
-    python -m workshop.cosmos_augment --sdg $LB/data/sdg/v3 --out $LB/data/sdg/v3_cosmos
+    D=$(python3 -m gpu_host data)
+    python3 -m gpu_host run realistic-pictures -- "$(python3 -m gpu_host env training)/bin/python" \
+        -m workshop.cosmos_augment --sdg "$D/sdg/v3" --out "$D/sdg/v3_cosmos"
 
 ``--dry-run`` says what that would do and how long it would take, ``--limit N`` renders N
 pictures. The model is NVIDIA's own ``examples/inference.py``, run as a separate process in its

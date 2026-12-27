@@ -1,6 +1,7 @@
 """Convert curated Objaverse GLBs to USD inside Isaac Sim (W4).
 
-    scripts/isaacsim-headless.sh workshop/convert_assets.py data/assets/objaverse
+    python3 -m gpu_host run synthetic-pictures -- \
+        scripts/isaacsim-headless.sh workshop/convert_assets.py /data/assets/objaverse
 
 Reads ``manifest.json`` written by ``workshop.objaverse_select --curation``,
 converts each ``glb/<uid>.glb`` to ``usd/<uid>.usd`` with Omniverse's asset
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from isaacsim import SimulationApp
 
+from gpu_host.tracks import in_data
+
 app = SimulationApp(
     {
         "headless": True,
@@ -30,7 +33,7 @@ from isaacsim.core.utils.extensions import enable_extension  # noqa: E402
 enable_extension("omni.kit.asset_converter")
 import omni.kit.asset_converter as converter  # noqa: E402
 
-root = Path(sys.argv[1]).resolve()
+root = Path(in_data(sys.argv[1])).resolve()
 manifest = json.loads((root / "manifest.json").read_text())
 
 

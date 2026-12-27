@@ -28,6 +28,9 @@ Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
   stereo depth from the Thor behind a vision guard; a cut-line view from the Alta's NPU (advisory).
 - Radio and RTK: the link check also asks behind the access point and then reports `degraded`; a moved
   RTK base can take its position from the rover.
+- Two kinds of GPU machine: every part that needs a graphics card installs on an NVIDIA Thor and on a
+  server with a Tesla V100 (`python3 -m gpu_host`, `docs/gpu-machines.md`). The stereo detector there runs
+  on the card, about seven times as fast as on the Thor's processors, and leaves it when somebody else needs it.
 - A netpanel dashboard for the base station; a one-piece base-station box; `scripts/capture_yard_frames.py`.
 
 ### What behaves differently

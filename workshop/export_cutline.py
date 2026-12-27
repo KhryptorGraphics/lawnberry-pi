@@ -1,6 +1,6 @@
 """Export a cut-line network to the uint8 TFLite graph the Alta's NPU runs, and prove it.
 
-Run from the repo root in an env with torch and TensorFlow (on the Thor: thor-yardenv)::
+Run from the repo root in the ``training`` environment (``docs/gpu-machines.md``)::
 
     python -m workshop.export_cutline --checkpoint RUN/best.pt --calib-npy RUN/calib.npy \
         --out RUN/export

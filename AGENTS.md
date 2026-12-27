@@ -16,7 +16,7 @@ Things that are true now and easy to get wrong:
 - Software cannot crank the engine (owner ruling R4): there is no starter relay, route or UI. The engine-running mark comes from the INA3221 charging voltage, whose thresholds in `config/limits.yaml` are `null` until measured.
 - The IMU is not on the Pi. The Sense HAT is on the Alta; the Pi's IMU driver reads its sealed stream (`imu.transport: remote-udp` in `config/hardware.yaml`). With the platform enabled, losing it revokes authorisation and stops the mower without an E-stop latch.
 - With the platform enabled, losing the Alta stops the mower, and a person re-arms it (owner ruling R36, `interlocks.stop_on_peer_loss`). The Alta itself has no outputs. Its detector stream is advisory and never a stop source; the tilt cutoff acts on its IMU stream.
-- Model training happens off the Pi (`workshop/`, on the NVIDIA Thor; `thor/` holds services meant to run there); the Pi runs inference only. Running today: the zoo YOLO26s (COCO) on the Pi's Hailo and SSDLite MobileDet (COCO) on the Alta's NPU. The 61-class yard detector is still in training and runs nowhere, and there is no VLA model. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
+- Model training happens off the Pi (`workshop/`), on the property's GPU machine: an NVIDIA Thor or a server with a Tesla V100 (`gpu_host/`, `docs/gpu-machines.md`). `thor/` holds the services meant to run on that machine, whichever it is; the Pi runs inference only. Running today: the zoo YOLO26s (COCO) on the Pi's Hailo and SSDLite MobileDet (COCO) on the Alta's NPU. The 61-class yard detector is still in training and runs nowhere, and there is no VLA model. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
 - Some titles still say "v2" (`pyproject.toml`, the FastAPI title, `frontend/package.json`). It is the same codebase.
 - The governing rules are `.specify/memory/constitution.md` (version 8.1.0). Read the Open gaps list in its Principle VI before touching anything in `backend/src/safety/` or the tractor service.
 
@@ -70,7 +70,8 @@ drivers/sensors/*  ->  services/sensor_manager.py (SensorManager.read_all_sensor
 | `backend/src/compat_stubs/` | Test-only stand-ins for missing optional packages. Never import from production code |
 | `alta_imu/`, `controller_agent/`, `alta_npu/`, `stereo_relay/` | Standalone Libre Alta programs (Python 3.10; `alta_npu/` on 3.11 in its own root); units in `systemd/` |
 | `yard_perception/` | Detector decoding and class lists shared by the Alta, the Thor and the backend |
-| `workshop/`, `thor/` | Model training and export; services that run on the Thor |
+| `gpu_host/` | The two GPU machines (Thor, V100 server): what each can run, installing it, sharing the card |
+| `workshop/`, `thor/` | Model training and export; services that run on the GPU machine |
 | `panels/{altapanel,netpanel,pi5panel}/` | Board admin panels, standard library, each with `tests/` and `deploy/` |
 | `frontend/src/{views,components,stores,services,composables,types,utils,router}` | Vue app |
 | `frontend/tests/{unit,integration,e2e,e2e-live}` | Vitest specs and Playwright specs |
@@ -135,6 +136,7 @@ npm run test:e2e             # build + playwright install + playwright test
 
 - **ARM64 Linux, Python `>=3.11,<3.13`.** No x86-only, Windows or macOS dependencies. `deps-lock.yml` fails when `pyproject.toml` mentions `x86_64`, `win32`, `msvc`, `pycoral` or `edgetpu`, even in a comment. `pycoral`/`edgetpu` never enter the main environment.
 - **The camera has one owner**, `lawnberry-camera`; everything else uses its socket.
+- **Two GPU machines (R38)**: whatever needs a graphics card installs and runs on the Thor (aarch64, CUDA 13) and on the V100 server (x86-64, compute capability 7.0, CUDA 12.6, no bf16, no AVX2). List it in `gpu_host/parts.py` for both, lock its packages for both, recognise a machine with `gpu_host`, never by a card's index or name, and start long jobs with `python3 -m gpu_host run`: the V100 is shared with the owner's language models, which nothing of ours may push out.
 - **Safety first**: the system defaults to OFF, motion needs operator authorisation, E-stop overrides everything, the tilt cutoff drops the blade, limits come from `config/limits.yaml`. A commit that touches E-stop, motor, blade or geofence code states constitutional compliance in its message.
 - **Hardware must match `spec/hardware.yaml`.** `hardware-guard.yml` runs `scripts/check_hardware_pin_conflicts.py` across it, `config/tractor.yaml` and `config/hardware.yaml` (GPIO pins, I2C buses and addresses). Any pin or address change edits the registry in the same PR.
 - Never actuate a real mower from a development change: test tractor behaviour with `SIM_MODE=1` only.

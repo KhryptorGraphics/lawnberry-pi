@@ -1,10 +1,11 @@
-"""The Thor sensing service's settings: one YAML file, validated strictly.
+"""The sensing service's settings: one YAML file, validated strictly.
 
-The install script writes ``/home/kp/mower/stereo_sense/config.yaml`` from ``config/stereo.yaml``
-in the repository, overriding the calibration path and the relay URLs (the Thor pulls from the
-Alta's Wi-Fi address; the Pi is on the cable behind it). Everything a wrong value could silently
-break -- a grid that does not divide the frame, a corridor wider than the mower, a model path
-that does not exist -- is refused at startup with the reason.
+The install script writes ``/home/kp/mower/stereo_sense/config.yaml`` (``installed_config``) from
+``config/stereo.yaml`` in the repository, with this mower's measured mount over it
+(``config/stereo.local.yaml``), its own file paths, the relay URLs (the GPU machine pulls from the
+Alta's Wi-Fi address; the Pi is on the cable behind it) and the processor threads of the machine.
+Everything a wrong value could silently break -- a grid that does not divide the frame, a corridor
+wider than the mower, a model path that does not exist -- is refused at startup with the reason.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import yaml
 
 #: The frames the relay serves: the Pi's composed ``both`` stream, split at x=640.
 EYE_SIZE = (640, 480)
+#: ``semantic.device``: the card when it has room, else the processor; only the card; never it.
+DEVICES = ("auto", "gpu", "cpu")
 
 
 class ConfigError(ValueError):
@@ -111,18 +114,25 @@ class ObstacleSettings:
 @dataclass(frozen=True, slots=True)
 class SemanticSettings:
     enabled: bool = True
-    #: An ``.onnx`` model with its sidecar, or a ``.tflite`` one with a labels file.
+    #: An ``.onnx`` model; its sidecar is ``spec_path``.
     model_path: str = "models/detector.onnx"
-    #: The ONNX model's sidecar; None: ``<model>.json`` beside it.
+    #: The model's sidecar; None: ``<model>.json`` beside it.
     spec_path: str | None = None
-    #: CPU threads and pictures a second at most. The detector skips frames; depth never does.
+    #: One of ``DEVICES``: where the model runs.
+    device: str = "auto"
+    #: Our limit on the card's memory, and the room asked for before starting there.
+    gpu_mib: int = 1500
+    #: Without a picture for this long the card's memory is given back: nobody watches it then.
+    idle_release_s: float = 10.0
+    #: Processor threads, and pictures a second at most. The detector skips frames, not the depth.
     threads: int = 4
     rate_hz: float = 5.0
     #: Boxes of an older picture are not reported: the detector is "stale".
     max_age_s: float = 1.5
-    #: TFLite only: the score floor (an ONNX model's limits are its sidecar's) and the labels.
-    min_score: float = 0.4
-    labels_path: str = "models/yard_classes.txt"
+
+    def __post_init__(self) -> None:
+        if self.device not in DEVICES:
+            raise ConfigError(f"semantic.device is {self.device!r}: one of {', '.join(DEVICES)}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,19 +180,7 @@ class ServiceConfig:
         if not relay.result_url:
             raise ConfigError("relay.result_url must not be empty")
 
-        mount_raw = data.get("mount") or {}
-        if not isinstance(mount_raw, dict):
-            raise ConfigError("mount must be a mapping")
-        mount = Mount(
-            height_m=_number(mount_raw, "height_m", 0.55, low=0.01, high=5.0),
-            pitch_down_deg=_number(mount_raw, "pitch_down_deg", 12.0, low=-89.0, high=89.0),
-            yaw_deg=_number(mount_raw, "yaw_deg", 0.0, low=-180.0, high=180.0),
-            forward_offset_m=_number(mount_raw, "forward_offset_m", 0.0, low=-5.0, high=5.0),
-            right_offset_m=_number(mount_raw, "right_offset_m", 0.0, low=-5.0, high=5.0),
-            front_edge_m=None
-            if mount_raw.get("front_edge_m") is None
-            else _number(mount_raw, "front_edge_m", 0.0, low=0.1, high=5.0),
-        )
+        mount = _mount(data.get("mount") or {})
 
         depth_raw = data.get("depth") or {}
         obstacles_raw = data.get("obstacles") or {}
@@ -215,11 +213,12 @@ class ServiceConfig:
             enabled=bool(_get(semantic_raw, "enabled", True)),
             model_path=str(_get(semantic_raw, "model_path", "models/detector.onnx")),
             spec_path=None if spec_path is None else str(spec_path),
+            device=str(_get(semantic_raw, "device", "auto")),
+            gpu_mib=int(_number(semantic_raw, "gpu_mib", 1500, low=256, high=65536)),
+            idle_release_s=_number(semantic_raw, "idle_release_s", 10.0, low=1.0, high=86400.0),
             threads=int(_number(semantic_raw, "threads", 4, low=1, high=64)),
             rate_hz=_number(semantic_raw, "rate_hz", 5.0, low=0.1, high=30.0),
             max_age_s=_number(semantic_raw, "max_age_s", 1.5, low=0.1, high=10.0),
-            min_score=_number(semantic_raw, "min_score", 0.4, low=0.0, high=1.0),
-            labels_path=str(_get(semantic_raw, "labels_path", "models/yard_classes.txt")),
         )
         return cls(
             calibration_file=calibration,
@@ -229,6 +228,82 @@ class ServiceConfig:
             obstacles=obstacles,
             semantic=semantic,
         )
+
+
+def _mount(raw: Any) -> Mount:
+    if not isinstance(raw, dict):
+        raise ConfigError("mount must be a mapping")
+    return Mount(
+        height_m=_number(raw, "height_m", 0.55, low=0.01, high=5.0),
+        pitch_down_deg=_number(raw, "pitch_down_deg", 12.0, low=-89.0, high=89.0),
+        yaw_deg=_number(raw, "yaw_deg", 0.0, low=-180.0, high=180.0),
+        forward_offset_m=_number(raw, "forward_offset_m", 0.0, low=-5.0, high=5.0),
+        right_offset_m=_number(raw, "right_offset_m", 0.0, low=-5.0, high=5.0),
+        front_edge_m=None
+        if raw.get("front_edge_m") is None
+        else _number(raw, "front_edge_m", 0.0, low=0.1, high=5.0),
+    )
+
+
+def local_mount(path: str | Path) -> dict[str, Any]:
+    """The mount measured on this mower (``config/stereo.local.yaml``); empty without the file.
+
+    The file holds ``mount:`` and nothing else, as the Pi demands of it."""
+    file = Path(path)
+    if not file.exists():
+        return {}
+    try:
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{file} cannot be read: {exc}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{file} must hold a mapping with mount:")
+    others = [str(key) for key in data if key != "mount"]
+    if others:
+        raise ConfigError(f"{file} may hold only mount:, not {', '.join(others)}")
+    mount = data.get("mount") or {}
+    try:
+        _mount(mount)  # a value the service would refuse at its start
+    except ConfigError as exc:
+        raise ConfigError(f"{file}: {exc}") from exc
+    return mount
+
+
+def installed_config(
+    shipped: str | Path,
+    local: str | Path,
+    *,
+    folder: str,
+    relay_host: str,
+    semantic: bool,
+    model_path: str,
+    threads: int,
+) -> dict[str, Any]:
+    """The installed service's ``config.yaml``: ``shipped`` (``config/stereo.yaml``) with the
+    mower's mount from ``local`` over it, the files in ``folder``, the relay and the machine's
+    processor threads."""
+    with Path(shipped).open(encoding="utf-8") as handle:
+        document = yaml.safe_load(handle) or {}
+    detector = {**document.get("semantic", {}), "enabled": semantic, "threads": threads}
+    if model_path:
+        detector["model_path"] = model_path
+    return {
+        "calibration_file": f"{folder}/stereo_calibration.yaml",
+        "relay": {
+            "stream_url": f"http://{relay_host}:8090/stereo.mjpeg",
+            "result_url": f"http://{relay_host}:8090/detections",
+            "timeout_s": 10,
+            "result_timeout_s": 3,
+            "retry_s": 2,
+            "log_every_s": 10,
+        },
+        "mount": {**document.get("mount", {}), **local_mount(local)},
+        "depth": document.get("depth", {}),
+        "obstacles": document.get("obstacles", {}),
+        "semantic": detector,
+    }
 
 
 def calibration_id(path: str | Path) -> str:
@@ -241,6 +316,7 @@ def calibration_id(path: str | Path) -> str:
 
 
 __all__ = [
+    "DEVICES",
     "ConfigError",
     "DepthSettings",
     "EYE_SIZE",
@@ -250,4 +326,6 @@ __all__ = [
     "SemanticSettings",
     "ServiceConfig",
     "calibration_id",
+    "installed_config",
+    "local_mount",
 ]

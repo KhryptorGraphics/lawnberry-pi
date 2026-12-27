@@ -2,7 +2,7 @@
 
 Input: recordings of the capture recorder (``backend/src/services/capture_service.py``), copied to
 ``DATA/captures`` with the ``trial.json`` that ``scripts/field_trial_results.py`` keeps beside each.
-Run from the repo root in an env with OpenCV and shapely (on the Thor: thor-yardenv)::
+Run from the repo root in the ``training`` environment (``docs/gpu-machines.md``)::
 
     python -m workshop.cutline_autolabel mon-1+mon-2 thu-1 --data DATA --out CACHE/mower
 

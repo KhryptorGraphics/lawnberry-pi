@@ -1,0 +1,20 @@
+# The stereo sensing service's environment (/home/kp/mower/stereo_sense/.venv), locked per GPU
+# machine; scripts/install_thor_stereo.sh installs the list of its track. ONNX Runtime 1.32.0 is
+# the first whose aarch64 wheel holds code for the Thor's card, and 1.26.0 the last built for
+# CUDA 12, which the V100 server's Volta card needs. cuDNN 9.12 and later hold no code for Volta.
+# After a change here lock both again, with uv:
+#   uv pip compile gpu_host/requirements/stereo.in --python-version 3.12 --python-platform aarch64-manylinux_2_34 \
+#     -c <(echo 'onnxruntime-gpu==1.32.0') --no-header --no-annotate -o gpu_host/requirements/stereo-thor.txt
+#   uv pip compile gpu_host/requirements/stereo.in --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+#     -c <(printf 'onnxruntime-gpu==1.26.0\nnvidia-cudnn-cu12==9.10.2.21\n') --no-header --no-annotate -o gpu_host/requirements/stereo-v100.txt
+numpy
+opencv-python-headless
+pillow
+requests
+pyyaml
+# The installer checks the model's opset, writes its sidecar and proves the card with a convolution.
+onnx
+# The extras bring the CUDA and cuDNN libraries it needs on the card.
+onnxruntime-gpu[cuda,cudnn]
+# The CUDA 12 build also needs the matrix library, which its extras leave out.
+nvidia-cublas-cu12; platform_machine == "x86_64"

@@ -7,12 +7,15 @@ recorded, accepted blocker.
 
 Last run: 2026-10-06.
 
-**Gone from the Thor since 2026-12-23:** the owner deleted `~/thordrive/nvidia-sim` and `~/thordrive/isaacsim`
-to free that disk. GR00T N1.7, Cosmos and 3DGRUT no longer run there: what this file says about them on the
-Thor is a record. Of Cosmos, 43 GB are left in `/home/kp/cosmos-work`: the framework's Python environment
-without its code, and the Cosmos3-Nano weights without 5 of their 67 files. Everything that was deleted is in
-the owner's backup of 2026-12-03 and nowhere else on the Thor. Nothing the mower or its trainings use was in
-it: Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+**The GPU machines today are in `docs/gpu-machines.md`** (2026-12-26): the Thor and the V100 server, each with its
+own locked environments. The V100 server is the "workshop" of this file; its RTX 3080 Ti and P100 are gone, and the
+conda environment `$LB/env` with them. What this file says about those is a record of what was measured.
+
+**Moved on the Thor:** GR00T N1.7, Cosmos and 3DGRUT are in `/home/kp/thor-nvidia/nvidia-sim`; the folder this file
+names, `~/thordrive/nvidia-sim`, is a link to it. The owner deleted it on 2026-12-23 to free that disk, and it came
+back from his backup of 2026-12-03 the day after: every file was compared with the backup, and the programs and
+models load on the processors. They have not run on the card since, which is training. Another 43 GB of Cosmos are in
+`/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone; Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
 
 ## Hosts
 
@@ -94,16 +97,17 @@ has the details.
 | ONNX export (W5) | workshop | **verified** | opset 17, onnxslim; `onnx.checker` clean: `$LB/data/models/yolo26s_smoke/weights/best.onnx` |
 | Hailo DFC compile to HEF (W5) | workshop (DFC is x86-only) | **verified** (2026-12-22) | On the processor: the 61-class yolo26m in 4 h 35 min, see "First HEF of the 61-class detector" below. The CPU (Xeon E5-4657L v2) has AVX but no AVX2/FMA; the DFC's prebuilt tensorflow 2.18 runs on it. Target **`hailo8l`**; DFC 3.34 pairs with HailoRT 4.24 (installed on the Pi). |
 | HailoRT inference (W5) | Pi | **verified** | HailoRT 4.24.0; `hailortcli benchmark` on zoo v2.19.0 hailo8l HEFs: yolo26s **41.7 FPS**, yolo26m **20.6 FPS** (hw_only, batch 1, `-t 10`) |
-| Detector training fallback, mower parked only | Thor | verified (capability) | torch 2.14.0+cu130, 22.9 FP16 TFLOPS |
+| Detector training | Thor | **in use** since 2026-12-09 | 28.5 GiB and 55 minutes an epoch for yolo26m at 640 px, batch 32, 155,000 photos |
 | Thor inference (ONNX → TensorRT) | Thor | **verified** | `trtexec` TensorRT 10.16.2 FP16 engine `PASSED` |
-| ONNX Runtime GPU on Thor | Thor | blocked (not needed) | `onnxruntime 1.30.0` is CPU-only; use TensorRT |
+| ONNX Runtime on the card (live detector) | Thor and V100 server | **verified on the Thor** (2026-12-26) | `onnxruntime-gpu` 1.32.0 is the first aarch64 wheel with code for the Thor's card: yolo26s at 640 px in 28 ms, the same boxes as the processor on 59 of 60 photos. The V100 needs 1.26.0 (`gpu_host/requirements/stereo-v100.txt`) |
 | Coverage planner (W6) | Thor | **verified (software)** | `backend/src/nav/thor_strategist.py`, `tests/unit/test_thor_strategist.py` |
 | Pi ↔ Thor link (W7) | Pi + Thor | protocol verified in software; link measured | `tests/unit/test_thor_link.py`, HaLow table above |
 
 ## Storage
 
-`LB=/home/kp/nvme2/lawnberrypiserver` on the workshop (`nvme2`, 1.8 TB) is the single data root for
-the autonomy pipeline. Nothing lives under `~/lawnberry-workshop` or `~/isaacsim-cache` any more.
+`LB=/home/kp/nvme2/lawnberrypiserver` on the workshop (`nvme2`, 1.8 TB) was the single data root for
+the autonomy pipeline, laid out as below. Since December 2026 the datasets and the trained models are on
+the Thor; where each machine keeps them is in `docs/gpu-machines.md`.
 
 ```
 $LB/
@@ -134,39 +138,17 @@ root pool. Migration restarted Docker; all four containers returned. `snitch`, N
 `ai-memory` were healthy, and `edgelauncher` was Up. Coordinate future Docker restarts because
 they interrupt these other users' containers. Post-migration bulk-pull performance is unknown.
 
-The Isaac launchers mount `$LB/data` at `/data` in the container (and the repo at `/workspace`), so
-container paths are `/data/...`. `$LB/data` is world-writable because the image runs as uid 1234.
+Programs in Isaac Sim name the data folder `/data` on both machines. On the server that is a mount in the
+container, which has the repository at `/workspace` and runs as the calling user.
 The workshop user's general HF cache (`HF_HOME=~/nvme2/hf-cache` in `~/.bashrc`, plus the legacy
 `~/.cache/huggingface`) holds unrelated models and is not part of this layout; set
 `HF_HOME=$LB/cache/huggingface` when running `workshop/autolabel.py`.
 
-## Workshop environment (reproducible)
+## Training environment
 
-```bash
-ssh kp@192.168.1.53
-LB=~/nvme2/lawnberrypiserver
-~/anaconda3/bin/conda create -y -p $LB/env python=3.11
-P="$LB/env/bin/python -m pip"
-$P install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu126
-$P install -r workshop/requirements.txt "polars[rtcompat]"
-# YOLO-World text encoder; pins keep torch/transformers untouched
-$P freeze | grep -iE "^(torch|torchvision|transformers|numpy|pillow|tqdm|regex)==" > pins.txt
-$P install -c pins.txt "git+https://github.com/ultralytics/CLIP.git"
-# V100 only:
-export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2
-```
-
-Pins and why: torch cu128+ wheels drop sm_60/sm_70. transformers 5.18 returns
-corrupted MM Grounding DINO boxes; 4.57.1 is correct. The base anaconda env on
-the server has a broken `psutil` and is not used. The `$LB/env` conda env was
-relocated from `~/lawnberry-workshop/env`: console-script shebangs still point
-at the old prefix, so invoke everything as `$LB/env/bin/python -m <tool>` and
-`$LB/env/bin/python script.py` (bare `$LB/env/bin/pip` etc. break).
-The relocation also left OpenSSL's default CA file pointing at the old prefix
-(`/home/kp/lawnberry-workshop/env/ssl/cert.pem`), so stdlib `urllib` HTTPS downloads from
-`$LB/env` fail with `CERTIFICATE_VERIFY_FAILED` (CLIP's weight fetch hit this). `requests`
-and `huggingface_hub` use certifi and work. Workaround:
-`SSL_CERT_FILE=$($LB/env/bin/python -m certifi)`, or fetch with `curl`.
+`python3 -m gpu_host install training`, on the V100 server and on the Thor (`docs/gpu-machines.md`). Two findings
+behind its lists: transformers 5.18 returned corrupted MM Grounding DINO boxes, 4.57.1 is correct; and `polars` needs
+its `rtcompat` build on this server, whose processor has no AVX2.
 
 ## Models and tools (downloaded 2026-10-06)
 
@@ -210,11 +192,9 @@ the JSON configuration, not the contents of each referenced file.
 
 ## Decisions
 
-- **Simulation, synthetic data and the Isaac desktop: workshop RTX 3080 Ti** (`ISAACSIM_GPU=1`,
-  launcher default) despite its power-capped 1200 MHz clock: 0.25 s/frame with DLSS and native
-  annotators. V100 (`ISAACSIM_GPU=2`, `rtxRequired=false`, frame averaging, ID-pass labels) is the
-  fallback. Isaac Sim 6.0 on the Thor could not render RTX (no `VK_KHR_ray_query` in JetPack 7.2.1); **6.2 does render** - see the 2026-12-10 correction at the end of this file. Repairing the 3080 Ti's
-  power sensing would lift the clock cap.
+- **Simulation and synthetic data: either GPU machine** (2026-12-26; until then the workshop's RTX 3080 Ti, 0.25 s a
+  frame). The V100 has no ray tracing cores (`rtxRequired=false`, frame averaging, about 26 s a frame with Isaac Sim
+  6.0); the Thor renders with 6.2 in about 137 s a frame (the correction at the end of this file).
 - **Detector: YOLO26s** (Hailo Model Zoo v2.19 hailo8l: 41.7 FPS measured on the Pi;
   the zoo's Hailo-8 spec 97.8 FPS does not apply to this module),
   with **YOLO26m** (20.6 FPS measured) if hard-stop recall needs it. Train on the V100 with
@@ -235,26 +215,23 @@ the JSON configuration, not the contents of each referenced file.
 
 ## Synthetic data (W4)
 
-Run on the workshop from the repo mirror (`$LB/repo`), after `docker login nvcr.io`:
+From the repository root, on either GPU machine (`python3 -m gpu_host install isaac` first):
 
 ```bash
-$LB/env/bin/python -m workshop.build_assets_json \
-    --manifest $LB/data/assets/objaverse/manifest.json \
+"$(python3 -m gpu_host env training)/bin/python" -m workshop.build_assets_json \
+    --manifest "$(python3 -m gpu_host data)/assets/objaverse/manifest.json" \
     --out workshop/sdg_assets.generated.json
-scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
-    --assets workshop/sdg_assets.generated.json --out /data/sdg/v1 \
-    --frames 500 --seed 1 --accum 2 --labels native --local-assets
-ISAACSIM_GPU=2 scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
-    --assets workshop/sdg_assets.generated.json --out /data/sdg/v1-v100 \
-    --frames 500 --seed 1 --accum 16 --labels idpass --local-assets
-scripts/isaacsim-rdp.sh  # Isaac desktop in your RDP session
+python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+    --assets workshop/sdg_assets.generated.json --out /data/sdg/v1 --frames 500 --seed 1 --local-assets
+# The Isaac desktop in your RDP session on the V100 server:
+python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-rdp.sh
 ```
 
 Output: `images/`, YOLO `labels/` (class index = `workshop/classes.py`), `rejected/`, and
 `manifest.json` (seed, asset-config hash, per-class counts). `rejected_exposure` counts
 unusable black/blown images; `rejected_frames` counts ID-pass failures and is meaningful only
-when `--labels idpass|both` is used. Native mode is preferred on the 3080 Ti; the V100 needs
-ID-pass labels because its annotator kernels are unsupported. `--local-assets` uses files in
+when `--labels idpass|both` is used. ID-pass labels are the default: the V100 has no annotator
+kernels, and on the Thor the native annotators answer for the first frame only. `--local-assets` uses files in
 the local Isaac pack when present; missing assets fall back to S3. The manifest records the
 resolved asset root and distinct local/S3 file counts. Run `build_assets_json` after every
 repo rsync: the generated config is untracked, so `rsync --delete` removes it.

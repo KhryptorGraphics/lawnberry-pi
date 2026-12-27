@@ -1,12 +1,12 @@
-"""The Thor's sensing loop: pull a pair, compute depth, post the result, keep going.
+"""The sensing loop on the GPU machine: pull a pair, compute depth, post the result, keep going.
 
 One JSON result per pair, at the stream's rate (5 Hz). The result is deliberately small: a
 32x24 grid of millimetre depths (768 values), the obstacles found in it, the semantic
 detections with the range each got from the grid of its own picture, what the detector did,
 and the mount numbers all of that was computed with. The detector runs on its own thread, so a
-slow model skips pictures and never delays the depth. Nothing here decides anything -- the Pi's
-navigation-level guard reads it and may slow or hold an autonomous run, and the ToF safety chain
-stays independent.
+slow model, or one that moves to or from the card, skips pictures and never delays the depth.
+Nothing here decides anything -- the Pi's navigation-level guard reads it and may slow or hold an
+autonomous run, and the ToF safety chain stays independent.
 
 Failure is never fatal: a part that does not decode is skipped, a stream that ends is reopened
 after ``retry_s``, and a POST that fails is counted and logged. The Pi's own freshness rule
@@ -28,6 +28,8 @@ from typing import Any
 import cv2
 import numpy as np
 import requests
+
+from gpu_host.card import CardError
 
 from .config import EYE_SIZE, ServiceConfig, calibration_id
 from .depth import StereoDepth, load_calibration, obstacles
@@ -63,6 +65,8 @@ class Picture:
     #: Set by the loop once the depth of the same frame is computed.
     grid_mm: Any = None
     found: list[Detection] | None = None
+    #: Why the picture was not detected on the card when it should be.
+    note: str | None = None
 
 
 class DetectorFeed:
@@ -70,14 +74,19 @@ class DetectorFeed:
 
     The loop offers every left picture; the thread takes the newest one whenever it is free, at
     most ``rate_hz`` times a second. Its boxes are ranged with the grid of their own picture
-    and count only while that picture is at most ``max_age_s`` old.
+    and count only while that picture is at most ``max_age_s`` old. Without a picture for
+    ``idle_release_s`` the detector gives its card memory back.
     """
 
-    def __init__(self, detector: Any, *, rate_hz: float, max_age_s: float) -> None:
+    def __init__(
+        self, detector: Any, *, rate_hz: float, max_age_s: float, idle_release_s: float = 10.0
+    ) -> None:
         self.detector = detector
         self.max_age_s = max_age_s
+        self.idle_release_s = idle_release_s
         self._period = 1.0 / rate_hz
         self._wake = threading.Condition()
+        self._offered = 0.0
         self._next: Picture | None = None
         self._done: Picture | None = None
         self._failed: str | None = None
@@ -91,6 +100,7 @@ class DetectorFeed:
         picture = Picture(image, time.monotonic())
         with self._wake:
             self._next = picture  # an older one still waiting is skipped
+            self._offered = picture.taken
             self._wake.notify()
         return picture
 
@@ -101,35 +111,57 @@ class DetectorFeed:
             self._wake.notify()
         self._thread.join(timeout=30.0)
 
-    def _take(self, not_before: float) -> Picture | None:
+    def _take(self, not_before: float, rest_at: float | None) -> Picture | None:
+        """The newest picture, not before ``not_before``; None once closed, or at ``rest_at``
+        when none has come by then."""
         with self._wake:
             while not self._closed:
-                wait = not_before - time.monotonic()
-                if self._next is not None and wait <= 0:
-                    picture, self._next = self._next, None
-                    return picture
-                self._wake.wait(None if self._next is None else wait)
+                now = time.monotonic()
+                if self._next is not None:
+                    if now >= not_before:
+                        picture, self._next = self._next, None
+                        return picture
+                    self._wake.wait(not_before - now)
+                elif rest_at is None:
+                    self._wake.wait()
+                elif now < rest_at:
+                    self._wake.wait(rest_at - now)
+                else:
+                    return None
         return None
 
     def _run(self) -> None:
         not_before = 0.0
-        while (picture := self._take(not_before)) is not None:
+        while not self._closed:
+            rest_at = self._offered + self.idle_release_s if self.detector.on_card else None
+            picture = self._take(not_before, rest_at)
+            if picture is None:
+                if not self._closed:
+                    logger.info(
+                        "No picture for %g s: the card's memory is given back", self.idle_release_s
+                    )
+                    self.detector.release()
+                continue
             not_before = time.monotonic() + self._period
             try:
                 picture.found = self.detector.boxes(picture.image)
+            except CardError as exc:  # semantic.device "gpu" without the card
+                failed = str(exc)
             except Exception as exc:  # a runtime has its own error types; the depth goes on
                 failed = f"the detector failed: {exc}"
-                if failed != self._failed:
-                    logger.warning("%s", failed)
-                self._failed = failed
+            else:
+                picture.image = None
+                picture.note = self.detector.note
+                self._done = picture
+                self._failed = None
                 continue
-            picture.image = None
-            self._done = picture
-            self._failed = None
+            if failed != self._failed:
+                logger.warning("%s", failed)
+            self._failed = failed
 
     def newest(self, to_rectified: ToRectified | None) -> tuple[list[dict], str, str | None]:
         """``(detections, state, reason)`` for the result being built; no detections unless
-        ``live``."""
+        ``live``. A live detector's reason says why it is not on the card when it should be."""
         failed, done = self._failed, self._done
         if failed is not None:
             return [], "down", failed
@@ -140,7 +172,7 @@ class DetectorFeed:
             why = f"the newest detections are {age:.1f} s old (limit {self.max_age_s:g} s)"
             return [], "stale", why
         found = ranged(done.found, self.detector.label, done.grid_mm, to_rectified)
-        return found, "live", None
+        return found, "live", done.note
 
 
 class StereoSense:
@@ -157,13 +189,7 @@ class StereoSense:
         if config.semantic.enabled:
             semantic = config.semantic
             try:
-                detector = open_detector(
-                    semantic.model_path,
-                    labels_path=semantic.labels_path,
-                    sidecar_path=semantic.spec_path,
-                    min_score=semantic.min_score,
-                    threads=semantic.threads,
-                )
+                detector = open_detector(semantic)
             except Exception as exc:  # whatever is wrong with the model, the depth goes on
                 self.semantic_error = str(exc)
                 logger.warning(
@@ -172,7 +198,10 @@ class StereoSense:
             else:
                 self.semantic_error = None
                 self.feed = DetectorFeed(
-                    detector, rate_hz=semantic.rate_hz, max_age_s=semantic.max_age_s
+                    detector,
+                    rate_hz=semantic.rate_hz,
+                    max_age_s=semantic.max_age_s,
+                    idle_release_s=semantic.idle_release_s,
                 )
         self.boot_id = random.randint(1, 2**32 - 1)
         self.seq = 0
@@ -272,7 +301,9 @@ class StereoSense:
             config.relay.stream_url,
             config.relay.result_url,
             self.calibration_id,
-            "on" if self.feed is not None else f"off ({self.semantic_error})",
+            f"on ({config.semantic.device})"
+            if self.feed is not None
+            else f"off ({self.semantic_error})",
         )
         if config.mount.front_edge_m is None:
             logger.warning(

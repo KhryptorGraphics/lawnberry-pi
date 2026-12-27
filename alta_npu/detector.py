@@ -2,8 +2,8 @@
 
 Two heads are understood, and the model's own outputs decide which:
 
-* the yard model exports the six raw YOLO26 ``one2one`` head tensors, which
-  ``yard_perception.yolo26`` decodes (the same decoder the Thor uses);
+* the yard model ends at the six raw YOLO26 ``one2one`` head tensors, which
+  ``yard_perception.yolo26`` decodes;
 * the COCO SSDLite model ends at ``TFLite_Detection_PostProcess``, whose four outputs are read
   directly.
 

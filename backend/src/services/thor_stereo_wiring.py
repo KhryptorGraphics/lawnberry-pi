@@ -6,6 +6,10 @@ all) and ``mount`` (the camera on the mower, which the guard compares with the T
 measures the distance from). The rest of ``config/stereo.yaml`` belongs to the Thor
 (``thor/stereo_sense``), which reads its own copy.
 
+The mount is measured on each mower, so ``stereo.local.yaml`` beside the file (not in git, a deploy
+keeps it) may hold a ``mount`` block laid over the tracked one, key by key. A local file that cannot
+be read or holds anything else is logged and ignored: the tracked file then applies alone.
+
 No key, no results: ``LAWNBERRY_CONTROLLER_LINK_KEY`` is the same shared secret the controller
 link and the Alta NPU use, because the relay signs with it. A missing or malformed key installs
 a service that refuses every result (503) rather than one that accepts unauthenticated bytes;
@@ -32,6 +36,8 @@ from .thor_stereo_service import (
 logger = logging.getLogger(__name__)
 
 CONFIG_FILE = "stereo.yaml"
+#: This mower's measured mount, over the tracked file.
+LOCAL_FILE = "stereo.local.yaml"
 KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
 CONFIG_DIR_ENV = "LAWNBERRY_CONFIG_DIR"
 
@@ -95,6 +101,8 @@ class StereoConfig(BaseModel):
 
     guard: StereoGuardConfig = Field(default_factory=StereoGuardConfig)
     result: StereoResultConfig = Field(default_factory=StereoResultConfig)
+    #: Why ``stereo.local.yaml`` is not used; None when it is, or when there is none.
+    local_problem: str | None = None
 
 
 def stereo_config_path() -> Path:
@@ -103,8 +111,53 @@ def stereo_config_path() -> Path:
     return Path(directory) / CONFIG_FILE
 
 
+def read_local_mount(path: Path) -> tuple[dict[str, Any], str | None]:
+    """(the mount values of ``stereo.local.yaml`` beside ``path``, why that file is not used)."""
+    local = path.with_name(LOCAL_FILE)
+    try:
+        data = yaml.safe_load(local.read_text(encoding="utf-8")) or {}
+    except FileNotFoundError:
+        return {}, None
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return {}, f"{local} cannot be read: {exc}"
+    if not isinstance(data, dict):
+        return {}, f"{local} must hold a mapping"
+    other = sorted(str(key) for key in data if key != "mount")
+    if other:
+        return {}, f"{local} may hold only the mount block, not {', '.join(other)}"
+    mount = data.get("mount") or {}
+    try:
+        StereoMountConfig.model_validate(mount)
+    except ValidationError as exc:
+        why = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        return {}, f"the mount block of {local} is not valid ({why})"
+    return mount, None
+
+
+def _read_tracked(file: Path) -> dict[str, Any]:
+    """The tracked file; {} (logged) when it is absent or cannot be used."""
+    try:
+        raw = file.read_text(encoding="utf-8")
+    except OSError:
+        logger.info("Thor stereo: %s is absent; using the defaults", file)
+        return {}
+    except UnicodeDecodeError as exc:
+        logger.error("Thor stereo: %s is not UTF-8 (%s); using the defaults", file, exc)
+        return {}
+    try:
+        data = yaml.safe_load(raw) or {}
+    except yaml.YAMLError as exc:
+        logger.error("Thor stereo: %s is not YAML (%s); using the defaults", file, exc)
+        return {}
+    if not isinstance(data, dict):
+        logger.error("Thor stereo: %s must hold a mapping; using the defaults", file)
+        return {}
+    return data
+
+
 def load_stereo_config(path: str | Path | None = None) -> StereoConfig:
-    """The Pi's blocks of the file; the defaults when it is absent or unreadable.
+    """The Pi's blocks of the file, the local mount over it; the defaults for what is absent or
+    unreadable.
 
     A missing file is normal on a Pi that has not been updated yet, and the defaults are the
     safe ones (guard on, the Alta's address, 2 s, no mount and so no verdict). A file that
@@ -112,19 +165,7 @@ def load_stereo_config(path: str | Path | None = None) -> StereoConfig:
     mower from booting.
     """
     file = Path(path) if path is not None else stereo_config_path()
-    try:
-        raw = file.read_text(encoding="utf-8")
-    except OSError:
-        logger.info("Thor stereo: %s is absent; using the defaults", file)
-        return StereoConfig()
-    try:
-        data = yaml.safe_load(raw) or {}
-    except yaml.YAMLError as exc:
-        logger.error("Thor stereo: %s is not YAML (%s); using the defaults", file, exc)
-        return StereoConfig()
-    if not isinstance(data, dict):
-        logger.error("Thor stereo: %s must hold a mapping; using the defaults", file)
-        return StereoConfig()
+    data = _read_tracked(file)
     try:
         config = StereoConfig.model_validate(
             {"guard": data.get("guard") or {}, "result": data.get("result") or {}}
@@ -133,10 +174,17 @@ def load_stereo_config(path: str | Path | None = None) -> StereoConfig:
         logger.error("Thor stereo: %s is not valid (%s); using the defaults", file, exc)
         config = StereoConfig()
     try:
-        config.guard.mount = StereoMountConfig.model_validate(data.get("mount") or {})
+        mount = StereoMountConfig.model_validate(data.get("mount") or {})
     except ValidationError as exc:
         logger.error("Thor stereo: the mount block of %s is not valid (%s)", file, exc)
-        config.guard.mount = StereoMountConfig()
+        mount = StereoMountConfig()
+    local, problem = read_local_mount(file)
+    if problem:
+        logger.error("Thor stereo: %s; the file is ignored", problem)
+    elif local:
+        mount = StereoMountConfig.model_validate({**mount.model_dump(), **local})
+    config.guard.mount = mount
+    config.local_problem = problem
     return config
 
 
@@ -209,11 +257,13 @@ def stop_thor_stereo_for_app(app: Any) -> None:
 __all__ = [
     "CONFIG_FILE",
     "KEY_ENV",
+    "LOCAL_FILE",
     "StereoConfig",
     "StereoGuardConfig",
     "StereoMountConfig",
     "StereoResultConfig",
     "load_stereo_config",
+    "read_local_mount",
     "resolve_link_key",
     "start_thor_stereo_for_app",
     "stereo_config_path",

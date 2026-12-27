@@ -1,18 +1,18 @@
-"""W4 synthetic data generator (Isaac Sim 6.0 container; RTX 3080 Ti, V100 fallback).
+"""W4 synthetic data generator (Isaac Sim, on either GPU machine).
 
-    scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
+    python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+        workshop/isaac_sdg.py \
         --assets workshop/sdg_assets.generated.json --out /data/sdg/<version> --frames 500 --seed 1
-    # quality tier (3080 Ti, ~14.5 s/frame): --renderer PathTracing --spp 256 --local-assets
-    # V100 (no native annotators): --labels idpass --accum 16
 
 A targeted run, which is what the two classes that matter need (26 classes over 1-8 objects a
 frame rarely draws a given pair, and the camera's +-25 degree lens drops half of a +-50 degree
 spawn arc):
 
-    ISAACSIM_GPU=1 PYTHONPATH=. ~/isaacsim/python.sh -m workshop.isaac_sdg \
+    python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh \
+        workshop/isaac_sdg.py \
         --assets workshop/sdg_assets.generated.json --out /data/sdg/trash_stump \
         --frames 400 --classes trash,stump --min-distance 2.5 --max-distance 8.0 \
-        --max-bearing 20 --labels idpass
+        --max-bearing 20
 
 Measured on the Thor (driver 595.113, Isaac 6.1.0-rc.26 arm64). Two findings decide the batch:
 the spawn window, and the label mode.
@@ -24,7 +24,7 @@ the spawn window, and the label mode.
   ~12 s/frame total.
 
 ``--assets`` is ``workshop/sdg_assets.json`` or the Objaverse-merged config from
-``workshop.build_assets_json``; ``/data`` is the data root mounted by the launcher.
+``workshop.build_assets_json``; ``/data`` is the data folder, on both machines (the launcher).
 Hose and sprinkler-head instances are also generated procedurally (``PROCEDURAL``).
 
 Per frame:
@@ -32,12 +32,13 @@ Per frame:
    which classes appear, their count, distance, bearing, yaw and scale, and the
    mower camera's yaw and pitch.
 2. Beauty pass: RT 2.0 RGB averaged over ``--accum`` frames (on the V100 there is
-   no DLSS/NGX, so averaging is the denoiser), or ``--renderer PathTracing`` at ``--spp``.
-3. Labels. ``native`` (default): Replicator ``bounding_box_2d_tight`` and
-   ``instance_id_segmentation`` of the beauty render (``idpass.native_boxes``). ``idpass``
-   (see ``workshop/idpass.py``): every labelled instance gets a flat emissive ID
-   material; lights, GI, mesh lights, AA, auto-exposure and tonemapping are off.
-   Both give exact visible (occlusion-aware) boxes.
+   no DLSS/NGX, so averaging is the denoiser), or ``--renderer PathTracing`` at ``--spp``
+   (it crashes on the V100).
+3. Labels. ``idpass`` (default, see ``workshop/idpass.py``): every labelled instance gets a
+   flat emissive ID material; lights, GI, mesh lights, AA, auto-exposure and tonemapping are
+   off. ``native``: Replicator ``bounding_box_2d_tight`` and ``instance_id_segmentation`` of
+   the beauty render (``idpass.native_boxes``); neither machine has them for more than one
+   frame. Both give exact visible (occlusion-aware) boxes.
 4. Write ``images/NNNNNN.jpg``, YOLO ``labels/NNNNNN.txt`` (class index =
    ``workshop.classes``), and ``manifest.json`` with per-class instance counts.
 
@@ -56,6 +57,7 @@ import random
 import sys
 import time
 
+from gpu_host.tracks import in_data
 from workshop.sdg_target import distance_limits, select_classes
 
 ap = argparse.ArgumentParser()
@@ -107,9 +109,10 @@ ap.add_argument(
 ap.add_argument(
     "--labels",
     choices=("native", "idpass", "both"),
-    default="native",
-    help="native: Replicator annotators (sm_75+, i.e. not the V100); idpass: emissive ID pass; "
-    "both: native labels/ plus ID-pass labels_idpass/ for comparison",
+    default="idpass",
+    help="idpass: emissive ID pass; native: Replicator annotators (sm_75+, i.e. not the V100; "
+    "on the Thor for the first frame only); both: native labels/ plus ID-pass labels_idpass/ for "
+    "comparison",
 )
 ap.add_argument(
     "--renderer", choices=("RealTimePathTracing", "PathTracing"), default="RealTimePathTracing"
@@ -130,7 +133,8 @@ args = ap.parse_args()
 #: Advanced once per frame by a ``--cover-all`` run.
 _COVER_CURSOR = [0]
 
-LOCAL_ASSETS = "/data/isaac-assets/6.0"  # $LB/data/isaac-assets/6.0; must not contain /Isaac/
+args.out = in_data(args.out)
+LOCAL_ASSETS = in_data("/data/isaac-assets/6.0")  # must not contain /Isaac/
 # Isaac Sim 6.0.0's default (S3) asset root, the fallback for files the local pack lacks.
 S3_ASSETS = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.0"
 # PathTracing: Replicator renders totalSpp // spp subframes per captured step (measured ~20 ms
@@ -169,6 +173,9 @@ sys.path.insert(0, os.getcwd())
 from workshop import idpass  # noqa: E402
 from workshop.classes import NAMES  # noqa: E402
 
+# Read before the work: a file that is missing must not cost a finished run its manifest.
+with open(os.path.join(os.environ["ISAAC_PATH"], "VERSION")) as fh:
+    ISAAC_VERSION = fh.read().strip()
 rng = random.Random(args.seed)
 settings = carb.settings.get_settings()
 stage = omni.usd.get_context().get_stage()
@@ -190,12 +197,12 @@ asset_sources = {"local": 0, "s3": 0}  # distinct asset files used, by where the
 def resolve(path: str) -> str:
     """``/Isaac/...`` is relative to the Isaac assets root; other ``/...`` to Assets/.
 
-    URLs, ``/workspace`` (repo mount) and ``/data`` (data-root mount) pass through. With
+    URLs and ``/workspace`` (repo mount) pass through, ``/data`` is the data folder. With
     ``--local-assets`` a file present in the local pack (``Isaac/``, or ``NVIDIA/Assets/`` for
     the rest) is used from there; anything it lacks (ArchVis, Vegetation) falls back to S3.
     """
     if "://" in path or path.startswith(("/workspace/", "/data/")):
-        return path
+        return in_data(path)
     if path not in _resolved:
         isaac = path.startswith("/Isaac/")
         local = LOCAL_ASSETS + (path if isaac else "/NVIDIA/Assets" + path)
@@ -1221,7 +1228,7 @@ for i in range(args.frames):
 json.dump(
     {
         "stage": "isaac_sdg",
-        "isaac_sim": "6.0.0",
+        "isaac_sim": ISAAC_VERSION,
         "gpu": wp.get_cuda_device(0).name,
         "seed": args.seed,
         "frames": args.frames,

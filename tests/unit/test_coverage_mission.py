@@ -7,6 +7,7 @@ because the joins between passes crossed what they must not. Closed loop on ``na
 (real loops, real sensor feed, fake clock). SIM only: nothing here has been driven.
 """
 
+import gc
 import math
 import time
 
@@ -111,9 +112,15 @@ async def test_the_start_check_of_a_long_mission_does_not_hold_the_event_loop(ri
     points = [ll(-30 + n % 60, 20 + (n // 60) * 0.2) for n in range(3000)]
     waypoints = [MissionWaypoint(lat=lat, lon=lon) for lat, lon in points]
     mission = Mission(name="long", waypoints=waypoints, created_at="now")
-    started = time.thread_time()
-    assert sim.nav.mission_path_blocker(mission, 0) is None
-    assert time.thread_time() - started < 0.1
+    # As the backend does after its start: one look at all that a test run has loaded takes longer
+    # than the check itself.
+    gc.freeze()
+    try:
+        started = time.thread_time()
+        assert sim.nav.mission_path_blocker(mission, 0) is None
+        assert time.thread_time() - started < 0.1
+    finally:
+        gc.unfreeze()
     waypoints[2500].lat, waypoints[2500].lon = ll(0, -90)
     assert "from waypoint 2500 to 2501 leaves" in sim.nav.mission_path_blocker(mission, 0)
 

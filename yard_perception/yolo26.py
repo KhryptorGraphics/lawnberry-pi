@@ -1,10 +1,10 @@
-"""Decode the YOLO26 one-to-one head, for the hosts that run the model as TFLite.
+"""Decode the YOLO26 one-to-one head, for the hosts beside the Pi.
 
-The Pi's Hailo HEF is decoded by the device's own post-processing
-(``backend/src/drivers/ai/yolo26.py``); the Alta's NPU and the Thor run a TFLite model whose
-outputs are the six raw head tensors - three ``(H, W, 4)`` box tensors (distances ``l, t, r, b``
-from the cell centre, in grid units) and three ``(H, W, nc)`` class-logit tensors. This module is
-the port of that decoder they share, so all three hosts agree on what a box is.
+The Pi's Hailo HEF is decoded by ``backend/src/drivers/ai/yolo26.py``. The GPU machine runs the
+ONNX export, which returns finished boxes (``decode_end2end``). The Alta's NPU runs a TFLite model
+whose outputs are the six raw head tensors: three ``(H, W, 4)`` box tensors (distances
+``l, t, r, b`` from the cell centre, in grid units) and three ``(H, W, nc)`` class-logit tensors.
+This module is the port of the Pi's decoder for it, so all hosts agree on what a box is.
 
 **No NMS.** YOLO26's one-to-one head is NMS-free by construction: one anchor survives per
 object, which is why the zoo export ends at those six convolutions. The reference decoder does

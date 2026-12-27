@@ -9,7 +9,7 @@ ranged from the same grid, and posts one compact JSON result per frame back over
 Advisory by design: the Pi's navigation-level guard may slow or hold an autonomous run on it,
 and the ToF obstacle guard and the E-stop remain independent and authoritative.
 
-Modules: ``config`` (settings), ``depth`` (rectify/SGBM/grid/obstacles), ``detector`` (TFLite),
+Modules: ``config`` (settings), ``depth`` (rectify/SGBM/grid/obstacles), ``detector`` (ONNX),
 ``relay`` (the MJPEG client) and ``service`` (the loop and the result schema).
 """
 

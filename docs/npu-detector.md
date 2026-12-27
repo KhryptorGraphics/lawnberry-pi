@@ -49,8 +49,8 @@ same two at 67-68 % and a second, partial "person" at 42 % that the NPU scored u
 
 ## Which names a model's ids get
 
-The names the model file carries come first (Ultralytics writes them into the `.tflite` it
-exports); else the `labels` file, one name per line. Either way they are used only when they can
+The names the model file carries come first (Ultralytics' own `.tflite` exports have them); else
+the `labels` file, one name per line. Either way they are used only when they can
 be that model's (`yard_perception/names.py`): a YOLO26 head needs exactly as many names as it has
 classes, and the SSD model is refused the yard list. Otherwise the boxes go to the Pi by id, the
 status file says why (`names_problem`), and the datagram says which list and model were used, so

@@ -1,6 +1,8 @@
 """W5 detector export for Hailo: end2end ONNX, HEF sidecar spec, CPU reference boxes.
 
-Run from the repo root with the workshop env ($LB/env/bin/python):
+Run from the repo root with the Python of the training environment
+(``"$(python3 -m gpu_host env training)/bin/python"``); no graphics card is needed. ``tflite`` is
+the model for the Alta (``docs/alta-npu-detections.md``):
 
     python -m workshop.export_detector onnx --tag smoke [--device cpu]
     python -m workshop.export_detector check --onnx best.onnx
@@ -29,14 +31,17 @@ import argparse
 import ast
 import hashlib
 import json
-import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-LB = Path(os.environ.get("LB", str(Path.home() / "nvme2" / "lawnberrypiserver")))
+from gpu_host.install import InstallError, find_uv
+from gpu_host.tracks import data_dir
+
 SPEC_SCHEMA = "lawnberry-detector/1"
 DFC_VERSION = "3.34.0"
 MODEL_ZOO_VERSION = "2.19.1"
@@ -88,14 +93,14 @@ def zoo_network(onnx_path: Path) -> str:
     return f"yolo{found[1].lower()}"
 
 
-def export_hailo_onnx(best_pt: Path, device: str) -> Path:
-    """Export ``best_pt`` as an end2end ONNX the zoo yolo26 parser accepts."""
+def export_hailo_onnx(best_pt: Path, device: str, imgsz: int = 640) -> Path:
+    """Export ``best_pt`` as an end2end ONNX the zoo yolo26 parser accepts, beside it."""
     import onnx
     from ultralytics import YOLO
 
     onnx_path = Path(
         YOLO(str(best_pt)).export(
-            format="onnx", opset=17, simplify=True, end2end=True, device=device
+            format="onnx", opset=17, simplify=True, end2end=True, device=device, imgsz=imgsz
         )
     )
     onnx.checker.check_model(onnx.load(str(onnx_path)), full_check=False)
@@ -240,64 +245,95 @@ def tflite_details(path: Path) -> list[dict]:
     ]
 
 
-def export_tflite(best_pt: Path, run_dir: Path, imgsz: int) -> Path:
-    """Export a run to TFLite and prove it carries the six head tensors.
+#: Turns an ONNX into TFLite on either GPU machine. uv keeps it in an environment of its own: the
+#: packages it pins are not the training environment's.
+ONNX2TF = "onnx2tf==2.6.9"
+#: How far a value of the TFLite's head tensors may be from the ONNX's, which reach about 170.
+TFLITE_TOLERANCE = 0.01
 
-    Ultralytics' own ``format="tflite"`` is tried first; ``onnx2tf`` is the fallback, because
-    whether either preserves the ``one2one`` head is a property of the exporter version, not
-    something to assume. Nothing is written when both fail.
-    """
-    produced: list[Path] = []
-    failures: list[str] = []
-    try:
-        # Imported here, not above: a host without Ultralytics must still reach the onnx2tf
-        # fallback, which needs only the ONNX file. The import is the first thing that can
-        # fail, so it belongs inside the arm the fallback exists for.
-        from ultralytics import YOLO
 
-        exported = Path(YOLO(str(best_pt)).export(format="tflite", imgsz=imgsz, int8=False))
-        produced.append(exported)
-        missing = missing_tflite_heads(tflite_details(exported), imgsz)
-        if not missing:
-            return exported
-        failures.append(f"ultralytics tflite: {missing[0]}")
-    except Exception as exc:  # noqa: BLE001 - the fallback exists for exactly this
-        failures.append(f"ultralytics tflite: {type(exc).__name__}: {exc}")
+def cut_at_heads(onnx_path: Path, out: Path) -> None:
+    """The network up to the six head convolutions; what follows them is the decoder's work."""
+    import onnx
+    from onnx.utils import Extractor
 
-    onnx_path = run_dir / "best.onnx"
-    if not onnx_path.exists():
-        onnx_path = export_hailo_onnx(best_pt, "cpu")
-    target = run_dir / "tflite"
-    try:
-        subprocess.run(
-            ["onnx2tf", "-i", str(onnx_path), "-o", str(target)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        candidates = sorted(target.rglob("*float32.tflite")) or sorted(target.rglob("*.tflite"))
-        if not candidates:
-            failures.append(f"onnx2tf: no .tflite under {target}")
-        else:
-            produced.append(candidates[0])
-            missing = missing_tflite_heads(tflite_details(candidates[0]), imgsz)
-            if not missing:
-                return candidates[0]
-            failures.append(f"onnx2tf: {missing[0]}")
-    except (OSError, subprocess.CalledProcessError) as exc:
-        failures.append(f"onnx2tf: {exc}")
+    model = onnx.load(str(onnx_path))
+    outputs = {node.name: node.output[0] for node in model.graph.node}
+    heads = [outputs[name] for name in YOLO26_END_NODES]
+    onnx.save(Extractor(model).extract_model([model.graph.input[0].name], heads), str(out))
 
-    raise SystemExit(
-        "no export carried the six YOLO26 head tensors:\n  "
-        + "\n  ".join(failures)
-        + f"\nmodels written (not usable by yard_perception): {[str(p) for p in produced]}"
+
+def largest_difference(heads: Path, model: Path) -> float:
+    """Between the six head tensors of the ONNX and of the TFLite, for one picture of noise."""
+    import numpy as np
+    import onnxruntime
+    import tensorflow as tf
+
+    from yard_perception.yolo26 import STRIDES, group_outputs
+
+    session = onnxruntime.InferenceSession(str(heads), providers=["CPUExecutionProvider"])
+    entry = session.get_inputs()[0]
+    picture = np.random.default_rng(0).random(entry.shape, dtype=np.float32)
+    expected = session.run(None, {entry.name: picture})  # in the order of YOLO26_END_NODES
+    interpreter = tf.lite.Interpreter(model_path=str(model))
+    interpreter.allocate_tensors()
+    interpreter.set_tensor(
+        interpreter.get_input_details()[0]["index"], picture.transpose(0, 2, 3, 1)
+    )
+    interpreter.invoke()
+    roles = group_outputs(interpreter.get_output_details(), input_size=entry.shape[2])
+    order = [f"{kind}{stride}" for kind in ("box", "cls") for stride in STRIDES]
+    return max(
+        float(np.abs(interpreter.get_tensor(roles[role]) - want.transpose(0, 2, 3, 1)).max())
+        for role, want in zip(order, expected, strict=True)
     )
 
 
+def export_tflite(best_pt: Path, imgsz: int) -> Path:
+    """``best_pt`` as a TFLite model that ends at the six head tensors, beside it.
+
+    Ultralytics' own export has one finished output instead, and refuses the Thor. So the ONNX is
+    cut at the heads and converted. Nothing is written unless its numbers are the ONNX's.
+    """
+    target = best_pt.with_name(f"{best_pt.stem}_{imgsz}.tflite")
+    with tempfile.TemporaryDirectory() as folder:
+        # From a copy: the ONNX lands beside its weights, where the run keeps the one in use.
+        weights = Path(shutil.copy(best_pt, folder))
+        heads = Path(folder) / "heads.onnx"
+        cut_at_heads(export_hailo_onnx(weights, "cpu", imgsz), heads)
+        print(f"converting with {ONNX2TF}; the first time uv fetches it, which takes minutes")
+        tool = [find_uv(), "tool", "run", "--python", "3.12", "--from", ONNX2TF, "onnx2tf"]
+        done = subprocess.run(
+            [*tool, "-i", str(heads), "-o", folder], capture_output=True, text=True, check=False
+        )
+        model = Path(folder) / "heads_float32.tflite"
+        if done.returncode or not model.is_file():
+            raise SystemExit(f"{ONNX2TF} made no model:\n{(done.stderr or done.stdout)[-3000:]}")
+        if missing := missing_tflite_heads(tflite_details(model), imgsz):
+            raise SystemExit(f"the TFLite is not a yard detector: {missing[0]}")
+        if (off := largest_difference(heads, model)) > TFLITE_TOLERANCE:
+            raise SystemExit(f"the TFLite's numbers are not the ONNX's: up to {off:.3g} apart")
+        shutil.copy(model, target)
+    return target
+
+
+def _run_dir(tag: str) -> Path:
+    """The trainer's folder of ``tag`` (named ``yolo26s_`` whatever the size), with its weights."""
+    run_dir = data_dir() / "models" / f"yolo26s_{tag}"
+    _require_weights(run_dir / "weights" / "best.pt")
+    return run_dir
+
+
 def cmd_tflite(a) -> int:
-    run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
-    best = run_dir / "weights" / "best.pt"
-    _require_weights(best)
+    best = _run_dir(a.tag) / "weights" / "best.pt"
+    try:
+        model = export_tflite(best, a.imgsz)
+    except InstallError as exc:
+        raise SystemExit(str(exc)) from exc
+    names = model.with_name("yard_classes.txt")
+    names.write_text("\n".join(class_names_from(best)) + "\n", encoding="utf-8")
+    print(f"TFLite with the six YOLO26 head tensors: {model}\nits classes: {names}")
+    return 0
 
 
 def _write_json(path: Path, obj) -> None:
@@ -306,7 +342,7 @@ def _write_json(path: Path, obj) -> None:
 
 
 def _require_weights(best: Path) -> None:
-    """Fail with a usable message when the weights are not where ``$LB`` points.
+    """Fail with a usable message when the weights are not in the data folder.
 
     An unmounted data root makes ``exists()`` itself raise ``OSError: [Errno 19] No device``,
     which is otherwise a traceback from inside pathlib.
@@ -315,18 +351,15 @@ def _require_weights(best: Path) -> None:
         present = best.exists()
     except OSError as exc:
         raise SystemExit(
-            f"cannot read {best.parent} ({exc}). $LB defaults to ~/nvme2/lawnberrypiserver, "
-            "which is not mounted on every host: set LB to the checkout that holds data/models."
+            f"cannot read {best.parent} ({exc}): set LB to the folder that holds data/models"
         ) from exc
     if not present:
         raise SystemExit(f"no weights: {best}")
 
 
 def cmd_onnx(a) -> int:
-    run_dir = LB / "data" / "models" / f"yolo26s_{a.tag}"
-    best = run_dir / "weights" / "best.pt"
-    _require_weights(best)
-    onnx_path = export_hailo_onnx(best, a.device)
+    run_dir = _run_dir(a.tag)
+    onnx_path = export_hailo_onnx(run_dir / "weights" / "best.pt", a.device)
     manifest_path = run_dir / "run_manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     manifest.update({"onnx": str(onnx_path), "onnx_opset": 17, "onnx_end2end": True})
@@ -414,9 +447,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_reference)
 
-    p = sub.add_parser("tflite", help="export the six head tensors for the Alta and the Thor")
+    p = sub.add_parser("tflite", help="the model for the Alta, which ends at the six head tensors")
     p.add_argument("--tag", required=True)
-    p.add_argument("--imgsz", type=int, default=640)
+    p.add_argument("--imgsz", type=int, default=640, help="the side of its input, in pixels")
     p.set_defaults(fn=cmd_tflite)
 
     a = ap.parse_args(argv)
