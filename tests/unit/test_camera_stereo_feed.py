@@ -260,7 +260,9 @@ def test_the_detector_uses_the_eye_pixels_without_a_jpeg():
     service._ai_spec = DetectorSpec("yolo26", 32, ("person",), 0.25, 100, "t")
     frame = CameraFrame(metadata=FrameMetadata(frame_id="eye", width=64, height=48))
     assert service._frame_to_tensor(frame) is None
-    tensor, [lb] = service._frame_to_tensor(frame, np.zeros((48, 64, 3), np.uint8))
+    eye = np.zeros((48, 64, 3), np.uint8)
+    eye[:, 32:] = 200  # something to see
+    tensor, [lb] = service._frame_to_tensor(frame, eye)
     assert tensor.shape == (1, 32, 32, 3)
     assert (lb.src_w, lb.src_h) == (64, 48)
 

@@ -1,10 +1,12 @@
 """Unit tests for camera AI frame processing (analyzer hook + Hailo path)."""
 
+import numpy as np
 import pytest
 
 from backend.src.drivers.ai.hailo_driver import HailoDriver
 from backend.src.models.camera_stream import CameraFrame, FrameMetadata
 from backend.src.services.camera_stream_service import CameraStreamService
+from yard_perception.blind import LEFT_LENS_BLIND
 
 
 def _frame() -> CameraFrame:
@@ -214,3 +216,98 @@ async def test_hardware_inference_failure_is_reported_then_cleared():
     status = (await service._handle_client_message({"command": "detector_status"}))["data"]
     assert frame.ai_annotations == [{"result": "ok"}]
     assert status["error"] is None
+
+
+def _covered_lens():
+    """The stereo eye with its cover on: noise, its brightest hundredth at 7 (as measured)."""
+    noise = np.random.default_rng(0).normal(2.5, 2.0, (960, 1280))
+    return np.dstack([np.clip(np.rint(noise), 0, 255).astype(np.uint8)] * 3)
+
+
+def _dusk():
+    picture = _covered_lens()
+    picture[300:900, 500:700] += 30  # somebody standing there, 30 grey levels above the noise
+    return picture
+
+
+def _night_with_a_lamp():
+    picture = _covered_lens()
+    picture[200:260, 900:960] = 250
+    return picture
+
+
+def _bird_in_an_empty_sky():
+    """Under a hundredth of the picture stands out: it still is something to see."""
+    picture = np.full((960, 1280, 3), 150, np.uint8)
+    picture[400:448, 600:648] = 60
+    return picture
+
+
+class _SeeingDriver(_StubDriver):
+    def infer_blocking(self, tensor):
+        self.infers += 1
+        return "ok"
+
+
+def _hailo_service():
+    """A service as on the mower: real preprocessing before a stand-in for the chip."""
+    pytest.importorskip("cv2")
+    from backend.src.drivers.ai.yolo26 import DetectorSpec
+
+    service = CameraStreamService(sim_mode=True)
+    service._ai_detector = _SeeingDriver()
+    service._ai_detector_state = "active"
+    service._ai_spec = DetectorSpec("yolo26", 640, ("a",), 0.25, 100, "t")
+    service._decode_detections = lambda result, lbs: []
+    return service
+
+
+async def _reported_error(service):
+    reply = await service._handle_client_message({"command": "detector_status"})
+    return reply["data"]["error"]
+
+
+@pytest.mark.parametrize(
+    "picture",
+    [
+        _covered_lens,
+        _night_with_a_lamp,
+        lambda: np.full((960, 1280, 3), 255, np.uint8),
+        lambda: _covered_lens() + 128,
+    ],
+    ids=["covered", "night", "white", "grey"],
+)
+async def test_a_picture_with_nothing_to_see_is_not_analysed(picture):
+    service = _hailo_service()
+    frame = _frame()
+
+    assert await service._process_frame_for_ai(frame, picture()) is False
+
+    assert frame.ai_annotations == [] and service._ai_detector.infers == 0
+    assert await _reported_error(service) == LEFT_LENS_BLIND
+
+
+@pytest.mark.parametrize("picture", [_dusk, _bird_in_an_empty_sky])
+async def test_a_picture_with_something_to_see_is_analysed(picture):
+    service = _hailo_service()
+
+    assert await service._process_frame_for_ai(_frame(), picture()) is True
+
+    assert service._ai_detector.infers == 1
+    assert await _reported_error(service) is None
+
+
+async def test_a_blind_spell_is_logged_once_and_its_reason_goes_with_a_good_picture(caplog):
+    service = _hailo_service()
+    covered, seeing = _covered_lens(), _dusk()
+
+    for picture in (covered, covered, seeing, covered):  # at dusk it swings round the limit
+        await service._process_frame_for_ai(_frame(), picture)
+    assert await _reported_error(service) == LEFT_LENS_BLIND
+    assert await service._process_frame_for_ai(_frame(), seeing)
+
+    assert await _reported_error(service) is None
+    assert caplog.text.count(LEFT_LENS_BLIND) == 1
+    service._ai_blind_at -= 60.0  # it has seen for a minute: covered again is news again
+    await service._process_frame_for_ai(_frame(), covered)
+    assert caplog.text.count(LEFT_LENS_BLIND) == 2

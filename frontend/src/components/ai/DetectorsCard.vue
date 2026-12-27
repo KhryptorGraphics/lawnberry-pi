@@ -71,8 +71,9 @@
 // Ground truth: backend/src/api/routers/ai_control.py (GET /api/v2/ai/detectors),
 // services/hailo_detections.py (hailo_detector_entry) and services/peer_detector_service.py
 // (PeerDetectorService.status, also the body of the telemetry.detections topic, 5 Hz).
-// Read only. The backend does not say whether a frame was dark, so zero detections is shown as
-// what it is: no detections, neither healthy nor broken.
+// Read only. Zero detections is shown as what it is: no detections, neither healthy nor broken.
+// Only the Hailo refuses a picture with nothing to see (yard_perception/blind.py); for the Alta
+// the backend does not say whether a frame was dark.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useApiService } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
@@ -222,6 +223,9 @@ function count(n: number): string {
 }
 const ZERO_NOTE =
   'No detections. The backend does not say whether the frame was dark (a black frame at night gives none), so this is neither a healthy nor a broken reading.'
+// A covered or dark lens makes the Hailo stale, with the reason in `error`: not this case.
+const ZERO_NOTE_HAILO =
+  'No detections. The picture does show something, but only a thing it finds proves that it recognises things: this is neither a healthy nor a broken reading.'
 
 /** A reason of the vision guard as a sentence, without the guard's own prefixes (it opens with
  *  "thor stereo:", or with the GPU machine's name at a property that calls it otherwise). */
@@ -273,7 +277,7 @@ function hailoRow(d: HailoEntry): Row {
         : '0 detections'
   facts.push({ key: 'count', label: 'Now', value: shown })
   const notes = [d.error, d.detections_error].filter(Boolean)
-  if (live && !d.detections.length && !simulated) notes.push(ZERO_NOTE)
+  if (live && !d.detections.length && !simulated) notes.push(ZERO_NOTE_HAILO)
   return {
     id: 'hailo',
     title: 'Hailo',

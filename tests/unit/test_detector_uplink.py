@@ -21,6 +21,7 @@ import pytest
 from backend.src.drivers.ai.yolo26 import load_spec_file
 from backend.src.models.camera_stream import CameraFrame, FrameMetadata
 from backend.src.models.thor_link import DetectorStatus, decode_uplink, encode
+from backend.src.nav.thor_strategist import ThorStrategist
 from backend.src.services import camera_ipc_client
 from backend.src.services.camera_stream_service import CameraStreamService
 from backend.src.services.hailo_detections import (
@@ -31,12 +32,16 @@ from backend.src.services.hailo_detections import (
 from backend.src.services.navigation_service import NavigationService
 from backend.src.services.thor_link_wiring import _with_detector_state
 from backend.src.services.thor_plan_follower import GnssSnapshot, ThorPlanFollower
+from yard_perception.blind import LEFT_LENS_BLIND
 
 pytest.importorskip("cv2")
 
 KEY = bytes(range(32))
 NAMES = ("person", "toy", "hose")
 GEOMETRY = CameraGeometry(hfov_deg=62.2, vfov_deg=48.8, height_m=1.0, pitch_down_deg=30.0)
+#: What the eye sees: the stand-in Hailo reads no pixels, the camera service does.
+SCENE = np.dstack([np.tile(np.arange(640) % 256, (480, 1)).astype(np.uint8)] * 3)
+COVERED = np.random.default_rng(0).integers(0, 8, (480, 640, 3), dtype=np.uint8)
 
 
 class Detector:
@@ -96,7 +101,7 @@ async def camera(tmp_path, monkeypatch):
     await service.shutdown()
 
 
-async def _analyse(service: CameraStreamService) -> bool:
+async def _analyse(service: CameraStreamService, picture: np.ndarray = SCENE) -> bool:
     """One frame of the stereo eye, as the camera service's feed loop analyses it."""
     frame = CameraFrame(
         metadata=FrameMetadata(
@@ -106,7 +111,7 @@ async def _analyse(service: CameraStreamService) -> bool:
             captured_mono_ms=time.monotonic_ns() // 1_000_000,
         )
     )
-    analysed = await service._process_frame_for_ai(frame, np.zeros((480, 640, 3), np.uint8))
+    analysed = await service._process_frame_for_ai(frame, picture)
     if analysed:
         service._last_ai_frame = frame
     return analysed
@@ -174,6 +179,79 @@ async def test_a_detector_that_hangs_is_stale_not_clear(camera, tmp_path):
     assert _wire(feed).detections == []  # its last boxes are no longer what is there
     release.set()
     await hanging
+
+
+async def test_a_covered_lens_is_stale_and_says_why_until_it_sees_again(camera, tmp_path):
+    camera._ai_spec = _spec(tmp_path, {"toy": 0.25})
+    feed = _feed()
+    assert not await _analyse(camera, COVERED)  # covered since the start: nothing to report
+    await _says("down", feed=feed)
+    assert (await hailo_detector_entry())["error"] == LEFT_LENS_BLIND
+    assert await _analyse(camera)
+    await _says("live", feed=feed)
+
+    await asyncio.sleep(0.6)
+    assert not await _analyse(camera, COVERED)
+
+    await _says("stale", feed=feed)
+    assert _wire(feed).detections == []
+    assert (await hailo_detector_entry())["error"] == LEFT_LENS_BLIND
+    assert await _analyse(camera)
+    await _says("live", feed=feed)
+    assert (await hailo_detector_entry())["error"] is None
+
+
+async def test_one_dark_picture_between_good_ones_changes_nothing(camera, tmp_path):
+    camera._ai_spec = _spec(tmp_path, {"toy": 0.25})
+    feed = _feed()
+    for picture, analysed in ((SCENE, True), (COVERED, False), (SCENE, True)):
+        assert await _analyse(camera, picture) is analysed
+        await _says("live", feed=feed)
+        assert [d.cls for d in _wire(feed).detections] == ["toy"]
+    assert (await hailo_detector_entry())["error"] is None
+
+
+def _ll(east: float, north: float) -> tuple[float, float]:
+    return 40.0 + north / 111_320.0, -83.0 + east / (111_320.0 * math.cos(math.radians(40.0)))
+
+
+async def test_the_planner_holds_the_mower_while_the_lens_is_covered(camera):
+    """The whole way, camera service to the planner: no boxes from a covered lens must not be
+    read as a free row. The toy stays under the uplink's limit: the planner gets no box at all."""
+    planner = ThorStrategist([_ll(0, 0), _ll(20, 0), _ll(20, 15), _ll(0, 15)])
+    row = [i for i, leg in enumerate(planner.legs) if leg.blade][1]
+    start, end = planner.legs[row - 1], planner.legs[row]
+    lat, lon = planner.frame.ll((start.x + end.x) / 2, (start.y + end.y) / 2)
+    nav = NavigationService()
+    nav.navigation_state.heading = math.degrees(math.atan2(end.x - start.x, end.y - start.y))
+    feed = _feed()
+    follower = ThorPlanFollower(
+        nav,
+        None,
+        lambda: GnssSnapshot(lat, lon, "rtk_fixed", 0.1),
+        detections=feed.uplink_detections,
+    )
+    follower.index = row
+    seq = 0
+
+    async def answer(picture: np.ndarray):
+        nonlocal seq
+        seq += 1
+        await _analyse(camera, picture)
+        await feed.poll_once()
+        report = _with_detector_state(follower.build_uplink, feed)()
+        report = report.model_copy(update={"sid": 7, "seq": seq, "t_ms": seq * 100})
+        return planner.on_uplink(decode_uplink(encode(report, KEY), KEY))
+
+    moving = await answer(SCENE)
+    assert not moving.pause and moving.waypoints
+
+    await asyncio.sleep(0.6)  # longer than the 0.5 s the feed allows the newest picture
+    held = await answer(COVERED)
+    assert held.pause and not held.waypoints and held.plan_id == "detector stale"
+
+    moving = await answer(SCENE)
+    assert not moving.pause and moving.waypoints
 
 
 @pytest.mark.parametrize("how", ["ai processing off", "detector released", "no stereo camera"])
