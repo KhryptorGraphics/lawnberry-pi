@@ -77,6 +77,9 @@ It needs Ubuntu 22.04 with Libre Computer's kernel 6.12: the driver builds for n
    Afterwards `cat /run/halow-client/state.json` shows the link. The driver builds itself again for a
    newer 6.12 kernel; the SPI driver of step 3 does not, repeat it then.
 
+5. The board's own settings, which are not about the radio: the hardware watchdog and the lowest clock step
+   ([`deploy-alta.md`](../../../docs/runbooks/deploy-alta.md), step 3).
+
 **A route by hand.** The first Alta and the first Pi 5 also have house Wi-Fi, which wins over HaLow. To
 keep the traffic for one machine on HaLow all the same, both have a small file for it, on the Alta in
 `/etc/systemd/network/30-halow0.network.d/` (on the Pi 5 in `60-halow0.network.d/`):
