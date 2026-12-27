@@ -2614,5 +2614,11 @@ without a second try and goes on when that fails ("not found", exit 127). It cou
 nine tries, and a duplicate or malformed key in an `.env` file fails the job. Two rules are off: the order of the keys (they stand by
 topic) and quotes around values (systemd needs none).
 
+**What the covered-camera rule of #88 holds, exactly.** Its title says "holds the mower", and that is too wide: the rule holds a drive
+that the Thor plans, because only that planner asks whether the detector has looked, and the link to it is off as shipped. A
+mission the Pi drives by itself never asks the camera: it stops for the distance sensors, and for the Thor's stereo depth
+where that runs. The AI loop does look through the same lens and does not check it yet; that is a change of its own. Whether a
+camera may stop the mower at all is still open (`docs/tractor-platform.md`, item 20).
+
 **Small things.** The examples in `scripts/teleop.py` and `scripts/pi_install_hailort.sh` named an address of the retired access
-point. `.memtrace/` is one more local tool folder and is ignored now; its counter file was in the repository.
+point; they say `PI_ADDRESS` now (R39). `.memtrace/` is one more local tool folder and is ignored now; its counter file was in the repository.

@@ -775,4 +775,5 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
   be luck 1 time in 120. `lawnberry-video-relay`, which ran in all five runs that froze, was replaced 2.5 h earlier, so a quiet
   week may also be due to that.
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
-- Not measured: anything on the mower. The rule for a covered or dark lens has not met one on the Pi yet.
+- Not measured: anything on the mower. The rule for a covered or dark lens has not met one on the Pi yet; it holds only drives
+  that the Thor plans.
