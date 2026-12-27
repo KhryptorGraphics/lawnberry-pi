@@ -2569,3 +2569,16 @@ What was installed and what works: `plan/2026-12-04-completion/RESULTS.md`, last
   way there. `git archive | ssh ... tar`, as the runbook has it, does not do that. Corrected on the board.
 - `run_preflight.sh` named two folders of one computer that are gone; it runs in its own checkout now. `workshop/cosmos_augment.py`
   looked for its programs through a link on a disk the owner is emptying; it names their real place on the Thor.
+## 2026-12-27 - The stereo calibration tells whoever holds the board
+
+The calibration of the stereo pair was tried through the Alta's new relay, on the live camera. It would have worked, in silence: it
+reported its progress at every 25th pair and needs 15. Whoever held the board saw nothing for minutes, not even that one eye
+did not see it, and Ctrl-C ended in a traceback.
+
+Now it counts and beeps at every pair it takes, says every three seconds why the board does not count, ends on Ctrl-C with what was
+wrong, and says plainly when no stream comes. It always looks at the newest picture: a board that one eye does not see takes 211 ms
+(more with a restless background), and two pictures are 200 ms apart, so read in order they would fall behind the hands.
+The stream is read in small pieces for that: pieces of 64 KB waited for four pictures.
+
+Tried with a drawn board that was moved in real time: 15 pairs in 17 s, baseline 60.3 mm of 60.5. On the live camera without a board
+it says what it misses. **Not done:** the real calibration. It needs a person with the printed board.

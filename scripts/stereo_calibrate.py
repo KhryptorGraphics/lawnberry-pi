@@ -16,7 +16,8 @@ of /etc/lawnberry/site.env (config/site.env.example), port 8090.
 Show a 9x6 inner-corner chessboard with 25 mm squares, and move it through the whole overlap
 of both eyes: near and far, centred and in each corner, tilted about 30 degrees both ways. At
 least ``--min-pairs`` accepted pairs (default 15) are needed. A board that has not moved since an
-accepted pair adds nothing and is not counted. Every rejected board says why.
+accepted pair adds nothing and is not counted. Each accepted pair is announced, with a beep in a
+terminal, and every few seconds the reason why the board does not count; Ctrl-C ends the sweep.
 
 Exit status: 0 when the calibration is usable, 1 when it is not (too few pairs, RMS above
 ``--max-rms``, a focal length the boards leave open by more than 1 %, or a baseline outside
@@ -30,6 +31,7 @@ import argparse
 import datetime as dt
 import io
 import sys
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -54,6 +56,8 @@ DEFAULT_ROWS = 6
 DEFAULT_SQUARE_MM = 25.0
 #: A pair is kept only when BOTH eyes found the board in the same part.
 MAX_FRAMES = 4000
+#: Seconds between two lines on why the board in somebody's hands does not count.
+SAY_EVERY_S = 3.0
 #: Of the picture's width: a board whose corners are all nearer than this to where they were in an
 #: accepted picture adds nothing. A still board fits perfectly and says nothing about the lens.
 MOVED = 0.05
@@ -120,7 +124,7 @@ def iter_parts(url: str, *, timeout: float) -> Iterator[bytes]:
         boundary = content_type.split("boundary=", 1)[1].strip().strip('"')
         marker = f"--{boundary}".encode()
         buffer = b""
-        for chunk in response.iter_content(chunk_size=65536):
+        for chunk in response.iter_content(chunk_size=4096):  # a large one waits for four parts
             buffer += chunk
             while True:
                 start = buffer.find(marker)
@@ -142,6 +146,41 @@ def iter_parts(url: str, *, timeout: float) -> Iterator[bytes]:
                     break  # the rest of this part has not arrived yet
                 yield buffer[head_end + 4 : body_end]
                 buffer = buffer[body_end:]
+
+
+def newest_parts(url: str, *, timeout: float) -> Iterator[bytes]:
+    """The newest JPEG of the stream each time the caller is ready for one.
+
+    Looking for a board that one eye does not see can take longer than two parts are apart (0.2 s).
+    Read one after the other, they would show more and more what the hands did a while ago.
+    """
+    news = threading.Condition()
+    newest: list[bytes] = []  # at most one
+    ended: list[BaseException | None] = []  # why, once the stream is over
+
+    def read() -> None:
+        why = None
+        try:
+            for jpeg in iter_parts(url, timeout=timeout):
+                with news:
+                    newest[:] = [jpeg]
+                    news.notify()
+        except (Exception, SystemExit) as exc:  # told to the caller, who is another thread
+            why = exc
+        with news:
+            ended.append(why)
+            news.notify()
+
+    threading.Thread(target=read, name="stream", daemon=True).start()
+    while True:
+        with news:
+            news.wait_for(lambda: newest or ended)
+            if not newest:
+                if ended[0] is not None:
+                    raise ended[0]
+                return
+            jpeg = newest.pop()
+        yield jpeg
 
 
 def find_board(gray: np.ndarray, pattern: tuple[int, int]) -> np.ndarray | None:
@@ -196,6 +235,23 @@ def focal_spread(
     return float(min(1.0, 0.05 / np.sqrt(least))) if least > 0 else 1.0
 
 
+def look(jpeg: bytes, pattern: tuple[int, int], pairs: Sequence[Pair]) -> tuple[Pair | None, str]:
+    """The pair in this part, or None and why it does not count."""
+    try:
+        left, right = split_both(jpeg)
+    except (OSError, ValueError) as exc:
+        return None, f"part could not be decoded: {exc}"
+    left_corners = find_board(left, pattern)
+    if left_corners is None:
+        return None, "left eye: no whole chessboard"
+    right_corners = find_board(right, pattern)
+    if right_corners is None:
+        return None, "right eye: no whole chessboard"
+    if not has_moved(left_corners, [p.corners_left for p in pairs], EYE_SIZE[0]):
+        return None, "the board is where it already was: move or tilt it"
+    return Pair(left, right, left_corners, right_corners), ""
+
+
 def collect_pairs(
     url: str,
     *,
@@ -203,37 +259,30 @@ def collect_pairs(
     wanted: int,
     timeout: float,
     rejections: Rejections,
-    log_every: int = 25,
 ) -> list[Pair]:
-    """Read the stream until ``wanted`` pairs have both eyes' board, or the stream ends."""
+    """Read the stream until ``wanted`` pairs have both eyes' board, the stream ends or Ctrl-C."""
     pairs: list[Pair] = []
-    seen = 0
-    for jpeg in iter_parts(url, timeout=timeout):
-        seen += 1
-        if seen > MAX_FRAMES:
-            rejections.add(f"stream still running after {MAX_FRAMES} parts")
-            break
-        try:
-            left, right = split_both(jpeg)
-        except (OSError, ValueError) as exc:
-            rejections.add(f"part could not be decoded: {exc}")
-            continue
-        left_corners = find_board(left, pattern)
-        if left_corners is None:
-            rejections.add("left eye: no chessboard")
-            continue
-        right_corners = find_board(right, pattern)
-        if right_corners is None:
-            rejections.add("right eye: no chessboard (part not used)")
-            continue
-        if not has_moved(left_corners, [p.corners_left for p in pairs], EYE_SIZE[0]):
-            rejections.add("the board is where it already was: move or tilt it")
-            continue
-        pairs.append(Pair(left, right, left_corners, right_corners))
-        if len(pairs) % log_every == 0:
-            print(f"  {len(pairs)}/{wanted} pairs accepted ({seen} parts read)", flush=True)
-        if len(pairs) >= wanted:
-            break
+    beep = "\a" if sys.stdout.isatty() else ""
+    said = time.monotonic()
+    try:
+        for seen, jpeg in enumerate(newest_parts(url, timeout=timeout), 1):
+            if seen > MAX_FRAMES:
+                rejections.add(f"stream still running after {MAX_FRAMES} parts")
+                break
+            pair, why = look(jpeg, pattern, pairs)
+            if pair is not None:
+                pairs.append(pair)
+                print(f"  {len(pairs)}/{wanted} accepted{beep}", flush=True)
+                said = time.monotonic()
+                if len(pairs) >= wanted:
+                    break
+                continue
+            rejections.add(why)
+            if time.monotonic() - said >= SAY_EVERY_S:
+                print(f"  {len(pairs)}/{wanted}  {why}", flush=True)
+                said = time.monotonic()
+    except KeyboardInterrupt:
+        print("\nstopped", flush=True)
     return pairs
 
 
@@ -331,13 +380,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     rejections = Rejections()
     started = time.monotonic()
-    pairs = collect_pairs(
-        args.stream_url,
-        pattern=pattern,
-        wanted=args.min_pairs,
-        timeout=args.timeout,
-        rejections=rejections,
-    )
+    try:
+        pairs = collect_pairs(
+            args.stream_url,
+            pattern=pattern,
+            wanted=args.min_pairs,
+            timeout=args.timeout,
+            rejections=rejections,
+        )
+    except requests.RequestException as exc:
+        print(f"FAILED: the stream does not come: {exc}", file=sys.stderr)
+        print("Does the relay on the Alta run? systemctl status stereo-relay", file=sys.stderr)
+        return 1
     print(f"\n{rejections.report()}")
     if len(pairs) < args.min_pairs:
         print(

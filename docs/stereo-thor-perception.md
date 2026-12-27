@@ -136,7 +136,9 @@ Depth needs a calibration and a measured mount; both are inputs, not code.
 1. `scripts/stereo_calibrate.py` reads the `both` stream with a 9x6/25 mm chessboard and writes
    `config/stereo_calibration.yaml` (RMS <= 0.5 px, baseline 0.05-0.08 m and the focal length certain
    to 1 %, or it refuses; a board that has not moved is not counted). Tilt the board about 30 degrees,
-   both ways: with less than 15 degrees most sweeps are refused. It runs on the GPU machine, in the
+   both ways: with less than 15 degrees most sweeps are refused. It beeps and counts at every pair it
+   takes, 15 are needed, and says every few seconds why the board does not count. Ctrl-C ends it. It
+   runs on the GPU machine, in the
    stereo service's environment: on a new machine `scripts/install_thor_stereo.sh` without a
    calibration builds that environment and stops with the command to run.
 2. `scripts/stereo_geometry.py` writes the measured height, pitch, yaw, offsets and front edge
