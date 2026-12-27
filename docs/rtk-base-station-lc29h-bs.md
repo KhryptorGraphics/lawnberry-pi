@@ -51,20 +51,25 @@ Sources:
 2. Serial: 115200 baud default [WIKI]. Frame format (8N1) is not stated in the
    documents read; 8N1 is assumed.
 3. USB host: with both J1 jumpers at A, connect USB and require exactly one
-   CP2102N `/dev/serial/by-id/...-if00-port0` device. The deployed receiver path is the
-   `RTK_BASE_RECEIVER` line of `systemd/rtk-base/receiver.env`.
-   A replacement bridge must be identified and installed explicitly rather than
-   silently substituted. The unit waits up to 60 seconds for the exact by-id
-   path, so it does not depend on enumeration as ttyUSB0 or ttyUSB1. After any
-   USB change, verify that the exact by-id path resolves and the receiver is the
-   intended bridge. The scoped udev rule restarts the service when this exact
-   CP2102N is replugged; do not assume that replugging alone preserves a valid
-   fixed-position record. The header UART7 was enabled separately as a diagnostic:
-   its live DT uses `function=s_uart0` on PL6/PL7 and it has no console, but B did
-   not produce a valid LC29H(BS) reply and is not the deployed receiver path.
+   CP210x `/dev/serial/by-id/...-if00-port0` device (the HAT's bridge is a
+   CP2102N). No path is written anywhere: with `RTK_BASE_RECEIVER` empty, as
+   installed, the base finds the one CP210x bridge (USB 10c4:ea60) and opens it
+   by that by-id name; with none or several it says so and does not start. The
+   name carries the bridge's serial number, so a replacement is not silently
+   substituted: a fixed-position record made on the old bridge refuses the new one
+   until a new survey and lock. The unit waits up to 60 seconds for the receiver
+   (`rtk-base-configure --find-receiver 60`), so it does not depend on
+   enumeration as ttyUSB0 or ttyUSB1. After any USB change, check what
+   `rtk-base-configure --find-receiver` prints. The scoped udev rule restarts the
+   service when a CP210x bridge is replugged; do not assume that replugging alone
+   preserves a valid fixed-position record. The header UART7 was enabled
+   separately as a diagnostic: its live DT uses `function=s_uart0` on PL6/PL7 and
+   it has no console, but B did not produce a valid LC29H(BS) reply and is not the
+   deployed receiver path.
    The receiver's device is the one setting `RTK_BASE_RECEIVER` in `/etc/rtk-base/receiver.env`
-   (the CP2102N path above by default, `/dev/ttyS0` for position B on the Zero), read by the unit
-   and by `rtk-base-configure`; the udev rule restarts the base only when it names a by-id path.
+   (empty by default: the one bridge; `/dev/ttyS0` for position B on the Zero), read by the unit
+   and by `rtk-base-configure`; the udev rule restarts the base only when it is empty or names a
+   by-id path.
    The `rtk-base.service` unit holds the receiver with RTKLIB `str2str` and
    publishes raw RTCM3 on TCP 5017; an NTRIP caster is added only if netpanel's RTK base tab
    configures one (`/etc/rtk-base/stream.json`), and there is no TCP 5015.

@@ -7,16 +7,18 @@ import { freshness, h, icon, liveAge, notice, status } from "./dom.js";
 export function viewShell({ title, lede, every, actions = [] }) {
   const fresh = freshness(every);
   const banner = h("div", { class: "banner", hidden: true });
+  const ledeNode = lede ? h("p", { class: "lede", text: lede }) : null;
   const head = h(
     "header",
     { class: "view-head" },
-    h("div", null, h("h1", { text: title }), lede ? h("p", { class: "lede", text: lede }) : null),
+    h("div", null, h("h1", { text: title }), ledeNode),
     h("div", { class: "actions" }, ...actions, fresh),
   );
   const el = h("div", { class: "view" }, head, banner);
   return {
     el,
     fresh,
+    lede: ledeNode,
     // Show or clear a failure of the panel itself (the request failed or was refused).
     setError(message) {
       banner.replaceChildren(...(message ? [notice("fault", message)] : []));

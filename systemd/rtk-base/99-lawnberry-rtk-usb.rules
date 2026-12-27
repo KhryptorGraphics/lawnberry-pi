@@ -1,6 +1,7 @@
-# Restart only the verified receiver service after its CP2102N bridge is replugged, and only
-# when the receiver is on that bridge: /etc/rtk-base/receiver.env names the receiver's device, and
-# a base whose receiver is on the header UART (/dev/ttyS0) ignores the bridge.
-SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_SERIAL_SHORT}=="de1fc8fe5934f111bbaed94dbe0872e1", ACTION=="add", IMPORT{file}="/etc/rtk-base/receiver.env"
-SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_SERIAL_SHORT}=="de1fc8fe5934f111bbaed94dbe0872e1", ACTION=="add", ENV{RTK_BASE_RECEIVER}=="", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rtk-base.service"
-SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_SERIAL_SHORT}=="de1fc8fe5934f111bbaed94dbe0872e1", ACTION=="add", ENV{RTK_BASE_RECEIVER}=="/dev/serial/by-id/*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rtk-base.service"
+# Restart the receiver service after the receiver's USB chip (Silicon Labs CP210x, 10c4:ea60) is
+# replugged, and only when the receiver is on USB: /etc/rtk-base/receiver.env names the receiver's
+# device (empty: rtk-base-configure finds the chip), and a base whose receiver is on the header
+# UART (/dev/ttyS0) ignores the chip.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ACTION=="add", IMPORT{file}="/etc/rtk-base/receiver.env"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ACTION=="add", ENV{RTK_BASE_RECEIVER}=="", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rtk-base.service"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ACTION=="add", ENV{RTK_BASE_RECEIVER}=="/dev/serial/by-id/*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rtk-base.service"

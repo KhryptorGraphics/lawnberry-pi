@@ -21,12 +21,12 @@ needs_yaml = unittest.skipUnless(yaml, "PyYAML is not installed")
 # Built at run time so no password-shaped literal sits in the source.
 PSK = "-".join(("test", "psk", "phrase", "1"))
 CLOUD_INIT = "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n"
-BINKY = f"""network:
+ACORN = f"""network:
   version: 2
   wifis:
     wlan0:
       access-points:
-        Binky:
+        Acorn:
           auth:
             key-management: psk
             password: {PSK}
@@ -42,7 +42,7 @@ class ParseTests(unittest.TestCase):
         link = network.parse_iw_link(fixture("iw-link-wlan0.txt"))
         self.assertTrue(link["connected"])
         self.assertEqual(
-            (link["ssid"], link["freq_mhz"], link["signal_dbm"]), ("Binky", 2422.0, -27)
+            (link["ssid"], link["freq_mhz"], link["signal_dbm"]), ("Acorn", 2422.0, -27)
         )
         self.assertEqual(link["rx_bitrate"], "72.2 MBit/s")
 
@@ -59,11 +59,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(links["lo"]["setup"], "unmanaged")
 
     def test_list_networks(self):
-        text = "network id / ssid / bssid / flags\n0\tBinky\tany\t[CURRENT]\n1\tDev\tany\t[DISABLED]\n2\tThird\tany\n"
+        text = "network id / ssid / bssid / flags\n0\tAcorn\tany\t[CURRENT]\n1\tDev\tany\t[DISABLED]\n2\tThird\tany\n"
         self.assertEqual(
             network.parse_list_networks(text),
             [
-                {"id": 0, "ssid": "Binky", "current": True, "disabled": False},
+                {"id": 0, "ssid": "Acorn", "current": True, "disabled": False},
                 {"id": 1, "ssid": "Dev", "current": False, "disabled": True},
                 {"id": 2, "ssid": "Third", "current": False, "disabled": False},
             ],
@@ -73,15 +73,15 @@ class ParseTests(unittest.TestCase):
         entries = network.parse_scan(fixture("iw-scan-wlan0.txt"))
         by_ssid = {e["ssid"]: e for e in entries}
         self.assertEqual(
-            [e["ssid"] for e in entries], ["Binky", "Dev-5G", "Guest", "Office"]
+            [e["ssid"] for e in entries], ["Acorn", "Barn-5G", "Guest", "Office"]
         )  # hidden one skipped
-        binky = by_ssid["Binky"]
+        acorn = by_ssid["Acorn"]
         self.assertEqual(
-            (binky["signal_dbm"], binky["freq_mhz"], binky["bss_count"]), (-27, 2422, 2)
+            (acorn["signal_dbm"], acorn["freq_mhz"], acorn["bss_count"]), (-27, 2422, 2)
         )
-        self.assertTrue(binky["associated"])
-        self.assertEqual(binky["security"], "wpa2")
-        self.assertEqual(by_ssid["Dev-5G"]["security"], "wpa3")
+        self.assertTrue(acorn["associated"])
+        self.assertEqual(acorn["security"], "wpa2")
+        self.assertEqual(by_ssid["Barn-5G"]["security"], "wpa3")
         self.assertEqual(by_ssid["Guest"]["security"], "open")
         self.assertEqual(by_ssid["Office"]["security"], "enterprise")
 
@@ -102,7 +102,7 @@ class ParseTests(unittest.TestCase):
 
 class ValidationTests(unittest.TestCase):
     def test_ssid(self):
-        self.assertEqual(network.validate_ssid("Binky"), "Binky")
+        self.assertEqual(network.validate_ssid("Acorn"), "Acorn")
         for bad in ("", "x" * 33, "tab\there", "bell\x07", None, 3):
             with self.assertRaises(ValidationError, msg=bad):
                 network.validate_ssid(bad)
@@ -141,12 +141,12 @@ class NetplanTests(unittest.TestCase):
         self.addCleanup(self._dir.cleanup)
         self.dir = os.path.join(self._dir.name, "netplan")
         write(os.path.join(self.dir, "50-cloud-init.yaml"), CLOUD_INIT, 0o600)
-        write(os.path.join(self.dir, "99-binky.yaml"), BINKY, 0o600)
+        write(os.path.join(self.dir, "99-acorn.yaml"), ACORN, 0o600)
         self.netplan = network.Netplan(self.dir)
 
     def test_files_are_the_yaml_ones_in_order(self):
         write(os.path.join(self.dir, "notes.txt"), "x")
-        self.assertEqual(self.netplan.files(), ["50-cloud-init.yaml", "99-binky.yaml"])
+        self.assertEqual(self.netplan.files(), ["50-cloud-init.yaml", "99-acorn.yaml"])
         self.assertEqual(network.Netplan(os.path.join(self._dir.name, "missing")).files(), [])
 
     def test_saved_networks_and_their_security(self):
@@ -154,20 +154,20 @@ class NetplanTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(
             saved,
-            [{"ssid": "Binky", "file": "99-binky.yaml", "security": "psk", "panel_managed": False}],
+            [{"ssid": "Acorn", "file": "99-acorn.yaml", "security": "psk", "panel_managed": False}],
         )
 
     def test_the_later_file_wins_for_the_same_ssid(self):
-        self.netplan.set_point("99-binky.yaml", "Other", {})
-        write(os.path.join(self.dir, "99-zzz.yaml"), BINKY.replace("psk", "sae"))
+        self.netplan.set_point("99-acorn.yaml", "Other", {})
+        write(os.path.join(self.dir, "99-zzz.yaml"), ACORN.replace("psk", "sae"))
         saved, _ = self.netplan.saved()
-        binky = next(n for n in saved if n["ssid"] == "Binky")
-        self.assertEqual((binky["file"], binky["security"]), ("99-zzz.yaml", "sae"))
+        acorn = next(n for n in saved if n["ssid"] == "Acorn")
+        self.assertEqual((acorn["file"], acorn["security"]), ("99-zzz.yaml", "sae"))
 
     def test_a_file_that_is_not_yaml_is_reported_not_fatal(self):
         write(os.path.join(self.dir, "60-bad.yaml"), "network: [unclosed")
         saved, errors = self.netplan.saved()
-        self.assertEqual([n["ssid"] for n in saved], ["Binky"])
+        self.assertEqual([n["ssid"] for n in saved], ["Acorn"])
         self.assertEqual(len(errors), 1)
         self.assertIn("60-bad.yaml", errors[0])
 
@@ -193,10 +193,10 @@ class NetplanTests(unittest.TestCase):
         self.assertEqual(document["network"]["wifis"]["wlan0"]["access-points"]["Open"], {})
 
     def test_set_point_edits_an_existing_file_in_place(self):
-        self.netplan.set_point("99-binky.yaml", "Binky", {"key-management": "sae", "password": PSK})
-        document = yaml.safe_load(read(self.netplan.path("99-binky.yaml")))
+        self.netplan.set_point("99-acorn.yaml", "Acorn", {"key-management": "sae", "password": PSK})
+        document = yaml.safe_load(read(self.netplan.path("99-acorn.yaml")))
         self.assertEqual(
-            document["network"]["wifis"]["wlan0"]["access-points"]["Binky"]["auth"][
+            document["network"]["wifis"]["wlan0"]["access-points"]["Acorn"]["auth"][
                 "key-management"
             ],
             "sae",
@@ -214,20 +214,20 @@ class NetplanTests(unittest.TestCase):
             os.path.exists(self.netplan.path(network.PANEL_FILE))
         )  # nothing of the panel's is left
         with self.assertRaises(ValidationError):
-            self.netplan.remove_point("99-binky.yaml", "NotThere")
+            self.netplan.remove_point("99-acorn.yaml", "NotThere")
 
     def test_removing_from_a_foreign_file_keeps_the_file(self):
-        self.netplan.set_point("99-binky.yaml", "Second", {})
-        self.netplan.remove_point("99-binky.yaml", "Second")
-        self.assertTrue(os.path.exists(self.netplan.path("99-binky.yaml")))
-        self.assertEqual([n["ssid"] for n in self.netplan.saved()[0]], ["Binky"])
+        self.netplan.set_point("99-acorn.yaml", "Second", {})
+        self.netplan.remove_point("99-acorn.yaml", "Second")
+        self.assertTrue(os.path.exists(self.netplan.path("99-acorn.yaml")))
+        self.assertEqual([n["ssid"] for n in self.netplan.saved()[0]], ["Acorn"])
 
 
 class WlanSim:
     """Plays netplan and wpa_supplicant for wlan0: `restart` re-reads the netplan files and
     associates to the first saved network that is in `reachable`; `select_network` picks one."""
 
-    def __init__(self, directory, reachable, current="Binky"):
+    def __init__(self, directory, reachable, current="Acorn"):
         self.directory, self.reachable, self.current = directory, set(reachable), current
         self.generates = self.restarts = 0
         self.generate_result = None
@@ -290,9 +290,9 @@ class NetworkCase(unittest.TestCase):
         self.roots = make_root(base)
         self.netplan_dir = os.path.join(base, "netplan")
         write(os.path.join(self.netplan_dir, "50-cloud-init.yaml"), CLOUD_INIT, 0o600)
-        write(os.path.join(self.netplan_dir, "99-binky.yaml"), BINKY, 0o600)
+        write(os.path.join(self.netplan_dir, "99-acorn.yaml"), ACORN, 0o600)
         self.runner = FakeRunner()
-        self.sim = WlanSim(self.netplan_dir, {"Binky", "NewNet", "Cafe"})
+        self.sim = WlanSim(self.netplan_dir, {"Acorn", "NewNet", "Cafe"})
         self.runner.add(lambda argv: True, self.sim)
         self.now = [0.0]
         self.jobs = JobSlot(spawn=inline, wall=lambda: 50.0)
@@ -327,7 +327,7 @@ class ReadingTests(NetworkCase):
             ("ethernet", ["10.73.56.1/30"], "up", True, True),
         )
         self.assertEqual(wlan0["kind"], "wifi")
-        self.assertEqual(wlan0["wifi"]["ssid"], "Binky")
+        self.assertEqual(wlan0["wifi"]["ssid"], "Acorn")
         self.assertEqual(wlan0["networkd"]["setup"], "configured")
         self.assertEqual(halow0["kind"], "halow")
         self.assertNotIn(
@@ -355,8 +355,8 @@ class ReadingTests(NetworkCase):
     def test_state_for_a_request_that_arrived_on_halow(self):
         state = self.network.state("192.168.1.184")
         self.assertEqual(state["via"], "halow0")
-        self.assertEqual(state["wifi"]["supplicant"]["ssid"], "Binky")
-        self.assertEqual([n["ssid"] for n in state["wifi"]["saved"]], ["Binky"])
+        self.assertEqual(state["wifi"]["supplicant"]["ssid"], "Acorn")
+        self.assertEqual([n["ssid"] for n in state["wifi"]["saved"]], ["Acorn"])
         self.assertTrue(state["wifi"]["saved"][0]["current"])
         self.assertEqual(state["read_at"], 123.0)
         self.assertEqual(self.network.state()["via"], "")
@@ -388,7 +388,7 @@ class ReadingTests(NetworkCase):
 class ScanTests(NetworkCase):
     def test_scan(self):
         result = self.network.scan()
-        self.assertEqual(result["results"][0]["ssid"], "Binky")
+        self.assertEqual(result["results"][0]["ssid"], "Acorn")
         self.assertEqual(result["scanned_at"], 123.0)
         self.assertEqual(self.network.wifi()["scan"]["results"], result["results"])
 
@@ -437,7 +437,7 @@ class JoinTests(NetworkCase):
         self.assertEqual(job["message"], "wlan0 is on NewNet.")
         files = self.files()
         self.assertEqual(
-            files["99-binky.yaml"], before["99-binky.yaml"]
+            files["99-acorn.yaml"], before["99-acorn.yaml"]
         )  # foreign files are untouched
         self.assertIn("NewNet", files[network.PANEL_FILE])
         self.assertEqual((self.sim.generates, self.sim.restarts), (1, 1))
@@ -448,10 +448,10 @@ class JoinTests(NetworkCase):
         self.assertNotIn(["netplan", "apply"], [a for a, _ in self.runner.calls])
 
     def test_a_network_defined_in_another_file_is_edited_there(self):
-        self.network.join({"ssid": "Binky", "security": "sae", "passphrase": PSK})
+        self.network.join({"ssid": "Acorn", "security": "sae", "passphrase": PSK})
         self.assertEqual(self.jobs.current()["state"], SUCCEEDED)
         self.assertNotIn(network.PANEL_FILE, self.files())
-        self.assertIn("key-management: sae", self.files()["99-binky.yaml"])
+        self.assertIn("key-management: sae", self.files()["99-acorn.yaml"])
 
     def test_the_other_saved_networks_stay_candidates(self):
         self.network.join({"ssid": "NewNet", "security": "psk", "passphrase": PSK})
@@ -465,7 +465,7 @@ class JoinTests(NetworkCase):
         self.assertEqual(job["state"], ROLLED_BACK)
         self.assertEqual(self.files(), before)  # byte for byte, and the panel's new file is gone
         self.assertIn("did not associate to Unreachable", job["message"])
-        self.assertIn("wlan0 is on Binky", job["message"])
+        self.assertIn("wlan0 is on Acorn", job["message"])
         self.assertEqual(
             self.sim.generates, 2
         )  # applied once for the change, once for the rollback
@@ -530,12 +530,12 @@ class ForgetTests(NetworkCase):
         self.network.forget({"ssid": "Cafe"})
         job = self.jobs.current()
         self.assertEqual(job["state"], SUCCEEDED)
-        self.assertEqual(job["message"], "wlan0 is on Binky.")
+        self.assertEqual(job["message"], "wlan0 is on Acorn.")
         self.assertNotIn(network.PANEL_FILE, self.files())
 
     def test_the_only_saved_network_cannot_be_forgotten(self):
         with self.assertRaises(ValidationError) as raised:
-            self.network.forget({"ssid": "Binky"})
+            self.network.forget({"ssid": "Acorn"})
         self.assertIn("only saved network", str(raised.exception))
 
     def test_an_unknown_network(self):
@@ -548,7 +548,7 @@ class ForgetTests(NetworkCase):
     def test_forgetting_that_leaves_wlan0_without_any_network_is_rolled_back(self):
         self.add_cafe()
         before = self.files()
-        self.sim.reachable = {"Cafe"}  # Binky was in range before; now only Cafe is
+        self.sim.reachable = {"Cafe"}  # Acorn was in range before; now only Cafe is
         self.sim.current = "Cafe"
         self.network.forget({"ssid": "Cafe"})
         job = self.jobs.current()

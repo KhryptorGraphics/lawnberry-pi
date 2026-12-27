@@ -27,6 +27,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..core.secrets_manager import SecretsManager
+from ..core.site import site
 from .thor_stereo_service import (
     DEFAULT_MAX_AGE_MS,
     ThorStereoService,
@@ -36,7 +37,7 @@ from .thor_stereo_service import (
 logger = logging.getLogger(__name__)
 
 CONFIG_FILE = "stereo.yaml"
-#: This mower's measured mount, over the tracked file.
+#: This mower's measured mount, over the tracked file (``scripts/stereo_geometry.py`` writes it).
 LOCAL_FILE = "stereo.local.yaml"
 KEY_ENV = "LAWNBERRY_CONTROLLER_LINK_KEY"
 CONFIG_DIR_ENV = "LAWNBERRY_CONFIG_DIR"
@@ -139,18 +140,21 @@ def _read_tracked(file: Path) -> dict[str, Any]:
     try:
         raw = file.read_text(encoding="utf-8")
     except OSError:
-        logger.info("Thor stereo: %s is absent; using the defaults", file)
+        logger.info("%s stereo: %s is absent; using the defaults", site().gpu_host_name, file)
         return {}
     except UnicodeDecodeError as exc:
-        logger.error("Thor stereo: %s is not UTF-8 (%s); using the defaults", file, exc)
+        gpu = site().gpu_host_name
+        logger.error("%s stereo: %s is not UTF-8 (%s); using the defaults", gpu, file, exc)
         return {}
     try:
         data = yaml.safe_load(raw) or {}
     except yaml.YAMLError as exc:
-        logger.error("Thor stereo: %s is not YAML (%s); using the defaults", file, exc)
+        gpu = site().gpu_host_name
+        logger.error("%s stereo: %s is not YAML (%s); using the defaults", gpu, file, exc)
         return {}
     if not isinstance(data, dict):
-        logger.error("Thor stereo: %s must hold a mapping; using the defaults", file)
+        gpu = site().gpu_host_name
+        logger.error("%s stereo: %s must hold a mapping; using the defaults", gpu, file)
         return {}
     return data
 
@@ -166,21 +170,22 @@ def load_stereo_config(path: str | Path | None = None) -> StereoConfig:
     """
     file = Path(path) if path is not None else stereo_config_path()
     data = _read_tracked(file)
+    gpu = site().gpu_host_name
     try:
         config = StereoConfig.model_validate(
             {"guard": data.get("guard") or {}, "result": data.get("result") or {}}
         )
     except ValidationError as exc:
-        logger.error("Thor stereo: %s is not valid (%s); using the defaults", file, exc)
+        logger.error("%s stereo: %s is not valid (%s); using the defaults", gpu, file, exc)
         config = StereoConfig()
     try:
         mount = StereoMountConfig.model_validate(data.get("mount") or {})
     except ValidationError as exc:
-        logger.error("Thor stereo: the mount block of %s is not valid (%s)", file, exc)
+        logger.error("%s stereo: the mount block of %s is not valid (%s)", gpu, file, exc)
         mount = StereoMountConfig()
     local, problem = read_local_mount(file)
     if problem:
-        logger.error("Thor stereo: %s; the file is ignored", problem)
+        logger.error("%s stereo: %s; the file is ignored", gpu, problem)
     elif local:
         mount = StereoMountConfig.model_validate({**mount.model_dump(), **local})
     config.guard.mount = mount
@@ -196,18 +201,21 @@ def resolve_link_key(secrets_manager: SecretsManager | None = None) -> bytes | N
             manager = secrets_manager or SecretsManager()
             raw = manager.get(KEY_ENV, default=None, purpose="thor_stereo")
         except Exception:  # a secrets file that cannot be read is "no key", not a crash
-            logger.exception("Thor stereo: reading %s from the secrets store failed", KEY_ENV)
+            gpu = site().gpu_host_name
+            logger.exception("%s stereo: reading %s from the secrets store failed", gpu, KEY_ENV)
             raw = None
     if not raw:
         return None
     try:
         key = bytes.fromhex(str(raw).strip())
     except ValueError:
-        logger.error("Thor stereo: %s is not hex; results will be refused", KEY_ENV)
+        gpu = site().gpu_host_name
+        logger.error("%s stereo: %s is not hex; results will be refused", gpu, KEY_ENV)
         return None
     if len(key) != 32:
         logger.error(
-            "Thor stereo: %s decodes to %d bytes, not 32; results will be refused",
+            "%s stereo: %s decodes to %d bytes, not 32; results will be refused",
+            site().gpu_host_name,
             KEY_ENV,
             len(key),
         )
@@ -232,15 +240,18 @@ def start_thor_stereo_for_app(app: Any) -> ThorStereoService:
     set_thor_stereo_service(service)
     app.state.thor_stereo = service
     app.state.stereo_config = config
+    gpu = site().gpu_host_name
     if key is None:
         logger.warning(
-            "Thor stereo: no usable %s, so every result is refused; the vision guard fails open "
+            "%s stereo: no usable %s, so every result is refused; the vision guard fails open "
             "and the ToF obstacle guard remains authoritative",
+            gpu,
             KEY_ENV,
         )
     else:
         logger.info(
-            "Thor stereo: results accepted from %s (max age %d ms); vision guard %s",
+            "%s stereo: results accepted from %s (max age %d ms); vision guard %s",
+            gpu,
             config.result.peer,
             config.result.max_age_ms,
             "on" if config.guard.enabled else "off",

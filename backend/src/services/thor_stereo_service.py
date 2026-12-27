@@ -42,6 +42,7 @@ from pydantic import ValidationError
 
 from yard_perception.rectify import locate
 
+from ..core.site import site
 from ..models.thor_stereo import MAX_BODY_BYTES, ThorStereoResult
 from .controller_peer import sequence_newer
 from .peer_detector_service import monotonic_ms
@@ -186,7 +187,8 @@ class ThorStereoService:
     def _accept(self, result: ThorStereoResult) -> tuple[int, dict[str, Any]]:
         now = self._clock()
         if result.boot_id == 0:
-            return self._reject(409, "boot id 0: the Thor must pick a nonzero id per run")
+            gpu = site().gpu_host_name
+            return self._reject(409, f"boot id 0: the {gpu} must pick a nonzero id per run")
         if result.frame_mono_ms > now:
             # The stamp is this host's own capture time, echoed back: none is ahead of its
             # clock but one from before this host restarted.
@@ -345,13 +347,14 @@ class ThorStereoService:
         else:
             # The Thor's id of a calibration: the first 12 hex digits of the file's SHA-256.
             if hashlib.sha256(raw).hexdigest()[:12] != calibration_id:
-                problem = f"{path} is not the calibration the Thor used ({calibration_id!r})"
+                gpu = site().gpu_host_name
+                problem = f"{path} is not the calibration the {gpu} used ({calibration_id!r})"
             else:
                 try:
                     return _Rectification.read(raw)
                 except Exception as exc:  # not YAML, a matrix missing, no OpenCV
                     problem = f"{path} is not usable: {exc}"
-        logger.warning("Thor depth does not range the Pi's boxes: %s", problem)
+        logger.warning("%s depth does not range the Pi's boxes: %s", site().gpu_host_name, problem)
         return None
 
     def latest(self) -> ThorStereoResult | None:

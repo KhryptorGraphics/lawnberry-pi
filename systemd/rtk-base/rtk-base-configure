@@ -2,6 +2,7 @@
 """Safely configure and verify a Quectel LC29H(BS) RTK base station."""
 
 import argparse
+import glob
 import json
 import math
 import os
@@ -15,11 +16,9 @@ from datetime import UTC, datetime
 
 import serial
 
-DEFAULT_PORT = (
-    "/dev/serial/by-id/"
-    "usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
-    "de1fc8fe5934f111bbaed94dbe0872e1-if00-port0"
-)
+USB_BRIDGE = ("10c4", "ea60")  # Silicon Labs CP210x, the receiver's USB chip (vendor, product)
+SYS_TTY = "/sys/class/tty"
+DEV = "/dev"
 RECEIVER_ENV = "RTK_BASE_RECEIVER"
 RECEIVER_ENV_FILE = "/etc/rtk-base/receiver.env"
 BAUD = 115200
@@ -129,16 +128,75 @@ def _receiver_from_file(path: str) -> str | None:
     return value
 
 
-def default_port() -> str:
+def default_port() -> str | None:
     """The receiver's serial device when --port is not given: RTK_BASE_RECEIVER from the
     environment (rtk-base.service reads it from /etc/rtk-base/receiver.env), else from that
-    file, else the CP2102N bridge of the Orange Pi install."""
+    file. None when neither names one: then it is the one find_receiver() finds."""
     value = os.environ.get(RECEIVER_ENV) or _receiver_from_file(RECEIVER_ENV_FILE)
     if not value:
-        return DEFAULT_PORT
+        return None
     if not os.path.isabs(value):
         raise ValueError(f"{RECEIVER_ENV} must be an absolute device path")
     return value
+
+
+def _usb_ids(device: str) -> tuple[str, str] | None:
+    """(idVendor, idProduct) of the USB device behind a tty's sysfs `device` link."""
+    path = os.path.realpath(device)
+    while path != os.path.dirname(path):
+        try:
+            with open(os.path.join(path, "idVendor"), encoding="ascii") as vendor:
+                with open(os.path.join(path, "idProduct"), encoding="ascii") as product:
+                    return vendor.read().strip(), product.read().strip()
+        except OSError:
+            path = os.path.dirname(path)
+    return None
+
+
+def find_receiver() -> str:
+    """The serial device of the one USB_BRIDGE chip plugged in, by its /dev/serial/by-id name,
+    which carries the chip's serial number (a fixed-position record is bound to it)."""
+    names = {os.path.realpath(p): p for p in glob.glob(os.path.join(DEV, "serial", "by-id", "*"))}
+    found = []
+    for tty in sorted(glob.glob(os.path.join(SYS_TTY, "ttyUSB*"))):
+        if _usb_ids(os.path.join(tty, "device")) == USB_BRIDGE:
+            node = os.path.join(DEV, os.path.basename(tty))
+            found.append(names.get(os.path.realpath(node), node))
+    if len(found) == 1:
+        return found[0]
+    chip = f"CP210x USB bridge (USB {':'.join(USB_BRIDGE)})"
+    setting = f"{RECEIVER_ENV}=<device> in {RECEIVER_ENV_FILE}"
+    if not found:
+        raise ValueError(
+            f"no receiver found: no {chip} is plugged in. Plug the receiver in, or set "
+            f"{setting} (the header UART is /dev/ttyS0)"
+        )
+    raise ValueError(
+        f"{len(found)} CP210x USB bridges are plugged in ({', '.join(found)}): set {setting} "
+        "to the receiver's"
+    )
+
+
+def wait_for_receiver(port: str | None, wait_s: int) -> int:
+    """Print the receiver's device (`port` when a setting names one, else the chip found),
+    waiting up to `wait_s` seconds for it; rtk-base.service's first and last step."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            path = port or find_receiver()
+            if not path.startswith(f"{DEV}/"):
+                print(f"rtk-base-configure: {RECEIVER_ENV} must be a {DEV}/ path", file=sys.stderr)
+                return 1
+            if os.path.exists(path):
+                print(path)
+                return 0
+            reason = f"the receiver's device {path} is not there"
+        except ValueError as exc:
+            reason = str(exc)
+        if time.monotonic() >= deadline:
+            print(f"rtk-base-configure: {reason}", file=sys.stderr)
+            return 1
+        time.sleep(1)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,13 +213,21 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--lock", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--lock-arp", nargs=3, metavar=("X", "Y", "Z"))
     actions.add_argument("--verify-fixed", action="store_true")
+    actions.add_argument(
+        "--find-receiver",
+        type=int,
+        nargs="?",
+        const=0,
+        metavar="WAIT_SECONDS",
+        help="Print the receiver's device, waiting up to WAIT_SECONDS for it (0: now)",
+    )
     parser.add_argument(
         "--port",
         default=port_default,
         help=(
             f"Receiver serial device (default: {RECEIVER_ENV} from the environment or "
-            f"{RECEIVER_ENV_FILE}, else the CP2102N bridge). A fixed-position record is "
-            "bound to the device it was made on."
+            f"{RECEIVER_ENV_FILE}, else the one CP210x USB bridge plugged in). A "
+            "fixed-position record is bound to the device it was made on."
         ),
     )
     parser.add_argument(
@@ -931,7 +997,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--restore-rtcm requires --verify-fixed")
     if args.attest_receiver_cold_cycle and not args.verify_fixed:
         parser.error("--attest-receiver-cold-cycle requires --verify-fixed")
-    if not os.path.isabs(args.port):
+    args.port = args.port or default_port()  # "" is "not given", as an empty setting is
+    if args.port is not None and not os.path.isabs(args.port):
         parser.error("--port must be an absolute device path")
     if args.lock_arp is not None and not (
         args.arp_source and args.arp_source.strip()
@@ -950,6 +1017,15 @@ def main(argv: list[str] | None = None) -> int:
             parse_ecef(args.lock or args.lock_arp)
         except ValueError as exc:
             parser.error(str(exc))
+
+    if args.find_receiver is not None:
+        return wait_for_receiver(args.port, args.find_receiver)
+    if args.port is None:
+        try:
+            args.port = find_receiver()
+        except ValueError as exc:
+            print(f"rtk-base-configure: {exc}", file=sys.stderr)
+            return 1
 
     if args.verify_fixed:
         try:

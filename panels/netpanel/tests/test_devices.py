@@ -34,6 +34,7 @@ class FakeNet:
         self.routes = routes or {"192.168.1.245": "br-ap", "192.168.1.93": "br-ap"}
         self.answers = answers or {}
         self.neighbours = {ALTA_MAC: "192.168.1.93", PI5_MAC: "192.168.1.245"}
+        self.cable = {}                           # MAC -> its second address in the same table
         self.hostnames = {"192.168.1.245": "pi5"}
         self.asked = []
         self.calls = []
@@ -48,7 +49,7 @@ class FakeNet:
             return CommandResult(0, json.dumps([{"dst": address, "dev": self.routes.get(address, "wlan0")}]), "")
         if argv == ["ip", "-j", "-4", "neigh", "show", "dev", "br-ap"]:
             return CommandResult(0, json.dumps([{"dst": ip, "lladdr": mac, "state": ["STALE"]}
-                                                for mac, ip in self.neighbours.items()]), "")
+                                                for mac, ip in (*self.neighbours.items(), *self.cable.items())]), "")
         if argv[0] == "ping":
             return CommandResult(0, self.answers.get(address, PING_OK), "")
         raise AssertionError(argv)
@@ -153,6 +154,16 @@ class ProberTest(unittest.TestCase):
         self.assertEqual(pi5["badge"]["kind"], "ok")
         self.assertEqual(probe.names()["192.168.1.7"], "Raspberry Pi 5")
 
+    def test_a_station_is_measured_at_the_address_the_relay_serves(self):
+        # A controller answers over the radio for its end of the cable to the other controller too.
+        self.net.cable = {ALTA_MAC: "10.73.56.2", PI5_MAC: "10.73.56.1"}
+        probe = self.prober(start=synchronous, relay=lambda: {"uplink": "wlan0", "address": "192.168.1.36/24"})
+        machines = self.machines(probe)
+        self.assertEqual({key: m["halow"]["address"] for key, m in machines.items()},
+                         {"pi5": "192.168.1.245", "alta": "192.168.1.93"})
+        self.assertEqual({m["badge"]["kind"] for m in machines.values()}, {"ok"})
+        self.assertEqual(self.net.asked, ["192.168.1.245"])
+
     def test_a_machine_that_is_not_a_station_here_is_not_called_down(self):
         self.net.neighbours = {ALTA_MAC: "192.168.1.93"}      # the Pi 5 is on the other access point
         pi5 = self.machines(self.prober(start=synchronous))["pi5"]
@@ -172,6 +183,22 @@ class ProberTest(unittest.TestCase):
         pi5 = self.machines(probe)["pi5"]
         self.assertEqual((pi5["halow"]["address"], pi5["halow"]["ok"]), ("192.168.1.245", False))
         self.assertEqual(self.net.asked, ["192.168.1.245"])
+
+    def test_an_alta_with_another_radio_is_found_by_its_host_name(self):
+        self.net.neighbours = {"02:00:00:00:00:77": "192.168.0.93"}       # not the first Alta's MAC
+        self.net.hostnames = {"192.168.0.93": "ubuntu-22"}
+        probe = self.prober(start=synchronous, table=devices.machine_table({"ALTA_ADDRESS": "192.168.0.63"}))
+        probe.results([])                                                 # asks the new station its name
+        self.assertEqual(probe.stations(), {"alta": "192.168.0.93"})
+        self.assertEqual(probe.names(), {"192.168.0.93": "Libre Computer Alta"})
+
+    def test_boards_renamed_with_a_suffix_are_found_and_others_are_not(self):
+        self.net.neighbours = {f"02:00:00:00:00:{n}": f"192.168.0.{n}" for n in (10, 11, 12, 13)}
+        self.net.hostnames = {"192.168.0.10": "pi5-b", "192.168.0.11": "ubuntu-22-b", "192.168.0.12": "pi500",
+                              "192.168.0.13": ""}
+        probe = self.prober(start=synchronous)
+        probe.results([])
+        self.assertEqual(probe.stations(), {"pi5": "192.168.0.10", "alta": "192.168.0.11"})
 
     def test_results_are_cached_and_never_waited_for(self):
         self.net.gate = threading.Event()

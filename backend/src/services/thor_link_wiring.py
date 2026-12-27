@@ -1,7 +1,10 @@
 """Start and stop the Thor link inside the backend (W7). Default OFF; fails closed.
 
 ``config/thor_link.yaml`` (``LAWNBERRY_CONFIG_DIR`` overrides the directory) holds the flag
-and every setting; a missing file means *disabled*. ``start_thor_link`` builds, in order:
+and every setting; a missing file means *disabled*. ``thor_link.local.yaml`` beside it (not in
+git, a deploy keeps it) is laid over it, key by key: the addresses, the fence and the camera
+geometry of this property and this mower. A file of the two that cannot be read or does not
+validate keeps the link off. ``start_thor_link`` builds, in order:
 
 1. the settings (unknown keys are errors: a typo in a safety setting must not be ignored);
 2. the preconditions: ``tractor.enabled``, the tractor safety monitor running (tilt cutoff
@@ -48,7 +51,9 @@ from pydantic import (
     model_validator,
 )
 
+from ..core.config_loader import deep_merge
 from ..core.simulation import is_simulation_mode
+from ..core.site import site
 from ..models.geofence import Geofence, LatLng
 from ..models.thor_link import MAX_UPLINK_HZ, UPLINK_HZ, DetectorStatus, LinkKeyError, Uplink
 from ..nav.fence_limits import FenceLimits
@@ -76,6 +81,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CONFIG_FILE = "thor_link.yaml"
+#: This property's and this mower's settings, over the tracked file.
+LOCAL_FILE = "thor_link.local.yaml"
 
 
 class ThorLinkStartError(RuntimeError):
@@ -251,7 +258,8 @@ def detections_off_reason(settings: DetectionSettings) -> str | None:
     unmeasured = settings.unmeasured()
     if not unmeasured:
         return None
-    return f"camera geometry not measured ({', '.join(unmeasured)} null in {CONFIG_FILE})"
+    names = ", ".join(unmeasured)
+    return f"camera geometry not measured ({names} null); measured values go into {LOCAL_FILE}"
 
 
 class ThorLinkSettings(BaseModel):
@@ -324,21 +332,14 @@ class ThorLinkSettings(BaseModel):
         return list(self.allowed_sources)
 
 
-def load_thor_link_settings(config_dir: str | os.PathLike[str] | None = None) -> ThorLinkSettings:
-    """Read ``thor_link.yaml``; no file means the defaults (disabled).
-
-    Every error says where the file is wrong and why, and quotes nothing the file contains: see
-    the module docstring. The errors are raised outside the ``except`` blocks, so no exception
-    that holds the offending text (a pydantic ``ValidationError``, a PyYAML scanner error) is
-    chained to them, for a traceback or an error reporter to print.
-    """
-    base = Path(config_dir or os.getenv("LAWNBERRY_CONFIG_DIR", "config"))
-    path = base / CONFIG_FILE
+def _read_document(path: Path) -> dict[Any, Any] | None:
+    """The mapping in ``path``; None when there is no such file. Raises ``ThorLinkConfigError``,
+    quoting nothing the file holds."""
     why: str
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
-        return ThorLinkSettings()
+        return None
     except yaml.YAMLError as exc:
         why = _yaml_problem(exc)
     except UnicodeDecodeError:
@@ -346,12 +347,31 @@ def load_thor_link_settings(config_dir: str | os.PathLike[str] | None = None) ->
     except OSError as exc:
         why = f"cannot be read ({exc.strerror or type(exc).__name__})"
     else:
-        try:
-            return ThorLinkSettings.model_validate(raw)
-        except ValidationError as exc:
-            problems = describe_validation_error(exc)
-        raise ThorLinkConfigError(f"invalid {path}: {problems}")
+        if isinstance(raw, dict):
+            return raw
+        raise ThorLinkConfigError(f"invalid {path}: it must hold a mapping")
     raise ThorLinkConfigError(f"cannot read {path}: {why}")
+
+
+def load_thor_link_settings(config_dir: str | os.PathLike[str] | None = None) -> ThorLinkSettings:
+    """The link's settings: ``thor_link.yaml`` with ``thor_link.local.yaml`` over it; no file means
+    the defaults (disabled).
+
+    Every error says where the files are wrong and why, and quotes nothing they contain: see
+    the module docstring. The errors are raised outside the ``except`` blocks, so no exception
+    that holds the offending text (a pydantic ``ValidationError``, a PyYAML scanner error) is
+    chained to them, for a traceback or an error reporter to print.
+    """
+    base = Path(config_dir or os.getenv("LAWNBERRY_CONFIG_DIR", "config"))
+    document, files = _read_document(base / CONFIG_FILE) or {}, str(base / CONFIG_FILE)
+    local = _read_document(base / LOCAL_FILE)
+    if local is not None:
+        document, files = deep_merge(document, local), f"{files} with {base / LOCAL_FILE}"
+    try:
+        return ThorLinkSettings.model_validate(document)
+    except ValidationError as exc:
+        problems = describe_validation_error(exc)
+    raise ThorLinkConfigError(f"invalid {files}: {problems}")
 
 
 def build_fence(fence: FenceSettings) -> GeofenceShape:
@@ -360,8 +380,9 @@ def build_fence(fence: FenceSettings) -> GeofenceShape:
     margin = own if fence.margin_m is None else max(fence.margin_m, own)
     if fence.margin_m is not None and fence.margin_m < own:
         logger.warning(
-            "Thor link: geofence.margin_m %.2f is less than the mower's reach and clearance; "
+            "%s link: geofence.margin_m %.2f is less than the mower's reach and clearance; "
             "%.2f m is used",
+            site().gpu_host_name,
             fence.margin_m,
             own,
         )
@@ -439,12 +460,13 @@ async def start_thor_link(
     on without the link, never with a weaker one.
     """
     cfg = settings if settings is not None else load_thor_link_settings()
+    gpu = site().gpu_host_name
     if not cfg.enabled:
-        logger.info("Thor link is off (%s: enabled is false)", CONFIG_FILE)
+        logger.info("%s link is off (%s: enabled is false)", gpu, CONFIG_FILE)
         return None
     if not tractor.enabled:
         raise ThorLinkStartError(
-            "tractor.enabled is false: the Thor link drives the tractor platform only"
+            f"tractor.enabled is false: the {gpu} link drives the tractor platform only"
         )
     if not safety_monitor_running:
         raise ThorLinkStartError(
@@ -461,9 +483,11 @@ async def start_thor_link(
         )
     fence = build_fence(cfg.geofence) if cfg.geofence is not None else None
     if cfg.bind_host == "0.0.0.0" and not simulated:
-        logger.warning("Thor link binds 0.0.0.0: prefer the Pi's HaLow address (bind_host)")
+        logger.warning("%s link binds 0.0.0.0: prefer the Pi's HaLow address (bind_host)", gpu)
     if cfg.allowed_sources == "any":
-        logger.warning("Thor link source allowlist is off: only the HMAC authenticates datagrams")
+        logger.warning(
+            "%s link source allowlist is off: only the HMAC authenticates datagrams", gpu
+        )
 
     if nav is None:
         from .navigation_service import NavigationService
@@ -483,7 +507,7 @@ async def start_thor_link(
             depth_source=get_thor_stereo_service(),
         )
     else:
-        logger.info("Thor link: no detections on the uplink: %s", detections_off_reason(det))
+        logger.info("%s link: no detections on the uplink: %s", gpu, detections_off_reason(det))
     follower = ThorPlanFollower(
         nav,
         tractor,
@@ -514,13 +538,13 @@ async def start_thor_link(
             geofence=fence,
         )
     except ValueError as exc:  # includes LinkKeyError
-        raise ThorLinkStartError(f"Thor link refused its configuration: {exc}") from exc
+        raise ThorLinkStartError(f"{gpu} link refused its configuration: {exc}") from exc
     follower.bind(link)
     try:
         await link.start()
     except OSError as exc:
         raise ThorLinkStartError(
-            f"cannot bind the Thor link to {cfg.bind_host}:{cfg.bind_port}: {exc}"
+            f"cannot bind the {gpu} link to {cfg.bind_host}:{cfg.bind_port}: {exc}"
         ) from exc
     try:
         await follower.start()
@@ -530,7 +554,8 @@ async def start_thor_link(
         await link.stop()
         raise
     logger.info(
-        "Thor link on: blade %s, speed %d%%, fix %s, fence %s",
+        "%s link on: blade %s, speed %d%%, fix %s, fence %s",
+        gpu,
         "allowed" if cfg.allow_blade else "forbidden",
         cfg.speed_percent,
         "/".join(cfg.require_fix),
@@ -550,7 +575,7 @@ async def stop_thor_link(runtime: ThorLinkRuntime | None) -> None:
         try:
             await stop()
         except Exception:
-            logger.exception("Thor link: stopping the %s failed", name)
+            logger.exception("%s link: stopping the %s failed", site().gpu_host_name, name)
 
 
 _SAME_VERTEX_DEG = 1e-7  # about 1 cm
@@ -657,7 +682,8 @@ async def start_thor_link_for_app(app: Any) -> None:
     except Exception as exc:
         app.state.thor_link_error = str(exc)
         logger.critical(
-            "Thor link NOT started, the mower stays on local control only: %s",
+            "%s link NOT started, the mower stays on local control only: %s",
+            site().gpu_host_name,
             exc,
             exc_info=not isinstance(exc, ThorLinkStartError),
         )
@@ -672,6 +698,7 @@ async def stop_thor_link_for_app(app: Any) -> None:
 
 __all__ = [
     "CONFIG_FILE",
+    "LOCAL_FILE",
     "FenceSettings",
     "ThorLinkConfigError",
     "ThorLinkRuntime",

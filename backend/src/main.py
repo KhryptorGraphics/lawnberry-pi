@@ -55,6 +55,7 @@ from .core.observability import observability
 from .core.off_loop import bulk
 from .core.service_manager import beat, notify
 from .core.simulation import is_simulation_mode
+from .core.site import site
 from .middleware.api_key_auth import register_api_key_auth_middleware
 from .middleware.body_limit import register_body_limit_middleware
 from .middleware.correlation import register_correlation_middleware
@@ -463,9 +464,12 @@ async def lifespan(app: FastAPI):
             if await uploader.initialize():
                 await uploader.start_processing()
             else:
-                _log.error("Thor uploader did not initialize; recorded sessions stay on disk")
+                _log.error(
+                    "%s uploader did not initialize; recorded sessions stay on disk",
+                    site().gpu_host_name,
+                )
         except Exception:
-            _log.exception("Thor uploader start failed")
+            _log.exception("%s uploader start failed", site().gpu_host_name)
     # Peer heartbeat between the two controllers. No socket until
     # config/controllers.yaml and the shared key are set (never in SIM). A lost
     # peer stops the mower (owner ruling R36).
@@ -551,7 +555,7 @@ async def lifespan(app: FastAPI):
 
             await get_thor_uploader().shutdown()  # saves the queue for the next boot
         except Exception:
-            _log.exception("Thor uploader shutdown failed")
+            _log.exception("%s uploader shutdown failed", site().gpu_host_name)
     if getattr(app.state, "obstacle_monitor", None):
         await app.state.obstacle_monitor.stop()
         NavigationService.get_instance().attach_obstacle_guard(None)

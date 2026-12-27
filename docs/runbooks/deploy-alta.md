@@ -1,7 +1,8 @@
 # Deploying a build to the Libre Alta
 
 **What it touches.** `/opt/lawnberry` (the heartbeat agent, the tilt sender, the NPU detector and
-the decoder they share), the panel in `/opt/altapanel`, and the units of these four. The settings in
+the decoder they share), the panel in `/opt/altapanel`, the units of these four, and the HaLow
+watchdog in `/usr/local/sbin`. The settings in
 `/etc/lawnberry` and `/etc/altapanel`, the calibration in `/var/lib/lawnberry-imu` and the models in
 `/opt/lawnberry-npu/models` stay. The Alta has no checkout: it gets the files of a tag.
 
@@ -15,11 +16,34 @@ On a computer with the repository:
 
 ```bash
 T=v3.1.0
-git archive $T controller_agent alta_imu alta_npu yard_perception panels/altapanel systemd |
+git archive $T controller_agent alta_imu alta_npu yard_perception stereo_relay panels/altapanel systemd \
+    config/site.env.example scripts/site_file.sh scripts/install_stereo_relay_alta.sh \
+    hardware/halow/alta-pi ':!hardware/halow/alta-pi/sweep-evidence' |
   ssh ubuntu@192.168.1.63 'rm -rf /tmp/lb-alta && mkdir /tmp/lb-alta && tar -xf - -C /tmp/lb-alta'
 ```
 
 Everything below runs on the Alta.
+
+### The first time
+
+On an Alta that has none of it yet, install each program once instead of steps 2 and 3. Each page
+makes the accounts, folders and settings its program needs:
+
+1. the agent and the link key: [`controller-link-setup.md`](../controller-link-setup.md), "Install on the Alta";
+2. the tilt sender and the Sense HAT's bus: [`imu-on-the-alta.md`](../imu-on-the-alta.md), "Deploying";
+3. the NPU's detector: [`npu-detector.md`](../npu-detector.md), "Install";
+4. the panel:
+
+   ```bash
+   cd /tmp/lb-alta
+   sudo install -d -m 0755 /opt/altapanel
+   sudo cp -r panels/altapanel/altapanel /opt/altapanel/
+   sudo install -m 0644 panels/altapanel/deploy/altapanel.service /etc/systemd/system/
+   (cd /opt/altapanel && sudo python3 -m altapanel passwd --state-dir /etc/altapanel)
+   sudo systemctl daemon-reload && sudo systemctl enable --now altapanel
+   ```
+
+5. the HaLow radio: [`hardware/halow/alta-pi/README.md`](../../hardware/halow/alta-pi/README.md), "On another Alta".
 
 ## 2. Before: keep what runs now, and look for work done by hand
 
@@ -27,7 +51,7 @@ Everything below runs on the Alta.
 units="lawnberry-controller-agent lawnberry-imu lawnberry-npu lawnberry-npu-overlay altapanel"
 B=/root/alta.bak-$(date +%Y%m%d-%H%M).tgz; echo "$B"      # write the name down: "Undo" needs it
 sudo tar -C / --exclude=__pycache__ -czf "$B" opt/lawnberry opt/altapanel \
-  etc/lawnberry $(for u in $units; do echo etc/systemd/system/$u.service; done)
+  etc/lawnberry usr/local/sbin/halow-watchdog $(for u in $units; do echo etc/systemd/system/$u.service; done)
 cd /tmp/lb-alta
 for p in controller_agent alta_imu alta_npu yard_perception; do diff -rq -x __pycache__ /opt/lawnberry/$p $p; done
 diff -rq -x __pycache__ /opt/altapanel/altapanel panels/altapanel/altapanel
@@ -54,6 +78,15 @@ sudo systemctl restart lawnberry-controller-agent lawnberry-imu lawnberry-npu al
 ```
 
 `--check` must print one `OK:` line; anything else says what to repair before the restart.
+
+**The HaLow watchdog** changes rarely. An older one has the first property's access points built in; this
+one takes them from the site file:
+
+```bash
+cmp /tmp/lb-alta/hardware/halow/alta-pi/halow-watchdog /usr/local/sbin/halow-watchdog ||
+  { sudo install -m 0755 /tmp/lb-alta/hardware/halow/alta-pi/halow-watchdog /usr/local/sbin/ &&
+    sudo systemctl restart halow-watchdog; }
+```
 
 **The cut line** is off while `cutline_model` in `/etc/lawnberry/npu.json` is `""` or missing. To
 switch it on, put `cutline.tflite` and `cutline.json` into `/opt/lawnberry-npu/models/`
@@ -99,7 +132,7 @@ sudo tar -tzf "$B" >/dev/null &&
     /opt/lawnberry/yard_perception &&
   sudo tar -C / -xzf "$B"
 sudo systemctl daemon-reload
-sudo systemctl restart lawnberry-controller-agent lawnberry-imu lawnberry-npu altapanel
+sudo systemctl restart lawnberry-controller-agent lawnberry-imu lawnberry-npu altapanel halow-watchdog
 ```
 
 Then re-arm both sides as in step 4.

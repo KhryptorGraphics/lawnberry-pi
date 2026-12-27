@@ -5,18 +5,19 @@ Pings run in a background thread and are cached; a page load never waits
 for them. Every probe is bound to an interface with `ping -I <ifname>`:
 
 * HaLow probes to halow0. An address-bound ping would follow the
-  `from 192.168.1.93 lookup 915` rule, which falls back to the main table
+  `from <lease> lookup 915` rule, which falls back to the main table
   (Wi-Fi) once halow0 loses its route.
-* LAN probes to the house Wi-Fi dongle. eth0 is the Pi 5 controller link
-  (10.73.56.0/30) and never carries management traffic. halow0 also has a
-  route to 192.168.1.0/24, so an unbound ping would leave through HaLow
-  while the LAN link is down.
+* LAN probes to the interface on the house network (the house Wi-Fi). eth0 is
+  the Pi 5 controller link (10.73.56.0/30) and never carries management
+  traffic. halow0 also has a route to the house network, so an unbound ping
+  would leave through HaLow while the LAN link is down.
 
 Either way the card would show a link healthy while it is down.
 
-The Pi 5's HaLow address is a DHCP lease that changes, so the card asks the Pi
-for it over the controller cable each time. A Pi that does not tell is shown as
-"not known", never as down.
+The addresses and the access point's name are this property's (the site file).
+HaLow leases change, so none is stored: this Alta's own is what halow0 holds
+now, and the Pi 5 is asked for its own over the controller cable each time. A
+Pi that does not tell is shown as "not known", never as down.
 """
 
 from __future__ import annotations
@@ -28,53 +29,30 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+
+from .sitefile import access_point, address, read_site
 
 HALOW_INTERFACE = "halow0"
-LAN_INTERFACES = ("wlx3c330000831e",)                # the house LAN; eth0 is the Pi 5 controller link
+CABLE_PORT = "eth0"                                           # the Pi 5 controller link
+CABLE_NETWORK = ipaddress.ip_network("10.73.56.0/30")
 CACHE_S = 15
 
-#: The built-in table (docs/halow-topology.md). An operator corrects an address in DEVICES_FILE
-#: rather than here. A machine with `ask` has no HaLow address: it is asked for it at that address.
-MACHINES = (
-    {"name": "pizero", "label": "Pi Zero 2 W", "role": "RTK base station and HaLow access point",
-     "lan": "192.168.1.16", "halow": "192.168.1.16", "panel": "http://192.168.1.16:1337/"},
-    {"name": "pi5", "label": "Raspberry Pi 5", "role": "Rover: GNSS, LawnBerry",
-     "lan": "192.168.1.60", "ask": "10.73.56.1", "panel": "http://192.168.1.60:1337/"},
-    {"name": "ubuntu-22", "label": "Libre Computer Alta", "role": "Mower second computer: HaLow client, Sense HAT IMU",
-     "lan": "192.168.1.63", "halow": "192.168.1.93", "panel": "http://192.168.1.63:1337/",
-     "self": True},
-)
-
-#: Optional per-installation address overrides: ``{"pizero": {"lan": "...", "halow": "..."}}``.
-DEVICES_FILE = "/etc/altapanel/devices.json"
-
-#: The only keys a file may override. A label or a role is this module's business.
-_OVERRIDABLE = ("lan", "halow")
+#: Property A's access point for this Alta (docs/halow-topology.md): name and address.
+ALTA_ACCESS_POINT = ("Pi Zero 2 W", "192.168.1.16")
 
 
-def load_machines(path: str = DEVICES_FILE) -> tuple[dict, ...]:
-    """The machine table with the addresses in ``path`` applied over the built-ins.
-
-    Only an address the table has can be corrected: the Pi 5's HaLow lease is asked for, and an
-    old one in a file must not replace the answer. Unknown machine names are ignored (a typo
-    must not invent a card), non-string values are ignored, and any read or parse problem
-    falls back to the built-in table: a bad file must not empty the card.
-    """
-    try:
-        overrides = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return MACHINES
-    if not isinstance(overrides, dict):
-        return MACHINES
-    machines = []
-    for machine in MACHINES:
-        override = overrides.get(machine["name"])
-        if isinstance(override, dict):
-            machine = {**machine, **{key: override[key] for key in _OVERRIDABLE
-                                     if key in machine and isinstance(override.get(key), str)}}
-        machines.append(machine)
-    return tuple(machines)
+def machine_table(site: dict[str, str]) -> tuple[dict, ...]:
+    """The three cards at this property's addresses (property A's without a site file). A machine
+    with `ask` has no address on HaLow in the table: it is asked for it at that address."""
+    ap = access_point(site, "ALTA_ACCESS_POINT", ALTA_ACCESS_POINT)
+    return (
+        {"name": "pizero" if ap == ALTA_ACCESS_POINT else "access-point", "label": ap[0],
+         "role": "RTK base station and HaLow access point", "lan": ap[1], "halow": ap[1]},
+        {"name": "pi5", "label": "Raspberry Pi 5", "role": "Rover: GNSS, LawnBerry",
+         "lan": address(site, "PI_ADDRESS", "192.168.1.60"), "ask": "10.73.56.1"},
+        {"name": "ubuntu-22", "label": "Libre Computer Alta", "role": "Mower second computer: HaLow client, Sense HAT IMU",
+         "lan": address(site, "ALTA_ADDRESS", "192.168.1.63"), "halow": "", "self": True},    # halow: see _located
+    )
 
 
 def reported_halow_addresses(host: str, port: int = 8081) -> list[str]:
@@ -131,20 +109,33 @@ def halow_down_reason(interfaces: list[dict]) -> str:
     return ""
 
 
-def lan_interface(interfaces: list[dict]) -> str:
-    """The LAN link to bind LAN probes to: the house Wi-Fi dongle; "" if it is not usable."""
-    by_name = {i["name"]: i for i in interfaces}
-    return next((name for name in LAN_INTERFACES if name in by_name and _usable(by_name[name])), "")
+def lan_interface(interfaces: list[dict], house: list[str]) -> str:
+    """The LAN link to bind LAN probes to: up, with an address on the house network (the one that
+    holds an address in `house`), and neither halow0 nor the controller cable; "" if none is."""
+    wanted = [ipaddress.ip_address(a) for a in house if _ipv4(a)]
+    found = []
+    for item in interfaces:
+        if item["name"] in (HALOW_INTERFACE, CABLE_PORT) or not _usable(item):
+            continue
+        held = [ipaddress.ip_interface(a) for a in item["ipv4"]]
+        if any(h.ip in CABLE_NETWORK for h in held):
+            continue
+        if any(a in h.network for h in held for a in wanted):
+            found.append(item)
+    # The house link is the Wi-Fi: a wired adapter only when no Wi-Fi is on that network.
+    return min(found, key=lambda i: (i.get("kind") != "wifi", i["name"]))["name"] if found else ""
 
 
 class Devices:
     def __init__(self, runner, network, *, clock=time.monotonic, wall=time.time,
-                 devices_file=DEVICES_FILE, ask=reported_halow_addresses):
+                 site=None, ask=reported_halow_addresses):
         self._run = runner
         self._network = network
         # Read once: the card pings what it was given, and a file edited mid-flight is picked
-        # up on the next start rather than half-way through a measurement.
-        self._machines = load_machines(devices_file)
+        # up on the next start rather than half-way through a measurement. The panel link is
+        # the LAN address in use.
+        self._machines = tuple({**m, "panel": f"http://{m['lan']}:1337/"}
+                               for m in machine_table(read_site() if site is None else site))
         self._ask = ask
         self._clock = clock
         self._wall = wall
@@ -158,10 +149,13 @@ class Devices:
         return {**parse_ping(self._run(argv, timeout=6)), "interface": interface}
 
     def _located(self, machine: dict, interfaces: list[dict]) -> dict:
-        """The machine with its HaLow address: the table's, or the one it reports on halow0's network."""
+        """The machine with its HaLow address: the table's, what this Alta's halow0 holds now, or
+        the one the machine reports on halow0's network."""
+        own = next((i["ipv4"][0] for i in interfaces if i["name"] == HALOW_INTERFACE and i["ipv4"]), None)
+        if machine.get("self"):
+            return {**machine, "halow": own.split("/")[0] if own else ""}
         if "ask" not in machine:
             return dict(machine)
-        own = next((i["ipv4"][0] for i in interfaces if i["name"] == HALOW_INTERFACE and i["ipv4"]), None)
         near = [a for a in (self._ask(machine["ask"]) if own else [])
                 if ipaddress.ip_address(a) in ipaddress.ip_interface(own).network]
         return {**machine, "halow": near[0] if near else ""}
@@ -171,7 +165,7 @@ class Devices:
         interfaces = self._network.interfaces(details=False)
         located = [self._located(machine, interfaces) for machine in self._machines]
         halow_down = halow_down_reason(interfaces)
-        lan = lan_interface(interfaces)
+        lan = lan_interface(interfaces, [m["lan"] for m in located])
         lan_down = "" if lan else "no LAN interface up"
         jobs = {}
         with ThreadPoolExecutor(max_workers=4) as pool:

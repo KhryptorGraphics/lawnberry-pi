@@ -10,9 +10,14 @@ const AP_JOB_POLL_MS = 1500;
 const CONFIRM_DELAY_MS = 3000;   // let a change settle before proving the panel is still reachable
 const CONFIRM_RETRY_MS = 1500;
 const DEFAULT_WINDOW_S = 90;
-const TABS = ["overview", "wifi", "interfaces", "ap", "rtk", "services"];
 
 const $ = (id) => document.getElementById(id);
+const NETWORK_ONLY = document.body.hasAttribute("data-network-only");   // a board without an RTK base
+if (NETWORK_ONLY) {
+  $("tabs").querySelector('[data-tab="rtk"]').remove();
+  $("tab-rtk").remove();
+}
+const TABS = Array.from($("tabs").children, (button) => button.dataset.tab);
 const state = { status: null, saved: [], ap: null, rtk: null, overview: null, halow: null, services: null };
 let view = null;                 // null (undecided) | "login" | "app"
 let currentTab = "overview";
@@ -172,7 +177,7 @@ function showLogin(message) {
     state.overview = null;
     state.halow = null;
     state.services = null;
-    resetRtk();
+    if (!NETWORK_ONLY) resetRtk();
     for (const id of ["devices", "routes", "wifi", "wifi-other-list", "interfaces", "radios", "relay", "toasts",
       "glance", "machines", "halow-cards", "halow-stations", "services"]) {
       $(id).replaceChildren();
@@ -637,7 +642,7 @@ function renderGlance() {
     x.relay.kind !== "ok" ? h("p", { class: "reason " + x.relay.kind, text: `Relay: ${x.relay.reason}` }) : null,
     h("p", { class: "help" }, tabLink("ap", "Radio metrics, stations and events →"))];
   });
-  fillSlot(slotCard(glance, "rtk", "Base station"), o.rtk, () => {
+  if (!NETWORK_ONLY) fillSlot(slotCard(glance, "rtk", "Base station"), o.rtk, () => {
     const x = o.rtk;
     const surveying = x.stage === "surveying" && x.survey_percent !== null;
     const sh = x.stream_health || {};
@@ -954,7 +959,7 @@ function createInterfaceCard() {
     h("option", { value: "manual", text: "Static" }),
     s.otherMethod);
   s.method.addEventListener("change", () => { s.staticBox.hidden = s.method.value !== "manual"; });
-  s.address = h("input", { type: "text", id: ids.address, inputmode: "decimal", placeholder: "192.168.1.50", autocomplete: "off" });
+  s.address = h("input", { type: "text", id: ids.address, inputmode: "decimal", placeholder: "IPv4 address", autocomplete: "off" });
   s.prefix = h("input", { type: "number", class: "narrow", min: 1, max: 32, step: 1, "aria-label": "Prefix length" });
   s.gateway = h("input", { type: "text", id: ids.gateway, inputmode: "decimal", placeholder: "none", autocomplete: "off" });
   s.dns = h("input", { type: "text", id: ids.dns, placeholder: "none", autocomplete: "off" });

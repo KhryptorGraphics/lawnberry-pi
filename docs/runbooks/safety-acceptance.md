@@ -68,10 +68,10 @@ measurement unchanged; being blocked never waives it.
    ([`direct-link.md`](direct-link.md)) and the IMU stream ([`imu-stream.md`](imu-stream.md)).
    `curl -s http://127.0.0.1:8081/health` answers 200.
 3. Save the config in force, on the Pi in `/apps/lawnberry-pi`: `mkdir -p ~/acceptance-config &&
-   cp config/tractor.yaml config/tractor.local.yaml config/limits.yaml ~/acceptance-config/` (the
-   second is the lever calibration; `/tmp` is emptied at every boot, and sections 1 and 12 reboot
-   the Pi). Record `git -C /apps/lawnberry-pi diff -- config/` (what differs from the tag is part
-   of the result).
+   cp config/tractor.yaml config/limits.yaml config/*.local.yaml ~/acceptance-config/` (the local
+   files hold this mower's measurements, the lever calibration among them; `/tmp` is emptied at
+   every boot, and sections 1 and 12 reboot the Pi). Record `git -C /apps/lawnberry-pi diff --
+   config/` (what differs from the tag is part of the result).
 4. The relay pins and the software I2C bus are assigned and the servo board answers on its bus
    ([`docs/tractor-platform.md`](../tractor-platform.md), open decisions 5, 17 and 18). While
    `GET /api/v2/tractor/state` lists a `servo_bus` interlock as unmet, authorise and every lever

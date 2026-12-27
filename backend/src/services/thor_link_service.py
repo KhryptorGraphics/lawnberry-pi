@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING
 
 from ..core.secrets_manager import SecretsManager
 from ..core.simulation import is_simulation_mode
+from ..core.site import site
 from ..models.geofence import LatLng
 from ..models.thor_link import (
     MAX_COUNTER,
@@ -157,7 +158,8 @@ def resolve_link_key(secrets_manager: SecretsManager | None = None) -> bytes:
         )
         return SIM_LINK_KEY
     raise LinkKeyError(
-        f"{KEY_SECRET_NAME} is not configured: refusing to run the Thor link unauthenticated "
+        f"{KEY_SECRET_NAME} is not configured: refusing to run the {site().gpu_host_name} link "
+        "unauthenticated "
         "(generate a key with `openssl rand -hex 32` and store it in the environment or "
         "config/secrets.json)"
     )
@@ -377,15 +379,20 @@ class ThorLinkService:
         )
         self._stop_evt.clear()
         self._task = asyncio.create_task(self._run())
+        gpu = site().gpu_host_name
         logger.info(
-            "Thor link up: listening %s:%d, Thor %s:%d, HMAC-SHA256 on, sources=%s, geofence=%s",
+            "%s link up: listening %s:%d, %s %s:%d, HMAC-SHA256 on, sources=%s, geofence=%s",
+            gpu,
             *self._bind_addr,
+            gpu,
             *self._thor_addr,
             [str(n) for n in self._allowed_sources] or "any",
             "on" if self._geofence is not None else "off",
         )
         if self._geofence is None and not is_simulation_mode():
-            logger.warning("Thor link: no geofence configured, plan waypoints are not bounded here")
+            logger.warning(
+                "%s link: no geofence configured, plan waypoints are not bounded here", gpu
+            )
 
     async def stop(self) -> None:
         self._stop_evt.set()
@@ -405,7 +412,11 @@ class ThorLinkService:
             self.rejected += 1
             self.rejects["internal"] += 1
             self._log_limited(
-                "rx_internal", logging.ERROR, "Thor link: datagram handler failed", exc_info=True
+                "rx_internal",
+                logging.ERROR,
+                "%s link: datagram handler failed",
+                site().gpu_host_name,
+                exc_info=True,
             )
 
     def _receive(self, data: bytes, addr: tuple) -> None:
@@ -537,7 +548,11 @@ class ThorLinkService:
             )
         except Exception:
             self._log_limited(
-                "geofence", logging.ERROR, "Thor link: geofence check failed", exc_info=True
+                "geofence",
+                logging.ERROR,
+                "%s link: geofence check failed",
+                site().gpu_host_name,
+                exc_info=True,
             )
             return False  # cannot prove it is inside: reject
 
@@ -547,7 +562,8 @@ class ThorLinkService:
         self._log_limited(
             f"reject:{reason}",
             logging.WARNING,
-            "Thor link: dropped downlink from %s (%s)",
+            "%s link: dropped downlink from %s (%s)",
+            site().gpu_host_name,
             addr[:2],
             reason,
         )
@@ -598,14 +614,22 @@ class ThorLinkService:
             self.hold_error = f"hold evaluation failed: {exc!r}"
             self.hold_failures += 1
             self._log_limited(
-                "evaluate", logging.ERROR, "Thor link: safe-hold evaluation failed", exc_info=True
+                "evaluate",
+                logging.ERROR,
+                "%s link: safe-hold evaluation failed",
+                site().gpu_host_name,
+                exc_info=True,
             )
         try:
             self._send_uplink()
         except Exception:
             self.uplink_errors += 1
             self._log_limited(
-                "uplink", logging.ERROR, "Thor link: uplink send failed", exc_info=True
+                "uplink",
+                logging.ERROR,
+                "%s link: uplink send failed",
+                site().gpu_host_name,
+                exc_info=True,
             )
 
     async def _evaluate_hold(self) -> None:
@@ -613,7 +637,8 @@ class ThorLinkService:
         if reason is not None:
             self.hold_reason = reason
             if not self.safe_hold:
-                logger.warning("Thor link: entering safe hold (%s)", reason.value)
+                gpu = site().gpu_host_name
+                logger.warning("%s link: entering safe hold (%s)", gpu, reason.value)
                 self.plan = None  # a stale plan must not outlive the link that vouched for it
                 self.safe_hold = True
                 await self._hold_outputs()
@@ -630,7 +655,7 @@ class ThorLinkService:
             self.hold_reason = HoldReason.NEUTRAL_UNCONFIRMED
             if not await self._hold_outputs():
                 return
-        logger.info("Thor link: fresh plan received, leaving safe hold")
+        logger.info("%s link: fresh plan received, leaving safe hold", site().gpu_host_name)
         self.safe_hold = False
         self.hold_reason = None
 
@@ -672,14 +697,19 @@ class ThorLinkService:
         except Exception as exc:
             errors.append(f"failed: {exc!r}")
             self._log_limited(
-                "hold_raised", logging.ERROR, "Thor link: safe hold failed", exc_info=True
+                "hold_raised",
+                logging.ERROR,
+                "%s link: safe hold failed",
+                site().gpu_host_name,
+                exc_info=True,
             )
         if not errors and self._live():
             errors.append("tractor state still shows an output live")
         if not errors:
             if self.hold_fault:
                 logger.warning(
-                    "Thor link: safe hold confirmed after %d failed attempt(s)",
+                    "%s link: safe hold confirmed after %d failed attempt(s)",
+                    site().gpu_host_name,
                     self.hold_failures,
                 )
             self.hold_fault = False
@@ -691,7 +721,8 @@ class ThorLinkService:
         self._log_limited(
             "neutral_fault",
             logging.ERROR,
-            "Thor link: SAFE HOLD NOT CONFIRMED (%s), attempt %d",
+            "%s link: SAFE HOLD NOT CONFIRMED (%s), attempt %d",
+            site().gpu_host_name,
             self.hold_error,
             self.hold_failures,
         )
@@ -728,7 +759,8 @@ class ThorLinkService:
             self._log_limited(
                 "builder",
                 logging.ERROR,
-                "Thor link: uplink state unusable, sending a bare heartbeat",
+                "%s link: uplink state unusable, sending a bare heartbeat",
+                site().gpu_host_name,
                 exc_info=True,
             )
             return Uplink(seq=0, t_ms=0).model_copy(update=own)
@@ -739,8 +771,9 @@ class ThorLinkService:
             self._log_limited(
                 "degraded",
                 logging.WARNING,
-                "Thor link: uplink thinned to fit one datagram (class names clipped, "
+                "%s link: uplink thinned to fit one datagram (class names clipped, "
                 "%d detection(s) dropped)",
+                site().gpu_host_name,
                 dropped,
             )
         return fitted

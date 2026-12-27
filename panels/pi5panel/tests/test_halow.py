@@ -251,6 +251,7 @@ class StateTests(HalowCase):
         self.assertTrue(state["present"])
         self.assertEqual(state["station"]["state"], "COMPLETED")
         self.assertEqual(state["station"]["ssid"], "orangepi4pro-halow0")
+        self.assertEqual(state["access_point"], "orangepi4pro-halow0")  # no site file: the SSID
         self.assertEqual(state["ipv4"], ["192.168.1.184/24"])
         self.assertTrue(state["driver_loaded"])
         self.assertEqual(state["mac"], "02:00:00:00:00:03")

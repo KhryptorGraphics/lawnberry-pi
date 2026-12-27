@@ -30,8 +30,8 @@ WPA = (
     '    sae_password="' + "-".join(("test", "sae", "phrase", "1")) + '"\n    ieee80211w=2\n}\n'
 )
 CLOUD_INIT = "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n"
-BINKY = (
-    "network:\n  version: 2\n  wifis:\n    wlan0:\n      access-points:\n        Binky:\n"
+ACORN = (
+    "network:\n  version: 2\n  wifis:\n    wlan0:\n      access-points:\n        Acorn:\n"
     f"          auth:\n            key-management: psk\n            password: {PSK}\n"
 )
 ENV = (
@@ -52,7 +52,7 @@ class Fakes:
         self.backend = FakeBackend()
         self.netplan = os.path.join(base, "netplan")
         write(os.path.join(self.netplan, "50-cloud-init.yaml"), CLOUD_INIT, 0o600)
-        write(os.path.join(self.netplan, "99-binky.yaml"), BINKY, 0o600)
+        write(os.path.join(self.netplan, "99-acorn.yaml"), ACORN, 0o600)
         self.wpa = os.path.join(base, "etc", "wpa_supplicant-halow0.conf")
         write(self.wpa, WPA, 0o600)
         self.env_file = os.path.join(base, "etc", "rtk-ntrip")
@@ -60,6 +60,8 @@ class Fakes:
         self.state_dir = os.path.join(base, "state")
         self.nmea = NmeaServer(quality=nmea_quality, age=1.0, period=0.25)
         self.wall = time.time
+        self.halow_args: dict = {}  # what a property's site file adds, as __main__ passes it
+        self.rtk_args: dict = {}
 
     def components(self) -> dict:
         backend = Backend("http://backend.test", fetch=self.backend, fetch_raw=self.backend.raw)
@@ -88,6 +90,7 @@ class Fakes:
                 legacy_settings=os.path.join(self.base, "none.json"),
                 client_dir=os.path.join(self.base, "run"),
                 expected_from_backend=expected_ap_from(backend),
+                **self.halow_args,
             ),
             "link": AltaLink(self.runner, backend, sys_root=self.roots["sys"]),
             "rtk": Rtk(
@@ -97,6 +100,7 @@ class Fakes:
                 env_file=self.env_file,
                 bridge=self.nmea.address,
                 legacy_sources=os.path.join(self.base, "none-sources.json"),
+                **self.rtk_args,
             ),
             "sensors": Sensors(backend),
             "stereo": Stereo(backend),

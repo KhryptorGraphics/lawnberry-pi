@@ -7,9 +7,12 @@ Nothing here touches the real network.
 from __future__ import annotations
 
 import json
+import os
 import threading
 
 from netpanel.runner import CommandResult
+
+os.environ["LAWNBERRY_SITE_FILE"] = os.devnull    # never the site file of the machine the tests run on
 
 WIRED_UUID = "11111111-1111-4111-8111-111111111111"
 HOME_UUID = "22222222-2222-4222-8222-222222222222"
@@ -336,3 +339,6 @@ class FakeApBackend:
         if self.broken:
             raise RuntimeError("relay exploded")
         return {"active": True, "uplink": "wlan0", "detail": "Forwarding LAN clients through wlan0"}
+
+    def relay_settings(self) -> dict:
+        return {"server": ""}

@@ -53,6 +53,8 @@ export interface ObstacleHold {
   sensors: string[]
   /** When this hold began (ISO 8601). */
   since: string
+  /** What the dashboard calls the GPU machine, for run `thor_plan`. */
+  gpu_host_name?: string
 }
 
 /** GET /navigation/status. `mode` is `return_home` while the mower drives to Home. */

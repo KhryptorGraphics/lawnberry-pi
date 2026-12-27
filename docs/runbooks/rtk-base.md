@@ -2,7 +2,8 @@
 
 **What it is.** The base is a Quectel LC29H(BS) on the CP2102N USB bridge of the Pi Zero 2 W
 (`192.168.1.16`, `/dev/ttyUSB0`), which replaced the Orange Pi 4 Pro (`192.168.1.61`) on 2026-12-09.
-Its header UART would work too (see "On the Pi Zero" below); the setting `RTK_BASE_RECEIVER` says which.
+Its header UART would work too (see "On the Pi Zero" below); the setting `RTK_BASE_RECEIVER` says which,
+and left empty the base finds the receiver's USB bridge itself.
 `rtk-base.service` republishes the receiver's raw RTCM3 on TCP 5017. The rover
 is the Pi 5 (`192.168.1.60`): its `rtk-corrections.service` takes corrections from the NTRIP caster
 (today RTK2go `WardFontaine`) or, when `RTK_BASE_ADDR` is set, from that stream (owner ruling R30).
@@ -17,8 +18,8 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 
 | What | Where |
 |---|---|
-| Unit, tool, udev rule (Pi Zero) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when the receiver's USB bridge appears, and only when `receiver.env` names a `/dev/serial/by-id/` path (or is absent); with the receiver on `/dev/ttyS0` it does nothing. |
-| The receiver's serial device | `/etc/rtk-base/receiver.env`: `RTK_BASE_RECEIVER=<absolute device path>` and `RTK_BASE_UART_HOLD_GPIO=<n>` (empty by default; see "On the Pi Zero"). `rtk-base.service` reads it (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input) and `rtk-base-configure` uses it as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer writes it once, with the CP2102N by-id path of the Orange Pi, and never replaces it; edit it for another device (`/dev/ttyS0` for the Zero's header UART). A fixed-position record is bound to the device it was made on, so changing the setting makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
+| Unit, tool, udev rule (Pi Zero) | `/etc/systemd/system/rtk-base.service`, `/usr/local/sbin/rtk-base-configure`, `/etc/udev/rules.d/99-lawnberry-rtk-usb.rules`, from `systemd/rtk-base/`. The udev rule also starts the base when a CP210x USB bridge (10c4:ea60) appears, and only when `receiver.env` leaves the receiver empty (or is absent) or names a `/dev/serial/by-id/` path; with the receiver on `/dev/ttyS0` it does nothing. |
+| The receiver's serial device | `/etc/rtk-base/receiver.env`: `RTK_BASE_RECEIVER=<absolute device path, or empty>` and `RTK_BASE_UART_HOLD_GPIO=<n>` (empty by default; see "On the Pi Zero"). Empty, which is what the installer writes, means the one CP210x USB bridge plugged in, by its `/dev/serial/by-id/` name (which carries the bridge's serial number); with none or several the tool says so and the base does not start. `rtk-base-configure` resolves it for every step of `rtk-base.service` (the wait for the device, both `--verify-fixed` pre-starts and the `str2str` input; `--find-receiver` prints it) and as its `--port` default, so netpanel's calls without `--port` reach the same device. The installer never replaces the file, so an earlier `by-id` line keeps working; edit it for another device (`/dev/ttyS0` for the Zero's header UART). A fixed-position record is bound to the device it was made on, so changing the receiver makes the existing record refuse (`does not match selected serial path`): survey and lock again on the new device. |
 | What the base publishes | `/etc/rtk-base/str2str.env` and `/etc/rtk-base/lan.nft`. On the Pi Zero netpanel writes both from `/etc/rtk-base/stream.json` (its RTK base tab, which can also publish an NTRIP caster). The copies in the repository are the defaults for a base without netpanel; the installer never replaces a file that exists. |
 | Position records | `/var/lib/rtk-base/`: `survey-started.json`, `survey-status.json`, `accepted-position.json`, `fixed-verified`, `receiver-state.json`, `last-operation.json` |
 | Rover (Pi 5) | `/etc/systemd/system/rtk-corrections.service` and `/etc/default/rtk-ntrip` (`0600`), from `systemd/rtk-rover/` |
@@ -26,7 +27,8 @@ on this page prints counts, times and yes/no only; keep it that way when you cop
 Install or refresh the files from a copy of the deployed tag (the installer needs only `systemd/`;
 the acceptance validator of S5 is the one script that comes along).
 Read the dry run first; `--role rtk-base` enables nothing, `--role rtk-rover` enables the two rover
-units and keeps an existing `/etc/default/rtk-ntrip`:
+units and keeps an existing `/etc/default/rtk-ntrip`. Both name the packages that are missing
+(`str2str` is in `rtklib`):
 
 ```bash
 git archive <tag> systemd scripts/validate_rtcm_capture.py \
@@ -35,11 +37,12 @@ cd ~/lawnberry-systemd && sudo bash systemd/install_services.sh --role rtk-base 
 # then, on the Pi Zero, the same without --dry-run
 ```
 
-Everything below uses the receiver's port, read from the one setting (without `--port` the tool
-reads the same file, so `"$PORT"` and the default are the same device):
+Everything below uses the receiver's port, resolved as the base resolves it: the setting, else the
+one USB bridge (without `--port` the tool does the same, so `"$PORT"` and the default are the same
+device):
 
 ```bash
-PORT=$(sudo sed -n 's/^RTK_BASE_RECEIVER=//p' /etc/rtk-base/receiver.env)
+PORT=$(sudo rtk-base-configure --find-receiver)
 echo "$PORT"
 ```
 
@@ -70,8 +73,8 @@ gpio=25=op,dh
 The line takes effect **at the next boot**; the installer never drives the pin. To drop the hold,
 empty the setting and delete the block by hand. `rtk-base.service` only checks: with the setting
 present its first pre-start fails, with a message, unless `pinctrl get 25` reads output-high
-(`25: op -- -- | hi`). The default (the setting empty, the CP2102N receiver of the Orange Pi)
-writes nothing. A HaLow installer that also sets `gpio=25=op,dh` is harmless (a duplicate line) but
+(`25: op -- -- | hi`). The default (both settings empty, the receiver on USB) writes nothing.
+A HaLow installer that also sets `gpio=25=op,dh` is harmless (a duplicate line) but
 is not the owner: the base must not depend on it.
 
 ## Where are we? (read-only, on the Pi Zero)
@@ -364,7 +367,8 @@ unplugged until then, and the position locked on 2026-12-08 must not be used any
 | `candidate promotion requires --attest-receiver-cold-cycle ...` | a locked position is waiting for S3 and S4's flag |
 | `cold boot has not occurred since the position was locked` | the Pi Zero has not rebooted since the lock: do S3 |
 | `no fixed-position record or accepted candidate` | nothing locked (a new survey deletes both): S1 to S3 |
-| `fixed-position record does not match selected serial path` | the wrong `--port`, or `RTK_BASE_RECEIVER` no longer names the device the position was locked on |
+| `fixed-position record does not match selected serial path` | the wrong `--port`, or the receiver (`RTK_BASE_RECEIVER`, else the one found) is no longer the device the position was locked on |
+| `no receiver found: ...`, `2 CP210x USB bridges are plugged in ...` | with `RTK_BASE_RECEIVER` empty the tool wants exactly one CP210x bridge: plug the receiver in, or name its device in `receiver.env` |
 | `GPIO25 is not output-high ...` (first pre-start), `no checksummed LC29HBS firmware response` on the header UART, or 9600 baud NMEA there | the carrier's L76K GPS is not held in reset and is talking on the receiver's pins: check `pinctrl get 25` reads output-high (`op -- -- | hi`), that `/boot/firmware/config.txt` holds the `lawnberry rtk base` block, and reboot after adding it. The base fails its start check and serves nothing until the receiver answers |
 | `receiver ECEF does not match fixed-position record`, `receiver is not in a plausible fixed-position mode` | the receiver lost its saved position: survey and lock again |
 | `expected RTCM flags are missing` | run once with `--restore-rtcm` (the unit's first pre-start step does) |

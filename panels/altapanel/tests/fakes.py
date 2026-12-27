@@ -6,8 +6,11 @@ made of register maps. Nothing here touches the real system.
 from __future__ import annotations
 
 import json
+import os
 
 from altapanel.runner import CommandResult
+
+os.environ["LAWNBERRY_SITE_FILE"] = os.devnull    # never the site file of the machine the tests run on
 
 
 def ok(stdout: str = "") -> CommandResult:
@@ -50,7 +53,7 @@ I2CDETECT_MPU = """\
 
 IW_LINK = """\
 Connected to 02:00:00:00:00:11 (on wlx3c330000831e)
-\tSSID: Binky <b>
+\tSSID: Acorn <b>
 \tfreq: 2422
 \tRX: 6979327 bytes (28874 packets)
 \tsignal: -41 dBm

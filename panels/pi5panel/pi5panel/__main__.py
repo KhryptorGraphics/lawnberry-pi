@@ -9,6 +9,7 @@ import signal
 import sys
 
 from .auth import PasswordStore, SetupCode
+from .sitefile import access_point, read_site
 
 DEFAULT_STATE_DIR = "/etc/pi5panel"
 
@@ -60,7 +61,7 @@ def _serve(args: argparse.Namespace) -> int:
     from .halow import Halow
     from .link import AltaLink
     from .network import Network
-    from .rtk import Rtk
+    from .rtk import Rtk, own_base_name
     from .runner import run_command
     from .server import create_server, expected_ap_from
     from .services import Services
@@ -79,6 +80,7 @@ def _serve(args: argparse.Namespace) -> int:
             morse_cli=args.morse_cli,
             client_dir=args.client_dir,
             expected_from_backend=expected_ap_from(backend),
+            access_point=args.access_point,
         ),
         "link": AltaLink(run_command, backend, peer=args.alta_address),
         "rtk": Rtk(
@@ -88,6 +90,7 @@ def _serve(args: argparse.Namespace) -> int:
             env_file=args.rtk_env,
             bridge=(args.nmea_host, args.nmea_port),
             own_base=(args.base_address, args.base_port),
+            own_base_name=own_base_name(args.base_board),
         ),
     }
     try:
@@ -114,6 +117,13 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .rtk import ALTA_ACCESS_POINT
+
+    # This property's access points; without a site file property A's base, and no AP name.
+    site = read_site()
+    base_board, base_address = access_point(site, "ALTA_ACCESS_POINT", ALTA_ACCESS_POINT)
+    pi_access_point, _ = access_point(site, "PI_ACCESS_POINT", ("", ""))
+
     parser = argparse.ArgumentParser(prog="pi5panel", description="Raspberry Pi 5 admin panel")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -128,9 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--rtk-env", default="/etc/default/rtk-ntrip")
     serve.add_argument("--nmea-host", default="127.0.0.1")
     serve.add_argument("--nmea-port", type=int, default=5015)
-    serve.add_argument("--base-address", default="192.168.1.16", help="own RTK base station")
+    serve.add_argument("--base-address", default=base_address, help="own RTK base station")
     serve.add_argument("--base-port", type=int, default=5017)
-    serve.set_defaults(run=_serve)
+    serve.set_defaults(run=_serve, base_board=base_board, access_point=pi_access_point or None)
 
     passwd = commands.add_parser("passwd", help="set the admin password (read from stdin)")
     passwd.add_argument("--state-dir", default=DEFAULT_STATE_DIR)

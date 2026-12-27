@@ -8,7 +8,7 @@ Read-only capture before any change on this board, per the completion plan (WP0.
 | `units.txt` | unit files matching lawnberry/wifi/gps/halow/rtk/wificommand |
 | `unit-files.txt` | `systemctl cat` of the backend, camera, sensors, RTK, HaLow and the three panels |
 | `running-services.txt` | running services |
-| `netplan.yaml` | `/etc/netplan/50-cloud-init.yaml` and `99-binky.yaml` (Wi-Fi passwords redacted) |
+| `netplan.yaml` | `/etc/netplan/50-cloud-init.yaml` and `99-house-wifi.yaml` (Wi-Fi passwords redacted) |
 | `netplan-and-boot.txt` | `/boot/firmware/config.txt` |
 | `env-keys.txt` | `/etc/lawnberry/` listing; key names in `operator-auth.env` (values redacted); `ls` of `.env` (absent) |
 | `panel-and-gps-files.txt` | file inventory of `wifi-admin/` and `/home/kp/gps` |

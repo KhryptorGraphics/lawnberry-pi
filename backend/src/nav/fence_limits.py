@@ -1,4 +1,5 @@
-"""The fence distances every check shares, from ``config/limits.yaml``.
+"""The fence distances every check shares, from ``config/limits.yaml`` with this mower's
+measurements (``config/limits.local.yaml``) over it.
 
 One helper, so the per-tick containment check, the start/resume leg validation, the
 coverage planner's inset and the teach review cannot drift apart. The mower's *position* is
@@ -30,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from ..core.config_loader import local_limits
 from .mower_outline import MowerOutline
 
 logger = logging.getLogger(__name__)
@@ -43,16 +45,19 @@ SPEED_ERROR_SHARE = 0.25  # of the way covered since the last fix
 
 
 def load_limits() -> dict[str, Any]:
-    """``config/limits.yaml`` as a dict; {} when it is missing or unreadable (defaults apply)."""
+    """``config/limits.yaml`` as a dict ({} when missing or unreadable: defaults apply), with the
+    measurements of ``limits.local.yaml`` over it (none when that file cannot be used)."""
     path = os.path.join(os.getenv("LAWNBERRY_CONFIG_DIR", "config"), "limits.yaml")
     try:
         with open(path) as fh:
-            return yaml.safe_load(fh) or {}
+            limits = yaml.safe_load(fh) or {}
     except FileNotFoundError:
-        return {}
+        limits = {}
     except (OSError, yaml.YAMLError) as exc:
         logger.warning("Could not read %s: %s; using the default limits", path, exc)
-        return {}
+        limits = {}
+    measured = local_limits(path)
+    return {**limits, **measured} if measured else limits
 
 
 def fence_margin_m(base_m: float, speed_mps: float, reaction_s: float) -> float:

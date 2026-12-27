@@ -233,6 +233,25 @@ describe('Detectors card', () => {
     expect(text('detector-hailo-model')).toBe('zoo-yolo26s-coco')
   })
 
+  it("says the property's name for the GPU machine, also after a WebSocket update", async () => {
+    answer({ detectors: [HAILO_ON, THOR_NEVER], gpu_host_name: 'V100 server' })
+    wrapper = mount(DetectorsCard)
+    await flushPromises()
+    // The WebSocket mock of tests/setup keeps every instance it made here.
+    const mocks = globalThis as unknown as { __wsMockInstances: Array<{ instance: { __emit: (t: string, p: unknown) => void } }> }
+    const socket = mocks.__wsMockInstances[mocks.__wsMockInstances.length - 1].instance
+    const reasons = ['V100 server stereo: obstacle 1.20 m ahead of the front edge, cap 0.40 m/s']
+    const guard = { enabled: true, hold: false, speed_cap_mps: 0.4, lever_cap: 0.5, reasons }
+    socket.__emit('telemetry.detections', { ...ALTA_ON, thor_stereo: { ...THOR_ON, guard } })
+    await flushPromises()
+    expect(text('detector-thor_stereo-badge')).toContain('Online')
+    expect(text('detector-thor_stereo-why')).toBe('Obstacle 1.20 m ahead of the front edge, cap 0.40 m/s.')
+    const card = wrapper.text()
+    expect(card).toContain('V100 server stereo (depth)')
+    expect(card).toContain('the V100 server stereo obstacle guard')
+    expect(card).not.toContain('Thor')
+  })
+
   it('the same topic carries the Thor stereo entry, so neither card freezes', async () => {
     await mountCard([HAILO_ON, ALTA_NEVER, THOR_NEVER])
     expect(text('detector-thor_stereo-badge')).toContain('Never reported')
@@ -252,12 +271,12 @@ describe('Detectors card', () => {
 
   it('a guard with no verdict says why, and the card does not call the way clear', async () => {
     const reasons = [
-      "thor stereo: no verdict: the mower's front edge is not measured (mount.front_edge_m in this Pi's config/stereo.yaml)",
+      "thor stereo: no verdict: the mower's front edge is not measured (mount.front_edge_m in this Pi's config/stereo.local.yaml)",
     ]
     await mountCard([{ ...THOR_ON, obstacles: [], guard: { ...GUARD, reasons } }])
     expect(text('detector-thor_stereo-guard')).toBe('no verdict: the ToF guard alone decides')
     expect(text('detector-thor_stereo-why')).toBe(
-      "The mower's front edge is not measured (mount.front_edge_m in this Pi's config/stereo.yaml)."
+      "The mower's front edge is not measured (mount.front_edge_m in this Pi's config/stereo.local.yaml)."
     )
     expect(text('detector-thor_stereo-nearest')).toBe('none reported')
   })
@@ -274,6 +293,11 @@ describe('Detectors card', () => {
 
     expect(await said({ detector: live, detections: [box] })).toBe('1 detection: person 87 % at 3.2 m')
     expect(await said({ detector: live })).toBe('0 detections')
+    const slow = { state: 'live', reason: 'on the processor: 552 MiB of the card are free, 1500 needed' }
+    expect(await said({ detector: slow })).toBe(`0 detections (${slow.reason})`)
+    expect(await said({ detector: slow, detections: [box] })).toBe(
+      `1 detection: person 87 % at 3.2 m (${slow.reason})`
+    )
     expect(await said({ detector: { state: 'off', reason: 'yard.onnx does not exist' } })).toBe(
       'Off: yard.onnx does not exist'
     )

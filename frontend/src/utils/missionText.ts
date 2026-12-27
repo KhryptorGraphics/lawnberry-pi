@@ -1,4 +1,5 @@
 import type { ObstacleHold } from '@/types/control'
+import { gpuHostName } from '@/utils/gpuHost'
 
 /**
  * What the dashboard tells the operator about resuming a mission or job.
@@ -32,13 +33,14 @@ export const resumeConfirmMessage = (what: 'mission' | 'job', waypoint?: number 
 export const HOLD_TITLE = 'Standing still, not finished.'
 export const holdText = (hold: ObstacleHold) =>
   `${hold.detail} Since ${new Date(hold.since).toLocaleTimeString()}.`
-/** Which run is held, where the page shows more than one kind of run. */
-export const HOLD_RUN_WORDS: Record<ObstacleHold['run'], string> = {
+const HOLD_RUN_WORDS: Record<Exclude<ObstacleHold['run'], 'thor_plan'>, string> = {
   mission: 'The mission',
   return_home: 'The Return to Home',
   ai: 'AI driving',
-  thor_plan: "The Thor's plan",
 }
+/** Which run is held, where the page shows more than one kind of run. */
+export const holdRunWords = (hold: ObstacleHold): string =>
+  hold.run === 'thor_plan' ? `The ${gpuHostName(hold)}'s plan` : HOLD_RUN_WORDS[hold.run]
 
 /** One sentence under a paused mission or job. */
 export const RESUME_NOTE =

@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ...core.off_loop import bulk
+from ...core.site import site
 from ...models.mission import ObstacleHold
 from ...services.ai_inference_service import (
     AIInferenceService,
@@ -367,16 +368,20 @@ async def get_detectors() -> dict[str, Any]:
     ``thor_stereo`` carries one more block: ``guard``, the navigation-level vision guard's last
     verdict. That is the only detector here that can act on the mower -- it may slow or hold an
     autonomous run -- and it still cannot stop it: the ToF obstacle guard and the E-stop do.
+
+    ``gpu_host_name`` is what the dashboard calls the GPU machine (``GPU_HOST_NAME`` in the site
+    file); the ids keep their spelling.
     """
     thor = get_thor_stereo_service().status()
     vision_guard = get_vision_obstacle_guard()
     thor["guard"] = None if vision_guard is None else vision_guard.status()
     return {
+        "gpu_host_name": site().gpu_host_name,
         "detectors": [
             await hailo_detector_entry(),
             get_peer_detector_service().status(),
             thor,
-        ]
+        ],
     }
 
 

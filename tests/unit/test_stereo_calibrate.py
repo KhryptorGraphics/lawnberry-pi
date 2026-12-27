@@ -37,6 +37,15 @@ def sweep(count: int, near: float, far: float, tilt: float = 0.5, seed: int = 1)
     return parts
 
 
+def test_the_default_stream_is_the_relay_on_this_propertys_alta(tmp_path, monkeypatch):
+    (tmp_path / "site.env").write_text("ALTA_ADDRESS=10.0.0.63\n")
+    monkeypatch.setenv("LAWNBERRY_SITE_FILE", str(tmp_path / "site.env"))
+
+    args = tool.build_parser().parse_args([])
+
+    assert args.stream_url == "http://10.0.0.63:8090/stereo.mjpeg"
+
+
 def run(monkeypatch, tmp_path, parts: list[bytes], *words: str) -> tuple[int, dict | None]:
     monkeypatch.setattr(tool, "iter_parts", lambda url, timeout: iter(parts))
     out = tmp_path / "stereo_calibration.yaml"

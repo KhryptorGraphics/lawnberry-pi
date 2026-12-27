@@ -46,7 +46,7 @@ out at once a day takes about an hour.
    `capture_yard_frames.py`. The dashboard shows an RTK fix (quality 4).
 3. Measure two distances along the ground, in metres: on the **mower**, from where the stereo camera
    will be to the mower's foremost point (casters or foot plate, not the deck; the same number as
-   `mount.front_edge_m` in `config/stereo.yaml`); on the **cart**, how far the antenna is ahead of the
+   `mount.front_edge_m` in `config/stereo.local.yaml`); on the **cart**, how far the antenna is ahead of the
    camera (negative when it is behind). The cart cannot show what the mower's seat hides from the camera.
 
    ```bash

@@ -6,7 +6,12 @@ import glob
 import os
 import re
 
-UPLINK = {"device": "wlan0", "ssid": "Binky", "address": "192.168.1.16"}
+from . import sitefile
+
+UPLINK_DEVICE = "wlan0"
+#: The access points' own static addresses on the house LAN: property A's (docs/halow-topology.md),
+#: elsewhere the site file's PI_ACCESS_POINT and ALTA_ACCESS_POINT.
+ACCESS_POINTS = {"PI_ACCESS_POINT": "192.168.1.36", "ALTA_ACCESS_POINT": "192.168.1.16"}
 
 TEMP_WARN_C, TEMP_ERROR_C = 70, 80
 LOAD_WARN, LOAD_ERROR = 1.5, 3.0  # 1-minute load per CPU
@@ -136,13 +141,24 @@ def parse_iw_link(text: str) -> dict:
     return link
 
 
-def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: dict, gateway: dict | None) -> dict:
-    """The uplink against UPLINK: connected to the expected network, its
-    address, preferred default route, gateway answering."""
-    name = UPLINK["device"]
+def expected_uplink(site: dict[str, str]) -> dict:
+    """What this board's uplink should be: the house Wi-Fi (LAN_SSID; "" is not judged) and the
+    addresses of the access points, one of which is this board's own."""
+    return {"ssid": site.get("LAN_SSID", ""),
+            "addresses": [sitefile.access_point_address(site, key, built_in)
+                          for key, built_in in ACCESS_POINTS.items()]}
+
+
+def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: dict, gateway: dict | None,
+           expected: dict) -> dict:
+    """The uplink against `expected` (expected_uplink): connected to that network, an access
+    point's address, preferred default route, gateway answering."""
+    name = UPLINK_DEVICE
     if device is None:
         return {"device": name, "badge": {"kind": "error", "label": "missing", "reason": f"{name} does not exist."}}
     addresses = [a.split("/")[0] for a in device["ipv4"]["addresses"]]
+    own = next((a for a in expected["addresses"] if a in addresses), "")
+    wanted = own or " or ".join(expected["addresses"])
     ssid = (device.get("wifi") or {}).get("ssid") or link.get("ssid", "")
     connected = device["state_code"] == 100
     preferred = bool(routes) and routes[0]["device"] == name
@@ -151,10 +167,10 @@ def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: 
     if not connected:
         problems.append(("error", f"{name} is {device['state']}"))
     else:
-        if ssid != UPLINK["ssid"]:
-            problems.append(("warn", f"joined “{ssid}”, expected “{UPLINK['ssid']}”"))
-        if UPLINK["address"] not in addresses:
-            problems.append(("warn", f"address {', '.join(addresses) or 'none'}, expected {UPLINK['address']}"))
+        if expected["ssid"] and ssid != expected["ssid"]:
+            problems.append(("warn", f"joined “{ssid}”, expected “{expected['ssid']}”"))
+        if not own:
+            problems.append(("warn", f"address {', '.join(addresses) or 'none'}, expected {wanted}"))
         if profile is not None and method not in ("manual", "auto"):
             used = method or "an unknown method"
             problems.append(
@@ -172,7 +188,7 @@ def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: 
     label = {"ok": "up", "warn": "check", "error": "down" if not connected else "degraded"}[kind]
     reason = (
         "; ".join(text for _, text in problems)
-        or f"Connected to {UPLINK['ssid']} at {UPLINK['address']}; default route and gateway OK."
+        or f"Connected to {ssid} at {own}; default route and gateway OK."
     )
     return {
         "device": name,
@@ -184,6 +200,6 @@ def uplink(device: dict | None, routes: list[dict], profile: dict | None, link: 
         "method": method,
         "preferred": preferred,
         "link": link,
-        "expected": UPLINK,
+        "expected": {"device": name, "ssid": expected["ssid"], "address": wanted},
         "badge": {"kind": kind, "label": label, "reason": reason},
     }
