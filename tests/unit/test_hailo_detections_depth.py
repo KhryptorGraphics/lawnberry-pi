@@ -95,6 +95,17 @@ async def test_the_range_is_over_the_ground_not_along_the_lens_axis():
     assert depth.asked == [(BOX, FRAME_W, FRAME_H)]
 
 
+async def test_where_a_box_is_cut_off_goes_with_the_measured_distance():
+    """A box covers twice as much ground at twice the distance."""
+    for along in (3.0, 6.0):
+        wide = _annotations(box=[0.0, 100.0, 640.0, 300.0])
+        feed = _feed(FakeDepth((0.0, 0.3, along)), data=wide)
+        await feed.poll_once()
+        (seen,), _ = feed.uplink_detections()
+        half = along * math.tan(math.radians(GEOMETRY.hfov_deg / 2))
+        assert seen.cut_m == pytest.approx([-half, half])
+
+
 async def test_no_depth_at_all_is_the_geometry_alone():
     feed = _feed(None)
     await feed.poll_once()

@@ -29,7 +29,13 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ..core.site import site
-from ..models.thor_link import MAX_DETECTIONS, MAX_DETECTOR_AGE_S, Detection, DetectorStatus
+from ..models.thor_link import (
+    MAX_CUT_M,
+    MAX_DETECTIONS,
+    MAX_DETECTOR_AGE_S,
+    Detection,
+    DetectorStatus,
+)
 from . import camera_ipc_client
 
 logger = logging.getLogger(__name__)
@@ -52,6 +58,8 @@ class DepthSource(Protocol):
 DETECTOR_MAX_AGE_S = camera_ipc_client.LIVE_FRAME_MAX_AGE_S
 #: A class name on the uplink is at most this long (``Detection.cls``).
 _MAX_CLASS_CHARS = 24
+#: A box that ends this near the side of the picture (a share of its width) is cut off by it.
+_AT_THE_SIDE = 0.03
 #: The newest boxes for the uplink: what they were and how many were left out.
 UplinkDetections = tuple[list[Detection], int]
 
@@ -91,19 +99,43 @@ class CameraGeometry:
         if not isinstance(bbox, list | tuple) or len(bbox) != 4 or not all(map(_finite, bbox)):
             return None
         x1, _, x2, y2 = (float(v) for v in bbox)
-        # Normalised image coordinates of the foot: -1..1, right and down positive.
-        u = (x1 + x2) / width - 1.0
-        v = 2.0 * y2 / height - 1.0
-        a = u * math.tan(math.radians(self.hfov_deg) / 2.0)
-        b = v * math.tan(math.radians(self.vfov_deg) / 2.0)
-        # The ray through the foot in a level frame: forward, right, down.
+        ground = self._ground_at(y2, height)
+        if ground is None:
+            return None  # the foot is at or above the horizon: no ground to meet
+        along, forward = ground
+        u = (x1 + x2) / width - 1.0  # of the foot in the picture: -1 left, 1 right
+        return self._place(forward, along * u * math.tan(math.radians(self.hfov_deg) / 2.0))
+
+    def cut(
+        self, bbox: Any, width: Any, height: Any, along_m: float | None = None
+    ) -> list[float] | None:
+        """Where the side of the picture cuts off a box that ``project`` has placed: metres from
+        its place, across the mower's heading (right positive). None: it does not.
+
+        ``along_m`` is the measured distance along the lens axis; None: that of flat ground.
+        """
+        x1, _, x2, y2 = bbox
+        near = _AT_THE_SIDE * width
+        sides = [side for side, at in ((-1.0, x1 <= near), (1.0, x2 >= width - near)) if at]
+        if not sides:
+            return None
+        if along_m is None:
+            ground = self._ground_at(y2, height)
+            along_m = ground[0] if ground is not None else 0.0
+        half = along_m * (x2 - x1) / width * math.tan(math.radians(self.hfov_deg) / 2.0)
+        half *= math.cos(math.radians(self.yaw_deg))
+        return [max(-MAX_CUT_M, min(MAX_CUT_M, side * half)) for side in sides]
+
+    def _ground_at(self, y: float, height: float) -> tuple[float, float] | None:
+        """How far away flat ground is at row ``y`` of the picture: along the lens axis, and over
+        the ground ahead of the lens. None at or above the horizon."""
+        b = (2.0 * y / height - 1.0) * math.tan(math.radians(self.vfov_deg) / 2.0)
         pitch = math.radians(self.pitch_down_deg)
-        forward = math.cos(pitch) - b * math.sin(pitch)
         down = math.sin(pitch) + b * math.cos(pitch)
         if down <= 1e-9:
-            return None  # the foot is at or above the horizon: no ground to meet
-        t = self.height_m / down
-        return self._place(t * forward, t * a)
+            return None
+        along = self.height_m / down
+        return along, along * (math.cos(pitch) - b * math.sin(pitch))
 
     def from_point(self, point: tuple[float, float, float]) -> tuple[float, float] | None:
         """The same (bearing, range over the ground) of a point measured in the camera's frame
@@ -326,12 +358,14 @@ class DetectionFeed:
             if place is None:
                 continue
             # The Thor's depth under this box's foot beats an assumed flat ground: an obstacle
-            # in tall grass, or on a slope, is exactly where the assumption is wrong. Bearing
-            # and range come from the one point either way.
+            # in tall grass, or on a slope, is exactly where the assumption is wrong. Everything
+            # said about the place comes from the one point either way.
+            along = None
             if self._depth_source is not None:
                 point = self._depth_source.point_at(bbox, width, height)
-                if point is not None:
-                    place = self.geometry.from_point(point) or place
+                measured = None if point is None else self.geometry.from_point(point)
+                if point is not None and measured is not None:
+                    place, along = measured, point[2]
             bearing, distance = place
             found.append(
                 Detection(
@@ -339,6 +373,7 @@ class DetectionFeed:
                     bearing_deg=bearing,
                     range_m=distance,
                     conf=float(conf),
+                    cut_m=self.geometry.cut(bbox, width, height, along),
                 )
             )
         found.sort(key=lambda d: (-d.conf, d.range_m))

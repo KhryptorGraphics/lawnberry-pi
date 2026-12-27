@@ -274,6 +274,14 @@ gets none and stays at the single limits.
 - **Range and bearing** are over the ground, from the position the uplink
   reports (the camera's offsets from the GNSS antenna are added). The foot of a
   box is placed on flat ground, or by the Thor's stereo depth where it has one.
+- **Cut off.** A box that ends at the side of the picture also says how far from its
+  place that is. A fence beside the row is one box from next to the mower to far
+  ahead, and the middle of its lower edge lies on the free lawn in front; where the
+  side of the picture cuts it off is where the fence is.
+- **What the map knows.** The planner makes no keep-out of a structure (house, fence,
+  hedge, bed, tree, post and the like) that stands at the boundary or a no-go zone: the
+  rows are planned beside it already. A structure that is not on the map gets one, and so
+  does everything that can lie anywhere, wherever it lies.
 - **Stereo depth** describes the rectified picture, so the Pi maps the foot from
   the raw picture with `config/stereo_calibration.yaml`: the same file the Thor
   was installed with. Without it no depth is used.

@@ -364,7 +364,7 @@ Uplink, Pi → Thor, 10 Hz (doubles as the Pi's heartbeat):
 | `sid`, `seq` | Pi session id (random 48-bit, new per service run) and uplink counter (0, 1, 2, …) |
 | `t_ms` | Pi monotonic clock, ms |
 | `lat`, `lon`, `heading_deg`, `fix` | position, heading, RTK quality (`none`/`gps`/`dgps`/`rtk_float`/`rtk_fixed`) |
-| `detections` | at most 16 × `{c, b, r, p}`: class (at most 24 characters), bearing °, range m, confidence |
+| `detections` | at most 16 × `{c, b, r, p, x}`: class (at most 24 characters), bearing °, range m, confidence; `x` only when the side of the picture cuts the thing off: how far from its place, m across the heading (right positive), one or two values |
 | `detections_dropped` | only when detections had to be left out to fit one datagram: how many |
 | `det` (`detector`) | `{s, a}` (`state`, `age_s`): whether the Pi's detector is looking (`live`, `stale`, `down`, `off`) and the age in s of the newest frame its model processed. An empty `detections` means nothing was seen only while `live`. Absent from an older Pi |
 | `estop`, `safe_hold`, `hold_fault`, `blade` | Pi state; `hold_fault` = the hold could not be confirmed |
@@ -384,11 +384,13 @@ uplink 1,198 B (every field at its widest: the detector's state, 16 detections o
 shipped class name, `unknown_obstacle`, 16 characters, full-precision doubles; lat/lon are
 quantised to 1e-7° and heading to 0.1° on the wire), downlink window 1,009 B; the uplink bound
 at 10 Hz is 12 kB/s. A test fails when a new field or a longer class name pushes that uplink
-over 1,200 B. The budget rests on HaLow measured at one site so far
+over 1,200 B. Where boxes are cut off (`x`) is not in that figure: it is the first to go. The
+budget rests on HaLow measured at one site so far
 (`docs/autonomy-toolchain-matrix.md`).
 
 An uplink is the heartbeat, so it is never refused for its size. One that would exceed 1,200 B
-(16 detections with 24-character class names come to 1,326 B) is thinned by `fit_uplink`: class
+(16 detections with 24-character class names come to 1,326 B) is thinned by `fit_uplink`: first
+`x` is left out, then class
 names are clipped to the longest length that fits (never below 8 characters), then the least
 confident detections are dropped (farthest first among equals) and the count goes out as
 `detections_dropped` (absent when the list is complete); the detector's state is never

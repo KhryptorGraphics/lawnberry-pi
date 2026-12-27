@@ -22,9 +22,9 @@ is full). It sends no motion, blade or camera command. Undo: delete that folder.
 |---|---|---|---|
 | adult person | 150 | 30 | 98 % |
 | pet | 150 | 30 | 98 % |
-| extension cord (`wire`) | 150 | 30 | 98 % |
+| extension cord (`wire`), pulled straight between two spots | 150 | 30 | 98 % |
 | any other class, if you like (`hose`, `rock`, `toy`, ...) | 30 | 6 | 85, 80 or 70 %, by its tier |
-| the empty lawn | 30 minutes | | at most one false stop in 10 minutes |
+| the empty lawn | 30 minutes | 6 | at most one false stop in 10 minutes |
 
 Every subject stands on at least three spots and is approached from both sides. With three subjects
 out at once a day takes about an hour.
@@ -33,8 +33,8 @@ out at once a day takes about an hour.
 
 - **The mower stays parked and off.** Nothing here needs it.
 - **Nobody but the subject is in the picture.** Whoever pushes walks behind the camera. The tool counts a
-  sighting only in the direction of the spot, so a bystander is not taken for the subject, but on the
-  empty lawn anybody in view is a false stop.
+  sighting only where the subject is, so a bystander is not taken for it, but on the empty lawn anybody in
+  view is a false stop.
 - **Never a child, never a wild animal.** They are measured on photos, and the tool refuses them.
 
 ## Once
@@ -43,18 +43,22 @@ out at once a day takes about an hour.
    view of the sky. The camera has the **height and the tilt it will have on the mower** and looks straight
    ahead. The lens covers are off; the tool refuses to record through a covered lens.
 2. Both scripts are on the Pi: `/apps/lawnberry-pi/scripts/approach_passes.py` and
-   `capture_yard_frames.py`. The dashboard shows an RTK fix (quality 4).
+   `capture_yard_frames.py`. The dashboard shows `RTK_FIXED`.
 3. Measure two distances along the ground, in metres: on the **mower**, from where the stereo camera
    will be to the mower's foremost point (casters or foot plate, not the deck; the same number as
    `mount.front_edge_m` in `config/stereo.local.yaml`); on the **cart**, how far the antenna is ahead of the
    camera (negative when it is behind). The cart cannot show what the mower's seat hides from the camera.
+   Then the height of the lens above the ground, in metres, and how many degrees it looks down (a phone's
+   level, held to the camera). **The first line is needed after every login**, on every day and for every part of
+   this page:
 
    ```bash
    cd /apps/lawnberry-pi && alias ap='.venv/bin/python scripts/approach_passes.py'
-   ap setup 2.10 0.25
+   ap setup 2.10 0.25 1.50 25
    ```
 
-   All distances below are those of the mower's front edge, 2.10 m ahead of the camera in this example.
+   All distances below are those of the mower's front edge, 2.10 m ahead of the camera in this example. When the
+   camera on the mower is moved, move the one on the cart as well and set this up again.
 4. Mark at least three spots, 15 m or more apart. Push a peg in flush with the ground, put the antenna
    right above it, hold it still, and:
 
@@ -62,29 +66,81 @@ out at once a day takes about an hour.
    ap mark A
    ```
 
-   It refuses without a steady RTK fix. Then `B` and `C`.
+   It refuses without a steady RTK fix, and a second name for a place that has one. Then `C` and so on.
+5. A cord needs two pegs each time, one at each end, 5 m or more apart: `ap mark B1`, `ap mark B2`. Three such
+   pairs count as three spots; `B2-B1` is the same one as `B1-B2`.
 
 ## Every day
 
 1. Put one subject on each spot, not on the same one as last time: a person on A, the pet on C, the cord
-   on B with its middle on the peg. Person and pet may move on the spot, sit or lie.
+   pulled straight from peg B1 to peg B2. Person and pet may move on the spot, sit or lie.
 2. Start the round, naming what stands where:
 
    ```bash
-   ap record A=person B=wire C=pet
+   ap record A=person B1-B2=wire C=pet
    ```
 
 3. Start each approach about 10 m away and walk at mowing speed. Go straight at the subject half of
-   the time, until the camera is about 3 m from it; pass it 1 to 2 m to the side the other half. Come from
-   both directions.
+   the time, until the mower's front edge would be 1 m from it (here: until the camera is 3.1 m from it); pass
+   it 1 to 2 m to the side the other half. Come from both directions.
 4. Ctrl-C ends the round. The tool then says what counted, why something did not, and what is still
    needed. The same at any time: `ap count`.
-5. Clear the lawn and walk over the empty grass for 6 minutes: `ap record --clean`.
-6. Whenever a subject changes its spot, end the round and start a new one.
+5. Clear the lawn and walk over the empty grass for 7 minutes: `ap record --clean`. Of one day 6 minutes count,
+   and the time standing still does not.
+6. Whenever a subject changes its spot, end the round and start a new one. When the login breaks off, the round
+   ends there and is kept: log in again and start the next.
 
 An approach counts when the front edge comes from more than 5 m to 2 m or less. It is seen in time
-when the model reports the right class in the direction of the spot, in a picture taken from 3 m down
-to 1 m, at the confidence it runs with on the mower.
+when the model reports the right class where the subject is, in a picture taken from 3 m down to 1 m, at
+the confidence it runs with on the mower. The middle of the box has to be in the direction of the spot; of a
+cord the box has to hold a piece. The distance to a cord is that of its nearest point, wherever the cart
+crosses it.
+
+## Pictures to learn from
+
+The same cart and the same pegs give the detector what it has never seen: this lawn, and cords on grass
+(on 26 December 2026 its training photos held 80 cords, none of them on a lawn, and it found none in 400
+photos with one). **Nobody draws boxes.** The program knows where the thing lies, and leaves out every
+picture in which it cannot make it out. These rounds never count for the tests: a model must not be examined
+on what it has learned from.
+
+```bash
+ap record --training B1-B2=wire          # Ctrl-C ends it; then it says how many pictures it got
+ap record --training A=toy C=person
+ap record --training --clean             # the empty lawn: what is no obstacle
+```
+
+- **Cords first:** every coloured cord you use (also a hose or a rope: `B1-B2=hose`), pulled straight, in several
+  places, in sun and shade. 3 minutes a round, walking over it and along it from all sides. About 20 rounds.
+  - **Orange, yellow, red or blue:** found in 138 of 146 test pictures. Green, brown and white ones in 52 of 124. A
+    **black** one never: it cannot be told from a shadow, and its pictures are thrown away.
+  - **One line at a time:** no other cord, hose or rope within 1 m of it. The program cannot know which is which.
+- **Then what lies around in your yard**, one thing on each spot: `person`, `pet`, `ball`, `bicycle`, `bin`,
+  `bucket`, `droppings`, `furniture`, `glass`, `hose` (coiled), `pole`, `sign`, `tool`, `toy`, `trash`,
+  `umbrella`, `wheelbarrow`. The program refuses what cannot be labelled reliably (a rock, a planter).
+- **Whatever else lies on the lawn in front has to go, or be named.** A rock, a planter or a hedge cannot be named: do
+  not record where one stands in view.
+- **Walk toward the things.** A picture counts while what you named is within 8 m in front. With it behind the camera
+  or half at the side the picture is thrown away, so do not pull the cart back; turn round.
+- A few minutes of the empty lawn at every spot, before and after.
+- **The lawn changes.** Pictures of brown winter grass teach little about green grass. Record again when it is
+  green, and do the tests on it, before the mower drives by this detector.
+
+On the GPU machine (`docs/gpu-machines.md`), the first line only once:
+
+```bash
+ssh-copy-id kp@<the Pi>
+scripts/pull_yard_frames.sh
+DATA="$(python3 -m gpu_host data)"
+python3 -m gpu_host run recording-labels --wait 60 -- \
+    "$(python3 -m gpu_host env training)/bin/python" -m workshop.label_recordings \
+    --recordings "$DATA/yard_frames" --out "$DATA/datasets/recordings_1"
+```
+
+The result goes into the next training **next to the photos**: `workshop.train_detector --real PHOTOS --real
+"$DATA/datasets/recordings_1"`. `manifest.json` in it says how many pictures were left out and why. If most say
+"cannot be made out", the camera's height or tilt is wrong, the cord was not straight, another line or a shadow lay
+beside it, or its colour is too close to that of the grass.
 
 ## Scoring a model
 

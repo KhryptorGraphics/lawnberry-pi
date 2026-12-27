@@ -49,6 +49,7 @@ runs on the processors does not see the card, and also starts while the card is 
 | `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | installed and proven; speed not measured |
 | `ground-training` | `gpu_host install training` | yes | yes |
 | `cutline-training` | `gpu_host install training` | processor or `--device cuda` | the same |
+| `recording-labels` | `gpu_host install training` | card, about 3 s a picture | installed; speed not measured |
 | `labelling` | `gpu_host install training` | card, 11 s a photo | installed; speed not measured |
 | `scoring` | `gpu_host install training` | processors | processors |
 | `synthetic-pictures` | `gpu_host install isaac` | native Isaac Sim 6.2, 137 s a picture | container 6.2; not rendered yet |
@@ -61,11 +62,14 @@ both mowers. `workshop.export_detector` makes what each board runs from it, on t
 `onnx` for the GPU machine and for the Hailo conversion, `tflite` for the Alta.
 
 ```bash
-PY="$(python3 -m gpu_host env training)/bin/python"
+PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
 python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
-    --real DATASET --model yolo26m.pt --tag yard1
+    --real PHOTOS --real "$DATA/datasets/recordings_1" --model yolo26m.pt --tag yard1
 python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
 python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
+scripts/pull_yard_frames.sh                  # the mower's recordings, from this property's Pi
+python3 -m gpu_host run recording-labels --wait 60 -- "$PY" -m workshop.label_recordings \
+    --recordings "$DATA/yard_frames" --out "$DATA/datasets/recordings_1"
 python3 -m gpu_host run labelling -- "$PY" -m workshop.autolabel --frames DIR --out DIR
 python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh workshop/isaac_sdg.py \
     --assets workshop/sdg_assets.json --out /data/sdg/v1
@@ -74,9 +78,14 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
 - **Live detector.** It must answer all the time, so it never waits for the card: `docs/stereo-thor-perception.md`.
 - **Trainings** go on after an interruption (`train_detector --resume`; `train_ground` by giving the same command
   again). Datasets are copied between the machines by hand (`rsync`); the ground dataset may lie in any folder.
-- **Labelling** proposes boxes for all classes; a person checks every one (`workshop.review`) and looks for what has
-  none: of 54 people in 36 photos with human labels it found 45. On the Thor the first photo can take minutes while a
-  training runs.
+- **Labels for the mower's own recordings** (`recording-labels`) need nobody (owner, 2026-12-13): a box is only taken
+  where the thing is known to be, or from a model measured to be right about its class; every other picture is left out.
+  The detector is trained on the photos and these together: one mower's recordings are too few to train on alone.
+  What to record: `docs/runbooks/detector-approach-tests.md`, "Pictures to learn from".
+- **Labelling** proposes boxes for any other photos. Nothing there is known about the place, so they are a proposal: of
+  54 people in 36 photos with human labels it found 45, and `workshop.review` exports a data set only after somebody
+  has looked at every box. The yard detector's photos were not labelled with it.
+- On the Thor both can take minutes for the first picture while a training runs.
 - **Synthetic and realistic pictures.** The yard detector is trained on real photos only (owner, 2026-12-13). The
   tools stay for simulation and tests.
 - **Not here:** the training of a driving policy for the AI mode. That is a project of its own on the Thor, outside

@@ -70,6 +70,14 @@ PARTS = (
         v100=How(4_000, "with --device cuda"),
     ),
     Part(
+        name="recording-labels",
+        what="labels the mower's own recordings, with nobody looking",
+        environment="training",
+        files=("workshop/label_recordings.py", "workshop/labellers.py"),
+        thor=How(11_000),
+        v100=How(11_000),
+    ),
+    Part(
         name="labelling",
         what="proposes boxes for new photos",
         environment="training",

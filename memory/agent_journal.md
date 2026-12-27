@@ -2359,3 +2359,65 @@ receiver. Still only there: tests of the Pi panel's camera picture controls (`pa
 **Not done.** `engine_running_voltage` and `engine_running_sustain_s` are measured on a mower too and have no
 local file yet. Nothing is installed on a board, and the second mower does not exist yet: the page
 `docs/second-mower.md` has not been followed once.
+
+## 2026-12-26 - The mower's own recordings get their labels, and nobody draws a box
+
+Branch `feat/label-recordings`, on top of `feat/second-mower`. The detector must see a person, a pet and an extension
+cord in time (98 of 100 approaches). Looked at for the first time what it learned about cords: 80 boxes in 77 photos,
+nearly all of them device cables in living rooms and offices, none on grass. The best state of the running training
+(epoch 113) found none in 400 photos in which people had marked a cord. More photos from the web do not close that gap:
+what Objects365 calls an extension cord is a power strip under a desk, and on random photos with a cord in them a box
+on which two large models agreed was on the cord in 13 of 22 cases.
+
+So the missing pictures come from the lawn itself, with the cart and the pegs of the approach tests, and are labelled
+from what is known about them:
+
+- `scripts/approach_passes.py record --training`: rounds to learn from. They never count for the tests, and the tool
+  refuses beforehand what could not be labelled.
+- `workshop/find_cord.py` follows a cord between its two pegs: the line is computed from the position and found again
+  in the picture, also where it is less than a pixel wide. On 100 real lawn photos with drawn cords all 190 finds were
+  right; none of 100 empty lawns was given a cord, nor 200 with a shadow in its place. A black cord is never found: a
+  picture does not tell it from a shadow.
+- `workshop/label_recordings.py` takes the box of anything else only where the thing stands and where two models agree.
+  Whatever may be in a picture without a box, written down or seen by both models, leaves the picture out: on 985
+  photos with human boxes at least 692 held something that would have gone unlabelled. `workshop/labellers.py` holds
+  the two models with their measured scores.
+- `scripts/pull_yard_frames.sh` brings the recordings from the Pi to the property's GPU machine, whole and checked or
+  not at all. It was a script beside the training data, with the first property's address in it.
+
+**Faults of the approach test itself, found on the way** (no recording exists yet, so nothing is lost):
+
+- It took a box for the subject when the box's middle was in the direction of the peg. The box of a cord across the
+  whole picture has its middle straight ahead: passed one or two metres to the side, a cord that was seen counted as
+  missed. The box of a cord has to hold a piece of it now.
+- The distance to a cord was that of its middle, so the cart could stand on the cord "3 m before it". A cord is now
+  laid between two pegs, and its nearest point counts.
+- A power line in the sky could have counted as the cord.
+- The cart's direction came from the last fix alone: one centimetre of error in a fix is two degrees. It comes from the
+  fixes on both sides now.
+- The empty lawn passed with four days of walking and a fifth on which nothing was recorded.
+- Two names for one peg were two spots, a mixed-up set-up was taken as it was, and Ctrl-C in the first fifth of a second
+  was lost.
+
+**Two reviewers read the branch before it was pushed.** One drew lawns and rounds of his own and got wrong labels out
+of it: a cart that is pulled back looks the other way than it goes, so its pictures were labelled as empty lawn with the
+subject in the middle; the finder followed the shadow of a pole and a hose beside the cord; a recording changed from
+training to validation when another one was added. The other walked through the page as an operator. All of it is fixed
+and has a test.
+
+**The planner gave half the lawn away beside anything it knew.** Looking for what a mower does with a cord it has seen,
+the real planner was driven through small simulated yards with the camera's geometry, a nodding camera and a detector
+that misses (about 1,000 drives). The suspicion that a long cord would be driven over was wrong: no cord and no pool was
+touched in any of them, cords also with nine of ten sightings missed. But with a fence or a hedge all round, which the
+yard model names and the stock one does not, it kept metres away from every piece of it and mowed 0 to 45 % of the
+lawn, beside a house 58 to 65 %. A structure at the boundary or a no-go zone makes no keep-out any more: 93 to 99 %,
+and 90 to 99 %. For a fence beside the row that takes one more number on the link: how far from a box's place the side
+of the picture cuts it off. New things near the fence that the map does not have were still driven round every time.
+
+`transformers` 4 (the `training` environment) fills OWLv2's square picture with grey, version 5, with which its scores were
+measured, with black. The step is written out in `labellers.py`; the boxes are those of December (597 of 602 from score
+0.15, LLMDet's all that were compared).
+
+**Not done.** No recording exists, so nothing of this has seen the real lawn. The speed on the V100 is not measured. In
+a small garden with a house, a tree, a cord and a rock the planner still leaves most of the lawn, because the keep-outs
+with today's distances leave passages under 40 cm.

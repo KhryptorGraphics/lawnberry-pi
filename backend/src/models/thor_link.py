@@ -56,7 +56,7 @@ import re
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from hashlib import sha256
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
@@ -69,6 +69,7 @@ UPLINK_HZ = 10.0
 # turning the slow loop into a busy loop that floods the link; it is not a recommendation.
 MAX_UPLINK_HZ = 50.0
 MAX_DETECTIONS = 16
+MAX_CUT_M = 99.9  # ``Detection.cut_m``: anything farther aside is that far
 # ``fit_uplink`` never clips a class name below this many characters: past that a name no
 # longer says what was seen, so whole detections are dropped instead.
 MIN_CLASS_CHARS = 8
@@ -118,10 +119,19 @@ class Detection(BaseModel):
     bearing_deg: float = Field(ge=-180.0, le=180.0, alias="b")
     range_m: float = Field(ge=0.0, le=200.0, alias="r")
     conf: float = Field(ge=0.0, le=1.0, alias="p")
+    #: Where the side of the picture cuts the thing off: how far from its place, across the
+    #: heading (right positive). Absent: all of its width is in the picture, or an older Pi.
+    cut_m: list[Annotated[float, Field(ge=-MAX_CUT_M, le=MAX_CUT_M)]] | None = Field(
+        default=None, min_length=1, max_length=2, alias="x"
+    )
 
     @field_serializer("bearing_deg", "range_m")
     def _deci(self, v: float) -> float:
         return round(v, 1)
+
+    @field_serializer("cut_m")
+    def _deci_each(self, v: list[float] | None) -> list[float] | None:
+        return None if v is None else [round(x, 1) for x in v]
 
     @field_serializer("conf")
     def _centi(self, v: float) -> float:
@@ -347,9 +357,10 @@ def fit_uplink(message: Uplink, *, budget: int = MAX_DATAGRAM_BYTES) -> Uplink:
     only if the one before was not enough:
 
     1. coordinates and heading are already quantised by the serialiser;
-    2. class names are clipped to the longest length that fits, never below ``MIN_CLASS_CHARS``
+    2. ``cut_m`` goes (a fence on the map may then be driven round as if it were not on it);
+    3. class names are clipped to the longest length that fits, never below ``MIN_CLASS_CHARS``
        (an obstacle with a clipped name is still an obstacle);
-    3. the least confident detections are dropped (the farthest first among equals) and the number
+    4. the least confident detections are dropped (the farthest first among equals) and the number
        dropped is added to ``detections_dropped``.
 
     Raises ``LinkBudgetError`` only when it does not fit with no detections at all: then the
@@ -361,7 +372,12 @@ def fit_uplink(message: Uplink, *, budget: int = MAX_DATAGRAM_BYTES) -> Uplink:
 
     if fits(message):
         return message
-    detections = message.detections
+    detections = [
+        d if d.cut_m is None else d.model_copy(update={"cut_m": None}) for d in message.detections
+    ]
+    plain = message.model_copy(update={"detections": detections})
+    if fits(plain):
+        return plain
 
     def clipped(cap: int) -> list[Detection]:
         return [

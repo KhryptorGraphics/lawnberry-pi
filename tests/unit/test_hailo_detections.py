@@ -123,6 +123,39 @@ def test_a_foot_at_or_above_the_horizon_or_too_far_is_not_placed():
     assert GEOMETRY.project([310, 100, 330, 240], 0, 480) is None
 
 
+@pytest.mark.parametrize("yaw_deg", [0.0, 20.0])
+@pytest.mark.parametrize(
+    ("box", "cut_at"),
+    [
+        ([0, 50, 300, 300], [0]),
+        ([400, 0, 625, 470], [625]),  # a detector's box stops short of the side of the picture
+        ([5, 0, 640, 470], [5, 640]),
+        ([25, 100, 480, 240], []),
+    ],
+)
+def test_where_the_side_of_the_picture_cuts_a_box_off(box, cut_at, yaw_deg):
+    turned = CameraGeometry(**{**GEOMETRY.__dict__, "yaw_deg": yaw_deg})
+
+    def aside(x0, x1):  # of the mower's axis, in metres
+        bearing, distance = turned.project([x0, box[1], x1, box[3]], 640, 480)
+        return distance * math.sin(math.radians(bearing))
+
+    ends = [aside(x, x) - aside(box[0], box[2]) for x in cut_at]
+    assert turned.cut(box, 640, 480) == (pytest.approx(ends) if ends else None)
+
+
+async def test_the_uplink_says_where_a_box_is_cut_off():
+    """Its foot is 2 m along the lens axis: half of half the picture is tan(31.1) = 0.60 m."""
+    feed = _feed(
+        GEOMETRY,
+        [_box("fence", 0.9, [0, 100, 320, 240]), _box("post", 0.8, [310, 100, 330, 240])],
+    )
+    await feed.poll_once()
+    (fence, post), _ = feed.uplink_detections()
+    assert fence.cut_m == [pytest.approx(-0.6033, abs=1e-3)] and post.cut_m is None
+    assert fence.model_dump(by_alias=True)["x"] == [-0.6]
+
+
 def _feed(geometry, objects, age_s=0.05):
     captured = time.monotonic_ns() // 1_000_000 - int(age_s * 1000)
     data = {"frame_id": "f", "width": 640, "height": 480, "captured_mono_ms": captured}

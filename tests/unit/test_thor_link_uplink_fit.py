@@ -112,6 +112,21 @@ def test_the_shipped_classes_at_their_worst_need_no_thinning_at_all():
     assert fit_uplink(message) is message, "an uplink that fits is passed through untouched"
 
 
+def test_where_boxes_are_cut_off_goes_before_a_name_is_clipped():
+    """A clipped ``stepping_stone`` would be an obstacle; a fence that does not say where it is cut
+    off only costs a detour."""
+    message = _widest()
+    wide = [d.model_copy(update={"cut_m": [-99.9, 99.9]}) for d in message.detections]
+    message = message.model_copy(update={"detections": wide})
+    assert _size(message) > MAX_DATAGRAM_BYTES
+    fitted = fit_uplink(message)
+    assert _size(fitted) <= MAX_DATAGRAM_BYTES and fitted.detections_dropped is None
+    assert {d.cls for d in fitted.detections} == {max(NAMES, key=len)}
+    assert all(d.cut_m is None for d in fitted.detections)
+    few = message.model_copy(update={"detections": wide[:8]})
+    assert fit_uplink(few) is few, "with room to spare it stays"
+
+
 @pytest.mark.parametrize("budget", [MAX_DATAGRAM_BYTES, 600])
 def test_thinning_takes_from_the_boxes_never_from_the_detectors_state(budget):
     message = _widest().model_copy(update={"detections_dropped": 99})  # 115 boxes were placed
