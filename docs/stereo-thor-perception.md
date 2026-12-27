@@ -7,8 +7,8 @@ Thor, its path to the mower, and the one thing it is allowed to do. At the secon
 same service runs on the V100 server: "the Thor" below, and the `thor` in the names, means the
 property's GPU machine. Its addresses there are those of the site file (`/etc/lawnberry/site.env`).
 
-**Not running (2026-12-24).** Neither the relay nor the Thor service is installed, there is no
-calibration and the front edge is not measured, so the guard gives no verdict.
+**Not running yet (2026-12-27).** The relay runs on the Alta since today. The Thor service is not
+installed, there is no calibration and the front edge is not measured, so the guard gives no verdict.
 
 ## The path
 
@@ -40,11 +40,8 @@ drops a part that does not carry the capture stamp.
 | Host | Address | What it runs |
 |---|---|---|
 | Pi 5 | `10.73.56.1` (cable) | the camera stream and the result endpoint (`:8081`) |
-| Alta | `10.73.56.2` (cable), `192.168.1.63` (Wi-Fi) | `stereo-relay` (`:8090`), not installed yet |
+| Alta | `10.73.56.2` (cable), `192.168.1.63` (Wi-Fi) | `stereo-relay` (`:8090`) |
 | Thor | `192.168.1.64` (Wi-Fi) | `thor-stereo-sense`, not installed yet |
-
-Until the relay is installed, the Alta's `lawnberry-video-relay` serves the Pi Camera on `:8090`
-of its HaLow address; the installer replaces it.
 
 Between the Pi and the Alta everything crosses the direct cable (owner ruling R20,
 `systemd/controller-link/`): the two addresses are fixed, so no file depends on a radio lease

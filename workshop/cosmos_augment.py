@@ -47,7 +47,7 @@ from PIL import Image, ImageFilter
 MODEL_ID = "nvidia/Cosmos-Transfer2.5-2B"
 #: The edge checkpoint's revision, as the restored checkout (2ff49d0) pins it.
 REVISION = "b67b64abda3801a9aceddbff2bdb86126c06db74"
-NVIDIA_SIM = Path("/home/kp/thordrive/nvidia-sim")
+NVIDIA_SIM = Path("/home/kp/thor-nvidia/nvidia-sim")
 #: What the edge model loads: (kind, repository, pinned revision or None, file or None).
 CHECKPOINTS = (
     (

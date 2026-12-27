@@ -20,8 +20,8 @@ W("P10a", "P", link(rly(kpi, "DC+") + [0, 26, 8], rly(kpi, "DC+"), [0, 0, 0], [0
 W("P10b", "P", link(rly(kal, "DC+") + [0, 26, 8], rly(kal, "DC+"), [0, 0, 0], [0, 9, 0]), true, 0.27);
 W("P12+", "P", route(gland(0), inap("IN3+"), 39, [0, 0, 16], [9, 0, 0]), false, 0.65);
 W("P12-", "P", route(gland(0), inap("IN3-"), 41, [0, 0, 16], [9, 0, 0]), false, 0.20);
-W("I1d", "I", route(hdr(3, z_pi), pca_ctl(pcaP, 3), 129, [0, 0, 7], [-9, 0, 0]), false, 0.58);
-W("I1c", "I", route(hdr(5, z_pi), pca_ctl(pcaP, 2), 130.5, [0, 0, 7], [-9, 0, 0]), false, 0.12);
+W("I1d", "I", route(hdr(15, z_pi), pca_ctl(pcaP, 3), 129, [0, 0, 7], [-9, 0, 0]), false, 0.37);
+W("I1c", "I", route(hdr(16, z_pi), pca_ctl(pcaP, 2), 130.5, [0, 0, 7], [-9, 0, 0]), false, 0.12);
 W("I2d", "I", route(pca_ctl(pcaP, 3, true), inap("SDA"), 144, [-9, 0, 0], [9, 0, 0]), false, 0.50);
 W("I2c", "I", route(pca_ctl(pcaP, 2, true), inap("SCL"), 145.5, [-9, 0, 0], [9, 0, 0]), false, 0.88);
 W("I2v", "I", route(pca_ctl(pcaP, 4, true), inap("VCC"), 147, [-9, 0, 0], [9, 0, 0]), false, 0.42);
@@ -36,8 +36,8 @@ W("S5", "S", link(pca_ch(pcaA, 3), muxp("SEL"), [-17, 0, 0], [-17, 0, 0]), false
 W("Sg", "S", link(pca_ch(pcaP, 0, 2), muxp("GND"), [-19, 0, 0], [-19, 0, 0]), false, 0.50);
 W("S6", "S", route(muxp("OUT1"), gland(1), 43, [-9, 0, 0], [0, 0, 16]), false, 0.88);
 W("S7", "S", route(muxp("OUT2"), gland(1), 45, [-11, 0, 0], [0, 0, 16]), false, 0.42);
-W("S8", "S", route(pca_ch(pcaA, 1), gland(1), 47, [-21, 0, 0], [0, 0, 16]), false, 0.80);
-W("R1", "R", route(hdr(37, z_pi), rly(kpi, "IN"), 132, [0, 0, 7], [0, 9, 0]), true, 0.35);
+W("S8", "S", route(pca_ch(pcaP, 1), gland(1), 47, [-21, 0, 0], [0, 0, 16]), false, 0.80);
+W("R1", "R", route(hdr(37, z_pi), rly(kpi, "IN"), 132, [0, 0, 7], [0, 9, 0]), false, 0.35);
 W("R2", "R", route(hdr(37, z_alta), rly(kal, "IN"), 142, [0, 0, 7], [0, 9, 0]), true, 0.73);
 W("R3a", "R", route(gland(2), rly(kpi, "COM"), 50, [0, 0, 16], [0, 9, 0]), true, 0.27);
 W("R3b", "R", link(rly(kpi, "NO"), rly(kal, "COM"), [0, 12, 0], [0, 12, 0]), true, 0.65);

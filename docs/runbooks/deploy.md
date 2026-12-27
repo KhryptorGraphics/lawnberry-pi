@@ -212,7 +212,9 @@ if [ -e "$K/lawnberry-backend.service" ]; then      # step 4 ran: the units as t
     { sudo systemctl stop lawnberry-outputs-guard; sudo rm -f /etc/systemd/system/lawnberry-outputs-guard.service; }
   sudo cp "$K"/*.service /etc/systemd/system/
 fi
-[ -e "$K/pi5panel.tgz" ] && sudo tar -C /opt -xzf "$K/pi5panel.tgz"
+[ -e "$K/pi5panel.tgz" ] && sudo tar -tzf "$K/pi5panel.tgz" >/dev/null &&
+  sudo rm -rf /opt/pi5panel/pi5panel &&              # or a file only the new version has stays behind
+  sudo tar -C /opt -xzf "$K/pi5panel.tgz"
 sudo systemctl daemon-reload
 sudo systemctl restart lawnberry-camera lawnberry-backend lawnberry-frontend pi5panel
 ```

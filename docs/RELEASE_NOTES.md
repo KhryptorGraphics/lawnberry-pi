@@ -5,7 +5,7 @@ Newest first.
 ## v3.1.0 (not yet installed)
 
 The changes since `v3.0.1`. There is no `v3.1.0` tag yet, so nothing is installed as `v3.1.0`: the
-Pi 5 runs the release candidate `v3.1.0-rc2` and the Libre Alta `v3.1.0-rc1`
+Pi 5 and the Libre Alta run the release candidate `v3.1.0-rc3` since 2026-12-27
 (`plan/2026-12-04-completion/RESULTS.md`). The mower platform still ships `enabled: false`.
 
 ### What is new

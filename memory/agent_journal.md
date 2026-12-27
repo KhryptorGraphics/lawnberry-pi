@@ -2541,3 +2541,31 @@ and the line says that now.
 **Not proven.** No picture of this camera at dusk, at night or behind a cover exists as a file; the model of the noise rests on
 one measured number. A lens that is only partly covered or dirty still counts as seeing, and so does a leaf or fog that
 leaves 20 grey levels. Nothing of it has run on the Pi.
+## 2026-12-27 - The computer box's drawings lead to the right pins
+
+**The fault.** The wiring drawings of the computer box (`hardware/mounts/carrier_77603/`) led the servo board's two data wires to
+the Pi's header pins 3 and 5 and marked them "ready". Pin 5 is GPIO3, the HaLow card's WAKE line, and that bus is switched
+off on the Pi. Since 7 December the servo board belongs on the software bus on pins 15 and 16 (ruling R22); the settings
+said so, the drawings did not, and an open decision mentioned it in passing. The throttle was drawn from the Alta's servo
+board, against ruling R6.
+
+**Now** the 3D model, the flat sheets and the legend show SDA on pin 15 and SCL on pin 16, both "check first" (the Pi has no
+pull-ups there and nobody has measured the bus at idle), the throttle on channel 1 of the Pi's board, the relay input on pin
+37 also "check first", and the 5 V supplies of the relays, the multiplexer and the throttle servo as "not decided": ruling
+R21 says "from a controller's header", not from which one. Comments in `spec/hardware.yaml` that were older than the rulings
+are corrected, and its list of relays has the engine kill instead of the starter relay that ruling R4 took away.
+
+`tests/unit/test_carrier_wiring.py` compares the drawings with `config/tractor.yaml` and `spec/hardware.yaml`: with the old pins
+five of its tests fail. The drawings are still schematics; nothing has been tried on a bench.
+
+## 2026-12-27 - `v3.1.0-rc3` on both boards, and an undo that left something behind
+
+What was installed and what works: `plan/2026-12-04-completion/RESULTS.md`, last section. Learned on the way:
+
+- **The undo was not complete.** Both install scripts were first run against copies of the boards with a fault planted after the
+  restart. After the undo one file remained that only the new version has: unpacking the old archive over a folder removes
+  nothing. Both runbooks empty the program's folder first now, after they have checked that the archive can be read.
+- **New files on the Alta were closed to everybody but root**, because the archive had been unpacked under a strict umask on the
+  way there. `git archive | ssh ... tar`, as the runbook has it, does not do that. Corrected on the board.
+- `run_preflight.sh` named two folders of one computer that are gone; it runs in its own checkout now. `workshop/cosmos_augment.py`
+  looked for its programs through a link on a disk the owner is emptying; it names their real place on the Thor.

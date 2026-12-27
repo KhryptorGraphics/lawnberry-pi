@@ -1,5 +1,8 @@
 # Completion status: 2026-12-24
 
+**Since then (2026-12-27):** #83 to #87 are merged, and `v3.1.0-rc3` runs on the Pi 5 and the Alta, there
+with the repository's stereo relay (`RESULTS.md`, last section). The rest of this page is of 24 December.
+
 Where the project stands on 2026-12-24, written from `main` (`cca58921`), the tags up to
 `v3.1.0-rc2`, `RESULTS.md`, the journal and what was read on the boards today between 06:30 and
 08:05 UTC. It replaces the status of 2026-12-07.

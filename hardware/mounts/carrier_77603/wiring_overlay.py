@@ -8,11 +8,11 @@ Reads prev_carrier_flat_loaded.png, writes prev_carrier_flat_loaded_wiring.png.
 
 Every line on the picture is one cable, labelled in plain words with what to connect, and coded
 (P1, S5 ...) to the table beside it, which gives the pins, channels, addresses and values the
-architecture documents state. Nothing here is terminal-level installation wiring:
-docs/2026-10-30-dual-controller-electrical-model.md calls itself conditional. Sources: EM =
-dual-controller-electrical-model, ID = integrated-hardware-and-control-decisions, ETH =
-intercontroller-ethernet-alternative, CT = config/tractor.yaml, CH = config/hardware.yaml, CL =
-config/limits.yaml, MR = hardware/mounts/README.
+architecture documents, the owner's rulings and the configs state. Nothing here is terminal-level
+installation wiring: docs/2026-10-30-dual-controller-electrical-model.md calls itself conditional.
+Sources: EM = dual-controller-electrical-model, ID = integrated-hardware-and-control-decisions,
+CH = config/hardware.yaml, MR = hardware/mounts/README, "ruling R.." and "conflict C1" =
+plan/2026-11-22-alignment/00-decisions.md.
 """
 
 from __future__ import annotations
@@ -98,12 +98,12 @@ SHORT = {
     "P6": ("12 V in; servo power out -> RIGHT servo", "check"),
     "P7": ("3.3 V + GND -> VCC, GND", "check"),
     "P8": ("3.3 V + GND -> VCC, GND", "check"),
-    "P9": ("mux power VM / VS", "tbd"),
-    "P10": ("5 V for both relay coils", "tbd"),
-    "P11": ("5-6 V servo power", "tbd"),
+    "P9": ("5 V from a controller -> VM/VS", "tbd"),
+    "P10": ("5 V from a controller -> both coils", "tbd"),
+    "P11": ("5 V from a controller -> servo", "tbd"),
     "P12": ("2 sense wires from the shunt", "check"),
-    "I1": ("SDA + SCL -> servo driver", "ok"),
-    "I2": ("SDA + SCL -> power monitor", "ok"),
+    "I1": ("Pi pins 15 (SDA), 16 (SCL) -> servo driver", "check"),
+    "I2": ("SDA + SCL -> power monitor", "check"),
     "I3": ("SDA + SCL (bus, address?)", "tbd"),
     "S1": ("CH0 -> M1 (left)", "ok"),
     "S2": ("CH2 -> M2 (right)", "ok"),
@@ -112,10 +112,10 @@ SHORT = {
     "S5": ("CH3 -> SEL (chooses Pi or Alta)", "check"),
     "S6": ("OUT1 -> LEFT servo signal", "check"),
     "S7": ("OUT2 -> RIGHT servo signal", "check"),
-    "S8": ("CH1 -> throttle servo signal", "check"),
-    "R1": ("Pi GPIO (which pin?) -> relay IN", "tbd"),
+    "S8": ("Pi CH1 -> throttle servo signal", "check"),
+    "R1": ("Pi pin 37 (GPIO26) -> relay IN", "check"),
     "R2": ("Alta GPIO (which pin?) -> relay IN", "tbd"),
-    "R3": ("both relay contacts in series", "tbd"),
+    "R3": ("permit only, cannot engage (C1)", "tbd"),
     "D1": ("Ethernet cable, Pi <-> Alta", "ok"),
     "D2": ("Pi HaLow board on the Pi header", "ok"),
     "D3": ("Alta HaLow board on the Alta header", "check"),
@@ -132,12 +132,14 @@ HOWTO = [
     "2. The label on a line says what to connect, from where to where.",
     "3. The dot on each label: green = ready to wire, orange = check or measure first, red = not decided yet.",
     "4. Each code (P1, S5 ...) is a row in the table on the right, with the exact values and where they come from.",
-    "5. Pink boxes are power supplies nobody has chosen yet. Do not power the relays, the multiplexer or the throttle servo until they are.",
+    "5. Pink boxes: the 5 V comes from a controller's header (ruling R21), but which one is not decided. Do not power the relays, the multiplexer or the throttle servo until it is.",
     "",
     "SUGGESTED ORDER",
     "A. Screw every board on while the carrier lies flat.",
     "B. Stack: plug the HaLow, AI and GPS boards together (D2-D5), then the Ethernet cable (D1).",
     "C. With NO power connected: the data bus (I1-I3), then the servo signals (S1-S8).",
+    "    I1 goes to Pi pins 15 (SDA) and 16 (SCL), never 3 and 5: GPIO3 is the HaLow card's WAKE line.",
+    "    Pins 15 and 16 have no pull-ups on the Pi: measure SDA and SCL at idle (not done yet).",
     "D. Fold the carrier and fit the three antenna leads to the jacks PI, GNSS, ALTA (A1-A3).",
     "E. Power last, one branch at a time, each through its own fuse: P1 to P6, then P12.",
     "F. Relays (R1-R3) and every red item: only after the open decisions are settled.",
@@ -188,35 +190,35 @@ ROWS = [
     ),
     (
         "P9",
-        "TBD -> Pololu mux VM (and VS)",
-        "VM 2.5-16 V; SEL / M / OUT share VM, S inputs use VS",
-        "source TBD (EM:151,165)",
+        "Controller 5 V header -> Pololu mux VM (and VS)",
+        "VM 2.5-16 V, S inputs use VS; which controller: open",
+        "ruling R21",
     ),
     (
         "P10",
-        "TBD regulated 5 V -> relay coil supply, both relays",
-        "not raw 12 V, not 3.3 V GPIO power",
-        "undecided (ID:36)",
+        "Controller 5 V header -> relay coil supply, both relays",
+        "not raw 12 V, not 3.3 V GPIO; which controller: open",
+        "ruling R21",
     ),
     (
         "P11",
-        "TBD 5-6 V -> MG995 throttle servo power",
-        "a 12 V rail cannot supply it",
-        "not allocated (ID:35)",
+        "Controller 5 V header -> MG995 throttle servo power",
+        "a stalled servo can brown out the controller; which: open",
+        "ruling R21",
     ),
     (
         "P12",
         "Battery shunt -> INA3221 sense inputs",
-        "50 A / 75 mV shunt (0.0015 ohm); channel: docs disagree",
-        "to decide (CH:32)",
+        "battery is channel 3; 50 A / 75 mV shunt (0.0015 ohm)",
+        "spec/hardware.yaml",
     ),
     (
         "I1",
-        "Pi I2C bus 1 (SDA, SCL) -> PCA9685 (Pi)",
-        "address 0x41 (A0 jumper bridged), 50 Hz",
-        "in config, disabled (CT:13)",
+        "SDA 15 (GPIO22), SCL 16 (GPIO23) -> PCA9685 (Pi)",
+        "bus 3, address 0x41; no pull-ups on the Pi: measure",
+        "ruling R22",
     ),
-    ("I2", "Pi I2C bus 1 (SDA, SCL) -> INA3221", "address 0x40", "documented"),
+    ("I2", "Pi I2C bus 3, carried on from the PCA9685 -> INA3221", "address 0x40", "ruling R22"),
     (
         "I3",
         "Alta I2C -> PCA9685 (Alta)",
@@ -224,12 +226,7 @@ ROWS = [
         "hypothesis (EM:29)",
     ),
     ("S1", "PCA9685 (Pi) CH0 -> mux M1", "left steering, master input, 50 Hz", "model (EM:29)"),
-    (
-        "S2",
-        "PCA9685 (Pi) CH2 -> mux M2",
-        "right steering, master input; Pi CH1 unused",
-        "model (EM:30)",
-    ),
+    ("S2", "PCA9685 (Pi) CH2 -> mux M2", "right steering, master input", "model (EM:30)"),
     (
         "S3",
         "PCA9685 (Alta) CH0 -> mux S1",
@@ -257,15 +254,15 @@ ROWS = [
     ("S7", "mux OUT2 -> RIGHT servo signal", "signal only", "bench pending (EM:36)"),
     (
         "S8",
-        "PCA9685 (Alta) CH1 -> MG995 throttle signal",
-        "config/tractor.yaml still has throttle on Pi CH1",
-        "model, conflict (EM:32, CT:25)",
+        "PCA9685 (Pi) CH1 -> MG995 throttle signal",
+        "on the Pi's board: a dead Pi holds the last throttle",
+        "ruling R6",
     ),
     (
         "R1",
-        "Pi GPIO -> K-PI input",
-        "pin TBD (old config: GPIO26); trigger level to measure",
-        "to measure (EM:123)",
+        "Pi pin 37 (GPIO26) -> K-PI input",
+        "blade PTO output; trigger level to measure",
+        "ruling R23",
     ),
     (
         "R2",
@@ -276,20 +273,20 @@ ROWS = [
     (
         "R3",
         "K-PI NO contact in SERIES with K-ALTA NO contact",
-        "PTO permission: both energised to allow; Toro pins unknown",
-        "blocked on Toro data (EM:76)",
+        "permit only: cannot engage the blade; no design yet",
+        "conflict C1",
     ),
     (
         "D1",
         "Pi RJ45 <-> Alta RJ45, patch cable",
-        "heartbeat 200 ms; example 10.73.56.1/30 and .2/30",
-        "proposed (ETH:19)",
+        "heartbeat and IMU; Pi 10.73.56.1/30, Alta .2",
+        "ruling R20",
     ),
     (
         "D2",
         "Pi 40-pin header <-> Heltec HT-HC01P HaLow",
-        "SPI on GPIO9/10/11 plus GPIO4; chip select to confirm",
-        "stacked (CL:17)",
+        "SPI0 GPIO8-11; also GPIO3 WAKE, 4, 5 RESET, 25",
+        "spec/hardware.yaml",
     ),
     (
         "D3",
@@ -391,9 +388,9 @@ PARTS = [
     ),
 ]
 NOTES = [
-    "NOT IN THIS BOX / NOT BUILT: engine-kill contacts, starter relay and a steering-power enable relay have no hardware allocated (EM:115-127).",
+    "NOT BUILT: the engine-kill relays (ruling R14: one per controller; the Pi's on GPIO20, header pin 38, ruling R23) and a steering-power enable relay have no hardware yet. There is no starter relay (ruling R4).",
     "The 2026-10-30 documents reserve one relay for steering power; this carrier mounts both as K-PI and K-ALTA. That conflict is the owner's to settle.",
-    "IMU, ToF, BME280 and ultrasonic sensors are not in the box inventory. No physical E-stop is fitted (ID:56).",
+    "The IMU is the Sense HAT on the Alta; ToF and BME280 sensors are not in the box inventory. No physical E-stop is fitted: the failsafe is software only.",
     "Common ground between battery negative, every converter, both computers, both PCA9685 boards and the mux.",
 ]
 
@@ -478,7 +475,7 @@ def draw(kinds: str, out: Path, title: str) -> None:
         "CAM": (pw // 2 - 560, 250),
         "TBD5": (pw // 2 - 700, ph - 80),
         "TBDT": (pw - 300, 1060 * q),
-        "TBDM": (pw - 300, ph - 470),
+        "TBDM": (pw - 300, ph - 310),  # low enough that the P9 label clears the Alta board's
     }
     names = {
         "BATT": "MOWER BATTERY 12 V\n(a fuse on every branch)",
@@ -489,9 +486,9 @@ def draw(kinds: str, out: Path, title: str) -> None:
         "PTO": "MOWER WIRING HARNESS\nblade (PTO) clutch permission",
         "ANT": "ON THE LID: 2 HaLow antennas\n(Rokland 10 dBi) + GPS antenna",
         "CAM": "CAMERAS\n(on the camera tower)",
-        "TBD5": "5 V SUPPLY FOR THE RELAYS\nnot chosen yet",
-        "TBDT": "5-6 V SUPPLY FOR THE\nTHROTTLE SERVO: not chosen yet",
-        "TBDM": "SUPPLY FOR THE\nMULTIPLEXER: not chosen yet",
+        "TBD5": "5 V FOR THE RELAYS: from a\ncontroller, which one not chosen",
+        "TBDT": "5 V FOR THE THROTTLE SERVO:\nfrom a controller, which one not chosen",
+        "TBDM": "5 V FOR THE MULTIPLEXER:\nfrom a controller, which one not chosen",
     }
     B, sl, sr = ext["BATT"], c["STEER_L"], c["STEER_R"]
     low = sr[1] + 215
@@ -527,10 +524,11 @@ def draw(kinds: str, out: Path, title: str) -> None:
         [
             c["PI"],
             (c["PI"][0], c["PI"][1] - 150),
+            (c["PI"][0] + 300, c["PI"][1] - 150),  # on the run: keeps the label clear of the Pi's
             (c["PCA_PI"][0] + 80, c["PI"][1] - 150),
             (c["PCA_PI"][0] + 80, c["PCA_PI"][1]),
         ],
-        0.45,
+        0.5,
     )
     wire(
         ["I2"],
@@ -571,14 +569,16 @@ def draw(kinds: str, out: Path, title: str) -> None:
         ],
         0.3,
     )
+    x_thr = ext["THROTTLE"][0] + 270  # right of the P11 label and the supply box below the servo
     wire(
         ["S8"],
         [
-            (c["PCA_ALTA"][0] + 150, c["PCA_ALTA"][1]),
-            (ext["THROTTLE"][0], c["PCA_ALTA"][1]),
+            (c["PCA_PI"][0] + 150, c["PCA_PI"][1]),
+            (x_thr, c["PCA_PI"][1]),
+            (x_thr, ext["THROTTLE"][1]),
             ext["THROTTLE"],
         ],
-        0.7,
+        0.2,
     )
     # ---- relays
     wire(
@@ -645,7 +645,7 @@ def draw(kinds: str, out: Path, title: str) -> None:
     )
     d.text(
         (40, 124),
-        "The four converters are drawn as plain black bricks because their make and model are unknown.",
+        'The four converters are plain black bricks: make and model unknown. "Ruling R.." and "C1": plan/2026-11-22-alignment/00-decisions.md.',
         font=f_small,
         fill=(60, 60, 60),
     )
