@@ -2472,11 +2472,16 @@ for each case, mean share of the lawn that was mowed:
 | two looks, now | 76 to 91 % | 95 to 98 % |
 
 Such a box says now at which side of the middle its thing goes on (`cut_off`), unless the first look saw it end there, and
-the feed passes on where, as at the side of the picture. The other way round, things that nobody mapped (posts, stumps, trees,
-hedges and sheds, 0.3 to 4 m from a mapped fence or joined to it) were not touched in any of 1,908 drives, 0.7 m the
-nearest. What is left is there with one look too: a fence whose near end is in the picture slants across it, no side cuts
-it off, and the middle of its lower edge lies on the lawn. Without that a small yard would be mowed to 96 %. In 200 more
-drives, with the fence seen in 90 of 100 pictures, it was 82 % with one look and 79 % with two.
+the feed passes on where, as at the side of the picture. What is left is there with one look too: a fence whose near end is
+in the picture slants across it, no side cuts it off, and the middle of its lower edge lies on the lawn. Without that a
+small yard would be mowed to 96 %. In 200 more drives, with the fence seen in 90 of 100 pictures, it was 82 % with one
+look and 79 % with two.
+
+The other way round, does the planner now take something new for the fence? Posts, stumps, trees, hedges and sheds that
+nobody mapped, 0.3 to 4 m from a mapped fence or joined to it: none was touched in 1,908 drives in the small yard (0.7 m the
+nearest) and 240 in the large one. There the machine kept 1.2 m away as long as the first look saw the thing at all. A shed
+that only the second look ever saw was passed at 0.3 m, without the new rule at 0.5 m: that look is narrow, and the shed's far
+side was never in it.
 
 **Two traps in the next training, found before it is needed** (`workshop/train_detector.py`):
 
