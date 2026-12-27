@@ -159,21 +159,22 @@ describe('AIView', () => {
     })
   const text = (id: string) => wrapper!.get(`[data-testid="${id}"]`).text()
 
-  it('as reported: model loaded, Hailo present and in use, inference running', async () => {
+  it('as reported: model loaded and on the Hailo, inference running', async () => {
     route({ '/api/v2/ai/status': status, '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } })
     wrapper = mount(AIView)
     await flushPromises()
     expect(text('ai-status-badge')).toBe('ENABLED')
     expect(text('ai-model-loaded')).toBe('Yes')
-    expect(text('ai-hailo')).toBe('Present, in use')
+    expect(text('ai-hailo')).toBe('Yes')
     expect(text('ai-inference')).toBe('Running, 12.5 per second')
   })
 
-  it('Hailo absent and no model: said, not defaulted', async () => {
+  it('no model: said, and the Hailo is not called absent', async () => {
     route({ '/api/v2/ai/status': { ...status, enabled: false, model_loaded: false, hailo_available: false, using_hardware: false, current_fps: 0 }, '/api/v2/ai/metrics': metrics, '/api/v2/ai/health': { healthy: true, message: 'ok' } })
     wrapper = mount(AIView)
     await flushPromises()
-    expect(text('ai-hailo')).toBe('Not present')
+    expect(text('ai-hailo')).toBe('No')
+    expect(wrapper.text()).not.toContain('Not present')
     expect(text('ai-inference')).toBe('Not running: AI is disabled')
   })
 

@@ -2534,7 +2534,9 @@ At a twentieth of the light a yard detector still found half of 306 people, in f
 holding the mower. Brightness alone would let a white or grey picture pass, flatness alone a night with one lamp, and
 hundredths instead of thousandths would refuse a bird in an empty sky.
 
-The AI page's remark on "0 detections" said that nobody knows whether the picture was dark. That is true for the Alta only now.
+The AI page's remark on "0 detections" said that nobody knows whether the picture was dark. That is true for the Alta only now. At its
+top the page called the Hailo "Not present" while the detector ran on it: the value says whether a driving model runs there,
+and the line says that now.
 
 **Not proven.** No picture of this camera at dusk, at night or behind a cover exists as a file; the model of the noise rests on
 one measured number. A lens that is only partly covered or dirty still counts as seeing, and so does a leaf or fog that
