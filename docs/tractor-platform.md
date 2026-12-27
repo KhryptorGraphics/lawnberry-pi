@@ -364,7 +364,7 @@ Uplink, Pi → Thor, 10 Hz (doubles as the Pi's heartbeat):
 | `sid`, `seq` | Pi session id (random 48-bit, new per service run) and uplink counter (0, 1, 2, …) |
 | `t_ms` | Pi monotonic clock, ms |
 | `lat`, `lon`, `heading_deg`, `fix` | position, heading, RTK quality (`none`/`gps`/`dgps`/`rtk_float`/`rtk_fixed`) |
-| `detections` | at most 16 × `{c, b, r, p, x}`: class (at most 24 characters), bearing °, range m, confidence; `x` only when the side of the picture cuts the thing off: how far from its place, m across the heading (right positive), one or two values |
+| `detections` | at most 16 × `{c, b, r, p, x}`: class (at most 24 characters), bearing °, range m, confidence; `x` only when the side of the picture, or of the detector's second look, cuts the thing off: how far from its place, m across the heading (right positive), one or two values |
 | `detections_dropped` | only when detections had to be left out to fit one datagram: how many |
 | `det` (`detector`) | `{s, a}` (`state`, `age_s`): whether the Pi's detector is looking (`live`, `stale`, `down`, `off`) and the age in s of the newest frame its model processed. An empty `detections` means nothing was seen only while `live`. Absent from an older Pi |
 | `estop`, `safe_hold`, `hold_fault`, `blade` | Pi state; `hold_fault` = the hold could not be confirmed |

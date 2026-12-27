@@ -2237,8 +2237,9 @@ keeps its own.
   the rest. It also threw away every box whose text was not exactly one phrase. It asks in two prompts now
   and scores each phrase by its own tokens; an object that both prompts name keeps the better name. Its threshold is
   0.25 now: at 0.35 it proposed 28 of the 54 people in 36 photos with human labels, at 0.25 45, with 10 wrong boxes
-  instead of 3. (The longer the prompt, the lower a person's score, in all six cases looked at; shorter prompts help
-  as much as the threshold and take up to three times as long.) No dataset in use came from it.
+  instead of 3. These are COCO photos, and the model learned from COCO: expect fewer on others. (The longer the prompt, the
+  lower a person's score, in all six cases looked at; shorter prompts help as much as the threshold and take up to
+  three times as long.) No dataset in use came from it.
 - `workshop.export_detector tflite`, the Alta's model, checked its input and ended. Its two converters could not have
   worked either: Ultralytics' own refuses the Thor, and both keep the finished output where the Alta wants the six
   head tensors. It cuts the ONNX at the heads now, converts it with `onnx2tf`, and keeps the file only when its
@@ -2278,10 +2279,14 @@ keeps its own.
 **Proven on the V100 server's card**: the install with its small training, and the detector beside a language
 model that kept the card fully busy: 97 ms a picture (190 ms on 12 processor threads), 500 MiB, the same boxes
 in all 60 photos. When the next model began to load, the detector was gone within a picture and the model got the
-whole card. The labelling is proven on that server's processors, with the Thor's boxes.
+whole card. The labelling is proven on that server's processors, with the Thor's boxes. When the language models left the card
+alone for a few minutes, the rest ran there too: the labelling (7 photos in 34 s with loading the model), a short pass
+through the ground trainer, and the detector's trainer from the photos to the ONNX file, started with `gpu_host run` under
+the lease. At batch 32 it does 95 pictures a second and takes 17.5 GiB (100 steps, the photos already in memory): about half
+an hour for an epoch that takes 53 minutes on the Thor.
 
-**Not proven**: a training's speed and the labelling on that card, which the language models filled the whole
-night, and Isaac Sim 6.2 rendering there. Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).
+**Not proven**: a whole training there, and Isaac Sim 6.2 rendering. Cosmos-Transfer2.5 cannot run there at all (65 GB
+and bf16).
 
 ## 2026-12-26 - A second mower: one property's values out of the code
 
@@ -2421,3 +2426,84 @@ measured, with black. The step is written out in `labellers.py`; the boxes are t
 **Not done.** No recording exists, so nothing of this has seen the real lawn. The speed on the V100 is not measured. In
 a small garden with a house, a tree, a cord and a rock the planner still leaves most of the lawn, because the keep-outs
 with today's distances leave passages under 40 cm.
+
+## 2026-12-26 - The detector looks twice, and a round says at once whether its cord can be seen
+
+Branch `feat/second-look`, on top of `feat/label-recordings`. The stereo eye gives 1280 x 960 pixels and the detector gets
+half of them each way: an animal 25 cm high, 3 m in front of the mower, is 15 pixels high for it. Half the sharpness was
+thrown away in front of the model, so what a second look at the middle of the picture finds, not shrunk, was measured
+before anything was built (epoch 113 of the training that is running; on the processor, beside it):
+
+- **1,169 photos it had never seen**, with an animal or a person 22 to 110 pixels high in the middle of the picture and the
+  blur and noise of a cheap camera: 75 of 100 found in a single picture instead of 57. Animals of 22 to 46 pixels 61
+  instead of 41.
+- **714 lawn photos it had never seen:** something else taken for a person or an animal in six instead of four.
+- **Against the standard model that runs today**, each at the confidence that gives a false alarm in 8 of 690 lawn photos: it
+  finds 59 of 100, the one in training 65, and with the second look 79.
+
+**What was built.** `"middle_look": true` in a model's sidecar, with its own schema (`lawnberry-detector/4`), so that no older
+decoder runs such a model with one look and nobody notices. Without it nothing changes, and no sidecar has it yet.
+
+- `yolo26.py`: `looks` gives the model both pictures, `join_looks` reports what both saw once. The limit for "the same
+  thing" is measured: 97 of 100 pairs of boxes of one thing overlap by half or more, 2 in 1,000 pairs of different things
+  of one class.
+- The camera service hands both to the chip in one call. `eval_detector.py` does the same with every backend, and the
+  approach tests go through it: what is tested is what will run. A baseline or class limits measured with other looks
+  are refused.
+- `label_recordings.py` writes every labelled picture twice, as the detector gets it: whole, and its middle. A middle that
+  shows only a bit of something is left out.
+- `approach_passes.py` says after every round with a cord in how many of the pictures from 3 m to 1 m before it the cord
+  can be made out at all. One round of 3 minutes in the longest grass answers the question on which 20 more depend.
+
+**A reviewer tried to break it, and did.** The first version kept the sharper box of the middle, and that of the whole picture
+only where the middle cuts something off, which it told by the box ending within 4 pixels of the edge. Boxes do not always
+end there: on the stored detections of two models 128 things were reported farther away than with one look, somebody whose
+feet are below the middle among them. Now it is a box around both: none is, and the boxes fit as well as before (0.786
+against 0.788 of overlap with those that people drew). He also found that class limits could be measured with two looks
+on photos that only ever get one, and that a cord seen lengthwise counted as "cannot be made out", which would have ended
+the recording of a cord that is plain to see.
+
+**With it switched on, much of a fenced lawn would have stayed unmowed.** Other models read the change and asked what the
+planner makes of a fence that only the second look sees. Its box ends at the side of the middle, inside the picture, so
+nothing said that the fence goes on there, and the planner took the piece for something new on the lawn. Driven in the
+simulator with the real planner, a mapped fence all round, 60 drives in a yard of 9 by 18 m and 10 in one of 30 by 24 m
+for each case, mean share of the lawn that was mowed:
+
+| | small yard | large yard |
+|---|---|---|
+| one look | 85 to 89 % | 96 to 98 % |
+| two looks, as it was | 5 to 13 % | 52 to 71 % |
+| two looks, now | 76 to 91 % | 95 to 98 % |
+
+Such a box says now at which side of the middle its thing goes on (`cut_off`), unless the first look saw it end there, and
+the feed passes on where, as at the side of the picture. What is left is there with one look too: a fence whose near end is
+in the picture slants across it, no side cuts it off, and the middle of its lower edge lies on the lawn. Without that a
+small yard would be mowed to 96 %. In 200 more drives, with the fence seen in 90 of 100 pictures, it was 82 % with one
+look and 79 % with two.
+
+The other way round, does the planner now take something new for the fence? Posts, stumps, trees, hedges and sheds that
+nobody mapped, 0.3 to 4 m from a mapped fence or joined to it: none was touched in 1,908 drives in the small yard (0.7 m the
+nearest) and 240 in the large one. There the machine kept 1.2 m away as long as the first look saw the thing at all. A shed
+that only the second look ever saw was passed at 0.3 m, without the new rule at 0.5 m: that look is narrow, and the shed's far
+side was never in it.
+
+**Two traps in the next training, found before it is needed** (`workshop/train_detector.py`):
+
+- `--fraction`, the way to a shorter training, handed the share to the library, which takes the first files by their
+  names. The recordings are named behind the photos: every one of them would have been left out, without a word. The share
+  is taken from the photos now, by their names, and recordings always go in whole.
+- `best.pt` was the round with the best mean over 61 classes. A cord the model has just learned to see counts for 0.01 there,
+  and from one round to the next the mean changes as much. The validation photos hold four cords and two hoses, whose
+  precision is luck. The classes the mower stops for make up half of the score now, and a class with fewer than 20
+  boxes has no say. Tried with the real library on the processor, also over an interruption.
+
+The recipe is in `docs/ai-training-pipeline.md`, "The next training". It has not been run on a real data set yet.
+
+**Wrong about cords.** The second look was begun for them: a cord is less than a pixel wide in the shrunk picture. But the
+finder, which knows where a cord lies, makes out 54 % of 400 drawn cords in the sharp picture and 55 % in the shrunk one.
+A line of hundreds of pixels does not need the sharpness, so nothing here says that a detector will see cords better.
+They need the recordings.
+
+**Not done.** The speed on the chip is not measured: YOLO26m took 57 ms for one look, so 8 to 9 pictures a second are
+expected instead of 17. Nothing of it has seen the real lawn. The detector in training gets its `logit_offset` with one look
+first; then the second look is switched on, and with it the class limits and the approach tests are done.

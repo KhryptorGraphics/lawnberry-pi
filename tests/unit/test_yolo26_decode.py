@@ -12,11 +12,16 @@ import pytest
 from backend.src.drivers.ai.yolo26 import (
     SPEC_SCHEMA,
     SPEC_SCHEMA_CLASS_CONF,
+    SPEC_SCHEMA_MIDDLE_LOOK,
     SPEC_SCHEMA_OFFSET,
     DetectorSpec,
+    Letterbox,
+    decode_looks,
     decode_yolo26,
+    join_looks,
     letterbox_params,
     load_detector_spec,
+    looks,
     spec_path_for,
 )
 
@@ -263,6 +268,164 @@ def test_letterbox_pads_with_gray():
     assert (tensor[0, 140:500] == 0).all()
     assert (tensor[0, 500:] == 114).all()
     assert lb.pad_y == 140
+
+
+# --- the second look, at the middle of the picture as it is ---------------------------------------
+
+EYE = letterbox_params(1280, 960, 640)
+MIDDLE = Letterbox(1.0, 0.0, 0.0, 640, 640, left=320, top=160)
+
+
+def test_the_second_look_is_the_middle_pixel_for_pixel():
+    pytest.importorskip("cv2")
+    picture = np.random.default_rng(0).integers(0, 255, (960, 1280, 3), np.uint8)
+
+    tensor, lbs = looks(picture, _spec(middle_look=True))
+
+    assert tensor.shape == (2, 640, 640, 3) and tensor.dtype == np.uint8
+    np.testing.assert_array_equal(tensor[1], picture[160:800, 320:960])
+    assert lbs == [EYE, MIDDLE]
+    once, only = looks(picture, _spec())
+    np.testing.assert_array_equal(once, tensor[:1])
+    assert only == [EYE]
+
+
+@pytest.mark.parametrize("size", [(640, 640), (480, 640)])  # the Thor's eyes are 640x480
+def test_a_picture_no_larger_than_the_input_is_looked_at_once(size):
+    tensor, lbs = looks(np.zeros((*size, 3), np.uint8), _spec(middle_look=True))
+    assert len(tensor) == len(lbs) == 1
+
+
+def test_a_box_of_each_look_lies_where_the_thing_is_in_the_picture():
+    first, second = _outputs(), _outputs()
+    first["box1"][0, 20, 20] = 1.0  # stride 16, centre (328, 328): (312, 312)-(344, 344)
+    first["cls1"][0, 20, 20, 2] = 3.0
+    second["box0"][0, 10, 50] = 1.0  # stride 8, centre (404, 84): (396, 76)-(412, 92)
+    second["cls0"][0, 10, 50, 4] = 2.0
+    both = {name: np.concatenate((first[name], second[name])) for name in first}
+
+    large, small = decode_looks(both, _spec(), [EYE, MIDDLE])
+
+    # The whole picture is at half its size, 80 rows down; the middle begins at (320, 160).
+    assert (large["class_id"], large["bbox"]) == (2, pytest.approx([624, 464, 688, 528]))
+    assert (small["class_id"], small["bbox"]) == (4, pytest.approx([716, 236, 732, 252]))
+
+
+def _seen(box, confidence=0.6, class_id=0):
+    return {"class": NAMES[class_id], "class_id": class_id, "confidence": confidence, "bbox": box}
+
+
+@pytest.mark.parametrize("whole, middle", [(0.7, 0.4), (0.3, 0.8)])
+def test_what_both_looks_saw_is_one_thing_in_a_box_around_both(whole, middle):
+    blurred, sharp = [600, 400, 660, 470], [604, 398, 655, 462]
+    joined = join_looks([[_seen(blurred, whole)], [_seen(sharp, middle)]], [EYE, MIDDLE], 100)
+    assert joined == [_seen([600, 398, 660, 470], max(whole, middle))]
+
+
+@pytest.mark.parametrize("ends", [800, 797, 795, 760, 620])  # the lower edge of the middle: 800
+def test_somebody_the_middle_cuts_off_is_not_reported_farther_away(ends):
+    """The lower edge of a box says how far away its thing is. The middle ends above the feet of
+    somebody who stands close, and a box that is cut off does not always end exactly there."""
+    person, cut_off = _seen([520, 200, 760, 940], 0.6), _seen([522, 204, 758, ends], 0.8)
+    joined = join_looks([[person], [cut_off]], [EYE, MIDDLE], 100)
+    assert joined == [_seen(person["bbox"], 0.8)]
+
+
+def test_what_goes_on_beyond_the_middle_is_one_thing_with_its_piece_in_there():
+    fence = _seen([10, 300, 1270, 420], 0.5)
+    assert join_looks([[fence], [_seen([320, 305, 960, 415], 0.6)]], [EYE, MIDDLE], 100) == [
+        _seen(fence["bbox"], 0.6)
+    ]
+    # Seen in the middle only, a piece is better than nothing.
+    piece = _seen([320, 305, 640, 415], 0.6)
+    assert join_looks([[], [piece]], [EYE, MIDDLE], 100) == [piece | {"cut_off": ["left"]}]
+
+
+@pytest.mark.parametrize(
+    ("whole", "middle", "cut_off"),
+    [
+        # Only the middle, columns 320 to 960, saw it; its boxes stop a little short of its sides.
+        (None, [(335, 700)], ["left"]),
+        (None, [(500, 945)], ["right"]),
+        (None, [(320, 960)], ["left", "right"]),
+        (None, [(345, 935)], None),
+        # The first look saw it end there, or go on beyond.
+        ((330, 700), [(320, 690)], None),
+        ((500, 965), [(500, 960)], None),
+        ((10, 1270), [(320, 960)], None),
+        # The first look lost it before the side; on the other side it saw the end.
+        ((330, 880), [(320, 960)], ["right"]),
+        # Two boxes in the middle for the one of the first look.
+        ((500, 880), [(320, 880), (500, 960)], ["left", "right"]),
+    ],
+)
+def test_a_side_of_the_middle_cuts_off_what_no_look_saw_end_there(whole, middle, cut_off):
+    first = [] if whole is None else [_seen([whole[0], 300, whole[1], 420], 0.5)]
+    second = [_seen([x0, 300, x1, 420]) for x0, x1 in middle]
+    (one,) = join_looks([first, second], [EYE, MIDDLE], 100)
+    assert one.get("cut_off") == cut_off
+
+
+def test_no_look_takes_away_what_the_other_one_saw():
+    # Somebody far off, at the edge of the middle, in the box of somebody who stands close.
+    near, far_off = _seen([200, 40, 620, 950], 0.9), _seen([345, 420, 394, 540], 0.55)
+    assert join_looks([[near], [far_off]], [EYE, MIDDLE], 100) == [near, far_off]
+    # Two people whom the whole picture shows as one: the box goes round both of them.
+    both = _seen([620, 300, 990, 700], 0.65)
+    apart = [_seen([770, 300, 960, 700], 0.7), _seen([640, 300, 830, 700], 0.6)]
+    assert join_looks([[both], apart], [EYE, MIDDLE], 100) == [_seen(both["bbox"], 0.7)]
+
+
+def test_things_that_only_lie_close_together_stay_apart():
+    first, second = _seen([500, 400, 560, 470]), _seen([540, 400, 600, 470], 0.5)
+    other_kind = _seen([500, 400, 560, 470], 0.4, class_id=1)
+    far = _seen([20, 400, 80, 470], 0.3)
+    joined = join_looks([[first, far], [second, other_kind]], [EYE, MIDDLE], 100)
+    assert joined == [first, second, other_kind, far]  # the most confident first
+    assert join_looks([[first, far], [second, other_kind]], [EYE, MIDDLE], 2) == [first, second]
+
+
+def test_two_boxes_in_the_middle_for_one_thing_become_one():
+    twins = [_seen([500, 400, 600, 500], 0.8), _seen([505, 400, 605, 500], 0.7)]
+    joined = join_looks([[_seen([502, 400, 602, 500], 0.5)], twins], [EYE, MIDDLE], 100)
+    assert joined == [_seen([500, 400, 605, 500], 0.8)]
+
+
+def test_a_thing_goes_to_the_box_it_fits_best():
+    # A dog before a larger one: the middle's box overlaps both by half, one of them by more.
+    large, small = _seen([500, 400, 600, 500], 0.7), _seen([500, 400, 580, 480], 0.4)
+    for whole in ([large, small], [small, large]):
+        joined = join_looks([whole, [_seen([500, 400, 578, 482])]], [EYE, MIDDLE], 100)
+        assert joined == [large, _seen([500, 400, 580, 482], 0.6)]
+
+
+def test_the_second_look_is_only_read_from_a_schema_that_older_decoders_refuse(tmp_path):
+    hef = tmp_path / "m.hef"
+    limits = {NAMES[1]: 0.15}
+    _write_spec(
+        tmp_path / "m.json",
+        schema=SPEC_SCHEMA_MIDDLE_LOOK,
+        middle_look=True,
+        class_conf_thresholds=limits,
+        logit_offset=1.07,
+    )
+    spec = load_detector_spec(hef)
+    assert spec.middle_look and spec.class_conf_thresholds == limits and spec.logit_offset == 1.07
+
+    _write_spec(tmp_path / "m.json")
+    assert load_detector_spec(hef).middle_look is False
+    for schema, extra in (
+        (SPEC_SCHEMA, {}),
+        (SPEC_SCHEMA_OFFSET, {"logit_offset": 0.0}),
+        (SPEC_SCHEMA_CLASS_CONF, {"class_conf_thresholds": limits}),
+    ):
+        _write_spec(tmp_path / "m.json", schema=schema, middle_look=True, **extra)
+        with pytest.raises(ValueError, match="middle_look needs schema"):
+            load_detector_spec(hef)
+    for bad in (1, "true", None):
+        _write_spec(tmp_path / "m.json", schema=SPEC_SCHEMA_MIDDLE_LOOK, middle_look=bad)
+        with pytest.raises(ValueError, match="true or false"):
+            load_detector_spec(hef)
 
 
 def test_class_limits_are_read_from_a_schema_that_older_decoders_refuse(tmp_path):

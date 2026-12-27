@@ -16,9 +16,11 @@ import pytest
 from pydantic import BaseModel
 from shapely.geometry import LineString, Point
 
+from backend.src.drivers.ai.yolo26 import Letterbox, join_looks, letterbox_params
 from backend.src.models.thor_link import Detection, Downlink, Uplink
 from backend.src.nav.fence_limits import COVERAGE_SPEED_MPS, FenceLimits
 from backend.src.nav.thor_strategist import ThorStrategist
+from backend.src.services.hailo_detections import CameraGeometry, DetectionFeed
 
 # How far the Pi keeps its own plans from a fence; a keep-out is a thing's size on top.
 ROOM = FenceLimits.load().coverage_inset_m()
@@ -244,6 +246,47 @@ def test_the_fence_along_the_row_takes_none_of_it_away(cls):
     # An older Pi does not say that it is cut off: something seems to stand there.
     mower.tick((cls, box))
     assert [k.cls for k in s.state.keep_outs] == [cls]
+
+
+async def test_a_piece_of_the_fence_that_only_the_second_look_saw_is_the_fence_too():
+    """The second look is at the middle of the picture, columns 320 to 960 (``join_looks``). The
+    mower is turned 30 degrees towards the fence, and what that look shows of it ends there."""
+    s = ThorStrategist(YARD)
+    mower, side = _beside_the_fence(s)
+    mower.heading += 30.0 * side
+    camera = CameraGeometry(hfov_deg=90.0, vfov_deg=73.74, height_m=1.5, pitch_down_deg=25.0)
+    end = 640 + 320 * side
+
+    def towards_the_fence(row: int) -> float:
+        bearing, away = camera.project([end, 0, end, row], 1280, 960)
+        return away * math.sin(math.radians(bearing * side + 30.0))
+
+    foot = next(row for row in range(800, 300, -1) if towards_the_fence(row) >= ROOM)
+    far = 640 - 130 * side
+    box = [min(far, end), 190, max(far, end), foot]
+    piece = {"class": "fence", "class_id": 0, "confidence": 0.9, "bbox": box}
+    looks = [letterbox_params(1280, 960, 640), Letterbox(1.0, 0.0, 0.0, 640, 640, 320, 160)]
+
+    async def fetch():
+        objects = join_looks([[], [piece]], looks, 100)
+        return {
+            "frame_id": "f",
+            "width": 1280,
+            "height": 960,
+            "captured_mono_ms": time.monotonic_ns() // 1_000_000,
+            "annotations": [{"type": "object_detection", "objects": objects}],
+        }
+
+    feed = DetectionFeed(camera, min_conf=0.4, max_age_s=5.0, period_s=0.2, fetch=fetch)
+    await feed.poll_once()
+    (fence,), _ = feed.uplink_detections()
+    bearing = math.radians(fence.bearing_deg)
+    place = mower.place(fence.range_m * math.cos(bearing), fence.range_m * math.sin(bearing))
+    mower.tick(("fence", place, 0.9, fence.cut_m))
+    assert s.state.keep_outs == []
+    # Without the word that it goes on, it is something on the lawn.
+    mower.tick(("fence", place))
+    assert [k.cls for k in s.state.keep_outs] == ["fence"]
 
 
 def test_a_house_inside_a_no_go_zone_takes_nothing_from_the_rows_beside_it():

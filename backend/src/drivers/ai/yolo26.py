@@ -15,7 +15,11 @@ holding class names and confidence limits: one for every class (``conf_threshold
 wanted, its own for single classes (``class_conf_thresholds``). A box that is returned has
 passed the limit of its class; see :func:`load_detector_spec`.
 
-numpy only; ``cv2`` is imported lazily inside :func:`letterbox`.
+The mower's eye is twice as sharp as the model's input. With ``middle_look`` in the sidecar the
+model looks at every picture a second time, at the middle without shrinking it (:func:`looks`),
+and both are joined (:func:`decode_looks`).
+
+numpy only; ``cv2`` is imported lazily inside :func:`letterbox`, for a picture to shrink.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from __future__ import annotations
 import functools
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +41,17 @@ SPEC_SCHEMA_OFFSET = "lawnberry-detector/2"
 # does not know them reads /1 and /2 only and refuses it, instead of running every class at the
 # single limit.
 SPEC_SCHEMA_CLASS_CONF = "lawnberry-detector/3"
-_SCHEMAS = (SPEC_SCHEMA, SPEC_SCHEMA_OFFSET, SPEC_SCHEMA_CLASS_CONF)
+# A sidecar with ``middle_look``; it may have the other two as well. A decoder that does not know it
+# would run the model on the shrunk picture only, and see less than was tested.
+SPEC_SCHEMA_MIDDLE_LOOK = "lawnberry-detector/4"
+_SCHEMAS = (SPEC_SCHEMA, SPEC_SCHEMA_OFFSET, SPEC_SCHEMA_CLASS_CONF, SPEC_SCHEMA_MIDDLE_LOOK)
 LETTERBOX_FILL = 114
 MAX_LOGIT_OFFSET = 3.0
+# Two boxes of both looks are one thing when they overlap by this much inside the middle: 97 of 100
+# pairs of boxes of one thing do, and 2 of 1,000 pairs of different things of one class.
+SAME_THING = 0.5
+# A box that ends this near a side of the middle (a share of its width) is cut off by it.
+AT_THE_SIDE = 0.03
 
 
 @dataclass(frozen=True)
@@ -57,6 +69,9 @@ class DetectorSpec:
     logit_offset: float = 0.0
     # Confidence limits of single classes, by name; every other class has ``conf_threshold``.
     class_conf_thresholds: Mapping[str, float] = field(default_factory=dict)
+    # Look a second time, at the middle of the picture without shrinking it. Costs a second run of
+    # the model for every picture.
+    middle_look: bool = False
 
     @functools.cached_property
     def conf_limits(self) -> np.ndarray:
@@ -69,11 +84,15 @@ class DetectorSpec:
 
 @dataclass(frozen=True)
 class Letterbox:
+    """How a picture, or a part of one that begins at ``left`` and ``top``, lies in the input."""
+
     scale: float
     pad_x: float
     pad_y: float
     src_w: int
     src_h: int
+    left: int = 0
+    top: int = 0
 
 
 def spec_path_for(hef_path: str | Path) -> Path:
@@ -143,7 +162,7 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
             "older decoder would leave it out without a word"
         )
     limits = raw.get("class_conf_thresholds", {})
-    if "class_conf_thresholds" in raw and schema != SPEC_SCHEMA_CLASS_CONF:
+    if "class_conf_thresholds" in raw and schema in (SPEC_SCHEMA, SPEC_SCHEMA_OFFSET):
         raise ValueError(
             f"{path}: class_conf_thresholds needs schema {SPEC_SCHEMA_CLASS_CONF!r}: under "
             f"{schema!r} an older decoder would leave them out without a word"
@@ -152,6 +171,14 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
         limits = check_class_conf(limits, names)
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from None
+    middle_look = raw.get("middle_look", False)
+    if not isinstance(middle_look, bool):
+        raise ValueError(f"{path}: middle_look must be true or false")
+    if "middle_look" in raw and schema != SPEC_SCHEMA_MIDDLE_LOOK:
+        raise ValueError(
+            f"{path}: middle_look needs schema {SPEC_SCHEMA_MIDDLE_LOOK!r}: under {schema!r} an "
+            "older decoder would leave the second look out without a word"
+        )
     tag = raw.get("tag") or path.stem
     return DetectorSpec(
         arch="yolo26",
@@ -162,6 +189,7 @@ def load_spec_file(spec_path: str | Path) -> DetectorSpec:
         tag=str(tag),
         logit_offset=float(offset),
         class_conf_thresholds=limits,
+        middle_look=middle_look,
     )
 
 
@@ -180,23 +208,38 @@ def letterbox_params(src_w: int, src_h: int, size: int) -> Letterbox:
 
 def letterbox(image_rgb: np.ndarray, size: int) -> tuple[np.ndarray, Letterbox]:
     """Resize ``image_rgb`` (uint8 HxWx3) into a gray-padded ``(1, size, size, 3)`` tensor."""
-    import cv2
-
     h, w = image_rgb.shape[:2]
     lb = letterbox_params(w, h, size)
     new_w = round(w * lb.scale)
     new_h = round(h * lb.scale)
     canvas = np.full((size, size, 3), LETTERBOX_FILL, dtype=np.uint8)
-    resized = (
-        image_rgb
-        if (new_w, new_h) == (w, h)
-        else cv2.resize(image_rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-    )
+    resized = image_rgb
+    if (new_w, new_h) != (w, h):
+        import cv2
+
+        resized = cv2.resize(image_rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
     # Ultralytics LetterBox convention: round(pad - 0.1) puts the odd pixel bottom/right.
     top = int(round(lb.pad_y - 0.1))
     left = int(round(lb.pad_x - 0.1))
     canvas[top : top + new_h, left : left + new_w] = resized
     return canvas[np.newaxis], lb
+
+
+def looks(image_rgb: np.ndarray, spec: DetectorSpec) -> tuple[np.ndarray, list[Letterbox]]:
+    """One picture as the model gets it, ``(n, size, size, 3)``, and where each of the n lies in it.
+
+    First the whole picture, shrunk. With ``spec.middle_look`` also as many pixels of its middle as
+    the input has: the lane ahead, where everything is twice as large in there as in the first look
+    at a 1280 pixels wide picture. A picture no larger than the input holds nothing sharper.
+    """
+    size = spec.input_size
+    whole, lb = letterbox(image_rgb, size)
+    height, width = image_rgb.shape[:2]
+    if not spec.middle_look or max(width, height) <= size:
+        return whole, [lb]
+    left, top = max(0, (width - size) // 2), max(0, (height - size) // 2)
+    middle, part = letterbox(image_rgb[top : top + size, left : left + size], size)
+    return np.concatenate((whole, middle)), [lb, replace(part, left=left, top=top)]
 
 
 def _pair_levels(
@@ -270,8 +313,8 @@ def decode_yolo26(
     d = dists[sel_anchor].astype(np.float32)
     s = strides[sel_anchor, None]
     out = np.concatenate((c - d[:, :2], c + d[:, 2:]), axis=1) * s
-    out[:, [0, 2]] = np.clip((out[:, [0, 2]] - lb.pad_x) / lb.scale, 0, lb.src_w)
-    out[:, [1, 3]] = np.clip((out[:, [1, 3]] - lb.pad_y) / lb.scale, 0, lb.src_h)
+    out[:, [0, 2]] = np.clip((out[:, [0, 2]] - lb.pad_x) / lb.scale, 0, lb.src_w) + lb.left
+    out[:, [1, 3]] = np.clip((out[:, [1, 3]] - lb.pad_y) / lb.scale, 0, lb.src_h) + lb.top
 
     detections = []
     for box, cls, score in zip(out, sel_class, pair_scores, strict=True):
@@ -292,17 +335,96 @@ def decode_yolo26(
     return detections
 
 
+def _common(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float, float]:
+    """The part that two boxes share; it has no area (:func:`_area`) when they share none."""
+    return max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+
+
+def _area(box: Sequence[float]) -> float:
+    return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+
+
+def join_looks(
+    found: Sequence[list[dict[str, Any]]], lbs: Sequence[Letterbox], max_det: int
+) -> list[dict[str, Any]]:
+    """The boxes of all looks at one picture, every thing once.
+
+    What both looks saw gets a box around both of its boxes, and the higher confidence. So nothing
+    the first look saw is lost, and nothing lies farther away than it said: the middle does not see
+    how far down somebody goes on whom its lower edge cuts off.
+
+    A box that ends at a side of the middle, and not because the first look saw its thing end
+    there, has that side in ``cut_off`` ("left", "right"): the thing goes on, as at the side of
+    the picture.
+    """
+    if len(found) == 1:
+        return found[0]
+    whole, middle = found
+    part = lbs[1]
+    edges = part.left, part.top, part.left + part.src_w, part.top + part.src_h
+    near = AT_THE_SIDE * part.src_w
+    joined = list(whole)
+    for box in middle:
+        best, at = 0.0, 0
+        for i, other in enumerate(whole):
+            if other["class_id"] == box["class_id"]:
+                inside = _common(other["bbox"], edges)
+                both = _area(_common(box["bbox"], inside))
+                share = both / (_area(box["bbox"]) + _area(inside) - both)
+                if share > best:
+                    best, at = share, i
+        same = best >= SAME_THING
+        if same:
+            one = joined[at]
+            (x0, y0, x1, y1), (left, top, right, bottom) = one["bbox"], box["bbox"]
+            box = one | {
+                "bbox": [min(x0, left), min(y0, top), max(x1, right), max(y1, bottom)],
+                "confidence": max(one["confidence"], box["confidence"]),
+            }
+        cut_off = [
+            side
+            for side, i in (("left", 0), ("right", 2))
+            if abs(box["bbox"][i] - edges[i]) <= near
+            and not (same and abs(whole[at]["bbox"][i] - edges[i]) <= near)
+        ]
+        if cut_off:
+            box = box | {"cut_off": cut_off}
+        if same:
+            joined[at] = box
+        else:
+            joined.append(box)
+    joined.sort(key=lambda det: det["confidence"], reverse=True)
+    return joined[:max_det]
+
+
+def decode_looks(
+    outputs: Mapping[str, np.ndarray], spec: DetectorSpec, lbs: Sequence[Letterbox]
+) -> list[dict[str, Any]]:
+    """The detections in one picture, from the model's outputs for all :func:`looks` at it."""
+    if len(lbs) == 1:
+        return decode_yolo26(outputs, spec, lbs[0])
+    found = [
+        decode_yolo26({name: out[i : i + 1] for name, out in outputs.items()}, spec, lb)
+        for i, lb in enumerate(lbs)
+    ]
+    return join_looks(found, lbs, spec.max_det)
+
+
 __all__ = [
     "SPEC_SCHEMA",
     "SPEC_SCHEMA_CLASS_CONF",
+    "SPEC_SCHEMA_MIDDLE_LOOK",
     "SPEC_SCHEMA_OFFSET",
     "DetectorSpec",
     "Letterbox",
     "check_class_conf",
+    "decode_looks",
     "decode_yolo26",
+    "join_looks",
     "letterbox",
     "letterbox_params",
     "load_detector_spec",
     "load_spec_file",
+    "looks",
     "spec_path_for",
 ]

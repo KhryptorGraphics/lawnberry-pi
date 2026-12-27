@@ -85,6 +85,41 @@ def test_a_name_repeated_inside_one_source_fails_loudly(tmp_path):
         stage_dataset(tmp_path / "ds", [(src, True)], link=False)
 
 
+def _split(root: Path, name: str, train: int, val: int) -> Path:
+    src = root / name
+    for split, n in (("train", train), ("val", val)):
+        (src / "images" / split).mkdir(parents=True)
+        (src / "labels" / split).mkdir(parents=True)
+        for i in range(n):
+            (src / "images" / split / f"{split}{i:04d}.jpg").write_bytes(b"x")
+            (src / "labels" / split / f"{split}{i:04d}.txt").write_text("0 0.5 0.5 0.1 0.1\n")
+    return src
+
+
+def test_a_share_of_the_photos_leaves_the_recordings_and_the_validation_whole(tmp_path):
+    photos, recordings = _split(tmp_path, "photos", 400, 40), _split(tmp_path, "own", 30, 10)
+    (recordings / "manifest.json").write_text('{"schema": "recording-labels/1"}')
+    sources = [(photos, True), (recordings, True)]
+
+    third = stage_dataset(tmp_path / "a", sources, link=False, share=0.3)
+    half = stage_dataset(tmp_path / "b", sources, link=False, share=0.5)
+
+    assert 90 <= third["per_source"][str(photos)]["train"] <= 150
+    assert third["per_source"][str(recordings)]["train"] == 30
+    assert third["val"] == half["val"] == 50
+    names = [{p.name for p in _staged(tmp_path / d, "images", "train")} for d in ("a", "b")]
+    assert names[0] < names[1]  # chosen by name: the same photos, and more of them
+
+
+def test_another_data_set_with_a_manifest_is_no_recording(tmp_path):
+    photos = _split(tmp_path, "photos", 200, 5)
+    (photos / "manifest.json").write_text('[{"file": "a.jpg"}]')
+
+    stats = stage_dataset(tmp_path / "ds", [(photos, True)], link=False, share=0.5)
+
+    assert stats["train"] < 150
+
+
 def test_hardlink_mode_stages_the_same_files(tmp_path):
     v1 = _sdg(tmp_path, "v1", 6, cls=4)
     v2 = _sdg(tmp_path, "v2", 6, cls=5)

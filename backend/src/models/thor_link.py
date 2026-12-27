@@ -119,8 +119,8 @@ class Detection(BaseModel):
     bearing_deg: float = Field(ge=-180.0, le=180.0, alias="b")
     range_m: float = Field(ge=0.0, le=200.0, alias="r")
     conf: float = Field(ge=0.0, le=1.0, alias="p")
-    #: Where the side of the picture cuts the thing off: how far from its place, across the
-    #: heading (right positive). Absent: all of its width is in the picture, or an older Pi.
+    #: Where the side of the picture, or of the detector's second look, cuts the thing off: how
+    #: far from its place, across the heading (right positive). Absent: it does not, or an older Pi.
     cut_m: list[Annotated[float, Field(ge=-MAX_CUT_M, le=MAX_CUT_M)]] | None = Field(
         default=None, min_length=1, max_length=2, alias="x"
     )

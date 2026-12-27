@@ -3,7 +3,8 @@
 The format and its refusals are the Pi's (``backend/src/drivers/ai/yolo26.py``,
 ``load_spec_file``); a test holds the two readers to the same answers. An ONNX model's sidecar
 names its file by ``onnx_sha256``: the limits and the ``logit_offset`` of a HEF's sidecar were
-measured on the HEF and are not taken for the ONNX.
+measured on the HEF and are not taken for the ONNX. ``middle_look`` is checked and has no effect:
+the eyes this host gets are no larger than the model's input.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ SCHEMA = "lawnberry-detector/1"
 #: A sidecar with a ``logit_offset``, and one with ``class_conf_thresholds``.
 SCHEMA_OFFSET = "lawnberry-detector/2"
 SCHEMA_CLASS_CONF = "lawnberry-detector/3"
+SCHEMA_MIDDLE_LOOK = "lawnberry-detector/4"
 MAX_LOGIT_OFFSET = 3.0
 
 
@@ -62,7 +64,7 @@ def load_sidecar(path: str | Path, model: str | Path) -> Sidecar:
     if not isinstance(raw, dict):
         raise bad("the sidecar must be a JSON object")
     schema = raw.get("schema")
-    if schema not in (SCHEMA, SCHEMA_OFFSET, SCHEMA_CLASS_CONF):
+    if schema not in (SCHEMA, SCHEMA_OFFSET, SCHEMA_CLASS_CONF, SCHEMA_MIDDLE_LOOK):
         raise bad(f"schema {schema!r} is not a detector sidecar's")
     if raw.get("arch") != "yolo26":
         raise bad(f"unsupported arch {raw.get('arch')!r}")
@@ -83,8 +85,12 @@ def load_sidecar(path: str | Path, model: str | Path) -> Sidecar:
         raise bad(f"logit_offset must be within +-{MAX_LOGIT_OFFSET}")
     if offset and schema == SCHEMA:
         raise bad(f"a logit_offset needs schema {SCHEMA_OFFSET!r}")
-    if "class_conf_thresholds" in raw and schema != SCHEMA_CLASS_CONF:
+    if "class_conf_thresholds" in raw and schema in (SCHEMA, SCHEMA_OFFSET):
         raise bad(f"class_conf_thresholds needs schema {SCHEMA_CLASS_CONF!r}")
+    if not isinstance(raw.get("middle_look", False), bool):
+        raise bad("middle_look must be true or false")
+    if "middle_look" in raw and schema != SCHEMA_MIDDLE_LOOK:
+        raise bad(f"middle_look needs schema {SCHEMA_MIDDLE_LOOK!r}")
     limits = raw.get("class_conf_thresholds", {})
     if not isinstance(limits, dict):
         raise bad("class_conf_thresholds must be an object of class name to limit")
@@ -113,6 +119,7 @@ __all__ = [
     "MAX_LOGIT_OFFSET",
     "SCHEMA",
     "SCHEMA_CLASS_CONF",
+    "SCHEMA_MIDDLE_LOOK",
     "SCHEMA_OFFSET",
     "Sidecar",
     "load_sidecar",

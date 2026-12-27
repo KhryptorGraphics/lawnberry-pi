@@ -24,7 +24,7 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -107,16 +107,24 @@ class CameraGeometry:
         return self._place(forward, along * u * math.tan(math.radians(self.hfov_deg) / 2.0))
 
     def cut(
-        self, bbox: Any, width: Any, height: Any, along_m: float | None = None
+        self,
+        bbox: Any,
+        width: Any,
+        height: Any,
+        along_m: float | None = None,
+        cut_off: Collection[str] = (),
     ) -> list[float] | None:
         """Where the side of the picture cuts off a box that ``project`` has placed: metres from
         its place, across the mower's heading (right positive). None: it does not.
 
         ``along_m`` is the measured distance along the lens axis; None: that of flat ground.
+        ``cut_off``: the sides ("left", "right") at which the detector saw no more of the picture
+        (``join_looks`` in ``drivers/ai/yolo26.py``).
         """
         x1, _, x2, y2 = bbox
         near = _AT_THE_SIDE * width
-        sides = [side for side, at in ((-1.0, x1 <= near), (1.0, x2 >= width - near)) if at]
+        left, right = x1 <= near or "left" in cut_off, x2 >= width - near or "right" in cut_off
+        sides = [side for side, at in ((-1.0, left), (1.0, right)) if at]
         if not sides:
             return None
         if along_m is None:
@@ -373,7 +381,7 @@ class DetectionFeed:
                     bearing_deg=bearing,
                     range_m=distance,
                     conf=float(conf),
-                    cut_m=self.geometry.cut(bbox, width, height, along),
+                    cut_m=self.geometry.cut(bbox, width, height, along, obj.get("cut_off", ())),
                 )
             )
         found.sort(key=lambda d: (-d.conf, d.range_m))

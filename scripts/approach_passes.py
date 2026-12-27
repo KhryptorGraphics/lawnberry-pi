@@ -70,12 +70,14 @@ CAMERA = "stereo_left"  # the eye the Hailo detector looks through
 
 FAR_M, NEAR_M, REACH_M, CLOSE_M = 5.0, 3.0, 2.0, 1.0
 HFOV_DEG = 90.0  # across the picture, from the camera's listing; not measured
+PICTURE = 1280, 960  # one eye of the stereo camera
 ASIDE_DEG = 12.0  # how far the middle of a box may be from the direction of the spot
 OFF_DEG = 4.0  # how far a computed line may be off in the picture: the nod of the cart, the heading
 LEARN_FROM_M = 8.0  # a training picture shows its subject when it is no farther from the camera
 MIN_PICTURES = 3  # fewer pictures of one approach say nothing about the detector
 MAX_FIX_GAP_S = 2.5  # a position is read between two fixes no farther apart than this
 PAUSE_S = 10.0  # without a usable picture for this long, the approach (or the false stop) is over
+SEARCHED = 20  # so many pictures of a round are searched for its cord: about half a second each
 MAX_SPEED_MPS = 3.0  # a distance that changes faster is a change of direction, not an approach
 HEADING_STEP_M = 0.3  # travel that tells the direction from centimetre positions
 MARK_FIXES, MARK_SPREAD_M = 8, 0.05
@@ -545,6 +547,59 @@ def in_view(rec: Recording, frame: Frame, reach_m: float = LEARN_FROM_M) -> dict
     return seen
 
 
+def made_out(rec: Recording) -> dict[str, tuple[int, int]]:
+    """Of each cord: in how many pictures it can be made out, and in how many it was looked for.
+
+    The pictures are those that decide in a test, taken 3 m to 1 m before it, without those that
+    look along the cord: too short a piece of it is in them for ``find_cord``. That knows where the
+    cord lies: of an orange, yellow, red or blue one it finds nearly all there is to see, and a
+    detector will hardly see it more often. With green, brown and white ones it is careful.
+    """
+    import cv2
+    import numpy as np
+
+    sys.path.insert(0, str(REPO))
+    from workshop.find_cord import find_cord, in_sight
+
+    found = {}
+    for name, place in rec.places.items():
+        if place[0] == place[1]:
+            continue
+        before = []
+        for frame in rec.frames:
+            point = nearest(place, frame.front)
+            away = math.dist(frame.front, point)
+            ahead = sum((b - a) * w for a, b, w in zip(frame.front, point, frame.way, strict=True))
+            if CLOSE_M <= away <= NEAR_M and ahead >= away / 2 and frame.span(place):
+                ends = np.array([frame.seen_from_here(end) for end in place])
+                if in_sight(rec.setup.view(*PICTURE), ends):
+                    before.append((frame, ends))
+        hits = []
+        for frame, ends in before[:: max(1, math.ceil(len(before) / SEARCHED))]:
+            if (picture := cv2.imread(str(frame.file))) is not None:
+                view = rec.setup.view(picture.shape[1], picture.shape[0])
+                hits.append(find_cord(picture, view, ends, rec.placed[name]) is not None)
+        found[name] = sum(hits), len(hits)
+    return found
+
+
+def show_made_out(rec: Recording) -> None:
+    for name, (hits, looked) in made_out(rec).items():
+        cord = f"{rec.placed[name]} {name}"
+        if not looked:
+            print(
+                f"{cord}: no picture shows it from the side, 1 to 3 m ahead: walk toward it, "
+                "not along it"
+            )
+            continue
+        print(f"{cord}: can be made out in {hits} of {looked} pictures taken 1 to 3 m before it")
+        if hits < looked / 2:
+            print(
+                "  That is too few to learn from. Is it straight from peg to peg, and are the\n"
+                "  height and the tilt of the camera right? Then its colour or the grass hides it."
+            )
+
+
 def collect(roots: list[Path], left_out: Counter) -> tuple[list[Pass], list[Clean], dict[str, int]]:
     """What a model is examined on and, of the training rounds, the pictures of each subject."""
     passes, cleans, lessons = [], [], Counter()
@@ -834,6 +889,7 @@ def run(a: argparse.Namespace) -> int:
         root = record(a.folder, note, a.minutes)
         print("\nThis round:")
         count([root], tiers)
+        show_made_out(read_recording(root, Counter()))
         print("\nEverything so far:")
     roots = sorted(note.parent for note in a.folder.glob(f"*/{NOTE}"))
     if others := other_setups(roots, site.get("setup", {})):

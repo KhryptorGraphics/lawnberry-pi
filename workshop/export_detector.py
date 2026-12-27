@@ -22,7 +22,8 @@ The sidecar spec (schema ``lawnberry-detector/1``) is what
 the sidecar of the ONNX itself (``onnx_sha256``), which the Thor's detector runs.
 ``class-limits`` gives single classes their own confidence limit in it, from the file that
 ``scripts/eval_detector.py --class-limits`` wrote while scoring that HEF (schema
-``lawnberry-detector/3``).
+``lawnberry-detector/3``). A sidecar that asks for a second look at the middle of every picture
+(``"middle_look": true``, schema ``lawnberry-detector/4``) is written by hand and keeps its schema.
 """
 
 from __future__ import annotations
@@ -168,8 +169,12 @@ def build_spec(
 def add_class_limits(sidecar: dict, limits: dict) -> dict:
     """``sidecar`` with the per-class confidence limits of ``limits`` (a ``--class-limits`` file
     of ``eval_detector.py``), refused unless they were measured on the sidecar's HEF, with the
-    confidence correction the sidecar gives it."""
-    from backend.src.drivers.ai.yolo26 import SPEC_SCHEMA_CLASS_CONF, check_class_conf
+    confidence correction and the looks the sidecar gives it."""
+    from backend.src.drivers.ai.yolo26 import (
+        SPEC_SCHEMA_CLASS_CONF,
+        SPEC_SCHEMA_MIDDLE_LOOK,
+        check_class_conf,
+    )
 
     table = limits.get("class_conf_thresholds")
     if not table:
@@ -181,11 +186,17 @@ def add_class_limits(sidecar: dict, limits: dict) -> dict:
             f"the limits were measured with logit_offset {limits.get('logit_offset')}, the "
             f"sidecar has {sidecar.get('logit_offset', 0.0)}: score again with the sidecar"
         )
+    if limits.get("middle_look", False) != sidecar.get("middle_look", False):
+        raise SystemExit(
+            "the limits were measured with another middle_look than the sidecar's: score again "
+            "with the sidecar"
+        )
     try:
         table = check_class_conf(table, sidecar.get("class_names", []))
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    return {**sidecar, "schema": SPEC_SCHEMA_CLASS_CONF, "class_conf_thresholds": table}
+    schema = SPEC_SCHEMA_MIDDLE_LOOK if "middle_look" in sidecar else SPEC_SCHEMA_CLASS_CONF
+    return {**sidecar, "schema": schema, "class_conf_thresholds": table}
 
 
 def reference_detections(weights: Path, image: Path, conf: float) -> list[dict]:

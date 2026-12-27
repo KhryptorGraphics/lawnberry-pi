@@ -18,7 +18,6 @@ from contextlib import contextmanager
 import numpy as np
 import pytest
 
-from backend.src.drivers.ai.yolo26 import letterbox_params
 from scripts import eval_detector as ev
 from workshop.classes import NAMES
 
@@ -78,17 +77,6 @@ def _fake_dfc(monkeypatch, heads, fed=None):
     return calls
 
 
-@pytest.fixture(autouse=True)
-def _identity_letterbox(monkeypatch):
-    """The test venv has no cv2; a 640x640 source needs no resize, so the identity is faithful."""
-
-    def identity(rgb, size):
-        assert rgb.shape[:2] == (size, size)
-        return rgb[np.newaxis], letterbox_params(size, size, size)
-
-    monkeypatch.setattr(ev, "letterbox", identity)
-
-
 @pytest.mark.parametrize("as_dict", [False, True])
 def test_har_backend_decodes_the_emulated_heads(monkeypatch, tmp_path, as_dict):
     calls = _fake_dfc(monkeypatch, _heads(as_dict))
@@ -136,6 +124,76 @@ def test_all_photos_go_in_one_call_and_keep_their_own_boxes(monkeypatch, tmp_pat
     assert [c[3] for c in calls if c[0] == "infer"] == [(3, 640, 640, 3)]
     hose = json.loads((tmp_path / "r.json").read_text())["per_class"]["hose"]
     assert (hose["gt"], hose["tp"], hose["fp"], hose["fn"]) == (3, 3, 0, 0)
+
+
+TWICE = dataclasses.replace(SPEC, middle_look=True)
+
+
+def test_photos_that_are_looked_at_twice_keep_their_own_boxes_too(monkeypatch, tmp_path):
+    pytest.importorskip("cv2")  # a photo to shrink
+    # A large photo has two looks, a small one a single one: the second to go in is a middle.
+    _fake_dfc(monkeypatch, _heads(False, [(50, 60), (5, 33), (20, 10)]))
+    sizes = {"large": (960, 1280, 3), "small": (640, 640, 3)}
+    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros(sizes[p.name], np.uint8))
+
+    async def go():
+        async with ev.HarBackend(tmp_path / "m.har", TWICE) as be:
+            return [row async for row in be.predict_all([tmp_path / name for name in sizes])]
+
+    (_, *large, two, _), (_, *small, one, _) = asyncio.run(go())
+
+    assert (large, small) == ([960, 1280], [640, 640])
+    assert [d["bbox"] for d in one] == [pytest.approx([68, 140, 116, 204])]
+    middle, whole = sorted((d["bbox"] for d in two), key=lambda box: box[3])
+    # cells (50, 60) at half size and 80 rows down, cells (5, 33) from column 320 and row 160 on
+    assert whole == pytest.approx([936, 600, 1032, 728])
+    assert middle == pytest.approx([572, 180, 620, 244])
+
+
+@pytest.mark.parametrize("spec, seen", [(TWICE, (960, 1280)), (SPEC, (3000, 4000))])
+def test_a_phones_photo_gets_the_size_of_the_mowers_picture(monkeypatch, tmp_path, spec, seen):
+    """640 pixels of 4,000 are a far smaller part of a picture than 640 of the mower's 1,280."""
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((3000, 4000, 3), np.uint8))
+    _fake_dfc(monkeypatch, _heads(False, [(20, 10)] * (1 + spec.middle_look)))
+    given = []
+
+    class Chip(ev.HefBackend):
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def predict(self, rgb):
+            given.append(rgb.shape[:2])
+            return [], 0.0
+
+    async def sizes(backend):
+        async with backend as be:
+            return [(h, w) async for _, h, w, *_ in be.predict_all([tmp_path / "p.jpg"])]
+
+    assert asyncio.run(sizes(ev.HarBackend(tmp_path / "m.har", spec))) == [seen]
+    assert asyncio.run(sizes(Chip("m.hef", spec))) == [seen] == given
+
+
+def test_the_chip_gets_both_looks_in_one_call():
+    pytest.importorskip("cv2")
+    fed = []
+
+    class Chip:
+        async def infer(self, tensor):
+            fed.append(tensor.shape)
+            return types.SimpleNamespace(outputs=_heads(True, [(20, 10), (5, 33)]))
+
+    backend = ev.HefBackend("m.hef", TWICE)
+    backend.driver = Chip()
+
+    dets, _ = asyncio.run(backend.predict(np.zeros((960, 1280, 3), np.uint8)))
+
+    assert fed == [(2, 640, 640, 3)]
+    boxes = sorted((d["bbox"] for d in dets), key=lambda box: box[0])
+    assert boxes == [pytest.approx([136, 120, 232, 248]), pytest.approx([572, 180, 620, 244])]
 
 
 def test_default_context_is_quantized(monkeypatch, tmp_path):
@@ -237,6 +295,38 @@ def test_onnx_backend_feeds_nchw_pixels_scaled_to_0_1(monkeypatch, tmp_path):
     x = fed["images"]
     assert dets == [] and x.dtype == np.float32 and x.shape == (1, 3, 640, 640)
     np.testing.assert_allclose(x, image.transpose(2, 0, 1)[np.newaxis] / 255.0, rtol=1e-6)
+
+
+def test_the_onnx_looks_twice_one_picture_at_a_time(monkeypatch, tmp_path):
+    pytest.importorskip("cv2")
+    fed = []
+
+    class Session:
+        def __init__(self, path, providers):
+            pass
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="images")]
+
+        def run(self, outputs, feed):
+            fed.append(feed["images"].shape)
+            # The same thing in both looks: at half its size, then as it is and a pixel smaller.
+            box = [300, 300, 330, 320] if len(fed) == 1 else [281, 280, 339, 322]
+            return [np.array([[[*box, 0.4 + len(fed) / 10, HOSE]]], np.float32)]
+
+    fake = types.ModuleType("onnxruntime")
+    fake.InferenceSession = Session
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+
+    async def go():
+        async with ev.OnnxBackend(tmp_path / "m.onnx", TWICE) as be:
+            return await be.predict(np.zeros((960, 1280, 3), np.uint8))
+
+    [hose], _ = asyncio.run(go())
+
+    assert fed == [(1, 3, 640, 640)] * 2
+    assert hose["bbox"] == pytest.approx([600, 440, 660, 482])  # round both
+    assert hose["confidence"] == pytest.approx(0.6)
 
 
 def test_onnx_boxes_are_kept_at_the_limit_of_their_own_class(monkeypatch, tmp_path):

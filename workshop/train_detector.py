@@ -10,6 +10,10 @@ deterministic: md5(filename) % 10 < 9 -> train. SDG frames NEVER appear in val
 (domain gap would flatter metrics); the validation set is entirely real
 imagery.
 
+The next detector starts from the last one's ``best.pt`` and learns from the photos and the
+mower's own recordings (``workshop.label_recordings``) together; ``--fraction`` makes it shorter
+by taking a share of the photos. The recipe: docs/ai-training-pipeline.md, "The next training".
+
 Writes ``models/yolo26s_<tag>/`` in the data folder (``python3 -m gpu_host data``), named so
 whatever the size: ``dataset/data.yaml``, weights,
 ``best.onnx`` (opset 17, simplified, end2end for the Hailo zoo yolo26 parser),
@@ -33,7 +37,7 @@ import hashlib
 import json
 import math
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -56,6 +60,19 @@ def _split_of(name: str) -> bool:
     return (int(hashlib.md5(name.encode()).hexdigest(), 16) % 10) < 9
 
 
+def _in_share(name: str, share: float) -> bool:
+    """Whether a photo belongs to this share of its source: its name decides, so a smaller share
+    lies in every larger one."""
+    return int(hashlib.md5(name.encode()).hexdigest()[:8], 16) < share * 2**32
+
+
+def _is_recordings(src: Path) -> bool:
+    """Whether ``workshop.label_recordings`` wrote this data set."""
+    path = src / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    return isinstance(manifest, dict) and "recording-labels/" in str(manifest.get("schema"))
+
+
 def _label_for(src: Path, split: str, stem: str) -> Path | None:
     for cand in (src / "labels" / split / f"{stem}.txt", src / "labels" / f"{stem}.txt"):
         if cand.exists():
@@ -63,7 +80,9 @@ def _label_for(src: Path, split: str, stem: str) -> Path | None:
     return None
 
 
-def stage_dataset(out: Path, sources: list[tuple[Path, bool]], *, link: bool) -> dict:
+def stage_dataset(
+    out: Path, sources: list[tuple[Path, bool]], *, link: bool, share: float = 1.0
+) -> dict:
     """Build a YOLO dataset dir from (dir, is_real) sources.
 
     Flat real dirs get the md5 split; dirs already carrying images/{train,val}
@@ -74,11 +93,15 @@ def stage_dataset(out: Path, sources: list[tuple[Path, bool]], *, link: bool) ->
     ``000000.jpg`` upward, so unprefixed names collide between sources (v1 + v2) and the later
     source's frames used to be skipped silently while still being counted. The staged file counts
     are checked against the counted ones before returning.
+
+    ``share`` takes so much of each source's training pictures, by their names. The mower's own
+    recordings are few and what a training is for: they are always taken whole.
     """
     stats: dict = {"train": 0, "val": 0, "per_source": {}}
     for idx, (src, is_real) in enumerate(sources):
         prefix = f"s{idx}_"
         has_splits = (src / "images" / "train").is_dir()
+        whole = share >= 1 or _is_recordings(src)
         n_tr = n_va = 0
         for img in _images(src):
             if not is_real:
@@ -88,6 +111,8 @@ def stage_dataset(out: Path, sources: list[tuple[Path, bool]], *, link: bool) ->
                 split = "val" if (lab and (src / "images" / "val" / img.name).exists()) else "train"
             else:
                 split = "train" if _split_of(img.name) else "val"
+            if split == "train" and not whole and not _in_share(img.name, share):
+                continue
             lab = _label_for(src, split, img.stem) or _label_for(src, "", img.stem)
             if lab is None:
                 continue  # unlabeled image: not part of the training set
@@ -160,6 +185,45 @@ def per_class_metrics(box, names: dict[int, str] | list[str]) -> dict[str, dict]
             "precision": float(box.p[pos]),
         }
     return out
+
+
+#: A class with fewer boxes in the validation set has no say in which round is the best: its average
+#: precision is chance.
+MIN_BOXES = 20
+
+
+def round_score(ap: Mapping[int, float], boxes: Sequence[int], overall: float) -> float:
+    """How good a round is, to choose the best one by: half what the mower stops for, half all.
+
+    ``ap`` is the average precision (AP50-95) and ``boxes`` the number of validation boxes, both by
+    class id. In ``overall``, the library's mean over all 61 classes, a cord that a model has just
+    learned to see is worth 0.01, and that is also how much the mean changes from one round to the
+    next: the round called best could be one that sees no cord. ``overall`` decides alone when no
+    class the mower stops for has :data:`MIN_BOXES`.
+    """
+    known = {i: value for i, value in ap.items() if boxes[i] >= MIN_BOXES}
+    stops = [value for i, value in known.items() if i < len(CLASSES) and CLASSES[i].tier == 1]
+    if not stops:
+        return overall
+    return (sum(stops) / len(stops) + sum(known.values()) / len(known)) / 2
+
+
+def yard_trainer() -> type:
+    """Ultralytics' detection trainer, but ``best.pt`` is the round with the best round_score."""
+    from ultralytics.models.yolo.detect import DetectionTrainer
+
+    class YardTrainer(DetectionTrainer):
+        def validate(self):
+            best = self.best_fitness  # the library's own rule overwrites it
+            metrics, fitness = super().validate()
+            if metrics is not None:
+                found = self.validator.metrics
+                ap = zip(map(int, found.box.ap_class_index), map(float, found.box.ap), strict=True)
+                fitness = round_score(dict(ap), found.nt_per_class, float(fitness))
+                self.best_fitness = fitness if best is None else max(best, fitness)
+            return metrics, fitness
+
+    return YardTrainer
 
 
 def evaluate_gate(
@@ -363,15 +427,18 @@ def main() -> None:
         "run_recipe.json and does not re-stage the dataset",
     )
     ap.add_argument(
-        "--model", default=None, help="yolo26s.pt path (default: ultralytics auto-download)"
+        "--model",
+        default=None,
+        help="weights to start from: a pretrained model, or best.pt of the last yard detector "
+        "(default: yolo26s.pt, which Ultralytics downloads)",
     )
     ap.add_argument("--out-root", type=Path, default=data_dir() / "models")
     ap.add_argument(
         "--fraction",
         type=float,
         default=1.0,
-        help="fraction of the training set used per epoch; the workshop disk is rotational and "
-        "84k images starve the loader (44%% iowait measured)",
+        help="train on this share of every source, chosen by the names of the pictures; the "
+        "mower's own recordings (workshop.label_recordings) are always used whole",
     )
     ap.add_argument(
         "--cache",
@@ -402,6 +469,8 @@ def main() -> None:
         "data exists yet; metrics are NOT a recall gate",
     )
     a = ap.parse_args()
+    if not 0 < a.fraction <= 1:
+        ap.error("--fraction must be above 0 and at most 1")
     patience = _patience(a)
 
     sdg_split = a.smoke_sdg_val and not a.real
@@ -433,7 +502,7 @@ def main() -> None:
     if ds_dir.exists():
         raise SystemExit(f"{ds_dir} exists; pick a new --tag or remove it")
     ds_dir.mkdir(parents=True)
-    stats = stage_dataset(ds_dir, sources, link=a.link)
+    stats = stage_dataset(ds_dir, sources, link=a.link, share=a.fraction)
     write_yaml(ds_dir)
     print(json.dumps(stats, indent=2))
     if stats["val"] == 0:
@@ -471,7 +540,6 @@ def main() -> None:
         "exist_ok": True,
         "seed": a.seed,
         "patience": patience,
-        "fraction": a.fraction,
         "cache": False if a.cache == "none" else a.cache,
         "workers": a.workers,
         # The merged set has images with up to 304 boxes; ultralytics' default max_det of 300
@@ -481,7 +549,7 @@ def main() -> None:
     }
     if a.compile != "off":
         train_kwargs["compile"] = a.compile
-    model.train(**train_kwargs)
+    model.train(trainer=yard_trainer(), **train_kwargs)
     # Only a successful return writes this: an idle process or a partial CSV is not completion.
     write_receipt(run_dir, a.tag, a.epochs)
     best = _best(run_dir)
@@ -538,6 +606,8 @@ def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split
         "split_rule": "flat real dirs: md5(filename)%10<9 -> train; dirs with "
         "images/{train,val} keep their split; SDG train-only; "
         "val is entirely real",
+        "best_round_by": "AP50-95: half the mean of the hard-stop classes, half that of all, "
+        f"of classes with {MIN_BOXES} validation boxes",
         "hyper": {
             "epochs": a.epochs,
             "imgsz": a.imgsz,
@@ -602,7 +672,7 @@ def _resume(a, run_dir: Path, ds_dir: Path, patience: int, sdg_split: bool) -> N
     print(f"resuming {a.tag} from {last} at epoch {results_epochs(run_dir) + 1}")
     from ultralytics import YOLO
 
-    YOLO(str(last)).train(resume=True)
+    YOLO(str(last)).train(resume=True, trainer=yard_trainer())
     write_receipt(run_dir, a.tag, a.epochs)
     best = _best(run_dir)
     if best is None:
