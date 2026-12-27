@@ -88,6 +88,20 @@ cmp /tmp/lb-alta/hardware/halow/alta-pi/halow-watchdog /usr/local/sbin/halow-wat
     sudo systemctl restart halow-watchdog; }
 ```
 
+**The board's own settings** change rarely too: the hardware watchdog restarts a board that froze, and the
+large cores stay off the 500 MHz step, the likely cause of the freezes. Each file says why, and how to undo
+it:
+
+```bash
+cd /tmp/lb-alta/hardware/halow/alta-pi
+sudo install -D -m 0644 10-watchdog.conf /etc/systemd/system.conf.d/10-watchdog.conf
+sudo install -D -m 0644 lawnberry-cpufreq.conf /etc/tmpfiles.d/lawnberry-cpufreq.conf
+sudo systemctl daemon-reload
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/lawnberry-cpufreq.conf
+systemctl show -p RuntimeWatchdogUSec                                   # 1min
+cat /sys/devices/system/cpu/cpufreq/policy2/scaling_min_freq            # 1000000
+```
+
 **The cut line** is off while `cutline_model` in `/etc/lawnberry/npu.json` is `""` or missing. To
 switch it on, put `cutline.tflite` and `cutline.json` into `/opt/lawnberry-npu/models/`
 ([`alta-cutline.md`](../alta-cutline.md)), write

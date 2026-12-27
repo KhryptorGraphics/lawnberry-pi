@@ -2582,3 +2582,18 @@ The stream is read in small pieces for that: pieces of 64 KB waited for four pic
 
 Tried with a drawn board that was moved in real time: 15 pairs in 17 s, baseline 60.3 mm of 60.5. On the live camera without a board
 it says what it misses. **Not done:** the real calibration. It needs a person with the printed board.
+## 2026-12-27 - A likely cause of the Libre Alta's freezes: its lowest clock step
+
+The Alta froze for the fifth time since 13 December, after 28.3 hours, with nothing unusual in its log. It was the first time
+with the hardware watchdog on (R31): the board reset itself after about a minute and was back after two and a half.
+
+That run had no live reload of the radio driver, so the reloads are ruled out. What was found instead: the board's firmware
+hands Linux a clock table in which the four large cores have a 500 MHz step. Linux took every step below 1 GHz out of its own
+table for this chip family in 2022, because of "random board wedges when the system idles"; the board's maker did the same in
+the firmware, but for the two small cores only. The large cores spend 96 % of their time at that step and go down to it three to
+four times a second.
+
+`hardware/halow/alta-pi/lawnberry-cpufreq.conf` forbids the step with one line. The runbook now lists it with the watchdog's
+setting, which it had never named, so a second Alta gets both. The line was tried in a test folder on the Alta.
+**Not done:** it is not installed, and that the step is the cause is not proven: the firmware was the same in 99 hours without a
+freeze, and the maker still ships the step in its newest firmware and kernels. So an update would not remove it either.
