@@ -50,6 +50,8 @@ MAX_LOGIT_OFFSET = 3.0
 # Two boxes of both looks are one thing when they overlap by this much inside the middle: 97 of 100
 # pairs of boxes of one thing do, and 2 of 1,000 pairs of different things of one class.
 SAME_THING = 0.5
+# A box that ends this near a side of the middle (a share of its width) is cut off by it.
+AT_THE_SIDE = 0.03
 
 
 @dataclass(frozen=True)
@@ -350,12 +352,17 @@ def join_looks(
     What both looks saw gets a box around both of its boxes, and the higher confidence. So nothing
     the first look saw is lost, and nothing lies farther away than it said: the middle does not see
     how far down somebody goes on whom its lower edge cuts off.
+
+    A box that ends at a side of the middle, and not because the first look saw its thing end
+    there, has that side in ``cut_off`` ("left", "right"): the thing goes on, as at the side of
+    the picture.
     """
     if len(found) == 1:
         return found[0]
     whole, middle = found
     part = lbs[1]
     edges = part.left, part.top, part.left + part.src_w, part.top + part.src_h
+    near = AT_THE_SIDE * part.src_w
     joined = list(whole)
     for box in middle:
         best, at = 0.0, 0
@@ -366,15 +373,26 @@ def join_looks(
                 share = both / (_area(box["bbox"]) + _area(inside) - both)
                 if share > best:
                     best, at = share, i
-        if best < SAME_THING:
+        same = best >= SAME_THING
+        if same:
+            one = joined[at]
+            (x0, y0, x1, y1), (left, top, right, bottom) = one["bbox"], box["bbox"]
+            box = one | {
+                "bbox": [min(x0, left), min(y0, top), max(x1, right), max(y1, bottom)],
+                "confidence": max(one["confidence"], box["confidence"]),
+            }
+        cut_off = [
+            side
+            for side, i in (("left", 0), ("right", 2))
+            if abs(box["bbox"][i] - edges[i]) <= near
+            and not (same and abs(whole[at]["bbox"][i] - edges[i]) <= near)
+        ]
+        if cut_off:
+            box = box | {"cut_off": cut_off}
+        if same:
+            joined[at] = box
+        else:
             joined.append(box)
-            continue
-        one = joined[at]
-        (x0, y0, x1, y1), (left, top, right, bottom) = one["bbox"], box["bbox"]
-        joined[at] = one | {
-            "bbox": [min(x0, left), min(y0, top), max(x1, right), max(y1, bottom)],
-            "confidence": max(one["confidence"], box["confidence"]),
-        }
     joined.sort(key=lambda det: det["confidence"], reverse=True)
     return joined[:max_det]
 

@@ -125,15 +125,20 @@ def test_a_foot_at_or_above_the_horizon_or_too_far_is_not_placed():
 
 @pytest.mark.parametrize("yaw_deg", [0.0, 20.0])
 @pytest.mark.parametrize(
-    ("box", "cut_at"),
+    ("box", "told", "cut_at"),
     [
-        ([0, 50, 300, 300], [0]),
-        ([400, 0, 625, 470], [625]),  # a detector's box stops short of the side of the picture
-        ([5, 0, 640, 470], [5, 640]),
-        ([25, 100, 480, 240], []),
+        ([0, 50, 300, 300], (), [0]),
+        ([400, 0, 625, 470], (), [625]),  # a detector's box stops short of the side of the picture
+        ([5, 0, 640, 470], (), [5, 640]),
+        ([25, 100, 480, 240], (), []),
+        # The detector's second look ends inside the picture.
+        ([160, 100, 400, 240], ["left"], [160]),
+        ([200, 100, 480, 240], ["right"], [480]),
+        ([160, 100, 480, 240], ["left", "right"], [160, 480]),
+        ([0, 100, 480, 240], ["left", "right"], [0, 480]),
     ],
 )
-def test_where_the_side_of_the_picture_cuts_a_box_off(box, cut_at, yaw_deg):
+def test_where_the_side_of_the_picture_cuts_a_box_off(box, told, cut_at, yaw_deg):
     turned = CameraGeometry(**{**GEOMETRY.__dict__, "yaw_deg": yaw_deg})
 
     def aside(x0, x1):  # of the mower's axis, in metres
@@ -141,19 +146,25 @@ def test_where_the_side_of_the_picture_cuts_a_box_off(box, cut_at, yaw_deg):
         return distance * math.sin(math.radians(bearing))
 
     ends = [aside(x, x) - aside(box[0], box[2]) for x in cut_at]
-    assert turned.cut(box, 640, 480) == (pytest.approx(ends) if ends else None)
+    assert turned.cut(box, 640, 480, None, told) == (pytest.approx(ends) if ends else None)
 
 
 async def test_the_uplink_says_where_a_box_is_cut_off():
     """Its foot is 2 m along the lens axis: half of half the picture is tan(31.1) = 0.60 m."""
     feed = _feed(
         GEOMETRY,
-        [_box("fence", 0.9, [0, 100, 320, 240]), _box("post", 0.8, [310, 100, 330, 240])],
+        [
+            _box("fence", 0.9, [0, 100, 320, 240]),
+            _box("post", 0.8, [310, 100, 330, 240]),
+            # The detector says so of what its second look saw only up to column 480.
+            _box("hedge", 0.7, [320, 100, 480, 240]) | {"cut_off": ["right"]},
+        ],
     )
     await feed.poll_once()
-    (fence, post), _ = feed.uplink_detections()
+    (fence, post, hedge), _ = feed.uplink_detections()
     assert fence.cut_m == [pytest.approx(-0.6033, abs=1e-3)] and post.cut_m is None
     assert fence.model_dump(by_alias=True)["x"] == [-0.6]
+    assert hedge.cut_m == [pytest.approx(0.6033 / 2, abs=1e-3)]
 
 
 def _feed(geometry, objects, age_s=0.05):

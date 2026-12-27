@@ -272,7 +272,9 @@ as they are. That is the lane ahead, about 1.7 m to each side 1 m in front of th
 mower and 2.6 m at 3 m (camera 1.5 m high and 2.1 m behind the front edge, 25 degrees down).
 What both looks saw is reported once, in a box around both of theirs
 (`backend/src/drivers/ai/yolo26.py`, `join_looks`). So nothing the first look saw is lost, and
-nothing is reported farther away than it would be without the second one.
+nothing is reported farther away than it would be without the second one. A thing that only the
+second look saw, and that goes on beyond the side of the middle, says so in `cut_off`: "Cut off"
+below says what for.
 
 It is off unless the model's sidecar asks for it:
 
@@ -281,8 +283,8 @@ It is off unless the model's sidecar asks for it:
 ```
 
 Measured on 2026-12-26 with epoch 113 of the yard detector's training, on 1,169 photos it had
-never seen, with an animal or a person as small as in the mower's picture; blur, noise and
-JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25:
+never seen, with an animal or a person as small as in the mower's picture, in its middle; blur,
+noise and JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25:
 
 | Height in the camera's picture | One look | Two looks |
 |---|---|---|
@@ -292,10 +294,10 @@ JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25
 | people, 46 to 110 px | 54 % | 78 % |
 
 Against the standard model that ran on the Pi then (YOLO26s, COCO), each at the confidence at which it gives a false
-alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard detector 65, and with the second look 78.
+alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard detector 65, and with the second look 79.
 
-- **False alarms:** on 714 lawn photos it had never seen, it took something else for a person or an animal in seven
-  photos instead of four (dry leaves, droppings, a tree trunk), and found 244 instead of 224 of 409 droppings in the
+- **False alarms:** on 714 lawn photos it had never seen, it took something else for a person or an animal in six
+  photos instead of four (dry leaves, droppings, a piece of bark), and found 247 instead of 224 of 409 droppings in the
   middle. These are phone photos from close up: the empty-lawn rounds of the approach tests decide.
 - **It costs a second run of the model.** The yard detector (YOLO26m) took 57 ms a picture on the Pi, so expect
   8 to 9 pictures a second instead of 17; not measured yet. YOLO26s takes 23 ms.
@@ -323,7 +325,8 @@ alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard dete
 - **Cut off.** A box that ends at the side of the picture also says how far from its
   place that is. A fence beside the row is one box from next to the mower to far
   ahead, and the middle of its lower edge lies on the free lawn in front; where the
-  side of the picture cuts it off is where the fence is.
+  side of the picture cuts it off is where the fence is. The same holds at the sides of the
+  detector's second look, for a thing that the first one did not see go on or end there.
 - **What the map knows.** The planner makes no keep-out of a structure (house, fence,
   hedge, bed, tree, post and the like) that stands at the boundary or a no-go zone: the
   rows are planned beside it already. A structure that is not on the map gets one, and so

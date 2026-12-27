@@ -125,8 +125,9 @@ def main() -> None:
     ap.add_argument("--frames", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--min-hamming", type=int, default=6)
-    # 36 photos with human labels, 54 people: 0.25 finds 45 of them (10 boxes too many), 0.35 only
-    # 28 (3). Whoever checks the boxes sees a wrong one at once, but has to look for a missing one.
+    # 36 COCO photos (the model learned from COCO, so other photos will be harder), 54 people: 0.25
+    # finds 45 of them (10 boxes too many), 0.35 only 28 (3). Whoever checks the boxes sees a wrong
+    # one at once, but has to look for a missing one.
     ap.add_argument("--threshold", type=float, default=0.25)
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args()

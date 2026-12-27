@@ -338,12 +338,37 @@ def test_what_goes_on_beyond_the_middle_is_one_thing_with_its_piece_in_there():
     ]
     # Seen in the middle only, a piece is better than nothing.
     piece = _seen([320, 305, 640, 415], 0.6)
-    assert join_looks([[], [piece]], [EYE, MIDDLE], 100) == [piece]
+    assert join_looks([[], [piece]], [EYE, MIDDLE], 100) == [piece | {"cut_off": ["left"]}]
+
+
+@pytest.mark.parametrize(
+    ("whole", "middle", "cut_off"),
+    [
+        # Only the middle, columns 320 to 960, saw it; its boxes stop a little short of its sides.
+        (None, [(335, 700)], ["left"]),
+        (None, [(500, 945)], ["right"]),
+        (None, [(320, 960)], ["left", "right"]),
+        (None, [(345, 935)], None),
+        # The first look saw it end there, or go on beyond.
+        ((330, 700), [(320, 690)], None),
+        ((500, 965), [(500, 960)], None),
+        ((10, 1270), [(320, 960)], None),
+        # The first look lost it before the side; on the other side it saw the end.
+        ((330, 880), [(320, 960)], ["right"]),
+        # Two boxes in the middle for the one of the first look.
+        ((500, 880), [(320, 880), (500, 960)], ["left", "right"]),
+    ],
+)
+def test_a_side_of_the_middle_cuts_off_what_no_look_saw_end_there(whole, middle, cut_off):
+    first = [] if whole is None else [_seen([whole[0], 300, whole[1], 420], 0.5)]
+    second = [_seen([x0, 300, x1, 420]) for x0, x1 in middle]
+    (one,) = join_looks([first, second], [EYE, MIDDLE], 100)
+    assert one.get("cut_off") == cut_off
 
 
 def test_no_look_takes_away_what_the_other_one_saw():
     # Somebody far off, at the edge of the middle, in the box of somebody who stands close.
-    near, far_off = _seen([200, 40, 620, 950], 0.9), _seen([321, 420, 370, 540], 0.55)
+    near, far_off = _seen([200, 40, 620, 950], 0.9), _seen([345, 420, 394, 540], 0.55)
     assert join_looks([[near], [far_off]], [EYE, MIDDLE], 100) == [near, far_off]
     # Two people whom the whole picture shows as one: the box goes round both of them.
     both = _seen([620, 300, 990, 700], 0.65)

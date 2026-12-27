@@ -84,8 +84,9 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
   The detector is trained on the photos and these together: one mower's recordings are too few to train on alone.
   What to record: `docs/runbooks/detector-approach-tests.md`, "Pictures to learn from".
 - **Labelling** proposes boxes for any other photos. Nothing there is known about the place, so they are a proposal: of
-  54 people in 36 photos with human labels it found 45, and `workshop.review` exports a data set only after somebody
-  has looked at every box. The yard detector's photos were not labelled with it.
+  54 people in 36 photos with human labels it found 45 (COCO photos, from which the model learned: expect fewer on
+  others), and `workshop.review` exports a data set only after somebody has looked at every box. The yard detector's
+  photos were not labelled with it.
 - On the Thor both can take minutes for the first picture while a training runs.
 - **Synthetic and realistic pictures.** The yard detector is trained on real photos only (owner, 2026-12-13). The
   tools stay for simulation and tests.

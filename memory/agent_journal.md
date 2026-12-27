@@ -2237,8 +2237,9 @@ keeps its own.
   the rest. It also threw away every box whose text was not exactly one phrase. It asks in two prompts now
   and scores each phrase by its own tokens; an object that both prompts name keeps the better name. Its threshold is
   0.25 now: at 0.35 it proposed 28 of the 54 people in 36 photos with human labels, at 0.25 45, with 10 wrong boxes
-  instead of 3. (The longer the prompt, the lower a person's score, in all six cases looked at; shorter prompts help
-  as much as the threshold and take up to three times as long.) No dataset in use came from it.
+  instead of 3. These are COCO photos, and the model learned from COCO: expect fewer on others. (The longer the prompt, the
+  lower a person's score, in all six cases looked at; shorter prompts help as much as the threshold and take up to
+  three times as long.) No dataset in use came from it.
 - `workshop.export_detector tflite`, the Alta's model, checked its input and ended. Its two converters could not have
   worked either: Ultralytics' own refuses the Thor, and both keep the finished output where the Alta wants the six
   head tensors. It cuts the ONNX at the heads now, converts it with `onnx2tf`, and keeps the file only when its
@@ -2429,11 +2430,12 @@ half of them each way: an animal 25 cm high, 3 m in front of the mower, is 15 pi
 thrown away in front of the model, so what a second look at the middle of the picture finds, not shrunk, was measured
 before anything was built (epoch 113 of the training that is running; on the processor, beside it):
 
-- **1,169 photos it had never seen**, with an animal or a person 22 to 110 pixels high and the blur and noise of a cheap
-  camera: 75 of 100 found in a single picture instead of 57. Animals of 22 to 46 pixels 61 instead of 41.
-- **714 lawn photos it had never seen:** something else taken for a person or an animal in seven instead of four.
+- **1,169 photos it had never seen**, with an animal or a person 22 to 110 pixels high in the middle of the picture and the
+  blur and noise of a cheap camera: 75 of 100 found in a single picture instead of 57. Animals of 22 to 46 pixels 61
+  instead of 41.
+- **714 lawn photos it had never seen:** something else taken for a person or an animal in six instead of four.
 - **Against the standard model that runs today**, each at the confidence that gives a false alarm in 8 of 690 lawn photos: it
-  finds 59 of 100, the one in training 65, and with the second look 78.
+  finds 59 of 100, the one in training 65, and with the second look 79.
 
 **What was built.** `"middle_look": true` in a model's sidecar, with its own schema (`lawnberry-detector/4`), so that no older
 decoder runs such a model with one look and nobody notices. Without it nothing changes, and no sidecar has it yet.
@@ -2456,6 +2458,25 @@ feet are below the middle among them. Now it is a box around both: none is, and 
 against 0.788 of overlap with those that people drew). He also found that class limits could be measured with two looks
 on photos that only ever get one, and that a cord seen lengthwise counted as "cannot be made out", which would have ended
 the recording of a cord that is plain to see.
+
+**With it switched on, much of a fenced lawn would have stayed unmowed.** Other models read the change and asked what the
+planner makes of a fence that only the second look sees. Its box ends at the side of the middle, inside the picture, so
+nothing said that the fence goes on there, and the planner took the piece for something new on the lawn. Driven in the
+simulator with the real planner, a mapped fence all round, 60 drives in a yard of 9 by 18 m and 10 in one of 30 by 24 m
+for each case, mean share of the lawn that was mowed:
+
+| | small yard | large yard |
+|---|---|---|
+| one look | 85 to 89 % | 96 to 98 % |
+| two looks, as it was | 5 to 13 % | 52 to 71 % |
+| two looks, now | 76 to 91 % | 95 to 98 % |
+
+Such a box says now at which side of the middle its thing goes on (`cut_off`), unless the first look saw it end there, and
+the feed passes on where, as at the side of the picture. The other way round, things that nobody mapped (posts, stumps, trees,
+hedges and sheds, 0.3 to 4 m from a mapped fence or joined to it) were not touched in any of 1,908 drives, 0.7 m the
+nearest. What is left is there with one look too: a fence whose near end is in the picture slants across it, no side cuts
+it off, and the middle of its lower edge lies on the lawn. Without that a small yard would be mowed to 96 %. In 200 more
+drives, with the fence seen in 90 of 100 pictures, it was 82 % with one look and 79 % with two.
 
 **Two traps in the next training, found before it is needed** (`workshop/train_detector.py`):
 
