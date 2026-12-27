@@ -144,8 +144,10 @@ with the conductor list it writes to `wires_generated.scad`):
 - `carrier_wired.glb`: the same model as a coloured 3D file (carrier, hardware, pins and one layer
   per wire group) for any GLB viewer; it has no flags.
 
-All of it is a schematic from `docs/2026-10-30-dual-controller-electrical-model.md` and the
-configs, not a tested harness:
+All of it is a schematic from `docs/2026-10-30-dual-controller-electrical-model.md`, the owner's
+rulings (`plan/2026-11-22-alignment/00-decisions.md`) and the configs, not a tested harness.
+`tests/unit/test_carrier_wiring.py` compares the Pi's header pins and the servo channels in the
+drawings with `config/tractor.yaml` and `spec/hardware.yaml`.
 
 - pin positions on the 40-pin headers are the standard ones; on the PCA9685, Pololu, relay and
   INA3221 boards they are approximate, drawn from the usual layouts and not measured;
@@ -153,6 +155,22 @@ configs, not a tested harness:
 - a red ball on a wire's end marks a pin or supply that no document decides;
 - Pi signals are assumed to be picked up on the top board's pass-through header, and Alta signals
   on its HaLow HAT's header. Whether those headers pass every pin through is not established.
+
+What to watch for when wiring from them:
+
+- **The Pi's servo board is on the software I2C bus 3:** SDA on header pin 15 (GPIO22), SCL on pin
+  16 (GPIO23), never pins 3 and 5 (GPIO3 is the HaLow card's WAKE line). The Pi has no pull-ups
+  there, and SDA and SCL have not been measured at idle yet, so these wires read "check first".
+- **The throttle servo's signal is channel 1 of the Pi's PCA9685** (ruling R6). The carrier prints
+  "THROTTLE" under the Alta's PCA9685 (`carrier_inset.scad`); that label is out of date.
+- **The Pi drives its relay K-PI from pin 37** (GPIO26, ruling R23); the trigger level is still to
+  be measured. The two contacts in series can only permit the blade, not engage it (conflict C1), and
+  the engaging contact of ruling R5 is not designed. No relay is allocated for the engine kill
+  (GPIO20, pin 38), so no wire is drawn to it.
+- **5 V for the relays, the multiplexer and the throttle servo comes from a controller's header**
+  (ruling R21); which controller, and which pin, is not decided.
+- **In the views from above, the Alta's I2C wires (I3) rise past the Pi header's pins 3 and 5**
+  from the board below. They do not touch the Pi.
 
 ## Checks (`python3 probe_carrier.py`)
 

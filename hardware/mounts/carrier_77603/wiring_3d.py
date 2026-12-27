@@ -175,26 +175,26 @@ WIRES = [
     ),
     (
         "P9",
-        "supply NOT DECIDED",
+        "a controller's 5 V header: which one NOT DECIDED",
         "Pololu mux VM (and VS)",
         'link(muxp("VM") + [-30, 0, -14], muxp("VM"), [0, 0, 0], [-9, 0, 0])',
-        "mux power, 2.5-16 V: no document chooses its source",
+        "mux power (2.5-16 V): 5 V from a controller's header (ruling R21)",
         "tbd",
     ),
     (
         "P10a",
-        "5 V supply NOT DECIDED",
+        "a controller's 5 V header: which one NOT DECIDED",
         "relay K-PI DC+ / DC-",
         'link(rly(kpi, "DC+") + [0, 26, 8], rly(kpi, "DC+"), [0, 0, 0], [0, 9, 0])',
-        "relay coil supply: regulated 5 V, source not chosen",
+        "relay coil supply: 5 V from a controller's header (ruling R21)",
         "tbd",
     ),
     (
         "P10b",
-        "5 V supply NOT DECIDED",
+        "a controller's 5 V header: which one NOT DECIDED",
         "relay K-ALTA DC+ / DC-",
         'link(rly(kal, "DC+") + [0, 26, 8], rly(kal, "DC+"), [0, 0, 0], [0, 9, 0])',
-        "relay coil supply: regulated 5 V, source not chosen",
+        "relay coil supply: 5 V from a controller's header (ruling R21)",
         "tbd",
     ),
     (
@@ -215,19 +215,19 @@ WIRES = [
     ),
     (
         "I1d",
-        "Pi header pin 3 (GPIO2, SDA)",
+        "Pi header pin 15 (GPIO22, SDA)",
         "PCA9685 (Pi) SDA",
-        f"route(hdr(3, z_pi), pca_ctl(pcaP, 3), 129, {UP}, {PX})",
-        "I2C data, bus 1, address 0x41",
-        "ok",
+        f"route(hdr(15, z_pi), pca_ctl(pcaP, 3), 129, {UP}, {PX})",
+        "I2C data, bus 3, address 0x41; pull-ups not measured yet",
+        "check",
     ),
     (
         "I1c",
-        "Pi header pin 5 (GPIO3, SCL)",
+        "Pi header pin 16 (GPIO23, SCL)",
         "PCA9685 (Pi) SCL",
-        f"route(hdr(5, z_pi), pca_ctl(pcaP, 2), 130.5, {UP}, {PX})",
-        "I2C clock",
-        "ok",
+        f"route(hdr(16, z_pi), pca_ctl(pcaP, 2), 130.5, {UP}, {PX})",
+        "I2C clock, bus 3; pull-ups not measured yet",
+        "check",
     ),
     (
         "I2d",
@@ -235,7 +235,7 @@ WIRES = [
         "INA3221 SDA",
         f'route(pca_ctl(pcaP, 3, true), inap("SDA"), 144, {PX}, {MX})',
         "same bus carried on to the power monitor, address 0x40",
-        "ok",
+        "check",
     ),
     (
         "I2c",
@@ -243,7 +243,7 @@ WIRES = [
         "INA3221 SCL",
         f'route(pca_ctl(pcaP, 2, true), inap("SCL"), 145.5, {PX}, {MX})',
         "I2C clock",
-        "ok",
+        "check",
     ),
     (
         "I2v",
@@ -343,19 +343,19 @@ WIRES = [
     ),
     (
         "S8",
-        "PCA9685 (Alta) channel 1, PWM pin",
+        "PCA9685 (Pi) channel 1, PWM pin",
         "throttle servo signal wire, via floor gland 2",
-        f"route(pca_ch(pcaA, 1), gland(1), 47, '[-21, 0, 0]', {GL})",
-        "throttle command; its 5-6 V servo power is not allocated",
+        f"route(pca_ch(pcaP, 1), gland(1), 47, '[-21, 0, 0]', {GL})",
+        "throttle command (ruling R6); servo power: a controller's 5 V (R21)",
         "check",
     ),
     (
         "R1",
-        "Pi header pin 37 (GPIO26): pin NOT DECIDED",
+        "Pi header pin 37 (GPIO26)",
         "relay K-PI IN",
         f'route(hdr(37, z_pi), rly(kpi, "IN"), 132, {UP}, {BK})',
-        "Pi's PTO permission: energise to allow; trigger level to measure",
-        "tbd",
+        "PTO permission, energise to allow; trigger level to measure (C1)",
+        "check",
     ),
     (
         "R2",
@@ -370,7 +370,7 @@ WIRES = [
         "mower harness (PTO clutch feed), floor gland 3",
         "relay K-PI COM",
         f'route(gland(2), rly(kpi, "COM"), 50, {GL}, {BK})',
-        "clutch feed in: Toro-side pins not established",
+        "clutch feed in: Toro-side pins unknown; permit only (C1)",
         "tbd",
     ),
     (
@@ -378,7 +378,7 @@ WIRES = [
         "relay K-PI NO",
         "relay K-ALTA COM",
         'link(rly(kpi, "NO"), rly(kal, "COM"), [0, 12, 0], [0, 12, 0])',
-        "puts the two contacts in series: both must be energised",
+        "contacts in series: cannot engage the blade (conflict C1)",
         "tbd",
     ),
     (
@@ -386,7 +386,7 @@ WIRES = [
         "relay K-ALTA NO",
         "mower harness (to the PTO clutch), floor gland 3",
         f'route(rly(kal, "NO"), gland(2), 52, {BK}, {GL})',
-        "clutch feed out",
+        "clutch feed out; the engaging contact is not designed (ruling R5)",
         "tbd",
     ),
     (
@@ -394,7 +394,7 @@ WIRES = [
         "Pi 5 RJ45",
         "Alta RJ45",
         "link(rj45_pi, rj45_alta, [16, -6, 0], [16, -6, 0])",
-        "Ethernet patch: 200 ms heartbeat between the two computers",
+        "Ethernet patch: 200 ms heartbeat and the Alta's IMU stream",
         "ok",
     ),
     (
@@ -430,10 +430,12 @@ WIRES = [
         "ok",
     ),
 ]
+# Where along its run a flag sits, for those the even spread below would hide behind a post.
+FLAG_AT = {"I1d": 0.37}
 NOT_DRAWN = [
-    "Inside the stack (no loose wires): Heltec HaLow on the Pi header (SPI GPIO9/10/11 + GPIO4), LC29H GPS on the Pi header (UART), AI HAT+ by PCIe ribbon, Seeed HaLow HAT on the Alta header.",
-    "Outside the box: 5-6 V power for the MG995 throttle servo (not allocated), the fuses, the battery, the shunt, the servos, the antennas and the cameras.",
-    "Not built at all: engine-kill contacts, starter relay, steering-power enable relay (no hardware allocated).",
+    "Inside the stack (no loose wires): Heltec HaLow on the Pi header (SPI0 GPIO8-11; also GPIO3 WAKE, 4, 5 RESET, 25), LC29H GPS on the Pi header (UART), AI HAT+ by PCIe ribbon, Seeed HaLow HAT and the Sense HAT (IMU) on the Alta header.",
+    "Outside the box: fuses, battery, shunt, servos, antennas, cameras. Not drawn: the MG995 throttle servo's 5 V power, from a controller's 5 V header (ruling R21); which one is not decided.",
+    "Not built: the engine-kill relays (ruling R14: one per controller; the Pi's on GPIO20, header pin 38, R23) and a steering-power enable relay: no hardware allocated. There is no starter relay (R4).",
 ]
 VIEWS = {  # name: camera rotation (rx, rz). The carrier's open side faces +Y.
     "open_side_right": (62, 205),
@@ -462,15 +464,20 @@ def scad(out: Path, defs: dict[str, object], extra: tuple[str, ...] = ()) -> tup
     return done.returncode, done.stderr
 
 
-def write_scad() -> None:
+def scad_text() -> str:
+    """What wires_generated.scad must hold for the list above (the tests compare the file)."""
     lines = ["// GENERATED by wiring_3d.py from its WIRES list: edit that, not this file."]
     for i, (wid, _, _, path, _, status) in enumerate(WIRES):
         path = path.replace("'", "")
-        frac = 0.12 + 0.76 * ((i * 5) % 11) / 10  # spread the flags along each bundle
+        frac = FLAG_AT.get(wid, 0.12 + 0.76 * ((i * 5) % 11) / 10)  # spread along each bundle
         lines.append(
             f'W("{wid}", "{wid[0]}", {path}, {"true" if status == "tbd" else "false"}, {frac:.2f});'
         )
-    (HERE / "wires_generated.scad").write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def write_scad() -> None:
+    (HERE / "wires_generated.scad").write_text(scad_text())
 
 
 def legend() -> None:
@@ -509,7 +516,7 @@ def legend() -> None:
     )
     d.text(
         (40, 122),
-        "Schematic from the architecture documents, not a tested harness. Pin positions other than the 40-pin header are approximate.",
+        "Schematic from the documents and the owner's rulings (ruling R.., conflict C1: plan/2026-11-22-alignment/00-decisions.md), not a tested harness. Pins off the 40-pin header are approximate.",
         font=f_r,
         fill=(150, 20, 20),
     )

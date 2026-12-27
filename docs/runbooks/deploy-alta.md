@@ -129,7 +129,7 @@ sudo ls /root/                                      # take the one step 2 wrote 
 B=/root/alta.bak-YYYYMMDD-HHMM.tgz
 sudo tar -tzf "$B" >/dev/null &&
   sudo rm -rf /opt/lawnberry/controller_agent /opt/lawnberry/alta_imu /opt/lawnberry/alta_npu \
-    /opt/lawnberry/yard_perception &&
+    /opt/lawnberry/yard_perception /opt/altapanel/altapanel &&
   sudo tar -C / -xzf "$B"
 sudo systemctl daemon-reload
 sudo systemctl restart lawnberry-controller-agent lawnberry-imu lawnberry-npu altapanel halow-watchdog

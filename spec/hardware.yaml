@@ -13,7 +13,8 @@ controllers:
   backup:
     name: "Libre Alta"
     halow_link: "station of the Pi Zero 2 W HaLow access point, with the Orange Pi 4 Pro's as its fallback (R32; halow0, house-LAN lease over the radio)"
-    # The Alta's PCA9685 (throttle, channel 1; multiplexer select) has no I2C bus or address yet.
+    # The Alta's PCA9685 (multiplexer select; the throttle stays on the Pi's board, ruling R6) has
+    # no I2C bus or address yet.
     # Open decision: docs/tractor-platform.md, "Open decisions". Register the address in
     # pins.i2c_addresses below once decided so the conflict check covers it.
   # docs/halow-topology.md is the one place for these addresses and names;
@@ -132,7 +133,8 @@ tractor:
   # hydrostatic drive) — the single constitutionally-recognized platform (Constitution
   # Principle V, 6.0.0). Stock engine and hydrostatic transaxles are unmodified; two servos
   # push/pull the existing drive levers over PCA9685 PWM. See docs/tractor-platform.md for the
-  # actuator table and its "Open decisions" section. Acceptance criteria are not yet written.
+  # actuator table and its "Open decisions" section. The acceptance criteria are in
+  # docs/tractor-acceptance-criteria.md; none is met yet.
   #
   # This section documents STRUCTURE AND CONSTRAINTS only. Final channel/pin/address
   # numbers are owned by config/tractor.yaml (actuation workstream) and are cross-checked
@@ -149,22 +151,22 @@ tractor:
       # gear actuator. Reverse is defined as BOTH levers negative; one lever negative with
       # the other at/above neutral is a zero-radius pivot turn, not reverse.
       # left_lever and right_lever: the Pi's PCA9685 (channels 0 and 2), through the servo
-      # multiplexer. throttle: designed for the Alta's PCA9685, channel 1; until the Alta's bus and address
-      # are decided, config/tractor.yaml drives it from the Pi's PCA9685 channel 1.
+      # multiplexer. throttle: the Pi's PCA9685, channel 1 (owner ruling R6: a dead Pi holds the
+      # last throttle).
       - left_lever
       - throttle
       - right_lever
     relay:
-      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio. They are UNASSIGNED
-      # (null) there: the earlier placeholders were GPIO 5 (the HaLow card's RESET line, see
-      # pins.gpio_used) and GPIO 26. Open decision: docs/tractor-platform.md, "Open decisions".
-      # The backend does not enable the platform while a relay pin is unassigned.
-      # starter: press-and-hold with a maximum crank time (stops on release or link loss).
+      # GPIO relays; gpio numbers live in config/tractor.yaml relays.*.gpio (owner ruling R23:
+      # blade PTO GPIO 26, engine kill GPIO 20; never GPIO 5, the HaLow card's RESET line). The
+      # backend does not enable the platform while a relay pin is unassigned.
+      # There is no starter relay (owner ruling R4): a person starts the engine with the key.
       # blade_pto: software on/off is the owner's requirement, but the carrier wires two
       # permission contacts in series and no engaging contact is designed (conflict C1,
       # docs/tractor-platform.md).
-      - starter
+      # engine_kill: energise to run (ruling R14); no relay is allocated for it yet.
       - blade_pto
+      - engine_kill
   pca9685:
     bus: "I2C"
     address: 0x41  # The Pi's board, on I2C bus 3 (config/tractor.yaml pca9685.bus; the software
@@ -210,8 +212,8 @@ pins:
     # so GPIO2/3/23/24/25/8 no longer carry it here. The Alta's header layout is not in this
     # registry yet; its I2C bus 1 and the same pin set are the ones its board file names.
     # Tractor relays: no rows. Their GPIO numbers are owned by config/tractor.yaml
-    # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry;
-    # they are unassigned (null) until the owner decides (docs/tractor-platform.md).
+    # (relays.*.gpio), which scripts/check_hardware_pin_conflicts.py merges into this registry.
+    # Owner ruling R23: blade PTO GPIO 26 (pin 37), engine kill GPIO 20 (pin 38).
   # Conflicts in gpio_used that are known and wait on an owner decision. The checker waives
   # exactly the listed roles on the listed pin (a third role, another pin, a tractor relay on
   # the pin, or a missing `decision` fails), and fails on an entry that no longer matches a

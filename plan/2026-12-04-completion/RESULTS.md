@@ -738,3 +738,24 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
   soft temperature limit was reached since the start on 22 December. The Pi's device tree has the fan
   `disabled`, so none is connected; `hardware/mounts/carrier_77603/README.md` plans an Active Cooler.
 - Not measured: anything on the mower.
+
+## v3.1.0-rc3 on the Pi 5 and the Alta, 2026-12-27 16:35 to 16:39 UTC
+
+- Tag `v3.1.0-rc3` = `6dfd049a`, `main` after #87, on which all checks passed. New against rc2: #83 to #87. Both boards
+  held exactly the files of rc2 before (those of the Alta are the same in rc1), with no edit of a tracked file.
+- Pi 5: installed as `docs/runbooks/deploy.md` says. Two Python packages were missing and are installed: `msgpack-numpy`, without
+  which a recorded drive has no pictures, and `pytest-timeout`. Three units and `halow-station-check.sh` are the tag's;
+  `halow-lan-routes.sh` was edited on this Pi and stays (the tag changes only its comments). `/etc/lawnberry` was closed to the
+  services and is open now, as `docs/second-mower.md` says. All five services active, no restart, no warning in the first 25
+  minutes; `/health` says `healthy`; the tilt sensor, both eyes, the Hailo's and the Alta's detector work as before. 72 C.
+- A recording at the desk, 21 s with both eyes: 80 pictures, 16 MB, each with its line in the index. Without a position: the
+  rover has no fix there.
+- Alta: from the same tag as `docs/runbooks/deploy-alta.md` says. Agent, tilt sender, NPU detector, panel and radio watchdog
+  active, no restart; 5.0 pictures a second in 45 ms. The cut line stays off.
+- The stereo relay is on the Alta (`scripts/install_stereo_relay_alta.sh`) in place of `lawnberry-video-relay`, which had
+  failed since 26 December: it was tied to an address the radio no longer has. The Pi Camera's stream and the stereo pair
+  (1.45 Mbit/s) reach the Thor over the Wi-Fi. No result has gone back through it yet: the Thor's service is not installed.
+- The Alta froze again at 13:33 UTC, before the install and for the fifth time since it is watched. Its hardware watchdog (R31)
+  restarted it after a minute, and it was back after two and a half.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
+- Not measured: anything on the mower.
