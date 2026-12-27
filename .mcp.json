@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "ruvector": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "ruvector",
+        "mcp",
+        "start"
+      ],
+      "env": {
+        "RUVECTOR_MCP_PROFILE": "readonly"
+      }
+    }
+  }
+}

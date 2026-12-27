@@ -5,7 +5,7 @@ Run from a laptop on the LAN with the Pi reachable. Requires --confirm-supervise
 the operator attests a human watches the machine; without it the tool refuses to
 start. Nothing here auto-starts anything on the Pi.
 
-    python3 scripts/teleop.py --host 192.168.50.20 --session yard001 --confirm-supervised
+    python3 scripts/teleop.py --host 192.168.1.197 --session yard001 --confirm-supervised
 
 Keys (20 Hz command loop, deadman: a key stops commanding 0.25 s after its last
 auto-repeat event, so releasing = neutral without needing key-release events):
@@ -115,7 +115,7 @@ def levers_from_keys(held: set[str], speed: float) -> tuple[float, float]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", required=True, help="Pi address (e.g. 192.168.50.20)")
+    ap.add_argument("--host", required=True, help="Pi address (e.g. 192.168.1.197)")
     ap.add_argument("--port", type=int, default=8081)
     ap.add_argument("--session", help="capture session name (C key starts/stops)")
     ap.add_argument("--speed", type=float, default=0.5, help="lever magnitude, 0..1")
